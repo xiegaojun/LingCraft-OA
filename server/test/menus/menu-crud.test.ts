@@ -181,9 +181,8 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(await listMenus()).toHaveLength(11);
     });
 
-    test('非外链内容类型在本票不可创建：表单/视图/看板返回明确的待接入提示，内置类型不可创建', async () => {
+    test('未接入的内容类型在本票不可创建：视图/看板返回明确的待接入提示，内置类型不可创建', async () => {
       const notReady: Array<[string, string]> = [
-        ['form', '表单'],
         ['view', '视图'],
         ['dashboard', '看板'],
       ];
@@ -245,8 +244,8 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       const unchanged = (await listMenus()).find((menu) => menu.id === created.id);
       expect(unchanged?.target).toBe('https://example.org/orders?tab=mine');
 
-      // 表单/视图/看板类型在编辑时同样不可选
-      const notReady = await updateMenu(created.id, { contentType: 'form' });
+      // 视图/看板类型在编辑时同样不可选
+      const notReady = await updateMenu(created.id, { contentType: 'view' });
       expect(notReady.status).toBe(400);
       expect(notReady.body.message).toContain('待接入');
     });
