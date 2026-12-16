@@ -371,5 +371,88 @@ describe('表单受控演进：新增字段、修改字段类型、隐藏停用�
       expect(newRecord.status).toBe(200);
       expect(newRecord.body.data.code).toBe('任意文本');
     });
+
+    test('类型转换失败：返回明确错误，字段元数据、布局与物理列保持原状，旧数据完整保留（含同请求中的加列回滚）', async () => {
+      const created = await createFormOk({
+        name: '转换失败单',
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'code', label: '编码', type: 'input' },
+        ],
+      });
+      const record = (
+        await createRecord(created.id, { title: '单据', code: 'abc' })
+      ).body.data as RecordBody;
+      const before = await getForm(created.id);
+
+      // 同一请求中：改名 + 编码改类型（abc→数字会失败）+ 标签变更 + 新增字段 remark
+      const res = await updateForm(created.id, {
+        name: '改名不应生效',
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'code', label: '编码新版', type: 'number' },
+          { name: 'remark', label: '备注', type: 'textarea' },
+        ],
+        layout: [
+          { type: 'field', name: 'title' },
+          { type: 'field', name: 'code' },
+          { type: 'field', name: 'remark' },
+        ],
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe(400);
+      expect(res.body.data).toBeNull();
+      expect(res.body.message).toMatch(/^字段「编码新版」类型转换失败：/);
+      expect(res.body.message).toContain('DECIMAL');
+
+      // 表单定义（名称/字段/布局）完全保持原状
+      expect(await getForm(created.id)).toEqual(before);
+
+      // 物理列：code 仍为 VARCHAR，同请求中的 remark 列未新增
+      const columns = await tableColumns(created.tableName);
+      expect(pickColumn(columns.code, 'COLUMN_TYPE').toLowerCase()).toBe('varchar(255)');
+      expect(columns.remark).toBeUndefined();
+
+      // 旧数据完整保留，且仍按原类型（字符串）读取与写入
+      const detail = await getRecord(created.id, record.id);
+      expect(detail.status).toBe(200);
+      expect(detail.body.data).toMatchObject({ id: record.id, title: '单据', code: 'abc' });
+      const updated = await updateRecord(created.id, record.id, { code: 'xyz' });
+      expect(updated.status).toBe(200);
+      expect(updated.body.data.code).toBe('xyz');
+      const rejectedNumber = await updateRecord(created.id, record.id, { code: 123 });
+      expect(rejectedNumber.status).toBe(400);
+      expect(rejectedNumber.body.message).toBe('字段「编码」必须是字符串');
+    });
+
+    test('日期转换失败：错误信息指明字段，列类型与元数据保持不变且旧数据可继续读取', async () => {
+      const created = await createFormOk({
+        name: '日期转换失败单',
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'day', label: '日期', type: 'input' },
+        ],
+      });
+      const record = (
+        await createRecord(created.id, { title: '单据', day: 'not-a-date' })
+      ).body.data as RecordBody;
+
+      const res = await updateForm(created.id, {
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'day', label: '日期', type: 'date' },
+        ],
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe(400);
+      expect(res.body.message).toMatch(/^字段「日期」类型转换失败：/);
+
+      const detail = await getForm(created.id);
+      expect(detail.fields.map((field) => `${field.name}:${field.type}`)).toEqual(['title:input', 'day:input']);
+      const columns = await tableColumns(created.tableName);
+      expect(pickColumn(columns.day, 'COLUMN_TYPE').toLowerCase()).toBe('varchar(255)');
+      const recordDetail = await getRecord(created.id, record.id);
+      expect(recordDetail.body.data).toMatchObject({ id: record.id, day: 'not-a-date' });
+    });
   });
 });

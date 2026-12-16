@@ -283,7 +283,29 @@ export class FormService {
         (field) => `ADD COLUMN ${quoteIdentifier(field.name)} ${FIELD_COLUMN_TYPES[field.type]} NULL`,
       ),
     ];
-    await this.FormDef.query(`ALTER TABLE ${quoteIdentifier(tableName)} ${clauses.join(', ')}`);
+    try {
+      await this.FormDef.query(`ALTER TABLE ${quoteIdentifier(tableName)} ${clauses.join(', ')}`);
+    } catch (error) {
+      // 原子 DDL 失败：物理列未变，且元数据尚未落库，字段类型与表单定义保持原状
+      throw new ApiError(400, this.buildFieldEvolutionErrorMessage(error, modified, added));
+    }
+  }
+
+  /** 将 MySQL DDL 失败详情转为明确的字段级中文错误（尽量指明字段标签） */
+  private buildFieldEvolutionErrorMessage(error: unknown, modified: FormField[], added: FormField[]): string {
+    const detail = error instanceof Error ? error.message : String(error);
+    const matchedName = /column '([^']+)'/i.exec(detail)?.[1] ?? '';
+    const candidates = [...modified, ...added];
+    const matched = matchedName ? candidates.find((field) => field.name === matchedName) : undefined;
+    const target = matched ?? (modified.length === 1 ? modified[0] : undefined);
+    if (target) {
+      const action = modified.includes(target) ? '类型转换失败' : '新增失败';
+      return `字段「${target.label}」${action}：${detail}`;
+    }
+    if (added.length === 1 && modified.length === 0) {
+      return `字段「${added[0].label}」新增失败：${detail}`;
+    }
+    return `字段演进失败：${detail}`;
   }
 
   /** 表名唯一性：不得与任何表单定义（含已软删）或数据库中已有物理表重名 */
