@@ -1,0 +1,242 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import type { MockApplication } from '@eggjs/mock';
+import { loginAsAdmin } from '../helpers/auth.ts';
+import { closeTestApp, createTestApp, executeSql, queryRows } from '../helpers/database.ts';
+
+interface FieldItem {
+  name: string;
+  label: string;
+  type: string;
+  required: boolean;
+  defaultValue: unknown;
+  placeholder: string;
+  options: Array<{ label: string; value: string }>;
+  hidden: boolean;
+}
+
+interface LayoutNode {
+  type: string;
+  name?: string;
+  title?: string;
+  cols?: number;
+  children?: LayoutNode[];
+  cells?: LayoutNode[][];
+  tabs?: Array<{ label: string; children: LayoutNode[] }>;
+}
+
+interface FormItemBody {
+  id: number;
+  name: string;
+  tableName: string;
+  fields: FieldItem[];
+  layout: LayoutNode[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface RecordBody {
+  id: number;
+  createdBy: number | null;
+  createdAt: string | null;
+  updatedBy: number | null;
+  updatedAt: string | null;
+  flowStatus: string;
+  flowInstanceId: number | null;
+  [field: string]: unknown;
+}
+
+interface RecordPageBody {
+  list: RecordBody[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/** 元数据表（测试清理业务表时保留） */
+const METADATA_TABLES = new Set(['sys_user', 'sys_dept', 'sys_menu', 'sys_button', 'form_def']);
+
+const BASE_FIELDS: Array<Record<string, unknown>> = [
+  { name: 'title', label: '标题', type: 'input', required: true },
+  { name: 'amount', label: '金额', type: 'number' },
+];
+
+describe('表单受控演进：新增字段、修改字段类型、隐藏停用与软删保留（Seam A）', () => {
+  let app: MockApplication;
+  let adminToken: string;
+
+  beforeAll(async () => {
+    app = await createTestApp();
+    adminToken = (await loginAsAdmin(app)).token;
+  });
+
+  afterAll(async () => {
+    await closeTestApp(app);
+  });
+
+  beforeEach(async () => {
+    await dropBusinessTables();
+    await executeSql('DELETE FROM form_def');
+  });
+
+  async function dropBusinessTables(): Promise<void> {
+    const tables = await queryRows<Record<string, string>>('SHOW TABLES');
+    for (const row of tables) {
+      const name = String(Object.values(row)[0]);
+      if (!METADATA_TABLES.has(name)) {
+        await executeSql(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
+      }
+    }
+  }
+
+  function withAuth<T extends { set(field: string, value: string): T }>(request: T): T {
+    return request.set('Authorization', `Bearer ${adminToken}`);
+  }
+
+  async function createForm(payload: Record<string, unknown>) {
+    return withAuth(app.httpRequest().post('/api/forms')).send(payload);
+  }
+
+  async function createFormOk(payload: Record<string, unknown>): Promise<FormItemBody> {
+    const res = await createForm(payload);
+    expect(res.status).toBe(200);
+    expect(res.body.code).toBe(0);
+    return res.body.data as FormItemBody;
+  }
+
+  async function updateForm(id: number, payload: Record<string, unknown>) {
+    return withAuth(app.httpRequest().put(`/api/forms/${id}`)).send(payload);
+  }
+
+  async function getForm(id: number): Promise<FormItemBody> {
+    const res = await withAuth(app.httpRequest().get(`/api/forms/${id}`));
+    expect(res.status).toBe(200);
+    expect(res.body.code).toBe(0);
+    return res.body.data as FormItemBody;
+  }
+
+  async function createRecord(formId: number, payload: Record<string, unknown>) {
+    return withAuth(app.httpRequest().post(`/api/forms/${formId}/records`)).send(payload);
+  }
+
+  async function updateRecord(formId: number, recordId: number, payload: Record<string, unknown>) {
+    return withAuth(app.httpRequest().put(`/api/forms/${formId}/records/${recordId}`)).send(payload);
+  }
+
+  async function getRecord(formId: number, recordId: number) {
+    return withAuth(app.httpRequest().get(`/api/forms/${formId}/records/${recordId}`));
+  }
+
+  async function listRecords(formId: number) {
+    return withAuth(app.httpRequest().get(`/api/forms/${formId}/records`));
+  }
+
+  async function tableColumns(tableName: string): Promise<Record<string, Record<string, string>>> {
+    const rows = await queryRows<Record<string, string>>(
+      `SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?
+       ORDER BY ORDINAL_POSITION`,
+      [tableName],
+    );
+    const result: Record<string, Record<string, string>> = {};
+    for (const row of rows) {
+      result[String(row.COLUMN_NAME ?? row.column_name)] = row;
+    }
+    return result;
+  }
+
+  function pickColumn(row: Record<string, string>, key: string): string {
+    return String(row[key] ?? row[key.toLowerCase()] ?? '');
+  }
+
+  describe('新增字段（ADD COLUMN）', () => {
+    test('已保存表单新增字段：物理表新增可空列，旧记录该列为空且可继续读写', async () => {
+      const created = await createFormOk({
+        name: '报销单',
+        fields: BASE_FIELDS,
+      });
+      const oldCreated = await createRecord(created.id, { title: '旧记录', amount: 12.5 });
+      expect(oldCreated.status).toBe(200);
+      const oldRecord = oldCreated.body.data as RecordBody;
+
+      const res = await updateForm(created.id, {
+        fields: [
+          ...BASE_FIELDS,
+          { name: 'remark', label: '备注', type: 'textarea' },
+        ],
+        layout: [
+          { type: 'field', name: 'title' },
+          { type: 'field', name: 'amount' },
+          { type: 'field', name: 'remark' },
+        ],
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.code).toBe(0);
+      const updated = res.body.data as FormItemBody;
+      expect(updated.fields.map((field) => `${field.name}:${field.type}`)).toEqual([
+        'title:input',
+        'amount:number',
+        'remark:textarea',
+      ]);
+      expect(updated.fields[2]).toEqual({
+        name: 'remark',
+        label: '备注',
+        type: 'textarea',
+        required: false,
+        defaultValue: null,
+        placeholder: '',
+        options: [],
+        hidden: false,
+      });
+      // 元数据已落库
+      expect(await getForm(created.id)).toEqual(updated);
+
+      // 物理表新增列且允许 NULL
+      const columns = await tableColumns(created.tableName);
+      expect(columns.remark).toBeTruthy();
+      expect(pickColumn(columns.remark, 'COLUMN_TYPE').toLowerCase()).toBe('text');
+      expect(pickColumn(columns.remark, 'IS_NULLABLE')).toBe('YES');
+
+      // 旧记录：新列为空，原有字段值不变，详情与列表均可读
+      const oldDetail = await getRecord(created.id, oldRecord.id);
+      expect(oldDetail.status).toBe(200);
+      expect(oldDetail.body.data).toMatchObject({ id: oldRecord.id, title: '旧记录', amount: 12.5, remark: null });
+      const page = (await listRecords(created.id)).body.data as RecordPageBody;
+      expect(page.total).toBe(1);
+      expect(page.list[0]).toMatchObject({ id: oldRecord.id, title: '旧记录', amount: 12.5, remark: null });
+
+      // 旧记录可写入新字段
+      const updatedOld = await updateRecord(created.id, oldRecord.id, { remark: '补充备注' });
+      expect(updatedOld.status).toBe(200);
+      expect(updatedOld.body.data).toMatchObject({ title: '旧记录', amount: 12.5, remark: '补充备注' });
+
+      // 新记录可写入新字段
+      const newRecord = await createRecord(created.id, { title: '新记录', remark: '新备注' });
+      expect(newRecord.status).toBe(200);
+      expect(newRecord.body.data).toMatchObject({ title: '新记录', amount: null, remark: '新备注' });
+    });
+
+    test('新增字段未提供包含该字段的布局时被拒绝，且不会执行 ADD COLUMN', async () => {
+      const created = await createFormOk({
+        name: '报销单',
+        fields: BASE_FIELDS,
+        layout: [
+          { type: 'field', name: 'title' },
+          { type: 'field', name: 'amount' },
+        ],
+      });
+
+      const res = await updateForm(created.id, {
+        fields: [...BASE_FIELDS, { name: 'remark', label: '备注', type: 'textarea' }],
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe('布局缺少字段「remark」');
+
+      // 表单定义与物理表均保持原状
+      const detail = await getForm(created.id);
+      expect(detail.fields.map((field) => field.name)).toEqual(['title', 'amount']);
+      const columns = await tableColumns(created.tableName);
+      expect(columns.remark).toBeUndefined();
+    });
+  });
+});

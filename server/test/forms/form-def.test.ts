@@ -220,6 +220,7 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
         defaultValue: '默认标题',
         placeholder: '请输入标题',
         options: [],
+        hidden: false,
       });
       expect(created.fields[1]).toEqual({
         name: 'remark',
@@ -229,6 +230,7 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
         defaultValue: null,
         placeholder: '',
         options: [],
+        hidden: false,
       });
       expect(created.fields[3]).toMatchObject({ name: 'apply_date', type: 'date', defaultValue: null });
       expect(created.fields[5]).toMatchObject({ type: 'radio', defaultValue: 'normal' });
@@ -577,6 +579,7 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
       const created = res.body.data as FormItemBody;
       expect(Object.keys(created.fields[0]).sort()).toEqual([
         'defaultValue',
+        'hidden',
         'label',
         'name',
         'options',
@@ -592,6 +595,7 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
         defaultValue: null,
         placeholder: '',
         options: [],
+        hidden: false,
       });
       expect(created.layout).toEqual([{ type: 'field', name: 'title' }]);
       expect(Object.keys(created)).not.toContain('designerJson');
@@ -646,8 +650,18 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
           defaultValue: '未命名',
           placeholder: '请填写标题',
           options: [],
+          hidden: false,
         },
-        { name: 'amount', label: '金额（元）', type: 'number', required: true, defaultValue: null, placeholder: '', options: [] },
+        {
+          name: 'amount',
+          label: '金额（元）',
+          type: 'number',
+          required: true,
+          defaultValue: null,
+          placeholder: '',
+          options: [],
+          hidden: false,
+        },
         {
           name: 'level',
           label: '级别',
@@ -659,6 +673,7 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
             { label: '普通', value: 'normal' },
             { label: '加急', value: 'urgent' },
           ],
+          hidden: false,
         },
       ]);
       expect(updated.layout).toEqual([
@@ -682,29 +697,17 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
       );
     });
 
-    test('字段新增、删除或修改类型在本票被拒绝（属于 #9 字段演进），提示明确', async () => {
+    test('编辑表单不允许删除字段列（字段只能隐藏/停用），元数据与物理列保持原状', async () => {
       const created = (await createForm({ name: '报销单', fields: SIMPLE_FIELDS })).body.data as FormItemBody;
-      const message =
-        '字段新增、删除或修改类型将在后续版本支持，当前仅可修改字段的标签、必填、默认值、占位提示与选项';
-
-      const addField = await updateForm(created.id, {
-        fields: [...SIMPLE_FIELDS, { name: 'remark', label: '备注', type: 'textarea' }],
-      });
-      expect(addField.status).toBe(400);
-      expect(addField.body.message).toBe(message);
 
       const removeField = await updateForm(created.id, { fields: [SIMPLE_FIELDS[0]] });
       expect(removeField.status).toBe(400);
-      expect(removeField.body.message).toBe(message);
+      expect(removeField.body.message).toBe('字段「金额」不可删除，只能隐藏/停用');
 
-      const changeType = await updateForm(created.id, {
-        fields: [SIMPLE_FIELDS[0], { name: 'amount', label: '金额', type: 'input' }],
-      });
-      expect(changeType.status).toBe(400);
-      expect(changeType.body.message).toBe(message);
-
+      // 元数据与物理列均保持原状
       const detail = (await withAuth(app.httpRequest().get(`/api/forms/${created.id}`))).body.data as FormItemBody;
       expect(detail.fields.map((field) => `${field.name}:${field.type}`)).toEqual(['title:input', 'amount:number']);
+      expect((await tableColumns(created.tableName)).amount).toBeTruthy();
     });
 
     test('编辑/删除不存在的表单返回 404', async () => {
