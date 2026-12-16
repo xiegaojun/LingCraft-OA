@@ -1,0 +1,229 @@
+import FcDesigner from '@form-create/designer';
+// 官方 zh-cn 语言包（UMD/CJS 入口，无类型声明），在其基础上覆盖组件菜单显示名称
+// @ts-expect-error 语言包入口无类型声明
+import zhCnLocaleModule from '@form-create/designer/locale/zh-cn.js';
+import type { DesignerRule } from './form-schema';
+
+/**
+ * @form-create/designer 定制配置：
+ * - 左侧菜单仅暴露 Spec 约定的 9 类原子组件（含日期时间、下拉多选独立入口）与 3 类组合组件（分组、分栏、标签页）；
+ * - 自定义拖拽规则：日期时间（datePicker + type=datetime）、下拉多选（select + multiple）、分组（elCard 纯布局容器）；
+ * - 新拖入组件默认生成合法列名（小写字母开头，仅小写字母/数字/下划线）；
+ * - 右侧基础配置追加「默认值」输入（映射到规则 value）。
+ */
+
+let fieldSeq = 0;
+
+/** 生成合法的默认列名（符合 [a-z][a-z0-9_]*，且带前缀便于识别组件类型） */
+export function nextFieldName(prefix: string): string {
+  fieldSeq += 1;
+  return `${prefix}_${Date.now().toString(36)}${fieldSeq.toString(36)}`;
+}
+
+interface DesignerStaticApi {
+  addDragRule: (rule: unknown | unknown[]) => void;
+  makeOptionsRule: (t: (name: string) => string, to?: string, label?: string, value?: string) => DesignerRule;
+  makeTreeOptions: (pre: string, config: { label: string; value: string }, level?: number) => DesignerRule[];
+}
+
+const designerStatic = FcDesigner as unknown as DesignerStaticApi;
+
+function defaultOptions(): DesignerRule[] {
+  return designerStatic.makeTreeOptions('选项', { label: 'label', value: 'value' }, 1);
+}
+
+/** 自定义拖拽规则：日期时间（Element Plus datePicker，type=datetime） */
+const dateTimeDragRule = {
+  menu: 'atomic',
+  icon: 'icon-date',
+  label: '日期时间',
+  name: 'lcDateTime',
+  input: true,
+  event: ['change'],
+  rule() {
+    return {
+      type: 'datePicker',
+      field: nextFieldName('datetime'),
+      title: '日期时间',
+      info: '',
+      $required: false,
+      props: { type: 'datetime', format: 'YYYY-MM-DD HH:mm:ss', valueFormat: 'YYYY-MM-DD HH:mm:ss' },
+    };
+  },
+  props() {
+    return [
+      { type: 'input', field: 'placeholder', title: '占位提示' },
+      { type: 'switch', field: 'clearable', title: '可清空', value: true },
+    ];
+  },
+};
+
+/** 自定义拖拽规则：下拉多选（Element Plus select，multiple=true） */
+const multiSelectDragRule = {
+  menu: 'atomic',
+  icon: 'icon-select',
+  label: '下拉多选',
+  name: 'lcMultiSelect',
+  input: true,
+  event: ['change'],
+  rule() {
+    return {
+      type: 'select',
+      field: nextFieldName('multiselect'),
+      title: '下拉多选',
+      info: '',
+      $required: false,
+      props: { multiple: true },
+      options: defaultOptions(),
+    };
+  },
+  props(_rule: unknown, { t }: { t: (name: string) => string }) {
+    return [
+      designerStatic.makeOptionsRule(t, 'options'),
+      { type: 'input', field: 'placeholder', title: '占位提示' },
+    ];
+  },
+};
+
+/** 自定义拖拽规则：分组（elCard 纯布局容器，接受任意子组件） */
+const groupDragRule = {
+  menu: 'layout',
+  icon: 'icon-card',
+  label: '分组',
+  name: 'lcGroup',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '分组',
+      props: { header: '分组', shadow: 'never' },
+      style: { width: '100%' },
+      children: [],
+    };
+  },
+  props() {
+    return [{ type: 'input', field: 'header', title: '分组标题' }];
+  },
+};
+
+designerStatic.addDragRule([dateTimeDragRule, multiSelectDragRule, groupDragRule]);
+
+export interface DesignerMenuItem {
+  name: string;
+  label: string;
+  icon: string;
+}
+
+export interface DesignerMenuGroup {
+  name: string;
+  title: string;
+  list: DesignerMenuItem[];
+}
+
+/** 设计器左侧菜单：原子组件（10 个预设）与组合组件（3 个） */
+export const DESIGNER_MENU: DesignerMenuGroup[] = [
+  {
+    name: 'atomic',
+    title: '原子组件',
+    list: [
+      { name: 'input', label: '单行文本', icon: 'icon-input' },
+      { name: 'textarea', label: '多行文本', icon: 'icon-textarea' },
+      { name: 'inputNumber', label: '数字', icon: 'icon-number' },
+      { name: 'datePicker', label: '日期', icon: 'icon-date' },
+      { name: 'lcDateTime', label: '日期时间', icon: 'icon-date' },
+      { name: 'radio', label: '单选', icon: 'icon-radio' },
+      { name: 'checkbox', label: '多选', icon: 'icon-checkbox' },
+      { name: 'select', label: '下拉单选', icon: 'icon-select' },
+      { name: 'lcMultiSelect', label: '下拉多选', icon: 'icon-select' },
+      { name: 'switch', label: '开关', icon: 'icon-switch' },
+    ],
+  },
+  {
+    name: 'layout',
+    title: '组合组件',
+    list: [
+      { name: 'lcGroup', label: '分组', icon: 'icon-card' },
+      { name: 'fcRow', label: '分栏', icon: 'icon-row' },
+      { name: 'elTabs', label: '标签页', icon: 'icon-tab' },
+    ],
+  },
+];
+
+const zhCn = ((zhCnLocaleModule as { default?: Record<string, unknown> }).default ??
+  zhCnLocaleModule) as Record<string, unknown>;
+const zhCnCom = (zhCn.com ?? {}) as Record<string, Record<string, unknown>>;
+const zhCnMenu = (zhCn.menu ?? {}) as Record<string, unknown>;
+
+/** 在官方 zh-cn 语言包基础上覆盖组件菜单名称，使调色板文案与 GLOSSARY 一致 */
+export const DESIGNER_LOCALE: Record<string, unknown> = {
+  ...zhCn,
+  menu: {
+    ...zhCnMenu,
+    atomic: '原子组件',
+    layout: '组合组件',
+  },
+  com: {
+    ...zhCnCom,
+    input: { ...zhCnCom.input, name: '单行文本' },
+    textarea: { ...zhCnCom.textarea, name: '多行文本' },
+    inputNumber: { ...zhCnCom.inputNumber, name: '数字' },
+    datePicker: { ...zhCnCom.datePicker, name: '日期' },
+    radio: { ...zhCnCom.radio, name: '单选' },
+    checkbox: { ...zhCnCom.checkbox, name: '多选' },
+    select: { ...zhCnCom.select, name: '下拉单选' },
+    switch: { ...zhCnCom.switch, name: '开关' },
+    fcRow: { ...(zhCnCom.fcRow ?? {}), name: '分栏' },
+    elTabs: { ...(zhCnCom.elTabs ?? {}), name: '标签页' },
+  },
+};
+
+/** 新拖入组件的默认列名生成规则（按拖拽规则名） */
+export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) => void> = {
+  input: (rule) => {
+    rule.field = nextFieldName('text');
+  },
+  textarea: (rule) => {
+    rule.field = nextFieldName('textarea');
+  },
+  inputNumber: (rule) => {
+    rule.field = nextFieldName('number');
+  },
+  datePicker: (rule) => {
+    rule.field = nextFieldName('date');
+  },
+  lcDateTime: (rule) => {
+    rule.field = nextFieldName('datetime');
+  },
+  radio: (rule) => {
+    rule.field = nextFieldName('radio');
+  },
+  checkbox: (rule) => {
+    rule.field = nextFieldName('checkbox');
+  },
+  select: (rule) => {
+    rule.field = nextFieldName('select');
+  },
+  lcMultiSelect: (rule) => {
+    rule.field = nextFieldName('multiselect');
+  },
+  switch: (rule) => {
+    rule.field = nextFieldName('switch');
+  },
+};
+
+/** 设计器右侧「基础配置」追加的默认值输入（formCreateValue 映射到 rule.value） */
+export const DESIGNER_BASE_RULE = {
+  append: true,
+  rule: () => [
+    {
+      type: 'input',
+      field: 'formCreateValue',
+      title: '默认值',
+      props: { placeholder: '选填（多选用英文逗号分隔，开关填 true/false）' },
+    },
+  ],
+};
+
+export { FcDesigner };

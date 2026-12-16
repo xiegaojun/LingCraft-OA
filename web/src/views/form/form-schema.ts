@@ -1,0 +1,449 @@
+import type {
+  FieldDefaultValue,
+  FieldOption,
+  FormField,
+  FormFieldType,
+  FormItem,
+  FormLayoutNode,
+} from '@/types/api';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export type DesignerRule = Record<string, any>;
+
+export interface NormalizedFormSchema {
+  fields: FormField[];
+  layout: FormLayoutNode[];
+}
+
+export const FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
+  input: '单行文本',
+  textarea: '多行文本',
+  number: '数字',
+  date: '日期',
+  datetime: '日期时间',
+  radio: '单选',
+  checkbox: '多选',
+  select: '下拉单选',
+  multiSelect: '下拉多选',
+  switch: '开关',
+};
+
+export const OPTION_FIELD_TYPES: FormFieldType[] = ['radio', 'checkbox', 'select', 'multiSelect'];
+
+const ATOMIC_RULE_TYPES = new Set([
+  'input',
+  'textarea',
+  'inputNumber',
+  'datePicker',
+  'radio',
+  'checkbox',
+  'select',
+  'switch',
+]);
+
+const GROUP_RULE_TYPES = new Set(['elCard']);
+const GRID_RULE_TYPES = new Set(['fcRow', 'FcRow']);
+const TABS_RULE_TYPES = new Set(['elTabs']);
+const MAX_GRID_COLS = 6;
+
+function textOf(value: unknown): string {
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    if (typeof record['zh-cn'] === 'string') {
+      return record['zh-cn'].trim();
+    }
+    for (const entry of Object.values(record)) {
+      if (typeof entry === 'string' && entry.trim()) {
+        return entry.trim();
+      }
+    }
+  }
+  return '';
+}
+
+function isOptionType(type: FormFieldType): boolean {
+  return OPTION_FIELD_TYPES.includes(type);
+}
+
+function mapFieldType(rule: DesignerRule, label: string): FormFieldType {
+  const type = String(rule.type ?? '');
+  const props = (rule.props ?? {}) as Record<string, unknown>;
+  switch (type) {
+    case 'input': {
+      const inputType = props.type;
+      if (inputType === 'textarea') {
+        return 'textarea';
+      }
+      if (inputType === undefined || inputType === null || inputType === '' || inputType === 'text') {
+        return 'input';
+      }
+      throw new Error(`字段「${label}」的输入框类型仅支持单行文本或多行文本，当前为「${String(inputType)}」`);
+    }
+    case 'textarea':
+      return 'textarea';
+    case 'inputNumber':
+      return 'number';
+    case 'datePicker': {
+      const dateType = props.type;
+      if (dateType === undefined || dateType === null || dateType === '' || dateType === 'date') {
+        return 'date';
+      }
+      if (dateType === 'datetime') {
+        return 'datetime';
+      }
+      throw new Error(`字段「${label}」的日期类型仅支持「日期」或「日期时间」，当前为「${String(dateType)}」`);
+    }
+    case 'radio':
+      return 'radio';
+    case 'checkbox':
+      return 'checkbox';
+    case 'select':
+      return props.multiple === true ? 'multiSelect' : 'select';
+    case 'switch':
+      return 'switch';
+    default:
+      throw new Error(`不支持的组件类型「${type || '未知'}」`);
+  }
+}
+
+function normalizeRuleOptions(rule: DesignerRule): FieldOption[] {
+  const raw = rule.options;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const options: FieldOption[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const text = item.trim();
+      if (text) {
+        options.push({ label: text, value: text });
+      }
+      continue;
+    }
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const entry = item as Record<string, unknown>;
+    const label = textOf(entry.label);
+    const value = entry.value === undefined || entry.value === null ? '' : String(entry.value).trim();
+    if (!label && !value) {
+      continue;
+    }
+    options.push({ label, value });
+  }
+  return options;
+}
+
+function normalizeRuleDefaultValue(rule: DesignerRule, field: FormField): FieldDefaultValue {
+  const raw = rule.value;
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  const label = field.label || field.name;
+  switch (field.type) {
+    case 'switch': {
+      if (typeof raw === 'boolean') {
+        return raw;
+      }
+      if (typeof raw === 'string') {
+        const text = raw.trim().toLowerCase();
+        if (text === '') return null;
+        if (text === 'true' || text === '1') return true;
+        if (text === 'false' || text === '0') return false;
+      }
+      throw new Error(`字段「${label}」的默认值必须为 true 或 false`);
+    }
+    case 'number': {
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        return raw;
+      }
+      if (typeof raw === 'string') {
+        const text = raw.trim();
+        if (text === '') return null;
+        if (/^-?\d+(\.\d+)?$/.test(text)) {
+          return Number(text);
+        }
+      }
+      throw new Error(`字段「${label}」的默认值必须为数字`);
+    }
+    case 'checkbox':
+    case 'multiSelect': {
+      if (Array.isArray(raw)) {
+        return raw.map((item) => String(item).trim()).filter((item) => item !== '');
+      }
+      if (typeof raw === 'string') {
+        return raw
+          .split(/[,，]/)
+          .map((item) => item.trim())
+          .filter((item) => item !== '');
+      }
+      throw new Error(`字段「${label}」的默认值需为英文逗号分隔的选项值`);
+    }
+    default: {
+      if (typeof raw === 'number' || typeof raw === 'boolean') {
+        return String(raw);
+      }
+      if (typeof raw === 'string') {
+        return raw === '' ? null : raw;
+      }
+      throw new Error(`字段「${label}」的默认值格式不正确`);
+    }
+  }
+}
+
+function ruleToField(rule: DesignerRule, usedNames: Set<string>): FormField {
+  const props = (rule.props ?? {}) as Record<string, unknown>;
+  const rawName = typeof rule.field === 'string' ? rule.field.trim() : '';
+  const title = textOf(rule.title);
+  const type = mapFieldType(rule, title || rawName || String(rule.type ?? ''));
+  const label = title || FIELD_TYPE_LABELS[type];
+  if (!rawName) {
+    throw new Error(`组件「${label}」缺少列名`);
+  }
+  if (usedNames.has(rawName)) {
+    throw new Error(`列名「${rawName}」重复，请修改字段列名`);
+  }
+  usedNames.add(rawName);
+
+  const required =
+    Boolean(rule.$required) ||
+    (Array.isArray(rule.validate) && rule.validate.some((item: any) => item && item.required));
+
+  const field: FormField = {
+    name: rawName,
+    label,
+    type,
+    required,
+    defaultValue: null,
+    placeholder: typeof props.placeholder === 'string' ? props.placeholder : '',
+    options: isOptionType(type) ? normalizeRuleOptions(rule) : [],
+  };
+  field.defaultValue = normalizeRuleDefaultValue(rule, field);
+  return field;
+}
+
+function normalizeRuleNode(rule: unknown, fields: FormField[], usedNames: Set<string>): FormLayoutNode {
+  if (!rule || typeof rule !== 'object' || Array.isArray(rule)) {
+    throw new Error('设计器数据格式错误，应为组件对象');
+  }
+  const node = rule as DesignerRule;
+  const tag = typeof node._fc_drag_tag === 'string' ? node._fc_drag_tag : '';
+  const type = String(node.type ?? '');
+
+  if (GROUP_RULE_TYPES.has(type) || tag === 'lcGroup') {
+    const props = (node.props ?? {}) as Record<string, unknown>;
+    const title = textOf(props.header) || textOf(node.title);
+    return {
+      type: 'group',
+      title,
+      children: normalizeRuleNodes(node.children, fields, usedNames),
+    };
+  }
+
+  if (GRID_RULE_TYPES.has(type) || tag === 'fcRow') {
+    const rawChildren = Array.isArray(node.children) ? node.children : [];
+    const cols = rawChildren.filter(
+      (child: any) => child && typeof child === 'object' && (child.type === 'col' || child._fc_drag_tag === 'col'),
+    );
+    if (cols.length === 0) {
+      throw new Error('分栏组件至少需要包含一列字段');
+    }
+    if (cols.length > MAX_GRID_COLS) {
+      throw new Error(`分栏最多支持 ${MAX_GRID_COLS} 列`);
+    }
+    const cells = cols.map((col: DesignerRule) => normalizeRuleNodes(col.children, fields, usedNames));
+    return { type: 'grid', cols: cols.length, cells };
+  }
+
+  if (TABS_RULE_TYPES.has(type) || tag === 'elTabs') {
+    const rawChildren = Array.isArray(node.children) ? node.children : [];
+    const panes = rawChildren.filter(
+      (child: any) =>
+        child && typeof child === 'object' && (child.type === 'elTabPane' || child._fc_drag_tag === 'elTabPane'),
+    );
+    if (panes.length === 0) {
+      throw new Error('标签页至少需要一个标签');
+    }
+    const tabs = panes.map((pane: DesignerRule, index: number) => {
+      const props = (pane.props ?? {}) as Record<string, unknown>;
+      return {
+        label: textOf(props.label) || textOf(pane.title) || `标签${index + 1}`,
+        children: normalizeRuleNodes(pane.children, fields, usedNames),
+      };
+    });
+    return { type: 'tabs', tabs };
+  }
+
+  if (ATOMIC_RULE_TYPES.has(type)) {
+    const field = ruleToField(node, usedNames);
+    fields.push(field);
+    return { type: 'field', name: field.name };
+  }
+
+  throw new Error(`不支持的组件类型「${type || tag || '未知'}」`);
+}
+
+function normalizeRuleNodes(children: unknown, fields: FormField[], usedNames: Set<string>): FormLayoutNode[] {
+  if (!Array.isArray(children)) {
+    return [];
+  }
+  const nodes: FormLayoutNode[] = [];
+  for (const child of children) {
+    if (typeof child === 'string') {
+      continue;
+    }
+    nodes.push(normalizeRuleNode(child, fields, usedNames));
+  }
+  return nodes;
+}
+
+/**
+ * 设计器 JSON → 我方规范化字段元数据与布局（仅作为 schema 来源，后端还会再次校验并忽略未知属性）。
+ */
+export function normalizeDesignerRules(rules: unknown): NormalizedFormSchema {
+  if (!Array.isArray(rules)) {
+    throw new Error('设计器数据格式错误');
+  }
+  const fields: FormField[] = [];
+  const usedNames = new Set<string>();
+  const layout = normalizeRuleNodes(rules, fields, usedNames);
+  if (fields.length === 0) {
+    throw new Error('请至少拖入一个字段组件');
+  }
+  return { fields, layout };
+}
+
+function defaultToDesignerValue(field: FormField): string | undefined {
+  const value = field.defaultValue;
+  if (value === null || value === undefined) {
+    return undefined;
+  }
+  if (Array.isArray(value)) {
+    return value.join(',');
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'true' : 'false';
+  }
+  return String(value);
+}
+
+function fieldToRule(field: FormField): DesignerRule {
+  const base: DesignerRule = {
+    field: field.name,
+    title: field.label,
+    info: '',
+  };
+  if (field.required) {
+    base.$required = true;
+  }
+  const value = defaultToDesignerValue(field);
+  if (value !== undefined) {
+    base.value = value;
+  }
+  const props: Record<string, unknown> = {};
+  if (field.placeholder) {
+    props.placeholder = field.placeholder;
+  }
+  switch (field.type) {
+    case 'input':
+      return { ...base, type: 'input', _fc_drag_tag: 'input', props };
+    case 'textarea':
+      return { ...base, type: 'input', _fc_drag_tag: 'textarea', props: { ...props, type: 'textarea' } };
+    case 'number':
+      return { ...base, type: 'inputNumber', _fc_drag_tag: 'inputNumber', props };
+    case 'date':
+      return {
+        ...base,
+        type: 'datePicker',
+        _fc_drag_tag: 'datePicker',
+        props: { ...props, type: 'date', valueFormat: 'YYYY-MM-DD' },
+      };
+    case 'datetime':
+      return {
+        ...base,
+        type: 'datePicker',
+        _fc_drag_tag: 'datePicker',
+        props: { ...props, type: 'datetime', format: 'YYYY-MM-DD HH:mm:ss', valueFormat: 'YYYY-MM-DD HH:mm:ss' },
+      };
+    case 'radio':
+      return { ...base, type: 'radio', _fc_drag_tag: 'radio', props, options: field.options };
+    case 'checkbox':
+      return { ...base, type: 'checkbox', _fc_drag_tag: 'checkbox', props, options: field.options };
+    case 'select':
+      return { ...base, type: 'select', _fc_drag_tag: 'select', props, options: field.options };
+    case 'multiSelect':
+      return {
+        ...base,
+        type: 'select',
+        _fc_drag_tag: 'select',
+        props: { ...props, multiple: true },
+        options: field.options,
+      };
+    case 'switch':
+      return {
+        ...base,
+        type: 'switch',
+        _fc_drag_tag: 'switch',
+        props: { ...props, activeValue: true, inactiveValue: false },
+      };
+    default:
+      return { ...base, type: 'input', _fc_drag_tag: 'input', props };
+  }
+}
+
+function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): DesignerRule | null {
+  switch (node.type) {
+    case 'field': {
+      const field = fieldMap.get(node.name);
+      return field ? fieldToRule(field) : null;
+    }
+    case 'group':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcGroup',
+        title: node.title || '分组',
+        props: { header: node.title || '分组', shadow: 'never' },
+        style: { width: '100%' },
+        children: node.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+      };
+    case 'grid':
+      return {
+        type: 'fcRow',
+        _fc_drag_tag: 'fcRow',
+        props: {},
+        children: node.cells.map((cell) => ({
+          type: 'col',
+          _fc_drag_tag: 'col',
+          props: { span: Math.max(1, Math.floor(24 / node.cols)) },
+          children: cell.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+        })),
+      };
+    case 'tabs':
+      return {
+        type: 'elTabs',
+        _fc_drag_tag: 'elTabs',
+        style: { width: '100%' },
+        props: {},
+        children: node.tabs.map((tab) => ({
+          type: 'elTabPane',
+          _fc_drag_tag: 'elTabPane',
+          props: { label: tab.label },
+          children: tab.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+        })),
+      };
+    default:
+      return null;
+  }
+}
+
+/** 已保存表单的规范化 schema → 设计器规则（用于编辑时回填设计器） */
+export function buildDesignerRules(form: Pick<FormItem, 'fields' | 'layout'>): DesignerRule[] {
+  const fieldMap = new Map(form.fields.map((field) => [field.name, field]));
+  return form.layout.map((node) => nodeToRule(node, fieldMap)).filter((rule): rule is DesignerRule => Boolean(rule));
+}
