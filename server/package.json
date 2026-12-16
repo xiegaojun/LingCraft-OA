@@ -9,7 +9,7 @@
     "dev": "egg-bin dev",
     "start": "eggctl start --daemon --title=egg-server-lingcraft-oa",
     "stop": "eggctl stop --title=egg-server-lingcraft-oa",
-    "pretest": "tsc -b --clean",
+    "pretest": "tsc -b --clean && node scripts/clean-egg-cache.mjs",
     "test": "cross-env NODE_OPTIONS=\"--import @oxc-node/core/register\" vitest run",
     "typecheck": "tsc --noEmit",
     "build": "tsc",
