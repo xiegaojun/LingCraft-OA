@@ -1,0 +1,7 @@
+{
+  "name": "dept",
+  "type": "module",
+  "eggModule": {
+    "name": "dept"
+  }
+}
