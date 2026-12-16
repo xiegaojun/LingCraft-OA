@@ -22,10 +22,11 @@ export interface MenuPayload {
   icon: string;
   sort: number;
   contentType: MenuContentType;
+  /** 外链为 http(s) URL；表单为目标表单 id 的字符串 */
   target: string | null;
 }
 
-/** 新建菜单（本票仅支持外链内容类型） */
+/** 新建菜单（支持外链与表单内容类型） */
 export function createMenu(payload: MenuPayload): Promise<MenuItem> {
   return request<MenuItem>({
     url: '/menus',

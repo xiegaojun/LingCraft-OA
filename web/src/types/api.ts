@@ -27,6 +27,8 @@ export interface MenuItem {
   sort: number;
   contentType: MenuContentType;
   target: string | null;
+  /** 目标名称：表单类型菜单为目标表单名称，其余为 null */
+  targetName: string | null;
   code: string | null;
   isBuiltin: boolean;
 }
@@ -72,4 +74,72 @@ export interface UserItem {
   status: UserStatus;
   isBuiltin: boolean;
   isSuperAdmin: boolean;
+}
+
+/** 表单字段类型（原子组件 → 物理列类型映射见服务端规范化元数据） */
+export type FormFieldType =
+  | 'input'
+  | 'textarea'
+  | 'number'
+  | 'date'
+  | 'datetime'
+  | 'radio'
+  | 'checkbox'
+  | 'select'
+  | 'multiSelect'
+  | 'switch';
+
+export interface FieldOption {
+  label: string;
+  value: string;
+}
+
+export type FieldDefaultValue = string | number | boolean | string[] | null;
+
+/** 表单字段元数据（后端校验并规范化后的白名单属性） */
+export interface FormField {
+  name: string;
+  label: string;
+  type: FormFieldType;
+  required: boolean;
+  defaultValue: FieldDefaultValue;
+  placeholder: string;
+  options: FieldOption[];
+}
+
+/** 表单布局节点：字段引用或纯布局容器（分组 / 分栏 / 标签页） */
+export type FormLayoutNode =
+  | { type: 'field'; name: string }
+  | { type: 'group'; title: string; children: FormLayoutNode[] }
+  | { type: 'grid'; cols: number; cells: FormLayoutNode[][] }
+  | { type: 'tabs'; tabs: Array<{ label: string; children: FormLayoutNode[] }> };
+
+/** 表单（GLOSSARY: 一类业务数据的结构定义及其录入界面；一个表单拥有唯一一张业务数据表） */
+export interface FormItem {
+  id: number;
+  name: string;
+  tableName: string;
+  fields: FormField[];
+  layout: FormLayoutNode[];
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+/** 业务记录：字段值按列名返回，系统字段为驼峰命名 */
+export interface FormRecordItem {
+  id: number;
+  createdBy: number | null;
+  createdAt: string | null;
+  updatedBy: number | null;
+  updatedAt: string | null;
+  flowStatus: string;
+  flowInstanceId: number | null;
+  [field: string]: unknown;
+}
+
+export interface FormRecordPage {
+  list: FormRecordItem[];
+  total: number;
+  page: number;
+  pageSize: number;
 }

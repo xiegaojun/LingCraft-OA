@@ -11,6 +11,8 @@
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
+    "@form-create/designer": "3.6.0",
+    "@form-create/element-ui": "3.3.6",
     "axios": "^1.22.0",
     "element-plus": "^2.14.9",
     "pinia": "^4.1.0",

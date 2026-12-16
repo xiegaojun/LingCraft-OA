@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import { fetchForms } from '@/api/forms';
 import { ApiError } from '@/api/http';
 import { createMenu, deleteMenu, fetchMenus, updateMenu } from '@/api/menus';
 import { useDesktopStore } from '@/stores/desktop';
-import type { MenuContentType, MenuItem } from '@/types/api';
+import type { FormItem, MenuContentType, MenuItem } from '@/types/api';
 
 /** 应用管理（菜单管理）页面：在「应用管理」内置菜单的窗口中渲染 */
 defineProps<{
@@ -22,6 +23,7 @@ const CONTENT_TYPE_LABELS: Record<MenuContentType, string> = {
 const desktop = useDesktopStore();
 
 const menus = ref<MenuItem[]>([]);
+const forms = ref<FormItem[]>([]);
 const loading = ref(false);
 const loadError = ref('');
 const keyword = ref('');
@@ -49,9 +51,18 @@ async function load(): Promise<void> {
   }
 }
 
+async function loadForms(): Promise<void> {
+  try {
+    forms.value = await fetchForms();
+  } catch {
+    // 表单下拉数据加载失败不阻断菜单列表展示
+  }
+}
+
 /** 菜单增删改后刷新管理列表与桌面图标（桌面图标来自 /api/menus/mine） */
 async function refreshAll(): Promise<void> {
   await load();
+  await loadForms();
   try {
     await desktop.reloadMenus();
   } catch {
@@ -61,6 +72,7 @@ async function refreshAll(): Promise<void> {
 
 onMounted(() => {
   void load();
+  void loadForms();
 });
 
 // ---------- 新增 / 编辑 ----------
@@ -78,12 +90,14 @@ const form = reactive<{
   sort: number | null;
   contentType: MenuContentType;
   target: string;
+  formId: number | null;
 }>({
   name: '',
   icon: '',
   sort: 0,
   contentType: 'external',
   target: '',
+  formId: null,
 });
 
 const isBuiltinEditing = computed(() => dialogMode.value === 'edit' && Boolean(editing.value?.isBuiltin));
@@ -103,6 +117,8 @@ function openCreate(): void {
   form.sort = nextSort();
   form.contentType = 'external';
   form.target = '';
+  form.formId = null;
+  void loadForms();
   dialogVisible.value = true;
 }
 
@@ -114,7 +130,10 @@ function openEdit(menu: MenuItem): void {
   form.icon = menu.icon;
   form.sort = menu.sort;
   form.contentType = menu.contentType === 'builtin' ? 'external' : menu.contentType;
-  form.target = menu.target ?? '';
+  form.target = menu.contentType === 'form' ? '' : (menu.target ?? '');
+  const parsedFormId = menu.contentType === 'form' && menu.target ? Number(menu.target) : NaN;
+  form.formId = Number.isInteger(parsedFormId) && parsedFormId > 0 ? parsedFormId : null;
+  void loadForms();
   dialogVisible.value = true;
 }
 
@@ -127,9 +146,14 @@ async function handleSubmit(): Promise<void> {
     formError.value = '排序必须是整数';
     return;
   }
+  if (form.contentType === 'form' && form.formId === null) {
+    formError.value = '请选择目标表单';
+    return;
+  }
   const sort: number = form.sort;
   const name = form.name.trim();
   const icon = form.icon.trim();
+  const target = form.contentType === 'form' ? String(form.formId) : form.target.trim();
   saving.value = true;
   try {
     if (dialogMode.value === 'create') {
@@ -138,7 +162,7 @@ async function handleSubmit(): Promise<void> {
         icon,
         sort,
         contentType: form.contentType,
-        target: form.target.trim(),
+        target,
       });
       ElMessage.success('菜单已创建');
     } else if (editing.value) {
@@ -151,7 +175,7 @@ async function handleSubmit(): Promise<void> {
           icon,
           sort,
           contentType: form.contentType,
-          target: form.target.trim(),
+          target,
         });
       }
       ElMessage.success('菜单已保存');
@@ -237,7 +261,10 @@ function contentLabel(contentType: MenuContentType): string {
       </el-table-column>
       <el-table-column label="目标" min-width="160" show-overflow-tooltip>
         <template #default="{ row }">
-          <span v-if="row.target" class="menu-target-cell">{{ row.target }}</span>
+          <span v-if="row.contentType === 'form'" class="menu-target-cell">
+            表单：{{ row.targetName || `#${row.target}` }}
+          </span>
+          <span v-else-if="row.target" class="menu-target-cell">{{ row.target }}</span>
           <span v-else class="menu-target-empty">—</span>
         </template>
       </el-table-column>
@@ -308,12 +335,28 @@ function contentLabel(contentType: MenuContentType): string {
           <el-tag v-if="isBuiltinEditing" type="info">内置（不可修改）</el-tag>
           <el-select v-else v-model="form.contentType" class="dialog-select" data-testid="menu-form-content-type">
             <el-option label="外链" value="external" />
-            <el-option label="表单（待接入）" value="form" disabled />
+            <el-option label="表单" value="form" />
             <el-option label="视图（待接入）" value="view" disabled />
             <el-option label="看板（待接入）" value="dashboard" disabled />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="!isBuiltinEditing" label="目标地址" required>
+        <el-form-item v-if="!isBuiltinEditing && form.contentType === 'form'" label="目标表单" required>
+          <el-select
+            v-model="form.formId"
+            class="dialog-select"
+            placeholder="请选择目标表单"
+            filterable
+            data-testid="menu-form-target-form"
+          >
+            <el-option
+              v-for="formItem in forms"
+              :key="formItem.id"
+              :label="`${formItem.name}（${formItem.tableName}）`"
+              :value="formItem.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-else-if="!isBuiltinEditing" label="目标地址" required>
           <el-input
             v-model="form.target"
             placeholder="https://example.com/page"
@@ -321,7 +364,10 @@ function contentLabel(contentType: MenuContentType): string {
             data-testid="menu-form-target"
           />
         </el-form-item>
-        <p v-if="!isBuiltinEditing" class="dialog-hint">
+        <p v-if="!isBuiltinEditing && form.contentType === 'form'" class="dialog-hint">
+          表单菜单在窗口内打开该表单的录入页；保存后将自动生成默认按钮「提交审批」（权限码 menu:&lt;菜单ID&gt;:submit）。
+        </p>
+        <p v-else-if="!isBuiltinEditing" class="dialog-hint">
           目标地址须为 http(s) URL。外链在窗口内嵌入打开；目标站点拒绝嵌入或加载失败时回退到浏览器新标签页并提示。
         </p>
         <p v-else class="dialog-hint">内置菜单不可修改内容类型与目标，仅可修改名称、图标与排序。</p>

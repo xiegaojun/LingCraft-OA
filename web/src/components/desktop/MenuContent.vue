@@ -6,6 +6,8 @@ import MenuManageView from '@/views/menu/MenuManageView.vue';
 import ButtonManageView from '@/views/button/ButtonManageView.vue';
 import OrgManageView from '@/views/org/OrgManageView.vue';
 import UserManageView from '@/views/user/UserManageView.vue';
+import FormManageView from '@/views/form/FormManageView.vue';
+import FormRuntimeView from '@/views/form/FormRuntimeView.vue';
 
 /**
  * 窗口内容入口：按内置菜单 code 与内容类型渲染对应页面。
@@ -13,8 +15,10 @@ import UserManageView from '@/views/user/UserManageView.vue';
  * - 用户管理（user-manage）→ 用户管理页面
  * - 组织架构（org-manage）→ 组织架构（部门树）页面
  * - 按钮管理（button-manage）→ 按钮管理页面
+ * - 表单设计（form-design）→ 表单设计列表与设计器
  * - 外链（external）→ 窗口内 iframe，失败回退新标签页
- * - 表单 / 视图 / 看板及尚未实现的其余内置菜单 → 占位页面（随对应票接入）
+ * - 表单（form）→ 表单运行时窗口（新增录入；路由带 recordId 时为编辑）
+ * - 视图 / 看板及尚未实现的其余内置菜单 → 占位页面（随对应票接入）
  */
 defineProps<{
   menu: MenuItem;
@@ -26,6 +30,8 @@ defineProps<{
   <UserManageView v-else-if="menu.code === 'user-manage'" :menu="menu" />
   <OrgManageView v-else-if="menu.code === 'org-manage'" :menu="menu" />
   <ButtonManageView v-else-if="menu.code === 'button-manage'" :menu="menu" />
+  <FormManageView v-else-if="menu.code === 'form-design'" :menu="menu" />
+  <FormRuntimeView v-else-if="menu.contentType === 'form'" :menu="menu" />
   <ExternalLinkView v-else-if="menu.contentType === 'external'" :menu="menu" />
   <PlaceholderView v-else :menu="menu" />
 </template>
