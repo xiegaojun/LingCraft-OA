@@ -99,6 +99,17 @@ describe('启动引导：空库自动建表与种子（Seam A）', () => {
     expect([...sorts].sort((a, b) => a - b)).toEqual(sorts);
   });
 
+  test('空库启动自动创建 sys_button 表（按钮元数据表）', async () => {
+    const columns = await queryRows<{ column_name: string }>(
+      `SELECT COLUMN_NAME AS column_name
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_button'`,
+    );
+    expect(columns.map((column) => column.column_name.toLowerCase())).toEqual(
+      expect.arrayContaining(['id', 'menu_id', 'name', 'code', 'is_default', 'created_at', 'updated_at']),
+    );
+  });
+
   test('测试环境连接的是独立测试库 LingCraft-OA-test，而非开发库', async () => {
     expect(app.config.orm.database.toLowerCase()).toBe('lingcraft-oa-test');
     const [row] = await queryRows<{ db: string }>('SELECT DATABASE() AS db');

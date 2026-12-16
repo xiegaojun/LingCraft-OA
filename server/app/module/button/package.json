@@ -1,0 +1,7 @@
+{
+  "name": "button",
+  "type": "module",
+  "eggModule": {
+    "name": "button"
+  }
+}

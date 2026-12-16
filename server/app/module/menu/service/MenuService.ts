@@ -1,4 +1,6 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
+import { ApiError } from '../../../lib/api_response.ts';
+import { SysButton } from '../../button/model/SysButton.ts';
 import { SysMenu, type MenuContentType } from '../model/SysMenu.ts';
 
 export interface MenuItem {
@@ -12,18 +14,211 @@ export interface MenuItem {
   isBuiltin: boolean;
 }
 
+const NAME_MAX_LENGTH = 64;
+const ICON_MAX_LENGTH = 64;
+const TARGET_MAX_LENGTH = 512;
+const SORT_MIN = -2147483648;
+const SORT_MAX = 2147483647;
+
+/** 本票尚未接入的内容类型（随表单/视图/看板票接入） */
+const NOT_READY_CONTENT_TYPES: Record<string, string> = {
+  form: '表单',
+  view: '视图',
+  dashboard: '看板',
+};
+
+function requireObject(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new ApiError(400, '请求参数格式错误');
+  }
+  return input as Record<string, unknown>;
+}
+
+function parseMenuId(rawId: unknown): number {
+  const id = typeof rawId === 'number' ? rawId : Number(rawId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new ApiError(404, '菜单不存在');
+  }
+  return id;
+}
+
+function parseName(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new ApiError(400, '请输入菜单名称');
+  }
+  const name = value.trim();
+  if (name.length > NAME_MAX_LENGTH) {
+    throw new ApiError(400, `菜单名称不能超过 ${NAME_MAX_LENGTH} 个字符`);
+  }
+  return name;
+}
+
+function parseIcon(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new ApiError(400, '请输入菜单图标');
+  }
+  const icon = value.trim();
+  if (icon.length > ICON_MAX_LENGTH) {
+    throw new ApiError(400, `菜单图标不能超过 ${ICON_MAX_LENGTH} 个字符`);
+  }
+  return icon;
+}
+
+function parseSort(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < SORT_MIN || value > SORT_MAX) {
+    throw new ApiError(400, '排序必须是整数');
+  }
+  return value;
+}
+
+/** 新建/编辑菜单只接受外链类型；表单/视图/看板明确提示待接入 */
+function parseCreatableContentType(value: unknown): 'external' {
+  if (value === 'external') {
+    return 'external';
+  }
+  if (value === 'builtin') {
+    throw new ApiError(400, '内置内容类型不可创建');
+  }
+  if (typeof value === 'string' && NOT_READY_CONTENT_TYPES[value]) {
+    throw new ApiError(400, `「${NOT_READY_CONTENT_TYPES[value]}」内容类型待接入，本版本仅支持外链`);
+  }
+  throw new ApiError(400, '不支持的内容类型');
+}
+
+/** 外链目标校验：必填且必须是合法的 http(s) URL */
+function parseTarget(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new ApiError(400, '外链菜单必须填写目标地址');
+  }
+  const target = value.trim();
+  if (target.length > TARGET_MAX_LENGTH) {
+    throw new ApiError(400, `外链目标地址不能超过 ${TARGET_MAX_LENGTH} 个字符`);
+  }
+  let url: URL;
+  try {
+    url = new URL(target);
+  } catch {
+    throw new ApiError(400, '外链目标必须是合法的 http(s) URL');
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) {
+    throw new ApiError(400, '外链目标必须是合法的 http(s) URL');
+  }
+  return target;
+}
+
 @SingletonProto({ accessLevel: AccessLevel.PUBLIC })
 export class MenuService {
   @Inject()
   private readonly SysMenu: typeof SysMenu;
 
   /**
+   * 全部菜单（菜单管理列表），按菜单排序值升序（同值按 id 升序）。
+   * 目前所有登录用户均可管理菜单；权限校验在角色管理票（#6）接入。
+   */
+  async listAllMenus(): Promise<MenuItem[]> {
+    const menus = await this.SysMenu.find().order('sort', 'asc').order('id', 'asc');
+    return menus.map((menu) => this.toMenuItem(menu));
+  }
+
+  /**
    * 当前用户可见的菜单，按菜单排序值升序（同值按 id 升序）。
    * 目前返回全部菜单；角色菜单权限过滤在角色管理票（#6）接入。
    */
   async listVisibleMenus(): Promise<MenuItem[]> {
-    const menus = await this.SysMenu.find().order('sort', 'asc').order('id', 'asc');
-    return menus.map((menu) => this.toMenuItem(menu));
+    return this.listAllMenus();
+  }
+
+  /** 新建菜单（本票仅支持外链类型） */
+  async createMenu(input: unknown): Promise<MenuItem> {
+    const payload = requireObject(input);
+    const name = parseName(payload.name);
+    const icon = parseIcon(payload.icon);
+    const sort = parseSort(payload.sort);
+    const contentType = parseCreatableContentType(payload.contentType);
+    const target = parseTarget(payload.target);
+
+    const menu = await this.SysMenu.create({
+      name,
+      icon,
+      sort,
+      contentType,
+      target,
+      code: null,
+      isBuiltin: false,
+    });
+    return this.toMenuItem(menu);
+  }
+
+  /**
+   * 编辑菜单：名称/图标/排序对全部菜单可改；
+   * 内置菜单（builtin）不可修改内容类型与目标；业务菜单目前仅支持外链，目标须为合法 http(s) URL。
+   */
+  async updateMenu(rawId: unknown, input: unknown): Promise<MenuItem> {
+    const id = parseMenuId(rawId);
+    const menu = await this.SysMenu.findOne({ id });
+    if (!menu) {
+      throw new ApiError(404, '菜单不存在');
+    }
+    const payload = requireObject(input);
+    const changes: { name?: string; icon?: string; sort?: number; contentType?: MenuContentType; target?: string | null } =
+      {};
+
+    if ('name' in payload) {
+      changes.name = parseName(payload.name);
+    }
+    if ('icon' in payload) {
+      changes.icon = parseIcon(payload.icon);
+    }
+    if ('sort' in payload) {
+      changes.sort = parseSort(payload.sort);
+    }
+
+    if (menu.isBuiltin) {
+      if ('contentType' in payload && payload.contentType !== 'builtin') {
+        throw new ApiError(400, '内置菜单不可修改内容类型');
+      }
+      if ('target' in payload && payload.target !== null && payload.target !== undefined) {
+        throw new ApiError(400, '内置菜单不可修改目标');
+      }
+    } else {
+      if ('contentType' in payload) {
+        changes.contentType = parseCreatableContentType(payload.contentType);
+      }
+      if ('target' in payload) {
+        changes.target = parseTarget(payload.target);
+      }
+      // 业务菜单本票全部为外链类型，编辑时目标必须保持为合法 URL
+      if (changes.contentType === 'external' && !('target' in payload)) {
+        parseTarget(menu.target);
+      }
+    }
+
+    if (Object.keys(changes).length > 0) {
+      await this.SysMenu.update({ id: menu.id }, changes);
+    }
+    const updated = await this.SysMenu.findOne({ id: menu.id });
+    if (!updated) {
+      throw new ApiError(404, '菜单不存在');
+    }
+    return this.toMenuItem(updated);
+  }
+
+  /**
+   * 删除菜单：内置菜单不可删除；删除业务菜单时级联清理其按钮
+   * （角色菜单/按钮授权关系在角色管理票 #6 接入后需在此一并清理；
+   * 被引用的表单/视图/看板定义不删除，相关定义随对应票接入）。
+   */
+  async deleteMenu(rawId: unknown): Promise<void> {
+    const id = parseMenuId(rawId);
+    const menu = await this.SysMenu.findOne({ id });
+    if (!menu) {
+      throw new ApiError(404, '菜单不存在');
+    }
+    if (menu.isBuiltin) {
+      throw new ApiError(400, '内置菜单不可删除');
+    }
+    await SysButton.remove({ menuId: id }, true);
+    await menu.remove(true);
   }
 
   private toMenuItem(menu: SysMenu): MenuItem {
