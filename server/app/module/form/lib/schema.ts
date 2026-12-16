@@ -100,6 +100,8 @@ export interface FormField {
   defaultValue: FieldDefaultValue;
   placeholder: string;
   options: FieldOption[];
+  /** 隐藏/停用：运行时不显示、不接受输入，但保留物理列与历史数据（不删除列） */
+  hidden: boolean;
 }
 
 /** 规范化后的布局节点（纯布局容器：分组 / 分栏 / 标签页 + 字段引用） */
@@ -247,6 +249,7 @@ function normalizeField(raw: unknown, position: number): FormField {
     defaultValue: null,
     placeholder,
     options,
+    hidden: input.hidden === true,
   };
 
   if (input.defaultValue !== undefined && input.defaultValue !== null) {

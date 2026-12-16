@@ -415,4 +415,144 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     // 页面刷新后的登录令牌键保持不变（供后续扩展测试复用）
     expect(await page.evaluate((key) => Boolean(localStorage.getItem(key)), API_TOKEN_KEY)).toBe(true);
   });
+
+  test('编辑已保存表单：新增字段、改类型（风险确认）与隐藏停用，运行时显示新字段且不显示隐藏字段', async ({
+    page,
+    request,
+  }) => {
+    // 夹具：通过 API 准备表单、旧记录与表单菜单
+    const token = await adminToken(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '演进测试单',
+      tableName: 'e2e_form_evolution',
+      fields: [
+        { name: 'title', label: '标题', type: 'input', required: true },
+        { name: 'amount', label: '金额', type: 'number' },
+        { name: 'note', label: '备注', type: 'input' },
+      ],
+    })) as { id: number; tableName: string };
+    const oldRecord = (await apiPost(request, token, `/api/forms/${form.id}/records`, {
+      title: '旧记录',
+      amount: 120,
+      note: '旧备注',
+    })) as { id: number };
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '演进测试',
+      icon: '🧪',
+      sort: 15,
+      contentType: 'form',
+      target: String(form.id),
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+
+    // ---------- 1. 表单设计：编辑已保存表单（字段演进面板） ----------
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const designWin = windowFor(page, 'form-design');
+    await expect(designWin.getByTestId('form-manage-page')).toBeVisible();
+    await designWin.getByTestId('window-maximize').click();
+    const row = designWin
+      .getByTestId('form-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '演进测试单' });
+    await expect(row).toHaveCount(1);
+    await row.getByTestId('form-edit-btn').click();
+    const designer = designWin.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+    const evolution = designer.getByTestId('designer-evolution');
+    await expect(evolution).toBeVisible();
+    await expect(evolution.getByTestId('evolution-row-title')).toContainText('标题');
+    await expect(evolution.getByTestId('evolution-row-amount')).toContainText('金额');
+    await expect(evolution.getByTestId('evolution-row-note')).toContainText('备注');
+
+    // 改类型：金额 数字 → 单行文本（保存前需确认数据转换风险）
+    await pickSelectOption(page, 'evolution-type-amount', '单行文本');
+    // 隐藏/停用：备注
+    await evolution.getByTestId('evolution-hidden-note').click();
+    await expect(evolution.getByTestId('evolution-hidden-note')).toHaveClass(/is-checked/);
+
+    // 新增字段：拖入单行文本并设置列名/中文标签
+    await dragPaletteItem(page, designer, '单行文本');
+    await fillRight(designer, '字段 ID', 'extra_note');
+    await fillRight(designer, '字段名称', '补充说明');
+
+    // 保存 → 弹出修改字段类型风险确认
+    await designer.getByTestId('designer-save').click();
+    const confirmBox = page.locator('.el-message-box');
+    await expect(confirmBox).toBeVisible();
+    await expect(confirmBox).toContainText('修改字段类型');
+    await expect(confirmBox).toContainText('数据转换风险');
+    await expect(confirmBox).toContainText('金额（数字 → 单行文本）');
+    await confirmBox.getByRole('button', { name: '继续保存' }).click();
+
+    // 回到列表：字段数变为 4
+    await expect(designWin.getByTestId('form-table')).toBeVisible();
+    const savedRow = designWin
+      .getByTestId('form-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '演进测试单' });
+    await expect(savedRow).toContainText('4');
+
+    // 后端已受控演进：新列 extra_note、amount 改类型、note 隐藏；旧记录按新类型读回且历史数据保留
+    const updatedForm = (await apiGet(request, token, `/api/forms/${form.id}`)) as {
+      fields: Array<{ name: string; type: string; hidden: boolean }>;
+    };
+    expect(updatedForm.fields.map((field) => `${field.name}:${field.type}:${field.hidden}`)).toEqual([
+      'title:input:false',
+      'amount:input:false',
+      'note:input:true',
+      'extra_note:input:false',
+    ]);
+    const oldRecordAfter = (await apiGet(
+      request,
+      token,
+      `/api/forms/${form.id}/records/${oldRecord.id}`,
+    )) as Record<string, unknown>;
+    expect(oldRecordAfter).toMatchObject({
+      title: '旧记录',
+      amount: '120.0000',
+      note: '旧备注',
+      extra_note: null,
+    });
+
+    await designWin.getByTestId('window-close').click();
+    await expect(page.getByTestId('window')).toHaveCount(0);
+
+    // ---------- 2. 运行时：新字段显示，隐藏字段不显示且不接受输入 ----------
+    const menuIcon = page.locator(`.desktop-icon[data-menu-id="${menu.id}"]`);
+    await expect(menuIcon).toBeVisible();
+    await menuIcon.dblclick();
+    const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
+    await runtimeWin.getByTestId('window-maximize').click();
+    await expect(runtimeWin.getByTestId('runtime-item-title')).toBeVisible();
+    await expect(runtimeWin.getByTestId('runtime-item-extra_note')).toBeVisible();
+    await expect(runtimeWin.getByTestId('runtime-item-amount')).toBeVisible();
+    await expect(runtimeWin.getByTestId('runtime-item-note')).toHaveCount(0);
+    await expect(runtimeWin.getByTestId('form-runtime-form')).not.toContainText('备注');
+
+    // 录入保存：新字段可写入；隐藏字段不随提交写入（新记录该列为空），不阻塞保存
+    await runtimeWin.getByTestId('runtime-field-title').fill('新记录');
+    await runtimeWin.getByTestId('runtime-field-extra_note').fill('补充内容');
+    await runtimeWin.getByTestId('runtime-field-amount').fill('88.8');
+    await runtimeWin.getByTestId('runtime-submit').click();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+
+    interface RecordPage {
+      list: Array<Record<string, unknown>>;
+      total: number;
+    }
+    const records = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as RecordPage;
+    expect(records.total).toBe(2);
+    const newest = records.list.find((record) => record.title === '新记录');
+    expect(newest).toMatchObject({ title: '新记录', amount: '88.8', note: null, extra_note: '补充内容' });
+
+    // 旧记录的隐藏字段历史数据仍在
+    const oldRecordFinal = (await apiGet(
+      request,
+      token,
+      `/api/forms/${form.id}/records/${oldRecord.id}`,
+    )) as Record<string, unknown>;
+    expect(oldRecordFinal.note).toBe('旧备注');
+  });
 });

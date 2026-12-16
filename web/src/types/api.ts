@@ -105,6 +105,8 @@ export interface FormField {
   defaultValue: FieldDefaultValue;
   placeholder: string;
   options: FieldOption[];
+  /** 隐藏/停用：运行时不显示、不接受输入，物理列与历史数据保留 */
+  hidden: boolean;
 }
 
 /** 表单布局节点：字段引用或纯布局容器（分组 / 分栏 / 标签页） */

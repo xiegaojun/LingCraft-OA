@@ -32,18 +32,21 @@ const formId = computed(() => {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 });
 
+/** 可见字段（排除隐藏/停用字段）：运行时不显示、不接受输入；历史数据仍保留在后端 */
+const visibleFields = computed<FormField[]>(() => (form.value?.fields ?? []).filter((field) => !field.hidden));
+
 const fieldMap = computed<Record<string, FormField>>(() => {
   const map: Record<string, FormField> = {};
-  for (const field of form.value?.fields ?? []) {
+  for (const field of visibleFields.value) {
     map[field.name] = field;
   }
   return map;
 });
 
-/** 必填校验规则（前端提示；最终以后端应用层校验为准） */
+/** 必填校验规则（前端提示；最终以后端应用层校验为准；隐藏字段不参与校验） */
 const formRules = computed<Record<string, Array<Record<string, unknown>>>>(() => {
   const rules: Record<string, Array<Record<string, unknown>>> = {};
-  for (const field of form.value?.fields ?? []) {
+  for (const field of visibleFields.value) {
     if (!field.required) continue;
     const optionLike = ['radio', 'checkbox', 'select', 'multiSelect', 'date', 'datetime'].includes(field.type);
     rules[field.name] = [
@@ -87,10 +90,10 @@ function defaultToInputValue(field: FormField): unknown {
   return value;
 }
 
-/** 重置表单：新增模式回到字段默认值；编辑模式重新从记录填充 */
+/** 重置表单：新增模式回到字段默认值；编辑模式重新从记录填充（仅可见字段） */
 function resetValues(): void {
   if (!form.value) return;
-  for (const field of form.value.fields) {
+  for (const field of visibleFields.value) {
     values[field.name] = defaultToInputValue(field);
   }
   savedTip.value = '';
@@ -98,7 +101,7 @@ function resetValues(): void {
 
 function fillFromRecord(record: Record<string, unknown>): void {
   if (!form.value) return;
-  for (const field of form.value.fields) {
+  for (const field of visibleFields.value) {
     const raw = record[field.name];
     if (field.type === 'switch') {
       values[field.name] = raw === true;
@@ -148,7 +151,7 @@ onMounted(() => {
 
 function buildPayload(): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
-  for (const field of form.value?.fields ?? []) {
+  for (const field of visibleFields.value) {
     const raw = values[field.name];
     if (field.type === 'checkbox' || field.type === 'multiSelect') {
       payload[field.name] = Array.isArray(raw) ? raw : [];

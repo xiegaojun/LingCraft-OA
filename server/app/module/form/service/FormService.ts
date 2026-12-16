@@ -2,6 +2,7 @@ import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import {
   DEFAULT_TABLE_PREFIX,
+  FIELD_COLUMN_TYPES,
   buildCreateTableSql,
   defaultLayout,
   normalizeFields,
@@ -9,6 +10,7 @@ import {
   parseFormId,
   parseFormName,
   parseTableName,
+  quoteIdentifier,
   requireObject,
   type FormField,
   type FormLayoutNode,
@@ -122,8 +124,9 @@ export class FormService {
   }
 
   /**
-   * 编辑表单：可修改名称、布局与字段属性（标签/必填/默认值/占位提示/选项）；
-   * 表名不可修改；新增/删除字段或修改字段类型属于 #9 字段演进，本票拒绝。
+   * 编辑表单（受控演进，ADR-0002）：可修改名称、布局与字段属性，新增字段（ADD COLUMN）、
+   * 修改字段类型（MODIFY COLUMN）、隐藏/停用字段；不允许删除字段列（只能隐藏/停用），表名不可修改。
+   * 先执行物理表变更，成功后才落库字段元数据；失败则字段定义与物理列保持原状。
    */
   async updateForm(rawId: unknown, input: unknown): Promise<FormItem> {
     const form = await this.getActiveForm(rawId);
@@ -141,10 +144,12 @@ export class FormService {
 
     const existingFields = this.readFields(form);
     let fields = existingFields;
+    let fieldsChanged = false;
     if ('fields' in payload) {
       const normalized = normalizeFields(payload.fields);
-      this.assertFieldsUnchanged(existingFields, normalized);
+      this.assertNoFieldRemoved(existingFields, normalized);
       fields = normalized;
+      fieldsChanged = true;
       changes.fields = normalized;
     }
 
@@ -153,6 +158,14 @@ export class FormService {
         payload.layout === undefined || payload.layout === null
           ? defaultLayout(fields)
           : normalizeLayout(payload.layout, fields);
+    } else if (fieldsChanged) {
+      // 未显式提供布局时，既有布局必须仍完整引用全部字段（新增字段须同步调整布局）
+      normalizeLayout(this.readLayout(form), fields);
+    }
+
+    // 受控 DDL：先改物理表，成功后才更新元数据（失败时元数据保持原状）
+    if (fieldsChanged) {
+      await this.applyFieldEvolutionDdl(form.tableName, existingFields, fields);
     }
 
     if (Object.keys(changes).length > 0) {
@@ -192,17 +205,22 @@ export class FormService {
   private readFields(form: FormDef): FormField[] {
     const raw = form.fields as unknown;
     if (Array.isArray(raw)) {
-      return raw as FormField[];
+      return this.normalizeStoredFields(raw);
     }
     if (typeof raw === 'string') {
       try {
         const parsed = JSON.parse(raw) as unknown;
-        return Array.isArray(parsed) ? (parsed as FormField[]) : [];
+        return Array.isArray(parsed) ? this.normalizeStoredFields(parsed) : [];
       } catch {
         return [];
       }
     }
     return [];
+  }
+
+  /** 兼容 #9 之前保存的字段元数据：缺失 hidden 时视为未隐藏 */
+  private normalizeStoredFields(fields: unknown[]): FormField[] {
+    return (fields as FormField[]).map((field) => ({ ...field, hidden: field.hidden === true }));
   }
 
   private readLayout(form: FormDef): FormLayoutNode[] {
@@ -221,23 +239,73 @@ export class FormService {
     return [];
   }
 
-  /** 同一表单内字段集合与类型必须保持不变（字段演进在 #9 接入） */
-  private assertFieldsUnchanged(existing: FormField[], next: FormField[]): void {
-    if (existing.length !== next.length) {
-      throw new ApiError(
-        400,
-        '字段新增、删除或修改类型将在后续版本支持，当前仅可修改字段的标签、必填、默认值、占位提示与选项',
-      );
-    }
-    const existingTypes = new Map(existing.map((field) => [field.name, field.type]));
-    for (const field of next) {
-      if (existingTypes.get(field.name) !== field.type) {
-        throw new ApiError(
-          400,
-          '字段新增、删除或修改类型将在后续版本支持，当前仅可修改字段的标签、必填、默认值、占位提示与选项',
-        );
+  /** 不允许删除字段列：既有字段必须全部保留（只能隐藏/停用） */
+  private assertNoFieldRemoved(existing: FormField[], next: FormField[]): void {
+    const nextNames = new Set(next.map((field) => field.name));
+    for (const field of existing) {
+      if (!nextNames.has(field.name)) {
+        throw new ApiError(400, `字段「${field.label}」不可删除，只能隐藏/停用`);
       }
     }
+  }
+
+  /**
+   * 受控 DDL 演进（ADR-0002）：修改字段类型 MODIFY COLUMN、新增字段 ADD COLUMN（均为可空列）。
+   * 所有变更合并为单条 ALTER TABLE（MySQL 8+ 原子 DDL：任一步失败则整条回滚，物理列保持原状）；
+   * 不提供 DROP COLUMN 能力。
+   */
+  private async applyFieldEvolutionDdl(
+    tableName: string,
+    existing: FormField[],
+    next: FormField[],
+  ): Promise<void> {
+    const existingByName = new Map(existing.map((field) => [field.name, field]));
+    const modified: FormField[] = [];
+    const added: FormField[] = [];
+    for (const field of next) {
+      const previous = existingByName.get(field.name);
+      if (!previous) {
+        added.push(field);
+        continue;
+      }
+      if (FIELD_COLUMN_TYPES[previous.type] !== FIELD_COLUMN_TYPES[field.type]) {
+        modified.push(field);
+      }
+    }
+    if (modified.length === 0 && added.length === 0) {
+      return;
+    }
+    const clauses = [
+      ...modified.map(
+        (field) => `MODIFY COLUMN ${quoteIdentifier(field.name)} ${FIELD_COLUMN_TYPES[field.type]} NULL`,
+      ),
+      ...added.map(
+        (field) => `ADD COLUMN ${quoteIdentifier(field.name)} ${FIELD_COLUMN_TYPES[field.type]} NULL`,
+      ),
+    ];
+    try {
+      await this.FormDef.query(`ALTER TABLE ${quoteIdentifier(tableName)} ${clauses.join(', ')}`);
+    } catch (error) {
+      // 原子 DDL 失败：物理列未变，且元数据尚未落库，字段类型与表单定义保持原状
+      throw new ApiError(400, this.buildFieldEvolutionErrorMessage(error, modified, added));
+    }
+  }
+
+  /** 将 MySQL DDL 失败详情转为明确的字段级中文错误（尽量指明字段标签） */
+  private buildFieldEvolutionErrorMessage(error: unknown, modified: FormField[], added: FormField[]): string {
+    const detail = error instanceof Error ? error.message : String(error);
+    const matchedName = /column '([^']+)'/i.exec(detail)?.[1] ?? '';
+    const candidates = [...modified, ...added];
+    const matched = matchedName ? candidates.find((field) => field.name === matchedName) : undefined;
+    const target = matched ?? (modified.length === 1 ? modified[0] : undefined);
+    if (target) {
+      const action = modified.includes(target) ? '类型转换失败' : '新增失败';
+      return `字段「${target.label}」${action}：${detail}`;
+    }
+    if (added.length === 1 && modified.length === 0) {
+      return `字段「${added[0].label}」新增失败：${detail}`;
+    }
+    return `字段演进失败：${detail}`;
   }
 
   /** 表名唯一性：不得与任何表单定义（含已软删）或数据库中已有物理表重名 */
