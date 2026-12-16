@@ -25,6 +25,16 @@ export class SysUser extends Bone {
   @Attribute(DataTypes.STRING(64), { allowNull: false })
   declare name: string;
 
+  /** 主部门（sys_dept.id）；可为空（尚未分配部门） */
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare deptId: bigint | null;
+
+  @Attribute(DataTypes.STRING(32), { allowNull: true })
+  declare phone: string | null;
+
+  @Attribute(DataTypes.STRING(128), { allowNull: true })
+  declare email: string | null;
+
   @Attribute(DataTypes.STRING(255), { allowNull: false })
   declare passwordHash: string;
 

@@ -6,13 +6,16 @@ import {
   DEFAULT_ADMIN_USERNAME,
   SysUser,
 } from './app/module/auth/model/SysUser.ts';
+import { DEFAULT_DEPT_NAME, SysDept } from './app/module/dept/model/SysDept.ts';
 import { BUILTIN_MENUS, SysMenu } from './app/module/menu/model/SysMenu.ts';
 
 /**
  * 应用启动钩子：
- * 1. 自动创建缺失的元数据表（Leoric realm.sync，仅创建不存在的表，不改动已有表）；
- * 2. 空库（sys_user 无任何记录）时种子内置超级管理员 admin/123456（bcryptjs 哈希），重复启动不重复种子；
- * 3. 按内置 code 幂等补齐 11 个内置菜单：缺失才创建，已存在的不覆盖（保留管理员对名称/图标/排序的修改），
+ * 1. 兼容旧库：若 sys_user 表已存在但缺少后续版本新增的列（dept_id/phone/email），先幂等补齐；
+ * 2. 自动创建缺失的元数据表（Leoric realm.sync，仅创建不存在的表）；
+ * 3. 空库（sys_user 无任何记录）时种子内置超级管理员 admin/123456（bcryptjs 哈希），重复启动不重复种子；
+ * 4. 空库（sys_dept 无任何记录）时种子默认部门「总部」；admin 未分配部门时归属「总部」；
+ * 5. 按内置 code 幂等补齐 11 个内置菜单：缺失才创建，已存在的不覆盖（保留管理员对名称/图标/排序的修改），
  *    重复启动不重复种子。
  */
 export default class AppBootHook implements ILifecycleBoot {
@@ -25,8 +28,43 @@ export default class AppBootHook implements ILifecycleBoot {
   async willReady(): Promise<void> {
     // orm-plugin 已在 didLoad 阶段完成模型注册与连接
     const realm = this.app.leoricRegister.getOrCreateRealm(undefined);
+    await this.ensureLegacyUserColumns(realm);
     await realm.sync();
 
+    await this.seedAdminUser();
+    await this.seedDefaultDept();
+    await this.seedBuiltinMenus();
+  }
+
+  /**
+   * 旧开发库的 sys_user 由早期版本创建，realm.sync 不会改动已存在的表；
+   * 这里幂等补齐新增列，避免旧库启动后用户查询/写入缺失字段。
+   */
+  private async ensureLegacyUserColumns(realm: {
+    query: (sql: string) => Promise<unknown>;
+  }): Promise<void> {
+    const result = (await realm.query(
+      `SELECT COLUMN_NAME AS column_name
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_user'`,
+    )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+    const rows = Array.isArray(result) ? result : (result?.rows ?? []);
+    if (rows.length === 0) {
+      // 空库：sys_user 尚不存在，稍后由 realm.sync 按模型完整建表
+      return;
+    }
+    const existing = new Set(rows.map((row) => String(Object.values(row)[0]).toLowerCase()));
+    const additions: string[] = [];
+    if (!existing.has('dept_id')) additions.push('ADD COLUMN `dept_id` BIGINT NULL');
+    if (!existing.has('phone')) additions.push('ADD COLUMN `phone` VARCHAR(32) NULL');
+    if (!existing.has('email')) additions.push('ADD COLUMN `email` VARCHAR(128) NULL');
+    if (additions.length > 0) {
+      await realm.query(`ALTER TABLE \`sys_user\` ${additions.join(', ')}`);
+      this.app.logger.info('[bootstrap] added missing sys_user column(s): %s', additions.join(', '));
+    }
+  }
+
+  private async seedAdminUser(): Promise<void> {
     const userCount = await SysUser.count();
     if (userCount === 0) {
       await SysUser.create({
@@ -38,8 +76,28 @@ export default class AppBootHook implements ILifecycleBoot {
       });
       this.app.logger.info('[bootstrap] seeded built-in super admin "%s"', DEFAULT_ADMIN_USERNAME);
     }
+  }
 
-    await this.seedBuiltinMenus();
+  /** 种子默认部门「总部」（仅 sys_dept 为空时），并让尚未分配部门的 admin 归属「总部」 */
+  private async seedDefaultDept(): Promise<void> {
+    const depts = await SysDept.find();
+    let root = depts.find((dept) => dept.name === DEFAULT_DEPT_NAME && (dept.parentId ?? null) === null);
+    if (depts.length === 0) {
+      root = await SysDept.create({
+        name: DEFAULT_DEPT_NAME,
+        parentId: null,
+        sort: 10,
+        leaderId: null,
+      });
+      this.app.logger.info('[bootstrap] seeded default department "%s"', DEFAULT_DEPT_NAME);
+    }
+    const admin = await SysUser.findOne({ username: DEFAULT_ADMIN_USERNAME });
+    if (admin && (admin.deptId === null || admin.deptId === undefined)) {
+      const target = root ?? (await SysDept.find()).find((dept) => dept.name === DEFAULT_DEPT_NAME);
+      if (target) {
+        await SysUser.update({ id: admin.id }, { deptId: Number(target.id) });
+      }
+    }
   }
 
   private async seedBuiltinMenus(): Promise<void> {

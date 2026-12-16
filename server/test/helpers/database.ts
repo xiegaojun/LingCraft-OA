@@ -118,3 +118,21 @@ export async function insertUser(input: InsertUserInput): Promise<number> {
 export async function deleteNonBuiltinUsers(): Promise<void> {
   await executeSql('DELETE FROM sys_user WHERE is_builtin = 0');
 }
+
+/**
+ * 清理组织夹具：删除非内置用户与测试期间创建的部门，恢复种子「总部」为根部门，
+ * 并让内置超管 admin 始终归属「总部」。
+ */
+export async function resetOrgFixtures(): Promise<void> {
+  await executeSql('DELETE FROM sys_user WHERE is_builtin = 0');
+  await executeSql('UPDATE sys_dept SET leader_id = NULL');
+  await executeSql('DELETE FROM sys_dept WHERE name <> ?', ['总部']);
+  const roots = await queryRows<{ id: number }>('SELECT id FROM sys_dept WHERE name = ? ORDER BY id ASC LIMIT 1', [
+    '总部',
+  ]);
+  if (roots.length > 0) {
+    const rootId = Number(roots[0].id);
+    await executeSql('UPDATE sys_dept SET parent_id = NULL, sort = 10, leader_id = NULL WHERE id = ?', [rootId]);
+    await executeSql('UPDATE sys_user SET dept_id = ? WHERE username = ?', [rootId, 'admin']);
+  }
+}
