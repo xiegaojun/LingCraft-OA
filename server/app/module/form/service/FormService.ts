@@ -249,20 +249,40 @@ export class FormService {
     }
   }
 
-  /** 受控 DDL 演进：新增字段 ADD COLUMN（可空列） */
+  /**
+   * 受控 DDL 演进（ADR-0002）：修改字段类型 MODIFY COLUMN、新增字段 ADD COLUMN（均为可空列）。
+   * 所有变更合并为单条 ALTER TABLE（MySQL 8+ 原子 DDL：任一步失败则整条回滚，物理列保持原状）；
+   * 不提供 DROP COLUMN 能力。
+   */
   private async applyFieldEvolutionDdl(
     tableName: string,
     existing: FormField[],
     next: FormField[],
   ): Promise<void> {
-    const existingNames = new Set(existing.map((field) => field.name));
-    const added = next.filter((field) => !existingNames.has(field.name));
-    if (added.length === 0) {
+    const existingByName = new Map(existing.map((field) => [field.name, field]));
+    const modified: FormField[] = [];
+    const added: FormField[] = [];
+    for (const field of next) {
+      const previous = existingByName.get(field.name);
+      if (!previous) {
+        added.push(field);
+        continue;
+      }
+      if (FIELD_COLUMN_TYPES[previous.type] !== FIELD_COLUMN_TYPES[field.type]) {
+        modified.push(field);
+      }
+    }
+    if (modified.length === 0 && added.length === 0) {
       return;
     }
-    const clauses = added.map(
-      (field) => `ADD COLUMN ${quoteIdentifier(field.name)} ${FIELD_COLUMN_TYPES[field.type]} NULL`,
-    );
+    const clauses = [
+      ...modified.map(
+        (field) => `MODIFY COLUMN ${quoteIdentifier(field.name)} ${FIELD_COLUMN_TYPES[field.type]} NULL`,
+      ),
+      ...added.map(
+        (field) => `ADD COLUMN ${quoteIdentifier(field.name)} ${FIELD_COLUMN_TYPES[field.type]} NULL`,
+      ),
+    ];
     await this.FormDef.query(`ALTER TABLE ${quoteIdentifier(tableName)} ${clauses.join(', ')}`);
   }
 

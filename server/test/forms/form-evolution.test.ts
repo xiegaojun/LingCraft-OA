@@ -239,4 +239,137 @@ describe('表单受控演进：新增字段、修改字段类型、隐藏停用�
       expect(columns.remark).toBeUndefined();
     });
   });
+
+  describe('修改字段类型（MODIFY COLUMN）', () => {
+    test('单行文本改为数字/日期：旧数据按新类型读回，物理列类型随元数据更新，后续写入按新类型校验', async () => {
+      const created = await createFormOk({
+        name: '类型转换单',
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'amount', label: '金额', type: 'input' },
+          { name: 'day', label: '日期', type: 'input' },
+          {
+            name: 'level',
+            label: '级别',
+            type: 'radio',
+            options: [
+              { label: '普通', value: 'normal' },
+              { label: '紧急', value: 'urgent' },
+            ],
+          },
+        ],
+      });
+      const createdRecord = await createRecord(created.id, {
+        title: '类型转换',
+        amount: '42.5',
+        day: '2026-12-01',
+        level: 'normal',
+      });
+      expect(createdRecord.status).toBe(200);
+      const record = createdRecord.body.data as RecordBody;
+
+      const res = await updateForm(created.id, {
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'amount', label: '金额', type: 'number' },
+          { name: 'day', label: '日期', type: 'date' },
+          {
+            name: 'level',
+            label: '级别',
+            type: 'select',
+            options: [
+              { label: '普通', value: 'normal' },
+              { label: '紧急', value: 'urgent' },
+            ],
+          },
+        ],
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.code).toBe(0);
+      const updated = res.body.data as FormItemBody;
+      expect(updated.fields.map((field) => `${field.name}:${field.type}`)).toEqual([
+        'title:input',
+        'amount:number',
+        'day:date',
+        'level:select',
+      ]);
+      expect(await getForm(created.id)).toEqual(updated);
+
+      // 物理列类型已变更且仍允许 NULL
+      const columns = await tableColumns(created.tableName);
+      expect(pickColumn(columns.amount, 'COLUMN_TYPE').toLowerCase()).toBe('decimal(18,4)');
+      expect(pickColumn(columns.amount, 'IS_NULLABLE')).toBe('YES');
+      expect(pickColumn(columns.day, 'COLUMN_TYPE').toLowerCase()).toBe('date');
+      expect(pickColumn(columns.day, 'IS_NULLABLE')).toBe('YES');
+      // 物理类型相同的类型切换（单选 → 下拉单选）不改变列类型
+      expect(pickColumn(columns.level, 'COLUMN_TYPE').toLowerCase()).toBe('varchar(64)');
+
+      // 旧数据按新类型读回（详情与列表）
+      const detail = await getRecord(created.id, record.id);
+      expect(detail.status).toBe(200);
+      expect(detail.body.data).toMatchObject({
+        id: record.id,
+        title: '类型转换',
+        amount: 42.5,
+        day: '2026-12-01',
+        level: 'normal',
+      });
+      expect(typeof (detail.body.data as RecordBody).amount).toBe('number');
+      const page = (await listRecords(created.id)).body.data as RecordPageBody;
+      expect(page.list[0]).toMatchObject({ id: record.id, amount: 42.5, day: '2026-12-01' });
+
+      // 后续写入按新类型校验
+      const updatedRecord = await updateRecord(created.id, record.id, { amount: '99.5', day: '2026-12-31' });
+      expect(updatedRecord.status).toBe(200);
+      expect(updatedRecord.body.data).toMatchObject({ amount: 99.5, day: '2026-12-31' });
+      const badAmount = await updateRecord(created.id, record.id, { amount: 'abc' });
+      expect(badAmount.status).toBe(400);
+      expect(badAmount.body.message).toBe('字段「金额」必须是数字');
+      const badDay = await updateRecord(created.id, record.id, { day: '2026/12/01' });
+      expect(badDay.status).toBe(400);
+      expect(badDay.body.message).toBe('字段「日期」日期格式不正确，应为 YYYY-MM-DD');
+      const badLevel = await updateRecord(created.id, record.id, { level: 'other' });
+      expect(badLevel.status).toBe(400);
+      expect(badLevel.body.message).toBe('字段「级别」的值不在可选项中');
+    });
+
+    test('数字改为单行文本：旧值按字符串读回，之后可写入任意文本', async () => {
+      const created = await createFormOk({
+        name: '类型转换单二',
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'code', label: '编号', type: 'number' },
+        ],
+      });
+      const record = (
+        await createRecord(created.id, { title: '单据', code: 120 })
+      ).body.data as RecordBody;
+      expect(record.code).toBe(120);
+
+      const res = await updateForm(created.id, {
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'code', label: '编号', type: 'input' },
+        ],
+      });
+      expect(res.status).toBe(200);
+      expect((res.body.data as FormItemBody).fields.map((field) => field.type)).toEqual(['input', 'input']);
+
+      const columns = await tableColumns(created.tableName);
+      expect(pickColumn(columns.code, 'COLUMN_TYPE').toLowerCase()).toBe('varchar(255)');
+
+      // DECIMAL(18,4) 的旧值按字符串读回
+      const detail = await getRecord(created.id, record.id);
+      expect(detail.status).toBe(200);
+      expect(detail.body.data.code).toBe('120.0000');
+
+      // 之后可写入任意文本
+      const updated = await updateRecord(created.id, record.id, { code: 'A-001' });
+      expect(updated.status).toBe(200);
+      expect(updated.body.data.code).toBe('A-001');
+      const newRecord = await createRecord(created.id, { title: '新单据', code: '任意文本' });
+      expect(newRecord.status).toBe(200);
+      expect(newRecord.body.data.code).toBe('任意文本');
+    });
+  });
 });
