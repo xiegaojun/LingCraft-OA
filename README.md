@@ -17,7 +17,7 @@ pnpm install
 pnpm dev            # 并行启动后端 (http://127.0.0.1:7001) 与前端 (默认 http://127.0.0.1:5173，被占用时自动递增)
 ```
 
-也可分别启动：`pnpm dev:server`、`pnpm dev:web`。浏览器打开前端地址，用 `admin / 123456` 登录后进入桌面占位页（显示当前用户与退出登录）。
+也可分别启动：`pnpm dev:server`、`pnpm dev:web`。浏览器打开前端地址，用 `admin / 123456` 登录后进入桌面壳：壁纸背景、11 个内置菜单图标（默认按菜单排序值排列）、底部 Dock、窗口层与桌面右键菜单。双击图标打开窗口（同一菜单单实例；各内置菜单暂渲染占位页面），窗口支持拖拽移动、8 向缩放、最小化到 Dock（点击 Dock 恢复）、最大化/还原、刷新与关闭；窗口位置/大小/最大化/最小化状态与已打开窗口集合按用户持久化在 localStorage（键 `lingcraft_oa_desktop_<userId>`），刷新页面后恢复。桌面空白处右键：刷新、排序方式（名称/类型）、显示方式（大图标/小图标/列表）、打开应用管理。
 
 ## 常用脚本
 
@@ -44,4 +44,6 @@ pnpm dev            # 并行启动后端 (http://127.0.0.1:7001) 与前端 (默�
 - API 前缀 `/api`，响应统一 `{ code, message, data }`，成功 `code = 0`；错误 `code` 与 HTTP 状态码一致（400 参数错误 / 401 未认证 / 403 停用或无权限 / 404 不存在 / 500 内部错误）。
 - 认证（ADR-0001）：`Authorization: Bearer <token>`，JWT 有效期 24h，不使用 Cookie；前端将令牌存于 localStorage，收到 401 时清除令牌并跳回登录页。
 - 鉴权中间件保护 `/api` 下除 `config.default.ts` 中 `auth.publicPaths`（登录、登出）外的全部接口，并把当前用户挂到 `ctx.currentUser`。
-- 启动引导（`server/app.ts`）：`willReady` 时 `realm.sync()` 自动创建缺失的元数据表；`sys_user` 为空时种子内置超管 `admin/123456`（bcryptjs 哈希，`is_builtin = 1`），重复启动不重复种子。
+- 启动引导（`server/app.ts`）：`willReady` 时 `realm.sync()` 自动创建缺失的元数据表；`sys_user` 为空时种子内置超管 `admin/123456`（bcryptjs 哈希，`is_builtin = 1`）；按内置 `code` 幂等补齐 11 个内置菜单（缺失才创建，不覆盖已有名称/图标/排序），重复启动不重复种子。
+- 菜单：`GET /api/menus/mine` 返回当前用户可见的菜单（按排序值升序；目前返回全部 11 个内置菜单，角色菜单权限过滤在 #6 接入）。内置菜单 `content_type = 'builtin'`、带稳定 `code`（如 `app-manage`），自定义菜单内容类型为 `external | form | view | dashboard`（随 #4 等票接入）。
+- Seam A 的 `pretest` 会清理 `server/.egg` 缓存：tegg 的模块清单缓存只在配置/锁文件变化时失效，新增 `app/module/*` 后不清理会漏加载新模块。

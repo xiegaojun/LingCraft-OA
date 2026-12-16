@@ -1,0 +1,268 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import type { MenuItem } from '@/types/api';
+import {
+  menuKey,
+  useDesktopStore,
+  WINDOW_MIN_HEIGHT,
+  WINDOW_MIN_WIDTH,
+  type WindowState,
+} from '@/stores/desktop';
+import MenuContent from './MenuContent.vue';
+
+const props = defineProps<{
+  win: WindowState;
+  menu: MenuItem;
+}>();
+
+const store = useDesktopStore();
+const rootRef = ref<HTMLElement | null>(null);
+
+const RESIZE_DIRS = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const;
+type ResizeDir = (typeof RESIZE_DIRS)[number];
+
+const key = computed(() => menuKey(props.menu));
+
+const windowStyle = computed(() => {
+  if (props.win.maximized) {
+    return { zIndex: props.win.zIndex };
+  }
+  return {
+    left: `${props.win.x}px`,
+    top: `${props.win.y}px`,
+    width: `${props.win.width}px`,
+    height: `${props.win.height}px`,
+    zIndex: props.win.zIndex,
+  };
+});
+
+function layerSize(): { width: number; height: number } {
+  const parent = rootRef.value?.parentElement;
+  if (parent) {
+    const rect = parent.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      return { width: rect.width, height: rect.height };
+    }
+  }
+  return { width: window.innerWidth, height: window.innerHeight };
+}
+
+function onWindowPointerDown(): void {
+  store.focusWindow(props.win.menuId);
+}
+
+// ---------- 拖拽移动（Pointer Events） ----------
+
+interface DragState {
+  startX: number;
+  startY: number;
+  origX: number;
+  origY: number;
+  layerW: number;
+  layerH: number;
+}
+
+let dragState: DragState | null = null;
+
+function onDragStart(event: PointerEvent): void {
+  if (event.button !== 0 || props.win.maximized) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest('.app-window-actions')) return;
+  const layer = layerSize();
+  dragState = {
+    startX: event.clientX,
+    startY: event.clientY,
+    origX: props.win.x,
+    origY: props.win.y,
+    layerW: layer.width,
+    layerH: layer.height,
+  };
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  window.addEventListener('pointermove', onDragMove);
+  window.addEventListener('pointerup', onDragEnd);
+  window.addEventListener('pointercancel', onDragEnd);
+  event.preventDefault();
+}
+
+function onDragMove(event: PointerEvent): void {
+  if (!dragState) return;
+  const dx = event.clientX - dragState.startX;
+  const dy = event.clientY - dragState.startY;
+  // 保证标题栏始终有一部分留在桌面窗口层内，便于再次抓取
+  const minX = -(props.win.width - 96);
+  const maxX = Math.max(minX, dragState.layerW - 96);
+  const x = Math.min(maxX, Math.max(minX, dragState.origX + dx));
+  const maxY = Math.max(0, dragState.layerH - 40);
+  const y = Math.min(maxY, Math.max(0, dragState.origY + dy));
+  store.updateWindowRect(props.win.menuId, { x, y });
+}
+
+function onDragEnd(): void {
+  if (!dragState) return;
+  dragState = null;
+  window.removeEventListener('pointermove', onDragMove);
+  window.removeEventListener('pointerup', onDragEnd);
+  window.removeEventListener('pointercancel', onDragEnd);
+  store.persist();
+}
+
+// ---------- 8 向缩放（Pointer Events） ----------
+
+interface ResizeState {
+  dir: ResizeDir;
+  startX: number;
+  startY: number;
+  origX: number;
+  origY: number;
+  origW: number;
+  origH: number;
+  layerW: number;
+  layerH: number;
+}
+
+let resizeState: ResizeState | null = null;
+
+function onResizeStart(event: PointerEvent, dir: ResizeDir): void {
+  if (event.button !== 0 || props.win.maximized) return;
+  const layer = layerSize();
+  resizeState = {
+    dir,
+    startX: event.clientX,
+    startY: event.clientY,
+    origX: props.win.x,
+    origY: props.win.y,
+    origW: props.win.width,
+    origH: props.win.height,
+    layerW: layer.width,
+    layerH: layer.height,
+  };
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  window.addEventListener('pointermove', onResizeMove);
+  window.addEventListener('pointerup', onResizeEnd);
+  window.addEventListener('pointercancel', onResizeEnd);
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function onResizeMove(event: PointerEvent): void {
+  if (!resizeState) return;
+  const { dir, startX, startY, origX, origY, origW, origH, layerW, layerH } = resizeState;
+  const dx = event.clientX - startX;
+  const dy = event.clientY - startY;
+  let left = origX;
+  let top = origY;
+  let right = origX + origW;
+  let bottom = origY + origH;
+  if (dir.includes('e')) {
+    right = Math.min(layerW, Math.max(left + WINDOW_MIN_WIDTH, origX + origW + dx));
+  }
+  if (dir.includes('s')) {
+    bottom = Math.min(layerH, Math.max(top + WINDOW_MIN_HEIGHT, origY + origH + dy));
+  }
+  if (dir.includes('w')) {
+    left = Math.max(0, Math.min(right - WINDOW_MIN_WIDTH, origX + dx));
+  }
+  if (dir.includes('n')) {
+    top = Math.max(0, Math.min(bottom - WINDOW_MIN_HEIGHT, origY + dy));
+  }
+  store.updateWindowRect(props.win.menuId, { x: left, y: top, width: right - left, height: bottom - top });
+}
+
+function onResizeEnd(): void {
+  if (!resizeState) return;
+  resizeState = null;
+  window.removeEventListener('pointermove', onResizeMove);
+  window.removeEventListener('pointerup', onResizeEnd);
+  window.removeEventListener('pointercancel', onResizeEnd);
+  store.persist();
+}
+
+function onTitleDoubleClick(): void {
+  store.toggleMaximize(props.win.menuId);
+}
+</script>
+
+<template>
+  <section
+    ref="rootRef"
+    v-show="!win.minimized"
+    class="app-window"
+    :class="{ 'is-maximized': win.maximized }"
+    :style="windowStyle"
+    :data-testid="'window'"
+    :data-menu-code="key"
+    :data-menu-id="menu.id"
+    :data-maximized="win.maximized ? 'true' : 'false'"
+    :data-minimized="win.minimized ? 'true' : 'false'"
+    role="dialog"
+    :aria-label="menu.name"
+    @pointerdown.capture="onWindowPointerDown"
+  >
+    <header
+      class="app-window-titlebar"
+      data-testid="window-titlebar"
+      @pointerdown="onDragStart"
+      @dblclick="onTitleDoubleClick"
+    >
+      <span class="app-window-icon" aria-hidden="true">{{ menu.icon }}</span>
+      <span class="app-window-title">{{ menu.name }}</span>
+      <div class="app-window-actions" @pointerdown.stop @dblclick.stop>
+        <button
+          type="button"
+          class="app-window-action"
+          title="刷新"
+          aria-label="刷新"
+          data-testid="window-refresh"
+          @click="store.refreshWindow(menu.id)"
+        >
+          ⟳
+        </button>
+        <button
+          type="button"
+          class="app-window-action"
+          title="最小化"
+          aria-label="最小化"
+          data-testid="window-minimize"
+          @click="store.minimizeWindow(menu.id)"
+        >
+          ─
+        </button>
+        <button
+          type="button"
+          class="app-window-action"
+          :title="win.maximized ? '还原' : '最大化'"
+          :aria-label="win.maximized ? '还原' : '最大化'"
+          data-testid="window-maximize"
+          @click="store.toggleMaximize(menu.id)"
+        >
+          {{ win.maximized ? '❐' : '□' }}
+        </button>
+        <button
+          type="button"
+          class="app-window-action is-close"
+          title="关闭"
+          aria-label="关闭"
+          data-testid="window-close"
+          @click="store.closeWindow(menu.id)"
+        >
+          ✕
+        </button>
+      </div>
+    </header>
+
+    <div class="app-window-body">
+      <MenuContent :key="`${menu.id}:${win.reloadSeq}`" :menu="menu" />
+    </div>
+
+    <template v-if="!win.maximized">
+      <div
+        v-for="dir in RESIZE_DIRS"
+        :key="dir"
+        class="resize-handle"
+        :class="`resize-${dir}`"
+        :data-resize="dir"
+        @pointerdown.stop="onResizeStart($event, dir)"
+      />
+    </template>
+  </section>
+</template>
