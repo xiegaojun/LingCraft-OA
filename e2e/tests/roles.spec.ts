@@ -136,6 +136,8 @@ test.describe('角色管理与权限生效（Seam B 冒烟）', () => {
     await page.getByTestId('user-form-name').fill('张三');
     await page.getByTestId('user-form-password').fill('zs-pass-123');
     await pickSelectOption(page, 'user-form-roles', '用户管理员');
+    // 填充手机号以收起多选下拉，再提交表单
+    await page.getByTestId('user-form-phone').fill('13800000009');
     await page.getByTestId('user-form-submit').click();
     await expect(page.getByTestId('user-form')).toBeHidden();
 
