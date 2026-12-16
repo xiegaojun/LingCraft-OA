@@ -58,6 +58,10 @@ function startAttempt(): void {
   status.value = 'loading';
   fallbackReason.value = null;
   autoOpenAttempted = false;
+  if (!target.value) {
+    enterFallback('error');
+    return;
+  }
   loadTimer = window.setTimeout(() => {
     enterFallback('timeout');
   }, LOAD_TIMEOUT_MS);
