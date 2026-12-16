@@ -576,4 +576,124 @@ describe('表单受控演进：新增字段、修改字段类型、隐藏停用�
       expect((await tableColumns(created.tableName)).memo).toBeTruthy();
     });
   });
+
+  describe('保存校验与不提供删除列能力', () => {
+    test('编辑保存时校验字段名唯一性、系统列冲突、类型白名单与标识符白名单，失败时不改动表单/物理列/数据', async () => {
+      const created = await createFormOk({ name: '校验单', fields: BASE_FIELDS });
+      const record = (await createRecord(created.id, { title: '单据', amount: 1 })).body.data as RecordBody;
+      const before = await getForm(created.id);
+
+      const cases: Array<{ fields: unknown; message: string }> = [
+        {
+          fields: [BASE_FIELDS[0], BASE_FIELDS[1], { name: 'title', label: '重复标题', type: 'input' }],
+          message: '列名「title」重复',
+        },
+        {
+          fields: [...BASE_FIELDS, { name: 'created_at', label: '创建时间', type: 'datetime' }],
+          message: '列名「created_at」与系统列重名',
+        },
+        {
+          fields: [...BASE_FIELDS, { name: 'flow_status', label: '流程状态', type: 'input' }],
+          message: '列名「flow_status」与系统列重名',
+        },
+        {
+          fields: [...BASE_FIELDS, { name: 'attachment', label: '附件', type: 'upload' }],
+          message: '不支持的字段类型「upload」',
+        },
+        {
+          fields: [...BASE_FIELDS, { name: 'BadName', label: '坏列名', type: 'input' }],
+          message: '列名「BadName」格式不合法，需以小写字母开头，仅包含小写字母、数字与下划线',
+        },
+        {
+          fields: [...BASE_FIELDS, { name: 'order', label: '排序', type: 'number' }],
+          message: '列名「order」为 MySQL 保留字，请更换',
+        },
+      ];
+      for (const { fields, message } of cases) {
+        const res = await updateForm(created.id, { fields });
+        expect(res.status, message).toBe(400);
+        expect(res.body.code).toBe(400);
+        expect(res.body.data).toBeNull();
+        expect(res.body.message, message).toBe(message);
+      }
+
+      // 表单定义、物理列与数据均保持原状
+      expect(await getForm(created.id)).toEqual(before);
+      const columns = await tableColumns(created.tableName);
+      expect(columns.created_at).toBeTruthy();
+      expect(columns.attachment).toBeUndefined();
+      expect(columns.badname).toBeUndefined();
+      expect((await getRecord(created.id, record.id)).body.data).toMatchObject({ title: '单据', amount: 1 });
+    });
+
+    test('不存在删除列接口：尝试删除字段的请求不匹配任何接口，字段、物理列与数据保持原状', async () => {
+      const created = await createFormOk({ name: '删除列测试单', fields: BASE_FIELDS });
+      const record = (await createRecord(created.id, { title: '单据', amount: 2 })).body.data as RecordBody;
+
+      const requests = [
+        withAuth(app.httpRequest().delete(`/api/forms/${created.id}/fields/amount`)),
+        withAuth(app.httpRequest().delete(`/api/forms/${created.id}/columns/amount`)),
+        withAuth(app.httpRequest().post(`/api/forms/${created.id}/fields/amount/delete`)).send({}),
+        withAuth(app.httpRequest().delete(`/api/forms/${created.id}/fields?name=amount`)),
+      ];
+      for (const res of await Promise.all(requests)) {
+        expect(res.status).toBe(404);
+        expect(res.body).toEqual({ code: 404, message: '接口不存在', data: null });
+      }
+
+      // 字段定义、物理列与数据完整，可继续写入
+      const form = await getForm(created.id);
+      expect(form.fields.map((field) => field.name)).toEqual(['title', 'amount']);
+      const columns = await tableColumns(created.tableName);
+      expect(columns.amount).toBeTruthy();
+      expect((await getRecord(created.id, record.id)).body.data).toMatchObject({ title: '单据', amount: 2 });
+      const updated = await updateRecord(created.id, record.id, { amount: 3 });
+      expect(updated.status).toBe(200);
+      expect(updated.body.data.amount).toBe(3);
+    });
+
+    test('受控演进后软删表单：物理表保留演进后的列与数据，不执行 DROP TABLE', async () => {
+      const created = await createFormOk({ name: '软删保留单', fields: BASE_FIELDS });
+      const evolved = await updateForm(created.id, {
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'amount', label: '金额', type: 'input' },
+          { name: 'remark', label: '备注', type: 'textarea' },
+        ],
+        layout: [
+          { type: 'field', name: 'title' },
+          { type: 'field', name: 'amount' },
+          { type: 'field', name: 'remark' },
+        ],
+      });
+      expect(evolved.status).toBe(200);
+      const record = (
+        await createRecord(created.id, { title: '单据', amount: '42.5', remark: '备注' })
+      ).body.data as RecordBody;
+
+      const removed = await withAuth(app.httpRequest().delete(`/api/forms/${created.id}`));
+      expect(removed.status).toBe(200);
+      expect(removed.body).toEqual({ code: 0, message: 'ok', data: null });
+
+      // 表单与记录接口视为不存在
+      expect((await withAuth(app.httpRequest().get(`/api/forms/${created.id}`))).status).toBe(404);
+      expect((await listRecords(created.id)).status).toBe(404);
+
+      // 物理表仍在，演进后的列与数据保留
+      const tables = await queryRows<Record<string, string>>(
+        `SELECT TABLE_NAME AS table_name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+        [created.tableName],
+      );
+      expect(tables).toHaveLength(1);
+      const columns = await tableColumns(created.tableName);
+      expect(columns.remark).toBeTruthy();
+      expect(pickColumn(columns.amount, 'COLUMN_TYPE').toLowerCase()).toBe('varchar(255)');
+      const rows = await queryRows<Record<string, unknown>>(
+        `SELECT * FROM \`${created.tableName}\` WHERE id = ?`,
+        [record.id],
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ title: '单据', amount: '42.5', remark: '备注' });
+    });
+  });
 });
