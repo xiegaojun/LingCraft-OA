@@ -15,6 +15,16 @@ export interface NormalizedFormSchema {
   layout: FormLayoutNode[];
 }
 
+/** 已保存字段的演进覆盖（改类型 / 隐藏停用），按列名匹配设计器画布中的字段 */
+export interface FieldOverride {
+  type?: FormFieldType;
+  hidden?: boolean;
+}
+
+function isFormFieldType(value: unknown): value is FormFieldType {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(FIELD_TYPE_LABELS, value);
+}
+
 export const FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
   input: '单行文本',
   textarea: '多行文本',
@@ -197,12 +207,16 @@ function normalizeRuleDefaultValue(rule: DesignerRule, field: FormField): FieldD
   }
 }
 
-function ruleToField(rule: DesignerRule, usedNames: Set<string>): FormField {
+function ruleToField(
+  rule: DesignerRule,
+  usedNames: Set<string>,
+  overrides: Record<string, FieldOverride>,
+): FormField {
   const props = (rule.props ?? {}) as Record<string, unknown>;
   const rawName = typeof rule.field === 'string' ? rule.field.trim() : '';
   const title = textOf(rule.title);
-  const type = mapFieldType(rule, title || rawName || String(rule.type ?? ''));
-  const label = title || FIELD_TYPE_LABELS[type];
+  const detectedType = mapFieldType(rule, title || rawName || String(rule.type ?? ''));
+  const label = title || FIELD_TYPE_LABELS[detectedType];
   if (!rawName) {
     throw new Error(`组件「${label}」缺少列名`);
   }
@@ -210,6 +224,9 @@ function ruleToField(rule: DesignerRule, usedNames: Set<string>): FormField {
     throw new Error(`列名「${rawName}」重复，请修改字段列名`);
   }
   usedNames.add(rawName);
+
+  const override = overrides[rawName] ?? {};
+  const type = isFormFieldType(override.type) ? override.type : detectedType;
 
   const required =
     Boolean(rule.$required) ||
@@ -223,12 +240,18 @@ function ruleToField(rule: DesignerRule, usedNames: Set<string>): FormField {
     defaultValue: null,
     placeholder: typeof props.placeholder === 'string' ? props.placeholder : '',
     options: isOptionType(type) ? normalizeRuleOptions(rule) : [],
+    hidden: override.hidden === true,
   };
   field.defaultValue = normalizeRuleDefaultValue(rule, field);
   return field;
 }
 
-function normalizeRuleNode(rule: unknown, fields: FormField[], usedNames: Set<string>): FormLayoutNode {
+function normalizeRuleNode(
+  rule: unknown,
+  fields: FormField[],
+  usedNames: Set<string>,
+  overrides: Record<string, FieldOverride>,
+): FormLayoutNode {
   if (!rule || typeof rule !== 'object' || Array.isArray(rule)) {
     throw new Error('设计器数据格式错误，应为组件对象');
   }
@@ -242,7 +265,7 @@ function normalizeRuleNode(rule: unknown, fields: FormField[], usedNames: Set<st
     return {
       type: 'group',
       title,
-      children: normalizeRuleNodes(node.children, fields, usedNames),
+      children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
     };
   }
 
@@ -257,7 +280,7 @@ function normalizeRuleNode(rule: unknown, fields: FormField[], usedNames: Set<st
     if (cols.length > MAX_GRID_COLS) {
       throw new Error(`分栏最多支持 ${MAX_GRID_COLS} 列`);
     }
-    const cells = cols.map((col: DesignerRule) => normalizeRuleNodes(col.children, fields, usedNames));
+    const cells = cols.map((col: DesignerRule) => normalizeRuleNodes(col.children, fields, usedNames, overrides));
     return { type: 'grid', cols: cols.length, cells };
   }
 
@@ -274,14 +297,14 @@ function normalizeRuleNode(rule: unknown, fields: FormField[], usedNames: Set<st
       const props = (pane.props ?? {}) as Record<string, unknown>;
       return {
         label: textOf(props.label) || textOf(pane.title) || `标签${index + 1}`,
-        children: normalizeRuleNodes(pane.children, fields, usedNames),
+        children: normalizeRuleNodes(pane.children, fields, usedNames, overrides),
       };
     });
     return { type: 'tabs', tabs };
   }
 
   if (ATOMIC_RULE_TYPES.has(type)) {
-    const field = ruleToField(node, usedNames);
+    const field = ruleToField(node, usedNames, overrides);
     fields.push(field);
     return { type: 'field', name: field.name };
   }
@@ -289,7 +312,12 @@ function normalizeRuleNode(rule: unknown, fields: FormField[], usedNames: Set<st
   throw new Error(`不支持的组件类型「${type || tag || '未知'}」`);
 }
 
-function normalizeRuleNodes(children: unknown, fields: FormField[], usedNames: Set<string>): FormLayoutNode[] {
+function normalizeRuleNodes(
+  children: unknown,
+  fields: FormField[],
+  usedNames: Set<string>,
+  overrides: Record<string, FieldOverride>,
+): FormLayoutNode[] {
   if (!Array.isArray(children)) {
     return [];
   }
@@ -298,21 +326,25 @@ function normalizeRuleNodes(children: unknown, fields: FormField[], usedNames: S
     if (typeof child === 'string') {
       continue;
     }
-    nodes.push(normalizeRuleNode(child, fields, usedNames));
+    nodes.push(normalizeRuleNode(child, fields, usedNames, overrides));
   }
   return nodes;
 }
 
 /**
  * 设计器 JSON → 我方规范化字段元数据与布局（仅作为 schema 来源，后端还会再次校验并忽略未知属性）。
+ * overrides 为已保存表单字段的演进覆盖（修改类型 / 隐藏停用），按列名匹配。
  */
-export function normalizeDesignerRules(rules: unknown): NormalizedFormSchema {
+export function normalizeDesignerRules(
+  rules: unknown,
+  overrides: Record<string, FieldOverride> = {},
+): NormalizedFormSchema {
   if (!Array.isArray(rules)) {
     throw new Error('设计器数据格式错误');
   }
   const fields: FormField[] = [];
   const usedNames = new Set<string>();
-  const layout = normalizeRuleNodes(rules, fields, usedNames);
+  const layout = normalizeRuleNodes(rules, fields, usedNames, overrides);
   if (fields.length === 0) {
     throw new Error('请至少拖入一个字段组件');
   }
