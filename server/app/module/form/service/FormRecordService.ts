@@ -168,6 +168,11 @@ export class FormRecordService {
 
     const params: unknown[] = [];
     for (const field of meta.fields) {
+      if (field.hidden) {
+        // 隐藏/停用字段不接受输入：不校验、不套用默认值，新记录该列为 NULL（物理列仍保留）
+        params.push(null);
+        continue;
+      }
       const raw = payload[field.name];
       const value = normalizeFieldValue(field, raw === undefined ? field.defaultValue : raw);
       if (field.required && isFieldValueEmpty(field, value)) {
@@ -216,6 +221,10 @@ export class FormRecordService {
     const sets: string[] = [];
     const params: unknown[] = [];
     for (const field of meta.fields) {
+      if (field.hidden) {
+        // 隐藏/停用字段不接受输入：忽略提交值，保留列中的历史数据
+        continue;
+      }
       if (!(field.name in payload) || payload[field.name] === undefined) {
         continue;
       }

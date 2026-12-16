@@ -455,4 +455,125 @@ describe('表单受控演进：新增字段、修改字段类型、隐藏停用�
       expect(recordDetail.body.data).toMatchObject({ id: record.id, day: 'not-a-date' });
     });
   });
+
+  describe('字段隐藏/停用', () => {
+    test('隐藏必填字段：不接受新输入且不阻塞必填校验，物理列与历史数据保留，可恢复显示', async () => {
+      const created = await createFormOk({
+        name: '隐藏字段单',
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'memo', label: '内部备注', type: 'input', required: true },
+          { name: 'source', label: '来源', type: 'input', defaultValue: '默认来源' },
+          { name: 'amount', label: '金额', type: 'number' },
+        ],
+      });
+      const oldRecord = (
+        await createRecord(created.id, { title: '单据一', memo: '内部备注内容', source: '手工', amount: 5 })
+      ).body.data as RecordBody;
+      expect(oldRecord).toMatchObject({ memo: '内部备注内容', source: '手工' });
+
+      // 隐藏 memo（仍保留必填配置）与 source（保留默认值配置），布局不变
+      const hiddenPayload = {
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'memo', label: '内部备注', type: 'input', required: true, hidden: true },
+          { name: 'source', label: '来源', type: 'input', defaultValue: '默认来源', hidden: true },
+          { name: 'amount', label: '金额', type: 'number' },
+        ],
+      };
+      const res = await updateForm(created.id, hiddenPayload);
+      expect(res.status).toBe(200);
+      expect(res.body.code).toBe(0);
+      const updated = res.body.data as FormItemBody;
+      expect(updated.fields.map((field) => `${field.name}:${field.hidden}`)).toEqual([
+        'title:false',
+        'memo:true',
+        'source:true',
+        'amount:false',
+      ]);
+      expect(updated.fields[1]).toEqual({
+        name: 'memo',
+        label: '内部备注',
+        type: 'input',
+        required: true,
+        defaultValue: null,
+        placeholder: '',
+        options: [],
+        hidden: true,
+      });
+      expect(updated.layout).toEqual(created.layout);
+
+      // 物理列与历史数据保留；详情与列表仍可读取隐藏字段的历史值
+      const columns = await tableColumns(created.tableName);
+      expect(columns.memo).toBeTruthy();
+      expect(columns.source).toBeTruthy();
+      const oldDetail = await getRecord(created.id, oldRecord.id);
+      expect(oldDetail.status).toBe(200);
+      expect(oldDetail.body.data).toMatchObject({
+        id: oldRecord.id,
+        title: '单据一',
+        memo: '内部备注内容',
+        source: '手工',
+        amount: 5,
+      });
+      const page = (await listRecords(created.id)).body.data as RecordPageBody;
+      expect(page.total).toBe(1);
+      expect(page.list[0]).toMatchObject({ id: oldRecord.id, memo: '内部备注内容', source: '手工' });
+
+      // 新增记录：隐藏字段不接受输入（提交值被忽略、不套用默认值、不触发必填校验）
+      const withHiddenInput = await createRecord(created.id, { title: '单据二', memo: '不应保存', source: '也不应保存', amount: 1 });
+      expect(withHiddenInput.status).toBe(200);
+      expect(withHiddenInput.body.data).toMatchObject({ title: '单据二', memo: null, source: null, amount: 1 });
+      const withoutHidden = await createRecord(created.id, { title: '单据三' });
+      expect(withoutHidden.status).toBe(200);
+      expect(withoutHidden.body.data).toMatchObject({ title: '单据三', memo: null, source: null });
+
+      // 更新记录：隐藏字段输入被忽略，历史数据不被覆盖；必填隐藏字段不阻塞更新
+      const updatedOld = await updateRecord(created.id, oldRecord.id, {
+        title: '单据一改',
+        memo: '篡改',
+        source: '篡改',
+      });
+      expect(updatedOld.status).toBe(200);
+      expect(updatedOld.body.data).toMatchObject({
+        title: '单据一改',
+        memo: '内部备注内容',
+        source: '手工',
+      });
+      const physicalRows = await queryRows<Record<string, unknown>>(
+        `SELECT memo, source FROM \`${created.tableName}\` WHERE id = ?`,
+        [oldRecord.id],
+      );
+      expect(physicalRows[0]).toMatchObject({ memo: '内部备注内容', source: '手工' });
+
+      // 恢复显示：历史数据仍在；必填与默认值恢复生效，可继续写入
+      const restored = await updateForm(created.id, {
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'memo', label: '内部备注', type: 'input', required: true, hidden: false },
+          { name: 'source', label: '来源', type: 'input', defaultValue: '默认来源', hidden: false },
+          { name: 'amount', label: '金额', type: 'number' },
+        ],
+      });
+      expect(restored.status).toBe(200);
+      expect((restored.body.data as FormItemBody).fields.map((field) => field.hidden)).toEqual([
+        false,
+        false,
+        false,
+        false,
+      ]);
+      const restoredOld = await getRecord(created.id, oldRecord.id);
+      expect(restoredOld.body.data).toMatchObject({ memo: '内部备注内容', source: '手工' });
+      const missingMemo = await createRecord(created.id, { title: '单据四' });
+      expect(missingMemo.status).toBe(400);
+      expect(missingMemo.body.message).toBe('字段「内部备注」为必填项');
+      const restoredNew = await createRecord(created.id, { title: '单据五', memo: '重新填写' });
+      expect(restoredNew.status).toBe(200);
+      expect(restoredNew.body.data).toMatchObject({ title: '单据五', memo: '重新填写', source: '默认来源' });
+      const rewritten = await updateRecord(created.id, oldRecord.id, { memo: '新备注', source: '新来源' });
+      expect(rewritten.status).toBe(200);
+      expect(rewritten.body.data).toMatchObject({ memo: '新备注', source: '新来源' });
+      expect((await tableColumns(created.tableName)).memo).toBeTruthy();
+    });
+  });
 });
