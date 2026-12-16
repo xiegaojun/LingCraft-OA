@@ -1,1 +1,47 @@
 # LingCraft-OA
+
+类桌面 OA 低代码平台：Egg 4 + TypeScript（`server/`）与 Vue 3 + TypeScript + Vite + Element Plus（`web/`）的单仓 pnpm workspace。完整规格见 GitHub Issue #1，术语见 `GLOSSARY.md`，架构决策见 `docs/adr/`。
+
+## 环境要求
+
+- Node.js 22.19.0（`nvm use 22.19.0`，`package.json` 要求 `>=22.18.0`）
+- pnpm（workspace 包：`@lingcraft/server`、`@lingcraft/web`；根目录 `e2e/` 为 Playwright 测试）
+- MySQL 9.x，默认 `127.0.0.1:3306`，账号 `root/123456`
+  - 开发库 `LingCraft-OA`：需先存在（`CREATE DATABASE \`LingCraft-OA\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`），空库启动时 Egg 自动建表并种子 `admin/123456`
+  - 测试库 `LingCraft-OA-test`：由测试脚本自动创建/清空，与开发库隔离
+
+## 快速开始
+
+```bash
+pnpm install
+pnpm dev            # 并行启动后端 (http://127.0.0.1:7001) 与前端 (默认 http://127.0.0.1:5173，被占用时自动递增)
+```
+
+也可分别启动：`pnpm dev:server`、`pnpm dev:web`。浏览器打开前端地址，用 `admin / 123456` 登录后进入桌面占位页（显示当前用户与退出登录）。
+
+## 常用脚本
+
+| 命令 | 说明 |
+| --- | --- |
+| `pnpm typecheck` | 两个包的 TypeScript 类型检查 |
+| `pnpm build` | 构建 `server`（`tsc` 就地输出 `.js`，已被 `.gitignore` 忽略）与 `web`（`vue-tsc` + `vite build` → `web/dist`） |
+| `pnpm test:server` | Seam A：Vitest + 真实 MySQL 测试库 `LingCraft-OA-test` 的 HTTP API 集成测试（每个测试文件清库后启动真实 Egg 应用） |
+| `PLAYWRIGHT_CHANNEL=chrome pnpm test:e2e` | Seam B：Playwright 启动真实后端（7101，测试库）与前端构建产物（4273，`vite preview`）的冒烟测试 |
+| `pnpm test` | 依次运行 `test:server` 与 `test:e2e` |
+| `pnpm reset:test-db` | 清空测试库 `LingCraft-OA-test` 的全部表（拒绝操作非 `*-test` 库） |
+| `pnpm --filter @lingcraft/server run clean` | 删除 `server/` 下 `tsc` 就地生成的编译产物 |
+
+> 若无法下载 Playwright 自带 Chromium（`pnpm exec playwright install chromium`），可用 `PLAYWRIGHT_CHANNEL=chrome`（或 `msedge`）复用系统浏览器。
+
+## 环境变量（均有默认值）
+
+- 后端：`PORT`（7001）、`MYSQL_HOST`、`MYSQL_PORT`、`MYSQL_USER`、`MYSQL_PASSWORD`、`MYSQL_DATABASE`（`LingCraft-OA`）、`MYSQL_DATABASE_TEST`（`LingCraft-OA-test`）、`JWT_SECRET`
+- 前端：`WEB_PORT`（5173）、`WEB_PREVIEW_PORT`（4173）、`API_PROXY_TARGET`（`http://127.0.0.1:7001`，Vite dev/preview 将 `/api` 代理到此）
+- Seam B：`E2E_SERVER_PORT`（7101）、`E2E_WEB_PORT`（4273）、`PLAYWRIGHT_CHANNEL`
+
+## 约定
+
+- API 前缀 `/api`，响应统一 `{ code, message, data }`，成功 `code = 0`；错误 `code` 与 HTTP 状态码一致（400 参数错误 / 401 未认证 / 403 停用或无权限 / 404 不存在 / 500 内部错误）。
+- 认证（ADR-0001）：`Authorization: Bearer <token>`，JWT 有效期 24h，不使用 Cookie；前端将令牌存于 localStorage，收到 401 时清除令牌并跳回登录页。
+- 鉴权中间件保护 `/api` 下除 `config.default.ts` 中 `auth.publicPaths`（登录、登出）外的全部接口，并把当前用户挂到 `ctx.currentUser`。
+- 启动引导（`server/app.ts`）：`willReady` 时 `realm.sync()` 自动创建缺失的元数据表；`sys_user` 为空时种子内置超管 `admin/123456`（bcryptjs 哈希，`is_builtin = 1`），重复启动不重复种子。

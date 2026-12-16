@@ -1,0 +1,15 @@
+{
+  "extends": "@eggjs/tsconfig",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "declaration": false
+  },
+  "exclude": [
+    "node_modules",
+    "logs",
+    "run",
+    ".egg"
+  ]
+}

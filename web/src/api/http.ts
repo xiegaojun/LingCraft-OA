@@ -1,0 +1,68 @@
+import axios, { type AxiosError, type AxiosRequestConfig } from 'axios';
+import type { ApiEnvelope } from '@/types/api';
+
+export const TOKEN_STORAGE_KEY = 'lingcraft_oa_token';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: number;
+
+  constructor(status: number, code: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+
+/** Registers the callback invoked whenever the backend answers 401 (token missing/expired/invalid). */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+function handleUnauthorized(): void {
+  unauthorizedHandler?.();
+}
+
+const instance = axios.create({
+  baseURL: '/api',
+  timeout: 15000,
+});
+
+instance.interceptors.request.use((config) => {
+  const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+  if (token) {
+    config.headers.set('Authorization', `Bearer ${token}`);
+  }
+  return config;
+});
+
+instance.interceptors.response.use(
+  (response) => {
+    const envelope = response.data as ApiEnvelope<unknown> | undefined;
+    if (envelope && typeof envelope.code === 'number' && envelope.code !== 0) {
+      if (envelope.code === 401) {
+        handleUnauthorized();
+      }
+      return Promise.reject(new ApiError(response.status, envelope.code, envelope.message || '请求失败'));
+    }
+    return response;
+  },
+  (error: AxiosError<ApiEnvelope<unknown>>) => {
+    const status = error.response?.status ?? 0;
+    const envelope = error.response?.data;
+    const code = typeof envelope?.code === 'number' ? envelope.code : status || -1;
+    const message = envelope?.message || error.message || '网络异常，请稍后重试';
+    if (status === 401 || code === 401) {
+      handleUnauthorized();
+    }
+    return Promise.reject(new ApiError(status, code, message));
+  },
+);
+
+export async function request<T>(config: AxiosRequestConfig): Promise<T> {
+  const response = await instance.request<ApiEnvelope<T>>(config);
+  return response.data.data;
+}

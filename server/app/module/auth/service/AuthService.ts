@@ -1,0 +1,72 @@
+import { compare } from 'bcryptjs';
+import { AccessLevel, Inject, SingletonProto } from 'egg';
+import { ApiError } from '../../../lib/api_response.ts';
+import { signAccessToken, type JwtConfig } from '../../../lib/jwt.ts';
+import { isSuperAdmin, SysUser } from '../model/SysUser.ts';
+
+export interface UserInfo {
+  id: number;
+  username: string;
+  name: string;
+  isSuperAdmin: boolean;
+}
+
+export interface LoginResult {
+  token: string;
+  expiresIn: number;
+  user: UserInfo;
+}
+
+function parseCredentials(input: unknown): { username: string; password: string } {
+  if (!input || typeof input !== 'object') {
+    throw new ApiError(400, '请输入账号和密码');
+  }
+  const { username, password } = input as Record<string, unknown>;
+  if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
+    throw new ApiError(400, '请输入账号和密码');
+  }
+  return { username: username.trim(), password };
+}
+
+@SingletonProto({ accessLevel: AccessLevel.PUBLIC })
+export class AuthService {
+  @Inject()
+  private readonly SysUser: typeof SysUser;
+
+  /**
+   * 账号 + 密码登录：校验通过后签发 24h JWT。
+   * - 账号不存在或密码错误：401「账号或密码错误」
+   * - 停用用户：403「账号已停用」
+   */
+  async login(input: unknown, jwtConfig: JwtConfig): Promise<LoginResult> {
+    const { username, password } = parseCredentials(input);
+
+    const user = await this.SysUser.findOne({ username });
+    if (!user) {
+      throw new ApiError(401, '账号或密码错误');
+    }
+    const passwordMatched = await compare(password, user.passwordHash);
+    if (!passwordMatched) {
+      throw new ApiError(401, '账号或密码错误');
+    }
+    if (user.status !== 'enabled') {
+      throw new ApiError(403, '账号已停用，请联系管理员');
+    }
+
+    const token = signAccessToken({ sub: String(user.id), username: user.username }, jwtConfig);
+    return {
+      token,
+      expiresIn: jwtConfig.expiresInSeconds,
+      user: this.toUserInfo(user),
+    };
+  }
+
+  toUserInfo(user: SysUser): UserInfo {
+    return {
+      id: Number(user.id),
+      username: user.username,
+      name: user.name,
+      isSuperAdmin: isSuperAdmin(user),
+    };
+  }
+}

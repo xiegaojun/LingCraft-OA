@@ -1,0 +1,120 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { hashSync } from 'bcryptjs';
+import mysql from 'mysql2/promise';
+import { mm, type MockApplication } from '@eggjs/mock';
+
+/** server/ 包根目录 */
+export const SERVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+/** Seam A / Seam B 使用的真实 MySQL 测试库，绝不触碰开发库或其它库 */
+export const TEST_DB_NAME = process.env.MYSQL_DATABASE_TEST || 'LingCraft-OA-test';
+
+const connectionOptions = {
+  host: process.env.MYSQL_HOST || '127.0.0.1',
+  port: Number(process.env.MYSQL_PORT || 3306),
+  user: process.env.MYSQL_USER || 'root',
+  password: process.env.MYSQL_PASSWORD || '123456',
+};
+
+function assertTestDatabase(name: string): void {
+  if (!/-test$/i.test(name)) {
+    throw new Error(`[test-db] refusing to use non-test database "${name}"`);
+  }
+}
+
+/** 清空测试库：删除 LingCraft-OA-test 中的全部表（可重复执行） */
+export async function resetTestDatabase(): Promise<void> {
+  assertTestDatabase(TEST_DB_NAME);
+  const connection = await mysql.createConnection(connectionOptions);
+  try {
+    await connection.query(
+      `CREATE DATABASE IF NOT EXISTS \`${TEST_DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
+    );
+    await connection.query(`USE \`${TEST_DB_NAME}\``);
+    const [rows] = await connection.query('SHOW TABLES');
+    for (const row of rows as Record<string, string>[]) {
+      const table = String(Object.values(row)[0]);
+      await connection.query(`DROP TABLE IF EXISTS \`${table.replace(/`/g, '``')}\``);
+    }
+  } finally {
+    await connection.end();
+  }
+}
+
+/** 直接查询测试库（仅用于夹具准备与观察持久化结果，业务断言通过 HTTP API 进行） */
+export async function queryRows<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+  assertTestDatabase(TEST_DB_NAME);
+  const connection = await mysql.createConnection({ ...connectionOptions, database: TEST_DB_NAME });
+  try {
+    const [rows] = await connection.query(sql, params);
+    return rows as T[];
+  } finally {
+    await connection.end();
+  }
+}
+
+/** 直接执行写语句（仅用于夹具准备/清理） */
+export async function executeSql(sql: string, params: unknown[] = []): Promise<void> {
+  assertTestDatabase(TEST_DB_NAME);
+  const connection = await mysql.createConnection({ ...connectionOptions, database: TEST_DB_NAME });
+  try {
+    await connection.query(sql, params);
+  } finally {
+    await connection.end();
+  }
+}
+
+/**
+ * 启动真实 Egg 应用（不重置数据库；测试库配置由 config.unittest.ts 指定为 LingCraft-OA-test）。
+ *
+ * 约定：vitest 每个测试文件运行在独立进程中（fileParallelism: false + forks 隔离）。
+ * 同一进程内 Leoric 模型类会在多次启动间缓存表结构状态，因此每个测试文件只应在文件开头
+ * 调用一次 resetTestDatabase() / createTestApp()；「重复启动不重复种子」等需要二次启动的
+ * 场景放在独立测试文件中，且二次启动前不重置数据库（和真实进程重启一致）。
+ */
+export async function bootTestApp(): Promise<MockApplication> {
+  const app = mm.app({
+    baseDir: SERVER_DIR,
+    cache: false,
+    coverage: false,
+    clean: false,
+  });
+  await app.ready();
+  return app;
+}
+
+/** 重置测试库后启动真实 Egg 应用（对应「空库启动」场景） */
+export async function createTestApp(): Promise<MockApplication> {
+  await resetTestDatabase();
+  return bootTestApp();
+}
+
+export async function closeTestApp(app: MockApplication): Promise<void> {
+  await app.close();
+}
+
+export interface InsertUserInput {
+  username: string;
+  password: string;
+  name?: string;
+  status?: 'enabled' | 'disabled';
+  isBuiltin?: boolean;
+}
+
+/** 夹具：直接向 sys_user 插入一条用户（登录/鉴权测试用，如停用用户） */
+export async function insertUser(input: InsertUserInput): Promise<number> {
+  const passwordHash = hashSync(input.password, 10);
+  await executeSql(
+    `INSERT INTO sys_user (username, name, password_hash, status, is_builtin, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, NOW(), NOW())`,
+    [input.username, input.name ?? input.username, passwordHash, input.status ?? 'enabled', input.isBuiltin ? 1 : 0],
+  );
+  const rows = await queryRows<{ id: number }>('SELECT id FROM sys_user WHERE username = ?', [input.username]);
+  return Number(rows[0].id);
+}
+
+/** 清理除内置账号（admin）以外的夹具用户 */
+export async function deleteNonBuiltinUsers(): Promise<void> {
+  await executeSql('DELETE FROM sys_user WHERE is_builtin = 0');
+}

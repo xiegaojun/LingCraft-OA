@@ -1,0 +1,24 @@
+{
+  "name": "lingcraft-oa",
+  "private": true,
+  "version": "0.1.0",
+  "description": "LingCraft-OA — 类桌面 OA 低代码平台",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel --stream --filter @lingcraft/server --filter @lingcraft/web run dev",
+    "dev:server": "pnpm --filter @lingcraft/server run dev",
+    "dev:web": "pnpm --filter @lingcraft/web run dev",
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "pnpm run test:server && pnpm run test:e2e",
+    "test:server": "pnpm --filter @lingcraft/server run test",
+    "test:e2e": "playwright test --config e2e/playwright.config.ts",
+    "reset:test-db": "pnpm --filter @lingcraft/server run db:reset:test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
+  }
+}
