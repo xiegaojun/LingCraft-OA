@@ -36,6 +36,22 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null;
   }
 
+  /** 是否拥有某按钮权限码（内置超管 admin 始终为真） */
+  function hasButton(code: string): boolean {
+    if (!user.value) {
+      return false;
+    }
+    return user.value.isSuperAdmin || user.value.buttonCodes.includes(code);
+  }
+
+  /** 是否拥有某内置菜单（按稳定 code）的菜单权限（内置超管 admin 始终为真） */
+  function hasMenuCode(code: string): boolean {
+    if (!user.value) {
+      return false;
+    }
+    return user.value.isSuperAdmin || user.value.menuCodes.includes(code);
+  }
+
   async function logout(): Promise<void> {
     try {
       await authApi.logout();
@@ -50,6 +66,8 @@ export const useAuthStore = defineStore('auth', () => {
     token,
     user,
     isAuthenticated,
+    hasButton,
+    hasMenuCode,
     login,
     loadCurrentUser,
     clearAuth,

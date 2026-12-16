@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { createButton, deleteButton, fetchButtons, updateButton } from '@/api/buttons';
+import { fetchButtonOptions, createButton, deleteButton, fetchButtons, updateButton } from '@/api/buttons';
 import { ApiError } from '@/api/http';
-import { fetchMenus } from '@/api/menus';
 import type { ButtonItem, MenuItem } from '@/types/api';
 
 /** 按钮管理页面：在「按钮管理」内置菜单的窗口中渲染 */
@@ -21,7 +20,8 @@ const filterMenuId = ref<number | ''>('');
 const emptyText = computed(() => (filterMenuId.value === '' ? '暂无按钮' : '该菜单下暂无按钮'));
 
 async function loadMenus(): Promise<void> {
-  menus.value = await fetchMenus();
+  const options = await fetchButtonOptions();
+  menus.value = options.menus;
 }
 
 async function loadButtons(): Promise<void> {

@@ -9,6 +9,12 @@ export interface UserInfo {
   username: string;
   name: string;
   isSuperAdmin: boolean;
+  /** 菜单权限：可访问菜单 id 集合（admin 为全部菜单） */
+  menuIds: number[];
+  /** 菜单权限：可访问内置菜单 code 集合（admin 为全部内置菜单） */
+  menuCodes: string[];
+  /** 按钮权限码集合：所有角色按钮权限的并集（admin 为全部按钮权限码） */
+  buttonCodes: string[];
 }
 
 export interface LoginResult {
@@ -74,6 +80,59 @@ export interface UserItem {
   status: UserStatus;
   isBuiltin: boolean;
   isSuperAdmin: boolean;
+  /** 角色 id 集合（按角色 id 升序） */
+  roleIds: number[];
+  /** 角色名称集合（与 roleIds 顺序一致） */
+  roleNames: string[];
+}
+
+/** 角色（GLOSSARY: 一组菜单权限与按钮权限的集合；用户权限为其全部角色权限的并集） */
+export interface RoleItem {
+  id: number;
+  name: string;
+  remark: string | null;
+  /** 菜单权限：可访问菜单 id 集合 */
+  menuIds: number[];
+  /** 按钮权限：可执行按钮 id 集合 */
+  buttonIds: number[];
+  /** 引用该角色的用户数（大于 0 时不可删除） */
+  userCount: number;
+}
+
+/** 角色候选项（用户管理分配角色使用） */
+export interface RoleOption {
+  id: number;
+  name: string;
+}
+
+/** 角色授权候选项：全部菜单与全部按钮 */
+export interface RoleGrantOptions {
+  menus: MenuItem[];
+  buttons: ButtonItem[];
+}
+
+/** 用户管理候选项：部门树与角色列表 */
+export interface UserOptions {
+  depts: DeptTreeNode[];
+  roles: RoleOption[];
+}
+
+/** 组织架构候选项：用户列表（设置部门负责人） */
+export interface DeptUserOption {
+  id: number;
+  name: string;
+  username: string;
+  status: UserStatus;
+}
+
+export interface DeptOptions {
+  users: DeptUserOption[];
+}
+
+/** 表单候选项（新建表单类菜单选择目标表单） */
+export interface FormOption {
+  id: number;
+  name: string;
 }
 
 /** 表单字段类型（原子组件 → 物理列类型映射见服务端规范化元数据） */

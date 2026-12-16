@@ -1,5 +1,5 @@
 import { request } from './http';
-import type { DeptItem, DeptTreeNode } from '@/types/api';
+import type { DeptItem, DeptOptions, DeptTreeNode } from '@/types/api';
 
 export interface DeptPayload {
   name: string;
@@ -12,6 +12,14 @@ export interface DeptPayload {
 export function fetchDeptTree(): Promise<DeptTreeNode[]> {
   return request<DeptTreeNode[]>({
     url: '/depts/tree',
+    method: 'GET',
+  });
+}
+
+/** 组织架构候选项：用户列表（设置部门负责人时选择，无需用户管理权限） */
+export function fetchDeptOptions(): Promise<DeptOptions> {
+  return request<DeptOptions>({
+    url: '/depts/options',
     method: 'GET',
   });
 }

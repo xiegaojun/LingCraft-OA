@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { fetchForms } from '@/api/forms';
 import { ApiError } from '@/api/http';
-import { createMenu, deleteMenu, fetchMenus, updateMenu } from '@/api/menus';
+import { createMenu, deleteMenu, fetchMenuOptions, fetchMenus, updateMenu } from '@/api/menus';
 import { useDesktopStore } from '@/stores/desktop';
-import type { FormItem, MenuContentType, MenuItem } from '@/types/api';
+import type { FormOption, MenuContentType, MenuItem } from '@/types/api';
 
 /** 应用管理（菜单管理）页面：在「应用管理」内置菜单的窗口中渲染 */
 defineProps<{
@@ -23,7 +22,7 @@ const CONTENT_TYPE_LABELS: Record<MenuContentType, string> = {
 const desktop = useDesktopStore();
 
 const menus = ref<MenuItem[]>([]);
-const forms = ref<FormItem[]>([]);
+const forms = ref<FormOption[]>([]);
 const loading = ref(false);
 const loadError = ref('');
 const keyword = ref('');
@@ -53,7 +52,8 @@ async function load(): Promise<void> {
 
 async function loadForms(): Promise<void> {
   try {
-    forms.value = await fetchForms();
+    const options = await fetchMenuOptions();
+    forms.value = options.forms;
   } catch {
     // 表单下拉数据加载失败不阻断菜单列表展示
   }
@@ -351,7 +351,7 @@ function contentLabel(contentType: MenuContentType): string {
             <el-option
               v-for="formItem in forms"
               :key="formItem.id"
-              :label="`${formItem.name}（${formItem.tableName}）`"
+              :label="formItem.name"
               :value="formItem.id"
             />
           </el-select>

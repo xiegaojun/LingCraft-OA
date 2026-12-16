@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { fetchDeptTree } from '@/api/depts';
 import { ApiError } from '@/api/http';
-import { createUser, deleteUser, fetchUsers, resetUserPassword, updateUser } from '@/api/users';
-import type { DeptTreeNode, MenuItem, UserItem } from '@/types/api';
+import {
+  createUser,
+  deleteUser,
+  fetchUserOptions,
+  fetchUsers,
+  resetUserPassword,
+  updateUser,
+} from '@/api/users';
+import type { DeptTreeNode, MenuItem, RoleOption, UserItem } from '@/types/api';
 
 /** 用户管理页面：在「用户管理」内置菜单的窗口中渲染 */
 defineProps<{
@@ -26,6 +32,7 @@ function flattenDepts(nodes: DeptTreeNode[], depth = 0, out: Array<{ node: DeptT
 
 const users = ref<UserItem[]>([]);
 const deptTree = ref<DeptTreeNode[]>([]);
+const roleOptions = ref<RoleOption[]>([]);
 const loading = ref(false);
 const loadError = ref('');
 const keyword = ref('');
@@ -55,9 +62,10 @@ async function load(): Promise<void> {
   loading.value = true;
   loadError.value = '';
   try {
-    const [userList, tree] = await Promise.all([fetchUsers(), fetchDeptTree()]);
+    const [userList, options] = await Promise.all([fetchUsers(), fetchUserOptions()]);
     users.value = userList;
-    deptTree.value = tree;
+    deptTree.value = options.depts;
+    roleOptions.value = options.roles;
   } catch (error) {
     loadError.value = error instanceof ApiError ? error.message : '用户加载失败，请稍后重试';
   } finally {
@@ -78,7 +86,7 @@ const dialogMode = ref<DialogMode>('create');
 const editing = ref<UserItem | null>(null);
 const formError = ref('');
 const saving = ref(false);
-/** deptId 为 0 表示不分配部门（提交时转换为 null） */
+/** deptId 为 0 表示不分配部门（提交时转换为 null）；roleIds 可多选（权限取并集） */
 const form = reactive<{
   username: string;
   name: string;
@@ -86,6 +94,7 @@ const form = reactive<{
   deptId: number;
   phone: string;
   email: string;
+  roleIds: number[];
 }>({
   username: '',
   name: '',
@@ -93,6 +102,7 @@ const form = reactive<{
   deptId: 0,
   phone: '',
   email: '',
+  roleIds: [],
 });
 
 const isEditingSuperAdmin = computed(() => dialogMode.value === 'edit' && Boolean(editing.value?.isSuperAdmin));
@@ -108,6 +118,7 @@ function openCreate(): void {
   form.deptId = 0;
   form.phone = '';
   form.email = '';
+  form.roleIds = [];
   dialogVisible.value = true;
 }
 
@@ -121,6 +132,7 @@ function openEdit(user: UserItem): void {
   form.deptId = user.deptId ?? 0;
   form.phone = user.phone ?? '';
   form.email = user.email ?? '';
+  form.roleIds = [...user.roleIds];
   dialogVisible.value = true;
 }
 
@@ -140,6 +152,7 @@ async function handleSubmit(): Promise<void> {
         deptId,
         phone: form.phone.trim(),
         email: form.email.trim(),
+        roleIds: [...form.roleIds],
       });
       ElMessage.success('用户已创建');
     } else if (editing.value) {
@@ -149,6 +162,7 @@ async function handleSubmit(): Promise<void> {
         deptId,
         phone: form.phone.trim(),
         email: form.email.trim(),
+        roleIds: [...form.roleIds],
       });
       ElMessage.success('用户已保存');
     }
@@ -277,6 +291,16 @@ async function handleDelete(user: UserItem): Promise<void> {
           <span v-else class="user-empty-cell">—</span>
         </template>
       </el-table-column>
+      <el-table-column label="角色" min-width="120" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span v-if="row.roleNames.length" class="user-roles-cell" data-testid="user-roles-cell">
+            <el-tag v-for="roleName in row.roleNames" :key="roleName" size="small" type="info" class="user-role-tag">
+              {{ roleName }}
+            </el-tag>
+          </span>
+          <span v-else class="user-empty-cell">—</span>
+        </template>
+      </el-table-column>
       <el-table-column label="手机" min-width="112" show-overflow-tooltip>
         <template #default="{ row }">
           <span v-if="row.phone">{{ row.phone }}</span>
@@ -378,14 +402,27 @@ async function handleDelete(user: UserItem): Promise<void> {
             <el-option v-for="option in deptOptions" :key="option.id" :label="option.label" :value="option.id" />
           </el-select>
         </el-form-item>
+        <el-form-item label="角色">
+          <el-select
+            v-model="form.roleIds"
+            class="dialog-select"
+            multiple
+            collapse-tags
+            collapse-tags-tooltip
+            placeholder="可分配多个角色（权限取并集）"
+            data-testid="user-form-roles"
+          >
+            <el-option v-for="role in roleOptions" :key="role.id" :label="role.name" :value="role.id" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="手机">
           <el-input v-model="form.phone" placeholder="选填" maxlength="32" data-testid="user-form-phone" />
         </el-form-item>
         <el-form-item label="邮箱">
           <el-input v-model="form.email" placeholder="选填" maxlength="128" data-testid="user-form-email" />
         </el-form-item>
-        <p v-if="isEditingSuperAdmin" class="dialog-hint">内置超管 admin 不可修改账号、不可停用、不可删除。</p>
-        <p v-else class="dialog-hint">账号全局唯一；停用后该用户无法登录。已停用用户可在此重新启用。</p>
+        <p v-if="isEditingSuperAdmin" class="dialog-hint">内置超管 admin 不可修改账号、不可停用、不可删除；admin 绕过所有权限校验，不受角色限制。</p>
+        <p v-else class="dialog-hint">账号全局唯一；停用后该用户无法登录。已停用用户可在此重新启用；用户权限为其全部角色权限的并集。</p>
       </el-form>
       <template #footer>
         <el-button data-testid="user-form-cancel" @click="dialogVisible = false">取消</el-button>
@@ -477,6 +514,16 @@ async function handleDelete(user: UserItem): Promise<void> {
 
 .user-empty-cell {
   color: #94a3b8;
+}
+
+.user-roles-cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.user-role-tag {
+  margin: 0;
 }
 
 .row-actions {
