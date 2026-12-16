@@ -1,6 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
+import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { SysButton } from '../model/SysButton.ts';
 
 export interface ButtonItem {
@@ -143,9 +144,11 @@ export class ButtonService {
     return this.getButtonItemOrThrow(Number(button.id));
   }
 
-  /** 删除按钮 */
+  /** 删除按钮：同时清理角色对该按钮的授权关系（角色本身保留） */
   async deleteButton(rawId: unknown): Promise<void> {
     const button = await this.findButtonOrThrow(rawId);
+    // 静态调用角色授权模型：避免 button 模块与 role 模块循环依赖（tegg 模块图不允许）
+    await SysRoleButton.remove({ buttonId: Number(button.id) }, true);
     await button.remove(true);
   }
 

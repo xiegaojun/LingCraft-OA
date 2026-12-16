@@ -2,6 +2,8 @@ import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
+import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
+import { SysRoleMenu } from '../../role/model/SysRoleMenu.ts';
 import { SysMenu, type MenuContentType } from '../model/SysMenu.ts';
 
 export interface MenuItem {
@@ -243,9 +245,8 @@ export class MenuService {
   }
 
   /**
-   * 删除菜单：内置菜单不可删除；删除业务菜单时级联清理其按钮
-   * （角色菜单/按钮授权关系在角色管理票 #6 接入后需在此一并清理；
-   * 被引用的表单/视图/看板定义不删除）。
+   * 删除菜单：内置菜单不可删除；删除业务菜单时级联清理其按钮，
+   * 以及角色对该菜单与这些按钮的授权关系（角色本身保留）；被引用的表单/视图/看板定义不删除。
    */
   async deleteMenu(rawId: unknown): Promise<void> {
     const id = parseMenuId(rawId);
@@ -256,6 +257,12 @@ export class MenuService {
     if (menu.isBuiltin) {
       throw new ApiError(400, '内置菜单不可删除');
     }
+    const buttons = await SysButton.find({ menuId: id });
+    for (const button of buttons) {
+      // 静态调用角色授权模型：避免 menu 模块与 role 模块循环依赖（tegg 模块图不允许）
+      await SysRoleButton.remove({ buttonId: Number(button.id) }, true);
+    }
+    await SysRoleMenu.remove({ menuId: id }, true);
     await SysButton.remove({ menuId: id }, true);
     await menu.remove(true);
   }

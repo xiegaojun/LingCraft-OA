@@ -120,6 +120,20 @@ export async function deleteNonBuiltinUsers(): Promise<void> {
 }
 
 /**
+ * 清理 RBAC 夹具：清空角色、角色-菜单/按钮授权、用户-角色关联，并删除非内置用户、
+ * 全部按钮与非内置菜单；保留 11 个内置菜单与 admin。
+ */
+export async function resetRbacFixtures(): Promise<void> {
+  await executeSql('DELETE FROM sys_user_role');
+  await executeSql('DELETE FROM sys_role_menu');
+  await executeSql('DELETE FROM sys_role_button');
+  await executeSql('DELETE FROM sys_role');
+  await executeSql('DELETE FROM sys_user WHERE is_builtin = 0');
+  await executeSql('DELETE FROM sys_button');
+  await executeSql('DELETE FROM sys_menu WHERE is_builtin = 0');
+}
+
+/**
  * 清理组织夹具：删除非内置用户与测试期间创建的部门，恢复种子「总部」为根部门，
  * 并让内置超管 admin 始终归属「总部」。
  */

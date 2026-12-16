@@ -1,0 +1,315 @@
+import { AccessLevel, Inject, SingletonProto } from 'egg';
+import { ApiError } from '../../../lib/api_response.ts';
+import { SysButton } from '../../button/model/SysButton.ts';
+import { SysMenu } from '../../menu/model/SysMenu.ts';
+import { SysRole } from '../model/SysRole.ts';
+import { SysRoleButton } from '../model/SysRoleButton.ts';
+import { SysRoleMenu } from '../model/SysRoleMenu.ts';
+import { SysUserRole } from '../model/SysUserRole.ts';
+
+/** 角色（列表/详情项）：名称、备注、菜单权限集合、按钮权限集合与被引用用户数 */
+export interface RoleItem {
+  id: number;
+  name: string;
+  remark: string | null;
+  /** 菜单权限：可访问菜单 id 集合（升序） */
+  menuIds: number[];
+  /** 按钮权限：可执行按钮 id 集合（升序） */
+  buttonIds: number[];
+  /** 引用该角色的用户数（大于 0 时不可删除） */
+  userCount: number;
+}
+
+const NAME_MAX_LENGTH = 64;
+const REMARK_MAX_LENGTH = 255;
+
+function requireObject(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new ApiError(400, '请求参数格式错误');
+  }
+  return input as Record<string, unknown>;
+}
+
+function parseRoleName(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new ApiError(400, '请输入角色名称');
+  }
+  const name = value.trim();
+  if (name.length > NAME_MAX_LENGTH) {
+    throw new ApiError(400, `角色名称不能超过 ${NAME_MAX_LENGTH} 个字符`);
+  }
+  return name;
+}
+
+/** 备注：可选；空串/空白视为 null */
+function parseRemark(value: unknown): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value !== 'string') {
+    throw new ApiError(400, '备注格式不正确');
+  }
+  const remark = value.trim();
+  if (!remark) {
+    return null;
+  }
+  if (remark.length > REMARK_MAX_LENGTH) {
+    throw new ApiError(400, `备注不能超过 ${REMARK_MAX_LENGTH} 个字符`);
+  }
+  return remark;
+}
+
+/** 权限 id 集合：必须为正整数数组；去重并升序 */
+function parseIdSet(value: unknown, label: string): number[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new ApiError(400, `${label}格式不正确`);
+  }
+  const ids = new Set<number>();
+  for (const item of value) {
+    if (typeof item !== 'number' || !Number.isInteger(item) || item <= 0) {
+      throw new ApiError(400, `${label}格式不正确`);
+    }
+    ids.add(item);
+  }
+  return [...ids].sort((a, b) => a - b);
+}
+
+@SingletonProto({ accessLevel: AccessLevel.PUBLIC })
+export class RoleService {
+  @Inject()
+  private readonly SysRole: typeof SysRole;
+
+  @Inject()
+  private readonly SysMenu: typeof SysMenu;
+
+  @Inject()
+  private readonly SysButton: typeof SysButton;
+
+  @Inject()
+  private readonly SysRoleMenu: typeof SysRoleMenu;
+
+  @Inject()
+  private readonly SysRoleButton: typeof SysRoleButton;
+
+  @Inject()
+  private readonly SysUserRole: typeof SysUserRole;
+
+  /** 角色列表（按 id 升序），含菜单/按钮授权集合与被引用用户数 */
+  async listRoles(): Promise<RoleItem[]> {
+    const roles = await this.SysRole.find().order('id', 'asc');
+    return this.toRoleItems(roles);
+  }
+
+  /** 角色详情 */
+  async getRole(rawId: unknown): Promise<RoleItem> {
+    const role = await this.findRoleOrThrow(rawId);
+    const [item] = await this.toRoleItems([role]);
+    return item;
+  }
+
+  /** 新增角色：名称唯一；可同时保存菜单权限与按钮权限 */
+  async createRole(input: unknown): Promise<RoleItem> {
+    const payload = requireObject(input);
+    const name = parseRoleName(payload.name);
+    const remark = 'remark' in payload ? parseRemark(payload.remark) : null;
+    const menuIds = parseIdSet(payload.menuIds, '菜单权限');
+    const buttonIds = parseIdSet(payload.buttonIds, '按钮权限');
+
+    await this.ensureNameAvailable(name);
+    await this.validateMenuIds(menuIds);
+    await this.validateButtonIds(buttonIds);
+
+    let role: SysRole;
+    try {
+      role = await this.SysRole.create({ name, remark });
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        throw new ApiError(400, `角色名称「${name}」已存在`);
+      }
+      throw error;
+    }
+    const roleId = Number(role.id);
+    await this.insertMenuLinks(roleId, menuIds);
+    await this.insertButtonLinks(roleId, buttonIds);
+    return this.getRoleByIdOrThrow(roleId);
+  }
+
+  /**
+   * 编辑角色：可修改名称/备注，并可整体替换菜单权限与按钮权限集合（未提交的授权字段保持不变）。
+   */
+  async updateRole(rawId: unknown, input: unknown): Promise<RoleItem> {
+    const role = await this.findRoleOrThrow(rawId);
+    const roleId = Number(role.id);
+    const payload = requireObject(input);
+    const changes: { name?: string; remark?: string | null } = {};
+
+    if ('name' in payload) {
+      const name = parseRoleName(payload.name);
+      if (name !== role.name) {
+        await this.ensureNameAvailable(name, roleId);
+      }
+      changes.name = name;
+    }
+    if ('remark' in payload) {
+      changes.remark = parseRemark(payload.remark);
+    }
+
+    const hasMenuIds = 'menuIds' in payload;
+    const hasButtonIds = 'buttonIds' in payload;
+    const menuIds = hasMenuIds ? parseIdSet(payload.menuIds, '菜单权限') : [];
+    const buttonIds = hasButtonIds ? parseIdSet(payload.buttonIds, '按钮权限') : [];
+    if (hasMenuIds) {
+      await this.validateMenuIds(menuIds);
+    }
+    if (hasButtonIds) {
+      await this.validateButtonIds(buttonIds);
+    }
+
+    if (Object.keys(changes).length > 0) {
+      try {
+        await this.SysRole.update({ id: role.id }, changes);
+      } catch (error) {
+        if (isDuplicateKeyError(error)) {
+          throw new ApiError(400, `角色名称「${String(changes.name ?? '')}」已存在`);
+        }
+        throw error;
+      }
+    }
+    if (hasMenuIds) {
+      await this.SysRoleMenu.remove({ roleId }, true);
+      await this.insertMenuLinks(roleId, menuIds);
+    }
+    if (hasButtonIds) {
+      await this.SysRoleButton.remove({ roleId }, true);
+      await this.insertButtonLinks(roleId, buttonIds);
+    }
+    return this.getRoleByIdOrThrow(roleId);
+  }
+
+  /**
+   * 删除角色：被用户引用时拒绝并明确提示（需先取消用户的该角色）；
+   * 未被引用时清理角色的菜单/按钮授权关系后删除角色。
+   */
+  async deleteRole(rawId: unknown): Promise<void> {
+    const role = await this.findRoleOrThrow(rawId);
+    const roleId = Number(role.id);
+    const userLinks = await this.SysUserRole.find({ roleId });
+    if (userLinks.length > 0) {
+      throw new ApiError(400, `角色「${role.name}」已分配给用户，无法删除，请先取消用户的该角色`);
+    }
+    await this.SysRoleMenu.remove({ roleId }, true);
+    await this.SysRoleButton.remove({ roleId }, true);
+    await role.remove(true);
+  }
+
+  private async findRoleOrThrow(rawId: unknown): Promise<SysRole> {
+    const id = typeof rawId === 'number' ? rawId : Number(rawId);
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new ApiError(404, '角色不存在');
+    }
+    const role = await this.SysRole.findOne({ id });
+    if (!role) {
+      throw new ApiError(404, '角色不存在');
+    }
+    return role;
+  }
+
+  private async getRoleByIdOrThrow(id: number): Promise<RoleItem> {
+    const role = await this.SysRole.findOne({ id });
+    if (!role) {
+      throw new ApiError(404, '角色不存在');
+    }
+    const [item] = await this.toRoleItems([role]);
+    return item;
+  }
+
+  private async toRoleItems(roles: SysRole[]): Promise<RoleItem[]> {
+    if (roles.length === 0) {
+      return [];
+    }
+    const roleMenuLinks = await this.SysRoleMenu.find();
+    const roleButtonLinks = await this.SysRoleButton.find();
+    const userLinks = await this.SysUserRole.find();
+
+    const menuIdsByRole = new Map<number, number[]>();
+    for (const link of roleMenuLinks) {
+      const roleId = Number(link.roleId);
+      const list = menuIdsByRole.get(roleId) ?? [];
+      list.push(Number(link.menuId));
+      menuIdsByRole.set(roleId, list);
+    }
+    const buttonIdsByRole = new Map<number, number[]>();
+    for (const link of roleButtonLinks) {
+      const roleId = Number(link.roleId);
+      const list = buttonIdsByRole.get(roleId) ?? [];
+      list.push(Number(link.buttonId));
+      buttonIdsByRole.set(roleId, list);
+    }
+    const userCountByRole = new Map<number, number>();
+    for (const link of userLinks) {
+      const roleId = Number(link.roleId);
+      userCountByRole.set(roleId, (userCountByRole.get(roleId) ?? 0) + 1);
+    }
+
+    return roles.map((role) => {
+      const roleId = Number(role.id);
+      return {
+        id: roleId,
+        name: role.name,
+        remark: role.remark ?? null,
+        menuIds: (menuIdsByRole.get(roleId) ?? []).sort((a, b) => a - b),
+        buttonIds: (buttonIdsByRole.get(roleId) ?? []).sort((a, b) => a - b),
+        userCount: userCountByRole.get(roleId) ?? 0,
+      };
+    });
+  }
+
+  private async ensureNameAvailable(name: string, excludeId?: number): Promise<void> {
+    const existing = await this.SysRole.findOne({ name });
+    if (existing && Number(existing.id) !== excludeId) {
+      throw new ApiError(400, `角色名称「${name}」已存在`);
+    }
+  }
+
+  private async validateMenuIds(menuIds: number[]): Promise<void> {
+    if (menuIds.length === 0) {
+      return;
+    }
+    const menus = await this.SysMenu.find();
+    const existing = new Set(menus.map((menu) => Number(menu.id)));
+    if (menuIds.some((id) => !existing.has(id))) {
+      throw new ApiError(400, '菜单权限中包含不存在的菜单');
+    }
+  }
+
+  private async validateButtonIds(buttonIds: number[]): Promise<void> {
+    if (buttonIds.length === 0) {
+      return;
+    }
+    const buttons = await this.SysButton.find();
+    const existing = new Set(buttons.map((button) => Number(button.id)));
+    if (buttonIds.some((id) => !existing.has(id))) {
+      throw new ApiError(400, '按钮权限中包含不存在的按钮');
+    }
+  }
+
+  private async insertMenuLinks(roleId: number, menuIds: number[]): Promise<void> {
+    for (const menuId of menuIds) {
+      await this.SysRoleMenu.create({ roleId, menuId });
+    }
+  }
+
+  private async insertButtonLinks(roleId: number, buttonIds: number[]): Promise<void> {
+    for (const buttonId of buttonIds) {
+      await this.SysRoleButton.create({ roleId, buttonId });
+    }
+  }
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  const err = error as { code?: string; errno?: number } | null;
+  return err?.code === 'ER_DUP_ENTRY' || err?.errno === 1062;
+}
