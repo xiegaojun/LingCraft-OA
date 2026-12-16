@@ -167,18 +167,24 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
       expect(remove.status).toBe(401);
     });
 
-    test('本票接口仅要求登录：普通启用用户也可访问用户与部门接口', async () => {
+    test('用户/部门接口需对应系统菜单权限：未授权普通用户返回 403，登录即可的 /api/auth/me 仍可用', async () => {
       await createUser(VALID_USER);
       const loginRes = await login(VALID_USER.username, VALID_USER.password);
       const userToken = loginRes.body.data.token as string;
 
       const users = await app.httpRequest().get('/api/users').set('Authorization', `Bearer ${userToken}`);
-      expect(users.status).toBe(200);
-      expect(users.body.code).toBe(0);
+      expect(users.status).toBe(403);
+      expect(users.body.code).toBe(403);
+      expect(users.body.data).toBeNull();
 
       const tree = await app.httpRequest().get('/api/depts/tree').set('Authorization', `Bearer ${userToken}`);
-      expect(tree.status).toBe(200);
-      expect(tree.body.code).toBe(0);
+      expect(tree.status).toBe(403);
+      expect(tree.body.code).toBe(403);
+
+      // 登录即可的当前用户接口不受影响
+      const me = await app.httpRequest().get('/api/auth/me').set('Authorization', `Bearer ${userToken}`);
+      expect(me.status).toBe(200);
+      expect(me.body.data).toMatchObject({ username: VALID_USER.username, menuIds: [], menuCodes: [], buttonCodes: [] });
     });
   });
 

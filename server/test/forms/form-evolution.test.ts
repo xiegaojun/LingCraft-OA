@@ -53,7 +53,17 @@ interface RecordPageBody {
 }
 
 /** 元数据表（测试清理业务表时保留） */
-const METADATA_TABLES = new Set(['sys_user', 'sys_dept', 'sys_menu', 'sys_button', 'form_def']);
+const METADATA_TABLES = new Set([
+  'sys_user',
+  'sys_dept',
+  'sys_menu',
+  'sys_button',
+  'sys_role',
+  'sys_user_role',
+  'sys_role_menu',
+  'sys_role_button',
+  'form_def',
+]);
 
 const BASE_FIELDS: Array<Record<string, unknown>> = [
   { name: 'title', label: '标题', type: 'input', required: true },

@@ -13,13 +13,6 @@ interface MenuItemBody {
   isBuiltin: boolean;
 }
 
-interface ButtonItemBody {
-  id: number;
-  menuId: number;
-  name: string;
-  code: string;
-}
-
 interface RoleItemBody {
   id: number;
   name: string;
