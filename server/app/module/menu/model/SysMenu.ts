@@ -1,0 +1,75 @@
+import { Attribute, Model } from '@eggjs/orm-decorator';
+import { Bone, DataTypes } from 'leoric';
+
+/**
+ * 菜单内容类型：
+ * - builtin：系统内置模块（11 个内置菜单，窗口由前端内置模块渲染）
+ * - external / form / view / dashboard：管理员创建的业务菜单（外链 / 表单 / 视图 / 看板）
+ */
+export type MenuContentType = 'builtin' | 'external' | 'form' | 'view' | 'dashboard';
+
+export interface BuiltinMenuSeed {
+  code: string;
+  name: string;
+  icon: string;
+  sort: number;
+}
+
+/**
+ * 11 个内置菜单（GLOSSARY: 菜单是桌面上的一个应用图标；内置菜单不可删除）。
+ * sort 按 10 递增，方便后续在任意两个内置菜单之间插入自定义菜单。
+ */
+export const BUILTIN_MENUS: readonly BuiltinMenuSeed[] = [
+  { code: 'app-manage', name: '应用管理', icon: '🧩', sort: 10 },
+  { code: 'user-manage', name: '用户管理', icon: '👤', sort: 20 },
+  { code: 'org-manage', name: '组织架构', icon: '🏢', sort: 30 },
+  { code: 'role-manage', name: '角色管理', icon: '🛡️', sort: 40 },
+  { code: 'button-manage', name: '按钮管理', icon: '🔘', sort: 50 },
+  { code: 'profile', name: '个人中心', icon: '😊', sort: 60 },
+  { code: 'form-design', name: '表单设计', icon: '📝', sort: 70 },
+  { code: 'view-design', name: '视图设计', icon: '📋', sort: 80 },
+  { code: 'flow-design', name: '流程设计', icon: '🔀', sort: 90 },
+  { code: 'dashboard-design', name: '看板设计', icon: '📊', sort: 100 },
+  { code: 'flow-center', name: '流程中心', icon: '📥', sort: 110 },
+];
+
+/**
+ * 菜单（GLOSSARY: 桌面上的一个应用图标，是用户打开功能的入口）。
+ * 本表为元数据表，启动时由 Leoric 自动建表。
+ *
+ * 注意：属性必须使用 `declare`（不能是 ES class field），否则会遮蔽 Leoric 的属性访问器。
+ */
+@Model({ tableName: 'sys_menu' })
+export class SysMenu extends Bone {
+  @Attribute(DataTypes.BIGINT, { primary: true, autoIncrement: true })
+  declare id: bigint;
+
+  @Attribute(DataTypes.STRING(64), { allowNull: false })
+  declare name: string;
+
+  @Attribute(DataTypes.STRING(64), { allowNull: false })
+  declare icon: string;
+
+  @Attribute(DataTypes.INTEGER, { allowNull: false })
+  declare sort: number;
+
+  @Attribute(DataTypes.STRING(16), { allowNull: false })
+  declare contentType: MenuContentType;
+
+  /** 目标：外链 URL（form/view/dashboard 的目标字段随对应票接入） */
+  @Attribute(DataTypes.STRING(512), { allowNull: true })
+  declare target: string | null;
+
+  /** 内置模块标识（内置菜单非空且唯一，自定义菜单为 null） */
+  @Attribute(DataTypes.STRING(64), { allowNull: true, unique: true })
+  declare code: string | null;
+
+  @Attribute(DataTypes.BOOLEAN, { allowNull: false })
+  declare isBuiltin: boolean;
+
+  @Attribute(DataTypes.DATE, { allowNull: false })
+  declare createdAt: Date;
+
+  @Attribute(DataTypes.DATE, { allowNull: false })
+  declare updatedAt: Date;
+}

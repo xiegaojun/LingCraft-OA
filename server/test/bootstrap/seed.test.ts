@@ -51,6 +51,54 @@ describe('启动引导：空库自动建表与种子（Seam A）', () => {
     expect(res.body.data.user).toMatchObject({ username: 'admin', isSuperAdmin: true });
   });
 
+  test('空库启动自动创建 sys_menu 并种子 11 个内置菜单（字段完整、按排序值排列）', async () => {
+    const columns = await queryRows<{ column_name: string }>(
+      `SELECT COLUMN_NAME AS column_name
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'`,
+    );
+    expect(columns.map((column) => column.column_name.toLowerCase())).toEqual(
+      expect.arrayContaining([
+        'id',
+        'name',
+        'icon',
+        'sort',
+        'content_type',
+        'target',
+        'code',
+        'is_builtin',
+        'created_at',
+        'updated_at',
+      ]),
+    );
+
+    const menus = await queryRows<{ name: string; icon: string; sort: number; content_type: string; code: string; is_builtin: number }>(
+      'SELECT name, icon, sort, content_type, code, is_builtin FROM sys_menu ORDER BY sort ASC, id ASC',
+    );
+    expect(menus.map((menu) => menu.name)).toEqual([
+      '应用管理',
+      '用户管理',
+      '组织架构',
+      '角色管理',
+      '按钮管理',
+      '个人中心',
+      '表单设计',
+      '视图设计',
+      '流程设计',
+      '看板设计',
+      '流程中心',
+    ]);
+    for (const menu of menus) {
+      expect(Number(menu.is_builtin)).toBe(1);
+      expect(menu.content_type).toBe('builtin');
+      expect(menu.icon).toBeTruthy();
+      expect(menu.code).toBeTruthy();
+    }
+    expect(new Set(menus.map((menu) => menu.code)).size).toBe(11);
+    const sorts = menus.map((menu) => Number(menu.sort));
+    expect([...sorts].sort((a, b) => a - b)).toEqual(sorts);
+  });
+
   test('测试环境连接的是独立测试库 LingCraft-OA-test，而非开发库', async () => {
     expect(app.config.orm.database.toLowerCase()).toBe('lingcraft-oa-test');
     const [row] = await queryRows<{ db: string }>('SELECT DATABASE() AS db');

@@ -4,7 +4,7 @@ const TOKEN_STORAGE_KEY = 'lingcraft_oa_token';
 const LOGIN_URL = /\/login(\?.*)?$/;
 
 test.describe('认证（Seam B 冒烟）', () => {
-  test('admin 登录 → 桌面占位页 → 退出登录', async ({ page }) => {
+  test('admin 登录 → 桌面壳 → 退出登录', async ({ page }) => {
     await page.goto('/');
     await expect(page).toHaveURL(LOGIN_URL);
 
