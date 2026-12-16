@@ -20,6 +20,12 @@ export interface RoleItem {
   userCount: number;
 }
 
+/** 角色候选项（用户分配角色下拉使用） */
+export interface RoleOption {
+  id: number;
+  name: string;
+}
+
 const NAME_MAX_LENGTH = 64;
 const REMARK_MAX_LENGTH = 255;
 
@@ -101,6 +107,12 @@ export class RoleService {
   async listRoles(): Promise<RoleItem[]> {
     const roles = await this.SysRole.find().order('id', 'asc');
     return this.toRoleItems(roles);
+  }
+
+  /** 角色候选项（id + 名称，按 id 升序；供用户管理分配角色使用） */
+  async listRoleOptions(): Promise<RoleOption[]> {
+    const roles = await this.SysRole.find().order('id', 'asc');
+    return roles.map((role) => ({ id: Number(role.id), name: role.name }));
   }
 
   /** 角色详情 */

@@ -10,13 +10,15 @@ import {
   type Context,
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { FormRecordService, type FormRecordItem, type FormRecordPage } from '../service/FormRecordService.ts';
 import { FormService, type FormItem } from '../service/FormService.ts';
 
 /**
- * 表单设计接口（/api 前缀，统一响应 { code, message, data }）：
- * 表单定义 CRUD（保存即建表）与业务记录 CRUD（分页/详情/新增/更新/软删）。
- * 需登录（auth 中间件校验 Bearer 令牌）；菜单级权限校验在 #6 接入。
+ * 表单接口（/api 前缀，统一响应 { code, message, data }）：
+ * - 表单定义 CRUD（保存即建表）需「表单设计」菜单权限（form-design）；
+ *   表单定义详情额外允许拥有指向该表单的表单类菜单权限的用户读取（表单运行时按定义渲染）；
+ * - 业务记录 CRUD（分页/详情/新增/更新/软删）仅需登录（按钮级权限校验在后续票接入）。
  */
 @HTTPController({ path: '/api/forms' })
 export class FormController {
@@ -26,33 +28,48 @@ export class FormController {
   @Inject()
   private readonly formRecordService: FormRecordService;
 
+  @Inject()
+  private readonly permissionService: PermissionService;
+
   /** 表单定义列表；`?keyword=` 按名称/表名搜索 */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
-  async list(@HTTPQuery({ name: 'keyword' }) keyword?: string): Promise<ApiEnvelope<FormItem[]>> {
+  async list(
+    @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<FormItem[]>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
     return success(await this.formService.listForms(keyword));
   }
 
-  /** 表单定义详情 */
+  /** 表单定义详情（表单设计或拥有指向该表单的表单菜单权限） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id' })
-  async detail(@HTTPParam({ name: 'id' }) id: string): Promise<ApiEnvelope<FormItem>> {
+  async detail(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<FormItem>> {
+    await this.permissionService.assertCanViewForm(ctx.currentUser!, id);
     return success(await this.formService.getForm(id));
   }
 
   /** 新增表单：校验并规范化字段元数据 → 落库 → 创建业务表 */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '' })
-  async create(@HTTPBody() body: unknown): Promise<ApiEnvelope<FormItem>> {
+  async create(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<FormItem>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
     return success(await this.formService.createForm(body));
   }
 
   /** 编辑表单（名称/布局/字段属性） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
-  async update(@HTTPParam({ name: 'id' }) id: string, @HTTPBody() body: unknown): Promise<ApiEnvelope<FormItem>> {
+  async update(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<FormItem>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
     return success(await this.formService.updateForm(id, body));
   }
 
   /** 删除表单（仅软删元数据，不删除物理业务表） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
-  async remove(@HTTPParam({ name: 'id' }) id: string): Promise<ApiEnvelope<null>> {
+  async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
     await this.formService.deleteForm(id);
     return success(null);
   }

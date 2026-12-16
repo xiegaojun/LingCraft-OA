@@ -1,37 +1,61 @@
-import { HTTPBody, HTTPController, HTTPMethod, HTTPMethodEnum, HTTPParam, Inject } from 'egg';
+import { HTTPBody, HTTPContext, HTTPController, HTTPMethod, HTTPMethodEnum, HTTPParam, Inject, type Context } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
-import { DeptService, type DeptItem, type DeptTreeNode } from '../service/DeptService.ts';
+import { PermissionService } from '../../perm/service/PermissionService.ts';
+import { DeptService, type DeptItem, type DeptTreeNode, type DeptUserOption } from '../service/DeptService.ts';
+
+/** 组织架构候选项：用户列表（设置部门负责人时选择） */
+export interface DeptOptions {
+  users: DeptUserOption[];
+}
 
 /**
  * 组织架构（部门）接口（/api 前缀，统一响应 { code, message, data }）。
- * 需登录（auth 中间件校验 Bearer 令牌）；系统管理菜单级权限校验在 #6 接入。
+ * 需登录且拥有「组织架构」菜单权限（org-manage）；内置超管 admin 绕过。
  */
 @HTTPController({ path: '/api/depts' })
 export class DeptController {
   @Inject()
   private readonly deptService: DeptService;
 
+  @Inject()
+  private readonly permissionService: PermissionService;
+
   /** 部门树（根部门数组，子部门按排序值升序） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/tree' })
-  async tree(): Promise<ApiEnvelope<DeptTreeNode[]>> {
+  async tree(@HTTPContext() ctx: Context): Promise<ApiEnvelope<DeptTreeNode[]>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'org-manage');
     return success(await this.deptService.getDeptTree());
+  }
+
+  /** 组织架构候选项：用户列表（无需用户管理权限） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/options' })
+  async options(@HTTPContext() ctx: Context): Promise<ApiEnvelope<DeptOptions>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'org-manage');
+    return success({ users: await this.deptService.listUserOptions() });
   }
 
   /** 新增部门 */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '' })
-  async create(@HTTPBody() body: unknown): Promise<ApiEnvelope<DeptItem>> {
+  async create(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<DeptItem>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'org-manage');
     return success(await this.deptService.createDept(body));
   }
 
   /** 编辑部门（含调整上级、排序、设置负责人） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
-  async update(@HTTPParam({ name: 'id' }) id: string, @HTTPBody() body: unknown): Promise<ApiEnvelope<DeptItem>> {
+  async update(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<DeptItem>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'org-manage');
     return success(await this.deptService.updateDept(id, body));
   }
 
   /** 删除部门（存在子部门或用户时拒绝） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
-  async remove(@HTTPParam({ name: 'id' }) id: string): Promise<ApiEnvelope<null>> {
+  async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'org-manage');
     await this.deptService.deleteDept(id);
     return success(null);
   }

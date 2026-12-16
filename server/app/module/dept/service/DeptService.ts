@@ -20,6 +20,14 @@ export interface DeptTreeNode extends DeptItem {
   children: DeptTreeNode[];
 }
 
+/** 组织架构候选项：用户列表（设置部门负责人时选择） */
+export interface DeptUserOption {
+  id: number;
+  name: string;
+  username: string;
+  status: string;
+}
+
 const NAME_MAX_LENGTH = 64;
 const SORT_MIN = -2147483648;
 const SORT_MAX = 2147483647;
@@ -127,6 +135,17 @@ export class DeptService {
       }
     }
     return roots;
+  }
+
+  /** 组织架构候选项：全部用户（按 id 升序；供设置部门负责人选择，无需用户管理权限） */
+  async listUserOptions(): Promise<DeptUserOption[]> {
+    const users = await this.SysUser.find().order('id', 'asc');
+    return users.map((user) => ({
+      id: Number(user.id),
+      name: user.name,
+      username: user.username,
+      status: user.status,
+    }));
   }
 
   /** 新增部门：名称必填；上级部门与负责人（若指定）必须存在；排序默认 0 */

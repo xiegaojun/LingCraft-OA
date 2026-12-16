@@ -107,4 +107,33 @@ export class PermissionService {
     const menu = await SysMenu.findOne({ code: menuCode });
     throw new ApiError(403, `无权限访问「${menu?.name ?? menuCode}」`);
   }
+
+  /**
+   * 校验用户可读取表单定义：拥有「表单设计」菜单权限（form-design），
+   * 或拥有指向该表单的表单类菜单权限（表单运行时打开表单窗口按定义渲染）。
+   */
+  async assertCanViewForm(user: SysUser, rawFormId: unknown): Promise<void> {
+    if (await this.canAccessMenuCode(user, 'form-design')) {
+      return;
+    }
+    const formId = typeof rawFormId === 'number' ? rawFormId : Number(rawFormId);
+    if (Number.isInteger(formId) && formId > 0) {
+      const accessible = await this.getAccessibleMenuIds(user);
+      if (accessible && accessible.size > 0) {
+        const menus = await SysMenu.find();
+        const canRunForm = menus.some(
+          (menu) =>
+            accessible.has(Number(menu.id)) &&
+            menu.contentType === 'form' &&
+            menu.target !== null &&
+            Number(menu.target) === formId,
+        );
+        if (canRunForm) {
+          return;
+        }
+      }
+    }
+    const menu = await SysMenu.findOne({ code: 'form-design' });
+    throw new ApiError(403, `无权限访问「${menu?.name ?? 'form-design'}」`);
+  }
 }
