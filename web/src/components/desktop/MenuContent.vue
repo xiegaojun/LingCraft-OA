@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import type { MenuItem } from '@/types/api';
 import PlaceholderView from './PlaceholderView.vue';
+import ExternalLinkView from './ExternalLinkView.vue';
+import MenuManageView from '@/views/menu/MenuManageView.vue';
+import ButtonManageView from '@/views/button/ButtonManageView.vue';
 
 /**
- * 窗口内容入口：按菜单渲染对应页面。
- * 本票（#3）所有内置菜单先渲染占位页面；后续票按内容类型 / 内置模块 code 替换为真实页面
- * （外链 → iframe，表单 → 录入页，视图 → 列表页，看板 → 看板页）。
+ * 窗口内容入口：按内置菜单 code 与内容类型渲染对应页面。
+ * - 应用管理（app-manage）→ 菜单管理页面
+ * - 按钮管理（button-manage）→ 按钮管理页面
+ * - 外链（external）→ 窗口内 iframe，失败回退新标签页
+ * - 表单 / 视图 / 看板及尚未实现的其余内置菜单 → 占位页面（随对应票接入）
  */
 defineProps<{
   menu: MenuItem;
@@ -13,5 +18,8 @@ defineProps<{
 </script>
 
 <template>
-  <PlaceholderView :menu="menu" />
+  <MenuManageView v-if="menu.code === 'app-manage'" :menu="menu" />
+  <ButtonManageView v-else-if="menu.code === 'button-manage'" :menu="menu" />
+  <ExternalLinkView v-else-if="menu.contentType === 'external'" :menu="menu" />
+  <PlaceholderView v-else :menu="menu" />
 </template>

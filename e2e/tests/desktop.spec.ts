@@ -118,7 +118,8 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     const appWindow = windowFor(page, 'app-manage');
     await expect(appWindow).toBeVisible();
     await expect(appWindow.getByTestId('window-titlebar')).toContainText('应用管理');
-    await expect(appWindow.getByTestId('window-placeholder')).toContainText('应用管理');
+    // 应用管理是真实页面（菜单管理），不是占位页面（#4 起）
+    await expect(appWindow.getByTestId('menu-manage-page')).toBeVisible();
 
     // 同一菜单单实例：再次双击只聚焦已有窗口，不重复打开
     await page.getByTestId('desktop-icon-app-manage').dblclick();

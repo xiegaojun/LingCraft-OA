@@ -1,0 +1,412 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { ApiError } from '@/api/http';
+import { createMenu, deleteMenu, fetchMenus, updateMenu } from '@/api/menus';
+import { useDesktopStore } from '@/stores/desktop';
+import type { MenuContentType, MenuItem } from '@/types/api';
+
+/** 应用管理（菜单管理）页面：在「应用管理」内置菜单的窗口中渲染 */
+defineProps<{
+  menu: MenuItem;
+}>();
+
+const CONTENT_TYPE_LABELS: Record<MenuContentType, string> = {
+  builtin: '内置',
+  external: '外链',
+  form: '表单',
+  view: '视图',
+  dashboard: '看板',
+};
+
+const desktop = useDesktopStore();
+
+const menus = ref<MenuItem[]>([]);
+const loading = ref(false);
+const loadError = ref('');
+const keyword = ref('');
+
+/** 按名称/内置 code 搜索过滤菜单 */
+const filteredMenus = computed<MenuItem[]>(() => {
+  const kw = keyword.value.trim().toLowerCase();
+  if (!kw) {
+    return menus.value;
+  }
+  return menus.value.filter(
+    (menu) => menu.name.toLowerCase().includes(kw) || (menu.code ?? '').toLowerCase().includes(kw),
+  );
+});
+
+async function load(): Promise<void> {
+  loading.value = true;
+  loadError.value = '';
+  try {
+    menus.value = await fetchMenus();
+  } catch (error) {
+    loadError.value = error instanceof ApiError ? error.message : '菜单加载失败，请稍后重试';
+  } finally {
+    loading.value = false;
+  }
+}
+
+/** 菜单增删改后刷新管理列表与桌面图标（桌面图标来自 /api/menus/mine） */
+async function refreshAll(): Promise<void> {
+  await load();
+  try {
+    await desktop.reloadMenus();
+  } catch {
+    // 桌面图标刷新失败不阻断菜单管理操作
+  }
+}
+
+onMounted(() => {
+  void load();
+});
+
+// ---------- 新增 / 编辑 ----------
+
+type DialogMode = 'create' | 'edit';
+
+const dialogVisible = ref(false);
+const dialogMode = ref<DialogMode>('create');
+const editing = ref<MenuItem | null>(null);
+const formError = ref('');
+const saving = ref(false);
+const form = reactive<{
+  name: string;
+  icon: string;
+  sort: number | null;
+  contentType: MenuContentType;
+  target: string;
+}>({
+  name: '',
+  icon: '',
+  sort: 0,
+  contentType: 'external',
+  target: '',
+});
+
+const isBuiltinEditing = computed(() => dialogMode.value === 'edit' && Boolean(editing.value?.isBuiltin));
+const dialogTitle = computed(() => (dialogMode.value === 'create' ? '新增菜单' : '编辑菜单'));
+
+function nextSort(): number {
+  const maxSort = menus.value.reduce((max, menu) => Math.max(max, menu.sort), 0);
+  return maxSort + 10;
+}
+
+function openCreate(): void {
+  dialogMode.value = 'create';
+  editing.value = null;
+  formError.value = '';
+  form.name = '';
+  form.icon = '';
+  form.sort = nextSort();
+  form.contentType = 'external';
+  form.target = '';
+  dialogVisible.value = true;
+}
+
+function openEdit(menu: MenuItem): void {
+  dialogMode.value = 'edit';
+  editing.value = menu;
+  formError.value = '';
+  form.name = menu.name;
+  form.icon = menu.icon;
+  form.sort = menu.sort;
+  form.contentType = menu.contentType === 'builtin' ? 'external' : menu.contentType;
+  form.target = menu.target ?? '';
+  dialogVisible.value = true;
+}
+
+async function handleSubmit(): Promise<void> {
+  if (saving.value) {
+    return;
+  }
+  formError.value = '';
+  if (form.sort === null || !Number.isInteger(form.sort)) {
+    formError.value = '排序必须是整数';
+    return;
+  }
+  const sort: number = form.sort;
+  const name = form.name.trim();
+  const icon = form.icon.trim();
+  saving.value = true;
+  try {
+    if (dialogMode.value === 'create') {
+      await createMenu({
+        name,
+        icon,
+        sort,
+        contentType: form.contentType,
+        target: form.target.trim(),
+      });
+      ElMessage.success('菜单已创建');
+    } else if (editing.value) {
+      if (editing.value.isBuiltin) {
+        // 内置菜单只允许修改名称/图标/排序
+        await updateMenu(editing.value.id, { name, icon, sort });
+      } else {
+        await updateMenu(editing.value.id, {
+          name,
+          icon,
+          sort,
+          contentType: form.contentType,
+          target: form.target.trim(),
+        });
+      }
+      ElMessage.success('菜单已保存');
+    }
+    dialogVisible.value = false;
+    await refreshAll();
+  } catch (error) {
+    formError.value = error instanceof ApiError ? error.message : '保存失败，请稍后重试';
+  } finally {
+    saving.value = false;
+  }
+}
+
+// ---------- 删除 ----------
+
+async function handleDelete(menu: MenuItem): Promise<void> {
+  if (menu.isBuiltin) {
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(`确定删除菜单「${menu.name}」吗？删除后其按钮也将一并清理。`, '删除菜单', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    });
+  } catch {
+    return;
+  }
+  try {
+    await deleteMenu(menu.id);
+    ElMessage.success('菜单已删除');
+    await refreshAll();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
+  }
+}
+
+function contentLabel(contentType: MenuContentType): string {
+  return CONTENT_TYPE_LABELS[contentType] ?? contentType;
+}
+</script>
+
+<template>
+  <div class="manage-page" data-testid="menu-manage-page">
+    <header class="manage-toolbar">
+      <el-input
+        v-model="keyword"
+        class="manage-search"
+        placeholder="搜索菜单名称"
+        clearable
+        size="small"
+        data-testid="menu-search-input"
+      />
+      <el-button type="primary" size="small" data-testid="menu-create-btn" @click="openCreate">新增菜单</el-button>
+    </header>
+
+    <div v-if="loadError" class="manage-error" data-testid="menu-load-error">
+      <span>{{ loadError }}</span>
+      <el-button size="small" type="primary" @click="load">重新加载</el-button>
+    </div>
+
+    <el-table
+      v-else
+      v-loading="loading"
+      :data="filteredMenus"
+      row-key="id"
+      size="small"
+      border
+      empty-text="暂无匹配的菜单"
+      data-testid="menu-table"
+    >
+      <el-table-column label="图标" width="64" align="center">
+        <template #default="{ row }">
+          <span class="menu-icon-cell">{{ row.icon }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column prop="name" label="名称" min-width="120" show-overflow-tooltip />
+      <el-table-column prop="sort" label="排序" width="70" align="center" />
+      <el-table-column label="内容类型" width="92" align="center">
+        <template #default="{ row }">
+          <el-tag size="small" :type="row.isBuiltin ? 'info' : 'success'">{{ contentLabel(row.contentType) }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="目标" min-width="160" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span v-if="row.target" class="menu-target-cell">{{ row.target }}</span>
+          <span v-else class="menu-target-empty">—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="来源" width="76" align="center">
+        <template #default="{ row }">
+          <span :class="row.isBuiltin ? 'menu-origin-builtin' : 'menu-origin-custom'">
+            {{ row.isBuiltin ? '内置' : '自定义' }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="140" align="center" fixed="right">
+        <template #default="{ row }">
+          <div class="row-actions">
+            <el-button size="small" link type="primary" data-testid="menu-edit-btn" @click="openEdit(row)">
+              编辑
+            </el-button>
+            <el-button
+              size="small"
+              link
+              type="danger"
+              :disabled="row.isBuiltin"
+              :title="row.isBuiltin ? '内置菜单不可删除' : undefined"
+              data-testid="menu-delete-btn"
+              @click="handleDelete(row)"
+            >
+              删除
+            </el-button>
+          </div>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <el-dialog
+      v-model="dialogVisible"
+      :title="dialogTitle"
+      width="520px"
+      :close-on-click-modal="false"
+      append-to-body
+      destroy-on-close
+    >
+      <el-alert
+        v-if="formError"
+        :title="formError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="dialog-error"
+        data-testid="menu-form-error"
+      />
+      <el-form label-width="88px" data-testid="menu-form" @submit.prevent>
+        <el-form-item label="名称" required>
+          <el-input v-model="form.name" placeholder="请输入菜单名称" maxlength="64" data-testid="menu-form-name" />
+        </el-form-item>
+        <el-form-item label="图标" required>
+          <el-input v-model="form.icon" placeholder="请输入图标（如 🔗）" maxlength="64" data-testid="menu-form-icon" />
+        </el-form-item>
+        <el-form-item label="排序" required>
+          <el-input-number
+            v-model="form.sort"
+            :step="10"
+            :min="0"
+            :max="999999"
+            controls-position="right"
+            data-testid="menu-form-sort"
+          />
+        </el-form-item>
+        <el-form-item label="内容类型" required>
+          <el-tag v-if="isBuiltinEditing" type="info">内置（不可修改）</el-tag>
+          <el-select v-else v-model="form.contentType" class="dialog-select" data-testid="menu-form-content-type">
+            <el-option label="外链" value="external" />
+            <el-option label="表单（待接入）" value="form" disabled />
+            <el-option label="视图（待接入）" value="view" disabled />
+            <el-option label="看板（待接入）" value="dashboard" disabled />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="!isBuiltinEditing" label="目标地址" required>
+          <el-input
+            v-model="form.target"
+            placeholder="https://example.com/page"
+            maxlength="512"
+            data-testid="menu-form-target"
+          />
+        </el-form-item>
+        <p v-if="!isBuiltinEditing" class="dialog-hint">
+          目标地址须为 http(s) URL。外链在窗口内嵌入打开；目标站点拒绝嵌入或加载失败时回退到浏览器新标签页并提示。
+        </p>
+        <p v-else class="dialog-hint">内置菜单不可修改内容类型与目标，仅可修改名称、图标与排序。</p>
+      </el-form>
+      <template #footer>
+        <el-button data-testid="menu-form-cancel" @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" data-testid="menu-form-submit" @click="handleSubmit">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.manage-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 18px;
+  user-select: text;
+}
+
+.manage-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.manage-search {
+  width: 220px;
+}
+
+.manage-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: #b91c1c;
+  background: rgba(254, 226, 226, 0.8);
+}
+
+.menu-icon-cell {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.menu-target-cell {
+  font-size: 12px;
+  color: #475569;
+}
+
+.menu-target-empty {
+  color: #94a3b8;
+}
+
+.menu-origin-builtin {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.menu-origin-custom {
+  font-size: 12px;
+  color: #15803d;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dialog-error {
+  margin-bottom: 12px;
+}
+
+.dialog-select {
+  width: 100%;
+}
+
+.dialog-hint {
+  margin: 0 0 0 88px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #64748b;
+}
+</style>
