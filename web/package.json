@@ -1,0 +1,30 @@
+{
+  "name": "@lingcraft/web",
+  "private": true,
+  "version": "0.1.0",
+  "description": "LingCraft-OA frontend (Vue 3 + TypeScript + Vite + Pinia + Vue Router + Element Plus)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "axios": "^1.22.0",
+    "element-plus": "^2.14.9",
+    "pinia": "^4.1.0",
+    "vue": "^3.5.47",
+    "vue-router": "^5.7.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.4",
+    "vue-tsc": "^3.4.2"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

@@ -1,0 +1,21 @@
+import type { SysUser } from '../app/module/auth/model/SysUser.ts';
+
+declare module 'egg' {
+  interface EggAppConfig {
+    /** JWT 鉴权配置（ADR-0001） */
+    jwt: {
+      secret: string;
+      expiresInSeconds: number;
+      issuer: string;
+    };
+    /** auth 中间件配置 */
+    auth: {
+      publicPaths: string[];
+    };
+  }
+
+  interface Context {
+    /** 通过 JWT 鉴权后由 auth 中间件注入的当前用户 */
+    currentUser?: SysUser;
+  }
+}

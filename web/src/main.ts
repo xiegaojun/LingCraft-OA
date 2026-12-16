@@ -1,0 +1,28 @@
+import { createApp } from 'vue';
+import { createPinia } from 'pinia';
+import ElementPlus from 'element-plus';
+import zhCn from 'element-plus/es/locale/lang/zh-cn';
+import 'element-plus/dist/index.css';
+import './styles/main.css';
+import App from './App.vue';
+import router from './router';
+import { setUnauthorizedHandler } from './api/http';
+import { useAuthStore } from './stores/auth';
+
+const app = createApp(App);
+const pinia = createPinia();
+
+app.use(pinia);
+app.use(router);
+app.use(ElementPlus, { locale: zhCn });
+
+// 任一接口返回 401（令牌缺失/过期/无效）时：清除本地令牌并回到登录页
+setUnauthorizedHandler(() => {
+  const auth = useAuthStore(pinia);
+  auth.clearAuth();
+  if (router.currentRoute.value.name !== 'login') {
+    void router.replace({ name: 'login' });
+  }
+});
+
+app.mount('#app');
