@@ -1,5 +1,15 @@
-import { HTTPBody, HTTPController, HTTPMethod, HTTPMethodEnum, HTTPParam, Inject } from 'egg';
+import {
+  HTTPBody,
+  HTTPContext,
+  HTTPController,
+  HTTPMethod,
+  HTTPMethodEnum,
+  HTTPParam,
+  Inject,
+  type Context,
+} from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { MenuService, type MenuItem } from '../service/MenuService.ts';
 
 /**
@@ -11,16 +21,20 @@ export class MenuController {
   @Inject()
   private readonly menuService: MenuService;
 
+  @Inject()
+  private readonly permissionService: PermissionService;
+
   /** 全部菜单（应用管理/菜单管理列表，按排序值升序） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
-  async list(): Promise<ApiEnvelope<MenuItem[]>> {
+  async list(@HTTPContext() ctx: Context): Promise<ApiEnvelope<MenuItem[]>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');
     return success(await this.menuService.listAllMenus());
   }
 
-  /** 当前用户可见的菜单（桌面图标数据源；按排序值升序） */
+  /** 当前用户可见的菜单（桌面图标数据源；仅需登录，按菜单权限过滤；按排序值升序） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/mine' })
-  async mine(): Promise<ApiEnvelope<MenuItem[]>> {
-    return success(await this.menuService.listVisibleMenus());
+  async mine(@HTTPContext() ctx: Context): Promise<ApiEnvelope<MenuItem[]>> {
+    return success(await this.menuService.listVisibleMenus(ctx.currentUser!));
   }
 
   /** 新建菜单（本票仅支持外链内容类型） */

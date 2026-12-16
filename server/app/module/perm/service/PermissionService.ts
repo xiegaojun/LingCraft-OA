@@ -1,11 +1,11 @@
-import { AccessLevel, Inject, SingletonProto } from 'egg';
+import { AccessLevel, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
-import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
+import { isSuperAdmin, type SysUser } from '../../auth/model/SysUser.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
-import { SysRoleButton } from '../model/SysRoleButton.ts';
-import { SysRoleMenu } from '../model/SysRoleMenu.ts';
-import { SysUserRole } from '../model/SysUserRole.ts';
+import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
+import { SysRoleMenu } from '../../role/model/SysRoleMenu.ts';
+import { SysUserRole } from '../../role/model/SysUserRole.ts';
 
 /** 用户权限：可访问菜单 id 集合、可访问内置菜单 code 集合与按钮权限码集合（所有角色权限的并集） */
 export interface UserPermissions {
@@ -15,30 +15,15 @@ export interface UserPermissions {
 }
 
 /**
- * 权限计算与校验：
+ * 权限计算与校验（独立叶子模块，仅静态访问各元数据模型，避免模块间循环依赖）：
  * - 普通用户：权限 = 其全部角色的菜单权限与按钮权限的并集；
  * - 内置超管 admin：绕过所有权限校验，始终拥有全部菜单与全部按钮权限码。
  */
 @SingletonProto({ accessLevel: AccessLevel.PUBLIC })
 export class PermissionService {
-  @Inject()
-  private readonly SysUserRole: typeof SysUserRole;
-
-  @Inject()
-  private readonly SysRoleMenu: typeof SysRoleMenu;
-
-  @Inject()
-  private readonly SysRoleButton: typeof SysRoleButton;
-
-  @Inject()
-  private readonly SysMenu: typeof SysMenu;
-
-  @Inject()
-  private readonly SysButton: typeof SysButton;
-
   /** 用户拥有的角色 id 列表 */
   async getUserRoleIds(userId: number): Promise<number[]> {
-    const links = await this.SysUserRole.find({ userId });
+    const links = await SysUserRole.find({ userId });
     return links.map((link) => Number(link.roleId));
   }
 
@@ -49,8 +34,8 @@ export class PermissionService {
    * - 内置超管 admin 返回全部菜单与全部按钮权限码。
    */
   async getUserPermissions(user: SysUser): Promise<UserPermissions> {
-    const menus = await this.SysMenu.find().order('sort', 'asc').order('id', 'asc');
-    const buttons = await this.SysButton.find().order('id', 'asc');
+    const menus = await SysMenu.find().order('sort', 'asc').order('id', 'asc');
+    const buttons = await SysButton.find().order('id', 'asc');
     if (isSuperAdmin(user)) {
       return {
         menuIds: menus.map((menu) => Number(menu.id)),
@@ -64,13 +49,13 @@ export class PermissionService {
       return { menuIds: [], menuCodes: [], buttonCodes: [] };
     }
 
-    const roleMenuLinks = await this.SysRoleMenu.find();
+    const roleMenuLinks = await SysRoleMenu.find();
     const grantedMenuIds = new Set(
       roleMenuLinks.filter((link) => roleIds.has(Number(link.roleId))).map((link) => Number(link.menuId)),
     );
     const visibleMenus = menus.filter((menu) => grantedMenuIds.has(Number(menu.id)));
 
-    const roleButtonLinks = await this.SysRoleButton.find();
+    const roleButtonLinks = await SysRoleButton.find();
     const grantedButtonIds = new Set(
       roleButtonLinks.filter((link) => roleIds.has(Number(link.roleId))).map((link) => Number(link.buttonId)),
     );
@@ -106,7 +91,7 @@ export class PermissionService {
     if (isSuperAdmin(user)) {
       return true;
     }
-    const menu = await this.SysMenu.findOne({ code: menuCode });
+    const menu = await SysMenu.findOne({ code: menuCode });
     if (!menu) {
       return false;
     }
@@ -119,7 +104,7 @@ export class PermissionService {
     if (await this.canAccessMenuCode(user, menuCode)) {
       return;
     }
-    const menu = await this.SysMenu.findOne({ code: menuCode });
+    const menu = await SysMenu.findOne({ code: menuCode });
     throw new ApiError(403, `无权限访问「${menu?.name ?? menuCode}」`);
   }
 }

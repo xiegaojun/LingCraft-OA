@@ -2,8 +2,10 @@ import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
+import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { SysRoleMenu } from '../../role/model/SysRoleMenu.ts';
+import type { SysUser } from '../../auth/model/SysUser.ts';
 import { SysMenu, type MenuContentType } from '../model/SysMenu.ts';
 
 export interface MenuItem {
@@ -139,9 +141,12 @@ export class MenuService {
   @Inject()
   private readonly FormDef: typeof FormDef;
 
+  @Inject()
+  private readonly permissionService: PermissionService;
+
   /**
    * 全部菜单（菜单管理列表），按菜单排序值升序（同值按 id 升序）。
-   * 目前所有登录用户均可管理菜单；权限校验在角色管理票（#6）接入。
+   * 访问控制由 MenuController 校验「应用管理」菜单权限（app-manage）。
    */
   async listAllMenus(): Promise<MenuItem[]> {
     const menus = await this.SysMenu.find().order('sort', 'asc').order('id', 'asc');
@@ -150,11 +155,15 @@ export class MenuService {
   }
 
   /**
-   * 当前用户可见的菜单，按菜单排序值升序（同值按 id 升序）。
-   * 目前返回全部菜单；角色菜单权限过滤在角色管理票（#6）接入。
+   * 当前用户可见的菜单（桌面图标数据源），按菜单排序值升序（同值按 id 升序）。
+   * 只返回用户拥有菜单权限的菜单（所有角色菜单权限的并集）；内置超管 admin 可见全部菜单。
    */
-  async listVisibleMenus(): Promise<MenuItem[]> {
-    return this.listAllMenus();
+  async listVisibleMenus(user: SysUser): Promise<MenuItem[]> {
+    const accessible = await this.permissionService.getAccessibleMenuIds(user);
+    const menus = await this.SysMenu.find().order('sort', 'asc').order('id', 'asc');
+    const visible = accessible === null ? menus : menus.filter((menu) => accessible.has(Number(menu.id)));
+    const formNames = await this.loadFormNames();
+    return visible.map((menu) => this.toMenuItem(menu, formNames));
   }
 
   /** 新建菜单：支持外链（URL）与表单（目标表单 id）；表单类菜单自动生成默认按钮 menu:<menuId>:submit */

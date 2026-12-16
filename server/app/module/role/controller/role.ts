@@ -2,7 +2,7 @@ import { HTTPBody, HTTPContext, HTTPController, HTTPMethod, HTTPMethodEnum, HTTP
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { ButtonService, type ButtonItem } from '../../button/service/ButtonService.ts';
 import { MenuService, type MenuItem } from '../../menu/service/MenuService.ts';
-import { PermissionService } from '../service/PermissionService.ts';
+import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { RoleService, type RoleItem } from '../service/RoleService.ts';
 
 /** 角色授权勾选所需的候选项：全部菜单 + 全部按钮（供角色管理页面使用，无需应用管理/按钮管理权限） */

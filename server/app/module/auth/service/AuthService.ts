@@ -2,6 +2,7 @@ import { compare } from 'bcryptjs';
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { signAccessToken, type JwtConfig } from '../../../lib/jwt.ts';
+import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { isSuperAdmin, SysUser } from '../model/SysUser.ts';
 
 export interface UserInfo {
@@ -9,6 +10,12 @@ export interface UserInfo {
   username: string;
   name: string;
   isSuperAdmin: boolean;
+  /** 菜单权限：可访问菜单 id 集合（按菜单排序值升序；admin 为全部菜单） */
+  menuIds: number[];
+  /** 菜单权限：可访问的内置菜单 code 集合（admin 为全部内置菜单） */
+  menuCodes: string[];
+  /** 按钮权限码集合：所有角色按钮权限的并集（admin 为全部按钮权限码） */
+  buttonCodes: string[];
 }
 
 export interface LoginResult {
@@ -32,6 +39,9 @@ function parseCredentials(input: unknown): { username: string; password: string 
 export class AuthService {
   @Inject()
   private readonly SysUser: typeof SysUser;
+
+  @Inject()
+  private readonly permissionService: PermissionService;
 
   /**
    * 账号 + 密码登录：校验通过后签发 24h JWT。
@@ -57,16 +67,21 @@ export class AuthService {
     return {
       token,
       expiresIn: jwtConfig.expiresInSeconds,
-      user: this.toUserInfo(user),
+      user: await this.getUserInfo(user),
     };
   }
 
-  toUserInfo(user: SysUser): UserInfo {
+  /** 当前用户信息（含菜单权限集合与按钮权限码集合，实时按角色计算） */
+  async getUserInfo(user: SysUser): Promise<UserInfo> {
+    const permissions = await this.permissionService.getUserPermissions(user);
     return {
       id: Number(user.id),
       username: user.username,
       name: user.name,
       isSuperAdmin: isSuperAdmin(user),
+      menuIds: permissions.menuIds,
+      menuCodes: permissions.menuCodes,
+      buttonCodes: permissions.buttonCodes,
     };
   }
 }

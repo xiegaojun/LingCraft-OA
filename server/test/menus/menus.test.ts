@@ -100,7 +100,7 @@ describe('菜单：当前用户可见菜单（Seam A）', () => {
     }
   });
 
-  test('普通登录用户同样可见全部内置菜单（角色权限过滤在后续票接入）', async () => {
+  test('普通登录用户未分配角色时不可见任何菜单（桌面按菜单权限过滤；角色授权见 roles 测试）', async () => {
     await insertUser({ username: 'alice', password: 'alice-pass', name: '爱丽丝' });
     const login = await app.httpRequest().post('/api/auth/login').send({ username: 'alice', password: 'alice-pass' });
     expect(login.status).toBe(200);
@@ -108,7 +108,7 @@ describe('菜单：当前用户可见菜单（Seam A）', () => {
     const res = await fetchMine(login.body.data.token);
     expect(res.status).toBe(200);
     expect(res.body.code).toBe(0);
-    expect((res.body.data as MenuItemBody[]).map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES);
+    expect(res.body.data).toEqual([]);
   });
 
   test('未登录访问可见菜单接口返回 401 统一响应', async () => {
