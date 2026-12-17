@@ -16,9 +16,20 @@
     "test": "pnpm run test:server && pnpm run test:e2e",
     "test:server": "pnpm --filter @lingcraft/server run test",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
-    "reset:test-db": "pnpm --filter @lingcraft/server run db:reset:test"
+    "reset:test-db": "pnpm --filter @lingcraft/server run db:reset:test",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0"
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-vue": "^10.13.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.3",
+    "typescript-eslint": "^8.76.0",
+    "vue-eslint-parser": "^10.5.1"
   }
 }
