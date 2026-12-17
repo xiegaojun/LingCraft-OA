@@ -1,0 +1,136 @@
+import { request } from './http';
+import type {
+  BoundFlowOption,
+  FlowDetail,
+  FlowDoneItem,
+  FlowFormOption,
+  FlowInstanceItem,
+  FlowItem,
+  FlowPayload,
+  FlowTodoItem,
+} from '@/types/api';
+
+/** 流程定义列表（需 flow-design 菜单权限），可选关键字按名称搜索 */
+export function fetchFlows(keyword?: string): Promise<FlowItem[]> {
+  const kw = keyword?.trim();
+  return request<FlowItem[]>({
+    url: kw ? `/flows?keyword=${encodeURIComponent(kw)}` : '/flows',
+    method: 'GET',
+  });
+}
+
+/** 流程定义详情 */
+export function fetchFlow(id: number): Promise<FlowItem> {
+  return request<FlowItem>({
+    url: `/flows/${id}`,
+    method: 'GET',
+  });
+}
+
+/** 流程设计器候选项：未删除表单 */
+export async function fetchFlowFormOptions(): Promise<FlowFormOption[]> {
+  const data = await request<{ forms: FlowFormOption[] }>({
+    url: '/flows/options',
+    method: 'GET',
+  });
+  return data.forms;
+}
+
+/** 新建流程（保存即生效） */
+export function createFlow(payload: FlowPayload): Promise<FlowItem> {
+  return request<FlowItem>({
+    url: '/flows',
+    method: 'POST',
+    data: payload,
+  });
+}
+
+/** 编辑流程 */
+export function updateFlow(id: number, payload: FlowPayload): Promise<FlowItem> {
+  return request<FlowItem>({
+    url: `/flows/${id}`,
+    method: 'PUT',
+    data: payload,
+  });
+}
+
+/** 删除流程（软删；运行中的实例使用发起时的定义快照） */
+export function deleteFlow(id: number): Promise<null> {
+  return request<null>({
+    url: `/flows/${id}`,
+    method: 'DELETE',
+  });
+}
+
+/** 表单绑定的可用流程（仅需登录；表单运行时「提交审批」选择用） */
+export async function fetchBoundFlows(formId: number): Promise<BoundFlowOption[]> {
+  const data = await request<{ flows: BoundFlowOption[] }>({
+    url: '/flows/bound',
+    method: 'GET',
+    params: { formId },
+  });
+  return data.flows;
+}
+
+/**
+ * 提交审批：创建流程实例并回写记录 flow_status = pending、flow_instance_id。
+ * 请求头 X-Menu-Id 为发起入口的表单菜单 id，后端校验按钮权限 menu:<menuId>:submit。
+ */
+export async function submitApproval(
+  formId: number,
+  recordId: number,
+  options: { flowId?: number | null; menuId?: number | null } = {},
+): Promise<FlowInstanceItem> {
+  const data = await request<{ instance: FlowInstanceItem }>({
+    url: '/flows/submit',
+    method: 'POST',
+    data: { formId, recordId, flowId: options.flowId ?? undefined },
+    headers: options.menuId ? { 'X-Menu-Id': String(options.menuId) } : undefined,
+  });
+  return data.instance;
+}
+
+/** 流程中心「我的待办」 */
+export async function fetchTodoTasks(): Promise<FlowTodoItem[]> {
+  const data = await request<{ list: FlowTodoItem[] }>({
+    url: '/flow-center/todo',
+    method: 'GET',
+  });
+  return data.list;
+}
+
+/** 流程中心「我的已办」 */
+export async function fetchDoneTasks(): Promise<FlowDoneItem[]> {
+  const data = await request<{ list: FlowDoneItem[] }>({
+    url: '/flow-center/done',
+    method: 'GET',
+  });
+  return data.list;
+}
+
+/** 流程中心「我发起的」 */
+export async function fetchStartedInstances(): Promise<FlowInstanceItem[]> {
+  const data = await request<{ list: FlowInstanceItem[] }>({
+    url: '/flow-center/started',
+    method: 'GET',
+  });
+  return data.list;
+}
+
+/** 流程详情：业务记录（只读）+ 审批历史 + 进度 */
+export function fetchFlowDetail(instanceId: number): Promise<FlowDetail> {
+  return request<FlowDetail>({
+    url: `/flow-center/instances/${instanceId}`,
+    method: 'GET',
+  });
+}
+
+/** 处理审批任务（同意，可填审批意见） */
+export async function approveTask(taskId: number, comment?: string): Promise<FlowInstanceItem> {
+  const data = await request<{ instance: FlowInstanceItem }>({
+    url: `/flow-center/tasks/${taskId}/approve`,
+    method: 'POST',
+    data: { comment: comment?.trim() ? comment.trim() : null },
+  });
+  return data.instance;
+}
