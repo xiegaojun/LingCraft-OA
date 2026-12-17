@@ -23,7 +23,19 @@ const props = defineProps<{
 type ChartInstance = ReturnType<typeof echarts.init>;
 type ChartOption = Parameters<ChartInstance['setOption']>[0];
 
-const PALETTE = ['#d97706', '#0284c7', '#059669', '#7c3aed', '#dc2626', '#64748b', '#0891b2', '#ca8a04'];
+const PALETTE = ['#f5a524', '#34d399', '#a78bfa', '#f87171', '#fb923c', '#818cf8', '#facc15', '#e879f9'];
+
+// 哑光控制台图表文字 / 提示框配色（与 --lc-* 令牌一致）
+const CHART_TEXT = '#9fb0c8';
+const CHART_TEXT_STRONG = '#cdd6e2';
+const CHART_GRID = '#232b37';
+const CHART_AXIS = '#2c3542';
+const CHART_TOOLTIP = {
+  backgroundColor: '#232b37',
+  borderColor: '#3d4859',
+  borderWidth: 1,
+  textStyle: { color: '#e6ebf2', fontSize: 12 },
+};
 
 const canvasRef = ref<HTMLDivElement | null>(null);
 let instance: ChartInstance | null = null;
@@ -59,15 +71,16 @@ function buildOption(): ChartOption {
   if (type === 'pie') {
     return {
       color: PALETTE,
-      tooltip: { trigger: 'item' },
-      legend: { type: 'scroll', bottom: 0, textStyle: { fontSize: 11, color: '#475569' } },
+      tooltip: { trigger: 'item', ...CHART_TOOLTIP },
+      legend: { type: 'scroll', bottom: 0, textStyle: { fontSize: 11, color: CHART_TEXT_STRONG } },
       series: [
         {
           type: 'pie',
           radius: ['36%', '66%'],
           center: ['50%', '44%'],
           avoidLabelOverlap: true,
-          label: { fontSize: 11 },
+          label: { fontSize: 11, color: CHART_TEXT_STRONG },
+          labelLine: { lineStyle: { color: CHART_AXIS } },
           data: rows.map((row) => ({ name: row.label, value: row.value ?? 0 })),
         },
       ],
@@ -77,18 +90,19 @@ function buildOption(): ChartOption {
   const isLine = type === 'line';
   return {
     color: PALETTE,
-    tooltip: { trigger: 'axis' },
+    tooltip: { trigger: 'axis', ...CHART_TOOLTIP },
     grid: { left: 8, right: 12, top: 16, bottom: 8, containLabel: true },
     xAxis: {
       type: 'category',
       data: labels,
-      axisLabel: { fontSize: 11, color: '#475569', hideOverlap: true },
+      axisLabel: { fontSize: 11, color: CHART_TEXT, hideOverlap: true },
+      axisLine: { lineStyle: { color: CHART_AXIS } },
       axisTick: { show: false },
     },
     yAxis: {
       type: 'value',
-      axisLabel: { fontSize: 11, color: '#64748b' },
-      splitLine: { lineStyle: { color: '#e2e8f0' } },
+      axisLabel: { fontSize: 11, color: CHART_TEXT },
+      splitLine: { lineStyle: { color: CHART_GRID } },
     },
     series: [
       isLine
@@ -201,13 +215,13 @@ onBeforeUnmount(() => {
 
 .dash-chart-message {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--lc-text-muted);
   text-align: center;
   padding: 8px;
 }
 
 .dash-chart-error {
-  color: #b91c1c;
+  color: var(--lc-danger);
 }
 
 .dash-chart-empty {
@@ -233,7 +247,7 @@ onBeforeUnmount(() => {
   font-size: 30px;
   font-weight: 700;
   line-height: 1.1;
-  color: #b45309;
+  color: var(--lc-signal);
   font-variant-numeric: tabular-nums;
   max-width: 100%;
   overflow: hidden;
@@ -258,7 +272,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 12px;
   font-size: 12px;
-  color: #334155;
+  color: var(--lc-text-2);
 }
 
 .dash-metric-row-label {
@@ -270,6 +284,6 @@ onBeforeUnmount(() => {
 .dash-metric-row-value {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: #b45309;
+  color: var(--lc-signal);
 }
 </style>

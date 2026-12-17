@@ -56,7 +56,8 @@
   width: 100%;
   height: 100vh;
   min-width: 1280px;
-  overflow: hidden;
+  /* clip 而非 hidden：避免 overflow:hidden 仍可作为滚动容器被聚焦/scrollIntoView 横向滚动导致最大化窗口左移 */
+  overflow: clip;
   user-select: none;
   background: var(--desktop-bg);
 }
@@ -64,6 +65,7 @@
 .desktop-wallpaper {
   position: absolute;
   inset: 0;
+  overflow: hidden;
   background: var(--desktop-bg);
 }
 

@@ -682,17 +682,6 @@ function recordTitleOf(formName: string, recordTitle: string): string {
   min-height: 0;
 }
 
-.center-error {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  font-size: 13px;
-  color: #b91c1c;
-  background: rgba(254, 226, 226, 0.8);
-}
-
 .detail-body {
   display: flex;
   flex-direction: column;
@@ -710,7 +699,7 @@ function recordTitleOf(formName: string, recordTitle: string): string {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--lc-text);
 }
 
 .info-grid,
@@ -725,13 +714,13 @@ function recordTitleOf(formName: string, recordTitle: string): string {
 
 .info-grid dt,
 .record-grid dt {
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .info-grid dd,
 .record-grid dd {
   margin: 0;
-  color: #0f172a;
+  color: var(--lc-text);
   word-break: break-word;
 }
 
@@ -751,21 +740,21 @@ function recordTitleOf(formName: string, recordTitle: string): string {
   padding: 5px 10px;
   border-radius: 999px;
   font-size: 12px;
-  border: 1px solid #cbd5e1;
-  color: #475569;
-  background: #f8fafc;
+  border: 1px solid var(--lc-border-strong);
+  color: var(--lc-text-3);
+  background: var(--lc-surface);
 }
 
 .progress-item.progress-done {
-  border-color: #86efac;
-  color: #166534;
-  background: #f0fdf4;
+  border-color: var(--lc-success-border);
+  color: var(--lc-success-text);
+  background: var(--lc-success-soft);
 }
 
 .progress-item.progress-current {
-  border-color: #fbbf24;
-  color: #92400e;
-  background: #fffbeb;
+  border-color: var(--lc-signal);
+  color: var(--lc-signal);
+  background: var(--lc-signal-soft);
   font-weight: 600;
 }
 
@@ -774,20 +763,20 @@ function recordTitleOf(formName: string, recordTitle: string): string {
 }
 
 .progress-meta {
-  color: #64748b;
+  color: var(--lc-text-muted);
   font-weight: 400;
 }
 
 .detail-empty {
   font-size: 13px;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .approve-section {
   padding: 10px 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #f8fafc;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
 }
 
 .approve-row {
@@ -800,7 +789,7 @@ function recordTitleOf(formName: string, recordTitle: string): string {
   flex-shrink: 0;
   width: 48px;
   font-size: 12px;
-  color: #475569;
+  color: var(--lc-text-3);
 }
 
 .approve-select {

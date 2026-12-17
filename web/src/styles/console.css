@@ -131,6 +131,8 @@ html.dark {
 html.dark body {
   color: var(--lc-text);
   background-color: var(--lc-bg);
+  /* 禁止文档级横向滚动：teleport 到 body 的浮层超出右缘时不再把整个控制台横向滚走（窗口/任务栏不位移） */
+  overflow-x: clip;
 }
 
 /* 内容区文字选择与滚动条 */
@@ -535,11 +537,28 @@ html.dark ._fd-tableFormColumn-drag.drag-holder {
   border-radius: var(--lc-radius);
 }
 
-/* 右侧属性面板 / 配置项 */
-html.dark ._fc-r ._fc-r-tabs,
+/* 右侧属性面板 / 配置项（设计器在 ._fc-r 上局部覆写了 --el-color-primary 为蓝色，这里拉回琥珀） */
+html.dark ._fc-r {
+  --el-color-primary: var(--lc-signal);
+  --el-color-primary-rgb: 245, 165, 36;
+  --el-color-primary-light-3: #b47d26;
+  --el-color-primary-light-5: #886328;
+  --el-color-primary-light-7: #5c4929;
+  --el-color-primary-light-8: #473b2a;
+  --el-color-primary-light-9: #312e2a;
+  --el-color-primary-dark-2: #f7b750;
+}
+
+html.dark ._fc-r ._fc-r-tabs {
+  border-bottom-color: var(--lc-border);
+}
+
 html.dark ._fc-r .el-tabs__nav-wrap::after {
-  border-color: var(--lc-border);
   background-color: var(--lc-border);
+}
+
+html.dark ._fc-r ._fc-r-tab {
+  color: var(--lc-text-3);
 }
 
 html.dark ._fc-r ._fc-r-tab.active {

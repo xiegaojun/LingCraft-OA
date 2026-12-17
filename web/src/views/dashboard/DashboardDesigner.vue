@@ -764,16 +764,17 @@ async function handleSave(): Promise<void> {
 .designer-load-error {
   padding: 12px;
   font-size: 13px;
-  color: #475569;
+  color: var(--lc-text-muted);
 }
 
 .designer-load-error {
   display: flex;
   align-items: center;
   gap: 12px;
-  color: #b91c1c;
-  background: rgba(254, 226, 226, 0.8);
-  border-radius: 10px;
+  color: var(--lc-danger-text);
+  background: var(--lc-danger-bg);
+  border: 1px solid var(--lc-danger-border);
+  border-radius: var(--lc-radius-lg);
 }
 
 .designer-palette {
@@ -786,13 +787,13 @@ async function handleSave(): Promise<void> {
 .palette-label {
   font-size: 12px;
   font-weight: 600;
-  color: #334155;
+  color: var(--lc-text-3);
 }
 
 .palette-hint {
   margin-left: auto;
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--lc-text-muted);
 }
 
 .designer-body {
@@ -807,15 +808,15 @@ async function handleSave(): Promise<void> {
   flex: 1;
   min-width: 0;
   overflow: auto;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #f8fafc;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface-sunken);
 }
 
 .canvas-empty {
   padding: 28px 16px;
   font-size: 13px;
-  color: #94a3b8;
+  color: var(--lc-text-muted);
   text-align: center;
 }
 
@@ -826,16 +827,16 @@ async function handleSave(): Promise<void> {
   height: 100%;
   box-sizing: border-box;
   overflow: hidden;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
+  box-shadow: var(--lc-shadow-sm);
   cursor: pointer;
 }
 
 .chart-card.is-selected {
-  border-color: #d97706;
-  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.18);
+  border-color: var(--lc-signal);
+  box-shadow: 0 0 0 2px rgba(245, 165, 36, 0.2);
 }
 
 .chart-card-head {
@@ -843,8 +844,8 @@ async function handleSave(): Promise<void> {
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
-  background: #f1f5f9;
-  border-bottom: 1px solid #e2e8f0;
+  background: var(--lc-surface-raised);
+  border-bottom: 1px solid var(--lc-border);
   cursor: move;
 }
 
@@ -856,13 +857,13 @@ async function handleSave(): Promise<void> {
   white-space: nowrap;
   font-size: 12px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--lc-text);
 }
 
 .chart-card-type {
   flex: none;
   font-size: 11px;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .chart-card-close {
@@ -872,12 +873,12 @@ async function handleSave(): Promise<void> {
   background: transparent;
   font-size: 15px;
   line-height: 1;
-  color: #94a3b8;
+  color: var(--lc-text-muted);
   cursor: pointer;
 }
 
 .chart-card-close:hover {
-  color: #dc2626;
+  color: var(--lc-danger);
 }
 
 .chart-card-body {
@@ -892,16 +893,16 @@ async function handleSave(): Promise<void> {
   overflow: auto;
   padding: 12px;
   box-sizing: border-box;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #ffffff;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
 }
 
 .panel-title {
   margin: 0 0 10px;
   font-size: 13px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--lc-text);
 }
 
 .panel-control {
@@ -912,14 +913,14 @@ async function handleSave(): Promise<void> {
   margin: 4px 0 0;
   font-size: 12px;
   line-height: 1.6;
-  color: #94a3b8;
+  color: var(--lc-text-muted);
 }
 
 .panel-error {
   margin: 8px 0 0;
   font-size: 12px;
   line-height: 1.6;
-  color: #b91c1c;
+  color: var(--lc-danger);
 }
 
 .panel-section-head {
@@ -932,7 +933,7 @@ async function handleSave(): Promise<void> {
 .panel-section-title {
   font-size: 12px;
   font-weight: 600;
-  color: #334155;
+  color: var(--lc-text-3);
 }
 
 .filter-row {
@@ -941,9 +942,9 @@ async function handleSave(): Promise<void> {
   gap: 6px;
   padding: 8px;
   margin-bottom: 8px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  background: #f8fafc;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius);
+  background: var(--lc-surface-sunken);
 }
 
 .filter-row-head {
@@ -954,7 +955,7 @@ async function handleSave(): Promise<void> {
 
 .filter-row-index {
   font-size: 12px;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .filter-between {

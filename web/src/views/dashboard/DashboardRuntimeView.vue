@@ -123,7 +123,7 @@ function cardStyle(chart: DashboardChart): Record<string, string> {
   box-sizing: border-box;
   padding: 12px 14px 16px;
   overflow: hidden;
-  background: #f8fafc;
+  background: var(--lc-bg);
   user-select: text;
 }
 
@@ -145,7 +145,7 @@ function cardStyle(chart: DashboardChart): Record<string, string> {
 .runtime-title {
   font-size: 15px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--lc-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -154,25 +154,14 @@ function cardStyle(chart: DashboardChart): Record<string, string> {
 .runtime-subtitle {
   flex: none;
   font-size: 12px;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .runtime-message {
   padding: 24px 12px;
   font-size: 13px;
-  color: #94a3b8;
+  color: var(--lc-text-muted);
   text-align: center;
-}
-
-.runtime-error {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-size: 13px;
-  color: #b91c1c;
-  background: rgba(254, 226, 226, 0.8);
 }
 
 .runtime-grid {
@@ -192,10 +181,10 @@ function cardStyle(chart: DashboardChart): Record<string, string> {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
+  box-shadow: var(--lc-shadow-sm);
 }
 
 .runtime-card-head {
@@ -204,8 +193,8 @@ function cardStyle(chart: DashboardChart): Record<string, string> {
   gap: 6px;
   flex: none;
   padding: 6px 10px;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f1f5f9;
+  border-bottom: 1px solid var(--lc-border);
+  background: var(--lc-surface-raised);
 }
 
 .runtime-card-title {
@@ -216,13 +205,13 @@ function cardStyle(chart: DashboardChart): Record<string, string> {
   white-space: nowrap;
   font-size: 12px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--lc-text);
 }
 
 .runtime-card-badge {
   flex: none;
   font-size: 11px;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .runtime-card-body {
