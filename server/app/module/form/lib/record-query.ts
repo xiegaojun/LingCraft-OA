@@ -41,6 +41,8 @@ export interface NormalizedRecordFilter {
   field: FormField;
   operator: FilterOperator;
   value: unknown;
+  /** 列 SQL 引用（组合查询用于指定被 JOIN 表的列，如 `j0.\`customer_name\``）；缺省为字段名加反引号 */
+  column?: string;
 }
 
 function normalizeScalarFilterValue(field: FormField, raw: unknown): unknown {
@@ -83,8 +85,15 @@ function normalizeFilterValue(field: FormField, operator: FilterOperator, raw: u
   return normalizeScalarFilterValue(field, raw);
 }
 
-/** 校验并规范化筛选条件数组：字段白名单（表单字段元数据）+ 运算符按类型白名单 + 值规范化 */
-export function normalizeRecordFilters(raw: unknown, fields: FormField[]): NormalizedRecordFilter[] {
+/**
+ * 校验并规范化筛选条件数组：字段白名单（表单字段元数据）+ 运算符按类型白名单 + 值规范化。
+ * `columnOf` 可为字段解析列 SQL 引用（组合查询中 `relation.target` 合成字段指向被 JOIN 表的列）。
+ */
+export function normalizeRecordFilters(
+  raw: unknown,
+  fields: FormField[],
+  columnOf?: (field: FormField) => string,
+): NormalizedRecordFilter[] {
   if (raw === undefined || raw === null) {
     return [];
   }
@@ -108,7 +117,13 @@ export function normalizeRecordFilters(raw: unknown, fields: FormField[]): Norma
     if (!operatorsForFieldType(field.type).includes(entry.operator)) {
       throw new ApiError(400, `字段「${field.label}」不支持运算符「${entry.operator}」`);
     }
-    return { field, operator: entry.operator, value: normalizeFilterValue(field, entry.operator, entry.value) };
+    const column = columnOf ? columnOf(field) : undefined;
+    return {
+      field,
+      operator: entry.operator,
+      value: normalizeFilterValue(field, entry.operator, entry.value),
+      ...(column ? { column } : {}),
+    };
   });
 }
 
@@ -128,7 +143,7 @@ export function buildFilterClauses(filters: NormalizedRecordFilter[]): { sql: st
   const clauses: string[] = [];
   const params: unknown[] = [];
   for (const filter of filters) {
-    const column = quoteIdentifier(filter.field.name);
+    const column = filter.column ?? quoteIdentifier(filter.field.name);
     switch (filter.operator) {
       case 'eq':
         clauses.push(`${column} = ?`);

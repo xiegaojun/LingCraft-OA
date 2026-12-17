@@ -3,7 +3,11 @@ import { ApiError } from '../../../lib/api_response.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
-import { FormRecordService, type FormRecordPage } from '../../form/service/FormRecordService.ts';
+import {
+  FormRecordService,
+  type FormRecordPage,
+  type RecordQueryJoin,
+} from '../../form/service/FormRecordService.ts';
 import { FormService, type FormItem } from '../../form/service/FormService.ts';
 import {
   DEFAULT_VIEW_PAGE_SIZE,
@@ -403,11 +407,88 @@ export class ViewService {
     if (sourceType === 'api') {
       throw new ApiError(400, '自定义 API 数据源的数据查询尚未支持');
     }
+    if (sourceType === 'join') {
+      return this.queryJoinView(view, query, filters);
+    }
     return this.formRecordService.queryRecords(Number(view.formId), {
       page: query.page,
       pageSize: query.pageSize,
       defaultPageSize: Number(view.pageSize),
       filters,
+    });
+  }
+
+  /**
+   * 组合多个表单（join）数据查询：主表单 LEFT JOIN 其关联表单（仅关联列/搜索项/筛选引用到的被关联字段），
+   * 被关联字段以 `relationField.targetField` 返回并可用于白名单筛选；主表软删排除、被关联记录软删带出 null。
+   */
+  private async queryJoinView(
+    view: ViewDef,
+    query: { page?: unknown; pageSize?: unknown },
+    filters: unknown,
+  ): Promise<FormRecordPage> {
+    const formId = Number(view.formId);
+    const meta = await this.loadActiveFormMeta(formId);
+    const resolution = await this.resolveJoinFields(meta);
+    const columns = readJsonArray<ViewColumn>(view.columns);
+    const searchItems = readJsonArray<ViewSearchItem>(view.searchItems);
+
+    const neededByRelation = new Map<string, Set<string>>();
+    const addFieldRef = (raw: unknown): void => {
+      if (typeof raw !== 'string') {
+        return;
+      }
+      const dot = raw.indexOf('.');
+      if (dot <= 0) {
+        return;
+      }
+      const relationName = raw.slice(0, dot);
+      const targetName = raw.slice(dot + 1);
+      if (!relationName || !targetName) {
+        return;
+      }
+      let names = neededByRelation.get(relationName);
+      if (!names) {
+        names = new Set<string>();
+        neededByRelation.set(relationName, names);
+      }
+      names.add(targetName);
+    };
+    for (const column of columns) {
+      addFieldRef(column?.field);
+    }
+    for (const item of searchItems) {
+      addFieldRef(item?.field);
+    }
+    if (Array.isArray(filters)) {
+      for (const entry of filters) {
+        if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+          addFieldRef((entry as Record<string, unknown>).field);
+        }
+      }
+    }
+
+    const joins: RecordQueryJoin[] = [];
+    for (const [relationName, targetNames] of neededByRelation) {
+      const relation = resolution.relations.get(relationName);
+      if (!relation) {
+        // 关联字段已隐藏或目标表单已删除：不参与 JOIN，对应组合列为 null
+        continue;
+      }
+      const fields = relation.targetForm.fields.filter(
+        (field) => targetNames.has(field.name) && !field.hidden,
+      );
+      if (fields.length > 0) {
+        joins.push({ relationField: relation.relationField, targetMeta: relation.targetForm, fields });
+      }
+    }
+
+    return this.formRecordService.queryRecords(formId, {
+      page: query.page,
+      pageSize: query.pageSize,
+      defaultPageSize: Number(view.pageSize),
+      filters,
+      joins,
     });
   }
 

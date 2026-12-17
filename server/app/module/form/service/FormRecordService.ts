@@ -35,6 +35,21 @@ export interface FormRecordPage {
   pageSize: number;
 }
 
+/** 组合查询（视图 join 数据源）的 LEFT JOIN 描述：主表单关联字段 → 被关联表单及其需要带出的字段 */
+export interface RecordQueryJoin {
+  relationField: FormField;
+  targetMeta: FormItem;
+  fields: FormField[];
+}
+
+interface JoinedColumnBinding {
+  /** 记录响应中的合成键：`relationField.targetField` */
+  recordKey: string;
+  /** SELECT 中带出列的别名（避免与主表列名冲突） */
+  alias: string;
+  field: FormField;
+}
+
 interface RawResult {
   rows?: Record<string, unknown>[];
   insertId?: number | string;
@@ -166,30 +181,85 @@ export class FormRecordService {
   /**
    * 业务记录分页查询（排除软删），支持结构化筛选（字段白名单校验 + 参数化 SQL，多条件 AND）：
    * 默认按创建时间倒序（同时间按 id 倒序）；pageSize 未传时使用 defaultPageSize（视图配置的分页大小）。
+   * joins：可选 LEFT JOIN 描述（视图组合多个表单）：主表别名 m，被关联表按 j0/j1… 以 `target.id = m.<关联字段>`
+   * 且 `target.is_deleted = 0` 关联；被关联字段以合成键 `relationField.targetField` 返回并可用于筛选（白名单 + 参数化）。
    */
   async queryRecords(
     rawFormId: unknown,
-    query: { page?: unknown; pageSize?: unknown; defaultPageSize?: number; filters?: unknown } = {},
+    query: {
+      page?: unknown;
+      pageSize?: unknown;
+      defaultPageSize?: number;
+      filters?: unknown;
+      joins?: RecordQueryJoin[];
+    } = {},
   ): Promise<FormRecordPage> {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
     const page = parsePositiveInt(query.page, DEFAULT_PAGE, Number.MAX_SAFE_INTEGER);
     const pageSize = parsePositiveInt(query.pageSize, query.defaultPageSize ?? DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
     const table = quoteIdentifier(meta.tableName);
-    const filters = normalizeRecordFilters(query.filters, meta.fields);
+
+    const joinClauses: string[] = [];
+    const joinSelects: string[] = [];
+    const joinedBindings: JoinedColumnBinding[] = [];
+    const filterColumns = new Map<string, string>();
+    const addressableFields: FormField[] = [...meta.fields];
+    for (const field of meta.fields) {
+      filterColumns.set(field.name, `m.${quoteIdentifier(field.name)}`);
+    }
+    (query.joins ?? []).forEach((join, joinIndex) => {
+      const tableAlias = `j${joinIndex}`;
+      joinClauses.push(
+        `LEFT JOIN ${quoteIdentifier(join.targetMeta.tableName)} ${tableAlias} ` +
+          `ON ${tableAlias}.id = m.${quoteIdentifier(join.relationField.name)} AND ${tableAlias}.is_deleted = 0`,
+      );
+      join.fields.forEach((targetField, fieldIndex) => {
+        const columnAlias = `__j${joinIndex}_${fieldIndex}`;
+        joinSelects.push(`${tableAlias}.${quoteIdentifier(targetField.name)} AS ${quoteIdentifier(columnAlias)}`);
+        const recordKey = `${join.relationField.name}.${targetField.name}`;
+        addressableFields.push({
+          ...targetField,
+          name: recordKey,
+          label: `${join.relationField.label} / ${targetField.label}`,
+        });
+        filterColumns.set(recordKey, `${tableAlias}.${quoteIdentifier(targetField.name)}`);
+        joinedBindings.push({ recordKey, alias: columnAlias, field: targetField });
+      });
+    });
+
+    const filters = normalizeRecordFilters(query.filters, addressableFields, (field) => {
+      const column = filterColumns.get(field.name);
+      if (!column) {
+        throw new ApiError(400, `不支持的筛选字段「${field.name}」`);
+      }
+      return column;
+    });
     const filterSql = buildFilterClauses(filters);
-    const where = filterSql.sql ? `is_deleted = 0 AND ${filterSql.sql}` : 'is_deleted = 0';
+    const where = filterSql.sql ? `m.is_deleted = 0 AND ${filterSql.sql}` : 'm.is_deleted = 0';
+    const fromSql = `${table} m${joinClauses.length > 0 ? ` ${joinClauses.join(' ')}` : ''}`;
 
     const countResult = this.expectRows(
-      await this.query(`SELECT COUNT(*) AS total FROM ${table} WHERE ${where}`, filterSql.params),
+      await this.query(`SELECT COUNT(*) AS total FROM ${fromSql} WHERE ${where}`, filterSql.params),
     );
     const total = Number(countResult[0]?.total ?? 0);
     const offset = (page - 1) * pageSize;
+    const selectColumns = joinSelects.length > 0 ? `m.*, ${joinSelects.join(', ')}` : 'm.*';
     const result = await this.query(
-      `SELECT * FROM ${table} WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT ${pageSize} OFFSET ${offset}`,
+      `SELECT ${selectColumns} FROM ${fromSql} WHERE ${where} ORDER BY m.created_at DESC, m.id DESC LIMIT ${pageSize} OFFSET ${offset}`,
       filterSql.params,
     );
-    const list = await this.rowsToRecords(meta, this.expectRows(result));
+    const rows = this.expectRows(result);
+    const list = await this.rowsToRecords(meta, rows);
+    if (joinedBindings.length > 0) {
+      // 组合列按被关联字段类型转换（与主表字段一致：选项保持原值、数字/日期格式化、多选反序列化等）
+      rows.forEach((row, index) => {
+        const record = list[index];
+        for (const binding of joinedBindings) {
+          record[binding.recordKey] = convertRowValue(binding.field, row[binding.alias]);
+        }
+      });
+    }
     return { list, total, page, pageSize };
   }
 
