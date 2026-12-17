@@ -337,8 +337,13 @@ export interface ViewOption {
   name: string;
 }
 
-/** 流程节点类型：开始 / 审批 / 条件分支 / 结束（后续票扩展抄送等） */
-export type FlowNodeType = 'start' | 'approval' | 'condition' | 'end';
+/** 流程节点类型：开始 / 审批 / 抄送 / 条件分支 / 结束 */
+export type FlowNodeType = 'start' | 'approval' | 'cc' | 'condition' | 'end';
+
+/** 抄送人配置（可辨识联合）：指定成员（users）/ 指定角色（role，该角色下所有启用用户） */
+export type CcConfig =
+  | { type: 'users'; userIds: number[] }
+  | { type: 'role'; roleIds: number[] };
 
 /**
  * 审批人配置（可辨识联合）：指定成员（users）/ 指定角色（role，该角色下所有启用用户）/
@@ -382,6 +387,8 @@ export interface FlowNode {
   approver?: ApproverConfig;
   /** 审批节点专属：多人审批方式（缺省 all 会签） */
   multiMode?: MultiMode;
+  /** 抄送节点专属：抄送人配置 */
+  recipients?: CcConfig;
 }
 
 /** 流程连线（JSON DSL；condition 仅条件分支节点的出线可携带，缺省即默认分支；type=return 为退回线） */
@@ -500,6 +507,24 @@ export interface FlowDoneItem {
   comment: string | null;
   operatorId: number;
   completedAt: string | null;
+}
+
+/** 抄送我的条目（流程到达抄送节点时抄送给当前用户的记录） */
+export interface FlowCcItem {
+  id: number;
+  instanceId: number;
+  flowId: number;
+  flowName: string;
+  formId: number;
+  formName: string;
+  recordId: number;
+  recordTitle: string;
+  nodeId: string;
+  nodeName: string;
+  initiatorId: number;
+  initiatorName: string | null;
+  startedAt: string | null;
+  createdAt: string | null;
 }
 
 /** 审批历史条目（驳回记录 targetNode*，转交记录 targetUser*） */

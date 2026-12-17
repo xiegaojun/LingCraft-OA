@@ -118,6 +118,8 @@ export function flowNodeTypeLabel(type: string): string {
       return '开始';
     case 'approval':
       return '审批';
+    case 'cc':
+      return '抄送';
     case 'condition':
       return '条件分支';
     case 'end':

@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
   approveTask,
+  fetchCcRecords,
   fetchDoneTasks,
   fetchFlowDetail,
   fetchStartedInstances,
@@ -15,6 +16,7 @@ import { fetchFormUserOptions } from '@/api/forms';
 import { ApiError } from '@/api/http';
 import { useDesktopStore } from '@/stores/desktop';
 import type {
+  FlowCcItem,
   FlowDetail,
   FlowDoneItem,
   FlowInstanceItem,
@@ -33,10 +35,11 @@ import {
 } from './flow-format';
 
 /**
- * 流程中心（内置菜单 flow-center 窗口）：我的待办 / 我的已办 / 我发起的 三个页签。
+ * 流程中心（内置菜单 flow-center 窗口）：我的待办 / 我的已办 / 我发起的 / 抄送我的 四个页签。
  * 流程详情抽屉展示业务数据（只读）、审批进度、任务处理状态与审批历史；
  * 待办任务可填写审批意见后同意、驳回（可选退回线指向的更早节点或开始节点）或转交其他启用用户；
- * 发起人可在「我发起的」中撤回审批中的实例，被驳回/已撤回的实例可「重新提交」（打开表单窗口编辑记录后重新提交审批）。
+ * 发起人可在「我发起的」中撤回审批中的实例，被驳回/已撤回的实例可「重新提交」（打开表单窗口编辑记录后重新提交审批）；
+ * 「抄送我的」列出抄送给当前用户的抄送记录，可只读打开流程详情（不显示审批处理面板）。
  */
 defineProps<{
   menu?: unknown;
@@ -44,7 +47,7 @@ defineProps<{
 
 const desktopStore = useDesktopStore();
 
-type CenterTab = 'todo' | 'done' | 'started';
+type CenterTab = 'todo' | 'done' | 'started' | 'cc';
 
 const activeTab = ref<CenterTab>('todo');
 const loading = ref(false);
@@ -52,6 +55,7 @@ const loadError = ref('');
 const todoList = ref<FlowTodoItem[]>([]);
 const doneList = ref<FlowDoneItem[]>([]);
 const startedList = ref<FlowInstanceItem[]>([]);
+const ccList = ref<FlowCcItem[]>([]);
 
 const detailVisible = ref(false);
 const detailLoading = ref(false);
@@ -92,10 +96,16 @@ async function loadAll(): Promise<void> {
   loading.value = true;
   loadError.value = '';
   try {
-    const [todo, done, started] = await Promise.all([fetchTodoTasks(), fetchDoneTasks(), fetchStartedInstances()]);
+    const [todo, done, started, cc] = await Promise.all([
+      fetchTodoTasks(),
+      fetchDoneTasks(),
+      fetchStartedInstances(),
+      fetchCcRecords(),
+    ]);
     todoList.value = todo;
     doneList.value = done;
     startedList.value = started;
+    ccList.value = cc;
   } catch (error) {
     loadError.value = error instanceof ApiError ? error.message : '流程中心数据加载失败，请稍后重试';
   } finally {
@@ -398,6 +408,41 @@ function recordTitleOf(formName: string, recordTitle: string): string {
                 @click="handleResubmit(row)"
               >
                 重新提交
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane name="cc">
+        <template #label>
+          <span data-testid="flow-tab-cc">抄送我的（{{ ccList.length }}）</span>
+        </template>
+        <el-table
+          :data="ccList"
+          row-key="id"
+          size="small"
+          border
+          empty-text="暂无抄送记录"
+          data-testid="flow-cc-table"
+        >
+          <el-table-column prop="flowName" label="流程名称" min-width="120" show-overflow-tooltip />
+          <el-table-column label="业务记录" min-width="150" show-overflow-tooltip>
+            <template #default="{ row }">{{ recordTitleOf(row.formName, row.recordTitle) }}</template>
+          </el-table-column>
+          <el-table-column prop="nodeName" label="抄送节点" width="110" show-overflow-tooltip />
+          <el-table-column prop="initiatorName" label="发起人" width="90" show-overflow-tooltip />
+          <el-table-column prop="createdAt" label="抄送时间" width="150" show-overflow-tooltip />
+          <el-table-column label="操作" width="100" align="center" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                size="small"
+                link
+                type="primary"
+                data-testid="flow-cc-view-btn"
+                @click="openDetail(row.instanceId)"
+              >
+                查看详情
               </el-button>
             </template>
           </el-table-column>
