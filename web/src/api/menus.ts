@@ -1,5 +1,5 @@
 import { request } from './http';
-import type { FormOption, MenuContentType, MenuItem, ViewOption } from '@/types/api';
+import type { DashboardOption, FormOption, MenuContentType, MenuItem, ViewOption } from '@/types/api';
 
 /** 当前用户可见的菜单（桌面图标数据源），默认按菜单排序值升序 */
 export function fetchMyMenus(): Promise<MenuItem[]> {
@@ -17,9 +17,9 @@ export function fetchMenus(): Promise<MenuItem[]> {
   });
 }
 
-/** 应用管理候选项：未删除的表单与视图列表（新建表单/视图类菜单选择目标，无需表单设计/视图设计权限） */
-export function fetchMenuOptions(): Promise<{ forms: FormOption[]; views: ViewOption[] }> {
-  return request<{ forms: FormOption[]; views: ViewOption[] }>({
+/** 应用管理候选项：未删除的表单、视图与看板列表（新建表单/视图/看板类菜单选择目标，无需设计权限） */
+export function fetchMenuOptions(): Promise<{ forms: FormOption[]; views: ViewOption[]; dashboards: DashboardOption[] }> {
+  return request<{ forms: FormOption[]; views: ViewOption[]; dashboards: DashboardOption[] }>({
     url: '/menus/options',
     method: 'GET',
   });
@@ -30,11 +30,11 @@ export interface MenuPayload {
   icon: string;
   sort: number;
   contentType: MenuContentType;
-  /** 外链为 http(s) URL；表单为目标表单 id 的字符串；视图为目标视图 id 的字符串 */
+  /** 外链为 http(s) URL；表单/视图/看板分别为目标表单/视图/看板 id 的字符串 */
   target: string | null;
 }
 
-/** 新建菜单（支持外链、表单与视图内容类型） */
+/** 新建菜单（支持外链、表单、视图与看板内容类型） */
 export function createMenu(payload: MenuPayload): Promise<MenuItem> {
   return request<MenuItem>({
     url: '/menus',

@@ -12,6 +12,8 @@ import FormManageView from '@/views/form/FormManageView.vue';
 import FormRuntimeView from '@/views/form/FormRuntimeView.vue';
 import ViewManageView from '@/views/view/ViewManageView.vue';
 import ViewRuntimeView from '@/views/view/ViewRuntimeView.vue';
+import DashboardManageView from '@/views/dashboard/DashboardManageView.vue';
+import DashboardRuntimeView from '@/views/dashboard/DashboardRuntimeView.vue';
 import FlowManageView from '@/views/flow/FlowManageView.vue';
 import FlowCenterView from '@/views/flow/FlowCenterView.vue';
 
@@ -25,11 +27,13 @@ import FlowCenterView from '@/views/flow/FlowCenterView.vue';
  * - 表单设计（form-design）→ 表单设计列表与设计器
  * - 视图设计（view-design）→ 视图设计列表与设计器
  * - 流程设计（flow-design）→ 流程设计列表与 LogicFlow 设计器
- * - 流程中心（flow-center）→ 我的待办 / 我的已办 / 我发起的
+ * - 看板设计（dashboard-design）→ 看板设计列表与网格设计器
+ * - 流程中心（flow-center）→ 我的待办 / 我的已办 / 我发起的 / 抄送我的
  * - 外链（external）→ 窗口内 iframe，失败回退新标签页
  * - 表单（form）→ 表单运行时窗口（新增录入；路由带 recordId 或窗口参数带 recordId 时为编辑）
  * - 视图（view）→ 视图运行时列表页（顶部搜索、表格分页、行操作）
- * - 看板及尚未实现的其余内置菜单 → 占位页面（随对应票接入）
+ * - 看板（dashboard）→ 看板运行时窗口（按保存的布局渲染全部图表并拉取聚合数据）
+ * - 尚未实现的其余内置菜单（如个人中心）→ 占位页面（随对应票接入）
  */
 defineProps<{
   menu: MenuItem;
@@ -45,6 +49,7 @@ defineProps<{
   <ButtonManageView v-else-if="menu.code === 'button-manage'" :menu="menu" />
   <FormManageView v-else-if="menu.code === 'form-design'" :menu="menu" />
   <ViewManageView v-else-if="menu.code === 'view-design'" :menu="menu" />
+  <DashboardManageView v-else-if="menu.code === 'dashboard-design'" :menu="menu" />
   <FlowManageView v-else-if="menu.code === 'flow-design'" :menu="menu" />
   <FlowCenterView v-else-if="menu.code === 'flow-center'" :menu="menu" />
   <FormRuntimeView
@@ -54,6 +59,7 @@ defineProps<{
     :permission-menu-id="params?.permissionMenuId"
   />
   <ViewRuntimeView v-else-if="menu.contentType === 'view'" :menu="menu" />
+  <DashboardRuntimeView v-else-if="menu.contentType === 'dashboard'" :menu="menu" />
   <ExternalLinkView v-else-if="menu.contentType === 'external'" :menu="menu" />
   <PlaceholderView v-else :menu="menu" />
 </template>

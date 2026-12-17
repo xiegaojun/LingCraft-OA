@@ -5,7 +5,7 @@ import { ApiError } from '@/api/http';
 import { createMenu, deleteMenu, fetchMenuOptions, fetchMenus, updateMenu } from '@/api/menus';
 import { useDesktopStore } from '@/stores/desktop';
 import { matchesMenuKeyword, menuContentTypeLabel } from '@/utils/menu';
-import type { FormOption, MenuContentType, MenuItem, ViewOption } from '@/types/api';
+import type { DashboardOption, FormOption, MenuContentType, MenuItem, ViewOption } from '@/types/api';
 
 /** 应用管理（菜单管理）页面：在「应用管理」内置菜单的窗口中渲染 */
 defineProps<{
@@ -17,6 +17,7 @@ const desktop = useDesktopStore();
 const menus = ref<MenuItem[]>([]);
 const forms = ref<FormOption[]>([]);
 const views = ref<ViewOption[]>([]);
+const dashboards = ref<DashboardOption[]>([]);
 const loading = ref(false);
 const loadError = ref('');
 const keyword = ref('');
@@ -43,8 +44,9 @@ async function loadForms(): Promise<void> {
     const options = await fetchMenuOptions();
     forms.value = options.forms;
     views.value = options.views;
+    dashboards.value = options.dashboards ?? [];
   } catch {
-    // 表单/视图下拉数据加载失败不阻断菜单列表展示
+    // 表单/视图/看板下拉数据加载失败不阻断菜单列表展示
   }
 }
 
@@ -81,6 +83,7 @@ const form = reactive<{
   target: string;
   formId: number | null;
   viewId: number | null;
+  dashboardId: number | null;
 }>({
   name: '',
   icon: '',
@@ -89,6 +92,7 @@ const form = reactive<{
   target: '',
   formId: null,
   viewId: null,
+  dashboardId: null,
 });
 
 const isBuiltinEditing = computed(() => dialogMode.value === 'edit' && Boolean(editing.value?.isBuiltin));
@@ -110,6 +114,7 @@ function openCreate(): void {
   form.target = '';
   form.formId = null;
   form.viewId = null;
+  form.dashboardId = null;
   void loadForms();
   dialogVisible.value = true;
 }
@@ -122,11 +127,16 @@ function openEdit(menu: MenuItem): void {
   form.icon = menu.icon;
   form.sort = menu.sort;
   form.contentType = menu.contentType === 'builtin' ? 'external' : menu.contentType;
-  form.target = menu.contentType === 'form' || menu.contentType === 'view' ? '' : (menu.target ?? '');
+  form.target =
+    menu.contentType === 'form' || menu.contentType === 'view' || menu.contentType === 'dashboard'
+      ? ''
+      : (menu.target ?? '');
   const parsedFormId = menu.contentType === 'form' && menu.target ? Number(menu.target) : NaN;
   form.formId = Number.isInteger(parsedFormId) && parsedFormId > 0 ? parsedFormId : null;
   const parsedViewId = menu.contentType === 'view' && menu.target ? Number(menu.target) : NaN;
   form.viewId = Number.isInteger(parsedViewId) && parsedViewId > 0 ? parsedViewId : null;
+  const parsedDashboardId = menu.contentType === 'dashboard' && menu.target ? Number(menu.target) : NaN;
+  form.dashboardId = Number.isInteger(parsedDashboardId) && parsedDashboardId > 0 ? parsedDashboardId : null;
   void loadForms();
   dialogVisible.value = true;
 }
@@ -148,6 +158,10 @@ async function handleSubmit(): Promise<void> {
     formError.value = '请选择目标视图';
     return;
   }
+  if (form.contentType === 'dashboard' && form.dashboardId === null) {
+    formError.value = '请选择目标看板';
+    return;
+  }
   const sort: number = form.sort;
   const name = form.name.trim();
   const icon = form.icon.trim();
@@ -156,7 +170,9 @@ async function handleSubmit(): Promise<void> {
       ? String(form.formId)
       : form.contentType === 'view'
         ? String(form.viewId)
-        : form.target.trim();
+        : form.contentType === 'dashboard'
+          ? String(form.dashboardId)
+          : form.target.trim();
   saving.value = true;
   try {
     if (dialogMode.value === 'create') {
@@ -266,6 +282,9 @@ async function handleDelete(menu: MenuItem): Promise<void> {
           <span v-else-if="row.contentType === 'view'" class="menu-target-cell">
             视图：{{ row.targetName || `#${row.target}` }}
           </span>
+          <span v-else-if="row.contentType === 'dashboard'" class="menu-target-cell">
+            看板：{{ row.targetName || `#${row.target}` }}
+          </span>
           <span v-else-if="row.target" class="menu-target-cell">{{ row.target }}</span>
           <span v-else class="menu-target-empty">—</span>
         </template>
@@ -339,7 +358,7 @@ async function handleDelete(menu: MenuItem): Promise<void> {
             <el-option label="外链" value="external" />
             <el-option label="表单" value="form" />
             <el-option label="视图" value="view" />
-            <el-option label="看板（待接入）" value="dashboard" disabled />
+            <el-option label="看板" value="dashboard" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="!isBuiltinEditing && form.contentType === 'form'" label="目标表单" required>
@@ -374,6 +393,22 @@ async function handleDelete(menu: MenuItem): Promise<void> {
             />
           </el-select>
         </el-form-item>
+        <el-form-item v-else-if="!isBuiltinEditing && form.contentType === 'dashboard'" label="目标看板" required>
+          <el-select
+            v-model="form.dashboardId"
+            class="dialog-select"
+            placeholder="请选择目标看板"
+            filterable
+            data-testid="menu-form-target-dashboard"
+          >
+            <el-option
+              v-for="dashboardItem in dashboards"
+              :key="dashboardItem.id"
+              :label="dashboardItem.name"
+              :value="dashboardItem.id"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item v-else-if="!isBuiltinEditing" label="目标地址" required>
           <el-input
             v-model="form.target"
@@ -387,6 +422,9 @@ async function handleDelete(menu: MenuItem): Promise<void> {
         </p>
         <p v-else-if="!isBuiltinEditing && form.contentType === 'view'" class="dialog-hint">
           视图菜单在窗口内打开该视图的列表页（顶部搜索、表格分页、行操作）；保存后将自动生成默认按钮「新增」「编辑」「删除」（权限码 menu:&lt;菜单ID&gt;:add / edit / delete）。
+        </p>
+        <p v-else-if="!isBuiltinEditing && form.contentType === 'dashboard'" class="dialog-hint">
+          看板菜单在窗口内打开该看板的只读看板窗口（按保存的布局渲染全部图表并拉取统计数据）；看板菜单不生成默认按钮。
         </p>
         <p v-else-if="!isBuiltinEditing" class="dialog-hint">
           目标地址须为 http(s) URL。外链在窗口内嵌入打开；目标站点拒绝嵌入或加载失败时回退到浏览器新标签页并提示。

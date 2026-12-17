@@ -9,15 +9,17 @@ import {
   type Context,
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { DashboardService, type DashboardOption } from '../../dashboard/service/DashboardService.ts';
 import { FormService } from '../../form/service/FormService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { ViewService, type ViewOption } from '../../view/service/ViewService.ts';
 import { MenuService, type MenuItem } from '../service/MenuService.ts';
 
-/** 应用管理候选项：表单与视图列表（新建表单/视图类菜单时选择目标） */
+/** 应用管理候选项：表单、视图与看板列表（新建表单/视图/看板类菜单时选择目标） */
 export interface MenuOptions {
   forms: Array<{ id: number; name: string }>;
   views: ViewOption[];
+  dashboards: DashboardOption[];
 }
 
 /**
@@ -39,6 +41,9 @@ export class MenuController {
   @Inject()
   private readonly viewService: ViewService;
 
+  @Inject()
+  private readonly dashboardService: DashboardService;
+
   /** 全部菜单（应用管理/菜单管理列表，按排序值升序） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(@HTTPContext() ctx: Context): Promise<ApiEnvelope<MenuItem[]>> {
@@ -52,19 +57,21 @@ export class MenuController {
     return success(await this.menuService.listVisibleMenus(ctx.currentUser!));
   }
 
-  /** 应用管理候选项：未删除的表单与视图列表（无需表单设计/视图设计权限） */
+  /** 应用管理候选项：未删除的表单、视图与看板列表（无需表单设计/视图设计/看板设计权限） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/options' })
   async options(@HTTPContext() ctx: Context): Promise<ApiEnvelope<MenuOptions>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');
     const forms = await this.formService.listForms();
     const views = await this.viewService.listViewOptions();
+    const dashboards = await this.dashboardService.listDashboardOptions();
     return success({
       forms: forms.map((form) => ({ id: form.id, name: form.name })),
       views,
+      dashboards,
     });
   }
 
-  /** 新建菜单（支持外链、表单与视图内容类型） */
+  /** 新建菜单（支持外链、表单、视图与看板内容类型） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '' })
   async create(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<MenuItem>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');

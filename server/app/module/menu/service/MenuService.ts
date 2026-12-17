@@ -1,6 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
+import { DashboardDef } from '../../dashboard/model/DashboardDef.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
@@ -16,7 +17,7 @@ export interface MenuItem {
   sort: number;
   contentType: MenuContentType;
   target: string | null;
-  /** 目标名称：表单类型菜单为目标表单名称，视图类型菜单为目标视图名称，其余为 null（便于菜单管理展示） */
+  /** 目标名称：表单类型菜单为目标表单名称，视图类型菜单为目标视图名称，看板类型菜单为目标看板名称，其余为 null（便于菜单管理展示） */
   targetName: string | null;
   code: string | null;
   isBuiltin: boolean;
@@ -38,12 +39,8 @@ export const DEFAULT_VIEW_BUTTONS: ReadonlyArray<{ action: 'add' | 'edit' | 'del
   { action: 'delete', name: '删除' },
 ];
 
-/** 本票尚未接入的内容类型（随看板票接入） */
-const NOT_READY_CONTENT_TYPES: Record<string, string> = {
-  dashboard: '看板',
-};
-
-type CreatableContentType = 'external' | 'form' | 'view';
+/** 业务菜单可创建/切换的内容类型（看板类菜单无默认按钮） */
+type CreatableContentType = 'external' | 'form' | 'view' | 'dashboard';
 
 function requireObject(input: unknown): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -89,16 +86,13 @@ function parseSort(value: unknown): number {
   return value;
 }
 
-/** 新建/编辑菜单接受外链、表单与视图类型；看板明确提示待接入 */
+/** 新建/编辑菜单接受外链、表单、视图与看板类型 */
 function parseCreatableContentType(value: unknown): CreatableContentType {
-  if (value === 'external' || value === 'form' || value === 'view') {
+  if (value === 'external' || value === 'form' || value === 'view' || value === 'dashboard') {
     return value;
   }
   if (value === 'builtin') {
     throw new ApiError(400, '内置内容类型不可创建');
-  }
-  if (typeof value === 'string' && NOT_READY_CONTENT_TYPES[value]) {
-    throw new ApiError(400, `「${NOT_READY_CONTENT_TYPES[value]}」内容类型待接入，本版本仅支持外链、表单与视图`);
   }
   throw new ApiError(400, '不支持的内容类型');
 }
@@ -152,6 +146,9 @@ export class MenuService {
   private readonly ViewDef: typeof ViewDef;
 
   @Inject()
+  private readonly DashboardDef: typeof DashboardDef;
+
+  @Inject()
   private readonly permissionService: PermissionService;
 
   /**
@@ -177,8 +174,8 @@ export class MenuService {
   }
 
   /**
-   * 新建菜单：支持外链（URL）、表单（目标表单 id）与视图（目标视图 id）；
-   * 表单类菜单自动生成默认按钮 menu:<menuId>:submit，视图类菜单自动生成 menu:<menuId>:add/edit/delete。
+   * 新建菜单：支持外链（URL）、表单（目标表单 id）、视图（目标视图 id）与看板（目标看板 id）；
+   * 表单类菜单自动生成默认按钮 menu:<menuId>:submit，视图类菜单自动生成 menu:<menuId>:add/edit/delete；看板类菜单无默认按钮。
    */
   async createMenu(input: unknown): Promise<MenuItem> {
     const payload = requireObject(input);
@@ -203,8 +200,9 @@ export class MenuService {
 
   /**
    * 编辑菜单：名称/图标/排序对全部菜单可改；
-   * 内置菜单（builtin）不可修改内容类型与目标；业务菜单支持外链/表单/视图，保存时校验目标存在。
-   * 表单类菜单保存后确保存在默认按钮 menu:<menuId>:submit；视图类菜单确保 menu:<menuId>:add/edit/delete。
+   * 内置菜单（builtin）不可修改内容类型与目标；业务菜单支持外链/表单/视图/看板，保存时校验目标存在。
+   * 表单类菜单保存后确保存在默认按钮 menu:<menuId>:submit；视图类菜单确保 menu:<menuId>:add/edit/delete；
+   * 看板类菜单不生成默认按钮。
    */
   async updateMenu(rawId: unknown, input: unknown): Promise<MenuItem> {
     const id = parseMenuId(rawId);
@@ -236,7 +234,13 @@ export class MenuService {
       }
     } else {
       let nextContentType: CreatableContentType =
-        menu.contentType === 'form' ? 'form' : menu.contentType === 'view' ? 'view' : 'external';
+        menu.contentType === 'form'
+          ? 'form'
+          : menu.contentType === 'view'
+            ? 'view'
+            : menu.contentType === 'dashboard'
+              ? 'dashboard'
+              : 'external';
       if ('contentType' in payload) {
         nextContentType = parseCreatableContentType(payload.contentType);
         changes.contentType = nextContentType;
@@ -287,7 +291,7 @@ export class MenuService {
     await menu.remove(true);
   }
 
-  /** 校验并规范化菜单目标（外链 URL / 表单 id / 视图 id → 字符串存储） */
+  /** 校验并规范化菜单目标（外链 URL / 表单 id / 视图 id / 看板 id → 字符串存储） */
   private async resolveTarget(contentType: CreatableContentType, value: unknown): Promise<string> {
     if (contentType === 'external') {
       return parseExternalTarget(value);
@@ -300,6 +304,14 @@ export class MenuService {
       }
       return String(viewId);
     }
+    if (contentType === 'dashboard') {
+      const dashboardId = parseTargetRefId(value, '请选择目标看板');
+      const dashboard = await this.DashboardDef.findOne({ id: dashboardId });
+      if (!dashboard || dashboard.isDeleted) {
+        throw new ApiError(400, '目标看板不存在');
+      }
+      return String(dashboardId);
+    }
     const formId = parseTargetRefId(value, '请选择目标表单');
     const form = await this.FormDef.findOne({ id: formId });
     if (!form || form.isDeleted) {
@@ -308,7 +320,7 @@ export class MenuService {
     return String(formId);
   }
 
-  /** 按内容类型幂等生成默认按钮：表单 → submit；视图 → add/edit/delete */
+  /** 按内容类型幂等生成默认按钮：表单 → submit；视图 → add/edit/delete；看板无默认按钮 */
   private async ensureDefaultButtons(menu: SysMenu, contentType: CreatableContentType): Promise<void> {
     if (contentType === 'form') {
       await this.ensureDefaultFormButton(menu);
@@ -344,11 +356,20 @@ export class MenuService {
     });
   }
 
-  private async loadTargetNames(): Promise<{ formNames: Map<number, string>; viewNames: Map<number, string> }> {
-    const [forms, views] = await Promise.all([this.FormDef.find(), this.ViewDef.find()]);
+  private async loadTargetNames(): Promise<{
+    formNames: Map<number, string>;
+    viewNames: Map<number, string>;
+    dashboardNames: Map<number, string>;
+  }> {
+    const [forms, views, dashboards] = await Promise.all([
+      this.FormDef.find(),
+      this.ViewDef.find(),
+      this.DashboardDef.find(),
+    ]);
     return {
       formNames: new Map(forms.map((form) => [Number(form.id), form.name])),
       viewNames: new Map(views.map((view) => [Number(view.id), view.name])),
+      dashboardNames: new Map(dashboards.map((dashboard) => [Number(dashboard.id), dashboard.name])),
     };
   }
 
@@ -358,13 +379,19 @@ export class MenuService {
       throw new ApiError(404, '菜单不存在');
     }
     const targetNames =
-      menu.contentType === 'form' || menu.contentType === 'view' ? await this.loadTargetNames() : undefined;
+      menu.contentType === 'form' || menu.contentType === 'view' || menu.contentType === 'dashboard'
+        ? await this.loadTargetNames()
+        : undefined;
     return this.toMenuItem(menu, targetNames);
   }
 
   private toMenuItem(
     menu: SysMenu,
-    targetNames?: { formNames: Map<number, string>; viewNames: Map<number, string> },
+    targetNames?: {
+      formNames: Map<number, string>;
+      viewNames: Map<number, string>;
+      dashboardNames: Map<number, string>;
+    },
   ): MenuItem {
     let targetName: string | null = null;
     if (menu.target && targetNames) {
@@ -374,6 +401,8 @@ export class MenuService {
           targetName = targetNames.formNames.get(targetId) ?? null;
         } else if (menu.contentType === 'view') {
           targetName = targetNames.viewNames.get(targetId) ?? null;
+        } else if (menu.contentType === 'dashboard') {
+          targetName = targetNames.dashboardNames.get(targetId) ?? null;
         }
       }
     }

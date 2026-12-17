@@ -582,3 +582,87 @@ export interface FlowDetail {
   /** 当前节点驳回时可选的目标（默认目标在前；无退回线时仅有上一审批节点或开始节点） */
   rejectTargets: FlowRejectTarget[];
 }
+
+/** 图表组件类型：指标卡 / 柱状图 / 折线图 / 饼图 */
+export type DashboardChartType = 'metric' | 'bar' | 'line' | 'pie';
+
+/** 图表指标聚合方式：计数 / 求和 / 平均值 / 最大值 / 最小值 */
+export type DashboardMetricAgg = 'count' | 'sum' | 'avg' | 'max' | 'min';
+
+/** 图表在网格画布（12 列）中的位置与尺寸 */
+export interface DashboardChartLayout {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** 图表指标：count 无字段（field 为 null）；sum/avg/max/min 需指定数值字段 */
+export interface DashboardChartMetric {
+  agg: DashboardMetricAgg;
+  field: string | null;
+}
+
+/** 图表数据源配置（数据源为单个表单） */
+export interface DashboardChart {
+  id: string;
+  type: DashboardChartType;
+  title: string;
+  layout: DashboardChartLayout;
+  formId: number;
+  /** 维度字段（group by）；指标卡可为 null，其余图表必填 */
+  dimension: string | null;
+  metric: DashboardChartMetric;
+  /** 结构化筛选条件（多条件 AND，运算符与视图筛选一致） */
+  filters: ViewFilter[];
+}
+
+/** 看板（GLOSSARY: 由图表组件组成的只读统计展示，由独立的看板设计模块维护） */
+export interface DashboardItem {
+  id: number;
+  name: string;
+  charts: DashboardChart[];
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+/** 看板保存入参 */
+export interface DashboardPayload {
+  name: string;
+  charts: DashboardChart[];
+}
+
+/** 图表预览入参（单个图表的数据源配置） */
+export interface DashboardChartPreviewPayload {
+  type: DashboardChartType;
+  formId: number | null;
+  dimension: string | null;
+  metric: DashboardChartMetric;
+  filters: ViewFilter[];
+}
+
+/** 单个图表的聚合结果：无维度（指标卡）时 value 为单值、rows 为空；有维度时 value 为 null、rows 为分组行 */
+export interface DashboardChartData {
+  chartId: string;
+  type: DashboardChartType;
+  value: number | null;
+  rows: Array<{ label: string; value: number | null }>;
+}
+
+/** 看板聚合数据：按图表顺序返回 */
+export interface DashboardDataResult {
+  charts: DashboardChartData[];
+}
+
+/** 看板设计器候选项：未删除表单及其字段元数据 */
+export interface DashboardFormOption {
+  id: number;
+  name: string;
+  fields: FormField[];
+}
+
+/** 看板候选项（菜单管理选择目标看板） */
+export interface DashboardOption {
+  id: number;
+  name: string;
+}

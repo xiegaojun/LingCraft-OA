@@ -15,6 +15,7 @@ export const FLOW_METADATA_TABLES = new Set([
   'sys_role_button',
   'form_def',
   'view_def',
+  'dashboard_def',
   'serial_counter',
   'flow_def',
   'flow_instance',

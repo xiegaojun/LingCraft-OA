@@ -1,0 +1,323 @@
+import { AccessLevel, Inject, SingletonProto } from 'egg';
+import { ApiError } from '../../../lib/api_response.ts';
+import { normalizeRecordFilters } from '../../form/lib/record-query.ts';
+import type { FormField } from '../../form/lib/schema.ts';
+import { formatDateTime } from '../../form/lib/time.ts';
+import { FormDef } from '../../form/model/FormDef.ts';
+import { FormService } from '../../form/service/FormService.ts';
+import {
+  DASHBOARD_MAX_CHARTS,
+  buildAggregateQuery,
+  formatDimensionLabel,
+  normalizeAggregateValue,
+  parseChartDimension,
+  parseChartFilters,
+  parseChartFormId,
+  parseChartId,
+  parseChartLayout,
+  parseChartMetric,
+  parseChartTitle,
+  parseChartType,
+  parseDashboardName,
+  requireDashboardObject,
+  type DashboardChart,
+  type DashboardChartType,
+} from '../lib/dashboard-schema.ts';
+import { DashboardDef } from '../model/DashboardDef.ts';
+
+export interface DashboardItem {
+  id: number;
+  name: string;
+  charts: DashboardChart[];
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface DashboardChartRow {
+  label: string;
+  value: number | null;
+}
+
+/** 单个图表的聚合结果：无维度（指标卡）时 value 为单值、rows 为空；有维度时 value 为 null、rows 为分组行 */
+export interface DashboardChartData {
+  chartId: string;
+  type: DashboardChartType;
+  value: number | null;
+  rows: DashboardChartRow[];
+}
+
+export interface DashboardDataResult {
+  charts: DashboardChartData[];
+}
+
+/** 看板设计器候选项：未删除表单及其字段元数据（配置图表数据源用） */
+export interface DashboardFormOption {
+  id: number;
+  name: string;
+  fields: FormField[];
+}
+
+/** 看板下拉候选项（菜单管理选择目标看板用） */
+export interface DashboardOption {
+  id: number;
+  name: string;
+}
+
+interface FormMeta {
+  tableName: string;
+  fields: FormField[];
+}
+
+interface RawResult {
+  rows?: Record<string, unknown>[];
+}
+
+function parseDashboardId(rawId: unknown): number {
+  const id = typeof rawId === 'number' ? rawId : Number(rawId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new ApiError(404, '看板不存在');
+  }
+  return id;
+}
+
+function readJsonArray<T>(raw: unknown): T[] {
+  if (Array.isArray(raw)) {
+    return raw as T[];
+  }
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+/**
+ * 看板定义服务：看板 CRUD、图表配置校验与聚合数据查询。
+ * 图表配置按数据源表单字段元数据做字段白名单校验（维度/指标/筛选），
+ * 聚合查询生成参数化 SQL（见 buildAggregateQuery），软删记录与软删看板均排除。
+ */
+@SingletonProto({ accessLevel: AccessLevel.PUBLIC })
+export class DashboardService {
+  @Inject()
+  private readonly DashboardDef: typeof DashboardDef;
+
+  @Inject()
+  private readonly FormDef: typeof FormDef;
+
+  @Inject()
+  private readonly formService: FormService;
+
+  /** 看板定义列表（排除已软删），可按名称模糊搜索，按 id 升序 */
+  async listDashboards(keywordRaw?: unknown): Promise<DashboardItem[]> {
+    const keyword = typeof keywordRaw === 'string' ? keywordRaw.trim().toLowerCase() : '';
+    const dashboards = await this.DashboardDef.find().order('id', 'asc');
+    return dashboards
+      .filter((dashboard) => !dashboard.isDeleted)
+      .filter((dashboard) => !keyword || dashboard.name.toLowerCase().includes(keyword))
+      .map((dashboard) => this.toDashboardItem(dashboard));
+  }
+
+  /** 看板定义详情（已软删视为不存在） */
+  async getDashboard(rawId: unknown): Promise<DashboardItem> {
+    const dashboard = await this.getActiveDashboard(rawId);
+    return this.toDashboardItem(dashboard);
+  }
+
+  /** 取未软删的看板定义模型（数据查询/菜单目标校验复用） */
+  async getActiveDashboard(rawId: unknown): Promise<DashboardDef> {
+    const id = parseDashboardId(rawId);
+    const dashboard = await this.DashboardDef.findOne({ id });
+    if (!dashboard || dashboard.isDeleted) {
+      throw new ApiError(404, '看板不存在');
+    }
+    return dashboard;
+  }
+
+  /** 新建看板：按表单元数据校验并规范化全部图表配置 → 落库 */
+  async createDashboard(input: unknown): Promise<DashboardItem> {
+    const payload = requireDashboardObject(input);
+    const name = parseDashboardName(payload.name);
+    const charts = await this.parseCharts(payload.charts);
+    const created = await this.DashboardDef.create({ name, charts, isDeleted: false });
+    return this.getDashboard(Number(created.id));
+  }
+
+  /** 编辑看板：名称与/或图表配置（整组替换并重新校验）；非法配置被拒且原配置保持不变 */
+  async updateDashboard(rawId: unknown, input: unknown): Promise<DashboardItem> {
+    const payload = requireDashboardObject(input);
+    const dashboard = await this.getActiveDashboard(rawId);
+    const changes: Partial<{ name: string; charts: DashboardChart[] }> = {};
+    if ('name' in payload) {
+      changes.name = parseDashboardName(payload.name);
+    }
+    if ('charts' in payload) {
+      changes.charts = await this.parseCharts(payload.charts);
+    }
+    if (Object.keys(changes).length > 0) {
+      await this.DashboardDef.update({ id: dashboard.id }, changes);
+    }
+    return this.getDashboard(Number(dashboard.id));
+  }
+
+  /** 删除看板（软删） */
+  async deleteDashboard(rawId: unknown): Promise<void> {
+    const dashboard = await this.getActiveDashboard(rawId);
+    await this.DashboardDef.update({ id: dashboard.id }, { isDeleted: true });
+  }
+
+  /** 看板设计器候选项：未删除表单及其字段元数据 */
+  async listFormOptions(): Promise<DashboardFormOption[]> {
+    const forms = await this.formService.listForms();
+    return forms.map((form) => ({ id: form.id, name: form.name, fields: form.fields }));
+  }
+
+  /** 看板下拉候选项（菜单管理选择目标看板）：未删除看板按 id 升序 */
+  async listDashboardOptions(): Promise<DashboardOption[]> {
+    const dashboards = await this.DashboardDef.find().order('id', 'asc');
+    return dashboards
+      .filter((dashboard) => !dashboard.isDeleted)
+      .map((dashboard) => ({ id: Number(dashboard.id), name: dashboard.name }));
+  }
+
+  /**
+   * 设计器预览：接收单个图表的数据源配置（与保存时相同的白名单校验与聚合规则），不落库。
+   * 返回 { chartId: 'preview', type, value, rows }。
+   */
+  async previewChart(input: unknown): Promise<DashboardChartData> {
+    const payload = requireDashboardObject(input);
+    const metaCache = new Map<number, FormMeta | null>();
+    const charts = await this.parseCharts([payload], metaCache);
+    const chart = charts[0];
+    return this.queryChartData({ ...chart, id: 'preview' }, metaCache);
+  }
+
+  /** 看板聚合数据：按图表顺序返回每个图表的数据（每个图表独立按表单元数据校验并聚合） */
+  async queryDashboardData(rawId: unknown): Promise<DashboardDataResult> {
+    const dashboard = await this.getActiveDashboard(rawId);
+    const charts = readJsonArray<DashboardChart>(dashboard.charts);
+    const metaCache = new Map<number, FormMeta | null>();
+    const results: DashboardChartData[] = [];
+    for (const chart of charts) {
+      results.push(await this.queryChartData(chart, metaCache));
+    }
+    return { charts: results };
+  }
+
+  /** 校验并规范化图表数组（保存/更新/预览共用） */
+  private async parseCharts(
+    input: unknown,
+    metaCache: Map<number, FormMeta | null> = new Map(),
+  ): Promise<DashboardChart[]> {
+    if (input === undefined || input === null) {
+      return [];
+    }
+    if (!Array.isArray(input)) {
+      throw new ApiError(400, '图表配置格式错误');
+    }
+    if (input.length > DASHBOARD_MAX_CHARTS) {
+      throw new ApiError(400, `图表数量不能超过 ${DASHBOARD_MAX_CHARTS} 个`);
+    }
+    const usedIds = new Set<string>();
+    const charts: DashboardChart[] = [];
+    for (let index = 0; index < input.length; index += 1) {
+      const raw = input[index];
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new ApiError(400, '图表配置格式错误');
+      }
+      const item = raw as Record<string, unknown>;
+      const id = parseChartId(item.id, index, usedIds);
+      const type = parseChartType(item.type);
+      const title = parseChartTitle(item.title);
+      const layout = parseChartLayout(item.layout, index);
+      const formId = parseChartFormId(item.formId);
+      const meta = await this.loadActiveFormMeta(formId, metaCache);
+      if (!meta) {
+        throw new ApiError(400, '图表数据源表单不存在');
+      }
+      const dimension = parseChartDimension(item.dimension, type, meta.fields);
+      const metric = parseChartMetric(item.metric, meta.fields);
+      const filters = parseChartFilters(item.filters, meta.fields);
+      charts.push({ id, type, title, layout, formId, dimension, metric, filters });
+    }
+    return charts;
+  }
+
+  /** 计算单个图表数据：按最新表单元数据重新校验配置 → 生成参数化聚合 SQL → 规范化结果 */
+  private async queryChartData(chart: DashboardChart, metaCache: Map<number, FormMeta | null>): Promise<DashboardChartData> {
+    const meta = await this.loadActiveFormMeta(Number(chart.formId), metaCache);
+    if (!meta) {
+      throw new ApiError(400, '图表数据源表单不存在');
+    }
+    const type = parseChartType(chart.type);
+    const dimension = parseChartDimension(chart.dimension, type, meta.fields);
+    const metric = parseChartMetric(chart.metric, meta.fields);
+    const filters = parseChartFilters(chart.filters, meta.fields);
+
+    const visibleFields = meta.fields.filter((field) => !field.hidden);
+    const dimensionField = dimension
+      ? (visibleFields.find((field) => field.name === dimension) ?? null)
+      : null;
+    const normalizedFilters = normalizeRecordFilters(filters, visibleFields);
+    const query = buildAggregateQuery(meta.tableName, dimensionField, metric, normalizedFilters);
+    const result = await this.query(query.sql, query.params);
+    const rows = Array.isArray(result.rows) ? result.rows : [];
+
+    if (!dimensionField) {
+      return {
+        chartId: chart.id,
+        type,
+        value: normalizeAggregateValue(rows[0]?.value),
+        rows: [],
+      };
+    }
+    return {
+      chartId: chart.id,
+      type,
+      value: null,
+      rows: rows.map((row) => ({
+        label: formatDimensionLabel(dimensionField, row.dimension),
+        value: normalizeAggregateValue(row.value),
+      })),
+    };
+  }
+
+  /** 读取未删除表单元数据（带缓存；不存在/已删除返回 null）；保存与查询时都重新读取最新元数据 */
+  private async loadActiveFormMeta(
+    formId: number,
+    cache: Map<number, FormMeta | null>,
+  ): Promise<FormMeta | null> {
+    if (cache.has(formId)) {
+      return cache.get(formId) ?? null;
+    }
+    const form = await this.FormDef.findOne({ id: formId });
+    const meta = form && !form.isDeleted ? this.formService.toFormItem(form) : null;
+    const entry = meta ? { tableName: meta.tableName, fields: meta.fields } : null;
+    cache.set(formId, entry);
+    return entry;
+  }
+
+  private toDashboardItem(dashboard: DashboardDef): DashboardItem {
+    return {
+      id: Number(dashboard.id),
+      name: dashboard.name,
+      charts: readJsonArray<DashboardChart>(dashboard.charts),
+      createdAt: formatDateTime(dashboard.createdAt),
+      updatedAt: formatDateTime(dashboard.updatedAt),
+    };
+  }
+
+  private async query(sql: string, params: unknown[] = []): Promise<RawResult> {
+    const rawQuery = this.DashboardDef.query.bind(this.DashboardDef) as (
+      query: string,
+      values?: unknown[],
+      options?: { model?: unknown },
+    ) => Promise<unknown>;
+    // model: null 关闭 Leoric 的行实例化，拿到数据库原始列（dimension / value）
+    const result = (await rawQuery(sql, params, { model: null })) as RawResult;
+    return result ?? {};
+  }
+}

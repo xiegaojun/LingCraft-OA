@@ -26,6 +26,7 @@ const METADATA_TABLES = new Set([
   'sys_role_button',
   'form_def',
   'view_def',
+  'dashboard_def',
   'serial_counter',
 ]);
 
