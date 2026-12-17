@@ -43,6 +43,8 @@ export interface FlowEdgeBody {
   sourceNodeId: string;
   targetNodeId: string;
   condition?: FlowConditionBody | null;
+  /** 连线类型：normal（默认，可省略）/ return（退回线） */
+  type?: string;
 }
 
 export interface FlowDefinitionBody {
@@ -121,7 +123,27 @@ export interface FlowHistoryBody {
   operatorName: string | null;
   action: string;
   comment: string | null;
+  targetNodeId: string | null;
+  targetNodeName: string | null;
+  targetUserId: number | null;
+  targetUserName: string | null;
   createdAt: string | null;
+}
+
+export interface RejectTargetBody {
+  nodeId: string;
+  nodeName: string;
+}
+
+export interface FlowTaskBody {
+  id: number;
+  nodeId: string;
+  nodeName: string;
+  assigneeId: number;
+  assigneeName: string | null;
+  status: string;
+  comment: string | null;
+  completedAt: string | null;
 }
 
 export interface FlowProgressBody {
@@ -137,6 +159,9 @@ export interface FlowDetailBody {
   fields: Array<{ name: string; label: string; type: string }>;
   progress: FlowProgressBody[];
   history: FlowHistoryBody[];
+  tasks: FlowTaskBody[];
+  /** 当前节点驳回时可选的目标（默认目标在前；无退回线时仅含上一审批节点或开始节点） */
+  rejectTargets: RejectTargetBody[];
 }
 
 export interface ApiResponseBody {
@@ -239,6 +264,76 @@ export function twoStepDefinition(user1: number, user2: number): FlowDefinitionB
       { id: 'e3', sourceNodeId: 'approve_2', targetNodeId: 'end' },
     ],
   };
+}
+
+/** 三审批节点流程：开始 → 部门审批(u1) → 总监审批(u2) → 总经理审批(u3) → 结束 */
+export function threeStepDefinition(user1: number, user2: number, user3: number): FlowDefinitionBody {
+  return {
+    version: 1,
+    nodes: [
+      { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+      {
+        id: 'approve_1',
+        type: 'approval',
+        name: '部门审批',
+        x: 320,
+        y: 160,
+        approver: { type: 'users', userIds: [user1] },
+      },
+      {
+        id: 'approve_2',
+        type: 'approval',
+        name: '总监审批',
+        x: 540,
+        y: 160,
+        approver: { type: 'users', userIds: [user2] },
+      },
+      {
+        id: 'approve_3',
+        type: 'approval',
+        name: '总经理审批',
+        x: 760,
+        y: 160,
+        approver: { type: 'users', userIds: [user3] },
+      },
+      { id: 'end', type: 'end', name: '结束', x: 980, y: 160 },
+    ],
+    edges: [
+      { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'approve_2' },
+      { id: 'e3', sourceNodeId: 'approve_2', targetNodeId: 'approve_3' },
+      { id: 'e4', sourceNodeId: 'approve_3', targetNodeId: 'end' },
+    ],
+  };
+}
+
+/**
+ * 两审批节点流程 + 退回线：开始 → 部门审批(u1) → 总监审批(u2) → 结束，
+ * returnIds 指定从「总监审批」整到「部门审批」(toApprove1) / 「开始」(toStart) 的退回线。
+ */
+export function twoStepWithReturnDefinition(
+  user1: number,
+  user2: number,
+  options: { toApprove1?: boolean; toStart?: boolean } = { toApprove1: true },
+): FlowDefinitionBody {
+  const definition = twoStepDefinition(user1, user2);
+  if (options.toApprove1) {
+    definition.edges.push({
+      id: 'r_approve1',
+      sourceNodeId: 'approve_2',
+      targetNodeId: 'approve_1',
+      type: 'return',
+    });
+  }
+  if (options.toStart) {
+    definition.edges.push({
+      id: 'r_start',
+      sourceNodeId: 'approve_2',
+      targetNodeId: 'start',
+      type: 'return',
+    });
+  }
+  return definition;
 }
 
 /** 清理除元数据表外的业务表及流程/表单数据（保留 11 个内置菜单与 admin） */
@@ -445,6 +540,38 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     return (await req.send({ comment: options.comment })) as unknown as ApiResponseBody;
   }
 
+  async function reject(
+    taskId: number,
+    options: { token?: string; comment?: string | null; targetNodeId?: string | null } = {},
+  ): Promise<ApiResponseBody> {
+    const token = options.token ?? adminToken;
+    const req = withAuth(app.httpRequest().post(`/api/flow-center/tasks/${taskId}/reject`), token);
+    const body: Record<string, unknown> = { comment: options.comment };
+    if (options.targetNodeId !== undefined) body.targetNodeId = options.targetNodeId;
+    return (await req.send(body)) as unknown as ApiResponseBody;
+  }
+
+  async function transfer(
+    taskId: number,
+    options: { token?: string; targetUserId?: number | null; comment?: string | null } = {},
+  ): Promise<ApiResponseBody> {
+    const token = options.token ?? adminToken;
+    const req = withAuth(app.httpRequest().post(`/api/flow-center/tasks/${taskId}/transfer`), token);
+    return (await req.send({
+      targetUserId: options.targetUserId,
+      comment: options.comment,
+    })) as unknown as ApiResponseBody;
+  }
+
+  async function withdraw(
+    instanceId: number,
+    options: { token?: string; comment?: string | null } = {},
+  ): Promise<ApiResponseBody> {
+    const token = options.token ?? adminToken;
+    const req = withAuth(app.httpRequest().post(`/api/flow-center/instances/${instanceId}/withdraw`), token);
+    return (await req.send({ comment: options.comment })) as unknown as ApiResponseBody;
+  }
+
   async function flowCenterGet(path: string, token = adminToken): Promise<ApiResponseBody> {
     return get(`/api/flow-center${path}`, token);
   }
@@ -479,6 +606,9 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     getRecord,
     submit,
     approve,
+    reject,
+    transfer,
+    withdraw,
     flowCenterGet,
     taskIdsFor,
   };

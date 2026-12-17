@@ -17,6 +17,7 @@ import {
   findNode,
   findStartNode,
   isPlainObject,
+  isReturnEdge,
   normalizeFlowDefinition,
   readStoredDefinition,
   type FlowApprovalNode,
@@ -753,7 +754,7 @@ export class FlowEngineService {
     let currentId = fromNodeId;
     for (let step = 0; step <= definition.nodes.length; step += 1) {
       const current = nodeById.get(currentId);
-      const outgoing = definition.edges.filter((edge) => edge.sourceNodeId === currentId);
+      const outgoing = definition.edges.filter((edge) => edge.sourceNodeId === currentId && !isReturnEdge(edge));
       if (!current || outgoing.length === 0) {
         throw new ApiError(400, '流程定义无效：无法流转到下一节点');
       }
@@ -839,7 +840,7 @@ export class FlowEngineService {
         // 尚未求值的后续条件分支：无法确定后续路径，到该节点为止
         nextId = routeByNode.get(node.id)?.targetNodeId;
       } else {
-        nextId = definition.edges.find((edge) => edge.sourceNodeId === node.id)?.targetNodeId;
+        nextId = definition.edges.find((edge) => edge.sourceNodeId === node.id && !isReturnEdge(edge))?.targetNodeId;
       }
       current = nextId ? nodeById.get(nextId) : undefined;
     }
