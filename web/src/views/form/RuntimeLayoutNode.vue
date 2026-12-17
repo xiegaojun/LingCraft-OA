@@ -53,7 +53,7 @@ function relationOptions(fieldName: string): PickOption[] {
   return withFallback(
     (props.options.relations[fieldName] ?? []).map((record) => ({ id: record.id, label: record.title })),
     fieldName,
-    '记录不存在或已删除 #',
+    '记录不存在或已删除',
   );
 }
 
