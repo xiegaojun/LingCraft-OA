@@ -1,0 +1,30 @@
+diff --git a/lib/drivers/mysql/index.js b/lib/drivers/mysql/index.js
+index 7db418841bf4c052ef61a1c7ff675f9ffae6a184..86c8d75d545d0fc4ce3bc8c3c313d08b61129eec 100644
+--- a/lib/drivers/mysql/index.js
++++ b/lib/drivers/mysql/index.js
+@@ -50,7 +50,7 @@ class MysqlDriver extends abstract_1.default {
+         }
+         const module = await Promise.resolve(`${client}`).then(s => tslib_1.__importStar(require(s)));
+         const mysql = module.default ?? module;
+-        return mysql.createPool({
++        const poolOptions = {
+             connectionLimit,
+             idleTimeout,
+             connectTimeout,
+@@ -64,7 +64,15 @@ class MysqlDriver extends abstract_1.default {
+             decimalNumbers,
+             supportBigNumbers,
+             bigNumberStrings,
+-        });
++        };
++        // Pass through optional mysql2 auth/TLS options (e.g. allowPublicKeyRetrieval for MySQL 8+/9 caching_sha2_password)
++        if (opts.allowPublicKeyRetrieval !== undefined) {
++            poolOptions.allowPublicKeyRetrieval = opts.allowPublicKeyRetrieval;
++        }
++        if (opts.ssl !== undefined) {
++            poolOptions.ssl = opts.ssl;
++        }
++        return mysql.createPool(poolOptions);
+     }
+     async getPool() {
+         if (!this.poolPromise) {

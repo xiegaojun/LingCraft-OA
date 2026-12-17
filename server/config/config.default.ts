@@ -44,6 +44,8 @@ export default defineConfigFactory((appInfo) => {
       database: process.env.MYSQL_DATABASE || 'LingCraft-OA',
       charset: 'utf8mb4',
       connectionLimit: 10,
+      // MySQL 8+/9 默认 caching_sha2_password：非 TLS 连接需允许客户端获取服务端公钥（配合 patches/leoric 透传该选项）
+      allowPublicKeyRetrieval: true,
     },
 
     // JWT（ADR-0001）：Authorization: Bearer <token>，有效期 24h，无 refresh token
