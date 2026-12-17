@@ -161,9 +161,9 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
   test('窗口刷新：重新加载组件并重置数据', async ({ page }) => {
     await loginAsAdmin(page);
 
-    // 看板设计尚未接入（占位页面），用于验证窗口刷新重新挂载组件并重置内部数据
-    await page.getByTestId('desktop-icon-dashboard-design').dblclick();
-    const appWindow = windowFor(page, 'dashboard-design');
+    // 个人中心尚未接入（占位页面），用于验证窗口刷新重新挂载组件并重置内部数据
+    await page.getByTestId('desktop-icon-profile').dblclick();
+    const appWindow = windowFor(page, 'profile');
     await expect(appWindow).toBeVisible();
 
     await appWindow.getByTestId('placeholder-increment').click();
