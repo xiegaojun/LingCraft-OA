@@ -351,6 +351,10 @@ export class FormRecordService {
     const recordId = parseRecordId(rawRecordId);
     const payload = requireRecordPayload(input);
     const existingRow = await this.findRecordRowOrThrow(meta, recordId);
+    // 审批期间表单字段只读：记录处于 pending 时拒绝更新（流程通过后恢复可编辑）
+    if (String(existingRow.flow_status ?? 'none') === 'pending') {
+      throw new ApiError(400, '记录正在审批中，审批期间表单字段只读，不可修改');
+    }
 
     const sets: string[] = [];
     const params: unknown[] = [];
@@ -392,7 +396,10 @@ export class FormRecordService {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
     const recordId = parseRecordId(rawRecordId);
-    await this.findRecordRowOrThrow(meta, recordId);
+    const row = await this.findRecordRowOrThrow(meta, recordId);
+    if (String(row.flow_status ?? 'none') === 'pending') {
+      throw new ApiError(400, '记录正在审批中，不可删除');
+    }
     await this.query(
       `UPDATE ${quoteIdentifier(meta.tableName)} SET is_deleted = 1, updated_by = ?, updated_at = NOW() WHERE id = ? AND is_deleted = 0`,
       [userId, recordId],

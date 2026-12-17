@@ -3,8 +3,9 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { createRecord, fetchForm, fetchFormDeptOptions, fetchFormRecordOptions, fetchFormUserOptions, fetchRecord, updateRecord } from '@/api/forms';
+import { fetchBoundFlows, submitApproval } from '@/api/flows';
 import { ApiError } from '@/api/http';
-import { isBusinessFieldType, type FormField, type FormItem, type FormRelationRecordOption, type MenuItem } from '@/types/api';
+import { isBusinessFieldType, type BoundFlowOption, type FormField, type FormItem, type FormRelationRecordOption, type MenuItem } from '@/types/api';
 import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
 import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-options';
 
@@ -13,6 +14,8 @@ import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-o
  * 输入控件统一使用 Element Plus；窗口刷新会重新挂载本组件并重置表单数据。
  * 由视图运行时打开时（窗口参数带 permissionMenuId），新增/更新记录请求头携带 X-Menu-Id 做按钮权限校验；
  * 保存成功后广播 record-saved 事件，视图运行时据此刷新列表。
+ * 提交审批：已保存记录且表单绑定流程时显示「提交审批」（多流程时可选择其一），请求头携带表单菜单 X-Menu-Id
+ * 校验 menu:<menuId>:submit 按钮权限；审批期间（flowStatus = pending）表单字段只读。
  */
 const props = defineProps<{
   menu: MenuItem;
@@ -37,11 +40,25 @@ const formRef = ref<{ validate: () => Promise<boolean> } | null>(null);
 const options = reactive<RuntimeFieldOptions>(createEmptyRuntimeOptions());
 /** 业务组件回显名称：记录响应中的 <列名>Name（用户/部门）或 <列名>Title（关联表单） */
 const displays = reactive<Record<string, string | null>>({});
+/** 表单绑定的可用流程（提交审批选择用） */
+const boundFlows = ref<BoundFlowOption[]>([]);
+/** 多流程时选择的流程 id */
+const selectedFlowId = ref<number | null>(null);
+/** 当前记录的流程状态：none / pending / approved；pending 时表单只读 */
+const activeFlowStatus = ref('none');
+const activeFlowInstanceId = ref<number | null>(null);
+const submittingApproval = ref(false);
 
 const formId = computed(() => {
   const parsed = Number(props.menu.target);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 });
+
+/** 审批期间（pending）表单字段只读：禁用输入、隐藏保存/重置与提交审批 */
+const isReadOnly = computed(() => activeFlowStatus.value === 'pending');
+
+/** 提交审批时携带的菜单 id（表单菜单运行时为菜单 id；非真实菜单窗口时不带） */
+const submitMenuId = computed<number | undefined>(() => (props.menu.id > 0 ? props.menu.id : undefined));
 
 /** 可见字段（排除隐藏/停用字段）：运行时不显示、不接受输入；历史数据仍保留在后端 */
 const visibleFields = computed<FormField[]>(() => (form.value?.fields ?? []).filter((field) => !field.hidden));
@@ -187,6 +204,14 @@ async function load(): Promise<void> {
     const loadedForm = await fetchForm(formId.value);
     form.value = loadedForm;
     resetValues();
+    activeFlowStatus.value = 'none';
+    activeFlowInstanceId.value = null;
+    try {
+      boundFlows.value = await fetchBoundFlows(formId.value);
+      selectedFlowId.value = boundFlows.value.length === 1 ? boundFlows.value[0].id : null;
+    } catch {
+      boundFlows.value = [];
+    }
     try {
       await loadOptions(loadedForm);
     } catch (error) {
@@ -199,6 +224,8 @@ async function load(): Promise<void> {
         const record = await fetchRecord(formId.value, requestedRecordId);
         fillFromRecord(record);
         activeRecordId.value = requestedRecordId;
+        activeFlowStatus.value = typeof record.flowStatus === 'string' ? record.flowStatus : 'none';
+        activeFlowInstanceId.value = record.flowInstanceId ?? null;
       } catch (error) {
         errorMessage.value = error instanceof ApiError ? error.message : '记录加载失败';
       }
@@ -254,6 +281,8 @@ async function handleSubmit(): Promise<void> {
       ? await updateRecord(formId.value, activeRecordId.value, payload, actionOptions)
       : await createRecord(formId.value, payload, actionOptions);
     activeRecordId.value = saved.id;
+    activeFlowStatus.value = saved.flowStatus;
+    activeFlowInstanceId.value = saved.flowInstanceId;
     // 以保存后的记录回填：流水号生成结果与业务组件回显名称（<列名>Name / <列名>Title）立即生效
     fillFromRecord(saved as Record<string, unknown>);
     savedTip.value = `保存成功（记录 ID：${saved.id}）`;
@@ -271,6 +300,36 @@ function handleReset(): void {
   resetValues();
   formRef.value?.validate().catch(() => undefined);
 }
+
+/** 提交审批：创建流程实例并回写记录 flow_status = pending、flow_instance_id；提交后表单只读 */
+async function handleSubmitApproval(): Promise<void> {
+  if (!formId.value || activeRecordId.value === null || submittingApproval.value) return;
+  errorMessage.value = '';
+  savedTip.value = '';
+  const flowId = boundFlows.value.length > 1 ? selectedFlowId.value : (boundFlows.value[0]?.id ?? null);
+  if (flowId === null) {
+    errorMessage.value = '请选择要提交的流程';
+    return;
+  }
+  submittingApproval.value = true;
+  try {
+    const instance = await submitApproval(formId.value, activeRecordId.value, {
+      flowId,
+      menuId: submitMenuId.value ?? null,
+    });
+    activeFlowStatus.value = 'pending';
+    activeFlowInstanceId.value = instance.id;
+    savedTip.value = `已提交审批（流程实例 ID：${instance.id}）`;
+    ElMessage.success('已提交审批');
+    window.dispatchEvent(
+      new CustomEvent('lingcraft:record-saved', { detail: { formId: formId.value, recordId: activeRecordId.value } }),
+    );
+  } catch (error) {
+    errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '提交审批失败，请稍后重试';
+  } finally {
+    submittingApproval.value = false;
+  }
+}
 </script>
 
 <template>
@@ -287,6 +346,18 @@ function handleReset(): void {
           {{ activeRecordId ? '编辑记录' : '新增记录' }}
         </el-tag>
         <span v-if="activeRecordId" class="runtime-record-id" data-testid="runtime-record-id">记录 ID：{{ activeRecordId }}</span>
+        <el-tag
+          v-if="activeRecordId && activeFlowStatus !== 'none'"
+          size="small"
+          :type="isReadOnly ? 'warning' : 'success'"
+          data-testid="runtime-flow-status"
+          :data-flow-status="activeFlowStatus"
+        >
+          {{ isReadOnly ? '审批中（只读）' : '已通过' }}
+        </el-tag>
+        <span v-if="activeFlowInstanceId" class="runtime-record-id" data-testid="runtime-flow-instance-id">
+          流程实例 ID：{{ activeFlowInstanceId }}
+        </span>
       </header>
 
       <el-alert
@@ -307,11 +378,21 @@ function handleReset(): void {
         class="runtime-alert"
         data-testid="runtime-save-success"
       />
+      <el-alert
+        v-if="isReadOnly"
+        title="记录正在审批中，表单字段只读，审批通过后可继续编辑"
+        type="warning"
+        show-icon
+        :closable="false"
+        class="runtime-alert"
+        data-testid="runtime-readonly-tip"
+      />
 
       <el-form
         ref="formRef"
         :model="values"
         :rules="formRules"
+        :disabled="isReadOnly"
         label-position="top"
         class="runtime-form"
         data-testid="form-runtime-form"
@@ -327,10 +408,32 @@ function handleReset(): void {
           :displays="displays"
         />
         <div class="runtime-actions">
-          <el-button type="primary" :loading="saving" data-testid="runtime-submit" @click="handleSubmit">
-            保存
-          </el-button>
-          <el-button data-testid="runtime-reset" @click="handleReset">重置</el-button>
+          <template v-if="!isReadOnly">
+            <el-button type="primary" :loading="saving" data-testid="runtime-submit" @click="handleSubmit">
+              保存
+            </el-button>
+            <el-button data-testid="runtime-reset" @click="handleReset">重置</el-button>
+          </template>
+          <template v-if="!isReadOnly && activeRecordId !== null && boundFlows.length > 0">
+            <el-select
+              v-if="boundFlows.length > 1"
+              v-model="selectedFlowId"
+              class="runtime-flow-select"
+              size="default"
+              placeholder="选择流程"
+              data-testid="runtime-flow-select"
+            >
+              <el-option v-for="flow in boundFlows" :key="flow.id" :label="flow.name" :value="flow.id" />
+            </el-select>
+            <el-button
+              type="warning"
+              :loading="submittingApproval"
+              data-testid="runtime-submit-approval"
+              @click="handleSubmitApproval"
+            >
+              提交审批
+            </el-button>
+          </template>
         </div>
       </el-form>
     </template>
@@ -382,8 +485,13 @@ function handleReset(): void {
 
 .runtime-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-top: 8px;
+}
+
+.runtime-flow-select {
+  width: 180px;
 }
 </style>

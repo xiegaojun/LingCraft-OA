@@ -1,0 +1,225 @@
+import { AccessLevel, Inject, SingletonProto } from 'egg';
+import { ApiError } from '../../../lib/api_response.ts';
+import { SysUser } from '../../auth/model/SysUser.ts';
+import { FormDef } from '../../form/model/FormDef.ts';
+import { formatDateTime } from '../../form/lib/time.ts';
+import {
+  approverUserIdsOf,
+  isPlainObject,
+  normalizeFlowDefinition,
+  readStoredDefinition,
+  type FlowDefinition,
+  type FlowNode,
+} from '../lib/flow-schema.ts';
+import { FlowDef } from '../model/FlowDef.ts';
+
+export interface FlowItem {
+  id: number;
+  name: string;
+  formId: number;
+  formName: string | null;
+  definition: FlowDefinition;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+/** 流程设计器候选项：未删除表单 */
+export interface FlowFormOption {
+  id: number;
+  name: string;
+}
+
+/** 表单绑定的可用流程（表单运行时「提交审批」选择用） */
+export interface BoundFlowOption {
+  id: number;
+  name: string;
+}
+
+const MAX_FLOW_NAME_LENGTH = 64;
+
+function parseFlowId(rawId: unknown): number {
+  const id = typeof rawId === 'number' ? rawId : Number(rawId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new ApiError(404, '流程不存在');
+  }
+  return id;
+}
+
+function parseFlowName(raw: unknown): string {
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    throw new ApiError(400, '请输入流程名称');
+  }
+  const name = raw.trim();
+  if (name.length > MAX_FLOW_NAME_LENGTH) {
+    throw new ApiError(400, `流程名称不能超过 ${MAX_FLOW_NAME_LENGTH} 个字符`);
+  }
+  return name;
+}
+
+function parseFormIdValue(raw: unknown): number {
+  if (raw === undefined || raw === null || raw === '') {
+    throw new ApiError(400, '请选择绑定表单');
+  }
+  const id = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new ApiError(400, '请选择绑定表单');
+  }
+  return id;
+}
+
+/**
+ * 流程定义服务（流程设计）：CRUD + 保存校验（绑定表单、节点/连线结构、审批人存在且启用）。
+ * 仅负责流程定义元数据；流程实例与审批由 FlowEngineService 负责。
+ */
+@SingletonProto({ accessLevel: AccessLevel.PUBLIC })
+export class FlowDefService {
+  @Inject()
+  private readonly FlowDef: typeof FlowDef;
+
+  @Inject()
+  private readonly FormDef: typeof FormDef;
+
+  /** 流程定义列表（排除软删），可按名称模糊搜索，按 id 升序 */
+  async listFlows(keywordRaw?: unknown): Promise<FlowItem[]> {
+    const keyword = typeof keywordRaw === 'string' ? keywordRaw.trim().toLowerCase() : '';
+    const flows = await this.FlowDef.find().order('id', 'asc');
+    const formNames = await this.loadFormNames();
+    return flows
+      .filter((flow) => !flow.isDeleted)
+      .filter((flow) => !keyword || flow.name.toLowerCase().includes(keyword))
+      .map((flow) => this.toFlowItem(flow, formNames));
+  }
+
+  /** 流程定义详情（已软删视为不存在） */
+  async getFlow(rawId: unknown): Promise<FlowItem> {
+    const flow = await this.getActiveFlow(rawId);
+    return this.toFlowItem(flow, await this.loadFormNames());
+  }
+
+  /** 设计器候选项：未删除表单列表 */
+  async listFormOptions(): Promise<FlowFormOption[]> {
+    const forms = await this.FormDef.find().order('id', 'asc');
+    return forms.filter((form) => !form.isDeleted).map((form) => ({ id: Number(form.id), name: form.name }));
+  }
+
+  /** 表单绑定的可用流程（未删除且绑定该表单，按 id 升序）；表单不存在或已软删返回 404 */
+  async listBoundFlows(rawFormId: unknown): Promise<BoundFlowOption[]> {
+    const formId = typeof rawFormId === 'number' ? rawFormId : Number(rawFormId);
+    if (!Number.isInteger(formId) || formId <= 0) {
+      throw new ApiError(404, '表单不存在');
+    }
+    const form = await this.FormDef.findOne({ id: formId });
+    if (!form || form.isDeleted) {
+      throw new ApiError(404, '表单不存在');
+    }
+    const flows = await this.FlowDef.find().order('id', 'asc');
+    return flows
+      .filter((flow) => !flow.isDeleted && Number(flow.formId) === Number(form.id))
+      .map((flow) => ({ id: Number(flow.id), name: flow.name }));
+  }
+
+  /** 新建流程：校验并规范化 → 落库，保存即生效 */
+  async createFlow(input: unknown): Promise<FlowItem> {
+    const payload = this.requirePayload(input);
+    const { name, formId, definition } = await this.validateFlowPayload(payload);
+    const created = await this.FlowDef.create({
+      name,
+      formId,
+      definition,
+      isDeleted: false,
+    });
+    return this.getFlow(Number(created.id));
+  }
+
+  /** 编辑流程：名称、绑定表单与定义整体替换 */
+  async updateFlow(rawId: unknown, input: unknown): Promise<FlowItem> {
+    const flow = await this.getActiveFlow(rawId);
+    const payload = this.requirePayload(input);
+    const { name, formId, definition } = await this.validateFlowPayload(payload);
+    await this.FlowDef.update({ id: flow.id }, { name, formId, definition });
+    return this.getFlow(Number(flow.id));
+  }
+
+  /** 软删流程定义（运行中的实例使用发起时的定义快照，不受影响） */
+  async deleteFlow(rawId: unknown): Promise<void> {
+    const flow = await this.getActiveFlow(rawId);
+    await this.FlowDef.update({ id: flow.id }, { isDeleted: true });
+  }
+
+  /** 取未软删的流程定义模型 */
+  async getActiveFlow(rawId: unknown): Promise<FlowDef> {
+    const id = parseFlowId(rawId);
+    const flow = await this.FlowDef.findOne({ id });
+    if (!flow || flow.isDeleted) {
+      throw new ApiError(404, '流程不存在');
+    }
+    return flow;
+  }
+
+  /** 读取流程定义 DSL（兼容 Leoric JSON 列已解析/字符串两种形态） */
+  definitionOf(flow: FlowDef): FlowDefinition {
+    return readStoredDefinition(flow.definition);
+  }
+
+  private requirePayload(input: unknown): Record<string, unknown> {
+    if (!isPlainObject(input)) {
+      throw new ApiError(400, '流程保存参数格式错误');
+    }
+    return input;
+  }
+
+  /** 校验名称、绑定表单与流程定义（含审批人存在且启用） */
+  private async validateFlowPayload(
+    payload: Record<string, unknown>,
+  ): Promise<{ name: string; formId: number; definition: FlowDefinition }> {
+    const name = parseFlowName(payload.name);
+    const formId = parseFormIdValue(payload.formId);
+    const form = await this.findActiveForm(formId);
+    const definition = normalizeFlowDefinition(payload.definition);
+    await this.assertApproversExist(definition.nodes);
+    return { name, formId: Number(form.id), definition };
+  }
+
+  private async findActiveForm(rawFormId: unknown): Promise<FormDef> {
+    const formId = typeof rawFormId === 'number' ? rawFormId : Number(rawFormId);
+    if (!Number.isInteger(formId) || formId <= 0) {
+      throw new ApiError(400, '绑定表单不存在');
+    }
+    const form = await this.FormDef.findOne({ id: formId });
+    if (!form || form.isDeleted) {
+      throw new ApiError(400, '绑定表单不存在');
+    }
+    return form;
+  }
+
+  /** 审批节点「指定成员」审批人须存在且启用 */
+  private async assertApproversExist(nodes: FlowNode[]): Promise<void> {
+    for (const node of nodes) {
+      if (node.type !== 'approval') continue;
+      for (const userId of approverUserIdsOf(node)) {
+        const user = await SysUser.findOne({ id: userId });
+        if (!user || user.status !== 'enabled') {
+          throw new ApiError(400, `审批节点「${node.name}」的审批人不存在或已停用：${userId}`);
+        }
+      }
+    }
+  }
+
+  private async loadFormNames(): Promise<Map<number, string>> {
+    const forms = await this.FormDef.find();
+    return new Map(forms.map((form) => [Number(form.id), form.name]));
+  }
+
+  private toFlowItem(flow: FlowDef, formNames: Map<number, string>): FlowItem {
+    const formId = Number(flow.formId);
+    return {
+      id: Number(flow.id),
+      name: flow.name,
+      formId,
+      formName: formNames.get(formId) ?? null,
+      definition: this.definitionOf(flow),
+      createdAt: formatDateTime(flow.createdAt),
+      updatedAt: formatDateTime(flow.updatedAt),
+    };
+  }
+}

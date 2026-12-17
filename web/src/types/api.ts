@@ -336,3 +336,155 @@ export interface ViewOption {
   id: number;
   name: string;
 }
+
+/** 流程节点类型：开始 / 审批 / 结束（后续票扩展抄送等） */
+export type FlowNodeType = 'start' | 'approval' | 'end';
+
+/**
+ * 审批人配置（可辨识联合）：#13 仅开放「指定成员」（users），
+ * 角色（role）/ 部门负责人（deptLeader）/ 发起人自选（initiatorSelect）为后续票预留。
+ */
+export type ApproverConfig =
+  | { type: 'users'; userIds: number[] }
+  | { type: 'role'; roleIds: number[] }
+  | { type: 'deptLeader' }
+  | { type: 'initiatorSelect' };
+
+/** 流程节点（JSON DSL） */
+export interface FlowNode {
+  id: string;
+  type: FlowNodeType;
+  name: string;
+  x: number;
+  y: number;
+  /** 审批节点专属：审批人配置 */
+  approver?: ApproverConfig;
+}
+
+/** 流程连线（JSON DSL；退回线等类型由 #15 扩展） */
+export interface FlowEdge {
+  id: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+}
+
+/** 流程定义 JSON DSL */
+export interface FlowDefinition {
+  version: number;
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+}
+
+/** 流程（绑定到表单的审批流程定义） */
+export interface FlowItem {
+  id: number;
+  name: string;
+  formId: number;
+  formName: string | null;
+  definition: FlowDefinition;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+/** 流程保存入参 */
+export interface FlowPayload {
+  name: string;
+  formId: number | null;
+  definition: FlowDefinition;
+}
+
+/** 流程设计器候选项：未删除表单 */
+export interface FlowFormOption {
+  id: number;
+  name: string;
+}
+
+/** 表单绑定的可用流程（表单运行时「提交审批」选择用） */
+export interface BoundFlowOption {
+  id: number;
+  name: string;
+}
+
+export type FlowInstanceStatus = 'running' | 'approved';
+
+/** 流程实例（我的待办/已办/我发起的/流程详情共用） */
+export interface FlowInstanceItem {
+  id: number;
+  flowId: number;
+  flowName: string;
+  formId: number;
+  formName: string;
+  recordId: number;
+  recordTitle: string;
+  status: FlowInstanceStatus;
+  currentNodeId: string | null;
+  currentNodeName: string | null;
+  initiatorId: number;
+  initiatorName: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+/** 我的待办条目 */
+export interface FlowTodoItem {
+  taskId: number;
+  instanceId: number;
+  flowId: number;
+  flowName: string;
+  formId: number;
+  formName: string;
+  recordId: number;
+  recordTitle: string;
+  nodeId: string;
+  nodeName: string;
+  initiatorId: number;
+  initiatorName: string | null;
+  startedAt: string | null;
+}
+
+/** 我的已办条目 */
+export interface FlowDoneItem {
+  taskId: number;
+  instanceId: number;
+  flowId: number;
+  flowName: string;
+  formId: number;
+  formName: string;
+  recordId: number;
+  recordTitle: string;
+  nodeId: string;
+  nodeName: string;
+  action: string;
+  comment: string | null;
+  operatorId: number;
+  completedAt: string | null;
+}
+
+/** 审批历史条目 */
+export interface FlowHistoryItem {
+  id: number;
+  nodeId: string;
+  nodeName: string;
+  operatorId: number;
+  operatorName: string | null;
+  action: string;
+  comment: string | null;
+  createdAt: string | null;
+}
+
+/** 流程进度节点：done 已完成 / current 当前审批中 / pending 未开始 */
+export interface FlowProgressItem {
+  nodeId: string;
+  nodeName: string;
+  nodeType: FlowNodeType;
+  status: 'done' | 'current' | 'pending';
+}
+
+/** 流程详情：实例 + 业务记录（只读）+ 字段元数据 + 进度 + 审批历史 */
+export interface FlowDetail {
+  instance: FlowInstanceItem;
+  record: FormRecordItem | null;
+  fields: FormField[];
+  progress: FlowProgressItem[];
+  history: FlowHistoryItem[];
+}

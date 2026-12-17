@@ -178,7 +178,11 @@ export class PermissionService {
    * 校验业务动作的菜单按钮权限（请求头携带 X-Menu-Id 时由记录写接口调用）：
    * 普通用户须同时拥有该菜单的菜单权限与对应按钮权限码（menu:<menuId>:<action>）；admin 绕过。
    */
-  async assertMenuButtonPermission(user: SysUser, rawMenuId: unknown, action: 'add' | 'edit' | 'delete'): Promise<void> {
+  async assertMenuButtonPermission(
+    user: SysUser,
+    rawMenuId: unknown,
+    action: 'add' | 'edit' | 'delete' | 'submit',
+  ): Promise<void> {
     if (isSuperAdmin(user)) {
       return;
     }

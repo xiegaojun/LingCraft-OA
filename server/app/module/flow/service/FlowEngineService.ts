@@ -1,0 +1,558 @@
+import { AccessLevel, Inject, SingletonProto } from 'egg';
+import { ApiError } from '../../../lib/api_response.ts';
+import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
+import { deriveRecordTitle } from '../../form/lib/record-title.ts';
+import { quoteIdentifier, type FormField } from '../../form/lib/schema.ts';
+import { formatDateTime } from '../../form/lib/time.ts';
+import { FormDef } from '../../form/model/FormDef.ts';
+import { FormRecordService, type FormRecordItem } from '../../form/service/FormRecordService.ts';
+import { FormService } from '../../form/service/FormService.ts';
+import { FlowDefService } from './FlowDefService.ts';
+import {
+  approverUserIdsOf,
+  findNode,
+  findStartNode,
+  isPlainObject,
+  nextNodeOf,
+  normalizeFlowDefinition,
+  orderedNodes,
+  readStoredDefinition,
+  type FlowApprovalNode,
+  type FlowDefinition,
+} from '../lib/flow-schema.ts';
+import { FlowApprovalRecord } from '../model/FlowApprovalRecord.ts';
+import { FlowDef } from '../model/FlowDef.ts';
+import { FlowInstance, type FlowInstanceStatus } from '../model/FlowInstance.ts';
+import { FlowTask } from '../model/FlowTask.ts';
+
+export interface FlowInstanceItem {
+  id: number;
+  flowId: number;
+  flowName: string;
+  formId: number;
+  formName: string;
+  recordId: number;
+  recordTitle: string;
+  status: FlowInstanceStatus;
+  currentNodeId: string | null;
+  currentNodeName: string | null;
+  initiatorId: number;
+  initiatorName: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+/** 流程中心「我的待办」条目 */
+export interface FlowTodoItem {
+  taskId: number;
+  instanceId: number;
+  flowId: number;
+  flowName: string;
+  formId: number;
+  formName: string;
+  recordId: number;
+  recordTitle: string;
+  nodeId: string;
+  nodeName: string;
+  initiatorId: number;
+  initiatorName: string | null;
+  startedAt: string | null;
+}
+
+/** 流程中心「我的已办」条目 */
+export interface FlowDoneItem {
+  taskId: number;
+  instanceId: number;
+  flowId: number;
+  flowName: string;
+  formId: number;
+  formName: string;
+  recordId: number;
+  recordTitle: string;
+  nodeId: string;
+  nodeName: string;
+  action: string;
+  comment: string | null;
+  operatorId: number;
+  completedAt: string | null;
+}
+
+/** 流程详情中的审批历史条目 */
+export interface FlowHistoryItem {
+  id: number;
+  nodeId: string;
+  nodeName: string;
+  operatorId: number;
+  operatorName: string | null;
+  action: string;
+  comment: string | null;
+  createdAt: string | null;
+}
+
+/** 流程详情中的进度节点：done 已完成 / current 当前审批中 / pending 未开始 */
+export interface FlowProgressItem {
+  nodeId: string;
+  nodeName: string;
+  nodeType: string;
+  status: 'done' | 'current' | 'pending';
+}
+
+/** 流程详情：实例信息 + 业务记录（只读）+ 表单字段元数据 + 进度 + 审批历史 */
+export interface FlowDetail {
+  instance: FlowInstanceItem;
+  record: FormRecordItem | null;
+  fields: FormField[];
+  progress: FlowProgressItem[];
+  history: FlowHistoryItem[];
+}
+
+const MAX_COMMENT_LENGTH = 500;
+const MAX_RECORD_TITLE_LENGTH = 255;
+
+function requirePositiveInt(raw: unknown, message: string): number {
+  const value = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new ApiError(400, message);
+  }
+  return value;
+}
+
+function parseCommentInput(input: unknown): string | null {
+  if (input === undefined || input === null) {
+    return null;
+  }
+  if (!isPlainObject(input)) {
+    throw new ApiError(400, '审批参数格式错误');
+  }
+  const raw = input.comment;
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== 'string') {
+    throw new ApiError(400, '审批意见格式错误');
+  }
+  const comment = raw.trim();
+  if (comment === '') {
+    return null;
+  }
+  if (comment.length > MAX_COMMENT_LENGTH) {
+    throw new ApiError(400, `审批意见不能超过 ${MAX_COMMENT_LENGTH} 个字符`);
+  }
+  return comment;
+}
+
+/**
+ * 审批引擎（ADR-0004：自研运行时）：
+ * - 提交审批：校验按钮权限后创建流程实例（快照流程定义）与首个审批节点的待办任务，
+ *   回写业务记录 flow_status = pending 与 flow_instance_id；
+ * - 同意：仅任务处理人可处理且任务只能处理一次；沿连线流转到下一审批节点，
+ *   到达结束节点时实例与记录变为 approved；同一节点多位审批人时全部同意才流转（#14 扩展或签/会签配置）；
+ * - 流程中心查询：我的待办 / 我的已办 / 我发起的 / 流程详情（业务数据只读 + 审批历史 + 进度）。
+ * #15 将在此基础上扩展驳回/退回线/转交/撤回/重新提交（实例状态 rejected/withdrawn 等）。
+ */
+@SingletonProto({ accessLevel: AccessLevel.PUBLIC })
+export class FlowEngineService {
+  @Inject()
+  private readonly FlowDef: typeof FlowDef;
+
+  @Inject()
+  private readonly FlowInstance: typeof FlowInstance;
+
+  @Inject()
+  private readonly FlowTask: typeof FlowTask;
+
+  @Inject()
+  private readonly FlowApprovalRecord: typeof FlowApprovalRecord;
+
+  @Inject()
+  private readonly FormDef: typeof FormDef;
+
+  @Inject()
+  private readonly formService: FormService;
+
+  @Inject()
+  private readonly formRecordService: FormRecordService;
+
+  @Inject()
+  private readonly flowDefService: FlowDefService;
+
+  /** 提交审批：创建流程实例与首个审批节点任务，记录回写 flow_status = pending 与 flow_instance_id */
+  async submitFlow(input: unknown, user: SysUser): Promise<{ instance: FlowInstanceItem }> {
+    if (!isPlainObject(input)) {
+      throw new ApiError(400, '提交审批参数格式错误');
+    }
+    const formId = requirePositiveInt(input.formId, '缺少表单 ID');
+    const recordId = requirePositiveInt(input.recordId, '缺少记录 ID');
+    const form = await this.FormDef.findOne({ id: formId });
+    if (!form || form.isDeleted) {
+      throw new ApiError(404, '表单不存在');
+    }
+    const meta = this.formService.toFormItem(form);
+    // 记录不存在/已软删 → 404「记录不存在」
+    const record = await this.formRecordService.getRecord(formId, recordId);
+    if (record.flowStatus === 'pending') {
+      throw new ApiError(400, '该记录正在审批中，不能重复提交');
+    }
+
+    const flow = await this.selectFlowForSubmit(formId, input.flowId);
+    const definition = normalizeFlowDefinition(this.flowDefService.definitionOf(flow));
+    const start = findStartNode(definition)!;
+    const firstNode = nextNodeOf(definition, start.id);
+    if (!firstNode || firstNode.type !== 'approval') {
+      throw new ApiError(400, '流程定义无效：开始节点后缺少审批节点');
+    }
+
+    const title = deriveRecordTitle(meta.fields, record, recordId).slice(0, MAX_RECORD_TITLE_LENGTH);
+    const now = new Date();
+    const instance = await this.FlowInstance.create({
+      flowId: Number(flow.id),
+      flowName: flow.name,
+      formId,
+      formName: form.name,
+      recordId,
+      recordTitle: title,
+      definition,
+      status: 'running',
+      currentNodeId: firstNode.id,
+      initiatorId: Number(user.id),
+      startedAt: now,
+      finishedAt: null,
+    });
+    const instanceId = Number(instance.id);
+    await this.createTasksForNode(instanceId, firstNode);
+    await this.writeRecordFlowState(meta.tableName, recordId, 'pending', instanceId);
+    const created = await this.FlowInstance.findOne({ id: instanceId });
+    return { instance: await this.toInstanceItem(created ?? instance) };
+  }
+
+  /** 处理审批任务（同意，可填审批意见）；仅任务处理人可处理，已处理任务不可重复处理 */
+  async approveTask(rawTaskId: unknown, input: unknown, user: SysUser): Promise<{ instance: FlowInstanceItem }> {
+    const taskId = typeof rawTaskId === 'number' ? rawTaskId : Number(rawTaskId);
+    if (!Number.isInteger(taskId) || taskId <= 0) {
+      throw new ApiError(404, '审批任务不存在');
+    }
+    const task = await this.FlowTask.findOne({ id: taskId });
+    if (!task) {
+      throw new ApiError(404, '审批任务不存在');
+    }
+    if (Number(task.assigneeId) !== Number(user.id)) {
+      throw new ApiError(403, '仅任务处理人可处理该审批任务');
+    }
+    if (task.status !== 'pending') {
+      throw new ApiError(400, '该审批任务已处理，不能重复处理');
+    }
+    const comment = parseCommentInput(input);
+    const instance = await this.FlowInstance.findOne({ id: Number(task.instanceId) });
+    if (!instance) {
+      throw new ApiError(404, '流程实例不存在');
+    }
+    if (instance.status !== 'running') {
+      throw new ApiError(400, '流程实例已结束，不能处理');
+    }
+    if (instance.currentNodeId !== task.nodeId) {
+      throw new ApiError(400, '该审批任务已失效，不能处理');
+    }
+
+    const now = new Date();
+    await this.FlowTask.update(
+      { id: taskId },
+      { status: 'approved', comment, completedAt: now },
+    );
+    await this.FlowApprovalRecord.create({
+      instanceId: Number(instance.id),
+      nodeId: task.nodeId,
+      nodeName: task.nodeName,
+      taskId,
+      operatorId: Number(user.id),
+      action: 'approve',
+      comment,
+    });
+
+    // 同一节点多审批人：全部同意后节点才完成（#13 固定为会签语义；或签由 #14 扩展）
+    const nodeTasks = await this.FlowTask.find({ instanceId: Number(instance.id), nodeId: task.nodeId });
+    const hasPending = nodeTasks.some((item) => item.status === 'pending');
+    if (hasPending) {
+      return { instance: await this.toInstanceItem(instance) };
+    }
+
+    // 节点完成：沿连线流转
+    const definition = readStoredDefinition(instance.definition);
+    const next = nextNodeOf(definition, task.nodeId);
+    if (!next || next.type === 'end') {
+      await this.FlowInstance.update(
+        { id: instance.id },
+        { status: 'approved', currentNodeId: null, finishedAt: now },
+      );
+      const form = await this.FormDef.findOne({ id: Number(instance.formId) });
+      if (form) {
+        await this.writeRecordFlowState(form.tableName, Number(instance.recordId), 'approved', Number(instance.id));
+      }
+    } else if (next.type === 'approval') {
+      await this.FlowInstance.update({ id: instance.id }, { currentNodeId: next.id });
+      await this.createTasksForNode(Number(instance.id), next);
+    } else {
+      throw new ApiError(400, '流程定义无效：无法流转到开始节点');
+    }
+    const refreshed = await this.FlowInstance.findOne({ id: Number(instance.id) });
+    return { instance: await this.toInstanceItem(refreshed ?? instance) };
+  }
+
+  /** 我的待办：当前用户待处理的审批任务（按任务 id 升序） */
+  async listTodo(user: SysUser): Promise<{ list: FlowTodoItem[] }> {
+    const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) }))
+      .filter((task) => task.status === 'pending')
+      .sort((a, b) => Number(a.id) - Number(b.id));
+    const userNames = await this.loadUserNames();
+    const list: FlowTodoItem[] = [];
+    for (const task of tasks) {
+      const instance = await this.FlowInstance.findOne({ id: Number(task.instanceId) });
+      if (!instance || instance.status !== 'running' || instance.currentNodeId !== task.nodeId) {
+        continue;
+      }
+      list.push({
+        taskId: Number(task.id),
+        instanceId: Number(instance.id),
+        flowId: Number(instance.flowId),
+        flowName: instance.flowName,
+        formId: Number(instance.formId),
+        formName: instance.formName,
+        recordId: Number(instance.recordId),
+        recordTitle: instance.recordTitle,
+        nodeId: task.nodeId,
+        nodeName: task.nodeName,
+        initiatorId: Number(instance.initiatorId),
+        initiatorName: userNames.get(Number(instance.initiatorId)) ?? null,
+        startedAt: formatDateTime(instance.startedAt),
+      });
+    }
+    return { list };
+  }
+
+  /** 我的已办：当前用户已处理的审批任务（按任务 id 倒序） */
+  async listDone(user: SysUser): Promise<{ list: FlowDoneItem[] }> {
+    const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) }))
+      .filter((task) => task.status !== 'pending')
+      .sort((a, b) => Number(b.id) - Number(a.id));
+    const list: FlowDoneItem[] = [];
+    for (const task of tasks) {
+      const instance = await this.FlowInstance.findOne({ id: Number(task.instanceId) });
+      if (!instance) {
+        continue;
+      }
+      list.push({
+        taskId: Number(task.id),
+        instanceId: Number(instance.id),
+        flowId: Number(instance.flowId),
+        flowName: instance.flowName,
+        formId: Number(instance.formId),
+        formName: instance.formName,
+        recordId: Number(instance.recordId),
+        recordTitle: instance.recordTitle,
+        nodeId: task.nodeId,
+        nodeName: task.nodeName,
+        action: 'approve',
+        comment: task.comment ?? null,
+        operatorId: Number(task.assigneeId),
+        completedAt: formatDateTime(task.completedAt),
+      });
+    }
+    return { list };
+  }
+
+  /** 我发起的：当前用户发起过的全部流程实例（按实例 id 倒序） */
+  async listStarted(user: SysUser): Promise<{ list: FlowInstanceItem[] }> {
+    const instances = (await this.FlowInstance.find({ initiatorId: Number(user.id) })).sort(
+      (a, b) => Number(b.id) - Number(a.id),
+    );
+    const userNames = await this.loadUserNames();
+    const list: FlowInstanceItem[] = [];
+    for (const instance of instances) {
+      list.push(this.instanceToItem(instance, userNames));
+    }
+    return { list };
+  }
+
+  /** 流程详情：业务记录只读 + 审批历史 + 进度；仅发起人、任务处理人（含已处理）与超管可查看 */
+  async getInstanceDetail(rawId: unknown, user: SysUser): Promise<FlowDetail> {
+    const id = typeof rawId === 'number' ? rawId : Number(rawId);
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new ApiError(404, '流程实例不存在');
+    }
+    const instance = await this.FlowInstance.findOne({ id });
+    if (!instance) {
+      throw new ApiError(404, '流程实例不存在');
+    }
+    if (!isSuperAdmin(user)) {
+      let allowed = Number(instance.initiatorId) === Number(user.id);
+      if (!allowed) {
+        const tasks = await this.FlowTask.find({ instanceId: id });
+        allowed = tasks.some((task) => Number(task.assigneeId) === Number(user.id));
+      }
+      if (!allowed) {
+        throw new ApiError(403, '无权查看该流程实例');
+      }
+    }
+
+    const definition = readStoredDefinition(instance.definition);
+    const userNames = await this.loadUserNames();
+
+    // 业务记录（只读；记录或表单之后被软删时返回 null / 空字段）
+    let record: FormRecordItem | null = null;
+    const formId = Number(instance.formId);
+    try {
+      record = await this.formRecordService.getRecord(formId, Number(instance.recordId));
+    } catch {
+      record = null;
+    }
+    let fields: FormField[] = [];
+    const form = await this.FormDef.findOne({ id: formId });
+    if (form && !form.isDeleted) {
+      fields = this.formService
+        .toFormItem(form)
+        .fields.filter((field) => !field.hidden)
+        .map((field) => ({ ...field }));
+    }
+
+    // 审批历史（按记录 id 升序）
+    const records = (await this.FlowApprovalRecord.find({ instanceId: id })).sort(
+      (a, b) => Number(a.id) - Number(b.id),
+    );
+    const history: FlowHistoryItem[] = records.map((item) => ({
+      id: Number(item.id),
+      nodeId: item.nodeId,
+      nodeName: item.nodeName,
+      operatorId: Number(item.operatorId),
+      operatorName: userNames.get(Number(item.operatorId)) ?? null,
+      action: item.action,
+      comment: item.comment ?? null,
+      createdAt: formatDateTime(item.createdAt),
+    }));
+
+    return {
+      instance: this.instanceToItem(instance, userNames),
+      record,
+      fields,
+      progress: this.buildProgress(definition, instance.status, instance.currentNodeId ?? null),
+      history,
+    };
+  }
+
+  /**
+   * 选择要发起的流程：指定 flowId 时必须存在、未删除且绑定该表单；
+   * 未指定时表单须恰好绑定一个流程（多个时要求明确选择，0 个时不可提交）。
+   */
+  private async selectFlowForSubmit(formId: number, rawFlowId: unknown): Promise<FlowDef> {
+    if (rawFlowId !== undefined && rawFlowId !== null && rawFlowId !== '') {
+      const flowId = typeof rawFlowId === 'number' ? rawFlowId : Number(rawFlowId);
+      if (!Number.isInteger(flowId) || flowId <= 0) {
+        throw new ApiError(400, '所选流程不存在或已删除');
+      }
+      const flow = await this.FlowDef.findOne({ id: flowId });
+      if (!flow || flow.isDeleted) {
+        throw new ApiError(400, '所选流程不存在或已删除');
+      }
+      if (Number(flow.formId) !== formId) {
+        throw new ApiError(400, '所选流程未绑定到该表单');
+      }
+      return flow;
+    }
+    const boundFlows = (await this.FlowDef.find().order('id', 'asc')).filter(
+      (flow) => !flow.isDeleted && Number(flow.formId) === formId,
+    );
+    if (boundFlows.length === 0) {
+      throw new ApiError(400, '该表单未绑定流程，无法提交审批');
+    }
+    if (boundFlows.length > 1) {
+      throw new ApiError(400, '该表单绑定了多个流程，请选择要提交的流程');
+    }
+    return boundFlows[0];
+  }
+
+  /** 为审批节点的每位审批人创建一条待办任务 */
+  private async createTasksForNode(instanceId: number, node: FlowApprovalNode): Promise<void> {
+    for (const userId of approverUserIdsOf(node)) {
+      await this.FlowTask.create({
+        instanceId,
+        nodeId: node.id,
+        nodeName: node.name,
+        assigneeId: userId,
+        status: 'pending',
+        comment: null,
+        completedAt: null,
+      });
+    }
+  }
+
+  /** 回写业务记录的系统列 flow_status / flow_instance_id（只改这两列，不动业务字段与更新时间） */
+  private async writeRecordFlowState(
+    tableName: string,
+    recordId: number,
+    flowStatus: string,
+    flowInstanceId: number,
+  ): Promise<void> {
+    const rawQuery = this.FormDef.query.bind(this.FormDef) as (
+      query: string,
+      values?: unknown[],
+      options?: { model?: unknown },
+    ) => Promise<unknown>;
+    await rawQuery(
+      `UPDATE ${quoteIdentifier(tableName)} SET \`flow_status\` = ?, \`flow_instance_id\` = ? WHERE id = ? AND is_deleted = 0`,
+      [flowStatus, flowInstanceId, recordId],
+      { model: null },
+    );
+  }
+
+  /** 进度：开始与已通过的审批节点为 done，当前节点为 current，其余为 pending；实例通过后全部为 done */
+  private buildProgress(
+    definition: FlowDefinition,
+    status: FlowInstanceStatus,
+    currentNodeId: string | null,
+  ): FlowProgressItem[] {
+    let currentSeen = false;
+    return orderedNodes(definition).map((node) => {
+      let nodeStatus: 'done' | 'current' | 'pending';
+      if (status === 'approved') {
+        nodeStatus = 'done';
+      } else if (node.id === currentNodeId) {
+        nodeStatus = 'current';
+        currentSeen = true;
+      } else if (!currentSeen) {
+        nodeStatus = 'done';
+      } else {
+        nodeStatus = 'pending';
+      }
+      return { nodeId: node.id, nodeName: node.name, nodeType: node.type, status: nodeStatus };
+    });
+  }
+
+  private async toInstanceItem(instance: FlowInstance): Promise<FlowInstanceItem> {
+    const userNames = await this.loadUserNames();
+    return this.instanceToItem(instance, userNames);
+  }
+
+  private instanceToItem(instance: FlowInstance, userNames: Map<number, string>): FlowInstanceItem {
+    const definition = readStoredDefinition(instance.definition);
+    const currentNode = findNode(definition, instance.currentNodeId ?? null);
+    return {
+      id: Number(instance.id),
+      flowId: Number(instance.flowId),
+      flowName: instance.flowName,
+      formId: Number(instance.formId),
+      formName: instance.formName,
+      recordId: Number(instance.recordId),
+      recordTitle: instance.recordTitle,
+      status: instance.status === 'approved' ? 'approved' : 'running',
+      currentNodeId: instance.currentNodeId ?? null,
+      currentNodeName: currentNode?.name ?? null,
+      initiatorId: Number(instance.initiatorId),
+      initiatorName: userNames.get(Number(instance.initiatorId)) ?? null,
+      startedAt: formatDateTime(instance.startedAt),
+      finishedAt: formatDateTime(instance.finishedAt),
+    };
+  }
+
+  private async loadUserNames(): Promise<Map<number, string>> {
+    const users = await SysUser.find();
+    return new Map(users.map((user) => [Number(user.id), user.name]));
+  }
+}

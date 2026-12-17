@@ -12,6 +12,8 @@ import FormManageView from '@/views/form/FormManageView.vue';
 import FormRuntimeView from '@/views/form/FormRuntimeView.vue';
 import ViewManageView from '@/views/view/ViewManageView.vue';
 import ViewRuntimeView from '@/views/view/ViewRuntimeView.vue';
+import FlowManageView from '@/views/flow/FlowManageView.vue';
+import FlowCenterView from '@/views/flow/FlowCenterView.vue';
 
 /**
  * 窗口内容入口：按内置菜单 code 与内容类型渲染对应页面。
@@ -22,6 +24,8 @@ import ViewRuntimeView from '@/views/view/ViewRuntimeView.vue';
  * - 按钮管理（button-manage）→ 按钮管理页面
  * - 表单设计（form-design）→ 表单设计列表与设计器
  * - 视图设计（view-design）→ 视图设计列表与设计器
+ * - 流程设计（flow-design）→ 流程设计列表与 LogicFlow 设计器
+ * - 流程中心（flow-center）→ 我的待办 / 我的已办 / 我发起的
  * - 外链（external）→ 窗口内 iframe，失败回退新标签页
  * - 表单（form）→ 表单运行时窗口（新增录入；路由带 recordId 或窗口参数带 recordId 时为编辑）
  * - 视图（view）→ 视图运行时列表页（顶部搜索、表格分页、行操作）
@@ -41,6 +45,8 @@ defineProps<{
   <ButtonManageView v-else-if="menu.code === 'button-manage'" :menu="menu" />
   <FormManageView v-else-if="menu.code === 'form-design'" :menu="menu" />
   <ViewManageView v-else-if="menu.code === 'view-design'" :menu="menu" />
+  <FlowManageView v-else-if="menu.code === 'flow-design'" :menu="menu" />
+  <FlowCenterView v-else-if="menu.code === 'flow-center'" :menu="menu" />
   <FormRuntimeView
     v-else-if="menu.contentType === 'form'"
     :menu="menu"
