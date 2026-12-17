@@ -1,105 +1,20 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import {
+  adminSession,
+  apiGet,
+  apiPost,
+  cleanupTestData,
+  fillControl,
+  loginAsAdmin,
+  pickFrom,
+  pickSelectOption,
+  windowFor,
+} from '../helpers';
 
-async function loginAsAdmin(page: Page): Promise<void> {
-  await page.goto('/');
-  await expect(page).toHaveURL(/\/login(\?.*)?$/);
-  await page.getByTestId('login-username').fill('admin');
-  await page.getByTestId('login-password').fill('123456');
-  await page.getByTestId('login-submit').click();
-  await expect(page).toHaveURL(/\/desktop$/);
-  await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
-}
-
-async function adminSession(request: APIRequestContext): Promise<{ token: string }> {
-  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  expect(login.ok()).toBeTruthy();
-  const data = (await login.json()).data;
-  return { token: data.token as string };
-}
-
-async function apiGet(request: APIRequestContext, token: string, url: string): Promise<unknown> {
-  const res = await request.get(url, { headers: { Authorization: `Bearer ${token}` } });
-  expect(res.ok(), `GET ${url}`).toBeTruthy();
-  return (await res.json()).data;
-}
-
-async function apiPost(request: APIRequestContext, token: string, url: string, data: unknown): Promise<unknown> {
-  const res = await request.post(url, { headers: { Authorization: `Bearer ${token}` }, data });
-  expect(res.ok(), `POST ${url}`).toBeTruthy();
-  return (await res.json()).data;
-}
-
-/** 每个用例后清理测试数据：非内置用户 → 角色 → 非内置菜单（级联按钮）→ 视图 → 看板 → 表单 */
+/** 看板用例后清理测试数据：非内置用户 → 角色 → 非内置菜单（级联按钮）→ 视图 → 看板 → 表单 */
 test.afterEach(async ({ request }) => {
-  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  if (!login.ok()) return;
-  const token = (await login.json()).data.token as string;
-  const headers = { Authorization: `Bearer ${token}` };
-
-  const usersRes = await request.get('/api/users', { headers });
-  if (usersRes.ok()) {
-    for (const user of (await usersRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
-      if (!user.isBuiltin) {
-        await request.delete(`/api/users/${user.id}`, { headers });
-      }
-    }
-  }
-  const rolesRes = await request.get('/api/roles', { headers });
-  if (rolesRes.ok()) {
-    for (const role of (await rolesRes.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/roles/${role.id}`, { headers });
-    }
-  }
-  const menusRes = await request.get('/api/menus', { headers });
-  if (menusRes.ok()) {
-    for (const menu of (await menusRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
-      if (!menu.isBuiltin) {
-        await request.delete(`/api/menus/${menu.id}`, { headers });
-      }
-    }
-  }
-  const viewsRes = await request.get('/api/views', { headers });
-  if (viewsRes.ok()) {
-    for (const view of (await viewsRes.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/views/${view.id}`, { headers });
-    }
-  }
-  const dashboardsRes = await request.get('/api/dashboards', { headers });
-  if (dashboardsRes.ok()) {
-    for (const dashboard of (await dashboardsRes.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/dashboards/${dashboard.id}`, { headers });
-    }
-  }
-  const formsRes = await request.get('/api/forms', { headers });
-  if (formsRes.ok()) {
-    for (const form of (await formsRes.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/forms/${form.id}`, { headers });
-    }
-  }
+  await cleanupTestData(request, { users: true, roles: true, menus: true, views: true, dashboards: true, forms: true });
 });
-
-function windowFor(page: Page, menuCode: string): Locator {
-  return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
-}
-
-/** 点开指定下拉框并点选可见选项（先等待其它下拉框的关闭动画结束，避免点到正在关闭的选项） */
-async function pickFrom(page: Page, trigger: Locator, optionText: string | RegExp): Promise<void> {
-  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
-  await trigger.click();
-  await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
-}
-
-async function pickSelectOption(page: Page, selectTestId: string, optionText: string | RegExp): Promise<void> {
-  await pickFrom(page, page.getByTestId(selectTestId), optionText);
-}
-
-/** 填写输入框（兼容 data-testid 落在 input 本身或外层容器两种渲染） */
-async function fillControl(trigger: Locator, value: string): Promise<void> {
-  const tag = await trigger.evaluate((el) => el.tagName.toLowerCase());
-  const input = tag === 'input' || tag === 'textarea' ? trigger : trigger.locator('input, textarea').first();
-  await input.fill(value);
-  await input.press('Tab');
-}
 
 test.describe('看板设计器与看板运行时（Seam B 冒烟）', () => {
   test('建看板（四类图表 + 数据源/筛选 + 预览 + 拖拽）→ 保存重开恢复 → 配看板菜单 → 窗口渲染图表', async ({

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { cleanupTestData, loginAsAdmin, openWindowByIcon, pickSelectOption } from '../helpers';
 
 const WEB_PORT = process.env.E2E_WEB_PORT || '4273';
 const WEB_ORIGIN = `http://127.0.0.1:${WEB_PORT}`;
@@ -6,63 +7,19 @@ const WEB_ORIGIN = `http://127.0.0.1:${WEB_PORT}`;
 const FRAME_OK_URL = `${WEB_ORIGIN}/__e2e__/frame-ok`;
 const FRAME_DENY_URL = `${WEB_ORIGIN}/__e2e__/frame-deny`;
 
-async function loginAsAdmin(page: Page): Promise<void> {
-  await page.goto('/');
-  await expect(page).toHaveURL(/\/login(\?.*)?$/);
-  await page.getByTestId('login-username').fill('admin');
-  await page.getByTestId('login-password').fill('123456');
-  await page.getByTestId('login-submit').click();
-  await expect(page).toHaveURL(/\/desktop$/);
-  await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
-}
-
-function windowFor(page: Page, menuCode: string): Locator {
-  return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
-}
-
-async function openWindowByIcon(page: Page, menuCode: string): Promise<Locator> {
-  await page.getByTestId(`desktop-icon-${menuCode}`).dblclick();
-  const win = windowFor(page, menuCode);
-  await expect(win).toBeVisible();
-  return win;
-}
-
 async function openAppManageWindow(page: Page): Promise<Locator> {
   const win = await openWindowByIcon(page, 'app-manage');
   await expect(win.getByTestId('menu-manage-page')).toBeVisible();
   return win;
 }
 
-/** 当前打开的下拉框中点选指定文本的选项 */
-async function pickSelectOption(page: Page, selectTestId: string, optionText: string): Promise<void> {
-  await page.getByTestId(selectTestId).click();
-  await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
-}
-
 function menuRows(win: Locator): Locator {
   return win.getByTestId('menu-table').locator('.el-table__body tbody tr');
 }
 
-/** 每个用例后通过 HTTP API 清理测试数据，保证内置 11 个菜单的基线不被破坏 */
+/** 菜单/按钮用例后清理测试数据，保证内置 11 个菜单的基线不被破坏 */
 test.afterEach(async ({ request }) => {
-  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  if (!login.ok()) return;
-  const token = (await login.json()).data.token as string;
-  const headers = { Authorization: `Bearer ${token}` };
-  const buttons = await request.get('/api/buttons', { headers });
-  if (buttons.ok()) {
-    for (const button of (await buttons.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/buttons/${button.id}`, { headers });
-    }
-  }
-  const menus = await request.get('/api/menus', { headers });
-  if (menus.ok()) {
-    for (const menu of (await menus.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
-      if (!menu.isBuiltin) {
-        await request.delete(`/api/menus/${menu.id}`, { headers });
-      }
-    }
-  }
+  await cleanupTestData(request, { buttons: true, menus: true });
 });
 
 test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {

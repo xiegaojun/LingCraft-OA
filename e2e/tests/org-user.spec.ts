@@ -1,31 +1,5 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
-
-async function loginAsAdmin(page: Page): Promise<void> {
-  await page.goto('/');
-  await expect(page).toHaveURL(/\/login(\?.*)?$/);
-  await page.getByTestId('login-username').fill('admin');
-  await page.getByTestId('login-password').fill('123456');
-  await page.getByTestId('login-submit').click();
-  await expect(page).toHaveURL(/\/desktop$/);
-  await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
-}
-
-function windowFor(page: Page, menuCode: string): Locator {
-  return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
-}
-
-async function openWindowByIcon(page: Page, menuCode: string): Promise<Locator> {
-  await page.getByTestId(`desktop-icon-${menuCode}`).dblclick();
-  const win = windowFor(page, menuCode);
-  await expect(win).toBeVisible();
-  return win;
-}
-
-/** 当前打开的下拉框中点选指定文本的选项 */
-async function pickSelectOption(page: Page, selectTestId: string, optionText: string): Promise<void> {
-  await page.getByTestId(selectTestId).click();
-  await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
-}
+import { expect, test, type Locator } from '@playwright/test';
+import { cleanupTestData, loginAsAdmin, openWindowByIcon, pickSelectOption } from '../helpers';
 
 function deptNodes(win: Locator): Locator {
   return win.locator('[data-testid="org-tree"] .dept-node');
@@ -36,41 +10,11 @@ function userRows(win: Locator): Locator {
 }
 
 /**
- * 每个用例后通过 HTTP API 清理测试数据：
+ * 组织架构/用户用例后清理测试数据：
  * 删除非内置用户与非「总部」部门（先删子部门），保证组织基线（仅 admin 与总部）不被破坏。
  */
 test.afterEach(async ({ request }) => {
-  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  if (!login.ok()) return;
-  const token = (await login.json()).data.token as string;
-  const headers = { Authorization: `Bearer ${token}` };
-
-  const usersRes = await request.get('/api/users', { headers });
-  if (usersRes.ok()) {
-    for (const user of (await usersRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
-      if (!user.isBuiltin) {
-        await request.delete(`/api/users/${user.id}`, { headers });
-      }
-    }
-  }
-
-  interface TreeItem {
-    id: number;
-    name: string;
-    children?: TreeItem[];
-  }
-  const removeDepts = async (nodes: TreeItem[]): Promise<void> => {
-    for (const node of nodes) {
-      await removeDepts(node.children ?? []);
-      if (node.name !== '总部') {
-        await request.delete(`/api/depts/${node.id}`, { headers });
-      }
-    }
-  };
-  const treeRes = await request.get('/api/depts/tree', { headers });
-  if (treeRes.ok()) {
-    await removeDepts((await treeRes.json()).data as TreeItem[]);
-  }
+  await cleanupTestData(request, { users: true, depts: true });
 });
 
 test.describe('组织架构与用户管理（Seam B 冒烟）', () => {

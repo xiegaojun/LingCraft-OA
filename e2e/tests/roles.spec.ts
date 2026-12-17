@@ -1,41 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { cleanupTestData, loginAs, loginAsAdmin, openWindowByIcon, pickSelectOption, windowFor } from '../helpers';
 
 const TOKEN_STORAGE_KEY = 'lingcraft_oa_token';
-
-async function login(page: Page, username: string, password: string): Promise<void> {
-  await page.goto('/');
-  await expect(page).toHaveURL(/\/login(\?.*)?$/);
-  await page.getByTestId('login-username').fill(username);
-  await page.getByTestId('login-password').fill(password);
-  await page.getByTestId('login-submit').click();
-  await expect(page).toHaveURL(/\/desktop$/);
-}
-
-async function loginAsAdmin(page: Page): Promise<void> {
-  await login(page, 'admin', '123456');
-  await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
-}
-
-function windowFor(page: Page, menuCode: string): Locator {
-  return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
-}
-
-async function openWindowByIcon(page: Page, menuCode: string): Promise<Locator> {
-  await page.getByTestId(`desktop-icon-${menuCode}`).dblclick();
-  const win = windowFor(page, menuCode);
-  await expect(win).toBeVisible();
-  return win;
-}
 
 async function closeWindow(page: Page, menuCode: string): Promise<void> {
   await windowFor(page, menuCode).getByTestId('window-close').click();
   await expect(windowFor(page, menuCode)).toHaveCount(0);
-}
-
-/** 当前打开的下拉框中点选指定文本的选项 */
-async function pickSelectOption(page: Page, selectTestId: string, optionText: string): Promise<void> {
-  await page.getByTestId(selectTestId).click();
-  await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
 }
 
 function roleRows(win: Locator): Locator {
@@ -43,30 +13,11 @@ function roleRows(win: Locator): Locator {
 }
 
 /**
- * 每个用例后通过 HTTP API 清理测试数据：先删非内置用户（解除角色引用），再删全部角色，
+ * 角色用例后清理测试数据：先删非内置用户（解除角色引用），再删全部角色，
  * 保证角色基线与用户基线（仅 admin）不被破坏。
  */
 test.afterEach(async ({ request }) => {
-  const loginRes = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  if (!loginRes.ok()) return;
-  const token = (await loginRes.json()).data.token as string;
-  const headers = { Authorization: `Bearer ${token}` };
-
-  const usersRes = await request.get('/api/users', { headers });
-  if (usersRes.ok()) {
-    for (const user of (await usersRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
-      if (!user.isBuiltin) {
-        await request.delete(`/api/users/${user.id}`, { headers });
-      }
-    }
-  }
-
-  const rolesRes = await request.get('/api/roles', { headers });
-  if (rolesRes.ok()) {
-    for (const role of (await rolesRes.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/roles/${role.id}`, { headers });
-    }
-  }
+  await cleanupTestData(request, { users: true, roles: true });
 });
 
 test.describe('角色管理与权限生效（Seam B 冒烟）', () => {
@@ -161,7 +112,7 @@ test.describe('角色管理与权限生效（Seam B 冒烟）', () => {
     // ---------- 退出 admin，以 zhangsan 登录：桌面只显示有菜单权限的图标 ----------
     await page.getByTestId('logout').click();
     await expect(page).toHaveURL(/\/login(\?.*)?$/);
-    await login(page, 'zhangsan', 'zs-pass-123');
+    await loginAs(page, 'zhangsan', 'zs-pass-123');
 
     await expect(page.getByTestId('current-user')).toContainText('张三');
     await expect(page.getByTestId('desktop-icon-user-manage')).toBeVisible();

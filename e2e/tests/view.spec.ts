@@ -1,126 +1,26 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
-
-async function loginAs(page: Page, username: string, password: string): Promise<void> {
-  await page.goto('/');
-  await expect(page).toHaveURL(/\/login(\?.*)?$/);
-  await page.getByTestId('login-username').fill(username);
-  await page.getByTestId('login-password').fill(password);
-  await page.getByTestId('login-submit').click();
-  await expect(page).toHaveURL(/\/desktop$/);
-}
-
-async function loginAsAdmin(page: Page): Promise<void> {
-  await loginAs(page, 'admin', '123456');
-  await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
-}
-
-async function adminSession(request: APIRequestContext): Promise<{ token: string }> {
-  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  expect(login.ok()).toBeTruthy();
-  const data = (await login.json()).data;
-  return { token: data.token as string };
-}
-
-async function apiGet(request: APIRequestContext, token: string, url: string): Promise<unknown> {
-  const res = await request.get(url, { headers: { Authorization: `Bearer ${token}` } });
-  expect(res.ok(), `GET ${url}`).toBeTruthy();
-  return (await res.json()).data;
-}
-
-async function apiPost(request: APIRequestContext, token: string, url: string, data: unknown): Promise<unknown> {
-  const res = await request.post(url, { headers: { Authorization: `Bearer ${token}` }, data });
-  expect(res.ok(), `POST ${url}`).toBeTruthy();
-  return (await res.json()).data;
-}
+import { expect, test } from '@playwright/test';
+import {
+  adminSession,
+  apiGet,
+  apiPost,
+  cleanupTestData,
+  fillControl,
+  loginAs,
+  loginAsAdmin,
+  orderFields,
+  pickFrom,
+  pickSelectOption,
+  windowFor,
+} from '../helpers';
 
 /**
- * 每个用例后清理测试数据：删除非内置用户（解除角色引用）→ 删除角色 → 删除非内置菜单（级联按钮）→ 删除视图 → 软删全部表单。
+ * 视图用例后清理测试数据：删除非内置用户（解除角色引用）→ 删除角色 → 删除非内置菜单（级联按钮）→ 删除视图 → 软删全部表单。
  */
 test.afterEach(async ({ request }) => {
-  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  if (!login.ok()) return;
-  const token = (await login.json()).data.token as string;
-  const headers = { Authorization: `Bearer ${token}` };
-
-  const usersRes = await request.get('/api/users', { headers });
-  if (usersRes.ok()) {
-    for (const user of (await usersRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
-      if (!user.isBuiltin) {
-        await request.delete(`/api/users/${user.id}`, { headers });
-      }
-    }
-  }
-  const rolesRes = await request.get('/api/roles', { headers });
-  if (rolesRes.ok()) {
-    for (const role of (await rolesRes.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/roles/${role.id}`, { headers });
-    }
-  }
-  const menusRes = await request.get('/api/menus', { headers });
-  if (menusRes.ok()) {
-    for (const menu of (await menusRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
-      if (!menu.isBuiltin) {
-        await request.delete(`/api/menus/${menu.id}`, { headers });
-      }
-    }
-  }
-  const viewsRes = await request.get('/api/views', { headers });
-  if (viewsRes.ok()) {
-    for (const view of (await viewsRes.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/views/${view.id}`, { headers });
-    }
-  }
-  const formsRes = await request.get('/api/forms', { headers });
-  if (formsRes.ok()) {
-    for (const form of (await formsRes.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/forms/${form.id}`, { headers });
-    }
-  }
+  await cleanupTestData(request, { users: true, roles: true, menus: true, views: true, forms: true });
 });
 
-function windowFor(page: Page, menuCode: string): Locator {
-  return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
-}
-
-/** 点开指定下拉框并点选可见选项（先等待其它下拉框的关闭动画结束，避免点到正在关闭的选项） */
-async function pickFrom(page: Page, trigger: Locator, optionText: string | RegExp): Promise<void> {
-  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
-  await trigger.click();
-  await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
-}
-
-async function pickSelectOption(page: Page, selectTestId: string, optionText: string | RegExp): Promise<void> {
-  await pickFrom(page, page.getByTestId(selectTestId), optionText);
-}
-
-/** 填写输入框（兼容 data-testid 落在 input 本身或外层容器两种渲染） */
-async function fillControl(trigger: Locator, value: string): Promise<void> {
-  const tag = await trigger.evaluate((el) => el.tagName.toLowerCase());
-  const input = tag === 'input' || tag === 'textarea' ? trigger : trigger.locator('input, textarea').first();
-  await input.fill(value);
-  await input.press('Tab');
-}
-
 const CUSTOMER_FIELDS = [{ name: 'customer_name', label: '客户名称', type: 'input', required: true }];
-
-function orderFields(targetFormId: number) {
-  return [
-    { name: 'title', label: '标题', type: 'input', required: true },
-    { name: 'amount', label: '金额', type: 'number' },
-    {
-      name: 'status',
-      label: '状态',
-      type: 'select',
-      options: [
-        { label: '待处理', value: 'todo' },
-        { label: '已完成', value: 'done' },
-      ],
-    },
-    { name: 'done', label: '是否完成', type: 'switch' },
-    { name: 'due_date', label: '截止日期', type: 'date' },
-    { name: 'customer', label: '客户', type: 'relation', targetFormId },
-  ];
-}
 
 test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', () => {
   test('视图设计（列/搜索项/分页）→ 视图菜单 → 运行时列表搜索分页与列格式化 → 新增/编辑/删除行操作', async ({
@@ -141,7 +41,7 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     const orderForm = (await apiPost(request, token, '/api/forms', {
       name: '订单',
       tableName: 'e2e_view_order',
-      fields: orderFields(customerForm.id),
+      fields: orderFields(customerForm.id, true),
     })) as { id: number; name: string };
     await apiPost(request, token, `/api/forms/${orderForm.id}/records`, {
       title: 'E2E 订单甲',

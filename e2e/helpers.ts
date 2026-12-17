@@ -1,0 +1,269 @@
+import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+
+/** E2E 共享辅助函数（CODING_STANDARDS：登录、按图标开窗、下拉选择、API 会话与清理等）；新用例从此处 import，不要复制到各 spec。 */
+
+export const ADMIN_USERNAME = 'admin';
+export const ADMIN_PASSWORD = '123456';
+
+export interface LoginOptions {
+  /** 登录提交后是否等待跳转桌面（默认 true；故意失败/不等待跳转的登录场景传 false） */
+  expectDesktop?: boolean;
+}
+
+/** 通过登录页登录：进入登录页 → 填账号密码提交 → 默认等待跳转桌面 */
+export async function loginAs(
+  page: Page,
+  username: string,
+  password: string,
+  options: LoginOptions = {},
+): Promise<void> {
+  const { expectDesktop = true } = options;
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/login(\?.*)?$/);
+  await page.getByTestId('login-username').fill(username);
+  await page.getByTestId('login-password').fill(password);
+  await page.getByTestId('login-submit').click();
+  if (expectDesktop) {
+    await expect(page).toHaveURL(/\/desktop$/);
+  }
+}
+
+/** 以内置超管 admin 登录并等待桌面图标就绪 */
+export async function loginAsAdmin(page: Page): Promise<void> {
+  await loginAs(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
+}
+
+/** 通过 HTTP API 以 admin 登录：返回令牌与 admin 用户 id（用于夹具准备/清理与结果断言） */
+export async function adminSession(request: APIRequestContext): Promise<{ token: string; adminId: number }> {
+  const login = await request.post('/api/auth/login', {
+    data: { username: ADMIN_USERNAME, password: ADMIN_PASSWORD },
+  });
+  expect(login.ok()).toBeTruthy();
+  const data = (await login.json()).data;
+  return { token: data.token as string, adminId: data.user.id as number };
+}
+
+/** 通过 HTTP API 以 admin 登录，仅返回令牌 */
+export async function adminToken(request: APIRequestContext): Promise<string> {
+  return (await adminSession(request)).token;
+}
+
+function authHeaders(token: string): { Authorization: string } {
+  return { Authorization: `Bearer ${token}` };
+}
+
+export async function apiGet(request: APIRequestContext, token: string, url: string): Promise<unknown> {
+  const res = await request.get(url, { headers: authHeaders(token) });
+  expect(res.ok(), `GET ${url}`).toBeTruthy();
+  return (await res.json()).data;
+}
+
+export async function apiPost(request: APIRequestContext, token: string, url: string, data: unknown): Promise<unknown> {
+  const res = await request.post(url, { headers: authHeaders(token), data });
+  expect(res.ok(), `POST ${url}`).toBeTruthy();
+  return (await res.json()).data;
+}
+
+export async function apiPut(request: APIRequestContext, token: string, url: string, data: unknown): Promise<unknown> {
+  const res = await request.put(url, { headers: authHeaders(token), data });
+  expect(res.ok(), `PUT ${url}`).toBeTruthy();
+  return (await res.json()).data;
+}
+
+/** 按菜单 code 定位桌面窗口 */
+export function windowFor(page: Page, menuCode: string): Locator {
+  return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
+}
+
+/** 双击桌面图标打开菜单窗口并等待窗口可见 */
+export async function openWindowByIcon(page: Page, menuCode: string): Promise<Locator> {
+  await page.getByTestId(`desktop-icon-${menuCode}`).dblclick();
+  const win = windowFor(page, menuCode);
+  await expect(win).toBeVisible();
+  return win;
+}
+
+/** 点开指定下拉框并点选可见选项（先等待其它下拉框的关闭动画结束，避免点到正在关闭的选项） */
+export async function pickFrom(page: Page, trigger: Locator, optionText: string | RegExp): Promise<void> {
+  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
+  await trigger.click();
+  await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
+}
+
+/** 点开按 data-testid 定位的下拉框并点选可见选项 */
+export async function pickSelectOption(page: Page, selectTestId: string, optionText: string | RegExp): Promise<void> {
+  await pickFrom(page, page.getByTestId(selectTestId), optionText);
+}
+
+/** 填写输入框（兼容 data-testid 落在 input 本身或外层容器两种渲染） */
+export async function fillControl(trigger: Locator, value: string): Promise<void> {
+  const tag = await trigger.evaluate((el) => el.tagName.toLowerCase());
+  const input = tag === 'input' || tag === 'textarea' ? trigger : trigger.locator('input, textarea').first();
+  await input.fill(value);
+  await input.press('Tab');
+}
+
+/** 表单设计器右侧配置面板：按表单项标签精确定位 */
+export function rightItem(designer: Locator, label: string): Locator {
+  return designer
+    .locator('._fc-r .el-form-item')
+    .filter({ has: designer.page().locator('.el-form-item__label', { hasText: new RegExp(`^${label}$`) }) })
+    .first();
+}
+
+/** 填写表单设计器右侧配置面板的输入项 */
+export async function fillRight(designer: Locator, label: string, value: string): Promise<void> {
+  const input = rightItem(designer, label).locator('input, textarea').first();
+  await expect(input).toBeVisible();
+  await input.fill(value);
+  await input.press('Tab');
+  await designer.page().waitForTimeout(120);
+}
+
+/**
+ * 订单表单字段夹具（视图 / 组合视图用例共用）：标题、金额、客户（关联目标表单）；
+ * withStatusFields 为 true 时在客户前追加 状态 / 是否完成 / 截止日期（单表单视图筛选与分页用例需要）。
+ */
+export function orderFields(targetFormId: number, withStatusFields = false) {
+  return [
+    { name: 'title', label: '标题', type: 'input', required: true },
+    { name: 'amount', label: '金额', type: 'number' },
+    ...(withStatusFields
+      ? [
+          {
+            name: 'status',
+            label: '状态',
+            type: 'select',
+            options: [
+              { label: '待处理', value: 'todo' },
+              { label: '已完成', value: 'done' },
+            ],
+          },
+          { name: 'done', label: '是否完成', type: 'switch' },
+          { name: 'due_date', label: '截止日期', type: 'date' },
+        ]
+      : []),
+    { name: 'customer', label: '客户', type: 'relation', targetFormId },
+  ];
+}
+
+/** 用例后清理测试数据的范围（按需开启；删除顺序固定：用户 → 角色 → 按钮 → 菜单 → 视图 → 看板 → 流程 → 表单 → 部门） */
+export interface CleanupOptions {
+  /** 删除非内置用户（解除角色引用） */
+  users?: boolean;
+  /** 删除全部角色 */
+  roles?: boolean;
+  /** 删除全部按钮 */
+  buttons?: boolean;
+  /** 删除非内置菜单（级联清理按钮） */
+  menus?: boolean;
+  /** 删除全部视图 */
+  views?: boolean;
+  /** 删除全部看板 */
+  dashboards?: boolean;
+  /** 删除全部流程 */
+  flows?: boolean;
+  /** 软删全部表单 */
+  forms?: boolean;
+  /** 删除非「总部」部门（先删子部门） */
+  depts?: boolean;
+}
+
+/** 通过 HTTP API 以 admin 登录后按选项顺序清理测试数据；admin 登录失败时直接跳过（与各 spec 原 afterEach 行为一致） */
+export async function cleanupTestData(request: APIRequestContext, options: CleanupOptions): Promise<void> {
+  const login = await request.post('/api/auth/login', {
+    data: { username: ADMIN_USERNAME, password: ADMIN_PASSWORD },
+  });
+  if (!login.ok()) return;
+  const token = (await login.json()).data.token as string;
+  const headers = authHeaders(token);
+
+  if (options.users) {
+    const usersRes = await request.get('/api/users', { headers });
+    if (usersRes.ok()) {
+      for (const user of (await usersRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
+        if (!user.isBuiltin) {
+          await request.delete(`/api/users/${user.id}`, { headers });
+        }
+      }
+    }
+  }
+  if (options.roles) {
+    const rolesRes = await request.get('/api/roles', { headers });
+    if (rolesRes.ok()) {
+      for (const role of (await rolesRes.json()).data as Array<{ id: number }>) {
+        await request.delete(`/api/roles/${role.id}`, { headers });
+      }
+    }
+  }
+  if (options.buttons) {
+    const buttonsRes = await request.get('/api/buttons', { headers });
+    if (buttonsRes.ok()) {
+      for (const button of (await buttonsRes.json()).data as Array<{ id: number }>) {
+        await request.delete(`/api/buttons/${button.id}`, { headers });
+      }
+    }
+  }
+  if (options.menus) {
+    const menusRes = await request.get('/api/menus', { headers });
+    if (menusRes.ok()) {
+      for (const menu of (await menusRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
+        if (!menu.isBuiltin) {
+          await request.delete(`/api/menus/${menu.id}`, { headers });
+        }
+      }
+    }
+  }
+  if (options.views) {
+    const viewsRes = await request.get('/api/views', { headers });
+    if (viewsRes.ok()) {
+      for (const view of (await viewsRes.json()).data as Array<{ id: number }>) {
+        await request.delete(`/api/views/${view.id}`, { headers });
+      }
+    }
+  }
+  if (options.dashboards) {
+    const dashboardsRes = await request.get('/api/dashboards', { headers });
+    if (dashboardsRes.ok()) {
+      for (const dashboard of (await dashboardsRes.json()).data as Array<{ id: number }>) {
+        await request.delete(`/api/dashboards/${dashboard.id}`, { headers });
+      }
+    }
+  }
+  if (options.flows) {
+    const flowsRes = await request.get('/api/flows', { headers });
+    if (flowsRes.ok()) {
+      for (const flow of (await flowsRes.json()).data as Array<{ id: number }>) {
+        await request.delete(`/api/flows/${flow.id}`, { headers });
+      }
+    }
+  }
+  if (options.forms) {
+    const formsRes = await request.get('/api/forms', { headers });
+    if (formsRes.ok()) {
+      for (const form of (await formsRes.json()).data as Array<{ id: number }>) {
+        await request.delete(`/api/forms/${form.id}`, { headers });
+      }
+    }
+  }
+  if (options.depts) {
+    interface TreeItem {
+      id: number;
+      name: string;
+      children?: TreeItem[];
+    }
+    const removeDepts = async (nodes: TreeItem[]): Promise<void> => {
+      for (const node of nodes) {
+        await removeDepts(node.children ?? []);
+        if (node.name !== '总部') {
+          await request.delete(`/api/depts/${node.id}`, { headers });
+        }
+      }
+    };
+    const treeRes = await request.get('/api/depts/tree', { headers });
+    if (treeRes.ok()) {
+      await removeDepts((await treeRes.json()).data as TreeItem[]);
+    }
+  }
+}

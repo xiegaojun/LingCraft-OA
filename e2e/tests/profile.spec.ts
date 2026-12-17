@@ -1,60 +1,12 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
-
-async function login(page: Page, username: string, password: string): Promise<void> {
-  await page.goto('/');
-  await expect(page).toHaveURL(/\/login(\?.*)?$/);
-  await page.getByTestId('login-username').fill(username);
-  await page.getByTestId('login-password').fill(password);
-  await page.getByTestId('login-submit').click();
-}
-
-function windowFor(page: Page, menuCode: string): Locator {
-  return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
-}
+import { expect, test } from '@playwright/test';
+import { cleanupTestData, loginAs, windowFor } from '../helpers';
 
 /**
- * 每个用例后通过 HTTP API 清理测试数据：删除非内置用户、全部角色与测试期间创建的部门（非「总部」），
+ * 个人中心用例后清理测试数据：删除非内置用户、全部角色与测试期间创建的部门（非「总部」），
  * 保证角色/用户/组织基线（仅 admin、11 个内置菜单与「总部」）不被破坏。
  */
 test.afterEach(async ({ request }) => {
-  const loginRes = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  if (!loginRes.ok()) return;
-  const token = (await loginRes.json()).data.token as string;
-  const headers = { Authorization: `Bearer ${token}` };
-
-  const usersRes = await request.get('/api/users', { headers });
-  if (usersRes.ok()) {
-    for (const user of (await usersRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
-      if (!user.isBuiltin) {
-        await request.delete(`/api/users/${user.id}`, { headers });
-      }
-    }
-  }
-
-  const rolesRes = await request.get('/api/roles', { headers });
-  if (rolesRes.ok()) {
-    for (const role of (await rolesRes.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/roles/${role.id}`, { headers });
-    }
-  }
-
-  interface TreeItem {
-    id: number;
-    name: string;
-    children?: TreeItem[];
-  }
-  const removeDepts = async (nodes: TreeItem[]): Promise<void> => {
-    for (const node of nodes) {
-      await removeDepts(node.children ?? []);
-      if (node.name !== '总部') {
-        await request.delete(`/api/depts/${node.id}`, { headers });
-      }
-    }
-  };
-  const treeRes = await request.get('/api/depts/tree', { headers });
-  if (treeRes.ok()) {
-    await removeDepts((await treeRes.json()).data as TreeItem[]);
-  }
+  await cleanupTestData(request, { users: true, roles: true, depts: true });
 });
 
 test.describe('个人中心（Seam B 冒烟）', () => {
@@ -106,7 +58,7 @@ test.describe('个人中心（Seam B 冒烟）', () => {
     expect(userRes.ok()).toBeTruthy();
 
     // 该用户登录：桌面仅见有菜单权限的「个人中心」图标
-    await login(page, 'profileuser', 'profile-pass-1');
+    await loginAs(page, 'profileuser', 'profile-pass-1');
     await expect(page).toHaveURL(/\/desktop$/);
     await expect(page.getByTestId('current-user')).toContainText('张三');
     await expect(page.getByTestId('desktop-icon-label')).toHaveCount(1);
@@ -181,11 +133,11 @@ test.describe('个人中心（Seam B 冒烟）', () => {
     // 退出后旧密码不能登录、新密码可登录，且已保存的资料仍在
     await page.getByTestId('logout').click();
     await expect(page).toHaveURL(/\/login(\?.*)?$/);
-    await login(page, 'profileuser', 'profile-pass-1');
+    await loginAs(page, 'profileuser', 'profile-pass-1', { expectDesktop: false });
     await expect(page.getByTestId('login-error')).toContainText('账号或密码错误');
     await expect(page).toHaveURL(/\/login(\?.*)?$/);
 
-    await login(page, 'profileuser', 'profile-pass-2');
+    await loginAs(page, 'profileuser', 'profile-pass-2');
     await expect(page).toHaveURL(/\/desktop$/);
     await expect(page.getByTestId('current-user')).toContainText('李四');
     const reopened = windowFor(page, 'profile');

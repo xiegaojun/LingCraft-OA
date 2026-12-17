@@ -1,60 +1,19 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import {
+  adminSession,
+  apiGet,
+  apiPost,
+  cleanupTestData,
+  fillRight,
+  loginAsAdmin,
+  rightItem,
+  windowFor,
+} from '../helpers';
 
-async function loginAsAdmin(page: Page): Promise<void> {
-  await page.goto('/');
-  await expect(page).toHaveURL(/\/login(\?.*)?$/);
-  await page.getByTestId('login-username').fill('admin');
-  await page.getByTestId('login-password').fill('123456');
-  await page.getByTestId('login-submit').click();
-  await expect(page).toHaveURL(/\/desktop$/);
-  await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
-}
-
-/** 通过 HTTP API 以 admin 登录（返回令牌与 admin 用户 id） */
-async function adminSession(request: APIRequestContext): Promise<{ token: string; adminId: number }> {
-  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  expect(login.ok()).toBeTruthy();
-  const data = (await login.json()).data;
-  return { token: data.token as string, adminId: data.user.id as number };
-}
-
-async function apiGet(request: APIRequestContext, token: string, url: string): Promise<unknown> {
-  const res = await request.get(url, { headers: { Authorization: `Bearer ${token}` } });
-  expect(res.ok(), `GET ${url}`).toBeTruthy();
-  return (await res.json()).data;
-}
-
-async function apiPost(request: APIRequestContext, token: string, url: string, data: unknown): Promise<unknown> {
-  const res = await request.post(url, { headers: { Authorization: `Bearer ${token}` }, data });
-  expect(res.ok(), `POST ${url}`).toBeTruthy();
-  return (await res.json()).data;
-}
-
-/** 每个用例后清理测试数据：删除非内置菜单（级联清理按钮）与软删全部表单 */
+/** 表单业务用例后清理测试数据：删除非内置菜单（级联清理按钮）与软删全部表单 */
 test.afterEach(async ({ request }) => {
-  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  if (!login.ok()) return;
-  const token = (await login.json()).data.token as string;
-  const headers = { Authorization: `Bearer ${token}` };
-  const menus = await request.get('/api/menus', { headers });
-  if (menus.ok()) {
-    for (const menu of (await menus.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
-      if (!menu.isBuiltin) {
-        await request.delete(`/api/menus/${menu.id}`, { headers });
-      }
-    }
-  }
-  const forms = await request.get('/api/forms', { headers });
-  if (forms.ok()) {
-    for (const form of (await forms.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/forms/${form.id}`, { headers });
-    }
-  }
+  await cleanupTestData(request, { menus: true, forms: true });
 });
-
-function windowFor(page: Page, menuCode: string): Locator {
-  return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
-}
 
 /** 在设计器左侧调色板拖拽组件到画布 */
 async function dragPaletteItem(page: Page, designer: Locator, label: string): Promise<void> {
@@ -75,22 +34,6 @@ async function dragPaletteItem(page: Page, designer: Locator, label: string): Pr
   await page.waitForTimeout(120);
   await page.mouse.up();
   await page.waitForTimeout(350);
-}
-
-/** 设计器右侧配置面板：按表单项标签精确定位 */
-function rightItem(designer: Locator, label: string): Locator {
-  return designer
-    .locator('._fc-r .el-form-item')
-    .filter({ has: designer.page().locator('.el-form-item__label', { hasText: new RegExp(`^${label}$`) }) })
-    .first();
-}
-
-async function fillRight(designer: Locator, label: string, value: string): Promise<void> {
-  const input = rightItem(designer, label).locator('input, textarea').first();
-  await expect(input).toBeVisible();
-  await input.fill(value);
-  await input.press('Tab');
-  await designer.page().waitForTimeout(120);
 }
 
 test.describe('表单业务组件：设计器配置 → 运行时选择保存 → 流水号生成（Seam B 冒烟）', () => {

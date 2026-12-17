@@ -1,103 +1,20 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
+import {
+  adminSession,
+  apiGet,
+  apiPost,
+  apiPut,
+  cleanupTestData,
+  loginAs,
+  loginAsAdmin,
+  pickFrom,
+  windowFor,
+} from '../helpers';
 
-async function loginAs(page: Page, username: string, password: string): Promise<void> {
-  await page.goto('/');
-  await expect(page).toHaveURL(/\/login(\?.*)?$/);
-  await page.getByTestId('login-username').fill(username);
-  await page.getByTestId('login-password').fill(password);
-  await page.getByTestId('login-submit').click();
-  await expect(page).toHaveURL(/\/desktop$/);
-}
-
-async function loginAsAdmin(page: Page): Promise<void> {
-  await loginAs(page, 'admin', '123456');
-  await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
-}
-
-async function adminSession(request: APIRequestContext): Promise<{ token: string }> {
-  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  expect(login.ok()).toBeTruthy();
-  const data = (await login.json()).data;
-  return { token: data.token as string };
-}
-
-async function apiGet(request: APIRequestContext, token: string, url: string): Promise<unknown> {
-  const res = await request.get(url, { headers: { Authorization: `Bearer ${token}` } });
-  expect(res.ok(), `GET ${url}`).toBeTruthy();
-  return (await res.json()).data;
-}
-
-async function apiPost(request: APIRequestContext, token: string, url: string, data: unknown): Promise<unknown> {
-  const res = await request.post(url, { headers: { Authorization: `Bearer ${token}` }, data });
-  expect(res.ok(), `POST ${url}`).toBeTruthy();
-  return (await res.json()).data;
-}
-
-async function apiPut(request: APIRequestContext, token: string, url: string, data: unknown): Promise<unknown> {
-  const res = await request.put(url, { headers: { Authorization: `Bearer ${token}` }, data });
-  expect(res.ok(), `PUT ${url}`).toBeTruthy();
-  return (await res.json()).data;
-}
-
-/** 每个用例后清理测试数据：用户 → 角色 → 菜单 → 视图 → 流程 → 软删表单 */
+/** 流程用例后清理测试数据：用户 → 角色 → 菜单 → 视图 → 流程 → 软删表单 */
 test.afterEach(async ({ request }) => {
-  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  if (!login.ok()) return;
-  const token = (await login.json()).data.token as string;
-  const headers = { Authorization: `Bearer ${token}` };
-
-  const usersRes = await request.get('/api/users', { headers });
-  if (usersRes.ok()) {
-    for (const user of (await usersRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
-      if (!user.isBuiltin) {
-        await request.delete(`/api/users/${user.id}`, { headers });
-      }
-    }
-  }
-  const rolesRes = await request.get('/api/roles', { headers });
-  if (rolesRes.ok()) {
-    for (const role of (await rolesRes.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/roles/${role.id}`, { headers });
-    }
-  }
-  const menusRes = await request.get('/api/menus', { headers });
-  if (menusRes.ok()) {
-    for (const menu of (await menusRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
-      if (!menu.isBuiltin) {
-        await request.delete(`/api/menus/${menu.id}`, { headers });
-      }
-    }
-  }
-  const viewsRes = await request.get('/api/views', { headers });
-  if (viewsRes.ok()) {
-    for (const view of (await viewsRes.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/views/${view.id}`, { headers });
-    }
-  }
-  const flowsRes = await request.get('/api/flows', { headers });
-  if (flowsRes.ok()) {
-    for (const flow of (await flowsRes.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/flows/${flow.id}`, { headers });
-    }
-  }
-  const formsRes = await request.get('/api/forms', { headers });
-  if (formsRes.ok()) {
-    for (const form of (await formsRes.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/forms/${form.id}`, { headers });
-    }
-  }
+  await cleanupTestData(request, { users: true, roles: true, menus: true, views: true, flows: true, forms: true });
 });
-
-function windowFor(page: Page, menuKey: string): Locator {
-  return page.locator(`[data-testid="window"][data-menu-code="${menuKey}"]`);
-}
-
-/** 点开指定下拉框并点选可见选项（先等待其它下拉框的关闭动画结束，避免点到正在关闭的选项） */
-async function pickFrom(page: Page, trigger: Locator, optionText: string | RegExp): Promise<void> {
-  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
-  await trigger.click();
-  await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
-}
 
 test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）', () => {
   test('画布设计流程并绑定审批人 → 提交审批 → 审批人待办同意 → 记录已通过', async ({ page, browser, request }) => {

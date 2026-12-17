@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { loginAsAdmin, windowFor } from '../helpers';
 
 /** 11 个内置菜单，默认按菜单排序值排列（与种子一致） */
 const DEFAULT_ORDER = [
@@ -30,22 +31,8 @@ const NAME_SORTED_ORDER = [
   '组织架构',
 ];
 
-async function loginAsAdmin(page: Page): Promise<void> {
-  await page.goto('/');
-  await expect(page).toHaveURL(/\/login(\?.*)?$/);
-  await page.getByTestId('login-username').fill('admin');
-  await page.getByTestId('login-password').fill('123456');
-  await page.getByTestId('login-submit').click();
-  await expect(page).toHaveURL(/\/desktop$/);
-  await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
-}
-
 function iconLabels(page: Page): Locator {
   return page.getByTestId('desktop-icon-label');
-}
-
-function windowFor(page: Page, menuCode: string): Locator {
-  return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
 }
 
 function taskbarItemFor(page: Page, menuCode: string): Locator {

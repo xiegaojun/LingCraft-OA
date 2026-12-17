@@ -1,67 +1,22 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
+import {
+  adminToken,
+  apiGet,
+  apiPost,
+  cleanupTestData,
+  fillRight,
+  loginAsAdmin,
+  pickSelectOption,
+  rightItem,
+  windowFor,
+} from '../helpers';
 
 const API_TOKEN_KEY = 'lingcraft_oa_token';
 
-async function loginAsAdmin(page: Page): Promise<void> {
-  await page.goto('/');
-  await expect(page).toHaveURL(/\/login(\?.*)?$/);
-  await page.getByTestId('login-username').fill('admin');
-  await page.getByTestId('login-password').fill('123456');
-  await page.getByTestId('login-submit').click();
-  await expect(page).toHaveURL(/\/desktop$/);
-  await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
-}
-
-/** 通过 HTTP API 以 admin 登录并返回令牌（用于夹具准备/清理与结果断言） */
-async function adminToken(request: APIRequestContext): Promise<string> {
-  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  expect(login.ok()).toBeTruthy();
-  return (await login.json()).data.token as string;
-}
-
-async function apiGet(request: APIRequestContext, token: string, url: string): Promise<unknown> {
-  const res = await request.get(url, { headers: { Authorization: `Bearer ${token}` } });
-  expect(res.ok(), `GET ${url}`).toBeTruthy();
-  return (await res.json()).data;
-}
-
-async function apiPost(request: APIRequestContext, token: string, url: string, data: unknown): Promise<unknown> {
-  const res = await request.post(url, { headers: { Authorization: `Bearer ${token}` }, data });
-  expect(res.ok(), `POST ${url}`).toBeTruthy();
-  return (await res.json()).data;
-}
-
-/** 每个用例后清理测试数据：删除非内置菜单（级联清理按钮）与软删全部表单 */
+/** 表单用例后清理测试数据：删除非内置菜单（级联清理按钮）与软删全部表单 */
 test.afterEach(async ({ request }) => {
-  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-  if (!login.ok()) return;
-  const token = (await login.json()).data.token as string;
-  const headers = { Authorization: `Bearer ${token}` };
-  const menus = await request.get('/api/menus', { headers });
-  if (menus.ok()) {
-    for (const menu of (await menus.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
-      if (!menu.isBuiltin) {
-        await request.delete(`/api/menus/${menu.id}`, { headers });
-      }
-    }
-  }
-  const forms = await request.get('/api/forms', { headers });
-  if (forms.ok()) {
-    for (const form of (await forms.json()).data as Array<{ id: number }>) {
-      await request.delete(`/api/forms/${form.id}`, { headers });
-    }
-  }
+  await cleanupTestData(request, { menus: true, forms: true });
 });
-
-function windowFor(page: Page, menuCode: string): Locator {
-  return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
-}
-
-/** 当前打开的下拉框中点选指定文本的选项 */
-async function pickSelectOption(page: Page, selectTestId: string, optionText: string): Promise<void> {
-  await page.getByTestId(selectTestId).click();
-  await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
-}
 
 /**
  * 在设计器左侧调色板点击组件添加到画布末尾（设计器 clickMenu 会把组件追加到顶层并自动选中，右侧即显示该组件配置）。
@@ -74,22 +29,6 @@ async function clickPaletteItem(designer: Locator, label: string): Promise<void>
   await item.click();
   await expect(designer.locator('._fc-m').first()).toBeVisible();
   await designer.page().waitForTimeout(200);
-}
-
-/** 设计器右侧配置面板：按表单项标签精确定位 */
-function rightItem(designer: Locator, label: string): Locator {
-  return designer
-    .locator('._fc-r .el-form-item')
-    .filter({ has: designer.page().locator('.el-form-item__label', { hasText: new RegExp(`^${label}$`) }) })
-    .first();
-}
-
-async function fillRight(designer: Locator, label: string, value: string): Promise<void> {
-  const input = rightItem(designer, label).locator('input, textarea').first();
-  await expect(input).toBeVisible();
-  await input.fill(value);
-  await input.press('Tab');
-  await designer.page().waitForTimeout(120);
 }
 
 test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', () => {
