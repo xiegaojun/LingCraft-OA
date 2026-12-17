@@ -11,6 +11,7 @@ import type {
   FormRecordPage,
   FormRelationRecordOption,
   FormUserOption,
+  FormUserTreeNode,
 } from '@/types/api';
 
 /** 表单定义保存入参（字段与布局为规范化后的元数据；未知属性会被后端忽略） */
@@ -134,12 +135,23 @@ export function deleteRecord(formId: number, recordId: number, options?: RecordA
   });
 }
 
-/** 业务组件「用户选择」候选项：启用用户列表（仅需登录） */
-export async function fetchFormUserOptions(): Promise<FormUserOption[]> {
-  const data = await request<{ users: FormUserOption[] }>({
+/** 业务组件「用户选择」候选项：启用用户扁平列表 + 按部门分组的树形结构（仅需登录） */
+export interface FormUserOptionsData {
+  users: FormUserOption[];
+  userTree: FormUserTreeNode[];
+}
+
+/** 业务组件「用户选择」候选项数据（扁平列表与树形分组一次取回） */
+export function fetchFormUserOptionData(): Promise<FormUserOptionsData> {
+  return request<FormUserOptionsData>({
     url: '/form-options/users',
     method: 'GET',
   });
+}
+
+/** 业务组件「用户选择」候选项：启用用户扁平列表（仅需登录） */
+export async function fetchFormUserOptions(): Promise<FormUserOption[]> {
+  const data = await fetchFormUserOptionData();
   return data.users;
 }
 

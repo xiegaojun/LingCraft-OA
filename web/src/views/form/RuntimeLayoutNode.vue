@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import type { DeptTreeNode, FormField, FormLayoutNode } from '@/types/api';
+import type { DeptTreeNode, FormField, FormLayoutNode, FormUserTreeNode } from '@/types/api';
 import type { RuntimeFieldOptions } from './runtime-options';
 
 /**
  * 表单运行时布局递归渲染：按规范化 schema 渲染字段控件（Element Plus）与布局容器（分组/分栏/标签页）。
- * 业务组件：用户选择（启用用户下拉）、部门选择（部门树选择）、关联表单（目标表单记录下拉）、流水号（只读展示）。
+ * 业务组件：用户选择（按部门分组的树形选择，部门分组节点不可选、仅用户叶子可选）、部门选择（部门树选择）、
+ * 关联表单（目标表单记录下拉）、流水号（只读展示）。
  */
 defineOptions({ name: 'RuntimeLayoutNode' });
 
@@ -41,12 +42,32 @@ function withFallback(base: PickOption[], fieldName: string, fallbackPrefix: str
   return [...base, { id: value, label: display ? display : `${fallbackPrefix} #${value}` }];
 }
 
-function userOptions(fieldName: string): PickOption[] {
-  return withFallback(
-    props.options.users.map((user) => ({ id: user.id, label: user.name })),
-    fieldName,
-    '用户',
-  );
+/** 用户选择树节点值字段映射：树节点唯一键用 key（部门 d-<id> / 用户 u-<id>），选中值为用户 id（value） */
+const USER_TREE_PROPS = { value: 'value', label: 'name', children: 'children', disabled: 'disabled' };
+
+function containsUser(nodes: FormUserTreeNode[], id: number): boolean {
+  for (const node of nodes) {
+    if (node.isUser && node.value === id) {
+      return true;
+    }
+    if (node.children && containsUser(node.children, id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 用户选择树：已选用户不在候选中（如已停用/已删除）时追加回显叶子，优先显示服务端解析的名称 */
+function userTree(fieldName: string): FormUserTreeNode[] {
+  const value = currentId(fieldName);
+  if (value === null || containsUser(props.options.userTree, value)) {
+    return props.options.userTree;
+  }
+  const display = props.displays[fieldName];
+  return [
+    ...props.options.userTree,
+    { key: `u-fallback-${value}`, value, name: display ? display : `用户 #${value}`, isUser: true },
+  ];
 }
 
 function relationOptions(fieldName: string): PickOption[] {
@@ -190,21 +211,20 @@ function serialText(fieldName: string): string {
         v-model="(values[node.name] as boolean)"
         :data-testid="`runtime-field-${node.name}`"
       />
-      <el-select
+      <el-tree-select
         v-else-if="fields[node.name].type === 'userSelect'"
         v-model="(values[node.name] as number | undefined)"
+        :data="userTree(node.name)"
+        node-key="key"
+        :props="USER_TREE_PROPS"
+        check-strictly
+        default-expand-all
+        :render-after-expand="false"
         filterable
         clearable
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
-      >
-        <el-option
-          v-for="option in userOptions(node.name)"
-          :key="option.id"
-          :label="option.label"
-          :value="option.id"
-        />
-      </el-select>
+      />
       <el-tree-select
         v-else-if="fields[node.name].type === 'deptSelect'"
         v-model="(values[node.name] as number | undefined)"

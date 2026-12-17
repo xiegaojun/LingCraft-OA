@@ -237,11 +237,14 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
     // 填写：标题 + 选择启用用户（admin）+ 部门树选择（总部）+ 关联表单记录（客户甲）
     await runtimeWin.getByTestId('runtime-field-title').fill('业务单据一');
     await runtimeWin.getByTestId('runtime-field-applicant').click();
-    await page.locator('.el-select-dropdown__item:visible', { hasText: '超级管理员' }).first().click();
+    // 用户选择为树形选择（按部门分组）：点击用户叶子节点
+    await page.locator('.el-tree-node__content:visible', { hasText: '超级管理员' }).first().click();
     await expect(runtimeWin.getByTestId('runtime-item-applicant')).toContainText('超级管理员');
+    // 等待用户选择弹层收起（部门选择同为树形选择，避免两个弹层的树节点同时可见）
+    await expect(page.locator('.el-select__popper:visible')).toHaveCount(0);
 
     await runtimeWin.getByTestId('runtime-field-dept').click();
-    await page.locator('.el-tree-node__content:visible', { hasText: '总部' }).first().click();
+    await page.locator('.el-select__popper:visible .el-tree-node__content', { hasText: '总部' }).first().click();
     await expect(runtimeWin.getByTestId('runtime-item-dept')).toContainText('总部');
 
     await runtimeWin.getByTestId('runtime-field-related').click();

@@ -756,6 +756,47 @@ describe('表单业务组件：设计器元数据与建表（Seam A）', () => {
       const adminEntry = users.find((user) => user.name === '超级管理员');
       expect(adminEntry).toBeTruthy();
       expect(Object.keys(adminEntry!).sort()).toEqual(['id', 'name']);
+
+      // 树形候选项 userTree：部门分组节点（disabled 不可选）+ 启用用户叶子（isUser）；停用用户不出现
+      interface UserTreeNodeBody {
+        key: string;
+        value: number;
+        name: string;
+        isUser: boolean;
+        disabled?: boolean;
+        children?: UserTreeNodeBody[];
+      }
+      const userTree = res.body.data.userTree as UserTreeNodeBody[];
+      expect(Array.isArray(userTree)).toBe(true);
+      const flatten = (nodes: UserTreeNodeBody[]): UserTreeNodeBody[] =>
+        nodes.flatMap((node) => [node, ...flatten(node.children ?? [])]);
+      const allNodes = flatten(userTree);
+      // 节点 key 全树唯一；部门节点均为不可选分组；用户叶子为 isUser
+      expect(new Set(allNodes.map((node) => node.key)).size).toBe(allNodes.length);
+      for (const node of allNodes) {
+        if (node.isUser) {
+          expect(node.key).toBe(`u-${node.value}`);
+          expect(node.disabled).toBeFalsy();
+        } else {
+          expect(node.disabled).toBe(true);
+          expect(node.key).toMatch(/^d-/);
+        }
+      }
+      const leaves = allNodes.filter((node) => node.isUser);
+      const leafNames = leaves.map((node) => node.name);
+      expect(leafNames).toContain('超级管理员');
+      expect(leafNames).toContain('启用甲');
+      expect(leafNames).toContain('普通用户');
+      expect(leafNames).not.toContain('停用乙');
+      // admin 归属种子根部门「总部」：用户叶子挂在部门分组节点下
+      const rootDept = userTree.find((node) => !node.isUser && node.name === '总部');
+      expect(rootDept).toBeTruthy();
+      expect((rootDept!.children ?? []).some((node) => node.isUser && node.name === '超级管理员')).toBe(true);
+      // 未归属任何部门的启用用户归入「未分配部门」分组
+      const unassigned = userTree.find((node) => !node.isUser && node.name === '未分配部门');
+      expect(unassigned).toBeTruthy();
+      expect((unassigned!.children ?? []).some((node) => node.isUser && node.name === '启用甲')).toBe(true);
+      expect((unassigned!.children ?? []).some((node) => node.isUser && node.name === '普通用户')).toBe(true);
     });
 
     test('部门候选项：返回部门树（含子部门）；普通登录用户可访问', async () => {

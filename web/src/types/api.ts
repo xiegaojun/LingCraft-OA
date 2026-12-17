@@ -226,6 +226,19 @@ export interface FormUserOption {
   name: string;
 }
 
+/**
+ * 业务组件「用户选择」树形候选项：部门分组节点（disabled，不可选）与用户叶子节点（isUser，可选）。
+ * key 在整棵树内唯一（部门 d-<id> / 用户 u-<id>）；value 为用户 id（用户叶子）或部门 id（分组节点）。
+ */
+export interface FormUserTreeNode {
+  key: string;
+  value: number;
+  name: string;
+  isUser: boolean;
+  disabled?: boolean;
+  children?: FormUserTreeNode[];
+}
+
 /** 业务组件「关联表单」记录候选项：目标记录 id 与推导标题 */
 export interface FormRelationRecordOption {
   id: number;

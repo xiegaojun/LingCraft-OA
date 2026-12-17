@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { createRecord, fetchForm, fetchFormDeptOptions, fetchFormRecordOptions, fetchFormUserOptions, fetchRecord, updateRecord } from '@/api/forms';
+import { createRecord, fetchForm, fetchFormDeptOptions, fetchFormRecordOptions, fetchFormUserOptionData, fetchRecord, updateRecord } from '@/api/forms';
 import { fetchBoundFlows, submitApproval } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import { useAuthStore } from '@/stores/auth';
@@ -225,12 +225,13 @@ async function loadOptions(loadedForm: FormItem): Promise<void> {
   const relationFields = fields.filter(
     (field) => field.type === 'relation' && typeof field.targetFormId === 'number' && field.targetFormId > 0,
   );
-  const [users, depts, ...relationLists] = await Promise.all([
-    hasUser || needsApproverUsers ? fetchFormUserOptions() : Promise.resolve([]),
+  const [userData, depts, ...relationLists] = await Promise.all([
+    hasUser || needsApproverUsers ? fetchFormUserOptionData() : Promise.resolve({ users: [], userTree: [] }),
     hasDept ? fetchFormDeptOptions() : Promise.resolve([]),
     ...relationFields.map((field) => fetchFormRecordOptions(field.targetFormId as number)),
   ]);
-  options.users = users;
+  options.users = userData.users;
+  options.userTree = userData.userTree;
   options.depts = depts;
   options.relations = {};
   relationFields.forEach((field, index) => {
