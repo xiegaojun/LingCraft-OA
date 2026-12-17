@@ -409,7 +409,7 @@ describe('视图数据查询 API：分页、结构化筛选运算符、字段白
 
   test('非法字段/运算符/筛选值被拒（400），格式错误被拒', async () => {
     const { viewId } = await seed();
-    const cases: Array<{ query: string | Record<string, unknown>[]; pageSize?: number; message: string }> = [
+    const cases: Array<{ query: unknown; message: string }> = [
       { query: [{ field: 'ghost', operator: 'eq', value: 'x' }], message: '不支持的筛选字段「ghost」' },
       { query: [{ field: 'title', operator: 'like', value: 'x' }], message: '不支持的筛选运算符「like」' },
       { query: [{ field: 'amount', operator: 'contains', value: '1' }], message: '字段「金额」不支持运算符「contains」' },

@@ -45,6 +45,7 @@ const METADATA_TABLES = new Set([
   'sys_role_menu',
   'sys_role_button',
   'form_def',
+  'view_def',
 ]);
 
 async function dropBusinessTables(): Promise<void> {

@@ -63,6 +63,7 @@ const METADATA_TABLES = new Set([
   'sys_role_menu',
   'sys_role_button',
   'form_def',
+  'view_def',
 ]);
 
 const BASE_FIELDS: Array<Record<string, unknown>> = [
