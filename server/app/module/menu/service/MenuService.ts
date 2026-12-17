@@ -6,6 +6,7 @@ import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { SysRoleMenu } from '../../role/model/SysRoleMenu.ts';
 import type { SysUser } from '../../auth/model/SysUser.ts';
+import { ViewDef } from '../../view/model/ViewDef.ts';
 import { SysMenu, type MenuContentType } from '../model/SysMenu.ts';
 
 export interface MenuItem {
@@ -15,7 +16,7 @@ export interface MenuItem {
   sort: number;
   contentType: MenuContentType;
   target: string | null;
-  /** 目标名称：表单类型菜单为目标表单名称，其余为 null（便于菜单管理展示） */
+  /** 目标名称：表单类型菜单为目标表单名称，视图类型菜单为目标视图名称，其余为 null（便于菜单管理展示） */
   targetName: string | null;
   code: string | null;
   isBuiltin: boolean;
@@ -30,13 +31,19 @@ const SORT_MAX = 2147483647;
 /** 表单类菜单的默认按钮（提交审批） */
 export const DEFAULT_FORM_BUTTON_NAME = '提交审批';
 
-/** 本票尚未接入的内容类型（随视图/看板票接入） */
+/** 视图类菜单的默认按钮：权限码 menu:<menuId>:<action>，名称依次为 新增/编辑/删除 */
+export const DEFAULT_VIEW_BUTTONS: ReadonlyArray<{ action: 'add' | 'edit' | 'delete'; name: string }> = [
+  { action: 'add', name: '新增' },
+  { action: 'edit', name: '编辑' },
+  { action: 'delete', name: '删除' },
+];
+
+/** 本票尚未接入的内容类型（随看板票接入） */
 const NOT_READY_CONTENT_TYPES: Record<string, string> = {
-  view: '视图',
   dashboard: '看板',
 };
 
-type CreatableContentType = 'external' | 'form';
+type CreatableContentType = 'external' | 'form' | 'view';
 
 function requireObject(input: unknown): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -82,16 +89,16 @@ function parseSort(value: unknown): number {
   return value;
 }
 
-/** 新建/编辑菜单接受外链与表单类型；视图/看板明确提示待接入 */
+/** 新建/编辑菜单接受外链、表单与视图类型；看板明确提示待接入 */
 function parseCreatableContentType(value: unknown): CreatableContentType {
-  if (value === 'external' || value === 'form') {
+  if (value === 'external' || value === 'form' || value === 'view') {
     return value;
   }
   if (value === 'builtin') {
     throw new ApiError(400, '内置内容类型不可创建');
   }
   if (typeof value === 'string' && NOT_READY_CONTENT_TYPES[value]) {
-    throw new ApiError(400, `「${NOT_READY_CONTENT_TYPES[value]}」内容类型待接入，本版本仅支持外链与表单`);
+    throw new ApiError(400, `「${NOT_READY_CONTENT_TYPES[value]}」内容类型待接入，本版本仅支持外链、表单与视图`);
   }
   throw new ApiError(400, '不支持的内容类型');
 }
@@ -117,18 +124,18 @@ function parseExternalTarget(value: unknown): string {
   return target;
 }
 
-/** 表单目标校验：目标为表单定义 id（数字或数字字符串），对应表单须存在且未软删 */
-function parseFormTargetId(value: unknown): number {
+/** 目标定义 id（表单/视图）：数字或数字字符串 */
+function parseTargetRefId(value: unknown, missingMessage: string): number {
   let id: number;
   if (typeof value === 'number') {
     id = value;
   } else if (typeof value === 'string' && value.trim() !== '' && /^\d+$/.test(value.trim())) {
     id = Number(value.trim());
   } else {
-    throw new ApiError(400, '请选择目标表单');
+    throw new ApiError(400, missingMessage);
   }
   if (!Number.isInteger(id) || id <= 0) {
-    throw new ApiError(400, '请选择目标表单');
+    throw new ApiError(400, missingMessage);
   }
   return id;
 }
@@ -142,6 +149,9 @@ export class MenuService {
   private readonly FormDef: typeof FormDef;
 
   @Inject()
+  private readonly ViewDef: typeof ViewDef;
+
+  @Inject()
   private readonly permissionService: PermissionService;
 
   /**
@@ -150,8 +160,8 @@ export class MenuService {
    */
   async listAllMenus(): Promise<MenuItem[]> {
     const menus = await this.SysMenu.find().order('sort', 'asc').order('id', 'asc');
-    const formNames = await this.loadFormNames();
-    return menus.map((menu) => this.toMenuItem(menu, formNames));
+    const targetNames = await this.loadTargetNames();
+    return menus.map((menu) => this.toMenuItem(menu, targetNames));
   }
 
   /**
@@ -162,11 +172,14 @@ export class MenuService {
     const accessible = await this.permissionService.getAccessibleMenuIds(user);
     const menus = await this.SysMenu.find().order('sort', 'asc').order('id', 'asc');
     const visible = accessible === null ? menus : menus.filter((menu) => accessible.has(Number(menu.id)));
-    const formNames = await this.loadFormNames();
-    return visible.map((menu) => this.toMenuItem(menu, formNames));
+    const targetNames = await this.loadTargetNames();
+    return visible.map((menu) => this.toMenuItem(menu, targetNames));
   }
 
-  /** 新建菜单：支持外链（URL）与表单（目标表单 id）；表单类菜单自动生成默认按钮 menu:<menuId>:submit */
+  /**
+   * 新建菜单：支持外链（URL）、表单（目标表单 id）与视图（目标视图 id）；
+   * 表单类菜单自动生成默认按钮 menu:<menuId>:submit，视图类菜单自动生成 menu:<menuId>:add/edit/delete。
+   */
   async createMenu(input: unknown): Promise<MenuItem> {
     const payload = requireObject(input);
     const name = parseName(payload.name);
@@ -184,16 +197,14 @@ export class MenuService {
       code: null,
       isBuiltin: false,
     });
-    if (contentType === 'form') {
-      await this.ensureDefaultFormButton(menu);
-    }
+    await this.ensureDefaultButtons(menu, contentType);
     return this.getMenuItemOrThrow(Number(menu.id));
   }
 
   /**
    * 编辑菜单：名称/图标/排序对全部菜单可改；
-   * 内置菜单（builtin）不可修改内容类型与目标；业务菜单支持外链/表单，保存时校验目标存在。
-   * 表单类菜单保存后确保存在默认按钮 menu:<menuId>:submit。
+   * 内置菜单（builtin）不可修改内容类型与目标；业务菜单支持外链/表单/视图，保存时校验目标存在。
+   * 表单类菜单保存后确保存在默认按钮 menu:<menuId>:submit；视图类菜单确保 menu:<menuId>:add/edit/delete。
    */
   async updateMenu(rawId: unknown, input: unknown): Promise<MenuItem> {
     const id = parseMenuId(rawId);
@@ -215,7 +226,7 @@ export class MenuService {
       changes.sort = parseSort(payload.sort);
     }
 
-    let ensureFormButton = false;
+    let ensureContentType: CreatableContentType | null = null;
     if (menu.isBuiltin) {
       if ('contentType' in payload && payload.contentType !== 'builtin') {
         throw new ApiError(400, '内置菜单不可修改内容类型');
@@ -225,7 +236,7 @@ export class MenuService {
       }
     } else {
       let nextContentType: CreatableContentType =
-        menu.contentType === 'form' ? 'form' : 'external';
+        menu.contentType === 'form' ? 'form' : menu.contentType === 'view' ? 'view' : 'external';
       if ('contentType' in payload) {
         nextContentType = parseCreatableContentType(payload.contentType);
         changes.contentType = nextContentType;
@@ -240,15 +251,15 @@ export class MenuService {
         // 外链菜单编辑时目标必须保持为合法 URL
         parseExternalTarget(menu.target);
       }
-      ensureFormButton = nextContentType === 'form';
+      ensureContentType = nextContentType;
     }
 
     if (Object.keys(changes).length > 0) {
       await this.SysMenu.update({ id: menu.id }, changes);
     }
-    if (ensureFormButton) {
-      // 保存表单类菜单时确保默认按钮 menu:<menuId>:submit 存在（幂等）
-      await this.ensureDefaultFormButton(menu);
+    if (ensureContentType) {
+      // 保存表单/视图类菜单时确保默认按钮存在（幂等）
+      await this.ensureDefaultButtons(menu, ensureContentType);
     }
     return this.getMenuItemOrThrow(Number(menu.id));
   }
@@ -276,12 +287,20 @@ export class MenuService {
     await menu.remove(true);
   }
 
-  /** 校验并规范化菜单目标（外链 URL / 表单 id → 字符串存储） */
+  /** 校验并规范化菜单目标（外链 URL / 表单 id / 视图 id → 字符串存储） */
   private async resolveTarget(contentType: CreatableContentType, value: unknown): Promise<string> {
     if (contentType === 'external') {
       return parseExternalTarget(value);
     }
-    const formId = parseFormTargetId(value);
+    if (contentType === 'view') {
+      const viewId = parseTargetRefId(value, '请选择目标视图');
+      const view = await this.ViewDef.findOne({ id: viewId });
+      if (!view || view.isDeleted) {
+        throw new ApiError(400, '目标视图不存在');
+      }
+      return String(viewId);
+    }
+    const formId = parseTargetRefId(value, '请选择目标表单');
     const form = await this.FormDef.findOne({ id: formId });
     if (!form || form.isDeleted) {
       throw new ApiError(400, '目标表单不存在');
@@ -289,25 +308,48 @@ export class MenuService {
     return String(formId);
   }
 
+  /** 按内容类型幂等生成默认按钮：表单 → submit；视图 → add/edit/delete */
+  private async ensureDefaultButtons(menu: SysMenu, contentType: CreatableContentType): Promise<void> {
+    if (contentType === 'form') {
+      await this.ensureDefaultFormButton(menu);
+    } else if (contentType === 'view') {
+      await this.ensureDefaultViewButtons(menu);
+    }
+  }
+
   /** 表单类菜单的默认按钮：权限码 menu:<menuId>:submit，名称「提交审批」，幂等（已存在则不重复创建） */
   private async ensureDefaultFormButton(menu: SysMenu): Promise<void> {
+    await this.ensureDefaultButton(menu, 'submit', DEFAULT_FORM_BUTTON_NAME);
+  }
+
+  /** 视图类菜单的默认按钮：menu:<menuId>:add/edit/delete（名称 新增/编辑/删除），幂等 */
+  private async ensureDefaultViewButtons(menu: SysMenu): Promise<void> {
+    for (const button of DEFAULT_VIEW_BUTTONS) {
+      await this.ensureDefaultButton(menu, button.action, button.name);
+    }
+  }
+
+  private async ensureDefaultButton(menu: SysMenu, action: string, name: string): Promise<void> {
     const menuId = Number(menu.id);
-    const code = `menu:${menuId}:submit`;
+    const code = `menu:${menuId}:${action}`;
     const existing = await SysButton.findOne({ code });
     if (existing) {
       return;
     }
     await SysButton.create({
       menuId,
-      name: DEFAULT_FORM_BUTTON_NAME,
+      name,
       code,
       isDefault: true,
     });
   }
 
-  private async loadFormNames(): Promise<Map<number, string>> {
-    const forms = await this.FormDef.find();
-    return new Map(forms.map((form) => [Number(form.id), form.name]));
+  private async loadTargetNames(): Promise<{ formNames: Map<number, string>; viewNames: Map<number, string> }> {
+    const [forms, views] = await Promise.all([this.FormDef.find(), this.ViewDef.find()]);
+    return {
+      formNames: new Map(forms.map((form) => [Number(form.id), form.name])),
+      viewNames: new Map(views.map((view) => [Number(view.id), view.name])),
+    };
   }
 
   private async getMenuItemOrThrow(id: number): Promise<MenuItem> {
@@ -315,15 +357,25 @@ export class MenuService {
     if (!menu) {
       throw new ApiError(404, '菜单不存在');
     }
-    const formNames = menu.contentType === 'form' ? await this.loadFormNames() : undefined;
-    return this.toMenuItem(menu, formNames);
+    const targetNames =
+      menu.contentType === 'form' || menu.contentType === 'view' ? await this.loadTargetNames() : undefined;
+    return this.toMenuItem(menu, targetNames);
   }
 
-  private toMenuItem(menu: SysMenu, formNames?: Map<number, string>): MenuItem {
+  private toMenuItem(
+    menu: SysMenu,
+    targetNames?: { formNames: Map<number, string>; viewNames: Map<number, string> },
+  ): MenuItem {
     let targetName: string | null = null;
-    if (menu.contentType === 'form' && menu.target && formNames) {
-      const formId = Number(menu.target);
-      targetName = Number.isInteger(formId) ? (formNames.get(formId) ?? null) : null;
+    if (menu.target && targetNames) {
+      const targetId = Number(menu.target);
+      if (Number.isInteger(targetId)) {
+        if (menu.contentType === 'form') {
+          targetName = targetNames.formNames.get(targetId) ?? null;
+        } else if (menu.contentType === 'view') {
+          targetName = targetNames.viewNames.get(targetId) ?? null;
+        }
+      }
     }
     return {
       id: Number(menu.id),

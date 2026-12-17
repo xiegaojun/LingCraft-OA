@@ -5,7 +5,7 @@ import { ApiError } from '@/api/http';
 import { createMenu, deleteMenu, fetchMenuOptions, fetchMenus, updateMenu } from '@/api/menus';
 import { useDesktopStore } from '@/stores/desktop';
 import { matchesMenuKeyword, menuContentTypeLabel } from '@/utils/menu';
-import type { FormOption, MenuContentType, MenuItem } from '@/types/api';
+import type { FormOption, MenuContentType, MenuItem, ViewOption } from '@/types/api';
 
 /** 应用管理（菜单管理）页面：在「应用管理」内置菜单的窗口中渲染 */
 defineProps<{
@@ -16,6 +16,7 @@ const desktop = useDesktopStore();
 
 const menus = ref<MenuItem[]>([]);
 const forms = ref<FormOption[]>([]);
+const views = ref<ViewOption[]>([]);
 const loading = ref(false);
 const loadError = ref('');
 const keyword = ref('');
@@ -41,8 +42,9 @@ async function loadForms(): Promise<void> {
   try {
     const options = await fetchMenuOptions();
     forms.value = options.forms;
+    views.value = options.views;
   } catch {
-    // 表单下拉数据加载失败不阻断菜单列表展示
+    // 表单/视图下拉数据加载失败不阻断菜单列表展示
   }
 }
 
@@ -78,6 +80,7 @@ const form = reactive<{
   contentType: MenuContentType;
   target: string;
   formId: number | null;
+  viewId: number | null;
 }>({
   name: '',
   icon: '',
@@ -85,6 +88,7 @@ const form = reactive<{
   contentType: 'external',
   target: '',
   formId: null,
+  viewId: null,
 });
 
 const isBuiltinEditing = computed(() => dialogMode.value === 'edit' && Boolean(editing.value?.isBuiltin));
@@ -105,6 +109,7 @@ function openCreate(): void {
   form.contentType = 'external';
   form.target = '';
   form.formId = null;
+  form.viewId = null;
   void loadForms();
   dialogVisible.value = true;
 }
@@ -117,9 +122,11 @@ function openEdit(menu: MenuItem): void {
   form.icon = menu.icon;
   form.sort = menu.sort;
   form.contentType = menu.contentType === 'builtin' ? 'external' : menu.contentType;
-  form.target = menu.contentType === 'form' ? '' : (menu.target ?? '');
+  form.target = menu.contentType === 'form' || menu.contentType === 'view' ? '' : (menu.target ?? '');
   const parsedFormId = menu.contentType === 'form' && menu.target ? Number(menu.target) : NaN;
   form.formId = Number.isInteger(parsedFormId) && parsedFormId > 0 ? parsedFormId : null;
+  const parsedViewId = menu.contentType === 'view' && menu.target ? Number(menu.target) : NaN;
+  form.viewId = Number.isInteger(parsedViewId) && parsedViewId > 0 ? parsedViewId : null;
   void loadForms();
   dialogVisible.value = true;
 }
@@ -137,10 +144,19 @@ async function handleSubmit(): Promise<void> {
     formError.value = '请选择目标表单';
     return;
   }
+  if (form.contentType === 'view' && form.viewId === null) {
+    formError.value = '请选择目标视图';
+    return;
+  }
   const sort: number = form.sort;
   const name = form.name.trim();
   const icon = form.icon.trim();
-  const target = form.contentType === 'form' ? String(form.formId) : form.target.trim();
+  const target =
+    form.contentType === 'form'
+      ? String(form.formId)
+      : form.contentType === 'view'
+        ? String(form.viewId)
+        : form.target.trim();
   saving.value = true;
   try {
     if (dialogMode.value === 'create') {
@@ -247,6 +263,9 @@ async function handleDelete(menu: MenuItem): Promise<void> {
           <span v-if="row.contentType === 'form'" class="menu-target-cell">
             表单：{{ row.targetName || `#${row.target}` }}
           </span>
+          <span v-else-if="row.contentType === 'view'" class="menu-target-cell">
+            视图：{{ row.targetName || `#${row.target}` }}
+          </span>
           <span v-else-if="row.target" class="menu-target-cell">{{ row.target }}</span>
           <span v-else class="menu-target-empty">—</span>
         </template>
@@ -319,7 +338,7 @@ async function handleDelete(menu: MenuItem): Promise<void> {
           <el-select v-else v-model="form.contentType" class="dialog-select" data-testid="menu-form-content-type">
             <el-option label="外链" value="external" />
             <el-option label="表单" value="form" />
-            <el-option label="视图（待接入）" value="view" disabled />
+            <el-option label="视图" value="view" />
             <el-option label="看板（待接入）" value="dashboard" disabled />
           </el-select>
         </el-form-item>
@@ -339,6 +358,22 @@ async function handleDelete(menu: MenuItem): Promise<void> {
             />
           </el-select>
         </el-form-item>
+        <el-form-item v-else-if="!isBuiltinEditing && form.contentType === 'view'" label="目标视图" required>
+          <el-select
+            v-model="form.viewId"
+            class="dialog-select"
+            placeholder="请选择目标视图"
+            filterable
+            data-testid="menu-form-target-view"
+          >
+            <el-option
+              v-for="viewItem in views"
+              :key="viewItem.id"
+              :label="viewItem.name"
+              :value="viewItem.id"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item v-else-if="!isBuiltinEditing" label="目标地址" required>
           <el-input
             v-model="form.target"
@@ -349,6 +384,9 @@ async function handleDelete(menu: MenuItem): Promise<void> {
         </el-form-item>
         <p v-if="!isBuiltinEditing && form.contentType === 'form'" class="dialog-hint">
           表单菜单在窗口内打开该表单的录入页；保存后将自动生成默认按钮「提交审批」（权限码 menu:&lt;菜单ID&gt;:submit）。
+        </p>
+        <p v-else-if="!isBuiltinEditing && form.contentType === 'view'" class="dialog-hint">
+          视图菜单在窗口内打开该视图的列表页（顶部搜索、表格分页、行操作）；保存后将自动生成默认按钮「新增」「编辑」「删除」（权限码 menu:&lt;菜单ID&gt;:add / edit / delete）。
         </p>
         <p v-else-if="!isBuiltinEditing" class="dialog-hint">
           目标地址须为 http(s) URL。外链在窗口内嵌入打开；目标站点拒绝嵌入或加载失败时回退到浏览器新标签页并提示。

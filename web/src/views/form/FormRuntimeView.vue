@@ -9,11 +9,17 @@ import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
 import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-options';
 
 /**
- * 表单运行时窗口：按菜单绑定的目标表单渲染录入界面（新增录入；路由带 recordId 时为编辑）。
+ * 表单运行时窗口：按菜单绑定的目标表单渲染录入界面（新增录入；路由带 recordId 或窗口参数带 recordId 时为编辑）。
  * 输入控件统一使用 Element Plus；窗口刷新会重新挂载本组件并重置表单数据。
+ * 由视图运行时打开时（窗口参数带 permissionMenuId），新增/更新记录请求头携带 X-Menu-Id 做按钮权限校验；
+ * 保存成功后广播 record-saved 事件，视图运行时据此刷新列表。
  */
 const props = defineProps<{
   menu: MenuItem;
+  /** 窗口参数指定的记录 id：null 为新增；undefined 时回退读取路由 query.recordId */
+  recordId?: number | null;
+  /** 发起操作的视图菜单 id（按钮权限校验用 X-Menu-Id）；为空时写记录不携带该请求头 */
+  permissionMenuId?: number | null;
 }>();
 
 const route = useRoute();
@@ -24,7 +30,7 @@ const errorMessage = ref('');
 const savedTip = ref('');
 const saving = ref(false);
 const form = ref<FormItem | null>(null);
-const recordId = ref<number | null>(null);
+const activeRecordId = ref<number | null>(null);
 const values = reactive<Record<string, unknown>>({});
 const formRef = ref<{ validate: () => Promise<boolean> } | null>(null);
 /** 业务组件候选项（用户/部门树/关联表单记录），按表单字段按需加载 */
@@ -75,7 +81,12 @@ const formRules = computed<Record<string, Array<Record<string, unknown>>>>(() =>
   return rules;
 });
 
-function routeRecordId(): number | null {
+function targetRecordId(): number | null {
+  if (props.recordId !== undefined) {
+    return typeof props.recordId === 'number' && Number.isInteger(props.recordId) && props.recordId > 0
+      ? props.recordId
+      : null;
+  }
   const raw = route.query.recordId;
   const text = Array.isArray(raw) ? raw[0] : raw;
   if (typeof text !== 'string' || !/^\d+$/.test(text)) {
@@ -181,13 +192,13 @@ async function load(): Promise<void> {
     } catch (error) {
       errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '选项加载失败';
     }
-    const targetRecordId = routeRecordId();
-    recordId.value = null;
-    if (targetRecordId !== null) {
+    const requestedRecordId = targetRecordId();
+    activeRecordId.value = null;
+    if (requestedRecordId !== null) {
       try {
-        const record = await fetchRecord(formId.value, targetRecordId);
+        const record = await fetchRecord(formId.value, requestedRecordId);
         fillFromRecord(record);
-        recordId.value = targetRecordId;
+        activeRecordId.value = requestedRecordId;
       } catch (error) {
         errorMessage.value = error instanceof ApiError ? error.message : '记录加载失败';
       }
@@ -238,14 +249,17 @@ async function handleSubmit(): Promise<void> {
   saving.value = true;
   try {
     const payload = buildPayload();
-    const saved = recordId.value
-      ? await updateRecord(formId.value, recordId.value, payload)
-      : await createRecord(formId.value, payload);
-    recordId.value = saved.id;
+    const actionOptions = props.permissionMenuId ? { menuId: props.permissionMenuId } : undefined;
+    const saved = activeRecordId.value
+      ? await updateRecord(formId.value, activeRecordId.value, payload, actionOptions)
+      : await createRecord(formId.value, payload, actionOptions);
+    activeRecordId.value = saved.id;
     // 以保存后的记录回填：流水号生成结果与业务组件回显名称（<列名>Name / <列名>Title）立即生效
     fillFromRecord(saved as Record<string, unknown>);
     savedTip.value = `保存成功（记录 ID：${saved.id}）`;
     ElMessage.success('保存成功');
+    // 通知视图运行时窗口刷新列表（同一表单的数据变更）
+    window.dispatchEvent(new CustomEvent('lingcraft:record-saved', { detail: { formId: formId.value, recordId: saved.id } }));
   } catch (error) {
     errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '保存失败，请稍后重试';
   } finally {
@@ -269,10 +283,10 @@ function handleReset(): void {
     <template v-else-if="form">
       <header class="runtime-header">
         <strong class="runtime-form-name" data-testid="runtime-form-name">{{ form.name }}</strong>
-        <el-tag size="small" :type="recordId ? 'warning' : 'success'" data-testid="runtime-mode">
-          {{ recordId ? '编辑记录' : '新增记录' }}
+        <el-tag size="small" :type="activeRecordId ? 'warning' : 'success'" data-testid="runtime-mode">
+          {{ activeRecordId ? '编辑记录' : '新增记录' }}
         </el-tag>
-        <span v-if="recordId" class="runtime-record-id" data-testid="runtime-record-id">记录 ID：{{ recordId }}</span>
+        <span v-if="activeRecordId" class="runtime-record-id" data-testid="runtime-record-id">记录 ID：{{ activeRecordId }}</span>
       </header>
 
       <el-alert

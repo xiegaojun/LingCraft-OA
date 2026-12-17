@@ -17,8 +17,9 @@ import { FormService, type FormItem } from '../service/FormService.ts';
 /**
  * 表单接口（/api 前缀，统一响应 { code, message, data }）：
  * - 表单定义 CRUD（保存即建表）需「表单设计」菜单权限（form-design）；
- *   表单定义详情额外允许拥有指向该表单的表单类菜单权限的用户读取（表单运行时按定义渲染）；
- * - 业务记录 CRUD（分页/详情/新增/更新/软删）仅需登录（按钮级权限校验在后续票接入）。
+ *   表单定义详情额外允许拥有指向该表单的表单类菜单权限（或数据源为该表单的视图类菜单权限）的用户读取；
+ * - 业务记录 CRUD（分页/详情/新增/更新/软删）仅需登录；若请求头携带 X-Menu-Id（视图运行时行操作），
+ *   则额外校验该菜单的菜单权限与对应按钮权限码 menu:<menuId>:add|edit|delete（无权限 403，admin 绕过）。
  */
 @HTTPController({ path: '/api/forms' })
 export class FormController {
@@ -30,6 +31,19 @@ export class FormController {
 
   @Inject()
   private readonly permissionService: PermissionService;
+
+  /**
+   * 业务记录写操作（新增/更新/删除）的按钮级权限校验：请求头未携带 X-Menu-Id 时跳过（保持仅需登录）；
+   * 携带时要求当前用户拥有该菜单权限与对应按钮权限码（menu:<menuId>:add|edit|delete）。
+   */
+  private async assertRecordAction(ctx: Context, action: 'add' | 'edit' | 'delete'): Promise<void> {
+    const raw = ctx.get('X-Menu-Id');
+    const header = Array.isArray(raw) ? raw[0] : raw;
+    if (header === undefined || header.trim() === '') {
+      return;
+    }
+    await this.permissionService.assertMenuButtonPermission(ctx.currentUser!, header.trim(), action);
+  }
 
   /** 表单定义列表；`?keyword=` 按名称/表名搜索 */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
@@ -93,18 +107,19 @@ export class FormController {
     return success(await this.formRecordService.getRecord(id, recordId));
   }
 
-  /** 新增业务记录 */
+  /** 新增业务记录（携带 X-Menu-Id 时校验 menu:<menuId>:add 按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/:id/records' })
   async createRecord(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<FormRecordItem>> {
+    await this.assertRecordAction(ctx, 'add');
     const userId = Number(ctx.currentUser!.id);
     return success(await this.formRecordService.createRecord(id, body, userId));
   }
 
-  /** 更新业务记录 */
+  /** 更新业务记录（携带 X-Menu-Id 时校验 menu:<menuId>:edit 按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id/records/:recordId' })
   async updateRecord(
     @HTTPParam({ name: 'id' }) id: string,
@@ -112,17 +127,19 @@ export class FormController {
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<FormRecordItem>> {
+    await this.assertRecordAction(ctx, 'edit');
     const userId = Number(ctx.currentUser!.id);
     return success(await this.formRecordService.updateRecord(id, recordId, body, userId));
   }
 
-  /** 软删业务记录 */
+  /** 软删业务记录（携带 X-Menu-Id 时校验 menu:<menuId>:delete 按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id/records/:recordId' })
   async deleteRecord(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPParam({ name: 'recordId' }) recordId: string,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<null>> {
+    await this.assertRecordAction(ctx, 'delete');
     const userId = Number(ctx.currentUser!.id);
     await this.formRecordService.deleteRecord(id, recordId, userId);
     return success(null);

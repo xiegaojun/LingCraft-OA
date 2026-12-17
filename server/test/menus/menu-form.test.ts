@@ -39,6 +39,7 @@ const METADATA_TABLES = new Set([
   'sys_role_menu',
   'sys_role_button',
   'form_def',
+  'view_def',
 ]);
 
 const EXTERNAL_MENU = {
@@ -189,16 +190,14 @@ describe('菜单内容类型「表单」：目标表单校验与默认按钮生�
     expect(externalToForm.status).toBe(400);
     expect(externalToForm.body.message).toBe('请选择目标表单');
 
-    // 视图/看板仍待接入
-    for (const [contentType, label] of [
-      ['view', '视图'],
-      ['dashboard', '看板'],
-    ]) {
-      const res = await createMenu({ ...EXTERNAL_MENU, contentType, target: null });
-      expect(res.status).toBe(400);
-      expect(res.body.message).toContain(`「${label}」`);
-      expect(res.body.message).toContain('待接入');
-    }
+    // 看板仍待接入；视图已接入（缺少目标时提示选择目标视图）
+    const dashboardRes = await createMenu({ ...EXTERNAL_MENU, contentType: 'dashboard', target: null });
+    expect(dashboardRes.status).toBe(400);
+    expect(dashboardRes.body.message).toContain('「看板」');
+    expect(dashboardRes.body.message).toContain('待接入');
+    const viewRes = await createMenu({ ...EXTERNAL_MENU, contentType: 'view', target: null });
+    expect(viewRes.status).toBe(400);
+    expect(viewRes.body.message).toBe('请选择目标视图');
 
     // 合法表单目标 + 不存在表单混合时，软删前创建成功、软删后编辑提示目标不存在
     expect(form.id).toBeGreaterThan(0);

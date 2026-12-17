@@ -1,0 +1,87 @@
+import type { FormField, ViewColumn } from '@/types/api';
+
+/** 视图表格单元格格式化（列格式化方式：无 / 日期格式 / 选项文本 / 开关 / 关联字段标题） */
+
+/** 按格式串（YYYY/MM/DD/HH/mm/ss 与分隔符）格式化日期/日期时间字符串 */
+export function formatDateWithPattern(raw: unknown, pattern: string): string {
+  const text = String(raw);
+  const matched = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2}))?/.exec(text);
+  if (!matched) {
+    return text;
+  }
+  const [, year, month, day, hour = '00', minute = '00', second = '00'] = matched;
+  return pattern
+    .replace(/YYYY/g, year)
+    .replace(/MM/g, month)
+    .replace(/DD/g, day)
+    .replace(/HH/g, hour)
+    .replace(/mm/g, minute)
+    .replace(/ss/g, second);
+}
+
+function optionLabelOf(field: FormField | undefined, value: unknown): string {
+  const text = String(value);
+  const option = field?.options.find((item) => item.value === text);
+  return option ? option.label : text;
+}
+
+function formatOptionCell(raw: unknown, field: FormField | undefined): string {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => optionLabelOf(field, item)).join('、');
+  }
+  return optionLabelOf(field, raw);
+}
+
+function formatSwitchCell(raw: unknown): string {
+  if (raw === true || raw === 1 || raw === '1' || raw === 'true') {
+    return '是';
+  }
+  if (raw === false || raw === 0 || raw === '0' || raw === 'false') {
+    return '否';
+  }
+  return String(raw);
+}
+
+function formatPlainCell(raw: unknown): string {
+  if (raw === null || raw === undefined) {
+    return '';
+  }
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item)).join('、');
+  }
+  if (typeof raw === 'boolean') {
+    return raw ? '是' : '否';
+  }
+  return String(raw);
+}
+
+export function formatViewCell(column: ViewColumn, field: FormField | undefined, record: Record<string, unknown>): string {
+  const raw = record[column.field];
+  if (raw === null || raw === undefined) {
+    return '';
+  }
+  switch (column.format) {
+    case 'date': {
+      const pattern =
+        column.dateFormat && column.dateFormat.trim()
+          ? column.dateFormat.trim()
+          : field?.type === 'datetime'
+            ? 'YYYY-MM-DD HH:mm:ss'
+            : 'YYYY-MM-DD';
+      return formatDateWithPattern(raw, pattern);
+    }
+    case 'option':
+      return formatOptionCell(raw, field);
+    case 'switch':
+      return formatSwitchCell(raw);
+    case 'relation': {
+      const title = record[`${column.field}Title`];
+      if (typeof title === 'string' && title !== '') {
+        return title;
+      }
+      return `记录不存在或已删除 #${String(raw)}`;
+    }
+    default:
+      return formatPlainCell(raw);
+  }
+}

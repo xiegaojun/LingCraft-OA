@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { MenuItem } from '@/types/api';
+import type { WindowParams } from '@/stores/desktop';
 import PlaceholderView from './PlaceholderView.vue';
 import ExternalLinkView from './ExternalLinkView.vue';
 import MenuManageView from '@/views/menu/MenuManageView.vue';
@@ -9,6 +10,8 @@ import RoleManageView from '@/views/role/RoleManageView.vue';
 import UserManageView from '@/views/user/UserManageView.vue';
 import FormManageView from '@/views/form/FormManageView.vue';
 import FormRuntimeView from '@/views/form/FormRuntimeView.vue';
+import ViewManageView from '@/views/view/ViewManageView.vue';
+import ViewRuntimeView from '@/views/view/ViewRuntimeView.vue';
 
 /**
  * 窗口内容入口：按内置菜单 code 与内容类型渲染对应页面。
@@ -18,12 +21,15 @@ import FormRuntimeView from '@/views/form/FormRuntimeView.vue';
  * - 角色管理（role-manage）→ 角色管理页面
  * - 按钮管理（button-manage）→ 按钮管理页面
  * - 表单设计（form-design）→ 表单设计列表与设计器
+ * - 视图设计（view-design）→ 视图设计列表与设计器
  * - 外链（external）→ 窗口内 iframe，失败回退新标签页
- * - 表单（form）→ 表单运行时窗口（新增录入；路由带 recordId 时为编辑）
- * - 视图 / 看板及尚未实现的其余内置菜单 → 占位页面（随对应票接入）
+ * - 表单（form）→ 表单运行时窗口（新增录入；路由带 recordId 或窗口参数带 recordId 时为编辑）
+ * - 视图（view）→ 视图运行时列表页（顶部搜索、表格分页、行操作）
+ * - 看板及尚未实现的其余内置菜单 → 占位页面（随对应票接入）
  */
 defineProps<{
   menu: MenuItem;
+  params?: WindowParams;
 }>();
 </script>
 
@@ -34,7 +40,14 @@ defineProps<{
   <RoleManageView v-else-if="menu.code === 'role-manage'" :menu="menu" />
   <ButtonManageView v-else-if="menu.code === 'button-manage'" :menu="menu" />
   <FormManageView v-else-if="menu.code === 'form-design'" :menu="menu" />
-  <FormRuntimeView v-else-if="menu.contentType === 'form'" :menu="menu" />
+  <ViewManageView v-else-if="menu.code === 'view-design'" :menu="menu" />
+  <FormRuntimeView
+    v-else-if="menu.contentType === 'form'"
+    :menu="menu"
+    :record-id="params?.recordId"
+    :permission-menu-id="params?.permissionMenuId"
+  />
+  <ViewRuntimeView v-else-if="menu.contentType === 'view'" :menu="menu" />
   <ExternalLinkView v-else-if="menu.contentType === 'external'" :menu="menu" />
   <PlaceholderView v-else :menu="menu" />
 </template>

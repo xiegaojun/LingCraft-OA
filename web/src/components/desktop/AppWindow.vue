@@ -251,7 +251,7 @@ function onTitleDoubleClick(): void {
     </header>
 
     <div class="app-window-body">
-      <MenuContent :key="`${menu.id}:${win.reloadSeq}`" :menu="menu" />
+      <MenuContent :key="`${menu.id}:${win.reloadSeq}`" :menu="menu" :params="win.params" />
     </div>
 
     <template v-if="!win.maximized">

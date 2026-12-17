@@ -231,3 +231,73 @@ export interface FormRelationRecordOption {
   id: number;
   title: string;
 }
+
+/** 视图列格式化方式：无 / 日期格式 / 选项文本 / 开关 / 关联字段标题 */
+export type ViewColumnFormat = 'none' | 'date' | 'option' | 'switch' | 'relation';
+
+/** 视图筛选运算符（按字段类型白名单支持） */
+export type ViewFilterOperator = 'eq' | 'ne' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'between';
+
+/** 视图搜索项控件类型 */
+export type ViewControlType = 'input' | 'number' | 'select' | 'date' | 'datetime' | 'switch';
+
+/** 视图列配置 */
+export interface ViewColumn {
+  field: string;
+  title: string;
+  visible: boolean;
+  order: number;
+  width: number | null;
+  format: ViewColumnFormat;
+  /** 仅 format = 'date' 时生效的日期格式（YYYY/MM/DD/HH/mm/ss 组合），null 按字段类型默认 */
+  dateFormat: string | null;
+}
+
+/** 视图顶部搜索项 */
+export interface ViewSearchItem {
+  field: string;
+  operator: ViewFilterOperator;
+  control: ViewControlType;
+}
+
+/** 视图数据查询筛选条件 */
+export interface ViewFilter {
+  field: string;
+  operator: ViewFilterOperator;
+  value: unknown;
+}
+
+/** 视图（GLOSSARY: 面向列表页的查询定义：列配置、顶部搜索项与数据源；本版本数据源为单个表单） */
+export interface ViewItem {
+  id: number;
+  name: string;
+  formId: number;
+  formName: string | null;
+  columns: ViewColumn[];
+  searchItems: ViewSearchItem[];
+  pageSize: number;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+/** 视图保存入参 */
+export interface ViewPayload {
+  name: string;
+  formId: number;
+  columns: ViewColumn[];
+  searchItems: ViewSearchItem[];
+  pageSize: number;
+}
+
+/** 视图设计器候选项：未删除表单及其字段元数据 */
+export interface ViewFormOption {
+  id: number;
+  name: string;
+  fields: FormField[];
+}
+
+/** 视图候选项（菜单管理选择目标视图） */
+export interface ViewOption {
+  id: number;
+  name: string;
+}

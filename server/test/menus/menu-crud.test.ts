@@ -181,18 +181,17 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(await listMenus()).toHaveLength(11);
     });
 
-    test('未接入的内容类型在本票不可创建：视图/看板返回明确的待接入提示，内置类型不可创建', async () => {
-      const notReady: Array<[string, string]> = [
-        ['view', '视图'],
-        ['dashboard', '看板'],
-      ];
-      for (const [contentType, label] of notReady) {
-        const res = await createMenu({ ...EXTERNAL_MENU, contentType, target: null });
-        expect(res.status).toBe(400);
-        expect(res.body.code).toBe(400);
-        expect(res.body.message).toContain(`「${label}」`);
-        expect(res.body.message).toContain('待接入');
-      }
+    test('未接入的内容类型在本票不可创建：看板返回明确的待接入提示，视图缺少目标时提示选择目标视图，内置类型不可创建', async () => {
+      const dashboard = await createMenu({ ...EXTERNAL_MENU, contentType: 'dashboard', target: null });
+      expect(dashboard.status).toBe(400);
+      expect(dashboard.body.code).toBe(400);
+      expect(dashboard.body.message).toContain('「看板」');
+      expect(dashboard.body.message).toContain('待接入');
+
+      // 视图内容类型已接入：未提供目标时提示选择目标视图
+      const view = await createMenu({ ...EXTERNAL_MENU, contentType: 'view', target: null });
+      expect(view.status).toBe(400);
+      expect(view.body.message).toBe('请选择目标视图');
 
       const builtin = await createMenu({ ...EXTERNAL_MENU, contentType: 'builtin', target: null });
       expect(builtin.status).toBe(400);
@@ -244,8 +243,11 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       const unchanged = (await listMenus()).find((menu) => menu.id === created.id);
       expect(unchanged?.target).toBe('https://example.org/orders?tab=mine');
 
-      // 视图/看板类型在编辑时同样不可选
-      const notReady = await updateMenu(created.id, { contentType: 'view' });
+      // 切换为视图类型须提供目标视图；看板类型仍不可选
+      const viewNoTarget = await updateMenu(created.id, { contentType: 'view' });
+      expect(viewNoTarget.status).toBe(400);
+      expect(viewNoTarget.body.message).toBe('请选择目标视图');
+      const notReady = await updateMenu(created.id, { contentType: 'dashboard', target: '1' });
       expect(notReady.status).toBe(400);
       expect(notReady.body.message).toContain('待接入');
     });
