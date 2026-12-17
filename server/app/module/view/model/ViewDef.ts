@@ -1,10 +1,12 @@
 import { Attribute, Model } from '@eggjs/orm-decorator';
 import { Bone, DataTypes } from 'leoric';
-import type { ViewColumn, ViewSearchItem } from '../lib/view-schema.ts';
+import type { ViewApiConfig, ViewColumn, ViewSearchItem, ViewSourceType } from '../lib/view-schema.ts';
 
 /**
  * 视图定义（GLOSSARY: 视图是面向列表页的查询定义：列配置、顶部搜索项与数据源）。
- * 元数据表，启动时由 Leoric 自动建表；数据源为单个表单（formId 指向 form_def.id）。
+ * 元数据表，启动时由 Leoric 自动建表；数据源类型 sourceType：
+ * - single / join：formId 指向主表单 form_def.id（join 额外组合主表单关联表单字段）；
+ * - api：formId 为 null，外部接口配置存于 apiConfig。
  *
  * 注意：属性必须使用 `declare`（不能是 ES class field），否则会遮蔽 Leoric 的属性访问器。
  */
@@ -16,9 +18,17 @@ export class ViewDef extends Bone {
   @Attribute(DataTypes.STRING(64), { allowNull: false })
   declare name: string;
 
-  /** 数据源表单 id（form_def.id） */
-  @Attribute(DataTypes.BIGINT, { allowNull: false })
-  declare formId: bigint;
+  /** 数据源类型：single（单个表单）/ join（组合多个表单）/ api（自定义 API），旧数据缺省视为 single */
+  @Attribute(DataTypes.STRING(16), { allowNull: false })
+  declare sourceType: ViewSourceType;
+
+  /** 数据源表单 id（single / join 为主表单；api 为 null） */
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare formId: bigint | null;
+
+  /** 自定义 API 数据源配置（仅 sourceType = api） */
+  @Attribute(DataTypes.JSON, { allowNull: true })
+  declare apiConfig: ViewApiConfig | null;
 
   /** 列配置（JSON 数组，按 order 升序） */
   @Attribute(DataTypes.JSON, { allowNull: false })

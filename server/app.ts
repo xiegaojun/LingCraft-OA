@@ -29,6 +29,7 @@ export default class AppBootHook implements ILifecycleBoot {
     // orm-plugin 已在 didLoad 阶段完成模型注册与连接
     const realm = this.app.leoricRegister.getOrCreateRealm(undefined);
     await this.ensureLegacyUserColumns(realm);
+    await this.ensureLegacyViewColumns(realm);
     await realm.sync();
 
     await this.seedAdminUser();
@@ -61,6 +62,39 @@ export default class AppBootHook implements ILifecycleBoot {
     if (additions.length > 0) {
       await realm.query(`ALTER TABLE \`sys_user\` ${additions.join(', ')}`);
       this.app.logger.info('[bootstrap] added missing sys_user column(s): %s', additions.join(', '));
+    }
+  }
+
+  /**
+   * 旧开发库的 view_def 由 #11 创建（仅单表单数据源），realm.sync 不会改动已存在的表；
+   * 这里幂等补齐数据源类型/API 配置列，并允许 form_id 为空（自定义 API 数据源无表单）。
+   */
+  private async ensureLegacyViewColumns(realm: {
+    query: (sql: string) => Promise<unknown>;
+  }): Promise<void> {
+    const result = (await realm.query(
+      `SELECT COLUMN_NAME AS column_name, IS_NULLABLE AS is_nullable
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'view_def'`,
+    )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+    const rows = Array.isArray(result) ? result : (result?.rows ?? []);
+    if (rows.length === 0) {
+      // 空库：view_def 尚不存在，稍后由 realm.sync 按模型完整建表
+      return;
+    }
+    const columns = new Map<string, string>();
+    for (const row of rows) {
+      const name = String(row.column_name ?? Object.values(row)[0]).toLowerCase();
+      const nullable = String(row.is_nullable ?? Object.values(row)[1] ?? '').toUpperCase();
+      columns.set(name, nullable);
+    }
+    const additions: string[] = [];
+    if (!columns.has('source_type')) additions.push("ADD COLUMN `source_type` VARCHAR(16) NOT NULL DEFAULT 'single'");
+    if (!columns.has('api_config')) additions.push('ADD COLUMN `api_config` JSON NULL');
+    if (columns.has('form_id') && columns.get('form_id') === 'NO') additions.push('MODIFY COLUMN `form_id` BIGINT NULL');
+    if (additions.length > 0) {
+      await realm.query(`ALTER TABLE \`view_def\` ${additions.join(', ')}`);
+      this.app.logger.info('[bootstrap] migrated view_def columns: %s', additions.join(', '));
     }
   }
 
