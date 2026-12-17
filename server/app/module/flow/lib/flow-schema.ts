@@ -1,16 +1,38 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import { FILTER_OPERATORS, operatorsForFieldType, type FilterOperator } from '../../form/lib/record-query.ts';
+import { normalizeFieldValue, type FormField } from '../../form/lib/schema.ts';
 
 /**
  * 流程定义 JSON DSL（ADR-0004：自有 JSON DSL + 自研审批引擎）。
  *
- * - 节点类型：start（开始）/ approval（审批）/ end（结束），每种各一个；#13 为线性流转
- *   （开始与审批节点各有且仅有一条出线），后续票在此基础上扩展条件分支（多条出线 + 条件）、
- *   退回线（边上的 return 类型）、抄送节点、或签/会签等；
+ * - 节点类型：start（开始）/ approval（审批）/ condition（条件分支）/ end（结束）；
+ *   开始与审批节点各有且仅有一条出线；条件分支节点有多条出线（至少一条带条件的出线 + 恰好一条默认分支）；
+ * - 连线：普通连线只有起止节点；条件分支节点的出线可携带结构化条件（condition：字段 + 运算符 + 值，AND/OR 分组），
+ *   无条件的出线即默认分支；条件求值不命中任何条件出线时走默认分支；
  * - 审批人配置为可辨识联合类型（ApproverConfig）：指定成员 users / 指定角色 role /
- *   发起人部门负责人 deptLeader / 发起人自选 initiatorSelect（后三者在提交时解析为具体用户）。
+ *   发起人部门负责人 deptLeader / 发起人自选 initiatorSelect（后三者在提交时解析为具体用户）；
+ * - 审批节点多人审批方式 multiMode：any 或签（任一同意即通过并取消其余待办）/ all 会签（全部同意才通过，默认）。
+ * 退回线（边上的 return 类型）、抄送节点等由后续票扩展。
  */
-export const FLOW_NODE_TYPES = ['start', 'approval', 'end'] as const;
+export const FLOW_NODE_TYPES = ['start', 'approval', 'condition', 'end'] as const;
 export type FlowNodeType = (typeof FLOW_NODE_TYPES)[number];
+
+/** 条件逻辑分组：and（全部规则命中）/ or（任一规则命中） */
+export const CONDITION_LOGICS = ['and', 'or'] as const;
+export type ConditionLogic = (typeof CONDITION_LOGICS)[number];
+
+/** 结构化条件规则：字段 + 运算符 + 值（运算符与视图筛选一致：eq/ne/contains/gt/gte/lt/lte/between） */
+export interface FlowConditionRule {
+  field: string;
+  operator: FilterOperator;
+  /** 规范化后的比较值（between 为 [start, end] 两元素数组） */
+  value: unknown;
+}
+
+export interface FlowCondition {
+  logic: ConditionLogic;
+  rules: FlowConditionRule[];
+}
 
 export const APPROVER_TYPES = ['users', 'role', 'deptLeader', 'initiatorSelect'] as const;
 export type ApproverType = (typeof APPROVER_TYPES)[number];
@@ -46,17 +68,24 @@ export interface FlowApprovalNode extends FlowNodeBase {
   multiMode: MultiMode;
 }
 
+/** 条件分支节点：出线携带条件（见 FlowEdge.condition），至少一条条件出线 + 恰好一条默认分支 */
+export interface FlowConditionNode extends FlowNodeBase {
+  type: 'condition';
+}
+
 export interface FlowEndNode extends FlowNodeBase {
   type: 'end';
 }
 
-export type FlowNode = FlowStartNode | FlowApprovalNode | FlowEndNode;
+export type FlowNode = FlowStartNode | FlowApprovalNode | FlowConditionNode | FlowEndNode;
 
 /** 连线（#15 退回线将在边上增加类型字段，默认 normal） */
 export interface FlowEdge {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
+  /** 条件分支出线的结构化条件；缺省表示默认分支（仅条件分支节点的出线可携带） */
+  condition?: FlowCondition;
 }
 
 export interface FlowDefinition {
@@ -143,7 +172,7 @@ function normalizeNode(raw: unknown, seenIds: Set<string>): FlowNode {
   }
   seenIds.add(id);
   const type = raw.type;
-  if (type !== 'start' && type !== 'approval' && type !== 'end') {
+  if (type !== 'start' && type !== 'approval' && type !== 'condition' && type !== 'end') {
     throw new ApiError(400, `节点类型不合法：${String(type)}`);
   }
   if (typeof raw.name !== 'string' || raw.name.trim() === '') {
@@ -172,11 +201,101 @@ function normalizeNode(raw: unknown, seenIds: Set<string>): FlowNode {
   return { id, type, name, x, y };
 }
 
-function normalizeEdges(raw: unknown): FlowEdge[] {
+/** 规范化条件分支出线上的结构化条件（fields 提供时校验字段存在、运算符与字段类型匹配并规范化值） */
+function normalizeCondition(raw: unknown, edgeId: string, fields?: FormField[]): FlowCondition {
+  const prefix = `条件分支连线「${edgeId}」`;
+  if (!isPlainObject(raw)) {
+    throw new ApiError(400, `${prefix}的条件格式错误`);
+  }
+  const rawLogic = raw.logic === undefined || raw.logic === null || raw.logic === '' ? 'and' : raw.logic;
+  if (rawLogic !== 'and' && rawLogic !== 'or') {
+    throw new ApiError(400, `${prefix}的条件逻辑不合法：${String(raw.logic)}`);
+  }
+  if (!Array.isArray(raw.rules) || raw.rules.length === 0) {
+    throw new ApiError(400, `${prefix}的条件规则不能为空`);
+  }
+  const fieldMap = fields ? new Map(fields.map((field) => [field.name, field])) : null;
+  const rules: FlowConditionRule[] = raw.rules.map((item, index) => {
+    if (!isPlainObject(item)) {
+      throw new ApiError(400, `${prefix}的第 ${index + 1} 条条件规则格式错误`);
+    }
+    const fieldName = typeof item.field === 'string' ? item.field.trim() : '';
+    if (!fieldName) {
+      throw new ApiError(400, `${prefix}的第 ${index + 1} 条条件规则缺少字段`);
+    }
+    const operator = item.operator;
+    if (typeof operator !== 'string' || !(FILTER_OPERATORS as readonly string[]).includes(operator)) {
+      throw new ApiError(400, `${prefix}的运算符不合法：${String(operator ?? '')}`);
+    }
+    const op = operator as FilterOperator;
+    if (fieldMap) {
+      const field = fieldMap.get(fieldName);
+      if (!field) {
+        throw new ApiError(400, `${prefix}的字段「${fieldName}」不存在于绑定表单中`);
+      }
+      if (!operatorsForFieldType(field.type).includes(op)) {
+        throw new ApiError(400, `字段「${field.label}」不支持运算符「${op}」`);
+      }
+      return { field: fieldName, operator: op, value: normalizeConditionValue(field, op, item.value) };
+    }
+    // 未提供字段元数据（如读取已保存定义做运行前规范化）：仅校验结构，保留已规范化的值
+    if (item.value === undefined || item.value === null || item.value === '') {
+      throw new ApiError(400, `${prefix}的第 ${index + 1} 条条件规则缺少比较值`);
+    }
+    return { field: fieldName, operator: op, value: item.value };
+  });
+  return { logic: rawLogic, rules };
+}
+
+function normalizeConditionScalar(field: FormField, raw: unknown): unknown {
+  if (raw === undefined || raw === null || raw === '') {
+    throw new ApiError(400, `字段「${field.label}」的条件值不能为空`);
+  }
+  if (field.type === 'serial') {
+    if (typeof raw !== 'string') {
+      throw new ApiError(400, `字段「${field.label}」必须是字符串`);
+    }
+    return raw;
+  }
+  const value = normalizeFieldValue(field, raw);
+  if (value === null) {
+    throw new ApiError(400, `字段「${field.label}」的条件值不能为空`);
+  }
+  return value;
+}
+
+function normalizeConditionValue(field: FormField, operator: FilterOperator, raw: unknown): unknown {
+  if (operator === 'between') {
+    if (!Array.isArray(raw) || raw.length !== 2) {
+      throw new ApiError(400, `字段「${field.label}」的条件值必须是包含两个值的数组`);
+    }
+    return [normalizeConditionScalar(field, raw[0]), normalizeConditionScalar(field, raw[1])];
+  }
+  if (operator === 'contains' && (field.type === 'checkbox' || field.type === 'multiSelect')) {
+    if (typeof raw !== 'string' || raw === '') {
+      throw new ApiError(400, `字段「${field.label}」的条件值不能为空`);
+    }
+    if (!field.options.some((option) => option.value === raw)) {
+      throw new ApiError(400, `字段「${field.label}」的值不在可选项中`);
+    }
+    return raw;
+  }
+  return normalizeConditionScalar(field, raw);
+}
+
+interface RawFlowEdge {
+  id: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  /** 原始条件入参（undefined / null 表示默认分支） */
+  rawCondition: unknown;
+}
+
+function normalizeEdges(raw: unknown): RawFlowEdge[] {
   if (!Array.isArray(raw)) {
     throw new ApiError(400, '流程定义格式错误：缺少连线列表');
   }
-  const edges: FlowEdge[] = [];
+  const edges: RawFlowEdge[] = [];
   const seenIds = new Set<string>();
   const seenPairs = new Set<string>();
   for (const item of raw) {
@@ -204,19 +323,22 @@ function normalizeEdges(raw: unknown): FlowEdge[] {
       throw new ApiError(400, `存在重复连线：${pair}`);
     }
     seenPairs.add(pair);
-    edges.push({ id, sourceNodeId, targetNodeId });
+    edges.push({ id, sourceNodeId, targetNodeId, rawCondition: item.condition });
   }
   return edges;
 }
 
 /**
- * 规范化并校验流程定义（纯结构校验，不查库）：
- * - 节点：ID 唯一、类型合法、名称必填、坐标合法，审批节点含审批人配置（仅 users）；
- * - 连线：ID 唯一、起止节点存在、不得自环/重复、开始节点无入线、结束节点无出线；
- * - 图：开始/结束各 1 个，至少 1 个审批节点，开始与审批节点各有且仅有一条出线，全部节点从开始可达。
- * 以上约束保证 #13 的流程为一条「开始 → 审批… → 结束」的线性链。
+ * 规范化并校验流程定义（纯结构校验 + 可选表单字段校验，不查库）：
+ * - 节点：ID 唯一、类型合法（start/approval/condition/end）、名称必填、坐标合法；
+ *   审批节点含审批人配置与多人审批方式（缺省 all 会签）；
+ * - 连线：ID 唯一、起止节点存在、不得自环/重复；仅条件分支节点的出线可携带结构化条件；
+ * - 图：开始/结束各 1 个，至少 1 个审批节点；开始与审批节点各有且仅有一条出线，结束节点无出线；
+ *   条件分支节点至少 1 条带条件的出线 + 恰好 1 条默认分支（无条件的出线）；
+ *   全部节点从开始节点可达，且流程无环路（保证任意记录求值路由唯一确定并可终止）；
+ * - fields 提供（保存时传入绑定表单字段）时校验条件字段存在、运算符与字段类型匹配并规范化条件值。
  */
-export function normalizeFlowDefinition(raw: unknown): FlowDefinition {
+export function normalizeFlowDefinition(raw: unknown, fields?: FormField[]): FlowDefinition {
   if (!isPlainObject(raw)) {
     throw new ApiError(400, '流程定义格式错误：缺少流程定义');
   }
@@ -228,18 +350,42 @@ export function normalizeFlowDefinition(raw: unknown): FlowDefinition {
   }
   const seenNodeIds = new Set<string>();
   const nodes = raw.nodes.map((item) => normalizeNode(item, seenNodeIds));
-  const edges = normalizeEdges(raw.edges);
+  const rawEdges = normalizeEdges(raw.edges);
 
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
-  const incoming = new Map<string, FlowEdge[]>();
-  const outgoing = new Map<string, FlowEdge[]>();
-  for (const edge of edges) {
+  for (const edge of rawEdges) {
     if (!nodeById.has(edge.sourceNodeId)) {
       throw new ApiError(400, `连线「${edge.id}」的起点节点不存在：${edge.sourceNodeId}`);
     }
     if (!nodeById.has(edge.targetNodeId)) {
       throw new ApiError(400, `连线「${edge.id}」的终点节点不存在：${edge.targetNodeId}`);
     }
+  }
+
+  // 条件只允许出现在条件分支节点的出线上；有条件的出线规范化其条件，缺省为默认分支
+  const hasConditionInput = (value: unknown): boolean => value !== undefined && value !== null;
+  const edges: FlowEdge[] = rawEdges.map((edge) => {
+    const source = nodeById.get(edge.sourceNodeId)!;
+    if (source.type !== 'condition') {
+      if (hasConditionInput(edge.rawCondition)) {
+        throw new ApiError(400, `连线「${edge.id}」仅条件分支节点的出线可以配置条件`);
+      }
+      return { id: edge.id, sourceNodeId: edge.sourceNodeId, targetNodeId: edge.targetNodeId };
+    }
+    if (!hasConditionInput(edge.rawCondition)) {
+      return { id: edge.id, sourceNodeId: edge.sourceNodeId, targetNodeId: edge.targetNodeId };
+    }
+    return {
+      id: edge.id,
+      sourceNodeId: edge.sourceNodeId,
+      targetNodeId: edge.targetNodeId,
+      condition: normalizeCondition(edge.rawCondition, edge.id, fields),
+    };
+  });
+
+  const incoming = new Map<string, FlowEdge[]>();
+  const outgoing = new Map<string, FlowEdge[]>();
+  for (const edge of edges) {
     outgoing.set(edge.sourceNodeId, [...(outgoing.get(edge.sourceNodeId) ?? []), edge]);
     incoming.set(edge.targetNodeId, [...(incoming.get(edge.targetNodeId) ?? []), edge]);
   }
@@ -256,6 +402,7 @@ export function normalizeFlowDefinition(raw: unknown): FlowDefinition {
   if (approvals.length === 0) {
     throw new ApiError(400, '流程至少需要一个审批节点');
   }
+  const conditions = nodes.filter((node) => node.type === 'condition');
 
   const start = starts[0];
   const end = ends[0];
@@ -273,24 +420,170 @@ export function normalizeFlowDefinition(raw: unknown): FlowDefinition {
       throw new ApiError(400, `审批节点「${node.name}」必须有且仅有一条出线`);
     }
   }
-
-  // 可达性：从开始节点沿唯一出线遍历
-  const reachable = new Set<string>([start.id]);
-  let current: FlowNode | undefined = start;
-  while (current && current.type !== 'end') {
-    const next = outgoing.get(current.id)?.[0];
-    if (!next || reachable.has(next.targetNodeId)) {
-      break;
+  for (const node of conditions) {
+    const outs = outgoing.get(node.id) ?? [];
+    if (outs.length === 0) {
+      throw new ApiError(400, `条件分支节点「${node.name}」至少需要一条出线`);
     }
-    reachable.add(next.targetNodeId);
-    current = nodeById.get(next.targetNodeId);
+    const conditionals = outs.filter((edge) => edge.condition);
+    const defaults = outs.filter((edge) => !edge.condition);
+    if (conditionals.length === 0) {
+      throw new ApiError(400, `条件分支节点「${node.name}」至少需要一条带条件的出线`);
+    }
+    if (defaults.length === 0) {
+      throw new ApiError(400, `条件分支节点「${node.name}」必须有一个默认分支（无条件的出线）`);
+    }
+    if (defaults.length > 1) {
+      throw new ApiError(400, `条件分支节点「${node.name}」只能有一个默认分支（当前 ${defaults.length} 个）`);
+    }
+  }
+
+  // 可达性：从开始节点沿全部出线广度优先遍历
+  const reachable = new Set<string>([start.id]);
+  const queue: string[] = [start.id];
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    for (const edge of outgoing.get(currentId) ?? []) {
+      if (!reachable.has(edge.targetNodeId)) {
+        reachable.add(edge.targetNodeId);
+        queue.push(edge.targetNodeId);
+      }
+    }
   }
   const unreachable = nodes.filter((node) => !reachable.has(node.id));
   if (unreachable.length > 0) {
     throw new ApiError(400, `存在从开始节点不可达的节点：${unreachable.map((node) => node.name).join('、')}`);
   }
 
+  // 无环校验（深度优先三色标记）：避免条件路由形成死循环
+  const visitState = new Map<string, 1 | 2>();
+  const stack: string[] = [];
+  const visit = (nodeId: string): void => {
+    visitState.set(nodeId, 1);
+    stack.push(nodeId);
+    for (const edge of outgoing.get(nodeId) ?? []) {
+      const state = visitState.get(edge.targetNodeId);
+      if (state === 1) {
+        const cycleIds = [...stack.slice(stack.indexOf(edge.targetNodeId)), edge.targetNodeId];
+        const cycleNames = cycleIds.map((id) => nodeById.get(id)?.name ?? id);
+        throw new ApiError(400, `流程存在环路：${cycleNames.join(' → ')}`);
+      }
+      if (!state) {
+        visit(edge.targetNodeId);
+      }
+    }
+    stack.pop();
+    visitState.set(nodeId, 2);
+  };
+  visit(start.id);
+
   return { version: 1, nodes, edges };
+}
+
+function toComparable(value: unknown): number | string | null {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'boolean') {
+    return value ? 1 : 0;
+  }
+  if (typeof value === 'string' && value !== '') {
+    return value;
+  }
+  return null;
+}
+
+/** 比较两个值：数字按数值、字符串按字典序（日期/日期时间/流水号格式可直接比较）；不可比较返回 null */
+function compareValues(actual: unknown, expected: unknown): number | null {
+  const a = toComparable(actual);
+  const b = toComparable(expected);
+  if (a === null || b === null) {
+    return null;
+  }
+  if (typeof a === 'number' && typeof b === 'number') {
+    return a - b;
+  }
+  if (typeof a === 'number' && typeof b === 'string') {
+    const num = Number(b);
+    return Number.isFinite(num) ? a - num : null;
+  }
+  if (typeof a === 'string' && typeof b === 'number') {
+    const num = Number(a);
+    return Number.isFinite(num) ? num - b : null;
+  }
+  const left = String(a);
+  const right = String(b);
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function valuesEqual(actual: unknown, expected: unknown): boolean {
+  if (typeof actual === 'boolean' || typeof expected === 'boolean') {
+    const left = typeof actual === 'boolean' ? actual : Number(actual) === 1;
+    const right = typeof expected === 'boolean' ? expected : Number(expected) === 1;
+    return left === right;
+  }
+  if (typeof actual === 'number' || typeof expected === 'number') {
+    const left = Number(actual);
+    const right = Number(expected);
+    return Number.isFinite(left) && Number.isFinite(right) && left === right;
+  }
+  return String(actual) === String(expected);
+}
+
+function containsValue(actual: unknown, expected: unknown): boolean {
+  const target = String(expected);
+  if (Array.isArray(actual)) {
+    return actual.some((item) => String(item) === target);
+  }
+  if (typeof actual === 'string') {
+    return actual.includes(target);
+  }
+  return false;
+}
+
+/** 单条规则求值：记录字段值为空（null/undefined/空串）时一律不命中（包括 ne） */
+function evaluateRule(rule: FlowConditionRule, actual: unknown): boolean {
+  if (actual === null || actual === undefined || actual === '') {
+    return false;
+  }
+  switch (rule.operator) {
+    case 'eq':
+      return valuesEqual(actual, rule.value);
+    case 'ne':
+      return !valuesEqual(actual, rule.value);
+    case 'contains':
+      return containsValue(actual, rule.value);
+    case 'gt': {
+      const compared = compareValues(actual, rule.value);
+      return compared !== null && compared > 0;
+    }
+    case 'gte': {
+      const compared = compareValues(actual, rule.value);
+      return compared !== null && compared >= 0;
+    }
+    case 'lt': {
+      const compared = compareValues(actual, rule.value);
+      return compared !== null && compared < 0;
+    }
+    case 'lte': {
+      const compared = compareValues(actual, rule.value);
+      return compared !== null && compared <= 0;
+    }
+    case 'between': {
+      const [start, end] = Array.isArray(rule.value) ? rule.value : [undefined, undefined];
+      const lower = compareValues(actual, start);
+      const upper = compareValues(actual, end);
+      return lower !== null && upper !== null && lower >= 0 && upper <= 0;
+    }
+    default:
+      return false;
+  }
+}
+
+/** 结构化条件求值：按 logic（and/or）组合各规则；记录值为业务记录字段值（列名 → 值） */
+export function evaluateCondition(condition: FlowCondition, recordValues: Record<string, unknown>): boolean {
+  const results = condition.rules.map((rule) => evaluateRule(rule, recordValues[rule.field]));
+  return condition.logic === 'or' ? results.some(Boolean) : results.every(Boolean);
 }
 
 /** 读取 JSON 列（兼容已解析的数组/对象与字符串） */

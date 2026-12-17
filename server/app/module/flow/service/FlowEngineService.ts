@@ -13,20 +13,22 @@ import { SysUserRole } from '../../role/model/SysUserRole.ts';
 import { FlowDefService } from './FlowDefService.ts';
 import {
   approverUserIdsOf,
+  evaluateCondition,
   findNode,
   findStartNode,
   isPlainObject,
-  nextNodeOf,
   normalizeFlowDefinition,
-  orderedNodes,
   readStoredDefinition,
   type FlowApprovalNode,
   type FlowDefinition,
+  type FlowEdge,
+  type FlowEndNode,
   type FlowNode,
 } from '../lib/flow-schema.ts';
 import { FlowApprovalRecord } from '../model/FlowApprovalRecord.ts';
 import { FlowDef } from '../model/FlowDef.ts';
 import { FlowInstance, type FlowInstanceStatus } from '../model/FlowInstance.ts';
+import { FlowRoute } from '../model/FlowRoute.ts';
 import { FlowTask } from '../model/FlowTask.ts';
 
 export interface FlowInstanceItem {
@@ -216,6 +218,9 @@ export class FlowEngineService {
   private readonly FlowApprovalRecord: typeof FlowApprovalRecord;
 
   @Inject()
+  private readonly FlowRoute: typeof FlowRoute;
+
+  @Inject()
   private readonly FormDef: typeof FormDef;
 
   @Inject()
@@ -236,7 +241,11 @@ export class FlowEngineService {
   @Inject()
   private readonly SysDept: typeof SysDept;
 
-  /** 提交审批：创建流程实例与首个审批节点任务，记录回写 flow_status = pending 与 flow_instance_id */
+  /**
+   * 提交审批：创建流程实例与首个审批节点的待办任务，记录回写 flow_status = pending 与 flow_instance_id。
+   * 审批人解析（角色 / 部门负责人 / 发起人自选）与条件分支路由均在提交时完成；
+   * 若开始后的路由直接到达结束节点（如条件默认分支指向结束），实例直接通过、记录 flow_status = approved。
+   */
   async submitFlow(input: unknown, user: SysUser): Promise<{ instance: FlowInstanceItem }> {
     if (!isPlainObject(input)) {
       throw new ApiError(400, '提交审批参数格式错误');
@@ -259,10 +268,13 @@ export class FlowEngineService {
     // 提交时解析审批人：角色 / 部门负责人 / 发起人自选 → 具体用户，写入实例快照（运行期间只读快照）
     const resolvedDefinition = await this.resolveApproversForSubmit(definition, input.approverSelections, user);
     const start = findStartNode(resolvedDefinition)!;
-    const firstNode = nextNodeOf(resolvedDefinition, start.id);
-    if (!firstNode || firstNode.type !== 'approval') {
-      throw new ApiError(400, '流程定义无效：开始节点后缺少审批节点');
-    }
+    // 从开始节点沿连线前进：条件分支按业务记录当前字段值求值路由，直到下一个审批节点或结束节点
+    const { next: firstNode, routes } = this.resolveNextNode(
+      resolvedDefinition,
+      start.id,
+      record as Record<string, unknown>,
+    );
+    const immediateEnd = firstNode.type === 'end';
 
     const title = deriveRecordTitle(meta.fields, record, recordId).slice(0, MAX_RECORD_TITLE_LENGTH);
     const now = new Date();
@@ -274,15 +286,18 @@ export class FlowEngineService {
       recordId,
       recordTitle: title,
       definition: resolvedDefinition,
-      status: 'running',
-      currentNodeId: firstNode.id,
+      status: immediateEnd ? 'approved' : 'running',
+      currentNodeId: immediateEnd ? null : firstNode.id,
       initiatorId: Number(user.id),
       startedAt: now,
-      finishedAt: null,
+      finishedAt: immediateEnd ? now : null,
     });
     const instanceId = Number(instance.id);
-    await this.createTasksForNode(instanceId, firstNode);
-    await this.writeRecordFlowState(meta.tableName, recordId, 'pending', instanceId);
+    await this.recordRoutes(instanceId, routes);
+    if (firstNode.type === 'approval') {
+      await this.createTasksForNode(instanceId, firstNode);
+    }
+    await this.writeRecordFlowState(meta.tableName, recordId, immediateEnd ? 'approved' : 'pending', instanceId);
     const created = await this.FlowInstance.findOne({ id: instanceId });
     return { instance: await this.toInstanceItem(created ?? instance) };
   }
@@ -351,9 +366,15 @@ export class FlowEngineService {
       return { instance: await this.toInstanceItem(instance) };
     }
 
-    // 节点完成：沿连线流转
-    const next = nextNodeOf(definition, task.nodeId);
-    if (!next || next.type === 'end') {
+    // 节点完成：沿连线流转（条件分支按业务记录当前字段值求值路由，无命中走默认分支）
+    const currentRecord = await this.formRecordService.getRecord(Number(instance.formId), Number(instance.recordId));
+    const { next, routes } = this.resolveNextNode(
+      definition,
+      task.nodeId,
+      currentRecord as Record<string, unknown>,
+    );
+    await this.recordRoutes(Number(instance.id), routes);
+    if (next.type === 'end') {
       await this.FlowInstance.update(
         { id: instance.id },
         { status: 'approved', currentNodeId: null, finishedAt: now },
@@ -362,11 +383,9 @@ export class FlowEngineService {
       if (form) {
         await this.writeRecordFlowState(form.tableName, Number(instance.recordId), 'approved', Number(instance.id));
       }
-    } else if (next.type === 'approval') {
+    } else {
       await this.FlowInstance.update({ id: instance.id }, { currentNodeId: next.id });
       await this.createTasksForNode(Number(instance.id), next);
-    } else {
-      throw new ApiError(400, '流程定义无效：无法流转到开始节点');
     }
     const refreshed = await this.FlowInstance.findOne({ id: Number(instance.id) });
     return { instance: await this.toInstanceItem(refreshed ?? instance) };
@@ -518,11 +537,16 @@ export class FlowEngineService {
       completedAt: formatDateTime(item.completedAt),
     }));
 
+    // 条件分支出线路由记录（按记录 id 升序）
+    const routeRows = (await this.FlowRoute.find({ instanceId: id })).sort(
+      (a, b) => Number(a.id) - Number(b.id),
+    );
+
     return {
       instance: this.instanceToItem(instance, userNames),
       record,
       fields,
-      progress: this.buildProgress(definition, instance.status, instance.currentNodeId ?? null),
+      progress: this.buildProgress(definition, instance.status, instance.currentNodeId ?? null, routeRows),
       history,
       tasks,
     };
@@ -712,14 +736,115 @@ export class FlowEngineService {
     );
   }
 
-  /** 进度：开始与已通过的审批节点为 done，当前节点为 current，其余为 pending；实例通过后全部为 done */
+  /**
+   * 沿连线前进到下一个审批节点或结束节点：
+   * - 审批 / 开始节点：取唯一出线；
+   * - 条件分支节点：按定义中出线顺序依次求值结构化条件（记录字段值），首个命中即选中；
+   *   无命中走默认分支（无条件的出线）；命中的出线记入 routes 供进度展示实际路径；
+   * - 支持连续多个条件分支节点；返回沿途经过的条件分支路由与最终目标节点。
+   */
+  private resolveNextNode(
+    definition: FlowDefinition,
+    fromNodeId: string,
+    recordValues: Record<string, unknown>,
+  ): { next: FlowApprovalNode | FlowEndNode; routes: Array<{ nodeId: string; edgeId: string; targetNodeId: string }> } {
+    const nodeById = new Map(definition.nodes.map((node) => [node.id, node]));
+    const routes: Array<{ nodeId: string; edgeId: string; targetNodeId: string }> = [];
+    let currentId = fromNodeId;
+    for (let step = 0; step <= definition.nodes.length; step += 1) {
+      const current = nodeById.get(currentId);
+      const outgoing = definition.edges.filter((edge) => edge.sourceNodeId === currentId);
+      if (!current || outgoing.length === 0) {
+        throw new ApiError(400, '流程定义无效：无法流转到下一节点');
+      }
+      let edge: FlowEdge | undefined;
+      if (current.type === 'condition') {
+        const defaultEdge = outgoing.find((item) => !item.condition);
+        edge =
+          outgoing.find((item) => item.condition && evaluateCondition(item.condition, recordValues)) ?? defaultEdge;
+        if (!edge) {
+          throw new ApiError(400, `条件分支节点「${current.name}」缺少默认分支`);
+        }
+        routes.push({ nodeId: current.id, edgeId: edge.id, targetNodeId: edge.targetNodeId });
+      } else {
+        edge = outgoing[0];
+        if (edge.condition) {
+          throw new ApiError(400, '流程定义无效：仅条件分支节点的出线可以配置条件');
+        }
+      }
+      const target = nodeById.get(edge.targetNodeId);
+      if (!target) {
+        throw new ApiError(400, '流程定义无效：连线终点节点不存在');
+      }
+      if (target.type === 'end') {
+        return { next: target, routes };
+      }
+      if (target.type === 'approval') {
+        return { next: target, routes };
+      }
+      if (target.type === 'condition') {
+        currentId = target.id;
+        continue;
+      }
+      throw new ApiError(400, '流程定义无效：无法流转到开始节点');
+    }
+    throw new ApiError(400, '流程定义无效：存在环路');
+  }
+
+  /** 记录条件分支命中的出线路由（流程详情据此展示实际走过的路径） */
+  private async recordRoutes(
+    instanceId: number,
+    routes: Array<{ nodeId: string; edgeId: string; targetNodeId: string }>,
+  ): Promise<void> {
+    for (const route of routes) {
+      await this.FlowRoute.create({
+        instanceId,
+        nodeId: route.nodeId,
+        edgeId: route.edgeId,
+        targetNodeId: route.targetNodeId,
+      });
+    }
+  }
+
+  /**
+   * 进度：沿实际路径（开始时为未确定部分沿唯一/已记录出线前进）展示节点状态：
+   * 开始与已通过的节点为 done，当前审批节点为 current，其余为 pending；实例通过后路径节点全部为 done；
+   * 条件分支未命中的分支节点不在进度中展示（进度只展示实际路径）。
+   */
   private buildProgress(
     definition: FlowDefinition,
     status: FlowInstanceStatus,
     currentNodeId: string | null,
+    routes: FlowRoute[],
   ): FlowProgressItem[] {
+    const nodeById = new Map(definition.nodes.map((node) => [node.id, node]));
+    const routeByNode = new Map<string, FlowRoute>();
+    for (const route of routes) {
+      if (!routeByNode.has(route.nodeId)) {
+        routeByNode.set(route.nodeId, route);
+      }
+    }
+    const path: FlowNode[] = [];
+    const visited = new Set<string>();
+    let current: FlowNode | undefined = findStartNode(definition);
+    while (current && !visited.has(current.id)) {
+      const node = current as FlowNode;
+      visited.add(node.id);
+      path.push(node);
+      if (node.type === 'end') {
+        break;
+      }
+      let nextId: string | undefined;
+      if (node.type === 'condition') {
+        // 尚未求值的后续条件分支：无法确定后续路径，到该节点为止
+        nextId = routeByNode.get(node.id)?.targetNodeId;
+      } else {
+        nextId = definition.edges.find((edge) => edge.sourceNodeId === node.id)?.targetNodeId;
+      }
+      current = nextId ? nodeById.get(nextId) : undefined;
+    }
     let currentSeen = false;
-    return orderedNodes(definition).map((node) => {
+    return path.map((node) => {
       let nodeStatus: 'done' | 'current' | 'pending';
       if (status === 'approved') {
         nodeStatus = 'done';

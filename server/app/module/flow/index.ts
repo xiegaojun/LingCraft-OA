@@ -13,11 +13,13 @@ export { FlowDef } from './model/FlowDef.ts';
 export { FlowInstance, type FlowInstanceStatus } from './model/FlowInstance.ts';
 export { FlowTask, type FlowTaskStatus } from './model/FlowTask.ts';
 export { FlowApprovalRecord, type FlowApprovalAction } from './model/FlowApprovalRecord.ts';
+export { FlowRoute } from './model/FlowRoute.ts';
 export {
   FLOW_NODE_TYPES,
   APPROVER_TYPES,
   MULTI_MODES,
   normalizeFlowDefinition,
+  evaluateCondition,
   readStoredDefinition,
   findStartNode,
   findEndNode,
@@ -31,6 +33,10 @@ export {
   type ApproverConfig,
   type FlowStartNode,
   type FlowApprovalNode,
+  type FlowConditionNode,
+  type FlowCondition,
+  type FlowConditionRule,
+  type ConditionLogic,
   type FlowEndNode,
   type FlowNode,
   type FlowEdge,

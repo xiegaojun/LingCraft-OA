@@ -3,6 +3,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
+import { FormService } from '../../form/service/FormService.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import {
   approverUserIdsOf,
@@ -80,6 +81,9 @@ export class FlowDefService {
 
   @Inject()
   private readonly FormDef: typeof FormDef;
+
+  @Inject()
+  private readonly formService: FormService;
 
   @Inject()
   private readonly SysRole: typeof SysRole;
@@ -184,14 +188,15 @@ export class FlowDefService {
     return input;
   }
 
-  /** 校验名称、绑定表单与流程定义（含审批人存在且启用） */
+  /** 校验名称、绑定表单与流程定义（含审批人存在且启用、条件字段与运算符按绑定表单字段校验） */
   private async validateFlowPayload(
     payload: Record<string, unknown>,
   ): Promise<{ name: string; formId: number; definition: FlowDefinition }> {
     const name = parseFlowName(payload.name);
     const formId = parseFormIdValue(payload.formId);
     const form = await this.findActiveForm(formId);
-    const definition = normalizeFlowDefinition(payload.definition);
+    const fields = this.formService.toFormItem(form).fields;
+    const definition = normalizeFlowDefinition(payload.definition, fields);
     await this.assertApproversExist(definition.nodes);
     return { name, formId: Number(form.id), definition };
   }

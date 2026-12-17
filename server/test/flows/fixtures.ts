@@ -20,6 +20,7 @@ export const FLOW_METADATA_TABLES = new Set([
   'flow_instance',
   'flow_task',
   'flow_approval_record',
+  'flow_route',
 ]);
 
 export interface FlowNodeBody {
@@ -255,6 +256,7 @@ export async function resetFlowFixtures(): Promise<void> {
   await executeSql('DELETE FROM flow_instance');
   await executeSql('DELETE FROM flow_task');
   await executeSql('DELETE FROM flow_approval_record');
+  await executeSql('DELETE FROM flow_route');
 }
 
 /** Seam A 流程测试夹具：所有业务操作只走 /api/* HTTP 接口 */
