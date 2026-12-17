@@ -16,6 +16,7 @@ import DashboardManageView from '@/views/dashboard/DashboardManageView.vue';
 import DashboardRuntimeView from '@/views/dashboard/DashboardRuntimeView.vue';
 import FlowManageView from '@/views/flow/FlowManageView.vue';
 import FlowCenterView from '@/views/flow/FlowCenterView.vue';
+import ProfileView from '@/views/profile/ProfileView.vue';
 
 /**
  * 窗口内容入口：按内置菜单 code 与内容类型渲染对应页面。
@@ -24,6 +25,7 @@ import FlowCenterView from '@/views/flow/FlowCenterView.vue';
  * - 组织架构（org-manage）→ 组织架构（部门树）页面
  * - 角色管理（role-manage）→ 角色管理页面
  * - 按钮管理（button-manage）→ 按钮管理页面
+ * - 个人中心（profile）→ 个人中心页面（头像/账号/部门展示、修改本人资料与密码）
  * - 表单设计（form-design）→ 表单设计列表与设计器
  * - 视图设计（view-design）→ 视图设计列表与设计器
  * - 流程设计（flow-design）→ 流程设计列表与 LogicFlow 设计器
@@ -33,7 +35,7 @@ import FlowCenterView from '@/views/flow/FlowCenterView.vue';
  * - 表单（form）→ 表单运行时窗口（新增录入；路由带 recordId 或窗口参数带 recordId 时为编辑）
  * - 视图（view）→ 视图运行时列表页（顶部搜索、表格分页、行操作）
  * - 看板（dashboard）→ 看板运行时窗口（按保存的布局渲染全部图表并拉取聚合数据）
- * - 尚未实现的其余内置菜单（如个人中心）→ 占位页面（随对应票接入）
+ * - 未识别的内置菜单 → 占位页面
  */
 defineProps<{
   menu: MenuItem;
@@ -47,6 +49,7 @@ defineProps<{
   <OrgManageView v-else-if="menu.code === 'org-manage'" :menu="menu" />
   <RoleManageView v-else-if="menu.code === 'role-manage'" :menu="menu" />
   <ButtonManageView v-else-if="menu.code === 'button-manage'" :menu="menu" />
+  <ProfileView v-else-if="menu.code === 'profile'" :menu="menu" />
   <FormManageView v-else-if="menu.code === 'form-design'" :menu="menu" />
   <ViewManageView v-else-if="menu.code === 'view-design'" :menu="menu" />
   <DashboardManageView v-else-if="menu.code === 'dashboard-design'" :menu="menu" />

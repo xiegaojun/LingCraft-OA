@@ -1,0 +1,389 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue';
+import { ElMessage } from 'element-plus';
+import { ApiError } from '@/api/http';
+import { changePassword, fetchProfile, updateProfile } from '@/api/profile';
+import { useAuthStore } from '@/stores/auth';
+import { avatarColor, avatarInitial } from '@/utils/avatar';
+import type { MenuItem, ProfileInfo } from '@/types/api';
+
+/**
+ * 个人中心页面：在「个人中心」内置菜单的窗口中渲染。
+ * 展示姓名首字母彩色头像（同姓名颜色确定）、账号与所属部门；可编辑本人姓名/手机/邮箱并保存；
+ * 修改密码需提供正确原密码，成功后旧密码失效。所有操作仅作用于当前登录用户本人。
+ */
+defineProps<{
+  menu: MenuItem;
+}>();
+
+const auth = useAuthStore();
+
+const profile = ref<ProfileInfo | null>(null);
+const loading = ref(true);
+const loadError = ref('');
+
+const profileForm = reactive({ name: '', phone: '', email: '' });
+const profileError = ref('');
+const profileSaving = ref(false);
+
+const passwordForm = reactive({ oldPassword: '', newPassword: '' });
+const passwordError = ref('');
+const passwordSaving = ref(false);
+
+const displayName = computed(() => profile.value?.name ?? '');
+const avatarInitials = computed(() => avatarInitial(displayName.value));
+const avatarBackground = computed(() => avatarColor(displayName.value));
+const deptLabel = computed(() => profile.value?.deptName ?? '未分配部门');
+
+function applyProfile(info: ProfileInfo): void {
+  profile.value = info;
+  profileForm.name = info.name;
+  profileForm.phone = info.phone ?? '';
+  profileForm.email = info.email ?? '';
+}
+
+async function load(): Promise<void> {
+  loading.value = true;
+  loadError.value = '';
+  try {
+    applyProfile(await fetchProfile());
+  } catch (error) {
+    loadError.value = error instanceof ApiError ? error.message : '个人资料加载失败，请稍后重试';
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(() => {
+  void load();
+});
+
+async function handleSaveProfile(): Promise<void> {
+  if (profileSaving.value) {
+    return;
+  }
+  profileError.value = '';
+  profileSaving.value = true;
+  try {
+    const updated = await updateProfile({
+      name: profileForm.name.trim(),
+      phone: profileForm.phone.trim(),
+      email: profileForm.email.trim(),
+    });
+    applyProfile(updated);
+    // 同步任务栏等处展示的当前用户姓名（/api/auth/me 实时读取）
+    await auth.loadCurrentUser().catch(() => undefined);
+    ElMessage.success('个人资料已保存');
+  } catch (error) {
+    profileError.value = error instanceof ApiError ? error.message : '保存失败，请稍后重试';
+  } finally {
+    profileSaving.value = false;
+  }
+}
+
+async function handleChangePassword(): Promise<void> {
+  if (passwordSaving.value) {
+    return;
+  }
+  passwordError.value = '';
+  passwordSaving.value = true;
+  try {
+    await changePassword({ oldPassword: passwordForm.oldPassword, newPassword: passwordForm.newPassword });
+    passwordForm.oldPassword = '';
+    passwordForm.newPassword = '';
+    ElMessage.success('密码已修改');
+  } catch (error) {
+    passwordError.value = error instanceof ApiError ? error.message : '修改失败，请稍后重试';
+  } finally {
+    passwordSaving.value = false;
+  }
+}
+</script>
+
+<template>
+  <div class="profile-page" data-testid="profile-page">
+    <div v-if="loadError" class="profile-load-error" data-testid="profile-load-error">
+      <span>{{ loadError }}</span>
+      <el-button size="small" type="primary" @click="load">重新加载</el-button>
+    </div>
+
+    <div v-else v-loading="loading" class="profile-layout">
+      <section class="profile-summary">
+        <div class="profile-avatar" :style="{ backgroundColor: avatarBackground }" data-testid="profile-avatar">
+          {{ avatarInitials }}
+        </div>
+        <div class="profile-identity">
+          <h2 class="profile-name" data-testid="profile-display-name">{{ displayName }}</h2>
+          <p class="profile-meta">
+            <span class="profile-meta-item">
+              <span class="profile-meta-label">账号</span>
+              <span class="profile-username" data-testid="profile-username">{{ profile?.username ?? '' }}</span>
+              <el-tag v-if="profile?.isSuperAdmin" size="small" type="warning" class="profile-admin-tag">超管</el-tag>
+            </span>
+            <span class="profile-meta-item">
+              <span class="profile-meta-label">所属部门</span>
+              <span class="profile-dept" data-testid="profile-dept">{{ deptLabel }}</span>
+            </span>
+          </p>
+        </div>
+      </section>
+
+      <div class="profile-columns">
+        <section class="profile-card">
+          <h3 class="profile-section-title">基本资料</h3>
+          <el-alert
+            v-if="profileError"
+            :title="profileError"
+            type="error"
+            :closable="false"
+            show-icon
+            class="profile-alert"
+            data-testid="profile-form-error"
+          />
+          <el-form label-width="72px" class="profile-form" data-testid="profile-form" @submit.prevent="handleSaveProfile">
+            <el-form-item label="账号">
+              <span class="profile-readonly">{{ profile?.username ?? '' }}</span>
+            </el-form-item>
+            <el-form-item label="部门">
+              <span class="profile-readonly">{{ deptLabel }}</span>
+            </el-form-item>
+            <el-form-item label="姓名" required>
+              <el-input
+                v-model="profileForm.name"
+                placeholder="请输入姓名"
+                maxlength="64"
+                data-testid="profile-form-name"
+              />
+            </el-form-item>
+            <el-form-item label="手机">
+              <el-input v-model="profileForm.phone" placeholder="选填" maxlength="32" data-testid="profile-form-phone" />
+            </el-form-item>
+            <el-form-item label="邮箱">
+              <el-input v-model="profileForm.email" placeholder="选填" maxlength="128" data-testid="profile-form-email" />
+            </el-form-item>
+            <div class="profile-actions">
+              <el-button
+                type="primary"
+                size="small"
+                :loading="profileSaving"
+                data-testid="profile-form-submit"
+                @click="handleSaveProfile"
+              >
+                保存资料
+              </el-button>
+            </div>
+          </el-form>
+        </section>
+
+        <section class="profile-card">
+          <h3 class="profile-section-title">修改密码</h3>
+          <el-alert
+            v-if="passwordError"
+            :title="passwordError"
+            type="error"
+            :closable="false"
+            show-icon
+            class="profile-alert"
+            data-testid="profile-password-error"
+          />
+          <el-form
+            label-width="72px"
+            class="profile-form"
+            data-testid="profile-password-form"
+            @submit.prevent="handleChangePassword"
+          >
+            <el-form-item label="原密码" required>
+              <el-input
+                v-model="passwordForm.oldPassword"
+                type="password"
+                show-password
+                placeholder="请输入原密码"
+                maxlength="64"
+                data-testid="profile-password-old"
+              />
+            </el-form-item>
+            <el-form-item label="新密码" required>
+              <el-input
+                v-model="passwordForm.newPassword"
+                type="password"
+                show-password
+                placeholder="6-64 个字符"
+                maxlength="64"
+                data-testid="profile-password-new"
+              />
+            </el-form-item>
+            <div class="profile-actions">
+              <el-button
+                type="primary"
+                size="small"
+                :loading="passwordSaving"
+                data-testid="profile-password-submit"
+                @click="handleChangePassword"
+              >
+                修改密码
+              </el-button>
+            </div>
+          </el-form>
+          <p class="profile-hint">修改密码需提供正确的原密码；成功后旧密码失效，请使用新密码登录。</p>
+        </section>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.profile-page {
+  padding: 14px 16px 18px;
+  user-select: text;
+}
+
+.profile-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.profile-load-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: #b91c1c;
+  background: rgba(254, 226, 226, 0.8);
+}
+
+.profile-summary {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: linear-gradient(135deg, #f8fafc 0%, #eef2f7 100%);
+}
+
+.profile-avatar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow:
+    inset 0 -2px 0 rgba(0, 0, 0, 0.18),
+    0 4px 10px rgba(15, 23, 42, 0.18);
+}
+
+.profile-identity {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.profile-name {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.profile-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 13px;
+  color: #475569;
+}
+
+.profile-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.profile-meta-label {
+  color: #64748b;
+}
+
+.profile-username {
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.profile-dept {
+  color: #1e293b;
+}
+
+.profile-admin-tag {
+  margin: 0;
+}
+
+.profile-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 640px) {
+  .profile-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.profile-card {
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.profile-section-title {
+  margin: 0 0 12px;
+  padding-left: 8px;
+  border-left: 3px solid #d97706;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1e293b;
+  line-height: 1.2;
+}
+
+.profile-alert {
+  margin-bottom: 12px;
+}
+
+.profile-form :deep(.el-form-item) {
+  margin-bottom: 12px;
+}
+
+.profile-readonly {
+  color: #334155;
+}
+
+.profile-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.profile-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #64748b;
+}
+</style>
