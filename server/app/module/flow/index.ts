@@ -1,4 +1,12 @@
-export { FlowDefService, type FlowItem, type FlowFormOption, type BoundFlowOption } from './service/FlowDefService.ts';
+export {
+  FlowDefService,
+  type FlowItem,
+  type FlowFormOption,
+  type FlowUserOption,
+  type FlowRoleOption,
+  type FlowDesignerOptions,
+  type BoundFlowOption,
+} from './service/FlowDefService.ts';
 export {
   FlowEngineService,
   type FlowInstanceItem,

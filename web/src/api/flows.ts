@@ -1,9 +1,9 @@
 import { request } from './http';
 import type {
   BoundFlowOption,
+  FlowDesignerOptions,
   FlowDetail,
   FlowDoneItem,
-  FlowFormOption,
   FlowInstanceItem,
   FlowItem,
   FlowPayload,
@@ -27,13 +27,12 @@ export function fetchFlow(id: number): Promise<FlowItem> {
   });
 }
 
-/** 流程设计器候选项：未删除表单 */
-export async function fetchFlowFormOptions(): Promise<FlowFormOption[]> {
-  const data = await request<{ forms: FlowFormOption[] }>({
+/** 流程设计器候选项：未删除表单（含字段元数据）、启用用户与角色 */
+export function fetchFlowDesignerOptions(): Promise<FlowDesignerOptions> {
+  return request<FlowDesignerOptions>({
     url: '/flows/options',
     method: 'GET',
   });
-  return data.forms;
 }
 
 /** 新建流程（保存即生效） */
@@ -75,16 +74,26 @@ export async function fetchBoundFlows(formId: number): Promise<BoundFlowOption[]
 /**
  * 提交审批：创建流程实例并回写记录 flow_status = pending、flow_instance_id。
  * 请求头 X-Menu-Id 为发起入口的表单菜单 id，后端校验按钮权限 menu:<menuId>:submit。
+ * approverSelections 为发起人自选节点的选人结果：{ [nodeId]: userId[] }。
  */
 export async function submitApproval(
   formId: number,
   recordId: number,
-  options: { flowId?: number | null; menuId?: number | null } = {},
+  options: {
+    flowId?: number | null;
+    menuId?: number | null;
+    approverSelections?: Record<string, number[]> | null;
+  } = {},
 ): Promise<FlowInstanceItem> {
   const data = await request<{ instance: FlowInstanceItem }>({
     url: '/flows/submit',
     method: 'POST',
-    data: { formId, recordId, flowId: options.flowId ?? undefined },
+    data: {
+      formId,
+      recordId,
+      flowId: options.flowId ?? undefined,
+      approverSelections: options.approverSelections ?? undefined,
+    },
     headers: options.menuId ? { 'X-Menu-Id': String(options.menuId) } : undefined,
   });
   return data.instance;

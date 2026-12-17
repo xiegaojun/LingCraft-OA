@@ -337,18 +337,39 @@ export interface ViewOption {
   name: string;
 }
 
-/** 流程节点类型：开始 / 审批 / 结束（后续票扩展抄送等） */
-export type FlowNodeType = 'start' | 'approval' | 'end';
+/** 流程节点类型：开始 / 审批 / 条件分支 / 结束（后续票扩展抄送等） */
+export type FlowNodeType = 'start' | 'approval' | 'condition' | 'end';
 
 /**
- * 审批人配置（可辨识联合）：#13 仅开放「指定成员」（users），
- * 角色（role）/ 部门负责人（deptLeader）/ 发起人自选（initiatorSelect）为后续票预留。
+ * 审批人配置（可辨识联合）：指定成员（users）/ 指定角色（role，该角色下所有启用用户）/
+ * 发起人部门负责人（deptLeader）/ 发起人自选（initiatorSelect，提交时选人）。
  */
 export type ApproverConfig =
   | { type: 'users'; userIds: number[] }
   | { type: 'role'; roleIds: number[] }
   | { type: 'deptLeader' }
   | { type: 'initiatorSelect' };
+
+/** 多人审批方式：any 或签（任一同意即通过）/ all 会签（全部同意才通过，默认） */
+export type MultiMode = 'any' | 'all';
+
+/** 条件逻辑分组：and 全部命中 / or 任一命中 */
+export type ConditionLogic = 'and' | 'or';
+
+/** 条件运算符（与视图筛选一致） */
+export type ConditionOperator = 'eq' | 'ne' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'between';
+
+/** 结构化条件规则：字段 + 运算符 + 值（between 为 [start, end]） */
+export interface FlowConditionRule {
+  field: string;
+  operator: ConditionOperator;
+  value: unknown;
+}
+
+export interface FlowCondition {
+  logic: ConditionLogic;
+  rules: FlowConditionRule[];
+}
 
 /** 流程节点（JSON DSL） */
 export interface FlowNode {
@@ -359,13 +380,16 @@ export interface FlowNode {
   y: number;
   /** 审批节点专属：审批人配置 */
   approver?: ApproverConfig;
+  /** 审批节点专属：多人审批方式（缺省 all 会签） */
+  multiMode?: MultiMode;
 }
 
-/** 流程连线（JSON DSL；退回线等类型由 #15 扩展） */
+/** 流程连线（JSON DSL；condition 仅条件分支节点的出线可携带，缺省即默认分支） */
 export interface FlowEdge {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
+  condition?: FlowCondition | null;
 }
 
 /** 流程定义 JSON DSL */
@@ -393,16 +417,31 @@ export interface FlowPayload {
   definition: FlowDefinition;
 }
 
-/** 流程设计器候选项：未删除表单 */
+/** 流程设计器候选项：未删除表单（含字段元数据，供条件分支配置） */
 export interface FlowFormOption {
+  id: number;
+  name: string;
+  fields: FormField[];
+}
+
+/** 流程设计器角色候选项 */
+export interface FlowRoleOption {
   id: number;
   name: string;
 }
 
-/** 表单绑定的可用流程（表单运行时「提交审批」选择用） */
+/** 流程设计器候选项：表单（含字段）、启用用户与角色 */
+export interface FlowDesignerOptions {
+  forms: FlowFormOption[];
+  users: FormUserOption[];
+  roles: FlowRoleOption[];
+}
+
+/** 表单绑定的可用流程（表单运行时「提交审批」选择用；含发起人自选节点） */
 export interface BoundFlowOption {
   id: number;
   name: string;
+  initiatorSelectNodes: Array<{ nodeId: string; nodeName: string }>;
 }
 
 export type FlowInstanceStatus = 'running' | 'approved';
@@ -472,19 +511,34 @@ export interface FlowHistoryItem {
   createdAt: string | null;
 }
 
+/** 流程详情中的任务处理状态：pending 待处理 / approved 已同意 / cancelled 已取消（或签被其他审批人处理） */
+export interface FlowTaskItem {
+  id: number;
+  nodeId: string;
+  nodeName: string;
+  assigneeId: number;
+  assigneeName: string | null;
+  status: 'pending' | 'approved' | 'cancelled';
+  comment: string | null;
+  completedAt: string | null;
+}
+
 /** 流程进度节点：done 已完成 / current 当前审批中 / pending 未开始 */
 export interface FlowProgressItem {
   nodeId: string;
   nodeName: string;
   nodeType: FlowNodeType;
   status: 'done' | 'current' | 'pending';
+  /** 审批节点的多人审批方式（any 或签 / all 会签）；非审批节点为 null */
+  multiMode?: MultiMode | null;
 }
 
-/** 流程详情：实例 + 业务记录（只读）+ 字段元数据 + 进度 + 审批历史 */
+/** 流程详情：实例 + 业务记录（只读）+ 字段元数据 + 进度 + 审批历史 + 任务处理状态 */
 export interface FlowDetail {
   instance: FlowInstanceItem;
   record: FormRecordItem | null;
   fields: FormField[];
   progress: FlowProgressItem[];
   history: FlowHistoryItem[];
+  tasks: FlowTaskItem[];
 }

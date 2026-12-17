@@ -12,7 +12,7 @@ import {
 import { ApiError, success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { isSuperAdmin } from '../../auth/model/SysUser.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
-import { FlowDefService, type BoundFlowOption, type FlowFormOption, type FlowItem } from '../service/FlowDefService.ts';
+import { FlowDefService, type BoundFlowOption, type FlowDesignerOptions, type FlowItem } from '../service/FlowDefService.ts';
 import { FlowEngineService, type FlowInstanceItem } from '../service/FlowEngineService.ts';
 
 /**
@@ -43,11 +43,11 @@ export class FlowController {
     return success(await this.flowDefService.listFlows(keyword));
   }
 
-  /** 设计器候选项：未删除表单列表 */
+  /** 设计器候选项：未删除表单（含字段元数据）、启用用户与角色 */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/options' })
-  async options(@HTTPContext() ctx: Context): Promise<ApiEnvelope<{ forms: FlowFormOption[] }>> {
+  async options(@HTTPContext() ctx: Context): Promise<ApiEnvelope<FlowDesignerOptions>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'flow-design');
-    return success({ forms: await this.flowDefService.listFormOptions() });
+    return success(await this.flowDefService.listDesignerOptions());
   }
 
   /** 表单绑定的可用流程（表单运行时「提交审批」选择用，仅需登录） */

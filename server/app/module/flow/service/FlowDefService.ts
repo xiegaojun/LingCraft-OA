@@ -5,6 +5,7 @@ import { SysRole } from '../../role/model/SysRole.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { FormService } from '../../form/service/FormService.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
+import type { FormField } from '../../form/lib/schema.ts';
 import {
   approverUserIdsOf,
   isPlainObject,
@@ -25,10 +26,30 @@ export interface FlowItem {
   updatedAt: string | null;
 }
 
-/** 流程设计器候选项：未删除表单 */
+/** 流程设计器候选项：未删除表单（含字段元数据，供条件分支配置） */
 export interface FlowFormOption {
   id: number;
   name: string;
+  fields: FormField[];
+}
+
+/** 流程设计器候选项：启用用户 */
+export interface FlowUserOption {
+  id: number;
+  name: string;
+}
+
+/** 流程设计器候选项：角色 */
+export interface FlowRoleOption {
+  id: number;
+  name: string;
+}
+
+/** 流程设计器候选项（表单含字段、启用用户、角色） */
+export interface FlowDesignerOptions {
+  forms: FlowFormOption[];
+  users: FlowUserOption[];
+  roles: FlowRoleOption[];
 }
 
 /** 表单绑定的可用流程（表单运行时「提交审批」选择用；含发起人自选节点供运行时选人） */
@@ -105,10 +126,30 @@ export class FlowDefService {
     return this.toFlowItem(flow, await this.loadFormNames());
   }
 
-  /** 设计器候选项：未删除表单列表 */
+  /** 设计器候选项：未删除表单列表（含字段元数据） */
   async listFormOptions(): Promise<FlowFormOption[]> {
     const forms = await this.FormDef.find().order('id', 'asc');
-    return forms.filter((form) => !form.isDeleted).map((form) => ({ id: Number(form.id), name: form.name }));
+    return forms
+      .filter((form) => !form.isDeleted)
+      .map((form) => ({
+        id: Number(form.id),
+        name: form.name,
+        fields: this.formService.toFormItem(form).fields,
+      }));
+  }
+
+  /** 设计器候选项：未删除表单（含字段）、启用用户与角色 */
+  async listDesignerOptions(): Promise<FlowDesignerOptions> {
+    const forms = await this.listFormOptions();
+    const users = (await SysUser.find())
+      .filter((user) => user.status === 'enabled')
+      .sort((a, b) => Number(a.id) - Number(b.id))
+      .map((user) => ({ id: Number(user.id), name: user.name }));
+    const roles = (await this.SysRole.find().order('id', 'asc')).map((role) => ({
+      id: Number(role.id),
+      name: role.name,
+    }));
+    return { forms, users, roles };
   }
 
   /** 表单绑定的可用流程（未删除且绑定该表单，按 id 升序）；表单不存在或已软删返回 404 */

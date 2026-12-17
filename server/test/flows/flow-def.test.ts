@@ -60,6 +60,7 @@ const METADATA_TABLES = new Set([
   'flow_instance',
   'flow_task',
   'flow_approval_record',
+  'flow_route',
 ]);
 
 const FORM_PAYLOAD = {
@@ -121,6 +122,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     await executeSql('DELETE FROM flow_instance');
     await executeSql('DELETE FROM flow_task');
     await executeSql('DELETE FROM flow_approval_record');
+    await executeSql('DELETE FROM flow_route');
     approverId = await createUser('approver', []);
   });
 
@@ -245,13 +247,29 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     expect(delAgain.status).toBe(404);
   });
 
-  test('设计器候选项：只返回未删除表单', async () => {
+  test('设计器候选项：只返回未删除表单；含表单字段元数据、启用用户与角色', async () => {
     const form = await createForm('表单甲');
     const deletedForm = await createForm('表单乙');
     await withAuth(app.httpRequest().delete(`/api/forms/${deletedForm.id}`));
+    const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({ name: '审批角色', menuIds: [] });
+    expect(roleRes.status).toBe(200);
+    const role = roleRes.body.data as RoleItemBody;
     const res = await withAuth(app.httpRequest().get('/api/flows/options'));
     expect(res.status).toBe(200);
-    expect(res.body.data.forms).toEqual([{ id: form.id, name: '表单甲' }]);
+    const options = res.body.data as {
+      forms: Array<{ id: number; name: string; fields: Array<{ name: string; label: string; type: string }> }>;
+      users: Array<{ id: number; name: string }>;
+      roles: Array<{ id: number; name: string }>;
+    };
+    expect(options.forms).toHaveLength(1);
+    expect(options.forms[0]).toMatchObject({ id: form.id, name: '表单甲' });
+    expect(options.forms[0].fields.map((field) => [field.name, field.label, field.type])).toEqual([
+      ['reason', '请假事由', 'input'],
+      ['days', '天数', 'number'],
+    ]);
+    // 启用用户与角色候选项（admin 与 approver 均启用；用户以显示名返回）
+    expect(options.users.map((user) => user.name)).toEqual(expect.arrayContaining(['超级管理员', 'approver']));
+    expect(options.roles).toEqual(expect.arrayContaining([{ id: role.id, name: '审批角色' }]));
   });
 
   test('保存校验：名称、绑定表单与节点/连线结构', async () => {

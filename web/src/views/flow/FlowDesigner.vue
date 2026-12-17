@@ -1,13 +1,23 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { ElMessage } from 'element-plus';
-import LogicFlow, { CircleNode, CircleNodeModel, RectNode, RectNodeModel } from '@logicflow/core';
+import LogicFlow, {
+  CircleNode,
+  CircleNodeModel,
+  DiamondNode,
+  DiamondNodeModel,
+  RectNode,
+  RectNodeModel,
+} from '@logicflow/core';
 import '@logicflow/core/es/style/index.css';
-import { createFlow, fetchFlowFormOptions, updateFlow } from '@/api/flows';
-import { fetchFormUserOptions } from '@/api/forms';
+import { createFlow, fetchFlowDesignerOptions, updateFlow } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import type {
   ApproverConfig,
+  ConditionLogic,
+  ConditionOperator,
+  FlowCondition,
+  FlowConditionRule,
   FlowDefinition,
   FlowEdge,
   FlowFormOption,
@@ -15,15 +25,22 @@ import type {
   FlowNode,
   FlowNodeType,
   FlowPayload,
+  FlowRoleOption,
+  FormField,
   FormUserOption,
+  MultiMode,
 } from '@/types/api';
+import { CONDITION_OPERATOR_LABELS, conditionOperatorsForField } from './flow-format';
 
 /**
  * 流程设计器：基于 LogicFlow 画布（ADR-0004）。
- * - 左侧调色板：可点击或拖入画布添加「开始 / 审批 / 结束」节点，以及「连线」工具（依次点击起点、终点节点连线）；
+ * - 左侧调色板：可点击或拖入画布添加「开始 / 审批 / 条件分支 / 结束」节点，以及「连线」工具（依次点击起点、终点节点连线）；
  *   也可直接从节点锚点拖拽连线；
- * - 右侧属性面板：节点名称；审批节点配置审批人（#13 仅「指定成员」，可选一名或多名启用用户）；
- * - 保存时提交流程名称、绑定表单与规范化 JSON DSL，由后端做结构校验（开始/结束各 1、可达性、审批人配置等）。
+ * - 右侧属性面板：
+ *   - 审批节点：节点名称、审批人类型（指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选）、
+ *     多人审批方式（会签 all / 或签 any）；
+ *   - 条件分支节点的出线：分支类型（条件分支 / 默认分支）、条件逻辑（AND / OR）与条件规则（字段 + 运算符 + 值）；
+ * - 保存时提交流程名称、绑定表单与规范化 JSON DSL，由后端做结构校验（含条件字段/运算符与默认分支校验）。
  */
 const props = defineProps<{
   flow: FlowItem | null;
@@ -34,15 +51,19 @@ const emit = defineEmits<{
   (event: 'cancel'): void;
 }>();
 
+type ApproverType = ApproverConfig['type'];
+
 const NODE_TYPE_TO_LF: Record<FlowNodeType, string> = {
   start: 'flow-start',
   approval: 'flow-approval',
+  condition: 'flow-condition',
   end: 'flow-end',
 };
 
 const DEFAULT_NODE_NAME: Record<FlowNodeType, string> = {
   start: '开始',
   approval: '审批',
+  condition: '条件分支',
   end: '结束',
 };
 
@@ -95,6 +116,24 @@ class FlowApprovalModel extends RectNodeModel {
 }
 class FlowApprovalView extends RectNode {}
 
+/** 条件分支节点样式（菱形、靛蓝色） */
+class FlowConditionModel extends DiamondNodeModel {
+  setAttributes(): void {
+    this.rx = 62;
+    this.ry = 36;
+  }
+  getOuterGAttributes() {
+    return { className: '', ...outerNodeAttributes('condition', this.text) };
+  }
+  getNodeStyle() {
+    return { ...super.getNodeStyle(), fill: '#e0e7ff', stroke: '#4f46e5', strokeWidth: 2 };
+  }
+  getTextStyle() {
+    return { ...super.getTextStyle(), color: '#312e81', fontSize: 12 };
+  }
+}
+class FlowConditionView extends DiamondNode {}
+
 /** 结束节点样式（圆形、红色） */
 class FlowEndModel extends CircleNodeModel {
   setAttributes(): void {
@@ -116,19 +155,36 @@ interface SelectedNodeState {
   id: string;
   type: FlowNodeType;
   name: string;
+  approverType: ApproverType;
   approverUserIds: number[];
+  approverRoleIds: number[];
+  multiMode: MultiMode;
+}
+
+/** 条件规则编辑草稿：between 用 value（起）+ valueEnd（止），其余用 value（字符串或开关布尔值） */
+interface ConditionRuleDraft {
+  field: string;
+  operator: ConditionOperator | '';
+  value: string | boolean | undefined;
+  valueEnd: string | undefined;
 }
 
 interface SelectedEdgeState {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
+  /** 出线起点是否为条件分支节点（仅条件分支节点的出线可配置条件/默认分支） */
+  fromCondition: boolean;
+  branchMode: 'default' | 'condition';
+  logic: ConditionLogic;
+  rules: ConditionRuleDraft[];
 }
 
 const name = ref(props.flow?.name ?? '');
 const formId = ref<number | null>(props.flow?.formId ?? null);
 const forms = ref<FlowFormOption[]>([]);
 const users = ref<FormUserOption[]>([]);
+const roles = ref<FlowRoleOption[]>([]);
 const saving = ref(false);
 const errorMessage = ref('');
 const hint = ref('');
@@ -138,23 +194,118 @@ const lfRef = shallowRef<LogicFlow | null>(null);
 const selectedNode = ref<SelectedNodeState | null>(null);
 const selectedEdge = ref<SelectedEdgeState | null>(null);
 const nodeNameDraft = ref('');
-const approverDraft = ref<number[]>([]);
 const edgeMode = ref(false);
 const edgeSourceId = ref<string | null>(null);
 
 let resizeObserver: ResizeObserver | null = null;
 
+/** 绑定表单的字段元数据（条件分支字段/运算符候选项） */
+const currentFields = computed<FormField[]>(() => forms.value.find((form) => form.id === formId.value)?.fields ?? []);
+
+function fieldOf(fieldName: string): FormField | undefined {
+  return currentFields.value.find((field) => field.name === fieldName);
+}
+
+function operatorOptionsOf(fieldName: string): ConditionOperator[] {
+  return conditionOperatorsForField(fieldOf(fieldName));
+}
+
+/** 选项类字段（radio/select 及其 contains）用下拉选择条件值 */
+function isOptionValueField(field: FormField | undefined, operator: ConditionOperator | ''): boolean {
+  if (!field) return false;
+  if (field.type === 'radio' || field.type === 'select') return true;
+  return operator === 'contains' && (field.type === 'checkbox' || field.type === 'multiSelect');
+}
+
 function lfTypeToNodeType(type: string): FlowNodeType {
   if (type === 'flow-start') return 'start';
+  if (type === 'flow-condition') return 'condition';
   if (type === 'flow-end') return 'end';
   return 'approval';
 }
 
-function readApproverIds(raw: unknown): number[] {
-  if (!raw || typeof raw !== 'object') return [];
-  const config = raw as ApproverConfig;
-  if (config.type !== 'users' || !Array.isArray(config.userIds)) return [];
-  return config.userIds.filter((id) => typeof id === 'number' && Number.isInteger(id) && id > 0);
+function toPositiveIds(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((id): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0);
+}
+
+function dedupeIds(ids: number[]): number[] {
+  return Array.from(new Set(ids.filter((id) => Number.isInteger(id) && id > 0)));
+}
+
+function readApproverState(rawApprover: unknown, rawMultiMode: unknown): {
+  approverType: ApproverType;
+  approverUserIds: number[];
+  approverRoleIds: number[];
+  multiMode: MultiMode;
+} {
+  const config =
+    rawApprover && typeof rawApprover === 'object'
+      ? (rawApprover as { type?: unknown; userIds?: unknown; roleIds?: unknown })
+      : null;
+  const type = config?.type;
+  const approverType: ApproverType =
+    type === 'users' || type === 'role' || type === 'deptLeader' || type === 'initiatorSelect' ? type : 'users';
+  return {
+    approverType,
+    approverUserIds: toPositiveIds(config?.userIds),
+    approverRoleIds: toPositiveIds(config?.roleIds),
+    multiMode: rawMultiMode === 'any' ? 'any' : 'all',
+  };
+}
+
+function buildApproverPayload(node: SelectedNodeState): ApproverConfig {
+  if (node.approverType === 'users') {
+    return { type: 'users', userIds: dedupeIds(node.approverUserIds) };
+  }
+  if (node.approverType === 'role') {
+    return { type: 'role', roleIds: dedupeIds(node.approverRoleIds) };
+  }
+  return { type: node.approverType };
+}
+
+function emptyRuleDraft(): ConditionRuleDraft {
+  return { field: '', operator: '', value: undefined, valueEnd: undefined };
+}
+
+function readRuleDraft(rule: FlowConditionRule): ConditionRuleDraft {
+  if (rule.operator === 'between' && Array.isArray(rule.value)) {
+    return {
+      field: rule.field,
+      operator: 'between',
+      value: rule.value[0] === undefined || rule.value[0] === null ? '' : String(rule.value[0]),
+      valueEnd: rule.value[1] === undefined || rule.value[1] === null ? '' : String(rule.value[1]),
+    };
+  }
+  const rawValue = rule.value;
+  if (typeof rawValue === 'boolean') {
+    return { field: rule.field, operator: rule.operator, value: rawValue, valueEnd: undefined };
+  }
+  return {
+    field: rule.field,
+    operator: rule.operator,
+    value: rawValue === undefined || rawValue === null ? '' : String(rawValue),
+    valueEnd: undefined,
+  };
+}
+
+/** 由连线条件草稿构造提交给后端的结构化条件（值原样提交，由后端按字段类型规范化校验） */
+function buildConditionPayload(edge: SelectedEdgeState): FlowCondition {
+  const rules = edge.rules.map((rule) => {
+    if (rule.operator === 'between') {
+      return {
+        field: rule.field,
+        operator: 'between',
+        value: [rule.value === undefined ? null : rule.value, rule.valueEnd === undefined ? null : rule.valueEnd],
+      };
+    }
+    return {
+      field: rule.field,
+      operator: rule.operator,
+      value: rule.value === undefined ? null : rule.value,
+    };
+  });
+  return { logic: edge.logic, rules: rules as FlowCondition['rules'] };
 }
 
 function readNodeText(raw: unknown): string {
@@ -197,7 +348,8 @@ function addNode(type: FlowNodeType, position?: { x: number; y: number }): void 
   if (!lf) return;
   const pos = position ?? nextNodePosition();
   const nodeName = nextNodeName(type);
-  const properties = type === 'approval' ? { approver: { type: 'users', userIds: [] as number[] } } : {};
+  const properties =
+    type === 'approval' ? { approver: { type: 'users', userIds: [] as number[] }, multiMode: 'all' } : {};
   const model = lf.addNode({
     type: NODE_TYPE_TO_LF[type],
     x: pos.x,
@@ -213,7 +365,6 @@ function clearSelection(): void {
   selectedNode.value = null;
   selectedEdge.value = null;
   nodeNameDraft.value = '';
-  approverDraft.value = [];
   lfRef.value?.clearSelectElements();
 }
 
@@ -226,14 +377,15 @@ function selectNode(id: string): void {
   lf.clearSelectElements();
   lf.selectElementById(id);
   selectedEdge.value = null;
+  const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown };
+  const approverState = readApproverState(props.approver, props.multiMode);
   selectedNode.value = {
     id,
     type,
     name: readNodeText(model.text),
-    approverUserIds: readApproverIds((model.properties as { approver?: unknown } | undefined)?.approver),
+    ...approverState,
   };
   nodeNameDraft.value = selectedNode.value.name;
-  approverDraft.value = [...selectedNode.value.approverUserIds];
 }
 
 function selectEdge(id: string): void {
@@ -244,7 +396,22 @@ function selectEdge(id: string): void {
   lf.clearSelectElements();
   lf.selectElementById(id);
   selectedNode.value = null;
-  selectedEdge.value = { id, sourceNodeId: model.sourceNodeId, targetNodeId: model.targetNodeId };
+  const source = lf.getNodeModelById(model.sourceNodeId);
+  const fromCondition = source ? lfTypeToNodeType(source.type) === 'condition' : false;
+  const props = (model.properties ?? {}) as { condition?: FlowCondition | null };
+  const condition = fromCondition && props.condition ? props.condition : null;
+  selectedEdge.value = {
+    id,
+    sourceNodeId: model.sourceNodeId,
+    targetNodeId: model.targetNodeId,
+    fromCondition,
+    branchMode: condition ? 'condition' : 'default',
+    logic: condition?.logic === 'or' ? 'or' : 'and',
+    rules:
+      condition && Array.isArray(condition.rules) && condition.rules.length > 0
+        ? condition.rules.map(readRuleDraft)
+        : [emptyRuleDraft()],
+  };
 }
 
 function applyNodeName(): void {
@@ -257,14 +424,61 @@ function applyNodeName(): void {
   current.name = next;
 }
 
-function applyApprover(): void {
+/** 应用审批节点配置（审批人类型与多人审批方式）到画布节点属性 */
+function applyApproverConfig(): void {
   const lf = lfRef.value;
   const current = selectedNode.value;
   if (!lf || !current || current.type !== 'approval') return;
-  const userIds = Array.from(new Set(approverDraft.value.filter((id) => Number.isInteger(id) && id > 0)));
-  approverDraft.value = userIds;
-  current.approverUserIds = [...userIds];
-  lf.setProperties(current.id, { approver: { type: 'users', userIds } });
+  current.approverUserIds = dedupeIds(current.approverUserIds);
+  current.approverRoleIds = dedupeIds(current.approverRoleIds);
+  lf.setProperties(current.id, {
+    approver: buildApproverPayload(current),
+    multiMode: current.multiMode === 'any' ? 'any' : 'all',
+  });
+}
+
+/** 应用条件分支出线配置（默认分支 / 结构化条件）到画布连线属性 */
+function applyEdgeCondition(): void {
+  const lf = lfRef.value;
+  const edge = selectedEdge.value;
+  if (!lf || !edge || !edge.fromCondition) return;
+  const condition = edge.branchMode === 'condition' ? buildConditionPayload(edge) : null;
+  lf.setProperties(edge.id, { condition });
+}
+
+function onRuleFieldChange(rule: ConditionRuleDraft): void {
+  const operators = operatorOptionsOf(rule.field);
+  if (!rule.operator || !operators.includes(rule.operator as ConditionOperator)) {
+    rule.operator = operators[0] ?? '';
+  }
+  rule.value = undefined;
+  rule.valueEnd = undefined;
+  applyEdgeCondition();
+}
+
+function onRuleOperatorChange(rule: ConditionRuleDraft): void {
+  if (rule.operator === 'between') {
+    rule.value = undefined;
+    rule.valueEnd = undefined;
+  } else {
+    rule.valueEnd = undefined;
+  }
+  applyEdgeCondition();
+}
+
+function addRule(): void {
+  if (!selectedEdge.value) return;
+  selectedEdge.value.rules.push(emptyRuleDraft());
+  applyEdgeCondition();
+}
+
+function removeRule(index: number): void {
+  if (!selectedEdge.value) return;
+  selectedEdge.value.rules.splice(index, 1);
+  if (selectedEdge.value.rules.length === 0) {
+    selectedEdge.value.rules.push(emptyRuleDraft());
+  }
+  applyEdgeCondition();
 }
 
 function deleteSelected(): void {
@@ -311,11 +525,12 @@ function handleEdgePick(nodeId: string): void {
     return;
   }
   lf.clearSelectElements();
-  lf.addEdge({ type: 'polyline', sourceNodeId, targetNodeId });
+  const created = lf.addEdge({ type: 'polyline', sourceNodeId, targetNodeId });
   edgeMode.value = false;
   edgeSourceId.value = null;
   hint.value = '';
-  clearSelection();
+  // 新建连线自动选中：条件分支节点的出线可直接在右侧配置条件 / 默认分支
+  selectEdge(created.id);
 }
 
 function onDragStart(event: DragEvent, type: FlowNodeType): void {
@@ -327,7 +542,7 @@ function onDragStart(event: DragEvent, type: FlowNodeType): void {
 function onDrop(event: DragEvent): void {
   const lf = lfRef.value;
   const rawType = event.dataTransfer?.getData(DRAG_MIME);
-  if (!lf || (rawType !== 'start' && rawType !== 'approval' && rawType !== 'end')) return;
+  if (!lf || (rawType !== 'start' && rawType !== 'approval' && rawType !== 'condition' && rawType !== 'end')) return;
   event.preventDefault();
   const point = lf.getPointByClient({ x: event.clientX, y: event.clientY }).canvasOverlayPosition;
   addNode(rawType, { x: Math.round(point.x), y: Math.round(point.y) });
@@ -339,13 +554,20 @@ function definitionToGraphData(definition: FlowDefinition | null | undefined) {
   const nodes = (definition?.nodes ?? []).map((node, index) => {
     const fallback = autoPosition(index);
     const useAuto = !node.x && !node.y;
+    const properties =
+      node.type === 'approval'
+        ? {
+            approver: node.approver ?? { type: 'users', userIds: [] },
+            multiMode: node.multiMode ?? 'all',
+          }
+        : {};
     return {
       id: node.id,
       type: NODE_TYPE_TO_LF[node.type],
       x: useAuto ? fallback.x : node.x,
       y: useAuto ? fallback.y : node.y,
       text: node.name,
-      properties: node.type === 'approval' ? { approver: node.approver ?? { type: 'users', userIds: [] } } : {},
+      properties,
     };
   });
   const edges = (definition?.edges ?? []).map((edge) => ({
@@ -353,11 +575,12 @@ function definitionToGraphData(definition: FlowDefinition | null | undefined) {
     type: 'polyline',
     sourceNodeId: edge.sourceNodeId,
     targetNodeId: edge.targetNodeId,
+    properties: edge.condition ? { condition: edge.condition } : {},
   }));
   return { nodes, edges };
 }
 
-/** 从画布读取当前流程定义（规范化白名单字段，审批人配置为可辨识联合类型） */
+/** 从画布读取当前流程定义（规范化白名单字段；审批人配置为可辨识联合类型；条件仅挂在条件分支出线上） */
 function collectDefinition(lf: LogicFlow): FlowDefinition {
   const nodes: FlowNode[] = lf.graphModel.nodes.map((model) => {
     const type = lfTypeToNodeType(model.type);
@@ -369,16 +592,34 @@ function collectDefinition(lf: LogicFlow): FlowDefinition {
       y: Math.round(model.y),
     };
     if (type === 'approval') {
-      const approver = readApproverIds((model.properties as { approver?: unknown } | undefined)?.approver);
-      node.approver = { type: 'users', userIds: approver };
+      const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown };
+      const state = readApproverState(props.approver, props.multiMode);
+      const stateNode: SelectedNodeState = {
+        id: model.id,
+        type,
+        name: node.name,
+        ...state,
+      };
+      node.approver = buildApproverPayload(stateNode);
+      node.multiMode = state.multiMode;
     }
     return node;
   });
-  const edges: FlowEdge[] = lf.graphModel.edges.map((model) => ({
-    id: model.id,
-    sourceNodeId: model.sourceNodeId,
-    targetNodeId: model.targetNodeId,
-  }));
+  const nodeTypeById = new Map(nodes.map((node) => [node.id, node.type]));
+  const edges: FlowEdge[] = lf.graphModel.edges.map((model) => {
+    const edge: FlowEdge = {
+      id: model.id,
+      sourceNodeId: model.sourceNodeId,
+      targetNodeId: model.targetNodeId,
+    };
+    if (nodeTypeById.get(model.sourceNodeId) === 'condition') {
+      const props = (model.properties ?? {}) as { condition?: FlowCondition | null };
+      if (props.condition) {
+        edge.condition = props.condition;
+      }
+    }
+    return edge;
+  });
   return { version: 1, nodes, edges };
 }
 
@@ -397,6 +638,7 @@ function initCanvas(): void {
   });
   lf.register({ type: 'flow-start', view: FlowStartView, model: FlowStartModel });
   lf.register({ type: 'flow-approval', view: FlowApprovalView, model: FlowApprovalModel });
+  lf.register({ type: 'flow-condition', view: FlowConditionView, model: FlowConditionModel });
   lf.register({ type: 'flow-end', view: FlowEndView, model: FlowEndModel });
   lf.on('node:click', (args: { data: { id: string } }) => {
     if (edgeMode.value) {
@@ -429,14 +671,12 @@ function initCanvas(): void {
 
 async function loadOptions(): Promise<void> {
   try {
-    forms.value = await fetchFlowFormOptions();
+    const options = await fetchFlowDesignerOptions();
+    forms.value = options.forms;
+    users.value = options.users;
+    roles.value = options.roles;
   } catch (error) {
-    errorMessage.value = error instanceof ApiError ? error.message : '表单候选项加载失败';
-  }
-  try {
-    users.value = await fetchFormUserOptions();
-  } catch {
-    users.value = [];
+    errorMessage.value = error instanceof ApiError ? error.message : '流程设计候选项加载失败';
   }
 }
 
@@ -552,6 +792,16 @@ async function handleSave(): Promise<void> {
         </button>
         <button
           type="button"
+          class="palette-item palette-condition"
+          draggable="true"
+          data-testid="flow-palette-condition"
+          @dragstart="onDragStart($event, 'condition')"
+          @click="addNode('condition')"
+        >
+          条件分支
+        </button>
+        <button
+          type="button"
           class="palette-item palette-end"
           draggable="true"
           data-testid="flow-palette-end"
@@ -600,19 +850,65 @@ async function handleSave(): Promise<void> {
             @change="applyNodeName"
           />
           <template v-if="selectedNode.type === 'approval'">
-            <div class="field-label">审批人（指定成员）</div>
+            <div class="field-label">审批人类型</div>
             <el-select
-              v-model="approverDraft"
+              v-model="selectedNode.approverType"
               size="small"
-              multiple
-              filterable
-              placeholder="选择审批人"
-              data-testid="flow-approver-select"
-              @change="applyApprover"
+              data-testid="flow-approver-type-select"
+              @change="applyApproverConfig"
             >
-              <el-option v-for="user in users" :key="user.id" :label="user.name" :value="user.id" />
+              <el-option label="指定成员" value="users" />
+              <el-option label="指定角色" value="role" />
+              <el-option label="发起人部门负责人" value="deptLeader" />
+              <el-option label="发起人自选" value="initiatorSelect" />
             </el-select>
+            <template v-if="selectedNode.approverType === 'users'">
+              <div class="field-label">指定成员</div>
+              <el-select
+                v-model="selectedNode.approverUserIds"
+                size="small"
+                multiple
+                filterable
+                placeholder="选择审批人"
+                data-testid="flow-approver-select"
+                @change="applyApproverConfig"
+              >
+                <el-option v-for="user in users" :key="user.id" :label="user.name" :value="user.id" />
+              </el-select>
+            </template>
+            <template v-else-if="selectedNode.approverType === 'role'">
+              <div class="field-label">指定角色（该角色下启用用户）</div>
+              <el-select
+                v-model="selectedNode.approverRoleIds"
+                size="small"
+                multiple
+                filterable
+                placeholder="选择角色"
+                data-testid="flow-approver-role-select"
+                @change="applyApproverConfig"
+              >
+                <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
+              </el-select>
+            </template>
+            <p v-else-if="selectedNode.approverType === 'deptLeader'" class="config-empty">
+              审批人为发起人所属部门的负责人（发起人未归属部门或部门未设置负责人时提交会被阻断并提示）。
+            </p>
+            <p v-else class="config-empty">提交审批时由发起人选择审批人。</p>
+            <div class="field-label">多人审批方式</div>
+            <el-radio-group
+              v-model="selectedNode.multiMode"
+              size="small"
+              class="multimode-group"
+              data-testid="flow-multimode-radio"
+              @change="applyApproverConfig"
+            >
+              <el-radio-button value="all" data-testid="flow-multimode-all">会签</el-radio-button>
+              <el-radio-button value="any" data-testid="flow-multimode-any">或签</el-radio-button>
+            </el-radio-group>
           </template>
+          <p v-else-if="selectedNode.type === 'condition'" class="config-empty">
+            条件分支节点：请选中其出线（连线）配置结构化条件与默认分支。
+          </p>
           <el-button
             size="small"
             plain
@@ -626,7 +922,121 @@ async function handleSave(): Promise<void> {
         </template>
         <template v-else-if="selectedEdge">
           <div class="config-title">连线</div>
-          <p class="config-empty">已在画布中选中一条连线，可删除后重新连接。</p>
+          <template v-if="selectedEdge.fromCondition">
+            <div class="field-label">分支类型</div>
+            <el-radio-group
+              v-model="selectedEdge.branchMode"
+              size="small"
+              class="multimode-group"
+              data-testid="flow-edge-branch-mode"
+              @change="applyEdgeCondition"
+            >
+              <el-radio-button value="condition" data-testid="flow-edge-branch-condition">条件</el-radio-button>
+              <el-radio-button value="default" data-testid="flow-edge-branch-default">默认分支</el-radio-button>
+            </el-radio-group>
+            <template v-if="selectedEdge.branchMode === 'condition'">
+              <div class="field-label">条件逻辑</div>
+              <el-radio-group
+                v-model="selectedEdge.logic"
+                size="small"
+                class="multimode-group"
+                data-testid="flow-condition-logic"
+                @change="applyEdgeCondition"
+              >
+                <el-radio-button value="and" data-testid="flow-condition-logic-and">AND</el-radio-button>
+                <el-radio-button value="or" data-testid="flow-condition-logic-or">OR</el-radio-button>
+              </el-radio-group>
+              <p v-if="currentFields.length === 0" class="config-empty">请先选择绑定表单后再配置条件字段。</p>
+              <div v-for="(rule, index) in selectedEdge.rules" :key="index" class="rule-block" data-testid="flow-rule-row">
+                <div class="field-label">字段</div>
+                <el-select
+                  v-model="rule.field"
+                  size="small"
+                  placeholder="选择字段"
+                  data-testid="flow-rule-field"
+                  @change="onRuleFieldChange(rule)"
+                >
+                  <el-option v-for="field in currentFields" :key="field.name" :label="field.label" :value="field.name" />
+                </el-select>
+                <div class="field-label">运算符</div>
+                <el-select
+                  v-model="rule.operator"
+                  size="small"
+                  placeholder="运算符"
+                  data-testid="flow-rule-operator"
+                  @change="onRuleOperatorChange(rule)"
+                >
+                  <el-option
+                    v-for="op in operatorOptionsOf(rule.field)"
+                    :key="op"
+                    :label="CONDITION_OPERATOR_LABELS[op]"
+                    :value="op"
+                  />
+                </el-select>
+                <template v-if="rule.operator === 'between'">
+                  <div class="field-label">比较值（起）</div>
+                  <el-input
+                    v-model="rule.value"
+                    size="small"
+                    placeholder="起始值"
+                    data-testid="flow-rule-value"
+                    @change="applyEdgeCondition"
+                  />
+                  <div class="field-label">比较值（止）</div>
+                  <el-input
+                    v-model="rule.valueEnd"
+                    size="small"
+                    placeholder="结束值"
+                    data-testid="flow-rule-value-end"
+                    @change="applyEdgeCondition"
+                  />
+                </template>
+                <template v-else>
+                  <div class="field-label">比较值</div>
+                  <el-select
+                    v-if="isOptionValueField(fieldOf(rule.field), rule.operator)"
+                    v-model="rule.value"
+                    size="small"
+                    placeholder="选择值"
+                    data-testid="flow-rule-value"
+                    @change="applyEdgeCondition"
+                  >
+                    <el-option
+                      v-for="option in fieldOf(rule.field)?.options ?? []"
+                      :key="option.value"
+                      :label="option.label"
+                      :value="option.value"
+                    />
+                  </el-select>
+                  <el-select
+                    v-else-if="fieldOf(rule.field)?.type === 'switch'"
+                    v-model="rule.value"
+                    size="small"
+                    placeholder="选择值"
+                    data-testid="flow-rule-value"
+                    @change="applyEdgeCondition"
+                  >
+                    <el-option label="是" :value="true" />
+                    <el-option label="否" :value="false" />
+                  </el-select>
+                  <el-input
+                    v-else
+                    v-model="rule.value"
+                    size="small"
+                    placeholder="比较值"
+                    data-testid="flow-rule-value"
+                    @change="applyEdgeCondition"
+                  />
+                </template>
+                <el-button size="small" link type="danger" data-testid="flow-rule-remove" @click="removeRule(index)">
+                  删除规则
+                </el-button>
+              </div>
+              <el-button size="small" plain data-testid="flow-rule-add" @click="addRule">添加规则</el-button>
+            </template>
+            <p v-else class="config-empty">默认分支：所有条件均未命中时走此连线（每个条件分支节点必须有且仅有一条默认分支）。</p>
+          </template>
+          <p v-else class="config-empty">已在画布中选中一条连线，可删除后重新连接。</p>
           <el-button
             size="small"
             plain
@@ -737,6 +1147,11 @@ async function handleSave(): Promise<void> {
   background: #fffbeb;
 }
 
+.palette-condition {
+  border-color: #a5b4fc;
+  background: #eef2ff;
+}
+
 .palette-end {
   border-color: #fca5a5;
   background: #fef2f2;
@@ -781,7 +1196,7 @@ async function handleSave(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  width: 190px;
+  width: 210px;
   flex-shrink: 0;
   padding: 8px 10px;
   border-radius: 10px;
@@ -808,6 +1223,22 @@ async function handleSave(): Promise<void> {
   font-size: 12px;
   line-height: 1.6;
   color: #64748b;
+}
+
+.multimode-group {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.rule-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px dashed #cbd5e1;
+  background: rgba(255, 255, 255, 0.7);
+  margin-top: 4px;
 }
 
 .config-delete {
