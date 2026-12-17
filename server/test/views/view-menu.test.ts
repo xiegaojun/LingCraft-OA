@@ -47,6 +47,7 @@ const METADATA_TABLES = new Set([
   'sys_role_button',
   'form_def',
   'view_def',
+  'dashboard_def',
   'serial_counter',
 ]);
 
@@ -159,16 +160,16 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     expect(missingTarget.status).toBe(400);
     expect(missingTarget.body.message).toContain('目标视图不存在');
 
-    // 看板仍未接入
+    // 看板内容类型已接入：目标看板不存在时被拒
     const dashboard = await createMenu({
       name: '看板',
       icon: '📊',
       sort: 200,
       contentType: 'dashboard',
-      target: '1',
+      target: '999999',
     });
     expect(dashboard.status).toBe(400);
-    expect(dashboard.body.message).toContain('「看板」内容类型待接入');
+    expect(dashboard.body.message).toBe('目标看板不存在');
 
     // 正常创建：目标规范化 + 默认按钮
     const created = await createMenu({ name: '订单台账', icon: '📋', sort: 200, contentType: 'view', target: view.id });

@@ -175,6 +175,35 @@ export class PermissionService {
   }
 
   /**
+   * 校验用户可读取看板定义与聚合数据（看板设计或看板运行时）：拥有「看板设计」菜单权限（dashboard-design），
+   * 或拥有指向该看板的看板类菜单权限（看板运行时按定义渲染图表并拉取数据）。与视图规则一致。
+   */
+  async assertCanViewDashboard(user: SysUser, rawDashboardId: unknown): Promise<void> {
+    if (isSuperAdmin(user) || (await this.canAccessMenuCode(user, 'dashboard-design'))) {
+      return;
+    }
+    const dashboardId = typeof rawDashboardId === 'number' ? rawDashboardId : Number(rawDashboardId);
+    if (Number.isInteger(dashboardId) && dashboardId > 0) {
+      const accessible = await this.getAccessibleMenuIds(user);
+      if (accessible && accessible.size > 0) {
+        const menus = await SysMenu.find();
+        const canRunDashboard = menus.some(
+          (menu) =>
+            accessible.has(Number(menu.id)) &&
+            menu.contentType === 'dashboard' &&
+            menu.target !== null &&
+            Number(menu.target) === dashboardId,
+        );
+        if (canRunDashboard) {
+          return;
+        }
+      }
+    }
+    const menu = await SysMenu.findOne({ code: 'dashboard-design' });
+    throw new ApiError(403, `无权限访问「${menu?.name ?? 'dashboard-design'}」`);
+  }
+
+  /**
    * 校验业务动作的菜单按钮权限（请求头携带 X-Menu-Id 时由记录写接口调用）：
    * 普通用户须同时拥有该菜单的菜单权限与对应按钮权限码（menu:<menuId>:<action>）；admin 绕过。
    */

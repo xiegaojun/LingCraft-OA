@@ -181,12 +181,15 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(await listMenus()).toHaveLength(11);
     });
 
-    test('未接入的内容类型在本票不可创建：看板返回明确的待接入提示，视图缺少目标时提示选择目标视图，内置类型不可创建', async () => {
-      const dashboard = await createMenu({ ...EXTERNAL_MENU, contentType: 'dashboard', target: null });
-      expect(dashboard.status).toBe(400);
-      expect(dashboard.body.code).toBe(400);
-      expect(dashboard.body.message).toContain('「看板」');
-      expect(dashboard.body.message).toContain('待接入');
+    test('内容类型校验：看板/视图缺少目标时提示选择目标，内置类型不可创建，未知类型不支持', async () => {
+      const dashboardNoTarget = await createMenu({ ...EXTERNAL_MENU, contentType: 'dashboard', target: null });
+      expect(dashboardNoTarget.status).toBe(400);
+      expect(dashboardNoTarget.body.code).toBe(400);
+      expect(dashboardNoTarget.body.message).toBe('请选择目标看板');
+
+      const dashboardMissing = await createMenu({ ...EXTERNAL_MENU, contentType: 'dashboard', target: 999999 });
+      expect(dashboardMissing.status).toBe(400);
+      expect(dashboardMissing.body.message).toBe('目标看板不存在');
 
       // 视图内容类型已接入：未提供目标时提示选择目标视图
       const view = await createMenu({ ...EXTERNAL_MENU, contentType: 'view', target: null });
@@ -243,13 +246,16 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       const unchanged = (await listMenus()).find((menu) => menu.id === created.id);
       expect(unchanged?.target).toBe('https://example.org/orders?tab=mine');
 
-      // 切换为视图类型须提供目标视图；看板类型仍不可选
+      // 切换为视图/看板类型须提供目标；看板目标不存在时提示目标看板不存在
       const viewNoTarget = await updateMenu(created.id, { contentType: 'view' });
       expect(viewNoTarget.status).toBe(400);
       expect(viewNoTarget.body.message).toBe('请选择目标视图');
-      const notReady = await updateMenu(created.id, { contentType: 'dashboard', target: '1' });
-      expect(notReady.status).toBe(400);
-      expect(notReady.body.message).toContain('待接入');
+      const dashboardNoTarget = await updateMenu(created.id, { contentType: 'dashboard' });
+      expect(dashboardNoTarget.status).toBe(400);
+      expect(dashboardNoTarget.body.message).toBe('请选择目标看板');
+      const dashboardMissing = await updateMenu(created.id, { contentType: 'dashboard', target: 999999 });
+      expect(dashboardMissing.status).toBe(400);
+      expect(dashboardMissing.body.message).toBe('目标看板不存在');
     });
 
     test('内置菜单可修改名称/图标/排序，但不可修改内容类型与目标', async () => {

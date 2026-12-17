@@ -40,6 +40,7 @@ const METADATA_TABLES = new Set([
   'sys_role_button',
   'form_def',
   'view_def',
+  'dashboard_def',
 ]);
 
 const EXTERNAL_MENU = {
@@ -156,7 +157,7 @@ describe('菜单内容类型「表单」：目标表单校验与默认按钮生�
     ]);
   });
 
-  test('新建「表单」菜单校验：未选目标、目标非法、目标表单不存在或已软删均被拒绝；视图/看板待接入', async () => {
+  test('新建「表单」菜单校验：未选目标、目标非法、目标表单不存在或已软删均被拒绝；看板与视图已接入并校验目标', async () => {
     const form = await createForm('报销单');
     const removedForm = await createForm('已删除表单');
     const removed = await withAuth(app.httpRequest().delete(`/api/forms/${removedForm.id}`));
@@ -190,11 +191,10 @@ describe('菜单内容类型「表单」：目标表单校验与默认按钮生�
     expect(externalToForm.status).toBe(400);
     expect(externalToForm.body.message).toBe('请选择目标表单');
 
-    // 看板仍待接入；视图已接入（缺少目标时提示选择目标视图）
+    // 看板已接入（缺少目标时提示选择目标看板）；视图已接入（缺少目标时提示选择目标视图）
     const dashboardRes = await createMenu({ ...EXTERNAL_MENU, contentType: 'dashboard', target: null });
     expect(dashboardRes.status).toBe(400);
-    expect(dashboardRes.body.message).toContain('「看板」');
-    expect(dashboardRes.body.message).toContain('待接入');
+    expect(dashboardRes.body.message).toBe('请选择目标看板');
     const viewRes = await createMenu({ ...EXTERNAL_MENU, contentType: 'view', target: null });
     expect(viewRes.status).toBe(400);
     expect(viewRes.body.message).toBe('请选择目标视图');
