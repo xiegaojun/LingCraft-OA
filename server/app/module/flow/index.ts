@@ -22,6 +22,7 @@ export { FlowDef } from './model/FlowDef.ts';
 export { FlowInstance, type FlowInstanceStatus } from './model/FlowInstance.ts';
 export { FlowTask, type FlowTaskStatus } from './model/FlowTask.ts';
 export { FlowApprovalRecord, type FlowApprovalAction } from './model/FlowApprovalRecord.ts';
+export { FlowCcRecord } from './model/FlowCcRecord.ts';
 export { FlowRoute } from './model/FlowRoute.ts';
 export {
   FLOW_NODE_TYPES,
@@ -37,6 +38,7 @@ export {
   nextNodeOf,
   orderedNodes,
   approverUserIdsOf,
+  ccRecipientUserIdsOf,
   isReturnEdge,
   returnTargetsOf,
   previousApprovalNode,
@@ -45,8 +47,10 @@ export {
   type MultiMode,
   type FlowEdgeType,
   type ApproverConfig,
+  type CcConfig,
   type FlowStartNode,
   type FlowApprovalNode,
+  type FlowCcNode,
   type FlowConditionNode,
   type FlowCondition,
   type FlowConditionRule,
