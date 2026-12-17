@@ -34,10 +34,6 @@ import {
  * 发起人可在「我发起的」中撤回审批中的实例，被驳回/已撤回的实例可「重新提交」（打开表单窗口编辑记录后重新提交审批）；
  * 「抄送我的」列出抄送给当前用户的抄送记录，可只读打开流程详情（不显示审批处理面板）。
  */
-defineProps<{
-  menu?: unknown;
-}>();
-
 const desktopStore = useDesktopStore();
 
 type CenterTab = 'todo' | 'done' | 'started' | 'cc';

@@ -54,7 +54,7 @@ defineProps<{
   <ViewManageView v-else-if="menu.code === 'view-design'" :menu="menu" />
   <DashboardManageView v-else-if="menu.code === 'dashboard-design'" :menu="menu" />
   <FlowManageView v-else-if="menu.code === 'flow-design'" :menu="menu" />
-  <FlowCenterView v-else-if="menu.code === 'flow-center'" :menu="menu" />
+  <FlowCenterView v-else-if="menu.code === 'flow-center'" />
   <FormRuntimeView
     v-else-if="menu.contentType === 'form'"
     :menu="menu"

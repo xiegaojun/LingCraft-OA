@@ -19,7 +19,8 @@ export function formatDateWithPattern(raw: unknown, pattern: string): string {
     .replace(/ss/g, second);
 }
 
-function optionLabelOf(field: FormField | undefined, value: unknown): string {
+/** 选项值 → 显示文本（找不到对应选项时回退为原值字符串）；表单/视图/流程只读展示共用 */
+export function optionLabelOf(field: FormField | undefined, value: unknown): string {
   const text = String(value);
   const option = field?.options.find((item) => item.value === text);
   return option ? option.label : text;

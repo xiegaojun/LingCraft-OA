@@ -15,6 +15,7 @@ import type {
   ViewFilter,
   ViewFilterOperator,
 } from '@/types/api';
+import { OPTION_FIELD_TYPES } from '../form/form-schema';
 import { OPERATOR_LABELS, operatorsForFieldType } from '../view/view-rules';
 import DashboardChartView from './DashboardChart.vue';
 import {
@@ -56,8 +57,6 @@ interface PreviewState {
   error: string;
   data: DashboardChartData | null;
 }
-
-const OPTION_FIELD_TYPES: FormField['type'][] = ['radio', 'select', 'multiSelect', 'checkbox'];
 
 function cloneCharts(source: DashboardChart[]): DashboardChart[] {
   return JSON.parse(JSON.stringify(source)) as DashboardChart[];

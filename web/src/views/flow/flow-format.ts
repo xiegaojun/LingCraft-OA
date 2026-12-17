@@ -1,12 +1,8 @@
-import type { ConditionOperator, FormField, FormFieldType } from '@/types/api';
+import type { ConditionOperator, FormField } from '@/types/api';
+import { optionLabelOf } from '../view/view-format';
+import { OPERATOR_LABELS, operatorsForFieldType } from '../view/view-rules';
 
 /** 流程中心业务数据只读展示：按字段类型格式化记录值（与表单/视图展示规则一致） */
-
-function optionLabelOf(field: FormField, raw: unknown): string {
-  const text = String(raw);
-  const option = field.options.find((item) => item.value === text);
-  return option ? option.label : text;
-}
 
 /** 取只读展示文本：选项取显示文本、开关为是/否、多选以顿号连接、业务组件取回显名称/标题 */
 export function formatFlowFieldValue(field: FormField, record: Record<string, unknown>): string {
@@ -161,40 +157,13 @@ export function flowTaskStatusLabel(status: string): string {
   }
 }
 
-/** 条件运算符文案（与视图筛选一致） */
-export const CONDITION_OPERATOR_LABELS: Record<ConditionOperator, string> = {
-  eq: '等于',
-  ne: '不等于',
-  contains: '包含',
-  gt: '大于',
-  gte: '大于等于',
-  lt: '小于',
-  lte: '小于等于',
-  between: '介于',
-};
+/** 条件运算符文案（与视图筛选一致，复用 view-rules 的 OPERATOR_LABELS） */
+export const CONDITION_OPERATOR_LABELS: Record<ConditionOperator, string> = OPERATOR_LABELS;
 
-/** 字段类型支持的条件运算符（与后端视图筛选 / 条件校验一致） */
-const CONDITION_OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, ConditionOperator[]> = {
-  input: ['eq', 'ne', 'contains', 'gt', 'gte', 'lt', 'lte', 'between'],
-  textarea: ['eq', 'ne', 'contains', 'gt', 'gte', 'lt', 'lte', 'between'],
-  serial: ['eq', 'ne', 'contains', 'gt', 'gte', 'lt', 'lte', 'between'],
-  number: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between'],
-  date: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between'],
-  datetime: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between'],
-  radio: ['eq', 'ne'],
-  select: ['eq', 'ne'],
-  switch: ['eq', 'ne'],
-  userSelect: ['eq', 'ne'],
-  deptSelect: ['eq', 'ne'],
-  relation: ['eq', 'ne'],
-  checkbox: ['contains'],
-  multiSelect: ['contains'],
-};
-
-/** 指定字段类型支持的条件运算符列表 */
+/** 指定字段类型支持的条件运算符列表（与后端视图筛选 / 条件校验一致） */
 export function conditionOperatorsForField(field: FormField | null | undefined): ConditionOperator[] {
   if (!field) return [];
-  return CONDITION_OPERATORS_BY_FIELD_TYPE[field.type] ?? [];
+  return operatorsForFieldType(field.type);
 }
 
 /** 进度节点状态文案 */

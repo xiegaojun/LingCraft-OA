@@ -243,13 +243,11 @@ export const useDesktopStore = defineStore('desktop', () => {
   }
 
   /**
-   * 打开菜单窗口：同一菜单单实例，已存在则聚焦（最小化时先恢复）。
-   * params 可选（如流程中心「重新提交」携带 recordId 打开表单菜单窗口到编辑模式）：
-   * 参数变化时递增刷新序号以重新挂载窗口内容。
+   * 打开或聚焦窗口（openMenu / openFormRuntime 共用）：
+   * 同一 menuId 单实例：已存在则取消最小化，params 存在时更新参数（recordId / permissionMenuId 变化递增刷新序号以重新挂载内容）并置顶；
+   * 否则按级联偏移创建新窗口并置顶。params 为 undefined 时不记录参数。
    */
-  function openMenu(menuId: number, params?: WindowParams): void {
-    const menu = menuById(menuId);
-    if (!menu) return;
+  function openWindow(menuId: number, params: WindowParams | undefined, baseX: number, baseY: number): void {
     const existing = windows.value.find((win) => win.menuId === menuId);
     if (existing) {
       existing.minimized = false;
@@ -270,8 +268,8 @@ export const useDesktopStore = defineStore('desktop', () => {
     const cascade = (windows.value.length % 6) * 28;
     const win: WindowState = {
       menuId,
-      x: 96 + cascade,
-      y: 40 + cascade,
+      x: baseX + cascade,
+      y: baseY + cascade,
       width: WINDOW_DEFAULT_WIDTH,
       height: WINDOW_DEFAULT_HEIGHT,
       maximized: false,
@@ -283,6 +281,17 @@ export const useDesktopStore = defineStore('desktop', () => {
     bringToFront(win);
     windows.value.push(win);
     persist();
+  }
+
+  /**
+   * 打开菜单窗口：同一菜单单实例，已存在则聚焦（最小化时先恢复）。
+   * params 可选（如流程中心「重新提交」携带 recordId 打开表单菜单窗口到编辑模式）：
+   * 参数变化时递增刷新序号以重新挂载窗口内容。
+   */
+  function openMenu(menuId: number, params?: WindowParams): void {
+    const menu = menuById(menuId);
+    if (!menu) return;
+    openWindow(menuId, params, 96, 40);
   }
 
   /** 聚焦窗口（置顶）：点击窗口、打开或任务栏切换时调用 */
@@ -313,37 +322,7 @@ export const useDesktopStore = defineStore('desktop', () => {
       isBuiltin: false,
     };
     virtualMenus.value[virtualId] = virtualMenu;
-    const existing = windows.value.find((win) => win.menuId === virtualId);
-    if (existing) {
-      existing.minimized = false;
-      const previous = existing.params ?? {};
-      const changed =
-        (previous.recordId ?? null) !== (params.recordId ?? null) ||
-        (previous.permissionMenuId ?? null) !== (params.permissionMenuId ?? null);
-      existing.params = { ...params };
-      if (changed) {
-        existing.reloadSeq += 1;
-      }
-      bringToFront(existing);
-      persist();
-      return;
-    }
-    const cascade = (windows.value.length % 6) * 28;
-    const win: WindowState = {
-      menuId: virtualId,
-      x: 120 + cascade,
-      y: 56 + cascade,
-      width: WINDOW_DEFAULT_WIDTH,
-      height: WINDOW_DEFAULT_HEIGHT,
-      maximized: false,
-      minimized: false,
-      zIndex: 0,
-      reloadSeq: 0,
-      params: { ...params },
-    };
-    bringToFront(win);
-    windows.value.push(win);
-    persist();
+    openWindow(virtualId, params, 120, 56);
   }
 
   /** 任务栏点击：最小化的窗口恢复显示并置顶；已显示的窗口仅置顶 */

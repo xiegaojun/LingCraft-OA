@@ -16,6 +16,7 @@ import type {
   ViewSearchItem,
   ViewSourceType,
 } from '@/types/api';
+import { FIELD_TYPE_LABELS } from '../form/form-schema';
 import {
   API_COLUMN_FORMATS,
   API_SEARCH_CONTROLS,
@@ -77,23 +78,6 @@ function emptyApiConfig(): ViewApiConfig {
     timeoutMs: DEFAULT_API_TIMEOUT_MS,
   };
 }
-
-const FIELD_TYPE_LABELS: Record<string, string> = {
-  input: '单行文本',
-  textarea: '多行文本',
-  number: '数字',
-  date: '日期',
-  datetime: '日期时间',
-  radio: '单选',
-  checkbox: '多选',
-  select: '下拉单选',
-  multiSelect: '下拉多选',
-  switch: '开关',
-  userSelect: '用户选择',
-  deptSelect: '部门选择',
-  relation: '关联表单',
-  serial: '流水号',
-};
 
 const isEditing = computed(() => Boolean(props.view));
 const isApi = computed(() => sourceType.value === 'api');
