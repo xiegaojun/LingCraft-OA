@@ -169,8 +169,8 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     expect(JSON.stringify(adminRes.body.data)).not.toContain('$2');
   });
 
-  test('无个人中心菜单权限的用户看不到该菜单且访问个人中心接口返回 403；未登录返回 401', async () => {
-    // 仅有「用户管理」菜单权限的用户：桌面看不到个人中心
+  test('个人中心菜单图标受菜单权限控制，但接口仅需登录且只能操作本人；未登录返回 401', async () => {
+    // 仅有「用户管理」菜单权限的用户：桌面看不到个人中心，但个人中心接口仅需登录即可读取本人资料
     const role = await createRole({ name: '用户管理员', menuIds: [userManageMenuId] });
     await createUser({ username: 'bob', name: '鲍勃', password: 'bob-pass-1', roleIds: [role.id] });
     const bobToken = (await loginAs(app, 'bob', 'bob-pass-1')).token;
@@ -178,15 +178,20 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     expect(bobMine.map((menu) => menu.code)).toEqual(['user-manage']);
     expect(bobMine.some((menu) => menu.code === 'profile')).toBe(false);
 
-    const denied = await getProfile(bobToken);
-    expect(denied.status).toBe(403);
-    expect(denied.body).toEqual({ code: 403, message: '无权限访问「个人中心」', data: null });
+    const bobProfile = await getProfile(bobToken);
+    expect(bobProfile.status).toBe(200);
+    expect(bobProfile.body.data).toMatchObject({ username: 'bob', name: '鲍勃', isSuperAdmin: false });
+    expect((await updateProfile(bobToken, { name: '鲍勃本人修改' })).status).toBe(200);
+    expect((await changePassword(bobToken, { oldPassword: 'bob-pass-1', newPassword: 'bob-pass-2' })).status).toBe(200);
+    await loginAs(app, 'bob', 'bob-pass-2');
 
-    // 未分配任何角色的普通用户：桌面无图标，接口 403
+    // 未分配任何角色的普通用户：桌面无图标，接口同样仅需登录可用（只能操作本人）
     await createUser({ username: 'carol', name: '卡罗尔', password: 'carol-pass-1' });
     const carolToken = (await loginAs(app, 'carol', 'carol-pass-1')).token;
     expect(await fetchMine(carolToken)).toEqual([]);
-    expect((await getProfile(carolToken)).status).toBe(403);
+    const carolProfile = await getProfile(carolToken);
+    expect(carolProfile.status).toBe(200);
+    expect(carolProfile.body.data).toMatchObject({ username: 'carol', name: '卡罗尔' });
 
     // 未登录访问个人中心接口返回 401
     const anon = await app.httpRequest().get('/api/profile');
@@ -287,11 +292,15 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
       email: 'alice@example.com',
     });
 
-    // 无个人中心菜单权限 → 403；未登录 → 401
+    // 个人中心接口仅需登录（菜单权限只控制桌面图标）：无个人中心菜单权限的用户也可修改本人资料，但改不到他人
     const role = await createRole({ name: '用户管理员', menuIds: [userManageMenuId] });
     await createUser({ username: 'bob', name: '鲍勃', password: 'bob-pass-1', roleIds: [role.id] });
     const bobToken = (await loginAs(app, 'bob', 'bob-pass-1')).token;
-    expect((await updateProfile(bobToken, { name: '越权改名' })).status).toBe(403);
+    const selfUpdate = await updateProfile(bobToken, { name: '鲍勃改自己', id: 1, userId: 1 });
+    expect(selfUpdate.status).toBe(200);
+    expect(selfUpdate.body.data).toMatchObject({ username: 'bob', name: '鲍勃改自己' });
+    const aliceAfter = await getProfile(token);
+    expect(aliceAfter.body.data).toMatchObject({ username: 'alice', name: '爱丽丝' });
     const anon = await app.httpRequest().put('/api/profile').send({ name: '匿名' });
     expect(anon.status).toBe(401);
   });
@@ -409,7 +418,7 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     expect(after.body.data).toMatchObject({ username: 'alice' });
   });
 
-  test('改密接口只作用于当前令牌用户：传入他人标识/账号被忽略，不能改他人密码；无权限 403；未登录 401', async () => {
+  test('改密接口只作用于当前令牌用户：传入他人标识/账号被忽略，不能改他人密码；仅需登录；未登录 401', async () => {
     const { role, token } = await seedAlice();
     const bob = await createUser({ username: 'bob', name: '鲍勃', password: 'bob-pass-1', roleIds: [role.id] });
 
@@ -443,14 +452,20 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     expect(byPath.status).toBe(404);
     await loginAs(app, 'bob', 'bob-pass-1');
 
-    // 无个人中心菜单权限 → 403；未登录 → 401
+    // 个人中心接口仅需登录：无个人中心菜单权限的用户也可修改本人密码（不能改他人）
     const noPermRole = await createRole({ name: '用户管理员', menuIds: [userManageMenuId] });
     await createUser({ username: 'carol', name: '卡罗尔', password: 'carol-pass-1', roleIds: [noPermRole.id] });
     const carolToken = (await loginAs(app, 'carol', 'carol-pass-1')).token;
-    const denied = await changePassword(carolToken, { oldPassword: 'carol-pass-1', newPassword: 'carol-pass-2' });
-    expect(denied.status).toBe(403);
-    expect(denied.body).toEqual({ code: 403, message: '无权限访问「个人中心」', data: null });
-    await loginAs(app, 'carol', 'carol-pass-1');
+    const selfChange = await changePassword(carolToken, {
+      oldPassword: 'carol-pass-1',
+      newPassword: 'carol-pass-2',
+      id: bob.id,
+      userId: bob.id,
+    });
+    expect(selfChange.status).toBe(200);
+    await loginAs(app, 'carol', 'carol-pass-2');
+    // bob 的密码未被 carol 的改密请求影响
+    await loginAs(app, 'bob', 'bob-pass-1');
     const anon = await app.httpRequest().put('/api/profile/password').send({ oldPassword: 'x', newPassword: 'y' });
     expect(anon.status).toBe(401);
   });
