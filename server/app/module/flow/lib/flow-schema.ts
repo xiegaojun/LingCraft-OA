@@ -9,10 +9,11 @@ import { normalizeFieldValue, type FormField } from '../../form/lib/schema.ts';
  *   开始、审批与抄送节点各有且仅有一条出线；条件分支节点有多条出线（至少一条带条件的出线 + 恰好一条默认分支）；
  * - 连线：普通连线只有起止节点；条件分支节点的出线可携带结构化条件（condition：字段 + 运算符 + 值，AND/OR 分组），
  *   无条件的出线即默认分支；条件求值不命中任何条件出线时走默认分支；
- * - 审批人配置为可辨识联合类型（ApproverConfig）：指定成员 users / 指定角色 role /
+ * - 审批人配置为可辨识联合类型（ApproverConfig）：指定成员 user / 指定角色 role /
  *   发起人部门负责人 deptLeader / 发起人自选 initiatorSelect（后三者在提交时解析为具体用户）；
- * - 审批节点多人审批方式 multiMode：any 或签（任一同意即通过并取消其余待办）/ all 会签（全部同意才通过，默认）；
- * - 抄送节点（#16）：recipients 为可辨识联合类型（指定成员 users / 指定角色 role），流程到达抄送节点时为
+ * - 审批节点多人审批方式 multiMode：or 或签（任一同意即通过并取消其余待办，默认）/ and 会签（全部同意才通过）；
+ *   兼容旧版输入别名 any → or、all → and 与审批人类型别名 users → user（旧定义规范化后统一为规范值）；
+ * - 抄送节点（#16）：recipients 为可辨识联合类型（指定成员 user / 指定角色 role），流程到达抄送节点时为
  *   收件人生成抄送记录并自动继续流转（不阻塞）；角色在提交时解析为该角色下所有启用用户。
  * 退回线（边上的 return 类型）在 #15 扩展。
  */
@@ -36,16 +37,16 @@ export interface FlowCondition {
   rules: FlowConditionRule[];
 }
 
-export const APPROVER_TYPES = ['users', 'role', 'deptLeader', 'initiatorSelect'] as const;
+export const APPROVER_TYPES = ['user', 'role', 'deptLeader', 'initiatorSelect'] as const;
 export type ApproverType = (typeof APPROVER_TYPES)[number];
 
-/** 多人审批方式：any = 或签（任一审批人同意即通过）；all = 会签（全部审批人同意才通过，默认） */
-export const MULTI_MODES = ['any', 'all'] as const;
+/** 多人审批方式：or = 或签（任一审批人同意即通过，默认）；and = 会签（全部审批人同意才通过） */
+export const MULTI_MODES = ['or', 'and'] as const;
 export type MultiMode = (typeof MULTI_MODES)[number];
 
 /** 审批人配置（可辨识联合：指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选） */
 export type ApproverConfig =
-  | { type: 'users'; userIds: number[] }
+  | { type: 'user'; userIds: number[] }
   | { type: 'role'; roleIds: number[] }
   | { type: 'deptLeader' }
   | { type: 'initiatorSelect' };
@@ -64,21 +65,21 @@ export interface FlowStartNode extends FlowNodeBase {
 
 /** 抄送人配置（可辨识联合：指定成员 / 指定角色） */
 export type CcConfig =
-  | { type: 'users'; userIds: number[] }
+  | { type: 'user'; userIds: number[] }
   | { type: 'role'; roleIds: number[] };
 
 /** 抄送节点：流程到达时为抄送人（角色按启用用户解析）生成抄送记录并自动继续流转（不阻塞） */
 export interface FlowCcNode extends FlowNodeBase {
   type: 'cc';
-  /** 抄送人配置（提交时解析后的实例快照为 users 类型） */
+  /** 抄送人配置（提交时解析后的实例快照为 user 类型） */
   recipients: CcConfig;
 }
 
 export interface FlowApprovalNode extends FlowNodeBase {
   type: 'approval';
-  /** 审批人配置（审批人解析后的实例快照为 users 类型） */
+  /** 审批人配置（审批人解析后的实例快照为 user 类型） */
   approver: ApproverConfig;
-  /** 多人审批方式：any 或签 / all 会签（默认 all） */
+  /** 多人审批方式：or 或签（默认）/ and 会签 */
   multiMode: MultiMode;
 }
 
@@ -149,7 +150,7 @@ function positiveIntList(raw: unknown, prefix: string, label: string): number[] 
   return ids;
 }
 
-/** 审批人配置规范化：指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选 */
+/** 审批人配置规范化：指定成员（user；兼容旧版 users）/ 指定角色 / 发起人部门负责人 / 发起人自选 */
 function normalizeApprover(raw: unknown, nodeName: string): ApproverConfig {
   const prefix = `审批节点「${nodeName}」`;
   if (!isPlainObject(raw)) {
@@ -157,8 +158,9 @@ function normalizeApprover(raw: unknown, nodeName: string): ApproverConfig {
   }
   const type = raw.type;
   switch (type) {
+    case 'user':
     case 'users':
-      return { type: 'users', userIds: positiveIntList(raw.userIds, prefix, '审批人') };
+      return { type: 'user', userIds: positiveIntList(raw.userIds, prefix, '审批人') };
     case 'role':
       return { type: 'role', roleIds: positiveIntList(raw.roleIds, prefix, '审批角色') };
     case 'deptLeader':
@@ -170,7 +172,7 @@ function normalizeApprover(raw: unknown, nodeName: string): ApproverConfig {
   }
 }
 
-/** 抄送人配置规范化：指定成员 / 指定角色 */
+/** 抄送人配置规范化：指定成员（user；兼容旧版 users）/ 指定角色 */
 function normalizeCcRecipients(raw: unknown, nodeName: string): CcConfig {
   const prefix = `抄送节点「${nodeName}」`;
   if (!isPlainObject(raw)) {
@@ -178,8 +180,9 @@ function normalizeCcRecipients(raw: unknown, nodeName: string): CcConfig {
   }
   const type = raw.type;
   switch (type) {
+    case 'user':
     case 'users':
-      return { type: 'users', userIds: positiveIntList(raw.userIds, prefix, '抄送人') };
+      return { type: 'user', userIds: positiveIntList(raw.userIds, prefix, '抄送人') };
     case 'role':
       return { type: 'role', roleIds: positiveIntList(raw.roleIds, prefix, '抄送角色') };
     default:
@@ -187,12 +190,19 @@ function normalizeCcRecipients(raw: unknown, nodeName: string): CcConfig {
   }
 }
 
+/**
+ * 多人审批方式规范化：缺省为 or（或签，默认）；
+ * 兼容旧版别名 any → or、all → and，规范值统一为 or / and。
+ */
 function normalizeMultiMode(raw: unknown, nodeName: string): MultiMode {
   if (raw === undefined || raw === null || raw === '') {
-    return 'all';
+    return 'or';
   }
-  if (raw === 'any' || raw === 'all') {
-    return raw;
+  if (raw === 'or' || raw === 'any') {
+    return 'or';
+  }
+  if (raw === 'and' || raw === 'all') {
+    return 'and';
   }
   throw new ApiError(400, `审批节点「${nodeName}」的多人审批方式不合法：${String(raw)}`);
 }
@@ -385,7 +395,7 @@ function normalizeEdges(raw: unknown): RawFlowEdge[] {
 /**
  * 规范化并校验流程定义（纯结构校验 + 可选表单字段校验，不查库）：
  * - 节点：ID 唯一、类型合法（start/approval/cc/condition/end）、名称必填、坐标合法；
- *   审批节点含审批人配置与多人审批方式（缺省 all 会签）；抄送节点含抄送人配置（指定成员 / 指定角色）；
+ *   审批节点含审批人配置与多人审批方式（缺省 or 或签）；抄送节点含抄送人配置（指定成员 / 指定角色）；
  * - 连线：ID 唯一、起止节点存在、不得自环/重复；仅条件分支节点的出线可携带结构化条件；
  * - 图：开始/结束各 1 个，至少 1 个审批节点；开始、审批与抄送节点各有且仅有一条出线，结束节点无出线；
  *   条件分支节点至少 1 条带条件的出线 + 恰好 1 条默认分支（无条件的出线）；
@@ -787,14 +797,31 @@ export function orderedNodes(definition: FlowDefinition): FlowNode[] {
   return result;
 }
 
-/** 审批节点上的指定成员审批人 id 列表（审批人解析后的快照审批节点为 users 类型） */
-export function approverUserIdsOf(node: FlowApprovalNode): number[] {
-  return node.approver.type === 'users' ? [...node.approver.userIds] : [];
+/**
+ * 审批节点多人审批方式的运行时求值：从已保存定义 / 实例快照读取，
+ * 兼容旧版别名 any（或签）/ all（会签）与缺省值（or 或签）。
+ */
+export function multiModeOf(node: FlowApprovalNode): MultiMode {
+  const raw = (node as { multiMode?: unknown }).multiMode;
+  return raw === 'and' || raw === 'all' ? 'and' : 'or';
 }
 
-/** 抄送节点上的指定成员抄送人 id 列表（解析后的快照抄送节点为 users 类型） */
+/** 审批节点上的指定成员审批人 id 列表（审批人解析后的快照审批节点为 user 类型；兼容旧版 users 快照） */
+export function approverUserIdsOf(node: FlowApprovalNode): number[] {
+  const approver = node.approver as { type?: string; userIds?: number[] };
+  if (approver.type !== 'user' && approver.type !== 'users') {
+    return [];
+  }
+  return Array.isArray(approver.userIds) ? [...approver.userIds] : [];
+}
+
+/** 抄送节点上的指定成员抄送人 id 列表（解析后的快照抄送节点为 user 类型；兼容旧版 users 快照） */
 export function ccRecipientUserIdsOf(node: FlowCcNode): number[] {
-  return node.recipients.type === 'users' ? [...node.recipients.userIds] : [];
+  const recipients = node.recipients as { type?: string; userIds?: number[] };
+  if (recipients.type !== 'user' && recipients.type !== 'users') {
+    return [];
+  }
+  return Array.isArray(recipients.userIds) ? [...recipients.userIds] : [];
 }
 
 export { isPlainObject };

@@ -57,7 +57,7 @@ describe('多人审批方式：或签 / 会签（Seam A）', () => {
     const flow = await fx.createFlow({
       name: '多人审批',
       formId: form.id,
-      definition: approverDefinition({ type: 'users', userIds: [approver1.id, approver2.id] }, { multiMode }),
+      definition: approverDefinition({ type: 'user', userIds: [approver1.id, approver2.id] }, { multiMode }),
     });
     const formMenu = await fx.createFormMenu(form.id);
     const submitButton = await fx.defaultButton(formMenu.id, 'submit');
@@ -89,13 +89,13 @@ describe('多人审批方式：或签 / 会签（Seam A）', () => {
     };
   }
 
-  test('或签：任一审批人同意即通过节点，其余待办被取消；详情展示任务处理状态与或签标记', async () => {
-    const ctx = await setupTwoApprovers('any');
-    // 流程定义保存 multiMode = any
+  test('或签（or，缺省默认）：任一审批人同意即通过节点，其余待办被取消；详情展示任务处理状态与或签标记', async () => {
+    const ctx = await setupTwoApprovers();
+    // 省略 multiMode 时规范化为 or（或签，默认）
     const savedFlow = (await fx.get(`/api/flows/${ctx.flow.id}`)).body.data as {
       definition: { nodes: Array<{ id: string; multiMode?: string }> };
     };
-    expect(savedFlow.definition.nodes.find((node) => node.id === 'approve_1')?.multiMode).toBe('any');
+    expect(savedFlow.definition.nodes.find((node) => node.id === 'approve_1')?.multiMode).toBe('or');
     expect(await fx.taskIdsFor(ctx.instance.id)).toHaveLength(2);
 
     // 审批人一同意 → 节点立即通过（单节点流程到达结束），实例与记录 approved
@@ -119,7 +119,7 @@ describe('多人审批方式：或签 / 会签（Seam A）', () => {
     const detail = detailRes.body.data as DetailBody;
     expect(detail.progress).toEqual([
       { nodeId: 'start', nodeName: '开始', nodeType: 'start', status: 'done', multiMode: null },
-      { nodeId: 'approve_1', nodeName: '部门审批', nodeType: 'approval', status: 'done', multiMode: 'any' },
+      { nodeId: 'approve_1', nodeName: '部门审批', nodeType: 'approval', status: 'done', multiMode: 'or' },
       { nodeId: 'end', nodeName: '结束', nodeType: 'end', status: 'done', multiMode: null },
     ]);
     expect(detail.tasks).toHaveLength(2);
@@ -147,12 +147,12 @@ describe('多人审批方式：或签 / 会签（Seam A）', () => {
     expect(detail.history[0]).toMatchObject({ operatorId: ctx.approver1.id, action: 'approve', comment: '或签同意' });
   });
 
-  test('会签（默认）：全部审批人同意才通过；详情展示各位审批人任务状态与会签标记', async () => {
-    const ctx = await setupTwoApprovers();
+  test('会签（and）：全部审批人同意才通过；详情展示各位审批人任务状态与会签标记', async () => {
+    const ctx = await setupTwoApprovers('and');
     const savedFlow = (await fx.get(`/api/flows/${ctx.flow.id}`)).body.data as {
       definition: { nodes: Array<{ id: string; multiMode?: string }> };
     };
-    expect(savedFlow.definition.nodes.find((node) => node.id === 'approve_1')?.multiMode).toBe('all');
+    expect(savedFlow.definition.nodes.find((node) => node.id === 'approve_1')?.multiMode).toBe('and');
 
     // 审批人一同意 → 仍在部门审批节点，审批人二仍有待办
     const first = await fx.approve(ctx.taskId1, { token: ctx.approver1Token, comment: '会签一' });
@@ -165,7 +165,7 @@ describe('多人审批方式：或签 / 会签（Seam A）', () => {
 
     const midDetail = (await fx.flowCenterGet(`/instances/${ctx.instance.id}`, ctx.applicant.token)).body
       .data as DetailBody;
-    expect(midDetail.progress[1]).toMatchObject({ nodeId: 'approve_1', status: 'current', multiMode: 'all' });
+    expect(midDetail.progress[1]).toMatchObject({ nodeId: 'approve_1', status: 'current', multiMode: 'and' });
     const midTask1 = midDetail.tasks.find((item) => item.assigneeId === ctx.approver1.id)!;
     const midTask2 = midDetail.tasks.find((item) => item.assigneeId === ctx.approver2.id)!;
     expect(midTask1).toMatchObject({ status: 'approved', comment: '会签一' });

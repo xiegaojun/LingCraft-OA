@@ -340,23 +340,23 @@ export interface ViewOption {
 /** 流程节点类型：开始 / 审批 / 抄送 / 条件分支 / 结束 */
 export type FlowNodeType = 'start' | 'approval' | 'cc' | 'condition' | 'end';
 
-/** 抄送人配置（可辨识联合）：指定成员（users）/ 指定角色（role，该角色下所有启用用户） */
+/** 抄送人配置（可辨识联合）：指定成员（user）/ 指定角色（role，该角色下所有启用用户） */
 export type CcConfig =
-  | { type: 'users'; userIds: number[] }
+  | { type: 'user'; userIds: number[] }
   | { type: 'role'; roleIds: number[] };
 
 /**
- * 审批人配置（可辨识联合）：指定成员（users）/ 指定角色（role，该角色下所有启用用户）/
+ * 审批人配置（可辨识联合）：指定成员（user）/ 指定角色（role，该角色下所有启用用户）/
  * 发起人部门负责人（deptLeader）/ 发起人自选（initiatorSelect，提交时选人）。
  */
 export type ApproverConfig =
-  | { type: 'users'; userIds: number[] }
+  | { type: 'user'; userIds: number[] }
   | { type: 'role'; roleIds: number[] }
   | { type: 'deptLeader' }
   | { type: 'initiatorSelect' };
 
-/** 多人审批方式：any 或签（任一同意即通过）/ all 会签（全部同意才通过，默认） */
-export type MultiMode = 'any' | 'all';
+/** 多人审批方式：or 或签（任一同意即通过，默认）/ and 会签（全部同意才通过） */
+export type MultiMode = 'or' | 'and';
 
 /** 条件逻辑分组：and 全部命中 / or 任一命中 */
 export type ConditionLogic = 'and' | 'or';
@@ -385,7 +385,7 @@ export interface FlowNode {
   y: number;
   /** 审批节点专属：审批人配置 */
   approver?: ApproverConfig;
-  /** 审批节点专属：多人审批方式（缺省 all 会签） */
+  /** 审批节点专属：多人审批方式（缺省 or 或签） */
   multiMode?: MultiMode;
   /** 抄送节点专属：抄送人配置 */
   recipients?: CcConfig;

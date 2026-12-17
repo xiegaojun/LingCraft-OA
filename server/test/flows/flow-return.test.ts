@@ -350,9 +350,9 @@ describe('退回线：保存校验（Seam A）', () => {
       version: 1,
       nodes: [
         { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
-        { id: 'app1', type: 'approval', name: '部门审批', x: 320, y: 160, approver: { type: 'users', userIds: [u1.id] } },
+        { id: 'app1', type: 'approval', name: '部门审批', x: 320, y: 160, approver: { type: 'user', userIds: [u1.id] } },
         { id: 'cond', type: 'condition', name: '条件分支', x: 540, y: 160 },
-        { id: 'app2', type: 'approval', name: '总监审批', x: 760, y: 160, approver: { type: 'users', userIds: [u2.id] } },
+        { id: 'app2', type: 'approval', name: '总监审批', x: 760, y: 160, approver: { type: 'user', userIds: [u2.id] } },
         { id: 'end', type: 'end', name: '结束', x: 980, y: 160 },
       ],
       edges: [
@@ -392,8 +392,8 @@ describe('退回线：保存校验（Seam A）', () => {
       version: 1,
       nodes: [
         { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
-        { id: 'approve_1', type: 'approval', name: '部门审批', x: 320, y: 160, approver: { type: 'users', userIds: [u1.id] } },
-        { id: 'approve_2', type: 'approval', name: '总监审批', x: 540, y: 160, approver: { type: 'users', userIds: [u2.id] } },
+        { id: 'approve_1', type: 'approval', name: '部门审批', x: 320, y: 160, approver: { type: 'user', userIds: [u1.id] } },
+        { id: 'approve_2', type: 'approval', name: '总监审批', x: 540, y: 160, approver: { type: 'user', userIds: [u2.id] } },
         { id: 'end', type: 'end', name: '结束', x: 760, y: 160 },
       ],
       edges: [

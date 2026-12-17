@@ -59,7 +59,7 @@ describe('审批人类型：角色 / 部门负责人 / 发起人自选（Seam A�
     await fx.createFlow({
       name: '角色审批',
       formId: form.id,
-      definition: approverDefinition({ type: 'role', roleIds: [role.id] }),
+      definition: approverDefinition({ type: 'role', roleIds: [role.id] }, { multiMode: 'and' }),
     });
     const record = await fx.createRecord(form.id, { reason: '年假', days: 3 });
     const submitted = await fx.submit(form.id, record.id);

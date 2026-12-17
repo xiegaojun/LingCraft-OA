@@ -356,8 +356,8 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     // 进度：全部节点已完成
     expect(detail.progress).toEqual([
       { nodeId: 'start', nodeName: '开始', nodeType: 'start', status: 'done', multiMode: null },
-      { nodeId: 'approve_1', nodeName: '部门审批', nodeType: 'approval', status: 'done', multiMode: 'all' },
-      { nodeId: 'approve_2', nodeName: '总监审批', nodeType: 'approval', status: 'done', multiMode: 'all' },
+      { nodeId: 'approve_1', nodeName: '部门审批', nodeType: 'approval', status: 'done', multiMode: 'or' },
+      { nodeId: 'approve_2', nodeName: '总监审批', nodeType: 'approval', status: 'done', multiMode: 'or' },
       { nodeId: 'end', nodeName: '结束', nodeType: 'end', status: 'done', multiMode: null },
     ]);
     // 审批历史：节点、操作人、动作、意见、时间
@@ -438,11 +438,13 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     expect((await fx.approve(task1, { token: noCenter.token })).status).toBe(403);
   });
 
-  test('指定多名审批人（会签）：每位审批人都有待办，全部同意后节点才流转', async () => {
+  test('指定多名审批人（会签 and）：每位审批人都有待办，全部同意后节点才流转', async () => {
     const form = await fx.createForm();
     const approver1 = await fx.createUser('approver1');
     const approver2 = await fx.createUser('approver2');
-    await fx.createFlow({ name: '多人审批', formId: form.id, definition: singleApprovalDefinition([approver1.id, approver2.id]) });
+    const definition = singleApprovalDefinition([approver1.id, approver2.id]);
+    definition.nodes[1].multiMode = 'and';
+    await fx.createFlow({ name: '多人审批', formId: form.id, definition });
     const formMenu = await fx.createFormMenu(form.id);
     const submitButton = await fx.defaultButton(formMenu.id, 'submit');
     const applicant = await fx.createUserWithAccess('applicant', {
@@ -521,8 +523,8 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     const detail = (await fx.flowCenterGet(`/instances/${instance.id}`)).body.data;
     expect(detail.progress).toEqual([
       { nodeId: 'start', nodeName: '开始', nodeType: 'start', status: 'done', multiMode: null },
-      { nodeId: 'approve_1', nodeName: '部门审批', nodeType: 'approval', status: 'current', multiMode: 'all' },
-      { nodeId: 'approve_2', nodeName: '总监审批', nodeType: 'approval', status: 'pending', multiMode: 'all' },
+      { nodeId: 'approve_1', nodeName: '部门审批', nodeType: 'approval', status: 'current', multiMode: 'or' },
+      { nodeId: 'approve_2', nodeName: '总监审批', nodeType: 'approval', status: 'pending', multiMode: 'or' },
       { nodeId: 'end', nodeName: '结束', nodeType: 'end', status: 'pending', multiMode: null },
     ]);
     expect(detail.history).toEqual([]);

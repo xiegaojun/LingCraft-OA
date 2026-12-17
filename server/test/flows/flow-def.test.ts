@@ -10,6 +10,7 @@ interface FlowNodeBody {
   x: number;
   y: number;
   approver?: { type: string; userIds?: number[] };
+  multiMode?: string;
 }
 
 interface FlowEdgeBody {
@@ -85,7 +86,7 @@ function linearDefinition(approverUserIds: number[], overrides: { name?: string 
         name: overrides.name ?? '部门审批',
         x: 320,
         y: 160,
-        approver: { type: 'users', userIds: approverUserIds },
+        approver: { type: 'user', userIds: approverUserIds },
       },
       { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
     ],
@@ -182,7 +183,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       ['end', 'end', '结束'],
     ]);
     // 审批人去重
-    expect(flow.definition.nodes[1].approver).toEqual({ type: 'users', userIds: [approverId] });
+    expect(flow.definition.nodes[1].approver).toEqual({ type: 'user', userIds: [approverId] });
     expect(flow.definition.edges).toEqual([
       { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
       { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
@@ -195,7 +196,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       definition: {
         nodes: [
           { id: 's', type: 'start', name: '开始', extra: 'ignored' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] }, foo: 1 },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] }, foo: 1 },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -317,7 +318,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         nodes: [
           { id: 's1', type: 'start', name: '开始' },
           { id: 's2', type: 'start', name: '开始2' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -332,7 +333,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e1', type: 'end', name: '结束1' },
           { id: 'e2', type: 'end', name: '结束2' },
         ],
@@ -363,7 +364,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -377,7 +378,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 's', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 's', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -391,7 +392,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] }, x: 'left' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] }, x: 'left' },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -433,7 +434,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -490,7 +491,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [999999] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [999999] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -501,7 +502,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       '审批人不存在或已停用',
     );
 
-    // 多人审批方式：仅 any（或签）/ all（会签），缺省为 all
+    // 多人审批方式：仅 or（或签）/ and（会签），缺省为 or；兼容旧版别名 any / all
     await expectInvalid(
       {
         nodes: [
@@ -510,7 +511,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
             id: 'a',
             type: 'approval',
             name: '审批',
-            approver: { type: 'users', userIds: [approverId] },
+            approver: { type: 'user', userIds: [approverId] },
             multiMode: 'first',
           },
           { id: 'e', type: 'end', name: '结束' },
@@ -522,6 +523,27 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       },
       '多人审批方式不合法：first',
     );
+    // 规范命名：省略 multiMode 默认 or（或签）；or/and 原样保存；旧版别名 users/any/all 规范化为 user/or/and
+    const canonicalDef = linearDefinition([approverId]);
+    const defaultModeFlow = await createFlow({ name: '缺省或签', formId: form.id, definition: canonicalDef });
+    expect(defaultModeFlow.status).toBe(200);
+    expect((defaultModeFlow.body.data as FlowItemBody).definition.nodes[1].multiMode).toBe('or');
+    for (const [inputMode, expectedMode] of [
+      ['or', 'or'],
+      ['any', 'or'],
+      ['and', 'and'],
+      ['all', 'and'],
+    ] as const) {
+      const legacyDef = linearDefinition([approverId]);
+      const legacyNode = legacyDef.nodes[1] as Record<string, unknown>;
+      legacyNode.multiMode = inputMode;
+      legacyNode.approver = { type: 'users', userIds: [approverId] };
+      const savedRes = await createFlow({ name: `方式-${inputMode}`, formId: form.id, definition: legacyDef });
+      expect(savedRes.status).toBe(200);
+      const savedNode = (savedRes.body.data as FlowItemBody).definition.nodes[1];
+      expect(savedNode.approver).toEqual({ type: 'user', userIds: [approverId] });
+      expect(savedNode.multiMode).toBe(expectedMode);
+    }
     // 发起人部门负责人 / 发起人自选：保存时不需额外配置
     for (const approver of [{ type: 'deptLeader' }, { type: 'initiatorSelect' }]) {
       const savedRes = await createFlow({
@@ -551,7 +573,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -565,7 +587,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -580,7 +602,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -595,7 +617,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -610,7 +632,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -625,7 +647,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -642,8 +664,8 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a1', type: 'approval', name: '审批1', approver: { type: 'users', userIds: [approverId] } },
-          { id: 'a2', type: 'approval', name: '审批2', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a1', type: 'approval', name: '审批1', approver: { type: 'user', userIds: [approverId] } },
+          { id: 'a2', type: 'approval', name: '审批2', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -660,8 +682,8 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
-          { id: 'orphan', type: 'approval', name: '孤立审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
+          { id: 'orphan', type: 'approval', name: '孤立审批', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -678,8 +700,8 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a1', type: 'approval', name: '审批1', approver: { type: 'users', userIds: [approverId] } },
-          { id: 'a2', type: 'approval', name: '审批2', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a1', type: 'approval', name: '审批1', approver: { type: 'user', userIds: [approverId] } },
+          { id: 'a2', type: 'approval', name: '审批2', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [

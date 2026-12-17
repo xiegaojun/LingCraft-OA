@@ -129,11 +129,13 @@ export function flowNodeTypeLabel(type: string): string {
   }
 }
 
-/** 多人审批方式文案：any 或签 / all 会签 */
+/** 多人审批方式文案：or 或签 / and 会签（兼容旧版别名 any / all） */
 export function flowMultiModeLabel(mode: string | null | undefined): string {
   switch (mode) {
+    case 'or':
     case 'any':
       return '或签';
+    case 'and':
     case 'all':
       return '会签';
     default:

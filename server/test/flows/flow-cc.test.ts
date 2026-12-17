@@ -25,7 +25,7 @@ function approvalThenCcDefinition(
         name: '部门审批',
         x: 300,
         y: 160,
-        approver: { type: 'users', userIds: [approverId] },
+        approver: { type: 'user', userIds: [approverId] },
       },
       { id: 'cc_1', type: 'cc', name: '抄送', x: 500, y: 160, recipients: recipients as never },
       { id: 'end', type: 'end', name: '结束', x: 700, y: 160 },
@@ -50,7 +50,7 @@ function baseDefinition(approverId: number): FlowDefinitionBody {
         name: '部门审批',
         x: 300,
         y: 160,
-        approver: { type: 'users', userIds: [approverId] },
+        approver: { type: 'user', userIds: [approverId] },
       },
       { id: 'end', type: 'end', name: '结束', x: 500, y: 160 },
     ],
@@ -90,11 +90,11 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
       const usersFlow = await fx.createFlow({
         name: '成员抄送',
         formId: form.id,
-        definition: approvalThenCcDefinition(u1.id, { type: 'users', userIds: [u1.id, u2.id, u1.id] }),
+        definition: approvalThenCcDefinition(u1.id, { type: 'user', userIds: [u1.id, u2.id, u1.id] }),
       });
       const ccNode = usersFlow.definition.nodes.find((node) => node.type === 'cc');
       expect(ccNode).toBeDefined();
-      expect(ccNode?.recipients).toEqual({ type: 'users', userIds: [u1.id, u2.id] });
+      expect(ccNode?.recipients).toEqual({ type: 'user', userIds: [u1.id, u2.id] });
       // 未知字段被忽略
       expect(Object.keys(ccNode ?? {}).sort()).toEqual(['id', 'name', 'recipients', 'type', 'x', 'y']);
 
@@ -123,10 +123,10 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
             name: '部门审批',
             x: 280,
             y: 160,
-            approver: { type: 'users', userIds: [approver.id] },
+            approver: { type: 'user', userIds: [approver.id] },
           },
           { id: 'cond_1', type: 'condition', name: '天数判断', x: 460, y: 160 },
-          { id: 'cc_1', type: 'cc', name: '抄送备案', x: 640, y: 80, recipients: { type: 'users', userIds: [ccUser.id] } },
+          { id: 'cc_1', type: 'cc', name: '抄送备案', x: 640, y: 80, recipients: { type: 'user', userIds: [ccUser.id] } },
           { id: 'end', type: 'end', name: '结束', x: 820, y: 160 },
         ],
         edges: [
@@ -161,32 +161,32 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
       }
 
       // 缺少抄送人配置 / 类型不合法 / 空列表
-      const missing = approvalThenCcDefinition(approver.id, { type: 'users', userIds: [enabled.id] });
+      const missing = approvalThenCcDefinition(approver.id, { type: 'user', userIds: [enabled.id] });
       delete (missing.nodes[2] as { recipients?: unknown }).recipients;
       await expectReject(missing, '缺少抄送人配置');
       await expectReject(approvalThenCcDefinition(approver.id, { type: 'deptLeader' }), '抄送人类型不合法');
-      await expectReject(approvalThenCcDefinition(approver.id, { type: 'users', userIds: [] }), '抄送人不能为空');
+      await expectReject(approvalThenCcDefinition(approver.id, { type: 'user', userIds: [] }), '抄送人不能为空');
       await expectReject(approvalThenCcDefinition(approver.id, { type: 'role', roleIds: [] }), '抄送角色不能为空');
-      await expectReject(approvalThenCcDefinition(approver.id, { type: 'users', userIds: ['x'] }), 'ID 不合法');
+      await expectReject(approvalThenCcDefinition(approver.id, { type: 'user', userIds: ['x'] }), 'ID 不合法');
 
       // 指定成员不存在/已停用；指定角色不存在
-      await expectReject(approvalThenCcDefinition(approver.id, { type: 'users', userIds: [999999] }), '抄送人不存在或已停用');
-      await expectReject(approvalThenCcDefinition(approver.id, { type: 'users', userIds: [disabled.id] }), '抄送人不存在或已停用');
+      await expectReject(approvalThenCcDefinition(approver.id, { type: 'user', userIds: [999999] }), '抄送人不存在或已停用');
+      await expectReject(approvalThenCcDefinition(approver.id, { type: 'user', userIds: [disabled.id] }), '抄送人不存在或已停用');
       await expectReject(approvalThenCcDefinition(approver.id, { type: 'role', roleIds: [999999] }), '角色不存在');
 
       // 抄送节点无出线 / 多条出线
-      const noOut = approvalThenCcDefinition(approver.id, { type: 'users', userIds: [enabled.id] });
+      const noOut = approvalThenCcDefinition(approver.id, { type: 'user', userIds: [enabled.id] });
       noOut.edges = noOut.edges.filter((edge) => edge.sourceNodeId !== 'cc_1');
       await expectReject(noOut, '抄送节点「抄送」必须有且仅有一条出线');
 
-      const twoOut = approvalThenCcDefinition(approver.id, { type: 'users', userIds: [enabled.id] });
+      const twoOut = approvalThenCcDefinition(approver.id, { type: 'user', userIds: [enabled.id] });
       twoOut.nodes.push({
         id: 'approve_2',
         type: 'approval',
         name: '总监审批',
         x: 700,
         y: 300,
-        approver: { type: 'users', userIds: [approver.id] },
+        approver: { type: 'user', userIds: [approver.id] },
       });
       twoOut.edges.push({ id: 'e4', sourceNodeId: 'cc_1', targetNodeId: 'approve_2' });
       twoOut.edges.push({ id: 'e5', sourceNodeId: 'approve_2', targetNodeId: 'end' });
@@ -200,7 +200,7 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
           { id: 'cc_orpha', type: 'cc', name: '孤立抄送', x: 400, y: 320, recipients: { type: 'role', roleIds: [] } },
         ],
       };
-      unreachable.nodes[3].recipients = { type: 'users', userIds: [enabled.id] };
+      unreachable.nodes[3].recipients = { type: 'user', userIds: [enabled.id] };
       unreachable.edges = [
         ...baseDefinition(approver.id).edges,
         { id: 'e_orpha', sourceNodeId: 'cc_orpha', targetNodeId: 'end' },
@@ -208,14 +208,14 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
       await expectReject(unreachable, '不可达');
 
       // 退回线不能指向抄送节点，也不能从抄送节点出发
-      const returnToCc = approvalThenCcDefinition(approver.id, { type: 'users', userIds: [enabled.id] });
+      const returnToCc = approvalThenCcDefinition(approver.id, { type: 'user', userIds: [enabled.id] });
       returnToCc.nodes.push({
         id: 'approve_2',
         type: 'approval',
         name: '总监审批',
         x: 650,
         y: 160,
-        approver: { type: 'users', userIds: [approver.id] },
+        approver: { type: 'user', userIds: [approver.id] },
       });
       returnToCc.edges = [
         { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
@@ -226,12 +226,12 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
       ];
       await expectReject(returnToCc, '目标只能是更早的审批节点或开始节点');
 
-      const returnFromCc = approvalThenCcDefinition(approver.id, { type: 'users', userIds: [enabled.id] });
+      const returnFromCc = approvalThenCcDefinition(approver.id, { type: 'user', userIds: [enabled.id] });
       returnFromCc.edges.push({ id: 'r2', sourceNodeId: 'cc_1', targetNodeId: 'approve_1', type: 'return' });
       await expectReject(returnFromCc, '只能从审批节点出发');
 
       // 抄送节点出线不能带条件
-      const conditionOut = approvalThenCcDefinition(approver.id, { type: 'users', userIds: [enabled.id] });
+      const conditionOut = approvalThenCcDefinition(approver.id, { type: 'user', userIds: [enabled.id] });
       conditionOut.edges[2].condition = { logic: 'and', rules: [{ field: 'days', operator: 'gte', value: 1 }] };
       await expectReject(conditionOut, '仅条件分支节点的出线可以配置条件');
     });
@@ -258,7 +258,7 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
       await fx.createFlow({
         name: '审批后抄送',
         formId: form.id,
-        definition: approvalThenCcDefinition(approver.id, { type: 'users', userIds: [cc1.id, cc2.id] }),
+        definition: approvalThenCcDefinition(approver.id, { type: 'user', userIds: [cc1.id, cc2.id] }),
       });
       const record = await fx.createRecord(form.id, { reason: '年假', days: 3 });
       const submitted = await fx.submit(form.id, record.id);
@@ -297,7 +297,7 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
         ? JSON.parse(instRows[0].definition)
         : instRows[0].definition) as FlowDefinitionBody;
       expect(snapshot.nodes.find((node) => node.id === 'cc_1')?.recipients).toEqual({
-        type: 'users',
+        type: 'user',
         userIds: [cc1.id, cc2.id],
       });
 
@@ -327,7 +327,7 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
             name: '抄送通知',
             x: 280,
             y: 160,
-            recipients: { type: 'users', userIds: [ccUser.id] },
+            recipients: { type: 'user', userIds: [ccUser.id] },
           },
           {
             id: 'approve_1',
@@ -335,7 +335,7 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
             name: '部门审批',
             x: 460,
             y: 160,
-            approver: { type: 'users', userIds: [approver.id] },
+            approver: { type: 'user', userIds: [approver.id] },
           },
           { id: 'end', type: 'end', name: '结束', x: 640, y: 160 },
         ],
@@ -415,7 +415,7 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
       await fx.createFlow({
         name: '停用抄送',
         formId: form.id,
-        definition: approvalThenCcDefinition(approver.id, { type: 'users', userIds: [transient.id] }),
+        definition: approvalThenCcDefinition(approver.id, { type: 'user', userIds: [transient.id] }),
       });
       const transientDisable = await fx.updateUser(transient.id, { status: 'disabled' });
       expect(transientDisable.status).toBe(200);
@@ -452,10 +452,10 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
             name: '部门审批',
             x: 280,
             y: 160,
-            approver: { type: 'users', userIds: [approver.id] },
+            approver: { type: 'user', userIds: [approver.id] },
           },
           { id: 'cond_1', type: 'condition', name: '天数判断', x: 460, y: 160 },
-          { id: 'cc_1', type: 'cc', name: '抄送备案', x: 640, y: 80, recipients: { type: 'users', userIds: [ccUser.id] } },
+          { id: 'cc_1', type: 'cc', name: '抄送备案', x: 640, y: 80, recipients: { type: 'user', userIds: [ccUser.id] } },
           { id: 'end', type: 'end', name: '结束', x: 820, y: 160 },
         ],
         edges: [
@@ -510,7 +510,7 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
       await fx.createFlow({
         name: '抄送列表流程',
         formId: form.id,
-        definition: approvalThenCcDefinition(approver.id, { type: 'users', userIds: [cc1.id] }),
+        definition: approvalThenCcDefinition(approver.id, { type: 'user', userIds: [cc1.id] }),
       });
       const record = await fx.createRecord(form.id, { reason: '年假', days: 2 });
       const submitted = await fx.submit(form.id, record.id);
@@ -588,7 +588,7 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
       await fx.put(`/api/flows/${(await fx.get('/api/flows')).body.data[0].id}`, {
         name: '角色抄送列表',
         formId: form.id,
-        definition: approvalThenCcDefinition(approver.id, { type: 'users', userIds: [direct.id, roleUser.id] }),
+        definition: approvalThenCcDefinition(approver.id, { type: 'user', userIds: [direct.id, roleUser.id] }),
       });
       const record2 = await fx.createRecord(form.id, { reason: '事假', days: 1 });
       const submitted2 = await fx.submit(form.id, record2.id);
@@ -624,7 +624,7 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
             name: '抄送通知',
             x: 280,
             y: 160,
-            recipients: { type: 'users', userIds: [ccUser.id] },
+            recipients: { type: 'user', userIds: [ccUser.id] },
           },
           {
             id: 'approve_1',
@@ -632,7 +632,7 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
             name: '部门审批',
             x: 460,
             y: 160,
-            approver: { type: 'users', userIds: [approver.id] },
+            approver: { type: 'user', userIds: [approver.id] },
           },
           { id: 'end', type: 'end', name: '结束', x: 640, y: 160 },
         ],
@@ -698,7 +698,7 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
             name: '抄送通知',
             x: 260,
             y: 160,
-            recipients: { type: 'users', userIds: [ccUser.id] },
+            recipients: { type: 'user', userIds: [ccUser.id] },
           },
           {
             id: 'approve_1',
@@ -706,7 +706,7 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
             name: '部门审批',
             x: 440,
             y: 160,
-            approver: { type: 'users', userIds: [approver.id] },
+            approver: { type: 'user', userIds: [approver.id] },
           },
           { id: 'end', type: 'end', name: '结束', x: 620, y: 160 },
         ],

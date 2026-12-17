@@ -198,8 +198,8 @@ interface SelectedNodeState {
   approverUserIds: number[];
   approverRoleIds: number[];
   multiMode: MultiMode;
-  /** 抄送节点：抄送人类型（指定成员 / 指定角色）与选中项 */
-  recipientType: 'users' | 'role';
+  /** 抄送节点：抄送人类型（指定成员 user / 指定角色 role）与选中项 */
+  recipientType: 'user' | 'role';
   recipientUserIds: number[];
   recipientRoleIds: number[];
 }
@@ -291,19 +291,26 @@ function readApproverState(rawApprover: unknown, rawMultiMode: unknown): {
       ? (rawApprover as { type?: unknown; userIds?: unknown; roleIds?: unknown })
       : null;
   const type = config?.type;
+  // 兼容旧版定义别名 users → user；multiMode 旧别名 any → or、all → and（缺省 or 或签）
+  const normalizedType = type === 'users' ? 'user' : type;
   const approverType: ApproverType =
-    type === 'users' || type === 'role' || type === 'deptLeader' || type === 'initiatorSelect' ? type : 'users';
+    normalizedType === 'user' ||
+    normalizedType === 'role' ||
+    normalizedType === 'deptLeader' ||
+    normalizedType === 'initiatorSelect'
+      ? normalizedType
+      : 'user';
   return {
     approverType,
     approverUserIds: toPositiveIds(config?.userIds),
     approverRoleIds: toPositiveIds(config?.roleIds),
-    multiMode: rawMultiMode === 'any' ? 'any' : 'all',
+    multiMode: rawMultiMode === 'and' || rawMultiMode === 'all' ? 'and' : 'or',
   };
 }
 
 function buildApproverPayload(node: SelectedNodeState): ApproverConfig {
-  if (node.approverType === 'users') {
-    return { type: 'users', userIds: dedupeIds(node.approverUserIds) };
+  if (node.approverType === 'user') {
+    return { type: 'user', userIds: dedupeIds(node.approverUserIds) };
   }
   if (node.approverType === 'role') {
     return { type: 'role', roleIds: dedupeIds(node.approverRoleIds) };
@@ -313,7 +320,7 @@ function buildApproverPayload(node: SelectedNodeState): ApproverConfig {
 
 /** 读取抄送节点抄送人配置（指定成员 / 指定角色） */
 function readCcState(rawRecipients: unknown): {
-  recipientType: 'users' | 'role';
+  recipientType: 'user' | 'role';
   recipientUserIds: number[];
   recipientRoleIds: number[];
 } {
@@ -322,7 +329,7 @@ function readCcState(rawRecipients: unknown): {
       ? (rawRecipients as { type?: unknown; userIds?: unknown; roleIds?: unknown })
       : null;
   return {
-    recipientType: config?.type === 'role' ? 'role' : 'users',
+    recipientType: config?.type === 'role' ? 'role' : 'user',
     recipientUserIds: toPositiveIds(config?.userIds),
     recipientRoleIds: toPositiveIds(config?.roleIds),
   };
@@ -332,7 +339,7 @@ function buildCcPayload(node: SelectedNodeState): CcConfig {
   if (node.recipientType === 'role') {
     return { type: 'role', roleIds: dedupeIds(node.recipientRoleIds) };
   }
-  return { type: 'users', userIds: dedupeIds(node.recipientUserIds) };
+  return { type: 'user', userIds: dedupeIds(node.recipientUserIds) };
 }
 
 function emptyRuleDraft(): ConditionRuleDraft {
@@ -421,9 +428,9 @@ function addNode(type: FlowNodeType, position?: { x: number; y: number }): void 
   const nodeName = nextNodeName(type);
   const properties =
     type === 'approval'
-      ? { approver: { type: 'users', userIds: [] as number[] }, multiMode: 'all' }
+      ? { approver: { type: 'user', userIds: [] as number[] }, multiMode: 'or' }
       : type === 'cc'
-        ? { recipients: { type: 'users', userIds: [] as number[] } }
+        ? { recipients: { type: 'user', userIds: [] as number[] } }
         : {};
   const model = lf.addNode({
     type: NODE_TYPE_TO_LF[type],
@@ -512,7 +519,7 @@ function applyApproverConfig(): void {
   current.approverRoleIds = dedupeIds(current.approverRoleIds);
   lf.setProperties(current.id, {
     approver: buildApproverPayload(current),
-    multiMode: current.multiMode === 'any' ? 'any' : 'all',
+    multiMode: current.multiMode === 'and' ? 'and' : 'or',
   });
 }
 
@@ -729,11 +736,11 @@ function definitionToGraphData(definition: FlowDefinition | null | undefined) {
     const properties =
       node.type === 'approval'
         ? {
-            approver: node.approver ?? { type: 'users', userIds: [] },
-            multiMode: node.multiMode ?? 'all',
+            approver: node.approver ?? { type: 'user', userIds: [] },
+            multiMode: node.multiMode ?? 'or',
           }
         : node.type === 'cc'
-          ? { recipients: node.recipients ?? { type: 'users', userIds: [] } }
+          ? { recipients: node.recipients ?? { type: 'user', userIds: [] } }
           : {};
     return {
       id: node.id,
@@ -1116,12 +1123,12 @@ async function handleSave(): Promise<void> {
               data-testid="flow-approver-type-select"
               @change="applyApproverConfig"
             >
-              <el-option label="指定成员" value="users" />
+              <el-option label="指定成员" value="user" />
               <el-option label="指定角色" value="role" />
               <el-option label="发起人部门负责人" value="deptLeader" />
               <el-option label="发起人自选" value="initiatorSelect" />
             </el-select>
-            <template v-if="selectedNode.approverType === 'users'">
+            <template v-if="selectedNode.approverType === 'user'">
               <div class="field-label">指定成员</div>
               <el-select
                 v-model="selectedNode.approverUserIds"
@@ -1161,8 +1168,8 @@ async function handleSave(): Promise<void> {
               data-testid="flow-multimode-radio"
               @change="applyApproverConfig"
             >
-              <el-radio-button value="all" data-testid="flow-multimode-all">会签</el-radio-button>
-              <el-radio-button value="any" data-testid="flow-multimode-any">或签</el-radio-button>
+              <el-radio-button value="or" data-testid="flow-multimode-or">或签</el-radio-button>
+              <el-radio-button value="and" data-testid="flow-multimode-and">会签</el-radio-button>
             </el-radio-group>
           </template>
           <template v-else-if="selectedNode.type === 'cc'">
@@ -1173,10 +1180,10 @@ async function handleSave(): Promise<void> {
               data-testid="flow-cc-type-select"
               @change="applyCcConfig"
             >
-              <el-option label="指定成员" value="users" />
+              <el-option label="指定成员" value="user" />
               <el-option label="指定角色" value="role" />
             </el-select>
-            <template v-if="selectedNode.recipientType === 'users'">
+            <template v-if="selectedNode.recipientType === 'user'">
               <div class="field-label">指定成员（抄送人）</div>
               <el-select
                 v-model="selectedNode.recipientUserIds"

@@ -225,7 +225,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     expect(savedFlow.definition.nodes.map((node) => node.type).sort()).toEqual(['approval', 'end', 'start']);
     expect(savedFlow.definition.edges).toHaveLength(2);
     const approvalNode = savedFlow.definition.nodes.find((node) => node.type === 'approval')!;
-    expect(approvalNode.approver).toEqual({ type: 'users', userIds: [approver.id] });
+    expect(approvalNode.approver).toEqual({ type: 'user', userIds: [approver.id] });
 
     // ---------- 2. 申请人：填写并保存记录 → 提交审批（记录变为审批中且只读） ----------
     const applicantContext = await browser.newContext();
@@ -452,8 +452,8 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     // 直接点击下方单选会因失焦引起的布局上移而落空，先失焦再等布局稳定后点击或签
     await designWin.locator('.config-panel .config-title').click();
     await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
-    await designWin.getByTestId('flow-multimode-any').click();
-    await expect(designWin.getByTestId('flow-multimode-any')).toHaveClass(/is-active/);
+    await designWin.getByTestId('flow-multimode-or').click();
+    await expect(designWin.getByTestId('flow-multimode-or')).toHaveClass(/is-active/);
     await designWin.getByTestId('flow-palette-end').click();
     await expect(nodeNamed('结束')).toBeVisible();
 
@@ -517,8 +517,8 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     const savedFlow = savedFlows.find((flow) => flow.name === '条件分支审批')!;
     expect(savedFlow.definition.nodes.map((node) => node.type).sort()).toEqual(['approval', 'condition', 'end', 'start']);
     const approvalNode = savedFlow.definition.nodes.find((node) => node.type === 'approval')!;
-    expect(approvalNode.multiMode).toBe('any');
-    expect(approvalNode.approver).toEqual({ type: 'users', userIds: [approver1.id, approver2.id] });
+    expect(approvalNode.multiMode).toBe('or');
+    expect(approvalNode.approver).toEqual({ type: 'user', userIds: [approver1.id, approver2.id] });
     const condNode = savedFlow.definition.nodes.find((node) => node.type === 'condition')!;
     const condOutgoing = savedFlow.definition.edges.filter((edge) => edge.sourceNodeId === condNode.id);
     expect(condOutgoing).toHaveLength(2);
@@ -975,7 +975,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     const savedFlow = savedFlows.find((flow) => flow.name === '抄送审批')!;
     expect(savedFlow.definition.nodes.map((node) => node.type).sort()).toEqual(['approval', 'cc', 'end', 'start']);
     const savedCcNode = savedFlow.definition.nodes.find((node) => node.type === 'cc')!;
-    expect(savedCcNode.recipients).toEqual({ type: 'users', userIds: [ccUser.id] });
+    expect(savedCcNode.recipients).toEqual({ type: 'user', userIds: [ccUser.id] });
 
     // ---------- 2. 提交并审批通过（admin 绕过提交按钮权限；审批人同意后到达抄送节点） ----------
     const record = (await apiPost(request, token, `/api/forms/${form.id}/records`, {

@@ -19,6 +19,7 @@ import {
   findStartNode,
   isPlainObject,
   isReturnEdge,
+  multiModeOf,
   normalizeFlowDefinition,
   previousApprovalNode,
   readStoredDefinition,
@@ -147,8 +148,8 @@ export interface FlowProgressItem {
   nodeName: string;
   nodeType: string;
   status: 'done' | 'current' | 'pending';
-  /** 审批节点的多人审批方式（any 或签 / all 会签）；非审批节点为 null */
-  multiMode: 'any' | 'all' | null;
+  /** 审批节点的多人审批方式（or 或签 / and 会签）；非审批节点为 null */
+  multiMode: 'or' | 'and' | null;
 }
 
 /** 流程详情：实例信息 + 业务记录（只读）+ 表单字段元数据 + 进度 + 审批历史 + 任务处理状态 + 驳回目标 */
@@ -422,12 +423,12 @@ export class FlowEngineService {
       comment,
     });
 
-    // 多人审批方式：或签（any）任一同意即完成节点并取消其余待办；会签（all）全部同意才完成节点
+    // 多人审批方式：或签（or）任一同意即完成节点并取消其余待办；会签（and）全部同意才完成节点
     const definition = readStoredDefinition(instance.definition);
     const node = findNode(definition, task.nodeId);
-    const multiMode = node && node.type === 'approval' && node.multiMode === 'any' ? 'any' : 'all';
+    const multiMode = node && node.type === 'approval' ? multiModeOf(node) : 'or';
     const nodeTasks = await this.FlowTask.find({ instanceId: Number(instance.id), nodeId: task.nodeId });
-    if (multiMode === 'any') {
+    if (multiMode === 'or') {
       for (const sibling of nodeTasks) {
         if (Number(sibling.id) !== taskId && sibling.status === 'pending') {
           await this.FlowTask.update(
@@ -1004,7 +1005,7 @@ export class FlowEngineService {
 
   /**
    * 提交时解析审批人：指定角色 → 该角色下所有启用用户；部门负责人 → 发起人所属部门负责人；
-   * 发起人自选 → 提交入参 approverSelections[nodeId]。解析结果写入实例快照（统一为指定成员 users），
+   * 发起人自选 → 提交入参 approverSelections[nodeId]。解析结果写入实例快照（统一为指定成员 user），
    * 任一节点无法解析（缺失负责人 / 未选人 / 用户停用 / 角色无启用用户）时阻断提交并给出明确提示。
    */
   private async resolveApproversForSubmit(
@@ -1017,12 +1018,12 @@ export class FlowEngineService {
     for (const node of definition.nodes) {
       if (node.type === 'approval') {
         const userIds = await this.resolveNodeApprovers(node, selections[node.id], initiator);
-        nodes.push({ ...node, approver: { type: 'users', userIds } });
+        nodes.push({ ...node, approver: { type: 'user', userIds } });
         continue;
       }
       if (node.type === 'cc') {
         const userIds = await this.resolveCcRecipients(node);
-        nodes.push({ ...node, recipients: { type: 'users', userIds } });
+        nodes.push({ ...node, recipients: { type: 'user', userIds } });
         continue;
       }
       nodes.push(node);
@@ -1039,7 +1040,7 @@ export class FlowEngineService {
     if (node.recipients.type === 'role') {
       return this.enabledUsersOfRoleIds(node.recipients.roleIds, `抄送节点「${node.name}」`);
     }
-    if (node.recipients.type !== 'users') {
+    if (node.recipients.type !== 'user') {
       throw new ApiError(400, `抄送节点「${node.name}」的抄送人配置无效`);
     }
     const users = await SysUser.find();
@@ -1060,7 +1061,7 @@ export class FlowEngineService {
     initiator: SysUser,
   ): Promise<number[]> {
     switch (node.approver.type) {
-      case 'users':
+      case 'user':
         return this.assertEnabledUsers(node, node.approver.userIds);
       case 'role': {
         const enabled = await this.enabledUsersOfRoles(node);
@@ -1353,7 +1354,7 @@ export class FlowEngineService {
         nodeName: node.name,
         nodeType: node.type,
         status: nodeStatus,
-        multiMode: node.type === 'approval' ? (node.multiMode === 'any' ? 'any' : 'all') : null,
+        multiMode: node.type === 'approval' ? multiModeOf(node) : null,
       };
     });
   }

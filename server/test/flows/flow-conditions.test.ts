@@ -46,8 +46,8 @@ function branchDefinition(userA: number, userB: number, condition: FlowCondition
     nodes: [
       { id: 'start', type: 'start', name: '开始', x: 80, y: 160 },
       { id: 'cond_1', type: 'condition', name: '条件分支', x: 260, y: 160 },
-      { id: 'approve_a', type: 'approval', name: '长假审批', x: 460, y: 80, approver: { type: 'users', userIds: [userA] } },
-      { id: 'approve_b', type: 'approval', name: '短假审批', x: 460, y: 240, approver: { type: 'users', userIds: [userB] } },
+      { id: 'approve_a', type: 'approval', name: '长假审批', x: 460, y: 80, approver: { type: 'user', userIds: [userA] } },
+      { id: 'approve_b', type: 'approval', name: '短假审批', x: 460, y: 240, approver: { type: 'user', userIds: [userB] } },
       { id: 'end', type: 'end', name: '结束', x: 680, y: 160 },
     ],
     edges: [
@@ -146,7 +146,7 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
     expect(detail.progress).toEqual([
       { nodeId: 'start', nodeName: '开始', nodeType: 'start', status: 'done', multiMode: null },
       { nodeId: 'cond_1', nodeName: '条件分支', nodeType: 'condition', status: 'done', multiMode: null },
-      { nodeId: 'approve_a', nodeName: '长假审批', nodeType: 'approval', status: 'current', multiMode: 'all' },
+      { nodeId: 'approve_a', nodeName: '长假审批', nodeType: 'approval', status: 'current', multiMode: 'or' },
       { nodeId: 'end', nodeName: '结束', nodeType: 'end', status: 'pending', multiMode: null },
     ]);
 
@@ -249,10 +249,10 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
         version: 1,
         nodes: [
           { id: 'start', type: 'start', name: '开始', x: 80, y: 160 },
-          { id: 'approve_1', type: 'approval', name: '初审', x: 240, y: 160, approver: { type: 'users', userIds: [first.id] } },
+          { id: 'approve_1', type: 'approval', name: '初审', x: 240, y: 160, approver: { type: 'user', userIds: [first.id] } },
           { id: 'cond_1', type: 'condition', name: '条件分支', x: 400, y: 160 },
-          { id: 'approve_a', type: 'approval', name: '长假审批', x: 560, y: 80, approver: { type: 'users', userIds: [userA.id] } },
-          { id: 'approve_b', type: 'approval', name: '短假审批', x: 560, y: 240, approver: { type: 'users', userIds: [userB.id] } },
+          { id: 'approve_a', type: 'approval', name: '长假审批', x: 560, y: 80, approver: { type: 'user', userIds: [userA.id] } },
+          { id: 'approve_b', type: 'approval', name: '短假审批', x: 560, y: 240, approver: { type: 'user', userIds: [userB.id] } },
           { id: 'end', type: 'end', name: '结束', x: 760, y: 160 },
         ],
         edges: [
@@ -337,8 +337,8 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
 
     const start = { id: 's', type: 'start', name: '开始', x: 80, y: 120 };
     const cond = { id: 'c', type: 'condition', name: '条件分支', x: 240, y: 120 };
-    const approvalA = { id: 'a1', type: 'approval', name: '审批A', x: 420, y: 60, approver: { type: 'users', userIds: [approver.id] } };
-    const approvalB = { id: 'a2', type: 'approval', name: '审批B', x: 420, y: 180, approver: { type: 'users', userIds: [approver.id] } };
+    const approvalA = { id: 'a1', type: 'approval', name: '审批A', x: 420, y: 60, approver: { type: 'user', userIds: [approver.id] } };
+    const approvalB = { id: 'a2', type: 'approval', name: '审批B', x: 420, y: 180, approver: { type: 'user', userIds: [approver.id] } };
     const end = { id: 'e', type: 'end', name: '结束', x: 600, y: 120 };
     const validCondition = { logic: 'and', rules: [{ field: 'days', operator: 'gt', value: 3 }] };
 
