@@ -2,10 +2,11 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { createRecord, fetchForm, fetchRecord, updateRecord } from '@/api/forms';
+import { createRecord, fetchForm, fetchFormDeptOptions, fetchFormRecordOptions, fetchFormUserOptions, fetchRecord, updateRecord } from '@/api/forms';
 import { ApiError } from '@/api/http';
-import type { FormField, FormItem, MenuItem } from '@/types/api';
+import { isBusinessFieldType, type FormField, type FormItem, type FormRelationRecordOption, type MenuItem } from '@/types/api';
 import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
+import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-options';
 
 /**
  * 表单运行时窗口：按菜单绑定的目标表单渲染录入界面（新增录入；路由带 recordId 时为编辑）。
@@ -26,6 +27,10 @@ const form = ref<FormItem | null>(null);
 const recordId = ref<number | null>(null);
 const values = reactive<Record<string, unknown>>({});
 const formRef = ref<{ validate: () => Promise<boolean> } | null>(null);
+/** 业务组件候选项（用户/部门树/关联表单记录），按表单字段按需加载 */
+const options = reactive<RuntimeFieldOptions>(createEmptyRuntimeOptions());
+/** 业务组件回显名称：记录响应中的 <列名>Name（用户/部门）或 <列名>Title（关联表单） */
+const displays = reactive<Record<string, string | null>>({});
 
 const formId = computed(() => {
   const parsed = Number(props.menu.target);
@@ -47,8 +52,18 @@ const fieldMap = computed<Record<string, FormField>>(() => {
 const formRules = computed<Record<string, Array<Record<string, unknown>>>>(() => {
   const rules: Record<string, Array<Record<string, unknown>>> = {};
   for (const field of visibleFields.value) {
-    if (!field.required) continue;
-    const optionLike = ['radio', 'checkbox', 'select', 'multiSelect', 'date', 'datetime'].includes(field.type);
+    if (!field.required || field.type === 'serial') continue;
+    const optionLike = [
+      'radio',
+      'checkbox',
+      'select',
+      'multiSelect',
+      'date',
+      'datetime',
+      'userSelect',
+      'deptSelect',
+      'relation',
+    ].includes(field.type);
     rules[field.name] = [
       {
         required: true,
@@ -72,6 +87,9 @@ function routeRecordId(): number | null {
 
 function defaultToInputValue(field: FormField): unknown {
   const value = field.defaultValue;
+  if (isBusinessFieldType(field.type)) {
+    return undefined;
+  }
   if (field.type === 'switch') {
     return value === true;
   }
@@ -96,6 +114,9 @@ function resetValues(): void {
   for (const field of visibleFields.value) {
     values[field.name] = defaultToInputValue(field);
   }
+  for (const key of Object.keys(displays)) {
+    delete displays[key];
+  }
   savedTip.value = '';
 }
 
@@ -103,7 +124,14 @@ function fillFromRecord(record: Record<string, unknown>): void {
   if (!form.value) return;
   for (const field of visibleFields.value) {
     const raw = record[field.name];
-    if (field.type === 'switch') {
+    if (field.type === 'userSelect' || field.type === 'deptSelect' || field.type === 'relation') {
+      values[field.name] = typeof raw === 'number' && raw > 0 ? raw : undefined;
+      const displayKey = field.type === 'relation' ? `${field.name}Title` : `${field.name}Name`;
+      const display = record[displayKey];
+      displays[field.name] = typeof display === 'string' && display !== '' ? display : null;
+    } else if (field.type === 'serial') {
+      values[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
+    } else if (field.type === 'switch') {
       values[field.name] = raw === true;
     } else if (field.type === 'checkbox' || field.type === 'multiSelect') {
       values[field.name] = Array.isArray(raw) ? [...(raw as string[])] : [];
@@ -113,6 +141,27 @@ function fillFromRecord(record: Record<string, unknown>): void {
       values[field.name] = raw === null || raw === undefined ? undefined : raw;
     }
   }
+}
+
+/** 按表单中的业务组件字段加载运行时候选项：启用用户、部门树、关联表单目标记录 */
+async function loadOptions(loadedForm: FormItem): Promise<void> {
+  const fields = loadedForm.fields.filter((field) => !field.hidden);
+  const hasUser = fields.some((field) => field.type === 'userSelect');
+  const hasDept = fields.some((field) => field.type === 'deptSelect');
+  const relationFields = fields.filter(
+    (field) => field.type === 'relation' && typeof field.targetFormId === 'number' && field.targetFormId > 0,
+  );
+  const [users, depts, ...relationLists] = await Promise.all([
+    hasUser ? fetchFormUserOptions() : Promise.resolve([]),
+    hasDept ? fetchFormDeptOptions() : Promise.resolve([]),
+    ...relationFields.map((field) => fetchFormRecordOptions(field.targetFormId as number)),
+  ]);
+  options.users = users;
+  options.depts = depts;
+  options.relations = {};
+  relationFields.forEach((field, index) => {
+    options.relations[field.name] = relationLists[index] as FormRelationRecordOption[];
+  });
 }
 
 async function load(): Promise<void> {
@@ -127,6 +176,11 @@ async function load(): Promise<void> {
     const loadedForm = await fetchForm(formId.value);
     form.value = loadedForm;
     resetValues();
+    try {
+      await loadOptions(loadedForm);
+    } catch (error) {
+      errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '选项加载失败';
+    }
     const targetRecordId = routeRecordId();
     recordId.value = null;
     if (targetRecordId !== null) {
@@ -153,7 +207,12 @@ function buildPayload(): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   for (const field of visibleFields.value) {
     const raw = values[field.name];
-    if (field.type === 'checkbox' || field.type === 'multiSelect') {
+    if (field.type === 'serial') {
+      // 流水号由后端生成/维护，不随提交发送
+      continue;
+    } else if (field.type === 'userSelect' || field.type === 'deptSelect' || field.type === 'relation') {
+      payload[field.name] = typeof raw === 'number' && raw > 0 ? raw : null;
+    } else if (field.type === 'checkbox' || field.type === 'multiSelect') {
       payload[field.name] = Array.isArray(raw) ? raw : [];
     } else if (field.type === 'switch') {
       payload[field.name] = Boolean(raw);
@@ -183,6 +242,8 @@ async function handleSubmit(): Promise<void> {
       ? await updateRecord(formId.value, recordId.value, payload)
       : await createRecord(formId.value, payload);
     recordId.value = saved.id;
+    // 以保存后的记录回填：流水号生成结果与业务组件回显名称（<列名>Name / <列名>Title）立即生效
+    fillFromRecord(saved as Record<string, unknown>);
     savedTip.value = `保存成功（记录 ID：${saved.id}）`;
     ElMessage.success('保存成功');
   } catch (error) {
@@ -248,6 +309,8 @@ function handleReset(): void {
           :node="node"
           :fields="fieldMap"
           :values="values"
+          :options="options"
+          :displays="displays"
         />
         <div class="runtime-actions">
           <el-button type="primary" :loading="saving" data-testid="runtime-submit" @click="handleSubmit">

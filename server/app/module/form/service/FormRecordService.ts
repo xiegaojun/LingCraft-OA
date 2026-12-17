@@ -1,5 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { SysUser } from '../../auth/model/SysUser.ts';
+import { SysDept } from '../../dept/model/SysDept.ts';
 import {
   isFieldValueEmpty,
   normalizeFieldValue,
@@ -9,8 +11,10 @@ import {
   type FormField,
 } from '../lib/schema.ts';
 import { formatDate, formatDateTime } from '../lib/time.ts';
+import { deriveRecordTitle } from '../lib/record-title.ts';
 import { FormDef } from '../model/FormDef.ts';
 import { FormService, type FormItem } from './FormService.ts';
+import { SerialService } from './SerialService.ts';
 
 export interface FormRecordItem {
   id: number;
@@ -116,9 +120,20 @@ function convertRowValue(field: FormField, value: unknown): unknown {
       return formatDate(value);
     case 'datetime':
       return formatDateTime(value);
+    case 'userSelect':
+    case 'deptSelect':
+    case 'relation':
+      return toNullableNumber(value);
+    case 'serial':
+      return String(value);
     default:
       return String(value);
   }
+}
+
+/** 业务组件显示名称在记录响应中的附加键：用户/部门为 `<列名>Name`，关联表单为 `<列名>Title` */
+export function businessDisplayKey(field: FormField): string {
+  return field.type === 'relation' ? `${field.name}Title` : `${field.name}Name`;
 }
 
 /**
@@ -132,6 +147,15 @@ export class FormRecordService {
 
   @Inject()
   private readonly formService: FormService;
+
+  @Inject()
+  private readonly SysUser: typeof SysUser;
+
+  @Inject()
+  private readonly SysDept: typeof SysDept;
+
+  @Inject()
+  private readonly serialService: SerialService;
 
   /** 业务记录分页列表（排除软删），按创建时间倒序（同时间按 id 倒序） */
   async listRecords(rawFormId: unknown, query: { page?: unknown; pageSize?: unknown }): Promise<FormRecordPage> {
@@ -147,7 +171,7 @@ export class FormRecordService {
     const result = await this.query(
       `SELECT * FROM ${table} WHERE is_deleted = 0 ORDER BY created_at DESC, id DESC LIMIT ${pageSize} OFFSET ${offset}`,
     );
-    const list = this.expectRows(result).map((row) => this.rowToRecord(meta, row));
+    const list = await this.rowsToRecords(meta, this.expectRows(result));
     return { list, total, page, pageSize };
   }
 
@@ -157,7 +181,8 @@ export class FormRecordService {
     const meta = this.formService.toFormItem(form);
     const recordId = parseRecordId(rawRecordId);
     const row = await this.findRecordRowOrThrow(meta, recordId);
-    return this.rowToRecord(meta, row);
+    const [record] = await this.rowsToRecords(meta, [row]);
+    return record;
   }
 
   /** 新增业务记录：按字段元数据校验/默认值填充，写入 created_by/at 与 updated_by/at（来自 JWT 用户） */
@@ -166,11 +191,16 @@ export class FormRecordService {
     const meta = this.formService.toFormItem(form);
     const payload = requireRecordPayload(input);
 
-    const params: unknown[] = [];
+    const fieldValues: FieldDefaultValue[] = [];
     for (const field of meta.fields) {
       if (field.hidden) {
         // 隐藏/停用字段不接受输入：不校验、不套用默认值，新记录该列为 NULL（物理列仍保留）
-        params.push(null);
+        fieldValues.push(null);
+        continue;
+      }
+      if (field.type === 'serial') {
+        // 流水号由后端在新增记录时生成（见下方），入参忽略
+        fieldValues.push(null);
         continue;
       }
       const raw = payload[field.name];
@@ -178,8 +208,24 @@ export class FormRecordService {
       if (field.required && isFieldValueEmpty(field, value)) {
         throw new ApiError(400, `字段「${field.label}」为必填项`);
       }
-      params.push(toDbParam(field, value));
+      fieldValues.push(value);
     }
+    await this.assertBusinessReferences(meta.fields, fieldValues, null);
+
+    // 流水号：全部非流水字段校验通过后，由后端按「前缀 + 日期 + 当日补零序号」生成
+    for (let index = 0; index < meta.fields.length; index += 1) {
+      const field = meta.fields[index];
+      if (field.hidden || field.type !== 'serial') {
+        continue;
+      }
+      fieldValues[index] = await this.serialService.generateSerial(
+        Number(meta.id),
+        field.name,
+        field.serialPrefix ?? '',
+      );
+    }
+
+    const params = meta.fields.map((field, index) => toDbParam(field, fieldValues[index]));
 
     const fieldColumns = meta.fields.map((field) => quoteIdentifier(field.name));
     const placeholders = meta.fields.map(() => '?');
@@ -216,13 +262,19 @@ export class FormRecordService {
     const meta = this.formService.toFormItem(form);
     const recordId = parseRecordId(rawRecordId);
     const payload = requireRecordPayload(input);
-    await this.findRecordRowOrThrow(meta, recordId);
+    const existingRow = await this.findRecordRowOrThrow(meta, recordId);
 
     const sets: string[] = [];
     const params: unknown[] = [];
-    for (const field of meta.fields) {
+    const nextValues: FieldDefaultValue[] = meta.fields.map(() => null);
+    for (let index = 0; index < meta.fields.length; index += 1) {
+      const field = meta.fields[index];
       if (field.hidden) {
         // 隐藏/停用字段不接受输入：忽略提交值，保留列中的历史数据
+        continue;
+      }
+      if (field.type === 'serial') {
+        // 流水号由后端生成后不可修改：忽略提交值
         continue;
       }
       if (!(field.name in payload) || payload[field.name] === undefined) {
@@ -232,9 +284,11 @@ export class FormRecordService {
       if (field.required && isFieldValueEmpty(field, value)) {
         throw new ApiError(400, `字段「${field.label}」为必填项`);
       }
+      nextValues[index] = value;
       sets.push(`${quoteIdentifier(field.name)} = ?`);
       params.push(toDbParam(field, value));
     }
+    await this.assertBusinessReferences(meta.fields, nextValues, existingRow);
     sets.push('`updated_by` = ?', '`updated_at` = NOW()');
     params.push(userId, recordId);
 
@@ -283,6 +337,166 @@ export class FormRecordService {
       record[field.name] = convertRowValue(field, row[field.name]);
     }
     return record;
+  }
+
+  /**
+   * 行 → 记录响应：在字段值之外解析业务组件显示名称：
+   * - 用户选择 `<列名>Name`：用户姓名（用户已删除则为 null）；
+   * - 部门选择 `<列名>Name`：部门名称（部门已删除则为 null）；
+   * - 关联表单 `<列名>Title`：目标记录标题（目标记录/目标表单不存在则为 null）。
+   */
+  private async rowsToRecords(meta: FormItem, rows: Record<string, unknown>[]): Promise<FormRecordItem[]> {
+    const records = rows.map((row) => this.rowToRecord(meta, row));
+    const userFields = meta.fields.filter((field) => field.type === 'userSelect');
+    const deptFields = meta.fields.filter((field) => field.type === 'deptSelect');
+    const relationFields = meta.fields.filter((field) => field.type === 'relation');
+    if (records.length === 0 || (userFields.length === 0 && deptFields.length === 0 && relationFields.length === 0)) {
+      return records;
+    }
+
+    const userIds = this.collectIds(records, userFields);
+    const deptIds = this.collectIds(records, deptFields);
+    const userNames = userIds.size > 0 ? await this.lookupNameMap('sys_user', userIds) : new Map<number, string>();
+    const deptNames = deptIds.size > 0 ? await this.lookupNameMap('sys_dept', deptIds) : new Map<number, string>();
+
+    for (const field of userFields) {
+      for (const record of records) {
+        const id = record[field.name];
+        record[businessDisplayKey(field)] = typeof id === 'number' ? (userNames.get(id) ?? null) : null;
+      }
+    }
+    for (const field of deptFields) {
+      for (const record of records) {
+        const id = record[field.name];
+        record[businessDisplayKey(field)] = typeof id === 'number' ? (deptNames.get(id) ?? null) : null;
+      }
+    }
+    for (const field of relationFields) {
+      const titles = await this.resolveRelationTitles(field, records);
+      for (const record of records) {
+        const id = record[field.name];
+        record[businessDisplayKey(field)] = typeof id === 'number' ? (titles.get(id) ?? null) : null;
+      }
+    }
+    return records;
+  }
+
+  private collectIds(records: FormRecordItem[], fields: FormField[]): Set<number> {
+    const ids = new Set<number>();
+    for (const field of fields) {
+      for (const record of records) {
+        const value = record[field.name];
+        if (typeof value === 'number') {
+          ids.add(value);
+        }
+      }
+    }
+    return ids;
+  }
+
+  /** 批量查询 id → name（sys_user / sys_dept 元数据表） */
+  private async lookupNameMap(table: 'sys_user' | 'sys_dept', ids: Set<number>): Promise<Map<number, string>> {
+    const list = [...ids];
+    const placeholders = list.map(() => '?').join(', ');
+    const result = await this.query(`SELECT id, name FROM ${quoteIdentifier(table)} WHERE id IN (${placeholders})`, list);
+    const map = new Map<number, string>();
+    for (const row of this.expectRows(result)) {
+      map.set(Number(row.id), String(row.name));
+    }
+    return map;
+  }
+
+  /** 解析关联表单字段的目标记录标题（目标表单/目标记录不存在或已删除 → 无标题，返回 null） */
+  protected async resolveRelationTitles(field: FormField, records: FormRecordItem[]): Promise<Map<number, string>> {
+    const titles = new Map<number, string>();
+    const ids = new Set<number>();
+    for (const record of records) {
+      const value = record[field.name];
+      if (typeof value === 'number') {
+        ids.add(value);
+      }
+    }
+    if (ids.size === 0 || !field.targetFormId) {
+      return titles;
+    }
+    const targetDef = await this.FormDef.findOne({ id: field.targetFormId });
+    if (!targetDef || targetDef.isDeleted) {
+      return titles;
+    }
+    const targetMeta = this.formService.toFormItem(targetDef);
+    const list = [...ids];
+    const placeholders = list.map(() => '?').join(', ');
+    const result = await this.query(
+      `SELECT * FROM ${quoteIdentifier(targetMeta.tableName)} WHERE id IN (${placeholders}) AND is_deleted = 0`,
+      list,
+    );
+    for (const row of this.expectRows(result)) {
+      const id = Number(row.id);
+      titles.set(id, deriveRecordTitle(targetMeta.fields, row, id));
+    }
+    return titles;
+  }
+
+  /**
+   * 业务组件引用校验（仅校验本次提交的非空值；更新时与库中现值相同则跳过，避免历史失效引用阻塞其它字段更新）：
+   * - 用户选择：用户必须存在且处于启用状态；
+   * - 部门选择：部门必须存在；
+   * - 关联表单：目标表单存在且未软删、目标记录存在且未软删。
+   */
+  private async assertBusinessReferences(
+    fields: FormField[],
+    values: FieldDefaultValue[],
+    existingRow: Record<string, unknown> | null,
+  ): Promise<void> {
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = fields[index];
+      const value = values[index];
+      if (value === null || value === undefined || typeof value !== 'number') {
+        continue;
+      }
+      if (existingRow && toNullableNumber(existingRow[field.name]) === value) {
+        continue;
+      }
+      switch (field.type) {
+        case 'userSelect': {
+          const user = await this.SysUser.findOne({ id: value });
+          if (!user) {
+            throw new ApiError(400, `字段「${field.label}」选择的用户不存在`);
+          }
+          if (user.status !== 'enabled') {
+            throw new ApiError(400, `字段「${field.label}」选择的用户已停用`);
+          }
+          break;
+        }
+        case 'deptSelect': {
+          const dept = await this.SysDept.findOne({ id: value });
+          if (!dept) {
+            throw new ApiError(400, `字段「${field.label}」选择的部门不存在`);
+          }
+          break;
+        }
+        case 'relation': {
+          const targetId = field.targetFormId;
+          const targetDef = targetId ? await this.FormDef.findOne({ id: targetId }) : null;
+          if (!targetDef || targetDef.isDeleted) {
+            throw new ApiError(400, `字段「${field.label}」关联的目标表单不存在`);
+          }
+          const targetMeta = this.formService.toFormItem(targetDef);
+          const rows = this.expectRows(
+            await this.query(
+              `SELECT id FROM ${quoteIdentifier(targetMeta.tableName)} WHERE id = ? AND is_deleted = 0 LIMIT 1`,
+              [value],
+            ),
+          );
+          if (rows.length === 0) {
+            throw new ApiError(400, `字段「${field.label}」关联的记录不存在`);
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    }
   }
 
   private expectRows(result: RawResult): Record<string, unknown>[] {

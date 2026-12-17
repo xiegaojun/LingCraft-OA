@@ -17,6 +17,7 @@ import {
 } from '../lib/schema.ts';
 import { formatDateTime } from '../lib/time.ts';
 import { FormDef } from '../model/FormDef.ts';
+import { SerialService } from './SerialService.ts';
 
 export interface FormItem {
   id: number;
@@ -45,6 +46,9 @@ function isDuplicateKeyError(error: unknown): boolean {
 export class FormService {
   @Inject()
   private readonly FormDef: typeof FormDef;
+
+  @Inject()
+  private readonly serialService: SerialService;
 
   /** 表单定义列表（排除已软删），可按名称/表名模糊搜索，按 id 升序 */
   async listForms(keywordRaw?: unknown): Promise<FormItem[]> {
@@ -79,6 +83,8 @@ export class FormService {
     }
 
     const fields = normalizeFields(payload.fields);
+    await this.assertRelationTargets(fields);
+    await this.ensureSerialCounter(fields);
     const layout =
       payload.layout === undefined || payload.layout === null
         ? defaultLayout(fields)
@@ -148,6 +154,8 @@ export class FormService {
     if ('fields' in payload) {
       const normalized = normalizeFields(payload.fields);
       this.assertNoFieldRemoved(existingFields, normalized);
+      await this.assertRelationTargets(normalized);
+      await this.ensureSerialCounter(normalized);
       fields = normalized;
       fieldsChanged = true;
       changes.fields = normalized;
@@ -246,6 +254,27 @@ export class FormService {
       if (!nextNames.has(field.name)) {
         throw new ApiError(400, `字段「${field.label}」不可删除，只能隐藏/停用`);
       }
+    }
+  }
+
+  /** 关联表单字段必须指向存在且未软删的目标表单 */
+  private async assertRelationTargets(fields: FormField[]): Promise<void> {
+    for (const field of fields) {
+      if (field.type !== 'relation') {
+        continue;
+      }
+      const targetId = field.targetFormId;
+      const target = targetId ? await this.FormDef.findOne({ id: targetId }) : null;
+      if (!target || target.isDeleted) {
+        throw new ApiError(400, `关联表单字段「${field.label}」的目标表单不存在`);
+      }
+    }
+  }
+
+  /** 保存含流水号字段的表单时确保序号计数器元数据表 serial_counter 已创建 */
+  private async ensureSerialCounter(fields: FormField[]): Promise<void> {
+    if (fields.some((field) => field.type === 'serial')) {
+      await this.serialService.ensureCounterTable();
     }
   }
 
