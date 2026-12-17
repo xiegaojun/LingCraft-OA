@@ -1,14 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp } from '../helpers/database.ts';
+import { closeTestApp, createTestApp, queryRows } from '../helpers/database.ts';
 import {
   flowFixtures,
   resetFlowFixtures,
   type FlowDefinitionBody,
   type FlowDetailBody,
   type FlowInstanceBody,
-  type FlowItemBody,
 } from './fixtures.ts';
 
 /** 开始 → 审批(u) → 抄送(recipients) → 结束 */
@@ -238,8 +237,266 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
     });
   });
 
-  // 运行期 / 流程中心用例在后续切片补充
-  void ({} as unknown as FlowItemBody);
-  void ({} as unknown as FlowInstanceBody);
-  void ({} as unknown as FlowDetailBody);
+  describe('流转到抄送节点：生成抄送记录并自动继续（不阻塞）', () => {
+    async function ccRecordsOf(instanceId: number): Promise<Array<{ nodeId: string; nodeName: string; recipientId: number }>> {
+      const rows = await queryRows<{ node_id: string; node_name: string; recipient_id: number }>(
+        'SELECT node_id, node_name, recipient_id FROM flow_cc_record WHERE instance_id = ? ORDER BY id ASC',
+        [instanceId],
+      );
+      return rows.map((row) => ({
+        nodeId: row.node_id,
+        nodeName: row.node_name,
+        recipientId: Number(row.recipient_id),
+      }));
+    }
+
+    test('审批通过后到达抄送节点：为指定成员生成抄送记录并自动流转至结束', async () => {
+      const approver = await fx.createUserWithAccess('cc-flow-approver', { menuCodes: ['flow-center'] });
+      const cc1 = await fx.createUserWithAccess('cc-flow-cc1', { menuCodes: ['flow-center'] });
+      const cc2 = await fx.createUser('cc-flow-cc2');
+      const form = await fx.createForm();
+      await fx.createFlow({
+        name: '审批后抄送',
+        formId: form.id,
+        definition: approvalThenCcDefinition(approver.id, { type: 'users', userIds: [cc1.id, cc2.id] }),
+      });
+      const record = await fx.createRecord(form.id, { reason: '年假', days: 3 });
+      const submitted = await fx.submit(form.id, record.id);
+      expect(submitted.status).toBe(200);
+      const instance = submitted.body.data.instance as FlowInstanceBody;
+      expect(instance.status).toBe('running');
+      expect(instance.currentNodeId).toBe('approve_1');
+      // 尚未到达抄送节点：无抄送记录
+      expect(await ccRecordsOf(instance.id)).toEqual([]);
+
+      const approverToken = approver.token;
+      const todo = await fx.flowCenterGet('/todo', approverToken);
+      const taskId = (todo.body.data.list[0] as { taskId: number }).taskId;
+      const approved = await fx.approve(taskId, { token: approverToken, comment: '同意' });
+      expect(approved.status).toBe(200);
+      const finished = approved.body.data.instance as FlowInstanceBody;
+      // 抄送不阻塞：实例直接通过，记录 flow_status = approved
+      expect(finished.status).toBe('approved');
+      expect(finished.currentNodeId).toBeNull();
+      expect((await fx.getRecord(form.id, record.id)).flowStatus).toBe('approved');
+      // 为每位抄送人生成一条抄送记录
+      expect(await ccRecordsOf(instance.id)).toEqual([
+        { nodeId: 'cc_1', nodeName: '抄送', recipientId: cc1.id },
+        { nodeId: 'cc_1', nodeName: '抄送', recipientId: cc2.id },
+      ]);
+      // 抄送人无待办任务（无需处理）
+      const cc1Token = cc1.token;
+      expect((await fx.flowCenterGet('/todo', cc1Token)).body.data.list).toEqual([]);
+      expect((await fx.flowCenterGet('/done', cc1Token)).body.data.list).toEqual([]);
+      // 实例快照中的抄送节点已解析为指定成员
+      const instRows = await queryRows<{ definition: unknown }>(
+        'SELECT definition FROM flow_instance WHERE id = ?',
+        [instance.id],
+      );
+      const snapshot = (typeof instRows[0].definition === 'string'
+        ? JSON.parse(instRows[0].definition)
+        : instRows[0].definition) as FlowDefinitionBody;
+      expect(snapshot.nodes.find((node) => node.id === 'cc_1')?.recipients).toEqual({
+        type: 'users',
+        userIds: [cc1.id, cc2.id],
+      });
+
+      // 发起人查看详情：进度包含抄送节点且已完成
+      const detail = await fx.flowCenterGet(`/instances/${instance.id}`);
+      expect(detail.status).toBe(200);
+      const progress = (detail.body.data as FlowDetailBody).progress;
+      expect(progress.map((item) => [item.nodeId, item.nodeType, item.status])).toEqual([
+        ['start', 'start', 'done'],
+        ['approve_1', 'approval', 'done'],
+        ['cc_1', 'cc', 'done'],
+        ['end', 'end', 'done'],
+      ]);
+    });
+
+    test('提交时先经过抄送节点：生成抄送记录后自动继续到审批节点', async () => {
+      const approver = await fx.createUserWithAccess('cc-first-approver', { menuCodes: ['flow-center'] });
+      const ccUser = await fx.createUser('cc-first-user');
+      const form = await fx.createForm();
+      const definition: FlowDefinitionBody = {
+        version: 1,
+        nodes: [
+          { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+          {
+            id: 'cc_1',
+            type: 'cc',
+            name: '抄送通知',
+            x: 280,
+            y: 160,
+            recipients: { type: 'users', userIds: [ccUser.id] },
+          },
+          {
+            id: 'approve_1',
+            type: 'approval',
+            name: '部门审批',
+            x: 460,
+            y: 160,
+            approver: { type: 'users', userIds: [approver.id] },
+          },
+          { id: 'end', type: 'end', name: '结束', x: 640, y: 160 },
+        ],
+        edges: [
+          { id: 'e1', sourceNodeId: 'start', targetNodeId: 'cc_1' },
+          { id: 'e2', sourceNodeId: 'cc_1', targetNodeId: 'approve_1' },
+          { id: 'e3', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+        ],
+      };
+      await fx.createFlow({ name: '先抄送后审批', formId: form.id, definition });
+      const record = await fx.createRecord(form.id, { reason: '事假', days: 1 });
+      const submitted = await fx.submit(form.id, record.id);
+      expect(submitted.status).toBe(200);
+      const instance = submitted.body.data.instance as FlowInstanceBody;
+      expect(instance.status).toBe('running');
+      expect(instance.currentNodeId).toBe('approve_1');
+      expect(await ccRecordsOf(instance.id)).toEqual([{ nodeId: 'cc_1', nodeName: '抄送通知', recipientId: ccUser.id }]);
+
+      const approverToken = approver.token;
+      const todo = await fx.flowCenterGet('/todo', approverToken);
+      expect(todo.body.data.list).toHaveLength(1);
+      const taskId = (todo.body.data.list[0] as { taskId: number }).taskId;
+      const approved = await fx.approve(taskId, { token: approverToken });
+      expect((approved.body.data.instance as FlowInstanceBody).status).toBe('approved');
+      // 审批结束后不重复生成抄送记录
+      expect(await ccRecordsOf(instance.id)).toHaveLength(1);
+    });
+
+    test('角色抄送：解析为该角色下所有启用用户；停用用户与其他角色用户不产生抄送记录', async () => {
+      const approver = await fx.createUserWithAccess('cc-role-approver', { menuCodes: ['flow-center'] });
+      const role = await fx.createRole('管理层');
+      const otherRole = await fx.createRole('其他角色');
+      const cc1 = await fx.createUser('cc-role-1', [role.id]);
+      const cc2 = await fx.createUser('cc-role-2', [role.id]);
+      const disabled = await fx.createUser('cc-role-disabled', [role.id]);
+      const other = await fx.createUser('cc-role-other', [otherRole.id]);
+      const disabledRes = await fx.updateUser(disabled.id, { status: 'disabled' });
+      expect(disabledRes.status).toBe(200);
+      const form = await fx.createForm();
+      await fx.createFlow({
+        name: '角色抄送',
+        formId: form.id,
+        definition: approvalThenCcDefinition(approver.id, { type: 'role', roleIds: [role.id] }),
+      });
+      const record = await fx.createRecord(form.id, { reason: '病假', days: 2 });
+      const submitted = await fx.submit(form.id, record.id);
+      expect(submitted.status).toBe(200);
+      const instance = submitted.body.data.instance as FlowInstanceBody;
+      const approverToken = approver.token;
+      const todo = await fx.flowCenterGet('/todo', approverToken);
+      const taskId = (todo.body.data.list[0] as { taskId: number }).taskId;
+      await fx.approve(taskId, { token: approverToken });
+
+      const records = await ccRecordsOf(instance.id);
+      expect(records).toEqual([
+        { nodeId: 'cc_1', nodeName: '抄送', recipientId: cc1.id },
+        { nodeId: 'cc_1', nodeName: '抄送', recipientId: cc2.id },
+      ]);
+      expect(records.some((item) => item.recipientId === disabled.id || item.recipientId === other.id)).toBe(false);
+    });
+
+    test('角色下无启用用户或指定成员已停用：不阻塞流转，不生成抄送记录', async () => {
+      const approver = await fx.createUserWithAccess('cc-empty-approver', { menuCodes: ['flow-center'] });
+      const emptyRole = await fx.createRole('空角色');
+      const transient = await fx.createUser('cc-transient');
+      const form = await fx.createForm();
+      await fx.createFlow({
+        name: '空抄送',
+        formId: form.id,
+        definition: approvalThenCcDefinition(approver.id, { type: 'role', roleIds: [emptyRole.id] }),
+      });
+      const record = await fx.createRecord(form.id, { reason: '空角色', days: 1 });
+      const submitted = await fx.submit(form.id, record.id);
+      expect(submitted.status).toBe(200);
+      const first = submitted.body.data.instance as FlowInstanceBody;
+      // 提交后停用成员抄送人：审批通过时跳过停用用户，流程仍自动结束
+      await fx.createFlow({
+        name: '停用抄送',
+        formId: form.id,
+        definition: approvalThenCcDefinition(approver.id, { type: 'users', userIds: [transient.id] }),
+      });
+      const transientDisable = await fx.updateUser(transient.id, { status: 'disabled' });
+      expect(transientDisable.status).toBe(200);
+      const approverToken = approver.token;
+      const todo = await fx.flowCenterGet('/todo', approverToken);
+      const taskId = ((todo.body.data.list as Array<{ taskId: number; flowName: string }>).find(
+        (item) => item.flowName === '空抄送',
+      ))!.taskId;
+      const approved = await fx.approve(taskId, { token: approverToken });
+      expect(approved.status).toBe(200);
+      expect((approved.body.data.instance as FlowInstanceBody).status).toBe('approved');
+      expect(await ccRecordsOf(first.id)).toEqual([]);
+
+      const record2 = await fx.createRecord(form.id, { reason: '停用', days: 1 });
+      const submit2 = await fx.submit(form.id, record2.id, { flowId: (await fx.get('/api/flows')).body.data.find((f: { name: string }) => f.name === '停用抄送').id });
+      expect(submit2.status).toBe(200);
+      const second = submit2.body.data.instance as FlowInstanceBody;
+      // 禁用成员在提交时已解析掉：不生成抄送记录；流程仍停在审批节点
+      expect(second.currentNodeId).toBe('approve_1');
+      expect(await ccRecordsOf(second.id)).toEqual([]);
+    });
+
+    test('条件分支路由到抄送节点：命中分支生成抄送记录，未命中分支不生成', async () => {
+      const approver = await fx.createUserWithAccess('cc-cond-approver', { menuCodes: ['flow-center'] });
+      const ccUser = await fx.createUser('cc-cond-user');
+      const form = await fx.createForm();
+      const definition: FlowDefinitionBody = {
+        version: 1,
+        nodes: [
+          { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+          {
+            id: 'approve_1',
+            type: 'approval',
+            name: '部门审批',
+            x: 280,
+            y: 160,
+            approver: { type: 'users', userIds: [approver.id] },
+          },
+          { id: 'cond_1', type: 'condition', name: '天数判断', x: 460, y: 160 },
+          { id: 'cc_1', type: 'cc', name: '抄送备案', x: 640, y: 80, recipients: { type: 'users', userIds: [ccUser.id] } },
+          { id: 'end', type: 'end', name: '结束', x: 820, y: 160 },
+        ],
+        edges: [
+          { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'cond_1' },
+          {
+            id: 'e3',
+            sourceNodeId: 'cond_1',
+            targetNodeId: 'cc_1',
+            condition: { logic: 'and', rules: [{ field: 'days', operator: 'gte', value: 3 }] },
+          },
+          { id: 'e4', sourceNodeId: 'cond_1', targetNodeId: 'end' },
+          { id: 'e5', sourceNodeId: 'cc_1', targetNodeId: 'end' },
+        ],
+      };
+      await fx.createFlow({ name: '条件抄送', formId: form.id, definition });
+      const approverToken = approver.token;
+
+      // 命中分支：days >= 3 → 抄送
+      const longRecord = await fx.createRecord(form.id, { reason: '长假', days: 5 });
+      const sub1 = await fx.submit(form.id, longRecord.id);
+      const inst1 = sub1.body.data.instance as FlowInstanceBody;
+      const todo1 = await fx.flowCenterGet('/todo', approverToken);
+      const task1 = (todo1.body.data.list as Array<{ taskId: number; instanceId: number }>).find(
+        (item) => item.instanceId === inst1.id,
+      )!.taskId;
+      const app1 = await fx.approve(task1, { token: approverToken });
+      expect((app1.body.data.instance as FlowInstanceBody).status).toBe('approved');
+      expect(await ccRecordsOf(inst1.id)).toEqual([{ nodeId: 'cc_1', nodeName: '抄送备案', recipientId: ccUser.id }]);
+
+      // 未命中：走默认分支直达结束，不生成抄送记录
+      const shortRecord = await fx.createRecord(form.id, { reason: '短假', days: 1 });
+      const sub2 = await fx.submit(form.id, shortRecord.id);
+      const inst2 = sub2.body.data.instance as FlowInstanceBody;
+      const todo2 = await fx.flowCenterGet('/todo', approverToken);
+      const task2 = (todo2.body.data.list as Array<{ taskId: number; instanceId: number }>).find(
+        (item) => item.instanceId === inst2.id,
+      )!.taskId;
+      const app2 = await fx.approve(task2, { token: approverToken });
+      expect((app2.body.data.instance as FlowInstanceBody).status).toBe('approved');
+      expect(await ccRecordsOf(inst2.id)).toEqual([]);
+    });
+  });
 });

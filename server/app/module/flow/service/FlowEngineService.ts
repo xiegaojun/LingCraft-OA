@@ -13,6 +13,7 @@ import { SysUserRole } from '../../role/model/SysUserRole.ts';
 import { FlowDefService } from './FlowDefService.ts';
 import {
   approverUserIdsOf,
+  ccRecipientUserIdsOf,
   evaluateCondition,
   findNode,
   findStartNode,
@@ -23,12 +24,14 @@ import {
   readStoredDefinition,
   returnTargetsOf,
   type FlowApprovalNode,
+  type FlowCcNode,
   type FlowDefinition,
   type FlowEdge,
   type FlowEndNode,
   type FlowNode,
 } from '../lib/flow-schema.ts';
 import { FlowApprovalRecord } from '../model/FlowApprovalRecord.ts';
+import { FlowCcRecord } from '../model/FlowCcRecord.ts';
 import { FlowDef } from '../model/FlowDef.ts';
 import { FlowInstance, type FlowInstanceStatus } from '../model/FlowInstance.ts';
 import { FlowRoute } from '../model/FlowRoute.ts';
@@ -267,6 +270,9 @@ export class FlowEngineService {
   private readonly FlowApprovalRecord: typeof FlowApprovalRecord;
 
   @Inject()
+  private readonly FlowCcRecord: typeof FlowCcRecord;
+
+  @Inject()
   private readonly FlowRoute: typeof FlowRoute;
 
   @Inject()
@@ -317,8 +323,8 @@ export class FlowEngineService {
     // 提交时解析审批人：角色 / 部门负责人 / 发起人自选 → 具体用户，写入实例快照（运行期间只读快照）
     const resolvedDefinition = await this.resolveApproversForSubmit(definition, input.approverSelections, user);
     const start = findStartNode(resolvedDefinition)!;
-    // 从开始节点沿连线前进：条件分支按业务记录当前字段值求值路由，直到下一个审批节点或结束节点
-    const { next: firstNode, routes } = this.resolveNextNode(
+    // 从开始节点沿连线前进：条件分支按业务记录当前字段值求值路由，经过抄送节点时收集抄送人，直到下一个审批节点或结束节点
+    const { next: firstNode, routes, ccNodes } = this.resolveNextNode(
       resolvedDefinition,
       start.id,
       record as Record<string, unknown>,
@@ -343,6 +349,7 @@ export class FlowEngineService {
     });
     const instanceId = Number(instance.id);
     await this.recordRoutes(instanceId, routes);
+    await this.createCcRecordsForNodes(instanceId, ccNodes);
     if (firstNode.type === 'approval') {
       await this.createTasksForNode(instanceId, firstNode);
     }
@@ -415,14 +422,15 @@ export class FlowEngineService {
       return { instance: await this.toInstanceItem(instance) };
     }
 
-    // 节点完成：沿连线流转（条件分支按业务记录当前字段值求值路由，无命中走默认分支）
+    // 节点完成：沿连线流转（条件分支按业务记录当前字段值求值路由，无命中走默认分支；经过抄送节点时生成抄送记录并继续）
     const currentRecord = await this.formRecordService.getRecord(Number(instance.formId), Number(instance.recordId));
-    const { next, routes } = this.resolveNextNode(
+    const { next, routes, ccNodes } = this.resolveNextNode(
       definition,
       task.nodeId,
       currentRecord as Record<string, unknown>,
     );
     await this.recordRoutes(Number(instance.id), routes);
+    await this.createCcRecordsForNodes(Number(instance.id), ccNodes);
     if (next.type === 'end') {
       await this.FlowInstance.update(
         { id: instance.id },
@@ -950,14 +958,43 @@ export class FlowEngineService {
     const selections = parseApproverSelections(rawSelections);
     const nodes: FlowNode[] = [];
     for (const node of definition.nodes) {
-      if (node.type !== 'approval') {
-        nodes.push(node);
+      if (node.type === 'approval') {
+        const userIds = await this.resolveNodeApprovers(node, selections[node.id], initiator);
+        nodes.push({ ...node, approver: { type: 'users', userIds } });
         continue;
       }
-      const userIds = await this.resolveNodeApprovers(node, selections[node.id], initiator);
-      nodes.push({ ...node, approver: { type: 'users', userIds } });
+      if (node.type === 'cc') {
+        const userIds = await this.resolveCcRecipients(node);
+        nodes.push({ ...node, recipients: { type: 'users', userIds } });
+        continue;
+      }
+      nodes.push(node);
     }
     return { ...definition, nodes };
+  }
+
+  /**
+   * 抄送人解析（不阻塞）：
+   * - 指定成员 → 其中存在且启用的用户（已停用/不存在的成员跳过，不阻断流转）；
+   * - 指定角色 → 角色下所有启用用户（角色不存在视为配置失效，阻断提交）；无启用用户时为空（不生成记录）。
+   */
+  private async resolveCcRecipients(node: FlowCcNode): Promise<number[]> {
+    if (node.recipients.type === 'role') {
+      return this.enabledUsersOfRoleIds(node.recipients.roleIds, `抄送节点「${node.name}」`);
+    }
+    if (node.recipients.type !== 'users') {
+      throw new ApiError(400, `抄送节点「${node.name}」的抄送人配置无效`);
+    }
+    const users = await SysUser.find();
+    const byId = new Map(users.map((item) => [Number(item.id), item]));
+    const result: number[] = [];
+    for (const userId of node.recipients.userIds) {
+      const found = byId.get(Number(userId));
+      if (found && found.status === 'enabled' && !result.includes(Number(userId))) {
+        result.push(Number(userId));
+      }
+    }
+    return result;
   }
 
   private async resolveNodeApprovers(
@@ -1012,11 +1049,16 @@ export class FlowEngineService {
     if (node.approver.type !== 'role') {
       return [];
     }
+    return this.enabledUsersOfRoleIds(node.approver.roleIds, `审批节点「${node.name}」`);
+  }
+
+  /** 角色 id 列表 → 拥有任一角色且启用的用户（角色不存在报错；审批节点与抄送节点共用） */
+  private async enabledUsersOfRoleIds(roleIdsInput: number[], nodePrefix: string): Promise<number[]> {
     const roleIds: number[] = [];
-    for (const roleId of node.approver.roleIds) {
+    for (const roleId of roleIdsInput) {
       const role = await this.SysRole.findOne({ id: roleId });
       if (!role) {
-        throw new ApiError(400, `审批节点「${node.name}」的角色不存在：${roleId}`);
+        throw new ApiError(400, `${nodePrefix}的角色不存在：${roleId}`);
       }
       roleIds.push(Number(roleId));
     }
@@ -1071,6 +1113,20 @@ export class FlowEngineService {
     }
   }
 
+  /** 为经过的抄送节点的每位抄送人创建一条抄送记录（不生成任务，不阻塞流转） */
+  private async createCcRecordsForNodes(instanceId: number, ccNodes: FlowCcNode[]): Promise<void> {
+    for (const node of ccNodes) {
+      for (const userId of ccRecipientUserIdsOf(node)) {
+        await this.FlowCcRecord.create({
+          instanceId,
+          nodeId: node.id,
+          nodeName: node.name,
+          recipientId: userId,
+        });
+      }
+    }
+  }
+
   /** 回写业务记录的系统列 flow_status / flow_instance_id（只改这两列，不动业务字段与更新时间） */
   private async writeRecordFlowState(
     tableName: string,
@@ -1092,18 +1148,24 @@ export class FlowEngineService {
 
   /**
    * 沿连线前进到下一个审批节点或结束节点：
-   * - 审批 / 开始节点：取唯一出线；
+   * - 审批 / 开始 / 抄送节点：取唯一出线；
    * - 条件分支节点：按定义中出线顺序依次求值结构化条件（记录字段值），首个命中即选中；
    *   无命中走默认分支（无条件的出线）；命中的出线记入 routes 供进度展示实际路径；
-   * - 支持连续多个条件分支节点；返回沿途经过的条件分支路由与最终目标节点。
+   * - 支持连续多个条件分支与抄送节点：途经的抄送节点收集到 ccNodes（生成抄送记录后继续流转，不阻塞）；
+   * - 返回沿途经过的条件分支路由、抄送节点与最终目标节点。
    */
   private resolveNextNode(
     definition: FlowDefinition,
     fromNodeId: string,
     recordValues: Record<string, unknown>,
-  ): { next: FlowApprovalNode | FlowEndNode; routes: Array<{ nodeId: string; edgeId: string; targetNodeId: string }> } {
+  ): {
+    next: FlowApprovalNode | FlowEndNode;
+    routes: Array<{ nodeId: string; edgeId: string; targetNodeId: string }>;
+    ccNodes: FlowCcNode[];
+  } {
     const nodeById = new Map(definition.nodes.map((node) => [node.id, node]));
     const routes: Array<{ nodeId: string; edgeId: string; targetNodeId: string }> = [];
+    const ccNodes: FlowCcNode[] = [];
     let currentId = fromNodeId;
     for (let step = 0; step <= definition.nodes.length; step += 1) {
       const current = nodeById.get(currentId);
@@ -1131,10 +1193,15 @@ export class FlowEngineService {
         throw new ApiError(400, '流程定义无效：连线终点节点不存在');
       }
       if (target.type === 'end') {
-        return { next: target, routes };
+        return { next: target, routes, ccNodes };
       }
       if (target.type === 'approval') {
-        return { next: target, routes };
+        return { next: target, routes, ccNodes };
+      }
+      if (target.type === 'cc') {
+        ccNodes.push(target);
+        currentId = target.id;
+        continue;
       }
       if (target.type === 'condition') {
         currentId = target.id;
