@@ -63,23 +63,17 @@ async function pickSelectOption(page: Page, selectTestId: string, optionText: st
   await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
 }
 
-/** 在设计器左侧调色板拖拽组件到画布 */
-async function dragPaletteItem(page: Page, designer: Locator, label: string): Promise<void> {
+/**
+ * 在设计器左侧调色板点击组件添加到画布末尾（设计器 clickMenu 会把组件追加到顶层并自动选中，右侧即显示该组件配置）。
+ * 说明：鼠标拖拽的落点取决于画布可视区域高度——桌面壳改为底部任务栏后窗口变高，画布充满后拖到画布底部空白区
+ * 时 @form-create/designer 不会稳定追加到末尾（可能插入中间或落入已有容器内），故用点击添加保证每次追加到顶层末尾。
+ */
+async function clickPaletteItem(designer: Locator, label: string): Promise<void> {
   const item = designer.locator('._fc-l-item').filter({ hasText: label }).first();
   await expect(item).toBeVisible();
-  const canvas = designer.locator('._fc-m').first();
-  const itemBox = await item.boundingBox();
-  const canvasBox = await canvas.boundingBox();
-  if (!itemBox || !canvasBox) {
-    throw new Error(`cannot resolve palette/canvas box for ${label}`);
-  }
-  await page.mouse.move(itemBox.x + itemBox.width / 2, itemBox.y + itemBox.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(itemBox.x + 40, itemBox.y + 20, { steps: 4 });
-  await page.mouse.move(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height - 40, { steps: 15 });
-  await page.waitForTimeout(120);
-  await page.mouse.up();
-  await page.waitForTimeout(350);
+  await item.click();
+  await expect(designer.locator('._fc-m').first()).toBeVisible();
+  await designer.page().waitForTimeout(200);
 }
 
 /** 设计器右侧配置面板：按表单项标签精确定位 */
@@ -105,7 +99,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
   }) => {
     await loginAsAdmin(page);
 
-    // ---------- 1. 表单设计器：拖入全部原子组件与组合组件，并编辑字段属性 ----------
+    // ---------- 1. 表单设计器：添加全部原子组件与组合组件，并编辑字段属性 ----------
     await page.getByTestId('desktop-icon-form-design').dblclick();
     const designWin = windowFor(page, 'form-design');
     await expect(designWin).toBeVisible();
@@ -139,20 +133,20 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '流水号',
     ]);
 
-    // 先拖入单行文本（拖入后自动选中）：编辑中文标签/列名/默认值/占位提示/必填
-    await dragPaletteItem(page, designer, '单行文本');
+    // 先添加单行文本（添加后自动选中）：编辑中文标签/列名/默认值/占位提示/必填
+    await clickPaletteItem(designer, '单行文本');
     await fillRight(designer, '字段 ID', 'title');
     await fillRight(designer, '字段名称', '报销标题');
     await fillRight(designer, '默认值', '默认报销');
     await fillRight(designer, '输入框占位文本', '请输入报销标题');
     await rightItem(designer, '是否必填').locator('.el-switch').click();
 
-    // 再拖入其余原子组件与 3 种组合组件（分组、标签页、分栏）
+    // 再添加其余原子组件与 3 种组合组件（分组、标签页、分栏）
     for (const label of ['多行文本', '数字', '日期', '日期时间', '单选', '多选', '下拉单选', '下拉多选', '开关']) {
-      await dragPaletteItem(page, designer, label);
+      await clickPaletteItem(designer, label);
     }
     for (const label of ['分组', '标签页', '分栏']) {
-      await dragPaletteItem(page, designer, label);
+      await clickPaletteItem(designer, label);
     }
     const canvasText = await designer.locator('._fc-m').innerText();
     for (const text of ['报销标题', '多行文本', '数字', '日期', '日期时间', '单选', '多选', '下拉单选', '下拉多选', '开关', '分组', '选项卡']) {
@@ -475,8 +469,8 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await evolution.getByTestId('evolution-hidden-note').click();
     await expect(evolution.getByTestId('evolution-hidden-note')).toHaveClass(/is-checked/);
 
-    // 新增字段：拖入单行文本并设置列名/中文标签
-    await dragPaletteItem(page, designer, '单行文本');
+    // 新增字段：添加单行文本并设置列名/中文标签
+    await clickPaletteItem(designer, '单行文本');
     await fillRight(designer, '字段 ID', 'extra_note');
     await fillRight(designer, '字段名称', '补充说明');
 
