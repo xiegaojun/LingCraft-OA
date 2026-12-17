@@ -40,14 +40,25 @@ const formRef = ref<{ validate: () => Promise<boolean> } | null>(null);
 const options = reactive<RuntimeFieldOptions>(createEmptyRuntimeOptions());
 /** 业务组件回显名称：记录响应中的 <列名>Name（用户/部门）或 <列名>Title（关联表单） */
 const displays = reactive<Record<string, string | null>>({});
-/** 表单绑定的可用流程（提交审批选择用） */
+/** 表单绑定的可用流程（提交审批选择用；含发起人自选节点） */
 const boundFlows = ref<BoundFlowOption[]>([]);
 /** 多流程时选择的流程 id */
 const selectedFlowId = ref<number | null>(null);
+/** 发起人自选节点的选人结果：{ [nodeId]: userId[] } */
+const approverSelections = reactive<Record<string, number[]>>({});
 /** 当前记录的流程状态：none / pending / approved；pending 时表单只读 */
 const activeFlowStatus = ref('none');
 const activeFlowInstanceId = ref<number | null>(null);
 const submittingApproval = ref(false);
+
+/** 当前待提交的流程（单流程自动选中；多流程取下拉所选） */
+const selectedFlow = computed<BoundFlowOption | null>(() => {
+  if (boundFlows.value.length === 1) return boundFlows.value[0];
+  return boundFlows.value.find((flow) => flow.id === selectedFlowId.value) ?? null;
+});
+
+/** 待提交流程中的「发起人自选」审批节点（提交前需为每个节点选择审批人） */
+const initiatorSelectNodes = computed(() => selectedFlow.value?.initiatorSelectNodes ?? []);
 
 const formId = computed(() => {
   const parsed = Number(props.menu.target);
@@ -175,12 +186,14 @@ function fillFromRecord(record: Record<string, unknown>): void {
 async function loadOptions(loadedForm: FormItem): Promise<void> {
   const fields = loadedForm.fields.filter((field) => !field.hidden);
   const hasUser = fields.some((field) => field.type === 'userSelect');
+  // 绑定流程含「发起人自选」节点时，提交审批前需要启用用户候选项选人
+  const needsApproverUsers = boundFlows.value.some((flow) => flow.initiatorSelectNodes.length > 0);
   const hasDept = fields.some((field) => field.type === 'deptSelect');
   const relationFields = fields.filter(
     (field) => field.type === 'relation' && typeof field.targetFormId === 'number' && field.targetFormId > 0,
   );
   const [users, depts, ...relationLists] = await Promise.all([
-    hasUser ? fetchFormUserOptions() : Promise.resolve([]),
+    hasUser || needsApproverUsers ? fetchFormUserOptions() : Promise.resolve([]),
     hasDept ? fetchFormDeptOptions() : Promise.resolve([]),
     ...relationFields.map((field) => fetchFormRecordOptions(field.targetFormId as number)),
   ]);
@@ -311,11 +324,22 @@ async function handleSubmitApproval(): Promise<void> {
     errorMessage.value = '请选择要提交的流程';
     return;
   }
+  // 发起人自选节点：提交前必须为每个节点选择至少一名审批人
+  const approverSelectionsPayload: Record<string, number[]> = {};
+  for (const node of initiatorSelectNodes.value) {
+    const ids = (approverSelections[node.nodeId] ?? []).filter((id) => Number.isInteger(id) && id > 0);
+    if (ids.length === 0) {
+      errorMessage.value = `审批节点「${node.nodeName}」为发起人自选，请选择审批人`;
+      return;
+    }
+    approverSelectionsPayload[node.nodeId] = ids;
+  }
   submittingApproval.value = true;
   try {
     const instance = await submitApproval(formId.value, activeRecordId.value, {
       flowId,
       menuId: submitMenuId.value ?? null,
+      approverSelections: initiatorSelectNodes.value.length > 0 ? approverSelectionsPayload : undefined,
     });
     activeFlowStatus.value = 'pending';
     activeFlowInstanceId.value = instance.id;
@@ -425,6 +449,21 @@ async function handleSubmitApproval(): Promise<void> {
             >
               <el-option v-for="flow in boundFlows" :key="flow.id" :label="flow.name" :value="flow.id" />
             </el-select>
+            <template v-for="node in initiatorSelectNodes" :key="node.nodeId">
+              <el-select
+                v-model="approverSelections[node.nodeId]"
+                class="runtime-approver-select"
+                size="default"
+                multiple
+                filterable
+                collapse-tags
+                collapse-tags-tooltip
+                :placeholder="`为「${node.nodeName}」选择审批人`"
+                :data-testid="`runtime-approver-select-${node.nodeId}`"
+              >
+                <el-option v-for="user in options.users" :key="user.id" :label="user.name" :value="user.id" />
+              </el-select>
+            </template>
             <el-button
               type="warning"
               :loading="submittingApproval"
@@ -493,5 +532,9 @@ async function handleSubmitApproval(): Promise<void> {
 
 .runtime-flow-select {
   width: 180px;
+}
+
+.runtime-approver-select {
+  width: 220px;
 }
 </style>

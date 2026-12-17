@@ -1,28 +1,34 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
+import { SysDept } from '../../dept/model/SysDept.ts';
 import { deriveRecordTitle } from '../../form/lib/record-title.ts';
 import { quoteIdentifier, type FormField } from '../../form/lib/schema.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { FormRecordService, type FormRecordItem } from '../../form/service/FormRecordService.ts';
 import { FormService } from '../../form/service/FormService.ts';
+import { SysRole } from '../../role/model/SysRole.ts';
+import { SysUserRole } from '../../role/model/SysUserRole.ts';
 import { FlowDefService } from './FlowDefService.ts';
 import {
   approverUserIdsOf,
+  evaluateCondition,
   findNode,
   findStartNode,
   isPlainObject,
-  nextNodeOf,
   normalizeFlowDefinition,
-  orderedNodes,
   readStoredDefinition,
   type FlowApprovalNode,
   type FlowDefinition,
+  type FlowEdge,
+  type FlowEndNode,
+  type FlowNode,
 } from '../lib/flow-schema.ts';
 import { FlowApprovalRecord } from '../model/FlowApprovalRecord.ts';
 import { FlowDef } from '../model/FlowDef.ts';
 import { FlowInstance, type FlowInstanceStatus } from '../model/FlowInstance.ts';
+import { FlowRoute } from '../model/FlowRoute.ts';
 import { FlowTask } from '../model/FlowTask.ts';
 
 export interface FlowInstanceItem {
@@ -89,21 +95,36 @@ export interface FlowHistoryItem {
   createdAt: string | null;
 }
 
+/** 流程详情中的任务条目（多人审批：谁同意 / 谁待办 / 谁被取消） */
+export interface FlowTaskItem {
+  id: number;
+  nodeId: string;
+  nodeName: string;
+  assigneeId: number;
+  assigneeName: string | null;
+  status: 'pending' | 'approved' | 'cancelled';
+  comment: string | null;
+  completedAt: string | null;
+}
+
 /** 流程详情中的进度节点：done 已完成 / current 当前审批中 / pending 未开始 */
 export interface FlowProgressItem {
   nodeId: string;
   nodeName: string;
   nodeType: string;
   status: 'done' | 'current' | 'pending';
+  /** 审批节点的多人审批方式（any 或签 / all 会签）；非审批节点为 null */
+  multiMode: 'any' | 'all' | null;
 }
 
-/** 流程详情：实例信息 + 业务记录（只读）+ 表单字段元数据 + 进度 + 审批历史 */
+/** 流程详情：实例信息 + 业务记录（只读）+ 表单字段元数据 + 进度 + 审批历史 + 任务处理状态 */
 export interface FlowDetail {
   instance: FlowInstanceItem;
   record: FormRecordItem | null;
   fields: FormField[];
   progress: FlowProgressItem[];
   history: FlowHistoryItem[];
+  tasks: FlowTaskItem[];
 }
 
 const MAX_COMMENT_LENGTH = 500;
@@ -141,6 +162,38 @@ function parseCommentInput(input: unknown): string | null {
   return comment;
 }
 
+/** 解析提交时「发起人自选」节点选人结果：{ [nodeId]: userId[] } */
+function parseApproverSelections(raw: unknown): Record<string, number[]> {
+  if (raw === undefined || raw === null) {
+    return {};
+  }
+  if (!isPlainObject(raw)) {
+    throw new ApiError(400, '发起人自选审批人参数格式错误');
+  }
+  const result: Record<string, number[]> = {};
+  for (const [nodeId, value] of Object.entries(raw)) {
+    if (value === undefined || value === null) {
+      result[nodeId] = [];
+      continue;
+    }
+    if (!Array.isArray(value)) {
+      throw new ApiError(400, '发起人自选审批人参数格式错误');
+    }
+    const ids: number[] = [];
+    for (const item of value) {
+      const id = typeof item === 'number' ? item : Number(item);
+      if (typeof item !== 'number' || !Number.isInteger(id) || id <= 0) {
+        throw new ApiError(400, `发起人自选审批人 ID 不合法：${String(item)}`);
+      }
+      if (!ids.includes(id)) {
+        ids.push(id);
+      }
+    }
+    result[nodeId] = ids;
+  }
+  return result;
+}
+
 /**
  * 审批引擎（ADR-0004：自研运行时）：
  * - 提交审批：校验按钮权限后创建流程实例（快照流程定义）与首个审批节点的待办任务，
@@ -165,6 +218,9 @@ export class FlowEngineService {
   private readonly FlowApprovalRecord: typeof FlowApprovalRecord;
 
   @Inject()
+  private readonly FlowRoute: typeof FlowRoute;
+
+  @Inject()
   private readonly FormDef: typeof FormDef;
 
   @Inject()
@@ -176,7 +232,20 @@ export class FlowEngineService {
   @Inject()
   private readonly flowDefService: FlowDefService;
 
-  /** 提交审批：创建流程实例与首个审批节点任务，记录回写 flow_status = pending 与 flow_instance_id */
+  @Inject()
+  private readonly SysRole: typeof SysRole;
+
+  @Inject()
+  private readonly SysUserRole: typeof SysUserRole;
+
+  @Inject()
+  private readonly SysDept: typeof SysDept;
+
+  /**
+   * 提交审批：创建流程实例与首个审批节点的待办任务，记录回写 flow_status = pending 与 flow_instance_id。
+   * 审批人解析（角色 / 部门负责人 / 发起人自选）与条件分支路由均在提交时完成；
+   * 若开始后的路由直接到达结束节点（如条件默认分支指向结束），实例直接通过、记录 flow_status = approved。
+   */
   async submitFlow(input: unknown, user: SysUser): Promise<{ instance: FlowInstanceItem }> {
     if (!isPlainObject(input)) {
       throw new ApiError(400, '提交审批参数格式错误');
@@ -196,11 +265,16 @@ export class FlowEngineService {
 
     const flow = await this.selectFlowForSubmit(formId, input.flowId);
     const definition = normalizeFlowDefinition(this.flowDefService.definitionOf(flow));
-    const start = findStartNode(definition)!;
-    const firstNode = nextNodeOf(definition, start.id);
-    if (!firstNode || firstNode.type !== 'approval') {
-      throw new ApiError(400, '流程定义无效：开始节点后缺少审批节点');
-    }
+    // 提交时解析审批人：角色 / 部门负责人 / 发起人自选 → 具体用户，写入实例快照（运行期间只读快照）
+    const resolvedDefinition = await this.resolveApproversForSubmit(definition, input.approverSelections, user);
+    const start = findStartNode(resolvedDefinition)!;
+    // 从开始节点沿连线前进：条件分支按业务记录当前字段值求值路由，直到下一个审批节点或结束节点
+    const { next: firstNode, routes } = this.resolveNextNode(
+      resolvedDefinition,
+      start.id,
+      record as Record<string, unknown>,
+    );
+    const immediateEnd = firstNode.type === 'end';
 
     const title = deriveRecordTitle(meta.fields, record, recordId).slice(0, MAX_RECORD_TITLE_LENGTH);
     const now = new Date();
@@ -211,16 +285,19 @@ export class FlowEngineService {
       formName: form.name,
       recordId,
       recordTitle: title,
-      definition,
-      status: 'running',
-      currentNodeId: firstNode.id,
+      definition: resolvedDefinition,
+      status: immediateEnd ? 'approved' : 'running',
+      currentNodeId: immediateEnd ? null : firstNode.id,
       initiatorId: Number(user.id),
       startedAt: now,
-      finishedAt: null,
+      finishedAt: immediateEnd ? now : null,
     });
     const instanceId = Number(instance.id);
-    await this.createTasksForNode(instanceId, firstNode);
-    await this.writeRecordFlowState(meta.tableName, recordId, 'pending', instanceId);
+    await this.recordRoutes(instanceId, routes);
+    if (firstNode.type === 'approval') {
+      await this.createTasksForNode(instanceId, firstNode);
+    }
+    await this.writeRecordFlowState(meta.tableName, recordId, immediateEnd ? 'approved' : 'pending', instanceId);
     const created = await this.FlowInstance.findOne({ id: instanceId });
     return { instance: await this.toInstanceItem(created ?? instance) };
   }
@@ -237,6 +314,9 @@ export class FlowEngineService {
     }
     if (Number(task.assigneeId) !== Number(user.id)) {
       throw new ApiError(403, '仅任务处理人可处理该审批任务');
+    }
+    if (task.status === 'cancelled') {
+      throw new ApiError(400, '该审批任务已取消（或签已由其他审批人处理），不能处理');
     }
     if (task.status !== 'pending') {
       throw new ApiError(400, '该审批任务已处理，不能重复处理');
@@ -268,17 +348,33 @@ export class FlowEngineService {
       comment,
     });
 
-    // 同一节点多审批人：全部同意后节点才完成（#13 固定为会签语义；或签由 #14 扩展）
+    // 多人审批方式：或签（any）任一同意即完成节点并取消其余待办；会签（all）全部同意才完成节点
+    const definition = readStoredDefinition(instance.definition);
+    const node = findNode(definition, task.nodeId);
+    const multiMode = node && node.type === 'approval' && node.multiMode === 'any' ? 'any' : 'all';
     const nodeTasks = await this.FlowTask.find({ instanceId: Number(instance.id), nodeId: task.nodeId });
-    const hasPending = nodeTasks.some((item) => item.status === 'pending');
-    if (hasPending) {
+    if (multiMode === 'any') {
+      for (const sibling of nodeTasks) {
+        if (Number(sibling.id) !== taskId && sibling.status === 'pending') {
+          await this.FlowTask.update(
+            { id: sibling.id, status: 'pending' },
+            { status: 'cancelled', comment: null, completedAt: now },
+          );
+        }
+      }
+    } else if (nodeTasks.some((item) => item.status === 'pending')) {
       return { instance: await this.toInstanceItem(instance) };
     }
 
-    // 节点完成：沿连线流转
-    const definition = readStoredDefinition(instance.definition);
-    const next = nextNodeOf(definition, task.nodeId);
-    if (!next || next.type === 'end') {
+    // 节点完成：沿连线流转（条件分支按业务记录当前字段值求值路由，无命中走默认分支）
+    const currentRecord = await this.formRecordService.getRecord(Number(instance.formId), Number(instance.recordId));
+    const { next, routes } = this.resolveNextNode(
+      definition,
+      task.nodeId,
+      currentRecord as Record<string, unknown>,
+    );
+    await this.recordRoutes(Number(instance.id), routes);
+    if (next.type === 'end') {
       await this.FlowInstance.update(
         { id: instance.id },
         { status: 'approved', currentNodeId: null, finishedAt: now },
@@ -287,11 +383,9 @@ export class FlowEngineService {
       if (form) {
         await this.writeRecordFlowState(form.tableName, Number(instance.recordId), 'approved', Number(instance.id));
       }
-    } else if (next.type === 'approval') {
+    } else {
       await this.FlowInstance.update({ id: instance.id }, { currentNodeId: next.id });
       await this.createTasksForNode(Number(instance.id), next);
-    } else {
-      throw new ApiError(400, '流程定义无效：无法流转到开始节点');
     }
     const refreshed = await this.FlowInstance.findOne({ id: Number(instance.id) });
     return { instance: await this.toInstanceItem(refreshed ?? instance) };
@@ -328,10 +422,10 @@ export class FlowEngineService {
     return { list };
   }
 
-  /** 我的已办：当前用户已处理的审批任务（按任务 id 倒序） */
+  /** 我的已办：当前用户已处理的审批任务（仅已同意；被或签取消的任务不属于已办，按任务 id 倒序） */
   async listDone(user: SysUser): Promise<{ list: FlowDoneItem[] }> {
     const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) }))
-      .filter((task) => task.status !== 'pending')
+      .filter((task) => task.status === 'approved')
       .sort((a, b) => Number(b.id) - Number(a.id));
     const list: FlowDoneItem[] = [];
     for (const task of tasks) {
@@ -428,12 +522,33 @@ export class FlowEngineService {
       createdAt: formatDateTime(item.createdAt),
     }));
 
+    // 任务处理状态（按任务 id 升序）：多人审批时展示谁已同意 / 谁待办 / 谁被或签取消
+    const taskRows = (await this.FlowTask.find({ instanceId: id })).sort(
+      (a, b) => Number(a.id) - Number(b.id),
+    );
+    const tasks: FlowTaskItem[] = taskRows.map((item) => ({
+      id: Number(item.id),
+      nodeId: item.nodeId,
+      nodeName: item.nodeName,
+      assigneeId: Number(item.assigneeId),
+      assigneeName: userNames.get(Number(item.assigneeId)) ?? null,
+      status: item.status,
+      comment: item.comment ?? null,
+      completedAt: formatDateTime(item.completedAt),
+    }));
+
+    // 条件分支出线路由记录（按记录 id 升序）
+    const routeRows = (await this.FlowRoute.find({ instanceId: id })).sort(
+      (a, b) => Number(a.id) - Number(b.id),
+    );
+
     return {
       instance: this.instanceToItem(instance, userNames),
       record,
       fields,
-      progress: this.buildProgress(definition, instance.status, instance.currentNodeId ?? null),
+      progress: this.buildProgress(definition, instance.status, instance.currentNodeId ?? null, routeRows),
       history,
+      tasks,
     };
   }
 
@@ -466,6 +581,125 @@ export class FlowEngineService {
       throw new ApiError(400, '该表单绑定了多个流程，请选择要提交的流程');
     }
     return boundFlows[0];
+  }
+
+  /**
+   * 提交时解析审批人：指定角色 → 该角色下所有启用用户；部门负责人 → 发起人所属部门负责人；
+   * 发起人自选 → 提交入参 approverSelections[nodeId]。解析结果写入实例快照（统一为指定成员 users），
+   * 任一节点无法解析（缺失负责人 / 未选人 / 用户停用 / 角色无启用用户）时阻断提交并给出明确提示。
+   */
+  private async resolveApproversForSubmit(
+    definition: FlowDefinition,
+    rawSelections: unknown,
+    initiator: SysUser,
+  ): Promise<FlowDefinition> {
+    const selections = parseApproverSelections(rawSelections);
+    const nodes: FlowNode[] = [];
+    for (const node of definition.nodes) {
+      if (node.type !== 'approval') {
+        nodes.push(node);
+        continue;
+      }
+      const userIds = await this.resolveNodeApprovers(node, selections[node.id], initiator);
+      nodes.push({ ...node, approver: { type: 'users', userIds } });
+    }
+    return { ...definition, nodes };
+  }
+
+  private async resolveNodeApprovers(
+    node: FlowApprovalNode,
+    selectedIds: number[] | undefined,
+    initiator: SysUser,
+  ): Promise<number[]> {
+    switch (node.approver.type) {
+      case 'users':
+        return this.assertEnabledUsers(node, node.approver.userIds);
+      case 'role': {
+        const enabled = await this.enabledUsersOfRoles(node);
+        if (enabled.length === 0) {
+          throw new ApiError(400, `审批节点「${node.name}」的角色下没有启用的用户`);
+        }
+        return enabled;
+      }
+      case 'deptLeader': {
+        const leaderId = await this.resolveDeptLeader(node, initiator);
+        return [leaderId];
+      }
+      case 'initiatorSelect': {
+        if (!selectedIds || selectedIds.length === 0) {
+          throw new ApiError(400, `审批节点「${node.name}」为发起人自选，请选择审批人`);
+        }
+        return this.assertEnabledUsers(node, selectedIds);
+      }
+      default:
+        throw new ApiError(400, `审批节点「${node.name}」的审批人配置无效`);
+    }
+  }
+
+  /** 校验用户 id 均存在且启用（保持入参顺序并去重） */
+  private async assertEnabledUsers(node: FlowApprovalNode, userIds: number[]): Promise<number[]> {
+    const users = await SysUser.find();
+    const byId = new Map(users.map((item) => [Number(item.id), item]));
+    const result: number[] = [];
+    for (const userId of userIds) {
+      const found = byId.get(Number(userId));
+      if (!found || found.status !== 'enabled') {
+        throw new ApiError(400, `审批节点「${node.name}」的审批人不存在或已停用：${userId}`);
+      }
+      if (!result.includes(Number(userId))) {
+        result.push(Number(userId));
+      }
+    }
+    return result;
+  }
+
+  /** 指定角色 → 拥有任一该角色且启用的用户（按用户-角色关联 id 升序） */
+  private async enabledUsersOfRoles(node: FlowApprovalNode): Promise<number[]> {
+    if (node.approver.type !== 'role') {
+      return [];
+    }
+    const roleIds: number[] = [];
+    for (const roleId of node.approver.roleIds) {
+      const role = await this.SysRole.findOne({ id: roleId });
+      if (!role) {
+        throw new ApiError(400, `审批节点「${node.name}」的角色不存在：${roleId}`);
+      }
+      roleIds.push(Number(roleId));
+    }
+    const links = (await this.SysUserRole.find())
+      .filter((link) => roleIds.includes(Number(link.roleId)))
+      .sort((a, b) => Number(a.id) - Number(b.id));
+    const users = await SysUser.find();
+    const byId = new Map(users.map((item) => [Number(item.id), item]));
+    const result: number[] = [];
+    for (const link of links) {
+      const userId = Number(link.userId);
+      const user = byId.get(userId);
+      if (user && user.status === 'enabled' && !result.includes(userId)) {
+        result.push(userId);
+      }
+    }
+    return result;
+  }
+
+  /** 发起人所属部门的负责人（部门缺失 / 未设置负责人 / 负责人停用时阻断提交并提示） */
+  private async resolveDeptLeader(node: FlowApprovalNode, initiator: SysUser): Promise<number> {
+    const deptId = initiator.deptId === null || initiator.deptId === undefined ? null : Number(initiator.deptId);
+    if (deptId === null) {
+      throw new ApiError(400, `发起人未归属部门，无法确定审批节点「${node.name}」的部门负责人`);
+    }
+    const dept = await this.SysDept.findOne({ id: deptId });
+    if (!dept) {
+      throw new ApiError(400, `发起人所属部门不存在，无法确定审批节点「${node.name}」的部门负责人`);
+    }
+    if (dept.leaderId === null || dept.leaderId === undefined) {
+      throw new ApiError(400, `发起人所在部门未设置负责人，无法确定审批节点「${node.name}」的部门负责人`);
+    }
+    const leader = await SysUser.findOne({ id: Number(dept.leaderId) });
+    if (!leader || leader.status !== 'enabled') {
+      throw new ApiError(400, `发起人所在部门的负责人不存在或已停用，无法确定审批节点「${node.name}」的部门负责人`);
+    }
+    return Number(leader.id);
   }
 
   /** 为审批节点的每位审批人创建一条待办任务 */
@@ -502,14 +736,115 @@ export class FlowEngineService {
     );
   }
 
-  /** 进度：开始与已通过的审批节点为 done，当前节点为 current，其余为 pending；实例通过后全部为 done */
+  /**
+   * 沿连线前进到下一个审批节点或结束节点：
+   * - 审批 / 开始节点：取唯一出线；
+   * - 条件分支节点：按定义中出线顺序依次求值结构化条件（记录字段值），首个命中即选中；
+   *   无命中走默认分支（无条件的出线）；命中的出线记入 routes 供进度展示实际路径；
+   * - 支持连续多个条件分支节点；返回沿途经过的条件分支路由与最终目标节点。
+   */
+  private resolveNextNode(
+    definition: FlowDefinition,
+    fromNodeId: string,
+    recordValues: Record<string, unknown>,
+  ): { next: FlowApprovalNode | FlowEndNode; routes: Array<{ nodeId: string; edgeId: string; targetNodeId: string }> } {
+    const nodeById = new Map(definition.nodes.map((node) => [node.id, node]));
+    const routes: Array<{ nodeId: string; edgeId: string; targetNodeId: string }> = [];
+    let currentId = fromNodeId;
+    for (let step = 0; step <= definition.nodes.length; step += 1) {
+      const current = nodeById.get(currentId);
+      const outgoing = definition.edges.filter((edge) => edge.sourceNodeId === currentId);
+      if (!current || outgoing.length === 0) {
+        throw new ApiError(400, '流程定义无效：无法流转到下一节点');
+      }
+      let edge: FlowEdge | undefined;
+      if (current.type === 'condition') {
+        const defaultEdge = outgoing.find((item) => !item.condition);
+        edge =
+          outgoing.find((item) => item.condition && evaluateCondition(item.condition, recordValues)) ?? defaultEdge;
+        if (!edge) {
+          throw new ApiError(400, `条件分支节点「${current.name}」缺少默认分支`);
+        }
+        routes.push({ nodeId: current.id, edgeId: edge.id, targetNodeId: edge.targetNodeId });
+      } else {
+        edge = outgoing[0];
+        if (edge.condition) {
+          throw new ApiError(400, '流程定义无效：仅条件分支节点的出线可以配置条件');
+        }
+      }
+      const target = nodeById.get(edge.targetNodeId);
+      if (!target) {
+        throw new ApiError(400, '流程定义无效：连线终点节点不存在');
+      }
+      if (target.type === 'end') {
+        return { next: target, routes };
+      }
+      if (target.type === 'approval') {
+        return { next: target, routes };
+      }
+      if (target.type === 'condition') {
+        currentId = target.id;
+        continue;
+      }
+      throw new ApiError(400, '流程定义无效：无法流转到开始节点');
+    }
+    throw new ApiError(400, '流程定义无效：存在环路');
+  }
+
+  /** 记录条件分支命中的出线路由（流程详情据此展示实际走过的路径） */
+  private async recordRoutes(
+    instanceId: number,
+    routes: Array<{ nodeId: string; edgeId: string; targetNodeId: string }>,
+  ): Promise<void> {
+    for (const route of routes) {
+      await this.FlowRoute.create({
+        instanceId,
+        nodeId: route.nodeId,
+        edgeId: route.edgeId,
+        targetNodeId: route.targetNodeId,
+      });
+    }
+  }
+
+  /**
+   * 进度：沿实际路径（开始时为未确定部分沿唯一/已记录出线前进）展示节点状态：
+   * 开始与已通过的节点为 done，当前审批节点为 current，其余为 pending；实例通过后路径节点全部为 done；
+   * 条件分支未命中的分支节点不在进度中展示（进度只展示实际路径）。
+   */
   private buildProgress(
     definition: FlowDefinition,
     status: FlowInstanceStatus,
     currentNodeId: string | null,
+    routes: FlowRoute[],
   ): FlowProgressItem[] {
+    const nodeById = new Map(definition.nodes.map((node) => [node.id, node]));
+    const routeByNode = new Map<string, FlowRoute>();
+    for (const route of routes) {
+      if (!routeByNode.has(route.nodeId)) {
+        routeByNode.set(route.nodeId, route);
+      }
+    }
+    const path: FlowNode[] = [];
+    const visited = new Set<string>();
+    let current: FlowNode | undefined = findStartNode(definition);
+    while (current && !visited.has(current.id)) {
+      const node = current as FlowNode;
+      visited.add(node.id);
+      path.push(node);
+      if (node.type === 'end') {
+        break;
+      }
+      let nextId: string | undefined;
+      if (node.type === 'condition') {
+        // 尚未求值的后续条件分支：无法确定后续路径，到该节点为止
+        nextId = routeByNode.get(node.id)?.targetNodeId;
+      } else {
+        nextId = definition.edges.find((edge) => edge.sourceNodeId === node.id)?.targetNodeId;
+      }
+      current = nextId ? nodeById.get(nextId) : undefined;
+    }
     let currentSeen = false;
-    return orderedNodes(definition).map((node) => {
+    return path.map((node) => {
       let nodeStatus: 'done' | 'current' | 'pending';
       if (status === 'approved') {
         nodeStatus = 'done';
@@ -521,7 +856,13 @@ export class FlowEngineService {
       } else {
         nodeStatus = 'pending';
       }
-      return { nodeId: node.id, nodeName: node.name, nodeType: node.type, status: nodeStatus };
+      return {
+        nodeId: node.id,
+        nodeName: node.name,
+        nodeType: node.type,
+        status: nodeStatus,
+        multiMode: node.type === 'approval' ? (node.multiMode === 'any' ? 'any' : 'all') : null,
+      };
     });
   }
 

@@ -1,8 +1,11 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
+import { SysRole } from '../../role/model/SysRole.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
+import { FormService } from '../../form/service/FormService.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
+import type { FormField } from '../../form/lib/schema.ts';
 import {
   approverUserIdsOf,
   isPlainObject,
@@ -23,16 +26,37 @@ export interface FlowItem {
   updatedAt: string | null;
 }
 
-/** 流程设计器候选项：未删除表单 */
+/** 流程设计器候选项：未删除表单（含字段元数据，供条件分支配置） */
 export interface FlowFormOption {
+  id: number;
+  name: string;
+  fields: FormField[];
+}
+
+/** 流程设计器候选项：启用用户 */
+export interface FlowUserOption {
   id: number;
   name: string;
 }
 
-/** 表单绑定的可用流程（表单运行时「提交审批」选择用） */
+/** 流程设计器候选项：角色 */
+export interface FlowRoleOption {
+  id: number;
+  name: string;
+}
+
+/** 流程设计器候选项（表单含字段、启用用户、角色） */
+export interface FlowDesignerOptions {
+  forms: FlowFormOption[];
+  users: FlowUserOption[];
+  roles: FlowRoleOption[];
+}
+
+/** 表单绑定的可用流程（表单运行时「提交审批」选择用；含发起人自选节点供运行时选人） */
 export interface BoundFlowOption {
   id: number;
   name: string;
+  initiatorSelectNodes: Array<{ nodeId: string; nodeName: string }>;
 }
 
 const MAX_FLOW_NAME_LENGTH = 64;
@@ -79,6 +103,12 @@ export class FlowDefService {
   @Inject()
   private readonly FormDef: typeof FormDef;
 
+  @Inject()
+  private readonly formService: FormService;
+
+  @Inject()
+  private readonly SysRole: typeof SysRole;
+
   /** 流程定义列表（排除软删），可按名称模糊搜索，按 id 升序 */
   async listFlows(keywordRaw?: unknown): Promise<FlowItem[]> {
     const keyword = typeof keywordRaw === 'string' ? keywordRaw.trim().toLowerCase() : '';
@@ -96,10 +126,30 @@ export class FlowDefService {
     return this.toFlowItem(flow, await this.loadFormNames());
   }
 
-  /** 设计器候选项：未删除表单列表 */
+  /** 设计器候选项：未删除表单列表（含字段元数据） */
   async listFormOptions(): Promise<FlowFormOption[]> {
     const forms = await this.FormDef.find().order('id', 'asc');
-    return forms.filter((form) => !form.isDeleted).map((form) => ({ id: Number(form.id), name: form.name }));
+    return forms
+      .filter((form) => !form.isDeleted)
+      .map((form) => ({
+        id: Number(form.id),
+        name: form.name,
+        fields: this.formService.toFormItem(form).fields,
+      }));
+  }
+
+  /** 设计器候选项：未删除表单（含字段）、启用用户与角色 */
+  async listDesignerOptions(): Promise<FlowDesignerOptions> {
+    const forms = await this.listFormOptions();
+    const users = (await SysUser.find())
+      .filter((user) => user.status === 'enabled')
+      .sort((a, b) => Number(a.id) - Number(b.id))
+      .map((user) => ({ id: Number(user.id), name: user.name }));
+    const roles = (await this.SysRole.find().order('id', 'asc')).map((role) => ({
+      id: Number(role.id),
+      name: role.name,
+    }));
+    return { forms, users, roles };
   }
 
   /** 表单绑定的可用流程（未删除且绑定该表单，按 id 升序）；表单不存在或已软删返回 404 */
@@ -115,7 +165,18 @@ export class FlowDefService {
     const flows = await this.FlowDef.find().order('id', 'asc');
     return flows
       .filter((flow) => !flow.isDeleted && Number(flow.formId) === Number(form.id))
-      .map((flow) => ({ id: Number(flow.id), name: flow.name }));
+      .map((flow) => ({
+        id: Number(flow.id),
+        name: flow.name,
+        initiatorSelectNodes: this.initiatorSelectNodesOf(this.definitionOf(flow)),
+      }));
+  }
+
+  /** 流程定义中「发起人自选」审批节点列表（按定义中的节点顺序） */
+  private initiatorSelectNodesOf(definition: FlowDefinition): Array<{ nodeId: string; nodeName: string }> {
+    return (definition.nodes ?? [])
+      .filter((node) => node.type === 'approval' && node.approver?.type === 'initiatorSelect')
+      .map((node) => ({ nodeId: node.id, nodeName: node.name }));
   }
 
   /** 新建流程：校验并规范化 → 落库，保存即生效 */
@@ -168,14 +229,15 @@ export class FlowDefService {
     return input;
   }
 
-  /** 校验名称、绑定表单与流程定义（含审批人存在且启用） */
+  /** 校验名称、绑定表单与流程定义（含审批人存在且启用、条件字段与运算符按绑定表单字段校验） */
   private async validateFlowPayload(
     payload: Record<string, unknown>,
   ): Promise<{ name: string; formId: number; definition: FlowDefinition }> {
     const name = parseFlowName(payload.name);
     const formId = parseFormIdValue(payload.formId);
     const form = await this.findActiveForm(formId);
-    const definition = normalizeFlowDefinition(payload.definition);
+    const fields = this.formService.toFormItem(form).fields;
+    const definition = normalizeFlowDefinition(payload.definition, fields);
     await this.assertApproversExist(definition.nodes);
     return { name, formId: Number(form.id), definition };
   }
@@ -192,10 +254,19 @@ export class FlowDefService {
     return form;
   }
 
-  /** 审批节点「指定成员」审批人须存在且启用 */
+  /** 审批节点审批人配置校验：指定成员须存在且启用；指定角色须存在 */
   private async assertApproversExist(nodes: FlowNode[]): Promise<void> {
     for (const node of nodes) {
       if (node.type !== 'approval') continue;
+      if (node.approver.type === 'role') {
+        for (const roleId of node.approver.roleIds) {
+          const role = await this.SysRole.findOne({ id: roleId });
+          if (!role) {
+            throw new ApiError(400, `审批节点「${node.name}」的角色不存在：${roleId}`);
+          }
+        }
+        continue;
+      }
       for (const userId of approverUserIdsOf(node)) {
         const user = await SysUser.findOne({ id: userId });
         if (!user || user.status !== 'enabled') {

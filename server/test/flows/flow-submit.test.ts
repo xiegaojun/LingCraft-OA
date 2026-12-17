@@ -204,12 +204,14 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     const bound = await fx.get(`/api/flows/bound?formId=${form.id}`, applicant.token);
     expect(bound.status).toBe(200);
     expect(bound.body.data.flows).toEqual([
-      { id: flowA.id, name: '流程A' },
-      { id: flowB.id, name: '流程B' },
+      { id: flowA.id, name: '流程A', initiatorSelectNodes: [] },
+      { id: flowB.id, name: '流程B', initiatorSelectNodes: [] },
     ]);
     // 其他表单返回其绑定的流程；未绑定流程的表单返回空列表；表单不存在 404
     const boundOther = await fx.get(`/api/flows/bound?formId=${otherForm.id}`, applicant.token);
-    expect(boundOther.body.data.flows).toEqual([{ id: otherFlow.id, name: '报销审批' }]);
+    expect(boundOther.body.data.flows).toEqual([
+      { id: otherFlow.id, name: '报销审批', initiatorSelectNodes: [] },
+    ]);
     expect((await fx.get(`/api/flows/bound?formId=${unboundForm.id}`, applicant.token)).body.data.flows).toEqual([]);
     expect((await fx.get('/api/flows/bound?formId=999999', applicant.token)).status).toBe(404);
 
@@ -353,10 +355,10 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     ]);
     // 进度：全部节点已完成
     expect(detail.progress).toEqual([
-      { nodeId: 'start', nodeName: '开始', nodeType: 'start', status: 'done' },
-      { nodeId: 'approve_1', nodeName: '部门审批', nodeType: 'approval', status: 'done' },
-      { nodeId: 'approve_2', nodeName: '总监审批', nodeType: 'approval', status: 'done' },
-      { nodeId: 'end', nodeName: '结束', nodeType: 'end', status: 'done' },
+      { nodeId: 'start', nodeName: '开始', nodeType: 'start', status: 'done', multiMode: null },
+      { nodeId: 'approve_1', nodeName: '部门审批', nodeType: 'approval', status: 'done', multiMode: 'all' },
+      { nodeId: 'approve_2', nodeName: '总监审批', nodeType: 'approval', status: 'done', multiMode: 'all' },
+      { nodeId: 'end', nodeName: '结束', nodeType: 'end', status: 'done', multiMode: null },
     ]);
     // 审批历史：节点、操作人、动作、意见、时间
     expect(detail.history).toHaveLength(2);
@@ -518,10 +520,10 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
 
     const detail = (await fx.flowCenterGet(`/instances/${instance.id}`)).body.data;
     expect(detail.progress).toEqual([
-      { nodeId: 'start', nodeName: '开始', nodeType: 'start', status: 'done' },
-      { nodeId: 'approve_1', nodeName: '部门审批', nodeType: 'approval', status: 'current' },
-      { nodeId: 'approve_2', nodeName: '总监审批', nodeType: 'approval', status: 'pending' },
-      { nodeId: 'end', nodeName: '结束', nodeType: 'end', status: 'pending' },
+      { nodeId: 'start', nodeName: '开始', nodeType: 'start', status: 'done', multiMode: null },
+      { nodeId: 'approve_1', nodeName: '部门审批', nodeType: 'approval', status: 'current', multiMode: 'all' },
+      { nodeId: 'approve_2', nodeName: '总监审批', nodeType: 'approval', status: 'pending', multiMode: 'all' },
+      { nodeId: 'end', nodeName: '结束', nodeType: 'end', status: 'pending', multiMode: null },
     ]);
     expect(detail.history).toEqual([]);
     // 实例已存在但未经审批时：记录内容可读且为 pending

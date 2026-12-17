@@ -20,6 +20,7 @@ export const FLOW_METADATA_TABLES = new Set([
   'flow_instance',
   'flow_task',
   'flow_approval_record',
+  'flow_route',
 ]);
 
 export interface FlowNodeBody {
@@ -28,13 +29,20 @@ export interface FlowNodeBody {
   name: string;
   x: number;
   y: number;
-  approver?: { type: string; userIds?: number[] };
+  approver?: { type: string; userIds?: number[]; roleIds?: number[] };
+  multiMode?: string;
+}
+
+export interface FlowConditionBody {
+  logic: 'and' | 'or';
+  rules: Array<{ field: string; operator: string; value: unknown }>;
 }
 
 export interface FlowEdgeBody {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
+  condition?: FlowConditionBody | null;
 }
 
 export interface FlowDefinitionBody {
@@ -171,6 +179,36 @@ export function singleApprovalDefinition(
   };
 }
 
+/** 单审批节点流程（自定义审批人配置）：开始 → 审批(approver) → 结束 */
+export function approverDefinition(
+  approver: Record<string, unknown>,
+  options: { nodeName?: string; multiMode?: string } = {},
+): FlowDefinitionBody {
+  const node: FlowNodeBody = {
+    id: 'approve_1',
+    type: 'approval',
+    name: options.nodeName ?? '部门审批',
+    x: 320,
+    y: 160,
+    approver: approver as FlowNodeBody['approver'],
+  };
+  if (options.multiMode !== undefined) {
+    node.multiMode = options.multiMode;
+  }
+  return {
+    version: 1,
+    nodes: [
+      { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+      node,
+      { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
+    ],
+    edges: [
+      { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+    ],
+  };
+}
+
 /** 两审批节点流程：开始 → 部门审批(u1) → 总监审批(u2) → 结束 */
 export function twoStepDefinition(user1: number, user2: number): FlowDefinitionBody {
   return {
@@ -218,6 +256,7 @@ export async function resetFlowFixtures(): Promise<void> {
   await executeSql('DELETE FROM flow_instance');
   await executeSql('DELETE FROM flow_task');
   await executeSql('DELETE FROM flow_approval_record');
+  await executeSql('DELETE FROM flow_route');
 }
 
 /** Seam A 流程测试夹具：所有业务操作只走 /api/* HTTP 接口 */
@@ -269,6 +308,24 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     });
     expect(res.status, `create user ${username}`).toBe(200);
     return res.body.data as UserItemBody;
+  }
+
+  async function createDept(
+    name: string,
+    options: { leaderId?: number | null; parentId?: number | null; sort?: number } = {},
+  ): Promise<RoleItemBody> {
+    const res = await post('/api/depts', {
+      name,
+      parentId: options.parentId ?? null,
+      sort: options.sort ?? 0,
+      leaderId: options.leaderId ?? null,
+    });
+    expect(res.status, `create dept ${name}`).toBe(200);
+    return res.body.data as RoleItemBody;
+  }
+
+  async function updateUser(userId: number, payload: Record<string, unknown>): Promise<ApiResponseBody> {
+    return put(`/api/users/${userId}`, payload);
   }
 
   async function login(username: string): Promise<string> {
@@ -360,16 +417,22 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     return res.body.data as FormRecordItemBody;
   }
 
-  /** 提交审批：X-Menu-Id 由 menuId 指定（不传时不带请求头） */
+  /** 提交审批：X-Menu-Id 由 menuId 指定（不传时不带请求头）；approverSelections 为发起人自选节点的选人结果 */
   async function submit(
     formId: number,
     recordId: number,
-    options: { token?: string; menuId?: number; flowId?: number } = {},
+    options: {
+      token?: string;
+      menuId?: number;
+      flowId?: number;
+      approverSelections?: Record<string, number[]>;
+    } = {},
   ): Promise<ApiResponseBody> {
     let req = withAuth(app.httpRequest().post('/api/flows/submit'), options.token ?? adminToken);
     if (options.menuId !== undefined) req = req.set('X-Menu-Id', String(options.menuId));
     const body: Record<string, unknown> = { formId, recordId };
     if (options.flowId !== undefined) body.flowId = options.flowId;
+    if (options.approverSelections !== undefined) body.approverSelections = options.approverSelections;
     return (await req.send(body)) as unknown as ApiResponseBody;
   }
 
@@ -403,6 +466,8 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     createForm,
     createRole,
     createUser,
+    createDept,
+    updateUser,
     login,
     createUserWithAccess,
     grantMenus,

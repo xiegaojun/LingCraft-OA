@@ -17,9 +17,11 @@ import type {
 } from '@/types/api';
 import {
   flowActionLabel,
+  flowMultiModeLabel,
   flowNodeTypeLabel,
   flowProgressStatusLabel,
   flowStatusLabel,
+  flowTaskStatusLabel,
   formatFlowFieldValue,
 } from './flow-format';
 
@@ -51,6 +53,8 @@ const approving = ref(false);
 
 const historyRows = computed(() => detail.value?.history ?? []);
 const progressRows = computed(() => detail.value?.progress ?? []);
+/** 任务处理状态（多人审批：谁同意 / 谁待办 / 谁被或签取消） */
+const taskRows = computed(() => detail.value?.tasks ?? []);
 const recordFields = computed(() => detail.value?.fields ?? []);
 const recordData = computed<Record<string, unknown>>(() => (detail.value?.record ?? {}) as Record<string, unknown>);
 /** 当前待办任务仍可处理：来自我的待办、实例审批中、该节点仍在当前节点 */
@@ -121,6 +125,12 @@ async function handleApprove(): Promise<void> {
 function statusTagType(status: string): 'warning' | 'success' | 'info' {
   if (status === 'approved') return 'success';
   if (status === 'running') return 'warning';
+  return 'info';
+}
+
+function taskStatusTagType(status: string): 'warning' | 'success' | 'info' {
+  if (status === 'approved') return 'success';
+  if (status === 'pending') return 'warning';
   return 'info';
 }
 
@@ -321,9 +331,46 @@ function recordTitleOf(formName: string, recordTitle: string): string {
               >
                 <span class="progress-mark">{{ progressMark(item.status) }}</span>
                 <span class="progress-name">{{ item.nodeName }}</span>
-                <span class="progress-meta">{{ flowNodeTypeLabel(item.nodeType) }} · {{ flowProgressStatusLabel(item.status) }}</span>
+                <span class="progress-meta">
+                  {{ flowNodeTypeLabel(item.nodeType) }}<template v-if="item.multiMode"> · {{ flowMultiModeLabel(item.multiMode) }}</template> · {{ flowProgressStatusLabel(item.status) }}
+                </span>
               </li>
             </ol>
+          </section>
+
+          <section v-if="taskRows.length > 0" class="detail-section">
+            <h4 class="section-title">审批任务</h4>
+            <el-table
+              :data="taskRows"
+              row-key="id"
+              size="small"
+              border
+              empty-text="暂无审批任务"
+              data-testid="flow-detail-tasks"
+            >
+              <el-table-column prop="nodeName" label="节点" width="92" show-overflow-tooltip />
+              <el-table-column label="审批人" width="86" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.assigneeName || `#${row.assigneeId}` }}</template>
+              </el-table-column>
+              <el-table-column label="处理状态" width="84" align="center">
+                <template #default="{ row }">
+                  <el-tag
+                    size="small"
+                    :type="taskStatusTagType(row.status)"
+                    :data-task-status="row.status"
+                    data-testid="flow-task-status"
+                  >
+                    {{ flowTaskStatusLabel(row.status) }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="审批意见" min-width="96" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.comment || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="处理时间" width="136" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.completedAt || '—' }}</template>
+              </el-table-column>
+            </el-table>
           </section>
 
           <section class="detail-section">
