@@ -7,16 +7,23 @@ import {
   fetchFlowDetail,
   fetchStartedInstances,
   fetchTodoTasks,
+  rejectTask,
+  transferTask,
+  withdrawInstance,
 } from '@/api/flows';
+import { fetchFormUserOptions } from '@/api/forms';
 import { ApiError } from '@/api/http';
+import { useDesktopStore } from '@/stores/desktop';
 import type {
   FlowDetail,
   FlowDoneItem,
   FlowInstanceItem,
   FlowTodoItem,
+  FormUserOption,
 } from '@/types/api';
 import {
   flowActionLabel,
+  flowHistoryActionText,
   flowMultiModeLabel,
   flowNodeTypeLabel,
   flowProgressStatusLabel,
@@ -27,11 +34,15 @@ import {
 
 /**
  * 流程中心（内置菜单 flow-center 窗口）：我的待办 / 我的已办 / 我发起的 三个页签。
- * 流程详情抽屉展示业务数据（只读）、审批进度与审批历史；待办任务可填写审批意见后同意。
+ * 流程详情抽屉展示业务数据（只读）、审批进度、任务处理状态与审批历史；
+ * 待办任务可填写审批意见后同意、驳回（可选退回线指向的更早节点或开始节点）或转交其他启用用户；
+ * 发起人可在「我发起的」中撤回审批中的实例，被驳回/已撤回的实例可「重新提交」（打开表单窗口编辑记录后重新提交审批）。
  */
 defineProps<{
   menu?: unknown;
 }>();
+
+const desktopStore = useDesktopStore();
 
 type CenterTab = 'todo' | 'done' | 'started';
 
@@ -50,13 +61,24 @@ const detail = ref<FlowDetail | null>(null);
 const activeTaskId = ref<number | null>(null);
 const comment = ref('');
 const approving = ref(false);
+const rejecting = ref(false);
+const transferring = ref(false);
+/** 驳回目标下拉选中值（来自详情 rejectTargets，默认选中第一项即默认目标） */
+const rejectTargetId = ref('');
+/** 转交目标用户候选项（启用用户）与选中值 */
+const transferUsers = ref<FormUserOption[]>([]);
+const transferUserId = ref<number | null>(null);
+/** 正在撤回的实例 id（防重复点击） */
+const withdrawingId = ref<number | null>(null);
 
 const historyRows = computed(() => detail.value?.history ?? []);
 const progressRows = computed(() => detail.value?.progress ?? []);
-/** 任务处理状态（多人审批：谁同意 / 谁待办 / 谁被或签取消） */
+/** 任务处理状态（多人审批：谁同意 / 谁驳回 / 谁转交 / 谁待办 / 谁被取消） */
 const taskRows = computed(() => detail.value?.tasks ?? []);
 const recordFields = computed(() => detail.value?.fields ?? []);
 const recordData = computed<Record<string, unknown>>(() => (detail.value?.record ?? {}) as Record<string, unknown>);
+/** 当前节点驳回可选目标（默认目标在前） */
+const rejectTargets = computed(() => detail.value?.rejectTargets ?? []);
 /** 当前待办任务仍可处理：来自我的待办、实例审批中、该节点仍在当前节点 */
 const canApprove = computed(() => {
   if (activeTaskId.value === null || !detail.value) return false;
@@ -88,9 +110,24 @@ onMounted(() => {
 async function openDetail(instanceId: number, taskId: number | null = null): Promise<void> {
   activeTaskId.value = taskId;
   comment.value = '';
+  rejectTargetId.value = '';
+  transferUserId.value = null;
   detailError.value = '';
   detailVisible.value = true;
+  if (taskId !== null) {
+    void ensureTransferUsers();
+  }
   await loadDetail(instanceId);
+}
+
+/** 加载转交目标用户候选项（启用用户，仅首次打开待办详情时请求） */
+async function ensureTransferUsers(): Promise<void> {
+  if (transferUsers.value.length > 0) return;
+  try {
+    transferUsers.value = await fetchFormUserOptions();
+  } catch {
+    transferUsers.value = [];
+  }
 }
 
 async function loadDetail(instanceId: number): Promise<void> {
@@ -98,6 +135,9 @@ async function loadDetail(instanceId: number): Promise<void> {
   detailError.value = '';
   try {
     detail.value = await fetchFlowDetail(instanceId);
+    // 驳回目标默认选中第一项（后端保证默认目标排在最前）
+    const targets = detail.value.rejectTargets ?? [];
+    rejectTargetId.value = targets[0]?.nodeId ?? '';
   } catch (error) {
     detailError.value = error instanceof ApiError ? error.message : '流程详情加载失败，请稍后重试';
   } finally {
@@ -122,15 +162,88 @@ async function handleApprove(): Promise<void> {
   }
 }
 
-function statusTagType(status: string): 'warning' | 'success' | 'info' {
+/** 驳回：未选目标时退回上一审批节点（后端默认）；有退回线时退回所选更早节点或开始节点 */
+async function handleReject(): Promise<void> {
+  if (activeTaskId.value === null || rejecting.value) return;
+  rejecting.value = true;
+  detailError.value = '';
+  try {
+    await rejectTask(activeTaskId.value, {
+      comment: comment.value,
+      targetNodeId: rejectTargetId.value || null,
+    });
+    ElMessage.success('审批已驳回');
+    activeTaskId.value = null;
+    detailVisible.value = false;
+    await loadAll();
+  } catch (error) {
+    detailError.value = error instanceof ApiError || error instanceof Error ? error.message : '驳回失败，请稍后重试';
+  } finally {
+    rejecting.value = false;
+  }
+}
+
+/** 转交：把当前待办交给所选启用用户 */
+async function handleTransfer(): Promise<void> {
+  if (activeTaskId.value === null || transferring.value) return;
+  if (transferUserId.value === null) {
+    detailError.value = '请选择转交目标用户';
+    return;
+  }
+  transferring.value = true;
+  detailError.value = '';
+  try {
+    await transferTask(activeTaskId.value, { targetUserId: transferUserId.value, comment: comment.value });
+    ElMessage.success('审批已转交');
+    activeTaskId.value = null;
+    detailVisible.value = false;
+    await loadAll();
+  } catch (error) {
+    detailError.value = error instanceof ApiError || error instanceof Error ? error.message : '转交失败，请稍后重试';
+  } finally {
+    transferring.value = false;
+  }
+}
+
+/** 撤回：发起人撤回审批中的实例 */
+async function handleWithdraw(instance: FlowInstanceItem): Promise<void> {
+  if (withdrawingId.value !== null) return;
+  withdrawingId.value = instance.id;
+  loadError.value = '';
+  try {
+    await withdrawInstance(instance.id);
+    ElMessage.success('流程已撤回');
+    await loadAll();
+  } catch (error) {
+    loadError.value = error instanceof ApiError || error instanceof Error ? error.message : '撤回失败，请稍后重试';
+  } finally {
+    withdrawingId.value = null;
+  }
+}
+
+/** 重新提交：打开表单菜单窗口（携带 recordId 进入编辑模式），发起人修改记录后可再次提交审批 */
+function handleResubmit(instance: FlowInstanceItem): void {
+  const formMenu = desktopStore.menus.find(
+    (menu) => menu.contentType === 'form' && Number(menu.target) === instance.formId,
+  );
+  if (formMenu) {
+    desktopStore.openMenu(formMenu.id, { recordId: instance.recordId });
+    return;
+  }
+  desktopStore.openFormRuntime(instance.formId, instance.formName, { recordId: instance.recordId });
+}
+
+function statusTagType(status: string): 'warning' | 'success' | 'danger' | 'info' {
   if (status === 'approved') return 'success';
   if (status === 'running') return 'warning';
+  if (status === 'rejected') return 'danger';
   return 'info';
 }
 
-function taskStatusTagType(status: string): 'warning' | 'success' | 'info' {
+function taskStatusTagType(status: string): 'warning' | 'success' | 'danger' | 'info' {
   if (status === 'approved') return 'success';
   if (status === 'pending') return 'warning';
+  if (status === 'rejected') return 'danger';
   return 'info';
 }
 
@@ -254,7 +367,7 @@ function recordTitleOf(formName: string, recordTitle: string): string {
           <el-table-column label="完成时间" width="150" show-overflow-tooltip>
             <template #default="{ row }">{{ row.finishedAt || '—' }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="100" align="center" fixed="right">
+          <el-table-column label="操作" width="210" align="center" fixed="right">
             <template #default="{ row }">
               <el-button
                 size="small"
@@ -264,6 +377,27 @@ function recordTitleOf(formName: string, recordTitle: string): string {
                 @click="openDetail(row.id)"
               >
                 查看详情
+              </el-button>
+              <el-button
+                v-if="row.status === 'running'"
+                size="small"
+                link
+                type="danger"
+                :loading="withdrawingId === row.id"
+                data-testid="flow-started-withdraw-btn"
+                @click="handleWithdraw(row)"
+              >
+                撤回
+              </el-button>
+              <el-button
+                v-if="row.status === 'rejected' || row.status === 'withdrawn'"
+                size="small"
+                link
+                type="warning"
+                data-testid="flow-started-resubmit-btn"
+                @click="handleResubmit(row)"
+              >
+                重新提交
               </el-button>
             </template>
           </el-table-column>
@@ -396,15 +530,17 @@ function recordTitleOf(formName: string, recordTitle: string): string {
               empty-text="暂无审批记录"
               data-testid="flow-detail-history"
             >
-              <el-table-column prop="nodeName" label="节点" width="96" show-overflow-tooltip />
-              <el-table-column prop="operatorName" label="操作人" width="84" show-overflow-tooltip />
-              <el-table-column label="动作" width="60" align="center">
-                <template #default="{ row }">{{ flowActionLabel(row.action) }}</template>
+              <el-table-column prop="nodeName" label="节点" width="86" show-overflow-tooltip />
+              <el-table-column prop="operatorName" label="操作人" width="80" show-overflow-tooltip />
+              <el-table-column label="动作" width="120" align="center">
+                <template #default="{ row }">
+                  <span data-testid="flow-history-action">{{ flowHistoryActionText(row) }}</span>
+                </template>
               </el-table-column>
-              <el-table-column label="审批意见" min-width="110" show-overflow-tooltip>
+              <el-table-column label="审批意见" min-width="100" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.comment || '—' }}</template>
               </el-table-column>
-              <el-table-column prop="createdAt" label="时间" width="140" show-overflow-tooltip />
+              <el-table-column prop="createdAt" label="时间" width="132" show-overflow-tooltip />
             </el-table>
           </section>
 
@@ -418,6 +554,36 @@ function recordTitleOf(formName: string, recordTitle: string): string {
               placeholder="审批意见（可选）"
               data-testid="flow-approve-comment"
             />
+            <div v-if="rejectTargets.length > 0" class="approve-row">
+              <span class="approve-label">驳回至</span>
+              <el-select
+                v-model="rejectTargetId"
+                size="small"
+                class="approve-select"
+                placeholder="选择驳回目标"
+                data-testid="flow-reject-target-select"
+              >
+                <el-option
+                  v-for="target in rejectTargets"
+                  :key="target.nodeId"
+                  :label="target.nodeName"
+                  :value="target.nodeId"
+                />
+              </el-select>
+            </div>
+            <div class="approve-row">
+              <span class="approve-label">转交给</span>
+              <el-select
+                v-model="transferUserId"
+                size="small"
+                class="approve-select"
+                filterable
+                placeholder="选择接收人"
+                data-testid="flow-transfer-user-select"
+              >
+                <el-option v-for="user in transferUsers" :key="user.id" :label="user.name" :value="user.id" />
+              </el-select>
+            </div>
             <div class="approve-actions">
               <el-button
                 type="primary"
@@ -427,6 +593,25 @@ function recordTitleOf(formName: string, recordTitle: string): string {
                 @click="handleApprove"
               >
                 同意
+              </el-button>
+              <el-button
+                type="danger"
+                plain
+                size="small"
+                :loading="rejecting"
+                data-testid="flow-reject-submit"
+                @click="handleReject"
+              >
+                驳回
+              </el-button>
+              <el-button
+                plain
+                size="small"
+                :loading="transferring"
+                data-testid="flow-transfer-submit"
+                @click="handleTransfer"
+              >
+                转交
               </el-button>
             </div>
           </section>
@@ -560,8 +745,26 @@ function recordTitleOf(formName: string, recordTitle: string): string {
   background: #f8fafc;
 }
 
+.approve-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.approve-label {
+  flex-shrink: 0;
+  width: 48px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.approve-select {
+  flex: 1;
+}
+
 .approve-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
 }
 </style>

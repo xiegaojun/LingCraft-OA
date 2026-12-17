@@ -2,8 +2,8 @@ import { Attribute, Model } from '@eggjs/orm-decorator';
 import { Bone, DataTypes } from 'leoric';
 import type { FlowDefinition } from '../lib/flow-schema.ts';
 
-/** 流程实例状态：#13 仅 running（审批中）/ approved（已通过）；rejected / withdrawn 由 #15 扩展 */
-export type FlowInstanceStatus = 'running' | 'approved';
+/** 流程实例状态：running（审批中）/ approved（已通过）/ rejected（已驳回）/ withdrawn（已撤回） */
+export type FlowInstanceStatus = 'running' | 'approved' | 'rejected' | 'withdrawn';
 
 /**
  * 流程实例（GLOSSARY: 某条业务记录发起审批后的一次流程运行；同一记录同时最多有一个审批中的实例）。
@@ -42,11 +42,11 @@ export class FlowInstance extends Bone {
   @Attribute(DataTypes.JSON, { allowNull: false })
   declare definition: FlowDefinition;
 
-  /** 实例状态：running（审批中）/ approved（已通过） */
+  /** 实例状态：running（审批中）/ approved（已通过）/ rejected（已驳回）/ withdrawn（已撤回） */
   @Attribute(DataTypes.STRING(16), { allowNull: false })
   declare status: FlowInstanceStatus;
 
-  /** 当前审批节点 id（running 时为当前待审批节点；approved 后为 null） */
+  /** 当前审批节点 id（running 时为当前待审批节点；approved / rejected / withdrawn 后为 null） */
   @Attribute(DataTypes.STRING(64), { allowNull: true })
   declare currentNodeId: string | null;
 

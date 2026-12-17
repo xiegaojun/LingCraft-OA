@@ -79,13 +79,19 @@ export interface FlowEndNode extends FlowNodeBase {
 
 export type FlowNode = FlowStartNode | FlowApprovalNode | FlowConditionNode | FlowEndNode;
 
-/** 连线（#15 退回线将在边上增加类型字段，默认 normal） */
+/** 连线类型：缺省为普通连线 normal；return 表示退回线（审批节点指向更早的节点，声明驳回允许退回的目标） */
+export const EDGE_TYPES = ['normal', 'return'] as const;
+export type FlowEdgeType = (typeof EDGE_TYPES)[number];
+
+/** 连线（普通连线 / 退回线；条件仅可挂在条件分支节点的普通出线上） */
 export interface FlowEdge {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
   /** 条件分支出线的结构化条件；缺省表示默认分支（仅条件分支节点的出线可携带） */
   condition?: FlowCondition;
+  /** 连线类型：缺省为普通连线（normal）；'return' 表示退回线（从审批节点指向更早节点，不参与正向流转与环路校验） */
+  type?: 'return';
 }
 
 export interface FlowDefinition {
@@ -289,6 +295,8 @@ interface RawFlowEdge {
   targetNodeId: string;
   /** 原始条件入参（undefined / null 表示默认分支） */
   rawCondition: unknown;
+  /** 连线类型：undefined / 'normal' 为普通连线，'return' 为退回线 */
+  isReturn: boolean;
 }
 
 function normalizeEdges(raw: unknown): RawFlowEdge[] {
@@ -318,12 +326,16 @@ function normalizeEdges(raw: unknown): RawFlowEdge[] {
     if (sourceNodeId === targetNodeId) {
       throw new ApiError(400, `连线不能连接节点自身：${sourceNodeId}`);
     }
+    const rawType = item.type;
+    if (rawType !== undefined && rawType !== null && rawType !== 'normal' && rawType !== 'return') {
+      throw new ApiError(400, `连线「${id}」的类型不合法：${String(rawType)}`);
+    }
     const pair = `${sourceNodeId} → ${targetNodeId}`;
     if (seenPairs.has(pair)) {
       throw new ApiError(400, `存在重复连线：${pair}`);
     }
     seenPairs.add(pair);
-    edges.push({ id, sourceNodeId, targetNodeId, rawCondition: item.condition });
+    edges.push({ id, sourceNodeId, targetNodeId, rawCondition: item.condition, isReturn: rawType === 'return' });
   }
   return edges;
 }
@@ -362,10 +374,16 @@ export function normalizeFlowDefinition(raw: unknown, fields?: FormField[]): Flo
     }
   }
 
-  // 条件只允许出现在条件分支节点的出线上；有条件的出线规范化其条件，缺省为默认分支
+  // 退回线：不能配置条件；其余连线的条件只允许出现在条件分支节点的出线上
   const hasConditionInput = (value: unknown): boolean => value !== undefined && value !== null;
   const edges: FlowEdge[] = rawEdges.map((edge) => {
     const source = nodeById.get(edge.sourceNodeId)!;
+    if (edge.isReturn) {
+      if (hasConditionInput(edge.rawCondition)) {
+        throw new ApiError(400, `退回线「${edge.id}」不能配置条件`);
+      }
+      return { id: edge.id, sourceNodeId: edge.sourceNodeId, targetNodeId: edge.targetNodeId, type: 'return' as const };
+    }
     if (source.type !== 'condition') {
       if (hasConditionInput(edge.rawCondition)) {
         throw new ApiError(400, `连线「${edge.id}」仅条件分支节点的出线可以配置条件`);
@@ -383,13 +401,47 @@ export function normalizeFlowDefinition(raw: unknown, fields?: FormField[]): Flo
     };
   });
 
-  const incoming = new Map<string, FlowEdge[]>();
-  const outgoing = new Map<string, FlowEdge[]>();
-  for (const edge of edges) {
-    outgoing.set(edge.sourceNodeId, [...(outgoing.get(edge.sourceNodeId) ?? []), edge]);
-    incoming.set(edge.targetNodeId, [...(incoming.get(edge.targetNodeId) ?? []), edge]);
+  // 退回线校验：只能从审批节点出发，指向更早的审批节点或开始节点（目标沿普通连线可到达起点）
+  const normalEdges = edges.filter((edge) => !isReturnEdge(edge));
+  const returnEdges = edges.filter(isReturnEdge);
+  const normalOutgoing = new Map<string, FlowEdge[]>();
+  const normalIncoming = new Map<string, FlowEdge[]>();
+  for (const edge of normalEdges) {
+    normalOutgoing.set(edge.sourceNodeId, [...(normalOutgoing.get(edge.sourceNodeId) ?? []), edge]);
+    normalIncoming.set(edge.targetNodeId, [...(normalIncoming.get(edge.targetNodeId) ?? []), edge]);
+  }
+  const canReachViaNormal = (fromNodeId: string, toNodeId: string): boolean => {
+    const visited = new Set<string>([fromNodeId]);
+    const queue: string[] = [fromNodeId];
+    while (queue.length > 0) {
+      const currentId = queue.shift()!;
+      if (currentId === toNodeId) {
+        return true;
+      }
+      for (const edge of normalOutgoing.get(currentId) ?? []) {
+        if (!visited.has(edge.targetNodeId)) {
+          visited.add(edge.targetNodeId);
+          queue.push(edge.targetNodeId);
+        }
+      }
+    }
+    return false;
+  };
+  for (const edge of returnEdges) {
+    const source = nodeById.get(edge.sourceNodeId)!;
+    const target = nodeById.get(edge.targetNodeId)!;
+    if (source.type !== 'approval') {
+      throw new ApiError(400, `退回线「${edge.id}」只能从审批节点出发`);
+    }
+    if (target.type !== 'start' && target.type !== 'approval') {
+      throw new ApiError(400, `退回线「${edge.id}」的目标只能是更早的审批节点或开始节点`);
+    }
+    if (!canReachViaNormal(target.id, source.id)) {
+      throw new ApiError(400, `退回线「${edge.id}」的目标节点「${target.name}」不是更早的节点`);
+    }
   }
 
+  // 正向图结构约束仅统计普通连线（退回线不占用出线、不计入入线与环路）
   const starts = nodes.filter((node) => node.type === 'start');
   if (starts.length !== 1) {
     throw new ApiError(400, `流程必须有且仅有一个开始节点（当前 ${starts.length} 个）`);
@@ -406,22 +458,22 @@ export function normalizeFlowDefinition(raw: unknown, fields?: FormField[]): Flo
 
   const start = starts[0];
   const end = ends[0];
-  if ((incoming.get(start.id) ?? []).length > 0) {
+  if ((normalIncoming.get(start.id) ?? []).length > 0) {
     throw new ApiError(400, '开始节点不能有入线');
   }
-  if ((outgoing.get(end.id) ?? []).length > 0) {
+  if ((normalOutgoing.get(end.id) ?? []).length > 0) {
     throw new ApiError(400, '结束节点不能有出线');
   }
-  if ((outgoing.get(start.id) ?? []).length !== 1) {
+  if ((normalOutgoing.get(start.id) ?? []).length !== 1) {
     throw new ApiError(400, '开始节点必须有且仅有一条出线');
   }
   for (const node of approvals) {
-    if ((outgoing.get(node.id) ?? []).length !== 1) {
+    if ((normalOutgoing.get(node.id) ?? []).length !== 1) {
       throw new ApiError(400, `审批节点「${node.name}」必须有且仅有一条出线`);
     }
   }
   for (const node of conditions) {
-    const outs = outgoing.get(node.id) ?? [];
+    const outs = normalOutgoing.get(node.id) ?? [];
     if (outs.length === 0) {
       throw new ApiError(400, `条件分支节点「${node.name}」至少需要一条出线`);
     }
@@ -438,12 +490,12 @@ export function normalizeFlowDefinition(raw: unknown, fields?: FormField[]): Flo
     }
   }
 
-  // 可达性：从开始节点沿全部出线广度优先遍历
+  // 可达性：从开始节点沿全部普通出线广度优先遍历
   const reachable = new Set<string>([start.id]);
   const queue: string[] = [start.id];
   while (queue.length > 0) {
     const currentId = queue.shift()!;
-    for (const edge of outgoing.get(currentId) ?? []) {
+    for (const edge of normalOutgoing.get(currentId) ?? []) {
       if (!reachable.has(edge.targetNodeId)) {
         reachable.add(edge.targetNodeId);
         queue.push(edge.targetNodeId);
@@ -455,13 +507,13 @@ export function normalizeFlowDefinition(raw: unknown, fields?: FormField[]): Flo
     throw new ApiError(400, `存在从开始节点不可达的节点：${unreachable.map((node) => node.name).join('、')}`);
   }
 
-  // 无环校验（深度优先三色标记）：避免条件路由形成死循环
+  // 无环校验（深度优先三色标记）：仅沿普通连线，避免退回线被误判为环路
   const visitState = new Map<string, 1 | 2>();
   const stack: string[] = [];
   const visit = (nodeId: string): void => {
     visitState.set(nodeId, 1);
     stack.push(nodeId);
-    for (const edge of outgoing.get(nodeId) ?? []) {
+    for (const edge of normalOutgoing.get(nodeId) ?? []) {
       const state = visitState.get(edge.targetNodeId);
       if (state === 1) {
         const cycleIds = [...stack.slice(stack.indexOf(edge.targetNodeId)), edge.targetNodeId];
@@ -613,12 +665,61 @@ export function findNode(definition: FlowDefinition, nodeId: string | null | und
   return definition.nodes.find((node) => node.id === nodeId);
 }
 
-/** 节点的唯一出线目标节点（#13 线性流转；无出线时为 undefined） */
+/** 是否退回线（连线类型为 return） */
+export function isReturnEdge(edge: FlowEdge): boolean {
+  return edge.type === 'return';
+}
+
+/** 节点上的退回线目标节点（按定义中连线顺序；仅返回存在的节点） */
+export function returnTargetsOf(definition: FlowDefinition, nodeId: string): FlowNode[] {
+  const result: FlowNode[] = [];
+  for (const edge of definition.edges) {
+    if (edge.sourceNodeId !== nodeId || !isReturnEdge(edge)) {
+      continue;
+    }
+    const target = findNode(definition, edge.targetNodeId);
+    if (target) {
+      result.push(target);
+    }
+  }
+  return result;
+}
+
+/**
+ * 上一审批节点：沿普通连线逆向广度优先，最近的更早审批节点；
+ * 没有更早审批节点（如第一个审批节点）时返回 undefined。
+ */
+export function previousApprovalNode(definition: FlowDefinition, nodeId: string): FlowApprovalNode | undefined {
+  const normalEdges = definition.edges.filter((edge) => !isReturnEdge(edge));
+  const visited = new Set<string>([nodeId]);
+  let frontier: string[] = [nodeId];
+  while (frontier.length > 0) {
+    const nextFrontier: string[] = [];
+    for (const currentId of frontier) {
+      const incoming = normalEdges.filter((edge) => edge.targetNodeId === currentId);
+      for (const edge of incoming) {
+        if (visited.has(edge.sourceNodeId)) {
+          continue;
+        }
+        visited.add(edge.sourceNodeId);
+        const node = findNode(definition, edge.sourceNodeId);
+        if (node && node.type === 'approval') {
+          return node;
+        }
+        nextFrontier.push(edge.sourceNodeId);
+      }
+    }
+    frontier = nextFrontier;
+  }
+  return undefined;
+}
+
+/** 节点的唯一普通出线目标节点（#13 线性流转；忽略退回线；无出线时为 undefined） */
 export function nextNodeOf(definition: FlowDefinition, nodeId: string | null | undefined): FlowNode | undefined {
   if (!nodeId) {
     return undefined;
   }
-  const edge = definition.edges.find((item) => item.sourceNodeId === nodeId);
+  const edge = definition.edges.find((item) => item.sourceNodeId === nodeId && !isReturnEdge(item));
   return edge ? findNode(definition, edge.targetNodeId) : undefined;
 }
 

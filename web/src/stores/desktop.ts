@@ -242,13 +242,27 @@ export const useDesktopStore = defineStore('desktop', () => {
     win.zIndex = zCounter;
   }
 
-  /** 打开菜单窗口：同一菜单单实例，已存在则聚焦（最小化时先恢复） */
-  function openMenu(menuId: number): void {
+  /**
+   * 打开菜单窗口：同一菜单单实例，已存在则聚焦（最小化时先恢复）。
+   * params 可选（如流程中心「重新提交」携带 recordId 打开表单菜单窗口到编辑模式）：
+   * 参数变化时递增刷新序号以重新挂载窗口内容。
+   */
+  function openMenu(menuId: number, params?: WindowParams): void {
     const menu = menuById(menuId);
     if (!menu) return;
     const existing = windows.value.find((win) => win.menuId === menuId);
     if (existing) {
       existing.minimized = false;
+      if (params) {
+        const previous = existing.params ?? {};
+        const changed =
+          (previous.recordId ?? null) !== (params.recordId ?? null) ||
+          (previous.permissionMenuId ?? null) !== (params.permissionMenuId ?? null);
+        existing.params = { ...params };
+        if (changed) {
+          existing.reloadSeq += 1;
+        }
+      }
       bringToFront(existing);
       persist();
       return;
@@ -264,6 +278,7 @@ export const useDesktopStore = defineStore('desktop', () => {
       minimized: false,
       zIndex: 0,
       reloadSeq: 0,
+      ...(params ? { params: { ...params } } : {}),
     };
     bringToFront(win);
     windows.value.push(win);
