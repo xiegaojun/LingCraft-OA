@@ -84,12 +84,26 @@ export function fetchRecord(formId: number, recordId: number): Promise<FormRecor
   });
 }
 
+/** 业务记录写操作选项：携带 menuId 时请求头带 X-Menu-Id（视图运行时按菜单按钮权限校验） */
+export interface RecordActionOptions {
+  menuId?: number;
+}
+
+function recordActionHeaders(options?: RecordActionOptions): Record<string, string> | undefined {
+  return options?.menuId ? { 'X-Menu-Id': String(options.menuId) } : undefined;
+}
+
 /** 新增业务记录 */
-export function createRecord(formId: number, data: Record<string, unknown>): Promise<FormRecordItem> {
+export function createRecord(
+  formId: number,
+  data: Record<string, unknown>,
+  options?: RecordActionOptions,
+): Promise<FormRecordItem> {
   return request<FormRecordItem>({
     url: `/forms/${formId}/records`,
     method: 'POST',
     data,
+    headers: recordActionHeaders(options),
   });
 }
 
@@ -98,19 +112,22 @@ export function updateRecord(
   formId: number,
   recordId: number,
   data: Record<string, unknown>,
+  options?: RecordActionOptions,
 ): Promise<FormRecordItem> {
   return request<FormRecordItem>({
     url: `/forms/${formId}/records/${recordId}`,
     method: 'PUT',
     data,
+    headers: recordActionHeaders(options),
   });
 }
 
 /** 软删业务记录 */
-export function deleteRecord(formId: number, recordId: number): Promise<null> {
+export function deleteRecord(formId: number, recordId: number, options?: RecordActionOptions): Promise<null> {
   return request<null>({
     url: `/forms/${formId}/records/${recordId}`,
     method: 'DELETE',
+    headers: recordActionHeaders(options),
   });
 }
 

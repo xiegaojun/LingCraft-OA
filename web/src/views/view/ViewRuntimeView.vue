@@ -1,0 +1,601 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { deleteRecord, fetchForm } from '@/api/forms';
+import { ApiError } from '@/api/http';
+import { fetchView, fetchViewData } from '@/api/views';
+import { useAuthStore } from '@/stores/auth';
+import { useDesktopStore } from '@/stores/desktop';
+import type {
+  FormField,
+  FormItem,
+  FormRecordItem,
+  MenuItem,
+  ViewColumn,
+  ViewFilter,
+  ViewItem,
+  ViewSearchItem,
+} from '@/types/api';
+import { formatViewCell } from './view-format';
+import { OPERATOR_LABELS } from './view-rules';
+
+/**
+ * 视图运行时窗口（视图类菜单）：顶部搜索表单（按视图 searchItems 配置渲染）+ 表格（按列配置格式化）
+ * + 分页 + 行操作（新增/编辑/删除）。
+ * - 行操作按钮按按钮权限显示：menu:<当前菜单id>:add|edit|delete（auth.hasButton）；
+ * - 新增/编辑打开主表单运行时窗口（编辑带记录 id），保存成功后列表刷新；
+ * - 删除为软删，请求头携带 X-Menu-Id 由后端校验 menu:<menuId>:delete 按钮权限。
+ */
+const props = defineProps<{
+  menu: MenuItem;
+}>();
+
+const auth = useAuthStore();
+const desktop = useDesktopStore();
+
+const loading = ref(true);
+const loadError = ref('');
+const dataError = ref('');
+const dataLoading = ref(false);
+const view = ref<ViewItem | null>(null);
+const form = ref<FormItem | null>(null);
+const records = ref<FormRecordItem[]>([]);
+const total = ref(0);
+const page = ref(1);
+const pageSize = ref(20);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const searchValues = reactive<Record<string, any>>({});
+const appliedFilters = ref<ViewFilter[]>([]);
+
+const viewId = computed(() => {
+  const parsed = Number(props.menu.target);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+});
+
+const fieldMap = computed<Record<string, FormField>>(() => {
+  const map: Record<string, FormField> = {};
+  for (const field of form.value?.fields ?? []) {
+    map[field.name] = field;
+  }
+  return map;
+});
+
+const searchItems = computed<ViewSearchItem[]>(() => view.value?.searchItems ?? []);
+
+const visibleColumns = computed<ViewColumn[]>(() => {
+  if (!view.value) {
+    return [];
+  }
+  return view.value.columns.filter((column) => column.visible).sort((a, b) => a.order - b.order);
+});
+
+const canAdd = computed(() => auth.hasButton(`menu:${props.menu.id}:add`));
+const canEdit = computed(() => auth.hasButton(`menu:${props.menu.id}:edit`));
+const canDelete = computed(() => auth.hasButton(`menu:${props.menu.id}:delete`));
+const hasRowActions = computed(() => canEdit.value || canDelete.value);
+
+function fieldOf(name: string): FormField | undefined {
+  return fieldMap.value[name];
+}
+
+function fieldLabel(name: string): string {
+  return fieldOf(name)?.label ?? name;
+}
+
+function columnTitle(column: ViewColumn): string {
+  return column.title || fieldLabel(column.field);
+}
+
+function searchItemLabel(item: ViewSearchItem): string {
+  if (item.operator === 'eq') {
+    return fieldLabel(item.field);
+  }
+  return `${fieldLabel(item.field)}（${OPERATOR_LABELS[item.operator]}）`;
+}
+
+function formatCell(column: ViewColumn, record: FormRecordItem): string {
+  return formatViewCell(column, fieldOf(column.field), record);
+}
+
+function resetSearchValues(): void {
+  for (const key of Object.keys(searchValues)) {
+    delete searchValues[key];
+  }
+  for (const [index, item] of searchItems.value.entries()) {
+    if (item.operator === 'between' && item.control !== 'date' && item.control !== 'datetime') {
+      searchValues[index] = ['', ''];
+    } else {
+      searchValues[index] = undefined;
+    }
+  }
+}
+
+function coerceValue(item: ViewSearchItem, raw: unknown): unknown {
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+  if (typeof raw === 'boolean') {
+    return raw;
+  }
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : undefined;
+  }
+  if (typeof raw === 'string') {
+    const text = raw.trim();
+    if (text === '') {
+      return undefined;
+    }
+    const field = fieldOf(item.field);
+    if (item.control === 'number' || field?.type === 'number') {
+      const num = Number(text);
+      return Number.isFinite(num) ? num : undefined;
+    }
+    return text;
+  }
+  return raw;
+}
+
+function buildFilters(): ViewFilter[] {
+  const filters: ViewFilter[] = [];
+  searchItems.value.forEach((item, index) => {
+    const raw = searchValues[index];
+    if (item.operator === 'between') {
+      if (!Array.isArray(raw)) {
+        return;
+      }
+      const start = coerceValue(item, raw[0]);
+      const end = coerceValue(item, raw[1]);
+      if (start === undefined || end === undefined) {
+        return;
+      }
+      filters.push({ field: item.field, operator: 'between', value: [start, end] });
+      return;
+    }
+    const value = coerceValue(item, raw);
+    if (value === undefined) {
+      return;
+    }
+    filters.push({ field: item.field, operator: item.operator, value });
+  });
+  return filters;
+}
+
+async function loadData(): Promise<void> {
+  if (!view.value) {
+    return;
+  }
+  dataLoading.value = true;
+  dataError.value = '';
+  try {
+    const result = await fetchViewData(view.value.id, {
+      page: page.value,
+      pageSize: pageSize.value,
+      filters: appliedFilters.value,
+    });
+    records.value = result.list;
+    total.value = result.total;
+    page.value = result.page;
+    pageSize.value = result.pageSize;
+  } catch (error) {
+    dataError.value = error instanceof ApiError ? error.message : '数据加载失败，请稍后重试';
+    records.value = [];
+  } finally {
+    dataLoading.value = false;
+  }
+}
+
+async function load(): Promise<void> {
+  loading.value = true;
+  loadError.value = '';
+  dataError.value = '';
+  try {
+    if (!viewId.value) {
+      throw new Error('该菜单未绑定目标视图');
+    }
+    const loadedView = await fetchView(viewId.value);
+    const loadedForm = await fetchForm(loadedView.formId);
+    view.value = loadedView;
+    form.value = loadedForm;
+    page.value = 1;
+    pageSize.value = loadedView.pageSize;
+    appliedFilters.value = [];
+    resetSearchValues();
+    await loadData();
+  } catch (error) {
+    loadError.value = error instanceof ApiError || error instanceof Error ? error.message : '视图加载失败，请稍后重试';
+  } finally {
+    loading.value = false;
+  }
+}
+
+function handleSearch(): void {
+  appliedFilters.value = buildFilters();
+  page.value = 1;
+  void loadData();
+}
+
+function handleReset(): void {
+  resetSearchValues();
+  appliedFilters.value = [];
+  page.value = 1;
+  void loadData();
+}
+
+function handlePageChange(nextPage: number): void {
+  page.value = nextPage;
+  void loadData();
+}
+
+function handlePageSizeChange(nextSize: number): void {
+  pageSize.value = nextSize;
+  page.value = 1;
+  void loadData();
+}
+
+function openCreate(): void {
+  if (!view.value || !form.value) {
+    return;
+  }
+  desktop.openFormRuntime(view.value.formId, form.value.name, {
+    recordId: null,
+    permissionMenuId: props.menu.id,
+  });
+}
+
+function openEdit(record: FormRecordItem): void {
+  if (!view.value || !form.value) {
+    return;
+  }
+  desktop.openFormRuntime(view.value.formId, form.value.name, {
+    recordId: record.id,
+    permissionMenuId: props.menu.id,
+  });
+}
+
+async function handleDelete(record: FormRecordItem): Promise<void> {
+  if (!view.value) {
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(`确定删除记录 #${record.id} 吗？删除后列表将不再显示该记录。`, '删除记录', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    });
+  } catch {
+    return;
+  }
+  try {
+    await deleteRecord(view.value.formId, record.id, { menuId: props.menu.id });
+    ElMessage.success('记录已删除');
+    if (records.value.length === 1 && page.value > 1) {
+      page.value -= 1;
+    }
+    await loadData();
+  } catch (error) {
+    const message = error instanceof ApiError ? error.message : '删除失败，请稍后重试';
+    dataError.value = message;
+    ElMessage.error(message);
+  }
+}
+
+/** 主表单窗口保存成功后刷新列表（新增的记录不在当前页时回到第 1 页） */
+function onRecordSaved(event: Event): void {
+  const detail = (event as CustomEvent<{ formId?: number; recordId?: number }>).detail;
+  if (!view.value || !detail || detail.formId !== view.value.formId) {
+    return;
+  }
+  if (detail.recordId !== undefined && !records.value.some((record) => record.id === detail.recordId)) {
+    page.value = 1;
+  }
+  void loadData();
+}
+
+onMounted(() => {
+  window.addEventListener('lingcraft:record-saved', onRecordSaved);
+  void load();
+});
+
+onUnmounted(() => {
+  window.removeEventListener('lingcraft:record-saved', onRecordSaved);
+});
+</script>
+
+<template>
+  <div class="view-runtime" data-testid="view-runtime-view" :data-view-id="viewId ?? ''">
+    <div v-if="loading" class="runtime-loading" data-testid="view-runtime-loading">加载中…</div>
+    <div v-else-if="loadError" class="runtime-load-error" data-testid="view-runtime-load-error">
+      <p>{{ loadError }}</p>
+      <el-button size="small" type="primary" @click="load">重新加载</el-button>
+    </div>
+    <template v-else-if="view && form">
+      <header class="runtime-header">
+        <strong class="runtime-view-name" data-testid="view-runtime-name">{{ view.name }}</strong>
+        <el-button v-if="canAdd" type="primary" size="small" data-testid="view-add-btn" @click="openCreate">
+          新增
+        </el-button>
+      </header>
+
+      <el-form
+        v-if="searchItems.length > 0"
+        class="search-form"
+        inline
+        size="small"
+        data-testid="view-runtime-search"
+        @submit.prevent="handleSearch"
+      >
+        <el-form-item v-for="(item, index) in searchItems" :key="index" :label="searchItemLabel(item)">
+          <template v-if="item.operator === 'between'">
+            <el-date-picker
+              v-if="item.control === 'date'"
+              v-model="searchValues[index]"
+              type="daterange"
+              value-format="YYYY-MM-DD"
+              range-separator="至"
+              start-placeholder="开始日期"
+              end-placeholder="结束日期"
+              size="small"
+              class="search-between-picker"
+              :data-testid="`view-search-between-${item.field}`"
+            />
+            <el-date-picker
+              v-else-if="item.control === 'datetime'"
+              v-model="searchValues[index]"
+              type="datetimerange"
+              value-format="YYYY-MM-DD HH:mm:ss"
+              range-separator="至"
+              start-placeholder="开始时间"
+              end-placeholder="结束时间"
+              size="small"
+              class="search-between-picker"
+              :data-testid="`view-search-between-${item.field}`"
+            />
+            <span v-else class="search-between-inputs">
+              <el-input
+                v-model="searchValues[index][0]"
+                size="small"
+                placeholder="最小值"
+                class="search-between-input"
+                :data-testid="`view-search-between-start-${item.field}`"
+              />
+              <span class="search-between-sep">至</span>
+              <el-input
+                v-model="searchValues[index][1]"
+                size="small"
+                placeholder="最大值"
+                class="search-between-input"
+                :data-testid="`view-search-between-end-${item.field}`"
+              />
+            </span>
+          </template>
+          <el-select
+            v-else-if="item.control === 'select'"
+            v-model="searchValues[index]"
+            size="small"
+            clearable
+            filterable
+            placeholder="请选择"
+            class="search-control"
+            :data-testid="`view-search-select-${item.field}`"
+          >
+            <el-option
+              v-for="option in fieldOf(item.field)?.options ?? []"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+          <el-select
+            v-else-if="item.control === 'switch'"
+            v-model="searchValues[index]"
+            size="small"
+            clearable
+            placeholder="请选择"
+            class="search-control"
+            :data-testid="`view-search-switch-${item.field}`"
+          >
+            <el-option label="是" :value="true" />
+            <el-option label="否" :value="false" />
+          </el-select>
+          <el-date-picker
+            v-else-if="item.control === 'date'"
+            v-model="searchValues[index]"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="选择日期"
+            size="small"
+            class="search-control"
+            :data-testid="`view-search-date-${item.field}`"
+          />
+          <el-date-picker
+            v-else-if="item.control === 'datetime'"
+            v-model="searchValues[index]"
+            type="datetime"
+            value-format="YYYY-MM-DD HH:mm:ss"
+            placeholder="选择日期时间"
+            size="small"
+            class="search-control"
+            :data-testid="`view-search-datetime-${item.field}`"
+          />
+          <el-input-number
+            v-else-if="item.control === 'number'"
+            v-model="searchValues[index]"
+            size="small"
+            :controls="false"
+            :value-on-clear="null"
+            placeholder="请输入数字"
+            class="search-control"
+            :data-testid="`view-search-number-${item.field}`"
+          />
+          <el-input
+            v-else
+            v-model="searchValues[index]"
+            size="small"
+            clearable
+            placeholder="请输入"
+            class="search-control"
+            :data-testid="`view-search-input-${item.field}`"
+          />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" size="small" data-testid="view-search-btn" @click="handleSearch">查询</el-button>
+          <el-button size="small" data-testid="view-search-reset" @click="handleReset">重置</el-button>
+        </el-form-item>
+      </el-form>
+
+      <el-alert
+        v-if="dataError"
+        :title="dataError"
+        type="error"
+        show-icon
+        :closable="false"
+        class="runtime-alert"
+        data-testid="view-runtime-data-error"
+      />
+
+      <el-table
+        v-loading="dataLoading"
+        :data="records"
+        row-key="id"
+        size="small"
+        border
+        :empty-text="dataLoading ? '加载中…' : '暂无数据'"
+        data-testid="view-runtime-table"
+      >
+        <el-table-column
+          v-for="column in visibleColumns"
+          :key="column.field"
+          :label="columnTitle(column)"
+          :width="column.width ?? undefined"
+          :min-width="column.width ? undefined : 120"
+          show-overflow-tooltip
+        >
+          <template #default="{ row }">
+            <span :data-testid="`view-cell-${column.field}`">{{ formatCell(column, row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="hasRowActions" label="操作" width="130" align="center" fixed="right">
+          <template #default="{ row }">
+            <div class="row-actions">
+              <el-button v-if="canEdit" size="small" link type="primary" data-testid="view-row-edit-btn" @click="openEdit(row)">
+                编辑
+              </el-button>
+              <el-button
+                v-if="canDelete"
+                size="small"
+                link
+                type="danger"
+                data-testid="view-row-delete-btn"
+                @click="handleDelete(row)"
+              >
+                删除
+              </el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div class="runtime-pagination">
+        <el-pagination
+          :current-page="page"
+          :page-size="pageSize"
+          :total="total"
+          :page-sizes="[10, 20, 50, 100]"
+          layout="total, sizes, prev, pager, next"
+          size="small"
+          background
+          data-testid="view-pagination"
+          @current-change="handlePageChange"
+          @size-change="handlePageSizeChange"
+        />
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.view-runtime {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  padding: 14px 16px 18px;
+  box-sizing: border-box;
+  overflow: auto;
+  user-select: text;
+}
+
+.runtime-loading,
+.runtime-load-error {
+  padding: 24px 8px;
+  font-size: 13px;
+  color: #475569;
+}
+
+.runtime-load-error p {
+  margin: 0 0 10px;
+  color: #b91c1c;
+}
+
+.runtime-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.runtime-view-name {
+  font-size: 15px;
+  color: #0f172a;
+}
+
+.search-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  padding: 8px 10px 2px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.search-control {
+  width: 170px;
+}
+
+.search-between-picker {
+  width: 240px;
+}
+
+.search-between-inputs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.search-between-input {
+  width: 84px;
+}
+
+.search-between-sep {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.runtime-alert {
+  margin-bottom: 2px;
+}
+
+.runtime-pagination {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+</style>

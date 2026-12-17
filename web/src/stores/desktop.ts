@@ -8,6 +8,14 @@ export type SortMode = 'default' | 'name' | 'type';
 /** 图标显示方式：大图标 / 小图标 / 列表 */
 export type ViewMode = 'large' | 'small' | 'list';
 
+/** 窗口参数：由视图运行时等入口打开主表单运行时窗口时携带（不持久化） */
+export interface WindowParams {
+  /** 编辑记录 id；null 表示新增 */
+  recordId?: number | null;
+  /** 按钮权限校验使用的菜单 id（打开视图运行时窗口的视图菜单 id）：表单运行时写操作时作为 X-Menu-Id 请求头 */
+  permissionMenuId?: number | null;
+}
+
 /** 窗口状态（GLOSSARY: 窗口是桌面上承载菜单内容的容器，同一菜单最多只有一个窗口实例） */
 export interface WindowState {
   menuId: number;
@@ -20,6 +28,8 @@ export interface WindowState {
   zIndex: number;
   /** 刷新序号：递增时重新挂载窗口内容组件并重置其数据（不持久化） */
   reloadSeq: number;
+  /** 窗口参数（仅视图运行时打开主表单窗口等场景使用；不持久化） */
+  params?: WindowParams;
 }
 
 export interface WindowRect {
@@ -77,6 +87,8 @@ function finiteNumber(value: unknown, fallback: number): number {
 
 export const useDesktopStore = defineStore('desktop', () => {
   const menus = ref<MenuItem[]>([]);
+  /** 虚拟菜单（非真实菜单项）：视图运行时打开的主表单运行时窗口使用，不显示在桌面图标中、不持久化 */
+  const virtualMenus = ref<Record<number, MenuItem>>({});
   const windows = ref<WindowState[]>([]);
   const sortMode = ref<SortMode>('default');
   const viewMode = ref<ViewMode>('large');
@@ -86,7 +98,7 @@ export const useDesktopStore = defineStore('desktop', () => {
   const storageKey = computed(() => (currentUserId.value === null ? null : desktopStorageKey(currentUserId.value)));
 
   function menuById(menuId: number): MenuItem | undefined {
-    return menus.value.find((menu) => menu.id === menuId);
+    return menus.value.find((menu) => menu.id === menuId) ?? virtualMenus.value[menuId];
   }
 
   /** 桌面图标顺序：默认按菜单排序值升序；可按名称或内容类型排序 */
@@ -119,9 +131,13 @@ export const useDesktopStore = defineStore('desktop', () => {
   function persist(): void {
     const key = storageKey.value;
     if (!key) return;
+    const realMenuIds = new Set(menus.value.map((menu) => menu.id));
     const state: PersistedDesktopState = {
       version: 1,
-      windows: windows.value.map(({ reloadSeq: _reloadSeq, ...rest }) => rest),
+      // 仅持久化真实菜单窗口（虚拟表单运行时窗口不持久化）
+      windows: windows.value
+        .filter((win) => realMenuIds.has(win.menuId))
+        .map(({ reloadSeq: _reloadSeq, params: _params, ...rest }) => rest),
       prefs: { sortBy: sortMode.value, viewMode: viewMode.value },
     };
     try {
@@ -133,6 +149,7 @@ export const useDesktopStore = defineStore('desktop', () => {
 
   function resetState(): void {
     menus.value = [];
+    virtualMenus.value = {};
     windows.value = [];
     sortMode.value = 'default';
     viewMode.value = 'large';
@@ -178,6 +195,10 @@ export const useDesktopStore = defineStore('desktop', () => {
 
   function pruneWindows(): void {
     const validIds = new Set(menus.value.map((menu) => menu.id));
+    // 虚拟表单运行时窗口随菜单刷新保留，直到用户关闭
+    for (const key of Object.keys(virtualMenus.value)) {
+      validIds.add(Number(key));
+    }
     const kept = windows.value.filter((win) => validIds.has(win.menuId));
     if (kept.length !== windows.value.length) {
       windows.value = kept;
@@ -241,6 +262,59 @@ export const useDesktopStore = defineStore('desktop', () => {
     const win = windows.value.find((item) => item.menuId === menuId);
     if (!win) return;
     bringToFront(win);
+    persist();
+  }
+
+  /**
+   * 打开主表单运行时窗口（视图运行时行操作 新增/编辑 调用）：同一表单复用同一个虚拟窗口。
+   * - recordId 为 null 表示新增，为记录 id 表示编辑；
+   * - permissionMenuId 为发起操作的视图菜单 id：表单运行时写记录时作为 X-Menu-Id 请求头做按钮权限校验；
+   * - 已存在同一表单的虚拟窗口时更新参数并聚焦；参数变化会递增刷新序号以重新挂载窗口内容。
+   */
+  function openFormRuntime(formId: number, formName: string, params: WindowParams = {}): void {
+    const virtualId = -formId;
+    const virtualMenu: MenuItem = {
+      id: virtualId,
+      name: formName,
+      icon: '📝',
+      sort: 0,
+      contentType: 'form',
+      target: String(formId),
+      targetName: formName,
+      code: `form-runtime-${formId}`,
+      isBuiltin: false,
+    };
+    virtualMenus.value[virtualId] = virtualMenu;
+    const existing = windows.value.find((win) => win.menuId === virtualId);
+    if (existing) {
+      existing.minimized = false;
+      const previous = existing.params ?? {};
+      const changed =
+        (previous.recordId ?? null) !== (params.recordId ?? null) ||
+        (previous.permissionMenuId ?? null) !== (params.permissionMenuId ?? null);
+      existing.params = { ...params };
+      if (changed) {
+        existing.reloadSeq += 1;
+      }
+      bringToFront(existing);
+      persist();
+      return;
+    }
+    const cascade = (windows.value.length % 6) * 28;
+    const win: WindowState = {
+      menuId: virtualId,
+      x: 120 + cascade,
+      y: 56 + cascade,
+      width: WINDOW_DEFAULT_WIDTH,
+      height: WINDOW_DEFAULT_HEIGHT,
+      maximized: false,
+      minimized: false,
+      zIndex: 0,
+      reloadSeq: 0,
+      params: { ...params },
+    };
+    bringToFront(win);
+    windows.value.push(win);
     persist();
   }
 
@@ -316,6 +390,7 @@ export const useDesktopStore = defineStore('desktop', () => {
     refreshDesktop,
     reloadMenus,
     openMenu,
+    openFormRuntime,
     focusWindow,
     clickDockItem,
     minimizeWindow,

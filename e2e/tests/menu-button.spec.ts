@@ -138,14 +138,14 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
     await loginAsAdmin(page);
     const win = await openAppManageWindow(page);
 
-    // 新建外链菜单：表单可选，视图/看板尚未接入（待接入，禁用）
+    // 新建外链菜单：表单/视图可选，看板尚未接入（待接入，禁用）
     await win.getByTestId('menu-create-btn').click();
     await expect(page.getByTestId('menu-form')).toBeVisible();
     await page.getByTestId('menu-form-content-type').click();
     await expect(page.locator('.el-select-dropdown__item:visible', { hasText: /^表单$/ })).not.toHaveClass(
       /is-disabled/,
     );
-    await expect(page.locator('.el-select-dropdown__item:visible', { hasText: '视图（待接入）' })).toHaveClass(
+    await expect(page.locator('.el-select-dropdown__item:visible', { hasText: /^视图$/ })).not.toHaveClass(
       /is-disabled/,
     );
     await expect(page.locator('.el-select-dropdown__item:visible', { hasText: '看板（待接入）' })).toHaveClass(
