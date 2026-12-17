@@ -5,6 +5,14 @@ import { BCRYPT_ROUNDS, isSuperAdmin, SysUser, type UserStatus } from '../../aut
 import { SysDept } from '../../dept/model/SysDept.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  parseEmail,
+  parseName,
+  parsePhone,
+  requireObject,
+} from '../lib/user-input.ts';
 
 /** 用户（列表项）：不含密码哈希；admin 为内置超管（不可删除、不可停用）；角色多选 */
 export interface UserItem {
@@ -25,20 +33,7 @@ export interface UserItem {
 }
 
 const USERNAME_MAX_LENGTH = 64;
-const NAME_MAX_LENGTH = 64;
-const PHONE_MAX_LENGTH = 32;
-const EMAIL_MAX_LENGTH = 128;
-const PASSWORD_MIN_LENGTH = 6;
-const PASSWORD_MAX_LENGTH = 64;
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USER_STATUSES: UserStatus[] = ['enabled', 'disabled'];
-
-function requireObject(input: unknown): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new ApiError(400, '请求参数格式错误');
-  }
-  return input as Record<string, unknown>;
-}
 
 function parseUsername(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {
@@ -54,17 +49,6 @@ function parseUsername(value: unknown): string {
   return username;
 }
 
-function parseName(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim()) {
-    throw new ApiError(400, '请输入姓名');
-  }
-  const name = value.trim();
-  if (name.length > NAME_MAX_LENGTH) {
-    throw new ApiError(400, `姓名不能超过 ${NAME_MAX_LENGTH} 个字符`);
-  }
-  return name;
-}
-
 function parsePassword(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0) {
     throw new ApiError(400, '请输入密码');
@@ -73,43 +57,6 @@ function parsePassword(value: unknown): string {
     throw new ApiError(400, `密码长度需为 ${PASSWORD_MIN_LENGTH}-${PASSWORD_MAX_LENGTH} 个字符`);
   }
   return value;
-}
-
-function parsePhone(value: unknown): string | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  if (typeof value !== 'string') {
-    throw new ApiError(400, '手机号格式不正确');
-  }
-  const phone = value.trim();
-  if (!phone) {
-    return null;
-  }
-  if (phone.length > PHONE_MAX_LENGTH) {
-    throw new ApiError(400, `手机号不能超过 ${PHONE_MAX_LENGTH} 个字符`);
-  }
-  return phone;
-}
-
-function parseEmail(value: unknown): string | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  if (typeof value !== 'string') {
-    throw new ApiError(400, '邮箱格式不正确');
-  }
-  const email = value.trim();
-  if (!email) {
-    return null;
-  }
-  if (email.length > EMAIL_MAX_LENGTH) {
-    throw new ApiError(400, `邮箱不能超过 ${EMAIL_MAX_LENGTH} 个字符`);
-  }
-  if (!EMAIL_PATTERN.test(email)) {
-    throw new ApiError(400, '邮箱格式不正确');
-  }
-  return email;
 }
 
 function parseStatus(value: unknown): UserStatus {
