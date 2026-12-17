@@ -6,6 +6,7 @@ import { createRecord, fetchForm, fetchFormDeptOptions, fetchFormRecordOptions, 
 import { fetchBoundFlows, submitApproval } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import { isBusinessFieldType, type BoundFlowOption, type FormField, type FormItem, type FormRelationRecordOption, type MenuItem } from '@/types/api';
+import { recordFlowStatusLabel } from '@/views/flow/flow-format';
 import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
 import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-options';
 
@@ -15,7 +16,8 @@ import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-o
  * 由视图运行时打开时（窗口参数带 permissionMenuId），新增/更新记录请求头携带 X-Menu-Id 做按钮权限校验；
  * 保存成功后广播 record-saved 事件，视图运行时据此刷新列表。
  * 提交审批：已保存记录且表单绑定流程时显示「提交审批」（多流程时可选择其一），请求头携带表单菜单 X-Menu-Id
- * 校验 menu:<menuId>:submit 按钮权限；审批期间（flowStatus = pending）表单字段只读。
+ * 校验 menu:<menuId>:submit 按钮权限；审批期间（flowStatus = pending）表单字段只读；
+ * 记录被驳回（rejected）或已撤回（withdrawn）时可继续编辑并重新提交审批（创建新流程实例）。
  */
 const props = defineProps<{
   menu: MenuItem;
@@ -46,10 +48,22 @@ const boundFlows = ref<BoundFlowOption[]>([]);
 const selectedFlowId = ref<number | null>(null);
 /** 发起人自选节点的选人结果：{ [nodeId]: userId[] } */
 const approverSelections = reactive<Record<string, number[]>>({});
-/** 当前记录的流程状态：none / pending / approved；pending 时表单只读 */
+/** 当前记录的流程状态：none / pending / approved / rejected / withdrawn；仅 pending 时表单只读 */
 const activeFlowStatus = ref('none');
 const activeFlowInstanceId = ref<number | null>(null);
 const submittingApproval = ref(false);
+
+/** 表单状态标签颜色：审批中警示、已通过成功、已驳回危险、已撤回中性 */
+const flowStatusTagType = computed<'warning' | 'success' | 'danger' | 'info'>(() => {
+  if (activeFlowStatus.value === 'pending') return 'warning';
+  if (activeFlowStatus.value === 'approved') return 'success';
+  if (activeFlowStatus.value === 'rejected') return 'danger';
+  return 'info';
+});
+/** 记录被驳回或已撤回：可修改后重新提交审批 */
+const canResubmitAfterReturn = computed(
+  () => activeRecordId.value !== null && (activeFlowStatus.value === 'rejected' || activeFlowStatus.value === 'withdrawn'),
+);
 
 /** 当前待提交的流程（单流程自动选中；多流程取下拉所选） */
 const selectedFlow = computed<BoundFlowOption | null>(() => {
@@ -373,11 +387,11 @@ async function handleSubmitApproval(): Promise<void> {
         <el-tag
           v-if="activeRecordId && activeFlowStatus !== 'none'"
           size="small"
-          :type="isReadOnly ? 'warning' : 'success'"
+          :type="flowStatusTagType"
           data-testid="runtime-flow-status"
           :data-flow-status="activeFlowStatus"
         >
-          {{ isReadOnly ? '审批中（只读）' : '已通过' }}
+          {{ recordFlowStatusLabel(activeFlowStatus) }}
         </el-tag>
         <span v-if="activeFlowInstanceId" class="runtime-record-id" data-testid="runtime-flow-instance-id">
           流程实例 ID：{{ activeFlowInstanceId }}
@@ -410,6 +424,19 @@ async function handleSubmitApproval(): Promise<void> {
         :closable="false"
         class="runtime-alert"
         data-testid="runtime-readonly-tip"
+      />
+      <el-alert
+        v-if="canResubmitAfterReturn"
+        :title="
+          activeFlowStatus === 'rejected'
+            ? '审批已被驳回，可修改表单后重新提交审批'
+            : '审批已撤回，可修改表单后重新提交审批'
+        "
+        type="info"
+        show-icon
+        :closable="false"
+        class="runtime-alert"
+        data-testid="runtime-resubmit-tip"
       />
 
       <el-form

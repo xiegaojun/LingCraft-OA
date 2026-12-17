@@ -143,3 +143,45 @@ export async function approveTask(taskId: number, comment?: string): Promise<Flo
   });
   return data.instance;
 }
+
+/** 驳回审批任务：targetNodeId 缺省退回上一审批节点；有退回线时可选退回线指向的更早节点（含开始节点） */
+export async function rejectTask(
+  taskId: number,
+  options: { comment?: string; targetNodeId?: string | null } = {},
+): Promise<FlowInstanceItem> {
+  const data = await request<{ instance: FlowInstanceItem }>({
+    url: `/flow-center/tasks/${taskId}/reject`,
+    method: 'POST',
+    data: {
+      comment: options.comment?.trim() ? options.comment.trim() : null,
+      targetNodeId: options.targetNodeId ?? undefined,
+    },
+  });
+  return data.instance;
+}
+
+/** 转交审批任务：当前待办转给另一启用用户 */
+export async function transferTask(
+  taskId: number,
+  options: { targetUserId: number; comment?: string },
+): Promise<FlowInstanceItem> {
+  const data = await request<{ instance: FlowInstanceItem }>({
+    url: `/flow-center/tasks/${taskId}/transfer`,
+    method: 'POST',
+    data: {
+      targetUserId: options.targetUserId,
+      comment: options.comment?.trim() ? options.comment.trim() : null,
+    },
+  });
+  return data.instance;
+}
+
+/** 撤回流程实例：仅发起人可在实例审批中撤回 */
+export async function withdrawInstance(instanceId: number, comment?: string): Promise<FlowInstanceItem> {
+  const data = await request<{ instance: FlowInstanceItem }>({
+    url: `/flow-center/instances/${instanceId}/withdraw`,
+    method: 'POST',
+    data: { comment: comment?.trim() ? comment.trim() : null },
+  });
+  return data.instance;
+}

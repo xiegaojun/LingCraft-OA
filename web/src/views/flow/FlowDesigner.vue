@@ -6,6 +6,8 @@ import LogicFlow, {
   CircleNodeModel,
   DiamondNode,
   DiamondNodeModel,
+  PolylineEdge,
+  PolylineEdgeModel,
   RectNode,
   RectNodeModel,
 } from '@logicflow/core';
@@ -151,6 +153,20 @@ class FlowEndModel extends CircleNodeModel {
 }
 class FlowEndView extends CircleNode {}
 
+/** 退回线样式（红色虚线）：从审批节点指向更早节点，声明驳回时允许退回的目标 */
+class FlowReturnEdgeModel extends PolylineEdgeModel {
+  getEdgeStyle() {
+    return { ...super.getEdgeStyle(), stroke: '#dc2626', strokeDasharray: '6 4', strokeWidth: 2 };
+  }
+}
+class FlowReturnEdgeView extends PolylineEdge {}
+
+/** 判断画布连线是否为退回线（自定义边类型或 properties.edgeType = 'return'） */
+function isReturnEdgeModel(model: { type?: string; properties?: unknown }): boolean {
+  const props = (model.properties ?? {}) as { edgeType?: unknown };
+  return props.edgeType === 'return' || model.type === 'flow-return';
+}
+
 interface SelectedNodeState {
   id: string;
   type: FlowNodeType;
@@ -173,6 +189,8 @@ interface SelectedEdgeState {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
+  /** 是否为退回线（审批节点指向更早节点；不可配置条件，驳回时可选退回目标） */
+  isReturn: boolean;
   /** 出线起点是否为条件分支节点（仅条件分支节点的出线可配置条件/默认分支） */
   fromCondition: boolean;
   branchMode: 'default' | 'condition';
@@ -195,6 +213,7 @@ const selectedNode = ref<SelectedNodeState | null>(null);
 const selectedEdge = ref<SelectedEdgeState | null>(null);
 const nodeNameDraft = ref('');
 const edgeMode = ref(false);
+const returnEdgeMode = ref(false);
 const edgeSourceId = ref<string | null>(null);
 
 let resizeObserver: ResizeObserver | null = null;
@@ -397,13 +416,15 @@ function selectEdge(id: string): void {
   lf.selectElementById(id);
   selectedNode.value = null;
   const source = lf.getNodeModelById(model.sourceNodeId);
-  const fromCondition = source ? lfTypeToNodeType(source.type) === 'condition' : false;
+  const isReturn = isReturnEdgeModel(model);
+  const fromCondition = !isReturn && source ? lfTypeToNodeType(source.type) === 'condition' : false;
   const props = (model.properties ?? {}) as { condition?: FlowCondition | null };
   const condition = fromCondition && props.condition ? props.condition : null;
   selectedEdge.value = {
     id,
     sourceNodeId: model.sourceNodeId,
     targetNodeId: model.targetNodeId,
+    isReturn,
     fromCondition,
     branchMode: condition ? 'condition' : 'default',
     logic: condition?.logic === 'or' ? 'or' : 'and',
@@ -496,9 +517,88 @@ function deleteSelected(): void {
 
 function toggleEdgeMode(): void {
   edgeMode.value = !edgeMode.value;
+  returnEdgeMode.value = false;
   edgeSourceId.value = null;
   clearSelection();
   hint.value = edgeMode.value ? '连线模式：依次点击起点节点与终点节点' : '';
+}
+
+/** 退回线模式：先点击审批节点（起点），再点击更早的节点（审批节点或开始节点） */
+function toggleReturnEdgeMode(): void {
+  returnEdgeMode.value = !returnEdgeMode.value;
+  edgeMode.value = false;
+  edgeSourceId.value = null;
+  clearSelection();
+  hint.value = returnEdgeMode.value ? '退回线模式：先点击审批节点（起点），再点击更早的节点（终点）' : '';
+}
+
+/** 画布普通连线中 target 是否可沿普通连线正向到达 source（用于前端提示「更早节点」；保存以后端校验为准） */
+function canReachForward(lf: LogicFlow, fromNodeId: string, toNodeId: string): boolean {
+  const visited = new Set<string>([fromNodeId]);
+  const queue: string[] = [fromNodeId];
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    if (currentId === toNodeId) return true;
+    for (const edge of lf.graphModel.edges) {
+      if (edge.sourceNodeId !== currentId || isReturnEdgeModel(edge)) continue;
+      if (!visited.has(edge.targetNodeId)) {
+        visited.add(edge.targetNodeId);
+        queue.push(edge.targetNodeId);
+      }
+    }
+  }
+  return false;
+}
+
+function handleReturnPick(nodeId: string): void {
+  const lf = lfRef.value;
+  if (!lf) return;
+  const clicked = lf.getNodeModelById(nodeId);
+  if (!clicked) return;
+  if (edgeSourceId.value === null) {
+    if (lfTypeToNodeType(clicked.type) !== 'approval') {
+      hint.value = '退回线只能从审批节点出发，请点击审批节点';
+      return;
+    }
+    edgeSourceId.value = nodeId;
+    lf.clearSelectElements();
+    lf.selectElementById(nodeId);
+    hint.value = '退回线模式：请点击更早的目标节点（审批节点或开始节点）';
+    return;
+  }
+  if (edgeSourceId.value === nodeId) {
+    hint.value = '退回线不能连接节点自身，请点击另一个节点';
+    return;
+  }
+  const sourceNodeId = edgeSourceId.value;
+  const targetNodeId = nodeId;
+  const targetType = lfTypeToNodeType(clicked.type);
+  if (targetType !== 'start' && targetType !== 'approval') {
+    hint.value = '退回线目标只能是更早的审批节点或开始节点';
+    return;
+  }
+  if (!canReachForward(lf, targetNodeId, sourceNodeId)) {
+    hint.value = '退回线目标必须是更早的节点（沿连线在审批节点之前的节点）';
+    return;
+  }
+  const duplicated = lf.graphModel.edges.some(
+    (edge) => edge.sourceNodeId === sourceNodeId && edge.targetNodeId === targetNodeId,
+  );
+  if (duplicated) {
+    hint.value = '已存在相同连线，请选择其它节点';
+    return;
+  }
+  lf.clearSelectElements();
+  const created = lf.addEdge({
+    type: 'flow-return',
+    sourceNodeId,
+    targetNodeId,
+    properties: { edgeType: 'return' },
+  });
+  returnEdgeMode.value = false;
+  edgeSourceId.value = null;
+  hint.value = '';
+  selectEdge(created.id);
 }
 
 function handleEdgePick(nodeId: string): void {
@@ -570,13 +670,24 @@ function definitionToGraphData(definition: FlowDefinition | null | undefined) {
       properties,
     };
   });
-  const edges = (definition?.edges ?? []).map((edge) => ({
-    id: edge.id,
-    type: 'polyline',
-    sourceNodeId: edge.sourceNodeId,
-    targetNodeId: edge.targetNodeId,
-    properties: edge.condition ? { condition: edge.condition } : {},
-  }));
+  const edges = (definition?.edges ?? []).map((edge) => {
+    if (edge.type === 'return') {
+      return {
+        id: edge.id,
+        type: 'flow-return',
+        sourceNodeId: edge.sourceNodeId,
+        targetNodeId: edge.targetNodeId,
+        properties: { edgeType: 'return' },
+      };
+    }
+    return {
+      id: edge.id,
+      type: 'polyline',
+      sourceNodeId: edge.sourceNodeId,
+      targetNodeId: edge.targetNodeId,
+      properties: edge.condition ? { condition: edge.condition } : {},
+    };
+  });
   return { nodes, edges };
 }
 
@@ -607,13 +718,21 @@ function collectDefinition(lf: LogicFlow): FlowDefinition {
   });
   const nodeTypeById = new Map(nodes.map((node) => [node.id, node.type]));
   const edges: FlowEdge[] = lf.graphModel.edges.map((model) => {
+    const props = (model.properties ?? {}) as { condition?: FlowCondition | null };
+    if (isReturnEdgeModel(model)) {
+      return {
+        id: model.id,
+        sourceNodeId: model.sourceNodeId,
+        targetNodeId: model.targetNodeId,
+        type: 'return' as const,
+      };
+    }
     const edge: FlowEdge = {
       id: model.id,
       sourceNodeId: model.sourceNodeId,
       targetNodeId: model.targetNodeId,
     };
     if (nodeTypeById.get(model.sourceNodeId) === 'condition') {
-      const props = (model.properties ?? {}) as { condition?: FlowCondition | null };
       if (props.condition) {
         edge.condition = props.condition;
       }
@@ -640,7 +759,12 @@ function initCanvas(): void {
   lf.register({ type: 'flow-approval', view: FlowApprovalView, model: FlowApprovalModel });
   lf.register({ type: 'flow-condition', view: FlowConditionView, model: FlowConditionModel });
   lf.register({ type: 'flow-end', view: FlowEndView, model: FlowEndModel });
+  lf.register({ type: 'flow-return', view: FlowReturnEdgeView, model: FlowReturnEdgeModel });
   lf.on('node:click', (args: { data: { id: string } }) => {
+    if (returnEdgeMode.value) {
+      handleReturnPick(args.data.id);
+      return;
+    }
     if (edgeMode.value) {
       handleEdgePick(args.data.id);
       return;
@@ -652,6 +776,12 @@ function initCanvas(): void {
     selectEdge(args.data.id);
   });
   lf.on('blank:click', () => {
+    if (returnEdgeMode.value) {
+      edgeSourceId.value = null;
+      hint.value = '退回线模式：请点击审批节点（起点）';
+      lf.clearSelectElements();
+      return;
+    }
     if (edgeMode.value) {
       edgeSourceId.value = null;
       hint.value = '连线模式：请点击起点节点';
@@ -820,6 +950,15 @@ async function handleSave(): Promise<void> {
         >
           {{ edgeMode ? '连线中…' : '连线' }}
         </button>
+        <button
+          type="button"
+          class="palette-item palette-return"
+          :class="{ 'palette-active': returnEdgeMode }"
+          data-testid="flow-palette-return-edge"
+          @click="toggleReturnEdgeMode"
+        >
+          {{ returnEdgeMode ? '退回线中…' : '退回线' }}
+        </button>
         <el-button
           size="small"
           plain
@@ -921,8 +1060,11 @@ async function handleSave(): Promise<void> {
           </el-button>
         </template>
         <template v-else-if="selectedEdge">
-          <div class="config-title">连线</div>
-          <template v-if="selectedEdge.fromCondition">
+          <div class="config-title">{{ selectedEdge.isReturn ? '退回线' : '连线' }}</div>
+          <p v-if="selectedEdge.isReturn" class="config-empty" data-testid="flow-return-edge-tip">
+            退回线：审批人驳回时可选择退回的目标节点（只能指向更早的审批节点或开始节点）。
+          </p>
+          <template v-else-if="selectedEdge.fromCondition">
             <div class="field-label">分支类型</div>
             <el-radio-group
               v-model="selectedEdge.branchMode"
@@ -1155,6 +1297,13 @@ async function handleSave(): Promise<void> {
 .palette-end {
   border-color: #fca5a5;
   background: #fef2f2;
+}
+
+.palette-return {
+  border-style: dashed;
+  border-color: #fca5a5;
+  background: #fff5f5;
+  color: #b91c1c;
 }
 
 .palette-active {

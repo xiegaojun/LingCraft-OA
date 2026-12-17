@@ -384,12 +384,14 @@ export interface FlowNode {
   multiMode?: MultiMode;
 }
 
-/** 流程连线（JSON DSL；condition 仅条件分支节点的出线可携带，缺省即默认分支） */
+/** 流程连线（JSON DSL；condition 仅条件分支节点的出线可携带，缺省即默认分支；type=return 为退回线） */
 export interface FlowEdge {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
   condition?: FlowCondition | null;
+  /** 连线类型：缺省为普通连线；'return' 为退回线（审批节点指向更早节点，声明驳回允许退回的目标） */
+  type?: 'return';
 }
 
 /** 流程定义 JSON DSL */
@@ -444,7 +446,8 @@ export interface BoundFlowOption {
   initiatorSelectNodes: Array<{ nodeId: string; nodeName: string }>;
 }
 
-export type FlowInstanceStatus = 'running' | 'approved';
+/** 流程实例状态：running 审批中 / approved 已通过 / rejected 已驳回（退回发起人）/ withdrawn 已撤回 */
+export type FlowInstanceStatus = 'running' | 'approved' | 'rejected' | 'withdrawn';
 
 /** 流程实例（我的待办/已办/我发起的/流程详情共用） */
 export interface FlowInstanceItem {
@@ -499,7 +502,7 @@ export interface FlowDoneItem {
   completedAt: string | null;
 }
 
-/** 审批历史条目 */
+/** 审批历史条目（驳回记录 targetNode*，转交记录 targetUser*） */
 export interface FlowHistoryItem {
   id: number;
   nodeId: string;
@@ -508,19 +511,29 @@ export interface FlowHistoryItem {
   operatorName: string | null;
   action: string;
   comment: string | null;
+  targetNodeId?: string | null;
+  targetNodeName?: string | null;
+  targetUserId?: number | null;
+  targetUserName?: string | null;
   createdAt: string | null;
 }
 
-/** 流程详情中的任务处理状态：pending 待处理 / approved 已同意 / cancelled 已取消（或签被其他审批人处理） */
+/** 流程详情中的任务处理状态：pending 待处理 / approved 已同意 / rejected 已驳回 / transferred 已转交 / cancelled 已取消 */
 export interface FlowTaskItem {
   id: number;
   nodeId: string;
   nodeName: string;
   assigneeId: number;
   assigneeName: string | null;
-  status: 'pending' | 'approved' | 'cancelled';
+  status: 'pending' | 'approved' | 'rejected' | 'transferred' | 'cancelled';
   comment: string | null;
   completedAt: string | null;
+}
+
+/** 当前节点驳回时可选的目标节点（更早的审批节点或开始节点；默认目标排在最前） */
+export interface FlowRejectTarget {
+  nodeId: string;
+  nodeName: string;
 }
 
 /** 流程进度节点：done 已完成 / current 当前审批中 / pending 未开始 */
@@ -533,7 +546,7 @@ export interface FlowProgressItem {
   multiMode?: MultiMode | null;
 }
 
-/** 流程详情：实例 + 业务记录（只读）+ 字段元数据 + 进度 + 审批历史 + 任务处理状态 */
+/** 流程详情：实例 + 业务记录（只读）+ 字段元数据 + 进度 + 审批历史 + 任务处理状态 + 驳回目标 */
 export interface FlowDetail {
   instance: FlowInstanceItem;
   record: FormRecordItem | null;
@@ -541,4 +554,6 @@ export interface FlowDetail {
   progress: FlowProgressItem[];
   history: FlowHistoryItem[];
   tasks: FlowTaskItem[];
+  /** 当前节点驳回时可选的目标（默认目标在前；无退回线时仅有上一审批节点或开始节点） */
+  rejectTargets: FlowRejectTarget[];
 }

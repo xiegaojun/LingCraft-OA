@@ -493,9 +493,11 @@ export class FlowEngineService {
       if (form) {
         await this.writeRecordFlowState(form.tableName, Number(instance.recordId), 'rejected', Number(instance.id));
       }
-    } else {
+    } else if (target.type === 'approval') {
       await this.FlowInstance.update({ id: instance.id }, { currentNodeId: target.id });
       await this.createTasksForNode(Number(instance.id), target);
+    } else {
+      throw new ApiError(400, '驳回目标不合法：只能退回更早的审批节点或开始节点');
     }
     const refreshed = await this.FlowInstance.findOne({ id: Number(instance.id) });
     return { instance: await this.toInstanceItem(refreshed ?? instance) };

@@ -642,4 +642,245 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     expect(shortDetail.progress.map((item) => item.nodeType)).toEqual(['start', 'condition', 'end']);
     expect(shortDetail.progress.every((item) => item.status === 'done')).toBe(true);
   });
+
+  test('设计器画退回线 → 审批人驳回退回开始节点 → 发起人修改并重新提交 → 发起人撤回（Seam B 冒烟）', async ({
+    page,
+    browser,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+
+    // ---------- 夹具：表单 + 表单菜单（submit 按钮）+ 审批人 / 申请人（角色授权） ----------
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '报销单',
+      tableName: 'e2e_flow_return',
+      fields: [
+        { name: 'reason', label: '报销事由', type: 'input', required: true },
+        { name: 'days', label: '天数', type: 'number' },
+      ],
+    })) as { id: number; name: string };
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '报销申请',
+      icon: '🧾',
+      sort: 201,
+      contentType: 'form',
+      target: form.id,
+    })) as { id: number; name: string };
+    const buttons = (await apiGet(request, token, `/api/buttons?menuId=${menu.id}`)) as Array<{
+      id: number;
+      code: string;
+    }>;
+    const submitButton = buttons.find((button) => button.code === `menu:${menu.id}:submit`)!;
+    const menus = (await apiGet(request, token, '/api/menus')) as Array<{ id: number; code: string | null }>;
+    const flowCenterMenuId = menus.find((item) => item.code === 'flow-center')!.id;
+
+    const approver = (await apiPost(request, token, '/api/users', {
+      username: 'return_approver',
+      name: '审批人一',
+      password: 'return_approver-pass',
+      roleIds: [],
+    })) as { id: number };
+    const approverRole = (await apiPost(request, token, '/api/roles', {
+      name: 'return-approver-role',
+      menuIds: [flowCenterMenuId],
+      buttonIds: [],
+    })) as { id: number };
+    await apiPut(request, token, `/api/users/${approver.id}`, { roleIds: [approverRole.id] });
+
+    const applicant = (await apiPost(request, token, '/api/users', {
+      username: 'return_applicant',
+      name: '申请人',
+      password: 'return_applicant-pass',
+      roleIds: [],
+    })) as { id: number };
+    const applicantRole = (await apiPost(request, token, '/api/roles', {
+      name: 'return-applicant-role',
+      menuIds: [menu.id, flowCenterMenuId],
+      buttonIds: [submitButton.id],
+    })) as { id: number };
+    await apiPut(request, token, `/api/users/${applicant.id}`, { roleIds: [applicantRole.id] });
+
+    // ---------- 1. admin 在流程设计器中画审批流程与退回线（审批 → 开始） ----------
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-flow-design').dblclick();
+    const designWin = windowFor(page, 'flow-design');
+    await expect(designWin).toBeVisible();
+    await designWin.getByTestId('window-maximize').click();
+    await designWin.getByTestId('flow-create-btn').click();
+    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
+
+    await designWin.getByTestId('flow-name-input').fill('驳回撤回审批');
+    await pickFrom(page, designWin.getByTestId('flow-form-select'), '报销单');
+    const canvas = designWin.getByTestId('flow-canvas');
+    const nodeNamed = (name: string): Locator =>
+      canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
+    await designWin.getByTestId('flow-palette-start').click();
+    await expect(nodeNamed('开始')).toBeVisible();
+    await designWin.getByTestId('flow-palette-approval').click();
+    await expect(nodeNamed('审批')).toBeVisible();
+    await expect(designWin.getByTestId('flow-approver-select')).toBeVisible();
+    await designWin.getByTestId('flow-approver-select').click();
+    await page.locator('.el-select-dropdown__item:visible', { hasText: '审批人一' }).first().click();
+    await page.keyboard.press('Escape');
+    await designWin.getByTestId('flow-palette-end').click();
+    await expect(nodeNamed('结束')).toBeVisible();
+
+    // 正向连线：开始 → 审批，审批 → 结束
+    await designWin.getByTestId('flow-palette-edge').click();
+    await nodeNamed('开始').click();
+    await nodeNamed('审批').click();
+    await designWin.getByTestId('flow-palette-edge').click();
+    await nodeNamed('审批').click();
+    await nodeNamed('结束').click();
+
+    // 退回线：审批 → 开始（合法），新建后退回线配置提示可见
+    await designWin.getByTestId('flow-palette-return-edge').click();
+    await nodeNamed('审批').click();
+    await nodeNamed('开始').click();
+    await expect(designWin.getByTestId('flow-return-edge-tip')).toBeVisible();
+
+    // 非法退回线目标（指向结束节点）被设计器拦截并提示
+    await designWin.getByTestId('flow-palette-return-edge').click();
+    await nodeNamed('审批').click();
+    await nodeNamed('结束').click();
+    await expect(designWin.getByTestId('flow-designer-hint')).toContainText('更早');
+
+    // 保存流程
+    await designWin.getByTestId('flow-palette-return-edge').click();
+    await designWin.getByTestId('flow-save-btn').click();
+    await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
+    await expect(designWin.getByTestId('flow-table')).toContainText('驳回撤回审批');
+
+    interface SavedFlow {
+      id: number;
+      name: string;
+      definition: {
+        nodes: Array<{ id: string; type: string; name: string }>;
+        edges: Array<{ id: string; sourceNodeId: string; targetNodeId: string; type?: string }>;
+      };
+    }
+    const savedFlows = (await apiGet(request, token, '/api/flows')) as SavedFlow[];
+    const savedFlow = savedFlows.find((flow) => flow.name === '驳回撤回审批')!;
+    const approvalNode = savedFlow.definition.nodes.find((node) => node.type === 'approval')!;
+    const startNode = savedFlow.definition.nodes.find((node) => node.type === 'start')!;
+    const returnEdges = savedFlow.definition.edges.filter((edge) => edge.type === 'return');
+    expect(returnEdges).toHaveLength(1);
+    expect(returnEdges[0]).toMatchObject({ sourceNodeId: approvalNode.id, targetNodeId: startNode.id });
+    expect(savedFlow.definition.edges.filter((edge) => edge.type !== 'return')).toHaveLength(2);
+
+    // ---------- 2. 申请人：填写并保存记录 → 提交审批 ----------
+    interface RecordItem {
+      id: number;
+      flowStatus: string;
+      flowInstanceId: number | null;
+      reason: string;
+    }
+    const applicantContext = await browser.newContext();
+    const applicantPage = await applicantContext.newPage();
+    let approverContext: Awaited<ReturnType<typeof browser.newContext>> | null = null;
+    try {
+      await loginAs(applicantPage, 'return_applicant', 'return_applicant-pass');
+      await applicantPage.locator(`[data-testid="desktop-icon-menu-${menu.id}"]`).dblclick();
+      const formWin = windowFor(applicantPage, `menu-${menu.id}`);
+      await expect(formWin.getByTestId('form-runtime-view')).toBeVisible();
+      await formWin.getByTestId('runtime-field-reason').fill('出差报销');
+      await formWin.getByTestId('runtime-submit').click();
+      await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+      await formWin.getByTestId('runtime-submit-approval').click();
+      await expect(formWin.getByTestId('runtime-save-success')).toContainText('已提交审批');
+      await expect(formWin.getByTestId('runtime-flow-status')).toContainText('审批中');
+
+      // ---------- 3. 审批人：待办详情驳回（退回线目标默认「开始」），实例与记录变为 rejected ----------
+      approverContext = await browser.newContext();
+      const approverPage = await approverContext.newPage();
+      await loginAs(approverPage, 'return_approver', 'return_approver-pass');
+      await approverPage.getByTestId('desktop-icon-flow-center').dblclick();
+      const approverCenter = windowFor(approverPage, 'flow-center');
+      await expect(approverCenter.getByTestId('flow-center-view')).toBeVisible();
+      await approverCenter.getByTestId('window-maximize').click();
+      const todoTable = approverCenter.getByTestId('flow-todo-table');
+      await expect(todoTable).toContainText('驳回撤回审批');
+      await todoTable.getByTestId('flow-todo-handle-btn').click();
+      const approverDrawer = approverPage.getByTestId('flow-detail');
+      await expect(approverDrawer).toBeVisible();
+      await expect(approverDrawer.getByTestId('flow-approve-panel')).toBeVisible();
+      // 驳回目标下拉：退回线指向开始节点（默认选中）
+      const rejectSelect = approverDrawer.getByTestId('flow-reject-target-select');
+      await expect(rejectSelect).toBeVisible();
+      await expect(rejectSelect).toContainText('开始');
+      await expect(approverDrawer.getByTestId('flow-transfer-user-select')).toBeVisible();
+      await approverDrawer.getByTestId('flow-approve-comment').fill('请补充明细');
+      await approverDrawer.getByTestId('flow-reject-submit').click();
+      await expect(approverDrawer).toBeHidden();
+      await expect(approverCenter.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
+
+      const rejectedPage = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as { list: RecordItem[] };
+      expect(rejectedPage.list[0].flowStatus).toBe('rejected');
+
+      // ---------- 4. 申请人：我发起的显示已驳回；详情历史展示驳回目标；重新提交打开表单编辑并再次提交 ----------
+      await applicantPage.getByTestId('desktop-icon-flow-center').dblclick();
+      const centerWin = windowFor(applicantPage, 'flow-center');
+      await expect(centerWin.getByTestId('flow-center-view')).toBeVisible();
+      await centerWin.getByTestId('flow-tab-started').click();
+      const startedTable = centerWin.getByTestId('flow-started-table');
+      await expect(startedTable).toContainText('驳回撤回审批');
+      await expect(startedTable.getByTestId('flow-started-status')).toHaveText('已驳回');
+      await startedTable.getByTestId('flow-started-view-btn').click();
+      const drawer = applicantPage.getByTestId('flow-detail');
+      await expect(drawer).toBeVisible();
+      await expect(drawer.getByTestId('flow-detail-status')).toHaveText('已驳回');
+      const history = drawer.getByTestId('flow-detail-history');
+      await expect(history).toContainText('驳回 → 开始');
+      await expect(history).toContainText('请补充明细');
+      await applicantPage.keyboard.press('Escape');
+      await expect(drawer).toBeHidden();
+
+      // 重新提交：打开表单窗口到该记录（已驳回可编辑），修改后保存并重新提交审批
+      await startedTable.getByTestId('flow-started-resubmit-btn').click();
+      await expect(formWin.getByTestId('form-runtime-view')).toBeVisible();
+      await expect(formWin.getByTestId('runtime-flow-status')).toContainText('已驳回');
+      await expect(formWin.getByTestId('runtime-resubmit-tip')).toBeVisible();
+      await expect(formWin.getByTestId('runtime-field-reason')).toBeEnabled();
+      await formWin.getByTestId('runtime-field-reason').fill('出差报销（补充明细）');
+      await formWin.getByTestId('runtime-submit').click();
+      await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+      await formWin.getByTestId('runtime-submit-approval').click();
+      await expect(formWin.getByTestId('runtime-save-success')).toContainText('已提交审批');
+      await expect(formWin.getByTestId('runtime-flow-status')).toContainText('审批中');
+      const resubmittedPage = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as {
+        list: RecordItem[];
+      };
+      expect(resubmittedPage.list[0]).toMatchObject({ flowStatus: 'pending', reason: '出差报销（补充明细）' });
+      // 关闭表单窗口，回到流程中心刷新后撤回审批中的新实例
+      await formWin.getByTestId('window-close').click();
+      await expect(formWin).toBeHidden();
+      await centerWin.getByTestId('window-refresh').click();
+      await expect(centerWin.getByTestId('flow-center-view')).toBeVisible();
+      await centerWin.getByTestId('flow-tab-started').click();
+      const refreshedStarted = centerWin.getByTestId('flow-started-table');
+      const runningRow = refreshedStarted.locator('.el-table__row').filter({ hasText: '审批中' });
+      await expect(runningRow).toHaveCount(1);
+      await runningRow.getByTestId('flow-started-withdraw-btn').click();
+      await expect(refreshedStarted.locator('.el-table__row').filter({ hasText: '审批中' })).toHaveCount(0);
+      const withdrawnRow = refreshedStarted.locator('.el-table__row').filter({ hasText: '已撤回' });
+      await expect(withdrawnRow).toHaveCount(1);
+      const withdrawnPage = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as { list: RecordItem[] };
+      expect(withdrawnPage.list[0].flowStatus).toBe('withdrawn');
+
+      // ---------- 5. 已撤回记录可再次打开编辑：修改后保存，状态保持 withdrawn ----------
+      await withdrawnRow.getByTestId('flow-started-resubmit-btn').click();
+      await expect(formWin.getByTestId('form-runtime-view')).toBeVisible();
+      await expect(formWin.getByTestId('runtime-flow-status')).toContainText('已撤回');
+      await expect(formWin.getByTestId('runtime-resubmit-tip')).toBeVisible();
+      await formWin.getByTestId('runtime-field-reason').fill('撤回后修改');
+      await formWin.getByTestId('runtime-submit').click();
+      await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+      const editedPage = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as { list: RecordItem[] };
+      expect(editedPage.list[0]).toMatchObject({ flowStatus: 'withdrawn', reason: '撤回后修改' });
+    } finally {
+      await applicantContext.close();
+      await approverContext?.close();
+    }
+  });
 });
