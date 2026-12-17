@@ -111,9 +111,7 @@ async function handleDelete(form: FormItem): Promise<void> {
           size="small"
           data-testid="form-search-input"
         />
-        <el-button type="primary" size="small" data-testid="form-create-btn" @click="openCreate">
-          新增表单
-        </el-button>
+        <el-button type="primary" size="small" data-testid="form-create-btn" @click="openCreate"> 新增表单 </el-button>
       </header>
 
       <div v-if="loadError" class="manage-error" data-testid="form-load-error">

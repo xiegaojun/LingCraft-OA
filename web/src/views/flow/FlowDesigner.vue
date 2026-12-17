@@ -280,7 +280,10 @@ function dedupeIds(ids: number[]): number[] {
   return Array.from(new Set(ids.filter((id) => Number.isInteger(id) && id > 0)));
 }
 
-function readApproverState(rawApprover: unknown, rawMultiMode: unknown): {
+function readApproverState(
+  rawApprover: unknown,
+  rawMultiMode: unknown,
+): {
   approverType: ApproverType;
   approverUserIds: number[];
   approverRoleIds: number[];
@@ -1257,7 +1260,12 @@ async function handleSave(): Promise<void> {
                 <el-radio-button value="or" data-testid="flow-condition-logic-or">OR</el-radio-button>
               </el-radio-group>
               <p v-if="currentFields.length === 0" class="config-empty">请先选择绑定表单后再配置条件字段。</p>
-              <div v-for="(rule, index) in selectedEdge.rules" :key="index" class="rule-block" data-testid="flow-rule-row">
+              <div
+                v-for="(rule, index) in selectedEdge.rules"
+                :key="index"
+                class="rule-block"
+                data-testid="flow-rule-row"
+              >
                 <div class="field-label">字段</div>
                 <el-select
                   v-model="rule.field"
@@ -1266,7 +1274,12 @@ async function handleSave(): Promise<void> {
                   data-testid="flow-rule-field"
                   @change="onRuleFieldChange(rule)"
                 >
-                  <el-option v-for="field in currentFields" :key="field.name" :label="field.label" :value="field.name" />
+                  <el-option
+                    v-for="field in currentFields"
+                    :key="field.name"
+                    :label="field.label"
+                    :value="field.name"
+                  />
                 </el-select>
                 <div class="field-label">运算符</div>
                 <el-select
@@ -1344,7 +1357,9 @@ async function handleSave(): Promise<void> {
               </div>
               <el-button size="small" plain data-testid="flow-rule-add" @click="addRule">添加规则</el-button>
             </template>
-            <p v-else class="config-empty">默认分支：所有条件均未命中时走此连线（每个条件分支节点必须有且仅有一条默认分支）。</p>
+            <p v-else class="config-empty">
+              默认分支：所有条件均未命中时走此连线（每个条件分支节点必须有且仅有一条默认分支）。
+            </p>
           </template>
           <p v-else class="config-empty">已在画布中选中一条连线，可删除后重新连接。</p>
           <el-button
@@ -1360,7 +1375,9 @@ async function handleSave(): Promise<void> {
         </template>
         <template v-else>
           <div class="config-title">属性配置</div>
-          <p class="config-empty">点击画布中的节点或连线进行配置；点击左侧调色板添加节点，使用「连线」依次点击起点与终点节点连接。</p>
+          <p class="config-empty">
+            点击画布中的节点或连线进行配置；点击左侧调色板添加节点，使用「连线」依次点击起点与终点节点连接。
+          </p>
         </template>
       </aside>
     </div>
@@ -1441,7 +1458,10 @@ async function handleSave(): Promise<void> {
   font-size: 12px;
   cursor: grab;
   text-align: center;
-  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease,
+    color 0.14s ease;
 }
 
 .palette-start {

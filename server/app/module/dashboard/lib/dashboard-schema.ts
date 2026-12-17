@@ -198,11 +198,7 @@ export function parseChartFormId(value: unknown): number {
  * 维度字段（group by）：按表单字段元数据白名单校验；指标卡可为空（无维度），其余图表必填。
  * 字段须存在且未隐藏；多选字段（JSON 数组列）不支持作为维度。
  */
-export function parseChartDimension(
-  value: unknown,
-  type: DashboardChartType,
-  fields: FormField[],
-): string | null {
+export function parseChartDimension(value: unknown, type: DashboardChartType, fields: FormField[]): string | null {
   const name = typeof value === 'string' ? value.trim() : '';
   if (!name) {
     if (type === 'metric') {
@@ -322,9 +318,7 @@ export function buildAggregateQuery(
   const filterSql = buildFilterClauses(filters);
   const where = filterSql.sql ? `is_deleted = 0 AND ${filterSql.sql}` : 'is_deleted = 0';
   const aggregate =
-    metric.agg === 'count'
-      ? 'COUNT(*)'
-      : `${AGG_SQL[metric.agg]}(${quoteIdentifier(metric.field as string)})`;
+    metric.agg === 'count' ? 'COUNT(*)' : `${AGG_SQL[metric.agg]}(${quoteIdentifier(metric.field as string)})`;
   if (!dimensionField) {
     return {
       sql: `SELECT ${aggregate} AS value FROM ${table} WHERE ${where}`,

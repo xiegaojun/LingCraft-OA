@@ -94,9 +94,7 @@ function syncChartsFromLayout(items: LayoutItem[]): void {
 watch(layout, (items) => syncChartsFromLayout(items), { deep: false });
 
 function onLayoutUpdated(items: Array<{ i: number | string; x: number; y: number; w: number; h: number }>): void {
-  syncChartsFromLayout(
-    items.map((item) => ({ i: String(item.i), x: item.x, y: item.y, w: item.w, h: item.h })),
-  );
+  syncChartsFromLayout(items.map((item) => ({ i: String(item.i), x: item.x, y: item.y, w: item.w, h: item.h })));
 }
 
 async function loadOptions(): Promise<void> {
@@ -543,16 +541,14 @@ async function handleSave(): Promise<void> {
                   data-testid="chart-config-form"
                   @update:model-value="(value: number) => onFormChange(value)"
                 >
-                  <el-option
-                    v-for="form in formOptions"
-                    :key="form.id"
-                    :label="form.name"
-                    :value="form.id"
-                  />
+                  <el-option v-for="form in formOptions" :key="form.id" :label="form.name" :value="form.id" />
                 </el-select>
                 <p v-if="formOptions.length === 0" class="panel-hint">暂无可用表单，请先在「表单设计」中创建表单。</p>
               </el-form-item>
-              <el-form-item :label="selectedChart.type === 'metric' ? '维度字段（可选）' : '维度字段'" :required="selectedChart.type !== 'metric'">
+              <el-form-item
+                :label="selectedChart.type === 'metric' ? '维度字段（可选）' : '维度字段'"
+                :required="selectedChart.type !== 'metric'"
+              >
                 <el-select
                   :model-value="selectedChart.dimension ?? ''"
                   class="panel-control"
@@ -610,7 +606,9 @@ async function handleSave(): Promise<void> {
                   添加筛选
                 </el-button>
               </div>
-              <p v-if="selectedChart.filters.length === 0" class="panel-hint">未设置筛选条件，统计该表单全部未删除记录。</p>
+              <p v-if="selectedChart.filters.length === 0" class="panel-hint">
+                未设置筛选条件，统计该表单全部未删除记录。
+              </p>
               <div
                 v-for="(filter, index) in selectedChart.filters"
                 :key="index"

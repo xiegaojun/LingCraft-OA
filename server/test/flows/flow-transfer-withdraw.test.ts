@@ -57,9 +57,7 @@ async function setupFlow(options: { definition?: 'twoStep' | 'single' } = {}): P
     await fx.grantMenus(user.id, ['flow-center']);
   }
   const definition =
-    options.definition === 'single'
-      ? singleApprovalDefinition([u1.id], '部门审批')
-      : twoStepDefinition(u1.id, u2.id);
+    options.definition === 'single' ? singleApprovalDefinition([u1.id], '部门审批') : twoStepDefinition(u1.id, u2.id);
   const flow = await fx.createFlow({ name: '转交撤回流程', formId: form.id, definition });
   const formMenu = await fx.createFormMenu(form.id);
   const submitButton = await fx.defaultButton(formMenu.id, 'submit');
@@ -68,7 +66,11 @@ async function setupFlow(options: { definition?: 'twoStep' | 'single' } = {}): P
     menuIds: [formMenu.id],
     buttonIds: [submitButton.id],
   });
-  const record = await fx.createRecord(form.id, { reason: '年假', days: 3 }, { token: applicant.token, menuId: formMenu.id });
+  const record = await fx.createRecord(
+    form.id,
+    { reason: '年假', days: 3 },
+    { token: applicant.token, menuId: formMenu.id },
+  );
   const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
   expect(submitted.status).toBe(200);
   const instance = submitted.body.data.instance as FlowInstanceBody;
@@ -214,7 +216,12 @@ describe('撤回：发起人仅在实例审批中时可撤回（Seam A）', () =
     expect(approveCancelled.body.message).toContain('已取消');
 
     // 撤回后记录可编辑并重新提交 → 新实例
-    const edited = await fx.updateRecord(s.form.id, s.record.id, { reason: '取消年假', days: 0 }, { token: s.applicant.token, menuId: s.formMenu.id });
+    const edited = await fx.updateRecord(
+      s.form.id,
+      s.record.id,
+      { reason: '取消年假', days: 0 },
+      { token: s.applicant.token, menuId: s.formMenu.id },
+    );
     expect(edited.status).toBe(200);
     const resubmitted = await fx.submit(s.form.id, s.record.id, { token: s.applicant.token, menuId: s.formMenu.id });
     expect(resubmitted.status).toBe(200);
@@ -249,7 +256,12 @@ describe('撤回：发起人仅在实例审批中时可撤回（Seam A）', () =
     expect((await s.detail(s.instance.id, s.applicant.token)).instance.status).toBe('rejected');
 
     // approved：重新提交后同意通过
-    await fx.updateRecord(s.form.id, s.record.id, { reason: '修改后重新提交' }, { token: s.applicant.token, menuId: s.formMenu.id });
+    await fx.updateRecord(
+      s.form.id,
+      s.record.id,
+      { reason: '修改后重新提交' },
+      { token: s.applicant.token, menuId: s.formMenu.id },
+    );
     const resubmitted = await fx.submit(s.form.id, s.record.id, { token: s.applicant.token, menuId: s.formMenu.id });
     expect(resubmitted.status).toBe(200);
     const newInstance = resubmitted.body.data.instance as FlowInstanceBody;

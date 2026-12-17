@@ -122,14 +122,14 @@ function serialText(fieldName: string): string {
     >
       <el-input
         v-if="fields[node.name].type === 'input'"
-        v-model="(values[node.name] as string)"
+        v-model="values[node.name] as string"
         :placeholder="placeholderOf(fields[node.name], `请输入${fields[node.name].label}`)"
         clearable
         :data-testid="`runtime-field-${node.name}`"
       />
       <el-input
         v-else-if="fields[node.name].type === 'textarea'"
-        v-model="(values[node.name] as string)"
+        v-model="values[node.name] as string"
         type="textarea"
         :rows="3"
         :placeholder="placeholderOf(fields[node.name], `请输入${fields[node.name].label}`)"
@@ -137,14 +137,14 @@ function serialText(fieldName: string): string {
       />
       <el-input-number
         v-else-if="fields[node.name].type === 'number'"
-        v-model="(values[node.name] as number | undefined)"
+        v-model="values[node.name] as number | undefined"
         controls-position="right"
         :placeholder="placeholderOf(fields[node.name], `请输入${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
       />
       <el-date-picker
         v-else-if="fields[node.name].type === 'date'"
-        v-model="(values[node.name] as string | null)"
+        v-model="values[node.name] as string | null"
         type="date"
         value-format="YYYY-MM-DD"
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
@@ -152,7 +152,7 @@ function serialText(fieldName: string): string {
       />
       <el-date-picker
         v-else-if="fields[node.name].type === 'datetime'"
-        v-model="(values[node.name] as string | null)"
+        v-model="values[node.name] as string | null"
         type="datetime"
         format="YYYY-MM-DD HH:mm:ss"
         value-format="YYYY-MM-DD HH:mm:ss"
@@ -161,7 +161,7 @@ function serialText(fieldName: string): string {
       />
       <el-radio-group
         v-else-if="fields[node.name].type === 'radio'"
-        v-model="(values[node.name] as string)"
+        v-model="values[node.name] as string"
         :data-testid="`runtime-field-${node.name}`"
       >
         <el-radio v-for="option in fields[node.name].options" :key="option.value" :value="option.value">
@@ -170,7 +170,7 @@ function serialText(fieldName: string): string {
       </el-radio-group>
       <el-checkbox-group
         v-else-if="fields[node.name].type === 'checkbox'"
-        v-model="(values[node.name] as string[])"
+        v-model="values[node.name] as string[]"
         :data-testid="`runtime-field-${node.name}`"
       >
         <el-checkbox v-for="option in fields[node.name].options" :key="option.value" :value="option.value">
@@ -179,7 +179,7 @@ function serialText(fieldName: string): string {
       </el-checkbox-group>
       <el-select
         v-else-if="fields[node.name].type === 'select'"
-        v-model="(values[node.name] as string)"
+        v-model="values[node.name] as string"
         clearable
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
@@ -193,7 +193,7 @@ function serialText(fieldName: string): string {
       </el-select>
       <el-select
         v-else-if="fields[node.name].type === 'multiSelect'"
-        v-model="(values[node.name] as string[])"
+        v-model="values[node.name] as string[]"
         multiple
         clearable
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
@@ -208,12 +208,12 @@ function serialText(fieldName: string): string {
       </el-select>
       <el-switch
         v-else-if="fields[node.name].type === 'switch'"
-        v-model="(values[node.name] as boolean)"
+        v-model="values[node.name] as boolean"
         :data-testid="`runtime-field-${node.name}`"
       />
       <el-tree-select
         v-else-if="fields[node.name].type === 'userSelect'"
-        v-model="(values[node.name] as number | undefined)"
+        v-model="values[node.name] as number | undefined"
         :data="userTree(node.name)"
         node-key="key"
         :props="USER_TREE_PROPS"
@@ -227,7 +227,7 @@ function serialText(fieldName: string): string {
       />
       <el-tree-select
         v-else-if="fields[node.name].type === 'deptSelect'"
-        v-model="(values[node.name] as number | undefined)"
+        v-model="values[node.name] as number | undefined"
         :data="deptTree(node.name)"
         node-key="id"
         :props="{ label: 'name', children: 'children' }"
@@ -241,7 +241,7 @@ function serialText(fieldName: string): string {
       />
       <el-select
         v-else-if="fields[node.name].type === 'relation'"
-        v-model="(values[node.name] as number | undefined)"
+        v-model="values[node.name] as number | undefined"
         filterable
         clearable
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"

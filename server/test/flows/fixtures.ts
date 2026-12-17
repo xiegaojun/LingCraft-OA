@@ -198,10 +198,7 @@ export const DEFAULT_FORM_FIELDS = [
 ];
 
 /** 单审批节点流程：开始 → 审批(name) → 结束 */
-export function singleApprovalDefinition(
-  userIds: number[],
-  nodeName = '部门审批',
-): FlowDefinitionBody {
+export function singleApprovalDefinition(userIds: number[], nodeName = '部门审批'): FlowDefinitionBody {
   return {
     version: 1,
     nodes: [
@@ -396,10 +393,7 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     return (await withAuth(app.httpRequest().delete(url), token)) as unknown as ApiResponseBody;
   }
 
-  async function createForm(
-    name = '请假单',
-    fields: unknown[] = DEFAULT_FORM_FIELDS,
-  ): Promise<FormItemBody> {
+  async function createForm(name = '请假单', fields: unknown[] = DEFAULT_FORM_FIELDS): Promise<FormItemBody> {
     const res = await post('/api/forms', { name, fields });
     expect(res.status, `create form ${name}`).toBe(200);
     return res.body.data as FormItemBody;
@@ -533,7 +527,10 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     recordId: number,
     options: { token?: string; menuId?: number } = {},
   ): Promise<ApiResponseBody> {
-    let req = withAuth(app.httpRequest().delete(`/api/forms/${formId}/records/${recordId}`), options.token ?? adminToken);
+    let req = withAuth(
+      app.httpRequest().delete(`/api/forms/${formId}/records/${recordId}`),
+      options.token ?? adminToken,
+    );
     if (options.menuId !== undefined) req = req.set('X-Menu-Id', String(options.menuId));
     return (await req) as unknown as ApiResponseBody;
   }
@@ -609,10 +606,9 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
   }
 
   async function taskIdsFor(instanceId: number): Promise<number[]> {
-    const rows = await queryRows<{ id: number }>(
-      'SELECT id FROM flow_task WHERE instance_id = ? ORDER BY id ASC',
-      [instanceId],
-    );
+    const rows = await queryRows<{ id: number }>('SELECT id FROM flow_task WHERE instance_id = ? ORDER BY id ASC', [
+      instanceId,
+    ]);
     return rows.map((row) => Number(row.id));
   }
 

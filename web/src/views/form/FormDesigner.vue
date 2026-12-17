@@ -5,12 +5,7 @@ import type { FormPayload } from '@/api/forms';
 import { createForm, fetchForms, updateForm } from '@/api/forms';
 import { ApiError } from '@/api/http';
 import type { FormField, FormFieldType, FormItem } from '@/types/api';
-import {
-  FIELD_TYPE_LABELS,
-  buildDesignerRules,
-  normalizeDesignerRules,
-  type FieldOverride,
-} from './form-schema';
+import { FIELD_TYPE_LABELS, buildDesignerRules, normalizeDesignerRules, type FieldOverride } from './form-schema';
 import {
   DESIGNER_BASE_RULE,
   DESIGNER_LOCALE,
@@ -271,12 +266,7 @@ async function handleSave(): Promise<void> {
             <span class="evolution-label">{{ row.label }}</span>
             <code class="evolution-name">{{ row.name }}</code>
           </div>
-          <el-select
-            v-model="row.type"
-            size="small"
-            class="evolution-type"
-            :data-testid="`evolution-type-${row.name}`"
-          >
+          <el-select v-model="row.type" size="small" class="evolution-type" :data-testid="`evolution-type-${row.name}`">
             <el-option v-for="option in typeOptions" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
           <el-switch

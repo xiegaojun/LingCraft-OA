@@ -1,4 +1,13 @@
-import { HTTPBody, HTTPContext, HTTPController, HTTPMethod, HTTPMethodEnum, HTTPParam, Inject, type Context } from 'egg';
+import {
+  HTTPBody,
+  HTTPContext,
+  HTTPController,
+  HTTPMethod,
+  HTTPMethodEnum,
+  HTTPParam,
+  Inject,
+  type Context,
+} from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { ButtonService, type ButtonItem } from '../../button/service/ButtonService.ts';
 import { MenuService, type MenuItem } from '../../menu/service/MenuService.ts';
@@ -40,10 +49,7 @@ export class RoleController {
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/grant-options' })
   async grantOptions(@HTTPContext() ctx: Context): Promise<ApiEnvelope<RoleGrantOptions>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
-    const [menus, buttons] = await Promise.all([
-      this.menuService.listAllMenus(),
-      this.buttonService.listButtons(),
-    ]);
+    const [menus, buttons] = await Promise.all([this.menuService.listAllMenus(), this.buttonService.listButtons()]);
     return success({ menus, buttons });
   }
 

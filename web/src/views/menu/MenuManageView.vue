@@ -23,9 +23,7 @@ const loadError = ref('');
 const keyword = ref('');
 
 /** 按名称/内置 code 搜索过滤菜单 */
-const filteredMenus = computed<MenuItem[]>(() =>
-  menus.value.filter((menu) => matchesMenuKeyword(menu, keyword.value)),
-);
+const filteredMenus = computed<MenuItem[]>(() => menus.value.filter((menu) => matchesMenuKeyword(menu, keyword.value)));
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -271,7 +269,9 @@ async function handleDelete(menu: MenuItem): Promise<void> {
       <el-table-column prop="sort" label="排序" width="70" align="center" />
       <el-table-column label="内容类型" width="92" align="center">
         <template #default="{ row }">
-          <el-tag size="small" :type="row.isBuiltin ? 'info' : 'success'">{{ menuContentTypeLabel(row.contentType) }}</el-tag>
+          <el-tag size="small" :type="row.isBuiltin ? 'info' : 'success'">{{
+            menuContentTypeLabel(row.contentType)
+          }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="目标" min-width="160" show-overflow-tooltip>
@@ -369,12 +369,7 @@ async function handleDelete(menu: MenuItem): Promise<void> {
             filterable
             data-testid="menu-form-target-form"
           >
-            <el-option
-              v-for="formItem in forms"
-              :key="formItem.id"
-              :label="formItem.name"
-              :value="formItem.id"
-            />
+            <el-option v-for="formItem in forms" :key="formItem.id" :label="formItem.name" :value="formItem.id" />
           </el-select>
         </el-form-item>
         <el-form-item v-else-if="!isBuiltinEditing && form.contentType === 'view'" label="目标视图" required>
@@ -385,12 +380,7 @@ async function handleDelete(menu: MenuItem): Promise<void> {
             filterable
             data-testid="menu-form-target-view"
           >
-            <el-option
-              v-for="viewItem in views"
-              :key="viewItem.id"
-              :label="viewItem.name"
-              :value="viewItem.id"
-            />
+            <el-option v-for="viewItem in views" :key="viewItem.id" :label="viewItem.name" :value="viewItem.id" />
           </el-select>
         </el-form-item>
         <el-form-item v-else-if="!isBuiltinEditing && form.contentType === 'dashboard'" label="目标看板" required>
@@ -418,10 +408,12 @@ async function handleDelete(menu: MenuItem): Promise<void> {
           />
         </el-form-item>
         <p v-if="!isBuiltinEditing && form.contentType === 'form'" class="dialog-hint">
-          表单菜单在窗口内打开该表单的录入页；保存后将自动生成默认按钮「提交审批」（权限码 menu:&lt;菜单ID&gt;:submit）。
+          表单菜单在窗口内打开该表单的录入页；保存后将自动生成默认按钮「提交审批」（权限码
+          menu:&lt;菜单ID&gt;:submit）。
         </p>
         <p v-else-if="!isBuiltinEditing && form.contentType === 'view'" class="dialog-hint">
-          视图菜单在窗口内打开该视图的列表页（顶部搜索、表格分页、行操作）；保存后将自动生成默认按钮「新增」「编辑」「删除」（权限码 menu:&lt;菜单ID&gt;:add / edit / delete）。
+          视图菜单在窗口内打开该视图的列表页（顶部搜索、表格分页、行操作）；保存后将自动生成默认按钮「新增」「编辑」「删除」（权限码
+          menu:&lt;菜单ID&gt;:add / edit / delete）。
         </p>
         <p v-else-if="!isBuiltinEditing && form.contentType === 'dashboard'" class="dialog-hint">
           看板菜单在窗口内打开该看板的只读看板窗口（按保存的布局渲染全部图表并拉取统计数据）；看板菜单不生成默认按钮。
@@ -433,7 +425,9 @@ async function handleDelete(menu: MenuItem): Promise<void> {
       </el-form>
       <template #footer>
         <el-button data-testid="menu-form-cancel" @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" data-testid="menu-form-submit" @click="handleSubmit">保存</el-button>
+        <el-button type="primary" :loading="saving" data-testid="menu-form-submit" @click="handleSubmit"
+          >保存</el-button
+        >
       </template>
     </el-dialog>
   </div>

@@ -55,7 +55,11 @@ function formatPlainCell(raw: unknown): string {
   return String(raw);
 }
 
-export function formatViewCell(column: ViewColumn, field: FormField | undefined, record: Record<string, unknown>): string {
+export function formatViewCell(
+  column: ViewColumn,
+  field: FormField | undefined,
+  record: Record<string, unknown>,
+): string {
   const raw = record[column.field];
   if (raw === null || raw === undefined) {
     return '';

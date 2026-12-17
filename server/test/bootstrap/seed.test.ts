@@ -11,7 +11,16 @@ interface SysUserRow {
   is_builtin: number;
 }
 
-const SYS_USER_COLUMNS = ['id', 'username', 'name', 'password_hash', 'status', 'is_builtin', 'created_at', 'updated_at'];
+const SYS_USER_COLUMNS = [
+  'id',
+  'username',
+  'name',
+  'password_hash',
+  'status',
+  'is_builtin',
+  'created_at',
+  'updated_at',
+];
 
 describe('启动引导：空库自动建表与种子（Seam A）', () => {
   let app: MockApplication;
@@ -72,9 +81,14 @@ describe('启动引导：空库自动建表与种子（Seam A）', () => {
       ]),
     );
 
-    const menus = await queryRows<{ name: string; icon: string; sort: number; content_type: string; code: string; is_builtin: number }>(
-      'SELECT name, icon, sort, content_type, code, is_builtin FROM sys_menu ORDER BY sort ASC, id ASC',
-    );
+    const menus = await queryRows<{
+      name: string;
+      icon: string;
+      sort: number;
+      content_type: string;
+      code: string;
+      is_builtin: number;
+    }>('SELECT name, icon, sort, content_type, code, is_builtin FROM sys_menu ORDER BY sort ASC, id ASC');
     expect(menus.map((menu) => menu.name)).toEqual([
       '应用管理',
       '用户管理',

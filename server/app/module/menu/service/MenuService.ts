@@ -211,8 +211,13 @@ export class MenuService {
       throw new ApiError(404, '菜单不存在');
     }
     const payload = requireObject(input);
-    const changes: { name?: string; icon?: string; sort?: number; contentType?: MenuContentType; target?: string | null } =
-      {};
+    const changes: {
+      name?: string;
+      icon?: string;
+      sort?: number;
+      contentType?: MenuContentType;
+      target?: string | null;
+    } = {};
 
     if ('name' in payload) {
       changes.name = parseName(payload.name);

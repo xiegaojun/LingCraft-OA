@@ -110,10 +110,7 @@ describe('视图数据查询 API：分页、结构化筛选运算符、字段白
     return res.body.data as ViewItemBody;
   }
 
-  async function dataQuery(
-    viewId: number,
-    params: { page?: number; pageSize?: number; filters?: unknown } = {},
-  ) {
+  async function dataQuery(viewId: number, params: { page?: number; pageSize?: number; filters?: unknown } = {}) {
     const search = new URLSearchParams();
     if (params.page !== undefined) search.set('page', String(params.page));
     if (params.pageSize !== undefined) search.set('pageSize', String(params.pageSize));
@@ -276,9 +273,9 @@ describe('视图数据查询 API：分页、结构化筛选运算符、字段白
     const { viewId, ids, customerIds } = await seed();
 
     // 文本：eq / ne / contains（大小写不敏感、字面量通配符转义）
-    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'eq', value: 'Alpha 订单' }] }))).toEqual([
-      ids.alpha,
-    ]);
+    expect(
+      idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'eq', value: 'Alpha 订单' }] })),
+    ).toEqual([ids.alpha]);
     const neTitle = await queryOk(viewId, {
       filters: [{ field: 'title', operator: 'ne', value: 'Alpha 订单' }],
     });
@@ -287,12 +284,12 @@ describe('视图数据查询 API：分页、结构化筛选运算符、字段白
       idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'contains', value: 'beta' }] })),
     ).toEqual([ids.beta]);
     // LIKE 通配符按字面量处理：只有标题含字面量 % 的记录命中，且 `_` 不匹配任意字符
-    expect(
-      idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'contains', value: '%' }] })),
-    ).toEqual([ids.special]);
-    expect(
-      idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'contains', value: '_' }] })),
-    ).toEqual([ids.special]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'contains', value: '%' }] }))).toEqual([
+      ids.special,
+    ]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'contains', value: '_' }] }))).toEqual([
+      ids.special,
+    ]);
 
     // 数字：gt / gte / lt / lte / between（闭区间）
     expect(idsOf(await queryOk(viewId, { filters: [{ field: 'amount', operator: 'gt', value: 100 }] }))).toEqual([
@@ -413,8 +410,14 @@ describe('视图数据查询 API：分页、结构化筛选运算符、字段白
     const cases: Array<{ query: unknown; message: string }> = [
       { query: [{ field: 'ghost', operator: 'eq', value: 'x' }], message: '不支持的筛选字段「ghost」' },
       { query: [{ field: 'title', operator: 'like', value: 'x' }], message: '不支持的筛选运算符「like」' },
-      { query: [{ field: 'amount', operator: 'contains', value: '1' }], message: '字段「金额」不支持运算符「contains」' },
-      { query: [{ field: 'done', operator: 'between', value: [true, false] }], message: '字段「是否完成」不支持运算符「between」' },
+      {
+        query: [{ field: 'amount', operator: 'contains', value: '1' }],
+        message: '字段「金额」不支持运算符「contains」',
+      },
+      {
+        query: [{ field: 'done', operator: 'between', value: [true, false] }],
+        message: '字段「是否完成」不支持运算符「between」',
+      },
       { query: [{ field: 'amount', operator: 'between', value: [1] }], message: '筛选值必须是包含两个值的数组' },
       { query: [{ field: 'amount', operator: 'between', value: [1, null] }], message: '筛选值不能为空' },
       { query: [{ field: 'amount', operator: 'gt', value: '' }], message: '筛选值不能为空' },

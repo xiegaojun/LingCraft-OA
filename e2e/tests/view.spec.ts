@@ -27,12 +27,7 @@ async function apiGet(request: APIRequestContext, token: string, url: string): P
   return (await res.json()).data;
 }
 
-async function apiPost(
-  request: APIRequestContext,
-  token: string,
-  url: string,
-  data: unknown,
-): Promise<unknown> {
+async function apiPost(request: APIRequestContext, token: string, url: string, data: unknown): Promise<unknown> {
   const res = await request.post(url, { headers: { Authorization: `Bearer ${token}` }, data });
   expect(res.ok(), `POST ${url}`).toBeTruthy();
   return (await res.json()).data;
@@ -316,7 +311,10 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await pickSelectOption(page, 'menu-form-target-view', 'E2E 订单视图（改）');
     await page.getByTestId('menu-form-submit').click();
     await expect(page.getByTestId('menu-form')).toBeHidden();
-    const menuRow = menuWin.getByTestId('menu-table').locator('.el-table__body tbody tr').filter({ hasText: '订单台账' });
+    const menuRow = menuWin
+      .getByTestId('menu-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '订单台账' });
     await expect(menuRow).toHaveCount(1);
     await expect(menuRow).toContainText('视图');
     await expect(menuRow).toContainText('视图：E2E 订单视图（改）');
@@ -331,7 +329,11 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     }
     const menus = (await apiGet(request, token, '/api/menus')) as MenuBody[];
     const viewMenu = menus.find((menu) => menu.name === '订单台账');
-    expect(viewMenu).toMatchObject({ contentType: 'view', target: String(savedView!.id), targetName: 'E2E 订单视图（改）' });
+    expect(viewMenu).toMatchObject({
+      contentType: 'view',
+      target: String(savedView!.id),
+      targetName: 'E2E 订单视图（改）',
+    });
     const buttons = (await apiGet(request, token, `/api/buttons?menuId=${viewMenu!.id}`)) as Array<{
       name: string;
       code: string;

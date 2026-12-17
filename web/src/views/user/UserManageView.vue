@@ -2,14 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { ApiError } from '@/api/http';
-import {
-  createUser,
-  deleteUser,
-  fetchUserOptions,
-  fetchUsers,
-  resetUserPassword,
-  updateUser,
-} from '@/api/users';
+import { createUser, deleteUser, fetchUserOptions, fetchUsers, resetUserPassword, updateUser } from '@/api/users';
 import type { DeptTreeNode, MenuItem, RoleOption, UserItem } from '@/types/api';
 
 /** 用户管理页面：在「用户管理」内置菜单的窗口中渲染 */
@@ -421,12 +414,18 @@ async function handleDelete(user: UserItem): Promise<void> {
         <el-form-item label="邮箱">
           <el-input v-model="form.email" placeholder="选填" maxlength="128" data-testid="user-form-email" />
         </el-form-item>
-        <p v-if="isEditingSuperAdmin" class="dialog-hint">内置超管 admin 不可修改账号、不可停用、不可删除；admin 绕过所有权限校验，不受角色限制。</p>
-        <p v-else class="dialog-hint">账号全局唯一；停用后该用户无法登录。已停用用户可在此重新启用；用户权限为其全部角色权限的并集。</p>
+        <p v-if="isEditingSuperAdmin" class="dialog-hint">
+          内置超管 admin 不可修改账号、不可停用、不可删除；admin 绕过所有权限校验，不受角色限制。
+        </p>
+        <p v-else class="dialog-hint">
+          账号全局唯一；停用后该用户无法登录。已停用用户可在此重新启用；用户权限为其全部角色权限的并集。
+        </p>
       </el-form>
       <template #footer>
         <el-button data-testid="user-form-cancel" @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" data-testid="user-form-submit" @click="handleSubmit">保存</el-button>
+        <el-button type="primary" :loading="saving" data-testid="user-form-submit" @click="handleSubmit"
+          >保存</el-button
+        >
       </template>
     </el-dialog>
 

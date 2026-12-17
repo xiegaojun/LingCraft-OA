@@ -285,7 +285,12 @@ describe('视图数据源类型：单表单 / 组合多个表单（join）/ 自�
         message: '搜索项字段「customer.ghost」不存在：关联表单「客户」中不存在字段「ghost」',
       },
       {
-        payload: { name: 'j', sourceType: 'join', formId: orderFormId, columns: [{ field: 'customer.customer_name' }, { field: 'customer.customer_name' }] },
+        payload: {
+          name: 'j',
+          sourceType: 'join',
+          formId: orderFormId,
+          columns: [{ field: 'customer.customer_name' }, { field: 'customer.customer_name' }],
+        },
         message: '列字段「customer.customer_name」重复',
       },
       {
@@ -293,7 +298,12 @@ describe('视图数据源类型：单表单 / 组合多个表单（join）/ 自�
         message: '列字段「archived.subject」不存在：关联字段「归档」的目标表单不存在或已删除',
       },
       {
-        payload: { name: 'j', sourceType: 'join', formId: extraFormId, columns: [{ field: 'secret_rel.customer_name' }] },
+        payload: {
+          name: 'j',
+          sourceType: 'join',
+          formId: extraFormId,
+          columns: [{ field: 'secret_rel.customer_name' }],
+        },
         message: '列字段「secret_rel.customer_name」不存在：关联字段「机密关联」已隐藏',
       },
       {
@@ -427,11 +437,19 @@ describe('视图数据源类型：单表单 / 组合多个表单（join）/ 自�
         message: '请求头格式错误',
       },
       {
-        payload: { name: 'a', sourceType: 'api', apiConfig: { ...validConfig, headers: [{ name: 'Bad Header', value: 'x' }] } },
+        payload: {
+          name: 'a',
+          sourceType: 'api',
+          apiConfig: { ...validConfig, headers: [{ name: 'Bad Header', value: 'x' }] },
+        },
         message: '请求头名称不合法',
       },
       {
-        payload: { name: 'a', sourceType: 'api', apiConfig: { ...validConfig, headers: [{ name: 'X-A', value: 'a\r\nb' }] } },
+        payload: {
+          name: 'a',
+          sourceType: 'api',
+          apiConfig: { ...validConfig, headers: [{ name: 'X-A', value: 'a\r\nb' }] },
+        },
         message: '请求头「X-A」的值不合法',
       },
       {
@@ -467,7 +485,12 @@ describe('视图数据源类型：单表单 / 组合多个表单（join）/ 自�
         message: '超时时间必须是 100-30000 的整数',
       },
       {
-        payload: { name: 'a', sourceType: 'api', apiConfig: validConfig, columns: [{ field: 'id', format: 'relation' }] },
+        payload: {
+          name: 'a',
+          sourceType: 'api',
+          apiConfig: validConfig,
+          columns: [{ field: 'id', format: 'relation' }],
+        },
         message: '列「id」的格式化方式不支持',
       },
       {
@@ -487,7 +510,10 @@ describe('视图数据源类型：单表单 / 组合多个表单（join）/ 自�
           name: 'a',
           sourceType: 'api',
           apiConfig: validConfig,
-          searchItems: [{ field: 'keyword', operator: 'eq' }, { field: 'keyword', operator: 'contains' }],
+          searchItems: [
+            { field: 'keyword', operator: 'eq' },
+            { field: 'keyword', operator: 'contains' },
+          ],
         },
         message: '搜索项字段「keyword」重复',
       },

@@ -116,9 +116,7 @@ function formLabel(flow: FlowItem): string {
           size="small"
           data-testid="flow-search-input"
         />
-        <el-button type="primary" size="small" data-testid="flow-create-btn" @click="openCreate">
-          新增流程
-        </el-button>
+        <el-button type="primary" size="small" data-testid="flow-create-btn" @click="openCreate"> 新增流程 </el-button>
       </header>
 
       <div v-if="loadError" class="manage-error" data-testid="flow-load-error">

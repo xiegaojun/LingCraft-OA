@@ -24,9 +24,7 @@ test.describe('认证（Seam B 冒烟）', () => {
 
     await page.getByTestId('logout').click();
     await expect(page).toHaveURL(LOGIN_URL);
-    await expect
-      .poll(() => page.evaluate((key) => localStorage.getItem(key), TOKEN_STORAGE_KEY))
-      .toBeNull();
+    await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), TOKEN_STORAGE_KEY)).toBeNull();
 
     // 退出后刷新页面仍停留在登录页，桌面占位页不可直接访问
     await page.goto('/desktop');
@@ -41,9 +39,7 @@ test.describe('认证（Seam B 冒烟）', () => {
 
     await expect(page).toHaveURL(LOGIN_URL);
     await expect(page.getByTestId('login-submit')).toBeVisible();
-    await expect
-      .poll(() => page.evaluate((key) => localStorage.getItem(key), TOKEN_STORAGE_KEY))
-      .toBeNull();
+    await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), TOKEN_STORAGE_KEY)).toBeNull();
   });
 
   test('错误密码显示明确错误且不登录', async ({ page }) => {

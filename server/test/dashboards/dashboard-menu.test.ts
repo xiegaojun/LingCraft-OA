@@ -336,11 +336,19 @@ describe('菜单内容类型「看板」：目标校验、选项与看板运行�
     });
 
     // 看板管理接口仍需要 dashboard-design（列表/新增/编辑/删除/预览被拒 403）
-    const managementDenied: Array<{ method: 'get' | 'post' | 'put' | 'delete'; url: string; body?: Record<string, unknown> }> = [
+    const managementDenied: Array<{
+      method: 'get' | 'post' | 'put' | 'delete';
+      url: string;
+      body?: Record<string, unknown>;
+    }> = [
       { method: 'get', url: '/api/dashboards' },
       { method: 'get', url: '/api/dashboards/options' },
       { method: 'post', url: '/api/dashboards', body: { name: 'x', charts: [] } },
-      { method: 'post', url: '/api/dashboards/preview', body: { type: 'metric', formId: form.id, metric: { agg: 'count' } } },
+      {
+        method: 'post',
+        url: '/api/dashboards/preview',
+        body: { type: 'metric', formId: form.id, metric: { agg: 'count' } },
+      },
       { method: 'put', url: `/api/dashboards/${dashboard.id}`, body: { name: 'x' } },
       { method: 'delete', url: `/api/dashboards/${dashboard.id}` },
     ];
@@ -355,7 +363,9 @@ describe('菜单内容类型「看板」：目标校验、选项与看板运行�
     const otherToken = (await loginAs(app, 'other', 'other-pass')).token;
     expect(await myMenus(otherToken)).toEqual([]);
     expect((await withAuth(app.httpRequest().get(`/api/dashboards/${dashboard.id}`), otherToken)).status).toBe(403);
-    expect((await withAuth(app.httpRequest().get(`/api/dashboards/${dashboard.id}/data`), otherToken)).status).toBe(403);
+    expect((await withAuth(app.httpRequest().get(`/api/dashboards/${dashboard.id}/data`), otherToken)).status).toBe(
+      403,
+    );
 
     // 另一个看板未被授权：只有「看板设计」权限的用户也看不到其菜单，但可读任意看板定义（设计权限）
     const secondDashboard = await createDashboard('客户看板', form.id);
@@ -371,15 +381,23 @@ describe('菜单内容类型「看板」：目标校验、选项与看板运行�
     await createUser('viewer2', [menu2Role.id]);
     const viewer2Token = (await loginAs(app, 'viewer2', 'viewer2-pass')).token;
     // viewer 只能访问 sales 看板，不能访问 customer 看板
-    expect((await withAuth(app.httpRequest().get(`/api/dashboards/${secondDashboard.id}`), viewerToken)).status).toBe(403);
-    expect((await withAuth(app.httpRequest().get(`/api/dashboards/${secondDashboard.id}/data`), viewerToken)).status).toBe(403);
+    expect((await withAuth(app.httpRequest().get(`/api/dashboards/${secondDashboard.id}`), viewerToken)).status).toBe(
+      403,
+    );
+    expect(
+      (await withAuth(app.httpRequest().get(`/api/dashboards/${secondDashboard.id}/data`), viewerToken)).status,
+    ).toBe(403);
     // viewer2 可访问 customer 看板
-    expect((await withAuth(app.httpRequest().get(`/api/dashboards/${secondDashboard.id}`), viewer2Token)).status).toBe(200);
+    expect((await withAuth(app.httpRequest().get(`/api/dashboards/${secondDashboard.id}`), viewer2Token)).status).toBe(
+      200,
+    );
 
     // 删除菜单后：viewer 不再看到图标，看板定义与数据被拒
     expect((await withAuth(app.httpRequest().delete(`/api/menus/${menu.id}`))).status).toBe(200);
     expect(await myMenus(viewerToken)).toEqual([]);
     expect((await withAuth(app.httpRequest().get(`/api/dashboards/${dashboard.id}`), viewerToken)).status).toBe(403);
-    expect((await withAuth(app.httpRequest().get(`/api/dashboards/${dashboard.id}/data`), viewerToken)).status).toBe(403);
+    expect((await withAuth(app.httpRequest().get(`/api/dashboards/${dashboard.id}/data`), viewerToken)).status).toBe(
+      403,
+    );
   });
 });

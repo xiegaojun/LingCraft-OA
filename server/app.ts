@@ -42,9 +42,7 @@ export default class AppBootHook implements ILifecycleBoot {
    * 旧开发库的 sys_user 由早期版本创建，realm.sync 不会改动已存在的表；
    * 这里幂等补齐新增列，避免旧库启动后用户查询/写入缺失字段。
    */
-  private async ensureLegacyUserColumns(realm: {
-    query: (sql: string) => Promise<unknown>;
-  }): Promise<void> {
+  private async ensureLegacyUserColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
     const result = (await realm.query(
       `SELECT COLUMN_NAME AS column_name
        FROM information_schema.COLUMNS
@@ -70,9 +68,7 @@ export default class AppBootHook implements ILifecycleBoot {
    * 旧开发库的 view_def 由 #11 创建（仅单表单数据源），realm.sync 不会改动已存在的表；
    * 这里幂等补齐数据源类型/API 配置列，并允许 form_id 为空（自定义 API 数据源无表单）。
    */
-  private async ensureLegacyViewColumns(realm: {
-    query: (sql: string) => Promise<unknown>;
-  }): Promise<void> {
+  private async ensureLegacyViewColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
     const result = (await realm.query(
       `SELECT COLUMN_NAME AS column_name, IS_NULLABLE AS is_nullable
        FROM information_schema.COLUMNS
@@ -92,7 +88,8 @@ export default class AppBootHook implements ILifecycleBoot {
     const additions: string[] = [];
     if (!columns.has('source_type')) additions.push("ADD COLUMN `source_type` VARCHAR(16) NOT NULL DEFAULT 'single'");
     if (!columns.has('api_config')) additions.push('ADD COLUMN `api_config` JSON NULL');
-    if (columns.has('form_id') && columns.get('form_id') === 'NO') additions.push('MODIFY COLUMN `form_id` BIGINT NULL');
+    if (columns.has('form_id') && columns.get('form_id') === 'NO')
+      additions.push('MODIFY COLUMN `form_id` BIGINT NULL');
     if (additions.length > 0) {
       await realm.query(`ALTER TABLE \`view_def\` ${additions.join(', ')}`);
       this.app.logger.info('[bootstrap] migrated view_def columns: %s', additions.join(', '));
@@ -103,9 +100,7 @@ export default class AppBootHook implements ILifecycleBoot {
    * 旧开发库的 flow_approval_record 由 #13 创建（无驳回目标/转交流水字段，task_id 非空），
    * realm.sync 不会改动已存在的表；这里幂等补齐 #15 新增列并允许 task_id 为空（撤回记录无关联任务）。
    */
-  private async ensureLegacyFlowColumns(realm: {
-    query: (sql: string) => Promise<unknown>;
-  }): Promise<void> {
+  private async ensureLegacyFlowColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
     const result = (await realm.query(
       `SELECT COLUMN_NAME AS column_name, IS_NULLABLE AS is_nullable
        FROM information_schema.COLUMNS
@@ -126,7 +121,8 @@ export default class AppBootHook implements ILifecycleBoot {
     if (!columns.has('target_node_id')) additions.push('ADD COLUMN `target_node_id` VARCHAR(64) NULL');
     if (!columns.has('target_node_name')) additions.push('ADD COLUMN `target_node_name` VARCHAR(64) NULL');
     if (!columns.has('target_user_id')) additions.push('ADD COLUMN `target_user_id` BIGINT NULL');
-    if (columns.has('task_id') && columns.get('task_id') === 'NO') additions.push('MODIFY COLUMN `task_id` BIGINT NULL');
+    if (columns.has('task_id') && columns.get('task_id') === 'NO')
+      additions.push('MODIFY COLUMN `task_id` BIGINT NULL');
     if (additions.length > 0) {
       await realm.query(`ALTER TABLE \`flow_approval_record\` ${additions.join(', ')}`);
       this.app.logger.info('[bootstrap] migrated flow_approval_record columns: %s', additions.join(', '));

@@ -498,7 +498,9 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
           message: '字段「金额」必须是数字',
         },
         {
-          fields: [{ label: '级别', name: 'level', type: 'select', options: [{ label: '甲', value: 'a' }], defaultValue: 'b' }],
+          fields: [
+            { label: '级别', name: 'level', type: 'select', options: [{ label: '甲', value: 'a' }], defaultValue: 'b' },
+          ],
           message: '字段「级别」的值不在可选项中',
         },
       ];
@@ -630,7 +632,14 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
       const res = await updateForm(created.id, {
         name: '差旅报销单',
         fields: [
-          { name: 'title', label: '报销标题', type: 'input', required: true, placeholder: '请填写标题', defaultValue: '未命名' },
+          {
+            name: 'title',
+            label: '报销标题',
+            type: 'input',
+            required: true,
+            placeholder: '请填写标题',
+            defaultValue: '未命名',
+          },
           { name: 'amount', label: '金额（元）', type: 'number', required: true },
           {
             name: 'level',
@@ -644,7 +653,14 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
           },
         ],
         layout: [
-          { type: 'group', title: '报销信息', children: [{ type: 'field', name: 'title' }, { type: 'field', name: 'amount' }] },
+          {
+            type: 'group',
+            title: '报销信息',
+            children: [
+              { type: 'field', name: 'title' },
+              { type: 'field', name: 'amount' },
+            ],
+          },
           { type: 'field', name: 'level' },
         ],
         tableName: created.tableName,
@@ -689,7 +705,14 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
         },
       ]);
       expect(updated.layout).toEqual([
-        { type: 'group', title: '报销信息', children: [{ type: 'field', name: 'title' }, { type: 'field', name: 'amount' }] },
+        {
+          type: 'group',
+          title: '报销信息',
+          children: [
+            { type: 'field', name: 'title' },
+            { type: 'field', name: 'amount' },
+          ],
+        },
         { type: 'field', name: 'level' },
       ]);
       const detail = (await withAuth(app.httpRequest().get(`/api/forms/${created.id}`))).body.data as FormItemBody;

@@ -241,12 +241,7 @@ async function handleDelete(button: ButtonItem): Promise<void> {
           <el-input v-model="form.name" placeholder="请输入按钮名称" maxlength="64" data-testid="button-form-name" />
         </el-form-item>
         <el-form-item label="权限码" required>
-          <el-input
-            v-model="form.code"
-            placeholder="如 order:export"
-            maxlength="128"
-            data-testid="button-form-code"
-          />
+          <el-input v-model="form.code" placeholder="如 order:export" maxlength="128" data-testid="button-form-code" />
         </el-form-item>
         <p class="dialog-hint">权限码格式为 &lt;模块&gt;:&lt;动作&gt;（如 order:export），全系统唯一，重复将被拒绝。</p>
       </el-form>

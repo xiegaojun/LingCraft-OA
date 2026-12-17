@@ -283,11 +283,7 @@ export class FormService {
    * 所有变更合并为单条 ALTER TABLE（MySQL 8+ 原子 DDL：任一步失败则整条回滚，物理列保持原状）；
    * 不提供 DROP COLUMN 能力。
    */
-  private async applyFieldEvolutionDdl(
-    tableName: string,
-    existing: FormField[],
-    next: FormField[],
-  ): Promise<void> {
+  private async applyFieldEvolutionDdl(tableName: string, existing: FormField[], next: FormField[]): Promise<void> {
     const existingByName = new Map(existing.map((field) => [field.name, field]));
     const modified: FormField[] = [];
     const added: FormField[] = [];
@@ -305,12 +301,8 @@ export class FormService {
       return;
     }
     const clauses = [
-      ...modified.map(
-        (field) => `MODIFY COLUMN ${quoteIdentifier(field.name)} ${FIELD_COLUMN_TYPES[field.type]} NULL`,
-      ),
-      ...added.map(
-        (field) => `ADD COLUMN ${quoteIdentifier(field.name)} ${FIELD_COLUMN_TYPES[field.type]} NULL`,
-      ),
+      ...modified.map((field) => `MODIFY COLUMN ${quoteIdentifier(field.name)} ${FIELD_COLUMN_TYPES[field.type]} NULL`),
+      ...added.map((field) => `ADD COLUMN ${quoteIdentifier(field.name)} ${FIELD_COLUMN_TYPES[field.type]} NULL`),
     ];
     try {
       await this.FormDef.query(`ALTER TABLE ${quoteIdentifier(tableName)} ${clauses.join(', ')}`);

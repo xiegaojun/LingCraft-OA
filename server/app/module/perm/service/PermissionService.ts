@@ -124,8 +124,7 @@ export class PermissionService {
       if (accessible && accessible.size > 0) {
         const menus = (await SysMenu.find()).filter((menu) => accessible.has(Number(menu.id)));
         const canRunForm = menus.some(
-          (menu) =>
-            menu.contentType === 'form' && menu.target !== null && Number(menu.target) === formId,
+          (menu) => menu.contentType === 'form' && menu.target !== null && Number(menu.target) === formId,
         );
         if (canRunForm) {
           return;

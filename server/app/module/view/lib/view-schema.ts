@@ -1,9 +1,5 @@
 import { ApiError } from '../../../lib/api_response.ts';
-import {
-  FILTER_OPERATORS,
-  operatorsForFieldType,
-  type FilterOperator,
-} from '../../form/lib/record-query.ts';
+import { FILTER_OPERATORS, operatorsForFieldType, type FilterOperator } from '../../form/lib/record-query.ts';
 import type { FormField, FormFieldType } from '../../form/lib/schema.ts';
 import { parseJsonPathTokens } from './json-path.ts';
 
@@ -423,7 +419,10 @@ export function parseApiConfig(input: unknown): ViewApiConfig {
 
   let method: ViewApiMethod = 'GET';
   if (raw.method !== undefined && raw.method !== null && raw.method !== '') {
-    if (typeof raw.method !== 'string' || !(API_METHODS as readonly string[]).includes(raw.method.trim().toUpperCase())) {
+    if (
+      typeof raw.method !== 'string' ||
+      !(API_METHODS as readonly string[]).includes(raw.method.trim().toUpperCase())
+    ) {
       throw new ApiError(400, '请求方法仅支持 GET、POST');
     }
     method = raw.method.trim().toUpperCase() as ViewApiMethod;

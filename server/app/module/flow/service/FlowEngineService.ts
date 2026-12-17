@@ -343,11 +343,11 @@ export class FlowEngineService {
     const resolvedDefinition = await this.resolveApproversForSubmit(definition, input.approverSelections, user);
     const start = findStartNode(resolvedDefinition)!;
     // 从开始节点沿连线前进：条件分支按业务记录当前字段值求值路由，经过抄送节点时收集抄送人，直到下一个审批节点或结束节点
-    const { next: firstNode, routes, ccNodes } = this.resolveNextNode(
-      resolvedDefinition,
-      start.id,
-      record as Record<string, unknown>,
-    );
+    const {
+      next: firstNode,
+      routes,
+      ccNodes,
+    } = this.resolveNextNode(resolvedDefinition, start.id, record as Record<string, unknown>);
     const immediateEnd = firstNode.type === 'end';
 
     const title = deriveRecordTitle(meta.fields, record, recordId).slice(0, MAX_RECORD_TITLE_LENGTH);
@@ -564,8 +564,7 @@ export class FlowEngineService {
     }
     const nodeTasks = await this.FlowTask.find({ instanceId: Number(instance.id), nodeId: task.nodeId });
     const alreadyApprover = nodeTasks.some(
-      (item) =>
-        Number(item.assigneeId) === targetUserId && (item.status === 'pending' || item.status === 'approved'),
+      (item) => Number(item.assigneeId) === targetUserId && (item.status === 'pending' || item.status === 'approved'),
     );
     if (alreadyApprover) {
       throw new ApiError(400, '目标用户已是该节点的审批人，不能转交');
@@ -812,11 +811,7 @@ export class FlowEngineService {
   }
 
   /** 校验并解析驳回目标：省略 targetNodeId 取默认目标；显式目标必须在该节点允许的驳回目标内 */
-  private resolveRejectTarget(
-    definition: FlowDefinition,
-    nodeId: string,
-    requestedTargetId: string | null,
-  ): FlowNode {
+  private resolveRejectTarget(definition: FlowDefinition, nodeId: string, requestedTargetId: string | null): FlowNode {
     const targets = this.rejectTargetsForNode(definition, nodeId);
     const defaultTarget = targets[0];
     if (!defaultTarget) {
@@ -1032,9 +1027,7 @@ export class FlowEngineService {
     });
 
     // 任务处理状态（按任务 id 升序）：多人审批时展示谁已同意 / 谁待办 / 谁被或签取消
-    const taskRows = (await this.FlowTask.find({ instanceId: id })).sort(
-      (a, b) => Number(a.id) - Number(b.id),
-    );
+    const taskRows = (await this.FlowTask.find({ instanceId: id })).sort((a, b) => Number(a.id) - Number(b.id));
     const tasks: FlowTaskItem[] = taskRows.map((item) => ({
       id: Number(item.id),
       nodeId: item.nodeId,
@@ -1047,14 +1040,13 @@ export class FlowEngineService {
     }));
 
     // 条件分支出线路由记录（按记录 id 升序）
-    const routeRows = (await this.FlowRoute.find({ instanceId: id })).sort(
-      (a, b) => Number(a.id) - Number(b.id),
-    );
+    const routeRows = (await this.FlowRoute.find({ instanceId: id })).sort((a, b) => Number(a.id) - Number(b.id));
 
     // 当前节点驳回目标（默认目标在前；仅审批中的实例有）
-    const rejectTargets: FlowRejectTarget[] = this.resolveRejectTargetsOfInstance(definition, instance).map(
-      (node) => ({ nodeId: node.id, nodeName: node.name }),
-    );
+    const rejectTargets: FlowRejectTarget[] = this.resolveRejectTargetsOfInstance(definition, instance).map((node) => ({
+      nodeId: node.id,
+      nodeName: node.name,
+    }));
     // 已被同意过的节点（rejected / withdrawn 实例进度据此展示已完成节点）
     const approvedNodeIds = new Set(records.filter((item) => item.action === 'approve').map((item) => item.nodeId));
     // 已到达过的抄送节点（抄送记录；rejected / withdrawn 实例进度据此展示已完成的抄送节点）
@@ -1449,9 +1441,7 @@ export class FlowEngineService {
       } else {
         // rejected / withdrawn：开始节点、曾通过的节点与已抄送过的节点为 done，其余为 pending
         nodeStatus =
-          node.type === 'start' ||
-          approvedNodeIds.has(node.id) ||
-          (node.type === 'cc' && ccDoneNodeIds.has(node.id))
+          node.type === 'start' || approvedNodeIds.has(node.id) || (node.type === 'cc' && ccDoneNodeIds.has(node.id))
             ? 'done'
             : 'pending';
       }

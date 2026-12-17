@@ -135,10 +135,7 @@ const joinFields = computed<FormField[]>(() => {
 });
 
 /** 当前数据源可配置的全部字段：主表单字段 + 组合视图的被关联表单字段 */
-const addressableFields = computed<FormField[]>(() => [
-  ...(currentForm.value?.fields ?? []),
-  ...joinFields.value,
-]);
+const addressableFields = computed<FormField[]>(() => [...(currentForm.value?.fields ?? []), ...joinFields.value]);
 
 const fieldMap = computed<Record<string, FormField>>(() => {
   const map: Record<string, FormField> = {};
@@ -198,9 +195,7 @@ async function load(): Promise<void> {
       sourceType.value = props.view.sourceType ?? 'single';
       formId.value = props.view.formId;
       pageSize.value = props.view.pageSize;
-      columns.value = [...props.view.columns]
-        .sort((a, b) => a.order - b.order)
-        .map((column) => ({ ...column }));
+      columns.value = [...props.view.columns].sort((a, b) => a.order - b.order).map((column) => ({ ...column }));
       searchItems.value = props.view.searchItems.map((item) => ({ ...item }));
       apiConfig.value = props.view.apiConfig
         ? {
@@ -334,9 +329,10 @@ function addSearchItem(): void {
     return;
   }
   const used = new Set(searchItems.value.map((item) => `${item.field}:${item.operator}`));
-  const field = fields.find((candidate) =>
-    operatorOptionsForField(candidate.name).some((operator) => !used.has(`${candidate.name}:${operator}`)),
-  ) ?? fields[0];
+  const field =
+    fields.find((candidate) =>
+      operatorOptionsForField(candidate.name).some((operator) => !used.has(`${candidate.name}:${operator}`)),
+    ) ?? fields[0];
   const operator = operatorOptionsForField(field.name)[0];
   searchItems.value.push({ field: field.name, operator, control: defaultControlForField(field) });
 }
@@ -500,19 +496,10 @@ async function handleSave(): Promise<void> {
         <h4 class="section-title">基本信息</h4>
         <el-form label-width="100px" size="small" class="basic-form" @submit.prevent>
           <el-form-item label="视图名称" required>
-            <el-input
-              v-model="viewName"
-              placeholder="请输入视图名称"
-              maxlength="64"
-              data-testid="view-designer-name"
-            />
+            <el-input v-model="viewName" placeholder="请输入视图名称" maxlength="64" data-testid="view-designer-name" />
           </el-form-item>
           <el-form-item label="数据源类型" required>
-            <el-select
-              v-model="sourceType"
-              data-testid="view-designer-source-type"
-              @change="handleSourceTypeChange"
-            >
+            <el-select v-model="sourceType" data-testid="view-designer-source-type" @change="handleSourceTypeChange">
               <el-option
                 v-for="type in VIEW_SOURCE_TYPES"
                 :key="type"
@@ -529,7 +516,12 @@ async function handleSave(): Promise<void> {
               data-testid="view-designer-form"
               @change="handleFormChange"
             >
-              <el-option v-for="formItem in formOptions" :key="formItem.id" :label="formItem.name" :value="formItem.id" />
+              <el-option
+                v-for="formItem in formOptions"
+                :key="formItem.id"
+                :label="formItem.name"
+                :value="formItem.id"
+              />
             </el-select>
           </el-form-item>
           <el-form-item label="分页大小">
@@ -539,7 +531,8 @@ async function handleSave(): Promise<void> {
           </el-form-item>
         </el-form>
         <p v-if="sourceType === 'join'" class="section-hint" data-testid="join-hint">
-          组合多个表单：以主表单为数据主体，主表单的关联表单字段会自动 LEFT JOIN 被关联表单；被关联表单字段只读，可在下方列配置与搜索项中添加。
+          组合多个表单：以主表单为数据主体，主表单的关联表单字段会自动 LEFT JOIN
+          被关联表单；被关联表单字段只读，可在下方列配置与搜索项中添加。
         </p>
       </section>
 
@@ -571,7 +564,12 @@ async function handleSave(): Promise<void> {
             />
           </el-form-item>
           <el-form-item label="列表 JSON Path" required>
-            <el-input v-model="apiConfig.listPath" placeholder="data.list" maxlength="128" data-testid="api-list-path" />
+            <el-input
+              v-model="apiConfig.listPath"
+              placeholder="data.list"
+              maxlength="128"
+              data-testid="api-list-path"
+            />
           </el-form-item>
           <el-form-item label="总数 JSON Path">
             <el-input
@@ -599,9 +597,20 @@ async function handleSave(): Promise<void> {
           </div>
           <p v-if="apiConfig.headers.length === 0" class="section-hint">未配置请求头</p>
           <div v-for="(header, index) in apiConfig.headers" :key="index" class="api-header-row">
-            <el-input v-model="header.name" size="small" placeholder="名称，如 X-Api-Key" data-testid="api-header-name" />
+            <el-input
+              v-model="header.name"
+              size="small"
+              placeholder="名称，如 X-Api-Key"
+              data-testid="api-header-name"
+            />
             <el-input v-model="header.value" size="small" placeholder="值" data-testid="api-header-value" />
-            <el-button size="small" link type="danger" data-testid="api-header-remove-btn" @click="removeApiHeader(index)">
+            <el-button
+              size="small"
+              link
+              type="danger"
+              data-testid="api-header-remove-btn"
+              @click="removeApiHeader(index)"
+            >
               移除
             </el-button>
           </div>
@@ -701,7 +710,13 @@ async function handleSave(): Promise<void> {
             </el-table-column>
             <el-table-column label="操作" width="70" align="center">
               <template #default="{ $index }">
-                <el-button size="small" link type="danger" data-testid="column-remove-btn" @click="removeColumn($index)">
+                <el-button
+                  size="small"
+                  link
+                  type="danger"
+                  data-testid="column-remove-btn"
+                  @click="removeColumn($index)"
+                >
                   移除
                 </el-button>
               </template>
@@ -722,12 +737,7 @@ async function handleSave(): Promise<void> {
                 :value="field.name"
               />
             </el-select>
-            <el-button
-              size="small"
-              :disabled="!pendingColumnField"
-              data-testid="column-add-btn"
-              @click="addColumn"
-            >
+            <el-button size="small" :disabled="!pendingColumnField" data-testid="column-add-btn" @click="addColumn">
               添加列
             </el-button>
           </div>
@@ -764,7 +774,12 @@ async function handleSave(): Promise<void> {
           </el-table-column>
           <el-table-column label="字段名" min-width="150">
             <template #default="{ row }">
-              <el-input v-model="row.field" size="small" placeholder="响应字段键，如 id" data-testid="api-column-field" />
+              <el-input
+                v-model="row.field"
+                size="small"
+                placeholder="响应字段键，如 id"
+                data-testid="api-column-field"
+              />
             </template>
           </el-table-column>
           <el-table-column label="列标题" width="150">
@@ -837,7 +852,12 @@ async function handleSave(): Promise<void> {
             data-testid="api-column-add-field"
             @keyup.enter="addApiColumn"
           />
-          <el-button size="small" :disabled="!apiColumnField.trim()" data-testid="api-column-add-btn" @click="addApiColumn">
+          <el-button
+            size="small"
+            :disabled="!apiColumnField.trim()"
+            data-testid="api-column-add-btn"
+            @click="addApiColumn"
+          >
             添加列
           </el-button>
         </div>
@@ -891,7 +911,13 @@ async function handleSave(): Promise<void> {
             </el-table-column>
             <el-table-column label="操作" width="70" align="center">
               <template #default="{ $index }">
-                <el-button size="small" link type="danger" data-testid="search-item-remove-btn" @click="removeSearchItem($index)">
+                <el-button
+                  size="small"
+                  link
+                  type="danger"
+                  data-testid="search-item-remove-btn"
+                  @click="removeSearchItem($index)"
+                >
                   移除
                 </el-button>
               </template>
@@ -905,7 +931,9 @@ async function handleSave(): Promise<void> {
 
       <section v-if="isApi" class="designer-section">
         <h4 class="section-title">搜索项</h4>
-        <p class="section-hint">搜索项字段键对上运行时筛选条件，并映射为转发给自定义 API 的查询参数名（缺省同字段键）。</p>
+        <p class="section-hint">
+          搜索项字段键对上运行时筛选条件，并映射为转发给自定义 API 的查询参数名（缺省同字段键）。
+        </p>
         <el-table :data="searchItems" size="small" border data-testid="designer-search-table">
           <el-table-column label="字段键" min-width="120">
             <template #default="{ row }">
@@ -948,7 +976,13 @@ async function handleSave(): Promise<void> {
           </el-table-column>
           <el-table-column label="操作" width="70" align="center">
             <template #default="{ $index }">
-              <el-button size="small" link type="danger" data-testid="search-item-remove-btn" @click="removeSearchItem($index)">
+              <el-button
+                size="small"
+                link
+                type="danger"
+                data-testid="search-item-remove-btn"
+                @click="removeSearchItem($index)"
+              >
                 移除
               </el-button>
             </template>

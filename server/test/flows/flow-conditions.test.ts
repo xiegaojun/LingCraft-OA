@@ -46,8 +46,22 @@ function branchDefinition(userA: number, userB: number, condition: FlowCondition
     nodes: [
       { id: 'start', type: 'start', name: '开始', x: 80, y: 160 },
       { id: 'cond_1', type: 'condition', name: '条件分支', x: 260, y: 160 },
-      { id: 'approve_a', type: 'approval', name: '长假审批', x: 460, y: 80, approver: { type: 'user', userIds: [userA] } },
-      { id: 'approve_b', type: 'approval', name: '短假审批', x: 460, y: 240, approver: { type: 'user', userIds: [userB] } },
+      {
+        id: 'approve_a',
+        type: 'approval',
+        name: '长假审批',
+        x: 460,
+        y: 80,
+        approver: { type: 'user', userIds: [userA] },
+      },
+      {
+        id: 'approve_b',
+        type: 'approval',
+        name: '短假审批',
+        x: 460,
+        y: 240,
+        approver: { type: 'user', userIds: [userB] },
+      },
       { id: 'end', type: 'end', name: '结束', x: 680, y: 160 },
     ],
     edges: [
@@ -216,9 +230,9 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
     expect(
       (await eqCtx.submitRecord({ reason: 'x', kind: 'sick', urgent: true, tags: ['a', 'b'] })).currentNodeId,
     ).toBe('approve_b');
-    expect(
-      (await eqCtx.submitRecord({ reason: 'x', kind: 'annual', urgent: true, tags: ['a'] })).currentNodeId,
-    ).toBe('approve_b');
+    expect((await eqCtx.submitRecord({ reason: 'x', kind: 'annual', urgent: true, tags: ['a'] })).currentNodeId).toBe(
+      'approve_b',
+    );
 
     // ne：假别不等于病假
     const neCtx = await setupBranched({
@@ -249,10 +263,31 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
         version: 1,
         nodes: [
           { id: 'start', type: 'start', name: '开始', x: 80, y: 160 },
-          { id: 'approve_1', type: 'approval', name: '初审', x: 240, y: 160, approver: { type: 'user', userIds: [first.id] } },
+          {
+            id: 'approve_1',
+            type: 'approval',
+            name: '初审',
+            x: 240,
+            y: 160,
+            approver: { type: 'user', userIds: [first.id] },
+          },
           { id: 'cond_1', type: 'condition', name: '条件分支', x: 400, y: 160 },
-          { id: 'approve_a', type: 'approval', name: '长假审批', x: 560, y: 80, approver: { type: 'user', userIds: [userA.id] } },
-          { id: 'approve_b', type: 'approval', name: '短假审批', x: 560, y: 240, approver: { type: 'user', userIds: [userB.id] } },
+          {
+            id: 'approve_a',
+            type: 'approval',
+            name: '长假审批',
+            x: 560,
+            y: 80,
+            approver: { type: 'user', userIds: [userA.id] },
+          },
+          {
+            id: 'approve_b',
+            type: 'approval',
+            name: '短假审批',
+            x: 560,
+            y: 240,
+            approver: { type: 'user', userIds: [userB.id] },
+          },
           { id: 'end', type: 'end', name: '结束', x: 760, y: 160 },
         ],
         edges: [
@@ -275,10 +310,12 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
     expect(submittedLong.status).toBe(200);
     const longInstance = submittedLong.body.data.instance as FlowInstanceBody;
     expect(longInstance.currentNodeId).toBe('approve_1');
-    const firstTask = ((await fx.flowCenterGet('/todo', firstToken)).body.data.list as Array<{
-      instanceId: number;
-      taskId: number;
-    }>).find((item) => item.instanceId === longInstance.id)!;
+    const firstTask = (
+      (await fx.flowCenterGet('/todo', firstToken)).body.data.list as Array<{
+        instanceId: number;
+        taskId: number;
+      }>
+    ).find((item) => item.instanceId === longInstance.id)!;
     const firstApproved = await fx.approve(firstTask.taskId, { token: firstToken, comment: '初审通过' });
     expect(firstApproved.status).toBe(200);
     const afterFirst = firstApproved.body.data.instance as FlowInstanceBody;
@@ -292,35 +329,45 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
       ['approve_a', 'current'],
       ['end', 'pending'],
     ]);
-    expect(((await fx.flowCenterGet('/todo', tokenA)).body.data.list as Array<{ instanceId: number }>).some(
-      (item) => item.instanceId === longInstance.id,
-    )).toBe(true);
-    expect(((await fx.flowCenterGet('/todo', tokenB)).body.data.list as Array<{ instanceId: number }>).some(
-      (item) => item.instanceId === longInstance.id,
-    )).toBe(false);
+    expect(
+      ((await fx.flowCenterGet('/todo', tokenA)).body.data.list as Array<{ instanceId: number }>).some(
+        (item) => item.instanceId === longInstance.id,
+      ),
+    ).toBe(true);
+    expect(
+      ((await fx.flowCenterGet('/todo', tokenB)).body.data.list as Array<{ instanceId: number }>).some(
+        (item) => item.instanceId === longInstance.id,
+      ),
+    ).toBe(false);
 
     // days=2 → 初审同意后走默认分支 短假审批
     const recordShort = await fx.createRecord(form.id, { reason: '事假', days: 2 });
     const shortInstance = (await fx.submit(form.id, recordShort.id)).body.data.instance as FlowInstanceBody;
-    const firstTask2 = ((await fx.flowCenterGet('/todo', firstToken)).body.data.list as Array<{
-      instanceId: number;
-      taskId: number;
-    }>).find((item) => item.instanceId === shortInstance.id)!;
+    const firstTask2 = (
+      (await fx.flowCenterGet('/todo', firstToken)).body.data.list as Array<{
+        instanceId: number;
+        taskId: number;
+      }>
+    ).find((item) => item.instanceId === shortInstance.id)!;
     const secondApproved = await fx.approve(firstTask2.taskId, { token: firstToken, comment: '初审通过' });
-    expect((secondApproved.body.data.instance as FlowInstanceBody)).toMatchObject({
+    expect(secondApproved.body.data.instance as FlowInstanceBody).toMatchObject({
       status: 'running',
       currentNodeId: 'approve_b',
       currentNodeName: '短假审批',
     });
-    expect(((await fx.flowCenterGet('/todo', tokenB)).body.data.list as Array<{ instanceId: number }>).some(
-      (item) => item.instanceId === shortInstance.id,
-    )).toBe(true);
+    expect(
+      ((await fx.flowCenterGet('/todo', tokenB)).body.data.list as Array<{ instanceId: number }>).some(
+        (item) => item.instanceId === shortInstance.id,
+      ),
+    ).toBe(true);
 
     // 长假审批同意 → 实例通过
-    const taskA = ((await fx.flowCenterGet('/todo', tokenA)).body.data.list as Array<{
-      instanceId: number;
-      taskId: number;
-    }>).find((item) => item.instanceId === longInstance.id)!;
+    const taskA = (
+      (await fx.flowCenterGet('/todo', tokenA)).body.data.list as Array<{
+        instanceId: number;
+        taskId: number;
+      }>
+    ).find((item) => item.instanceId === longInstance.id)!;
     const finalApprove = await fx.approve(taskA.taskId, { token: tokenA, comment: '同意' });
     expect((finalApprove.body.data.instance as FlowInstanceBody).status).toBe('approved');
   });
@@ -337,8 +384,22 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
 
     const start = { id: 's', type: 'start', name: '开始', x: 80, y: 120 };
     const cond = { id: 'c', type: 'condition', name: '条件分支', x: 240, y: 120 };
-    const approvalA = { id: 'a1', type: 'approval', name: '审批A', x: 420, y: 60, approver: { type: 'user', userIds: [approver.id] } };
-    const approvalB = { id: 'a2', type: 'approval', name: '审批B', x: 420, y: 180, approver: { type: 'user', userIds: [approver.id] } };
+    const approvalA = {
+      id: 'a1',
+      type: 'approval',
+      name: '审批A',
+      x: 420,
+      y: 60,
+      approver: { type: 'user', userIds: [approver.id] },
+    };
+    const approvalB = {
+      id: 'a2',
+      type: 'approval',
+      name: '审批B',
+      x: 420,
+      y: 180,
+      approver: { type: 'user', userIds: [approver.id] },
+    };
     const end = { id: 'e', type: 'end', name: '结束', x: 600, y: 120 };
     const validCondition = { logic: 'and', rules: [{ field: 'days', operator: 'gt', value: 3 }] };
 
@@ -422,7 +483,12 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
         nodes: [start, cond, approvalA, approvalB, end],
         edges: [
           { id: 'e1', sourceNodeId: 's', targetNodeId: 'c' },
-          { id: 'e2', sourceNodeId: 'c', targetNodeId: 'a1', condition: { logic: 'xor', rules: [{ field: 'days', operator: 'gt', value: 3 }] } },
+          {
+            id: 'e2',
+            sourceNodeId: 'c',
+            targetNodeId: 'a1',
+            condition: { logic: 'xor', rules: [{ field: 'days', operator: 'gt', value: 3 }] },
+          },
           { id: 'e3', sourceNodeId: 'c', targetNodeId: 'a2' },
           { id: 'e4', sourceNodeId: 'a1', targetNodeId: 'e' },
           { id: 'e5', sourceNodeId: 'a2', targetNodeId: 'e' },
@@ -452,7 +518,12 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
         nodes: [start, cond, approvalA, approvalB, end],
         edges: [
           { id: 'e1', sourceNodeId: 's', targetNodeId: 'c' },
-          { id: 'e2', sourceNodeId: 'c', targetNodeId: 'a1', condition: { logic: 'and', rules: [{ field: 'ghost', operator: 'eq', value: 'x' }] } },
+          {
+            id: 'e2',
+            sourceNodeId: 'c',
+            targetNodeId: 'a1',
+            condition: { logic: 'and', rules: [{ field: 'ghost', operator: 'eq', value: 'x' }] },
+          },
           { id: 'e3', sourceNodeId: 'c', targetNodeId: 'a2' },
           { id: 'e4', sourceNodeId: 'a1', targetNodeId: 'e' },
           { id: 'e5', sourceNodeId: 'a2', targetNodeId: 'e' },
@@ -467,7 +538,12 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
         nodes: [start, cond, approvalA, approvalB, end],
         edges: [
           { id: 'e1', sourceNodeId: 's', targetNodeId: 'c' },
-          { id: 'e2', sourceNodeId: 'c', targetNodeId: 'a1', condition: { logic: 'and', rules: [{ field: 'days', operator: 'contains', value: '3' }] } },
+          {
+            id: 'e2',
+            sourceNodeId: 'c',
+            targetNodeId: 'a1',
+            condition: { logic: 'and', rules: [{ field: 'days', operator: 'contains', value: '3' }] },
+          },
           { id: 'e3', sourceNodeId: 'c', targetNodeId: 'a2' },
           { id: 'e4', sourceNodeId: 'a1', targetNodeId: 'e' },
           { id: 'e5', sourceNodeId: 'a2', targetNodeId: 'e' },
@@ -482,7 +558,12 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
         nodes: [start, cond, approvalA, approvalB, end],
         edges: [
           { id: 'e1', sourceNodeId: 's', targetNodeId: 'c' },
-          { id: 'e2', sourceNodeId: 'c', targetNodeId: 'a1', condition: { logic: 'and', rules: [{ field: 'days', operator: 'like', value: '3' }] } },
+          {
+            id: 'e2',
+            sourceNodeId: 'c',
+            targetNodeId: 'a1',
+            condition: { logic: 'and', rules: [{ field: 'days', operator: 'like', value: '3' }] },
+          },
           { id: 'e3', sourceNodeId: 'c', targetNodeId: 'a2' },
           { id: 'e4', sourceNodeId: 'a1', targetNodeId: 'e' },
           { id: 'e5', sourceNodeId: 'a2', targetNodeId: 'e' },
@@ -497,7 +578,12 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
         nodes: [start, cond, approvalA, approvalB, end],
         edges: [
           { id: 'e1', sourceNodeId: 's', targetNodeId: 'c' },
-          { id: 'e2', sourceNodeId: 'c', targetNodeId: 'a1', condition: { logic: 'and', rules: [{ field: 'days', operator: 'gt', value: 'abc' }] } },
+          {
+            id: 'e2',
+            sourceNodeId: 'c',
+            targetNodeId: 'a1',
+            condition: { logic: 'and', rules: [{ field: 'days', operator: 'gt', value: 'abc' }] },
+          },
           { id: 'e3', sourceNodeId: 'c', targetNodeId: 'a2' },
           { id: 'e4', sourceNodeId: 'a1', targetNodeId: 'e' },
           { id: 'e5', sourceNodeId: 'a2', targetNodeId: 'e' },

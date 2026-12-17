@@ -29,7 +29,12 @@ export class ApiError extends Error {
   }
 }
 
-export function sendError(ctx: { status: number; body: unknown }, status: number, message: string, code: number = status): void {
+export function sendError(
+  ctx: { status: number; body: unknown },
+  status: number,
+  message: string,
+  code: number = status,
+): void {
   ctx.status = status;
   ctx.body = { code, message, data: null } satisfies ApiEnvelope<null>;
 }

@@ -59,7 +59,9 @@ describe('启动引导：重复启动不重复种子（Seam A）', () => {
       const [{ total }] = await queryRows<{ total: number }>('SELECT COUNT(*) AS total FROM sys_user');
       expect(Number(total)).toBe(1);
 
-      const menusAfterSecondBoot = await queryRows<MenuRow>('SELECT id, name, code, sort, is_builtin FROM sys_menu ORDER BY id ASC');
+      const menusAfterSecondBoot = await queryRows<MenuRow>(
+        'SELECT id, name, code, sort, is_builtin FROM sys_menu ORDER BY id ASC',
+      );
       expect(menusAfterSecondBoot).toHaveLength(11);
       const expectedById = [...menusAfterFirstBoot].sort((a, b) => Number(a.id) - Number(b.id));
       expect(menusAfterSecondBoot.map((menu) => Number(menu.id))).toEqual(expectedById.map((menu) => Number(menu.id)));

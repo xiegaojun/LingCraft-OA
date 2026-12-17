@@ -172,10 +172,7 @@ describe('表单受控演进：新增字段、修改字段类型、隐藏停用�
       const oldRecord = oldCreated.body.data as RecordBody;
 
       const res = await updateForm(created.id, {
-        fields: [
-          ...BASE_FIELDS,
-          { name: 'remark', label: '备注', type: 'textarea' },
-        ],
+        fields: [...BASE_FIELDS, { name: 'remark', label: '备注', type: 'textarea' }],
         layout: [
           { type: 'field', name: 'title' },
           { type: 'field', name: 'amount' },
@@ -353,9 +350,7 @@ describe('表单受控演进：新增字段、修改字段类型、隐藏停用�
           { name: 'code', label: '编号', type: 'number' },
         ],
       });
-      const record = (
-        await createRecord(created.id, { title: '单据', code: 120 })
-      ).body.data as RecordBody;
+      const record = (await createRecord(created.id, { title: '单据', code: 120 })).body.data as RecordBody;
       expect(record.code).toBe(120);
 
       const res = await updateForm(created.id, {
@@ -392,9 +387,7 @@ describe('表单受控演进：新增字段、修改字段类型、隐藏停用�
           { name: 'code', label: '编码', type: 'input' },
         ],
       });
-      const record = (
-        await createRecord(created.id, { title: '单据', code: 'abc' })
-      ).body.data as RecordBody;
+      const record = (await createRecord(created.id, { title: '单据', code: 'abc' })).body.data as RecordBody;
       const before = await getForm(created.id);
 
       // 同一请求中：改名 + 编码改类型（abc→数字会失败）+ 标签变更 + 新增字段 remark
@@ -445,9 +438,7 @@ describe('表单受控演进：新增字段、修改字段类型、隐藏停用�
           { name: 'day', label: '日期', type: 'input' },
         ],
       });
-      const record = (
-        await createRecord(created.id, { title: '单据', day: 'not-a-date' })
-      ).body.data as RecordBody;
+      const record = (await createRecord(created.id, { title: '单据', day: 'not-a-date' })).body.data as RecordBody;
 
       const res = await updateForm(created.id, {
         fields: [
@@ -533,7 +524,12 @@ describe('表单受控演进：新增字段、修改字段类型、隐藏停用�
       expect(page.list[0]).toMatchObject({ id: oldRecord.id, memo: '内部备注内容', source: '手工' });
 
       // 新增记录：隐藏字段不接受输入（提交值被忽略、不套用默认值、不触发必填校验）
-      const withHiddenInput = await createRecord(created.id, { title: '单据二', memo: '不应保存', source: '也不应保存', amount: 1 });
+      const withHiddenInput = await createRecord(created.id, {
+        title: '单据二',
+        memo: '不应保存',
+        source: '也不应保存',
+        amount: 1,
+      });
       expect(withHiddenInput.status).toBe(200);
       expect(withHiddenInput.body.data).toMatchObject({ title: '单据二', memo: null, source: null, amount: 1 });
       const withoutHidden = await createRecord(created.id, { title: '单据三' });
@@ -679,9 +675,8 @@ describe('表单受控演进：新增字段、修改字段类型、隐藏停用�
         ],
       });
       expect(evolved.status).toBe(200);
-      const record = (
-        await createRecord(created.id, { title: '单据', amount: '42.5', remark: '备注' })
-      ).body.data as RecordBody;
+      const record = (await createRecord(created.id, { title: '单据', amount: '42.5', remark: '备注' })).body
+        .data as RecordBody;
 
       const removed = await withAuth(app.httpRequest().delete(`/api/forms/${created.id}`));
       expect(removed.status).toBe(200);
@@ -700,10 +695,9 @@ describe('表单受控演进：新增字段、修改字段类型、隐藏停用�
       const columns = await tableColumns(created.tableName);
       expect(columns.remark).toBeTruthy();
       expect(pickColumn(columns.amount, 'COLUMN_TYPE').toLowerCase()).toBe('varchar(255)');
-      const rows = await queryRows<Record<string, unknown>>(
-        `SELECT * FROM \`${created.tableName}\` WHERE id = ?`,
-        [record.id],
-      );
+      const rows = await queryRows<Record<string, unknown>>(`SELECT * FROM \`${created.tableName}\` WHERE id = ?`, [
+        record.id,
+      ]);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ title: '单据', amount: '42.5', remark: '备注' });
     });

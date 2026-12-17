@@ -176,14 +176,19 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
     // 空结果集：count = 0；sum/avg/max/min = null
     const emptyFilter = [{ field: 'title', operator: 'eq', value: 'NoSuchTitle' }];
     expect(await previewOk(chart('metric', null, ['count'], emptyFilter))).toMatchObject({ value: 0, rows: [] });
-    for (const metric of [['sum', 'amount'], ['avg', 'amount'], ['max', 'amount'], ['min', 'amount']] as Array<
-      [string, string]
-    >) {
+    for (const metric of [
+      ['sum', 'amount'],
+      ['avg', 'amount'],
+      ['max', 'amount'],
+      ['min', 'amount'],
+    ] as Array<[string, string]>) {
       expect((await previewOk(chart('metric', null, metric, emptyFilter))).value, metric.join(':')).toBeNull();
     }
 
     // 指标卡（无维度）带筛选：仅统计「待处理」
-    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'status', operator: 'eq', value: 'todo' }]))).toMatchObject({
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'status', operator: 'eq', value: 'todo' }])),
+    ).toMatchObject({
       value: 4,
       rows: [],
     });
@@ -305,18 +310,20 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
 
   test('筛选条件（AND）：eq/ne/contains/gt/gte/lt/lte/between 与维度组合，与手算期望一致', async () => {
     // eq（选项）
-    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'status', operator: 'eq', value: 'todo' }]))).toMatchObject({
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'status', operator: 'eq', value: 'todo' }])),
+    ).toMatchObject({
       value: 4,
     });
     // eq（开关）
-    expect(await previewOk(chart('metric', null, ['sum', 'amount'], [{ field: 'done', operator: 'eq', value: true }]))).toMatchObject({
+    expect(
+      await previewOk(chart('metric', null, ['sum', 'amount'], [{ field: 'done', operator: 'eq', value: true }])),
+    ).toMatchObject({
       value: 500,
     });
     // ne（选项）
     expect(
-      await previewOk(
-        chart('pie', 'status', ['count'], [{ field: 'due_date', operator: 'ne', value: '2026-01-10' }]),
-      ),
+      await previewOk(chart('pie', 'status', ['count'], [{ field: 'due_date', operator: 'ne', value: '2026-01-10' }])),
     ).toEqual({
       chartId: 'preview',
       type: 'pie',
@@ -327,42 +334,66 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
       ],
     });
     // contains（文本，LIKE 参数化）
-    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'title', operator: 'contains', value: 'a' }]))).toMatchObject({
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'title', operator: 'contains', value: 'a' }])),
+    ).toMatchObject({
       value: 5,
     });
     // contains（多选，JSON_CONTAINS）
-    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'tags', operator: 'contains', value: 'a' }]))).toMatchObject({
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'tags', operator: 'contains', value: 'a' }])),
+    ).toMatchObject({
       value: 3,
     });
     // gt / gte / lt / lte / between（数字）
-    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'gt', value: 100 }]))).toMatchObject({
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'gt', value: 100 }])),
+    ).toMatchObject({
       value: 3,
     });
-    expect(await previewOk(chart('metric', null, ['sum', 'amount'], [{ field: 'amount', operator: 'gte', value: 200 }]))).toMatchObject({
+    expect(
+      await previewOk(chart('metric', null, ['sum', 'amount'], [{ field: 'amount', operator: 'gte', value: 200 }])),
+    ).toMatchObject({
       value: 900,
     });
-    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'lt', value: 300 }]))).toMatchObject({
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'lt', value: 300 }])),
+    ).toMatchObject({
       value: 3,
     });
-    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'lte', value: 300 }]))).toMatchObject({
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'lte', value: 300 }])),
+    ).toMatchObject({
       value: 4,
     });
     expect(
-      await previewOk(chart('metric', null, ['sum', 'amount'], [{ field: 'amount', operator: 'between', value: [100, 300] }])),
+      await previewOk(
+        chart('metric', null, ['sum', 'amount'], [{ field: 'amount', operator: 'between', value: [100, 300] }]),
+      ),
     ).toMatchObject({ value: 700 });
     // between（日期）
     expect(
       await previewOk(
-        chart('metric', null, ['count'], [{ field: 'due_date', operator: 'between', value: ['2026-01-15', '2026-02-20'] }]),
+        chart(
+          'metric',
+          null,
+          ['count'],
+          [{ field: 'due_date', operator: 'between', value: ['2026-01-15', '2026-02-20'] }],
+        ),
       ),
     ).toMatchObject({ value: 2 });
 
     // 多条件 AND + 维度分组
     const filtered = await previewOk(
-      chart('bar', 'status', ['sum', 'amount'], [
-        { field: 'amount', operator: 'gt', value: 100 },
-        { field: 'done', operator: 'eq', value: true },
-      ]),
+      chart(
+        'bar',
+        'status',
+        ['sum', 'amount'],
+        [
+          { field: 'amount', operator: 'gt', value: 100 },
+          { field: 'done', operator: 'eq', value: true },
+        ],
+      ),
     );
     expect(filtered).toEqual({
       chartId: 'preview',
@@ -375,12 +406,16 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
     });
 
     // 筛选值按字段规范化：数字字符串 '200' 等同于 200
-    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'gte', value: '200' }]))).toMatchObject({
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'gte', value: '200' }])),
+    ).toMatchObject({
       value: 3,
     });
 
     // 无匹配的维度查询：rows 为空数组
-    expect(await previewOk(chart('bar', 'status', ['count'], [{ field: 'title', operator: 'eq', value: 'NoSuchTitle' }]))).toEqual({
+    expect(
+      await previewOk(chart('bar', 'status', ['count'], [{ field: 'title', operator: 'eq', value: 'NoSuchTitle' }])),
+    ).toEqual({
       chartId: 'preview',
       type: 'bar',
       value: null,
@@ -390,11 +425,17 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
 
   test('筛选值中的注入字符串只作为参数比较（不改变查询语义、不破坏数据表）', async () => {
     const injection = "' OR '1'='1";
-    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'title', operator: 'eq', value: injection }]))).toMatchObject({
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'title', operator: 'eq', value: injection }])),
+    ).toMatchObject({
       value: 0,
     });
     expect(
-      (await previewOk(chart('metric', null, ['sum', 'amount'], [{ field: 'title', operator: 'eq', value: injection }]))).value,
+      (
+        await previewOk(
+          chart('metric', null, ['sum', 'amount'], [{ field: 'title', operator: 'eq', value: injection }]),
+        )
+      ).value,
     ).toBeNull();
     // 含通配符的 contains 值被转义为字面量匹配
     expect(
@@ -497,7 +538,10 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
 
   test('预览与查询的白名单校验：非法维度/指标/筛选/聚合被拒绝（与保存时一致）', async () => {
     const cases: Array<{ payload: Record<string, unknown>; message: string }> = [
-      { payload: { type: 'bar', formId, dimension: 'ghost', metric: { agg: 'count' } }, message: '维度字段「ghost」不存在' },
+      {
+        payload: { type: 'bar', formId, dimension: 'ghost', metric: { agg: 'count' } },
+        message: '维度字段「ghost」不存在',
+      },
       { payload: { type: 'bar', formId, metric: { agg: 'count' } }, message: '「柱状图」需要选择维度字段' },
       {
         payload: { type: 'metric', formId, metric: { agg: 'average', field: 'amount' } },
@@ -512,11 +556,21 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
         message: '「计数」指标不能指定字段',
       },
       {
-        payload: { type: 'metric', formId, metric: { agg: 'count' }, filters: [{ field: 'ghost', operator: 'eq', value: 1 }] },
+        payload: {
+          type: 'metric',
+          formId,
+          metric: { agg: 'count' },
+          filters: [{ field: 'ghost', operator: 'eq', value: 1 }],
+        },
         message: '不支持的筛选字段「ghost」',
       },
       {
-        payload: { type: 'metric', formId, metric: { agg: 'count' }, filters: [{ field: 'title', operator: 'like', value: 'x' }] },
+        payload: {
+          type: 'metric',
+          formId,
+          metric: { agg: 'count' },
+          filters: [{ field: 'title', operator: 'like', value: 'x' }],
+        },
         message: '不支持的筛选运算符「like」',
       },
       {
@@ -565,9 +619,7 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
     expect(before.charts[0]).toMatchObject({ value: 15 });
 
     // 隐藏数量字段（受控演进：不删列，仅停用）
-    const hiddenFields = ORDER_FIELDS.map((field) =>
-      field.name === 'qty' ? { ...field, hidden: true } : field,
-    );
+    const hiddenFields = ORDER_FIELDS.map((field) => (field.name === 'qty' ? { ...field, hidden: true } : field));
     const updateRes = await withAuth(app.httpRequest().put(`/api/forms/${formId}`)).send({ fields: hiddenFields });
     expect(updateRes.status).toBe(200);
 

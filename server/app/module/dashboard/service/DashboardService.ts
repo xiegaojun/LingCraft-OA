@@ -247,7 +247,10 @@ export class DashboardService {
   }
 
   /** 计算单个图表数据：按最新表单元数据重新校验配置 → 生成参数化聚合 SQL → 规范化结果 */
-  private async queryChartData(chart: DashboardChart, metaCache: Map<number, FormMeta | null>): Promise<DashboardChartData> {
+  private async queryChartData(
+    chart: DashboardChart,
+    metaCache: Map<number, FormMeta | null>,
+  ): Promise<DashboardChartData> {
     const meta = await this.loadActiveFormMeta(Number(chart.formId), metaCache);
     if (!meta) {
       throw new ApiError(400, '图表数据源表单不存在');
@@ -258,9 +261,7 @@ export class DashboardService {
     const filters = parseChartFilters(chart.filters, meta.fields);
 
     const visibleFields = meta.fields.filter((field) => !field.hidden);
-    const dimensionField = dimension
-      ? (visibleFields.find((field) => field.name === dimension) ?? null)
-      : null;
+    const dimensionField = dimension ? (visibleFields.find((field) => field.name === dimension) ?? null) : null;
     const normalizedFilters = normalizeRecordFilters(filters, visibleFields);
     const query = buildAggregateQuery(meta.tableName, dimensionField, metric, normalizedFilters);
     const result = await this.query(query.sql, query.params);
@@ -286,10 +287,7 @@ export class DashboardService {
   }
 
   /** 读取未删除表单元数据（带缓存；不存在/已删除返回 null）；保存与查询时都重新读取最新元数据 */
-  private async loadActiveFormMeta(
-    formId: number,
-    cache: Map<number, FormMeta | null>,
-  ): Promise<FormMeta | null> {
+  private async loadActiveFormMeta(formId: number, cache: Map<number, FormMeta | null>): Promise<FormMeta | null> {
     if (cache.has(formId)) {
       return cache.get(formId) ?? null;
     }

@@ -47,7 +47,11 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
       menuIds: [formMenu.id],
       buttonIds: [submitButton.id],
     });
-    const record = await fx.createRecord(form.id, { reason: '年假', days: 3 }, { token: applicant.token, menuId: formMenu.id });
+    const record = await fx.createRecord(
+      form.id,
+      { reason: '年假', days: 3 },
+      { token: applicant.token, menuId: formMenu.id },
+    );
     expect(record.flowStatus).toBe('none');
     expect(record.flowInstanceId).toBeNull();
 
@@ -57,7 +61,10 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     expect(noHeader.body.message).toContain('X-Menu-Id');
 
     // 携带不合法 X-Menu-Id → 400
-    const badHeader = await fx.submit(form.id, record.id, { token: applicant.token, menuId: 'abc' as unknown as number });
+    const badHeader = await fx.submit(form.id, record.id, {
+      token: applicant.token,
+      menuId: 'abc' as unknown as number,
+    });
     expect(badHeader.status).toBe(400);
     expect(badHeader.body.message).toContain('X-Menu-Id 不合法');
 
@@ -124,7 +131,11 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     expect(todoApprover2.status).toBe(403); // approver2 未授予流程中心菜单权限
 
     // 同一记录处于 pending 时再次提交被拒绝（即使换流程/换用户）
-    await fx.createFlow({ name: '请假审批B', formId: form.id, definition: singleApprovalDefinition([approver2.id], '审批B') });
+    await fx.createFlow({
+      name: '请假审批B',
+      formId: form.id,
+      definition: singleApprovalDefinition([approver2.id], '审批B'),
+    });
     const resubmit = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
     expect(resubmit.status).toBe(400);
     expect(resubmit.body.message).toContain('正在审批中');
@@ -133,8 +144,16 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
   test('多流程选择：未指定流程或指定未绑定流程返回 400；指定 flowId 发起对应流程；未绑定流程的表单不可提交', async () => {
     const form = await fx.createForm();
     const approver = await fx.createUser('approver1');
-    const flowA = await fx.createFlow({ name: '流程A', formId: form.id, definition: singleApprovalDefinition([approver.id], '审批A') });
-    const flowB = await fx.createFlow({ name: '流程B', formId: form.id, definition: singleApprovalDefinition([approver.id], '审批B') });
+    const flowA = await fx.createFlow({
+      name: '流程A',
+      formId: form.id,
+      definition: singleApprovalDefinition([approver.id], '审批A'),
+    });
+    const flowB = await fx.createFlow({
+      name: '流程B',
+      formId: form.id,
+      definition: singleApprovalDefinition([approver.id], '审批B'),
+    });
     const otherForm = await fx.createForm('报销单');
     const otherFlow = await fx.createFlow({
       name: '报销审批',
@@ -181,7 +200,12 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     });
     expect(submittedA.status).toBe(200);
     const instanceA = submittedA.body.data.instance as FlowInstanceBody;
-    expect(instanceA).toMatchObject({ flowId: flowA.id, flowName: '流程A', currentNodeId: 'approve_1', currentNodeName: '审批A' });
+    expect(instanceA).toMatchObject({
+      flowId: flowA.id,
+      flowName: '流程A',
+      currentNodeId: 'approve_1',
+      currentNodeName: '审批A',
+    });
     expect(instanceA.recordTitle).toBe('事假');
 
     // 选择流程 B
@@ -209,17 +233,23 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     ]);
     // 其他表单返回其绑定的流程；未绑定流程的表单返回空列表；表单不存在 404
     const boundOther = await fx.get(`/api/flows/bound?formId=${otherForm.id}`, applicant.token);
-    expect(boundOther.body.data.flows).toEqual([
-      { id: otherFlow.id, name: '报销审批', initiatorSelectNodes: [] },
-    ]);
+    expect(boundOther.body.data.flows).toEqual([{ id: otherFlow.id, name: '报销审批', initiatorSelectNodes: [] }]);
     expect((await fx.get(`/api/flows/bound?formId=${unboundForm.id}`, applicant.token)).body.data.flows).toEqual([]);
     expect((await fx.get('/api/flows/bound?formId=999999', applicant.token)).status).toBe(404);
 
     // 记录不存在 / 表单不存在
-    const ghostRecord = await fx.submit(form.id, 999999, { token: applicant.token, menuId: formMenu.id, flowId: flowA.id });
+    const ghostRecord = await fx.submit(form.id, 999999, {
+      token: applicant.token,
+      menuId: formMenu.id,
+      flowId: flowA.id,
+    });
     expect(ghostRecord.status).toBe(404);
     expect(ghostRecord.body.message).toContain('记录不存在');
-    const ghostForm = await fx.submit(999999, record1.id, { token: applicant.token, menuId: formMenu.id, flowId: flowA.id });
+    const ghostForm = await fx.submit(999999, record1.id, {
+      token: applicant.token,
+      menuId: formMenu.id,
+      flowId: flowA.id,
+    });
     expect(ghostForm.status).toBe(404);
   });
 
@@ -235,13 +265,22 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
       menuIds: [formMenu.id],
       buttonIds: [submitButton.id],
     });
-    const record = await fx.createRecord(form.id, { reason: '年假', days: 3 }, { token: applicant.token, menuId: formMenu.id });
+    const record = await fx.createRecord(
+      form.id,
+      { reason: '年假', days: 3 },
+      { token: applicant.token, menuId: formMenu.id },
+    );
     const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
     expect(submitted.status).toBe(200);
     const instance = submitted.body.data.instance as FlowInstanceBody;
 
     // 审批期间（pending）：更新被拒绝
-    const blockedUpdate = await fx.updateRecord(form.id, record.id, { reason: '改事由' }, { token: applicant.token, menuId: formMenu.id });
+    const blockedUpdate = await fx.updateRecord(
+      form.id,
+      record.id,
+      { reason: '改事由' },
+      { token: applicant.token, menuId: formMenu.id },
+    );
     expect(blockedUpdate.status).toBe(400);
     expect(blockedUpdate.body.message).toContain('只读');
     expect((await fx.getRecord(form.id, record.id, applicant.token)).reason).toBe('年假');
@@ -258,7 +297,12 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     const afterApprove = await fx.getRecord(form.id, record.id, applicant.token);
     expect(afterApprove.flowStatus).toBe('approved');
     expect(afterApprove.flowInstanceId).toBe(instance.id);
-    const allowedUpdate = await fx.updateRecord(form.id, record.id, { reason: '审批后补充' }, { token: applicant.token, menuId: formMenu.id });
+    const allowedUpdate = await fx.updateRecord(
+      form.id,
+      record.id,
+      { reason: '审批后补充' },
+      { token: applicant.token, menuId: formMenu.id },
+    );
     expect(allowedUpdate.status).toBe(200);
     expect((allowedUpdate.body.data as Record<string, unknown>).reason).toBe('审批后补充');
   });
@@ -285,7 +329,11 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     const approver1Token = await fx.login('approver1');
     const approver2Token = await fx.login('approver2');
 
-    const record = await fx.createRecord(form.id, { reason: '婚假', days: 5 }, { token: applicant.token, menuId: formMenu.id });
+    const record = await fx.createRecord(
+      form.id,
+      { reason: '婚假', days: 5 },
+      { token: applicant.token, menuId: formMenu.id },
+    );
     const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
     expect(submitted.status).toBe(200);
     const instance = submitted.body.data.instance as FlowInstanceBody;
@@ -348,7 +396,13 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
       initiatorName: 'applicant',
     });
     // 业务记录数据（只读）与表单字段元数据
-    expect(detail.record).toMatchObject({ id: record.id, reason: '婚假', days: 5, flowStatus: 'approved', flowInstanceId: instance.id });
+    expect(detail.record).toMatchObject({
+      id: record.id,
+      reason: '婚假',
+      days: 5,
+      flowStatus: 'approved',
+      flowInstanceId: instance.id,
+    });
     expect(detail.fields.map((field: { name: string; label: string }) => [field.name, field.label])).toEqual([
       ['reason', '请假事由'],
       ['days', '天数'],
@@ -514,7 +568,11 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     const approver1 = await fx.createUser('approver1');
     const approver2 = await fx.createUser('approver2');
     await fx.grantMenus(approver1.id, ['flow-center']);
-    await fx.createFlow({ name: '两级审批', formId: form.id, definition: twoStepDefinition(approver1.id, approver2.id) });
+    await fx.createFlow({
+      name: '两级审批',
+      formId: form.id,
+      definition: twoStepDefinition(approver1.id, approver2.id),
+    });
     const record = await fx.createRecord(form.id, { reason: '进度测试' });
     const submitted = await fx.submit(form.id, record.id); // admin 提交：绕过按钮权限校验
     expect(submitted.status).toBe(200);
@@ -600,9 +658,15 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     ]);
     expect(approveResults.map((res) => res.status).sort()).toEqual([200, 400]);
     expect(approveResults.find((res) => res.status === 400)!.body.message).toContain('该审批任务已处理，不能重复处理');
-    expect(await countRows("SELECT COUNT(*) AS cnt FROM flow_approval_record WHERE task_id = ? AND action = 'approve'", [task1])).toBe(1);
     expect(
-      await countRows("SELECT COUNT(*) AS cnt FROM flow_task WHERE instance_id = ? AND node_id = 'approve_2'", [instance.id]),
+      await countRows("SELECT COUNT(*) AS cnt FROM flow_approval_record WHERE task_id = ? AND action = 'approve'", [
+        task1,
+      ]),
+    ).toBe(1);
+    expect(
+      await countRows("SELECT COUNT(*) AS cnt FROM flow_task WHERE instance_id = ? AND node_id = 'approve_2'", [
+        instance.id,
+      ]),
     ).toBe(1);
     const afterApprove = (await fx.flowCenterGet(`/instances/${instance.id}`)).body.data.instance as FlowInstanceBody;
     expect(afterApprove).toMatchObject({ status: 'running', currentNodeId: 'approve_2' });
@@ -619,7 +683,9 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     ]);
     expect(rejectResults.map((res) => res.status).sort()).toEqual([200, 400]);
     expect(
-      await countRows("SELECT COUNT(*) AS cnt FROM flow_approval_record WHERE task_id = ? AND action = 'reject'", [task2]),
+      await countRows("SELECT COUNT(*) AS cnt FROM flow_approval_record WHERE task_id = ? AND action = 'reject'", [
+        task2,
+      ]),
     ).toBe(1);
     expect(
       await countRows(
@@ -648,7 +714,9 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
       ),
     ).toBe(1);
     expect(
-      await countRows("SELECT COUNT(*) AS cnt FROM flow_approval_record WHERE task_id = ? AND action = 'transfer'", [task3]),
+      await countRows("SELECT COUNT(*) AS cnt FROM flow_approval_record WHERE task_id = ? AND action = 'transfer'", [
+        task3,
+      ]),
     ).toBe(1);
 
     // 5) 重复撤回（并发）：仅一个成功，另一个 400 已撤回；只记录 1 条撤回历史
@@ -659,9 +727,10 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     expect(withdrawResults.map((res) => res.status).sort()).toEqual([200, 400]);
     expect(withdrawResults.find((res) => res.status === 400)!.body.message).toContain('流程实例已撤回，不能重复撤回');
     expect(
-      await countRows("SELECT COUNT(*) AS cnt FROM flow_approval_record WHERE instance_id = ? AND action = 'withdraw'", [
-        instance.id,
-      ]),
+      await countRows(
+        "SELECT COUNT(*) AS cnt FROM flow_approval_record WHERE instance_id = ? AND action = 'withdraw'",
+        [instance.id],
+      ),
     ).toBe(1);
     expect((await fx.getRecord(form.id, record.id)).flowStatus).toBe('withdrawn');
   });

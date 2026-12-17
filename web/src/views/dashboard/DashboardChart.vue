@@ -180,7 +180,9 @@ onBeforeUnmount(() => {
       {{ error }}
     </div>
     <div v-else-if="state === 'loading'" class="dash-chart-message" data-testid="dashboard-chart-loading">加载中…</div>
-    <div v-else-if="state === 'idle'" class="dash-chart-message" data-testid="dashboard-chart-idle">点击「预览」查看数据</div>
+    <div v-else-if="state === 'idle'" class="dash-chart-message" data-testid="dashboard-chart-idle">
+      点击「预览」查看数据
+    </div>
     <template v-else-if="chart.type === 'metric'">
       <div v-if="data && data.rows.length > 0" class="dash-metric-rows" data-testid="dashboard-metric-rows">
         <div v-for="(row, index) in data.rows" :key="index" class="dash-metric-row">

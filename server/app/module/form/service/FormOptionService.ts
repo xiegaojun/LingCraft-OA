@@ -55,9 +55,7 @@ export class FormOptionService {
   /** 启用用户候选项（按 id 升序） */
   async listEnabledUsers(): Promise<FormUserOption[]> {
     const users = await this.SysUser.find().order('id', 'asc');
-    return users
-      .filter((user) => user.status === 'enabled')
-      .map((user) => ({ id: Number(user.id), name: user.name }));
+    return users.filter((user) => user.status === 'enabled').map((user) => ({ id: Number(user.id), name: user.name }));
   }
 
   /**

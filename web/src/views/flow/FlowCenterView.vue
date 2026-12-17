@@ -15,14 +15,7 @@ import {
 import { fetchFormUserOptions } from '@/api/forms';
 import { ApiError } from '@/api/http';
 import { useDesktopStore } from '@/stores/desktop';
-import type {
-  FlowCcItem,
-  FlowDetail,
-  FlowDoneItem,
-  FlowInstanceItem,
-  FlowTodoItem,
-  FormUserOption,
-} from '@/types/api';
+import type { FlowCcItem, FlowDetail, FlowDoneItem, FlowInstanceItem, FlowTodoItem, FormUserOption } from '@/types/api';
 import {
   flowActionLabel,
   flowHistoryActionText,
@@ -166,7 +159,8 @@ async function handleApprove(): Promise<void> {
     detailVisible.value = false;
     await loadAll();
   } catch (error) {
-    detailError.value = error instanceof ApiError || error instanceof Error ? error.message : '审批处理失败，请稍后重试';
+    detailError.value =
+      error instanceof ApiError || error instanceof Error ? error.message : '审批处理失败，请稍后重试';
   } finally {
     approving.value = false;
   }
@@ -418,14 +412,7 @@ function recordTitleOf(formName: string, recordTitle: string): string {
         <template #label>
           <span data-testid="flow-tab-cc">抄送我的（{{ ccList.length }}）</span>
         </template>
-        <el-table
-          :data="ccList"
-          row-key="id"
-          size="small"
-          border
-          empty-text="暂无抄送记录"
-          data-testid="flow-cc-table"
-        >
+        <el-table :data="ccList" row-key="id" size="small" border empty-text="暂无抄送记录" data-testid="flow-cc-table">
           <el-table-column prop="flowName" label="流程名称" min-width="120" show-overflow-tooltip />
           <el-table-column label="业务记录" min-width="150" show-overflow-tooltip>
             <template #default="{ row }">{{ recordTitleOf(row.formName, row.recordTitle) }}</template>
@@ -511,7 +498,9 @@ function recordTitleOf(formName: string, recordTitle: string): string {
                 <span class="progress-mark">{{ progressMark(item.status) }}</span>
                 <span class="progress-name">{{ item.nodeName }}</span>
                 <span class="progress-meta">
-                  {{ flowNodeTypeLabel(item.nodeType) }}<template v-if="item.multiMode"> · {{ flowMultiModeLabel(item.multiMode) }}</template> · {{ flowProgressStatusLabel(item.status) }}
+                  {{ flowNodeTypeLabel(item.nodeType)
+                  }}<template v-if="item.multiMode"> · {{ flowMultiModeLabel(item.multiMode) }}</template> ·
+                  {{ flowProgressStatusLabel(item.status) }}
                 </span>
               </li>
             </ol>
@@ -554,7 +543,9 @@ function recordTitleOf(formName: string, recordTitle: string): string {
 
           <section class="detail-section">
             <h4 class="section-title">业务数据（只读）</h4>
-            <div v-if="!detail.record" class="detail-empty" data-testid="flow-record-missing">业务记录不存在或已删除</div>
+            <div v-if="!detail.record" class="detail-empty" data-testid="flow-record-missing">
+              业务记录不存在或已删除
+            </div>
             <dl v-else class="record-grid" data-testid="flow-detail-record">
               <template v-for="field in recordFields" :key="field.name">
                 <dt>{{ field.label }}</dt>

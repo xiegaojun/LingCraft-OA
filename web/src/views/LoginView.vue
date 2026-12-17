@@ -28,7 +28,10 @@ async function handleSubmit(): Promise<void> {
   submitting.value = true;
   try {
     await auth.login(username, form.password);
-    const redirect = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') ? route.query.redirect : '/desktop';
+    const redirect =
+      typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/')
+        ? route.query.redirect
+        : '/desktop';
     await router.replace(redirect);
   } catch (error) {
     errorMessage.value = error instanceof ApiError ? error.message : '登录失败，请稍后重试';

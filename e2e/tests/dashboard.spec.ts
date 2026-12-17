@@ -23,12 +23,7 @@ async function apiGet(request: APIRequestContext, token: string, url: string): P
   return (await res.json()).data;
 }
 
-async function apiPost(
-  request: APIRequestContext,
-  token: string,
-  url: string,
-  data: unknown,
-): Promise<unknown> {
+async function apiPost(request: APIRequestContext, token: string, url: string, data: unknown): Promise<unknown> {
   const res = await request.post(url, { headers: { Authorization: `Bearer ${token}` }, data });
   expect(res.ok(), `POST ${url}`).toBeTruthy();
   return (await res.json()).data;

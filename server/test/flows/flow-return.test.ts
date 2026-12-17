@@ -46,7 +46,9 @@ beforeEach(async () => {
 });
 
 describe('驳回：默认退回上一审批节点、退回线目标选择与退回开始节点（Seam A）', () => {
-  async function setupTwoStep(options: { returnOptions?: { toApprove1?: boolean; toStart?: boolean } } = {}): Promise<SetupTwoStepResult> {
+  async function setupTwoStep(
+    options: { returnOptions?: { toApprove1?: boolean; toStart?: boolean } } = {},
+  ): Promise<SetupTwoStepResult> {
     const form = await fx.createForm();
     const u1 = await fx.createUser('approver1');
     const u2 = await fx.createUser('approver2');
@@ -63,7 +65,11 @@ describe('驳回：默认退回上一审批节点、退回线目标选择与退�
       menuIds: [formMenu.id],
       buttonIds: [submitButton.id],
     });
-    const record = await fx.createRecord(form.id, { reason: '年假', days: 3 }, { token: applicant.token, menuId: formMenu.id });
+    const record = await fx.createRecord(
+      form.id,
+      { reason: '年假', days: 3 },
+      { token: applicant.token, menuId: formMenu.id },
+    );
     const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
     expect(submitted.status).toBe(200);
     const instance = submitted.body.data.instance as FlowInstanceBody;
@@ -182,7 +188,12 @@ describe('驳回：默认退回上一审批节点、退回线目标选择与退�
     });
 
     // 发起人编辑记录（rejected 可编辑）并重新提交 → 创建新实例
-    const edited = await fx.updateRecord(s.form.id, s.record.id, { reason: '补充材料后的年假', days: 5 }, { token: s.applicant.token, menuId: s.formMenu.id });
+    const edited = await fx.updateRecord(
+      s.form.id,
+      s.record.id,
+      { reason: '补充材料后的年假', days: 5 },
+      { token: s.applicant.token, menuId: s.formMenu.id },
+    );
     expect(edited.status).toBe(200);
     expect(edited.body.data.reason).toBe('补充材料后的年假');
     const resubmitted = await fx.submit(s.form.id, s.record.id, { token: s.applicant.token, menuId: s.formMenu.id });
@@ -350,9 +361,23 @@ describe('退回线：保存校验（Seam A）', () => {
       version: 1,
       nodes: [
         { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
-        { id: 'app1', type: 'approval', name: '部门审批', x: 320, y: 160, approver: { type: 'user', userIds: [u1.id] } },
+        {
+          id: 'app1',
+          type: 'approval',
+          name: '部门审批',
+          x: 320,
+          y: 160,
+          approver: { type: 'user', userIds: [u1.id] },
+        },
         { id: 'cond', type: 'condition', name: '条件分支', x: 540, y: 160 },
-        { id: 'app2', type: 'approval', name: '总监审批', x: 760, y: 160, approver: { type: 'user', userIds: [u2.id] } },
+        {
+          id: 'app2',
+          type: 'approval',
+          name: '总监审批',
+          x: 760,
+          y: 160,
+          approver: { type: 'user', userIds: [u2.id] },
+        },
         { id: 'end', type: 'end', name: '结束', x: 980, y: 160 },
       ],
       edges: [
@@ -392,8 +417,22 @@ describe('退回线：保存校验（Seam A）', () => {
       version: 1,
       nodes: [
         { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
-        { id: 'approve_1', type: 'approval', name: '部门审批', x: 320, y: 160, approver: { type: 'user', userIds: [u1.id] } },
-        { id: 'approve_2', type: 'approval', name: '总监审批', x: 540, y: 160, approver: { type: 'user', userIds: [u2.id] } },
+        {
+          id: 'approve_1',
+          type: 'approval',
+          name: '部门审批',
+          x: 320,
+          y: 160,
+          approver: { type: 'user', userIds: [u1.id] },
+        },
+        {
+          id: 'approve_2',
+          type: 'approval',
+          name: '总监审批',
+          x: 540,
+          y: 160,
+          approver: { type: 'user', userIds: [u2.id] },
+        },
         { id: 'end', type: 'end', name: '结束', x: 760, y: 160 },
       ],
       edges: [

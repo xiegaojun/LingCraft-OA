@@ -184,7 +184,12 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
       // 登录即可的当前用户接口不受影响
       const me = await app.httpRequest().get('/api/auth/me').set('Authorization', `Bearer ${userToken}`);
       expect(me.status).toBe(200);
-      expect(me.body.data).toMatchObject({ username: VALID_USER.username, menuIds: [], menuCodes: [], buttonCodes: [] });
+      expect(me.body.data).toMatchObject({
+        username: VALID_USER.username,
+        menuIds: [],
+        menuCodes: [],
+        buttonCodes: [],
+      });
     });
   });
 

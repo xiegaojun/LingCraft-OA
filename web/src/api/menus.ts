@@ -18,7 +18,11 @@ export function fetchMenus(): Promise<MenuItem[]> {
 }
 
 /** 应用管理候选项：未删除的表单、视图与看板列表（新建表单/视图/看板类菜单选择目标，无需设计权限） */
-export function fetchMenuOptions(): Promise<{ forms: FormOption[]; views: ViewOption[]; dashboards: DashboardOption[] }> {
+export function fetchMenuOptions(): Promise<{
+  forms: FormOption[];
+  views: ViewOption[];
+  dashboards: DashboardOption[];
+}> {
   return request<{ forms: FormOption[]; views: ViewOption[]; dashboards: DashboardOption[] }>({
     url: '/menus/options',
     method: 'GET',

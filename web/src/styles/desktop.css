@@ -148,7 +148,10 @@
   font: inherit;
   cursor: default;
   outline: none;
-  transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+  transition:
+    transform 0.14s ease,
+    background 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .desktop-icon:hover {
@@ -576,7 +579,9 @@
   border-radius: 10px;
   background: #0f131a;
   border: 1px solid var(--desktop-border);
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
 .taskbar-search:focus-within {
@@ -656,7 +661,10 @@
   font-size: 12.5px;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .task-item:hover {
@@ -753,7 +761,10 @@
   color: #cdd6e2;
   font-size: 12px;
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .taskbar-logout:hover {

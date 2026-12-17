@@ -58,7 +58,10 @@ export class DashboardController {
 
   /** 看板定义详情（看板设计或拥有指向该看板的看板菜单权限） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id' })
-  async detail(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<DashboardItem>> {
+  async detail(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<DashboardItem>> {
     await this.permissionService.assertCanViewDashboard(ctx.currentUser!, id);
     return success(await this.dashboardService.getDashboard(id));
   }
@@ -68,7 +71,10 @@ export class DashboardController {
    * 看板设计或拥有指向该看板的看板菜单权限可读（看板运行时）。
    */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id/data' })
-  async data(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<DashboardDataResult>> {
+  async data(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<DashboardDataResult>> {
     await this.permissionService.assertCanViewDashboard(ctx.currentUser!, id);
     return success(await this.dashboardService.queryDashboardData(id));
   }

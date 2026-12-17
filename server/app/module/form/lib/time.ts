@@ -31,7 +31,8 @@ export function formatCompactDate(value: Date): string {
   return `${value.getFullYear()}${pad(value.getMonth() + 1)}${pad(value.getDate())}`;
 }
 
-export function formatDate(value: unknown): string | null {  if (value === null || value === undefined) {
+export function formatDate(value: unknown): string | null {
+  if (value === null || value === undefined) {
     return null;
   }
   if (value instanceof Date) {

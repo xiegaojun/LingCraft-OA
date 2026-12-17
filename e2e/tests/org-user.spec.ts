@@ -176,11 +176,7 @@ test.describe('组织架构与用户管理（Seam B 冒烟）', () => {
     // 先在组织架构中创建「研发部」
     const orgWin = await openWindowByIcon(page, 'org-manage');
     await expect(orgWin.getByTestId('org-manage-page')).toBeVisible();
-    await deptNodes(orgWin)
-      .filter({ hasText: '总部' })
-      .first()
-      .getByTestId('org-node-add')
-      .click();
+    await deptNodes(orgWin).filter({ hasText: '总部' }).first().getByTestId('org-node-add').click();
     await expect(page.getByTestId('org-form')).toBeVisible();
     await page.getByTestId('org-form-name').fill('研发部');
     await page.getByTestId('org-form-submit').click();

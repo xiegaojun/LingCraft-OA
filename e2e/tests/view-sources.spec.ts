@@ -29,12 +29,7 @@ async function apiGet(request: APIRequestContext, token: string, url: string): P
   return (await res.json()).data;
 }
 
-async function apiPost(
-  request: APIRequestContext,
-  token: string,
-  url: string,
-  data: unknown,
-): Promise<unknown> {
+async function apiPost(request: APIRequestContext, token: string, url: string, data: unknown): Promise<unknown> {
   const res = await request.post(url, { headers: { Authorization: `Bearer ${token}` }, data });
   expect(res.ok(), `POST ${url}`).toBeTruthy();
   return (await res.json()).data;
@@ -187,7 +182,12 @@ test.describe('视图组合表单与自定义 API 数据源（Seam B 冒烟）',
       req.on('data', (chunk: Buffer) => chunks.push(chunk));
       req.on('end', () => {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-        stubRequests.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body: Buffer.concat(chunks).toString('utf8') });
+        stubRequests.push({
+          method: req.method ?? '',
+          url: req.url ?? '',
+          headers: req.headers,
+          body: Buffer.concat(chunks).toString('utf8'),
+        });
         res.statusCode = 200;
         res.setHeader('Content-Type', 'application/json');
         if (url.pathname !== '/api/items') {
@@ -200,7 +200,12 @@ test.describe('视图组合表单与自定义 API 数据源（Seam B 冒烟）',
         const q = url.searchParams.get('q') ?? url.searchParams.get('keyword') ?? '';
         const filtered = q ? STUB_ITEMS.filter((item) => item.name.includes(q)) : STUB_ITEMS.slice();
         const start = (page - 1) * pageSize;
-        res.end(JSON.stringify({ code: 0, data: { records: filtered.slice(start, start + pageSize), total: filtered.length } }));
+        res.end(
+          JSON.stringify({
+            code: 0,
+            data: { records: filtered.slice(start, start + pageSize), total: filtered.length },
+          }),
+        );
       });
     });
     await new Promise<void>((resolve) => {
@@ -310,7 +315,9 @@ test.describe('视图组合表单与自定义 API 数据源（Seam B 冒烟）',
     ]);
     expect(savedView!.columns[2]).toMatchObject({ title: '客户 / 客户名称', format: 'none' });
     expect(savedView!.columns[3]).toMatchObject({ title: '客户 / 客户等级', format: 'option' });
-    expect(savedView!.searchItems).toEqual([{ field: 'customer.customer_name', operator: 'contains', control: 'input' }]);
+    expect(savedView!.searchItems).toEqual([
+      { field: 'customer.customer_name', operator: 'contains', control: 'input' },
+    ]);
     expect(savedView!.joinedFields.map((field) => field.name)).toEqual(['customer.customer_name', 'customer.level']);
 
     // 编辑视图：设计器回填组合配置

@@ -63,13 +63,7 @@ const avatarText = computed(() => (auth.user?.name ?? '?').slice(0, 1));
         <span>{{ query ? `匹配 “${query}”` : '全部菜单' }}</span>
         <span class="search-count">{{ results.length }}</span>
       </div>
-      <div
-        id="menu-search-list"
-        ref="resultList"
-        class="search-list"
-        role="listbox"
-        aria-label="菜单搜索结果"
-      >
+      <div id="menu-search-list" ref="resultList" class="search-list" role="listbox" aria-label="菜单搜索结果">
         <div v-if="!results.length" class="search-none">未找到匹配菜单</div>
         <button
           v-for="(menu, index) in results"
@@ -141,7 +135,9 @@ const avatarText = computed(() => (auth.user?.name ?? '?').slice(0, 1));
       </div>
       <span class="taskbar-divider" aria-hidden="true" />
       <span class="taskbar-avatar" aria-hidden="true">{{ avatarText }}</span>
-      <span class="taskbar-username" data-testid="current-user">{{ auth.user?.name }}（{{ auth.user?.username }}）</span>
+      <span class="taskbar-username" data-testid="current-user"
+        >{{ auth.user?.name }}（{{ auth.user?.username }}）</span
+      >
       <button type="button" class="taskbar-logout" data-testid="logout" title="退出登录" @click="emit('logout')">
         ⏻ 退出
       </button>

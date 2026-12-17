@@ -498,7 +498,14 @@ onUnmounted(() => {
         <el-table-column v-if="hasRowActions" label="操作" width="130" align="center" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
-              <el-button v-if="canEdit" size="small" link type="primary" data-testid="view-row-edit-btn" @click="openEdit(row)">
+              <el-button
+                v-if="canEdit"
+                size="small"
+                link
+                type="primary"
+                data-testid="view-row-edit-btn"
+                @click="openEdit(row)"
+              >
                 编辑
               </el-button>
               <el-button

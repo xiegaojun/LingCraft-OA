@@ -3,11 +3,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
-import {
-  FormRecordService,
-  type FormRecordPage,
-  type RecordQueryJoin,
-} from '../../form/service/FormRecordService.ts';
+import { FormRecordService, type FormRecordPage, type RecordQueryJoin } from '../../form/service/FormRecordService.ts';
 import { FormService, type FormItem } from '../../form/service/FormService.ts';
 import { requestApiDataSource, resolveApiSearchParams } from '../lib/api-proxy.ts';
 import {
@@ -200,9 +196,7 @@ export class ViewService {
       }
       const apiConfig = parseApiConfig(payload.apiConfig);
       const columns =
-        payload.columns === undefined || payload.columns === null
-          ? []
-          : normalizeApiColumns(payload.columns);
+        payload.columns === undefined || payload.columns === null ? [] : normalizeApiColumns(payload.columns);
       const searchItems =
         payload.searchItems === undefined || payload.searchItems === null
           ? []
@@ -271,7 +265,8 @@ export class ViewService {
     const view = await this.getActiveView(rawId);
     const currentSourceType = viewSourceTypeOf(view);
     const currentFormId = formIdOf(view);
-    const nextSourceType = 'sourceType' in payload ? parseViewSourceType(payload.sourceType, 'single') : currentSourceType;
+    const nextSourceType =
+      'sourceType' in payload ? parseViewSourceType(payload.sourceType, 'single') : currentSourceType;
 
     const changes: Partial<{
       name: string;
@@ -326,9 +321,7 @@ export class ViewService {
       if (touchesConfig) {
         if ('columns' in payload) {
           changes.columns =
-            payload.columns === undefined || payload.columns === null
-              ? []
-              : normalizeApiColumns(payload.columns);
+            payload.columns === undefined || payload.columns === null ? [] : normalizeApiColumns(payload.columns);
         } else if (sourceChanged) {
           changes.columns = normalizeApiColumns(readJsonArray(view.columns));
         }
@@ -499,9 +492,7 @@ export class ViewService {
         // 关联字段已隐藏或目标表单已删除：不参与 JOIN，对应组合列为 null
         continue;
       }
-      const fields = relation.targetForm.fields.filter(
-        (field) => targetNames.has(field.name) && !field.hidden,
-      );
+      const fields = relation.targetForm.fields.filter((field) => targetNames.has(field.name) && !field.hidden);
       if (fields.length > 0) {
         joins.push({ relationField: relation.relationField, targetMeta: relation.targetForm, fields });
       }

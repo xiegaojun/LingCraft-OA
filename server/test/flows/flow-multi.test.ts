@@ -2,12 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp } from '../helpers/database.ts';
-import {
-  approverDefinition,
-  flowFixtures,
-  resetFlowFixtures,
-  type FlowInstanceBody,
-} from './fixtures.ts';
+import { approverDefinition, flowFixtures, resetFlowFixtures, type FlowInstanceBody } from './fixtures.ts';
 
 interface DetailTaskBody {
   id: number;
@@ -66,7 +61,11 @@ describe('多人审批方式：或签 / 会签（Seam A）', () => {
       menuIds: [formMenu.id],
       buttonIds: [submitButton.id],
     });
-    const record = await fx.createRecord(form.id, { reason: '年假', days: 3 }, { token: applicant.token, menuId: formMenu.id });
+    const record = await fx.createRecord(
+      form.id,
+      { reason: '年假', days: 3 },
+      { token: applicant.token, menuId: formMenu.id },
+    );
     const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
     expect(submitted.status).toBe(200);
     const instance = submitted.body.data.instance as FlowInstanceBody;
@@ -157,7 +156,7 @@ describe('多人审批方式：或签 / 会签（Seam A）', () => {
     // 审批人一同意 → 仍在部门审批节点，审批人二仍有待办
     const first = await fx.approve(ctx.taskId1, { token: ctx.approver1Token, comment: '会签一' });
     expect(first.status).toBe(200);
-    expect((first.body.data.instance as FlowInstanceBody)).toMatchObject({
+    expect(first.body.data.instance as FlowInstanceBody).toMatchObject({
       status: 'running',
       currentNodeId: 'approve_1',
     });

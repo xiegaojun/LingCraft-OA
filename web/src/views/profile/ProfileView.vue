@@ -140,7 +140,12 @@ async function handleChangePassword(): Promise<void> {
             class="profile-alert"
             data-testid="profile-form-error"
           />
-          <el-form label-width="72px" class="profile-form" data-testid="profile-form" @submit.prevent="handleSaveProfile">
+          <el-form
+            label-width="72px"
+            class="profile-form"
+            data-testid="profile-form"
+            @submit.prevent="handleSaveProfile"
+          >
             <el-form-item label="账号">
               <span class="profile-readonly">{{ profile?.username ?? '' }}</span>
             </el-form-item>
@@ -156,10 +161,20 @@ async function handleChangePassword(): Promise<void> {
               />
             </el-form-item>
             <el-form-item label="手机">
-              <el-input v-model="profileForm.phone" placeholder="选填" maxlength="32" data-testid="profile-form-phone" />
+              <el-input
+                v-model="profileForm.phone"
+                placeholder="选填"
+                maxlength="32"
+                data-testid="profile-form-phone"
+              />
             </el-form-item>
             <el-form-item label="邮箱">
-              <el-input v-model="profileForm.email" placeholder="选填" maxlength="128" data-testid="profile-form-email" />
+              <el-input
+                v-model="profileForm.email"
+                placeholder="选填"
+                maxlength="128"
+                data-testid="profile-form-email"
+              />
             </el-form-item>
             <div class="profile-actions">
               <el-button

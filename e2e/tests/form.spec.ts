@@ -149,7 +149,20 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       await clickPaletteItem(designer, label);
     }
     const canvasText = await designer.locator('._fc-m').innerText();
-    for (const text of ['报销标题', '多行文本', '数字', '日期', '日期时间', '单选', '多选', '下拉单选', '下拉多选', '开关', '分组', '选项卡']) {
+    for (const text of [
+      '报销标题',
+      '多行文本',
+      '数字',
+      '日期',
+      '日期时间',
+      '单选',
+      '多选',
+      '下拉单选',
+      '下拉多选',
+      '开关',
+      '分组',
+      '选项卡',
+    ]) {
       expect(canvasText).toContain(text);
     }
 
@@ -168,7 +181,15 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       id: number;
       name: string;
       tableName: string;
-      fields: Array<{ name: string; label: string; type: string; required: boolean; defaultValue: unknown; placeholder: string; options: unknown[] }>;
+      fields: Array<{
+        name: string;
+        label: string;
+        type: string;
+        required: boolean;
+        defaultValue: unknown;
+        placeholder: string;
+        options: unknown[];
+      }>;
       layout: Array<{ type: string }>;
     }>;
     const savedForm = forms.find((form) => form.name === '报销申请单');
@@ -183,11 +204,20 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       placeholder: '请输入报销标题',
     });
     expect(savedForm!.fields.map((field) => field.type).sort()).toEqual(
-      ['checkbox', 'date', 'datetime', 'input', 'multiSelect', 'number', 'radio', 'select', 'switch', 'textarea'].sort(),
+      [
+        'checkbox',
+        'date',
+        'datetime',
+        'input',
+        'multiSelect',
+        'number',
+        'radio',
+        'select',
+        'switch',
+        'textarea',
+      ].sort(),
     );
-    expect(savedForm!.layout.map((node) => node.type)).toEqual(
-      expect.arrayContaining(['group', 'grid', 'tabs']),
-    );
+    expect(savedForm!.layout.map((node) => node.type)).toEqual(expect.arrayContaining(['group', 'grid', 'tabs']));
     await designWin.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);
 
@@ -206,13 +236,21 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await pickSelectOption(page, 'menu-form-target-form', '报销申请单');
     await page.getByTestId('menu-form-submit').click();
     await expect(page.getByTestId('menu-form')).toBeHidden();
-    const menuRow = menuWin.getByTestId('menu-table').locator('.el-table__body tbody tr').filter({ hasText: '报销申请' });
+    const menuRow = menuWin
+      .getByTestId('menu-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '报销申请' });
     await expect(menuRow).toHaveCount(1);
     await expect(menuRow).toContainText('表单');
     await expect(menuRow).toContainText('表单：报销申请单');
 
     // 自动生成默认按钮 menu:<menuId>:submit（提交审批）
-    const menus = (await apiGet(request, token, '/api/menus')) as Array<{ id: number; name: string; contentType: string; target: string | null }>;
+    const menus = (await apiGet(request, token, '/api/menus')) as Array<{
+      id: number;
+      name: string;
+      contentType: string;
+      target: string | null;
+    }>;
     const formMenu = menus.find((menu) => menu.name === '报销申请');
     expect(formMenu).toMatchObject({ contentType: 'form', target: String(savedForm!.id) });
     const buttons = (await apiGet(request, token, `/api/buttons?menuId=${formMenu!.id}`)) as Array<{
@@ -334,7 +372,9 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       `/api/forms/${savedForm!.id}/records/${recordId}`,
     )) as RecordItem;
     expect(updatedRecord.title).toBe('差旅费报销（已修改）');
-    expect((await apiGet(request, token, `/api/forms/${savedForm!.id}/records`)) as RecordPage).toMatchObject({ total: 1 });
+    expect((await apiGet(request, token, `/api/forms/${savedForm!.id}/records`)) as RecordPage).toMatchObject({
+      total: 1,
+    });
   });
 
   test('表单设计列表：table 展示、搜索、编辑（回填设计器）与删除（仅软删，不删除业务表）', async ({
@@ -501,11 +541,10 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       'note:input:true',
       'extra_note:input:false',
     ]);
-    const oldRecordAfter = (await apiGet(
-      request,
-      token,
-      `/api/forms/${form.id}/records/${oldRecord.id}`,
-    )) as Record<string, unknown>;
+    const oldRecordAfter = (await apiGet(request, token, `/api/forms/${form.id}/records/${oldRecord.id}`)) as Record<
+      string,
+      unknown
+    >;
     expect(oldRecordAfter).toMatchObject({
       title: '旧记录',
       amount: '120.0000',
@@ -546,11 +585,10 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     expect(newest).toMatchObject({ title: '新记录', amount: '88.8', note: null, extra_note: '补充内容' });
 
     // 旧记录的隐藏字段历史数据仍在
-    const oldRecordFinal = (await apiGet(
-      request,
-      token,
-      `/api/forms/${form.id}/records/${oldRecord.id}`,
-    )) as Record<string, unknown>;
+    const oldRecordFinal = (await apiGet(request, token, `/api/forms/${form.id}/records/${oldRecord.id}`)) as Record<
+      string,
+      unknown
+    >;
     expect(oldRecordFinal.note).toBe('旧备注');
   });
 });

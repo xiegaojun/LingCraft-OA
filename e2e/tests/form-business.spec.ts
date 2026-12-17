@@ -174,7 +174,10 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
     // 保存 → 后端校验并建表
     await designer.getByTestId('designer-save').click();
     await expect(designWin.getByTestId('form-table')).toBeVisible();
-    const savedRow = designWin.getByTestId('form-table').locator('.el-table__body tbody tr').filter({ hasText: '业务组件测试单' });
+    const savedRow = designWin
+      .getByTestId('form-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '业务组件测试单' });
     await expect(savedRow).toHaveCount(1);
     await expect(savedRow).toContainText('e2e_biz_form');
     await expect(savedRow).toContainText('5');

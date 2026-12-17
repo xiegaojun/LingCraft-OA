@@ -91,8 +91,14 @@ describe('自定义 API 数据源：后端代理转发（分页/搜索/请求头
               const page = Number(url.searchParams.get('p') ?? url.searchParams.get('page') ?? '1');
               const pageSize = Number(url.searchParams.get('ps') ?? url.searchParams.get('pageSize') ?? '20');
               const q = url.searchParams.get('q') ?? url.searchParams.get('keyword') ?? undefined;
-              const prices = url.searchParams.getAll('price').map(Number).filter((n) => Number.isFinite(n));
-              send(200, JSON.stringify(filterItems({ page, pageSize, q, prices: prices.length > 0 ? prices : undefined })));
+              const prices = url.searchParams
+                .getAll('price')
+                .map(Number)
+                .filter((n) => Number.isFinite(n));
+              send(
+                200,
+                JSON.stringify(filterItems({ page, pageSize, q, prices: prices.length > 0 ? prices : undefined })),
+              );
               return;
             }
             if (req.method === 'POST') {
@@ -105,14 +111,18 @@ describe('自定义 API 数据源：后端代理转发（分页/搜索/请求头
               }
               const page = Number(body.p ?? body.page ?? 1);
               const pageSize = Number(body.ps ?? body.pageSize ?? 20);
-              const q = typeof body.q === 'string' ? body.q : typeof body.keyword === 'string' ? body.keyword : undefined;
+              const q =
+                typeof body.q === 'string' ? body.q : typeof body.keyword === 'string' ? body.keyword : undefined;
               const rawPrice = body.price;
               const prices = Array.isArray(rawPrice)
                 ? rawPrice.map(Number).filter((n) => Number.isFinite(n))
                 : typeof rawPrice === 'number'
                   ? [rawPrice]
                   : [];
-              send(200, JSON.stringify(filterItems({ page, pageSize, q, prices: prices.length > 0 ? prices : undefined })));
+              send(
+                200,
+                JSON.stringify(filterItems({ page, pageSize, q, prices: prices.length > 0 ? prices : undefined })),
+              );
               return;
             }
             send(405, JSON.stringify({ message: 'method not allowed' }));
@@ -204,10 +214,7 @@ describe('自定义 API 数据源：后端代理转发（分页/搜索/请求头
     return (res.body.data as { id: number }).id;
   }
 
-  async function dataQuery(
-    viewId: number,
-    params: { page?: number; pageSize?: number; filters?: unknown } = {},
-  ) {
+  async function dataQuery(viewId: number, params: { page?: number; pageSize?: number; filters?: unknown } = {}) {
     const search = new URLSearchParams();
     if (params.page !== undefined) search.set('page', String(params.page));
     if (params.pageSize !== undefined) search.set('pageSize', String(params.pageSize));

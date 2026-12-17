@@ -320,7 +320,9 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
     expect((reopened.body.data as DashboardItemBody).charts).toEqual(updated.charts);
 
     // 仅改名：图表配置保持不变
-    const renameRes = await withAuth(app.httpRequest().put(`/api/dashboards/${second.id}`)).send({ name: '客户看板（改）' });
+    const renameRes = await withAuth(app.httpRequest().put(`/api/dashboards/${second.id}`)).send({
+      name: '客户看板（改）',
+    });
     expect(renameRes.status).toBe(200);
     expect(renameRes.body.data).toMatchObject({ id: second.id, name: '客户看板（改）', charts: [] });
 
@@ -341,7 +343,9 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
     expect(deleteRes.status).toBe(200);
     expect((await listDashboards()).map((item) => item.id)).toEqual([second.id]);
     expect((await getDashboard(created.id)).status).toBe(404);
-    expect((await withAuth(app.httpRequest().put(`/api/dashboards/${created.id}`)).send({ name: 'x' })).status).toBe(404);
+    expect((await withAuth(app.httpRequest().put(`/api/dashboards/${created.id}`)).send({ name: 'x' })).status).toBe(
+      404,
+    );
     expect((await withAuth(app.httpRequest().delete(`/api/dashboards/${created.id}`))).status).toBe(404);
   });
 
@@ -384,7 +388,10 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
         payload: { name: '看板', charts: [{ ...baseChart, layout: { x: 0, y: 0, w: 2.5, h: 2 } }] },
         message: '第 1 个图表布局不合法',
       },
-      { payload: { name: '看板', charts: [{ type: 'metric', metric: { agg: 'count' } }] }, message: '请选择图表数据源表单' },
+      {
+        payload: { name: '看板', charts: [{ type: 'metric', metric: { agg: 'count' } }] },
+        message: '请选择图表数据源表单',
+      },
       {
         payload: { name: '看板', charts: [{ ...baseChart, formId: 999999 }] },
         message: '图表数据源表单不存在',
@@ -423,11 +430,17 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
         message: '请选择指标统计方式',
       },
       {
-        payload: { name: '看板', charts: [{ type: 'metric', formId: form.id, metric: { agg: 'median', field: 'amount' } }] },
+        payload: {
+          name: '看板',
+          charts: [{ type: 'metric', formId: form.id, metric: { agg: 'median', field: 'amount' } }],
+        },
         message: '不支持的指标统计方式「median」',
       },
       {
-        payload: { name: '看板', charts: [{ type: 'metric', formId: form.id, metric: { agg: 'count', field: 'amount' } }] },
+        payload: {
+          name: '看板',
+          charts: [{ type: 'metric', formId: form.id, metric: { agg: 'count', field: 'amount' } }],
+        },
         message: '「计数」指标不能指定字段',
       },
       {
@@ -435,19 +448,31 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
         message: '请选择指标字段',
       },
       {
-        payload: { name: '看板', charts: [{ type: 'metric', formId: form.id, metric: { agg: 'sum', field: 'ghost' } }] },
+        payload: {
+          name: '看板',
+          charts: [{ type: 'metric', formId: form.id, metric: { agg: 'sum', field: 'ghost' } }],
+        },
         message: '指标字段「ghost」不存在',
       },
       {
-        payload: { name: '看板', charts: [{ type: 'metric', formId: form.id, metric: { agg: 'sum', field: 'title' } }] },
+        payload: {
+          name: '看板',
+          charts: [{ type: 'metric', formId: form.id, metric: { agg: 'sum', field: 'title' } }],
+        },
         message: '字段「标题」不是数值字段，不支持聚合「求和」',
       },
       {
-        payload: { name: '看板', charts: [{ type: 'metric', formId: form.id, metric: { agg: 'avg', field: 'status' } }] },
+        payload: {
+          name: '看板',
+          charts: [{ type: 'metric', formId: form.id, metric: { agg: 'avg', field: 'status' } }],
+        },
         message: '字段「状态」不是数值字段，不支持聚合「平均值」',
       },
       {
-        payload: { name: '看板', charts: [{ type: 'metric', formId: form.id, metric: { agg: 'max', field: 'secret_amount' } }] },
+        payload: {
+          name: '看板',
+          charts: [{ type: 'metric', formId: form.id, metric: { agg: 'max', field: 'secret_amount' } }],
+        },
         message: '指标字段「机密金额」已隐藏',
       },
       {
@@ -455,19 +480,31 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
         message: '筛选条件格式错误',
       },
       {
-        payload: { name: '看板', charts: [{ ...baseChart, filters: [{ field: 'ghost', operator: 'eq', value: 'a' }] }] },
+        payload: {
+          name: '看板',
+          charts: [{ ...baseChart, filters: [{ field: 'ghost', operator: 'eq', value: 'a' }] }],
+        },
         message: '不支持的筛选字段「ghost」',
       },
       {
-        payload: { name: '看板', charts: [{ ...baseChart, filters: [{ field: 'secret', operator: 'eq', value: 'a' }] }] },
+        payload: {
+          name: '看板',
+          charts: [{ ...baseChart, filters: [{ field: 'secret', operator: 'eq', value: 'a' }] }],
+        },
         message: '筛选字段「机密」已隐藏',
       },
       {
-        payload: { name: '看板', charts: [{ ...baseChart, filters: [{ field: 'title', operator: 'like', value: 'a' }] }] },
+        payload: {
+          name: '看板',
+          charts: [{ ...baseChart, filters: [{ field: 'title', operator: 'like', value: 'a' }] }],
+        },
         message: '不支持的筛选运算符「like」',
       },
       {
-        payload: { name: '看板', charts: [{ ...baseChart, filters: [{ field: 'amount', operator: 'contains', value: '1' }] }] },
+        payload: {
+          name: '看板',
+          charts: [{ ...baseChart, filters: [{ field: 'amount', operator: 'contains', value: '1' }] }],
+        },
         message: '字段「金额」不支持运算符「contains」',
       },
       {
@@ -584,7 +621,9 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
 
     // 业务表与记录仍然完好
     const tableName = `lc_form_${form.id}`;
-    const rows = await queryRows<{ total: number }>(`SELECT COUNT(*) AS total FROM \`${tableName}\` WHERE is_deleted = 0`);
+    const rows = await queryRows<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM \`${tableName}\` WHERE is_deleted = 0`,
+    );
     expect(Number(rows[0].total)).toBe(1);
   });
 
@@ -598,13 +637,21 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
     const nobodyRole = await createRole('nobody-role', { menuIds: [] });
     await createUser('nobody', [nobodyRole.id]);
     const nobodyToken = (await loginAs(app, 'nobody', 'nobody-pass')).token;
-    const deniedChecks: Array<{ method: 'get' | 'post' | 'put' | 'delete'; url: string; body?: Record<string, unknown> }> = [
+    const deniedChecks: Array<{
+      method: 'get' | 'post' | 'put' | 'delete';
+      url: string;
+      body?: Record<string, unknown>;
+    }> = [
       { method: 'get', url: '/api/dashboards' },
       { method: 'get', url: '/api/dashboards/options' },
       { method: 'get', url: `/api/dashboards/${dashboard.id}` },
       { method: 'get', url: `/api/dashboards/${dashboard.id}/data` },
       { method: 'post', url: '/api/dashboards', body: { name: 'x', charts: [] } },
-      { method: 'post', url: '/api/dashboards/preview', body: { type: 'metric', formId: form.id, metric: { agg: 'count' } } },
+      {
+        method: 'post',
+        url: '/api/dashboards/preview',
+        body: { type: 'metric', formId: form.id, metric: { agg: 'count' } },
+      },
       { method: 'put', url: `/api/dashboards/${dashboard.id}`, body: { name: 'x' } },
       { method: 'delete', url: `/api/dashboards/${dashboard.id}` },
     ];
@@ -643,7 +690,10 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
     const detail = await getDashboard(designerDashboard.id, designerToken);
     expect(detail.status).toBe(200);
     expect(detail.body.data).toMatchObject({ name: '设计器看板' });
-    const updated = await withAuth(app.httpRequest().put(`/api/dashboards/${designerDashboard.id}`), designerToken).send({
+    const updated = await withAuth(
+      app.httpRequest().put(`/api/dashboards/${designerDashboard.id}`),
+      designerToken,
+    ).send({
       name: '设计器看板（改）',
     });
     expect(updated.status).toBe(200);

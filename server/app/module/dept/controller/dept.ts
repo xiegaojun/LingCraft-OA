@@ -1,4 +1,13 @@
-import { HTTPBody, HTTPContext, HTTPController, HTTPMethod, HTTPMethodEnum, HTTPParam, Inject, type Context } from 'egg';
+import {
+  HTTPBody,
+  HTTPContext,
+  HTTPController,
+  HTTPMethod,
+  HTTPMethodEnum,
+  HTTPParam,
+  Inject,
+  type Context,
+} from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { DeptService, type DeptItem, type DeptTreeNode, type DeptUserOption } from '../service/DeptService.ts';

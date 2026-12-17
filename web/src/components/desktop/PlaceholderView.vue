@@ -14,7 +14,9 @@ const count = ref(0);
   <div class="menu-placeholder" data-testid="window-placeholder" :data-menu-code="props.menu.code ?? ''">
     <h2 class="menu-placeholder-title">{{ props.menu.name }}</h2>
     <p class="menu-placeholder-desc">「{{ props.menu.name }}」模块将在后续版本开放，当前为占位页面。</p>
-    <p class="menu-placeholder-meta">菜单标识：{{ props.menu.code ?? props.menu.id }} · 内容类型：{{ props.menu.contentType }}</p>
+    <p class="menu-placeholder-meta">
+      菜单标识：{{ props.menu.code ?? props.menu.id }} · 内容类型：{{ props.menu.contentType }}
+    </p>
     <div class="menu-placeholder-actions">
       <span data-testid="placeholder-count">临时数据：{{ count }}</span>
       <el-button size="small" data-testid="placeholder-increment" @click="count += 1">+1</el-button>

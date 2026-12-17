@@ -112,10 +112,7 @@ describe('组合多个表单（join）视图数据查询：LEFT JOIN、关联字
     return (res.body.data as { id: number }).id;
   }
 
-  async function dataQuery(
-    viewId: number,
-    params: { page?: number; pageSize?: number; filters?: unknown } = {},
-  ) {
+  async function dataQuery(viewId: number, params: { page?: number; pageSize?: number; filters?: unknown } = {}) {
     const search = new URLSearchParams();
     if (params.page !== undefined) search.set('page', String(params.page));
     if (params.pageSize !== undefined) search.set('pageSize', String(params.pageSize));
@@ -291,7 +288,11 @@ describe('组合多个表单（join）视图数据查询：LEFT JOIN、关联字
 
     // 被关联文本字段：contains / eq / ne
     expect(
-      idsOf(await queryOk(viewId, { filters: [{ field: 'customer.customer_name', operator: 'contains', value: '客户甲' }] })),
+      idsOf(
+        await queryOk(viewId, {
+          filters: [{ field: 'customer.customer_name', operator: 'contains', value: '客户甲' }],
+        }),
+      ),
     ).toEqual([ids.o1]);
     expect(
       idsOf(await queryOk(viewId, { filters: [{ field: 'customer.customer_name', operator: 'eq', value: '客户乙' }] })),
@@ -394,8 +395,14 @@ describe('组合多个表单（join）视图数据查询：LEFT JOIN、关联字
     const cases: Array<{ filters: unknown; message: string }> = [
       { filters: [{ field: 'ghost.x', operator: 'eq', value: 'a' }], message: '不支持的筛选字段「ghost.x」' },
       { filters: [{ field: 'title.x', operator: 'eq', value: 'a' }], message: '不支持的筛选字段「title.x」' },
-      { filters: [{ field: 'customer.nope', operator: 'eq', value: 'a' }], message: '不支持的筛选字段「customer.nope」' },
-      { filters: [{ field: 'customer.remark', operator: 'eq', value: 'a' }], message: '不支持的筛选字段「customer.remark」' },
+      {
+        filters: [{ field: 'customer.nope', operator: 'eq', value: 'a' }],
+        message: '不支持的筛选字段「customer.nope」',
+      },
+      {
+        filters: [{ field: 'customer.remark', operator: 'eq', value: 'a' }],
+        message: '不支持的筛选字段「customer.remark」',
+      },
       {
         filters: [{ field: 'customer.credit', operator: 'contains', value: '5' }],
         message: '字段「客户 / 授信额度」不支持运算符「contains」',

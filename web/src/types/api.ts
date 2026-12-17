@@ -354,9 +354,7 @@ export interface ViewOption {
 export type FlowNodeType = 'start' | 'approval' | 'cc' | 'condition' | 'end';
 
 /** 抄送人配置（可辨识联合）：指定成员（user）/ 指定角色（role，该角色下所有启用用户） */
-export type CcConfig =
-  | { type: 'user'; userIds: number[] }
-  | { type: 'role'; roleIds: number[] };
+export type CcConfig = { type: 'user'; userIds: number[] } | { type: 'role'; roleIds: number[] };
 
 /**
  * 审批人配置（可辨识联合）：指定成员（user）/ 指定角色（role，该角色下所有启用用户）/

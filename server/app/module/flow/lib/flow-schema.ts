@@ -64,9 +64,7 @@ export interface FlowStartNode extends FlowNodeBase {
 }
 
 /** 抄送人配置（可辨识联合：指定成员 / 指定角色） */
-export type CcConfig =
-  | { type: 'user'; userIds: number[] }
-  | { type: 'role'; roleIds: number[] };
+export type CcConfig = { type: 'user'; userIds: number[] } | { type: 'role'; roleIds: number[] };
 
 /** 抄送节点：流程到达时为抄送人（角色按启用用户解析）生成抄送记录并自动继续流转（不阻塞） */
 export interface FlowCcNode extends FlowNodeBase {

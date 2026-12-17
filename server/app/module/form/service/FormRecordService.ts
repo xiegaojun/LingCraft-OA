@@ -329,8 +329,7 @@ export class FormRecordService {
     ];
     const values = [...placeholders, '?', 'NOW()', '?', 'NOW()', '0', "'none'", 'NULL'];
     const sql =
-      `INSERT INTO ${quoteIdentifier(meta.tableName)} (${columns.join(', ')}) ` +
-      `VALUES (${values.join(', ')})`;
+      `INSERT INTO ${quoteIdentifier(meta.tableName)} (${columns.join(', ')}) ` + `VALUES (${values.join(', ')})`;
     const result = await this.query(sql, [...params, userId, userId]);
     const insertId = Number(result.insertId);
     if (!Number.isInteger(insertId) || insertId <= 0) {
@@ -493,7 +492,10 @@ export class FormRecordService {
   private async lookupNameMap(table: 'sys_user' | 'sys_dept', ids: Set<number>): Promise<Map<number, string>> {
     const list = [...ids];
     const placeholders = list.map(() => '?').join(', ');
-    const result = await this.query(`SELECT id, name FROM ${quoteIdentifier(table)} WHERE id IN (${placeholders})`, list);
+    const result = await this.query(
+      `SELECT id, name FROM ${quoteIdentifier(table)} WHERE id IN (${placeholders})`,
+      list,
+    );
     const map = new Map<number, string>();
     for (const row of this.expectRows(result)) {
       map.set(Number(row.id), String(row.name));

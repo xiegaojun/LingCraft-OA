@@ -333,7 +333,10 @@ describe('表单记录：业务记录 CRUD、系统列、校验、分页与软�
         { payload: { applicant: '张三', title: null }, message: '字段「标题」为必填项' },
         { payload: { applicant: '张三', amount: 'abc' }, message: '字段「金额」必须是数字' },
         { payload: { applicant: '张三', amount: '12abc' }, message: '字段「金额」必须是数字' },
-        { payload: { applicant: '张三', amount: 1e15 }, message: '字段「金额」超出数字范围（最多 14 位整数、4 位小数）' },
+        {
+          payload: { applicant: '张三', amount: 1e15 },
+          message: '字段「金额」超出数字范围（最多 14 位整数、4 位小数）',
+        },
         {
           payload: { applicant: '张三', apply_date: '2026/12/01' },
           message: '字段「申请日期」日期格式不正确，应为 YYYY-MM-DD',
@@ -390,7 +393,12 @@ describe('表单记录：业务记录 CRUD、系统列、校验、分页与软�
       const created = (await createRecord({ applicant: '张三', title: '原标题', level: 'normal' })).body
         .data as RecordBody;
 
-      const res = await updateRecord(created.id, { title: '新标题', amount: 99.5, channels: ['online'], approved: true });
+      const res = await updateRecord(created.id, {
+        title: '新标题',
+        amount: 99.5,
+        channels: ['online'],
+        approved: true,
+      });
       expect(res.status).toBe(200);
       const updated = res.body.data as RecordBody;
       expect(updated).toMatchObject({
@@ -468,7 +476,15 @@ describe('表单记录：业务记录 CRUD、系统列、校验、分页与软�
       expect(beyond.total).toBe(5);
 
       // 非法分页参数
-      for (const query of ['?page=0', '?page=-1', '?page=abc', '?page=1.5', '?pageSize=0', '?pageSize=101', '?pageSize=abc']) {
+      for (const query of [
+        '?page=0',
+        '?page=-1',
+        '?page=abc',
+        '?page=1.5',
+        '?pageSize=0',
+        '?pageSize=101',
+        '?pageSize=abc',
+      ]) {
         const res = await withAuth(app.httpRequest().get(`/api/forms/${formId}/records${query}`));
         expect(res.status, query).toBe(400);
         expect(res.body.message, query).toBe('分页参数不合法');

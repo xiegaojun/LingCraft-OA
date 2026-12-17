@@ -77,7 +77,10 @@ interface ButtonGroup {
 }
 
 const buttonGroups = computed<ButtonGroup[]>(() => {
-  const source = buttonFilterMenuId.value === '' ? buttons.value : buttons.value.filter((b) => b.menuId === buttonFilterMenuId.value);
+  const source =
+    buttonFilterMenuId.value === ''
+      ? buttons.value
+      : buttons.value.filter((b) => b.menuId === buttonFilterMenuId.value);
   const groups: ButtonGroup[] = [];
   for (const menu of menus.value) {
     const groupButtons = source.filter((button) => button.menuId === menu.id);
@@ -270,12 +273,7 @@ async function handleDelete(role: RoleItem): Promise<void> {
           <el-input v-model="form.name" placeholder="请输入角色名称" maxlength="64" data-testid="role-form-name" />
         </el-form-item>
         <el-form-item label="备注">
-          <el-input
-            v-model="form.remark"
-            placeholder="选填"
-            maxlength="255"
-            data-testid="role-form-remark"
-          />
+          <el-input v-model="form.remark" placeholder="选填" maxlength="255" data-testid="role-form-remark" />
         </el-form-item>
         <el-form-item label="菜单权限">
           <div class="grant-section" data-testid="role-menu-options">

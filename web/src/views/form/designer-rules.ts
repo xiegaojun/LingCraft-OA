@@ -80,10 +80,7 @@ const multiSelectDragRule = {
     };
   },
   props(_rule: unknown, { t }: { t: (name: string) => string }) {
-    return [
-      designerStatic.makeOptionsRule(t, 'options'),
-      { type: 'input', field: 'placeholder', title: '占位提示' },
-    ];
+    return [designerStatic.makeOptionsRule(t, 'options'), { type: 'input', field: 'placeholder', title: '占位提示' }];
   },
 };
 
@@ -270,8 +267,10 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
   },
 ];
 
-const zhCn = ((zhCnLocaleModule as { default?: Record<string, unknown> }).default ??
-  zhCnLocaleModule) as Record<string, unknown>;
+const zhCn = ((zhCnLocaleModule as { default?: Record<string, unknown> }).default ?? zhCnLocaleModule) as Record<
+  string,
+  unknown
+>;
 const zhCnCom = (zhCn.com ?? {}) as Record<string, Record<string, unknown>>;
 const zhCnMenu = (zhCn.menu ?? {}) as Record<string, unknown>;
 

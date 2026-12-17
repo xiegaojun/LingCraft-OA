@@ -153,7 +153,11 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
 
       const myMenus = await listMyMenus();
       expect(myMenus.map((menu) => menu.name)).toEqual(menus.map((menu) => menu.name));
-      expect(myMenus[1]).toMatchObject({ id: created.id, contentType: 'external', target: 'https://example.com/orders' });
+      expect(myMenus[1]).toMatchObject({
+        id: created.id,
+        contentType: 'external',
+        target: 'https://example.com/orders',
+      });
     });
 
     test('新建菜单校验：名称/图标/排序必填，外链目标必须是合法的 http(s) URL', async () => {
@@ -280,7 +284,10 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(changeType.status).toBe(400);
       expect(changeType.body.message).toBe('内置菜单不可修改内容类型');
 
-      const changeTypeWithTarget = await updateMenu(builtin.id, { contentType: 'external', target: 'https://example.com' });
+      const changeTypeWithTarget = await updateMenu(builtin.id, {
+        contentType: 'external',
+        target: 'https://example.com',
+      });
       expect(changeTypeWithTarget.status).toBe(400);
       expect(changeTypeWithTarget.body.message).toBe('内置菜单不可修改内容类型');
 

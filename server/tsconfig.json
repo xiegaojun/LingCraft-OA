@@ -6,10 +6,5 @@
     "moduleResolution": "NodeNext",
     "declaration": false
   },
-  "exclude": [
-    "node_modules",
-    "logs",
-    "run",
-    ".egg"
-  ]
+  "exclude": ["node_modules", "logs", "run", ".egg"]
 }

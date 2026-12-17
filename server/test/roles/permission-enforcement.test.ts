@@ -82,9 +82,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     adminId = login.body.data.user.id;
     const res = await app.httpRequest().get('/api/menus').set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(200);
-    menuIdByCode = Object.fromEntries(
-      (res.body.data as MenuItemBody[]).map((menu) => [menu.code ?? '', menu.id]),
-    );
+    menuIdByCode = Object.fromEntries((res.body.data as MenuItemBody[]).map((menu) => [menu.code ?? '', menu.id]));
   });
 
   afterAll(async () => {
@@ -238,7 +236,10 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     });
     expect(noHeaderCreate.status).toBe(403);
     expect(noHeaderCreate.body.message).toContain('X-Menu-Id');
-    const noHeaderUpdate = await withAuth(app.httpRequest().put(`/api/forms/${formId}/records/${recordId}`), token).send({
+    const noHeaderUpdate = await withAuth(
+      app.httpRequest().put(`/api/forms/${formId}/records/${recordId}`),
+      token,
+    ).send({
       title: '差旅报销（改）',
     });
     expect(noHeaderUpdate.status).toBe(403);
@@ -264,10 +265,10 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
       .set('X-Menu-Id', String(formMenuId))
       .send({ title: '越权修改' });
     expect(deniedUpdate.status).toBe(403);
-    const deniedDelete = await withAuth(app.httpRequest().delete(`/api/forms/${formId}/records/${recordId}`), token).set(
-      'X-Menu-Id',
-      String(formMenuId),
-    );
+    const deniedDelete = await withAuth(
+      app.httpRequest().delete(`/api/forms/${formId}/records/${recordId}`),
+      token,
+    ).set('X-Menu-Id', String(formMenuId));
     expect(deniedDelete.status).toBe(403);
     // 记录未被删除/修改
     const detailAfterDenied = await withAuth(app.httpRequest().get(`/api/forms/${formId}/records/${recordId}`), token);
@@ -456,10 +457,10 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
       .set('X-Menu-Id', String(formMenu.id))
       .send({ title: '出差报销（改）' });
     expect(recordUpdate.status).toBe(200);
-    const recordDelete = await withAuth(app.httpRequest().delete(`/api/forms/${formId}/records/${recordId}`), runner.token).set(
-      'X-Menu-Id',
-      String(formMenu.id),
-    );
+    const recordDelete = await withAuth(
+      app.httpRequest().delete(`/api/forms/${formId}/records/${recordId}`),
+      runner.token,
+    ).set('X-Menu-Id', String(formMenu.id));
     expect(recordDelete.status).toBe(200);
     // 缺少 X-Menu-Id 的写操作 403
     const recordNoHeader = await withAuth(app.httpRequest().post(`/api/forms/${formId}/records`), runner.token).send({

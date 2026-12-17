@@ -172,7 +172,11 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
 
   test('流程定义增删改查：绑定表单、列表搜索、详情、更新、软删', async () => {
     const form = await createForm();
-    const created = await createFlow({ name: '请假审批', formId: form.id, definition: linearDefinition([approverId, approverId]) });
+    const created = await createFlow({
+      name: '请假审批',
+      formId: form.id,
+      definition: linearDefinition([approverId, approverId]),
+    });
     expect(created.status).toBe(200);
     const flow = created.body.data as FlowItemBody;
     expect(flow).toMatchObject({ name: '请假审批', formId: form.id, formName: '请假单' });
@@ -293,7 +297,11 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
 
     const deletedForm = await createForm('已删表单');
     await withAuth(app.httpRequest().delete(`/api/forms/${deletedForm.id}`));
-    const useDeletedForm = await createFlow({ name: '流程', formId: deletedForm.id, definition: linearDefinition([approverId]) });
+    const useDeletedForm = await createFlow({
+      name: '流程',
+      formId: deletedForm.id,
+      definition: linearDefinition([approverId]),
+    });
     expect(useDeletedForm.status).toBe(400);
     expect(useDeletedForm.body.message).toContain('绑定表单不存在');
 
@@ -301,7 +309,11 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     expect(noDefinition.status).toBe(400);
     expect(noDefinition.body.message).toContain('流程定义格式错误');
 
-    const badNodes = await createFlow({ name: '流程', formId: form.id, definition: { version: 1, nodes: 'x', edges: [] } });
+    const badNodes = await createFlow({
+      name: '流程',
+      formId: form.id,
+      definition: { version: 1, nodes: 'x', edges: [] },
+    });
     expect(badNodes.status).toBe(400);
     expect(badNodes.body.message).toContain('流程定义格式错误');
 

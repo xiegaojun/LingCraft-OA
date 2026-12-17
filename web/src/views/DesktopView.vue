@@ -114,11 +114,7 @@ async function handleLogout(): Promise<void> {
           @dblclick="onIconOpen(menu.id)"
           @keydown.enter.prevent="onIconOpen(menu.id)"
         >
-          <span
-            class="desktop-icon-glyph"
-            :class="`tile-${index % 6}`"
-            aria-hidden="true"
-          >{{ menu.icon }}</span>
+          <span class="desktop-icon-glyph" :class="`tile-${index % 6}`" aria-hidden="true">{{ menu.icon }}</span>
           <span class="desktop-icon-label" data-testid="desktop-icon-label">{{ menu.name }}</span>
           <span class="desktop-icon-dot" aria-hidden="true" />
         </button>
@@ -133,11 +129,6 @@ async function handleLogout(): Promise<void> {
 
     <DesktopTaskbar @logout="handleLogout" />
 
-    <DesktopContextMenu
-      v-if="contextMenu"
-      :x="contextMenu.x"
-      :y="contextMenu.y"
-      @close="closeContextMenu"
-    />
+    <DesktopContextMenu v-if="contextMenu" :x="contextMenu.x" :y="contextMenu.y" @close="closeContextMenu" />
   </div>
 </template>

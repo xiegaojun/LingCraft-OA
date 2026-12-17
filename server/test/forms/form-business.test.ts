@@ -373,7 +373,8 @@ describe('表单业务组件：设计器元数据与建表（Seam A）', () => {
           { name: 'reviewer', label: '审核人', type: 'userSelect' },
         ],
       });
-      const optional = (await createRecord(optionalForm.id, { title: '单据', reviewer: alice.id })).body.data as RecordBody;
+      const optional = (await createRecord(optionalForm.id, { title: '单据', reviewer: alice.id })).body
+        .data as RecordBody;
       expect(optional).toMatchObject({ reviewer: alice.id, reviewerName: '爱丽丝' });
       const cleared = await updateRecord(optionalForm.id, optional.id, { reviewer: null });
       expect(cleared.status).toBe(200);
@@ -704,7 +705,10 @@ describe('表单业务组件：设计器元数据与建表（Seam A）', () => {
         serials.push(String((res.body.data as RecordBody).serial_no));
       }
       expect(new Set(serials).size).toBe(parallelCount);
-      const expected = Array.from({ length: parallelCount }, (_, index) => `PB${today}${String(index + 1).padStart(4, '0')}`);
+      const expected = Array.from(
+        { length: parallelCount },
+        (_, index) => `PB${today}${String(index + 1).padStart(4, '0')}`,
+      );
       expect([...serials].sort()).toEqual([...expected].sort());
 
       // 软删一条记录后继续新增：序号继续递增，不复用已删除的编号
@@ -744,7 +748,10 @@ describe('表单业务组件：设计器元数据与建表（Seam A）', () => {
       await createUserOk({ username: 'disabled1', name: '停用乙', password: '123456', status: 'disabled' });
       const plainToken = await loginPlainUser();
 
-      const res = await withAuth(app.httpRequest().get('/api/form-options/users')).set('Authorization', `Bearer ${plainToken}`);
+      const res = await withAuth(app.httpRequest().get('/api/form-options/users')).set(
+        'Authorization',
+        `Bearer ${plainToken}`,
+      );
       expect(res.status).toBe(200);
       expect(res.body.code).toBe(0);
       const users = res.body.data.users as Array<{ id: number; name: string }>;
@@ -805,9 +812,16 @@ describe('表单业务组件：设计器元数据与建表（Seam A）', () => {
       await createDeptOk({ name: '前端组', parentId: rd.id, sort: 1 });
       const plainToken = await loginPlainUser();
 
-      const res = await withAuth(app.httpRequest().get('/api/form-options/depts')).set('Authorization', `Bearer ${plainToken}`);
+      const res = await withAuth(app.httpRequest().get('/api/form-options/depts')).set(
+        'Authorization',
+        `Bearer ${plainToken}`,
+      );
       expect(res.status).toBe(200);
-      const tree = res.body.data.depts as Array<{ id: number; name: string; children: Array<{ name: string; children: Array<{ name: string }> }> }>;
+      const tree = res.body.data.depts as Array<{
+        id: number;
+        name: string;
+        children: Array<{ name: string; children: Array<{ name: string }> }>;
+      }>;
       const root = tree.find((dept) => dept.name === '总部');
       expect(root).toBeTruthy();
       const rdNode = root!.children.find((dept) => dept.name === '研发部');
@@ -830,7 +844,10 @@ describe('表单业务组件：设计器元数据与建表（Seam A）', () => {
       expect(removedRes.status).toBe(200);
       const plainToken = await loginPlainUser();
 
-      const res = await withAuth(app.httpRequest().get(`/api/form-options/records/${target.id}`)).set('Authorization', `Bearer ${plainToken}`);
+      const res = await withAuth(app.httpRequest().get(`/api/form-options/records/${target.id}`)).set(
+        'Authorization',
+        `Bearer ${plainToken}`,
+      );
       expect(res.status).toBe(200);
       const records = res.body.data.records as Array<{ id: number; title: string }>;
       expect(records).toEqual(

@@ -312,7 +312,10 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
       { method: 'put' as const, url: `/api/views/${view.id}` },
       { method: 'delete' as const, url: `/api/views/${view.id}` },
     ]) {
-      const res = await withAuth(app.httpRequest()[check.method](check.url), token).send({ name: 'x', formId: form.id });
+      const res = await withAuth(app.httpRequest()[check.method](check.url), token).send({
+        name: 'x',
+        formId: form.id,
+      });
       expect(res.status, `${check.method.toUpperCase()} ${check.url}`).toBe(403);
     }
   });
@@ -373,7 +376,10 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     expect(noHeaderCreate.status).toBe(403);
     expect(noHeaderCreate.body.code).toBe(403);
     expect(noHeaderCreate.body.message).toContain('X-Menu-Id');
-    const noHeaderUpdate = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${recordId}`), token).send({
+    const noHeaderUpdate = await withAuth(
+      app.httpRequest().put(`/api/forms/${form.id}/records/${recordId}`),
+      token,
+    ).send({
       title: '缺少请求头',
     });
     expect(noHeaderUpdate.status).toBe(403);
@@ -398,10 +404,10 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
       .send({ title: '越权修改' });
     expect(deniedUpdate.status).toBe(403);
     expect(deniedUpdate.body.message).toContain(`缺少按钮权限「menu:${menu.id}:edit」`);
-    const deniedDelete = await withAuth(app.httpRequest().delete(`/api/forms/${form.id}/records/${recordId}`), token).set(
-      'X-Menu-Id',
-      String(menu.id),
-    );
+    const deniedDelete = await withAuth(
+      app.httpRequest().delete(`/api/forms/${form.id}/records/${recordId}`),
+      token,
+    ).set('X-Menu-Id', String(menu.id));
     expect(deniedDelete.status).toBe(403);
     expect(deniedDelete.body.message).toContain(`缺少按钮权限「menu:${menu.id}:delete」`);
     // 记录未被删除/修改
@@ -425,10 +431,19 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     expect(created.status).toBe(200);
     const newRecordId = (created.body.data as { id: number }).id;
     expect(
-      (await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${newRecordId}`), token).set('X-Menu-Id', String(menu.id)).send({ title: '改' })).status,
+      (
+        await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${newRecordId}`), token)
+          .set('X-Menu-Id', String(menu.id))
+          .send({ title: '改' })
+      ).status,
     ).toBe(403);
     expect(
-      (await withAuth(app.httpRequest().delete(`/api/forms/${form.id}/records/${newRecordId}`), token).set('X-Menu-Id', String(menu.id))).status,
+      (
+        await withAuth(app.httpRequest().delete(`/api/forms/${form.id}/records/${newRecordId}`), token).set(
+          'X-Menu-Id',
+          String(menu.id),
+        )
+      ).status,
     ).toBe(403);
 
     // 5) 授予 add + edit：带 X-Menu-Id 编辑成功；删除仍 403
@@ -439,7 +454,12 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     expect(updated.status).toBe(200);
     expect(updated.body.data).toMatchObject({ title: '按钮编辑' });
     expect(
-      (await withAuth(app.httpRequest().delete(`/api/forms/${form.id}/records/${newRecordId}`), token).set('X-Menu-Id', String(menu.id))).status,
+      (
+        await withAuth(app.httpRequest().delete(`/api/forms/${form.id}/records/${newRecordId}`), token).set(
+          'X-Menu-Id',
+          String(menu.id),
+        )
+      ).status,
     ).toBe(403);
 
     // 6) 授予 add + edit + delete：带 X-Menu-Id 删除成功（软删，列表排除、详情 404）
@@ -453,9 +473,9 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
       String(menu.id),
     );
     expect(deleted.status).toBe(200);
-    expect(
-      (await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records/${newRecordId}`), token)).status,
-    ).toBe(404);
+    expect((await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records/${newRecordId}`), token)).status).toBe(
+      404,
+    );
     const dataAfterDelete = await withAuth(app.httpRequest().get(`/api/views/${view.id}/data`), token);
     expect(dataAfterDelete.body.data.total).toBe(1);
     expect((dataAfterDelete.body.data as { list: Array<{ id: number }> }).list[0].id).toBe(recordId);
@@ -467,7 +487,10 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     });
     await createUser('button-only', [buttonOnlyRole.id]);
     const buttonOnlyToken = (await loginAs(app, 'button-only', 'button-only-pass')).token;
-    const buttonOnlyWithoutHeader = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`), buttonOnlyToken).send({
+    const buttonOnlyWithoutHeader = await withAuth(
+      app.httpRequest().post(`/api/forms/${form.id}/records`),
+      buttonOnlyToken,
+    ).send({
       title: '仅登录',
     });
     expect(buttonOnlyWithoutHeader.status).toBe(403);
@@ -507,7 +530,10 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
       .send({ title: '表单入口新增' });
     expect(formCreated.status).toBe(200);
     const formRecordId = (formCreated.body.data as { id: number }).id;
-    const formUpdated = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${formRecordId}`), formRunnerToken)
+    const formUpdated = await withAuth(
+      app.httpRequest().put(`/api/forms/${form.id}/records/${formRecordId}`),
+      formRunnerToken,
+    )
       .set('X-Menu-Id', String(formMenu.id))
       .send({ title: '表单入口编辑' });
     expect(formUpdated.status).toBe(200);

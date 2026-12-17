@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { MenuItem } from '@/types/api';
-import {
-  menuKey,
-  useDesktopStore,
-  WINDOW_MIN_HEIGHT,
-  WINDOW_MIN_WIDTH,
-  type WindowState,
-} from '@/stores/desktop';
+import { menuKey, useDesktopStore, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, type WindowState } from '@/stores/desktop';
 import MenuContent from './MenuContent.vue';
 
 const props = defineProps<{

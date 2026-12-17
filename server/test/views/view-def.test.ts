@@ -384,7 +384,11 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
     const nobodyRole = await createRole('nobody-role', { menuIds: [] });
     await createUser('nobody', [nobodyRole.id]);
     const nobodyToken = (await loginAs(app, 'nobody', 'nobody-pass')).token;
-    const deniedChecks: Array<{ method: 'get' | 'post' | 'put' | 'delete'; url: string; body?: Record<string, unknown> }> = [
+    const deniedChecks: Array<{
+      method: 'get' | 'post' | 'put' | 'delete';
+      url: string;
+      body?: Record<string, unknown>;
+    }> = [
       { method: 'get', url: '/api/views' },
       { method: 'get', url: '/api/views/options' },
       { method: 'get', url: `/api/views/${view.id}` },

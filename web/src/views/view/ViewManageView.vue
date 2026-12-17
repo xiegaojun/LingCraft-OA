@@ -124,9 +124,7 @@ function sourceLabel(view: ViewItem): string {
           size="small"
           data-testid="view-search-input"
         />
-        <el-button type="primary" size="small" data-testid="view-create-btn" @click="openCreate">
-          新增视图
-        </el-button>
+        <el-button type="primary" size="small" data-testid="view-create-btn" @click="openCreate"> 新增视图 </el-button>
       </header>
 
       <div v-if="loadError" class="manage-error" data-testid="view-load-error">

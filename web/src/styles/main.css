@@ -271,7 +271,9 @@ body,
   font-weight: 800;
   color: #0b0e14;
   background: #22d3ee;
-  transition: filter 0.14s ease, transform 0.14s ease;
+  transition:
+    filter 0.14s ease,
+    transform 0.14s ease;
 }
 
 .login-submit.el-button:hover {

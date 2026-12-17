@@ -27,9 +27,7 @@ const chartData = ref<Record<string, DashboardChartData>>({});
 /** 按保存的网格坐标（先行后列）排序渲染，保证 DOM 顺序稳定 */
 const sortedCharts = computed<DashboardChart[]>(() => {
   const charts = [...(dashboard.value?.charts ?? [])];
-  return charts.sort(
-    (a, b) => a.layout.y - b.layout.y || a.layout.x - b.layout.x || a.id.localeCompare(b.id),
-  );
+  return charts.sort((a, b) => a.layout.y - b.layout.y || a.layout.x - b.layout.x || a.id.localeCompare(b.id));
 });
 
 async function load(): Promise<void> {

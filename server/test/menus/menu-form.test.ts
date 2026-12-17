@@ -251,7 +251,10 @@ describe('菜单内容类型「表单」：目标表单校验与默认按钮生�
     });
 
     // 表单 → 外链：目标须为合法 URL，targetName 置空；默认按钮保留
-    const backToExternal = await updateMenu(external.id, { contentType: 'external', target: 'https://example.org/form' });
+    const backToExternal = await updateMenu(external.id, {
+      contentType: 'external',
+      target: 'https://example.org/form',
+    });
     expect(backToExternal.status).toBe(200);
     expect(backToExternal.body.data).toMatchObject({
       contentType: 'external',
@@ -287,7 +290,10 @@ describe('菜单内容类型「表单」：目标表单校验与默认按钮生�
   });
 
   test('未登录访问新建表单菜单接口返回 401', async () => {
-    const res = await app.httpRequest().post('/api/menus').send({ ...FORM_MENU, target: 1 });
+    const res = await app
+      .httpRequest()
+      .post('/api/menus')
+      .send({ ...FORM_MENU, target: 1 });
     expect(res.status).toBe(401);
     expect(res.body).toEqual({ code: 401, message: '未登录，请先登录', data: null });
   });

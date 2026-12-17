@@ -66,7 +66,10 @@ function normalizeContainsValue(field: FormField, raw: unknown): string {
   if (typeof raw !== 'string' || raw === '') {
     throw new ApiError(400, `字段「${field.label}」的筛选值不能为空`);
   }
-  if ((field.type === 'checkbox' || field.type === 'multiSelect') && !field.options.some((item) => item.value === raw)) {
+  if (
+    (field.type === 'checkbox' || field.type === 'multiSelect') &&
+    !field.options.some((item) => item.value === raw)
+  ) {
     throw new ApiError(400, `字段「${field.label}」的值不在可选项中`);
   }
   return raw;

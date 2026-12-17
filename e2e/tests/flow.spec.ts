@@ -27,23 +27,13 @@ async function apiGet(request: APIRequestContext, token: string, url: string): P
   return (await res.json()).data;
 }
 
-async function apiPost(
-  request: APIRequestContext,
-  token: string,
-  url: string,
-  data: unknown,
-): Promise<unknown> {
+async function apiPost(request: APIRequestContext, token: string, url: string, data: unknown): Promise<unknown> {
   const res = await request.post(url, { headers: { Authorization: `Bearer ${token}` }, data });
   expect(res.ok(), `POST ${url}`).toBeTruthy();
   return (await res.json()).data;
 }
 
-async function apiPut(
-  request: APIRequestContext,
-  token: string,
-  url: string,
-  data: unknown,
-): Promise<unknown> {
+async function apiPut(request: APIRequestContext, token: string, url: string, data: unknown): Promise<unknown> {
   const res = await request.put(url, { headers: { Authorization: `Bearer ${token}` }, data });
   expect(res.ok(), `PUT ${url}`).toBeTruthy();
   return (await res.json()).data;
@@ -179,8 +169,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
 
     // 点击调色板添加开始 / 审批 / 结束节点
     const canvas = designWin.getByTestId('flow-canvas');
-    const nodeNamed = (name: string): Locator =>
-      canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
+    const nodeNamed = (name: string): Locator => canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
     await designWin.getByTestId('flow-palette-start').click();
     await expect(nodeNamed('开始')).toBeVisible();
     await designWin.getByTestId('flow-palette-approval').click();
@@ -434,8 +423,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     await pickFrom(page, designWin.getByTestId('flow-form-select'), '请假单');
 
     const canvas = designWin.getByTestId('flow-canvas');
-    const nodeNamed = (name: string): Locator =>
-      canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
+    const nodeNamed = (name: string): Locator => canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
     await designWin.getByTestId('flow-palette-start').click();
     await expect(nodeNamed('开始')).toBeVisible();
     await designWin.getByTestId('flow-palette-condition').click();
@@ -515,7 +503,12 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     }
     const savedFlows = (await apiGet(request, token, '/api/flows')) as SavedFlow[];
     const savedFlow = savedFlows.find((flow) => flow.name === '条件分支审批')!;
-    expect(savedFlow.definition.nodes.map((node) => node.type).sort()).toEqual(['approval', 'condition', 'end', 'start']);
+    expect(savedFlow.definition.nodes.map((node) => node.type).sort()).toEqual([
+      'approval',
+      'condition',
+      'end',
+      'start',
+    ]);
     const approvalNode = savedFlow.definition.nodes.find((node) => node.type === 'approval')!;
     expect(approvalNode.multiMode).toBe('or');
     expect(approvalNode.approver).toEqual({ type: 'user', userIds: [approver1.id, approver2.id] });
@@ -713,8 +706,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     await designWin.getByTestId('flow-name-input').fill('驳回撤回审批');
     await pickFrom(page, designWin.getByTestId('flow-form-select'), '报销单');
     const canvas = designWin.getByTestId('flow-canvas');
-    const nodeNamed = (name: string): Locator =>
-      canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
+    const nodeNamed = (name: string): Locator => canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
     await designWin.getByTestId('flow-palette-start').click();
     await expect(nodeNamed('开始')).toBeVisible();
     await designWin.getByTestId('flow-palette-approval').click();
@@ -931,8 +923,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     await pickFrom(page, designWin.getByTestId('flow-form-select'), '抄送单');
 
     const canvas = designWin.getByTestId('flow-canvas');
-    const nodeNamed = (name: string): Locator =>
-      canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
+    const nodeNamed = (name: string): Locator => canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
     await designWin.getByTestId('flow-palette-start').click();
     await expect(nodeNamed('开始')).toBeVisible();
     await designWin.getByTestId('flow-palette-approval').click();

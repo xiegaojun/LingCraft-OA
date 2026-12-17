@@ -2,11 +2,26 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { createRecord, fetchForm, fetchFormDeptOptions, fetchFormRecordOptions, fetchFormUserOptionData, fetchRecord, updateRecord } from '@/api/forms';
+import {
+  createRecord,
+  fetchForm,
+  fetchFormDeptOptions,
+  fetchFormRecordOptions,
+  fetchFormUserOptionData,
+  fetchRecord,
+  updateRecord,
+} from '@/api/forms';
 import { fetchBoundFlows, submitApproval } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import { useAuthStore } from '@/stores/auth';
-import { isBusinessFieldType, type BoundFlowOption, type FormField, type FormItem, type FormRelationRecordOption, type MenuItem } from '@/types/api';
+import {
+  isBusinessFieldType,
+  type BoundFlowOption,
+  type FormField,
+  type FormItem,
+  type FormRelationRecordOption,
+  type MenuItem,
+} from '@/types/api';
 import { recordFlowStatusLabel } from '@/views/flow/flow-format';
 import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
 import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-options';
@@ -66,7 +81,8 @@ const flowStatusTagType = computed<'warning' | 'success' | 'danger' | 'info'>(()
 });
 /** 记录被驳回或已撤回：可修改后重新提交审批 */
 const canResubmitAfterReturn = computed(
-  () => activeRecordId.value !== null && (activeFlowStatus.value === 'rejected' || activeFlowStatus.value === 'withdrawn'),
+  () =>
+    activeRecordId.value !== null && (activeFlowStatus.value === 'rejected' || activeFlowStatus.value === 'withdrawn'),
 );
 
 /** 当前待提交的流程（单流程自动选中；多流程取下拉所选） */
@@ -335,7 +351,9 @@ async function handleSubmit(): Promise<void> {
     savedTip.value = `保存成功（记录 ID：${saved.id}）`;
     ElMessage.success('保存成功');
     // 通知视图运行时窗口刷新列表（同一表单的数据变更）
-    window.dispatchEvent(new CustomEvent('lingcraft:record-saved', { detail: { formId: formId.value, recordId: saved.id } }));
+    window.dispatchEvent(
+      new CustomEvent('lingcraft:record-saved', { detail: { formId: formId.value, recordId: saved.id } }),
+    );
   } catch (error) {
     errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '保存失败，请稍后重试';
   } finally {
@@ -383,7 +401,8 @@ async function handleSubmitApproval(): Promise<void> {
       new CustomEvent('lingcraft:record-saved', { detail: { formId: formId.value, recordId: activeRecordId.value } }),
     );
   } catch (error) {
-    errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '提交审批失败，请稍后重试';
+    errorMessage.value =
+      error instanceof ApiError || error instanceof Error ? error.message : '提交审批失败，请稍后重试';
   } finally {
     submittingApproval.value = false;
   }
@@ -403,7 +422,9 @@ async function handleSubmitApproval(): Promise<void> {
         <el-tag size="small" :type="activeRecordId ? 'warning' : 'success'" data-testid="runtime-mode">
           {{ activeRecordId ? '编辑记录' : '新增记录' }}
         </el-tag>
-        <span v-if="activeRecordId" class="runtime-record-id" data-testid="runtime-record-id">记录 ID：{{ activeRecordId }}</span>
+        <span v-if="activeRecordId" class="runtime-record-id" data-testid="runtime-record-id"
+          >记录 ID：{{ activeRecordId }}</span
+        >
         <el-tag
           v-if="activeRecordId && activeFlowStatus !== 'none'"
           size="small"
