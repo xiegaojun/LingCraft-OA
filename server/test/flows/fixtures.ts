@@ -89,6 +89,11 @@ export interface UserItemBody {
   username: string;
 }
 
+export interface DeptItemBody {
+  id: number;
+  name: string;
+}
+
 export interface FormItemBody {
   id: number;
   name: string;
@@ -422,7 +427,7 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
   async function createDept(
     name: string,
     options: { leaderId?: number | null; parentId?: number | null; sort?: number } = {},
-  ): Promise<RoleItemBody> {
+  ): Promise<DeptItemBody> {
     const res = await post('/api/depts', {
       name,
       parentId: options.parentId ?? null,
@@ -430,7 +435,7 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
       leaderId: options.leaderId ?? null,
     });
     expect(res.status, `create dept ${name}`).toBe(200);
-    return res.body.data as RoleItemBody;
+    return res.body.data as DeptItemBody;
   }
 
   async function updateUser(userId: number, payload: Record<string, unknown>): Promise<ApiResponseBody> {

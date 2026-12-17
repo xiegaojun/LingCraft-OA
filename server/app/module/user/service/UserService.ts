@@ -1,18 +1,13 @@
 import { hashSync } from 'bcryptjs';
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
+import { requireObject } from '../../../lib/validation.ts';
 import { BCRYPT_ROUNDS, isSuperAdmin, SysUser, type UserStatus } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
-import {
-  PASSWORD_MAX_LENGTH,
-  PASSWORD_MIN_LENGTH,
-  parseEmail,
-  parseName,
-  parsePhone,
-  requireObject,
-} from '../lib/user-input.ts';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, parseEmail, parseName, parsePhone } from '../lib/user-input.ts';
 
 /** 用户（列表项）：不含密码哈希；admin 为内置超管（不可删除、不可停用）；角色多选 */
 export interface UserItem {
@@ -94,11 +89,6 @@ function parseRoleIds(value: unknown): number[] {
 
 function nullableId(value: bigint | number | null | undefined): number | null {
   return value === null || value === undefined ? null : Number(value);
-}
-
-function isDuplicateKeyError(error: unknown): boolean {
-  const err = error as { code?: string; errno?: number } | null;
-  return err?.code === 'ER_DUP_ENTRY' || err?.errno === 1062;
 }
 
 @SingletonProto({ accessLevel: AccessLevel.PUBLIC })

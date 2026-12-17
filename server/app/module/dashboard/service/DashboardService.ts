@@ -1,5 +1,8 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { readJsonArray } from '../../../lib/json.ts';
+import { rawQuery, type RawQueryResult } from '../../../lib/raw_query.ts';
+import { requireObject } from '../../../lib/validation.ts';
 import { normalizeRecordFilters } from '../../form/lib/record-query.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
@@ -19,7 +22,6 @@ import {
   parseChartTitle,
   parseChartType,
   parseDashboardName,
-  requireDashboardObject,
   type DashboardChart,
   type DashboardChartType,
 } from '../lib/dashboard-schema.ts';
@@ -68,31 +70,12 @@ interface FormMeta {
   fields: FormField[];
 }
 
-interface RawResult {
-  rows?: Record<string, unknown>[];
-}
-
 function parseDashboardId(rawId: unknown): number {
   const id = typeof rawId === 'number' ? rawId : Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
     throw new ApiError(404, '看板不存在');
   }
   return id;
-}
-
-function readJsonArray<T>(raw: unknown): T[] {
-  if (Array.isArray(raw)) {
-    return raw as T[];
-  }
-  if (typeof raw === 'string') {
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      return Array.isArray(parsed) ? (parsed as T[]) : [];
-    } catch {
-      return [];
-    }
-  }
-  return [];
 }
 
 /**
@@ -139,7 +122,7 @@ export class DashboardService {
 
   /** 新建看板：按表单元数据校验并规范化全部图表配置 → 落库 */
   async createDashboard(input: unknown): Promise<DashboardItem> {
-    const payload = requireDashboardObject(input);
+    const payload = requireObject(input);
     const name = parseDashboardName(payload.name);
     const charts = await this.parseCharts(payload.charts);
     const created = await this.DashboardDef.create({ name, charts, isDeleted: false });
@@ -148,7 +131,7 @@ export class DashboardService {
 
   /** 编辑看板：名称与/或图表配置（整组替换并重新校验）；非法配置被拒且原配置保持不变 */
   async updateDashboard(rawId: unknown, input: unknown): Promise<DashboardItem> {
-    const payload = requireDashboardObject(input);
+    const payload = requireObject(input);
     const dashboard = await this.getActiveDashboard(rawId);
     const changes: Partial<{ name: string; charts: DashboardChart[] }> = {};
     if ('name' in payload) {
@@ -188,7 +171,7 @@ export class DashboardService {
    * 返回 { chartId: 'preview', type, value, rows }。
    */
   async previewChart(input: unknown): Promise<DashboardChartData> {
-    const payload = requireDashboardObject(input);
+    const payload = requireObject(input);
     const metaCache = new Map<number, FormMeta | null>();
     const charts = await this.parseCharts([payload], metaCache);
     const chart = charts[0];
@@ -308,14 +291,7 @@ export class DashboardService {
     };
   }
 
-  private async query(sql: string, params: unknown[] = []): Promise<RawResult> {
-    const rawQuery = this.DashboardDef.query.bind(this.DashboardDef) as (
-      query: string,
-      values?: unknown[],
-      options?: { model?: unknown },
-    ) => Promise<unknown>;
-    // model: null 关闭 Leoric 的行实例化，拿到数据库原始列（dimension / value）
-    const result = (await rawQuery(sql, params, { model: null })) as RawResult;
-    return result ?? {};
+  private async query(sql: string, params: unknown[] = []): Promise<RawQueryResult> {
+    return rawQuery(this.DashboardDef, sql, params);
   }
 }

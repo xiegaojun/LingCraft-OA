@@ -1,12 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
+import { rawQuery, type RawQueryResult } from '../../../lib/raw_query.ts';
 import { formatCompactDate } from '../lib/time.ts';
 import { FormDef } from '../model/FormDef.ts';
-
-interface RawResult {
-  rows?: Record<string, unknown>[];
-  insertId?: number | string;
-  affectedRows?: number;
-}
 
 /** 流水号每日序号最小补零位数（超过 9999 时自然进位为更多位，仍保持递增与唯一） */
 const SERIAL_SEQ_PAD = 4;
@@ -56,14 +51,7 @@ export class SerialService {
     return `${prefix}${counterDate}${String(current).padStart(SERIAL_SEQ_PAD, '0')}`;
   }
 
-  private async query(sql: string, params: unknown[] = []): Promise<RawResult> {
-    const rawQuery = this.FormDef.query.bind(this.FormDef) as (
-      query: string,
-      values?: unknown[],
-      options?: { model?: unknown },
-    ) => Promise<unknown>;
-    // model: null 关闭 Leoric 的行实例化，直接拿到驱动结果（affectedRows / insertId / rows）
-    const result = (await rawQuery(sql, params, { model: null })) as RawResult;
-    return result ?? {};
+  private async query(sql: string, params: unknown[] = []): Promise<RawQueryResult> {
+    return rawQuery(this.FormDef, sql, params);
   }
 }

@@ -1,5 +1,9 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
+import { readJsonArray } from '../../../lib/json.ts';
+import { rawQuery } from '../../../lib/raw_query.ts';
+import { requireObject } from '../../../lib/validation.ts';
 import {
   DEFAULT_TABLE_PREFIX,
   FIELD_COLUMN_TYPES,
@@ -11,7 +15,6 @@ import {
   parseFormName,
   parseTableName,
   quoteIdentifier,
-  requireObject,
   type FormField,
   type FormLayoutNode,
 } from '../lib/schema.ts';
@@ -27,15 +30,6 @@ export interface FormItem {
   layout: FormLayoutNode[];
   createdAt: string | null;
   updatedAt: string | null;
-}
-
-interface RawQueryResult {
-  rows?: Record<string, unknown>[];
-}
-
-function isDuplicateKeyError(error: unknown): boolean {
-  const err = error as { code?: string; errno?: number } | null;
-  return err?.code === 'ER_DUP_ENTRY' || err?.errno === 1062;
 }
 
 /**
@@ -211,19 +205,7 @@ export class FormService {
   }
 
   private readFields(form: FormDef): FormField[] {
-    const raw = form.fields as unknown;
-    if (Array.isArray(raw)) {
-      return this.normalizeStoredFields(raw);
-    }
-    if (typeof raw === 'string') {
-      try {
-        const parsed = JSON.parse(raw) as unknown;
-        return Array.isArray(parsed) ? this.normalizeStoredFields(parsed) : [];
-      } catch {
-        return [];
-      }
-    }
-    return [];
+    return this.normalizeStoredFields(readJsonArray<FormField>(form.fields as unknown));
   }
 
   /** 兼容 #9 之前保存的字段元数据：缺失 hidden 时视为未隐藏 */
@@ -232,19 +214,7 @@ export class FormService {
   }
 
   private readLayout(form: FormDef): FormLayoutNode[] {
-    const raw = form.layout as unknown;
-    if (Array.isArray(raw)) {
-      return raw as FormLayoutNode[];
-    }
-    if (typeof raw === 'string') {
-      try {
-        const parsed = JSON.parse(raw) as unknown;
-        return Array.isArray(parsed) ? (parsed as FormLayoutNode[]) : [];
-      } catch {
-        return [];
-      }
-    }
-    return [];
+    return readJsonArray<FormLayoutNode>(form.layout as unknown);
   }
 
   /** 不允许删除字段列：既有字段必须全部保留（只能隐藏/停用） */
@@ -335,19 +305,14 @@ export class FormService {
     if (existing) {
       throw new ApiError(400, `表名「${tableName}」已存在`);
     }
-    const rawQuery = this.FormDef.query.bind(this.FormDef) as (
-      sql: string,
-      values?: unknown[],
-      options?: { model?: unknown },
-    ) => Promise<unknown>;
-    const result = (await rawQuery(
+    const result = await rawQuery(
+      this.FormDef,
       `SELECT TABLE_NAME AS table_name
        FROM information_schema.TABLES
        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
       [tableName],
-      { model: null },
-    )) as RawQueryResult;
-    const rows = result?.rows ?? [];
+    );
+    const rows = result.rows ?? [];
     if (rows.length > 0) {
       throw new ApiError(400, `表名「${tableName}」已存在`);
     }

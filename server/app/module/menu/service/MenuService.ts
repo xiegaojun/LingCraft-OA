@@ -1,5 +1,6 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { requireObject } from '../../../lib/validation.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import { DashboardDef } from '../../dashboard/model/DashboardDef.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
@@ -41,13 +42,6 @@ export const DEFAULT_VIEW_BUTTONS: ReadonlyArray<{ action: 'add' | 'edit' | 'del
 
 /** 业务菜单可创建/切换的内容类型（看板类菜单无默认按钮） */
 type CreatableContentType = 'external' | 'form' | 'view' | 'dashboard';
-
-function requireObject(input: unknown): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new ApiError(400, '请求参数格式错误');
-  }
-  return input as Record<string, unknown>;
-}
 
 function parseMenuId(rawId: unknown): number {
   const id = typeof rawId === 'number' ? rawId : Number(rawId);

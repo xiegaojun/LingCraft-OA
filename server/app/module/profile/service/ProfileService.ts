@@ -1,6 +1,7 @@
 import { compare, hashSync } from 'bcryptjs';
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { requireObject } from '../../../lib/validation.ts';
 import { BCRYPT_ROUNDS, isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import {
@@ -9,7 +10,6 @@ import {
   parseEmail,
   parseName,
   parsePhone,
-  requireObject,
 } from '../../user/lib/user-input.ts';
 
 /** 个人中心资料（仅当前登录用户本人）：含所属部门名称与是否内置超管，不含密码哈希 */

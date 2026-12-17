@@ -1,4 +1,5 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
+import { rawQuery } from '../../../lib/raw_query.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { DeptService, type DeptTreeNode } from '../../dept/service/DeptService.ts';
 import { deriveRecordTitle } from '../lib/record-title.ts';
@@ -118,17 +119,11 @@ export class FormOptionService {
   async listRelationRecords(rawFormId: unknown): Promise<FormRelationRecordOption[]> {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
-    const rawQuery = this.FormDef.query.bind(this.FormDef) as (
-      query: string,
-      values?: unknown[],
-      options?: { model?: unknown },
-    ) => Promise<unknown>;
-    const result = (await rawQuery(
+    const result = await rawQuery(
+      this.FormDef,
       `SELECT * FROM ${quoteIdentifier(meta.tableName)} WHERE is_deleted = 0 ORDER BY id DESC LIMIT ${RELATION_OPTIONS_LIMIT}`,
-      [],
-      { model: null },
-    )) as { rows?: Record<string, unknown>[] } | null;
-    const rows = Array.isArray(result?.rows) ? result.rows : [];
+    );
+    const rows = Array.isArray(result.rows) ? result.rows : [];
     return rows.map((row) => {
       const id = Number(row.id);
       return { id, title: deriveRecordTitle(meta.fields, row, id) };

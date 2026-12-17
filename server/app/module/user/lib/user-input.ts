@@ -8,13 +8,6 @@ export const PASSWORD_MIN_LENGTH = 6;
 export const PASSWORD_MAX_LENGTH = 64;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export function requireObject(input: unknown): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new ApiError(400, '请求参数格式错误');
-  }
-  return input as Record<string, unknown>;
-}
-
 export function parseName(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {
     throw new ApiError(400, '请输入姓名');

@@ -9,8 +9,8 @@ import {
   Inject,
   type Context,
 } from 'egg';
-import { ApiError, success, type ApiEnvelope } from '../../../lib/api_response.ts';
-import { readMenuIdHeader } from '../../../lib/request_meta.ts';
+import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { requireEntryMenuIdHeader } from '../../../lib/request_meta.ts';
 import { isSuperAdmin } from '../../auth/model/SysUser.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { FormRecordService, type FormRecordItem, type FormRecordPage } from '../service/FormRecordService.ts';
@@ -40,11 +40,8 @@ export class FormController {
    * 缺失请求头 403；非法 X-Menu-Id 400；菜单不存在 / 无菜单权限 / 入口与表单不匹配 / 缺少按钮权限均 403。
    */
   private async assertRecordAction(ctx: Context, formId: string, action: 'add' | 'edit' | 'delete'): Promise<void> {
-    const header = readMenuIdHeader(ctx.get('X-Menu-Id'));
+    const header = requireEntryMenuIdHeader(ctx.get('X-Menu-Id'), isSuperAdmin(ctx.currentUser!), '执行该操作', '');
     if (header === null) {
-      if (!isSuperAdmin(ctx.currentUser!)) {
-        throw new ApiError(403, '无权限执行该操作（缺少 X-Menu-Id 请求头，无法校验按钮权限）');
-      }
       return;
     }
     await this.permissionService.assertRecordActionPermission(ctx.currentUser!, header, formId, action);

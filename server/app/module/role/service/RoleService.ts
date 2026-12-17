@@ -1,5 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
+import { requireObject } from '../../../lib/validation.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
 import { SysRole } from '../model/SysRole.ts';
@@ -28,13 +30,6 @@ export interface RoleOption {
 
 const NAME_MAX_LENGTH = 64;
 const REMARK_MAX_LENGTH = 255;
-
-function requireObject(input: unknown): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new ApiError(400, '请求参数格式错误');
-  }
-  return input as Record<string, unknown>;
-}
 
 function parseRoleName(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {
@@ -319,9 +314,4 @@ export class RoleService {
       await this.SysRoleButton.create({ roleId, buttonId });
     }
   }
-}
-
-function isDuplicateKeyError(error: unknown): boolean {
-  const err = error as { code?: string; errno?: number } | null;
-  return err?.code === 'ER_DUP_ENTRY' || err?.errno === 1062;
 }

@@ -1,5 +1,6 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { rawQuery } from '../../../lib/raw_query.ts';
 import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import { deriveRecordTitle } from '../../form/lib/record-title.ts';
@@ -671,13 +672,8 @@ export class FlowEngineService {
 
   /** 执行原子条件更新（CAS）并返回受影响行数：model: null 直接读取驱动结果（affectedRows） */
   private async rawAffectedRows(sql: string, params: unknown[]): Promise<number> {
-    const rawQuery = this.FlowTask.query.bind(this.FlowTask) as (
-      query: string,
-      values?: unknown[],
-      options?: { model?: unknown },
-    ) => Promise<unknown>;
-    const result = (await rawQuery(sql, params, { model: null })) as { affectedRows?: number } | null;
-    return Number(result?.affectedRows ?? 0);
+    const result = await rawQuery(this.FlowTask, sql, params);
+    return Number(result.affectedRows ?? 0);
   }
 
   /**
@@ -1290,15 +1286,10 @@ export class FlowEngineService {
     flowStatus: string,
     flowInstanceId: number | null,
   ): Promise<void> {
-    const rawQuery = this.FormDef.query.bind(this.FormDef) as (
-      query: string,
-      values?: unknown[],
-      options?: { model?: unknown },
-    ) => Promise<unknown>;
     await rawQuery(
+      this.FormDef,
       `UPDATE ${quoteIdentifier(tableName)} SET \`flow_status\` = ?, \`flow_instance_id\` = ? WHERE id = ? AND is_deleted = 0`,
       [flowStatus, flowInstanceId, recordId],
-      { model: null },
     );
   }
 

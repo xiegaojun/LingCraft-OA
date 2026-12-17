@@ -109,13 +109,6 @@ const API_FIELD_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
 /** API 查询参数名：可含方括号（如 filter[name]） */
 const API_PARAM_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.[\]-]{0,63}$/;
 
-export function requireViewObject(input: unknown): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new ApiError(400, '请求参数格式错误');
-  }
-  return input as Record<string, unknown>;
-}
-
 /** 数据源类型：single / join / api，缺省为 single（兼容旧配置） */
 export function parseViewSourceType(value: unknown, fallback: ViewSourceType = 'single'): ViewSourceType {
   if (value === undefined || value === null) {

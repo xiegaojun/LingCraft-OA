@@ -1,5 +1,6 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { requireObject } from '../../../lib/validation.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../model/SysDept.ts';
 
@@ -31,13 +32,6 @@ export interface DeptUserOption {
 const NAME_MAX_LENGTH = 64;
 const SORT_MIN = -2147483648;
 const SORT_MAX = 2147483647;
-
-function requireObject(input: unknown): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new ApiError(400, '请求参数格式错误');
-  }
-  return input as Record<string, unknown>;
-}
 
 function parseDeptName(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {

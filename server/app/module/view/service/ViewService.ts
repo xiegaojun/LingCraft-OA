@@ -1,5 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { readJsonArray } from '../../../lib/json.ts';
+import { requireObject } from '../../../lib/validation.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
@@ -18,7 +20,6 @@ import {
   parseViewName,
   parseViewPageSize,
   parseViewSourceType,
-  requireViewObject,
   type ViewApiConfig,
   type ViewColumn,
   type ViewSearchItem,
@@ -99,21 +100,6 @@ function formIdOf(view: ViewDef): number | null {
   return Number(view.formId);
 }
 
-function readJsonArray<T>(raw: unknown): T[] {
-  if (Array.isArray(raw)) {
-    return raw as T[];
-  }
-  if (typeof raw === 'string') {
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      return Array.isArray(parsed) ? (parsed as T[]) : [];
-    } catch {
-      return [];
-    }
-  }
-  return [];
-}
-
 function readJsonObject<T>(raw: unknown): T | null {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     return raw as T;
@@ -185,7 +171,7 @@ export class ViewService {
 
   /** 新建视图：按数据源类型校验配置（single/join 按表单字段元数据，api 按 API 配置规则）→ 落库 */
   async createView(input: unknown): Promise<ViewItem> {
-    const payload = requireViewObject(input);
+    const payload = requireObject(input);
     const name = parseViewName(payload.name);
     const sourceType = parseViewSourceType(payload.sourceType, 'single');
     const pageSize = parseViewPageSize(payload.pageSize ?? DEFAULT_VIEW_PAGE_SIZE);
@@ -261,7 +247,7 @@ export class ViewService {
    * 切换数据源类型或表单、或提交列/搜索项时按新数据源规则重新校验既有配置；非法配置被拒且原配置保持不变。
    */
   async updateView(rawId: unknown, input: unknown): Promise<ViewItem> {
-    const payload = requireViewObject(input);
+    const payload = requireObject(input);
     const view = await this.getActiveView(rawId);
     const currentSourceType = viewSourceTypeOf(view);
     const currentFormId = formIdOf(view);

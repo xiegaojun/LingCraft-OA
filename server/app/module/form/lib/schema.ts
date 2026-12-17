@@ -1,4 +1,5 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import { requireObject } from '../../../lib/validation.ts';
 
 /** 表单字段类型白名单（组件 → 物理列类型），与 GLOSSARY / Spec「表单」一节一致 */
 export const FIELD_TYPES = [
@@ -377,13 +378,6 @@ const TEXT_MAX_LENGTH = 255;
 const TEXTAREA_MAX_LENGTH = 65_535;
 // DECIMAL(18,4) 的绝对值上限；99999999999999.9999 超出 JS number 精度（字面量会被舍入），用字符串构造保留原始意图
 const MAX_NUMBER_ABS = Number('99999999999999.9999');
-
-export function requireObject(input: unknown): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new ApiError(400, '请求参数格式错误');
-  }
-  return input as Record<string, unknown>;
-}
 
 /** 解析表单 id（非正整数视为不存在） */
 export function parseFormId(rawId: unknown): number {
@@ -782,10 +776,7 @@ function normalizeIdValue(raw: unknown, label: string, subject: string): number 
 
 /** 校验业务记录入参对象（表单字段值） */
 export function requireRecordPayload(input: unknown): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new ApiError(400, '请求参数格式错误');
-  }
-  return input as Record<string, unknown>;
+  return requireObject(input);
 }
 
 /**

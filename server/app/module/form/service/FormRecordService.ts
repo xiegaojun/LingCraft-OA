@@ -1,5 +1,6 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { rawQuery, type RawQueryResult } from '../../../lib/raw_query.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import {
@@ -48,12 +49,6 @@ interface JoinedColumnBinding {
   /** SELECT 中带出列的别名（避免与主表列名冲突） */
   alias: string;
   field: FormField;
-}
-
-interface RawResult {
-  rows?: Record<string, unknown>[];
-  insertId?: number | string;
-  affectedRows?: number;
 }
 
 const DEFAULT_PAGE = 1;
@@ -596,18 +591,11 @@ export class FormRecordService {
     }
   }
 
-  private expectRows(result: RawResult): Record<string, unknown>[] {
+  private expectRows(result: RawQueryResult): Record<string, unknown>[] {
     return Array.isArray(result?.rows) ? result.rows : [];
   }
 
-  private async query(sql: string, params: unknown[] = []): Promise<RawResult> {
-    const rawQuery = this.FormDef.query.bind(this.FormDef) as (
-      query: string,
-      values?: unknown[],
-      options?: { model?: unknown },
-    ) => Promise<unknown>;
-    // model: null 关闭 Leoric 的行实例化，确保拿到数据库原始列名（created_at 等）
-    const result = (await rawQuery(sql, params, { model: null })) as RawResult;
-    return result ?? {};
+  private async query(sql: string, params: unknown[] = []): Promise<RawQueryResult> {
+    return rawQuery(this.FormDef, sql, params);
   }
 }

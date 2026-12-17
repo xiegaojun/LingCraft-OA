@@ -1,5 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
+import { requireObject } from '../../../lib/validation.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { SysButton } from '../model/SysButton.ts';
@@ -17,13 +19,6 @@ const NAME_MAX_LENGTH = 64;
 const CODE_MAX_LENGTH = 128;
 /** 权限码格式：<模块>:<动作>（可多段，如 menu:12:add），仅字母、数字、下划线、中划线与冒号 */
 const PERMISSION_CODE_PATTERN = /^[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)+$/;
-
-function requireObject(input: unknown): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new ApiError(400, '请求参数格式错误');
-  }
-  return input as Record<string, unknown>;
-}
 
 function parseButtonName(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {
@@ -56,11 +51,6 @@ function parseMenuId(value: unknown): number {
     throw new ApiError(400, '请选择所属菜单');
   }
   return menuId;
-}
-
-function isDuplicateKeyError(error: unknown): boolean {
-  const err = error as { code?: string; errno?: number } | null;
-  return err?.code === 'ER_DUP_ENTRY' || err?.errno === 1062;
 }
 
 @SingletonProto({ accessLevel: AccessLevel.PUBLIC })
