@@ -6,6 +6,7 @@ import { SysMenu } from '../../menu/model/SysMenu.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { SysRoleMenu } from '../../role/model/SysRoleMenu.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
+import { ViewDef } from '../../view/model/ViewDef.ts';
 
 /** 用户权限：可访问菜单 id 集合、可访问内置菜单 code 集合与按钮权限码集合（所有角色权限的并集） */
 export interface UserPermissions {
@@ -110,30 +111,92 @@ export class PermissionService {
 
   /**
    * 校验用户可读取表单定义：拥有「表单设计」菜单权限（form-design），
-   * 或拥有指向该表单的表单类菜单权限（表单运行时打开表单窗口按定义渲染）。
+   * 拥有指向该表单的表单类菜单权限（表单运行时打开表单窗口按定义渲染），
+   * 或拥有指向某视图（该视图数据源为该表单）的视图类菜单权限（视图运行时打开主表单窗口）。
    */
   async assertCanViewForm(user: SysUser, rawFormId: unknown): Promise<void> {
-    if (await this.canAccessMenuCode(user, 'form-design')) {
+    if (isSuperAdmin(user) || (await this.canAccessMenuCode(user, 'form-design'))) {
       return;
     }
     const formId = typeof rawFormId === 'number' ? rawFormId : Number(rawFormId);
     if (Number.isInteger(formId) && formId > 0) {
       const accessible = await this.getAccessibleMenuIds(user);
       if (accessible && accessible.size > 0) {
-        const menus = await SysMenu.find();
+        const menus = (await SysMenu.find()).filter((menu) => accessible.has(Number(menu.id)));
         const canRunForm = menus.some(
           (menu) =>
-            accessible.has(Number(menu.id)) &&
-            menu.contentType === 'form' &&
-            menu.target !== null &&
-            Number(menu.target) === formId,
+            menu.contentType === 'form' && menu.target !== null && Number(menu.target) === formId,
         );
         if (canRunForm) {
           return;
+        }
+        for (const menu of menus) {
+          if (menu.contentType !== 'view' || menu.target === null) {
+            continue;
+          }
+          const view = await ViewDef.findOne({ id: Number(menu.target) });
+          if (view && !view.isDeleted && Number(view.formId) === formId) {
+            return;
+          }
         }
       }
     }
     const menu = await SysMenu.findOne({ code: 'form-design' });
     throw new ApiError(403, `无权限访问「${menu?.name ?? 'form-design'}」`);
+  }
+
+  /**
+   * 校验用户可读取视图定义（视图设计或视图运行时）：拥有「视图设计」菜单权限（view-design），
+   * 或拥有指向该视图的视图类菜单权限（视图运行时按定义渲染列表）。与表单详情规则一致。
+   */
+  async assertCanViewView(user: SysUser, rawViewId: unknown): Promise<void> {
+    if (isSuperAdmin(user) || (await this.canAccessMenuCode(user, 'view-design'))) {
+      return;
+    }
+    const viewId = typeof rawViewId === 'number' ? rawViewId : Number(rawViewId);
+    if (Number.isInteger(viewId) && viewId > 0) {
+      const accessible = await this.getAccessibleMenuIds(user);
+      if (accessible && accessible.size > 0) {
+        const menus = await SysMenu.find();
+        const canRunView = menus.some(
+          (menu) =>
+            accessible.has(Number(menu.id)) &&
+            menu.contentType === 'view' &&
+            menu.target !== null &&
+            Number(menu.target) === viewId,
+        );
+        if (canRunView) {
+          return;
+        }
+      }
+    }
+    const menu = await SysMenu.findOne({ code: 'view-design' });
+    throw new ApiError(403, `无权限访问「${menu?.name ?? 'view-design'}」`);
+  }
+
+  /**
+   * 校验业务动作的菜单按钮权限（请求头携带 X-Menu-Id 时由记录写接口调用）：
+   * 普通用户须同时拥有该菜单的菜单权限与对应按钮权限码（menu:<menuId>:<action>）；admin 绕过。
+   */
+  async assertMenuButtonPermission(user: SysUser, rawMenuId: unknown, action: 'add' | 'edit' | 'delete'): Promise<void> {
+    if (isSuperAdmin(user)) {
+      return;
+    }
+    const menuId = typeof rawMenuId === 'number' ? rawMenuId : Number(rawMenuId);
+    if (!Number.isInteger(menuId) || menuId <= 0) {
+      throw new ApiError(400, 'X-Menu-Id 不合法');
+    }
+    const menu = await SysMenu.findOne({ id: menuId });
+    if (!menu) {
+      throw new ApiError(403, '无权限执行该操作');
+    }
+    const permissions = await this.getUserPermissions(user);
+    if (!permissions.menuIds.includes(menuId)) {
+      throw new ApiError(403, `无权限访问「${menu.name}」`);
+    }
+    const code = `menu:${menuId}:${action}`;
+    if (!permissions.buttonCodes.includes(code)) {
+      throw new ApiError(403, `无权限执行该操作（缺少按钮权限「${code}」）`);
+    }
   }
 }
