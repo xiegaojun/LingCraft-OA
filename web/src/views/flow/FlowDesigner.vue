@@ -86,7 +86,7 @@ function outerNodeAttributes(type: FlowNodeType, text: unknown): Record<string, 
   return { 'data-testid': 'flow-node', 'data-node-type': type, 'data-node-name': value };
 }
 
-/** 开始节点样式（圆形、绿色） */
+/** 开始节点样式（圆形、哑光控制台：深绿底 + 翠绿描边） */
 class FlowStartModel extends CircleNodeModel {
   setAttributes(): void {
     this.r = 26;
@@ -95,15 +95,15 @@ class FlowStartModel extends CircleNodeModel {
     return { className: '', ...outerNodeAttributes('start', this.text) };
   }
   getNodeStyle() {
-    return { ...super.getNodeStyle(), fill: '#dcfce7', stroke: '#16a34a', strokeWidth: 2 };
+    return { ...super.getNodeStyle(), fill: '#12261f', stroke: '#34d399', strokeWidth: 2 };
   }
   getTextStyle() {
-    return { ...super.getTextStyle(), color: '#14532d', fontSize: 12 };
+    return { ...super.getTextStyle(), color: '#6ee7b7', fontSize: 12 };
   }
 }
 class FlowStartView extends CircleNode {}
 
-/** 审批节点样式（圆角矩形、琥珀色） */
+/** 审批节点样式（圆角矩形、琥珀描边） */
 class FlowApprovalModel extends RectNodeModel {
   setAttributes(): void {
     this.width = 120;
@@ -114,15 +114,15 @@ class FlowApprovalModel extends RectNodeModel {
     return { className: '', ...outerNodeAttributes('approval', this.text) };
   }
   getNodeStyle() {
-    return { ...super.getNodeStyle(), fill: '#fef3c7', stroke: '#d97706', strokeWidth: 2 };
+    return { ...super.getNodeStyle(), fill: '#2e2415', stroke: '#f5a524', strokeWidth: 2 };
   }
   getTextStyle() {
-    return { ...super.getTextStyle(), color: '#78350f', fontSize: 13 };
+    return { ...super.getTextStyle(), color: '#fcd34d', fontSize: 13 };
   }
 }
 class FlowApprovalView extends RectNode {}
 
-/** 抄送节点样式（胶囊形、青色） */
+/** 抄送节点样式（胶囊形、紫罗兰描边） */
 class FlowCcModel extends RectNodeModel {
   setAttributes(): void {
     this.width = 120;
@@ -133,15 +133,15 @@ class FlowCcModel extends RectNodeModel {
     return { className: '', ...outerNodeAttributes('cc', this.text) };
   }
   getNodeStyle() {
-    return { ...super.getNodeStyle(), fill: '#cffafe', stroke: '#0891b2', strokeWidth: 2 };
+    return { ...super.getNodeStyle(), fill: '#1f1b34', stroke: '#a78bfa', strokeWidth: 2 };
   }
   getTextStyle() {
-    return { ...super.getTextStyle(), color: '#164e63', fontSize: 13 };
+    return { ...super.getTextStyle(), color: '#c4b5fd', fontSize: 13 };
   }
 }
 class FlowCcView extends RectNode {}
 
-/** 条件分支节点样式（菱形、靛蓝色） */
+/** 条件分支节点样式（菱形、靛蓝描边） */
 class FlowConditionModel extends DiamondNodeModel {
   setAttributes(): void {
     this.rx = 62;
@@ -151,15 +151,15 @@ class FlowConditionModel extends DiamondNodeModel {
     return { className: '', ...outerNodeAttributes('condition', this.text) };
   }
   getNodeStyle() {
-    return { ...super.getNodeStyle(), fill: '#e0e7ff', stroke: '#4f46e5', strokeWidth: 2 };
+    return { ...super.getNodeStyle(), fill: '#1a2436', stroke: '#818cf8', strokeWidth: 2 };
   }
   getTextStyle() {
-    return { ...super.getTextStyle(), color: '#312e81', fontSize: 12 };
+    return { ...super.getTextStyle(), color: '#c7d2fe', fontSize: 12 };
   }
 }
 class FlowConditionView extends DiamondNode {}
 
-/** 结束节点样式（圆形、红色） */
+/** 结束节点样式（圆形、红色描边） */
 class FlowEndModel extends CircleNodeModel {
   setAttributes(): void {
     this.r = 26;
@@ -168,10 +168,10 @@ class FlowEndModel extends CircleNodeModel {
     return { className: '', ...outerNodeAttributes('end', this.text) };
   }
   getNodeStyle() {
-    return { ...super.getNodeStyle(), fill: '#fee2e2', stroke: '#dc2626', strokeWidth: 2 };
+    return { ...super.getNodeStyle(), fill: '#2a1a1e', stroke: '#f87171', strokeWidth: 2 };
   }
   getTextStyle() {
-    return { ...super.getTextStyle(), color: '#7f1d1d', fontSize: 12 };
+    return { ...super.getTextStyle(), color: '#fecaca', fontSize: 12 };
   }
 }
 class FlowEndView extends CircleNode {}
@@ -179,7 +179,7 @@ class FlowEndView extends CircleNode {}
 /** 退回线样式（红色虚线）：从审批节点指向更早节点，声明驳回时允许退回的目标 */
 class FlowReturnEdgeModel extends PolylineEdgeModel {
   getEdgeStyle() {
-    return { ...super.getEdgeStyle(), stroke: '#dc2626', strokeDasharray: '6 4', strokeWidth: 2 };
+    return { ...super.getEdgeStyle(), stroke: '#f87171', strokeDasharray: '6 4', strokeWidth: 2 };
   }
 }
 class FlowReturnEdgeView extends PolylineEdge {}
@@ -834,7 +834,8 @@ function initCanvas(): void {
   if (!container) return;
   const lf = new LogicFlow({
     container,
-    grid: { size: 20, visible: false },
+    // 哑光控制台画布：点状网格 + 深色底（底色由 console.css 的 .lf-graph 兜底）
+    grid: { size: 20, visible: true, type: 'dot', config: { color: '#2c3542', thickness: 1 } },
     edgeType: 'polyline',
     stopScrollGraph: true,
     stopZoomGraph: true,
@@ -842,6 +843,27 @@ function initCanvas(): void {
     textEdit: false,
     history: true,
   });
+  // 连线 / 锚点 / 文本主题与控制台令牌一致：常规连线为低饱和灰蓝，锚点与悬停为琥珀交互指示
+  lf.setTheme({
+    baseEdge: { stroke: '#5b6b80', strokeWidth: 2 },
+    polyline: { stroke: '#5b6b80', strokeWidth: 2 },
+    anchor: {
+      stroke: '#f5a524',
+      fill: '#10141b',
+      r: 4,
+      hover: { r: 8, fill: '#f5a524', fillOpacity: 0.35, stroke: '#f5a524' },
+    },
+    anchorLine: { stroke: '#f5a524', strokeWidth: 2, strokeDasharray: '3,2' },
+    edgeText: {
+      color: '#cdd6e2',
+      fontSize: 12,
+      textWidth: 100,
+      overflowMode: 'default',
+      background: { fill: '#1b212b' },
+    },
+    nodeText: { color: '#e6ebf2', fontSize: 12, overflowMode: 'default', lineHeight: 1.2 },
+    snapline: { stroke: '#3d4859', strokeWidth: 1 },
+  } as unknown as Parameters<typeof lf.setTheme>[0]);
   lf.register({ type: 'flow-start', view: FlowStartView, model: FlowStartModel });
   lf.register({ type: 'flow-approval', view: FlowApprovalView, model: FlowApprovalModel });
   lf.register({ type: 'flow-cc', view: FlowCcView, model: FlowCcModel });
@@ -1388,9 +1410,9 @@ async function handleSave(): Promise<void> {
   width: 96px;
   flex-shrink: 0;
   padding: 8px;
-  border-radius: 10px;
-  background: rgba(241, 245, 249, 0.9);
-  border: 1px solid #e2e8f0;
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
+  border: 1px solid var(--lc-border);
   box-sizing: border-box;
   overflow: auto;
 }
@@ -1398,62 +1420,68 @@ async function handleSave(): Promise<void> {
 .palette-title {
   font-size: 11px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--lc-text-muted);
   margin-top: 4px;
 }
 
 .palette-item {
   width: 100%;
   padding: 7px 4px;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #0f172a;
+  border-radius: var(--lc-radius);
+  border: 1px solid var(--lc-border-strong);
+  background: var(--lc-surface-raised);
+  color: var(--lc-text);
   font-size: 12px;
   cursor: grab;
   text-align: center;
-}
-
-.palette-item:hover {
-  border-color: #d97706;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
 }
 
 .palette-start {
-  border-color: #86efac;
-  background: #f0fdf4;
+  border-color: rgba(52, 211, 153, 0.55);
+  background: #12261f;
+  color: #6ee7b7;
 }
 
 .palette-approval {
-  border-color: #fcd34d;
-  background: #fffbeb;
+  border-color: rgba(245, 165, 36, 0.55);
+  background: #2e2415;
+  color: #fcd34d;
 }
 
 .palette-cc {
-  border-color: #67e8f9;
-  background: #ecfeff;
+  border-color: rgba(167, 139, 250, 0.55);
+  background: #1f1b34;
+  color: #c4b5fd;
 }
 
 .palette-condition {
-  border-color: #a5b4fc;
-  background: #eef2ff;
+  border-color: rgba(129, 140, 248, 0.55);
+  background: #1a2436;
+  color: #c7d2fe;
 }
 
 .palette-end {
-  border-color: #fca5a5;
-  background: #fef2f2;
+  border-color: rgba(248, 113, 113, 0.55);
+  background: #2a1a1e;
+  color: #fecaca;
 }
 
 .palette-return {
   border-style: dashed;
-  border-color: #fca5a5;
-  background: #fff5f5;
-  color: #b91c1c;
+  border-color: rgba(248, 113, 113, 0.55);
+  background: #2a1a1e;
+  color: #fecaca;
 }
 
-.palette-active {
-  border-color: #2563eb;
-  background: #eff6ff;
-  color: #1d4ed8;
+.palette-item:hover {
+  border-color: var(--lc-signal);
+}
+
+.palette-item.palette-active {
+  border-color: var(--lc-signal);
+  background: var(--lc-signal-soft);
+  color: var(--lc-signal);
   font-weight: 600;
 }
 
@@ -1466,7 +1494,7 @@ async function handleSave(): Promise<void> {
   margin: 6px 0 0;
   font-size: 11px;
   line-height: 1.5;
-  color: #b45309;
+  color: var(--lc-warning);
 }
 
 .canvas-wrap {
@@ -1474,9 +1502,9 @@ async function handleSave(): Promise<void> {
   flex: 1;
   min-width: 0;
   min-height: 260px;
-  border-radius: 10px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
+  border-radius: var(--lc-radius-lg);
+  border: 1px solid var(--lc-border);
+  background: var(--lc-surface-sunken);
   overflow: hidden;
 }
 
@@ -1492,9 +1520,9 @@ async function handleSave(): Promise<void> {
   width: 210px;
   flex-shrink: 0;
   padding: 8px 10px;
-  border-radius: 10px;
-  background: rgba(241, 245, 249, 0.9);
-  border: 1px solid #e2e8f0;
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
+  border: 1px solid var(--lc-border);
   box-sizing: border-box;
   overflow: auto;
 }
@@ -1502,20 +1530,20 @@ async function handleSave(): Promise<void> {
 .config-title {
   font-size: 12px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--lc-text);
 }
 
 .field-label {
   margin-top: 4px;
   font-size: 11px;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .config-empty {
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .multimode-group {
@@ -1528,9 +1556,9 @@ async function handleSave(): Promise<void> {
   flex-direction: column;
   gap: 4px;
   padding: 6px;
-  border-radius: 8px;
-  border: 1px dashed #cbd5e1;
-  background: rgba(255, 255, 255, 0.7);
+  border-radius: var(--lc-radius);
+  border: 1px dashed var(--lc-border-strong);
+  background: var(--lc-surface-sunken);
   margin-top: 4px;
 }
 

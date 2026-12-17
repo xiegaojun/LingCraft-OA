@@ -550,12 +550,12 @@ onUnmounted(() => {
 .runtime-load-error {
   padding: 24px 8px;
   font-size: 13px;
-  color: #475569;
+  color: var(--lc-text-muted);
 }
 
 .runtime-load-error p {
   margin: 0 0 10px;
-  color: #b91c1c;
+  color: var(--lc-danger);
 }
 
 .runtime-header {
@@ -567,7 +567,7 @@ onUnmounted(() => {
 
 .runtime-view-name {
   font-size: 15px;
-  color: #0f172a;
+  color: var(--lc-text);
 }
 
 .search-form {
@@ -576,9 +576,9 @@ onUnmounted(() => {
   align-items: center;
   gap: 2px 4px;
   padding: 8px 10px 2px;
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
 }
 
 .search-control {
@@ -601,7 +601,7 @@ onUnmounted(() => {
 
 .search-between-sep {
   font-size: 12px;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .runtime-alert {
@@ -612,11 +612,5 @@ onUnmounted(() => {
   display: flex;
   justify-content: flex-end;
   padding-top: 2px;
-}
-
-.row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 </style>

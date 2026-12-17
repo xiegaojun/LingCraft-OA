@@ -261,21 +261,6 @@ async function handleDelete(button: ButtonItem): Promise<void> {
 </template>
 
 <style scoped>
-.manage-page {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px 18px;
-  user-select: text;
-}
-
-.manage-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .manage-toolbar-left {
   display: flex;
   align-items: center;
@@ -284,59 +269,32 @@ async function handleDelete(button: ButtonItem): Promise<void> {
 
 .manage-filter-label {
   font-size: 13px;
-  color: #475569;
+  color: var(--lc-text-3);
 }
 
 .manage-filter {
   width: 200px;
 }
 
-.manage-error {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-size: 13px;
-  color: #b91c1c;
-  background: rgba(254, 226, 226, 0.8);
-}
-
 .permission-code {
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: 12px;
-  color: #1e293b;
-  background: rgba(15, 23, 42, 0.06);
+  color: var(--lc-text);
+  background: var(--lc-surface-raised);
+  border: 1px solid var(--lc-border);
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--lc-radius-sm);
 }
 
 .default-yes {
-  color: #15803d;
+  color: var(--lc-success);
 }
 
 .default-no {
-  color: #94a3b8;
-}
-
-.row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.dialog-error {
-  margin-bottom: 12px;
-}
-
-.dialog-select {
-  width: 100%;
+  color: var(--lc-text-faint);
 }
 
 .dialog-hint {
-  margin: 0 0 0 84px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #64748b;
+  margin-left: 84px;
 }
 </style>

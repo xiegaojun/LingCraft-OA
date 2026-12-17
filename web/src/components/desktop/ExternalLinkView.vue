@@ -196,9 +196,10 @@ onBeforeUnmount(() => {
   padding: 4px 10px;
   border-radius: 999px;
   font-size: 12px;
-  color: #334155;
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+  color: var(--lc-text-2);
+  background: rgba(27, 33, 43, 0.94);
+  border: 1px solid var(--lc-border);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
 .external-fallback {
@@ -221,20 +222,20 @@ onBeforeUnmount(() => {
   margin: 4px 0 0;
   font-size: 16px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--lc-text);
 }
 
 .external-fallback-desc {
   margin: 0;
   font-size: 13px;
-  color: #475569;
+  color: var(--lc-text-3);
 }
 
 .external-fallback-url {
   max-width: 100%;
   margin: 0;
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--lc-text-muted);
   word-break: break-all;
 }
 
@@ -250,15 +251,17 @@ onBeforeUnmount(() => {
   align-items: center;
   height: 28px;
   padding: 0 14px;
-  border-radius: 8px;
+  border-radius: var(--lc-radius);
   font-size: 12px;
-  font-weight: 600;
-  color: #fff;
+  font-weight: 700;
+  color: var(--lc-ink);
   text-decoration: none;
-  background: #2563eb;
+  background: var(--lc-signal);
+  transition: filter 0.14s ease;
 }
 
 .external-fallback-link:hover {
-  background: #1d4ed8;
+  filter: brightness(1.08);
+  color: var(--lc-ink);
 }
 </style>

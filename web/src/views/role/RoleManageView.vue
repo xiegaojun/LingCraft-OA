@@ -346,53 +346,17 @@ async function handleDelete(role: RoleItem): Promise<void> {
 </template>
 
 <style scoped>
-.manage-page {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px 18px;
-  user-select: text;
-}
-
-.manage-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .manage-search {
   width: 240px;
 }
 
-.manage-error {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-size: 13px;
-  color: #b91c1c;
-  background: rgba(254, 226, 226, 0.8);
-}
-
 .role-name {
   font-weight: 600;
-  color: #1e293b;
+  color: var(--lc-text);
 }
 
 .role-empty-cell {
-  color: #94a3b8;
-}
-
-.row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.dialog-error {
-  margin-bottom: 12px;
+  color: var(--lc-text-faint);
 }
 
 .grant-section {
@@ -400,9 +364,9 @@ async function handleDelete(role: RoleItem): Promise<void> {
   max-height: 180px;
   overflow-y: auto;
   padding: 8px 10px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.6);
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface-sunken);
 }
 
 .grant-checkbox-group {
@@ -420,7 +384,7 @@ async function handleDelete(role: RoleItem): Promise<void> {
 
 .button-filter-label {
   font-size: 12px;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .button-filter {
@@ -430,7 +394,7 @@ async function handleDelete(role: RoleItem): Promise<void> {
 .grant-empty {
   margin: 4px 0;
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--lc-text-faint);
 }
 
 .button-groups {
@@ -442,23 +406,21 @@ async function handleDelete(role: RoleItem): Promise<void> {
 .button-group-title {
   font-size: 12px;
   font-weight: 600;
-  color: #475569;
+  color: var(--lc-text-3);
   margin-bottom: 2px;
 }
 
 .permission-code {
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: 11px;
-  color: #475569;
-  background: rgba(15, 23, 42, 0.06);
+  color: var(--lc-text-2);
+  background: var(--lc-surface-raised);
+  border: 1px solid var(--lc-border);
   padding: 0 4px;
   border-radius: 4px;
 }
 
 .dialog-hint {
-  margin: 0 0 0 84px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #64748b;
+  margin-left: 84px;
 }
 </style>

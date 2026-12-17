@@ -473,39 +473,13 @@ async function handleDelete(user: UserItem): Promise<void> {
 </template>
 
 <style scoped>
-.manage-page {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px 18px;
-  user-select: text;
-}
-
-.manage-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .manage-search {
   width: 240px;
 }
 
-.manage-error {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-size: 13px;
-  color: #b91c1c;
-  background: rgba(254, 226, 226, 0.8);
-}
-
 .user-username {
   font-weight: 600;
-  color: #1e293b;
+  color: var(--lc-text);
 }
 
 .user-admin-tag {
@@ -513,7 +487,7 @@ async function handleDelete(user: UserItem): Promise<void> {
 }
 
 .user-empty-cell {
-  color: #94a3b8;
+  color: var(--lc-text-faint);
 }
 
 .user-roles-cell {
@@ -526,24 +500,7 @@ async function handleDelete(user: UserItem): Promise<void> {
   margin: 0;
 }
 
-.row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.dialog-error {
-  margin-bottom: 12px;
-}
-
-.dialog-select {
-  width: 100%;
-}
-
 .dialog-hint {
-  margin: 0 0 0 84px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #64748b;
+  margin-left: 84px;
 }
 </style>

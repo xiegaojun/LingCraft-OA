@@ -981,7 +981,8 @@ async function handleSave(): Promise<void> {
 
 .designer-title {
   font-size: 15px;
-  color: #0f172a;
+  font-weight: 600;
+  color: var(--lc-text);
 }
 
 .designer-actions {
@@ -992,7 +993,7 @@ async function handleSave(): Promise<void> {
 .designer-loading,
 .designer-load-error {
   font-size: 13px;
-  color: #475569;
+  color: var(--lc-text-muted);
 }
 
 .designer-alert {
@@ -1000,27 +1001,28 @@ async function handleSave(): Promise<void> {
 }
 
 .designer-section {
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  border-radius: 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-lg);
   padding: 10px 12px 12px;
-  background: rgba(255, 255, 255, 0.72);
+  background: var(--lc-surface);
 }
 
 .section-title {
   margin: 0 0 8px;
   font-size: 13px;
-  color: #334155;
+  font-weight: 600;
+  color: var(--lc-text);
 }
 
 .section-hint {
   margin: 0;
   font-size: 12px;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .section-sub-title {
   font-size: 12px;
-  color: #334155;
+  color: var(--lc-text-3);
 }
 
 .api-headers {
@@ -1057,7 +1059,7 @@ async function handleSave(): Promise<void> {
 .order-index {
   min-width: 16px;
   font-size: 12px;
-  color: #475569;
+  color: var(--lc-text-muted);
 }
 
 .field-cell {

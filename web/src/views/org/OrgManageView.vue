@@ -292,43 +292,17 @@ async function handleDelete(dept: DeptTreeNode): Promise<void> {
 </template>
 
 <style scoped>
-.manage-page {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px 18px;
-  user-select: text;
-}
-
-.manage-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .manage-summary {
   font-size: 13px;
-  color: #475569;
-}
-
-.manage-error {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-size: 13px;
-  color: #b91c1c;
-  background: rgba(254, 226, 226, 0.8);
+  color: var(--lc-text-3);
 }
 
 .org-tree-wrap {
   min-height: 160px;
   padding: 6px 4px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
 }
 
 .org-tree {
@@ -342,17 +316,18 @@ async function handleDelete(dept: DeptTreeNode): Promise<void> {
   gap: 10px;
   padding: 3px 6px 3px 0;
   font-size: 13px;
-  color: #1e293b;
+  color: var(--lc-text-2);
 }
 
 .dept-node-name {
   font-weight: 600;
+  color: var(--lc-text);
 }
 
 .dept-node-sort,
 .dept-node-meta {
   font-size: 12px;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .dept-node-actions {
@@ -361,20 +336,5 @@ async function handleDelete(dept: DeptTreeNode): Promise<void> {
   gap: 2px;
   margin-left: auto;
   padding-left: 8px;
-}
-
-.dialog-error {
-  margin-bottom: 12px;
-}
-
-.dialog-select {
-  width: 100%;
-}
-
-.dialog-hint {
-  margin: 0 0 0 88px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #64748b;
 }
 </style>
