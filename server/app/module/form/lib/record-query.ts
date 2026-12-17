@@ -1,5 +1,6 @@
 import { ApiError } from '../../../lib/api_response.ts';
-import { normalizeFieldValue, quoteIdentifier, type FormField, type FormFieldType } from './schema.ts';
+import { normalizeValueByOperator } from '../../../lib/condition_value.ts';
+import { quoteIdentifier, type FormField, type FormFieldType } from './schema.ts';
 
 /**
  * 业务记录结构化筛选（视图数据查询共用）：
@@ -45,49 +46,6 @@ export interface NormalizedRecordFilter {
   column?: string;
 }
 
-function normalizeScalarFilterValue(field: FormField, raw: unknown): unknown {
-  if (raw === undefined || raw === null || raw === '') {
-    throw new ApiError(400, `字段「${field.label}」的筛选值不能为空`);
-  }
-  if (field.type === 'serial') {
-    if (typeof raw !== 'string') {
-      throw new ApiError(400, `字段「${field.label}」必须是字符串`);
-    }
-    return raw;
-  }
-  const value = normalizeFieldValue(field, raw);
-  if (value === null) {
-    throw new ApiError(400, `字段「${field.label}」的筛选值不能为空`);
-  }
-  return value;
-}
-
-function normalizeContainsValue(field: FormField, raw: unknown): string {
-  if (typeof raw !== 'string' || raw === '') {
-    throw new ApiError(400, `字段「${field.label}」的筛选值不能为空`);
-  }
-  if (
-    (field.type === 'checkbox' || field.type === 'multiSelect') &&
-    !field.options.some((item) => item.value === raw)
-  ) {
-    throw new ApiError(400, `字段「${field.label}」的值不在可选项中`);
-  }
-  return raw;
-}
-
-function normalizeFilterValue(field: FormField, operator: FilterOperator, raw: unknown): unknown {
-  if (operator === 'contains') {
-    return normalizeContainsValue(field, raw);
-  }
-  if (operator === 'between') {
-    if (!Array.isArray(raw) || raw.length !== 2) {
-      throw new ApiError(400, `字段「${field.label}」的筛选值必须是包含两个值的数组`);
-    }
-    return [normalizeScalarFilterValue(field, raw[0]), normalizeScalarFilterValue(field, raw[1])];
-  }
-  return normalizeScalarFilterValue(field, raw);
-}
-
 /**
  * 校验并规范化筛选条件数组：字段白名单（表单字段元数据）+ 运算符按类型白名单 + 值规范化。
  * `columnOf` 可为字段解析列 SQL 引用（组合查询中 `relation.target` 合成字段指向被 JOIN 表的列）。
@@ -124,7 +82,7 @@ export function normalizeRecordFilters(
     return {
       field,
       operator: entry.operator,
-      value: normalizeFilterValue(field, entry.operator, entry.value),
+      value: normalizeValueByOperator(field, entry.operator, entry.value, '筛选值'),
       ...(column ? { column } : {}),
     };
   });

@@ -78,15 +78,6 @@ export class PermissionService {
     return new Set(menuIds);
   }
 
-  /** 用户是否拥有某个菜单的菜单权限（admin 始终为真） */
-  async canAccessMenuId(user: SysUser, menuId: number): Promise<boolean> {
-    if (isSuperAdmin(user)) {
-      return true;
-    }
-    const accessible = await this.getAccessibleMenuIds(user);
-    return accessible !== null && accessible.has(menuId);
-  }
-
   /** 用户是否拥有某内置菜单（按稳定 code）的菜单权限（admin 始终为真） */
   async canAccessMenuCode(user: SysUser, menuCode: string): Promise<boolean> {
     if (isSuperAdmin(user)) {
@@ -149,28 +140,7 @@ export class PermissionService {
    * 或拥有指向该视图的视图类菜单权限（视图运行时按定义渲染列表）。与表单详情规则一致。
    */
   async assertCanViewView(user: SysUser, rawViewId: unknown): Promise<void> {
-    if (isSuperAdmin(user) || (await this.canAccessMenuCode(user, 'view-design'))) {
-      return;
-    }
-    const viewId = typeof rawViewId === 'number' ? rawViewId : Number(rawViewId);
-    if (Number.isInteger(viewId) && viewId > 0) {
-      const accessible = await this.getAccessibleMenuIds(user);
-      if (accessible && accessible.size > 0) {
-        const menus = await SysMenu.find();
-        const canRunView = menus.some(
-          (menu) =>
-            accessible.has(Number(menu.id)) &&
-            menu.contentType === 'view' &&
-            menu.target !== null &&
-            Number(menu.target) === viewId,
-        );
-        if (canRunView) {
-          return;
-        }
-      }
-    }
-    const menu = await SysMenu.findOne({ code: 'view-design' });
-    throw new ApiError(403, `无权限访问「${menu?.name ?? 'view-design'}」`);
+    await this.assertCanViewOwned(user, rawViewId, 'view-design', 'view');
   }
 
   /**
@@ -178,28 +148,42 @@ export class PermissionService {
    * 或拥有指向该看板的看板类菜单权限（看板运行时按定义渲染图表并拉取数据）。与视图规则一致。
    */
   async assertCanViewDashboard(user: SysUser, rawDashboardId: unknown): Promise<void> {
-    if (isSuperAdmin(user) || (await this.canAccessMenuCode(user, 'dashboard-design'))) {
+    await this.assertCanViewOwned(user, rawDashboardId, 'dashboard-design', 'dashboard');
+  }
+
+  /**
+   * 「设计或运行时」读取校验（视图 / 看板共用）：拥有内置设计菜单（designCode）权限，
+   * 或拥有指向该目标（menu.contentType = contentType 且 menu.target = 目标 id）的菜单权限即允许；
+   * 否则 403「无权限访问「…」」。
+   */
+  private async assertCanViewOwned(
+    user: SysUser,
+    rawId: unknown,
+    designCode: string,
+    contentType: 'view' | 'dashboard',
+  ): Promise<void> {
+    if (isSuperAdmin(user) || (await this.canAccessMenuCode(user, designCode))) {
       return;
     }
-    const dashboardId = typeof rawDashboardId === 'number' ? rawDashboardId : Number(rawDashboardId);
-    if (Number.isInteger(dashboardId) && dashboardId > 0) {
+    const targetId = typeof rawId === 'number' ? rawId : Number(rawId);
+    if (Number.isInteger(targetId) && targetId > 0) {
       const accessible = await this.getAccessibleMenuIds(user);
       if (accessible && accessible.size > 0) {
         const menus = await SysMenu.find();
-        const canRunDashboard = menus.some(
+        const canRun = menus.some(
           (menu) =>
             accessible.has(Number(menu.id)) &&
-            menu.contentType === 'dashboard' &&
+            menu.contentType === contentType &&
             menu.target !== null &&
-            Number(menu.target) === dashboardId,
+            Number(menu.target) === targetId,
         );
-        if (canRunDashboard) {
+        if (canRun) {
           return;
         }
       }
     }
-    const menu = await SysMenu.findOne({ code: 'dashboard-design' });
-    throw new ApiError(403, `无权限访问「${menu?.name ?? 'dashboard-design'}」`);
+    const menu = await SysMenu.findOne({ code: designCode });
+    throw new ApiError(403, `无权限访问「${menu?.name ?? designCode}」`);
   }
 
   /**

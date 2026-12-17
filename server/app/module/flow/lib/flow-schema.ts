@@ -1,6 +1,7 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import { normalizeValueByOperator } from '../../../lib/condition_value.ts';
 import { FILTER_OPERATORS, operatorsForFieldType, type FilterOperator } from '../../form/lib/record-query.ts';
-import { normalizeFieldValue, type FormField } from '../../form/lib/schema.ts';
+import type { FormField } from '../../form/lib/schema.ts';
 
 /**
  * 流程定义 JSON DSL（ADR-0004：自有 JSON DSL + 自研审批引擎）。
@@ -17,12 +18,10 @@ import { normalizeFieldValue, type FormField } from '../../form/lib/schema.ts';
  *   收件人生成抄送记录并自动继续流转（不阻塞）；角色在提交时解析为该角色下所有启用用户。
  * 退回线（边上的 return 类型）在 #15 扩展。
  */
-export const FLOW_NODE_TYPES = ['start', 'approval', 'cc', 'condition', 'end'] as const;
-export type FlowNodeType = (typeof FLOW_NODE_TYPES)[number];
+export type FlowNodeType = 'start' | 'approval' | 'cc' | 'condition' | 'end';
 
 /** 条件逻辑分组：and（全部规则命中）/ or（任一规则命中） */
-export const CONDITION_LOGICS = ['and', 'or'] as const;
-export type ConditionLogic = (typeof CONDITION_LOGICS)[number];
+export type ConditionLogic = 'and' | 'or';
 
 /** 结构化条件规则：字段 + 运算符 + 值（运算符与视图筛选一致：eq/ne/contains/gt/gte/lt/lte/between） */
 export interface FlowConditionRule {
@@ -37,12 +36,8 @@ export interface FlowCondition {
   rules: FlowConditionRule[];
 }
 
-export const APPROVER_TYPES = ['user', 'role', 'deptLeader', 'initiatorSelect'] as const;
-export type ApproverType = (typeof APPROVER_TYPES)[number];
-
 /** 多人审批方式：or = 或签（任一审批人同意即通过，默认）；and = 会签（全部审批人同意才通过） */
-export const MULTI_MODES = ['or', 'and'] as const;
-export type MultiMode = (typeof MULTI_MODES)[number];
+export type MultiMode = 'or' | 'and';
 
 /** 审批人配置（可辨识联合：指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选） */
 export type ApproverConfig =
@@ -91,10 +86,6 @@ export interface FlowEndNode extends FlowNodeBase {
 }
 
 export type FlowNode = FlowStartNode | FlowApprovalNode | FlowCcNode | FlowConditionNode | FlowEndNode;
-
-/** 连线类型：缺省为普通连线 normal；return 表示退回线（审批节点指向更早的节点，声明驳回允许退回的目标） */
-export const EDGE_TYPES = ['normal', 'return'] as const;
-export type FlowEdgeType = (typeof EDGE_TYPES)[number];
 
 /** 连线（普通连线 / 退回线；条件仅可挂在条件分支节点的普通出线上） */
 export interface FlowEdge {
@@ -292,7 +283,7 @@ function normalizeCondition(raw: unknown, edgeId: string, fields?: FormField[]):
       if (!operatorsForFieldType(field.type).includes(op)) {
         throw new ApiError(400, `字段「${field.label}」不支持运算符「${op}」`);
       }
-      return { field: fieldName, operator: op, value: normalizeConditionValue(field, op, item.value) };
+      return { field: fieldName, operator: op, value: normalizeValueByOperator(field, op, item.value, '条件值') };
     }
     // 未提供字段元数据（如读取已保存定义做运行前规范化）：仅校验结构，保留已规范化的值
     if (item.value === undefined || item.value === null || item.value === '') {
@@ -301,42 +292,6 @@ function normalizeCondition(raw: unknown, edgeId: string, fields?: FormField[]):
     return { field: fieldName, operator: op, value: item.value };
   });
   return { logic: rawLogic, rules };
-}
-
-function normalizeConditionScalar(field: FormField, raw: unknown): unknown {
-  if (raw === undefined || raw === null || raw === '') {
-    throw new ApiError(400, `字段「${field.label}」的条件值不能为空`);
-  }
-  if (field.type === 'serial') {
-    if (typeof raw !== 'string') {
-      throw new ApiError(400, `字段「${field.label}」必须是字符串`);
-    }
-    return raw;
-  }
-  const value = normalizeFieldValue(field, raw);
-  if (value === null) {
-    throw new ApiError(400, `字段「${field.label}」的条件值不能为空`);
-  }
-  return value;
-}
-
-function normalizeConditionValue(field: FormField, operator: FilterOperator, raw: unknown): unknown {
-  if (operator === 'between') {
-    if (!Array.isArray(raw) || raw.length !== 2) {
-      throw new ApiError(400, `字段「${field.label}」的条件值必须是包含两个值的数组`);
-    }
-    return [normalizeConditionScalar(field, raw[0]), normalizeConditionScalar(field, raw[1])];
-  }
-  if (operator === 'contains' && (field.type === 'checkbox' || field.type === 'multiSelect')) {
-    if (typeof raw !== 'string' || raw === '') {
-      throw new ApiError(400, `字段「${field.label}」的条件值不能为空`);
-    }
-    if (!field.options.some((option) => option.value === raw)) {
-      throw new ApiError(400, `字段「${field.label}」的值不在可选项中`);
-    }
-    return raw;
-  }
-  return normalizeConditionScalar(field, raw);
 }
 
 interface RawFlowEdge {
@@ -710,10 +665,6 @@ export function findStartNode(definition: FlowDefinition): FlowStartNode | undef
   return definition.nodes.find((node): node is FlowStartNode => node.type === 'start');
 }
 
-export function findEndNode(definition: FlowDefinition): FlowEndNode | undefined {
-  return definition.nodes.find((node): node is FlowEndNode => node.type === 'end');
-}
-
 export function findNode(definition: FlowDefinition, nodeId: string | null | undefined): FlowNode | undefined {
   if (!nodeId) {
     return undefined;
@@ -768,31 +719,6 @@ export function previousApprovalNode(definition: FlowDefinition, nodeId: string)
     frontier = nextFrontier;
   }
   return undefined;
-}
-
-/** 节点的唯一普通出线目标节点（#13 线性流转；忽略退回线；无出线时为 undefined） */
-export function nextNodeOf(definition: FlowDefinition, nodeId: string | null | undefined): FlowNode | undefined {
-  if (!nodeId) {
-    return undefined;
-  }
-  const edge = definition.edges.find((item) => item.sourceNodeId === nodeId && !isReturnEdge(item));
-  return edge ? findNode(definition, edge.targetNodeId) : undefined;
-}
-
-/** 从开始节点到结束节点的线性节点顺序（用于流程详情进度展示） */
-export function orderedNodes(definition: FlowDefinition): FlowNode[] {
-  const result: FlowNode[] = [];
-  const visited = new Set<string>();
-  let current: FlowNode | undefined = findStartNode(definition);
-  while (current && !visited.has(current.id)) {
-    visited.add(current.id);
-    result.push(current);
-    if (current.type === 'end') {
-      break;
-    }
-    current = nextNodeOf(definition, current.id);
-  }
-  return result;
 }
 
 /**
