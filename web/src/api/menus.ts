@@ -1,5 +1,5 @@
 import { request } from './http';
-import type { MenuContentType, MenuItem } from '@/types/api';
+import type { FormOption, MenuContentType, MenuItem } from '@/types/api';
 
 /** 当前用户可见的菜单（桌面图标数据源），默认按菜单排序值升序 */
 export function fetchMyMenus(): Promise<MenuItem[]> {
@@ -13,6 +13,14 @@ export function fetchMyMenus(): Promise<MenuItem[]> {
 export function fetchMenus(): Promise<MenuItem[]> {
   return request<MenuItem[]>({
     url: '/menus',
+    method: 'GET',
+  });
+}
+
+/** 应用管理候选项：未删除的表单列表（新建表单类菜单选择目标表单，无需表单设计权限） */
+export function fetchMenuOptions(): Promise<{ forms: FormOption[] }> {
+  return request<{ forms: FormOption[] }>({
+    url: '/menus/options',
     method: 'GET',
   });
 }

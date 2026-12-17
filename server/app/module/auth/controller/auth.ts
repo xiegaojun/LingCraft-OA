@@ -18,11 +18,11 @@ export class AuthController {
     return success(result);
   }
 
-  /** 当前登录用户信息 */
+  /** 当前登录用户信息（含菜单权限集合与按钮权限码集合） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/me' })
   async me(@HTTPContext() ctx: Context): Promise<ApiEnvelope<UserInfo>> {
     // ctx.currentUser 由 auth 中间件在校验 JWT 后注入
-    return success(this.authService.toUserInfo(ctx.currentUser!));
+    return success(await this.authService.getUserInfo(ctx.currentUser!));
   }
 
   /** 登出：JWT 无状态，服务端仅返回成功；前端负责清除本地令牌 */

@@ -1,5 +1,5 @@
 import { request } from './http';
-import type { ButtonItem } from '@/types/api';
+import type { ButtonItem, MenuItem } from '@/types/api';
 
 export interface ButtonQuery {
   menuId?: number;
@@ -17,6 +17,14 @@ export function fetchButtons(query: ButtonQuery = {}): Promise<ButtonItem[]> {
     url: '/buttons',
     method: 'GET',
     params: query.menuId === undefined ? undefined : { menuId: query.menuId },
+  });
+}
+
+/** 按钮管理候选项：全部菜单（无需应用管理权限） */
+export function fetchButtonOptions(): Promise<{ menus: MenuItem[] }> {
+  return request<{ menus: MenuItem[] }>({
+    url: '/buttons/options',
+    method: 'GET',
   });
 }
 

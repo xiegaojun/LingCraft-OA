@@ -1,5 +1,5 @@
 import { request } from './http';
-import type { UserItem, UserStatus } from '@/types/api';
+import type { UserItem, UserOptions, UserStatus } from '@/types/api';
 
 export interface UserQuery {
   keyword?: string;
@@ -12,6 +12,7 @@ export interface CreateUserPayload {
   phone?: string | null;
   email?: string | null;
   deptId?: number | null;
+  roleIds?: number[];
 }
 
 export interface UpdateUserPayload {
@@ -21,6 +22,7 @@ export interface UpdateUserPayload {
   email?: string | null;
   deptId?: number | null;
   status?: UserStatus;
+  roleIds?: number[];
 }
 
 /** 用户列表；keyword 按账号/姓名/手机/邮箱搜索 */
@@ -30,6 +32,14 @@ export function fetchUsers(query: UserQuery = {}): Promise<UserItem[]> {
     url: '/users',
     method: 'GET',
     params: keyword ? { keyword } : undefined,
+  });
+}
+
+/** 用户管理候选项：部门树（分配部门）与角色列表（分配角色） */
+export function fetchUserOptions(): Promise<UserOptions> {
+  return request<UserOptions>({
+    url: '/users/options',
+    method: 'GET',
   });
 }
 

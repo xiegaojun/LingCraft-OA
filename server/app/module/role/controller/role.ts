@@ -1,0 +1,82 @@
+import { HTTPBody, HTTPContext, HTTPController, HTTPMethod, HTTPMethodEnum, HTTPParam, Inject, type Context } from 'egg';
+import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { ButtonService, type ButtonItem } from '../../button/service/ButtonService.ts';
+import { MenuService, type MenuItem } from '../../menu/service/MenuService.ts';
+import { PermissionService } from '../../perm/service/PermissionService.ts';
+import { RoleService, type RoleItem } from '../service/RoleService.ts';
+
+/** 角色授权勾选所需的候选项：全部菜单 + 全部按钮（供角色管理页面使用，无需应用管理/按钮管理权限） */
+export interface RoleGrantOptions {
+  menus: MenuItem[];
+  buttons: ButtonItem[];
+}
+
+/**
+ * 角色管理接口（/api 前缀，统一响应 { code, message, data }）。
+ * 需登录且拥有「角色管理」菜单权限（role-manage）；内置超管 admin 绕过。
+ */
+@HTTPController({ path: '/api/roles' })
+export class RoleController {
+  @Inject()
+  private readonly roleService: RoleService;
+
+  @Inject()
+  private readonly permissionService: PermissionService;
+
+  @Inject()
+  private readonly menuService: MenuService;
+
+  @Inject()
+  private readonly buttonService: ButtonService;
+
+  /** 角色列表（含菜单/按钮权限集合与被引用用户数） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
+  async list(@HTTPContext() ctx: Context): Promise<ApiEnvelope<RoleItem[]>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
+    return success(await this.roleService.listRoles());
+  }
+
+  /** 角色授权候选项：全部菜单与全部按钮（静态路径优先于 /:id 匹配） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/grant-options' })
+  async grantOptions(@HTTPContext() ctx: Context): Promise<ApiEnvelope<RoleGrantOptions>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
+    const [menus, buttons] = await Promise.all([
+      this.menuService.listAllMenus(),
+      this.buttonService.listButtons(),
+    ]);
+    return success({ menus, buttons });
+  }
+
+  /** 角色详情 */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id' })
+  async detail(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<RoleItem>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
+    return success(await this.roleService.getRole(id));
+  }
+
+  /** 新增角色（可同时保存菜单权限与按钮权限） */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '' })
+  async create(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<RoleItem>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
+    return success(await this.roleService.createRole(body));
+  }
+
+  /** 编辑角色（名称/备注，整体替换菜单权限与按钮权限集合） */
+  @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
+  async update(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<RoleItem>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
+    return success(await this.roleService.updateRole(id, body));
+  }
+
+  /** 删除角色（被用户引用时拒绝；否则清理菜单/按钮授权后删除） */
+  @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
+  async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
+    await this.roleService.deleteRole(id);
+    return success(null);
+  }
+}

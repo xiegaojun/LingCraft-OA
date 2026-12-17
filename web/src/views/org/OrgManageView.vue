@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { createDept, deleteDept, fetchDeptTree, updateDept } from '@/api/depts';
+import { createDept, deleteDept, fetchDeptOptions, fetchDeptTree, updateDept } from '@/api/depts';
 import { ApiError } from '@/api/http';
-import { fetchUsers } from '@/api/users';
-import type { DeptTreeNode, MenuItem, UserItem } from '@/types/api';
+import type { DeptTreeNode, DeptUserOption, MenuItem } from '@/types/api';
 
 /** 组织架构页面：在「组织架构」内置菜单的窗口中渲染，维护多级部门树 */
 defineProps<{
@@ -31,7 +30,7 @@ function flattenDepts(nodes: DeptTreeNode[], depth = 0, out: FlatDept[] = []): F
 }
 
 const deptTree = ref<DeptTreeNode[]>([]);
-const users = ref<UserItem[]>([]);
+const users = ref<DeptUserOption[]>([]);
 const loading = ref(false);
 const loadError = ref('');
 
@@ -41,9 +40,9 @@ async function load(): Promise<void> {
   loading.value = true;
   loadError.value = '';
   try {
-    const [tree, userList] = await Promise.all([fetchDeptTree(), fetchUsers()]);
+    const [tree, options] = await Promise.all([fetchDeptTree(), fetchDeptOptions()]);
     deptTree.value = tree;
-    users.value = userList;
+    users.value = options.users;
   } catch (error) {
     loadError.value = error instanceof ApiError ? error.message : '组织架构加载失败，请稍后重试';
   } finally {

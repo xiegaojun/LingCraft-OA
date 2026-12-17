@@ -3,8 +3,10 @@ import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { BCRYPT_ROUNDS, isSuperAdmin, SysUser, type UserStatus } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
+import { SysRole } from '../../role/model/SysRole.ts';
+import { SysUserRole } from '../../role/model/SysUserRole.ts';
 
-/** 用户（列表项）：不含密码哈希；admin 为内置超管（不可删除、不可停用） */
+/** 用户（列表项）：不含密码哈希；admin 为内置超管（不可删除、不可停用）；角色多选 */
 export interface UserItem {
   id: number;
   username: string;
@@ -16,6 +18,10 @@ export interface UserItem {
   status: UserStatus;
   isBuiltin: boolean;
   isSuperAdmin: boolean;
+  /** 角色 id 集合（按角色 id 升序） */
+  roleIds: number[];
+  /** 角色名称集合（与 roleIds 一一对应、顺序一致） */
+  roleNames: string[];
 }
 
 const USERNAME_MAX_LENGTH = 64;
@@ -124,6 +130,21 @@ function parseDeptId(value: unknown): number | null {
   return value;
 }
 
+/** 角色 id 集合：必须为数组，元素为正整数；去重并升序（存在性由调用方校验） */
+function parseRoleIds(value: unknown): number[] {
+  if (!Array.isArray(value)) {
+    throw new ApiError(400, '角色格式不正确');
+  }
+  const ids = new Set<number>();
+  for (const item of value) {
+    if (typeof item !== 'number' || !Number.isInteger(item) || item <= 0) {
+      throw new ApiError(400, '角色格式不正确');
+    }
+    ids.add(item);
+  }
+  return [...ids].sort((a, b) => a - b);
+}
+
 function nullableId(value: bigint | number | null | undefined): number | null {
   return value === null || value === undefined ? null : Number(value);
 }
@@ -141,12 +162,16 @@ export class UserService {
   @Inject()
   private readonly SysDept: typeof SysDept;
 
+  @Inject()
+  private readonly SysRole: typeof SysRole;
+
+  @Inject()
+  private readonly SysUserRole: typeof SysUserRole;
+
   /** 用户列表（按 id 升序）；`keyword` 按账号/姓名/手机/邮箱模糊搜索（忽略大小写与首尾空白） */
   async listUsers(keywordRaw?: unknown): Promise<UserItem[]> {
     const users = await this.SysUser.find().order('id', 'asc');
-    const depts = await this.SysDept.find();
-    const deptNames = new Map(depts.map((dept) => [Number(dept.id), dept.name]));
-    const items = users.map((user) => this.toUserItem(user, deptNames));
+    const items = await this.toUserItems(users);
     const keyword = typeof keywordRaw === 'string' ? keywordRaw.trim().toLowerCase() : '';
     if (!keyword) {
       return items;
@@ -158,7 +183,7 @@ export class UserService {
     );
   }
 
-  /** 新增用户：账号唯一、必填校验、密码 bcryptjs 哈希存储；默认启用 */
+  /** 新增用户：账号唯一、必填校验、密码 bcryptjs 哈希存储；默认启用；可同时分配多个角色 */
   async createUser(input: unknown): Promise<UserItem> {
     const payload = requireObject(input);
     const username = parseUsername(payload.username);
@@ -168,9 +193,11 @@ export class UserService {
     const email = parseEmail(payload.email);
     const deptId = parseDeptId(payload.deptId);
     const status = payload.status === undefined ? 'enabled' : parseStatus(payload.status);
+    const roleIds = 'roleIds' in payload ? parseRoleIds(payload.roleIds) : [];
     if (deptId !== null) {
       await this.requireDeptExists(deptId);
     }
+    await this.validateRoleIds(roleIds);
     await this.ensureUsernameAvailable(username);
 
     try {
@@ -184,6 +211,7 @@ export class UserService {
         passwordHash: hashSync(password, BCRYPT_ROUNDS),
         isBuiltin: false,
       });
+      await this.replaceUserRoles(Number(user.id), roleIds);
       return this.getUserItemOrThrow(Number(user.id));
     } catch (error) {
       if (isDuplicateKeyError(error)) {
@@ -194,7 +222,7 @@ export class UserService {
   }
 
   /**
-   * 编辑用户：可修改账号、姓名、手机、邮箱、部门与状态（启用/停用）。
+   * 编辑用户：可修改账号、姓名、手机、邮箱、部门与状态（启用/停用），并可整体替换所分配的多个角色。
    * 内置超管 admin 不可停用、不可修改账号；账号全局唯一（排除自身）。
    */
   async updateUser(rawId: unknown, input: unknown): Promise<UserItem> {
@@ -210,6 +238,12 @@ export class UserService {
       deptId?: number | null;
       status?: UserStatus;
     } = {};
+    const hasRoleIds = 'roleIds' in payload;
+    let roleIds: number[] = [];
+    if (hasRoleIds) {
+      roleIds = parseRoleIds(payload.roleIds);
+      await this.validateRoleIds(roleIds);
+    }
 
     if ('username' in payload) {
       const username = parseUsername(payload.username);
@@ -255,16 +289,20 @@ export class UserService {
         throw error;
       }
     }
+    if (hasRoleIds) {
+      await this.replaceUserRoles(userId, roleIds);
+    }
     return this.getUserItemOrThrow(userId);
   }
 
-  /** 删除用户：内置超管 admin 不可删除；同时清理其担任的部门负责人引用 */
+  /** 删除用户：内置超管 admin 不可删除；同时清理其担任的部门负责人引用与角色关联 */
   async deleteUser(rawId: unknown): Promise<void> {
     const user = await this.findUserOrThrow(rawId);
     if (isSuperAdmin(user)) {
       throw new ApiError(400, '内置超管 admin 不可删除');
     }
     const userId = Number(user.id);
+    await this.SysUserRole.remove({ userId }, true);
     await this.SysDept.update({ leaderId: userId }, { leaderId: null });
     await user.remove(true);
   }
@@ -294,9 +332,8 @@ export class UserService {
     if (!user) {
       throw new ApiError(404, '用户不存在');
     }
-    const depts = await this.SysDept.find();
-    const deptNames = new Map(depts.map((dept) => [Number(dept.id), dept.name]));
-    return this.toUserItem(user, deptNames);
+    const [item] = await this.toUserItems([user]);
+    return item;
   }
 
   private async ensureUsernameAvailable(username: string, excludeId?: number): Promise<void> {
@@ -313,19 +350,58 @@ export class UserService {
     }
   }
 
-  private toUserItem(user: SysUser, deptNames: Map<number, string>): UserItem {
-    const deptId = nullableId(user.deptId);
-    return {
-      id: Number(user.id),
-      username: user.username,
-      name: user.name,
-      phone: user.phone ?? null,
-      email: user.email ?? null,
-      deptId,
-      deptName: deptId === null ? null : (deptNames.get(deptId) ?? null),
-      status: user.status,
-      isBuiltin: Boolean(user.isBuiltin),
-      isSuperAdmin: isSuperAdmin(user),
-    };
+  /** 校验角色 id 均存在 */
+  private async validateRoleIds(roleIds: number[]): Promise<void> {
+    if (roleIds.length === 0) {
+      return;
+    }
+    const roles = await this.SysRole.find();
+    const existing = new Set(roles.map((role) => Number(role.id)));
+    if (roleIds.some((id) => !existing.has(id))) {
+      throw new ApiError(400, '角色不存在');
+    }
+  }
+
+  /** 整体替换用户的角色集合（先清空旧关联再写入） */
+  private async replaceUserRoles(userId: number, roleIds: number[]): Promise<void> {
+    await this.SysUserRole.remove({ userId }, true);
+    for (const roleId of roleIds) {
+      await this.SysUserRole.create({ userId, roleId });
+    }
+  }
+
+  private async toUserItems(users: SysUser[]): Promise<UserItem[]> {
+    const depts = await this.SysDept.find();
+    const deptNames = new Map(depts.map((dept) => [Number(dept.id), dept.name]));
+    const roles = await this.SysRole.find();
+    const roleNameById = new Map(roles.map((role) => [Number(role.id), role.name]));
+    const links = await this.SysUserRole.find();
+    const roleIdsByUser = new Map<number, number[]>();
+    for (const link of links) {
+      const userId = Number(link.userId);
+      const list = roleIdsByUser.get(userId) ?? [];
+      list.push(Number(link.roleId));
+      roleIdsByUser.set(userId, list);
+    }
+    return users.map((user) => {
+      const deptId = nullableId(user.deptId);
+      const roleIds = (roleIdsByUser.get(Number(user.id)) ?? [])
+        .filter((roleId) => roleNameById.has(roleId))
+        .sort((a, b) => a - b);
+      return {
+        id: Number(user.id),
+        username: user.username,
+        name: user.name,
+        phone: user.phone ?? null,
+        email: user.email ?? null,
+        deptId,
+        deptName: deptId === null ? null : (deptNames.get(deptId) ?? null),
+        status: user.status,
+        isBuiltin: Boolean(user.isBuiltin),
+        isSuperAdmin: isSuperAdmin(user),
+        roleIds,
+        roleNames: roleIds.map((roleId) => roleNameById.get(roleId)!),
+      };
+    });
   }
 }

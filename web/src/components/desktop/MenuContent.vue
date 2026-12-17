@@ -5,6 +5,7 @@ import ExternalLinkView from './ExternalLinkView.vue';
 import MenuManageView from '@/views/menu/MenuManageView.vue';
 import ButtonManageView from '@/views/button/ButtonManageView.vue';
 import OrgManageView from '@/views/org/OrgManageView.vue';
+import RoleManageView from '@/views/role/RoleManageView.vue';
 import UserManageView from '@/views/user/UserManageView.vue';
 import FormManageView from '@/views/form/FormManageView.vue';
 import FormRuntimeView from '@/views/form/FormRuntimeView.vue';
@@ -14,6 +15,7 @@ import FormRuntimeView from '@/views/form/FormRuntimeView.vue';
  * - 应用管理（app-manage）→ 菜单管理页面
  * - 用户管理（user-manage）→ 用户管理页面
  * - 组织架构（org-manage）→ 组织架构（部门树）页面
+ * - 角色管理（role-manage）→ 角色管理页面
  * - 按钮管理（button-manage）→ 按钮管理页面
  * - 表单设计（form-design）→ 表单设计列表与设计器
  * - 外链（external）→ 窗口内 iframe，失败回退新标签页
@@ -29,6 +31,7 @@ defineProps<{
   <MenuManageView v-if="menu.code === 'app-manage'" :menu="menu" />
   <UserManageView v-else-if="menu.code === 'user-manage'" :menu="menu" />
   <OrgManageView v-else-if="menu.code === 'org-manage'" :menu="menu" />
+  <RoleManageView v-else-if="menu.code === 'role-manage'" :menu="menu" />
   <ButtonManageView v-else-if="menu.code === 'button-manage'" :menu="menu" />
   <FormManageView v-else-if="menu.code === 'form-design'" :menu="menu" />
   <FormRuntimeView v-else-if="menu.contentType === 'form'" :menu="menu" />
