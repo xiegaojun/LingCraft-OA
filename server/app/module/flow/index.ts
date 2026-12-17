@@ -6,6 +6,7 @@ export {
   type FlowDoneItem,
   type FlowHistoryItem,
   type FlowProgressItem,
+  type FlowTaskItem,
   type FlowDetail,
 } from './service/FlowEngineService.ts';
 export { FlowDef } from './model/FlowDef.ts';
@@ -15,6 +16,7 @@ export { FlowApprovalRecord, type FlowApprovalAction } from './model/FlowApprova
 export {
   FLOW_NODE_TYPES,
   APPROVER_TYPES,
+  MULTI_MODES,
   normalizeFlowDefinition,
   readStoredDefinition,
   findStartNode,
@@ -25,6 +27,7 @@ export {
   approverUserIdsOf,
   type FlowNodeType,
   type ApproverType,
+  type MultiMode,
   type ApproverConfig,
   type FlowStartNode,
   type FlowApprovalNode,

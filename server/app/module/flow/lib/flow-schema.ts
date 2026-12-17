@@ -15,6 +15,10 @@ export type FlowNodeType = (typeof FLOW_NODE_TYPES)[number];
 export const APPROVER_TYPES = ['users', 'role', 'deptLeader', 'initiatorSelect'] as const;
 export type ApproverType = (typeof APPROVER_TYPES)[number];
 
+/** 多人审批方式：any = 或签（任一审批人同意即通过）；all = 会签（全部审批人同意才通过，默认） */
+export const MULTI_MODES = ['any', 'all'] as const;
+export type MultiMode = (typeof MULTI_MODES)[number];
+
 /** 审批人配置（可辨识联合：指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选） */
 export type ApproverConfig =
   | { type: 'users'; userIds: number[] }
@@ -36,8 +40,10 @@ export interface FlowStartNode extends FlowNodeBase {
 
 export interface FlowApprovalNode extends FlowNodeBase {
   type: 'approval';
-  /** 审批人配置（#13 仅支持指定成员 users） */
+  /** 审批人配置（审批人解析后的实例快照为 users 类型） */
   approver: ApproverConfig;
+  /** 多人审批方式：any 或签 / all 会签（默认 all） */
+  multiMode: MultiMode;
 }
 
 export interface FlowEndNode extends FlowNodeBase {
@@ -114,6 +120,16 @@ function normalizeApprover(raw: unknown, nodeName: string): ApproverConfig {
   }
 }
 
+function normalizeMultiMode(raw: unknown, nodeName: string): MultiMode {
+  if (raw === undefined || raw === null || raw === '') {
+    return 'all';
+  }
+  if (raw === 'any' || raw === 'all') {
+    return raw;
+  }
+  throw new ApiError(400, `审批节点「${nodeName}」的多人审批方式不合法：${String(raw)}`);
+}
+
 function normalizeNode(raw: unknown, seenIds: Set<string>): FlowNode {
   if (!isPlainObject(raw)) {
     throw new ApiError(400, '流程定义格式错误：节点格式错误');
@@ -143,7 +159,15 @@ function normalizeNode(raw: unknown, seenIds: Set<string>): FlowNode {
     throw new ApiError(400, `节点「${name}」坐标不合法`);
   }
   if (type === 'approval') {
-    return { id, type, name, x, y, approver: normalizeApprover(raw.approver, name) };
+    return {
+      id,
+      type,
+      name,
+      x,
+      y,
+      approver: normalizeApprover(raw.approver, name),
+      multiMode: normalizeMultiMode(raw.multiMode, name),
+    };
   }
   return { id, type, name, x, y };
 }

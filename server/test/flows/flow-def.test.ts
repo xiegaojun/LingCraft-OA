@@ -480,6 +480,51 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       '审批人不存在或已停用',
     );
 
+    // 多人审批方式：仅 any（或签）/ all（会签），缺省为 all
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          {
+            id: 'a',
+            type: 'approval',
+            name: '审批',
+            approver: { type: 'users', userIds: [approverId] },
+            multiMode: 'first',
+          },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '多人审批方式不合法：first',
+    );
+    // 发起人部门负责人 / 发起人自选：保存时不需额外配置
+    for (const approver of [{ type: 'deptLeader' }, { type: 'initiatorSelect' }]) {
+      const savedRes = await createFlow({
+        name: `流程-${approver.type}`,
+        formId: form.id,
+        definition: {
+          version: 1,
+          nodes: [
+            { id: 's', type: 'start', name: '开始', x: 100, y: 100 },
+            { id: 'a', type: 'approval', name: '审批', x: 300, y: 100, approver },
+            { id: 'e', type: 'end', name: '结束', x: 500, y: 100 },
+          ],
+          edges: [
+            { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+            { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          ],
+        },
+      });
+      expect(savedRes.status).toBe(200);
+      const saved = savedRes.body.data as FlowItemBody;
+      expect(saved.definition.nodes.find((node) => node.type === 'approval')?.approver).toEqual(approver);
+      await withAuth(app.httpRequest().delete(`/api/flows/${saved.id}`));
+    }
+
     // 连线校验
     await expectInvalid(
       {

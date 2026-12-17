@@ -93,21 +93,36 @@ export interface FlowHistoryItem {
   createdAt: string | null;
 }
 
+/** 流程详情中的任务条目（多人审批：谁同意 / 谁待办 / 谁被取消） */
+export interface FlowTaskItem {
+  id: number;
+  nodeId: string;
+  nodeName: string;
+  assigneeId: number;
+  assigneeName: string | null;
+  status: 'pending' | 'approved' | 'cancelled';
+  comment: string | null;
+  completedAt: string | null;
+}
+
 /** 流程详情中的进度节点：done 已完成 / current 当前审批中 / pending 未开始 */
 export interface FlowProgressItem {
   nodeId: string;
   nodeName: string;
   nodeType: string;
   status: 'done' | 'current' | 'pending';
+  /** 审批节点的多人审批方式（any 或签 / all 会签）；非审批节点为 null */
+  multiMode: 'any' | 'all' | null;
 }
 
-/** 流程详情：实例信息 + 业务记录（只读）+ 表单字段元数据 + 进度 + 审批历史 */
+/** 流程详情：实例信息 + 业务记录（只读）+ 表单字段元数据 + 进度 + 审批历史 + 任务处理状态 */
 export interface FlowDetail {
   instance: FlowInstanceItem;
   record: FormRecordItem | null;
   fields: FormField[];
   progress: FlowProgressItem[];
   history: FlowHistoryItem[];
+  tasks: FlowTaskItem[];
 }
 
 const MAX_COMMENT_LENGTH = 500;
@@ -285,6 +300,9 @@ export class FlowEngineService {
     if (Number(task.assigneeId) !== Number(user.id)) {
       throw new ApiError(403, '仅任务处理人可处理该审批任务');
     }
+    if (task.status === 'cancelled') {
+      throw new ApiError(400, '该审批任务已取消（或签已由其他审批人处理），不能处理');
+    }
     if (task.status !== 'pending') {
       throw new ApiError(400, '该审批任务已处理，不能重复处理');
     }
@@ -315,15 +333,25 @@ export class FlowEngineService {
       comment,
     });
 
-    // 同一节点多审批人：全部同意后节点才完成（#13 固定为会签语义；或签由 #14 扩展）
+    // 多人审批方式：或签（any）任一同意即完成节点并取消其余待办；会签（all）全部同意才完成节点
+    const definition = readStoredDefinition(instance.definition);
+    const node = findNode(definition, task.nodeId);
+    const multiMode = node && node.type === 'approval' && node.multiMode === 'any' ? 'any' : 'all';
     const nodeTasks = await this.FlowTask.find({ instanceId: Number(instance.id), nodeId: task.nodeId });
-    const hasPending = nodeTasks.some((item) => item.status === 'pending');
-    if (hasPending) {
+    if (multiMode === 'any') {
+      for (const sibling of nodeTasks) {
+        if (Number(sibling.id) !== taskId && sibling.status === 'pending') {
+          await this.FlowTask.update(
+            { id: sibling.id, status: 'pending' },
+            { status: 'cancelled', comment: null, completedAt: now },
+          );
+        }
+      }
+    } else if (nodeTasks.some((item) => item.status === 'pending')) {
       return { instance: await this.toInstanceItem(instance) };
     }
 
     // 节点完成：沿连线流转
-    const definition = readStoredDefinition(instance.definition);
     const next = nextNodeOf(definition, task.nodeId);
     if (!next || next.type === 'end') {
       await this.FlowInstance.update(
@@ -375,10 +403,10 @@ export class FlowEngineService {
     return { list };
   }
 
-  /** 我的已办：当前用户已处理的审批任务（按任务 id 倒序） */
+  /** 我的已办：当前用户已处理的审批任务（仅已同意；被或签取消的任务不属于已办，按任务 id 倒序） */
   async listDone(user: SysUser): Promise<{ list: FlowDoneItem[] }> {
     const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) }))
-      .filter((task) => task.status !== 'pending')
+      .filter((task) => task.status === 'approved')
       .sort((a, b) => Number(b.id) - Number(a.id));
     const list: FlowDoneItem[] = [];
     for (const task of tasks) {
@@ -475,12 +503,28 @@ export class FlowEngineService {
       createdAt: formatDateTime(item.createdAt),
     }));
 
+    // 任务处理状态（按任务 id 升序）：多人审批时展示谁已同意 / 谁待办 / 谁被或签取消
+    const taskRows = (await this.FlowTask.find({ instanceId: id })).sort(
+      (a, b) => Number(a.id) - Number(b.id),
+    );
+    const tasks: FlowTaskItem[] = taskRows.map((item) => ({
+      id: Number(item.id),
+      nodeId: item.nodeId,
+      nodeName: item.nodeName,
+      assigneeId: Number(item.assigneeId),
+      assigneeName: userNames.get(Number(item.assigneeId)) ?? null,
+      status: item.status,
+      comment: item.comment ?? null,
+      completedAt: formatDateTime(item.completedAt),
+    }));
+
     return {
       instance: this.instanceToItem(instance, userNames),
       record,
       fields,
       progress: this.buildProgress(definition, instance.status, instance.currentNodeId ?? null),
       history,
+      tasks,
     };
   }
 
@@ -687,7 +731,13 @@ export class FlowEngineService {
       } else {
         nodeStatus = 'pending';
       }
-      return { nodeId: node.id, nodeName: node.name, nodeType: node.type, status: nodeStatus };
+      return {
+        nodeId: node.id,
+        nodeName: node.name,
+        nodeType: node.type,
+        status: nodeStatus,
+        multiMode: node.type === 'approval' ? (node.multiMode === 'any' ? 'any' : 'all') : null,
+      };
     });
   }
 
