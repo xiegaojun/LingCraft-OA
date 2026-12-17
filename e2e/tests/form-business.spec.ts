@@ -312,5 +312,37 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
       relatedTitle: '客户甲',
       serial_no: serialValue,
     });
+
+    // ---------- 4. 再次编辑已保存表单：业务组件回填设计器并原样保存（元数据与业务属性保持） ----------
+    await restoredWin.getByTestId('window-close').click();
+    await expect(page.getByTestId('window')).toHaveCount(0);
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const designWin2 = windowFor(page, 'form-design');
+    await expect(designWin2.getByTestId('form-manage-page')).toBeVisible();
+    await designWin2.getByTestId('window-maximize').click();
+    const editRow = designWin2
+      .getByTestId('form-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '业务组件测试单' });
+    await expect(editRow).toHaveCount(1);
+    await editRow.getByTestId('form-edit-btn').click();
+    const designer2 = designWin2.getByTestId('form-designer');
+    await expect(designer2).toBeVisible();
+    await expect(designer2.locator('._fc-m')).toContainText('申请人');
+    await expect(designer2.locator('._fc-m')).toContainText('所属部门');
+    await expect(designer2.locator('._fc-m')).toContainText('关联客户');
+    await expect(designer2.locator('._fc-m')).toContainText('单据编号');
+    await designer2.getByTestId('designer-save').click();
+    await expect(designWin2.getByTestId('form-table')).toBeVisible();
+    const afterEdit = (await apiGet(request, token, `/api/forms/${savedForm!.id}`)) as { fields: SavedField[] };
+    expect(afterEdit.fields.map((field) => `${field.name}:${field.type}`)).toEqual([
+      'title:input',
+      'applicant:userSelect',
+      'dept:deptSelect',
+      'related:relation',
+      'serial_no:serial',
+    ]);
+    expect(afterEdit.fields[3].targetFormId).toBe(targetForm.id);
+    expect(afterEdit.fields[4].serialPrefix).toBe('SQ');
   });
 });
