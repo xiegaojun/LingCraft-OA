@@ -10,6 +10,7 @@ import {
   type Context,
 } from 'egg';
 import { ApiError, success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { readMenuIdHeader } from '../../../lib/request_meta.ts';
 import { isSuperAdmin } from '../../auth/model/SysUser.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { FlowDefService, type BoundFlowOption, type FlowDesignerOptions, type FlowItem } from '../service/FlowDefService.ts';
@@ -68,15 +69,14 @@ export class FlowController {
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<{ instance: FlowInstanceItem }>> {
     const user = ctx.currentUser!;
-    const raw = ctx.get('X-Menu-Id');
-    const header = Array.isArray(raw) ? raw[0] : raw;
-    if (header === undefined || header.trim() === '') {
+    const header = readMenuIdHeader(ctx.get('X-Menu-Id'));
+    if (header === null) {
       // 提交审批必须携带 X-Menu-Id 以校验 menu:<menuId>:submit 按钮权限；admin 绕过
       if (!isSuperAdmin(user)) {
         throw new ApiError(403, '无权限提交审批（缺少 X-Menu-Id 请求头，无法校验提交审批按钮权限）');
       }
     } else {
-      await this.permissionService.assertMenuButtonPermission(user, header.trim(), 'submit');
+      await this.permissionService.assertMenuButtonPermission(user, header, 'submit');
     }
     return success(await this.flowEngineService.submitFlow(body, user));
   }

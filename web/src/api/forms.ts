@@ -84,7 +84,10 @@ export function fetchRecord(formId: number, recordId: number): Promise<FormRecor
   });
 }
 
-/** 业务记录写操作选项：携带 menuId 时请求头带 X-Menu-Id（视图运行时按菜单按钮权限校验） */
+/**
+ * 业务记录写操作选项：menuId 作为 X-Menu-Id 请求头提交（表单菜单窗口用表单菜单 id，视图菜单窗口用视图菜单 id）；
+ * 写接口必填该请求头：表单菜单入口需菜单权限，视图菜单入口还需对应按钮权限码 menu:<menuId>:add|edit|delete。
+ */
 export interface RecordActionOptions {
   menuId?: number;
 }

@@ -105,7 +105,7 @@ describe('审批人类型：角色 / 部门负责人 / 发起人自选（Seam A�
     // 发起人归属某部门且部门设置了负责人 → 负责人有待办
     const dept = await fx.createDept('研发部', { leaderId: leader.id });
     expect((await fx.updateUser(applicant.id, { deptId: dept.id })).status).toBe(200);
-    const record = await fx.createRecord(form.id, { reason: '年假', days: 2 }, { token: applicant.token });
+    const record = await fx.createRecord(form.id, { reason: '年假', days: 2 }, { token: applicant.token, menuId: applicant.menuId });
     const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: applicant.menuId });
     expect(submitted.status).toBe(200);
     const instance = submitted.body.data.instance as FlowInstanceBody;
@@ -122,7 +122,7 @@ describe('审批人类型：角色 / 部门负责人 / 发起人自选（Seam A�
     const noLeaderDept = await fx.createDept('市场部');
     const applicant2 = await createApplicant(form.id, 'applicant2');
     expect((await fx.updateUser(applicant2.id, { deptId: noLeaderDept.id })).status).toBe(200);
-    const record2 = await fx.createRecord(form.id, { reason: '病假' }, { token: applicant2.token });
+    const record2 = await fx.createRecord(form.id, { reason: '病假' }, { token: applicant2.token, menuId: applicant2.menuId });
     const blockedNoLeader = await fx.submit(form.id, record2.id, { token: applicant2.token, menuId: applicant2.menuId });
     expect(blockedNoLeader.status).toBe(400);
     expect(blockedNoLeader.body.message).toContain('未设置负责人');
@@ -131,7 +131,7 @@ describe('审批人类型：角色 / 部门负责人 / 发起人自选（Seam A�
 
     // 发起人未归属部门 → 提交被阻断并提示
     const applicant3 = await createApplicant(form.id, 'applicant3');
-    const record3 = await fx.createRecord(form.id, { reason: '事假' }, { token: applicant3.token });
+    const record3 = await fx.createRecord(form.id, { reason: '事假' }, { token: applicant3.token, menuId: applicant3.menuId });
     const blockedNoDept = await fx.submit(form.id, record3.id, { token: applicant3.token, menuId: applicant3.menuId });
     expect(blockedNoDept.status).toBe(400);
     expect(blockedNoDept.body.message).toContain('未归属部门');
@@ -161,7 +161,7 @@ describe('审批人类型：角色 / 部门负责人 / 发起人自选（Seam A�
     ]);
 
     const menu = applicant.menuId;
-    const record = await fx.createRecord(form.id, { reason: '年假' }, { token: applicant.token });
+    const record = await fx.createRecord(form.id, { reason: '年假' }, { token: applicant.token, menuId: applicant.menuId });
 
     // 未传选择 → 400 阻断并提示
     const missing = await fx.submit(form.id, record.id, { token: applicant.token, menuId: menu });

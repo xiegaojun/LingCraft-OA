@@ -317,9 +317,11 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     }
   });
 
-  test('记录动作 X-Menu-Id 按钮权限：无按钮权限 403、授予对应按钮后成功、admin 绕过，无 X-Menu-Id 保持仅登录可用', async () => {
+  test('记录动作 X-Menu-Id 校验：写接口必填 X-Menu-Id；视图入口需按钮权限、表单入口需菜单权限、入口不匹配 403、admin 绕过', async () => {
     const form = await createForm();
+    const otherForm = await createForm('其他表单');
     const view = await createView('订单列表', form.id);
+    const otherView = await createView('其他视图', otherForm.id);
     const menuRes = await createMenu({
       name: '订单台账',
       icon: '📋',
@@ -331,33 +333,66 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     const menu = menuRes.body.data as MenuItemBody;
     const buttons = await listButtons(menu.id);
     const buttonByAction = new Map(buttons.map((button) => [button.code.split(':').pop()!, button]));
+    const otherMenuRes = await createMenu({
+      name: '其他台账',
+      icon: '📋',
+      sort: 210,
+      contentType: 'view',
+      target: String(otherView.id),
+    });
+    expect(otherMenuRes.status).toBe(200);
+    const otherMenu = otherMenuRes.body.data as MenuItemBody;
+    const otherFormMenuRes = await createMenu({
+      name: '其他表单录入',
+      icon: '📝',
+      sort: 220,
+      contentType: 'form',
+      target: otherForm.id,
+    });
+    expect(otherFormMenuRes.status).toBe(200);
+    const otherFormMenu = otherFormMenuRes.body.data as MenuItemBody;
 
-    const role = await createRole('view-runner-role', { menuIds: [menu.id], buttonIds: [] });
+    const role = await createRole('view-runner-role', {
+      menuIds: [menu.id, otherMenu.id, otherFormMenu.id],
+      buttonIds: [],
+    });
     await createUser('view-runner', [role.id]);
     const token = (await loginAs(app, 'view-runner', 'view-runner-pass')).token;
 
     // 初始 buttonCodes 为空
     const me = await withAuth(app.httpRequest().get('/api/auth/me'), token);
-    expect(me.body.data).toMatchObject({ menuIds: [menu.id], buttonCodes: [] });
+    expect(me.body.data).toMatchObject({ menuIds: [menu.id, otherMenu.id, otherFormMenu.id], buttonCodes: [] });
 
-    // 无按钮权限：带 X-Menu-Id 的新增/编辑/删除一律 403，且不产生数据
+    // admin 先创建一条记录（用于后续越权编辑/删除校验）
+    const seedCreate = await createRecord(form.id, { title: '种子记录', amount: 1 });
+    expect(seedCreate.status).toBe(200);
+    const recordId = (seedCreate.body.data as { id: number }).id;
+
+    // 1) 写接口必填 X-Menu-Id：普通用户未携带 → 403（读接口仍仅需登录）
+    const noHeaderCreate = await createRecord(form.id, { title: '缺少请求头' }, { token });
+    expect(noHeaderCreate.status).toBe(403);
+    expect(noHeaderCreate.body.code).toBe(403);
+    expect(noHeaderCreate.body.message).toContain('X-Menu-Id');
+    const noHeaderUpdate = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${recordId}`), token).send({
+      title: '缺少请求头',
+    });
+    expect(noHeaderUpdate.status).toBe(403);
+    expect(noHeaderUpdate.body.message).toContain('X-Menu-Id');
+    const noHeaderDelete = await withAuth(app.httpRequest().delete(`/api/forms/${form.id}/records/${recordId}`), token);
+    expect(noHeaderDelete.status).toBe(403);
+    expect(noHeaderDelete.body.message).toContain('X-Menu-Id');
+    const listRead = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records`), token);
+    expect(listRead.status).toBe(200);
+    const detailRead = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records/${recordId}`), token);
+    expect(detailRead.status).toBe(200);
+
+    // 2) 视图菜单入口：无按钮权限时带 X-Menu-Id 的新增/编辑/删除一律 403，且不产生数据
     const deniedCreate = await createRecord(form.id, { title: '越权新增' }, { menuId: menu.id, token });
     expect(deniedCreate.status).toBe(403);
     expect(deniedCreate.body.code).toBe(403);
     expect(deniedCreate.body.message).toContain(`缺少按钮权限「menu:${menu.id}:add」`);
     const listAfterDenied = await withAuth(app.httpRequest().get(`/api/views/${view.id}/data`), token);
-    expect(listAfterDenied.body.data.total).toBe(0);
-
-    // 未携带 X-Menu-Id：保持 #8 的仅需登录行为
-    const loginOnlyCreate = await createRecord(form.id, { title: '登录即可新增' }, { token });
-    expect(loginOnlyCreate.status).toBe(200);
-    const recordId = (loginOnlyCreate.body.data as { id: number }).id;
-    const loginOnlyUpdate = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${recordId}`), token).send({
-      title: '登录即可修改',
-    });
-    expect(loginOnlyUpdate.status).toBe(200);
-
-    // 无权限时带 X-Menu-Id 的编辑/删除同样 403
+    expect(listAfterDenied.body.data.total).toBe(1);
     const deniedUpdate = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${recordId}`), token)
       .set('X-Menu-Id', String(menu.id))
       .send({ title: '越权修改' });
@@ -372,9 +407,17 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     // 记录未被删除/修改
     const detailAfterDenied = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records/${recordId}`), token);
     expect(detailAfterDenied.status).toBe(200);
-    expect(detailAfterDenied.body.data).toMatchObject({ title: '登录即可修改' });
+    expect(detailAfterDenied.body.data).toMatchObject({ title: '种子记录' });
 
-    // 授予 add：带 X-Menu-Id 新增成功；编辑/删除仍 403
+    // 3) 形式为表单菜单但目标不是该表单 / 视图菜单但视图数据源不是该表单 → 403（入口不匹配）
+    const mismatchFormMenu = await createRecord(form.id, { title: '错表单入口' }, { menuId: otherFormMenu.id, token });
+    expect(mismatchFormMenu.status).toBe(403);
+    expect(mismatchFormMenu.body.message).toContain('不是此表单的记录操作入口');
+    const mismatchViewMenu = await createRecord(form.id, { title: '错视图入口' }, { menuId: otherMenu.id, token });
+    expect(mismatchViewMenu.status).toBe(403);
+    expect(mismatchViewMenu.body.message).toContain('不是此表单的记录操作入口');
+
+    // 4) 授予 add：带 X-Menu-Id 新增成功；编辑/删除仍 403
     await updateRoleButtons(role.id, [buttonByAction.get('add')!.id]);
     const meWithAdd = await withAuth(app.httpRequest().get('/api/auth/me'), token);
     expect(meWithAdd.body.data.buttonCodes).toEqual([`menu:${menu.id}:add`]);
@@ -388,7 +431,7 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
       (await withAuth(app.httpRequest().delete(`/api/forms/${form.id}/records/${newRecordId}`), token).set('X-Menu-Id', String(menu.id))).status,
     ).toBe(403);
 
-    // 授予 add + edit：带 X-Menu-Id 编辑成功；删除仍 403
+    // 5) 授予 add + edit：带 X-Menu-Id 编辑成功；删除仍 403
     await updateRoleButtons(role.id, [buttonByAction.get('add')!.id, buttonByAction.get('edit')!.id]);
     const updated = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${newRecordId}`), token)
       .set('X-Menu-Id', String(menu.id))
@@ -399,7 +442,7 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
       (await withAuth(app.httpRequest().delete(`/api/forms/${form.id}/records/${newRecordId}`), token).set('X-Menu-Id', String(menu.id))).status,
     ).toBe(403);
 
-    // 授予 add + edit + delete：带 X-Menu-Id 删除成功（软删，列表排除、详情 404）
+    // 6) 授予 add + edit + delete：带 X-Menu-Id 删除成功（软删，列表排除、详情 404）
     await updateRoleButtons(role.id, [
       buttonByAction.get('add')!.id,
       buttonByAction.get('edit')!.id,
@@ -417,7 +460,7 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     expect(dataAfterDelete.body.data.total).toBe(1);
     expect((dataAfterDelete.body.data as { list: Array<{ id: number }> }).list[0].id).toBe(recordId);
 
-    // 有按钮权限但无该菜单权限：带 X-Menu-Id 仍 403；不带 X-Menu-Id 仅登录即可
+    // 7) 有按钮权限但无该菜单权限：带 X-Menu-Id 仍 403；不带 X-Menu-Id 也 403（缺少请求头）
     const buttonOnlyRole = await createRole('button-only-role', {
       menuIds: [],
       buttonIds: buttons.map((button) => button.id),
@@ -427,14 +470,15 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     const buttonOnlyWithoutHeader = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`), buttonOnlyToken).send({
       title: '仅登录',
     });
-    expect(buttonOnlyWithoutHeader.status).toBe(200);
+    expect(buttonOnlyWithoutHeader.status).toBe(403);
+    expect(buttonOnlyWithoutHeader.body.message).toContain('X-Menu-Id');
     const buttonOnlyWithMenu = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`), buttonOnlyToken)
       .set('X-Menu-Id', String(menu.id))
       .send({ title: '缺菜单权限' });
     expect(buttonOnlyWithMenu.status).toBe(403);
     expect(buttonOnlyWithMenu.body.message).toContain('无权限访问');
 
-    // 非法/不存在的 X-Menu-Id
+    // 8) 非法 / 不存在的 X-Menu-Id
     const badHeader = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`), token)
       .set('X-Menu-Id', 'abc')
       .send({ title: 'x' });
@@ -445,8 +489,37 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
       .send({ title: 'x' });
     expect(unknownMenu.status).toBe(403);
 
-    // admin 携带 X-Menu-Id 绕过按钮权限校验
-    const adminCreate = await createRecord(form.id, { title: '管理员新增' }, { menuId: menu.id });
+    // 9) 表单菜单入口：菜单权限即可（表单菜单无 add/edit/delete 按钮），带 X-Menu-Id 新增/编辑/删除均成功
+    const formMenuRes = await createMenu({
+      name: '订单录入',
+      icon: '📝',
+      sort: 230,
+      contentType: 'form',
+      target: form.id,
+    });
+    expect(formMenuRes.status).toBe(200);
+    const formMenu = formMenuRes.body.data as MenuItemBody;
+    const formRunnerRole = await createRole('form-runner-role', { menuIds: [formMenu.id], buttonIds: [] });
+    await createUser('form-runner', [formRunnerRole.id]);
+    const formRunnerToken = (await loginAs(app, 'form-runner', 'form-runner-pass')).token;
+    const formCreated = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`), formRunnerToken)
+      .set('X-Menu-Id', String(formMenu.id))
+      .send({ title: '表单入口新增' });
+    expect(formCreated.status).toBe(200);
+    const formRecordId = (formCreated.body.data as { id: number }).id;
+    const formUpdated = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${formRecordId}`), formRunnerToken)
+      .set('X-Menu-Id', String(formMenu.id))
+      .send({ title: '表单入口编辑' });
+    expect(formUpdated.status).toBe(200);
+    expect(formUpdated.body.data).toMatchObject({ title: '表单入口编辑' });
+    const formDeleted = await withAuth(
+      app.httpRequest().delete(`/api/forms/${form.id}/records/${formRecordId}`),
+      formRunnerToken,
+    ).set('X-Menu-Id', String(formMenu.id));
+    expect(formDeleted.status).toBe(200);
+
+    // 10) admin 绕过：不带 X-Menu-Id 可写；携带任意 X-Menu-Id 亦绕过按钮权限校验
+    const adminCreate = await createRecord(form.id, { title: '管理员新增' });
     expect(adminCreate.status).toBe(200);
     const adminRecordId = (adminCreate.body.data as { id: number }).id;
     const adminUpdate = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${adminRecordId}`))

@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus';
 import { createRecord, fetchForm, fetchFormDeptOptions, fetchFormRecordOptions, fetchFormUserOptions, fetchRecord, updateRecord } from '@/api/forms';
 import { fetchBoundFlows, submitApproval } from '@/api/flows';
 import { ApiError } from '@/api/http';
+import { useAuthStore } from '@/stores/auth';
 import { isBusinessFieldType, type BoundFlowOption, type FormField, type FormItem, type FormRelationRecordOption, type MenuItem } from '@/types/api';
 import { recordFlowStatusLabel } from '@/views/flow/flow-format';
 import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
@@ -13,10 +14,12 @@ import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-o
 /**
  * 表单运行时窗口：按菜单绑定的目标表单渲染录入界面（新增录入；路由带 recordId 或窗口参数带 recordId 时为编辑）。
  * 输入控件统一使用 Element Plus；窗口刷新会重新挂载本组件并重置表单数据。
- * 由视图运行时打开时（窗口参数带 permissionMenuId），新增/更新记录请求头携带 X-Menu-Id 做按钮权限校验；
+ * 写记录（新增/更新）请求头必须携带 X-Menu-Id 指定操作入口菜单：表单菜单窗口用当前表单菜单 id，
+ * 由视图运行时打开的主表单虚拟窗口（窗口参数带 permissionMenuId）用打开它的视图菜单 id；
  * 保存成功后广播 record-saved 事件，视图运行时据此刷新列表。
- * 提交审批：已保存记录且表单绑定流程时显示「提交审批」（多流程时可选择其一），请求头携带表单菜单 X-Menu-Id
- * 校验 menu:<menuId>:submit 按钮权限；审批期间（flowStatus = pending）表单字段只读；
+ * 提交审批：已保存记录且表单绑定流程时，且当前窗口菜单具备 menu:<menuId>:submit 按钮权限（admin 始终具备）
+ * 才显示「提交审批」（多流程时可选择其一），请求头携带表单菜单 X-Menu-Id 校验 menu:<menuId>:submit 按钮权限；
+ * 审批期间（flowStatus = pending）表单字段只读；
  * 记录被驳回（rejected）或已撤回（withdrawn）时可继续编辑并重新提交审批（创建新流程实例）。
  */
 const props = defineProps<{
@@ -28,6 +31,7 @@ const props = defineProps<{
 }>();
 
 const route = useRoute();
+const auth = useAuthStore();
 
 const loading = ref(true);
 const loadError = ref('');
@@ -84,6 +88,21 @@ const isReadOnly = computed(() => activeFlowStatus.value === 'pending');
 
 /** 提交审批时携带的菜单 id（表单菜单运行时为菜单 id；非真实菜单窗口时不带） */
 const submitMenuId = computed<number | undefined>(() => (props.menu.id > 0 ? props.menu.id : undefined));
+
+/** 写记录（新增/更新）请求头 X-Menu-Id：视图打开的主表单虚拟窗口用视图菜单 id，否则用当前表单菜单 id */
+const actionMenuId = computed<number | null>(() => {
+  const permissionMenuId = props.permissionMenuId;
+  if (typeof permissionMenuId === 'number' && Number.isInteger(permissionMenuId) && permissionMenuId > 0) {
+    return permissionMenuId;
+  }
+  return props.menu.id > 0 ? props.menu.id : null;
+});
+
+/**
+ * 「提交审批」按钮显隐：按当前窗口菜单 id 计算按钮权限码 menu:<menuId>:submit（auth store 中 admin 始终为真）；
+ * 无该按钮权限时不显示提交审批按钮（表单菜单默认生成 submit 按钮；视图打开的虚拟窗口无表单菜单提交上下文，非 admin 不显示）。
+ */
+const canSubmitApproval = computed<boolean>(() => auth.hasButton(`menu:${props.menu.id}:submit`));
 
 /** 可见字段（排除隐藏/停用字段）：运行时不显示、不接受输入；历史数据仍保留在后端 */
 const visibleFields = computed<FormField[]>(() => (form.value?.fields ?? []).filter((field) => !field.hidden));
@@ -303,7 +322,7 @@ async function handleSubmit(): Promise<void> {
   saving.value = true;
   try {
     const payload = buildPayload();
-    const actionOptions = props.permissionMenuId ? { menuId: props.permissionMenuId } : undefined;
+    const actionOptions = actionMenuId.value !== null ? { menuId: actionMenuId.value } : undefined;
     const saved = activeRecordId.value
       ? await updateRecord(formId.value, activeRecordId.value, payload, actionOptions)
       : await createRecord(formId.value, payload, actionOptions);
@@ -465,7 +484,7 @@ async function handleSubmitApproval(): Promise<void> {
             </el-button>
             <el-button data-testid="runtime-reset" @click="handleReset">重置</el-button>
           </template>
-          <template v-if="!isReadOnly && activeRecordId !== null && boundFlows.length > 0">
+          <template v-if="!isReadOnly && activeRecordId !== null && boundFlows.length > 0 && canSubmitApproval">
             <el-select
               v-if="boundFlows.length > 1"
               v-model="selectedFlowId"

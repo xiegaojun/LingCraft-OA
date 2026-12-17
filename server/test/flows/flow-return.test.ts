@@ -63,7 +63,7 @@ describe('驳回：默认退回上一审批节点、退回线目标选择与退�
       menuIds: [formMenu.id],
       buttonIds: [submitButton.id],
     });
-    const record = await fx.createRecord(form.id, { reason: '年假', days: 3 }, { token: applicant.token });
+    const record = await fx.createRecord(form.id, { reason: '年假', days: 3 }, { token: applicant.token, menuId: formMenu.id });
     const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
     expect(submitted.status).toBe(200);
     const instance = submitted.body.data.instance as FlowInstanceBody;
@@ -182,7 +182,7 @@ describe('驳回：默认退回上一审批节点、退回线目标选择与退�
     });
 
     // 发起人编辑记录（rejected 可编辑）并重新提交 → 创建新实例
-    const edited = await fx.updateRecord(s.form.id, s.record.id, { reason: '补充材料后的年假', days: 5 }, s.applicant.token);
+    const edited = await fx.updateRecord(s.form.id, s.record.id, { reason: '补充材料后的年假', days: 5 }, { token: s.applicant.token, menuId: s.formMenu.id });
     expect(edited.status).toBe(200);
     expect(edited.body.data.reason).toBe('补充材料后的年假');
     const resubmitted = await fx.submit(s.form.id, s.record.id, { token: s.applicant.token, menuId: s.formMenu.id });
@@ -280,7 +280,7 @@ describe('驳回：默认退回上一审批节点、退回线目标选择与退�
       menuIds: [menu.id],
       buttonIds: [button.id],
     });
-    const record = await fx.createRecord(form.id, { reason: '事假' }, { token: applicant.token });
+    const record = await fx.createRecord(form.id, { reason: '事假' }, { token: applicant.token, menuId: menu.id });
     const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: menu.id });
     expect(submitted.status).toBe(200);
     const instance = submitted.body.data.instance as FlowInstanceBody;

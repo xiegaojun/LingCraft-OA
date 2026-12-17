@@ -47,7 +47,7 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
       menuIds: [formMenu.id],
       buttonIds: [submitButton.id],
     });
-    const record = await fx.createRecord(form.id, { reason: '年假', days: 3 }, { token: applicant.token });
+    const record = await fx.createRecord(form.id, { reason: '年假', days: 3 }, { token: applicant.token, menuId: formMenu.id });
     expect(record.flowStatus).toBe('none');
     expect(record.flowInstanceId).toBeNull();
 
@@ -147,8 +147,8 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
       menuIds: [formMenu.id],
       buttonIds: [submitButton.id],
     });
-    const record1 = await fx.createRecord(form.id, { reason: '事假' }, { token: applicant.token });
-    const record2 = await fx.createRecord(form.id, { reason: '病假' }, { token: applicant.token });
+    const record1 = await fx.createRecord(form.id, { reason: '事假' }, { token: applicant.token, menuId: formMenu.id });
+    const record2 = await fx.createRecord(form.id, { reason: '病假' }, { token: applicant.token, menuId: formMenu.id });
 
     // 多个流程时未指定 flowId → 400
     const missingFlow = await fx.submit(form.id, record1.id, { token: applicant.token, menuId: formMenu.id });
@@ -195,7 +195,7 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
 
     // 未绑定流程的表单提交 → 400
     const unboundForm = await fx.createForm('未绑定表单');
-    const unboundRecord = await fx.createRecord(unboundForm.id, { reason: 'x' }, { token: applicant.token });
+    const unboundRecord = await fx.createRecord(unboundForm.id, { reason: 'x' }); // admin 创建（申请人无该表单入口菜单）
     const unbound = await fx.submit(unboundForm.id, unboundRecord.id, { token: applicant.token, menuId: formMenu.id });
     expect(unbound.status).toBe(400);
     expect(unbound.body.message).toContain('未绑定流程');
@@ -235,19 +235,19 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
       menuIds: [formMenu.id],
       buttonIds: [submitButton.id],
     });
-    const record = await fx.createRecord(form.id, { reason: '年假', days: 3 }, { token: applicant.token });
+    const record = await fx.createRecord(form.id, { reason: '年假', days: 3 }, { token: applicant.token, menuId: formMenu.id });
     const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
     expect(submitted.status).toBe(200);
     const instance = submitted.body.data.instance as FlowInstanceBody;
 
     // 审批期间（pending）：更新被拒绝
-    const blockedUpdate = await fx.updateRecord(form.id, record.id, { reason: '改事由' }, applicant.token);
+    const blockedUpdate = await fx.updateRecord(form.id, record.id, { reason: '改事由' }, { token: applicant.token, menuId: formMenu.id });
     expect(blockedUpdate.status).toBe(400);
     expect(blockedUpdate.body.message).toContain('只读');
     expect((await fx.getRecord(form.id, record.id, applicant.token)).reason).toBe('年假');
 
     // 审批期间（pending）：删除被拒绝
-    const blockedDelete = await fx.del(`/api/forms/${form.id}/records/${record.id}`, applicant.token);
+    const blockedDelete = await fx.deleteRecord(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
     expect(blockedDelete.status).toBe(400);
     expect(blockedDelete.body.message).toContain('审批中');
 
@@ -258,7 +258,7 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     const afterApprove = await fx.getRecord(form.id, record.id, applicant.token);
     expect(afterApprove.flowStatus).toBe('approved');
     expect(afterApprove.flowInstanceId).toBe(instance.id);
-    const allowedUpdate = await fx.updateRecord(form.id, record.id, { reason: '审批后补充' }, applicant.token);
+    const allowedUpdate = await fx.updateRecord(form.id, record.id, { reason: '审批后补充' }, { token: applicant.token, menuId: formMenu.id });
     expect(allowedUpdate.status).toBe(200);
     expect((allowedUpdate.body.data as Record<string, unknown>).reason).toBe('审批后补充');
   });
@@ -285,7 +285,7 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     const approver1Token = await fx.login('approver1');
     const approver2Token = await fx.login('approver2');
 
-    const record = await fx.createRecord(form.id, { reason: '婚假', days: 5 }, { token: applicant.token });
+    const record = await fx.createRecord(form.id, { reason: '婚假', days: 5 }, { token: applicant.token, menuId: formMenu.id });
     const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
     expect(submitted.status).toBe(200);
     const instance = submitted.body.data.instance as FlowInstanceBody;
@@ -464,7 +464,7 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     const approver1Token = await fx.login('approver1');
     const approver2Token = await fx.login('approver2');
 
-    const record = await fx.createRecord(form.id, { reason: '年假' }, { token: applicant.token });
+    const record = await fx.createRecord(form.id, { reason: '年假' }, { token: applicant.token, menuId: formMenu.id });
     const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
     expect(submitted.status).toBe(200);
     const instance = submitted.body.data.instance as FlowInstanceBody;

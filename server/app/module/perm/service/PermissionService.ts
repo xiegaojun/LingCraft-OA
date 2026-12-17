@@ -204,7 +204,26 @@ export class PermissionService {
   }
 
   /**
-   * 校验业务动作的菜单按钮权限（请求头携带 X-Menu-Id 时由记录写接口调用）：
+   * 校验菜单入口访问：X-Menu-Id 须为合法正整数（否则 400「X-Menu-Id 不合法」）、
+   * 菜单须存在（否则 403）且用户拥有该菜单权限（否则 403「无权限访问「…」」）。
+   */
+  private async resolveAccessibleMenu(rawMenuId: unknown, permissions: UserPermissions): Promise<SysMenu> {
+    const menuId = typeof rawMenuId === 'number' ? rawMenuId : Number(rawMenuId);
+    if (!Number.isInteger(menuId) || menuId <= 0) {
+      throw new ApiError(400, 'X-Menu-Id 不合法');
+    }
+    const menu = await SysMenu.findOne({ id: menuId });
+    if (!menu) {
+      throw new ApiError(403, '无权限执行该操作');
+    }
+    if (!permissions.menuIds.includes(menuId)) {
+      throw new ApiError(403, `无权限访问「${menu.name}」`);
+    }
+    return menu;
+  }
+
+  /**
+   * 校验业务动作的菜单按钮权限（提交审批 X-Menu-Id 由流程控制器调用）：
    * 普通用户须同时拥有该菜单的菜单权限与对应按钮权限码（menu:<menuId>:<action>）；admin 绕过。
    */
   async assertMenuButtonPermission(
@@ -215,21 +234,50 @@ export class PermissionService {
     if (isSuperAdmin(user)) {
       return;
     }
-    const menuId = typeof rawMenuId === 'number' ? rawMenuId : Number(rawMenuId);
-    if (!Number.isInteger(menuId) || menuId <= 0) {
-      throw new ApiError(400, 'X-Menu-Id 不合法');
-    }
-    const menu = await SysMenu.findOne({ id: menuId });
-    if (!menu) {
-      throw new ApiError(403, '无权限执行该操作');
-    }
     const permissions = await this.getUserPermissions(user);
-    if (!permissions.menuIds.includes(menuId)) {
-      throw new ApiError(403, `无权限访问「${menu.name}」`);
-    }
-    const code = `menu:${menuId}:${action}`;
+    const menu = await this.resolveAccessibleMenu(rawMenuId, permissions);
+    const code = `menu:${Number(menu.id)}:${action}`;
     if (!permissions.buttonCodes.includes(code)) {
       throw new ApiError(403, `无权限执行该操作（缺少按钮权限「${code}」）`);
     }
+  }
+
+  /**
+   * 校验业务记录写操作（新增/更新/删除）的入口菜单权限（表单记录控制器调用，X-Menu-Id 必填；admin 绕过）：
+   * - X-Menu-Id 须为合法正整数，菜单须存在且用户拥有该菜单的菜单权限；
+   * - 表单菜单入口：菜单类型为 form 且目标即该表单 → 允许（表单菜单无新增/编辑/删除按钮，菜单权限即可）；
+   * - 视图菜单入口：菜单类型为 view、指向的视图未删除且其数据源即该表单 → 还须拥有按钮权限码
+   *   menu:<menuId>:add|edit|delete（新增 add / 更新 edit / 删除 delete）；
+   * - 其他情况（菜单类型不匹配 / 目标不是该表单 / 视图数据源不是该表单）一律 403。
+   */
+  async assertRecordActionPermission(
+    user: SysUser,
+    rawMenuId: unknown,
+    rawFormId: unknown,
+    action: 'add' | 'edit' | 'delete',
+  ): Promise<void> {
+    if (isSuperAdmin(user)) {
+      return;
+    }
+    const permissions = await this.getUserPermissions(user);
+    const menu = await this.resolveAccessibleMenu(rawMenuId, permissions);
+    const formId = typeof rawFormId === 'number' ? rawFormId : Number(rawFormId);
+    const menuTarget = menu.target === null || menu.target === undefined ? null : Number(menu.target);
+    // 表单菜单入口：菜单权限即可（表单菜单入口没有新增/编辑/删除按钮）
+    if (menu.contentType === 'form' && menuTarget !== null && Number.isInteger(formId) && menuTarget === formId) {
+      return;
+    }
+    // 视图菜单入口：视图数据源须为该表单，并需对应按钮权限码 menu:<menuId>:add|edit|delete
+    if (menu.contentType === 'view' && menuTarget !== null && menuTarget > 0) {
+      const view = await ViewDef.findOne({ id: menuTarget });
+      if (view && !view.isDeleted && Number.isInteger(formId) && Number(view.formId) === formId) {
+        const code = `menu:${Number(menu.id)}:${action}`;
+        if (!permissions.buttonCodes.includes(code)) {
+          throw new ApiError(403, `无权限执行该操作（缺少按钮权限「${code}」）`);
+        }
+        return;
+      }
+    }
+    throw new ApiError(403, '无权限执行该操作（该菜单不是此表单的记录操作入口）');
   }
 }

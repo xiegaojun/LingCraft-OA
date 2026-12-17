@@ -263,10 +263,27 @@ describe('表单记录：业务记录 CRUD、系统列、校验、分页与软�
     });
 
     test('created_by/updated_by 来自 JWT 当前用户；创建与更新人分别记录', async () => {
+      // 普通用户写记录需入口菜单：授予该表单的表单菜单（表单菜单入口菜单权限即可，无需按钮权限码）
+      const menuRes = await withAuth(app.httpRequest().post('/api/menus')).send({
+        name: '报销录入',
+        icon: '📝',
+        sort: 200,
+        contentType: 'form',
+        target: String(formId),
+      });
+      expect(menuRes.status).toBe(200);
+      const formMenuId = (menuRes.body.data as { id: number }).id;
+      const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({
+        name: 'clerk-role',
+        menuIds: [formMenuId],
+      });
+      expect(roleRes.status).toBe(200);
+      const roleId = (roleRes.body.data as { id: number }).id;
       const createUser = await withAuth(app.httpRequest().post('/api/users')).send({
         username: 'clerk',
         name: '专员',
         password: '123456',
+        roleIds: [roleId],
       });
       expect(createUser.status).toBe(200);
       const clerkId = createUser.body.data.id as number;
@@ -274,7 +291,12 @@ describe('表单记录：业务记录 CRUD、系统列、校验、分页与软�
       expect(login.status).toBe(200);
       const clerkToken = login.body.data.token as string;
 
-      const created = await createRecord({ applicant: '专员提交', title: '专员单据' }, clerkToken);
+      // 缺少 X-Menu-Id 的普通用户写操作 → 403
+      const noHeader = await createRecord({ applicant: '无入口', title: '被拒' }, clerkToken);
+      expect(noHeader.status).toBe(403);
+      const created = await withAuth(app.httpRequest().post(`/api/forms/${formId}/records`), clerkToken)
+        .set('X-Menu-Id', String(formMenuId))
+        .send({ applicant: '专员提交', title: '专员单据' });
       expect(created.status).toBe(200);
       const record = created.body.data as RecordBody;
       expect(record.createdBy).toBe(clerkId);

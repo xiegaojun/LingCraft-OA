@@ -521,9 +521,21 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     formId: number,
     recordId: number,
     data: Record<string, unknown>,
-    token = adminToken,
+    options: { token?: string; menuId?: number } = {},
   ): Promise<ApiResponseBody> {
-    return put(`/api/forms/${formId}/records/${recordId}`, data, token);
+    let req = withAuth(app.httpRequest().put(`/api/forms/${formId}/records/${recordId}`), options.token ?? adminToken);
+    if (options.menuId !== undefined) req = req.set('X-Menu-Id', String(options.menuId));
+    return (await req.send(data)) as unknown as ApiResponseBody;
+  }
+
+  async function deleteRecord(
+    formId: number,
+    recordId: number,
+    options: { token?: string; menuId?: number } = {},
+  ): Promise<ApiResponseBody> {
+    let req = withAuth(app.httpRequest().delete(`/api/forms/${formId}/records/${recordId}`), options.token ?? adminToken);
+    if (options.menuId !== undefined) req = req.set('X-Menu-Id', String(options.menuId));
+    return (await req) as unknown as ApiResponseBody;
   }
 
   async function getRecord(formId: number, recordId: number, token = adminToken): Promise<FormRecordItemBody> {
@@ -623,6 +635,7 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     createFlow,
     createRecord,
     updateRecord,
+    deleteRecord,
     getRecord,
     submit,
     approve,

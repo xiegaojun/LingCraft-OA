@@ -217,12 +217,12 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     expect(mine.status).toBe(200);
     expect(mine.body.data).toEqual([]);
 
-    // 表单记录运行时 API 仅需登录（按钮级权限校验在后续票接入）
-    const created = await withAuth(app.httpRequest().post(`/api/forms/${formId}/records`), token).send({
+    // 表单记录读接口仅需登录；写接口必须携带 X-Menu-Id 且需入口菜单权限（无入口菜单权限一律 403）
+    const adminCreated = await withAuth(app.httpRequest().post(`/api/forms/${formId}/records`)).send({
       title: '差旅报销',
     });
-    expect(created.status).toBe(200);
-    const recordId = (created.body.data as RecordBody).id;
+    expect(adminCreated.status).toBe(200);
+    const recordId = (adminCreated.body.data as RecordBody).id;
 
     const listRecords = await withAuth(app.httpRequest().get(`/api/forms/${formId}/records`), token);
     expect(listRecords.status).toBe(200);
@@ -232,14 +232,47 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     expect(detailRecord.status).toBe(200);
     expect(detailRecord.body.data).toMatchObject({ title: '差旅报销' });
 
-    const updateRecord = await withAuth(app.httpRequest().put(`/api/forms/${formId}/records/${recordId}`), token).send({
+    // 普通用户写记录：缺少 X-Menu-Id → 403
+    const noHeaderCreate = await withAuth(app.httpRequest().post(`/api/forms/${formId}/records`), token).send({
+      title: '差旅报销（新）',
+    });
+    expect(noHeaderCreate.status).toBe(403);
+    expect(noHeaderCreate.body.message).toContain('X-Menu-Id');
+    const noHeaderUpdate = await withAuth(app.httpRequest().put(`/api/forms/${formId}/records/${recordId}`), token).send({
       title: '差旅报销（改）',
     });
-    expect(updateRecord.status).toBe(200);
-    expect(updateRecord.body.data).toMatchObject({ title: '差旅报销（改）' });
+    expect(noHeaderUpdate.status).toBe(403);
+    const noHeaderDelete = await withAuth(app.httpRequest().delete(`/api/forms/${formId}/records/${recordId}`), token);
+    expect(noHeaderDelete.status).toBe(403);
 
-    const deleteRecord = await withAuth(app.httpRequest().delete(`/api/forms/${formId}/records/${recordId}`), token);
-    expect(deleteRecord.status).toBe(200);
+    // 携带指向该表单的表单菜单 X-Menu-Id，但用户没有该菜单权限 → 403
+    const formMenuRes = await withAuth(app.httpRequest().post('/api/menus')).send({
+      name: '报销录入',
+      icon: '📝',
+      sort: 200,
+      contentType: 'form',
+      target: String(formId),
+    });
+    expect(formMenuRes.status).toBe(200);
+    const formMenuId = (formMenuRes.body.data as MenuItemBody).id;
+    const deniedCreate = await withAuth(app.httpRequest().post(`/api/forms/${formId}/records`), token)
+      .set('X-Menu-Id', String(formMenuId))
+      .send({ title: '越权新增' });
+    expect(deniedCreate.status).toBe(403);
+    expect(deniedCreate.body.message).toContain('无权限访问');
+    const deniedUpdate = await withAuth(app.httpRequest().put(`/api/forms/${formId}/records/${recordId}`), token)
+      .set('X-Menu-Id', String(formMenuId))
+      .send({ title: '越权修改' });
+    expect(deniedUpdate.status).toBe(403);
+    const deniedDelete = await withAuth(app.httpRequest().delete(`/api/forms/${formId}/records/${recordId}`), token).set(
+      'X-Menu-Id',
+      String(formMenuId),
+    );
+    expect(deniedDelete.status).toBe(403);
+    // 记录未被删除/修改
+    const detailAfterDenied = await withAuth(app.httpRequest().get(`/api/forms/${formId}/records/${recordId}`), token);
+    expect(detailAfterDenied.status).toBe(200);
+    expect(detailAfterDenied.body.data).toMatchObject({ title: '差旅报销' });
   });
 
   test('拥有对应系统菜单权限时可访问该模块 API，跨模块仍返回 403', async () => {
@@ -413,11 +446,26 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     const remove = await withAuth(app.httpRequest().delete(`/api/forms/${formId}`), runner.token);
     expect(remove.status).toBe(403);
 
-    // 运行时记录接口可用
-    const record = await withAuth(app.httpRequest().post(`/api/forms/${formId}/records`), runner.token).send({
-      title: '出差报销',
-    });
+    // 运行时记录写接口：携带表单菜单 X-Menu-Id（表单菜单入口菜单权限即可，无需 add/edit/delete 按钮）→ 成功
+    const record = await withAuth(app.httpRequest().post(`/api/forms/${formId}/records`), runner.token)
+      .set('X-Menu-Id', String(formMenu.id))
+      .send({ title: '出差报销' });
     expect(record.status).toBe(200);
+    const recordId = (record.body.data as RecordBody).id;
+    const recordUpdate = await withAuth(app.httpRequest().put(`/api/forms/${formId}/records/${recordId}`), runner.token)
+      .set('X-Menu-Id', String(formMenu.id))
+      .send({ title: '出差报销（改）' });
+    expect(recordUpdate.status).toBe(200);
+    const recordDelete = await withAuth(app.httpRequest().delete(`/api/forms/${formId}/records/${recordId}`), runner.token).set(
+      'X-Menu-Id',
+      String(formMenu.id),
+    );
+    expect(recordDelete.status).toBe(200);
+    // 缺少 X-Menu-Id 的写操作 403
+    const recordNoHeader = await withAuth(app.httpRequest().post(`/api/forms/${formId}/records`), runner.token).send({
+      title: '无请求头',
+    });
+    expect(recordNoHeader.status).toBe(403);
   });
 
   test('授权候选项接口：角色/用户/组织/按钮/菜单各自的 options 需对应菜单权限并返回所需数据', async () => {
