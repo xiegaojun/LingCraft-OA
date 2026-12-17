@@ -49,6 +49,17 @@
   --lc-radius-lg: 10px;
   --lc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
   --lc-shadow-pop: 0 18px 44px rgba(0, 0, 0, 0.55);
+  /* 浅色面板（登录页右栏）：与深色桌面令牌互为明暗对照 */
+  --lc-panel-bg: #f4f5f7;
+  --lc-panel-surface: #ffffff;
+  --lc-panel-ink: #10141b;
+  --lc-panel-text: #1f2937;
+  --lc-panel-label: #2c3542;
+  --lc-panel-border: #cdd6e2;
+  --lc-panel-border-hover: #9fb0c8;
+  /* 品牌侧反白文字 / 紫色点缀（与看板、流程画布 JS 调色板同步） */
+  --lc-on-brand: #ffffff;
+  --lc-violet: #a78bfa;
 }
 
 .desktop-shell {
@@ -193,7 +204,7 @@
 }
 
 .desktop-icon-glyph.tile-3 {
-  background: #a78bfa;
+  background: var(--lc-violet);
 }
 
 .desktop-icon-glyph.tile-4 {

@@ -86,7 +86,10 @@ function outerNodeAttributes(type: FlowNodeType, text: unknown): Record<string, 
   return { 'data-testid': 'flow-node', 'data-node-type': type, 'data-node-name': value };
 }
 
-/** 开始节点样式（圆形、哑光控制台：深绿底 + 翠绿描边） */
+/**
+ * 开始节点样式（圆形、哑光控制台：深绿底 + 翠绿描边）。
+ * 画布节点/连线配色为 LogicFlow JS 常量（无法读取 CSS 变量），与 --lc-* 令牌保持同步（keep in sync with --lc-* tokens）。
+ */
 class FlowStartModel extends CircleNodeModel {
   setAttributes(): void {
     this.r = 26;

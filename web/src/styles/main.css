@@ -7,8 +7,8 @@
     system-ui,
     -apple-system,
     sans-serif;
-  color: #1f2937;
-  background-color: #10141b;
+  color: var(--lc-panel-text);
+  background-color: var(--lc-bg);
 }
 
 * {
@@ -37,8 +37,8 @@ body,
   justify-content: center;
   padding: 56px 60px;
   overflow: hidden;
-  color: #e6ebf2;
-  background: #10141b;
+  color: var(--lc-text);
+  background: var(--lc-bg);
 }
 
 .login-contour {
@@ -61,8 +61,8 @@ body,
   width: 52px;
   height: 52px;
   border-radius: 13px;
-  background: #22d3ee;
-  color: #0b0e14;
+  background: var(--lc-brand);
+  color: var(--lc-ink);
   font-size: 19px;
   font-weight: 800;
   letter-spacing: 0.5px;
@@ -73,13 +73,13 @@ body,
   font-size: 44px;
   font-weight: 800;
   letter-spacing: 0.5px;
-  color: #fff;
+  color: var(--lc-on-brand);
 }
 
 .login-tagline {
   margin: 10px 0 0;
   font-size: 16px;
-  color: #9fb0c8;
+  color: var(--lc-text-3);
 }
 
 .login-features {
@@ -96,7 +96,7 @@ body,
   align-items: center;
   gap: 12px;
   font-size: 14px;
-  color: #cdd6e2;
+  color: var(--lc-text-2);
 }
 
 .login-fi {
@@ -107,19 +107,19 @@ body,
   height: 34px;
   border-radius: 9px;
   font-size: 17px;
-  color: #0b0e14;
+  color: var(--lc-ink);
 }
 
 .login-fi.fi-amber {
-  background: #f5a524;
+  background: var(--lc-signal);
 }
 
 .login-fi.fi-emerald {
-  background: #34d399;
+  background: var(--lc-success);
 }
 
 .login-fi.fi-violet {
-  background: #a78bfa;
+  background: var(--lc-violet);
 }
 
 .login-mock {
@@ -127,8 +127,8 @@ body,
   width: 330px;
   border-radius: 12px;
   overflow: hidden;
-  background: #1b212b;
-  border: 1px solid #2c3542;
+  background: var(--lc-surface);
+  border: 1px solid var(--lc-border);
   box-shadow: 0 24px 56px rgba(0, 0, 0, 0.5);
 }
 
@@ -138,14 +138,14 @@ body,
   justify-content: space-between;
   padding: 10px 14px;
   font-size: 12px;
-  color: #cdd6e2;
-  background: #161b24;
-  border-bottom: 1px solid #2c3542;
+  color: var(--lc-text-2);
+  background: var(--lc-surface-bar);
+  border-bottom: 1px solid var(--lc-border);
 }
 
 .login-mock-bar i {
   font-style: normal;
-  color: #f5a524;
+  color: var(--lc-signal);
 }
 
 .login-mock-body {
@@ -161,11 +161,11 @@ body,
 .login-mock-row i {
   height: 12px;
   border-radius: 6px;
-  background: #2c3542;
+  background: var(--lc-border);
 }
 
 .login-mock-row i:first-child {
-  background: #3d4859;
+  background: var(--lc-border-strong);
 }
 
 .login-mock-btn {
@@ -175,8 +175,8 @@ body,
   border-radius: 8px;
   font-size: 12px;
   font-weight: 700;
-  color: #0b0e14;
-  background: #f5a524;
+  color: var(--lc-ink);
+  background: var(--lc-signal);
 }
 
 .login-foot {
@@ -185,7 +185,7 @@ body,
   bottom: 24px;
   margin: 0;
   font-size: 12px;
-  color: #6b7686;
+  color: var(--lc-text-faint);
 }
 
 .login-panel {
@@ -194,7 +194,7 @@ body,
   align-items: center;
   justify-content: center;
   padding: 48px 40px;
-  background: #f4f5f7;
+  background: var(--lc-panel-bg);
 }
 
 .login-form-box {
@@ -206,13 +206,13 @@ body,
   margin: 0;
   font-size: 30px;
   font-weight: 800;
-  color: #10141b;
+  color: var(--lc-panel-ink);
 }
 
 .login-sub {
   margin: 8px 0 30px;
   font-size: 14px;
-  color: #6b7686;
+  color: var(--lc-text-faint);
 }
 
 .login-error {
@@ -221,32 +221,32 @@ body,
 
 .login-panel .el-form-item__label {
   font-weight: 700;
-  color: #2c3542;
+  color: var(--lc-panel-label);
 }
 
 .login-panel .el-input__wrapper {
   padding: 4px 14px;
   border-radius: 10px;
-  background: #fff;
-  box-shadow: 0 0 0 1px #cdd6e2 inset;
+  background: var(--lc-panel-surface);
+  box-shadow: 0 0 0 1px var(--lc-panel-border) inset;
   transition: box-shadow 0.14s ease;
 }
 
 .login-panel .el-input__wrapper:hover {
-  box-shadow: 0 0 0 1px #9fb0c8 inset;
+  box-shadow: 0 0 0 1px var(--lc-panel-border-hover) inset;
 }
 
 .login-panel .el-input__wrapper.is-focus {
-  box-shadow: 0 0 0 2px #f5a524 inset;
+  box-shadow: 0 0 0 2px var(--lc-signal) inset;
 }
 
 /* 修复浏览器自动填充的黄色/蓝色背景（WebKit/Chromium） */
 .login-panel input:-webkit-autofill,
 .login-panel input:-webkit-autofill:hover,
 .login-panel input:-webkit-autofill:focus {
-  -webkit-text-fill-color: #10141b;
-  -webkit-box-shadow: 0 0 0 1000px #fff inset;
-  caret-color: #10141b;
+  -webkit-text-fill-color: var(--lc-panel-ink);
+  -webkit-box-shadow: 0 0 0 1000px var(--lc-panel-surface) inset;
+  caret-color: var(--lc-panel-ink);
   transition: background-color 99999s ease-out;
 }
 
@@ -254,10 +254,10 @@ body,
 .login-panel input:autofill,
 .login-panel input:autofill:hover,
 .login-panel input:autofill:focus {
-  -webkit-text-fill-color: #10141b;
-  -webkit-box-shadow: 0 0 0 1000px #fff inset;
-  box-shadow: 0 0 0 1000px #fff inset;
-  caret-color: #10141b;
+  -webkit-text-fill-color: var(--lc-panel-ink);
+  -webkit-box-shadow: 0 0 0 1000px var(--lc-panel-surface) inset;
+  box-shadow: 0 0 0 1000px var(--lc-panel-surface) inset;
+  caret-color: var(--lc-panel-ink);
   transition: background-color 99999s ease-out;
 }
 
@@ -269,8 +269,8 @@ body,
   border-radius: 10px;
   font-size: 15px;
   font-weight: 800;
-  color: #0b0e14;
-  background: #22d3ee;
+  color: var(--lc-ink);
+  background: var(--lc-brand);
   transition:
     filter 0.14s ease,
     transform 0.14s ease;
@@ -279,13 +279,13 @@ body,
 .login-submit.el-button:hover {
   filter: brightness(1.06);
   transform: translateY(-1px);
-  color: #0b0e14;
+  color: var(--lc-ink);
 }
 
 .login-hint {
   margin: 20px 0 0;
   font-size: 12px;
-  color: #9fb0c8;
+  color: var(--lc-text-3);
   text-align: center;
 }
 

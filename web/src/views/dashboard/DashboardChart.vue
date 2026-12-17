@@ -23,6 +23,7 @@ const props = defineProps<{
 type ChartInstance = ReturnType<typeof echarts.init>;
 type ChartOption = Parameters<ChartInstance['setOption']>[0];
 
+// 图表调色板（ECharts 画布无法读取 CSS 变量）：与 --lc-* 令牌保持同步（keep in sync with --lc-* tokens）
 const PALETTE = ['#f5a524', '#34d399', '#a78bfa', '#f87171', '#fb923c', '#818cf8', '#facc15', '#e879f9'];
 
 // 哑光控制台图表文字 / 提示框配色（与 --lc-* 令牌一致）
