@@ -218,12 +218,30 @@ test.describe('看板设计器与看板运行时（Seam B 冒烟）', () => {
     await expect(designer.getByTestId('chart-config-panel')).toBeVisible();
 
     // 拖拽柱状图卡片标题栏向右移动（网格画布位置变化，保存后恢复）
+    // 稳健性：快速执行时 teleport 到 body 的下拉浮层可能把文档水平滚动，使最大化窗口左移、拖拽起点落到视口外。
+    // 先关闭残留浮层并复位滚动，再确保标题栏在视口内，最后用视口内坐标拖拽。
     const barHead = barCard.locator('.chart-card-head');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
+    await page.evaluate(() => {
+      window.scrollTo(0, 0);
+      document.documentElement.scrollLeft = 0;
+      document.body.scrollLeft = 0;
+    });
+    await expect.poll(() => page.evaluate(() => window.scrollX)).toBe(0);
+    await barHead.scrollIntoViewIfNeeded();
     const headBox = await barHead.boundingBox();
     expect(headBox).not.toBeNull();
-    await page.mouse.move(headBox!.x + 40, headBox!.y + headBox!.height / 2);
+    const viewport = page.viewportSize();
+    expect(viewport).not.toBeNull();
+    const dragStartX = Math.min(Math.max(headBox!.x + 40, 4), viewport!.width - 4);
+    const dragStartY = headBox!.y + headBox!.height / 2;
+    expect(dragStartX).toBeGreaterThanOrEqual(0);
+    expect(dragStartY).toBeGreaterThanOrEqual(0);
+    expect(dragStartY).toBeLessThanOrEqual(viewport!.height);
+    await page.mouse.move(dragStartX, dragStartY);
     await page.mouse.down();
-    await page.mouse.move(headBox!.x + 260, headBox!.y + headBox!.height / 2, { steps: 12 });
+    await page.mouse.move(Math.min(dragStartX + 220, viewport!.width - 8), dragStartY, { steps: 12 });
     await page.mouse.up();
 
     // 保存看板 → 回到列表显示 4 个图表
