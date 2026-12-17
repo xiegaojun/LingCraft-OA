@@ -2,6 +2,7 @@ import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
+import { parseEmail, parseName, parsePhone, requireObject } from '../../user/lib/user-input.ts';
 
 /** 个人中心资料（仅当前登录用户本人）：含所属部门名称与是否内置超管，不含密码哈希 */
 export interface ProfileInfo {
@@ -30,6 +31,36 @@ export class ProfileService {
   /** 当前登录用户的本人资料（含所属部门名称；未分配部门时 deptName 为 null） */
   async getProfile(user: SysUser): Promise<ProfileInfo> {
     return this.toProfileInfo(user);
+  }
+
+  /**
+   * 修改本人资料：仅接受姓名/手机/邮箱（校验规则与用户管理一致，未提交的字段保持不变；空手机/邮箱保存为 null）。
+   * 请求体中的 id/userId/username/deptId/status/roleIds/password 等其他字段一律忽略，仅更新当前令牌用户本人。
+   */
+  async updateProfile(user: SysUser, input: unknown): Promise<ProfileInfo> {
+    const payload = requireObject(input);
+    const changes: { name?: string; phone?: string | null; email?: string | null } = {};
+    if ('name' in payload) {
+      changes.name = parseName(payload.name);
+    }
+    if ('phone' in payload) {
+      changes.phone = parsePhone(payload.phone);
+    }
+    if ('email' in payload) {
+      changes.email = parseEmail(payload.email);
+    }
+    if (Object.keys(changes).length > 0) {
+      await this.SysUser.update({ id: user.id }, changes);
+    }
+    return this.toProfileInfo(await this.requireFreshUser(user));
+  }
+
+  private async requireFreshUser(user: SysUser): Promise<SysUser> {
+    const fresh = await this.SysUser.findOne({ id: Number(user.id) });
+    if (!fresh) {
+      throw new ApiError(401, '登录凭证无效，请重新登录');
+    }
+    return fresh;
   }
 
   private async toProfileInfo(user: SysUser): Promise<ProfileInfo> {

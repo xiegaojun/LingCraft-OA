@@ -1,4 +1,4 @@
-import { HTTPContext, HTTPController, HTTPMethod, HTTPMethodEnum, Inject, type Context } from 'egg';
+import { HTTPBody, HTTPContext, HTTPController, HTTPMethod, HTTPMethodEnum, Inject, type Context } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { ProfileService, type ProfileInfo } from '../service/ProfileService.ts';
@@ -21,5 +21,12 @@ export class ProfileController {
   async get(@HTTPContext() ctx: Context): Promise<ApiEnvelope<ProfileInfo>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'profile');
     return success(await this.profileService.getProfile(ctx.currentUser!));
+  }
+
+  /** 修改本人资料（姓名/手机/邮箱；请求体中的他人标识与特权字段被忽略） */
+  @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '' })
+  async update(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<ProfileInfo>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'profile');
+    return success(await this.profileService.updateProfile(ctx.currentUser!, body));
   }
 }

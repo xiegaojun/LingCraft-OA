@@ -193,4 +193,162 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     expect(anon.status).toBe(401);
     expect(anon.body).toEqual({ code: 401, message: '未登录，请先登录', data: null });
   });
+
+  test('修改本人资料：保存姓名/手机/邮箱并持久化（重新获取、/api/auth/me 与用户列表一致）；清空手机/邮箱保存为 null', async () => {
+    const { deptId, user, token } = await seedAlice();
+
+    const res = await updateProfile(token, {
+      name: ' 爱丽丝（改） ',
+      phone: '13900000002',
+      email: 'alice.new@example.com',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.code).toBe(0);
+    expect(res.body.data).toEqual({
+      id: user.id,
+      username: 'alice',
+      name: '爱丽丝（改）',
+      phone: '13900000002',
+      email: 'alice.new@example.com',
+      deptId,
+      deptName: '研发部',
+      isSuperAdmin: false,
+    });
+
+    // 重新获取（模拟刷新页面/重新打开窗口）仍为已保存的资料
+    const again = await getProfile(token);
+    expect(again.status).toBe(200);
+    expect(again.body.data).toEqual(res.body.data);
+
+    // /api/auth/me 与用户管理列表同步反映新资料
+    const me = await withAuth(app.httpRequest().get('/api/auth/me'), token);
+    expect(me.status).toBe(200);
+    expect(me.body.data).toMatchObject({ name: '爱丽丝（改）' });
+    const list = await withAuth(app.httpRequest().get('/api/users?keyword=alice'));
+    expect(list.status).toBe(200);
+    expect(list.body.data).toHaveLength(1);
+    expect(list.body.data[0]).toMatchObject({
+      name: '爱丽丝（改）',
+      phone: '13900000002',
+      email: 'alice.new@example.com',
+      deptId,
+      username: 'alice',
+    });
+
+    // 未提交的字段保持不变；空手机/邮箱保存为 null
+    const cleared = await updateProfile(token, { phone: '  ', email: '' });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.data).toMatchObject({ name: '爱丽丝（改）', phone: null, email: null, deptId });
+    const afterClear = await getProfile(token);
+    expect(afterClear.body.data).toMatchObject({ name: '爱丽丝（改）', phone: null, email: null });
+
+    // 只更新单个字段（姓名）不影响已保存的手机/邮箱
+    await updateProfile(token, { phone: '13900000003', email: 'alice.back@example.com' });
+    const nameOnly = await updateProfile(token, { name: '爱丽丝' });
+    expect(nameOnly.status).toBe(200);
+    expect(nameOnly.body.data).toMatchObject({
+      name: '爱丽丝',
+      phone: '13900000003',
+      email: 'alice.back@example.com',
+    });
+  });
+
+  test('资料修改校验与用户管理一致：姓名必填且不超长、邮箱格式、手机超长与类型错误返回 400 且不落库', async () => {
+    const { token } = await seedAlice();
+
+    const invalidCases: Array<[Record<string, unknown>, string]> = [
+      [{ name: '' }, '请输入姓名'],
+      [{ name: '   ' }, '请输入姓名'],
+      [{ name: null }, '请输入姓名'],
+      [{ name: 'a'.repeat(65) }, '姓名不能超过 64 个字符'],
+      [{ email: 'not-an-email' }, '邮箱格式不正确'],
+      [{ email: 'a b@example.com' }, '邮箱格式不正确'],
+      [{ email: 123 }, '邮箱格式不正确'],
+      [{ email: 'a'.repeat(120) + '@example.com' }, '邮箱不能超过 128 个字符'],
+      [{ phone: '1'.repeat(33) }, '手机号不能超过 32 个字符'],
+      [{ phone: 13800000001 }, '手机号格式不正确'],
+    ];
+    for (const [payload, message] of invalidCases) {
+      const res = await updateProfile(token, payload);
+      expect(res.status, JSON.stringify(payload)).toBe(400);
+      expect(res.body, JSON.stringify(payload)).toEqual({ code: 400, message, data: null });
+    }
+
+    // 非对象请求体
+    const badBody = await updateProfile(token, ['爱丽丝']);
+    expect(badBody.status).toBe(400);
+    expect(badBody.body).toEqual({ code: 400, message: '请求参数格式错误', data: null });
+
+    // 校验失败不落库：资料仍为初始值
+    const current = await getProfile(token);
+    expect(current.body.data).toMatchObject({
+      name: '爱丽丝',
+      phone: '13800000001',
+      email: 'alice@example.com',
+    });
+
+    // 无个人中心菜单权限 → 403；未登录 → 401
+    const role = await createRole({ name: '用户管理员', menuIds: [userManageMenuId] });
+    await createUser({ username: 'bob', name: '鲍勃', password: 'bob-pass-1', roleIds: [role.id] });
+    const bobToken = (await loginAs(app, 'bob', 'bob-pass-1')).token;
+    expect((await updateProfile(bobToken, { name: '越权改名' })).status).toBe(403);
+    const anon = await app.httpRequest().put('/api/profile').send({ name: '匿名' });
+    expect(anon.status).toBe(401);
+  });
+
+  test('资料接口只作用于当前令牌用户：传入他人标识（id/userId/username）与部门、状态、角色、密码等字段均被忽略，他人资料不受影响', async () => {
+    const { deptId, user, token } = await seedAlice();
+    const admin = (await getProfile(adminToken)).body.data as ProfileBody;
+
+    // alice 以本人令牌提交含 admin 标识与其他特权字段的请求
+    const res = await updateProfile(token, {
+      id: admin.id,
+      userId: admin.id,
+      username: 'hacker',
+      name: '爱丽丝新名',
+      phone: '13900000002',
+      email: 'alice2@example.com',
+      deptId: null,
+      status: 'disabled',
+      roleIds: [],
+      isBuiltin: 1,
+      password: 'hacked-pass',
+      passwordHash: 'hacked-hash',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      id: user.id,
+      username: 'alice',
+      name: '爱丽丝新名',
+      phone: '13900000002',
+      email: 'alice2@example.com',
+      deptId,
+      deptName: '研发部',
+      isSuperAdmin: false,
+    });
+
+    // admin 资料、账号、状态、密码均未被篡改，仍可登录
+    const adminAfter = await getProfile(adminToken);
+    expect(adminAfter.body.data).toEqual(admin);
+    await loginAs(app, 'admin', '123456');
+    // alice 仍可用原密码登录，账号与部门、角色权限未被修改（仍可见个人中心菜单）
+    const aliceLogin = await loginAs(app, 'alice', VALID_PASSWORD);
+    expect((await fetchMine(aliceLogin.token)).map((menu) => menu.code)).toEqual(['profile']);
+    const usersRes = await withAuth(app.httpRequest().get('/api/users?keyword=alice'));
+    const aliceRow = (usersRes.body.data as UserItemBody[]).find((item) => item.id === user.id)!;
+    expect(aliceRow).toMatchObject({ username: 'alice', deptId, status: 'enabled' });
+    const hackLogin = await loginRequest('alice', 'hacked-pass');
+    expect(hackLogin.status).toBe(401);
+
+    // 个人中心没有按 id 寻址的路由：尝试通过 /api/profile/<id> 改他人资料不被接受
+    const byPath = await withAuth(app.httpRequest().put(`/api/profile/${admin.id}`), token).send({ name: '被篡改' });
+    expect(byPath.status).toBe(404);
+    expect((await getProfile(adminToken)).body.data).toEqual(admin);
+
+    // 越权通过用户管理接口改 admin：无 user-manage 菜单权限 → 403，admin 不受影响
+    const hijack = await withAuth(app.httpRequest().put(`/api/users/${admin.id}`), token).send({ name: '被篡改' });
+    expect(hijack.status).toBe(403);
+    expect(hijack.body).toEqual({ code: 403, message: '无权限访问「用户管理」', data: null });
+    expect((await getProfile(adminToken)).body.data).toEqual(admin);
+  });
 });
