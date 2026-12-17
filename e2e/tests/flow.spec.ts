@@ -179,25 +179,27 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
 
     // 点击调色板添加开始 / 审批 / 结束节点
     const canvas = designWin.getByTestId('flow-canvas');
+    const nodeNamed = (name: string): Locator =>
+      canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
     await designWin.getByTestId('flow-palette-start').click();
-    await expect(canvas.getByText('开始', { exact: true })).toBeVisible();
+    await expect(nodeNamed('开始')).toBeVisible();
     await designWin.getByTestId('flow-palette-approval').click();
-    await expect(canvas.getByText('审批', { exact: true })).toBeVisible();
+    await expect(nodeNamed('审批')).toBeVisible();
     // 审批节点配置审批人（指定成员）：新建的审批节点处于选中状态
     await expect(designWin.getByTestId('flow-approver-select')).toBeVisible();
     await designWin.getByTestId('flow-approver-select').click();
     await page.locator('.el-select-dropdown__item:visible', { hasText: '审批人一' }).first().click();
     await page.keyboard.press('Escape');
     await designWin.getByTestId('flow-palette-end').click();
-    await expect(canvas.getByText('结束', { exact: true })).toBeVisible();
+    await expect(nodeNamed('结束')).toBeVisible();
 
     // 连线：开始 → 审批，审批 → 结束
     await designWin.getByTestId('flow-palette-edge').click();
-    await canvas.getByText('开始', { exact: true }).click();
-    await canvas.getByText('审批', { exact: true }).click();
+    await nodeNamed('开始').click();
+    await nodeNamed('审批').click();
     await designWin.getByTestId('flow-palette-edge').click();
-    await canvas.getByText('审批', { exact: true }).click();
-    await canvas.getByText('结束', { exact: true }).click();
+    await nodeNamed('审批').click();
+    await nodeNamed('结束').click();
 
     // 保存：后端校验通过并返回列表，表格出现新流程
     await designWin.getByTestId('flow-save-btn').click();

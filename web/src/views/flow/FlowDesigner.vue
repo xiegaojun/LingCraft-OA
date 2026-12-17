@@ -48,10 +48,24 @@ const DEFAULT_NODE_NAME: Record<FlowNodeType, string> = {
 
 const DRAG_MIME = 'application/x-lingcraft-flow-node';
 
+/** 节点外层 <g> 上的稳定定位属性（供样式与自动化测试定位画布节点；随节点文本/类型渲染） */
+function outerNodeAttributes(type: FlowNodeType, text: unknown): Record<string, string> {
+  const value =
+    typeof text === 'string'
+      ? text
+      : text && typeof text === 'object' && typeof (text as { value?: unknown }).value === 'string'
+        ? (text as { value: string }).value
+        : '';
+  return { 'data-testid': 'flow-node', 'data-node-type': type, 'data-node-name': value };
+}
+
 /** 开始节点样式（圆形、绿色） */
 class FlowStartModel extends CircleNodeModel {
   setAttributes(): void {
     this.r = 26;
+  }
+  getOuterGAttributes() {
+    return { className: '', ...outerNodeAttributes('start', this.text) };
   }
   getNodeStyle() {
     return { ...super.getNodeStyle(), fill: '#dcfce7', stroke: '#16a34a', strokeWidth: 2 };
@@ -69,6 +83,9 @@ class FlowApprovalModel extends RectNodeModel {
     this.height = 46;
     this.radius = 8;
   }
+  getOuterGAttributes() {
+    return { className: '', ...outerNodeAttributes('approval', this.text) };
+  }
   getNodeStyle() {
     return { ...super.getNodeStyle(), fill: '#fef3c7', stroke: '#d97706', strokeWidth: 2 };
   }
@@ -82,6 +99,9 @@ class FlowApprovalView extends RectNode {}
 class FlowEndModel extends CircleNodeModel {
   setAttributes(): void {
     this.r = 26;
+  }
+  getOuterGAttributes() {
+    return { className: '', ...outerNodeAttributes('end', this.text) };
   }
   getNodeStyle() {
     return { ...super.getNodeStyle(), fill: '#fee2e2', stroke: '#dc2626', strokeWidth: 2 };
@@ -313,28 +333,28 @@ function onDrop(event: DragEvent): void {
   addNode(rawType, { x: Math.round(point.x), y: Math.round(point.y) });
 }
 
-/** 把已保存的流程定义渲染到画布；坐标缺失（0,0）时按顺序自动排开 */
-function loadDefinition(lf: LogicFlow, definition: FlowDefinition | null | undefined): void {
-  if (!definition) return;
+/** 把流程定义（或空）转为 LogicFlow 初始图数据；坐标缺失（0,0）时按顺序自动排开 */
+function definitionToGraphData(definition: FlowDefinition | null | undefined) {
   const autoPosition = (index: number) => ({ x: 80 + index * 140, y: 150 });
-  definition.nodes.forEach((node, index) => {
+  const nodes = (definition?.nodes ?? []).map((node, index) => {
     const fallback = autoPosition(index);
     const useAuto = !node.x && !node.y;
-    lf.addNode({
+    return {
       id: node.id,
       type: NODE_TYPE_TO_LF[node.type],
       x: useAuto ? fallback.x : node.x,
       y: useAuto ? fallback.y : node.y,
       text: node.name,
       properties: node.type === 'approval' ? { approver: node.approver ?? { type: 'users', userIds: [] } } : {},
-    });
+    };
   });
-  for (const edge of definition.edges) {
-    lf.addEdge({ id: edge.id, type: 'polyline', sourceNodeId: edge.sourceNodeId, targetNodeId: edge.targetNodeId });
-  }
-  if (definition.nodes.length > 0) {
-    lf.fitView(30, 30);
-  }
+  const edges = (definition?.edges ?? []).map((edge) => ({
+    id: edge.id,
+    type: 'polyline',
+    sourceNodeId: edge.sourceNodeId,
+    targetNodeId: edge.targetNodeId,
+  }));
+  return { nodes, edges };
 }
 
 /** 从画布读取当前流程定义（规范化白名单字段，审批人配置为可辨识联合类型） */
@@ -399,7 +419,12 @@ function initCanvas(): void {
     clearSelection();
   });
   lfRef.value = lf;
-  loadDefinition(lf, props.flow?.definition ?? null);
+  // 必须先 render 挂载画布（空图也要 render 一次），之后 addNode/addEdge 才会响应式渲染
+  const graphData = definitionToGraphData(props.flow?.definition ?? null);
+  lf.render(graphData);
+  if (graphData.nodes.length > 0) {
+    lf.fitView(30, 30);
+  }
 }
 
 async function loadOptions(): Promise<void> {
