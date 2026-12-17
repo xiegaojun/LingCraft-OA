@@ -987,7 +987,7 @@ export class FlowEngineService {
     const userNames = await this.loadUserNames();
 
     // 业务记录（只读；记录或表单之后被软删时返回 null / 空字段）
-    let record: FormRecordItem | null = null;
+    let record: FormRecordItem | null;
     const formId = Number(instance.formId);
     try {
       record = await this.formRecordService.getRecord(formId, Number(instance.recordId));

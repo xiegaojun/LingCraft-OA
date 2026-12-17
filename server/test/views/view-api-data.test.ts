@@ -102,7 +102,7 @@ describe('自定义 API 数据源：后端代理转发（分页/搜索/请求头
               return;
             }
             if (req.method === 'POST') {
-              let body: Record<string, unknown> = {};
+              let body: Record<string, unknown>;
               try {
                 body = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : {};
               } catch {

@@ -43,7 +43,6 @@ const records = ref<FormRecordItem[]>([]);
 const total = ref(0);
 const page = ref(1);
 const pageSize = ref(20);
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const searchValues = reactive<Record<string, any>>({});
 const appliedFilters = ref<ViewFilter[]>([]);
 

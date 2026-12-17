@@ -172,7 +172,7 @@ export const useDesktopStore = defineStore('desktop', () => {
   function restoreFromStorage(): void {
     const key = storageKey.value;
     if (!key) return;
-    let parsed: Partial<PersistedDesktopState> | null = null;
+    let parsed: Partial<PersistedDesktopState> | null;
     try {
       const raw = localStorage.getItem(key);
       parsed = raw ? (JSON.parse(raw) as Partial<PersistedDesktopState>) : null;

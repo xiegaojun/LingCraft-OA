@@ -9,7 +9,6 @@ import {
   type FormLayoutNode,
 } from '@/types/api';
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 export type DesignerRule = Record<string, any>;
 
 export interface NormalizedFormSchema {

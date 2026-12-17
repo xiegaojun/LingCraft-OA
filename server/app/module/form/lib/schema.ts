@@ -375,7 +375,8 @@ const MAX_FIELDS = 100;
 const MAX_GRID_COLS = 6;
 const TEXT_MAX_LENGTH = 255;
 const TEXTAREA_MAX_LENGTH = 65_535;
-const MAX_NUMBER_ABS = 99_999_999_999_999.9999;
+// DECIMAL(18,4) 的绝对值上限；99999999999999.9999 超出 JS number 精度（字面量会被舍入），用字符串构造保留原始意图
+const MAX_NUMBER_ABS = Number('99999999999999.9999');
 
 export function requireObject(input: unknown): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {

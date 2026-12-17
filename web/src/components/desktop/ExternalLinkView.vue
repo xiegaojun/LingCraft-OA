@@ -98,7 +98,7 @@ function onFrameLoad(): void {
   }
   if (isSameOriginTarget()) {
     // 同源目标：被 X-Frame-Options / CSP 拒绝或网络失败时，浏览器展示不透明源错误页，contentDocument 不可访问
-    let doc: Document | null = null;
+    let doc: Document | null;
     try {
       doc = frame.contentDocument;
     } catch {
