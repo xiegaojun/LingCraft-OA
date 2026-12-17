@@ -351,4 +351,107 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     expect(hijack.body).toEqual({ code: 403, message: '无权限访问「用户管理」', data: null });
     expect((await getProfile(adminToken)).body.data).toEqual(admin);
   });
+
+  test('修改密码：需正确原密码；成功后旧密码不能登录、新密码可登录，且不影响其他用户', async () => {
+    const { role, token } = await seedAlice();
+    await createUser({ username: 'bob', name: '鲍勃', password: 'bob-pass-1', roleIds: [role.id] });
+
+    // 原密码错误 → 400 明确提示，密码不变（旧密码仍可登录、新密码不可登录）
+    const wrong = await changePassword(token, { oldPassword: 'wrong-old-1', newPassword: NEW_PASSWORD });
+    expect(wrong.status).toBe(400);
+    expect(wrong.body).toEqual({ code: 400, message: '原密码不正确', data: null });
+    await loginAs(app, 'alice', VALID_PASSWORD);
+    expect((await loginRequest('alice', NEW_PASSWORD)).status).toBe(401);
+
+    // 参数校验：原密码必填、新密码 6-64 个字符、请求体必须为对象
+    const invalidCases: Array<[Record<string, unknown>, string]> = [
+      [{ newPassword: NEW_PASSWORD }, '请输入原密码'],
+      [{ oldPassword: '', newPassword: NEW_PASSWORD }, '请输入原密码'],
+      [{ oldPassword: 123456, newPassword: NEW_PASSWORD }, '请输入原密码'],
+      [{ oldPassword: VALID_PASSWORD }, '请输入新密码'],
+      [{ oldPassword: VALID_PASSWORD, newPassword: '' }, '请输入新密码'],
+      [{ oldPassword: VALID_PASSWORD, newPassword: '12345' }, '新密码长度需为 6-64 个字符'],
+      [{ oldPassword: VALID_PASSWORD, newPassword: 'x'.repeat(65) }, '新密码长度需为 6-64 个字符'],
+    ];
+    for (const [payload, message] of invalidCases) {
+      const res = await changePassword(token, payload);
+      expect(res.status, JSON.stringify(payload)).toBe(400);
+      expect(res.body, JSON.stringify(payload)).toEqual({ code: 400, message, data: null });
+    }
+    const badBody = await changePassword(token, ['alice-pass-2']);
+    expect(badBody.status).toBe(400);
+    expect(badBody.body).toEqual({ code: 400, message: '请求参数格式错误', data: null });
+
+    // 校验失败后旧密码仍可登录
+    await loginAs(app, 'alice', VALID_PASSWORD);
+
+    // 使用正确原密码修改成功
+    const ok = await changePassword(token, { oldPassword: VALID_PASSWORD, newPassword: NEW_PASSWORD });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ code: 0, message: 'ok', data: null });
+
+    // 旧密码不能登录、新密码可登录
+    const oldLogin = await loginRequest('alice', VALID_PASSWORD);
+    expect(oldLogin.status).toBe(401);
+    expect(oldLogin.body).toEqual({ code: 401, message: '账号或密码错误', data: null });
+    const newLogin = await loginAs(app, 'alice', NEW_PASSWORD);
+    expect(newLogin.body.data.user).toMatchObject({ username: 'alice', name: '爱丽丝' });
+
+    // 再次改密需提供新密码作为原密码；bob 的密码不受影响
+    const oldAgain = await changePassword(newLogin.token, { oldPassword: VALID_PASSWORD, newPassword: 'alice-pass-3' });
+    expect(oldAgain.status).toBe(400);
+    expect(oldAgain.body.message).toBe('原密码不正确');
+    await loginAs(app, 'bob', 'bob-pass-1');
+
+    // 改密后本人令牌仍可读取资料（JWT 无状态）
+    const after = await getProfile(newLogin.token);
+    expect(after.status).toBe(200);
+    expect(after.body.data).toMatchObject({ username: 'alice' });
+  });
+
+  test('改密接口只作用于当前令牌用户：传入他人标识/账号被忽略，不能改他人密码；无权限 403；未登录 401', async () => {
+    const { role, token } = await seedAlice();
+    const bob = await createUser({ username: 'bob', name: '鲍勃', password: 'bob-pass-1', roleIds: [role.id] });
+
+    // alice 以本人令牌提交携带 bob 标识与账号的请求：仅修改 alice 自己的密码
+    const res = await changePassword(token, {
+      id: bob.id,
+      userId: bob.id,
+      username: 'bob',
+      oldPassword: VALID_PASSWORD,
+      newPassword: NEW_PASSWORD,
+    });
+    expect(res.status).toBe(200);
+
+    // bob 的密码未被修改，仍可用原密码登录；alice 新密码生效、旧密码失效
+    await loginAs(app, 'bob', 'bob-pass-1');
+    expect((await loginRequest('bob', NEW_PASSWORD)).status).toBe(401);
+    await loginAs(app, 'alice', NEW_PASSWORD);
+    expect((await loginRequest('alice', VALID_PASSWORD)).status).toBe(401);
+
+    // 用 bob 的原密码 + alice 的令牌：原密码按当前用户（alice）校验 → 拒绝，双方密码均不变
+    const cross = await changePassword(token, { oldPassword: 'bob-pass-1', newPassword: 'bob-pass-2' });
+    expect(cross.status).toBe(400);
+    expect(cross.body).toEqual({ code: 400, message: '原密码不正确', data: null });
+    await loginAs(app, 'bob', 'bob-pass-1');
+
+    // 没有按 id 寻址的改密路由
+    const byPath = await withAuth(app.httpRequest().put(`/api/profile/password/${bob.id}`), token).send({
+      oldPassword: NEW_PASSWORD,
+      newPassword: 'x-pass-123',
+    });
+    expect(byPath.status).toBe(404);
+    await loginAs(app, 'bob', 'bob-pass-1');
+
+    // 无个人中心菜单权限 → 403；未登录 → 401
+    const noPermRole = await createRole({ name: '用户管理员', menuIds: [userManageMenuId] });
+    await createUser({ username: 'carol', name: '卡罗尔', password: 'carol-pass-1', roleIds: [noPermRole.id] });
+    const carolToken = (await loginAs(app, 'carol', 'carol-pass-1')).token;
+    const denied = await changePassword(carolToken, { oldPassword: 'carol-pass-1', newPassword: 'carol-pass-2' });
+    expect(denied.status).toBe(403);
+    expect(denied.body).toEqual({ code: 403, message: '无权限访问「个人中心」', data: null });
+    await loginAs(app, 'carol', 'carol-pass-1');
+    const anon = await app.httpRequest().put('/api/profile/password').send({ oldPassword: 'x', newPassword: 'y' });
+    expect(anon.status).toBe(401);
+  });
 });

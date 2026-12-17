@@ -29,4 +29,12 @@ export class ProfileController {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'profile');
     return success(await this.profileService.updateProfile(ctx.currentUser!, body));
   }
+
+  /** 修改本人密码（需提供正确原密码；成功后旧密码失效） */
+  @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/password' })
+  async changePassword(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'profile');
+    await this.profileService.changePassword(ctx.currentUser!, body);
+    return success(null);
+  }
 }

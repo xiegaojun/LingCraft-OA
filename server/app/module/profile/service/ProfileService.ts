@@ -1,8 +1,16 @@
+import { compare, hashSync } from 'bcryptjs';
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
-import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
+import { BCRYPT_ROUNDS, isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
-import { parseEmail, parseName, parsePhone, requireObject } from '../../user/lib/user-input.ts';
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  parseEmail,
+  parseName,
+  parsePhone,
+  requireObject,
+} from '../../user/lib/user-input.ts';
 
 /** 个人中心资料（仅当前登录用户本人）：含所属部门名称与是否内置超管，不含密码哈希 */
 export interface ProfileInfo {
@@ -14,6 +22,23 @@ export interface ProfileInfo {
   deptId: number | null;
   deptName: string | null;
   isSuperAdmin: boolean;
+}
+
+function parseOldPassword(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new ApiError(400, '请输入原密码');
+  }
+  return value;
+}
+
+function parseNewPassword(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new ApiError(400, '请输入新密码');
+  }
+  if (value.length < PASSWORD_MIN_LENGTH || value.length > PASSWORD_MAX_LENGTH) {
+    throw new ApiError(400, `新密码长度需为 ${PASSWORD_MIN_LENGTH}-${PASSWORD_MAX_LENGTH} 个字符`);
+  }
+  return value;
 }
 
 /**
@@ -53,6 +78,22 @@ export class ProfileService {
       await this.SysUser.update({ id: user.id }, changes);
     }
     return this.toProfileInfo(await this.requireFreshUser(user));
+  }
+
+  /**
+   * 修改本人密码：必须提供正确的原密码；新密码规则与用户管理一致（6-64 个字符），bcryptjs 哈希存储。
+   * 校验与更新均针对当前令牌用户本人（请求体中的 id/userId/username 等字段忽略）。
+   */
+  async changePassword(user: SysUser, input: unknown): Promise<void> {
+    const payload = requireObject(input);
+    const oldPassword = parseOldPassword(payload.oldPassword);
+    const newPassword = parseNewPassword(payload.newPassword);
+    const fresh = await this.requireFreshUser(user);
+    const matched = await compare(oldPassword, fresh.passwordHash);
+    if (!matched) {
+      throw new ApiError(400, '原密码不正确');
+    }
+    await this.SysUser.update({ id: fresh.id }, { passwordHash: hashSync(newPassword, BCRYPT_ROUNDS) });
   }
 
   private async requireFreshUser(user: SysUser): Promise<SysUser> {
