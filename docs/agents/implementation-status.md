@@ -60,6 +60,8 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 ## 每票编排流程（/implement-spec 约定，历史记录）
 
+> 持久化经验（拆票、token 纪律、长命令规则、合并检查、worktree 清理）见 `docs/agents/orchestration-playbook.md`。
+
 1. worktree：`git worktree add <WT_ROOT>/ticket-NN -b ticket/NN-slug feat/lingcraft-oa-v1`（旧机 `WT_ROOT=F:/LingCraft-OA-wt`，新机按盘符自定）。
 2. 后台启动**实施子代理**（fresh context）：prompt 指向 `gh issue view NN` + `GLOSSARY.md` + ADR + 现有代码/README；调用 Skill `tdd`；只测两个 seam；带 token 纪律；不得 push / 改 issue / 直接合并；完成前 `git merge feat/lingcraft-oa-v1`。
 3. 后台启动**合并子代理**（主仓库 `F:/LingCraft-OA`）：`git merge --no-ff ticket/NN-slug`，解冲突，复跑 Seam A / typecheck / build / Seam B（`PLAYWRIGHT_CHANNEL=chrome`）；不得 push。

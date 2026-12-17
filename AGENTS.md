@@ -1,3 +1,10 @@
+## 导航
+
+- 运行 / 测试 / 环境 / 常用脚本 → `README.md`
+- 实现状态 / 已知限制 / 已知坑 → `docs/agents/implementation-status.md`
+- 代码约定（评审口径）→ `CODING_STANDARDS.md`
+- 多票编排经验（worktree、子代理、合并、清理）→ `docs/agents/orchestration-playbook.md`
+
 ## Agent skills
 
 ### Issue tracker

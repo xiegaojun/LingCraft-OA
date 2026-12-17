@@ -1,0 +1,26 @@
+# 代码约定（评审口径）
+
+格式（缩进、引号、分号、行宽）由 Prettier / ESLint 强制（`pnpm format:check`、`pnpm lint`），本文只列需要判断力的约定，供实现与 code-review 使用。
+
+## 服务端
+
+- **共享辅助函数放 `server/app/lib/`，先复用再新增。** 现有：`api_response.ts`（`success`/`failure`/`ApiError`）、`jwt.ts`（令牌签发/校验）、`request_meta.ts`（请求头解析）。要沉淀的共享工具都放这里：通用校验、重复键检测（`ER_DUP_ENTRY` / errno 1062）、原始 SQL 包装（参数化 `query`）、JSON 列容错读取、筛选/条件值规范化（视图筛选、看板筛选、流程条件共用）。不要在 module 里再写一份本地副本；各 service 里已有的旧副本（如 `isDuplicateKeyError`、`readJsonArray`、私有 `query`）属历史遗留，改动相关代码时优先改用/提取到 `server/app/lib/`，不要复制出第三份。
+- **`X-Menu-Id` 解析与权限校验只走共享入口**：请求头解析用 `readMenuIdHeader`（`server/app/lib/request_meta.ts`）；业务写记录/提交审批的入口菜单与按钮权限校验用 `PermissionService.assertRecordActionPermission` / `assertMenuButtonPermission`。控制器不得自行解析菜单 id 或手写 `menu:<menuId>:<action>` 权限码比较。
+- **原始 SQL 一律参数化**：表名/列名只能来自已校验元数据并加反引号，值走占位符；不得把用户输入拼进 SQL。接口错误用 `ApiError(status, message)`，成功响应用 `success(data)`，保持 `{ code, message, data }` 统一形状。
+
+## 前端
+
+- **颜色只用 `--lc-*` 语义令牌**（定义在 `web/src/styles/desktop.css` 的 `:root`，经 `--desktop-*` 派生）；页面/组件里不硬编码色值。ECharts、LogicFlow 等画布内的 JS 调色板无法读 CSS 变量，须与 `--lc-*` 令牌保持同步（改令牌时一并更新）。
+- **遵循 ADR-0005「玄岩 · 哑光控制台」**：实体不透明表面、crisp 1px 描边、等高线壁纸，禁止 `backdrop-filter` / 玻璃拟态。琥珀 `#f5a524` 仅作交互指示（活动项、状态点、聚焦、主按钮填充），青色 `#22d3ee` 仅作品牌填充（图标/头像/登录按钮/任务栏品牌标记）。
+- 全站主题与共享页面骨架集中在 `web/src/styles/console.css`；页面不要重复造已有骨架/覆盖样式。
+
+## 测试
+
+- **只在约定的两个 seam 写测试**：Seam A（`server/test/**`：Vitest + 真实 MySQL 测试库的 HTTP API 集成测试，经 `app.httpRequest()` 调 `/api/*`）、Seam B（`e2e/tests/**`：Playwright 驱动真实后端与前端构建产物）。不要 mock 数据库或内部模块，不要为私有函数写单测；断言走公开接口与真实数据。
+- 服务端测试复用 `server/test/helpers/`（`loginAs`/`loginAsAdmin`、测试库清理）；测试数据优先经 HTTP API 创建和清理，保持基线（admin、总部、内置菜单）不被破坏。
+- **E2E 共享辅助函数统一放 `e2e/helpers.ts`**（登录、按图标开窗、下拉选择、API 会话与清理等）：新用例从该文件 import，不要复制到各个 spec；各 spec 里已有的本地副本属历史遗留，在改动该 spec 时顺带改用共享版本，不要求在无关变更里统一重构。
+
+## 领域与文档
+
+- **领域词汇以 `GLOSSARY.md` 为准**（窗口、任务栏、菜单、表单、视图、看板、流程、按钮等；避免 `_Avoid_` 列出的同义词），代码命名、接口字段、报错文案与文档保持一致。
+- **尊重 ADR（`docs/adr/`）**：与既有决策冲突的改动须显式说明理由，必要时新增 ADR（短小：决策、考虑过的选项、后果）；用户可见行为、接口或已知限制变化同步更新 `README.md`。
