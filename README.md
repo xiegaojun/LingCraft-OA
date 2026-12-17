@@ -1,6 +1,6 @@
 # LingCraft-OA
 
-类桌面 OA 低代码平台：Egg 4 + TypeScript（`server/`）与 Vue 3 + TypeScript + Vite + Element Plus（`web/`）的单仓 pnpm workspace。完整规格见 GitHub Issue #1，术语见 `GLOSSARY.md`，架构决策见 `docs/adr/`。
+类桌面 OA 低代码平台：Egg 4 + TypeScript（`server/`）与 Vue 3 + TypeScript + Vite + Element Plus（`web/`）的单仓 pnpm workspace。完整规格见 GitHub Issue #1，术语见 `GLOSSARY.md`，架构决策见 `docs/adr/`，代码约定见 `CODING_STANDARDS.md`。
 
 ## 环境要求
 
@@ -40,20 +40,23 @@ pnpm dev            # 并行启动后端 (http://127.0.0.1:7001) 与前端 (默�
 | 命令 | 说明 |
 | --- | --- |
 | `pnpm typecheck` | 两个包的 TypeScript 类型检查 |
-| `pnpm build` | 构建 `server`（`tsc` 就地输出 `.js`，已被 `.gitignore` 忽略）与 `web`（`vue-tsc` + `vite build` → `web/dist`） |
+| `pnpm build` | 构建 `server`（`tsc -p tsconfig.build.json` → `server/dist`，不污染源码目录，可与测试并行/先后执行）与 `web`（`vue-tsc` + `vite build` → `web/dist`） |
+| `pnpm lint` | ESLint 检查全仓（`eslint.config.mjs`：TypeScript + Vue + Prettier 兼容） |
+| `pnpm format:check` | Prettier 格式检查（`pnpm format` 就地格式化；`.prettierignore` 排除文档/生成物） |
 | `pnpm test:server` | Seam A：Vitest + 真实 MySQL 测试库 `LingCraft-OA-test` 的 HTTP API 集成测试（每个测试文件清库后启动真实 Egg 应用） |
-| `PLAYWRIGHT_CHANNEL=chrome pnpm test:e2e` | Seam B：Playwright 启动真实后端（7101，测试库）与前端构建产物（4273，`vite preview`）的冒烟测试 |
+| `pnpm test:file <path>` | 只跑指定测试文件/目录（如 `pnpm test:file test/flows`，参数原样传给 `vitest run`）；快捷别名 `pnpm test:flows`、`test:forms`、`test:views`、`test:auth` 等（见 `package.json`） |
+| `pnpm test:e2e` | Seam B：Playwright 启动真实后端（7101，测试库）与前端构建产物（4273，`vite preview`）的冒烟测试；默认复用系统 Chrome |
 | `pnpm test` | 依次运行 `test:server` 与 `test:e2e` |
 | `pnpm reset:test-db` | 清空测试库 `LingCraft-OA-test` 的全部表（拒绝操作非 `*-test` 库） |
-| `pnpm --filter @lingcraft/server run clean` | 删除 `server/` 下 `tsc` 就地生成的编译产物 |
+| `pnpm --filter @lingcraft/server run clean` | 删除 `server/dist` 及旧版 `tsc` 就地生成的编译产物（`pretest` 另行清理 `server/.egg` 缓存） |
 
-> 若无法下载 Playwright 自带 Chromium（`pnpm exec playwright install chromium`），可用 `PLAYWRIGHT_CHANNEL=chrome`（或 `msedge`）复用系统浏览器。
+> E2E 默认使用系统 Chrome（`PLAYWRIGHT_CHANNEL` 可覆盖，如 `msedge`）；如需使用 Playwright 自带 Chromium（先 `pnpm exec playwright install chromium`），将 `PLAYWRIGHT_CHANNEL` 设为空串。`pnpm build` 与 server 测试可先后/同时执行（构建产物在 `server/dist`，不再就地生成 `.js`）。
 
 ## 环境变量（均有默认值）
 
 - 后端：`PORT`（7001）、`MYSQL_HOST`、`MYSQL_PORT`、`MYSQL_USER`、`MYSQL_PASSWORD`、`MYSQL_DATABASE`（`LingCraft-OA`）、`MYSQL_DATABASE_TEST`（`LingCraft-OA-test`）、`JWT_SECRET`
 - 前端：`WEB_PORT`（5173）、`WEB_PREVIEW_PORT`（4173）、`API_PROXY_TARGET`（`http://127.0.0.1:7001`，Vite dev/preview 将 `/api` 代理到此）
-- Seam B：`E2E_SERVER_PORT`（7101）、`E2E_WEB_PORT`（4273）、`PLAYWRIGHT_CHANNEL`
+- Seam B：`E2E_SERVER_PORT`（7101）、`E2E_WEB_PORT`（4273）、`PLAYWRIGHT_CHANNEL`（默认 `chrome`，即系统 Chrome；可设 `msedge` 或空串改用 Playwright 自带 Chromium）
 
 ## 已知限制
 

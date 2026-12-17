@@ -12,8 +12,8 @@
     "pretest": "tsc -b --clean && node scripts/clean-egg-cache.mjs",
     "test": "cross-env NODE_OPTIONS=\"--import @oxc-node/core/register\" vitest run",
     "typecheck": "tsc --noEmit",
-    "build": "tsc",
-    "clean": "tsc -b --clean",
+    "build": "tsc -p tsconfig.build.json",
+    "clean": "tsc -b --clean && node scripts/clean-build.mjs",
     "db:reset:test": "node scripts/reset-test-db.mjs"
   },
   "dependencies": {

@@ -10,9 +10,9 @@ const webDir = path.join(rootDir, 'web');
 const serverPort = Number(process.env.E2E_SERVER_PORT || 7101);
 const webPort = Number(process.env.E2E_WEB_PORT || 4273);
 const baseURL = `http://127.0.0.1:${webPort}`;
-// 默认使用 Playwright 自带的 Chromium（pnpm exec playwright install chromium）；
-// 无法下载浏览器时可设置 PLAYWRIGHT_CHANNEL=chrome（或 msedge）复用系统浏览器。
-const channel = process.env.PLAYWRIGHT_CHANNEL || undefined;
+// 默认复用系统 Chrome（Playwright 自带 Chromium 未安装）；
+// PLAYWRIGHT_CHANNEL 可覆盖为 msedge 等，设为空串则不指定 channel（改用 Playwright 自带 Chromium）。
+const channel = process.env.PLAYWRIGHT_CHANNEL ?? 'chrome';
 
 export default defineConfig({
   testDir: './tests',
@@ -40,7 +40,7 @@ export default defineConfig({
   webServer: [
     {
       // 真实 Egg 后端 + 真实 MySQL 测试库 LingCraft-OA-test（启动前先清空测试库）
-      // 先 clean 掉 `pnpm build` 可能在 server/ 就地生成的编译产物 .js，避免 egg-bin dev 加载到过期/重复文件
+      // 先 clean 掉构建产物（server/dist 与旧版 `tsc` 就地生成的 .js），避免 egg-bin dev 加载到过期/重复文件
       command: `pnpm --dir "${serverDir}" run clean && pnpm --dir "${serverDir}" run db:reset:test && pnpm --dir "${serverDir}" exec egg-bin dev --port ${serverPort}`,
       url: `http://127.0.0.1:${serverPort}/api/auth/me`,
       reuseExistingServer: false,
