@@ -12,6 +12,7 @@ import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import {
   FlowEngineService,
+  type FlowCcItem,
   type FlowDetail,
   type FlowDoneItem,
   type FlowInstanceItem,
@@ -22,7 +23,7 @@ import {
  * 流程中心接口（/api/flow-center）：
  * - 全部接口需「流程中心」内置菜单权限（flow-center，系统菜单级权限）；
  * - 审批任务的处理权限按任务处理人校验（不校验按钮权限码），非处理人 403；
- * - 流程详情仅发起人、任务处理人（含已处理）与超管可查看。
+ * - 流程详情仅发起人、任务处理人（含已处理）、抄送人与超管可查看。
  */
 @HTTPController({ path: '/api/flow-center' })
 export class FlowCenterController {
@@ -55,6 +56,13 @@ export class FlowCenterController {
   async started(@HTTPContext() ctx: Context): Promise<ApiEnvelope<{ list: FlowInstanceItem[] }>> {
     await this.assertFlowCenter(ctx);
     return success(await this.flowEngineService.listStarted(ctx.currentUser!));
+  }
+
+  /** 抄送我的：抄送给当前用户的抄送记录 */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/cc' })
+  async cc(@HTTPContext() ctx: Context): Promise<ApiEnvelope<{ list: FlowCcItem[] }>> {
+    await this.assertFlowCenter(ctx);
+    return success(await this.flowEngineService.listCc(ctx.currentUser!));
   }
 
   /** 流程详情：业务记录（只读）+ 审批历史 + 进度 */

@@ -89,6 +89,24 @@ export interface FlowDoneItem {
   completedAt: string | null;
 }
 
+/** 流程中心「抄送我的」条目（流程到达抄送节点时为抄送人生成的抄送记录） */
+export interface FlowCcItem {
+  id: number;
+  instanceId: number;
+  flowId: number;
+  flowName: string;
+  formId: number;
+  formName: string;
+  recordId: number;
+  recordTitle: string;
+  nodeId: string;
+  nodeName: string;
+  initiatorId: number;
+  initiatorName: string | null;
+  startedAt: string | null;
+  createdAt: string | null;
+}
+
 /** 流程详情中的审批历史条目（驳回记录 targetNode*、转交记录 targetUser*） */
 export interface FlowHistoryItem {
   id: number;
@@ -806,7 +824,39 @@ export class FlowEngineService {
     return { list };
   }
 
-  /** 流程详情：业务记录只读 + 审批历史 + 进度；仅发起人、任务处理人（含已处理）与超管可查看 */
+  /** 抄送我的：抄送给当前用户的抄送记录（按记录 id 倒序） */
+  async listCc(user: SysUser): Promise<{ list: FlowCcItem[] }> {
+    const ccRecords = (await this.FlowCcRecord.find({ recipientId: Number(user.id) })).sort(
+      (a, b) => Number(b.id) - Number(a.id),
+    );
+    const userNames = await this.loadUserNames();
+    const list: FlowCcItem[] = [];
+    for (const ccRecord of ccRecords) {
+      const instance = await this.FlowInstance.findOne({ id: Number(ccRecord.instanceId) });
+      if (!instance) {
+        continue;
+      }
+      list.push({
+        id: Number(ccRecord.id),
+        instanceId: Number(instance.id),
+        flowId: Number(instance.flowId),
+        flowName: instance.flowName,
+        formId: Number(instance.formId),
+        formName: instance.formName,
+        recordId: Number(instance.recordId),
+        recordTitle: instance.recordTitle,
+        nodeId: ccRecord.nodeId,
+        nodeName: ccRecord.nodeName,
+        initiatorId: Number(instance.initiatorId),
+        initiatorName: userNames.get(Number(instance.initiatorId)) ?? null,
+        startedAt: formatDateTime(instance.startedAt),
+        createdAt: formatDateTime(ccRecord.createdAt),
+      });
+    }
+    return { list };
+  }
+
+  /** 流程详情：业务记录只读 + 审批历史 + 进度；仅发起人、任务处理人（含已处理）、抄送人与超管可查看 */
   async getInstanceDetail(rawId: unknown, user: SysUser): Promise<FlowDetail> {
     const id = typeof rawId === 'number' ? rawId : Number(rawId);
     if (!Number.isInteger(id) || id <= 0) {
@@ -816,11 +866,15 @@ export class FlowEngineService {
     if (!instance) {
       throw new ApiError(404, '流程实例不存在');
     }
+    const instanceCcRecords = await this.FlowCcRecord.find({ instanceId: id });
     if (!isSuperAdmin(user)) {
       let allowed = Number(instance.initiatorId) === Number(user.id);
       if (!allowed) {
         const tasks = await this.FlowTask.find({ instanceId: id });
         allowed = tasks.some((task) => Number(task.assigneeId) === Number(user.id));
+      }
+      if (!allowed) {
+        allowed = instanceCcRecords.some((record) => Number(record.recipientId) === Number(user.id));
       }
       if (!allowed) {
         throw new ApiError(403, '无权查看该流程实例');
@@ -896,6 +950,8 @@ export class FlowEngineService {
     );
     // 已被同意过的节点（rejected / withdrawn 实例进度据此展示已完成节点）
     const approvedNodeIds = new Set(records.filter((item) => item.action === 'approve').map((item) => item.nodeId));
+    // 已到达过的抄送节点（抄送记录；rejected / withdrawn 实例进度据此展示已完成的抄送节点）
+    const ccDoneNodeIds = new Set(instanceCcRecords.map((item) => item.nodeId));
 
     return {
       instance: this.instanceToItem(instance, userNames),
@@ -907,6 +963,7 @@ export class FlowEngineService {
         instance.currentNodeId ?? null,
         routeRows,
         approvedNodeIds,
+        ccDoneNodeIds,
       ),
       history,
       tasks,
@@ -1231,7 +1288,7 @@ export class FlowEngineService {
    * 进度：沿实际路径（开始时为未确定部分沿唯一/已记录出线前进）展示节点状态：
    * - running：开始与已通过的节点为 done，当前审批节点为 current，其余为 pending；
    * - approved：路径节点全部为 done；
-   * - rejected / withdrawn：开始节点与曾被同意过的节点为 done，其余为 pending；
+   * - rejected / withdrawn：开始节点、曾被同意过的节点与已到达过的抄送节点为 done，其余为 pending；
    * 条件分支未命中的分支节点不在进度中展示（进度只展示实际路径）。
    */
   private buildProgress(
@@ -1240,6 +1297,7 @@ export class FlowEngineService {
     currentNodeId: string | null,
     routes: FlowRoute[],
     approvedNodeIds: Set<string> = new Set(),
+    ccDoneNodeIds: Set<string> = new Set(),
   ): FlowProgressItem[] {
     const nodeById = new Map(definition.nodes.map((node) => [node.id, node]));
     const routeByNode = new Map<string, FlowRoute>();
@@ -1282,8 +1340,13 @@ export class FlowEngineService {
           nodeStatus = 'pending';
         }
       } else {
-        // rejected / withdrawn：开始节点与曾通过的节点为 done，其余为 pending
-        nodeStatus = node.type === 'start' || approvedNodeIds.has(node.id) ? 'done' : 'pending';
+        // rejected / withdrawn：开始节点、曾通过的节点与已抄送过的节点为 done，其余为 pending
+        nodeStatus =
+          node.type === 'start' ||
+          approvedNodeIds.has(node.id) ||
+          (node.type === 'cc' && ccDoneNodeIds.has(node.id))
+            ? 'done'
+            : 'pending';
       }
       return {
         nodeId: node.id,
