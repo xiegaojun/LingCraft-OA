@@ -21,6 +21,7 @@ export const FLOW_METADATA_TABLES = new Set([
   'flow_task',
   'flow_approval_record',
   'flow_route',
+  'flow_cc_record',
 ]);
 
 export interface FlowNodeBody {
@@ -30,6 +31,7 @@ export interface FlowNodeBody {
   x: number;
   y: number;
   approver?: { type: string; userIds?: number[]; roleIds?: number[] };
+  recipients?: { type: string; userIds?: number[]; roleIds?: number[] };
   multiMode?: string;
 }
 
@@ -368,6 +370,7 @@ export async function resetFlowFixtures(): Promise<void> {
   await executeSql('DELETE FROM flow_task');
   await executeSql('DELETE FROM flow_approval_record');
   await executeSql('DELETE FROM flow_route');
+  await executeSql('DELETE FROM flow_cc_record');
 }
 
 /** Seam A 流程测试夹具：所有业务操作只走 /api/* HTTP 接口 */

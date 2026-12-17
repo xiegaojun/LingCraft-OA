@@ -1,6 +1,7 @@
 import { request } from './http';
 import type {
   BoundFlowOption,
+  FlowCcItem,
   FlowDesignerOptions,
   FlowDetail,
   FlowDoneItem,
@@ -121,6 +122,15 @@ export async function fetchDoneTasks(): Promise<FlowDoneItem[]> {
 export async function fetchStartedInstances(): Promise<FlowInstanceItem[]> {
   const data = await request<{ list: FlowInstanceItem[] }>({
     url: '/flow-center/started',
+    method: 'GET',
+  });
+  return data.list;
+}
+
+/** 流程中心「抄送我的」 */
+export async function fetchCcRecords(): Promise<FlowCcItem[]> {
+  const data = await request<{ list: FlowCcItem[] }>({
+    url: '/flow-center/cc',
     method: 'GET',
   });
   return data.list;

@@ -5,16 +5,18 @@ import { normalizeFieldValue, type FormField } from '../../form/lib/schema.ts';
 /**
  * 流程定义 JSON DSL（ADR-0004：自有 JSON DSL + 自研审批引擎）。
  *
- * - 节点类型：start（开始）/ approval（审批）/ condition（条件分支）/ end（结束）；
- *   开始与审批节点各有且仅有一条出线；条件分支节点有多条出线（至少一条带条件的出线 + 恰好一条默认分支）；
+ * - 节点类型：start（开始）/ approval（审批）/ cc（抄送）/ condition（条件分支）/ end（结束）；
+ *   开始、审批与抄送节点各有且仅有一条出线；条件分支节点有多条出线（至少一条带条件的出线 + 恰好一条默认分支）；
  * - 连线：普通连线只有起止节点；条件分支节点的出线可携带结构化条件（condition：字段 + 运算符 + 值，AND/OR 分组），
  *   无条件的出线即默认分支；条件求值不命中任何条件出线时走默认分支；
  * - 审批人配置为可辨识联合类型（ApproverConfig）：指定成员 users / 指定角色 role /
  *   发起人部门负责人 deptLeader / 发起人自选 initiatorSelect（后三者在提交时解析为具体用户）；
- * - 审批节点多人审批方式 multiMode：any 或签（任一同意即通过并取消其余待办）/ all 会签（全部同意才通过，默认）。
- * 退回线（边上的 return 类型）、抄送节点等由后续票扩展。
+ * - 审批节点多人审批方式 multiMode：any 或签（任一同意即通过并取消其余待办）/ all 会签（全部同意才通过，默认）；
+ * - 抄送节点（#16）：recipients 为可辨识联合类型（指定成员 users / 指定角色 role），流程到达抄送节点时为
+ *   收件人生成抄送记录并自动继续流转（不阻塞）；角色在提交时解析为该角色下所有启用用户。
+ * 退回线（边上的 return 类型）在 #15 扩展。
  */
-export const FLOW_NODE_TYPES = ['start', 'approval', 'condition', 'end'] as const;
+export const FLOW_NODE_TYPES = ['start', 'approval', 'cc', 'condition', 'end'] as const;
 export type FlowNodeType = (typeof FLOW_NODE_TYPES)[number];
 
 /** 条件逻辑分组：and（全部规则命中）/ or（任一规则命中） */
@@ -60,6 +62,18 @@ export interface FlowStartNode extends FlowNodeBase {
   type: 'start';
 }
 
+/** 抄送人配置（可辨识联合：指定成员 / 指定角色） */
+export type CcConfig =
+  | { type: 'users'; userIds: number[] }
+  | { type: 'role'; roleIds: number[] };
+
+/** 抄送节点：流程到达时为抄送人（角色按启用用户解析）生成抄送记录并自动继续流转（不阻塞） */
+export interface FlowCcNode extends FlowNodeBase {
+  type: 'cc';
+  /** 抄送人配置（提交时解析后的实例快照为 users 类型） */
+  recipients: CcConfig;
+}
+
 export interface FlowApprovalNode extends FlowNodeBase {
   type: 'approval';
   /** 审批人配置（审批人解析后的实例快照为 users 类型） */
@@ -77,7 +91,7 @@ export interface FlowEndNode extends FlowNodeBase {
   type: 'end';
 }
 
-export type FlowNode = FlowStartNode | FlowApprovalNode | FlowConditionNode | FlowEndNode;
+export type FlowNode = FlowStartNode | FlowApprovalNode | FlowCcNode | FlowConditionNode | FlowEndNode;
 
 /** 连线类型：缺省为普通连线 normal；return 表示退回线（审批节点指向更早的节点，声明驳回允许退回的目标） */
 export const EDGE_TYPES = ['normal', 'return'] as const;
@@ -118,15 +132,15 @@ function parseNodeIdText(raw: unknown, label: string): string {
   return text;
 }
 
-function positiveIntList(raw: unknown, nodeName: string, label: string): number[] {
+function positiveIntList(raw: unknown, prefix: string, label: string): number[] {
   if (!Array.isArray(raw) || raw.length === 0) {
-    throw new ApiError(400, `审批节点「${nodeName}」的${label}不能为空`);
+    throw new ApiError(400, `${prefix}的${label}不能为空`);
   }
   const ids: number[] = [];
   for (const item of raw) {
     const id = typeof item === 'number' ? item : Number(item);
     if (typeof item !== 'number' || !Number.isInteger(id) || id <= 0) {
-      throw new ApiError(400, `审批节点「${nodeName}」的${label} ID 不合法：${String(item)}`);
+      throw new ApiError(400, `${prefix}的${label} ID 不合法：${String(item)}`);
     }
     if (!ids.includes(id)) {
       ids.push(id);
@@ -137,21 +151,39 @@ function positiveIntList(raw: unknown, nodeName: string, label: string): number[
 
 /** 审批人配置规范化：指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选 */
 function normalizeApprover(raw: unknown, nodeName: string): ApproverConfig {
+  const prefix = `审批节点「${nodeName}」`;
   if (!isPlainObject(raw)) {
     throw new ApiError(400, `审批节点「${nodeName}」缺少审批人配置`);
   }
   const type = raw.type;
   switch (type) {
     case 'users':
-      return { type: 'users', userIds: positiveIntList(raw.userIds, nodeName, '审批人') };
+      return { type: 'users', userIds: positiveIntList(raw.userIds, prefix, '审批人') };
     case 'role':
-      return { type: 'role', roleIds: positiveIntList(raw.roleIds, nodeName, '审批角色') };
+      return { type: 'role', roleIds: positiveIntList(raw.roleIds, prefix, '审批角色') };
     case 'deptLeader':
       return { type: 'deptLeader' };
     case 'initiatorSelect':
       return { type: 'initiatorSelect' };
     default:
       throw new ApiError(400, `审批节点「${nodeName}」的审批人类型不合法：${String(type)}`);
+  }
+}
+
+/** 抄送人配置规范化：指定成员 / 指定角色 */
+function normalizeCcRecipients(raw: unknown, nodeName: string): CcConfig {
+  const prefix = `抄送节点「${nodeName}」`;
+  if (!isPlainObject(raw)) {
+    throw new ApiError(400, `抄送节点「${nodeName}」缺少抄送人配置`);
+  }
+  const type = raw.type;
+  switch (type) {
+    case 'users':
+      return { type: 'users', userIds: positiveIntList(raw.userIds, prefix, '抄送人') };
+    case 'role':
+      return { type: 'role', roleIds: positiveIntList(raw.roleIds, prefix, '抄送角色') };
+    default:
+      throw new ApiError(400, `抄送节点「${nodeName}」的抄送人类型不合法：${String(type)}`);
   }
 }
 
@@ -178,7 +210,7 @@ function normalizeNode(raw: unknown, seenIds: Set<string>): FlowNode {
   }
   seenIds.add(id);
   const type = raw.type;
-  if (type !== 'start' && type !== 'approval' && type !== 'condition' && type !== 'end') {
+  if (type !== 'start' && type !== 'approval' && type !== 'cc' && type !== 'condition' && type !== 'end') {
     throw new ApiError(400, `节点类型不合法：${String(type)}`);
   }
   if (typeof raw.name !== 'string' || raw.name.trim() === '') {
@@ -202,6 +234,16 @@ function normalizeNode(raw: unknown, seenIds: Set<string>): FlowNode {
       y,
       approver: normalizeApprover(raw.approver, name),
       multiMode: normalizeMultiMode(raw.multiMode, name),
+    };
+  }
+  if (type === 'cc') {
+    return {
+      id,
+      type,
+      name,
+      x,
+      y,
+      recipients: normalizeCcRecipients(raw.recipients, name),
     };
   }
   return { id, type, name, x, y };
@@ -342,10 +384,10 @@ function normalizeEdges(raw: unknown): RawFlowEdge[] {
 
 /**
  * 规范化并校验流程定义（纯结构校验 + 可选表单字段校验，不查库）：
- * - 节点：ID 唯一、类型合法（start/approval/condition/end）、名称必填、坐标合法；
- *   审批节点含审批人配置与多人审批方式（缺省 all 会签）；
+ * - 节点：ID 唯一、类型合法（start/approval/cc/condition/end）、名称必填、坐标合法；
+ *   审批节点含审批人配置与多人审批方式（缺省 all 会签）；抄送节点含抄送人配置（指定成员 / 指定角色）；
  * - 连线：ID 唯一、起止节点存在、不得自环/重复；仅条件分支节点的出线可携带结构化条件；
- * - 图：开始/结束各 1 个，至少 1 个审批节点；开始与审批节点各有且仅有一条出线，结束节点无出线；
+ * - 图：开始/结束各 1 个，至少 1 个审批节点；开始、审批与抄送节点各有且仅有一条出线，结束节点无出线；
  *   条件分支节点至少 1 条带条件的出线 + 恰好 1 条默认分支（无条件的出线）；
  *   全部节点从开始节点可达，且流程无环路（保证任意记录求值路由唯一确定并可终止）；
  * - fields 提供（保存时传入绑定表单字段）时校验条件字段存在、运算符与字段类型匹配并规范化条件值。
@@ -455,6 +497,7 @@ export function normalizeFlowDefinition(raw: unknown, fields?: FormField[]): Flo
     throw new ApiError(400, '流程至少需要一个审批节点');
   }
   const conditions = nodes.filter((node) => node.type === 'condition');
+  const ccNodes = nodes.filter((node) => node.type === 'cc');
 
   const start = starts[0];
   const end = ends[0];
@@ -470,6 +513,11 @@ export function normalizeFlowDefinition(raw: unknown, fields?: FormField[]): Flo
   for (const node of approvals) {
     if ((normalOutgoing.get(node.id) ?? []).length !== 1) {
       throw new ApiError(400, `审批节点「${node.name}」必须有且仅有一条出线`);
+    }
+  }
+  for (const node of ccNodes) {
+    if ((normalOutgoing.get(node.id) ?? []).length !== 1) {
+      throw new ApiError(400, `抄送节点「${node.name}」必须有且仅有一条出线`);
     }
   }
   for (const node of conditions) {
@@ -742,6 +790,11 @@ export function orderedNodes(definition: FlowDefinition): FlowNode[] {
 /** 审批节点上的指定成员审批人 id 列表（审批人解析后的快照审批节点为 users 类型） */
 export function approverUserIdsOf(node: FlowApprovalNode): number[] {
   return node.approver.type === 'users' ? [...node.approver.userIds] : [];
+}
+
+/** 抄送节点上的指定成员抄送人 id 列表（解析后的快照抄送节点为 users 类型） */
+export function ccRecipientUserIdsOf(node: FlowCcNode): number[] {
+  return node.recipients.type === 'users' ? [...node.recipients.userIds] : [];
 }
 
 export { isPlainObject };

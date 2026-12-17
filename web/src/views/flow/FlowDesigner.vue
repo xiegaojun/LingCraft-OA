@@ -16,6 +16,7 @@ import { createFlow, fetchFlowDesignerOptions, updateFlow } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import type {
   ApproverConfig,
+  CcConfig,
   ConditionLogic,
   ConditionOperator,
   FlowCondition,
@@ -36,11 +37,12 @@ import { CONDITION_OPERATOR_LABELS, conditionOperatorsForField } from './flow-fo
 
 /**
  * 流程设计器：基于 LogicFlow 画布（ADR-0004）。
- * - 左侧调色板：可点击或拖入画布添加「开始 / 审批 / 条件分支 / 结束」节点，以及「连线」工具（依次点击起点、终点节点连线）；
+ * - 左侧调色板：可点击或拖入画布添加「开始 / 审批 / 抄送 / 条件分支 / 结束」节点，以及「连线」工具（依次点击起点、终点节点连线）；
  *   也可直接从节点锚点拖拽连线；
  * - 右侧属性面板：
  *   - 审批节点：节点名称、审批人类型（指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选）、
  *     多人审批方式（会签 all / 或签 any）；
+ *   - 抄送节点：节点名称、抄送人（指定成员 / 指定角色）；
  *   - 条件分支节点的出线：分支类型（条件分支 / 默认分支）、条件逻辑（AND / OR）与条件规则（字段 + 运算符 + 值）；
  * - 保存时提交流程名称、绑定表单与规范化 JSON DSL，由后端做结构校验（含条件字段/运算符与默认分支校验）。
  */
@@ -58,6 +60,7 @@ type ApproverType = ApproverConfig['type'];
 const NODE_TYPE_TO_LF: Record<FlowNodeType, string> = {
   start: 'flow-start',
   approval: 'flow-approval',
+  cc: 'flow-cc',
   condition: 'flow-condition',
   end: 'flow-end',
 };
@@ -65,6 +68,7 @@ const NODE_TYPE_TO_LF: Record<FlowNodeType, string> = {
 const DEFAULT_NODE_NAME: Record<FlowNodeType, string> = {
   start: '开始',
   approval: '审批',
+  cc: '抄送',
   condition: '条件分支',
   end: '结束',
 };
@@ -117,6 +121,25 @@ class FlowApprovalModel extends RectNodeModel {
   }
 }
 class FlowApprovalView extends RectNode {}
+
+/** 抄送节点样式（胶囊形、青色） */
+class FlowCcModel extends RectNodeModel {
+  setAttributes(): void {
+    this.width = 120;
+    this.height = 46;
+    this.radius = 23;
+  }
+  getOuterGAttributes() {
+    return { className: '', ...outerNodeAttributes('cc', this.text) };
+  }
+  getNodeStyle() {
+    return { ...super.getNodeStyle(), fill: '#cffafe', stroke: '#0891b2', strokeWidth: 2 };
+  }
+  getTextStyle() {
+    return { ...super.getTextStyle(), color: '#164e63', fontSize: 13 };
+  }
+}
+class FlowCcView extends RectNode {}
 
 /** 条件分支节点样式（菱形、靛蓝色） */
 class FlowConditionModel extends DiamondNodeModel {
@@ -175,6 +198,10 @@ interface SelectedNodeState {
   approverUserIds: number[];
   approverRoleIds: number[];
   multiMode: MultiMode;
+  /** 抄送节点：抄送人类型（指定成员 / 指定角色）与选中项 */
+  recipientType: 'users' | 'role';
+  recipientUserIds: number[];
+  recipientRoleIds: number[];
 }
 
 /** 条件规则编辑草稿：between 用 value（起）+ valueEnd（止），其余用 value（字符串或开关布尔值） */
@@ -238,6 +265,7 @@ function isOptionValueField(field: FormField | undefined, operator: ConditionOpe
 
 function lfTypeToNodeType(type: string): FlowNodeType {
   if (type === 'flow-start') return 'start';
+  if (type === 'flow-cc') return 'cc';
   if (type === 'flow-condition') return 'condition';
   if (type === 'flow-end') return 'end';
   return 'approval';
@@ -281,6 +309,30 @@ function buildApproverPayload(node: SelectedNodeState): ApproverConfig {
     return { type: 'role', roleIds: dedupeIds(node.approverRoleIds) };
   }
   return { type: node.approverType };
+}
+
+/** 读取抄送节点抄送人配置（指定成员 / 指定角色） */
+function readCcState(rawRecipients: unknown): {
+  recipientType: 'users' | 'role';
+  recipientUserIds: number[];
+  recipientRoleIds: number[];
+} {
+  const config =
+    rawRecipients && typeof rawRecipients === 'object'
+      ? (rawRecipients as { type?: unknown; userIds?: unknown; roleIds?: unknown })
+      : null;
+  return {
+    recipientType: config?.type === 'role' ? 'role' : 'users',
+    recipientUserIds: toPositiveIds(config?.userIds),
+    recipientRoleIds: toPositiveIds(config?.roleIds),
+  };
+}
+
+function buildCcPayload(node: SelectedNodeState): CcConfig {
+  if (node.recipientType === 'role') {
+    return { type: 'role', roleIds: dedupeIds(node.recipientRoleIds) };
+  }
+  return { type: 'users', userIds: dedupeIds(node.recipientUserIds) };
 }
 
 function emptyRuleDraft(): ConditionRuleDraft {
@@ -368,7 +420,11 @@ function addNode(type: FlowNodeType, position?: { x: number; y: number }): void 
   const pos = position ?? nextNodePosition();
   const nodeName = nextNodeName(type);
   const properties =
-    type === 'approval' ? { approver: { type: 'users', userIds: [] as number[] }, multiMode: 'all' } : {};
+    type === 'approval'
+      ? { approver: { type: 'users', userIds: [] as number[] }, multiMode: 'all' }
+      : type === 'cc'
+        ? { recipients: { type: 'users', userIds: [] as number[] } }
+        : {};
   const model = lf.addNode({
     type: NODE_TYPE_TO_LF[type],
     x: pos.x,
@@ -396,13 +452,15 @@ function selectNode(id: string): void {
   lf.clearSelectElements();
   lf.selectElementById(id);
   selectedEdge.value = null;
-  const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown };
+  const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown; recipients?: unknown };
   const approverState = readApproverState(props.approver, props.multiMode);
+  const ccState = readCcState(props.recipients);
   selectedNode.value = {
     id,
     type,
     name: readNodeText(model.text),
     ...approverState,
+    ...ccState,
   };
   nodeNameDraft.value = selectedNode.value.name;
 }
@@ -456,6 +514,16 @@ function applyApproverConfig(): void {
     approver: buildApproverPayload(current),
     multiMode: current.multiMode === 'any' ? 'any' : 'all',
   });
+}
+
+/** 应用抄送节点配置（抄送人类型与选中项）到画布节点属性 */
+function applyCcConfig(): void {
+  const lf = lfRef.value;
+  const current = selectedNode.value;
+  if (!lf || !current || current.type !== 'cc') return;
+  current.recipientUserIds = dedupeIds(current.recipientUserIds);
+  current.recipientRoleIds = dedupeIds(current.recipientRoleIds);
+  lf.setProperties(current.id, { recipients: buildCcPayload(current) });
 }
 
 /** 应用条件分支出线配置（默认分支 / 结构化条件）到画布连线属性 */
@@ -642,7 +710,11 @@ function onDragStart(event: DragEvent, type: FlowNodeType): void {
 function onDrop(event: DragEvent): void {
   const lf = lfRef.value;
   const rawType = event.dataTransfer?.getData(DRAG_MIME);
-  if (!lf || (rawType !== 'start' && rawType !== 'approval' && rawType !== 'condition' && rawType !== 'end')) return;
+  if (
+    !lf ||
+    (rawType !== 'start' && rawType !== 'approval' && rawType !== 'cc' && rawType !== 'condition' && rawType !== 'end')
+  )
+    return;
   event.preventDefault();
   const point = lf.getPointByClient({ x: event.clientX, y: event.clientY }).canvasOverlayPosition;
   addNode(rawType, { x: Math.round(point.x), y: Math.round(point.y) });
@@ -660,7 +732,9 @@ function definitionToGraphData(definition: FlowDefinition | null | undefined) {
             approver: node.approver ?? { type: 'users', userIds: [] },
             multiMode: node.multiMode ?? 'all',
           }
-        : {};
+        : node.type === 'cc'
+          ? { recipients: node.recipients ?? { type: 'users', userIds: [] } }
+          : {};
     return {
       id: node.id,
       type: NODE_TYPE_TO_LF[node.type],
@@ -710,9 +784,22 @@ function collectDefinition(lf: LogicFlow): FlowDefinition {
         type,
         name: node.name,
         ...state,
+        ...readCcState(null),
       };
       node.approver = buildApproverPayload(stateNode);
       node.multiMode = state.multiMode;
+    }
+    if (type === 'cc') {
+      const props = (model.properties ?? {}) as { recipients?: unknown };
+      const state = readCcState(props.recipients);
+      const stateNode: SelectedNodeState = {
+        id: model.id,
+        type,
+        name: node.name,
+        ...readApproverState(null, null),
+        ...state,
+      };
+      node.recipients = buildCcPayload(stateNode);
     }
     return node;
   });
@@ -757,6 +844,7 @@ function initCanvas(): void {
   });
   lf.register({ type: 'flow-start', view: FlowStartView, model: FlowStartModel });
   lf.register({ type: 'flow-approval', view: FlowApprovalView, model: FlowApprovalModel });
+  lf.register({ type: 'flow-cc', view: FlowCcView, model: FlowCcModel });
   lf.register({ type: 'flow-condition', view: FlowConditionView, model: FlowConditionModel });
   lf.register({ type: 'flow-end', view: FlowEndView, model: FlowEndModel });
   lf.register({ type: 'flow-return', view: FlowReturnEdgeView, model: FlowReturnEdgeModel });
@@ -922,6 +1010,16 @@ async function handleSave(): Promise<void> {
         </button>
         <button
           type="button"
+          class="palette-item palette-cc"
+          draggable="true"
+          data-testid="flow-palette-cc"
+          @dragstart="onDragStart($event, 'cc')"
+          @click="addNode('cc')"
+        >
+          抄送
+        </button>
+        <button
+          type="button"
           class="palette-item palette-condition"
           draggable="true"
           data-testid="flow-palette-condition"
@@ -1044,6 +1142,47 @@ async function handleSave(): Promise<void> {
               <el-radio-button value="all" data-testid="flow-multimode-all">会签</el-radio-button>
               <el-radio-button value="any" data-testid="flow-multimode-any">或签</el-radio-button>
             </el-radio-group>
+          </template>
+          <template v-else-if="selectedNode.type === 'cc'">
+            <div class="field-label">抄送人类型</div>
+            <el-select
+              v-model="selectedNode.recipientType"
+              size="small"
+              data-testid="flow-cc-type-select"
+              @change="applyCcConfig"
+            >
+              <el-option label="指定成员" value="users" />
+              <el-option label="指定角色" value="role" />
+            </el-select>
+            <template v-if="selectedNode.recipientType === 'users'">
+              <div class="field-label">指定成员（抄送人）</div>
+              <el-select
+                v-model="selectedNode.recipientUserIds"
+                size="small"
+                multiple
+                filterable
+                placeholder="选择抄送人"
+                data-testid="flow-cc-user-select"
+                @change="applyCcConfig"
+              >
+                <el-option v-for="user in users" :key="user.id" :label="user.name" :value="user.id" />
+              </el-select>
+            </template>
+            <template v-else>
+              <div class="field-label">指定角色（该角色下启用用户）</div>
+              <el-select
+                v-model="selectedNode.recipientRoleIds"
+                size="small"
+                multiple
+                filterable
+                placeholder="选择角色"
+                data-testid="flow-cc-role-select"
+                @change="applyCcConfig"
+              >
+                <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
+              </el-select>
+            </template>
+            <p class="config-empty">流程到达抄送节点时为抄送人生成抄送记录并自动继续流转（不阻塞审批）。</p>
           </template>
           <p v-else-if="selectedNode.type === 'condition'" class="config-empty">
             条件分支节点：请选中其出线（连线）配置结构化条件与默认分支。
@@ -1287,6 +1426,11 @@ async function handleSave(): Promise<void> {
 .palette-approval {
   border-color: #fcd34d;
   background: #fffbeb;
+}
+
+.palette-cc {
+  border-color: #67e8f9;
+  background: #ecfeff;
 }
 
 .palette-condition {

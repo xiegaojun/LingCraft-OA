@@ -254,9 +254,27 @@ export class FlowDefService {
     return form;
   }
 
-  /** 审批节点审批人配置校验：指定成员须存在且启用；指定角色须存在 */
+  /** 审批节点审批人 / 抄送节点抄送人配置校验：指定成员须存在且启用；指定角色须存在 */
   private async assertApproversExist(nodes: FlowNode[]): Promise<void> {
     for (const node of nodes) {
+      if (node.type === 'cc') {
+        if (node.recipients.type === 'role') {
+          for (const roleId of node.recipients.roleIds) {
+            const role = await this.SysRole.findOne({ id: roleId });
+            if (!role) {
+              throw new ApiError(400, `抄送节点「${node.name}」的角色不存在：${roleId}`);
+            }
+          }
+          continue;
+        }
+        for (const userId of node.recipients.userIds) {
+          const user = await SysUser.findOne({ id: userId });
+          if (!user || user.status !== 'enabled') {
+            throw new ApiError(400, `抄送节点「${node.name}」的抄送人不存在或已停用：${userId}`);
+          }
+        }
+        continue;
+      }
       if (node.type !== 'approval') continue;
       if (node.approver.type === 'role') {
         for (const roleId of node.approver.roleIds) {

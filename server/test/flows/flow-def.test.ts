@@ -61,6 +61,7 @@ const METADATA_TABLES = new Set([
   'flow_task',
   'flow_approval_record',
   'flow_route',
+  'flow_cc_record',
 ]);
 
 const FORM_PAYLOAD = {
@@ -123,6 +124,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     await executeSql('DELETE FROM flow_task');
     await executeSql('DELETE FROM flow_approval_record');
     await executeSql('DELETE FROM flow_route');
+    await executeSql('DELETE FROM flow_cc_record');
     approverId = await createUser('approver', []);
   });
 
