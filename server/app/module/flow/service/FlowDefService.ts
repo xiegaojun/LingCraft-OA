@@ -3,7 +3,6 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
-import { FormService } from '../../form/service/FormService.ts';
 import {
   approverUserIdsOf,
   isPlainObject,
@@ -80,9 +79,6 @@ export class FlowDefService {
   @Inject()
   private readonly FormDef: typeof FormDef;
 
-  @Inject()
-  private readonly formService: FormService;
-
   /** 流程定义列表（排除软删），可按名称模糊搜索，按 id 升序 */
   async listFlows(keywordRaw?: unknown): Promise<FlowItem[]> {
     const keyword = typeof keywordRaw === 'string' ? keywordRaw.trim().toLowerCase() : '';
@@ -108,7 +104,14 @@ export class FlowDefService {
 
   /** 表单绑定的可用流程（未删除且绑定该表单，按 id 升序）；表单不存在或已软删返回 404 */
   async listBoundFlows(rawFormId: unknown): Promise<BoundFlowOption[]> {
-    const form = await this.findActiveForm(rawFormId);
+    const formId = typeof rawFormId === 'number' ? rawFormId : Number(rawFormId);
+    if (!Number.isInteger(formId) || formId <= 0) {
+      throw new ApiError(404, '表单不存在');
+    }
+    const form = await this.FormDef.findOne({ id: formId });
+    if (!form || form.isDeleted) {
+      throw new ApiError(404, '表单不存在');
+    }
     const flows = await this.FlowDef.find().order('id', 'asc');
     return flows
       .filter((flow) => !flow.isDeleted && Number(flow.formId) === Number(form.id))

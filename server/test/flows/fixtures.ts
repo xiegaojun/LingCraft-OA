@@ -1,0 +1,420 @@
+import { expect } from 'vitest';
+import type { MockApplication } from '@eggjs/mock';
+import { loginAs } from '../helpers/auth.ts';
+import { executeSql, queryRows, resetRbacFixtures } from '../helpers/database.ts';
+
+/** 含流程相关表在内的全部元数据表（其余表视为业务表，用例间清理） */
+export const FLOW_METADATA_TABLES = new Set([
+  'sys_user',
+  'sys_dept',
+  'sys_menu',
+  'sys_button',
+  'sys_role',
+  'sys_user_role',
+  'sys_role_menu',
+  'sys_role_button',
+  'form_def',
+  'view_def',
+  'serial_counter',
+  'flow_def',
+  'flow_instance',
+  'flow_task',
+  'flow_approval_record',
+]);
+
+export interface FlowNodeBody {
+  id: string;
+  type: string;
+  name: string;
+  x: number;
+  y: number;
+  approver?: { type: string; userIds?: number[] };
+}
+
+export interface FlowEdgeBody {
+  id: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+}
+
+export interface FlowDefinitionBody {
+  version: number;
+  nodes: FlowNodeBody[];
+  edges: FlowEdgeBody[];
+}
+
+export interface FlowItemBody {
+  id: number;
+  name: string;
+  formId: number;
+  formName: string | null;
+  definition: FlowDefinitionBody;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface MenuItemBody {
+  id: number;
+  name: string;
+  code: string | null;
+}
+
+export interface ButtonItemBody {
+  id: number;
+  menuId: number;
+  name: string;
+  code: string;
+}
+
+export interface RoleItemBody {
+  id: number;
+  name: string;
+}
+
+export interface UserItemBody {
+  id: number;
+  username: string;
+}
+
+export interface FormItemBody {
+  id: number;
+  name: string;
+}
+
+export interface FormRecordItemBody {
+  id: number;
+  flowStatus: string;
+  flowInstanceId: number | null;
+  [field: string]: unknown;
+}
+
+export interface FlowInstanceBody {
+  id: number;
+  flowId: number;
+  flowName: string;
+  formId: number;
+  formName: string;
+  recordId: number;
+  recordTitle: string;
+  status: string;
+  currentNodeId: string | null;
+  currentNodeName: string | null;
+  initiatorId: number;
+  initiatorName: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface FlowHistoryBody {
+  id: number;
+  nodeId: string;
+  nodeName: string;
+  operatorId: number;
+  operatorName: string | null;
+  action: string;
+  comment: string | null;
+  createdAt: string | null;
+}
+
+export interface FlowProgressBody {
+  nodeId: string;
+  nodeName: string;
+  nodeType: string;
+  status: string;
+}
+
+export interface FlowDetailBody {
+  instance: FlowInstanceBody;
+  record: FormRecordItemBody;
+  fields: Array<{ name: string; label: string; type: string }>;
+  progress: FlowProgressBody[];
+  history: FlowHistoryBody[];
+}
+
+export interface ApiResponseBody {
+  status: number;
+  body: {
+    code: number;
+    message: string;
+    data: any;
+  };
+}
+
+export const DEFAULT_FORM_FIELDS = [
+  { name: 'reason', label: '请假事由', type: 'input', required: true },
+  { name: 'days', label: '天数', type: 'number' },
+];
+
+/** 单审批节点流程：开始 → 审批(name) → 结束 */
+export function singleApprovalDefinition(
+  userIds: number[],
+  nodeName = '部门审批',
+): FlowDefinitionBody {
+  return {
+    version: 1,
+    nodes: [
+      { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+      {
+        id: 'approve_1',
+        type: 'approval',
+        name: nodeName,
+        x: 320,
+        y: 160,
+        approver: { type: 'users', userIds },
+      },
+      { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
+    ],
+    edges: [
+      { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+    ],
+  };
+}
+
+/** 两审批节点流程：开始 → 部门审批(u1) → 总监审批(u2) → 结束 */
+export function twoStepDefinition(user1: number, user2: number): FlowDefinitionBody {
+  return {
+    version: 1,
+    nodes: [
+      { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+      {
+        id: 'approve_1',
+        type: 'approval',
+        name: '部门审批',
+        x: 320,
+        y: 160,
+        approver: { type: 'users', userIds: [user1] },
+      },
+      {
+        id: 'approve_2',
+        type: 'approval',
+        name: '总监审批',
+        x: 540,
+        y: 160,
+        approver: { type: 'users', userIds: [user2] },
+      },
+      { id: 'end', type: 'end', name: '结束', x: 760, y: 160 },
+    ],
+    edges: [
+      { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'approve_2' },
+      { id: 'e3', sourceNodeId: 'approve_2', targetNodeId: 'end' },
+    ],
+  };
+}
+
+/** 清理除元数据表外的业务表及流程/表单数据（保留 11 个内置菜单与 admin） */
+export async function resetFlowFixtures(): Promise<void> {
+  await resetRbacFixtures();
+  const tables = await queryRows<Record<string, string>>('SHOW TABLES');
+  for (const row of tables) {
+    const name = String(Object.values(row)[0]);
+    if (!FLOW_METADATA_TABLES.has(name)) {
+      await executeSql(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
+    }
+  }
+  await executeSql('DELETE FROM form_def');
+  await executeSql('DELETE FROM flow_def');
+  await executeSql('DELETE FROM flow_instance');
+  await executeSql('DELETE FROM flow_task');
+  await executeSql('DELETE FROM flow_approval_record');
+}
+
+/** Seam A 流程测试夹具：所有业务操作只走 /api/* HTTP 接口 */
+export function flowFixtures(app: MockApplication, adminToken: string) {
+  function withAuth<T extends { set(field: string, value: string): T }>(request: T, token = adminToken): T {
+    return request.set('Authorization', `Bearer ${token}`);
+  }
+
+  async function get(url: string, token = adminToken): Promise<ApiResponseBody> {
+    return (await withAuth(app.httpRequest().get(url), token)) as unknown as ApiResponseBody;
+  }
+
+  async function post(url: string, body: object, token = adminToken): Promise<ApiResponseBody> {
+    return (await withAuth(app.httpRequest().post(url), token).send(body)) as unknown as ApiResponseBody;
+  }
+
+  async function put(url: string, body: object, token = adminToken): Promise<ApiResponseBody> {
+    return (await withAuth(app.httpRequest().put(url), token).send(body)) as unknown as ApiResponseBody;
+  }
+
+  async function del(url: string, token = adminToken): Promise<ApiResponseBody> {
+    return (await withAuth(app.httpRequest().delete(url), token)) as unknown as ApiResponseBody;
+  }
+
+  async function createForm(
+    name = '请假单',
+    fields: unknown[] = DEFAULT_FORM_FIELDS,
+  ): Promise<FormItemBody> {
+    const res = await post('/api/forms', { name, fields });
+    expect(res.status, `create form ${name}`).toBe(200);
+    return res.body.data as FormItemBody;
+  }
+
+  async function createRole(
+    name: string,
+    payload: { menuIds?: number[]; buttonIds?: number[] } = {},
+  ): Promise<RoleItemBody> {
+    const res = await post('/api/roles', { name, ...payload });
+    expect(res.status, `create role ${name}`).toBe(200);
+    return res.body.data as RoleItemBody;
+  }
+
+  async function createUser(username: string, roleIds: number[] = []): Promise<UserItemBody> {
+    const res = await post('/api/users', {
+      username,
+      name: username === 'approver1' ? '审批人一' : username === 'approver2' ? '审批人二' : username,
+      password: `${username}-pass`,
+      roleIds,
+    });
+    expect(res.status, `create user ${username}`).toBe(200);
+    return res.body.data as UserItemBody;
+  }
+
+  async function login(username: string): Promise<string> {
+    const { token } = await loginAs(app, username, `${username}-pass`);
+    return token;
+  }
+
+  /** 创建用户并授予指定角色权限：menuCodes 为内置菜单 code，extraMenuIds 为自定义菜单 id */
+  async function createUserWithAccess(
+    username: string,
+    options: { menuCodes?: string[]; menuIds?: number[]; buttonIds?: number[] } = {},
+  ): Promise<{ id: number; token: string }> {
+    const menusRes = await get('/api/menus');
+    const menus = menusRes.body.data as MenuItemBody[];
+    const menuIds = [
+      ...(options.menuCodes ?? []).map((code) => {
+        const menu = menus.find((item) => item.code === code);
+        if (!menu) throw new Error(`builtin menu not found: ${code}`);
+        return menu.id;
+      }),
+      ...(options.menuIds ?? []),
+    ];
+    const role = await createRole(`${username}-role`, { menuIds, buttonIds: options.buttonIds ?? [] });
+    const user = await createUser(username, [role.id]);
+    return { id: user.id, token: await login(username) };
+  }
+
+  /** 授予用户内置菜单权限（新建角色并整体替换用户角色） */
+  async function grantMenus(userId: number, menuCodes: string[]): Promise<RoleItemBody> {
+    const menusRes = await get('/api/menus');
+    const menus = menusRes.body.data as MenuItemBody[];
+    const menuIds = menuCodes.map((code) => {
+      const menu = menus.find((item) => item.code === code);
+      if (!menu) throw new Error(`builtin menu not found: ${code}`);
+      return menu.id;
+    });
+    const role = await createRole(`grant-${userId}-${menuCodes.join('-')}`, { menuIds });
+    const res = await put(`/api/users/${userId}`, { roleIds: [role.id] });
+    expect(res.status, `grant menus to user ${userId}`).toBe(200);
+    return role;
+  }
+
+  async function createFormMenu(formId: number, name = '请假申请'): Promise<MenuItemBody> {
+    const created = await post('/api/menus', { name, icon: '📝', sort: 200, contentType: 'form', target: formId });
+    expect(created.status, 'create form menu').toBe(200);
+    const menu = created.body.data as MenuItemBody;
+    return menu;
+  }
+
+  async function defaultButton(menuId: number, suffix: 'submit' | 'add' | 'edit' | 'delete'): Promise<ButtonItemBody> {
+    const res = await get(`/api/buttons?menuId=${menuId}`);
+    expect(res.status).toBe(200);
+    const buttons = res.body.data as ButtonItemBody[];
+    const button = buttons.find((item) => item.code === `menu:${menuId}:${suffix}`);
+    if (!button) throw new Error(`default button not found: menu:${menuId}:${suffix}`);
+    return button;
+  }
+
+  async function createFlow(payload: Record<string, unknown>, token = adminToken): Promise<FlowItemBody> {
+    const res = await post('/api/flows', payload, token);
+    expect(res.status, `create flow ${String(payload.name)}`).toBe(200);
+    return res.body.data as FlowItemBody;
+  }
+
+  async function createRecord(
+    formId: number,
+    data: Record<string, unknown>,
+    options: { token?: string; menuId?: number } = {},
+  ): Promise<FormRecordItemBody> {
+    let req = withAuth(app.httpRequest().post(`/api/forms/${formId}/records`), options.token ?? adminToken);
+    if (options.menuId !== undefined) req = req.set('X-Menu-Id', String(options.menuId));
+    const res = (await req.send(data)) as unknown as ApiResponseBody;
+    expect(res.status, 'create record').toBe(200);
+    return res.body.data as FormRecordItemBody;
+  }
+
+  async function updateRecord(
+    formId: number,
+    recordId: number,
+    data: Record<string, unknown>,
+    token = adminToken,
+  ): Promise<ApiResponseBody> {
+    return put(`/api/forms/${formId}/records/${recordId}`, data, token);
+  }
+
+  async function getRecord(formId: number, recordId: number, token = adminToken): Promise<FormRecordItemBody> {
+    const res = await get(`/api/forms/${formId}/records/${recordId}`, token);
+    expect(res.status, 'get record').toBe(200);
+    return res.body.data as FormRecordItemBody;
+  }
+
+  /** 提交审批：X-Menu-Id 由 menuId 指定（不传时不带请求头） */
+  async function submit(
+    formId: number,
+    recordId: number,
+    options: { token?: string; menuId?: number; flowId?: number } = {},
+  ): Promise<ApiResponseBody> {
+    let req = withAuth(app.httpRequest().post('/api/flows/submit'), options.token ?? adminToken);
+    if (options.menuId !== undefined) req = req.set('X-Menu-Id', String(options.menuId));
+    const body: Record<string, unknown> = { formId, recordId };
+    if (options.flowId !== undefined) body.flowId = options.flowId;
+    return (await req.send(body)) as unknown as ApiResponseBody;
+  }
+
+  async function approve(
+    taskId: number,
+    options: { token?: string; comment?: string | null } = {},
+  ): Promise<ApiResponseBody> {
+    const token = options.token ?? adminToken;
+    const req = withAuth(app.httpRequest().post(`/api/flow-center/tasks/${taskId}/approve`), token);
+    return (await req.send({ comment: options.comment })) as unknown as ApiResponseBody;
+  }
+
+  async function flowCenterGet(path: string, token = adminToken): Promise<ApiResponseBody> {
+    return get(`/api/flow-center${path}`, token);
+  }
+
+  async function taskIdsFor(instanceId: number): Promise<number[]> {
+    const rows = await queryRows<{ id: number }>(
+      'SELECT id FROM flow_task WHERE instance_id = ? ORDER BY id ASC',
+      [instanceId],
+    );
+    return rows.map((row) => Number(row.id));
+  }
+
+  return {
+    withAuth,
+    get,
+    post,
+    put,
+    del,
+    createForm,
+    createRole,
+    createUser,
+    login,
+    createUserWithAccess,
+    grantMenus,
+    createFormMenu,
+    defaultButton,
+    createFlow,
+    createRecord,
+    updateRecord,
+    getRecord,
+    submit,
+    approve,
+    flowCenterGet,
+    taskIdsFor,
+  };
+}

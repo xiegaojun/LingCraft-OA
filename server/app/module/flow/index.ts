@@ -1,4 +1,13 @@
 export { FlowDefService, type FlowItem, type FlowFormOption, type BoundFlowOption } from './service/FlowDefService.ts';
+export {
+  FlowEngineService,
+  type FlowInstanceItem,
+  type FlowTodoItem,
+  type FlowDoneItem,
+  type FlowHistoryItem,
+  type FlowProgressItem,
+  type FlowDetail,
+} from './service/FlowEngineService.ts';
 export { FlowDef } from './model/FlowDef.ts';
 export { FlowInstance, type FlowInstanceStatus } from './model/FlowInstance.ts';
 export { FlowTask, type FlowTaskStatus } from './model/FlowTask.ts';

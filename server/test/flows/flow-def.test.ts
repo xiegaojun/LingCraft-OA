@@ -206,8 +206,8 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       ['a', 0, 0],
       ['e', 0, 0],
     ]);
-    expect((minimalFlow.definition.nodes[0] as Record<string, unknown>).extra).toBeUndefined();
-    expect((minimalFlow.definition.nodes[1] as Record<string, unknown>).foo).toBeUndefined();
+    expect((minimalFlow.definition.nodes[0] as unknown as Record<string, unknown>).extra).toBeUndefined();
+    expect((minimalFlow.definition.nodes[1] as unknown as Record<string, unknown>).foo).toBeUndefined();
 
     // 列表 + 关键字搜索
     const listRes = await withAuth(app.httpRequest().get('/api/flows'));
