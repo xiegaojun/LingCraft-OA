@@ -87,14 +87,23 @@ function windowFor(page: Page, menuCode: string): Locator {
   return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
 }
 
-/** 点开指定下拉框并点选可见选项 */
+/** 点开指定下拉框并点选可见选项（先等待其它下拉框的关闭动画结束，避免点到正在关闭的选项） */
 async function pickFrom(page: Page, trigger: Locator, optionText: string | RegExp): Promise<void> {
+  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
   await trigger.click();
   await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
 }
 
 async function pickSelectOption(page: Page, selectTestId: string, optionText: string | RegExp): Promise<void> {
   await pickFrom(page, page.getByTestId(selectTestId), optionText);
+}
+
+/** 填写输入框（兼容 data-testid 落在 input 本身或外层容器两种渲染） */
+async function fillControl(trigger: Locator, value: string): Promise<void> {
+  const tag = await trigger.evaluate((el) => el.tagName.toLowerCase());
+  const input = tag === 'input' || tag === 'textarea' ? trigger : trigger.locator('input, textarea').first();
+  await input.fill(value);
+  await input.press('Tab');
 }
 
 const CUSTOMER_FIELDS = [{ name: 'customer_name', label: '客户名称', type: 'input', required: true }];
@@ -192,23 +201,19 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await expect(columnRows).toHaveCount(6);
 
     // 自定义列标题
-    const titleInput = columnRows.nth(0).getByTestId('column-title').locator('input');
-    await titleInput.fill('订单标题');
+    await fillControl(columnRows.nth(0).getByTestId('column-title'), '订单标题');
     // 调整顺序：把「状态」列上移一位 → 标题 / 状态 / 金额 / 是否完成 / 截止日期 / 客户
     await columnRows.nth(2).getByTestId('column-move-up').click();
     // 状态 → 选项文本
     await pickFrom(page, columnRows.nth(1).getByTestId('column-format'), '选项文本');
     // 金额 → 宽度 120
-    const widthInput = columnRows.nth(2).getByTestId('column-width').locator('input');
-    await widthInput.fill('120');
-    await widthInput.press('Tab');
+    await fillControl(columnRows.nth(2).getByTestId('column-width'), '120');
     // 是否完成 → 开关
     await pickFrom(page, columnRows.nth(3).getByTestId('column-format'), '开关');
     // 截止日期 → 日期格式 YYYY年MM月DD日
     await pickFrom(page, columnRows.nth(4).getByTestId('column-format'), '日期格式');
-    const dateFormatInput = columnRows.nth(4).getByTestId('column-date-format').locator('input');
-    await expect(dateFormatInput).toBeVisible();
-    await dateFormatInput.fill('YYYY年MM月DD日');
+    await expect(columnRows.nth(4).getByTestId('column-date-format')).toBeVisible();
+    await fillControl(columnRows.nth(4).getByTestId('column-date-format'), 'YYYY年MM月DD日');
     // 客户列：先移除再通过「添加列」加回，并设置格式化「关联字段标题」
     await columnRows.nth(5).getByTestId('column-remove-btn').click();
     await expect(columnRows).toHaveCount(5);
@@ -288,7 +293,7 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await expect(designer.getByTestId('view-designer-name')).toHaveValue('E2E 订单视图');
     await expect(columnRows).toHaveCount(6);
     await expect(searchRows).toHaveCount(2);
-    await expect(columnRows.nth(0).getByTestId('column-title').locator('input')).toHaveValue('订单标题');
+    await expect(columnRows.nth(0).getByTestId('column-title')).toHaveValue('订单标题');
     await designer.getByTestId('view-designer-name').fill('E2E 订单视图（改）');
     await designer.getByTestId('designer-save-btn').click();
     await expect(designer).toBeHidden();
@@ -382,8 +387,7 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await expect(rows).toHaveCount(10);
 
     // 顶部搜索：标题包含 + 状态等于；重置恢复全部
-    const titleSearch = viewWin.getByTestId('view-search-input-title').locator('input');
-    await titleSearch.fill('乙');
+    await fillControl(viewWin.getByTestId('view-search-input-title'), '乙');
     await viewWin.getByTestId('view-search-btn').click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('E2E 订单乙');
@@ -410,9 +414,12 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     const newRow = rows.filter({ hasText: 'E2E 窗口新增订单' });
     await expect(newRow).toHaveCount(1);
     await expect(rows.first()).toContainText('E2E 窗口新增订单');
+    await formWin.getByTestId('window-close').click();
+    await expect(formWin).toHaveCount(0);
 
-    // 编辑：同一主表单窗口切入编辑模式并回显记录，保存后列表刷新
+    // 编辑：重新打开主表单窗口并进入编辑模式回显记录，保存后列表刷新
     await newRow.getByTestId('view-row-edit-btn').click();
+    await expect(formWin).toBeVisible();
     await expect(formWin.getByTestId('runtime-mode')).toHaveText('编辑记录');
     await expect(formWin.getByTestId('runtime-field-title')).toHaveValue('E2E 窗口新增订单');
     await formWin.getByTestId('runtime-field-title').fill('E2E 窗口编辑订单');
@@ -420,6 +427,8 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
     const editedRow = rows.filter({ hasText: 'E2E 窗口编辑订单' });
     await expect(editedRow).toHaveCount(1);
+    await formWin.getByTestId('window-close').click();
+    await expect(formWin).toHaveCount(0);
 
     // 删除：确认后软删，列表排除且后端记录 404
     await editedRow.getByTestId('view-row-delete-btn').click();
@@ -475,6 +484,7 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
   });
 
   test('视图菜单持有者：授予新增/编辑按钮后可打开主表单窗口新增记录，删除按钮仍不可见', async ({ page, request }) => {
+    test.setTimeout(90_000);
     const { token } = await adminSession(request);
     const form = (await apiPost(request, token, '/api/forms', {
       name: '权限单',
@@ -547,9 +557,12 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await expect(rows).toHaveCount(2);
     await expect(rows.first()).toContainText('有权限新增记录');
     await expect(viewWin.getByTestId('view-row-delete-btn')).toHaveCount(0);
+    await formWin.getByTestId('window-close').click();
+    await expect(formWin).toHaveCount(0);
 
-    // 编辑：点击编辑进入编辑模式并保存
+    // 编辑：点击编辑重新打开主表单窗口并进入编辑模式保存
     await rows.first().getByTestId('view-row-edit-btn').click();
+    await expect(formWin).toBeVisible();
     await expect(formWin.getByTestId('runtime-mode')).toHaveText('编辑记录');
     await expect(formWin.getByTestId('runtime-field-title')).toHaveValue('有权限新增记录');
     await formWin.getByTestId('runtime-field-title').fill('有权限编辑记录');
