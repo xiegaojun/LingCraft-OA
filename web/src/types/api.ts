@@ -135,7 +135,7 @@ export interface FormOption {
   name: string;
 }
 
-/** 表单字段类型（原子组件 → 物理列类型映射见服务端规范化元数据） */
+/** 表单字段类型（原子/组合/业务组件 → 物理列类型映射见服务端规范化元数据） */
 export type FormFieldType =
   | 'input'
   | 'textarea'
@@ -146,7 +146,18 @@ export type FormFieldType =
   | 'checkbox'
   | 'select'
   | 'multiSelect'
-  | 'switch';
+  | 'switch'
+  | 'userSelect'
+  | 'deptSelect'
+  | 'relation'
+  | 'serial';
+
+/** 业务组件字段类型（用户选择、部门选择、关联表单、流水号） */
+export const BUSINESS_FIELD_TYPES: FormFieldType[] = ['userSelect', 'deptSelect', 'relation', 'serial'];
+
+export function isBusinessFieldType(type: FormFieldType): boolean {
+  return BUSINESS_FIELD_TYPES.includes(type);
+}
 
 export interface FieldOption {
   label: string;
@@ -166,6 +177,10 @@ export interface FormField {
   options: FieldOption[];
   /** 隐藏/停用：运行时不显示、不接受输入，物理列与历史数据保留 */
   hidden: boolean;
+  /** 关联表单：目标表单 id（仅 relation 字段存在） */
+  targetFormId?: number;
+  /** 流水号：前缀（仅 serial 字段存在，可为空串） */
+  serialPrefix?: string;
 }
 
 /** 表单布局节点：字段引用或纯布局容器（分组 / 分栏 / 标签页） */
@@ -203,4 +218,16 @@ export interface FormRecordPage {
   total: number;
   page: number;
   pageSize: number;
+}
+
+/** 业务组件「用户选择」候选项：仅启用用户 */
+export interface FormUserOption {
+  id: number;
+  name: string;
+}
+
+/** 业务组件「关联表单」记录候选项：目标记录 id 与推导标题 */
+export interface FormRelationRecordOption {
+  id: number;
+  title: string;
 }

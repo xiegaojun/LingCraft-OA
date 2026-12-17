@@ -6,8 +6,10 @@ import type { DesignerRule } from './form-schema';
 
 /**
  * @form-create/designer 定制配置：
- * - 左侧菜单仅暴露 Spec 约定的 9 类原子组件（含日期时间、下拉多选独立入口）与 3 类组合组件（分组、分栏、标签页）；
- * - 自定义拖拽规则：日期时间（datePicker + type=datetime）、下拉多选（select + multiple）、分组（elCard 纯布局容器）；
+ * - 左侧菜单仅暴露 Spec 约定的 9 类原子组件（含日期时间、下拉多选独立入口）、3 类组合组件（分组、分栏、标签页）
+ *   与 4 类业务组件（用户选择、部门选择、关联表单、流水号）；
+ * - 自定义拖拽规则：日期时间（datePicker + type=datetime）、下拉多选（select + multiple）、分组（elCard 纯布局容器）、
+ *   业务组件（以 select/input 承载预览，props.lcBizType 标记业务类型，关联表单可配置目标表单、流水号可配置前缀）；
  * - 新拖入组件默认生成合法列名（小写字母开头，仅小写字母/数字/下划线）；
  * - 右侧基础配置追加「默认值」输入（映射到规则 value）。
  */
@@ -108,7 +110,114 @@ const groupDragRule = {
   },
 };
 
-designerStatic.addDragRule([dateTimeDragRule, multiSelectDragRule, groupDragRule]);
+/** 关联表单字段「目标表单」下拉候选项（由 FormDesigner 在挂载时加载当前未删除表单后注入） */
+let relationFormOptions: Array<{ label: string; value: number }> = [];
+
+export function setRelationFormOptions(forms: Array<{ id: number; name: string }>): void {
+  relationFormOptions = forms.map((form) => ({ label: form.name, value: form.id }));
+}
+
+/** 自定义拖拽规则：业务组件-用户选择（选择启用用户，存用户 ID） */
+const userSelectDragRule = {
+  menu: 'business',
+  icon: 'icon-select',
+  label: '用户选择',
+  name: 'lcUserSelect',
+  input: true,
+  rule() {
+    return {
+      type: 'select',
+      field: nextFieldName('user'),
+      title: '用户选择',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'userSelect' },
+      options: [],
+    };
+  },
+  props() {
+    return [];
+  },
+};
+
+/** 自定义拖拽规则：业务组件-部门选择（部门树选择，存部门 ID） */
+const deptSelectDragRule = {
+  menu: 'business',
+  icon: 'icon-select',
+  label: '部门选择',
+  name: 'lcDeptSelect',
+  input: true,
+  rule() {
+    return {
+      type: 'select',
+      field: nextFieldName('dept'),
+      title: '部门选择',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'deptSelect' },
+      options: [],
+    };
+  },
+  props() {
+    return [];
+  },
+};
+
+/** 自定义拖拽规则：业务组件-关联表单（选择目标表单的一条记录，存记录 ID；右侧可配置目标表单） */
+const relationDragRule = {
+  menu: 'business',
+  icon: 'icon-select',
+  label: '关联表单',
+  name: 'lcRelation',
+  input: true,
+  rule() {
+    return {
+      type: 'select',
+      field: nextFieldName('relation'),
+      title: '关联表单',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'relation', targetFormId: null },
+      options: [],
+    };
+  },
+  props() {
+    // 每次渲染时读取最新的表单候选项（设计器挂载后异步加载）
+    return [{ type: 'select', field: 'targetFormId', title: '目标表单', options: [...relationFormOptions] }];
+  },
+};
+
+/** 自定义拖拽规则：业务组件-流水号（后端新增记录时生成，右侧可配置前缀） */
+const serialDragRule = {
+  menu: 'business',
+  icon: 'icon-input',
+  label: '流水号',
+  name: 'lcSerial',
+  input: true,
+  rule() {
+    return {
+      type: 'input',
+      field: nextFieldName('serial'),
+      title: '流水号',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'serial', serialPrefix: '', disabled: true, placeholder: '保存后自动生成' },
+    };
+  },
+  props() {
+    return [{ type: 'input', field: 'serialPrefix', title: '流水号前缀', props: { placeholder: '选填，如 SQ' } }];
+  },
+};
+
+designerStatic.addDragRule([
+  dateTimeDragRule,
+  multiSelectDragRule,
+  groupDragRule,
+  userSelectDragRule,
+  deptSelectDragRule,
+  relationDragRule,
+  serialDragRule,
+]);
 
 export interface DesignerMenuItem {
   name: string;
@@ -149,6 +258,16 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'elTabs', label: '标签页', icon: 'icon-tab' },
     ],
   },
+  {
+    name: 'business',
+    title: '业务组件',
+    list: [
+      { name: 'lcUserSelect', label: '用户选择', icon: 'icon-select' },
+      { name: 'lcDeptSelect', label: '部门选择', icon: 'icon-select' },
+      { name: 'lcRelation', label: '关联表单', icon: 'icon-select' },
+      { name: 'lcSerial', label: '流水号', icon: 'icon-input' },
+    ],
+  },
 ];
 
 const zhCn = ((zhCnLocaleModule as { default?: Record<string, unknown> }).default ??
@@ -163,6 +282,7 @@ export const DESIGNER_LOCALE: Record<string, unknown> = {
     ...zhCnMenu,
     atomic: '原子组件',
     layout: '组合组件',
+    business: '业务组件',
   },
   com: {
     ...zhCnCom,
@@ -210,6 +330,18 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   },
   switch: (rule) => {
     rule.field = nextFieldName('switch');
+  },
+  lcUserSelect: (rule) => {
+    rule.field = nextFieldName('user');
+  },
+  lcDeptSelect: (rule) => {
+    rule.field = nextFieldName('dept');
+  },
+  lcRelation: (rule) => {
+    rule.field = nextFieldName('relation');
+  },
+  lcSerial: (rule) => {
+    rule.field = nextFieldName('serial');
   },
 };
 

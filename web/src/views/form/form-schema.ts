@@ -1,10 +1,12 @@
-import type {
-  FieldDefaultValue,
-  FieldOption,
-  FormField,
-  FormFieldType,
-  FormItem,
-  FormLayoutNode,
+import {
+  BUSINESS_FIELD_TYPES,
+  isBusinessFieldType,
+  type FieldDefaultValue,
+  type FieldOption,
+  type FormField,
+  type FormFieldType,
+  type FormItem,
+  type FormLayoutNode,
 } from '@/types/api';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -36,6 +38,10 @@ export const FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
   select: '下拉单选',
   multiSelect: '下拉多选',
   switch: '开关',
+  userSelect: '用户选择',
+  deptSelect: '部门选择',
+  relation: '关联表单',
+  serial: '流水号',
 };
 
 export const OPTION_FIELD_TYPES: FormFieldType[] = ['radio', 'checkbox', 'select', 'multiSelect'];
@@ -50,6 +56,28 @@ const ATOMIC_RULE_TYPES = new Set([
   'select',
   'switch',
 ]);
+
+/** 业务组件拖拽规则标识（_fc_drag_tag / _fc_drag_tag 缺失时回退读取 props.lcBizType）→ 字段类型 */
+const BUSINESS_TAG_TYPES: Record<string, FormFieldType> = {
+  lcUserSelect: 'userSelect',
+  lcDeptSelect: 'deptSelect',
+  lcRelation: 'relation',
+  lcSerial: 'serial',
+};
+
+function detectBusinessType(node: DesignerRule, tag: string): FormFieldType | null {
+  if (BUSINESS_TAG_TYPES[tag]) {
+    return BUSINESS_TAG_TYPES[tag];
+  }
+  const props = (node.props ?? {}) as Record<string, unknown>;
+  const marker = props.lcBizType;
+  if (typeof marker === 'string' && (BUSINESS_FIELD_TYPES as string[]).includes(marker)) {
+    return marker as FormFieldType;
+  }
+  return null;
+}
+
+const SERIAL_PREFIX_MAX_LENGTH = 32;
 
 const GROUP_RULE_TYPES = new Set(['elCard']);
 const GRID_RULE_TYPES = new Set(['fcRow', 'FcRow']);
@@ -211,11 +239,12 @@ function ruleToField(
   rule: DesignerRule,
   usedNames: Set<string>,
   overrides: Record<string, FieldOverride>,
+  forcedType?: FormFieldType,
 ): FormField {
   const props = (rule.props ?? {}) as Record<string, unknown>;
   const rawName = typeof rule.field === 'string' ? rule.field.trim() : '';
   const title = textOf(rule.title);
-  const detectedType = mapFieldType(rule, title || rawName || String(rule.type ?? ''));
+  const detectedType = forcedType ?? mapFieldType(rule, title || rawName || String(rule.type ?? ''));
   const label = title || FIELD_TYPE_LABELS[detectedType];
   if (!rawName) {
     throw new Error(`组件「${label}」缺少列名`);
@@ -242,7 +271,35 @@ function ruleToField(
     options: isOptionType(type) ? normalizeRuleOptions(rule) : [],
     hidden: override.hidden === true,
   };
-  field.defaultValue = normalizeRuleDefaultValue(rule, field);
+
+  if (type === 'relation') {
+    const rawTarget = props.targetFormId;
+    const targetId =
+      typeof rawTarget === 'number'
+        ? rawTarget
+        : typeof rawTarget === 'string' && /^\d+$/.test(rawTarget.trim())
+          ? Number(rawTarget.trim())
+          : NaN;
+    if (!Number.isSafeInteger(targetId) || targetId <= 0) {
+      throw new Error(`关联表单字段「${label}」必须选择目标表单`);
+    }
+    field.targetFormId = targetId;
+  } else if (type === 'serial') {
+    const rawPrefix = props.serialPrefix;
+    if (rawPrefix !== undefined && rawPrefix !== null && typeof rawPrefix !== 'string') {
+      throw new Error(`字段「${label}」的流水号前缀必须是字符串`);
+    }
+    const prefix = typeof rawPrefix === 'string' ? rawPrefix.trim() : '';
+    if (prefix.length > SERIAL_PREFIX_MAX_LENGTH) {
+      throw new Error(`字段「${label}」的流水号前缀不能超过 ${SERIAL_PREFIX_MAX_LENGTH} 个字符`);
+    }
+    field.serialPrefix = prefix;
+  }
+
+  // 业务组件的值由后端校验/生成，不支持默认值
+  if (!isBusinessFieldType(type)) {
+    field.defaultValue = normalizeRuleDefaultValue(rule, field);
+  }
   return field;
 }
 
@@ -258,6 +315,13 @@ function normalizeRuleNode(
   const node = rule as DesignerRule;
   const tag = typeof node._fc_drag_tag === 'string' ? node._fc_drag_tag : '';
   const type = String(node.type ?? '');
+
+  const businessType = detectBusinessType(node, tag);
+  if (businessType) {
+    const field = ruleToField(node, usedNames, overrides, businessType);
+    fields.push(field);
+    return { type: 'field', name: field.name };
+  }
 
   if (GROUP_RULE_TYPES.has(type) || tag === 'lcGroup') {
     const props = (node.props ?? {}) as Record<string, unknown>;
@@ -423,6 +487,34 @@ function fieldToRule(field: FormField): DesignerRule {
         type: 'switch',
         _fc_drag_tag: 'switch',
         props: { ...props, activeValue: true, inactiveValue: false },
+      };
+    case 'userSelect':
+      return {
+        ...base,
+        type: 'select',
+        _fc_drag_tag: 'lcUserSelect',
+        props: { ...props, lcBizType: 'userSelect' },
+      };
+    case 'deptSelect':
+      return {
+        ...base,
+        type: 'select',
+        _fc_drag_tag: 'lcDeptSelect',
+        props: { ...props, lcBizType: 'deptSelect' },
+      };
+    case 'relation':
+      return {
+        ...base,
+        type: 'select',
+        _fc_drag_tag: 'lcRelation',
+        props: { ...props, lcBizType: 'relation', targetFormId: field.targetFormId ?? null },
+      };
+    case 'serial':
+      return {
+        ...base,
+        type: 'input',
+        _fc_drag_tag: 'lcSerial',
+        props: { lcBizType: 'serial', serialPrefix: field.serialPrefix ?? '', disabled: true },
       };
     default:
       return { ...base, type: 'input', _fc_drag_tag: 'input', props };

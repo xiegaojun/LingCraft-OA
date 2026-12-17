@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { FormPayload } from '@/api/forms';
-import { createForm, updateForm } from '@/api/forms';
+import { createForm, fetchForms, updateForm } from '@/api/forms';
 import { ApiError } from '@/api/http';
 import type { FormField, FormFieldType, FormItem } from '@/types/api';
 import {
@@ -17,6 +17,7 @@ import {
   DESIGNER_MENU,
   DESIGNER_UPDATE_DEFAULT_RULE,
   FcDesigner,
+  setRelationFormOptions,
 } from './designer-rules';
 
 /**
@@ -100,6 +101,12 @@ const designerConfig = {
 };
 
 onMounted(async () => {
+  // 关联表单组件的「目标表单」候选项：当前未删除的表单列表
+  try {
+    setRelationFormOptions(await fetchForms());
+  } catch {
+    setRelationFormOptions([]);
+  }
   if (!props.form) return;
   await nextTick();
   designerRef.value?.setRule?.(buildDesignerRules(props.form));
@@ -222,7 +229,7 @@ async function handleSave(): Promise<void> {
         {{
           isEdit
             ? '拖入组件即新增字段；右侧可修改已保存字段类型（保存前提示数据转换风险）或隐藏/停用'
-            : '保存后按字段创建业务表（默认表名 lc_form_<id>）'
+            : '拖入原子/组合/业务组件（关联表单需选目标表单，流水号可设前缀）；保存后按字段创建业务表'
         }}
       </span>
       <el-button type="primary" size="small" :loading="saving" data-testid="designer-save" @click="handleSave">

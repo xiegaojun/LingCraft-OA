@@ -1,19 +1,93 @@
 <script setup lang="ts">
-import type { FormField, FormLayoutNode } from '@/types/api';
+import type { DeptTreeNode, FormField, FormLayoutNode } from '@/types/api';
+import type { RuntimeFieldOptions } from './runtime-options';
 
 /**
  * 表单运行时布局递归渲染：按规范化 schema 渲染字段控件（Element Plus）与布局容器（分组/分栏/标签页）。
+ * 业务组件：用户选择（启用用户下拉）、部门选择（部门树选择）、关联表单（目标表单记录下拉）、流水号（只读展示）。
  */
 defineOptions({ name: 'RuntimeLayoutNode' });
 
-defineProps<{
+interface PickOption {
+  id: number;
+  label: string;
+}
+
+const props = defineProps<{
   node: FormLayoutNode;
   fields: Record<string, FormField>;
   values: Record<string, unknown>;
+  options: RuntimeFieldOptions;
+  /** 业务组件回显名称（记录响应中的 <列名>Name / <列名>Title，缺失为 null） */
+  displays: Record<string, string | null>;
 }>();
 
 function placeholderOf(field: FormField, fallback: string): string {
   return field.placeholder || fallback;
+}
+
+function currentId(fieldName: string): number | null {
+  const value = props.values[fieldName];
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+/** 已选值不在候选项中（如用户被停用/记录被删除）时追加回显项：优先显示服务端解析的名称，否则显示兜底文本 */
+function withFallback(base: PickOption[], fieldName: string, fallbackPrefix: string): PickOption[] {
+  const value = currentId(fieldName);
+  if (value === null || base.some((option) => option.id === value)) {
+    return base;
+  }
+  const display = props.displays[fieldName];
+  return [...base, { id: value, label: display ? display : `${fallbackPrefix} #${value}` }];
+}
+
+function userOptions(fieldName: string): PickOption[] {
+  return withFallback(
+    props.options.users.map((user) => ({ id: user.id, label: user.name })),
+    fieldName,
+    '用户',
+  );
+}
+
+function relationOptions(fieldName: string): PickOption[] {
+  return withFallback(
+    (props.options.relations[fieldName] ?? []).map((record) => ({ id: record.id, label: record.title })),
+    fieldName,
+    '记录不存在或已删除 #',
+  );
+}
+
+function containsDept(nodes: DeptTreeNode[], id: number): boolean {
+  for (const node of nodes) {
+    if (node.id === id || containsDept(node.children ?? [], id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function deptTree(fieldName: string): DeptTreeNode[] {
+  const value = currentId(fieldName);
+  if (value === null || containsDept(props.options.depts, value)) {
+    return props.options.depts;
+  }
+  const display = props.displays[fieldName];
+  const fallback: DeptTreeNode = {
+    id: value,
+    name: display ? display : `部门 #${value}`,
+    parentId: null,
+    sort: 0,
+    leaderId: null,
+    leaderName: null,
+    userCount: 0,
+    children: [],
+  };
+  return [...props.options.depts, fallback];
+}
+
+function serialText(fieldName: string): string {
+  const value = props.values[fieldName];
+  return typeof value === 'string' ? value : '';
 }
 </script>
 
@@ -116,6 +190,57 @@ function placeholderOf(field: FormField, fallback: string): string {
         v-model="(values[node.name] as boolean)"
         :data-testid="`runtime-field-${node.name}`"
       />
+      <el-select
+        v-else-if="fields[node.name].type === 'userSelect'"
+        v-model="(values[node.name] as number | undefined)"
+        filterable
+        clearable
+        :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
+        :data-testid="`runtime-field-${node.name}`"
+      >
+        <el-option
+          v-for="option in userOptions(node.name)"
+          :key="option.id"
+          :label="option.label"
+          :value="option.id"
+        />
+      </el-select>
+      <el-tree-select
+        v-else-if="fields[node.name].type === 'deptSelect'"
+        v-model="(values[node.name] as number | undefined)"
+        :data="deptTree(node.name)"
+        node-key="id"
+        :props="{ label: 'name', children: 'children' }"
+        check-strictly
+        default-expand-all
+        :render-after-expand="false"
+        filterable
+        clearable
+        :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
+        :data-testid="`runtime-field-${node.name}`"
+      />
+      <el-select
+        v-else-if="fields[node.name].type === 'relation'"
+        v-model="(values[node.name] as number | undefined)"
+        filterable
+        clearable
+        :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
+        :data-testid="`runtime-field-${node.name}`"
+      >
+        <el-option
+          v-for="option in relationOptions(node.name)"
+          :key="option.id"
+          :label="option.label"
+          :value="option.id"
+        />
+      </el-select>
+      <el-input
+        v-else-if="fields[node.name].type === 'serial'"
+        :model-value="serialText(node.name)"
+        disabled
+        :placeholder="placeholderOf(fields[node.name], '保存后自动生成')"
+        :data-testid="`runtime-field-${node.name}`"
+      />
     </el-form-item>
   </template>
 
@@ -129,6 +254,8 @@ function placeholderOf(field: FormField, fallback: string): string {
       :node="child"
       :fields="fields"
       :values="values"
+      :options="options"
+      :displays="displays"
     />
   </el-card>
 
@@ -140,6 +267,8 @@ function placeholderOf(field: FormField, fallback: string): string {
         :node="child"
         :fields="fields"
         :values="values"
+        :options="options"
+        :displays="displays"
       />
     </el-col>
   </el-row>
@@ -152,6 +281,8 @@ function placeholderOf(field: FormField, fallback: string): string {
         :node="child"
         :fields="fields"
         :values="values"
+        :options="options"
+        :displays="displays"
       />
     </el-tab-pane>
   </el-tabs>

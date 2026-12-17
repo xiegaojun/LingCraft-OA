@@ -1,5 +1,6 @@
 import { request } from './http';
 import type {
+  DeptTreeNode,
   FieldDefaultValue,
   FieldOption,
   FormField,
@@ -8,6 +9,8 @@ import type {
   FormLayoutNode,
   FormRecordItem,
   FormRecordPage,
+  FormRelationRecordOption,
+  FormUserOption,
 } from '@/types/api';
 
 /** 表单定义保存入参（字段与布局为规范化后的元数据；未知属性会被后端忽略） */
@@ -109,6 +112,33 @@ export function deleteRecord(formId: number, recordId: number): Promise<null> {
     url: `/forms/${formId}/records/${recordId}`,
     method: 'DELETE',
   });
+}
+
+/** 业务组件「用户选择」候选项：启用用户列表（仅需登录） */
+export async function fetchFormUserOptions(): Promise<FormUserOption[]> {
+  const data = await request<{ users: FormUserOption[] }>({
+    url: '/form-options/users',
+    method: 'GET',
+  });
+  return data.users;
+}
+
+/** 业务组件「部门选择」候选项：部门树（仅需登录） */
+export async function fetchFormDeptOptions(): Promise<DeptTreeNode[]> {
+  const data = await request<{ depts: DeptTreeNode[] }>({
+    url: '/form-options/depts',
+    method: 'GET',
+  });
+  return data.depts;
+}
+
+/** 业务组件「关联表单」候选项：目标表单未软删记录（id + 推导标题，仅需登录） */
+export async function fetchFormRecordOptions(formId: number): Promise<FormRelationRecordOption[]> {
+  const data = await request<{ records: FormRelationRecordOption[] }>({
+    url: `/form-options/records/${formId}`,
+    method: 'GET',
+  });
+  return data.records;
 }
 
 export type { FieldDefaultValue, FieldOption, FormField, FormFieldType, FormLayoutNode };
