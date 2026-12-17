@@ -1,0 +1,7 @@
+{
+  "name": "profile",
+  "type": "module",
+  "eggModule": {
+    "name": "profile"
+  }
+}

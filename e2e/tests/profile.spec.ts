@@ -1,0 +1,197 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+async function login(page: Page, username: string, password: string): Promise<void> {
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/login(\?.*)?$/);
+  await page.getByTestId('login-username').fill(username);
+  await page.getByTestId('login-password').fill(password);
+  await page.getByTestId('login-submit').click();
+}
+
+function windowFor(page: Page, menuCode: string): Locator {
+  return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
+}
+
+/**
+ * 每个用例后通过 HTTP API 清理测试数据：删除非内置用户、全部角色与测试期间创建的部门（非「总部」），
+ * 保证角色/用户/组织基线（仅 admin、11 个内置菜单与「总部」）不被破坏。
+ */
+test.afterEach(async ({ request }) => {
+  const loginRes = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
+  if (!loginRes.ok()) return;
+  const token = (await loginRes.json()).data.token as string;
+  const headers = { Authorization: `Bearer ${token}` };
+
+  const usersRes = await request.get('/api/users', { headers });
+  if (usersRes.ok()) {
+    for (const user of (await usersRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
+      if (!user.isBuiltin) {
+        await request.delete(`/api/users/${user.id}`, { headers });
+      }
+    }
+  }
+
+  const rolesRes = await request.get('/api/roles', { headers });
+  if (rolesRes.ok()) {
+    for (const role of (await rolesRes.json()).data as Array<{ id: number }>) {
+      await request.delete(`/api/roles/${role.id}`, { headers });
+    }
+  }
+
+  interface TreeItem {
+    id: number;
+    name: string;
+    children?: TreeItem[];
+  }
+  const removeDepts = async (nodes: TreeItem[]): Promise<void> => {
+    for (const node of nodes) {
+      await removeDepts(node.children ?? []);
+      if (node.name !== '总部') {
+        await request.delete(`/api/depts/${node.id}`, { headers });
+      }
+    }
+  };
+  const treeRes = await request.get('/api/depts/tree', { headers });
+  if (treeRes.ok()) {
+    await removeDepts((await treeRes.json()).data as TreeItem[]);
+  }
+});
+
+test.describe('个人中心（Seam B 冒烟）', () => {
+  test('有个人中心菜单权限的用户：首字母头像/账号/部门展示、修改资料刷新后保持、改密需原密码且旧密码失效', async ({
+    page,
+    request,
+  }) => {
+    // 准备夹具（全部走 API，不改动 admin 自身资料）：仅拥有「个人中心」菜单权限的角色 + 归属「研发部」的用户
+    const adminLogin = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
+    expect(adminLogin.ok()).toBeTruthy();
+    const adminHeaders = { Authorization: `Bearer ${(await adminLogin.json()).data.token as string}` };
+
+    const menusRes = await request.get('/api/menus', { headers: adminHeaders });
+    expect(menusRes.ok()).toBeTruthy();
+    const profileMenu = ((await menusRes.json()).data as Array<{ id: number; code: string | null }>).find(
+      (menu) => menu.code === 'profile',
+    );
+    expect(profileMenu).toBeTruthy();
+
+    const treeRes = await request.get('/api/depts/tree', { headers: adminHeaders });
+    const rootDept = (await treeRes.json()).data[0] as { id: number; name: string };
+    expect(rootDept.name).toBe('总部');
+    const deptRes = await request.post('/api/depts', {
+      headers: adminHeaders,
+      data: { name: '研发部', parentId: rootDept.id },
+    });
+    expect(deptRes.ok()).toBeTruthy();
+    const deptId = (await deptRes.json()).data.id as number;
+
+    const roleRes = await request.post('/api/roles', {
+      headers: adminHeaders,
+      data: { name: '个人中心体验角色', menuIds: [profileMenu!.id] },
+    });
+    expect(roleRes.ok()).toBeTruthy();
+    const roleId = (await roleRes.json()).data.id as number;
+
+    const userRes = await request.post('/api/users', {
+      headers: adminHeaders,
+      data: {
+        username: 'profileuser',
+        name: '张三',
+        password: 'profile-pass-1',
+        phone: '13800000001',
+        email: 'zhangsan@example.com',
+        deptId,
+        roleIds: [roleId],
+      },
+    });
+    expect(userRes.ok()).toBeTruthy();
+
+    // 该用户登录：桌面仅见有菜单权限的「个人中心」图标
+    await login(page, 'profileuser', 'profile-pass-1');
+    await expect(page).toHaveURL(/\/desktop$/);
+    await expect(page.getByTestId('current-user')).toContainText('张三');
+    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(1);
+    await expect(page.getByTestId('desktop-icon-label')).toHaveText('个人中心');
+    await expect(page.getByTestId('desktop-icon-profile')).toBeVisible();
+
+    // 双击图标打开个人中心窗口
+    await page.getByTestId('desktop-icon-profile').dblclick();
+    const win = windowFor(page, 'profile');
+    await expect(win).toBeVisible();
+    await expect(win.getByTestId('profile-page')).toBeVisible();
+
+    // 展示：姓名首字母彩色头像（「张三」→「张」）、账号与所属部门；表单回显本人资料
+    const avatar = win.getByTestId('profile-avatar');
+    await expect(avatar).toHaveText('张');
+    const avatarColor = await avatar.evaluate((el) => getComputedStyle(el as HTMLElement).backgroundColor);
+    expect(avatarColor).not.toBe('rgba(0, 0, 0, 0)');
+    await expect(win.getByTestId('profile-display-name')).toHaveText('张三');
+    await expect(win.getByTestId('profile-username')).toHaveText('profileuser');
+    await expect(win.getByTestId('profile-dept')).toHaveText('研发部');
+    await expect(win.getByTestId('profile-form-name')).toHaveValue('张三');
+    await expect(win.getByTestId('profile-form-phone')).toHaveValue('13800000001');
+    await expect(win.getByTestId('profile-form-email')).toHaveValue('zhangsan@example.com');
+
+    // 非法邮箱：窗口内提示错误且不保存
+    await win.getByTestId('profile-form-email').fill('bad-email');
+    await win.getByTestId('profile-form-submit').click();
+    await expect(win.getByTestId('profile-form-error')).toContainText('邮箱格式不正确');
+    await expect(win.getByTestId('profile-display-name')).toHaveText('张三');
+
+    // 修改姓名/手机/邮箱并保存：头像、展示姓名与任务栏当前用户同步更新
+    await win.getByTestId('profile-form-name').fill('李四');
+    await win.getByTestId('profile-form-phone').fill('13900000002');
+    await win.getByTestId('profile-form-email').fill('lisi@example.com');
+    await win.getByTestId('profile-form-submit').click();
+    await expect(page.locator('.el-message').filter({ hasText: '个人资料已保存' })).toBeVisible();
+    await expect(win.getByTestId('profile-form-error')).toHaveCount(0);
+    await expect(avatar).toHaveText('李');
+    await expect(win.getByTestId('profile-display-name')).toHaveText('李四');
+    await expect(page.getByTestId('current-user')).toContainText('李四');
+
+    // 刷新窗口：重新挂载组件并重新拉取资料，改动保持
+    await win.getByTestId('window-refresh').click();
+    await expect(win.getByTestId('profile-form-name')).toHaveValue('李四');
+    await expect(win.getByTestId('profile-form-phone')).toHaveValue('13900000002');
+    await expect(win.getByTestId('profile-form-email')).toHaveValue('lisi@example.com');
+    await expect(win.getByTestId('profile-display-name')).toHaveText('李四');
+    await expect(win.getByTestId('profile-avatar')).toHaveText('李');
+
+    // 刷新整个页面（恢复已打开窗口并重新加载资料）：改动仍保持
+    await page.reload();
+    const restored = windowFor(page, 'profile');
+    await expect(restored.getByTestId('profile-form-name')).toHaveValue('李四');
+    await expect(restored.getByTestId('profile-form-phone')).toHaveValue('13900000002');
+    await expect(restored.getByTestId('profile-form-email')).toHaveValue('lisi@example.com');
+    await expect(restored.getByTestId('profile-avatar')).toHaveText('李');
+
+    // 修改密码：原密码错误 → 明确报错且不生效，仍可用原密码登录
+    await restored.getByTestId('profile-password-old').fill('wrong-old-1');
+    await restored.getByTestId('profile-password-new').fill('profile-pass-2');
+    await restored.getByTestId('profile-password-submit').click();
+    await expect(restored.getByTestId('profile-password-error')).toContainText('原密码不正确');
+
+    // 原密码正确 → 修改成功，表单清空
+    await restored.getByTestId('profile-password-old').fill('profile-pass-1');
+    await restored.getByTestId('profile-password-submit').click();
+    await expect(page.locator('.el-message').filter({ hasText: '密码已修改' })).toBeVisible();
+    await expect(restored.getByTestId('profile-password-error')).toHaveCount(0);
+    await expect(restored.getByTestId('profile-password-old')).toHaveValue('');
+    await expect(restored.getByTestId('profile-password-new')).toHaveValue('');
+
+    // 退出后旧密码不能登录、新密码可登录，且已保存的资料仍在
+    await page.getByTestId('logout').click();
+    await expect(page).toHaveURL(/\/login(\?.*)?$/);
+    await login(page, 'profileuser', 'profile-pass-1');
+    await expect(page.getByTestId('login-error')).toContainText('账号或密码错误');
+    await expect(page).toHaveURL(/\/login(\?.*)?$/);
+
+    await login(page, 'profileuser', 'profile-pass-2');
+    await expect(page).toHaveURL(/\/desktop$/);
+    await expect(page.getByTestId('current-user')).toContainText('李四');
+    const reopened = windowFor(page, 'profile');
+    await expect(reopened.getByTestId('profile-form-name')).toHaveValue('李四');
+    await expect(reopened.getByTestId('profile-form-phone')).toHaveValue('13900000002');
+    await expect(reopened.getByTestId('profile-form-email')).toHaveValue('lisi@example.com');
+    await expect(reopened.getByTestId('profile-dept')).toHaveText('研发部');
+  });
+});

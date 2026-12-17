@@ -666,3 +666,28 @@ export interface DashboardOption {
   id: number;
   name: string;
 }
+
+/** 个人中心资料（仅当前登录用户本人；含所属部门名称与是否内置超管，不含密码哈希） */
+export interface ProfileInfo {
+  id: number;
+  username: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  deptId: number | null;
+  deptName: string | null;
+  isSuperAdmin: boolean;
+}
+
+/** 个人中心修改资料入参（仅姓名/手机/邮箱；账号与部门不可自行修改） */
+export interface ProfilePayload {
+  name: string;
+  phone: string;
+  email: string;
+}
+
+/** 个人中心修改密码入参（需提供原密码；新密码 6-64 个字符） */
+export interface ChangePasswordPayload {
+  oldPassword: string;
+  newPassword: string;
+}

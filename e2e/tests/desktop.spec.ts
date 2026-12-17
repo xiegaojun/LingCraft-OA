@@ -161,17 +161,20 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
   test('窗口刷新：重新加载组件并重置数据', async ({ page }) => {
     await loginAsAdmin(page);
 
-    // 个人中心尚未接入（占位页面），用于验证窗口刷新重新挂载组件并重置内部数据
-    await page.getByTestId('desktop-icon-profile').dblclick();
-    const appWindow = windowFor(page, 'profile');
+    // 用户管理是真实页面（个人中心已接入真实页面）：搜索关键词属于组件内部状态，
+    // 窗口刷新会重新挂载组件并重新拉取数据，关键词重置为空、用户列表恢复完整
+    await page.getByTestId('desktop-icon-user-manage').dblclick();
+    const appWindow = windowFor(page, 'user-manage');
     await expect(appWindow).toBeVisible();
+    await expect(appWindow.getByTestId('user-manage-page')).toBeVisible();
 
-    await appWindow.getByTestId('placeholder-increment').click();
-    await appWindow.getByTestId('placeholder-increment').click();
-    await expect(appWindow.getByTestId('placeholder-count')).toContainText('2');
+    const search = appWindow.getByTestId('user-search-input');
+    await search.fill('zzz-no-such-user');
+    await expect(appWindow.getByTestId('user-table')).toContainText('暂无匹配的用户');
 
     await appWindow.getByTestId('window-refresh').click();
-    await expect(appWindow.getByTestId('placeholder-count')).toContainText('0');
+    await expect(search).toHaveValue('');
+    await expect(appWindow.getByTestId('user-table')).toContainText('admin');
   });
 
   test('窗口 z-index 焦点栈：新开窗口置顶，点击窗口置顶', async ({ page }) => {
