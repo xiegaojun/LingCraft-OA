@@ -472,4 +472,131 @@ describe('表单业务组件：设计器元数据与建表（Seam A）', () => {
       }
     });
   });
+
+  describe('关联表单', () => {
+    const TARGET_FIELDS: Array<Record<string, unknown>> = [
+      { name: 'customer_name', label: '客户名称', type: 'input' },
+      { name: 'remark', label: '备注', type: 'textarea' },
+      {
+        name: 'level',
+        label: '级别',
+        type: 'radio',
+        options: [
+          { label: '普通客户', value: 'normal' },
+          { label: '重要客户', value: 'vip' },
+        ],
+      },
+      { name: 'amount', label: '金额', type: 'number' },
+    ];
+
+    test('保存记录 ID，详情/列表回显目标记录标题；标题取首个文本字段值，并按文本→选项→数字→默认回退', async () => {
+      const target = await createFormOk({ name: '客户档案', fields: TARGET_FIELDS });
+      const r1 = (await createRecord(target.id, { customer_name: '华为技术', remark: '备注' })).body.data as RecordBody;
+      const r2 = (await createRecord(target.id, { remark: '仅备注客户' })).body.data as RecordBody;
+      const r3 = (await createRecord(target.id, { level: 'vip' })).body.data as RecordBody;
+      const r4 = (await createRecord(target.id, { amount: 88.5 })).body.data as RecordBody;
+      const r5 = (await createRecord(target.id, {})).body.data as RecordBody;
+
+      const form = await createFormOk({
+        name: '合同',
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'customer', label: '关联客户', type: 'relation', targetFormId: target.id, required: true },
+        ],
+      });
+
+      const created = await createRecord(form.id, { title: '合同一', customer: r1.id });
+      expect(created.status, JSON.stringify(created.body)).toBe(200);
+      const record = created.body.data as RecordBody;
+      expect(record).toMatchObject({ title: '合同一', customer: r1.id, customerTitle: '华为技术' });
+
+      // 详情与列表回显标题
+      const detail = await getRecord(form.id, record.id);
+      expect(detail.body.data).toMatchObject({ customer: r1.id, customerTitle: '华为技术' });
+      const list = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records`));
+      expect((list.body.data as RecordPageBody).list[0]).toMatchObject({ id: record.id, customerTitle: '华为技术' });
+
+      // 标题推导回退规则
+      const titleCases: Array<{ targetRecord: RecordBody; expected: string }> = [
+        { targetRecord: r2, expected: '仅备注客户' },
+        { targetRecord: r3, expected: '重要客户' },
+        { targetRecord: r4, expected: '88.5' },
+        { targetRecord: r5, expected: `记录 #${r5.id}` },
+      ];
+      for (const { targetRecord, expected } of titleCases) {
+        const res = await createRecord(form.id, { title: `合同-${expected}`, customer: targetRecord.id });
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        expect(res.body.data).toMatchObject({ customer: targetRecord.id, customerTitle: expected });
+      }
+
+      // 更新：换关联记录后标题随之变化
+      const swapped = await updateRecord(form.id, record.id, { customer: r3.id });
+      expect(swapped.status).toBe(200);
+      expect(swapped.body.data).toMatchObject({ customer: r3.id, customerTitle: '重要客户', title: '合同一' });
+    });
+
+    test('关联校验与缺失处理：非法/不存在的目标记录被拒；目标记录或目标表单之后失效时读取标题为空且不阻塞其它字段更新', async () => {
+      const target = await createFormOk({ name: '客户档案', fields: TARGET_FIELDS });
+      const keep = (await createRecord(target.id, { customer_name: '保留客户' })).body.data as RecordBody;
+      const doomed = (await createRecord(target.id, { customer_name: '待删客户' })).body.data as RecordBody;
+      const form = await createFormOk({
+        name: '合同',
+        fields: [
+          { name: 'title', label: '标题', type: 'input' },
+          { name: 'customer', label: '关联客户', type: 'relation', targetFormId: target.id, required: true },
+        ],
+      });
+
+      const badCases: Array<{ payload: Record<string, unknown>; message: string }> = [
+        { payload: {}, message: '字段「关联客户」为必填项' },
+        { payload: { customer: 'abc' }, message: '字段「关联客户」必须是关联记录 ID' },
+        { payload: { customer: 0 }, message: '字段「关联客户」必须是关联记录 ID' },
+        { payload: { customer: 999999 }, message: '字段「关联客户」关联的记录不存在' },
+      ];
+      for (const { payload, message } of badCases) {
+        const res = await createRecord(form.id, payload);
+        expect(res.status, JSON.stringify(payload)).toBe(400);
+        expect(res.body.message).toBe(message);
+      }
+      const listBefore = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records`));
+      expect((listBefore.body.data as RecordPageBody).total).toBe(0);
+
+      // 目标记录已软删：不能新建关联
+      const removeTarget = await withAuth(app.httpRequest().delete(`/api/forms/${target.id}/records/${doomed.id}`));
+      expect(removeTarget.status).toBe(200);
+      const linkedDeleted = await createRecord(form.id, { title: '关联已删', customer: doomed.id });
+      expect(linkedDeleted.status).toBe(400);
+      expect(linkedDeleted.body.message).toBe('字段「关联客户」关联的记录不存在');
+
+      // 已建立的关联：目标记录之后被软删 → 读取标题为空（空展示），其它字段仍可更新
+      const source = (await createRecord(form.id, { title: '合同一', customer: keep.id })).body.data as RecordBody;
+      expect(source).toMatchObject({ customerTitle: '保留客户' });
+      const removeKeep = await withAuth(app.httpRequest().delete(`/api/forms/${target.id}/records/${keep.id}`));
+      expect(removeKeep.status).toBe(200);
+      const afterDelete = await getRecord(form.id, source.id);
+      expect(afterDelete.status).toBe(200);
+      expect(afterDelete.body.data).toMatchObject({ customer: keep.id, customerTitle: null, title: '合同一' });
+      const listAfter = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records`));
+      expect((listAfter.body.data as RecordPageBody).list[0]).toMatchObject({ customerTitle: null });
+
+      const titleOnly = await updateRecord(form.id, source.id, { title: '合同一改' });
+      expect(titleOnly.status, JSON.stringify(titleOnly.body)).toBe(200);
+      expect(titleOnly.body.data).toMatchObject({ title: '合同一改', customer: keep.id, customerTitle: null });
+      const relink = await updateRecord(form.id, source.id, { customer: doomed.id });
+      expect(relink.status).toBe(400);
+      expect(relink.body.message).toBe('字段「关联客户」关联的记录不存在');
+
+      // 目标表单被软删：读取标题为空；新建关联返回明确错误；未变更的旧关联不阻塞其它字段更新
+      const removeForm = await withAuth(app.httpRequest().delete(`/api/forms/${target.id}`));
+      expect(removeForm.status).toBe(200);
+      const afterFormDelete = await getRecord(form.id, source.id);
+      expect(afterFormDelete.body.data).toMatchObject({ customer: keep.id, customerTitle: null });
+      const createWithStale = await createRecord(form.id, { title: '新合同', customer: keep.id });
+      expect(createWithStale.status).toBe(400);
+      expect(createWithStale.body.message).toBe('字段「关联客户」关联的目标表单不存在');
+      const keepStale = await updateRecord(form.id, source.id, { title: '合同一再次修改', customer: keep.id });
+      expect(keepStale.status, JSON.stringify(keepStale.body)).toBe(200);
+      expect(keepStale.body.data).toMatchObject({ title: '合同一再次修改', customer: keep.id, customerTitle: null });
+    });
+  });
 });

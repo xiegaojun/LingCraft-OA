@@ -11,6 +11,7 @@ import {
   type FormField,
 } from '../lib/schema.ts';
 import { formatDate, formatDateTime } from '../lib/time.ts';
+import { deriveRecordTitle } from '../lib/record-title.ts';
 import { FormDef } from '../model/FormDef.ts';
 import { FormService, type FormItem } from './FormService.ts';
 
@@ -389,8 +390,34 @@ export class FormRecordService {
   }
 
   /** 解析关联表单字段的目标记录标题（目标表单/目标记录不存在或已删除 → 无标题，返回 null） */
-  protected async resolveRelationTitles(_field: FormField, _records: FormRecordItem[]): Promise<Map<number, string>> {
-    return new Map<number, string>();
+  protected async resolveRelationTitles(field: FormField, records: FormRecordItem[]): Promise<Map<number, string>> {
+    const titles = new Map<number, string>();
+    const ids = new Set<number>();
+    for (const record of records) {
+      const value = record[field.name];
+      if (typeof value === 'number') {
+        ids.add(value);
+      }
+    }
+    if (ids.size === 0 || !field.targetFormId) {
+      return titles;
+    }
+    const targetDef = await this.FormDef.findOne({ id: field.targetFormId });
+    if (!targetDef || targetDef.isDeleted) {
+      return titles;
+    }
+    const targetMeta = this.formService.toFormItem(targetDef);
+    const list = [...ids];
+    const placeholders = list.map(() => '?').join(', ');
+    const result = await this.query(
+      `SELECT * FROM ${quoteIdentifier(targetMeta.tableName)} WHERE id IN (${placeholders}) AND is_deleted = 0`,
+      list,
+    );
+    for (const row of this.expectRows(result)) {
+      const id = Number(row.id);
+      titles.set(id, deriveRecordTitle(targetMeta.fields, row, id));
+    }
+    return titles;
   }
 
   /**
@@ -428,6 +455,24 @@ export class FormRecordService {
           const dept = await this.SysDept.findOne({ id: value });
           if (!dept) {
             throw new ApiError(400, `字段「${field.label}」选择的部门不存在`);
+          }
+          break;
+        }
+        case 'relation': {
+          const targetId = field.targetFormId;
+          const targetDef = targetId ? await this.FormDef.findOne({ id: targetId }) : null;
+          if (!targetDef || targetDef.isDeleted) {
+            throw new ApiError(400, `字段「${field.label}」关联的目标表单不存在`);
+          }
+          const targetMeta = this.formService.toFormItem(targetDef);
+          const rows = this.expectRows(
+            await this.query(
+              `SELECT id FROM ${quoteIdentifier(targetMeta.tableName)} WHERE id = ? AND is_deleted = 0 LIMIT 1`,
+              [value],
+            ),
+          );
+          if (rows.length === 0) {
+            throw new ApiError(400, `字段「${field.label}」关联的记录不存在`);
           }
           break;
         }
