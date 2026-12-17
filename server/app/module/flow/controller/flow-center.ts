@@ -85,4 +85,26 @@ export class FlowCenterController {
     await this.assertFlowCenter(ctx);
     return success(await this.flowEngineService.rejectTask(taskId, body, ctx.currentUser!));
   }
+
+  /** 转交审批任务（targetUserId 必填）：仅任务处理人可转交，目标须为另一启用用户 */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/tasks/:taskId/transfer' })
+  async transfer(
+    @HTTPParam({ name: 'taskId' }) taskId: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<{ instance: FlowInstanceItem }>> {
+    await this.assertFlowCenter(ctx);
+    return success(await this.flowEngineService.transferTask(taskId, body, ctx.currentUser!));
+  }
+
+  /** 撤回流程实例：仅发起人可在审批中撤回，实例与记录变为 withdrawn */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/instances/:id/withdraw' })
+  async withdraw(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<{ instance: FlowInstanceItem }>> {
+    await this.assertFlowCenter(ctx);
+    return success(await this.flowEngineService.withdrawFlow(id, body, ctx.currentUser!));
+  }
 }

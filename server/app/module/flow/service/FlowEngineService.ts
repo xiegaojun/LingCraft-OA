@@ -196,6 +196,19 @@ function parseRejectTargetId(input: unknown): string | null {
   return text === '' ? null : text;
 }
 
+/** 解析转交目标用户 id（必填正整数） */
+function parseTransferTargetId(input: unknown): number {
+  if (!isPlainObject(input)) {
+    throw new ApiError(400, '转交参数格式错误');
+  }
+  const raw = input.targetUserId;
+  const id = typeof raw === 'number' ? raw : Number(raw);
+  if (raw === undefined || raw === null || raw === '' || !Number.isInteger(id) || id <= 0) {
+    throw new ApiError(400, '请选择转交目标用户');
+  }
+  return id;
+}
+
 /** 解析提交时「发起人自选」节点选人结果：{ [nodeId]: userId[] } */
 function parseApproverSelections(raw: unknown): Record<string, number[]> {
   if (raw === undefined || raw === null) {
@@ -485,6 +498,120 @@ export class FlowEngineService {
       await this.createTasksForNode(Number(instance.id), target);
     }
     const refreshed = await this.FlowInstance.findOne({ id: Number(instance.id) });
+    return { instance: await this.toInstanceItem(refreshed ?? instance) };
+  }
+
+  /**
+   * 转交：当前待办处理人把任务转给另一启用用户。
+   * 原任务标记 transferred 并记入审批历史（记录转交目标用户）；目标用户收到同节点的新待办任务；
+   * 仅任务处理人可转交，目标须为启用用户且不能是自己、不能已是该节点的审批人。
+   */
+  async transferTask(rawTaskId: unknown, input: unknown, user: SysUser): Promise<{ instance: FlowInstanceItem }> {
+    const task = await this.loadTaskForAction(rawTaskId, user);
+    const taskId = Number(task.id);
+    const targetUserId = parseTransferTargetId(input);
+    const comment = parseCommentInput(input);
+    const instance = await this.loadRunningInstanceForTask(task);
+    if (targetUserId === Number(user.id)) {
+      throw new ApiError(400, '不能转交给自己');
+    }
+    const targetUser = await SysUser.findOne({ id: targetUserId });
+    if (!targetUser || targetUser.status !== 'enabled') {
+      throw new ApiError(400, '转交目标用户不存在或已停用');
+    }
+    const nodeTasks = await this.FlowTask.find({ instanceId: Number(instance.id), nodeId: task.nodeId });
+    const alreadyApprover = nodeTasks.some(
+      (item) =>
+        Number(item.assigneeId) === targetUserId && (item.status === 'pending' || item.status === 'approved'),
+    );
+    if (alreadyApprover) {
+      throw new ApiError(400, '目标用户已是该节点的审批人，不能转交');
+    }
+
+    const now = new Date();
+    await this.FlowTask.update({ id: taskId }, { status: 'transferred', comment, completedAt: now });
+    await this.FlowApprovalRecord.create({
+      instanceId: Number(instance.id),
+      nodeId: task.nodeId,
+      nodeName: task.nodeName,
+      taskId,
+      operatorId: Number(user.id),
+      action: 'transfer',
+      comment,
+      targetNodeId: null,
+      targetNodeName: null,
+      targetUserId: Number(targetUser.id),
+    });
+    await this.FlowTask.create({
+      instanceId: Number(instance.id),
+      nodeId: task.nodeId,
+      nodeName: task.nodeName,
+      assigneeId: Number(targetUser.id),
+      status: 'pending',
+      comment: null,
+      completedAt: null,
+    });
+    const refreshed = await this.FlowInstance.findOne({ id: Number(instance.id) });
+    return { instance: await this.toInstanceItem(refreshed ?? instance) };
+  }
+
+  /**
+   * 撤回：发起人仅在实例审批中（running）时可撤回。
+   * 实例与记录变为 withdrawn，其余待办任务取消，审批历史追加撤回记录（不对应任务）；重复撤回 / 已结束实例撤回被拒。
+   */
+  async withdrawFlow(rawInstanceId: unknown, input: unknown, user: SysUser): Promise<{ instance: FlowInstanceItem }> {
+    const id = typeof rawInstanceId === 'number' ? rawInstanceId : Number(rawInstanceId);
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new ApiError(404, '流程实例不存在');
+    }
+    const instance = await this.FlowInstance.findOne({ id });
+    if (!instance) {
+      throw new ApiError(404, '流程实例不存在');
+    }
+    if (Number(instance.initiatorId) !== Number(user.id)) {
+      throw new ApiError(403, '仅发起人可撤回该流程实例');
+    }
+    const comment = parseCommentInput(input);
+    if (instance.status === 'withdrawn') {
+      throw new ApiError(400, '流程实例已撤回，不能重复撤回');
+    }
+    if (instance.status !== 'running') {
+      throw new ApiError(400, '流程实例已结束，不能撤回');
+    }
+
+    const definition = readStoredDefinition(instance.definition);
+    const currentNode = findNode(definition, instance.currentNodeId ?? null);
+    const now = new Date();
+    const tasks = await this.FlowTask.find({ instanceId: id });
+    for (const task of tasks) {
+      if (task.status === 'pending') {
+        await this.FlowTask.update(
+          { id: task.id, status: 'pending' },
+          { status: 'cancelled', comment: null, completedAt: now },
+        );
+      }
+    }
+    await this.FlowApprovalRecord.create({
+      instanceId: id,
+      nodeId: instance.currentNodeId ?? 'start',
+      nodeName: currentNode?.name ?? '开始',
+      taskId: null,
+      operatorId: Number(user.id),
+      action: 'withdraw',
+      comment,
+      targetNodeId: null,
+      targetNodeName: null,
+      targetUserId: null,
+    });
+    await this.FlowInstance.update(
+      { id: instance.id },
+      { status: 'withdrawn', currentNodeId: null, finishedAt: now },
+    );
+    const form = await this.FormDef.findOne({ id: Number(instance.formId) });
+    if (form) {
+      await this.writeRecordFlowState(form.tableName, Number(instance.recordId), 'withdrawn', Number(instance.id));
+    }
+    const refreshed = await this.FlowInstance.findOne({ id });
     return { instance: await this.toInstanceItem(refreshed ?? instance) };
   }
 

@@ -98,6 +98,22 @@ export interface FormRecordItemBody {
   [field: string]: unknown;
 }
 
+export interface FlowTodoItemBody {
+  taskId: number;
+  instanceId: number;
+  flowId: number;
+  flowName: string;
+  formId: number;
+  formName: string;
+  recordId: number;
+  recordTitle: string;
+  nodeId: string;
+  nodeName: string;
+  initiatorId: number;
+  initiatorName: string | null;
+  startedAt: string | null;
+}
+
 export interface FlowInstanceBody {
   id: number;
   flowId: number;
