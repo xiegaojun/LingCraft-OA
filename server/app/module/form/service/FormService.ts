@@ -79,6 +79,7 @@ export class FormService {
     }
 
     const fields = normalizeFields(payload.fields);
+    await this.assertRelationTargets(fields);
     const layout =
       payload.layout === undefined || payload.layout === null
         ? defaultLayout(fields)
@@ -148,6 +149,7 @@ export class FormService {
     if ('fields' in payload) {
       const normalized = normalizeFields(payload.fields);
       this.assertNoFieldRemoved(existingFields, normalized);
+      await this.assertRelationTargets(normalized);
       fields = normalized;
       fieldsChanged = true;
       changes.fields = normalized;
@@ -245,6 +247,20 @@ export class FormService {
     for (const field of existing) {
       if (!nextNames.has(field.name)) {
         throw new ApiError(400, `字段「${field.label}」不可删除，只能隐藏/停用`);
+      }
+    }
+  }
+
+  /** 关联表单字段必须指向存在且未软删的目标表单 */
+  private async assertRelationTargets(fields: FormField[]): Promise<void> {
+    for (const field of fields) {
+      if (field.type !== 'relation') {
+        continue;
+      }
+      const targetId = field.targetFormId;
+      const target = targetId ? await this.FormDef.findOne({ id: targetId }) : null;
+      if (!target || target.isDeleted) {
+        throw new ApiError(400, `关联表单字段「${field.label}」的目标表单不存在`);
       }
     }
   }

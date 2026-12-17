@@ -12,6 +12,10 @@ export const FIELD_TYPES = [
   'select',
   'multiSelect',
   'switch',
+  'userSelect',
+  'deptSelect',
+  'relation',
+  'serial',
 ] as const;
 
 export type FormFieldType = (typeof FIELD_TYPES)[number];
@@ -28,10 +32,21 @@ export const FIELD_COLUMN_TYPES: Record<FormFieldType, string> = {
   select: 'VARCHAR(64)',
   multiSelect: 'JSON',
   switch: 'TINYINT(1)',
+  userSelect: 'BIGINT',
+  deptSelect: 'BIGINT',
+  relation: 'BIGINT',
+  serial: 'VARCHAR(64)',
 };
 
 /** 选项类字段（单选、多选、下拉单选、下拉多选） */
 export const OPTION_FIELD_TYPES: readonly FormFieldType[] = ['radio', 'checkbox', 'select', 'multiSelect'];
+
+/** 业务组件字段（用户选择、部门选择、关联表单、流水号）：值由后端校验/生成，不支持默认值 */
+export const BUSINESS_FIELD_TYPES: readonly FormFieldType[] = ['userSelect', 'deptSelect', 'relation', 'serial'];
+
+export function isBusinessFieldType(type: FormFieldType): boolean {
+  return BUSINESS_FIELD_TYPES.includes(type);
+}
 
 /** 每张业务表自动携带的系统列（字段列名不得与之重名） */
 export const SYSTEM_COLUMNS = [
@@ -102,6 +117,10 @@ export interface FormField {
   options: FieldOption[];
   /** 隐藏/停用：运行时不显示、不接受输入，但保留物理列与历史数据（不删除列） */
   hidden: boolean;
+  /** 关联表单：目标表单 id（仅 relation 字段携带） */
+  targetFormId?: number;
+  /** 流水号：前缀（仅 serial 字段携带，可为空串） */
+  serialPrefix?: string;
 }
 
 /** 规范化后的布局节点（纯布局容器：分组 / 分栏 / 标签页 + 字段引用） */
@@ -114,6 +133,7 @@ export type FormLayoutNode =
 const NAME_MAX_LENGTH = 64;
 const OPTION_VALUE_MAX_LENGTH = 64;
 const PLACEHOLDER_MAX_LENGTH = 255;
+const SERIAL_PREFIX_MAX_LENGTH = 32;
 const MAX_FIELDS = 100;
 const MAX_GRID_COLS = 6;
 const TEXT_MAX_LENGTH = 255;
@@ -252,7 +272,14 @@ function normalizeField(raw: unknown, position: number): FormField {
     hidden: input.hidden === true,
   };
 
-  if (input.defaultValue !== undefined && input.defaultValue !== null) {
+  if (type === 'relation') {
+    field.targetFormId = parseRelationTargetFormId(input.targetFormId, label);
+  } else if (type === 'serial') {
+    field.serialPrefix = parseSerialPrefix(input.serialPrefix, label);
+  }
+
+  // 业务组件的值由后端校验/生成，不支持默认值（忽略入参）
+  if (!isBusinessFieldType(type) && input.defaultValue !== undefined && input.defaultValue !== null) {
     const defaultValue = normalizeFieldValue(field, input.defaultValue);
     if (!isFieldValueEmpty(field, defaultValue)) {
       field.defaultValue = defaultValue;
@@ -261,6 +288,37 @@ function normalizeField(raw: unknown, position: number): FormField {
     }
   }
   return field;
+}
+
+/** 关联表单目标表单 id：必须是正整数 id（存在性由 FormService 结合元数据校验） */
+function parseRelationTargetFormId(value: unknown, label: string): number {
+  let id: number;
+  if (typeof value === 'number') {
+    id = value;
+  } else if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    id = Number(value.trim());
+  } else {
+    throw new ApiError(400, `关联表单字段「${label}」必须选择目标表单`);
+  }
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new ApiError(400, `关联表单字段「${label}」必须选择目标表单`);
+  }
+  return id;
+}
+
+/** 流水号前缀：选填字符串，去除首尾空白后最长 32 个字符 */
+function parseSerialPrefix(value: unknown, label: string): string {
+  if (value === undefined || value === null) {
+    return '';
+  }
+  if (typeof value !== 'string') {
+    throw new ApiError(400, `字段「${label}」的流水号前缀必须是字符串`);
+  }
+  const prefix = value.trim();
+  if (prefix.length > SERIAL_PREFIX_MAX_LENGTH) {
+    throw new ApiError(400, `字段「${label}」的流水号前缀不能超过 ${SERIAL_PREFIX_MAX_LENGTH} 个字符`);
+  }
+  return prefix;
 }
 
 function normalizeOptions(type: FormFieldType, label: string, raw: unknown): FieldOption[] {
@@ -452,9 +510,39 @@ export function normalizeFieldValue(field: FormField, raw: unknown): FieldDefaul
       }
       return raw;
     }
+    case 'userSelect':
+      return normalizeIdValue(raw, label, '用户 ID');
+    case 'deptSelect':
+      return normalizeIdValue(raw, label, '部门 ID');
+    case 'relation':
+      return normalizeIdValue(raw, label, '关联记录 ID');
+    case 'serial':
+      // 流水号由后端在新增记录时生成，不接受客户端输入
+      return null;
     default:
       throw new ApiError(400, `不支持的字段类型「${String(field.type)}」`);
   }
+}
+
+/** 业务组件 ID 值：正整数或纯数字字符串（规范化为数字）；空串视为未填写 */
+function normalizeIdValue(raw: unknown, label: string, subject: string): number | null {
+  if (typeof raw === 'string') {
+    const text = raw.trim();
+    if (text === '') {
+      return null;
+    }
+    if (/^\d+$/.test(text)) {
+      const value = Number(text);
+      if (Number.isSafeInteger(value) && value > 0) {
+        return value;
+      }
+    }
+    throw new ApiError(400, `字段「${label}」必须是${subject}`);
+  }
+  if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0) {
+    return raw;
+  }
+  throw new ApiError(400, `字段「${label}」必须是${subject}`);
 }
 
 /** 校验业务记录入参对象（表单字段值） */

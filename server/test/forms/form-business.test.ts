@@ -1,0 +1,475 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import type { MockApplication } from '@eggjs/mock';
+import { loginAsAdmin } from '../helpers/auth.ts';
+import { closeTestApp, createTestApp, queryRows, resetOrgFixtures } from '../helpers/database.ts';
+
+interface FieldBody {
+  name: string;
+  label: string;
+  type: string;
+  required: boolean;
+  defaultValue: unknown;
+  placeholder: string;
+  options: unknown[];
+  hidden: boolean;
+  targetFormId?: number;
+  serialPrefix?: string;
+}
+
+interface FormItemBody {
+  id: number;
+  name: string;
+  tableName: string;
+  fields: FieldBody[];
+}
+
+interface RecordBody {
+  id: number;
+  [field: string]: unknown;
+}
+
+interface RecordPageBody {
+  list: RecordBody[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+const METADATA_TABLES = new Set([
+  'sys_user',
+  'sys_dept',
+  'sys_menu',
+  'sys_button',
+  'sys_role',
+  'sys_user_role',
+  'sys_role_menu',
+  'sys_role_button',
+  'form_def',
+]);
+
+async function dropBusinessTables(): Promise<void> {
+  const tables = await queryRows<Record<string, string>>('SHOW TABLES');
+  for (const row of tables) {
+    const name = String(Object.values(row)[0]);
+    if (!METADATA_TABLES.has(name)) {
+      await queryRows(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
+    }
+  }
+}
+
+describe('表单业务组件：设计器元数据与建表（Seam A）', () => {
+  let app: MockApplication;
+  let adminToken: string;
+
+  beforeAll(async () => {
+    app = await createTestApp();
+    const login = await loginAsAdmin(app);
+    adminToken = login.token;
+  });
+
+  afterAll(async () => {
+    await closeTestApp(app);
+  });
+
+  beforeEach(async () => {
+    await dropBusinessTables();
+    await resetOrgFixtures();
+    await queryRows('DELETE FROM form_def');
+  });
+
+  function withAuth<T extends { set(field: string, value: string): T }>(request: T): T {
+    return request.set('Authorization', `Bearer ${adminToken}`);
+  }
+
+  async function createForm(payload: Record<string, unknown>) {
+    return withAuth(app.httpRequest().post('/api/forms')).send(payload);
+  }
+
+  async function createFormOk(payload: Record<string, unknown>): Promise<FormItemBody> {
+    const res = await createForm(payload);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.data as FormItemBody;
+  }
+
+  async function tableColumns(tableName: string): Promise<Map<string, { columnType: string; isNullable: string }>> {
+    const rows = await queryRows<{ column_name: string; column_type: string; is_nullable: string }>(
+      `SELECT COLUMN_NAME AS column_name, COLUMN_TYPE AS column_type, IS_NULLABLE AS is_nullable
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+      [tableName],
+    );
+    return new Map(
+      rows.map((row) => [
+        row.column_name.toLowerCase(),
+        { columnType: row.column_type.toLowerCase(), isNullable: row.is_nullable.toUpperCase() },
+      ]),
+    );
+  }
+
+  async function createRecord(formId: number, payload: Record<string, unknown>) {
+    return withAuth(app.httpRequest().post(`/api/forms/${formId}/records`)).send(payload);
+  }
+
+  async function updateRecord(formId: number, recordId: number, payload: Record<string, unknown>) {
+    return withAuth(app.httpRequest().put(`/api/forms/${formId}/records/${recordId}`)).send(payload);
+  }
+
+  async function getRecord(formId: number, recordId: number) {
+    return withAuth(app.httpRequest().get(`/api/forms/${formId}/records/${recordId}`));
+  }
+
+  async function createUserOk(payload: Record<string, unknown>): Promise<{ id: number; name: string }> {
+    const res = await withAuth(app.httpRequest().post('/api/users')).send(payload);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.data as { id: number; name: string };
+  }
+
+  async function createDeptOk(payload: Record<string, unknown>): Promise<{ id: number; name: string }> {
+    const res = await withAuth(app.httpRequest().post('/api/depts')).send(payload);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.data as { id: number; name: string };
+  }
+
+  async function rootDeptId(): Promise<number> {
+    const rows = await queryRows<{ id: number }>('SELECT id FROM sys_dept WHERE name = ? LIMIT 1', ['总部']);
+    return Number(rows[0].id);
+  }
+
+  describe('设计器元数据与物理列', () => {
+    test('保存含业务组件的表单：字段元数据保留业务属性，物理列类型正确（BIGINT / VARCHAR(64)）', async () => {
+      const target = await createFormOk({
+        name: '客户档案',
+        fields: [{ name: 'customer_name', label: '客户名称', type: 'input', required: true }],
+      });
+      const created = await createFormOk({
+        name: '业务申请单',
+        tableName: 'biz_apply',
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'applicant', label: '申请人', type: 'userSelect', required: true },
+          { name: 'dept', label: '所属部门', type: 'deptSelect' },
+          { name: 'related', label: '关联客户', type: 'relation', targetFormId: target.id, defaultValue: 99 },
+          { name: 'serial_no', label: '单据编号', type: 'serial', serialPrefix: '  SQ  ', defaultValue: 'HACK' },
+          { name: 'plain_serial', label: '无前缀流水号', type: 'serial' },
+        ],
+      });
+
+      expect(created.fields).toEqual([
+        {
+          name: 'title',
+          label: '标题',
+          type: 'input',
+          required: true,
+          defaultValue: null,
+          placeholder: '',
+          options: [],
+          hidden: false,
+        },
+        {
+          name: 'applicant',
+          label: '申请人',
+          type: 'userSelect',
+          required: true,
+          defaultValue: null,
+          placeholder: '',
+          options: [],
+          hidden: false,
+        },
+        {
+          name: 'dept',
+          label: '所属部门',
+          type: 'deptSelect',
+          required: false,
+          defaultValue: null,
+          placeholder: '',
+          options: [],
+          hidden: false,
+        },
+        {
+          name: 'related',
+          label: '关联客户',
+          type: 'relation',
+          required: false,
+          defaultValue: null,
+          placeholder: '',
+          options: [],
+          hidden: false,
+          targetFormId: target.id,
+        },
+        {
+          name: 'serial_no',
+          label: '单据编号',
+          type: 'serial',
+          required: false,
+          defaultValue: null,
+          placeholder: '',
+          options: [],
+          hidden: false,
+          serialPrefix: 'SQ',
+        },
+        {
+          name: 'plain_serial',
+          label: '无前缀流水号',
+          type: 'serial',
+          required: false,
+          defaultValue: null,
+          placeholder: '',
+          options: [],
+          hidden: false,
+          serialPrefix: '',
+        },
+      ]);
+
+      // 详情读回一致
+      const detail = await withAuth(app.httpRequest().get(`/api/forms/${created.id}`));
+      expect(detail.status).toBe(200);
+      expect(detail.body.data.fields).toEqual(created.fields);
+
+      // 物理列：用户/部门/关联表单 BIGINT，流水号 VARCHAR(64)，均可空
+      const columns = await tableColumns('biz_apply');
+      const expected: Array<[string, string]> = [
+        ['applicant', 'bigint'],
+        ['dept', 'bigint'],
+        ['related', 'bigint'],
+        ['serial_no', 'varchar(64)'],
+        ['plain_serial', 'varchar(64)'],
+      ];
+      for (const [column, columnType] of expected) {
+        expect(columns.get(column), `列 ${column}`).toBeTruthy();
+        expect(columns.get(column)!.columnType).toBe(columnType);
+        expect(columns.get(column)!.isNullable).toBe('YES');
+      }
+
+      // 非业务字段的元数据不携带业务属性
+      expect(created.fields[0]).not.toHaveProperty('targetFormId');
+      expect(created.fields[0]).not.toHaveProperty('serialPrefix');
+      expect(created.fields[1]).not.toHaveProperty('serialPrefix');
+    });
+
+    test('业务组件元数据校验：关联表单必须选择存在的目标表单；流水号前缀类型与长度受限', async () => {
+      const target = await createFormOk({
+        name: '客户档案',
+        fields: [{ name: 'customer_name', label: '客户名称', type: 'input' }],
+      });
+
+      const cases: Array<{ fields: unknown; message: string }> = [
+        {
+          fields: [{ label: '关联客户', name: 'related', type: 'relation' }],
+          message: '关联表单字段「关联客户」必须选择目标表单',
+        },
+        {
+          fields: [{ label: '关联客户', name: 'related', type: 'relation', targetFormId: 'abc' }],
+          message: '关联表单字段「关联客户」必须选择目标表单',
+        },
+        {
+          fields: [{ label: '关联客户', name: 'related', type: 'relation', targetFormId: 999999 }],
+          message: '关联表单字段「关联客户」的目标表单不存在',
+        },
+        {
+          fields: [{ label: '流水号', name: 'serial_no', type: 'serial', serialPrefix: 123 }],
+          message: '字段「流水号」的流水号前缀必须是字符串',
+        },
+        {
+          fields: [{ label: '流水号', name: 'serial_no', type: 'serial', serialPrefix: 'x'.repeat(33) }],
+          message: '字段「流水号」的流水号前缀不能超过 32 个字符',
+        },
+      ];
+      for (const { fields, message } of cases) {
+        const res = await createForm({ name: '校验表单', fields });
+        expect(res.status, message).toBe(400);
+        expect(res.body.code).toBe(400);
+        expect(res.body.data).toBeNull();
+        expect(res.body.message, JSON.stringify(fields)).toBe(message);
+      }
+
+      // 目标表单软删后被视为不存在
+      const removed = await withAuth(app.httpRequest().delete(`/api/forms/${target.id}`));
+      expect(removed.status).toBe(200);
+      const stale = await createForm({
+        name: '校验表单',
+        fields: [{ label: '关联客户', name: 'related', type: 'relation', targetFormId: target.id }],
+      });
+      expect(stale.status).toBe(400);
+      expect(stale.body.message).toBe('关联表单字段「关联客户」的目标表单不存在');
+
+      // 编辑表单同样校验：新增非法关联字段被拒绝，且不产生字段/列
+      const activeTarget = await createFormOk({
+        name: '客户档案二',
+        fields: [{ name: 'customer_name', label: '客户名称', type: 'input' }],
+      });
+      const host = await createFormOk({
+        name: '宿主表单',
+        fields: [{ name: 'title', label: '标题', type: 'input' }],
+      });
+      const badUpdate = await withAuth(app.httpRequest().put(`/api/forms/${host.id}`)).send({
+        fields: [
+          { name: 'title', label: '标题', type: 'input' },
+          { name: 'related', label: '关联客户', type: 'relation', targetFormId: 999999 },
+        ],
+      });
+      expect(badUpdate.status).toBe(400);
+      expect(badUpdate.body.message).toBe('关联表单字段「关联客户」的目标表单不存在');
+      const hostDetail = await withAuth(app.httpRequest().get(`/api/forms/${host.id}`));
+      expect(hostDetail.body.data.fields).toHaveLength(1);
+
+      const goodUpdate = await withAuth(app.httpRequest().put(`/api/forms/${host.id}`)).send({
+        fields: [
+          { name: 'title', label: '标题', type: 'input' },
+          { name: 'related', label: '关联客户', type: 'relation', targetFormId: activeTarget.id },
+          { name: 'serial_no', label: '流水号', type: 'serial', serialPrefix: 'LS' },
+        ],
+        layout: [
+          { type: 'field', name: 'title' },
+          { type: 'field', name: 'related' },
+          { type: 'field', name: 'serial_no' },
+        ],
+      });
+      expect(goodUpdate.status, JSON.stringify(goodUpdate.body)).toBe(200);
+      expect(goodUpdate.body.data.fields[1]).toMatchObject({ type: 'relation', targetFormId: activeTarget.id });
+      expect(goodUpdate.body.data.fields[2]).toMatchObject({ type: 'serial', serialPrefix: 'LS' });
+      const columns = await tableColumns(host.tableName);
+      expect(columns.get('related')!.columnType).toBe('bigint');
+      expect(columns.get('serial_no')!.columnType).toBe('varchar(64)');
+    });
+  });
+
+  describe('用户选择与部门选择', () => {
+    test('用户选择：保存用户 ID，详情/列表回显姓名；更新可换人/清空', async () => {
+      const alice = await createUserOk({ username: 'alice', name: '爱丽丝', password: '123456' });
+      const bob = await createUserOk({ username: 'bob', name: '鲍勃', password: '123456' });
+      const form = await createFormOk({
+        name: '人员登记',
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'applicant', label: '申请人', type: 'userSelect', required: true },
+        ],
+      });
+      const created = await createRecord(form.id, { title: '登记一', applicant: alice.id });
+      expect(created.status, JSON.stringify(created.body)).toBe(200);
+      const record = created.body.data as RecordBody;
+      expect(record).toMatchObject({ title: '登记一', applicant: alice.id, applicantName: '爱丽丝' });
+
+      // 详情与列表回显姓名
+      const detail = await getRecord(form.id, record.id);
+      expect(detail.status).toBe(200);
+      expect(detail.body.data).toMatchObject({ applicant: alice.id, applicantName: '爱丽丝' });
+      const list = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records`));
+      expect(list.status).toBe(200);
+      const page = list.body.data as RecordPageBody;
+      expect(page.list[0]).toMatchObject({ id: record.id, applicant: alice.id, applicantName: '爱丽丝' });
+
+      // 更新换人
+      const swapped = await updateRecord(form.id, record.id, { applicant: bob.id });
+      expect(swapped.status, JSON.stringify(swapped.body)).toBe(200);
+      expect(swapped.body.data).toMatchObject({ applicant: bob.id, applicantName: '鲍勃', title: '登记一' });
+
+      // 选填用户可清空
+      const optionalForm = await createFormOk({
+        name: '人员登记二',
+        fields: [
+          { name: 'title', label: '标题', type: 'input' },
+          { name: 'reviewer', label: '审核人', type: 'userSelect' },
+        ],
+      });
+      const optional = (await createRecord(optionalForm.id, { title: '单据', reviewer: alice.id })).body.data as RecordBody;
+      expect(optional).toMatchObject({ reviewer: alice.id, reviewerName: '爱丽丝' });
+      const cleared = await updateRecord(optionalForm.id, optional.id, { reviewer: null });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body.data).toMatchObject({ reviewer: null, reviewerName: null });
+
+      // 非数字 ID 也被接受（规范化为数字）
+      const numericString = await createRecord(optionalForm.id, { reviewer: String(alice.id) });
+      expect(numericString.status).toBe(200);
+      expect(numericString.body.data).toMatchObject({ reviewer: alice.id, reviewerName: '爱丽丝' });
+    });
+
+    test('用户选择校验：必填、非法值、不存在用户、已停用用户均被拒绝且不落库', async () => {
+      const enabled = await createUserOk({ username: 'carol', name: '卡罗尔', password: '123456' });
+      const disabled = await createUserOk({ username: 'dave', name: '戴夫', password: '123456', status: 'disabled' });
+      const form = await createFormOk({
+        name: '人员登记',
+        fields: [
+          { name: 'title', label: '标题', type: 'input' },
+          { name: 'applicant', label: '申请人', type: 'userSelect', required: true },
+        ],
+      });
+
+      const cases: Array<{ payload: Record<string, unknown>; message: string }> = [
+        { payload: { title: '缺申请人' }, message: '字段「申请人」为必填项' },
+        { payload: { applicant: null }, message: '字段「申请人」为必填项' },
+        { payload: { applicant: 'abc' }, message: '字段「申请人」必须是用户 ID' },
+        { payload: { applicant: 0 }, message: '字段「申请人」必须是用户 ID' },
+        { payload: { applicant: 1.5 }, message: '字段「申请人」必须是用户 ID' },
+        { payload: { applicant: 999999 }, message: '字段「申请人」选择的用户不存在' },
+        { payload: { applicant: disabled.id }, message: '字段「申请人」选择的用户已停用' },
+      ];
+      for (const { payload, message } of cases) {
+        const res = await createRecord(form.id, payload);
+        expect(res.status, JSON.stringify(payload)).toBe(400);
+        expect(res.body.message, JSON.stringify(payload)).toBe(message);
+      }
+      const list = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records`));
+      expect((list.body.data as RecordPageBody).total).toBe(0);
+
+      // 记录创建时用户启用，之后被停用：读取仍回显姓名；仅修改其它字段不因停用被拒；改为停用用户仍被拒
+      const created = (await createRecord(form.id, { title: '单据', applicant: enabled.id })).body.data as RecordBody;
+      const disableRes = await withAuth(app.httpRequest().put(`/api/users/${enabled.id}`)).send({
+        username: 'carol',
+        name: '卡罗尔',
+        status: 'disabled',
+      });
+      expect(disableRes.status).toBe(200);
+      const readBack = await getRecord(form.id, created.id);
+      expect(readBack.body.data).toMatchObject({ applicant: enabled.id, applicantName: '卡罗尔' });
+      const titleOnly = await updateRecord(form.id, created.id, { title: '单据改' });
+      expect(titleOnly.status, JSON.stringify(titleOnly.body)).toBe(200);
+      expect(titleOnly.body.data).toMatchObject({ title: '单据改', applicant: enabled.id, applicantName: '卡罗尔' });
+      const switchToDisabled = await updateRecord(form.id, created.id, { applicant: disabled.id });
+      expect(switchToDisabled.status).toBe(400);
+      expect(switchToDisabled.body.message).toBe('字段「申请人」选择的用户已停用');
+      const keepSameDisabled = await updateRecord(form.id, created.id, { title: '再次修改', applicant: enabled.id });
+      expect(keepSameDisabled.status, JSON.stringify(keepSameDisabled.body)).toBe(200);
+      expect(keepSameDisabled.body.data).toMatchObject({ title: '再次修改', applicant: enabled.id });
+    });
+
+    test('部门选择：从部门树选部门，保存部门 ID 并回显名称；校验非法/不存在的部门', async () => {
+      const rootId = await rootDeptId();
+      const rd = await createDeptOk({ name: '研发部', parentId: rootId, sort: 10 });
+      const form = await createFormOk({
+        name: '部门登记',
+        fields: [
+          { name: 'title', label: '标题', type: 'input' },
+          { name: 'dept', label: '所属部门', type: 'deptSelect', required: true },
+        ],
+      });
+      const created = await createRecord(form.id, { title: '登记', dept: rd.id });
+      expect(created.status, JSON.stringify(created.body)).toBe(200);
+      const record = created.body.data as RecordBody;
+      expect(record).toMatchObject({ dept: rd.id, deptName: '研发部' });
+
+      const detail = await getRecord(form.id, record.id);
+      expect(detail.body.data).toMatchObject({ dept: rd.id, deptName: '研发部' });
+      const list = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records`));
+      expect((list.body.data as RecordPageBody).list[0]).toMatchObject({ dept: rd.id, deptName: '研发部' });
+
+      const moved = await updateRecord(form.id, record.id, { dept: rootId });
+      expect(moved.status).toBe(200);
+      expect(moved.body.data).toMatchObject({ dept: rootId, deptName: '总部' });
+
+      const clear = await updateRecord(form.id, record.id, { dept: null });
+      expect(clear.status).toBe(400);
+      expect(clear.body.message).toBe('字段「所属部门」为必填项');
+
+      const badCases: Array<{ payload: Record<string, unknown>; message: string }> = [
+        { payload: { dept: 'x' }, message: '字段「所属部门」必须是部门 ID' },
+        { payload: { dept: -3 }, message: '字段「所属部门」必须是部门 ID' },
+        { payload: { dept: 999999 }, message: '字段「所属部门」选择的部门不存在' },
+      ];
+      for (const { payload, message } of badCases) {
+        const res = await createRecord(form.id, payload);
+        expect(res.status, JSON.stringify(payload)).toBe(400);
+        expect(res.body.message).toBe(message);
+      }
+    });
+  });
+});
