@@ -74,4 +74,15 @@ export class FlowCenterController {
     await this.assertFlowCenter(ctx);
     return success(await this.flowEngineService.approveTask(taskId, body, ctx.currentUser!));
   }
+
+  /** 驳回审批任务（可选 targetNodeId：退回线指向的更早节点或开始节点；省略则退回上一审批节点） */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/tasks/:taskId/reject' })
+  async reject(
+    @HTTPParam({ name: 'taskId' }) taskId: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<{ instance: FlowInstanceItem }>> {
+    await this.assertFlowCenter(ctx);
+    return success(await this.flowEngineService.rejectTask(taskId, body, ctx.currentUser!));
+  }
 }
