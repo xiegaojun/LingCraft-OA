@@ -1,0 +1,362 @@
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+
+async function loginAs(page: Page, username: string, password: string): Promise<void> {
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/login(\?.*)?$/);
+  await page.getByTestId('login-username').fill(username);
+  await page.getByTestId('login-password').fill(password);
+  await page.getByTestId('login-submit').click();
+  await expect(page).toHaveURL(/\/desktop$/);
+}
+
+async function loginAsAdmin(page: Page): Promise<void> {
+  await loginAs(page, 'admin', '123456');
+  await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
+}
+
+async function adminSession(request: APIRequestContext): Promise<{ token: string }> {
+  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
+  expect(login.ok()).toBeTruthy();
+  const data = (await login.json()).data;
+  return { token: data.token as string };
+}
+
+async function apiGet(request: APIRequestContext, token: string, url: string): Promise<unknown> {
+  const res = await request.get(url, { headers: { Authorization: `Bearer ${token}` } });
+  expect(res.ok(), `GET ${url}`).toBeTruthy();
+  return (await res.json()).data;
+}
+
+async function apiPost(
+  request: APIRequestContext,
+  token: string,
+  url: string,
+  data: unknown,
+): Promise<unknown> {
+  const res = await request.post(url, { headers: { Authorization: `Bearer ${token}` }, data });
+  expect(res.ok(), `POST ${url}`).toBeTruthy();
+  return (await res.json()).data;
+}
+
+async function apiPut(
+  request: APIRequestContext,
+  token: string,
+  url: string,
+  data: unknown,
+): Promise<unknown> {
+  const res = await request.put(url, { headers: { Authorization: `Bearer ${token}` }, data });
+  expect(res.ok(), `PUT ${url}`).toBeTruthy();
+  return (await res.json()).data;
+}
+
+/** 每个用例后清理测试数据：用户 → 角色 → 菜单 → 视图 → 流程 → 软删表单 */
+test.afterEach(async ({ request }) => {
+  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
+  if (!login.ok()) return;
+  const token = (await login.json()).data.token as string;
+  const headers = { Authorization: `Bearer ${token}` };
+
+  const usersRes = await request.get('/api/users', { headers });
+  if (usersRes.ok()) {
+    for (const user of (await usersRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
+      if (!user.isBuiltin) {
+        await request.delete(`/api/users/${user.id}`, { headers });
+      }
+    }
+  }
+  const rolesRes = await request.get('/api/roles', { headers });
+  if (rolesRes.ok()) {
+    for (const role of (await rolesRes.json()).data as Array<{ id: number }>) {
+      await request.delete(`/api/roles/${role.id}`, { headers });
+    }
+  }
+  const menusRes = await request.get('/api/menus', { headers });
+  if (menusRes.ok()) {
+    for (const menu of (await menusRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
+      if (!menu.isBuiltin) {
+        await request.delete(`/api/menus/${menu.id}`, { headers });
+      }
+    }
+  }
+  const viewsRes = await request.get('/api/views', { headers });
+  if (viewsRes.ok()) {
+    for (const view of (await viewsRes.json()).data as Array<{ id: number }>) {
+      await request.delete(`/api/views/${view.id}`, { headers });
+    }
+  }
+  const flowsRes = await request.get('/api/flows', { headers });
+  if (flowsRes.ok()) {
+    for (const flow of (await flowsRes.json()).data as Array<{ id: number }>) {
+      await request.delete(`/api/flows/${flow.id}`, { headers });
+    }
+  }
+  const formsRes = await request.get('/api/forms', { headers });
+  if (formsRes.ok()) {
+    for (const form of (await formsRes.json()).data as Array<{ id: number }>) {
+      await request.delete(`/api/forms/${form.id}`, { headers });
+    }
+  }
+});
+
+function windowFor(page: Page, menuKey: string): Locator {
+  return page.locator(`[data-testid="window"][data-menu-code="${menuKey}"]`);
+}
+
+/** 点开指定下拉框并点选可见选项（先等待其它下拉框的关闭动画结束，避免点到正在关闭的选项） */
+async function pickFrom(page: Page, trigger: Locator, optionText: string | RegExp): Promise<void> {
+  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
+  await trigger.click();
+  await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
+}
+
+test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）', () => {
+  test('画布设计流程并绑定审批人 → 提交审批 → 审批人待办同意 → 记录已通过', async ({ page, browser, request }) => {
+    test.setTimeout(180_000);
+
+    // ---------- 夹具：表单 + 表单菜单（submit 按钮）+ 审批人 / 申请人（角色授权） ----------
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '请假单',
+      tableName: 'e2e_flow_leave',
+      fields: [
+        { name: 'reason', label: '请假事由', type: 'input', required: true },
+        { name: 'days', label: '天数', type: 'number' },
+      ],
+    })) as { id: number; name: string };
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '请假申请',
+      icon: '📝',
+      sort: 200,
+      contentType: 'form',
+      target: form.id,
+    })) as { id: number; name: string };
+    const buttons = (await apiGet(request, token, `/api/buttons?menuId=${menu.id}`)) as Array<{
+      id: number;
+      code: string;
+    }>;
+    const submitButton = buttons.find((button) => button.code === `menu:${menu.id}:submit`)!;
+    const menus = (await apiGet(request, token, '/api/menus')) as Array<{ id: number; code: string | null }>;
+    const flowCenterMenuId = menus.find((item) => item.code === 'flow-center')!.id;
+
+    const approver = (await apiPost(request, token, '/api/users', {
+      username: 'flow_approver',
+      name: '审批人一',
+      password: 'flow_approver-pass',
+      roleIds: [],
+    })) as { id: number };
+    const approverRole = (await apiPost(request, token, '/api/roles', {
+      name: 'flow-approver-role',
+      menuIds: [flowCenterMenuId],
+      buttonIds: [],
+    })) as { id: number };
+    await apiPut(request, token, `/api/users/${approver.id}`, { roleIds: [approverRole.id] });
+
+    const applicant = (await apiPost(request, token, '/api/users', {
+      username: 'flow_applicant',
+      name: '申请人',
+      password: 'flow_applicant-pass',
+      roleIds: [],
+    })) as { id: number };
+    const applicantRole = (await apiPost(request, token, '/api/roles', {
+      name: 'flow-applicant-role',
+      menuIds: [menu.id, flowCenterMenuId],
+      buttonIds: [submitButton.id],
+    })) as { id: number };
+    await apiPut(request, token, `/api/users/${applicant.id}`, { roleIds: [applicantRole.id] });
+
+    // ---------- 1. admin 在流程设计器中用 LogicFlow 画布设计流程 ----------
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-flow-design').dblclick();
+    const designWin = windowFor(page, 'flow-design');
+    await expect(designWin).toBeVisible();
+    await designWin.getByTestId('window-maximize').click();
+    await designWin.getByTestId('flow-create-btn').click();
+    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
+
+    // 流程名称 + 绑定表单
+    await designWin.getByTestId('flow-name-input').fill('请假审批');
+    await pickFrom(page, designWin.getByTestId('flow-form-select'), '请假单');
+
+    // 点击调色板添加开始 / 审批 / 结束节点
+    const canvas = designWin.getByTestId('flow-canvas');
+    await designWin.getByTestId('flow-palette-start').click();
+    await expect(canvas.getByText('开始', { exact: true })).toBeVisible();
+    await designWin.getByTestId('flow-palette-approval').click();
+    await expect(canvas.getByText('审批', { exact: true })).toBeVisible();
+    // 审批节点配置审批人（指定成员）：新建的审批节点处于选中状态
+    await expect(designWin.getByTestId('flow-approver-select')).toBeVisible();
+    await designWin.getByTestId('flow-approver-select').click();
+    await page.locator('.el-select-dropdown__item:visible', { hasText: '审批人一' }).first().click();
+    await page.keyboard.press('Escape');
+    await designWin.getByTestId('flow-palette-end').click();
+    await expect(canvas.getByText('结束', { exact: true })).toBeVisible();
+
+    // 连线：开始 → 审批，审批 → 结束
+    await designWin.getByTestId('flow-palette-edge').click();
+    await canvas.getByText('开始', { exact: true }).click();
+    await canvas.getByText('审批', { exact: true }).click();
+    await designWin.getByTestId('flow-palette-edge').click();
+    await canvas.getByText('审批', { exact: true }).click();
+    await canvas.getByText('结束', { exact: true }).click();
+
+    // 保存：后端校验通过并返回列表，表格出现新流程
+    await designWin.getByTestId('flow-save-btn').click();
+    await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
+    await expect(designWin.getByTestId('flow-table')).toBeVisible();
+    await expect(designWin.getByTestId('flow-table')).toContainText('请假审批');
+    await expect(designWin.getByTestId('flow-table')).toContainText('请假单');
+
+    // 后端已落库：节点/连线/审批人配置正确
+    interface SavedFlow {
+      id: number;
+      name: string;
+      formId: number;
+      definition: {
+        nodes: Array<{ type: string; name: string; approver?: { type: string; userIds: number[] } }>;
+        edges: Array<{ sourceNodeId: string; targetNodeId: string }>;
+      };
+    }
+    const savedFlows = (await apiGet(request, token, '/api/flows')) as SavedFlow[];
+    expect(savedFlows).toHaveLength(1);
+    const savedFlow = savedFlows[0];
+    expect(savedFlow).toMatchObject({ name: '请假审批', formId: form.id });
+    expect(savedFlow.definition.nodes.map((node) => node.type).sort()).toEqual(['approval', 'end', 'start']);
+    expect(savedFlow.definition.edges).toHaveLength(2);
+    const approvalNode = savedFlow.definition.nodes.find((node) => node.type === 'approval')!;
+    expect(approvalNode.approver).toEqual({ type: 'users', userIds: [approver.id] });
+
+    // ---------- 2. 申请人：填写并保存记录 → 提交审批（记录变为审批中且只读） ----------
+    const applicantContext = await browser.newContext();
+    const applicantPage = await applicantContext.newPage();
+    let approverContext: Awaited<ReturnType<typeof browser.newContext>> | null = null;
+    try {
+      await loginAs(applicantPage, 'flow_applicant', 'flow_applicant-pass');
+      await applicantPage.locator(`[data-testid="desktop-icon-menu-${menu.id}"]`).dblclick();
+      const formWin = windowFor(applicantPage, `menu-${menu.id}`);
+      await expect(formWin.getByTestId('form-runtime-view')).toBeVisible();
+      await formWin.getByTestId('runtime-field-reason').fill('年假申请');
+      const daysItem = formWin.locator('.el-form-item').filter({ hasText: '天数' }).first();
+      await daysItem.locator('input').fill('3');
+      await daysItem.locator('input').press('Tab');
+      await formWin.getByTestId('runtime-submit').click();
+      await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+      await expect(formWin.getByTestId('runtime-submit-approval')).toBeVisible();
+      await expect(formWin.getByTestId('runtime-flow-select')).toHaveCount(0); // 单流程无需选择
+
+      await formWin.getByTestId('runtime-submit-approval').click();
+      await expect(formWin.getByTestId('runtime-save-success')).toContainText('已提交审批');
+      await expect(formWin.getByTestId('runtime-flow-status')).toContainText('审批中');
+      await expect(formWin.getByTestId('runtime-flow-instance-id')).toContainText('流程实例 ID');
+      await expect(formWin.getByTestId('runtime-readonly-tip')).toBeVisible();
+      await expect(formWin.getByTestId('runtime-field-reason')).toBeDisabled();
+      await expect(formWin.getByTestId('runtime-submit')).toHaveCount(0);
+      await expect(formWin.getByTestId('runtime-submit-approval')).toHaveCount(0);
+
+      interface RecordItem {
+        id: number;
+        flowStatus: string;
+        flowInstanceId: number | null;
+        reason: string;
+      }
+      const pendingPage = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as { list: RecordItem[] };
+      expect(pendingPage.list).toHaveLength(1);
+      expect(pendingPage.list[0]).toMatchObject({ reason: '年假申请', flowStatus: 'pending' });
+      expect(pendingPage.list[0].flowInstanceId).toBeGreaterThan(0);
+
+      // ---------- 3. 审批人：流程中心「我的待办」查看详情并同意 ----------
+      approverContext = await browser.newContext();
+      const approverPage = await approverContext.newPage();
+      await loginAs(approverPage, 'flow_approver', 'flow_approver-pass');
+      await approverPage.getByTestId('desktop-icon-flow-center').dblclick();
+      const centerWin = windowFor(approverPage, 'flow-center');
+      await expect(centerWin.getByTestId('flow-center-view')).toBeVisible();
+      await centerWin.getByTestId('window-maximize').click();
+
+      const todoTable = centerWin.getByTestId('flow-todo-table');
+      await expect(todoTable).toContainText('请假审批');
+      await expect(todoTable).toContainText('请假单 / 年假申请');
+      await expect(todoTable).toContainText('审批');
+      await expect(todoTable).toContainText('申请人');
+      await todoTable.getByTestId('flow-todo-handle-btn').click();
+
+      const drawer = approverPage.getByTestId('flow-detail');
+      await expect(drawer).toBeVisible();
+      await expect(drawer.getByTestId('flow-detail-flow-name')).toHaveText('请假审批');
+      await expect(drawer.getByTestId('flow-detail-status')).toHaveText('审批中');
+      await expect(drawer.getByTestId('flow-detail-initiator')).toHaveText('申请人');
+      // 业务数据只读展示
+      await expect(drawer.locator('[data-field="reason"]')).toHaveText('年假申请');
+      await expect(drawer.locator('[data-field="days"]')).toHaveText('3');
+      // 进度：开始已完成、当前审批中、结束未开始
+      const progressItems = drawer.getByTestId('flow-progress-item');
+      await expect(progressItems).toHaveCount(3);
+      await expect(progressItems.nth(0)).toHaveAttribute('data-status', 'done');
+      await expect(progressItems.nth(1)).toHaveAttribute('data-status', 'current');
+      await expect(progressItems.nth(2)).toHaveAttribute('data-status', 'pending');
+      // 尚无审批历史
+      await expect(drawer.getByTestId('flow-detail-history')).toContainText('暂无审批记录');
+      // 填写审批意见并同意
+      await drawer.getByTestId('flow-approve-comment').fill('同意请假');
+      await drawer.getByTestId('flow-approve-submit').click();
+      await expect(drawer).toBeHidden();
+
+      // 待办清空
+      await expect(centerWin.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
+      await expect(centerWin.getByTestId('flow-todo-table')).toContainText('暂无待办任务');
+
+      // 我的已办：出现刚处理的任务；详情可见审批历史与进度全部完成
+      await centerWin.getByTestId('flow-tab-done').click();
+      const doneTable = centerWin.getByTestId('flow-done-table');
+      await expect(doneTable).toContainText('请假审批');
+      await expect(doneTable).toContainText('请假单 / 年假申请');
+      await expect(doneTable).toContainText('同意请假');
+      await doneTable.getByTestId('flow-done-view-btn').click();
+      await expect(drawer).toBeVisible();
+      const doneProgress = drawer.getByTestId('flow-progress-item');
+      await expect(doneProgress).toHaveCount(3);
+      for (let index = 0; index < 3; index += 1) {
+        await expect(doneProgress.nth(index)).toHaveAttribute('data-status', 'done');
+      }
+      const history = drawer.getByTestId('flow-detail-history');
+      await expect(history).toContainText('审批');
+      await expect(history).toContainText('审批人一');
+      await expect(history).toContainText('同意请假');
+      await expect(drawer.getByTestId('flow-approve-panel')).toHaveCount(0);
+      await approverPage.keyboard.press('Escape');
+      await expect(drawer).toBeHidden();
+
+      // 后端记录状态已回写为 approved
+      const approvedPage = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as {
+        list: RecordItem[];
+      };
+      expect(approvedPage.list[0]).toMatchObject({
+        flowStatus: 'approved',
+        flowInstanceId: pendingPage.list[0].flowInstanceId,
+      });
+
+      // ---------- 4. 申请人：流程中心「我发起的」显示已通过 ----------
+      await applicantPage.getByTestId('desktop-icon-flow-center').dblclick();
+      const applicantCenter = windowFor(applicantPage, 'flow-center');
+      await expect(applicantCenter.getByTestId('flow-center-view')).toBeVisible();
+      await applicantCenter.getByTestId('flow-tab-started').click();
+      const startedTable = applicantCenter.getByTestId('flow-started-table');
+      await expect(startedTable).toContainText('请假审批');
+      await expect(startedTable).toContainText('请假单 / 年假申请');
+      await expect(startedTable.getByTestId('flow-started-status')).toHaveText('已通过');
+      await startedTable.getByTestId('flow-started-view-btn').click();
+      const applicantDrawer = applicantPage.getByTestId('flow-detail');
+      await expect(applicantDrawer).toBeVisible();
+      await expect(applicantDrawer.getByTestId('flow-detail-status')).toHaveText('已通过');
+      await expect(applicantDrawer.locator('[data-field="reason"]')).toHaveText('年假申请');
+      await expect(applicantDrawer.locator('[data-field="days"]')).toHaveText('3');
+      await expect(applicantDrawer.getByTestId('flow-detail-history')).toContainText('同意请假');
+      const finalProgress = applicantDrawer.getByTestId('flow-progress-item');
+      for (let index = 0; index < 3; index += 1) {
+        await expect(finalProgress.nth(index)).toHaveAttribute('data-status', 'done');
+      }
+    } finally {
+      await applicantContext.close();
+      await approverContext?.close();
+    }
+  });
+});
