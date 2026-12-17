@@ -235,6 +235,30 @@ export interface FormRelationRecordOption {
 /** 视图列格式化方式：无 / 日期格式 / 选项文本 / 开关 / 关联字段标题 */
 export type ViewColumnFormat = 'none' | 'date' | 'option' | 'switch' | 'relation';
 
+/** 视图数据源类型：单个表单 / 组合多个表单（关联表单 LEFT JOIN）/ 自定义 API */
+export type ViewSourceType = 'single' | 'join' | 'api';
+
+/** 自定义 API 数据源请求方法 */
+export type ViewApiMethod = 'GET' | 'POST';
+
+/** 自定义 API 数据源请求头 */
+export interface ViewApiHeader {
+  name: string;
+  value: string;
+}
+
+/** 自定义 API 数据源配置（后端代理请求；GET 参数走查询串、POST 走 JSON 请求体） */
+export interface ViewApiConfig {
+  url: string;
+  method: ViewApiMethod;
+  headers: ViewApiHeader[];
+  pageParam: string;
+  pageSizeParam: string;
+  listPath: string;
+  totalPath: string | null;
+  timeoutMs: number;
+}
+
 /** 视图筛选运算符（按字段类型白名单支持） */
 export type ViewFilterOperator = 'eq' | 'ne' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'between';
 
@@ -253,11 +277,13 @@ export interface ViewColumn {
   dateFormat: string | null;
 }
 
-/** 视图顶部搜索项 */
+/** 视图顶部搜索项（label/param 仅自定义 API 数据源使用：显示名称与映射的查询参数名） */
 export interface ViewSearchItem {
   field: string;
   operator: ViewFilterOperator;
   control: ViewControlType;
+  label?: string;
+  param?: string;
 }
 
 /** 视图数据查询筛选条件 */
@@ -267,14 +293,21 @@ export interface ViewFilter {
   value: unknown;
 }
 
-/** 视图（GLOSSARY: 面向列表页的查询定义：列配置、顶部搜索项与数据源；本版本数据源为单个表单） */
+/**
+ * 视图（GLOSSARY: 面向列表页的查询定义：列配置、顶部搜索项与数据源）。
+ * sourceType: single（formId 单表单）/ join（formId 主表单 + 关联表单组合字段 `relation.target`）/ api（formId 为 null，apiConfig）。
+ */
 export interface ViewItem {
   id: number;
   name: string;
-  formId: number;
+  sourceType: ViewSourceType;
+  formId: number | null;
   formName: string | null;
+  apiConfig: ViewApiConfig | null;
   columns: ViewColumn[];
   searchItems: ViewSearchItem[];
+  /** 组合视图（join）被关联表单字段元数据（合成名 relation.target），供运行时格式化/标签使用 */
+  joinedFields: FormField[];
   pageSize: number;
   createdAt: string | null;
   updatedAt: string | null;
@@ -283,7 +316,9 @@ export interface ViewItem {
 /** 视图保存入参 */
 export interface ViewPayload {
   name: string;
-  formId: number;
+  sourceType: ViewSourceType;
+  formId?: number | null;
+  apiConfig?: ViewApiConfig | null;
   columns: ViewColumn[];
   searchItems: ViewSearchItem[];
   pageSize: number;

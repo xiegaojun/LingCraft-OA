@@ -1,9 +1,11 @@
 import type {
   FormField,
   FormFieldType,
+  ViewApiMethod,
   ViewColumnFormat,
   ViewControlType,
   ViewFilterOperator,
+  ViewSourceType,
 } from '@/types/api';
 
 /**
@@ -96,3 +98,22 @@ export function defaultControlForField(field: FormField | undefined): ViewContro
 }
 
 export const VIEW_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+
+/** 视图数据源类型（与服务端 view 模块保持一致） */
+export const VIEW_SOURCE_TYPES: ViewSourceType[] = ['single', 'join', 'api'];
+
+export const VIEW_SOURCE_LABELS: Record<ViewSourceType, string> = {
+  single: '单个表单',
+  join: '组合多个表单',
+  api: '自定义 API',
+};
+
+/** 自定义 API 数据源的请求方法与列格式化白名单 */
+export const VIEW_API_METHODS: ViewApiMethod[] = ['GET', 'POST'];
+
+export const API_COLUMN_FORMATS: ViewColumnFormat[] = ['none', 'date', 'switch'];
+
+/** 自定义 API 数据源的搜索控件（无表单选项元数据，不提供下拉选择） */
+export const API_SEARCH_CONTROLS: ViewControlType[] = ['input', 'number', 'date', 'datetime', 'switch'];
+
+export const DEFAULT_API_TIMEOUT_MS = 5000;

@@ -8,3 +8,5 @@ minimumReleaseAgeExclude:
 allowBuilds:
   core-js-pure: false
   esbuild: true
+patchedDependencies:
+  leoric@2.16.0: patches/leoric@2.16.0.patch

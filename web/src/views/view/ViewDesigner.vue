@@ -5,6 +5,7 @@ import { ApiError } from '@/api/http';
 import { createView, fetchViewOptions, updateView } from '@/api/views';
 import type {
   FormField,
+  ViewApiConfig,
   ViewColumn,
   ViewColumnFormat,
   ViewControlType,
@@ -13,21 +14,31 @@ import type {
   ViewItem,
   ViewPayload,
   ViewSearchItem,
+  ViewSourceType,
 } from '@/types/api';
 import {
+  API_COLUMN_FORMATS,
+  API_SEARCH_CONTROLS,
   CONTROL_LABELS,
+  DEFAULT_API_TIMEOUT_MS,
   FORMAT_LABELS,
   OPERATOR_LABELS,
+  VIEW_API_METHODS,
   VIEW_COLUMN_FORMATS,
   VIEW_CONTROL_TYPES,
+  VIEW_FILTER_OPERATORS,
   VIEW_PAGE_SIZE_OPTIONS,
+  VIEW_SOURCE_LABELS,
+  VIEW_SOURCE_TYPES,
   defaultControlForField,
   operatorsForFieldType,
 } from './view-rules';
 
 /**
- * 视图设计器：配置数据源（单个表单）、列（字段/列标题/显示/顺序/宽度/格式化）与
- * 顶部搜索项（字段/运算符/控件）、分页大小（10/20/50/100，默认 20）。
+ * 视图设计器：配置数据源类型（单个表单 / 组合多个表单 / 自定义 API）、列、顶部搜索项与分页大小。
+ * - 单个表单：列与搜索项取表单字段；
+ * - 组合多个表单：以主表单为数据主体，主表单关联表单字段自动带出被关联表单字段（只读，合成名 relation.target）；
+ * - 自定义 API：配置 URL/方法/请求头/查询参数映射/响应 JSON Path，列与搜索项为字段键与查询参数映射。
  */
 const props = defineProps<{
   view: ViewItem | null;
@@ -45,11 +56,27 @@ const errorMessage = ref('');
 
 const formOptions = ref<ViewFormOption[]>([]);
 const viewName = ref('');
+const sourceType = ref<ViewSourceType>('single');
 const formId = ref<number | null>(null);
+const apiConfig = ref<ViewApiConfig>(emptyApiConfig());
 const pageSize = ref<number>(20);
 const columns = ref<ViewColumn[]>([]);
 const searchItems = ref<ViewSearchItem[]>([]);
 const pendingColumnField = ref('');
+const apiColumnField = ref('');
+
+function emptyApiConfig(): ViewApiConfig {
+  return {
+    url: '',
+    method: 'GET',
+    headers: [],
+    pageParam: 'page',
+    pageSizeParam: 'pageSize',
+    listPath: '',
+    totalPath: null,
+    timeoutMs: DEFAULT_API_TIMEOUT_MS,
+  };
+}
 
 const FIELD_TYPE_LABELS: Record<string, string> = {
   input: '单行文本',
@@ -69,22 +96,61 @@ const FIELD_TYPE_LABELS: Record<string, string> = {
 };
 
 const isEditing = computed(() => Boolean(props.view));
+const isApi = computed(() => sourceType.value === 'api');
 
 const currentForm = computed<ViewFormOption | null>(
   () => formOptions.value.find((form) => form.id === formId.value) ?? null,
 );
 
+/** 组合视图可用的被关联表单字段（合成名 relation.target，标签「主字段 / 目标字段」） */
+const joinFields = computed<FormField[]>(() => {
+  if (sourceType.value !== 'join') {
+    return [];
+  }
+  const mainForm = currentForm.value;
+  if (!mainForm) {
+    return [];
+  }
+  const result: FormField[] = [];
+  for (const field of mainForm.fields) {
+    if (field.type !== 'relation' || field.hidden || !field.targetFormId) {
+      continue;
+    }
+    const targetForm = formOptions.value.find((item) => item.id === field.targetFormId);
+    if (!targetForm) {
+      continue;
+    }
+    for (const targetField of targetForm.fields) {
+      if (targetField.hidden) {
+        continue;
+      }
+      result.push({
+        ...targetField,
+        name: `${field.name}.${targetField.name}`,
+        label: `${field.label} / ${targetField.label}`,
+      });
+    }
+  }
+  return result;
+});
+
+/** 当前数据源可配置的全部字段：主表单字段 + 组合视图的被关联表单字段 */
+const addressableFields = computed<FormField[]>(() => [
+  ...(currentForm.value?.fields ?? []),
+  ...joinFields.value,
+]);
+
 const fieldMap = computed<Record<string, FormField>>(() => {
   const map: Record<string, FormField> = {};
-  for (const field of currentForm.value?.fields ?? []) {
+  for (const field of addressableFields.value) {
     map[field.name] = field;
   }
   return map;
 });
 
-/** 可添加到列配置的字段：当前表单中尚未作为列存在的字段 */
+/** 可添加到列配置的字段：当前数据源中尚未作为列存在的字段 */
 const addableFields = computed(() =>
-  (currentForm.value?.fields ?? []).filter((field) => !columns.value.some((column) => column.field === field.name)),
+  addressableFields.value.filter((field) => !columns.value.some((column) => column.field === field.name)),
 );
 
 function fieldOf(name: string): FormField | undefined {
@@ -129,16 +195,25 @@ async function load(): Promise<void> {
     formOptions.value = await fetchViewOptions();
     if (props.view) {
       viewName.value = props.view.name;
+      sourceType.value = props.view.sourceType ?? 'single';
       formId.value = props.view.formId;
       pageSize.value = props.view.pageSize;
       columns.value = [...props.view.columns]
         .sort((a, b) => a.order - b.order)
         .map((column) => ({ ...column }));
       searchItems.value = props.view.searchItems.map((item) => ({ ...item }));
+      apiConfig.value = props.view.apiConfig
+        ? {
+            ...props.view.apiConfig,
+            headers: props.view.apiConfig.headers.map((header) => ({ ...header })),
+          }
+        : emptyApiConfig();
       normalizeOrders();
     } else {
       viewName.value = '';
+      sourceType.value = 'single';
       formId.value = null;
+      apiConfig.value = emptyApiConfig();
       pageSize.value = 20;
       columns.value = [];
       searchItems.value = [];
@@ -153,6 +228,21 @@ async function load(): Promise<void> {
 onMounted(() => {
   void load();
 });
+
+/** 切换数据源类型：重置列与搜索项（组合视图沿用已选主表单，自定义 API 清空表单） */
+function handleSourceTypeChange(): void {
+  errorMessage.value = '';
+  pendingColumnField.value = '';
+  apiColumnField.value = '';
+  if (sourceType.value === 'api') {
+    formId.value = null;
+    columns.value = [];
+    searchItems.value = [];
+    return;
+  }
+  columns.value = defaultColumnsFor(currentForm.value?.fields ?? []);
+  searchItems.value = [];
+}
 
 /** 切换数据源表单：按新表单字段重置列与搜索项 */
 function handleFormChange(): void {
@@ -181,6 +271,33 @@ function addColumn(): void {
   normalizeOrders();
 }
 
+/** 自定义 API 数据源：按响应字段键添加列 */
+function addApiColumn(): void {
+  const fieldName = apiColumnField.value.trim();
+  if (!fieldName || columns.value.some((column) => column.field === fieldName)) {
+    return;
+  }
+  columns.value.push({
+    field: fieldName,
+    title: fieldName,
+    visible: true,
+    order: columns.value.length,
+    width: null,
+    format: 'none',
+    dateFormat: null,
+  });
+  apiColumnField.value = '';
+  normalizeOrders();
+}
+
+function addApiHeader(): void {
+  apiConfig.value.headers.push({ name: '', value: '' });
+}
+
+function removeApiHeader(index: number): void {
+  apiConfig.value.headers.splice(index, 1);
+}
+
 function removeColumn(index: number): void {
   columns.value.splice(index, 1);
   normalizeOrders();
@@ -207,7 +324,11 @@ function operatorOptionsForField(fieldName: string): ViewFilterOperator[] {
 }
 
 function addSearchItem(): void {
-  const fields = currentForm.value?.fields ?? [];
+  if (isApi.value) {
+    searchItems.value.push({ field: '', operator: 'contains', control: 'input', label: '', param: '' });
+    return;
+  }
+  const fields = addressableFields.value;
   if (fields.length === 0) {
     errorMessage.value = '请先选择数据源表单';
     return;
@@ -236,21 +357,61 @@ function handleSearchFieldChange(item: ViewSearchItem): void {
   }
 }
 
-function buildPayload(): ViewPayload {
+function buildColumnsPayload(): ViewColumn[] {
+  return columns.value.map((column, index) => ({
+    field: column.field.trim(),
+    title: column.title.trim(),
+    visible: column.visible,
+    order: index,
+    width: typeof column.width === 'number' && Number.isFinite(column.width) ? column.width : null,
+    format: column.format,
+    dateFormat: column.format === 'date' ? column.dateFormat?.trim() || null : null,
+  }));
+}
+
+function buildApiConfigPayload(): ViewApiConfig {
   return {
-    name: viewName.value.trim(),
+    url: apiConfig.value.url.trim(),
+    method: apiConfig.value.method,
+    headers: apiConfig.value.headers
+      .filter((header) => header.name.trim() !== '' || header.value.trim() !== '')
+      .map((header) => ({ name: header.name.trim(), value: header.value.trim() })),
+    pageParam: apiConfig.value.pageParam.trim(),
+    pageSizeParam: apiConfig.value.pageSizeParam.trim(),
+    listPath: apiConfig.value.listPath.trim(),
+    totalPath: apiConfig.value.totalPath?.trim() || null,
+    timeoutMs: apiConfig.value.timeoutMs,
+  };
+}
+
+function buildPayload(): ViewPayload {
+  const name = viewName.value.trim();
+  if (isApi.value) {
+    return {
+      name,
+      sourceType: 'api',
+      apiConfig: buildApiConfigPayload(),
+      columns: buildColumnsPayload(),
+      searchItems: searchItems.value.map((item) => {
+        const field = item.field.trim();
+        return {
+          field,
+          operator: item.operator,
+          control: item.control,
+          label: item.label?.trim() || field,
+          param: item.param?.trim() || field,
+        };
+      }),
+      pageSize: pageSize.value,
+    };
+  }
+  return {
+    name,
+    sourceType: sourceType.value,
     formId: formId.value as number,
-    columns: columns.value.map((column, index) => ({
-      field: column.field,
-      title: column.title.trim(),
-      visible: column.visible,
-      order: index,
-      width: typeof column.width === 'number' && Number.isFinite(column.width) ? column.width : null,
-      format: column.format,
-      dateFormat: column.format === 'date' ? column.dateFormat?.trim() || null : null,
-    })),
+    columns: buildColumnsPayload(),
     searchItems: searchItems.value.map((item) => ({
-      field: item.field,
+      field: item.field.trim(),
       operator: item.operator,
       control: item.control,
     })),
@@ -267,7 +428,24 @@ async function handleSave(): Promise<void> {
     errorMessage.value = '请输入视图名称';
     return;
   }
-  if (formId.value === null) {
+  if (isApi.value) {
+    if (!apiConfig.value.url.trim()) {
+      errorMessage.value = '请填写 API 地址';
+      return;
+    }
+    if (!apiConfig.value.listPath.trim()) {
+      errorMessage.value = '请填写列表 JSON Path';
+      return;
+    }
+    if (columns.value.some((column) => !column.field.trim())) {
+      errorMessage.value = '请填写列字段名';
+      return;
+    }
+    if (searchItems.value.some((item) => !item.field.trim())) {
+      errorMessage.value = '请填写搜索项字段';
+      return;
+    }
+  } else if (formId.value === null) {
     errorMessage.value = '请选择数据源表单';
     return;
   }
@@ -320,7 +498,7 @@ async function handleSave(): Promise<void> {
 
       <section class="designer-section">
         <h4 class="section-title">基本信息</h4>
-        <el-form label-width="88px" size="small" class="basic-form" @submit.prevent>
+        <el-form label-width="100px" size="small" class="basic-form" @submit.prevent>
           <el-form-item label="视图名称" required>
             <el-input
               v-model="viewName"
@@ -329,7 +507,21 @@ async function handleSave(): Promise<void> {
               data-testid="view-designer-name"
             />
           </el-form-item>
-          <el-form-item label="数据源" required>
+          <el-form-item label="数据源类型" required>
+            <el-select
+              v-model="sourceType"
+              data-testid="view-designer-source-type"
+              @change="handleSourceTypeChange"
+            >
+              <el-option
+                v-for="type in VIEW_SOURCE_TYPES"
+                :key="type"
+                :label="VIEW_SOURCE_LABELS[type]"
+                :value="type"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="!isApi" :label="sourceType === 'join' ? '主表单' : '数据源'" required>
             <el-select
               v-model="formId"
               placeholder="请选择数据源表单"
@@ -346,9 +538,77 @@ async function handleSave(): Promise<void> {
             </el-select>
           </el-form-item>
         </el-form>
+        <p v-if="sourceType === 'join'" class="section-hint" data-testid="join-hint">
+          组合多个表单：以主表单为数据主体，主表单的关联表单字段会自动 LEFT JOIN 被关联表单；被关联表单字段只读，可在下方列配置与搜索项中添加。
+        </p>
       </section>
 
-      <section class="designer-section">
+      <section v-if="isApi" class="designer-section" data-testid="designer-api-config">
+        <h4 class="section-title">自定义 API 配置</h4>
+        <el-form label-width="112px" size="small" class="basic-form" @submit.prevent>
+          <el-form-item label="API 地址" required>
+            <el-input
+              v-model="apiConfig.url"
+              placeholder="https://example.com/api/items"
+              maxlength="2048"
+              data-testid="api-url"
+            />
+          </el-form-item>
+          <el-form-item label="请求方法">
+            <el-select v-model="apiConfig.method" data-testid="api-method">
+              <el-option v-for="method in VIEW_API_METHODS" :key="method" :label="method" :value="method" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="页码参数名">
+            <el-input v-model="apiConfig.pageParam" placeholder="page" maxlength="64" data-testid="api-page-param" />
+          </el-form-item>
+          <el-form-item label="分页大小参数名">
+            <el-input
+              v-model="apiConfig.pageSizeParam"
+              placeholder="pageSize"
+              maxlength="64"
+              data-testid="api-page-size-param"
+            />
+          </el-form-item>
+          <el-form-item label="列表 JSON Path" required>
+            <el-input v-model="apiConfig.listPath" placeholder="data.list" maxlength="128" data-testid="api-list-path" />
+          </el-form-item>
+          <el-form-item label="总数 JSON Path">
+            <el-input
+              v-model="apiConfig.totalPath"
+              placeholder="data.total（留空取列表长度）"
+              maxlength="128"
+              data-testid="api-total-path"
+            />
+          </el-form-item>
+          <el-form-item label="超时(毫秒)">
+            <el-input-number
+              v-model="apiConfig.timeoutMs"
+              :min="100"
+              :max="30000"
+              :step="500"
+              :controls="false"
+              data-testid="api-timeout"
+            />
+          </el-form-item>
+        </el-form>
+        <div class="api-headers">
+          <div class="api-headers-head">
+            <span class="section-sub-title">请求头</span>
+            <el-button size="small" data-testid="api-header-add-btn" @click="addApiHeader">添加请求头</el-button>
+          </div>
+          <p v-if="apiConfig.headers.length === 0" class="section-hint">未配置请求头</p>
+          <div v-for="(header, index) in apiConfig.headers" :key="index" class="api-header-row">
+            <el-input v-model="header.name" size="small" placeholder="名称，如 X-Api-Key" data-testid="api-header-name" />
+            <el-input v-model="header.value" size="small" placeholder="值" data-testid="api-header-value" />
+            <el-button size="small" link type="danger" data-testid="api-header-remove-btn" @click="removeApiHeader(index)">
+              移除
+            </el-button>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="!isApi" class="designer-section">
         <h4 class="section-title">列配置</h4>
         <p v-if="!currentForm" class="section-hint">请先选择数据源表单，选择后可配置显示列。</p>
         <template v-else>
@@ -474,7 +734,116 @@ async function handleSave(): Promise<void> {
         </template>
       </section>
 
-      <section class="designer-section">
+      <section v-if="isApi" class="designer-section">
+        <h4 class="section-title">列配置</h4>
+        <el-table :data="columns" size="small" border data-testid="api-column-table">
+          <el-table-column label="顺序" width="112" align="center">
+            <template #default="{ $index }">
+              <div class="order-cell">
+                <span class="order-index">{{ $index + 1 }}</span>
+                <el-button
+                  size="small"
+                  link
+                  :disabled="$index === 0"
+                  data-testid="column-move-up"
+                  @click="moveColumn($index, -1)"
+                >
+                  ↑
+                </el-button>
+                <el-button
+                  size="small"
+                  link
+                  :disabled="$index === columns.length - 1"
+                  data-testid="column-move-down"
+                  @click="moveColumn($index, 1)"
+                >
+                  ↓
+                </el-button>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="字段名" min-width="150">
+            <template #default="{ row }">
+              <el-input v-model="row.field" size="small" placeholder="响应字段键，如 id" data-testid="api-column-field" />
+            </template>
+          </el-table-column>
+          <el-table-column label="列标题" width="150">
+            <template #default="{ row }">
+              <el-input v-model="row.title" size="small" placeholder="默认同字段名" data-testid="column-title" />
+            </template>
+          </el-table-column>
+          <el-table-column label="显示" width="70" align="center">
+            <template #default="{ row }">
+              <el-switch v-model="row.visible" size="small" data-testid="column-visible" />
+            </template>
+          </el-table-column>
+          <el-table-column label="宽度(px)" width="110">
+            <template #default="{ row }">
+              <el-input-number
+                v-model="row.width"
+                :min="1"
+                :max="2000"
+                :controls="false"
+                :value-on-clear="null"
+                size="small"
+                placeholder="自动"
+                data-testid="column-width"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column label="格式化" min-width="200">
+            <template #default="{ row }">
+              <div class="format-cell">
+                <el-select
+                  v-model="row.format"
+                  size="small"
+                  class="format-select"
+                  data-testid="column-format"
+                  @change="handleFormatChange(row)"
+                >
+                  <el-option
+                    v-for="format in API_COLUMN_FORMATS"
+                    :key="format"
+                    :label="FORMAT_LABELS[format]"
+                    :value="format"
+                  />
+                </el-select>
+                <el-input
+                  v-if="row.format === 'date'"
+                  v-model="row.dateFormat"
+                  size="small"
+                  class="date-format-input"
+                  placeholder="YYYY-MM-DD"
+                  maxlength="32"
+                  data-testid="column-date-format"
+                />
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="70" align="center">
+            <template #default="{ $index }">
+              <el-button size="small" link type="danger" data-testid="column-remove-btn" @click="removeColumn($index)">
+                移除
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="add-row">
+          <el-input
+            v-model="apiColumnField"
+            size="small"
+            placeholder="输入响应字段键，如 id / name"
+            class="add-field-select"
+            data-testid="api-column-add-field"
+            @keyup.enter="addApiColumn"
+          />
+          <el-button size="small" :disabled="!apiColumnField.trim()" data-testid="api-column-add-btn" @click="addApiColumn">
+            添加列
+          </el-button>
+        </div>
+      </section>
+
+      <section v-if="!isApi" class="designer-section">
         <h4 class="section-title">搜索项</h4>
         <p v-if="!currentForm" class="section-hint">请先选择数据源表单，选择后可配置顶部搜索项。</p>
         <template v-else>
@@ -488,7 +857,7 @@ async function handleSave(): Promise<void> {
                   @change="handleSearchFieldChange(row)"
                 >
                   <el-option
-                    v-for="field in currentForm.fields"
+                    v-for="field in addressableFields"
                     :key="field.name"
                     :label="field.label"
                     :value="field.name"
@@ -532,6 +901,62 @@ async function handleSave(): Promise<void> {
             <el-button size="small" data-testid="search-item-add-btn" @click="addSearchItem">添加搜索项</el-button>
           </div>
         </template>
+      </section>
+
+      <section v-if="isApi" class="designer-section">
+        <h4 class="section-title">搜索项</h4>
+        <p class="section-hint">搜索项字段键对上运行时筛选条件，并映射为转发给自定义 API 的查询参数名（缺省同字段键）。</p>
+        <el-table :data="searchItems" size="small" border data-testid="designer-search-table">
+          <el-table-column label="字段键" min-width="120">
+            <template #default="{ row }">
+              <el-input v-model="row.field" size="small" placeholder="如 keyword" data-testid="api-search-field" />
+            </template>
+          </el-table-column>
+          <el-table-column label="显示名称" width="130">
+            <template #default="{ row }">
+              <el-input v-model="row.label" size="small" placeholder="缺省同字段键" data-testid="api-search-label" />
+            </template>
+          </el-table-column>
+          <el-table-column label="查询参数名" width="130">
+            <template #default="{ row }">
+              <el-input v-model="row.param" size="small" placeholder="缺省同字段键" data-testid="api-search-param" />
+            </template>
+          </el-table-column>
+          <el-table-column label="运算符" width="140">
+            <template #default="{ row }">
+              <el-select v-model="row.operator" size="small" data-testid="search-item-operator">
+                <el-option
+                  v-for="operator in VIEW_FILTER_OPERATORS"
+                  :key="operator"
+                  :label="OPERATOR_LABELS[operator]"
+                  :value="operator"
+                />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="控件" width="150">
+            <template #default="{ row }">
+              <el-select v-model="row.control" size="small" data-testid="search-item-control">
+                <el-option
+                  v-for="control in API_SEARCH_CONTROLS"
+                  :key="control"
+                  :label="CONTROL_LABELS[control]"
+                  :value="control"
+                />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="70" align="center">
+            <template #default="{ $index }">
+              <el-button size="small" link type="danger" data-testid="search-item-remove-btn" @click="removeSearchItem($index)">
+                移除
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="add-row">
+          <el-button size="small" data-testid="search-item-add-btn" @click="addSearchItem">添加搜索项</el-button>
+        </div>
       </section>
     </template>
   </div>
@@ -591,6 +1016,30 @@ async function handleSave(): Promise<void> {
   margin: 0;
   font-size: 12px;
   color: #64748b;
+}
+
+.section-sub-title {
+  font-size: 12px;
+  color: #334155;
+}
+
+.api-headers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.api-headers-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.api-header-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .basic-form {

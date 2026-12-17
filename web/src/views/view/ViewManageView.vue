@@ -91,6 +91,17 @@ async function handleDelete(view: ViewItem): Promise<void> {
 function visibleColumnCount(view: ViewItem): number {
   return view.columns.filter((column) => column.visible).length;
 }
+
+function sourceLabel(view: ViewItem): string {
+  if (view.sourceType === 'api') {
+    return '自定义 API';
+  }
+  const formLabel = view.formName || `#${view.formId}`;
+  if (view.sourceType === 'join') {
+    return `组合：${formLabel}`;
+  }
+  return formLabel;
+}
 </script>
 
 <template>
@@ -135,9 +146,9 @@ function visibleColumnCount(view: ViewItem): number {
       >
         <el-table-column prop="id" label="ID" width="64" align="center" />
         <el-table-column prop="name" label="视图名称" min-width="140" show-overflow-tooltip />
-        <el-table-column label="数据源表单" min-width="140" show-overflow-tooltip>
+        <el-table-column label="数据源" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">
-            <span>{{ row.formName || `#${row.formId}` }}</span>
+            <span>{{ sourceLabel(row) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="显示列数" width="90" align="center">

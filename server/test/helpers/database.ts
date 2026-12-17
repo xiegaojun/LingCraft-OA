@@ -15,6 +15,8 @@ const connectionOptions = {
   port: Number(process.env.MYSQL_PORT || 3306),
   user: process.env.MYSQL_USER || 'root',
   password: process.env.MYSQL_PASSWORD || '123456',
+  // MySQL 8+/9 caching_sha2_password：非 TLS 连接需显式允许获取服务端公钥
+  allowPublicKeyRetrieval: true,
 };
 
 function assertTestDatabase(name: string): void {

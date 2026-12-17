@@ -57,8 +57,13 @@ const fieldMap = computed<Record<string, FormField>>(() => {
   for (const field of form.value?.fields ?? []) {
     map[field.name] = field;
   }
+  for (const field of view.value?.joinedFields ?? []) {
+    map[field.name] = field;
+  }
   return map;
 });
+
+const isApi = computed(() => view.value?.sourceType === 'api');
 
 const searchItems = computed<ViewSearchItem[]>(() => view.value?.searchItems ?? []);
 
@@ -69,9 +74,10 @@ const visibleColumns = computed<ViewColumn[]>(() => {
   return view.value.columns.filter((column) => column.visible).sort((a, b) => a.order - b.order);
 });
 
-const canAdd = computed(() => auth.hasButton(`menu:${props.menu.id}:add`));
-const canEdit = computed(() => auth.hasButton(`menu:${props.menu.id}:edit`));
-const canDelete = computed(() => auth.hasButton(`menu:${props.menu.id}:delete`));
+// 自定义 API 数据源无表单主体：不提供新增/编辑/删除等表单行操作
+const canAdd = computed(() => !isApi.value && Boolean(form.value) && auth.hasButton(`menu:${props.menu.id}:add`));
+const canEdit = computed(() => !isApi.value && Boolean(form.value) && auth.hasButton(`menu:${props.menu.id}:edit`));
+const canDelete = computed(() => !isApi.value && Boolean(form.value) && auth.hasButton(`menu:${props.menu.id}:delete`));
 const hasRowActions = computed(() => canEdit.value || canDelete.value);
 
 function fieldOf(name: string): FormField | undefined {
@@ -87,14 +93,24 @@ function columnTitle(column: ViewColumn): string {
 }
 
 function searchItemLabel(item: ViewSearchItem): string {
+  const base = isApi.value ? item.label || item.field : fieldLabel(item.field);
   if (item.operator === 'eq') {
-    return fieldLabel(item.field);
+    return base;
   }
-  return `${fieldLabel(item.field)}（${OPERATOR_LABELS[item.operator]}）`;
+  return `${base}（${OPERATOR_LABELS[item.operator]}）`;
 }
 
 function formatCell(column: ViewColumn, record: FormRecordItem): string {
   return formatViewCell(column, fieldOf(column.field), record);
+}
+
+/** 行 key：表单记录用 id；自定义 API 行可能没有 id，退化为当前页内下标 */
+function rowKeyOf(row: FormRecordItem): string | number {
+  const id = row.id;
+  if (typeof id === 'number' || typeof id === 'string') {
+    return id;
+  }
+  return records.value.indexOf(row);
 }
 
 function resetSearchValues(): void {
@@ -193,7 +209,7 @@ async function load(): Promise<void> {
       throw new Error('该菜单未绑定目标视图');
     }
     const loadedView = await fetchView(viewId.value);
-    const loadedForm = await fetchForm(loadedView.formId);
+    const loadedForm = loadedView.formId !== null ? await fetchForm(loadedView.formId) : null;
     view.value = loadedView;
     form.value = loadedForm;
     page.value = 1;
@@ -233,7 +249,7 @@ function handlePageSizeChange(nextSize: number): void {
 }
 
 function openCreate(): void {
-  if (!view.value || !form.value) {
+  if (!view.value || !form.value || view.value.formId === null) {
     return;
   }
   desktop.openFormRuntime(view.value.formId, form.value.name, {
@@ -243,7 +259,7 @@ function openCreate(): void {
 }
 
 function openEdit(record: FormRecordItem): void {
-  if (!view.value || !form.value) {
+  if (!view.value || !form.value || view.value.formId === null) {
     return;
   }
   desktop.openFormRuntime(view.value.formId, form.value.name, {
@@ -253,7 +269,7 @@ function openEdit(record: FormRecordItem): void {
 }
 
 async function handleDelete(record: FormRecordItem): Promise<void> {
-  if (!view.value) {
+  if (!view.value || view.value.formId === null) {
     return;
   }
   try {
@@ -302,13 +318,18 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="view-runtime" data-testid="view-runtime-view" :data-view-id="viewId ?? ''">
+  <div
+    class="view-runtime"
+    data-testid="view-runtime-view"
+    :data-view-id="viewId ?? ''"
+    :data-source-type="view?.sourceType ?? ''"
+  >
     <div v-if="loading" class="runtime-loading" data-testid="view-runtime-loading">加载中…</div>
     <div v-else-if="loadError" class="runtime-load-error" data-testid="view-runtime-load-error">
       <p>{{ loadError }}</p>
       <el-button size="small" type="primary" @click="load">重新加载</el-button>
     </div>
-    <template v-else-if="view && form">
+    <template v-else-if="view && (form || isApi)">
       <header class="runtime-header">
         <strong class="runtime-view-name" data-testid="view-runtime-name">{{ view.name }}</strong>
         <el-button v-if="canAdd" type="primary" size="small" data-testid="view-add-btn" @click="openCreate">
@@ -456,7 +477,7 @@ onUnmounted(() => {
       <el-table
         v-loading="dataLoading"
         :data="records"
-        row-key="id"
+        :row-key="rowKeyOf"
         size="small"
         border
         :empty-text="dataLoading ? '加载中…' : '暂无数据'"
