@@ -14,6 +14,7 @@ import { formatDate, formatDateTime } from '../lib/time.ts';
 import { deriveRecordTitle } from '../lib/record-title.ts';
 import { FormDef } from '../model/FormDef.ts';
 import { FormService, type FormItem } from './FormService.ts';
+import { SerialService } from './SerialService.ts';
 
 export interface FormRecordItem {
   id: number;
@@ -153,6 +154,9 @@ export class FormRecordService {
   @Inject()
   private readonly SysDept: typeof SysDept;
 
+  @Inject()
+  private readonly serialService: SerialService;
+
   /** 业务记录分页列表（排除软删），按创建时间倒序（同时间按 id 倒序） */
   async listRecords(rawFormId: unknown, query: { page?: unknown; pageSize?: unknown }): Promise<FormRecordPage> {
     const form = await this.formService.getActiveForm(rawFormId);
@@ -207,6 +211,19 @@ export class FormRecordService {
       fieldValues.push(value);
     }
     await this.assertBusinessReferences(meta.fields, fieldValues, null);
+
+    // 流水号：全部非流水字段校验通过后，由后端按「前缀 + 日期 + 当日补零序号」生成
+    for (let index = 0; index < meta.fields.length; index += 1) {
+      const field = meta.fields[index];
+      if (field.hidden || field.type !== 'serial') {
+        continue;
+      }
+      fieldValues[index] = await this.serialService.generateSerial(
+        Number(meta.id),
+        field.name,
+        field.serialPrefix ?? '',
+      );
+    }
 
     const params = meta.fields.map((field, index) => toDbParam(field, fieldValues[index]));
 

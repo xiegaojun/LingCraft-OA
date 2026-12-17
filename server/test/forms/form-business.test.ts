@@ -599,4 +599,126 @@ describe('表单业务组件：设计器元数据与建表（Seam A）', () => {
       expect(keepStale.body.data).toMatchObject({ title: '合同一再次修改', customer: keep.id, customerTitle: null });
     });
   });
+
+  describe('流水号', () => {
+    function todayCompact(): string {
+      const now = new Date();
+      return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+    }
+
+    test('新增记录时后端生成「前缀 + 日期 + 当日补零序号」；前缀可配置、可为空；入参忽略且更新不可修改', async () => {
+      const today = todayCompact();
+      const form = await createFormOk({
+        name: '报销单',
+        fields: [
+          { name: 'title', label: '标题', type: 'input', required: true },
+          { name: 'serial_no', label: '单据编号', type: 'serial', serialPrefix: 'BX' },
+        ],
+      });
+
+      const first = await createRecord(form.id, { title: '报销一' });
+      expect(first.status, JSON.stringify(first.body)).toBe(200);
+      expect(first.body.data).toMatchObject({ title: '报销一', serial_no: `BX${today}0001` });
+      const second = await createRecord(form.id, { title: '报销二' });
+      expect(second.body.data).toMatchObject({ serial_no: `BX${today}0002` });
+
+      // 客户端传入的流水号被忽略，仍由后端生成并递增
+      const third = await createRecord(form.id, { title: '报销三', serial_no: 'HACK' });
+      expect(third.status).toBe(200);
+      const thirdRecord = third.body.data as RecordBody;
+      expect(thirdRecord.serial_no).toBe(`BX${today}0003`);
+
+      // 更新不能修改流水号（忽略提交值），其它字段正常更新
+      const updated = await updateRecord(form.id, thirdRecord.id, { title: '报销三改', serial_no: 'CHANGED' });
+      expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+      expect(updated.body.data).toMatchObject({ title: '报销三改', serial_no: `BX${today}0003` });
+      const detail = await getRecord(form.id, thirdRecord.id);
+      expect(detail.body.data).toMatchObject({ serial_no: `BX${today}0003` });
+
+      // 未配置前缀：仅日期 + 序号
+      const noPrefix = await createFormOk({
+        name: '合同',
+        fields: [
+          { name: 'title', label: '标题', type: 'input' },
+          { name: 'no', label: '合同编号', type: 'serial' },
+        ],
+      });
+      const plain = await createRecord(noPrefix.id, { title: '合同一' });
+      expect(plain.body.data).toMatchObject({ no: `${today}0001` });
+
+      // 不同表单各自独立计数（包含同前缀的情况）；中文前缀正常
+      const another = await createFormOk({
+        name: '报销单二',
+        fields: [
+          { name: 'title', label: '标题', type: 'input' },
+          { name: 'serial_no', label: '单据编号', type: 'serial', serialPrefix: 'BX' },
+        ],
+      });
+      const anotherFirst = await createRecord(another.id, { title: '另一表单' });
+      expect(anotherFirst.body.data).toMatchObject({ serial_no: `BX${today}0001` });
+      const chinese = await createFormOk({
+        name: '中文前缀单',
+        fields: [
+          { name: 'title', label: '标题', type: 'input' },
+          { name: 'serial_no', label: '编号', type: 'serial', serialPrefix: '报销-' },
+        ],
+      });
+      const chineseFirst = await createRecord(chinese.id, { title: '中文前缀' });
+      expect(chineseFirst.body.data).toMatchObject({ serial_no: `报销-${today}0001` });
+
+      // 序号计数器持久化在元数据表 serial_counter（表结构含 form_id/field_name/counter_date/current_value）
+      const counterColumns = await queryRows<{ column_name: string }>(
+        `SELECT COLUMN_NAME AS column_name FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'serial_counter'`,
+      );
+      expect(counterColumns.map((row) => row.column_name.toLowerCase())).toEqual(
+        expect.arrayContaining(['form_id', 'field_name', 'counter_date', 'current_value']),
+      );
+      const counters = await queryRows<{ current_value: number }>(
+        'SELECT current_value FROM serial_counter WHERE form_id = ? AND field_name = ?',
+        [form.id, 'serial_no'],
+      );
+      expect(counters).toHaveLength(1);
+      expect(Number(counters[0].current_value)).toBe(3);
+    });
+
+    test('并发新增：并行创建的流水号唯一且当日序号连续；删除记录不回收序号', async () => {
+      const today = todayCompact();
+      const form = await createFormOk({
+        name: '并发单据',
+        fields: [
+          { name: 'title', label: '标题', type: 'input' },
+          { name: 'serial_no', label: '单据编号', type: 'serial', serialPrefix: 'PB' },
+        ],
+      });
+
+      const parallelCount = 12;
+      const responses = await Promise.all(
+        Array.from({ length: parallelCount }, (_, index) => createRecord(form.id, { title: `并行${index + 1}` })),
+      );
+      const serials: string[] = [];
+      for (const res of responses) {
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        serials.push(String((res.body.data as RecordBody).serial_no));
+      }
+      expect(new Set(serials).size).toBe(parallelCount);
+      const expected = Array.from({ length: parallelCount }, (_, index) => `PB${today}${String(index + 1).padStart(4, '0')}`);
+      expect([...serials].sort()).toEqual([...expected].sort());
+
+      // 软删一条记录后继续新增：序号继续递增，不复用已删除的编号
+      const removedId = (responses[0].body.data as RecordBody).id;
+      const removed = await withAuth(app.httpRequest().delete(`/api/forms/${form.id}/records/${removedId}`));
+      expect(removed.status).toBe(200);
+      const next = await createRecord(form.id, { title: '删除后新增' });
+      expect(next.status).toBe(200);
+      expect(next.body.data).toMatchObject({ serial_no: `PB${today}${String(parallelCount + 1).padStart(4, '0')}` });
+
+      const list = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records?pageSize=100`));
+      const page = list.body.data as RecordPageBody;
+      expect(page.total).toBe(parallelCount);
+      const listedSerials = page.list.map((record) => String(record.serial_no));
+      expect(new Set(listedSerials).size).toBe(parallelCount);
+      expect(listedSerials).toContain(`PB${today}${String(parallelCount + 1).padStart(4, '0')}`);
+    });
+  });
 });

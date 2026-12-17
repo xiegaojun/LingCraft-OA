@@ -26,8 +26,12 @@ export function formatDateTime(value: unknown): string | null {
   return text;
 }
 
-export function formatDate(value: unknown): string | null {
-  if (value === null || value === undefined) {
+/** 紧凑日期 `YYYYMMDD`（本地时区，流水号日期段使用） */
+export function formatCompactDate(value: Date): string {
+  return `${value.getFullYear()}${pad(value.getMonth() + 1)}${pad(value.getDate())}`;
+}
+
+export function formatDate(value: unknown): string | null {  if (value === null || value === undefined) {
     return null;
   }
   if (value instanceof Date) {
