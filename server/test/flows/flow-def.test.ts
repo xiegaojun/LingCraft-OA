@@ -1,0 +1,625 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import type { MockApplication } from '@eggjs/mock';
+import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
+import { closeTestApp, createTestApp, executeSql, queryRows, resetRbacFixtures } from '../helpers/database.ts';
+
+interface FlowNodeBody {
+  id: string;
+  type: string;
+  name: string;
+  x: number;
+  y: number;
+  approver?: { type: string; userIds?: number[] };
+}
+
+interface FlowEdgeBody {
+  id: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+}
+
+interface FlowItemBody {
+  id: number;
+  name: string;
+  formId: number;
+  formName: string | null;
+  definition: { version: number; nodes: FlowNodeBody[]; edges: FlowEdgeBody[] };
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+interface MenuItemBody {
+  id: number;
+  code: string | null;
+  name: string;
+}
+
+interface RoleItemBody {
+  id: number;
+  name: string;
+}
+
+interface UserItemBody {
+  id: number;
+  username: string;
+}
+
+const METADATA_TABLES = new Set([
+  'sys_user',
+  'sys_dept',
+  'sys_menu',
+  'sys_button',
+  'sys_role',
+  'sys_user_role',
+  'sys_role_menu',
+  'sys_role_button',
+  'form_def',
+  'view_def',
+  'serial_counter',
+  'flow_def',
+  'flow_instance',
+  'flow_task',
+  'flow_approval_record',
+]);
+
+const FORM_PAYLOAD = {
+  name: '请假单',
+  fields: [
+    { name: 'reason', label: '请假事由', type: 'input', required: true },
+    { name: 'days', label: '天数', type: 'number' },
+  ],
+};
+
+/** 合法的线性流程：开始 → 审批（指定成员）→ 结束 */
+function linearDefinition(approverUserIds: number[], overrides: { name?: string } = {}) {
+  return {
+    version: 1,
+    nodes: [
+      { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+      {
+        id: 'approve_1',
+        type: 'approval',
+        name: overrides.name ?? '部门审批',
+        x: 320,
+        y: 160,
+        approver: { type: 'users', userIds: approverUserIds },
+      },
+      { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
+    ],
+    edges: [
+      { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+    ],
+  };
+}
+
+describe('流程定义 CRUD 与保存校验（Seam A）', () => {
+  let app: MockApplication;
+  let adminToken: string;
+  let approverId: number;
+
+  beforeAll(async () => {
+    app = await createTestApp();
+    adminToken = (await loginAsAdmin(app)).token;
+  });
+
+  afterAll(async () => {
+    await closeTestApp(app);
+  });
+
+  beforeEach(async () => {
+    await resetRbacFixtures();
+    const tables = await queryRows<Record<string, string>>('SHOW TABLES');
+    for (const row of tables) {
+      const name = String(Object.values(row)[0]);
+      if (!METADATA_TABLES.has(name)) {
+        await executeSql(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
+      }
+    }
+    await executeSql('DELETE FROM form_def');
+    await executeSql('DELETE FROM flow_def');
+    await executeSql('DELETE FROM flow_instance');
+    await executeSql('DELETE FROM flow_task');
+    await executeSql('DELETE FROM flow_approval_record');
+    approverId = await createUser('approver', []);
+  });
+
+  function withAuth<T extends { set(field: string, value: string): T }>(request: T, token = adminToken): T {
+    return request.set('Authorization', `Bearer ${token}`);
+  }
+
+  async function createForm(name = FORM_PAYLOAD.name): Promise<{ id: number; name: string }> {
+    const res = await withAuth(app.httpRequest().post('/api/forms')).send({ ...FORM_PAYLOAD, name });
+    expect(res.status).toBe(200);
+    return res.body.data as { id: number; name: string };
+  }
+
+  async function createUser(username: string, roleIds: number[]): Promise<number> {
+    const res = await withAuth(app.httpRequest().post('/api/users')).send({
+      username,
+      name: username,
+      password: `${username}-pass`,
+      roleIds,
+    });
+    expect(res.status).toBe(200);
+    return (res.body.data as UserItemBody).id;
+  }
+
+  async function grantMenusToNewUser(username: string, menuCodes: string[]): Promise<string> {
+    const menusRes = await withAuth(app.httpRequest().get('/api/menus'));
+    const menus = menusRes.body.data as MenuItemBody[];
+    const menuIds = menuCodes.map((code) => {
+      const menu = menus.find((item) => item.code === code);
+      if (!menu) throw new Error(`builtin menu not found: ${code}`);
+      return menu.id;
+    });
+    const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({ name: `${username}-role`, menuIds });
+    expect(roleRes.status).toBe(200);
+    const role = roleRes.body.data as RoleItemBody;
+    await createUser(username, [role.id]);
+    return (await loginAs(app, username, `${username}-pass`)).token;
+  }
+
+  function createFlow(payload: Record<string, unknown>, token = adminToken) {
+    return withAuth(app.httpRequest().post('/api/flows'), token).send(payload);
+  }
+
+  test('流程定义增删改查：绑定表单、列表搜索、详情、更新、软删', async () => {
+    const form = await createForm();
+    const created = await createFlow({ name: '请假审批', formId: form.id, definition: linearDefinition([approverId, approverId]) });
+    expect(created.status).toBe(200);
+    const flow = created.body.data as FlowItemBody;
+    expect(flow).toMatchObject({ name: '请假审批', formId: form.id, formName: '请假单' });
+    expect(flow.definition.version).toBe(1);
+    expect(flow.definition.nodes.map((node) => [node.id, node.type, node.name])).toEqual([
+      ['start', 'start', '开始'],
+      ['approve_1', 'approval', '部门审批'],
+      ['end', 'end', '结束'],
+    ]);
+    // 审批人去重
+    expect(flow.definition.nodes[1].approver).toEqual({ type: 'users', userIds: [approverId] });
+    expect(flow.definition.edges).toEqual([
+      { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+    ]);
+
+    // 省略坐标时默认 0；未知节点属性被忽略
+    const minimal = await createFlow({
+      name: '最简流程',
+      formId: form.id,
+      definition: {
+        nodes: [
+          { id: 's', type: 'start', name: '开始', extra: 'ignored' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] }, foo: 1 },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+    });
+    expect(minimal.status).toBe(200);
+    const minimalFlow = minimal.body.data as FlowItemBody;
+    expect(minimalFlow.definition.nodes.map((node) => [node.id, node.x, node.y])).toEqual([
+      ['s', 0, 0],
+      ['a', 0, 0],
+      ['e', 0, 0],
+    ]);
+    expect((minimalFlow.definition.nodes[0] as Record<string, unknown>).extra).toBeUndefined();
+    expect((minimalFlow.definition.nodes[1] as Record<string, unknown>).foo).toBeUndefined();
+
+    // 列表 + 关键字搜索
+    const listRes = await withAuth(app.httpRequest().get('/api/flows'));
+    expect(listRes.status).toBe(200);
+    expect((listRes.body.data as FlowItemBody[]).map((item) => item.name)).toEqual(['请假审批', '最简流程']);
+    const searchRes = await withAuth(app.httpRequest().get('/api/flows?keyword=请假'));
+    expect((searchRes.body.data as FlowItemBody[]).map((item) => item.name)).toEqual(['请假审批']);
+
+    // 详情
+    const detailRes = await withAuth(app.httpRequest().get(`/api/flows/${flow.id}`));
+    expect(detailRes.status).toBe(200);
+    expect((detailRes.body.data as FlowItemBody).name).toBe('请假审批');
+
+    // 更新：名称、绑定表单与定义均可改
+    const otherForm = await createForm('报销单');
+    const updatedDef = linearDefinition([approverId], { name: '总监审批' });
+    const updateRes = await withAuth(app.httpRequest().put(`/api/flows/${flow.id}`)).send({
+      name: '请假审批（改）',
+      formId: otherForm.id,
+      definition: updatedDef,
+    });
+    expect(updateRes.status).toBe(200);
+    const updated = updateRes.body.data as FlowItemBody;
+    expect(updated).toMatchObject({ name: '请假审批（改）', formId: otherForm.id, formName: '报销单' });
+    expect(updated.definition.nodes[1].name).toBe('总监审批');
+
+    // 删除（软删）：列表不再返回，详情 404，重复删除 404
+    const delRes = await withAuth(app.httpRequest().delete(`/api/flows/${flow.id}`));
+    expect(delRes.status).toBe(200);
+    const afterList = await withAuth(app.httpRequest().get('/api/flows'));
+    expect((afterList.body.data as FlowItemBody[]).map((item) => item.id)).toEqual([minimalFlow.id]);
+    const gone = await withAuth(app.httpRequest().get(`/api/flows/${flow.id}`));
+    expect(gone.status).toBe(404);
+    const delAgain = await withAuth(app.httpRequest().delete(`/api/flows/${flow.id}`));
+    expect(delAgain.status).toBe(404);
+  });
+
+  test('设计器候选项：只返回未删除表单', async () => {
+    const form = await createForm('表单甲');
+    const deletedForm = await createForm('表单乙');
+    await withAuth(app.httpRequest().delete(`/api/forms/${deletedForm.id}`));
+    const res = await withAuth(app.httpRequest().get('/api/flows/options'));
+    expect(res.status).toBe(200);
+    expect(res.body.data.forms).toEqual([{ id: form.id, name: '表单甲' }]);
+  });
+
+  test('保存校验：名称、绑定表单与节点/连线结构', async () => {
+    const form = await createForm();
+
+    const noName = await createFlow({ formId: form.id, definition: linearDefinition([approverId]) });
+    expect(noName.status).toBe(400);
+    expect(noName.body.message).toContain('请输入流程名称');
+
+    const noForm = await createFlow({ name: '流程', definition: linearDefinition([approverId]) });
+    expect(noForm.status).toBe(400);
+    expect(noForm.body.message).toContain('请选择绑定表单');
+
+    const missingForm = await createFlow({ name: '流程', formId: 999999, definition: linearDefinition([approverId]) });
+    expect(missingForm.status).toBe(400);
+    expect(missingForm.body.message).toContain('绑定表单不存在');
+
+    const deletedForm = await createForm('已删表单');
+    await withAuth(app.httpRequest().delete(`/api/forms/${deletedForm.id}`));
+    const useDeletedForm = await createFlow({ name: '流程', formId: deletedForm.id, definition: linearDefinition([approverId]) });
+    expect(useDeletedForm.status).toBe(400);
+    expect(useDeletedForm.body.message).toContain('绑定表单不存在');
+
+    const noDefinition = await createFlow({ name: '流程', formId: form.id });
+    expect(noDefinition.status).toBe(400);
+    expect(noDefinition.body.message).toContain('流程定义格式错误');
+
+    const badNodes = await createFlow({ name: '流程', formId: form.id, definition: { version: 1, nodes: 'x', edges: [] } });
+    expect(badNodes.status).toBe(400);
+    expect(badNodes.body.message).toContain('流程定义格式错误');
+
+    async function expectInvalid(definition: unknown, message: string): Promise<void> {
+      const res = await createFlow({ name: '流程', formId: form.id, definition });
+      expect(res.status, `expected 400 for: ${message}`).toBe(400);
+      expect(res.body.message).toContain(message);
+    }
+
+    // 不得缺少开始/结束节点，且各只能有一个
+    await expectInvalid({ nodes: [], edges: [] }, '流程必须有且仅有一个开始节点');
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's1', type: 'start', name: '开始' },
+          { id: 's2', type: 'start', name: '开始2' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'e1', sourceNodeId: 's1', targetNodeId: 'a' },
+          { id: 'e2', sourceNodeId: 's2', targetNodeId: 'a' },
+          { id: 'e3', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '流程必须有且仅有一个开始节点',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'e1', type: 'end', name: '结束1' },
+          { id: 'e2', type: 'end', name: '结束2' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e1' },
+        ],
+      },
+      '流程必须有且仅有一个结束节点',
+    );
+
+    // 节点字段校验
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'gateway', name: '网关' },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '节点类型不合法',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '缺少名称',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 's', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'e', targetNodeId: 's' },
+        ],
+      },
+      '节点 ID 重复',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] }, x: 'left' },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '坐标不合法',
+    );
+
+    // 至少一个审批节点
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [{ id: 'l1', sourceNodeId: 's', targetNodeId: 'e' }],
+      },
+      '流程至少需要一个审批节点',
+    );
+
+    // 审批节点配置
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批' },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '缺少审批人配置',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '审批人不能为空',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'role', roleIds: [1] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '暂不支持',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [999999] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '审批人不存在或已停用',
+    );
+
+    // 连线校验
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'ghost' },
+        ],
+      },
+      '连线「l2」的终点节点不存在',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'a' },
+          { id: 'l3', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '连线不能连接节点自身',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l3', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '存在重复连线',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l3', sourceNodeId: 'e', targetNodeId: 'a' },
+        ],
+      },
+      '结束节点不能有出线',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l3', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '存在重复连线',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 's', targetNodeId: 'e' },
+          { id: 'l3', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '开始节点必须有且仅有一条出线',
+    );
+
+    // 出线数量：审批节点必须有且仅有一条出线
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a1', type: 'approval', name: '审批1', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a2', type: 'approval', name: '审批2', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a1' },
+          { id: 'l2', sourceNodeId: 'a1', targetNodeId: 'e' },
+          { id: 'l3', sourceNodeId: 'a1', targetNodeId: 'a2' },
+          { id: 'l4', sourceNodeId: 'a2', targetNodeId: 'e' },
+        ],
+      },
+      '审批节点「审批1」必须有且仅有一条出线',
+    );
+    // 不可达节点（孤立节点）
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'orphan', type: 'approval', name: '孤立审批', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l3', sourceNodeId: 'orphan', targetNodeId: 'e' },
+        ],
+      },
+      '存在从开始节点不可达的节点：孤立审批',
+    );
+
+    // 环路：开始 → 审批1 → 审批2 → 审批1（结束不可达）
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a1', type: 'approval', name: '审批1', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'a2', type: 'approval', name: '审批2', approver: { type: 'users', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a1' },
+          { id: 'l2', sourceNodeId: 'a1', targetNodeId: 'a2' },
+          { id: 'l3', sourceNodeId: 'a2', targetNodeId: 'a1' },
+        ],
+      },
+      '存在从开始节点不可达的节点：结束',
+    );
+  });
+
+  test('权限：流程设计接口需 flow-design 菜单权限，缺失返回 403', async () => {
+    const form = await createForm();
+    const noPermToken = await grantMenusToNewUser('noperm', []);
+
+    const listDenied = await withAuth(app.httpRequest().get('/api/flows'), noPermToken);
+    expect(listDenied.status).toBe(403);
+    expect(listDenied.body.message).toContain('流程设计');
+    expect((await withAuth(app.httpRequest().get('/api/flows/options'), noPermToken)).status).toBe(403);
+    expect((await withAuth(app.httpRequest().get('/api/flows/1'), noPermToken)).status).toBe(403);
+    const createDenied = await createFlow(
+      { name: '请假审批', formId: form.id, definition: linearDefinition([approverId]) },
+      noPermToken,
+    );
+    expect(createDenied.status).toBe(403);
+    expect((await withAuth(app.httpRequest().put('/api/flows/1'), noPermToken).send({ name: 'x' })).status).toBe(403);
+    expect((await withAuth(app.httpRequest().delete('/api/flows/1'), noPermToken)).status).toBe(403);
+
+    const designerToken = await grantMenusToNewUser('designer', ['flow-design']);
+    expect((await withAuth(app.httpRequest().get('/api/flows'), designerToken)).status).toBe(200);
+    const createdByDesigner = await createFlow(
+      { name: '设计师流程', formId: form.id, definition: linearDefinition([approverId]) },
+      designerToken,
+    );
+    expect(createdByDesigner.status).toBe(200);
+  });
+});
