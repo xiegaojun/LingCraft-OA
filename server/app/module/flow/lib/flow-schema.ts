@@ -6,8 +6,8 @@ import { ApiError } from '../../../lib/api_response.ts';
  * - 节点类型：start（开始）/ approval（审批）/ end（结束），每种各一个；#13 为线性流转
  *   （开始与审批节点各有且仅有一条出线），后续票在此基础上扩展条件分支（多条出线 + 条件）、
  *   退回线（边上的 return 类型）、抄送节点、或签/会签等；
- * - 审批人配置为可辨识联合类型（ApproverConfig），#13 仅开放「指定成员」（type: 'users'），
- *   其余类型（角色 / 部门负责人 / 发起人自选）为后续票预留。
+ * - 审批人配置为可辨识联合类型（ApproverConfig）：指定成员 users / 指定角色 role /
+ *   发起人部门负责人 deptLeader / 发起人自选 initiatorSelect（后三者在提交时解析为具体用户）。
  */
 export const FLOW_NODE_TYPES = ['start', 'approval', 'end'] as const;
 export type FlowNodeType = (typeof FLOW_NODE_TYPES)[number];
@@ -15,7 +15,7 @@ export type FlowNodeType = (typeof FLOW_NODE_TYPES)[number];
 export const APPROVER_TYPES = ['users', 'role', 'deptLeader', 'initiatorSelect'] as const;
 export type ApproverType = (typeof APPROVER_TYPES)[number];
 
-/** 审批人配置（可辨识联合；#13 仅实现 users，其余为 #14 预留） */
+/** 审批人配置（可辨识联合：指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选） */
 export type ApproverConfig =
   | { type: 'users'; userIds: number[] }
   | { type: 'role'; roleIds: number[] }
@@ -77,15 +77,15 @@ function parseNodeIdText(raw: unknown, label: string): string {
   return text;
 }
 
-function positiveIntList(raw: unknown, nodeName: string): number[] {
+function positiveIntList(raw: unknown, nodeName: string, label: string): number[] {
   if (!Array.isArray(raw) || raw.length === 0) {
-    throw new ApiError(400, `审批节点「${nodeName}」的审批人不能为空`);
+    throw new ApiError(400, `审批节点「${nodeName}」的${label}不能为空`);
   }
   const ids: number[] = [];
   for (const item of raw) {
     const id = typeof item === 'number' ? item : Number(item);
     if (typeof item !== 'number' || !Number.isInteger(id) || id <= 0) {
-      throw new ApiError(400, `审批节点「${nodeName}」的审批人 ID 不合法：${String(item)}`);
+      throw new ApiError(400, `审批节点「${nodeName}」的${label} ID 不合法：${String(item)}`);
     }
     if (!ids.includes(id)) {
       ids.push(id);
@@ -94,18 +94,24 @@ function positiveIntList(raw: unknown, nodeName: string): number[] {
   return ids;
 }
 
+/** 审批人配置规范化：指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选 */
 function normalizeApprover(raw: unknown, nodeName: string): ApproverConfig {
   if (!isPlainObject(raw)) {
     throw new ApiError(400, `审批节点「${nodeName}」缺少审批人配置`);
   }
   const type = raw.type;
-  if (type !== 'users') {
-    throw new ApiError(
-      400,
-      `审批节点「${nodeName}」的审批人类型「${String(type)}」暂不支持，当前仅支持指定成员`,
-    );
+  switch (type) {
+    case 'users':
+      return { type: 'users', userIds: positiveIntList(raw.userIds, nodeName, '审批人') };
+    case 'role':
+      return { type: 'role', roleIds: positiveIntList(raw.roleIds, nodeName, '审批角色') };
+    case 'deptLeader':
+      return { type: 'deptLeader' };
+    case 'initiatorSelect':
+      return { type: 'initiatorSelect' };
+    default:
+      throw new ApiError(400, `审批节点「${nodeName}」的审批人类型不合法：${String(type)}`);
   }
-  return { type: 'users', userIds: positiveIntList(raw.userIds, nodeName) };
 }
 
 function normalizeNode(raw: unknown, seenIds: Set<string>): FlowNode {
@@ -315,7 +321,7 @@ export function orderedNodes(definition: FlowDefinition): FlowNode[] {
   return result;
 }
 
-/** 审批节点上的指定成员审批人 id 列表（#13 仅 users 类型） */
+/** 审批节点上的指定成员审批人 id 列表（审批人解析后的快照审批节点为 users 类型） */
 export function approverUserIdsOf(node: FlowApprovalNode): number[] {
   return node.approver.type === 'users' ? [...node.approver.userIds] : [];
 }

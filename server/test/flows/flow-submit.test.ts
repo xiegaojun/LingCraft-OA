@@ -204,12 +204,14 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     const bound = await fx.get(`/api/flows/bound?formId=${form.id}`, applicant.token);
     expect(bound.status).toBe(200);
     expect(bound.body.data.flows).toEqual([
-      { id: flowA.id, name: '流程A' },
-      { id: flowB.id, name: '流程B' },
+      { id: flowA.id, name: '流程A', initiatorSelectNodes: [] },
+      { id: flowB.id, name: '流程B', initiatorSelectNodes: [] },
     ]);
     // 其他表单返回其绑定的流程；未绑定流程的表单返回空列表；表单不存在 404
     const boundOther = await fx.get(`/api/flows/bound?formId=${otherForm.id}`, applicant.token);
-    expect(boundOther.body.data.flows).toEqual([{ id: otherFlow.id, name: '报销审批' }]);
+    expect(boundOther.body.data.flows).toEqual([
+      { id: otherFlow.id, name: '报销审批', initiatorSelectNodes: [] },
+    ]);
     expect((await fx.get(`/api/flows/bound?formId=${unboundForm.id}`, applicant.token)).body.data.flows).toEqual([]);
     expect((await fx.get('/api/flows/bound?formId=999999', applicant.token)).status).toBe(404);
 

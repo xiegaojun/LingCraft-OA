@@ -422,11 +422,12 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       },
       '审批人不能为空',
     );
+    // 指定角色：角色必须存在；角色 ID 不能为空
     await expectInvalid(
       {
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'role', roleIds: [1] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'role', roleIds: [999999] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
@@ -434,7 +435,35 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
           { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
         ],
       },
-      '暂不支持',
+      '角色不存在：999999',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'role', roleIds: [] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '审批角色不能为空',
+    );
+    await expectInvalid(
+      {
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'nobody' } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '审批人类型不合法：nobody',
     );
     await expectInvalid(
       {

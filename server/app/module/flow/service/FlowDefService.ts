@@ -1,6 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
+import { SysRole } from '../../role/model/SysRole.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import {
@@ -29,10 +30,11 @@ export interface FlowFormOption {
   name: string;
 }
 
-/** 表单绑定的可用流程（表单运行时「提交审批」选择用） */
+/** 表单绑定的可用流程（表单运行时「提交审批」选择用；含发起人自选节点供运行时选人） */
 export interface BoundFlowOption {
   id: number;
   name: string;
+  initiatorSelectNodes: Array<{ nodeId: string; nodeName: string }>;
 }
 
 const MAX_FLOW_NAME_LENGTH = 64;
@@ -79,6 +81,9 @@ export class FlowDefService {
   @Inject()
   private readonly FormDef: typeof FormDef;
 
+  @Inject()
+  private readonly SysRole: typeof SysRole;
+
   /** 流程定义列表（排除软删），可按名称模糊搜索，按 id 升序 */
   async listFlows(keywordRaw?: unknown): Promise<FlowItem[]> {
     const keyword = typeof keywordRaw === 'string' ? keywordRaw.trim().toLowerCase() : '';
@@ -115,7 +120,18 @@ export class FlowDefService {
     const flows = await this.FlowDef.find().order('id', 'asc');
     return flows
       .filter((flow) => !flow.isDeleted && Number(flow.formId) === Number(form.id))
-      .map((flow) => ({ id: Number(flow.id), name: flow.name }));
+      .map((flow) => ({
+        id: Number(flow.id),
+        name: flow.name,
+        initiatorSelectNodes: this.initiatorSelectNodesOf(this.definitionOf(flow)),
+      }));
+  }
+
+  /** 流程定义中「发起人自选」审批节点列表（按定义中的节点顺序） */
+  private initiatorSelectNodesOf(definition: FlowDefinition): Array<{ nodeId: string; nodeName: string }> {
+    return (definition.nodes ?? [])
+      .filter((node) => node.type === 'approval' && node.approver?.type === 'initiatorSelect')
+      .map((node) => ({ nodeId: node.id, nodeName: node.name }));
   }
 
   /** 新建流程：校验并规范化 → 落库，保存即生效 */
@@ -192,10 +208,19 @@ export class FlowDefService {
     return form;
   }
 
-  /** 审批节点「指定成员」审批人须存在且启用 */
+  /** 审批节点审批人配置校验：指定成员须存在且启用；指定角色须存在 */
   private async assertApproversExist(nodes: FlowNode[]): Promise<void> {
     for (const node of nodes) {
       if (node.type !== 'approval') continue;
+      if (node.approver.type === 'role') {
+        for (const roleId of node.approver.roleIds) {
+          const role = await this.SysRole.findOne({ id: roleId });
+          if (!role) {
+            throw new ApiError(400, `审批节点「${node.name}」的角色不存在：${roleId}`);
+          }
+        }
+        continue;
+      }
       for (const userId of approverUserIdsOf(node)) {
         const user = await SysUser.findOne({ id: userId });
         if (!user || user.status !== 'enabled') {

@@ -1,12 +1,15 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
+import { SysDept } from '../../dept/model/SysDept.ts';
 import { deriveRecordTitle } from '../../form/lib/record-title.ts';
 import { quoteIdentifier, type FormField } from '../../form/lib/schema.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { FormRecordService, type FormRecordItem } from '../../form/service/FormRecordService.ts';
 import { FormService } from '../../form/service/FormService.ts';
+import { SysRole } from '../../role/model/SysRole.ts';
+import { SysUserRole } from '../../role/model/SysUserRole.ts';
 import { FlowDefService } from './FlowDefService.ts';
 import {
   approverUserIdsOf,
@@ -19,6 +22,7 @@ import {
   readStoredDefinition,
   type FlowApprovalNode,
   type FlowDefinition,
+  type FlowNode,
 } from '../lib/flow-schema.ts';
 import { FlowApprovalRecord } from '../model/FlowApprovalRecord.ts';
 import { FlowDef } from '../model/FlowDef.ts';
@@ -141,6 +145,38 @@ function parseCommentInput(input: unknown): string | null {
   return comment;
 }
 
+/** 解析提交时「发起人自选」节点选人结果：{ [nodeId]: userId[] } */
+function parseApproverSelections(raw: unknown): Record<string, number[]> {
+  if (raw === undefined || raw === null) {
+    return {};
+  }
+  if (!isPlainObject(raw)) {
+    throw new ApiError(400, '发起人自选审批人参数格式错误');
+  }
+  const result: Record<string, number[]> = {};
+  for (const [nodeId, value] of Object.entries(raw)) {
+    if (value === undefined || value === null) {
+      result[nodeId] = [];
+      continue;
+    }
+    if (!Array.isArray(value)) {
+      throw new ApiError(400, '发起人自选审批人参数格式错误');
+    }
+    const ids: number[] = [];
+    for (const item of value) {
+      const id = typeof item === 'number' ? item : Number(item);
+      if (typeof item !== 'number' || !Number.isInteger(id) || id <= 0) {
+        throw new ApiError(400, `发起人自选审批人 ID 不合法：${String(item)}`);
+      }
+      if (!ids.includes(id)) {
+        ids.push(id);
+      }
+    }
+    result[nodeId] = ids;
+  }
+  return result;
+}
+
 /**
  * 审批引擎（ADR-0004：自研运行时）：
  * - 提交审批：校验按钮权限后创建流程实例（快照流程定义）与首个审批节点的待办任务，
@@ -176,6 +212,15 @@ export class FlowEngineService {
   @Inject()
   private readonly flowDefService: FlowDefService;
 
+  @Inject()
+  private readonly SysRole: typeof SysRole;
+
+  @Inject()
+  private readonly SysUserRole: typeof SysUserRole;
+
+  @Inject()
+  private readonly SysDept: typeof SysDept;
+
   /** 提交审批：创建流程实例与首个审批节点任务，记录回写 flow_status = pending 与 flow_instance_id */
   async submitFlow(input: unknown, user: SysUser): Promise<{ instance: FlowInstanceItem }> {
     if (!isPlainObject(input)) {
@@ -196,8 +241,10 @@ export class FlowEngineService {
 
     const flow = await this.selectFlowForSubmit(formId, input.flowId);
     const definition = normalizeFlowDefinition(this.flowDefService.definitionOf(flow));
-    const start = findStartNode(definition)!;
-    const firstNode = nextNodeOf(definition, start.id);
+    // 提交时解析审批人：角色 / 部门负责人 / 发起人自选 → 具体用户，写入实例快照（运行期间只读快照）
+    const resolvedDefinition = await this.resolveApproversForSubmit(definition, input.approverSelections, user);
+    const start = findStartNode(resolvedDefinition)!;
+    const firstNode = nextNodeOf(resolvedDefinition, start.id);
     if (!firstNode || firstNode.type !== 'approval') {
       throw new ApiError(400, '流程定义无效：开始节点后缺少审批节点');
     }
@@ -211,7 +258,7 @@ export class FlowEngineService {
       formName: form.name,
       recordId,
       recordTitle: title,
-      definition,
+      definition: resolvedDefinition,
       status: 'running',
       currentNodeId: firstNode.id,
       initiatorId: Number(user.id),
@@ -466,6 +513,125 @@ export class FlowEngineService {
       throw new ApiError(400, '该表单绑定了多个流程，请选择要提交的流程');
     }
     return boundFlows[0];
+  }
+
+  /**
+   * 提交时解析审批人：指定角色 → 该角色下所有启用用户；部门负责人 → 发起人所属部门负责人；
+   * 发起人自选 → 提交入参 approverSelections[nodeId]。解析结果写入实例快照（统一为指定成员 users），
+   * 任一节点无法解析（缺失负责人 / 未选人 / 用户停用 / 角色无启用用户）时阻断提交并给出明确提示。
+   */
+  private async resolveApproversForSubmit(
+    definition: FlowDefinition,
+    rawSelections: unknown,
+    initiator: SysUser,
+  ): Promise<FlowDefinition> {
+    const selections = parseApproverSelections(rawSelections);
+    const nodes: FlowNode[] = [];
+    for (const node of definition.nodes) {
+      if (node.type !== 'approval') {
+        nodes.push(node);
+        continue;
+      }
+      const userIds = await this.resolveNodeApprovers(node, selections[node.id], initiator);
+      nodes.push({ ...node, approver: { type: 'users', userIds } });
+    }
+    return { ...definition, nodes };
+  }
+
+  private async resolveNodeApprovers(
+    node: FlowApprovalNode,
+    selectedIds: number[] | undefined,
+    initiator: SysUser,
+  ): Promise<number[]> {
+    switch (node.approver.type) {
+      case 'users':
+        return this.assertEnabledUsers(node, node.approver.userIds);
+      case 'role': {
+        const enabled = await this.enabledUsersOfRoles(node);
+        if (enabled.length === 0) {
+          throw new ApiError(400, `审批节点「${node.name}」的角色下没有启用的用户`);
+        }
+        return enabled;
+      }
+      case 'deptLeader': {
+        const leaderId = await this.resolveDeptLeader(node, initiator);
+        return [leaderId];
+      }
+      case 'initiatorSelect': {
+        if (!selectedIds || selectedIds.length === 0) {
+          throw new ApiError(400, `审批节点「${node.name}」为发起人自选，请选择审批人`);
+        }
+        return this.assertEnabledUsers(node, selectedIds);
+      }
+      default:
+        throw new ApiError(400, `审批节点「${node.name}」的审批人配置无效`);
+    }
+  }
+
+  /** 校验用户 id 均存在且启用（保持入参顺序并去重） */
+  private async assertEnabledUsers(node: FlowApprovalNode, userIds: number[]): Promise<number[]> {
+    const users = await SysUser.find();
+    const byId = new Map(users.map((item) => [Number(item.id), item]));
+    const result: number[] = [];
+    for (const userId of userIds) {
+      const found = byId.get(Number(userId));
+      if (!found || found.status !== 'enabled') {
+        throw new ApiError(400, `审批节点「${node.name}」的审批人不存在或已停用：${userId}`);
+      }
+      if (!result.includes(Number(userId))) {
+        result.push(Number(userId));
+      }
+    }
+    return result;
+  }
+
+  /** 指定角色 → 拥有任一该角色且启用的用户（按用户-角色关联 id 升序） */
+  private async enabledUsersOfRoles(node: FlowApprovalNode): Promise<number[]> {
+    if (node.approver.type !== 'role') {
+      return [];
+    }
+    const roleIds: number[] = [];
+    for (const roleId of node.approver.roleIds) {
+      const role = await this.SysRole.findOne({ id: roleId });
+      if (!role) {
+        throw new ApiError(400, `审批节点「${node.name}」的角色不存在：${roleId}`);
+      }
+      roleIds.push(Number(roleId));
+    }
+    const links = (await this.SysUserRole.find())
+      .filter((link) => roleIds.includes(Number(link.roleId)))
+      .sort((a, b) => Number(a.id) - Number(b.id));
+    const users = await SysUser.find();
+    const byId = new Map(users.map((item) => [Number(item.id), item]));
+    const result: number[] = [];
+    for (const link of links) {
+      const userId = Number(link.userId);
+      const user = byId.get(userId);
+      if (user && user.status === 'enabled' && !result.includes(userId)) {
+        result.push(userId);
+      }
+    }
+    return result;
+  }
+
+  /** 发起人所属部门的负责人（部门缺失 / 未设置负责人 / 负责人停用时阻断提交并提示） */
+  private async resolveDeptLeader(node: FlowApprovalNode, initiator: SysUser): Promise<number> {
+    const deptId = initiator.deptId === null || initiator.deptId === undefined ? null : Number(initiator.deptId);
+    if (deptId === null) {
+      throw new ApiError(400, `发起人未归属部门，无法确定审批节点「${node.name}」的部门负责人`);
+    }
+    const dept = await this.SysDept.findOne({ id: deptId });
+    if (!dept) {
+      throw new ApiError(400, `发起人所属部门不存在，无法确定审批节点「${node.name}」的部门负责人`);
+    }
+    if (dept.leaderId === null || dept.leaderId === undefined) {
+      throw new ApiError(400, `发起人所在部门未设置负责人，无法确定审批节点「${node.name}」的部门负责人`);
+    }
+    const leader = await SysUser.findOne({ id: Number(dept.leaderId) });
+    if (!leader || leader.status !== 'enabled') {
+      throw new ApiError(400, `发起人所在部门的负责人不存在或已停用，无法确定审批节点「${node.name}」的部门负责人`);
+    }
+    return Number(leader.id);
   }
 
   /** 为审批节点的每位审批人创建一条待办任务 */
