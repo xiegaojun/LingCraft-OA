@@ -352,67 +352,64 @@ export class FlowEngineService {
 
     const title = deriveRecordTitle(meta.fields, record, recordId).slice(0, MAX_RECORD_TITLE_LENGTH);
     const now = new Date();
-    const instance = await this.FlowInstance.create({
-      flowId: Number(flow.id),
-      flowName: flow.name,
-      formId,
-      formName: form.name,
-      recordId,
-      recordTitle: title,
-      definition: resolvedDefinition,
-      status: immediateEnd ? 'approved' : 'running',
-      currentNodeId: immediateEnd ? null : firstNode.id,
-      initiatorId: Number(user.id),
-      startedAt: now,
-      finishedAt: immediateEnd ? now : null,
-    });
-    const instanceId = Number(instance.id);
-    await this.recordRoutes(instanceId, routes);
-    await this.createCcRecordsForNodes(instanceId, ccNodes);
-    if (firstNode.type === 'approval') {
-      await this.createTasksForNode(instanceId, firstNode);
+    // 原子占位：仅非审批中的记录可置为 pending，并发重复提交只有一个请求成功（其余按重复提交拒绝）
+    const table = quoteIdentifier(meta.tableName);
+    const claimed = await this.rawAffectedRows(
+      `UPDATE ${table} SET \`flow_status\` = 'pending' ` +
+        "WHERE `id` = ? AND `is_deleted` = 0 AND (`flow_status` IS NULL OR `flow_status` <> 'pending')",
+      [recordId],
+    );
+    if (claimed !== 1) {
+      throw new ApiError(400, '该记录正在审批中，不能重复提交');
     }
-    await this.writeRecordFlowState(meta.tableName, recordId, immediateEnd ? 'approved' : 'pending', instanceId);
-    const created = await this.FlowInstance.findOne({ id: instanceId });
-    return { instance: await this.toInstanceItem(created ?? instance) };
+    try {
+      const instance = await this.FlowInstance.create({
+        flowId: Number(flow.id),
+        flowName: flow.name,
+        formId,
+        formName: form.name,
+        recordId,
+        recordTitle: title,
+        definition: resolvedDefinition,
+        status: immediateEnd ? 'approved' : 'running',
+        currentNodeId: immediateEnd ? null : firstNode.id,
+        initiatorId: Number(user.id),
+        startedAt: now,
+        finishedAt: immediateEnd ? now : null,
+      });
+      const instanceId = Number(instance.id);
+      await this.recordRoutes(instanceId, routes);
+      await this.createCcRecordsForNodes(instanceId, ccNodes);
+      if (firstNode.type === 'approval') {
+        await this.createTasksForNode(instanceId, firstNode);
+      }
+      await this.writeRecordFlowState(meta.tableName, recordId, immediateEnd ? 'approved' : 'pending', instanceId);
+      const created = await this.FlowInstance.findOne({ id: instanceId });
+      return { instance: await this.toInstanceItem(created ?? instance) };
+    } catch (error) {
+      // 实例创建中途失败：恢复占位前的记录流程状态，避免记录停留在无实例的 pending
+      await this.writeRecordFlowState(
+        meta.tableName,
+        recordId,
+        record.flowStatus ?? 'none',
+        record.flowInstanceId ?? null,
+      ).catch(() => undefined);
+      throw error;
+    }
   }
 
   /** 处理审批任务（同意，可填审批意见）；仅任务处理人可处理，已处理任务不可重复处理 */
   async approveTask(rawTaskId: unknown, input: unknown, user: SysUser): Promise<{ instance: FlowInstanceItem }> {
-    const taskId = typeof rawTaskId === 'number' ? rawTaskId : Number(rawTaskId);
-    if (!Number.isInteger(taskId) || taskId <= 0) {
-      throw new ApiError(404, '审批任务不存在');
-    }
-    const task = await this.FlowTask.findOne({ id: taskId });
-    if (!task) {
-      throw new ApiError(404, '审批任务不存在');
-    }
-    if (Number(task.assigneeId) !== Number(user.id)) {
-      throw new ApiError(403, '仅任务处理人可处理该审批任务');
-    }
-    if (task.status === 'cancelled') {
-      throw new ApiError(400, '该审批任务已取消（或签已由其他审批人处理），不能处理');
-    }
-    if (task.status !== 'pending') {
-      throw new ApiError(400, '该审批任务已处理，不能重复处理');
-    }
+    const task = await this.loadTaskForAction(rawTaskId, user);
+    const taskId = Number(task.id);
     const comment = parseCommentInput(input);
-    const instance = await this.FlowInstance.findOne({ id: Number(task.instanceId) });
-    if (!instance) {
-      throw new ApiError(404, '流程实例不存在');
-    }
-    if (instance.status !== 'running') {
-      throw new ApiError(400, '流程实例已结束，不能处理');
-    }
-    if (instance.currentNodeId !== task.nodeId) {
-      throw new ApiError(400, '该审批任务已失效，不能处理');
-    }
+    const instance = await this.loadRunningInstanceForTask(task);
 
     const now = new Date();
-    await this.FlowTask.update(
-      { id: taskId },
-      { status: 'approved', comment, completedAt: now },
-    );
+    // 原子认领待办：并发重复请求只有一个成功，其余按已处理 / 已取消 / 已失效拒绝
+    if (!(await this.claimTask(task, 'approved', comment, now))) {
+      await this.diagnoseClaimFailure(task);
+    }
     await this.FlowApprovalRecord.create({
       instanceId: Number(instance.id),
       nodeId: task.nodeId,
@@ -427,7 +424,8 @@ export class FlowEngineService {
     const definition = readStoredDefinition(instance.definition);
     const node = findNode(definition, task.nodeId);
     const multiMode = node && node.type === 'approval' ? multiModeOf(node) : 'or';
-    const nodeTasks = await this.FlowTask.find({ instanceId: Number(instance.id), nodeId: task.nodeId });
+    const instanceId = Number(instance.id);
+    const nodeTasks = await this.FlowTask.find({ instanceId, nodeId: task.nodeId });
     if (multiMode === 'or') {
       for (const sibling of nodeTasks) {
         if (Number(sibling.id) !== taskId && sibling.status === 'pending') {
@@ -438,7 +436,8 @@ export class FlowEngineService {
         }
       }
     } else if (nodeTasks.some((item) => item.status === 'pending')) {
-      return { instance: await this.toInstanceItem(instance) };
+      const stillRunning = await this.FlowInstance.findOne({ id: instanceId });
+      return { instance: await this.toInstanceItem(stillRunning ?? instance) };
     }
 
     // 节点完成：沿连线流转（条件分支按业务记录当前字段值求值路由，无命中走默认分支；经过抄送节点时生成抄送记录并继续）
@@ -448,22 +447,27 @@ export class FlowEngineService {
       task.nodeId,
       currentRecord as Record<string, unknown>,
     );
-    await this.recordRoutes(Number(instance.id), routes);
-    await this.createCcRecordsForNodes(Number(instance.id), ccNodes);
-    if (next.type === 'end') {
-      await this.FlowInstance.update(
-        { id: instance.id },
-        { status: 'approved', currentNodeId: null, finishedAt: now },
-      );
-      const form = await this.FormDef.findOne({ id: Number(instance.formId) });
-      if (form) {
-        await this.writeRecordFlowState(form.tableName, Number(instance.recordId), 'approved', Number(instance.id));
+    // 原子推进实例（CAS：仅 running 且仍停留在该节点时获胜）：并发重复请求只有一个能推进节点，避免重复建待办 / 重复抄送
+    const won = await this.advanceInstance(
+      instanceId,
+      task.nodeId,
+      next.type === 'end' ? null : next.id,
+      'approved',
+      now,
+    );
+    if (won) {
+      await this.recordRoutes(instanceId, routes);
+      await this.createCcRecordsForNodes(instanceId, ccNodes);
+      if (next.type === 'end') {
+        const form = await this.FormDef.findOne({ id: Number(instance.formId) });
+        if (form) {
+          await this.writeRecordFlowState(form.tableName, Number(instance.recordId), 'approved', instanceId);
+        }
+      } else {
+        await this.createTasksForNode(instanceId, next);
       }
-    } else {
-      await this.FlowInstance.update({ id: instance.id }, { currentNodeId: next.id });
-      await this.createTasksForNode(Number(instance.id), next);
     }
-    const refreshed = await this.FlowInstance.findOne({ id: Number(instance.id) });
+    const refreshed = await this.FlowInstance.findOne({ id: instanceId });
     return { instance: await this.toInstanceItem(refreshed ?? instance) };
   }
 
@@ -485,11 +489,18 @@ export class FlowEngineService {
       throw new ApiError(400, '审批任务节点无效');
     }
     const target = this.resolveRejectTarget(definition, node.id, requestedTargetId);
+    if (target.type !== 'start' && target.type !== 'approval') {
+      throw new ApiError(400, '驳回目标不合法：只能退回更早的审批节点或开始节点');
+    }
 
     const now = new Date();
-    await this.FlowTask.update({ id: taskId }, { status: 'rejected', comment, completedAt: now });
+    // 原子认领待办：并发重复驳回只有一个成功，其余按已处理 / 已取消 / 已失效拒绝
+    if (!(await this.claimTask(task, 'rejected', comment, now))) {
+      await this.diagnoseClaimFailure(task);
+    }
+    const instanceId = Number(instance.id);
     // 驳回即该节点处理结束：同节点其余待办（会签 / 或签）一并取消
-    const nodeTasks = await this.FlowTask.find({ instanceId: Number(instance.id), nodeId: task.nodeId });
+    const nodeTasks = await this.FlowTask.find({ instanceId, nodeId: task.nodeId });
     for (const sibling of nodeTasks) {
       if (Number(sibling.id) !== taskId && sibling.status === 'pending') {
         await this.FlowTask.update(
@@ -499,7 +510,7 @@ export class FlowEngineService {
       }
     }
     await this.FlowApprovalRecord.create({
-      instanceId: Number(instance.id),
+      instanceId,
       nodeId: task.nodeId,
       nodeName: task.nodeName,
       taskId,
@@ -511,22 +522,25 @@ export class FlowEngineService {
       targetUserId: null,
     });
 
-    if (target.type === 'start') {
-      await this.FlowInstance.update(
-        { id: instance.id },
-        { status: 'rejected', currentNodeId: null, finishedAt: now },
-      );
-      const form = await this.FormDef.findOne({ id: Number(instance.formId) });
-      if (form) {
-        await this.writeRecordFlowState(form.tableName, Number(instance.recordId), 'rejected', Number(instance.id));
+    // 原子推进实例（CAS：仅 running 且仍停留在该节点时获胜）：并发请求只有一个能完成退回流转
+    const won = await this.advanceInstance(
+      instanceId,
+      task.nodeId,
+      target.type === 'start' ? null : target.id,
+      'rejected',
+      now,
+    );
+    if (won) {
+      if (target.type === 'start') {
+        const form = await this.FormDef.findOne({ id: Number(instance.formId) });
+        if (form) {
+          await this.writeRecordFlowState(form.tableName, Number(instance.recordId), 'rejected', instanceId);
+        }
+      } else {
+        await this.createTasksForNode(instanceId, target);
       }
-    } else if (target.type === 'approval') {
-      await this.FlowInstance.update({ id: instance.id }, { currentNodeId: target.id });
-      await this.createTasksForNode(Number(instance.id), target);
-    } else {
-      throw new ApiError(400, '驳回目标不合法：只能退回更早的审批节点或开始节点');
     }
-    const refreshed = await this.FlowInstance.findOne({ id: Number(instance.id) });
+    const refreshed = await this.FlowInstance.findOne({ id: instanceId });
     return { instance: await this.toInstanceItem(refreshed ?? instance) };
   }
 
@@ -558,7 +572,10 @@ export class FlowEngineService {
     }
 
     const now = new Date();
-    await this.FlowTask.update({ id: taskId }, { status: 'transferred', comment, completedAt: now });
+    // 原子认领待办：并发重复转交只有一个成功，避免重复生成目标用户待办
+    if (!(await this.claimTask(task, 'transferred', comment, now))) {
+      await this.diagnoseClaimFailure(task);
+    }
     await this.FlowApprovalRecord.create({
       instanceId: Number(instance.id),
       nodeId: task.nodeId,
@@ -611,6 +628,19 @@ export class FlowEngineService {
     const definition = readStoredDefinition(instance.definition);
     const currentNode = findNode(definition, instance.currentNodeId ?? null);
     const now = new Date();
+    // 原子状态迁移：仅 running → withdrawn 的请求成功，并发重复撤回只有一个生效
+    const won = await this.rawAffectedRows(
+      "UPDATE `flow_instance` SET `status` = 'withdrawn', `current_node_id` = NULL, `finished_at` = ? " +
+        "WHERE `id` = ? AND `status` = 'running'",
+      [now, id],
+    );
+    if (won !== 1) {
+      const fresh = await this.FlowInstance.findOne({ id });
+      if (fresh && fresh.status === 'withdrawn') {
+        throw new ApiError(400, '流程实例已撤回，不能重复撤回');
+      }
+      throw new ApiError(400, '流程实例已结束，不能撤回');
+    }
     const tasks = await this.FlowTask.find({ instanceId: id });
     for (const task of tasks) {
       if (task.status === 'pending') {
@@ -632,16 +662,92 @@ export class FlowEngineService {
       targetNodeName: null,
       targetUserId: null,
     });
-    await this.FlowInstance.update(
-      { id: instance.id },
-      { status: 'withdrawn', currentNodeId: null, finishedAt: now },
-    );
     const form = await this.FormDef.findOne({ id: Number(instance.formId) });
     if (form) {
-      await this.writeRecordFlowState(form.tableName, Number(instance.recordId), 'withdrawn', Number(instance.id));
+      await this.writeRecordFlowState(form.tableName, Number(instance.recordId), 'withdrawn', id);
     }
     const refreshed = await this.FlowInstance.findOne({ id });
     return { instance: await this.toInstanceItem(refreshed ?? instance) };
+  }
+
+  /** 执行原子条件更新（CAS）并返回受影响行数：model: null 直接读取驱动结果（affectedRows） */
+  private async rawAffectedRows(sql: string, params: unknown[]): Promise<number> {
+    const rawQuery = this.FlowTask.query.bind(this.FlowTask) as (
+      query: string,
+      values?: unknown[],
+      options?: { model?: unknown },
+    ) => Promise<unknown>;
+    const result = (await rawQuery(sql, params, { model: null })) as { affectedRows?: number } | null;
+    return Number(result?.affectedRows ?? 0);
+  }
+
+  /**
+   * 原子认领待办任务：单条条件 UPDATE（JOIN 实例表）仅当任务仍为 pending、实例仍为 running 且停留在该任务节点时生效，
+   * 返回是否认领成功；并发重复请求（同一任务重复提交 / 或签同节点多人同时处理）只有一个能认领成功。
+   */
+  private async claimTask(
+    task: FlowTask,
+    status: 'approved' | 'rejected' | 'transferred',
+    comment: string | null,
+    now: Date,
+  ): Promise<boolean> {
+    const affected = await this.rawAffectedRows(
+      'UPDATE `flow_task` t JOIN `flow_instance` i ON i.`id` = t.`instance_id` ' +
+        'SET t.`status` = ?, t.`comment` = ?, t.`completed_at` = ? ' +
+        "WHERE t.`id` = ? AND t.`status` = 'pending' AND i.`status` = 'running' AND i.`current_node_id` = t.`node_id`",
+      [status, comment, now, Number(task.id)],
+    );
+    return affected === 1;
+  }
+
+  /** 认领失败后按最新任务 / 实例状态给出与前置校验一致的错误响应（并发重复请求的失败方） */
+  private async diagnoseClaimFailure(task: FlowTask): Promise<never> {
+    const freshTask = await this.FlowTask.findOne({ id: Number(task.id) });
+    if (freshTask) {
+      if (freshTask.status === 'cancelled') {
+        throw new ApiError(400, '该审批任务已取消（或签已由其他审批人处理），不能处理');
+      }
+      if (freshTask.status !== 'pending') {
+        throw new ApiError(400, '该审批任务已处理，不能重复处理');
+      }
+    }
+    const instance = await this.FlowInstance.findOne({ id: Number(task.instanceId) });
+    if (!instance) {
+      throw new ApiError(404, '流程实例不存在');
+    }
+    if (instance.status !== 'running') {
+      throw new ApiError(400, '流程实例已结束，不能处理');
+    }
+    if (instance.currentNodeId !== task.nodeId) {
+      throw new ApiError(400, '该审批任务已失效，不能处理');
+    }
+    throw new ApiError(400, '该审批任务已处理，不能重复处理');
+  }
+
+  /**
+   * 原子推进实例（CAS）：仅当实例仍为 running 且 currentNodeId 仍为 fromNodeId 时，
+   * 推进到下一节点（nextNodeId）或结束 / 退回开始节点（nextNodeId 为 null → terminalStatus）；
+   * 返回是否推进成功（并发重复请求只有一个返回 true）。
+   */
+  private async advanceInstance(
+    instanceId: number,
+    fromNodeId: string,
+    nextNodeId: string | null,
+    terminalStatus: 'approved' | 'rejected',
+    now: Date,
+  ): Promise<boolean> {
+    const affected =
+      nextNodeId === null
+        ? await this.rawAffectedRows(
+            'UPDATE `flow_instance` SET `status` = ?, `current_node_id` = NULL, `finished_at` = ? ' +
+              "WHERE `id` = ? AND `status` = 'running' AND `current_node_id` = ?",
+            [terminalStatus, now, instanceId, fromNodeId],
+          )
+        : await this.rawAffectedRows(
+            "UPDATE `flow_instance` SET `current_node_id` = ? WHERE `id` = ? AND `status` = 'running' AND `current_node_id` = ?",
+            [nextNodeId, instanceId, fromNodeId],
+          );
+    return affected === 1;
   }
 
   /** 校验任务可处理（存在、处理人匹配、仍为待处理、实例审批中且停留在该节点）；同意/驳回/转交共用 */
@@ -1190,7 +1296,7 @@ export class FlowEngineService {
     tableName: string,
     recordId: number,
     flowStatus: string,
-    flowInstanceId: number,
+    flowInstanceId: number | null,
   ): Promise<void> {
     const rawQuery = this.FormDef.query.bind(this.FormDef) as (
       query: string,

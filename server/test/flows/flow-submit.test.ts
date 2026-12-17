@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp } from '../helpers/database.ts';
+import { closeTestApp, createTestApp, queryRows } from '../helpers/database.ts';
 import {
   flowFixtures,
   resetFlowFixtures,
@@ -547,5 +547,122 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     const started = await fx.flowCenterGet('/started');
     const entry = (started.body.data.list as Array<Record<string, unknown>>).find((item) => item.id === instance.id);
     expect(entry).toMatchObject({ status: 'running', currentNodeId: 'approve_2', currentNodeName: '总监审批' });
+  });
+
+  test('并发幂等：重复提交 / 同意 / 驳回 / 转交 / 撤回只有一个生效，不重复建实例、待办或审批历史', async () => {
+    const form = await fx.createForm();
+    const approver1 = await fx.createUser('approver1');
+    const approver2 = await fx.createUser('approver2');
+    const transferTarget = await fx.createUser('transfer_target');
+    await fx.grantMenus(approver1.id, ['flow-center']);
+    await fx.grantMenus(approver2.id, ['flow-center']);
+    await fx.grantMenus(transferTarget.id, ['flow-center']);
+    await fx.createFlow({
+      name: '并发测试',
+      formId: form.id,
+      definition: twoStepDefinition(approver1.id, approver2.id),
+    });
+    const formMenu = await fx.createFormMenu(form.id);
+    const submitButton = await fx.defaultButton(formMenu.id, 'submit');
+    const applicant = await fx.createUserWithAccess('applicant', {
+      menuCodes: ['flow-center'],
+      menuIds: [formMenu.id],
+      buttonIds: [submitButton.id],
+    });
+    const approver1Token = await fx.login('approver1');
+    const approver2Token = await fx.login('approver2');
+    const record = await fx.createRecord(form.id, { reason: '并发', days: 1 });
+
+    async function countRows(sql: string, params: unknown[]): Promise<number> {
+      const rows = await queryRows<{ cnt: number | string }>(sql, params);
+      return Number(rows[0].cnt);
+    }
+
+    // 1) 重复提交（并发）：仅一个成功，另一个 400 重复提交；只创建 1 个实例与 1 条首个待办
+    const submitResults = await Promise.all([
+      fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id }),
+      fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id }),
+    ]);
+    expect(submitResults.map((res) => res.status).sort()).toEqual([200, 400]);
+    const submitRejected = submitResults.find((res) => res.status === 400)!;
+    expect(submitRejected.body.message).toContain('该记录正在审批中，不能重复提交');
+    expect(await countRows('SELECT COUNT(*) AS cnt FROM flow_instance WHERE record_id = ?', [record.id])).toBe(1);
+    const instance = submitResults.find((res) => res.status === 200)!.body.data.instance as FlowInstanceBody;
+    expect(instance.currentNodeId).toBe('approve_1');
+    expect(await countRows('SELECT COUNT(*) AS cnt FROM flow_task WHERE instance_id = ?', [instance.id])).toBe(1);
+    expect((await fx.getRecord(form.id, record.id)).flowStatus).toBe('pending');
+
+    // 2) 同一待办重复同意（并发）：仅一个成功，另一个 400；只推进一次、只留 1 条审批历史与下节点 1 条待办
+    const [task1] = await fx.taskIdsFor(instance.id);
+    const approveResults = await Promise.all([
+      fx.approve(task1, { token: approver1Token, comment: '并发同意' }),
+      fx.approve(task1, { token: approver1Token, comment: '并发同意' }),
+    ]);
+    expect(approveResults.map((res) => res.status).sort()).toEqual([200, 400]);
+    expect(approveResults.find((res) => res.status === 400)!.body.message).toContain('该审批任务已处理，不能重复处理');
+    expect(await countRows("SELECT COUNT(*) AS cnt FROM flow_approval_record WHERE task_id = ? AND action = 'approve'", [task1])).toBe(1);
+    expect(
+      await countRows("SELECT COUNT(*) AS cnt FROM flow_task WHERE instance_id = ? AND node_id = 'approve_2'", [instance.id]),
+    ).toBe(1);
+    const afterApprove = (await fx.flowCenterGet(`/instances/${instance.id}`)).body.data.instance as FlowInstanceBody;
+    expect(afterApprove).toMatchObject({ status: 'running', currentNodeId: 'approve_2' });
+
+    // 3) 同一待办重复驳回（并发）：仅一个成功；只退回一次（默认退回上一审批节点），不重复建待办
+    const pendingApprove2 = await queryRows<{ id: number }>(
+      "SELECT id FROM flow_task WHERE instance_id = ? AND node_id = 'approve_2' AND status = 'pending'",
+      [instance.id],
+    );
+    const task2 = Number(pendingApprove2[0].id);
+    const rejectResults = await Promise.all([
+      fx.reject(task2, { token: approver2Token, comment: '并发驳回' }),
+      fx.reject(task2, { token: approver2Token, comment: '并发驳回' }),
+    ]);
+    expect(rejectResults.map((res) => res.status).sort()).toEqual([200, 400]);
+    expect(
+      await countRows("SELECT COUNT(*) AS cnt FROM flow_approval_record WHERE task_id = ? AND action = 'reject'", [task2]),
+    ).toBe(1);
+    expect(
+      await countRows(
+        "SELECT COUNT(*) AS cnt FROM flow_task WHERE instance_id = ? AND node_id = 'approve_1' AND status = 'pending'",
+        [instance.id],
+      ),
+    ).toBe(1);
+    const afterReject = (await fx.flowCenterGet(`/instances/${instance.id}`)).body.data.instance as FlowInstanceBody;
+    expect(afterReject).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
+
+    // 4) 同一待办重复转交（并发）：仅一个成功，目标用户只收到 1 条待办
+    const pendingApprove1 = await queryRows<{ id: number }>(
+      "SELECT id FROM flow_task WHERE instance_id = ? AND node_id = 'approve_1' AND status = 'pending'",
+      [instance.id],
+    );
+    const task3 = Number(pendingApprove1[0].id);
+    const transferResults = await Promise.all([
+      fx.transfer(task3, { token: approver1Token, targetUserId: transferTarget.id, comment: '并发转交' }),
+      fx.transfer(task3, { token: approver1Token, targetUserId: transferTarget.id, comment: '并发转交' }),
+    ]);
+    expect(transferResults.map((res) => res.status).sort()).toEqual([200, 400]);
+    expect(
+      await countRows(
+        "SELECT COUNT(*) AS cnt FROM flow_task WHERE instance_id = ? AND node_id = 'approve_1' AND assignee_id = ? AND status = 'pending'",
+        [instance.id, transferTarget.id],
+      ),
+    ).toBe(1);
+    expect(
+      await countRows("SELECT COUNT(*) AS cnt FROM flow_approval_record WHERE task_id = ? AND action = 'transfer'", [task3]),
+    ).toBe(1);
+
+    // 5) 重复撤回（并发）：仅一个成功，另一个 400 已撤回；只记录 1 条撤回历史
+    const withdrawResults = await Promise.all([
+      fx.withdraw(instance.id, { token: applicant.token, comment: '并发撤回' }),
+      fx.withdraw(instance.id, { token: applicant.token, comment: '并发撤回' }),
+    ]);
+    expect(withdrawResults.map((res) => res.status).sort()).toEqual([200, 400]);
+    expect(withdrawResults.find((res) => res.status === 400)!.body.message).toContain('流程实例已撤回，不能重复撤回');
+    expect(
+      await countRows("SELECT COUNT(*) AS cnt FROM flow_approval_record WHERE instance_id = ? AND action = 'withdraw'", [
+        instance.id,
+      ]),
+    ).toBe(1);
+    expect((await fx.getRecord(form.id, record.id)).flowStatus).toBe('withdrawn');
   });
 });
