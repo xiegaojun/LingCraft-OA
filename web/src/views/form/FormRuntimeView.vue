@@ -516,12 +516,12 @@ async function handleSubmitApproval(): Promise<void> {
 .runtime-load-error {
   padding: 24px 8px;
   font-size: 13px;
-  color: #475569;
+  color: var(--lc-text-muted);
 }
 
 .runtime-load-error p {
   margin: 0 0 10px;
-  color: #b91c1c;
+  color: var(--lc-danger);
 }
 
 .runtime-header {
@@ -533,12 +533,12 @@ async function handleSubmitApproval(): Promise<void> {
 
 .runtime-form-name {
   font-size: 15px;
-  color: #0f172a;
+  color: var(--lc-text);
 }
 
 .runtime-record-id {
   font-size: 12px;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .runtime-alert {
@@ -547,6 +547,10 @@ async function handleSubmitApproval(): Promise<void> {
 
 .runtime-form {
   max-width: 760px;
+  padding: 16px 18px 18px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
 }
 
 .runtime-actions {

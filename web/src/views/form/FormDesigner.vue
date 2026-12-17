@@ -323,7 +323,7 @@ async function handleSave(): Promise<void> {
   flex: 1;
   min-width: 120px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--lc-text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -345,9 +345,9 @@ async function handleSave(): Promise<void> {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
+  border: 1px solid var(--lc-border);
 }
 
 .designer-evolution {
@@ -356,22 +356,22 @@ async function handleSave(): Promise<void> {
   overflow: auto;
   padding: 10px 10px 12px;
   box-sizing: border-box;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
+  border: 1px solid var(--lc-border);
 }
 
 .evolution-title {
   font-size: 13px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--lc-text);
 }
 
 .evolution-tip {
   margin: 4px 0 6px;
   font-size: 12px;
   line-height: 1.5;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .evolution-row {
@@ -379,7 +379,7 @@ async function handleSave(): Promise<void> {
   flex-direction: column;
   gap: 6px;
   padding: 8px 0 6px;
-  border-top: 1px solid rgba(148, 163, 184, 0.22);
+  border-top: 1px solid var(--lc-border);
 }
 
 .evolution-field {
@@ -392,12 +392,12 @@ async function handleSave(): Promise<void> {
 .evolution-label {
   font-size: 12px;
   font-weight: 500;
-  color: #334155;
+  color: var(--lc-text-2);
 }
 
 .evolution-name {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--lc-text-muted);
 }
 
 .evolution-type {
