@@ -4,20 +4,13 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { ApiError } from '@/api/http';
 import { createMenu, deleteMenu, fetchMenuOptions, fetchMenus, updateMenu } from '@/api/menus';
 import { useDesktopStore } from '@/stores/desktop';
+import { matchesMenuKeyword, menuContentTypeLabel } from '@/utils/menu';
 import type { FormOption, MenuContentType, MenuItem } from '@/types/api';
 
 /** 应用管理（菜单管理）页面：在「应用管理」内置菜单的窗口中渲染 */
 defineProps<{
   menu: MenuItem;
 }>();
-
-const CONTENT_TYPE_LABELS: Record<MenuContentType, string> = {
-  builtin: '内置',
-  external: '外链',
-  form: '表单',
-  view: '视图',
-  dashboard: '看板',
-};
 
 const desktop = useDesktopStore();
 
@@ -28,15 +21,9 @@ const loadError = ref('');
 const keyword = ref('');
 
 /** 按名称/内置 code 搜索过滤菜单 */
-const filteredMenus = computed<MenuItem[]>(() => {
-  const kw = keyword.value.trim().toLowerCase();
-  if (!kw) {
-    return menus.value;
-  }
-  return menus.value.filter(
-    (menu) => menu.name.toLowerCase().includes(kw) || (menu.code ?? '').toLowerCase().includes(kw),
-  );
-});
+const filteredMenus = computed<MenuItem[]>(() =>
+  menus.value.filter((menu) => matchesMenuKeyword(menu, keyword.value)),
+);
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -212,10 +199,6 @@ async function handleDelete(menu: MenuItem): Promise<void> {
     ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
   }
 }
-
-function contentLabel(contentType: MenuContentType): string {
-  return CONTENT_TYPE_LABELS[contentType] ?? contentType;
-}
 </script>
 
 <template>
@@ -256,7 +239,7 @@ function contentLabel(contentType: MenuContentType): string {
       <el-table-column prop="sort" label="排序" width="70" align="center" />
       <el-table-column label="内容类型" width="92" align="center">
         <template #default="{ row }">
-          <el-tag size="small" :type="row.isBuiltin ? 'info' : 'success'">{{ contentLabel(row.contentType) }}</el-tag>
+          <el-tag size="small" :type="row.isBuiltin ? 'info' : 'success'">{{ menuContentTypeLabel(row.contentType) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="目标" min-width="160" show-overflow-tooltip>

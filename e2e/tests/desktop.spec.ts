@@ -48,8 +48,8 @@ function windowFor(page: Page, menuCode: string): Locator {
   return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
 }
 
-function dockItemFor(page: Page, menuCode: string): Locator {
-  return page.locator(`[data-testid="dock-item"][data-menu-code="${menuCode}"]`);
+function taskbarItemFor(page: Page, menuCode: string): Locator {
+  return page.locator(`[data-testid="taskbar-item"][data-menu-code="${menuCode}"]`);
 }
 
 async function zIndexOf(locator: Locator): Promise<number> {
@@ -61,7 +61,7 @@ async function rightClickBlankDesktop(page: Page): Promise<void> {
   if (!box) {
     throw new Error('desktop shell has no bounding box');
   }
-  // 桌面右下方空白区域（避开左上角图标与底部 Dock）
+  // 桌面右下方空白区域（避开左上角图标与底部任务栏）
   await page.mouse.click(box.x + box.width - 320, box.y + box.height - 260, { button: 'right' });
   await expect(page.getByTestId('desktop-context-menu')).toBeVisible();
 }
@@ -95,12 +95,12 @@ async function resizeWindowBy(page: Page, menuCode: string, dir: string, dx: num
 }
 
 test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
-  test('登录后进入桌面：11 个内置菜单图标（默认按排序值）、底部 Dock 与桌面右键菜单', async ({ page }) => {
+  test('登录后进入桌面：11 个内置菜单图标（默认按排序值）、底部任务栏与桌面右键菜单', async ({ page }) => {
     await loginAsAdmin(page);
 
     await expect(iconLabels(page)).toHaveText(DEFAULT_ORDER);
-    await expect(page.getByTestId('dock')).toBeVisible();
-    await expect(page.getByTestId('dock-item')).toHaveCount(0);
+    await expect(page.getByTestId('taskbar')).toBeVisible();
+    await expect(page.getByTestId('taskbar-item')).toHaveCount(0);
 
     await rightClickBlankDesktop(page);
     const menu = page.getByTestId('desktop-context-menu');
@@ -110,7 +110,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(menu).toContainText('打开应用管理');
   });
 
-  test('双击图标打开窗口：同一菜单单实例；最小化到 Dock 点击恢复；最大化/还原；关闭', async ({ page }) => {
+  test('双击图标打开窗口：同一菜单单实例；最小化到任务栏点击恢复；最大化/还原；关闭', async ({ page }) => {
     await loginAsAdmin(page);
 
     // 双击打开窗口
@@ -125,17 +125,17 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await page.getByTestId('desktop-icon-app-manage').dblclick();
     await expect(page.getByTestId('window')).toHaveCount(1);
 
-    // 最小化：收起到 Dock
+    // 最小化：收起到任务栏
     await appWindow.getByTestId('window-minimize').click();
     await expect(appWindow).toBeHidden();
-    const dockItem = dockItemFor(page, 'app-manage');
-    await expect(dockItem).toBeVisible();
-    await expect(dockItem).toHaveAttribute('data-minimized', 'true');
+    const taskbarItem = taskbarItemFor(page, 'app-manage');
+    await expect(taskbarItem).toBeVisible();
+    await expect(taskbarItem).toHaveAttribute('data-minimized', 'true');
 
-    // 点击 Dock 恢复
-    await dockItem.click();
+    // 点击任务栏恢复
+    await taskbarItem.click();
     await expect(appWindow).toBeVisible();
-    await expect(dockItem).toHaveAttribute('data-minimized', 'false');
+    await expect(taskbarItem).toHaveAttribute('data-minimized', 'false');
 
     // 最大化占满桌面区域
     const normalBox = await appWindow.boundingBox();
@@ -152,10 +152,10 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     expect(Math.abs(restoredBox!.width - normalBox!.width)).toBeLessThanOrEqual(2);
     expect(Math.abs(restoredBox!.height - normalBox!.height)).toBeLessThanOrEqual(2);
 
-    // 关闭：窗口与 Dock 项一并移除
+    // 关闭：窗口与任务栏项一并移除
     await appWindow.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);
-    await expect(page.getByTestId('dock-item')).toHaveCount(0);
+    await expect(page.getByTestId('taskbar-item')).toHaveCount(0);
   });
 
   test('窗口刷新：重新加载组件并重置数据', async ({ page }) => {
@@ -238,11 +238,11 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(restoredView).toBeHidden();
     await expect(restoredView).toHaveAttribute('data-minimized', 'true');
     await expect(restoredView).toHaveAttribute('data-maximized', 'true');
-    const viewDockItem = dockItemFor(page, 'view-design');
-    await expect(viewDockItem).toBeVisible();
-    await expect(viewDockItem).toHaveAttribute('data-minimized', 'true');
-    // 点击 Dock 恢复：仍保持最大化状态
-    await viewDockItem.click();
+    const viewTaskbarItem = taskbarItemFor(page, 'view-design');
+    await expect(viewTaskbarItem).toBeVisible();
+    await expect(viewTaskbarItem).toHaveAttribute('data-minimized', 'true');
+    // 点击任务栏恢复：仍保持最大化状态
+    await viewTaskbarItem.click();
     await expect(restoredView).toBeVisible();
     await expect(restoredView).toHaveAttribute('data-maximized', 'true');
   });
@@ -311,5 +311,46 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     expect(response.ok()).toBeTruthy();
     await expect(page.getByTestId('desktop-context-menu')).toBeHidden();
     await expect(iconLabels(page)).toHaveText(DEFAULT_ORDER);
+  });
+
+  test('任务栏菜单搜索：/ 聚焦、输入过滤、键盘与点击打开窗口、Esc 清空/关闭', async ({ page }) => {
+    await loginAsAdmin(page);
+
+    // 点击桌面空白处后按 / 聚焦搜索框，面板列出全部菜单
+    await page.locator('[data-testid="desktop"]').click({ position: { x: 720, y: 360 } });
+    await page.keyboard.press('/');
+    const search = page.getByTestId('menu-search');
+    await expect(search).toBeFocused();
+    await expect(search).toHaveAttribute('role', 'combobox');
+    await expect(page.getByRole('option')).toHaveCount(11);
+
+    // 输入过滤 + 回车打开对应窗口
+    await search.fill('表单');
+    await expect(page.getByRole('option')).toHaveCount(1);
+    await expect(page.getByRole('option')).toContainText('表单设计');
+    await search.press('Enter');
+    await expect(windowFor(page, 'form-design')).toBeVisible();
+    await expect(taskbarItemFor(page, 'form-design')).toBeVisible();
+    await expect(search).toHaveValue('');
+    await expect(page.getByRole('listbox')).toBeHidden();
+
+    // 无匹配提示；Esc 第一次清空查询、第二次收起面板
+    await search.click();
+    await search.fill('zzz');
+    await expect(page.getByText('未找到匹配菜单')).toBeVisible();
+    await expect(page.getByRole('option')).toHaveCount(0);
+    await search.press('Escape');
+    await expect(search).toHaveValue('');
+    await expect(page.getByRole('option')).toHaveCount(11);
+    await search.press('Escape');
+    await expect(page.getByRole('listbox')).toBeHidden();
+
+    // 点击结果打开对应窗口
+    await search.click();
+    await search.fill('用户');
+    await expect(page.getByRole('option')).toHaveCount(1);
+    await page.getByRole('option').click();
+    await expect(windowFor(page, 'user-manage')).toBeVisible();
+    await expect(search).toHaveValue('');
   });
 });

@@ -8,7 +8,7 @@
     -apple-system,
     sans-serif;
   color: #1f2937;
-  background-color: #eef2f7;
+  background-color: #10141b;
 }
 
 * {
@@ -22,47 +22,316 @@ body,
   margin: 0;
 }
 
-/* ---------- 登录页 ---------- */
+/* ---------- 登录页（玄岩 · 哑光分屏） ---------- */
 
 .login-page {
   display: flex;
-  align-items: center;
-  justify-content: center;
   min-height: 100%;
-  padding: 24px;
-  background: linear-gradient(135deg, #dbeafe 0%, #eef2ff 45%, #fae8ff 100%);
 }
 
-.login-card {
+.login-brand {
+  position: relative;
+  flex: 0 0 54%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 56px 60px;
+  overflow: hidden;
+  color: #e6ebf2;
+  background: #10141b;
+}
+
+.login-contour {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  max-width: 400px;
-  padding: 36px 32px 28px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.86);
-  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.12);
-  backdrop-filter: blur(18px) saturate(140%);
+  height: 100%;
+  opacity: 0.7;
+}
+
+.login-brand-inner {
+  position: relative;
+  max-width: 440px;
+}
+
+.login-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 13px;
+  background: #22d3ee;
+  color: #0b0e14;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+.login-wordmark {
+  margin: 22px 0 0;
+  font-size: 44px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #fff;
+}
+
+.login-tagline {
+  margin: 10px 0 0;
+  font-size: 16px;
+  color: #9fb0c8;
+}
+
+.login-features {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 30px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.login-features li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  color: #cdd6e2;
+}
+
+.login-fi {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  font-size: 17px;
+  color: #0b0e14;
+}
+
+.login-fi.fi-amber {
+  background: #f5a524;
+}
+
+.login-fi.fi-emerald {
+  background: #34d399;
+}
+
+.login-fi.fi-violet {
+  background: #a78bfa;
+}
+
+.login-mock {
+  margin-top: 38px;
+  width: 330px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #1b212b;
+  border: 1px solid #2c3542;
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.5);
+}
+
+.login-mock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: #cdd6e2;
+  background: #161b24;
+  border-bottom: 1px solid #2c3542;
+}
+
+.login-mock-bar i {
+  font-style: normal;
+  color: #f5a524;
+}
+
+.login-mock-body {
+  padding: 16px;
+}
+
+.login-mock-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.login-mock-row i {
+  height: 12px;
+  border-radius: 6px;
+  background: #2c3542;
+}
+
+.login-mock-row i:first-child {
+  background: #3d4859;
+}
+
+.login-mock-btn {
+  width: fit-content;
+  margin-top: 4px;
+  padding: 7px 20px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #0b0e14;
+  background: #f5a524;
+}
+
+.login-foot {
+  position: absolute;
+  left: 60px;
+  bottom: 24px;
+  margin: 0;
+  font-size: 12px;
+  color: #6b7686;
+}
+
+.login-panel {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 40px;
+  background: #f4f5f7;
+}
+
+.login-form-box {
+  width: 100%;
+  max-width: 380px;
 }
 
 .login-title {
   margin: 0;
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  text-align: center;
+  font-size: 30px;
+  font-weight: 800;
+  color: #10141b;
 }
 
-.login-subtitle {
-  margin: 8px 0 24px;
+.login-sub {
+  margin: 8px 0 30px;
   font-size: 14px;
-  color: #6b7280;
-  text-align: center;
+  color: #6b7686;
 }
 
 .login-error {
   margin-bottom: 16px;
 }
 
-.login-submit {
+.login-panel .el-form-item__label {
+  font-weight: 700;
+  color: #2c3542;
+}
+
+.login-panel .el-input__wrapper {
+  padding: 4px 14px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 0 0 1px #cdd6e2 inset;
+  transition: box-shadow 0.14s ease;
+}
+
+.login-panel .el-input__wrapper:hover {
+  box-shadow: 0 0 0 1px #9fb0c8 inset;
+}
+
+.login-panel .el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 2px #f5a524 inset;
+}
+
+/* 修复浏览器自动填充的黄色/蓝色背景（WebKit/Chromium） */
+.login-panel input:-webkit-autofill,
+.login-panel input:-webkit-autofill:hover,
+.login-panel input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #10141b;
+  -webkit-box-shadow: 0 0 0 1000px #fff inset;
+  caret-color: #10141b;
+  transition: background-color 99999s ease-out;
+}
+
+/* 修复浏览器自动填充背景（Firefox/标准 :autofill） */
+.login-panel input:autofill,
+.login-panel input:autofill:hover,
+.login-panel input:autofill:focus {
+  -webkit-text-fill-color: #10141b;
+  -webkit-box-shadow: 0 0 0 1000px #fff inset;
+  box-shadow: 0 0 0 1000px #fff inset;
+  caret-color: #10141b;
+  transition: background-color 99999s ease-out;
+}
+
+.login-submit.el-button {
   width: 100%;
-  margin-top: 4px;
+  height: 46px;
+  margin-top: 6px;
+  border: none;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #0b0e14;
+  background: #22d3ee;
+  transition: filter 0.14s ease, transform 0.14s ease;
+}
+
+.login-submit.el-button:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  color: #0b0e14;
+}
+
+.login-hint {
+  margin: 20px 0 0;
+  font-size: 12px;
+  color: #9fb0c8;
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .login-brand {
+    display: none;
+  }
+}
+
+/* ---------- 登录页入场动效 ---------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .login-logo,
+  .login-wordmark,
+  .login-tagline,
+  .login-features,
+  .login-mock {
+    animation: login-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .login-logo {
+    animation-delay: 0.05s;
+  }
+  .login-wordmark {
+    animation-delay: 0.12s;
+  }
+  .login-tagline {
+    animation-delay: 0.2s;
+  }
+  .login-features {
+    animation-delay: 0.28s;
+  }
+  .login-mock {
+    animation-delay: 0.36s;
+  }
+
+  .login-form-box {
+    animation: login-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.15s backwards;
+  }
+}
+
+@keyframes login-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }

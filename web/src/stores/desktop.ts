@@ -29,6 +29,12 @@ export interface WindowRect {
   height: number;
 }
 
+/** 已打开窗口及其对应菜单（菜单已不存在的窗口不列出） */
+export interface OpenWindowEntry {
+  win: WindowState;
+  menu: MenuItem;
+}
+
 interface PersistedWindow {
   menuId: number;
   x: number;
@@ -115,6 +121,13 @@ export const useDesktopStore = defineStore('desktop', () => {
     }
     return active ? active.menuId : null;
   });
+
+  /** 已打开窗口（过滤掉菜单已不存在的窗口），供窗口层与任务栏共用 */
+  const openWindows = computed<OpenWindowEntry[]>(() =>
+    windows.value
+      .map((win) => ({ win, menu: menuById(win.menuId) }))
+      .filter((entry): entry is OpenWindowEntry => Boolean(entry.menu)),
+  );
 
   function persist(): void {
     const key = storageKey.value;
@@ -236,7 +249,7 @@ export const useDesktopStore = defineStore('desktop', () => {
     persist();
   }
 
-  /** 聚焦窗口（置顶）：点击窗口、打开或 Dock 切换时调用 */
+  /** 聚焦窗口（置顶）：点击窗口、打开或任务栏切换时调用 */
   function focusWindow(menuId: number): void {
     const win = windows.value.find((item) => item.menuId === menuId);
     if (!win) return;
@@ -244,8 +257,8 @@ export const useDesktopStore = defineStore('desktop', () => {
     persist();
   }
 
-  /** Dock 点击：最小化的窗口恢复显示并置顶；已显示的窗口仅置顶 */
-  function clickDockItem(menuId: number): void {
+  /** 任务栏点击：最小化的窗口恢复显示并置顶；已显示的窗口仅置顶 */
+  function clickTaskbarItem(menuId: number): void {
     const win = windows.value.find((item) => item.menuId === menuId);
     if (!win) return;
     win.minimized = false;
@@ -311,13 +324,14 @@ export const useDesktopStore = defineStore('desktop', () => {
     currentUserId,
     sortedMenus,
     activeMenuId,
+    openWindows,
     menuById,
     initialize,
     refreshDesktop,
     reloadMenus,
     openMenu,
     focusWindow,
-    clickDockItem,
+    clickTaskbarItem,
     minimizeWindow,
     toggleMaximize,
     closeWindow,

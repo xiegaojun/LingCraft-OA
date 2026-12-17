@@ -4,9 +4,8 @@ import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
 import { menuKey, useDesktopStore } from '@/stores/desktop';
 import AppWindow from '@/components/desktop/AppWindow.vue';
-import DesktopDock from '@/components/desktop/DesktopDock.vue';
+import DesktopTaskbar from '@/components/desktop/DesktopTaskbar.vue';
 import DesktopContextMenu from '@/components/desktop/DesktopContextMenu.vue';
-import type { MenuItem } from '@/types/api';
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -16,12 +15,7 @@ const loading = ref(true);
 const loadError = ref('');
 const contextMenu = ref<{ x: number; y: number } | null>(null);
 
-/** 已打开窗口（过滤掉菜单已不存在的窗口） */
-const openWindows = computed(() =>
-  desktop.windows
-    .map((win) => ({ win, menu: desktop.menuById(win.menuId) }))
-    .filter((entry): entry is { win: (typeof desktop.windows)[number]; menu: MenuItem } => Boolean(entry.menu)),
-);
+const openMenuIds = computed(() => new Set(desktop.windows.map((win) => win.menuId)));
 
 async function initDesktop(): Promise<void> {
   if (!auth.user) return;
@@ -46,9 +40,7 @@ onBeforeUnmount(() => {
 });
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
-    contextMenu.value = null;
-  }
+  if (event.key === 'Escape') contextMenu.value = null;
 }
 
 function closeContextMenu(): void {
@@ -57,8 +49,8 @@ function closeContextMenu(): void {
 
 function onDesktopContextMenu(event: MouseEvent): void {
   const target = event.target as HTMLElement | null;
-  // 仅桌面空白处（图标、窗口、Dock、右键菜单以外）弹出桌面右键菜单
-  if (target?.closest('.app-window, .desktop-context-menu, .desktop-dock')) return;
+  // 仅桌面空白处（图标、窗口、任务栏、搜索面板、右键菜单以外）弹出桌面右键菜单
+  if (target?.closest('.app-window, .desktop-context-menu, .desktop-taskbar, .desktop-search-panel')) return;
   event.preventDefault();
   contextMenu.value = { x: event.clientX, y: event.clientY };
 }
@@ -82,17 +74,19 @@ async function handleLogout(): Promise<void> {
     @pointerdown="closeContextMenu"
     @contextmenu="onDesktopContextMenu"
   >
-    <div class="desktop-wallpaper" aria-hidden="true" />
-
-    <header class="desktop-topbar">
-      <span class="desktop-brand">LingCraft-OA</span>
-      <div class="desktop-user">
-        <span class="desktop-user-name" data-testid="current-user">
-          {{ auth.user?.name }}（{{ auth.user?.username }}）
-        </span>
-        <el-button class="desktop-logout" size="small" data-testid="logout" @click="handleLogout">退出登录</el-button>
-      </div>
-    </header>
+    <div class="desktop-wallpaper" aria-hidden="true">
+      <svg class="wallpaper-contour" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+        <g fill="none" stroke="#2a3342" stroke-width="1.2">
+          <path d="M-40 620 C 240 540 420 700 720 600 S 1240 520 1500 640" />
+          <path d="M-40 680 C 240 600 420 760 720 660 S 1240 580 1500 700" />
+          <path d="M-40 740 C 240 660 420 820 720 720 S 1240 640 1500 760" />
+          <path d="M-40 800 C 240 720 420 880 720 780 S 1240 700 1500 820" />
+          <path d="M-40 200 C 300 140 520 260 820 180 S 1280 120 1500 220" opacity="0.5" />
+          <path d="M-40 260 C 300 200 520 320 820 240 S 1280 180 1500 280" opacity="0.5" />
+        </g>
+      </svg>
+      <div class="wallpaper-hatch" />
+    </div>
 
     <main class="desktop-surface">
       <div v-if="loadError" class="desktop-error" data-testid="desktop-error">
@@ -107,10 +101,12 @@ async function handleLogout(): Promise<void> {
         :data-view-mode="desktop.viewMode"
       >
         <button
-          v-for="menu in desktop.sortedMenus"
+          v-for="(menu, index) in desktop.sortedMenus"
           :key="menu.id"
           type="button"
           class="desktop-icon"
+          :class="{ 'has-window': openMenuIds.has(menu.id) }"
+          :style="{ '--i': index }"
           :data-testid="`desktop-icon-${menuKey(menu)}`"
           :data-menu-code="menuKey(menu)"
           :data-menu-id="menu.id"
@@ -118,18 +114,24 @@ async function handleLogout(): Promise<void> {
           @dblclick="onIconOpen(menu.id)"
           @keydown.enter.prevent="onIconOpen(menu.id)"
         >
-          <span class="desktop-icon-glyph" aria-hidden="true">{{ menu.icon }}</span>
+          <span
+            class="desktop-icon-glyph"
+            :class="`tile-${index % 6}`"
+            aria-hidden="true"
+          >{{ menu.icon }}</span>
           <span class="desktop-icon-label" data-testid="desktop-icon-label">{{ menu.name }}</span>
+          <span class="desktop-icon-dot" aria-hidden="true" />
         </button>
         <span v-if="!loading && !desktop.sortedMenus.length" class="desktop-empty">暂无可见菜单</span>
       </div>
+      <div v-if="loading" class="desktop-loading">正在加载桌面…</div>
     </main>
 
     <div class="desktop-windows">
-      <AppWindow v-for="entry in openWindows" :key="entry.win.menuId" :win="entry.win" :menu="entry.menu" />
+      <AppWindow v-for="entry in desktop.openWindows" :key="entry.win.menuId" :win="entry.win" :menu="entry.menu" />
     </div>
 
-    <DesktopDock />
+    <DesktopTaskbar @logout="handleLogout" />
 
     <DesktopContextMenu
       v-if="contextMenu"
