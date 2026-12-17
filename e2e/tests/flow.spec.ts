@@ -883,4 +883,172 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
       await approverContext?.close();
     }
   });
+
+  test('设计器添加抄送节点 → 审批通过后抄送人在「抄送我的」只读查看详情（Seam B 冒烟）', async ({
+    page,
+    browser,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+
+    // ---------- 夹具：表单 + 审批人 / 抄送人 / 无关用户（均授予流程中心权限） ----------
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '抄送单',
+      tableName: 'e2e_flow_cc',
+      fields: [
+        { name: 'reason', label: '事由', type: 'input', required: true },
+        { name: 'days', label: '天数', type: 'number' },
+      ],
+    })) as { id: number; name: string };
+    const menus = (await apiGet(request, token, '/api/menus')) as Array<{ id: number; code: string | null }>;
+    const flowCenterMenuId = menus.find((item) => item.code === 'flow-center')!.id;
+    const centerRole = (await apiPost(request, token, '/api/roles', {
+      name: 'flow-cc-center-role',
+      menuIds: [flowCenterMenuId],
+      buttonIds: [],
+    })) as { id: number };
+    const createCenterUser = async (username: string, name: string): Promise<{ id: number }> =>
+      (await apiPost(request, token, '/api/users', {
+        username,
+        name,
+        password: `${username}-pass`,
+        roleIds: [centerRole.id],
+      })) as { id: number };
+    await createCenterUser('flow_cc_approver', '抄送审批人');
+    const ccUser = await createCenterUser('flow_cc_user', '抄送接收人');
+    await createCenterUser('flow_cc_outsider', '无关用户');
+
+    // ---------- 1. admin 在流程设计器中添加抄送节点并配置抄送人（指定成员） ----------
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-flow-design').dblclick();
+    const designWin = windowFor(page, 'flow-design');
+    await expect(designWin).toBeVisible();
+    await designWin.getByTestId('window-maximize').click();
+    await designWin.getByTestId('flow-create-btn').click();
+    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
+    await designWin.getByTestId('flow-name-input').fill('抄送审批');
+    await pickFrom(page, designWin.getByTestId('flow-form-select'), '抄送单');
+
+    const canvas = designWin.getByTestId('flow-canvas');
+    const nodeNamed = (name: string): Locator =>
+      canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
+    await designWin.getByTestId('flow-palette-start').click();
+    await expect(nodeNamed('开始')).toBeVisible();
+    await designWin.getByTestId('flow-palette-approval').click();
+    await expect(nodeNamed('审批')).toBeVisible();
+    await designWin.getByTestId('flow-approver-select').click();
+    await page.locator('.el-select-dropdown__item:visible', { hasText: '抄送审批人' }).first().click();
+    await page.keyboard.press('Escape');
+    // 抄送节点：新建后自动选中，右侧配置抄送人（指定成员）
+    await designWin.getByTestId('flow-palette-cc').click();
+    await expect(nodeNamed('抄送')).toBeVisible();
+    await designWin.getByTestId('flow-cc-user-select').click();
+    await page.locator('.el-select-dropdown__item:visible', { hasText: '抄送接收人' }).first().click();
+    await page.keyboard.press('Escape');
+    await designWin.getByTestId('flow-palette-end').click();
+    await expect(nodeNamed('结束')).toBeVisible();
+
+    // 连线：开始 → 审批 → 抄送 → 结束
+    const edgePairs: Array<[string, string]> = [
+      ['开始', '审批'],
+      ['审批', '抄送'],
+      ['抄送', '结束'],
+    ];
+    for (const [from, to] of edgePairs) {
+      await designWin.getByTestId('flow-palette-edge').click();
+      await nodeNamed(from).click();
+      await nodeNamed(to).click();
+    }
+    await designWin.getByTestId('flow-save-btn').click();
+    await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
+    await expect(designWin.getByTestId('flow-table')).toContainText('抄送审批');
+
+    interface SavedCcFlow {
+      id: number;
+      name: string;
+      definition: {
+        nodes: Array<{ id: string; type: string; name: string; recipients?: { type: string; userIds: number[] } }>;
+      };
+    }
+    const savedFlows = (await apiGet(request, token, '/api/flows')) as SavedCcFlow[];
+    const savedFlow = savedFlows.find((flow) => flow.name === '抄送审批')!;
+    expect(savedFlow.definition.nodes.map((node) => node.type).sort()).toEqual(['approval', 'cc', 'end', 'start']);
+    const savedCcNode = savedFlow.definition.nodes.find((node) => node.type === 'cc')!;
+    expect(savedCcNode.recipients).toEqual({ type: 'users', userIds: [ccUser.id] });
+
+    // ---------- 2. 提交并审批通过（admin 绕过提交按钮权限；审批人同意后到达抄送节点） ----------
+    const record = (await apiPost(request, token, `/api/forms/${form.id}/records`, {
+      reason: '抄送测试',
+      days: 2,
+    })) as { id: number };
+    const savedApprovalNode = savedFlow.definition.nodes.find((node) => node.type === 'approval')!;
+    const submitted = (await apiPost(request, token, '/api/flows/submit', {
+      formId: form.id,
+      recordId: record.id,
+    })) as { instance: { id: number; currentNodeId: string } };
+    expect(submitted.instance.currentNodeId).toBe(savedApprovalNode.id);
+    const approverLogin = await request.post('/api/auth/login', {
+      data: { username: 'flow_cc_approver', password: 'flow_cc_approver-pass' },
+    });
+    const approverToken = (await approverLogin.json()).data.token as string;
+    const todo = (await apiGet(request, approverToken, '/api/flow-center/todo')) as {
+      list: Array<{ taskId: number; instanceId: number }>;
+    };
+    const ccTask = todo.list.find((item) => item.instanceId === submitted.instance.id)!;
+    await apiPost(request, approverToken, `/api/flow-center/tasks/${ccTask.taskId}/approve`, { comment: '同意' });
+
+    // ---------- 3. 抄送人：流程中心「抄送我的」可见记录并只读查看详情 ----------
+    const ccContext = await browser.newContext();
+    const ccPage = await ccContext.newPage();
+    try {
+      await loginAs(ccPage, 'flow_cc_user', 'flow_cc_user-pass');
+      await ccPage.getByTestId('desktop-icon-flow-center').dblclick();
+      const ccCenter = windowFor(ccPage, 'flow-center');
+      await expect(ccCenter.getByTestId('flow-center-view')).toBeVisible();
+      await ccCenter.getByTestId('window-maximize').click();
+      // 抄送不产生待办
+      await expect(ccCenter.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
+      await expect(ccCenter.getByTestId('flow-tab-cc')).toContainText('抄送我的（1）');
+      await ccCenter.getByTestId('flow-tab-cc').click();
+      const ccTable = ccCenter.getByTestId('flow-cc-table');
+      await expect(ccTable).toContainText('抄送审批');
+      await expect(ccTable).toContainText('抄送单 / 抄送测试');
+      await expect(ccTable).toContainText('抄送');
+      await expect(ccTable).toContainText('超级管理员');
+      await ccTable.getByTestId('flow-cc-view-btn').click();
+
+      const drawer = ccPage.getByTestId('flow-detail');
+      await expect(drawer).toBeVisible();
+      await expect(drawer.getByTestId('flow-detail-flow-name')).toHaveText('抄送审批');
+      await expect(drawer.getByTestId('flow-detail-status')).toHaveText('已通过');
+      await expect(drawer.locator('[data-field="reason"]')).toHaveText('抄送测试');
+      await expect(drawer.locator('[data-field="days"]')).toHaveText('2');
+      const progress = drawer.getByTestId('flow-progress-item');
+      await expect(progress).toHaveCount(4);
+      for (let index = 0; index < 4; index += 1) {
+        await expect(progress.nth(index)).toHaveAttribute('data-status', 'done');
+      }
+      await expect(progress.nth(2)).toHaveAttribute('data-node-type', 'cc');
+      await expect(drawer.getByTestId('flow-detail-history')).toContainText('同意');
+      // 只读：抄送人无审批处理面板
+      await expect(drawer.getByTestId('flow-approve-panel')).toHaveCount(0);
+      await ccPage.keyboard.press('Escape');
+      await expect(drawer).toBeHidden();
+    } finally {
+      await ccContext.close();
+    }
+
+    // ---------- 4. 非抄送人：抄送我的为空，且无权查看该流程详情 ----------
+    const outsiderLogin = await request.post('/api/auth/login', {
+      data: { username: 'flow_cc_outsider', password: 'flow_cc_outsider-pass' },
+    });
+    const outsiderToken = (await outsiderLogin.json()).data.token as string;
+    const outsiderCc = (await apiGet(request, outsiderToken, '/api/flow-center/cc')) as { list: unknown[] };
+    expect(outsiderCc.list).toHaveLength(0);
+    const outsiderDetail = await request.get(`/api/flow-center/instances/${submitted.instance.id}`, {
+      headers: { Authorization: `Bearer ${outsiderToken}` },
+    });
+    expect(outsiderDetail.status()).toBe(403);
+  });
 });
