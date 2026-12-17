@@ -721,4 +721,90 @@ describe('表单业务组件：设计器元数据与建表（Seam A）', () => {
       expect(listedSerials).toContain(`PB${today}${String(parallelCount + 1).padStart(4, '0')}`);
     });
   });
+
+  describe('运行时选项接口（仅需登录）', () => {
+    async function loginPlainUser(): Promise<string> {
+      await createUserOk({ username: 'plain', name: '普通用户', password: '123456' });
+      const res = await app.httpRequest().post('/api/auth/login').send({ username: 'plain', password: '123456' });
+      expect(res.status).toBe(200);
+      return res.body.data.token as string;
+    }
+
+    test('未登录访问选项接口返回 401', async () => {
+      for (const url of ['/api/form-options/users', '/api/form-options/depts', '/api/form-options/records/1']) {
+        const res = await app.httpRequest().get(url);
+        expect(res.status, url).toBe(401);
+      }
+    });
+
+    test('用户候选项：仅返回启用用户（id + 姓名）；无任何角色的普通登录用户也可访问', async () => {
+      await createUserOk({ username: 'enabled1', name: '启用甲', password: '123456' });
+      await createUserOk({ username: 'disabled1', name: '停用乙', password: '123456', status: 'disabled' });
+      const plainToken = await loginPlainUser();
+
+      const res = await withAuth(app.httpRequest().get('/api/form-options/users')).set('Authorization', `Bearer ${plainToken}`);
+      expect(res.status).toBe(200);
+      expect(res.body.code).toBe(0);
+      const users = res.body.data.users as Array<{ id: number; name: string }>;
+      const names = users.map((user) => user.name);
+      expect(names).toContain('超级管理员');
+      expect(names).toContain('启用甲');
+      expect(names).toContain('普通用户');
+      expect(names).not.toContain('停用乙');
+      const adminEntry = users.find((user) => user.name === '超级管理员');
+      expect(adminEntry).toBeTruthy();
+      expect(Object.keys(adminEntry!).sort()).toEqual(['id', 'name']);
+    });
+
+    test('部门候选项：返回部门树（含子部门）；普通登录用户可访问', async () => {
+      const rootId = await rootDeptId();
+      const rd = await createDeptOk({ name: '研发部', parentId: rootId, sort: 10 });
+      await createDeptOk({ name: '前端组', parentId: rd.id, sort: 1 });
+      const plainToken = await loginPlainUser();
+
+      const res = await withAuth(app.httpRequest().get('/api/form-options/depts')).set('Authorization', `Bearer ${plainToken}`);
+      expect(res.status).toBe(200);
+      const tree = res.body.data.depts as Array<{ id: number; name: string; children: Array<{ name: string; children: Array<{ name: string }> }> }>;
+      const root = tree.find((dept) => dept.name === '总部');
+      expect(root).toBeTruthy();
+      const rdNode = root!.children.find((dept) => dept.name === '研发部');
+      expect(rdNode).toBeTruthy();
+      expect(rdNode!.children.map((dept) => dept.name)).toEqual(['前端组']);
+    });
+
+    test('关联表单记录候选项：返回未软删记录的 id 与推导标题；不存在表单返回 404；普通登录用户可访问', async () => {
+      const target = await createFormOk({
+        name: '客户档案',
+        fields: [
+          { name: 'customer_name', label: '客户名称', type: 'input' },
+          { name: 'remark', label: '备注', type: 'textarea' },
+        ],
+      });
+      const first = (await createRecord(target.id, { customer_name: '客户甲' })).body.data as RecordBody;
+      const second = (await createRecord(target.id, { remark: '仅备注' })).body.data as RecordBody;
+      const removed = (await createRecord(target.id, { customer_name: '待删客户' })).body.data as RecordBody;
+      const removedRes = await withAuth(app.httpRequest().delete(`/api/forms/${target.id}/records/${removed.id}`));
+      expect(removedRes.status).toBe(200);
+      const plainToken = await loginPlainUser();
+
+      const res = await withAuth(app.httpRequest().get(`/api/form-options/records/${target.id}`)).set('Authorization', `Bearer ${plainToken}`);
+      expect(res.status).toBe(200);
+      const records = res.body.data.records as Array<{ id: number; title: string }>;
+      expect(records).toEqual(
+        expect.arrayContaining([
+          { id: first.id, title: '客户甲' },
+          { id: second.id, title: '仅备注' },
+        ]),
+      );
+      expect(records.some((record) => record.id === removed.id)).toBe(false);
+      expect(records).toHaveLength(2);
+      for (const record of records) {
+        expect(Object.keys(record).sort()).toEqual(['id', 'title']);
+      }
+
+      const missing = await withAuth(app.httpRequest().get('/api/form-options/records/999999'));
+      expect(missing.status).toBe(404);
+      expect(missing.body).toEqual({ code: 404, message: '表单不存在', data: null });
+    });
+  });
 });
