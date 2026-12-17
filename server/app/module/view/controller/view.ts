@@ -10,9 +10,8 @@ import {
   type Context,
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
-import type { FormRecordPage } from '../../form/service/FormRecordService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
-import { ViewService, type ViewFormOption, type ViewItem } from '../service/ViewService.ts';
+import { ViewService, type ViewDataPage, type ViewFormOption, type ViewItem } from '../service/ViewService.ts';
 
 /**
  * 视图接口（/api 前缀，统一响应 { code, message, data }）：
@@ -52,7 +51,7 @@ export class ViewController {
   }
 
   /**
-   * 视图数据查询（分页 + 结构化筛选，多条件 AND）：
+   * 视图数据查询（分页 + 结构化筛选，多条件 AND；body 数据源分别来自主表单 / 组合表单 / 自定义 API 代理）：
    * `?page=&pageSize=&filters=<JSON 数组 [{ field, operator, value }]>`；
    * 视图设计或拥有指向该视图的视图菜单权限可读（视图运行时列表页）。
    */
@@ -63,7 +62,7 @@ export class ViewController {
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'filters' }) filters: string | undefined,
     @HTTPContext() ctx: Context,
-  ): Promise<ApiEnvelope<FormRecordPage>> {
+  ): Promise<ApiEnvelope<ViewDataPage>> {
     await this.permissionService.assertCanViewView(ctx.currentUser!, id);
     return success(await this.viewService.queryViewData(id, { page, pageSize, filters }));
   }

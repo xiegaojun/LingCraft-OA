@@ -9,6 +9,7 @@ import {
   type RecordQueryJoin,
 } from '../../form/service/FormRecordService.ts';
 import { FormService, type FormItem } from '../../form/service/FormService.ts';
+import { requestApiDataSource, resolveApiSearchParams } from '../lib/api-proxy.ts';
 import {
   DEFAULT_VIEW_PAGE_SIZE,
   defaultViewColumns,
@@ -43,6 +44,14 @@ export interface ViewItem {
   pageSize: number;
   createdAt: string | null;
   updatedAt: string | null;
+}
+
+/** 视图数据查询分页结果（single/join 为表单记录，api 为外部接口映射后的记录行） */
+export interface ViewDataPage {
+  list: Array<Record<string, unknown>>;
+  total: number;
+  page: number;
+  pageSize: number;
 }
 
 /** 视图设计器候选项：未删除表单及其字段元数据（配置列/搜索项用） */
@@ -381,14 +390,14 @@ export class ViewService {
   /**
    * 视图数据查询（排除软删）：
    * - single：按主表单分页查询（默认按主表创建时间倒序）；
-   * - join：见 queryJoinView（TODO 下一纵向切片）；
-   * - api：见 queryApiView（TODO 下一纵向切片）。
+   * - join：主表单 LEFT JOIN 关联表单，被关联字段以 `relation.target` 返回并可筛选；
+   * - api：校验筛选条件为已配置搜索项后交由后端代理请求外部接口，按 JSON Path 映射为 { list, total, page, pageSize }。
    * pageSize 未传时使用视图配置的分页大小；filters 可为数组或 JSON 字符串（多条件 AND）。
    */
   async queryViewData(
     rawViewId: unknown,
     query: { page?: unknown; pageSize?: unknown; filters?: unknown } = {},
-  ): Promise<FormRecordPage> {
+  ): Promise<ViewDataPage> {
     const view = await this.getActiveView(rawViewId);
     const sourceType = viewSourceTypeOf(view);
     let filters: unknown = query.filters;
@@ -405,7 +414,7 @@ export class ViewService {
       }
     }
     if (sourceType === 'api') {
-      throw new ApiError(400, '自定义 API 数据源的数据查询尚未支持');
+      return this.queryApiView(view, query, filters);
     }
     if (sourceType === 'join') {
       return this.queryJoinView(view, query, filters);
@@ -416,6 +425,21 @@ export class ViewService {
       defaultPageSize: Number(view.pageSize),
       filters,
     });
+  }
+
+  /** 自定义 API 数据源查询：校验分页与筛选（白名单）→ 后端代理请求 → 映射为 { list, total, page, pageSize } */
+  private async queryApiView(
+    view: ViewDef,
+    query: { page?: unknown; pageSize?: unknown },
+    filters: unknown,
+  ): Promise<ViewDataPage> {
+    const apiConfig = parseApiConfig(readJsonObject(view.apiConfig));
+    const page = parsePageParam(query.page, 1, Number.MAX_SAFE_INTEGER);
+    const pageSize = parsePageParam(query.pageSize, Number(view.pageSize), MAX_VIEW_PAGE_SIZE);
+    const searchItems = readJsonArray<ViewSearchItem>(view.searchItems);
+    const search = resolveApiSearchParams(filters, searchItems);
+    const result = await requestApiDataSource(apiConfig, { page, pageSize, search });
+    return { list: result.list, total: result.total, page, pageSize };
   }
 
   /**
@@ -644,6 +668,19 @@ export class ViewService {
       updatedAt: formatDateTime(view.updatedAt),
     };
   }
+}
+
+const MAX_VIEW_PAGE_SIZE = 100;
+
+function parsePageParam(raw: unknown, fallback: number, max: number): number {
+  if (raw === undefined || raw === null || raw === '') {
+    return fallback;
+  }
+  const value = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > max) {
+    throw new ApiError(400, '分页参数不合法');
+  }
+  return value;
 }
 
 function joinMissingMessage(
