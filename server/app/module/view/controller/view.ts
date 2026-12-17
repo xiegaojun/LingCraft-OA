@@ -10,6 +10,7 @@ import {
   type Context,
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import type { FormRecordPage } from '../../form/service/FormRecordService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { ViewService, type ViewFormOption, type ViewItem } from '../service/ViewService.ts';
 
@@ -48,6 +49,23 @@ export class ViewController {
   async detail(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<ViewItem>> {
     await this.permissionService.assertCanViewView(ctx.currentUser!, id);
     return success(await this.viewService.getView(id));
+  }
+
+  /**
+   * 视图数据查询（分页 + 结构化筛选，多条件 AND）：
+   * `?page=&pageSize=&filters=<JSON 数组 [{ field, operator, value }]>`；
+   * 视图设计或拥有指向该视图的视图菜单权限可读（视图运行时列表页）。
+   */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id/data' })
+  async data(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPQuery({ name: 'page' }) page: string | undefined,
+    @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
+    @HTTPQuery({ name: 'filters' }) filters: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<FormRecordPage>> {
+    await this.permissionService.assertCanViewView(ctx.currentUser!, id);
+    return success(await this.viewService.queryViewData(id, { page, pageSize, filters }));
   }
 
   /** 新建视图 */

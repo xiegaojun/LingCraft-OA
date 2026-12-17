@@ -12,6 +12,7 @@ import {
 } from '../lib/schema.ts';
 import { formatDate, formatDateTime } from '../lib/time.ts';
 import { deriveRecordTitle } from '../lib/record-title.ts';
+import { buildFilterClauses, normalizeRecordFilters } from '../lib/record-query.ts';
 import { FormDef } from '../model/FormDef.ts';
 import { FormService, type FormItem } from './FormService.ts';
 import { SerialService } from './SerialService.ts';
@@ -159,17 +160,34 @@ export class FormRecordService {
 
   /** 业务记录分页列表（排除软删），按创建时间倒序（同时间按 id 倒序） */
   async listRecords(rawFormId: unknown, query: { page?: unknown; pageSize?: unknown }): Promise<FormRecordPage> {
+    return this.queryRecords(rawFormId, { page: query.page, pageSize: query.pageSize });
+  }
+
+  /**
+   * 业务记录分页查询（排除软删），支持结构化筛选（字段白名单校验 + 参数化 SQL，多条件 AND）：
+   * 默认按创建时间倒序（同时间按 id 倒序）；pageSize 未传时使用 defaultPageSize（视图配置的分页大小）。
+   */
+  async queryRecords(
+    rawFormId: unknown,
+    query: { page?: unknown; pageSize?: unknown; defaultPageSize?: number; filters?: unknown } = {},
+  ): Promise<FormRecordPage> {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
     const page = parsePositiveInt(query.page, DEFAULT_PAGE, Number.MAX_SAFE_INTEGER);
-    const pageSize = parsePositiveInt(query.pageSize, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
+    const pageSize = parsePositiveInt(query.pageSize, query.defaultPageSize ?? DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
     const table = quoteIdentifier(meta.tableName);
+    const filters = normalizeRecordFilters(query.filters, meta.fields);
+    const filterSql = buildFilterClauses(filters);
+    const where = filterSql.sql ? `is_deleted = 0 AND ${filterSql.sql}` : 'is_deleted = 0';
 
-    const countResult = this.expectRows(await this.query(`SELECT COUNT(*) AS total FROM ${table} WHERE is_deleted = 0`));
+    const countResult = this.expectRows(
+      await this.query(`SELECT COUNT(*) AS total FROM ${table} WHERE ${where}`, filterSql.params),
+    );
     const total = Number(countResult[0]?.total ?? 0);
     const offset = (page - 1) * pageSize;
     const result = await this.query(
-      `SELECT * FROM ${table} WHERE is_deleted = 0 ORDER BY created_at DESC, id DESC LIMIT ${pageSize} OFFSET ${offset}`,
+      `SELECT * FROM ${table} WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT ${pageSize} OFFSET ${offset}`,
+      filterSql.params,
     );
     const list = await this.rowsToRecords(meta, this.expectRows(result));
     return { list, total, page, pageSize };

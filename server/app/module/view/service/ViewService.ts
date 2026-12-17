@@ -3,6 +3,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
+import { FormRecordService, type FormRecordPage } from '../../form/service/FormRecordService.ts';
 import { FormService } from '../../form/service/FormService.ts';
 import {
   DEFAULT_VIEW_PAGE_SIZE,
@@ -80,6 +81,9 @@ export class ViewService {
 
   @Inject()
   private readonly formService: FormService;
+
+  @Inject()
+  private readonly formRecordService: FormRecordService;
 
   /** 视图定义列表（排除已软删），可按名称模糊搜索，按 id 升序 */
   async listViews(keywordRaw?: unknown): Promise<ViewItem[]> {
@@ -199,6 +203,37 @@ export class ViewService {
   async deleteView(rawId: unknown): Promise<void> {
     const view = await this.getActiveView(rawId);
     await this.ViewDef.update({ id: view.id }, { isDeleted: true });
+  }
+
+  /**
+   * 视图数据查询：按视图数据源表单分页查询业务记录（排除软删，默认按主表创建时间倒序）。
+   * - pageSize 未传时使用视图配置的分页大小；
+   * - filters 可为数组或 JSON 字符串（查询串传入），结构化筛选按字段白名单校验后参数化查询（多条件 AND）。
+   */
+  async queryViewData(
+    rawViewId: unknown,
+    query: { page?: unknown; pageSize?: unknown; filters?: unknown } = {},
+  ): Promise<FormRecordPage> {
+    const view = await this.getActiveView(rawViewId);
+    let filters: unknown = query.filters;
+    if (typeof filters === 'string') {
+      const text = filters.trim();
+      if (!text) {
+        filters = [];
+      } else {
+        try {
+          filters = JSON.parse(text);
+        } catch {
+          throw new ApiError(400, '筛选条件格式错误');
+        }
+      }
+    }
+    return this.formRecordService.queryRecords(Number(view.formId), {
+      page: query.page,
+      pageSize: query.pageSize,
+      defaultPageSize: Number(view.pageSize),
+      filters,
+    });
   }
 
   /** 视图设计器候选项：未删除表单及其字段元数据 */
