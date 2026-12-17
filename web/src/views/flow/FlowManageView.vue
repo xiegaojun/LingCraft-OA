@@ -170,41 +170,7 @@ function formLabel(flow: FlowItem): string {
 </template>
 
 <style scoped>
-.flow-manage-page {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  height: 100%;
-  padding: 14px 16px 18px;
-  box-sizing: border-box;
-  user-select: text;
-}
-
-.manage-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .manage-search {
   width: 240px;
-}
-
-.manage-error {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-size: 13px;
-  color: #b91c1c;
-  background: rgba(254, 226, 226, 0.8);
-}
-
-.row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 </style>

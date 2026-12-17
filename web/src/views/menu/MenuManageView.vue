@@ -440,34 +440,8 @@ async function handleDelete(menu: MenuItem): Promise<void> {
 </template>
 
 <style scoped>
-.manage-page {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px 18px;
-  user-select: text;
-}
-
-.manage-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .manage-search {
   width: 220px;
-}
-
-.manage-error {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-size: 13px;
-  color: #b91c1c;
-  background: rgba(254, 226, 226, 0.8);
 }
 
 .menu-icon-cell {
@@ -477,41 +451,20 @@ async function handleDelete(menu: MenuItem): Promise<void> {
 
 .menu-target-cell {
   font-size: 12px;
-  color: #475569;
+  color: var(--lc-text-3);
 }
 
 .menu-target-empty {
-  color: #94a3b8;
+  color: var(--lc-text-faint);
 }
 
 .menu-origin-builtin {
   font-size: 12px;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .menu-origin-custom {
   font-size: 12px;
-  color: #15803d;
-}
-
-.row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.dialog-error {
-  margin-bottom: 12px;
-}
-
-.dialog-select {
-  width: 100%;
-}
-
-.dialog-hint {
-  margin: 0 0 0 88px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #64748b;
+  color: var(--lc-success);
 }
 </style>

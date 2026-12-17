@@ -243,25 +243,14 @@ async function handleChangePassword(): Promise<void> {
   gap: 12px;
 }
 
-.profile-load-error {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-size: 13px;
-  color: #b91c1c;
-  background: rgba(254, 226, 226, 0.8);
-}
-
 .profile-summary {
   display: flex;
   align-items: center;
   gap: 16px;
   padding: 16px 18px;
-  border-radius: 12px;
-  border: 1px solid #e2e8f0;
-  background: linear-gradient(135deg, #f8fafc 0%, #eef2f7 100%);
+  border-radius: var(--lc-radius-lg);
+  border: 1px solid var(--lc-border);
+  background: linear-gradient(135deg, var(--lc-surface) 0%, var(--lc-surface-raised) 100%);
 }
 
 .profile-avatar {
@@ -277,8 +266,8 @@ async function handleChangePassword(): Promise<void> {
   font-weight: 700;
   line-height: 1;
   box-shadow:
-    inset 0 -2px 0 rgba(0, 0, 0, 0.18),
-    0 4px 10px rgba(15, 23, 42, 0.18);
+    inset 0 -2px 0 rgba(0, 0, 0, 0.25),
+    0 4px 10px rgba(0, 0, 0, 0.35);
 }
 
 .profile-identity {
@@ -292,7 +281,7 @@ async function handleChangePassword(): Promise<void> {
   margin: 0;
   font-size: 18px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--lc-text);
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
@@ -304,7 +293,7 @@ async function handleChangePassword(): Promise<void> {
   gap: 4px 16px;
   margin: 0;
   font-size: 13px;
-  color: #475569;
+  color: var(--lc-text-3);
 }
 
 .profile-meta-item {
@@ -315,16 +304,16 @@ async function handleChangePassword(): Promise<void> {
 }
 
 .profile-meta-label {
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 
 .profile-username {
   font-weight: 600;
-  color: #1e293b;
+  color: var(--lc-text);
 }
 
 .profile-dept {
-  color: #1e293b;
+  color: var(--lc-text);
 }
 
 .profile-admin-tag {
@@ -347,19 +336,19 @@ async function handleChangePassword(): Promise<void> {
 .profile-card {
   min-width: 0;
   padding: 14px 16px 16px;
-  border-radius: 12px;
-  border: 1px solid #e2e8f0;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  border-radius: var(--lc-radius-lg);
+  border: 1px solid var(--lc-border);
+  background: var(--lc-surface);
+  box-shadow: var(--lc-shadow-sm);
 }
 
 .profile-section-title {
   margin: 0 0 12px;
   padding-left: 8px;
-  border-left: 3px solid #d97706;
+  border-left: 3px solid var(--lc-signal);
   font-size: 14px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--lc-text);
   line-height: 1.2;
 }
 
@@ -372,7 +361,7 @@ async function handleChangePassword(): Promise<void> {
 }
 
 .profile-readonly {
-  color: #334155;
+  color: var(--lc-text-2);
 }
 
 .profile-actions {
@@ -384,6 +373,6 @@ async function handleChangePassword(): Promise<void> {
   margin: 10px 0 0;
   font-size: 12px;
   line-height: 1.6;
-  color: #64748b;
+  color: var(--lc-text-muted);
 }
 </style>

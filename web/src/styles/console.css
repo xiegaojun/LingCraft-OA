@@ -1,0 +1,661 @@
+/* ---------- 全站「玄岩 · 哑光控制台」主题与公共骨架 ----------
+ * 令牌来源：desktop.css :root（--desktop-* 与 --lc-*）。
+ * 作用域：本文件对 Element Plus / 第三方组件的重皮肤均挂在 html.dark 下；
+ * 仅非登录路由（App.vue 按路由切换）会加上 .dark，登录页右侧浅色表单保持原样。
+ * 高亮规则：琥珀 --lc-signal 仅作交互指示（活动指示条 / 状态点 / 聚焦下划线 / 键盘聚焦光环）；
+ * 青色 --lc-brand 仅作品牌填充；不引入 backdrop-filter / 玻璃效果。
+ */
+
+/* ========== 1. Element Plus 暗色令牌重皮肤 ========== */
+
+html.dark {
+  /* 交互主色：琥珀（--el-color-primary 的 solid 按钮使用深墨色文字，见下方） */
+  --el-color-primary: #f5a524;
+  --el-color-primary-rgb: 245, 165, 36;
+  --el-color-primary-light-3: #b47d26;
+  --el-color-primary-light-5: #886328;
+  --el-color-primary-light-7: #5c4929;
+  --el-color-primary-light-8: #473b2a;
+  --el-color-primary-light-9: #312e2a;
+  --el-color-primary-dark-2: #f7b750;
+
+  --el-color-success: #34d399;
+  --el-color-success-rgb: 52, 211, 153;
+  --el-color-success-light-3: #2d9e78;
+  --el-color-success-light-5: #287a62;
+  --el-color-success-light-7: #23564c;
+  --el-color-success-light-8: #204541;
+  --el-color-success-light-9: #1e3336;
+  --el-color-success-dark-2: #5ddcad;
+
+  --el-color-warning: #f5a524;
+  --el-color-warning-rgb: 245, 165, 36;
+  --el-color-warning-light-3: #b47d26;
+  --el-color-warning-light-5: #886328;
+  --el-color-warning-light-7: #5c4929;
+  --el-color-warning-light-8: #473b2a;
+  --el-color-warning-light-9: #312e2a;
+  --el-color-warning-dark-2: #f7b750;
+
+  --el-color-danger: #f87171;
+  --el-color-danger-rgb: 248, 113, 113;
+  --el-color-danger-light-3: #b6595c;
+  --el-color-danger-light-5: #8a494e;
+  --el-color-danger-light-7: #5d3940;
+  --el-color-danger-light-8: #473139;
+  --el-color-danger-light-9: #312932;
+  --el-color-danger-dark-2: #f98d8d;
+
+  --el-color-error: #f87171;
+  --el-color-error-rgb: 248, 113, 113;
+  --el-color-error-light-3: #b6595c;
+  --el-color-error-light-5: #8a494e;
+  --el-color-error-light-7: #5d3940;
+  --el-color-error-light-8: #473139;
+  --el-color-error-light-9: #312932;
+  --el-color-error-dark-2: #f98d8d;
+
+  --el-color-info: #8b97a8;
+  --el-color-info-rgb: 139, 151, 168;
+  --el-color-info-light-3: #697483;
+  --el-color-info-light-5: #535c6a;
+  --el-color-info-light-7: #3d4451;
+  --el-color-info-light-8: #313944;
+  --el-color-info-light-9: #262d38;
+  --el-color-info-dark-2: #a2acb9;
+
+  /* 背景：窗口内容 --lc-bg #10141b；卡片/输入/表格 --lc-surface #1b212b；浮层 --lc-surface-raised #232b37 */
+  --el-bg-color-page: #10141b;
+  --el-bg-color: #1b212b;
+  --el-bg-color-overlay: #232b37;
+
+  /* 文字梯度 */
+  --el-text-color-primary: #e6ebf2;
+  --el-text-color-regular: #cdd6e2;
+  --el-text-color-secondary: #9fb0c8;
+  --el-text-color-placeholder: #6f7b8c;
+  --el-text-color-disabled: #5c6777;
+
+  /* crisp 1px 描边梯度 */
+  --el-border-color-darker: #4a5668;
+  --el-border-color-dark: #3d4859;
+  --el-border-color: #323c4a;
+  --el-border-color-light: #2f3948;
+  --el-border-color-lighter: #28313e;
+  --el-border-color-extra-light: #232b37;
+
+  /* 填充梯度 */
+  --el-fill-color-darker: #36414f;
+  --el-fill-color-dark: #303a48;
+  --el-fill-color: #28313e;
+  --el-fill-color-light: #222a36;
+  --el-fill-color-lighter: #1e2530;
+  --el-fill-color-extra-light: #181e27;
+  --el-fill-color-blank: #1b212b;
+
+  --el-disabled-bg-color: #181e27;
+  --el-disabled-border-color: #2a3340;
+  --el-disabled-text-color: #5c6777;
+
+  --el-mask-color: rgba(6, 9, 14, 0.72);
+  --el-mask-color-extra-light: rgba(6, 9, 14, 0.35);
+  --el-overlay-color-lighter: rgba(6, 9, 14, 0.66);
+
+  --el-box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+  --el-box-shadow-light: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --el-box-shadow-lighter: 0 0 8px rgba(0, 0, 0, 0.45);
+  --el-box-shadow-dark: 0 24px 60px rgba(0, 0, 0, 0.6);
+
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+  --el-border-radius-round: 20px;
+
+  /* 键盘聚焦：琥珀 offset 光环 */
+  --el-button-outline-color: #f5a524;
+  --el-popper-border-radius: 10px;
+
+  /* 表格：表头略抬升，行悬浮微亮，网格线柔和 */
+  --el-table-bg-color: var(--lc-surface);
+  --el-table-tr-bg-color: var(--lc-surface);
+  --el-table-header-bg-color: var(--lc-surface-raised);
+  --el-table-header-text-color: var(--lc-text-3);
+  --el-table-text-color: var(--lc-text-2);
+  --el-table-row-hover-bg-color: #222a36;
+  --el-table-current-row-bg-color: var(--lc-signal-soft);
+  --el-table-border-color: var(--el-border-color-lighter);
+  --el-table-expanded-cell-bg-color: var(--lc-surface);
+  --el-table-fixed-left-column: inset 10px 0 10px -10px rgba(0, 0, 0, 0.5);
+  --el-table-fixed-right-column: inset -10px 0 10px -10px rgba(0, 0, 0, 0.5);
+}
+
+html.dark body {
+  color: var(--lc-text);
+  background-color: var(--lc-bg);
+}
+
+/* 内容区文字选择与滚动条 */
+html.dark ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: var(--lc-border-strong);
+  border: 2px solid transparent;
+  border-radius: 5px;
+  background-clip: padding-box;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: var(--lc-signal);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+html.dark ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* ========== 2. Element Plus 组件打磨 ========== */
+
+/* 实心强调按钮（琥珀/绿/红填充）使用深墨色文字，保证对比度；链接/文字/朴素按钮不受影响 */
+html.dark .el-button--primary:not(.is-link):not(.is-text):not(.is-plain),
+html.dark .el-button--warning:not(.is-link):not(.is-text):not(.is-plain),
+html.dark .el-button--success:not(.is-link):not(.is-text):not(.is-plain),
+html.dark .el-button--danger:not(.is-link):not(.is-text):not(.is-plain) {
+  --el-button-text-color: var(--lc-ink);
+  --el-button-hover-text-color: var(--lc-ink);
+  --el-button-active-text-color: var(--lc-ink);
+  --el-button-disabled-text-color: rgba(11, 14, 20, 0.55);
+  font-weight: 600;
+}
+
+html.dark .el-button:focus-visible {
+  outline: 2px solid var(--lc-signal);
+  outline-offset: 2px;
+}
+
+/* 弹窗 / 消息框：实体不透明 + 1px 描边 */
+html.dark .el-dialog {
+  border: 1px solid var(--lc-border);
+  border-radius: 12px;
+  box-shadow: var(--lc-shadow-pop);
+}
+
+html.dark .el-dialog__title {
+  color: var(--lc-text);
+  font-weight: 600;
+}
+
+html.dark .el-dialog__header {
+  border-bottom: 1px solid var(--lc-border);
+}
+
+html.dark .el-dialog__footer {
+  border-top: 1px solid var(--lc-border);
+}
+
+html.dark .el-message-box {
+  background: var(--lc-surface-raised);
+  border: 1px solid var(--lc-border);
+  border-radius: 12px;
+  box-shadow: var(--lc-shadow-pop);
+}
+
+html.dark .el-message {
+  border-radius: var(--lc-radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+/* 下拉 / 浮层：实体抬升表面 */
+html.dark .el-popper.is-light {
+  background: var(--el-bg-color-overlay);
+  border-color: var(--lc-border);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+}
+
+html.dark .el-select-dropdown__item.is-hovering,
+html.dark .el-dropdown-menu__item:not(.is-disabled):hover {
+  background-color: var(--el-fill-color-light);
+}
+
+html.dark .el-select-dropdown__item.is-selected {
+  color: var(--lc-signal);
+  font-weight: 600;
+}
+
+/* 标签页：活动项短琥珀下划线 + 亮色文字 */
+html.dark .el-tabs__item {
+  color: var(--lc-text-3);
+}
+
+html.dark .el-tabs__item:hover {
+  color: var(--lc-text);
+}
+
+html.dark .el-tabs__item.is-active {
+  color: var(--lc-text);
+  font-weight: 600;
+}
+
+html.dark .el-tabs__active-bar {
+  background-color: var(--lc-signal);
+}
+
+html.dark .el-tabs__nav-wrap::after {
+  background-color: var(--lc-border);
+  height: 1px;
+}
+
+/* 表格：表头加粗、空态弱化 */
+html.dark .el-table th.el-table__cell {
+  font-weight: 600;
+}
+
+html.dark .el-table__empty-text {
+  color: var(--lc-text-muted);
+}
+
+/* 树：选中/悬浮行使用抬升表面 */
+html.dark .el-tree {
+  --el-tree-node-hover-bg-color: var(--el-fill-color-light);
+  background: transparent;
+  color: var(--lc-text-2);
+}
+
+html.dark .el-tree-node:focus > .el-tree-node__content {
+  background-color: var(--el-fill-color-light);
+}
+
+/* 表单标签 / 必填星号 */
+html.dark .el-form-item__label {
+  color: var(--lc-text-2);
+}
+
+html.dark .el-alert--error.is-light {
+  background-color: var(--lc-danger-bg);
+  border-color: var(--lc-danger-border);
+}
+
+html.dark .el-alert--error.is-light .el-alert__title,
+html.dark .el-alert--error.is-light .el-alert__icon {
+  color: var(--lc-danger-text);
+}
+
+/* 加载遮罩：保持可读的琥珀 spinner（仅图标着色） */
+html.dark .el-loading-spinner .circular .path {
+  stroke: var(--lc-signal);
+}
+
+html.dark .el-loading-mask {
+  background-color: rgba(16, 20, 27, 0.72);
+}
+
+/* 分页：活动页码指示为琥珀文字 + 下边框 */
+html.dark .el-pagination.is-background .el-pager li.is-active {
+  background-color: var(--lc-signal);
+  color: var(--lc-ink);
+}
+
+html.dark .el-pager li.is-active {
+  color: var(--lc-signal);
+  font-weight: 700;
+}
+
+/* 原生按钮 / 链接的键盘聚焦光环（与桌面图标一致） */
+html.dark button:not(.el-button):focus-visible,
+html.dark a[href]:focus-visible {
+  outline: 2px solid var(--lc-signal);
+  outline-offset: 2px;
+}
+
+/* ========== 3. 共享页面骨架 / 弹窗辅助类 ========== */
+
+/* 管理列表页（应用管理 / 按钮 / 组织 / 用户 / 角色 / 表单 / 视图 / 流程 / 看板设计列表） */
+.manage-page,
+.form-manage-page,
+.view-manage-page,
+.flow-manage-page,
+.dashboard-manage-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 18px;
+  user-select: text;
+}
+
+.form-manage-page,
+.view-manage-page,
+.flow-manage-page,
+.dashboard-manage-page {
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.manage-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* 页内错误横幅（实体深红表面 + 1px 描边） */
+.manage-error,
+.center-error,
+.runtime-error,
+.profile-load-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--lc-radius-lg);
+  font-size: 13px;
+  color: var(--lc-danger-text);
+  background: var(--lc-danger-bg);
+  border: 1px solid var(--lc-danger-border);
+}
+
+/* 弹窗内错误提示 / 表单控件 / 说明文字 */
+.dialog-error {
+  margin-bottom: 12px;
+}
+
+.dialog-select {
+  width: 100%;
+}
+
+.dialog-hint {
+  margin: 0 0 0 88px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--lc-text-muted);
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ========== 4. 第三方组件容器（form-create 设计器 / LogicFlow / grid-layout-plus） ========== */
+
+/* ---- @form-create/designer（样式由 JS 在运行时注入，需用 html.dark 前缀提高优先级） ---- */
+html.dark ._fc-designer {
+  --fc-tool-border-color: var(--lc-signal);
+  color: var(--lc-text-2);
+  background-color: var(--lc-surface);
+}
+
+html.dark ._fc-l,
+html.dark ._fc-m,
+html.dark ._fc-r {
+  background-color: var(--lc-surface);
+  border-top-color: var(--lc-border);
+}
+
+html.dark ._fc-l-menu,
+html.dark ._fc-l-menu-form {
+  border-color: var(--lc-border);
+}
+
+html.dark ._fc-l-menu-item {
+  color: var(--lc-text-3);
+}
+
+html.dark ._fc-l-menu-item:hover {
+  color: var(--lc-text);
+}
+
+html.dark ._fc-l-menu-item.active {
+  color: var(--lc-signal);
+}
+
+html.dark ._fc-l-menu-item .el-badge__content {
+  background-color: var(--lc-signal);
+  color: var(--lc-ink);
+}
+
+html.dark ._fc-l-tabs {
+  border-bottom-color: var(--lc-border);
+}
+
+html.dark ._fc-l-tab {
+  color: var(--lc-text-3);
+}
+
+html.dark ._fc-l ._fc-l-tab.active {
+  border-bottom-color: var(--lc-signal);
+  color: var(--lc-text);
+}
+
+html.dark ._fc-l-label {
+  color: var(--lc-text);
+}
+
+html.dark ._fc-l-info {
+  color: var(--lc-text-muted);
+}
+
+html.dark ._fc-l-group {
+  border-color: var(--lc-border);
+  border-radius: var(--lc-radius);
+  background: var(--lc-surface-sunken);
+}
+
+html.dark ._fc-l-title {
+  color: var(--lc-text-2);
+}
+
+html.dark ._fc-l-item {
+  background: transparent;
+  color: var(--lc-text-2);
+}
+
+html.dark ._fc-l-item:hover {
+  background: var(--lc-signal-soft);
+  color: var(--lc-signal);
+}
+
+html.dark ._fc-l-close,
+html.dark ._fc-l-open,
+html.dark ._fc-r-close,
+html.dark ._fc-r-open {
+  background: var(--lc-surface-raised);
+  color: var(--lc-text-3);
+  border: 1px solid var(--lc-border);
+}
+
+html.dark ._fc-m-tools {
+  background: var(--lc-surface-raised);
+  border-color: var(--lc-border);
+  color: var(--lc-text-3);
+}
+
+html.dark ._fc-m-tools .line {
+  background: var(--lc-border);
+}
+
+html.dark ._fc-m-tools-l .fc-icon {
+  color: var(--lc-text-3);
+}
+
+html.dark ._fc-m-tools-l .devices .fc-icon.active {
+  color: var(--lc-signal);
+}
+
+html.dark ._fc-m-tools-l .fc-icon.disabled {
+  color: var(--lc-text-faint);
+}
+
+html.dark ._fc-m-tools ._fd-m-extend {
+  background-color: var(--lc-surface);
+  border-color: var(--lc-border);
+  color: var(--lc-text-3);
+}
+
+html.dark ._fc-m-con {
+  background: var(--lc-surface-sunken);
+}
+
+html.dark ._fc-m-drag,
+html.dark .draggable-drag {
+  background: var(--lc-surface);
+  border-radius: var(--lc-radius);
+}
+
+html.dark ._fc-m-input-handle {
+  background: var(--lc-surface-raised);
+  box-shadow: var(--lc-shadow-pop);
+}
+
+html.dark ._fc-child-empty::after,
+html.dark ._fd-draggable-drag.drag-holder::after,
+html.dark ._fd-elCard-drag.drag-holder::after,
+html.dark ._fd-elCollapseItem-drag.drag-holder::after,
+html.dark ._fd-elTabPane-drag.drag-holder::after,
+html.dark ._fd-group-drag.drag-holder::after,
+html.dark ._fd-subForm-drag.drag-holder::after,
+html.dark ._fd-tableFormColumn-drag.drag-holder::after {
+  color: var(--lc-text-faint);
+}
+
+html.dark ._fd-draggable-drag.drag-holder,
+html.dark ._fd-elCard-drag.drag-holder,
+html.dark ._fd-elCollapseItem-drag.drag-holder,
+html.dark ._fd-elTabPane-drag.drag-holder,
+html.dark ._fd-group-drag.drag-holder,
+html.dark ._fd-subForm-drag.drag-holder,
+html.dark ._fd-tableFormColumn-drag.drag-holder {
+  background-color: var(--lc-surface-sunken);
+  border: 1px dashed var(--lc-border-strong);
+  border-radius: var(--lc-radius);
+}
+
+/* 右侧属性面板 / 配置项 */
+html.dark ._fc-r ._fc-r-tabs,
+html.dark ._fc-r .el-tabs__nav-wrap::after {
+  border-color: var(--lc-border);
+  background-color: var(--lc-border);
+}
+
+html.dark ._fc-r ._fc-r-tab.active {
+  border-bottom-color: var(--lc-signal);
+  color: var(--lc-text);
+}
+
+html.dark ._fc-r-title {
+  color: var(--lc-text-3);
+}
+
+html.dark ._fc-r-tools-close,
+html.dark ._fc-r-sub .fc-icon {
+  color: var(--lc-text-muted);
+}
+
+html.dark ._fc-r-sub > ._fd-config-item > ._fd-ci-head::before,
+html.dark ._fd-config-item > ._fd-ci-head::before {
+  background-color: var(--lc-signal);
+}
+
+html.dark ._fd-config-item {
+  color: var(--lc-text-2);
+}
+
+html.dark ._fc-r-name-input .el-input-group__append {
+  color: var(--lc-text-3);
+}
+
+html.dark ._fd-struct .el-button,
+html.dark ._fd-html-editor .el-button,
+html.dark ._fd-gfc .el-button,
+html.dark ._fd-validate-btn,
+html.dark ._fd-event .el-button {
+  border-color: var(--el-border-color);
+  color: var(--lc-text-2);
+  font-weight: 500;
+}
+
+html.dark ._fd-validate-btn:hover,
+html.dark ._fd-struct .el-button:hover {
+  border-color: var(--lc-border-strong);
+  color: var(--lc-text);
+}
+
+html.dark ._fd-ci-append,
+html.dark ._fd-fetch-preview-data,
+html.dark ._fd-fetch-preview-header,
+html.dark ._fd-language-name {
+  background: var(--lc-surface-raised);
+  border-color: var(--lc-border);
+}
+
+html.dark ._fd-fetch-preview {
+  background: var(--lc-surface);
+  border-color: var(--lc-border);
+}
+
+html.dark ._fd-fetch-preview-empty {
+  border-color: var(--lc-border);
+  color: var(--lc-text-muted);
+}
+
+html.dark ._fd-table-view > table,
+html.dark ._fd-table-view td,
+html.dark ._fc-table > table,
+html.dark ._fc-table td,
+html.dark ._fc-tf-table,
+html.dark ._fc-table-form ._fc-tf-table > thead > tr > th,
+html.dark ._fc-table-form ._fc-tf-table > thead > tr > th + th,
+html.dark ._fc-table-form td,
+html.dark ._fc-table-form td + td,
+html.dark ._fd-tf-title,
+html.dark ._fd-table-form {
+  border-color: var(--lc-border);
+}
+
+html.dark ._fd-table-form {
+  background: var(--lc-surface);
+}
+
+html.dark ._fd-table-context-menu {
+  background-color: var(--lc-surface-raised);
+  border-color: var(--lc-border);
+  color: var(--lc-text-2);
+}
+
+html.dark ._fd-table-context-menu-separator {
+  background-color: var(--lc-border);
+}
+
+html.dark ._fc-row-line {
+  background: var(--lc-border);
+}
+
+html.dark ._fc-message-error {
+  background-color: var(--lc-danger-bg);
+  border-color: var(--lc-danger-border);
+  color: var(--lc-danger-text);
+}
+
+/* ---- LogicFlow 画布（背景/网格/锚点由 FlowDesigner setTheme 控制，这里兜底底色与文字编辑框） ---- */
+html.dark .lf-graph {
+  background: var(--lc-surface-sunken);
+}
+
+html.dark .lf-text-input {
+  background: var(--lc-surface-raised);
+  border: 1px solid var(--lc-signal);
+  color: var(--lc-text);
+}
+
+/* ---- grid-layout-plus（看板设计器网格）占位与拖拽态 ---- */
+html.dark .vgl-item--placeholder {
+  background: var(--lc-signal-soft);
+  border: 1px dashed var(--lc-signal);
+  border-radius: var(--lc-radius-lg);
+  opacity: 1;
+}
