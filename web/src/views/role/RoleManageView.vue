@@ -1,21 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { ElMessage, ElMessageBox, type ElTree } from 'element-plus';
 import { ApiError } from '@/api/http';
 import { batchDeleteRoles, createRole, deleteRole, fetchRoleGrantOptions, fetchRoles, updateRole } from '@/api/roles';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
 import { usePagedList } from '@/composables/usePagedList';
-import type { ButtonItem, MenuItem, RoleItem } from '@/types/api';
+import type { MenuItem, RoleGrantMenuNode, RoleItem } from '@/types/api';
 
-/** 角色管理页面：在「角色管理」内置菜单的窗口中渲染；勾选菜单权限与按钮权限并保存 */
+/** 角色管理页面：在「角色管理」内置菜单的窗口中渲染；通过菜单→按钮配置权限树勾选菜单权限与按钮权限并保存 */
 defineProps<{
   menu: MenuItem;
 }>();
 
-const menus = ref<MenuItem[]>([]);
-const buttons = ref<ButtonItem[]>([]);
+const grantTree = ref<RoleGrantMenuNode[]>([]);
+const grantTreeRef = ref<InstanceType<typeof ElTree>>();
 
 const {
   items: roles,
@@ -46,14 +46,13 @@ function isRoleSelectable(row: RoleItem): boolean {
 async function loadOptions(): Promise<void> {
   try {
     const options = await fetchRoleGrantOptions();
-    menus.value = options.menus;
-    buttons.value = options.buttons;
+    grantTree.value = options.tree ?? [];
   } catch {
-    // 菜单/按钮授权候选项加载失败不阻断角色列表展示
+    // 授权树候选项加载失败不阻断角色列表展示
   }
 }
 
-/** 角色列表与菜单/按钮授权候选项一并刷新 */
+/** 角色列表与授权树候选项一并刷新 */
 async function reloadAll(): Promise<void> {
   await Promise.all([load(), loadOptions()]);
 }
@@ -75,44 +74,82 @@ const form = reactive<{
   name: string;
   remark: string;
   menuIds: number[];
-  buttonIds: number[];
+  buttonConfigIds: number[];
 }>({
   name: '',
   remark: '',
   menuIds: [],
-  buttonIds: [],
-});
-
-/** 按钮权限按所属菜单分组展示，可按所属菜单筛选 */
-const buttonFilterMenuId = ref<number | ''>('');
-
-interface ButtonGroup {
-  menu: MenuItem;
-  buttons: ButtonItem[];
-}
-
-const buttonGroups = computed<ButtonGroup[]>(() => {
-  const source =
-    buttonFilterMenuId.value === ''
-      ? buttons.value
-      : buttons.value.filter((b) => b.menuId === buttonFilterMenuId.value);
-  const groups: ButtonGroup[] = [];
-  for (const menu of menus.value) {
-    const groupButtons = source.filter((button) => button.menuId === menu.id);
-    if (groupButtons.length > 0) {
-      groups.push({ menu, buttons: groupButtons });
-    }
-  }
-  return groups;
-});
-
-/** 拥有按钮的菜单（供筛选下拉使用） */
-const buttonMenuOptions = computed<MenuItem[]>(() => {
-  const menuIdsWithButtons = new Set(buttons.value.map((button) => button.menuId));
-  return menus.value.filter((menu) => menuIdsWithButtons.has(menu.id));
+  buttonConfigIds: [],
 });
 
 const dialogTitle = computed(() => (dialogMode.value === 'create' ? '新增角色' : '编辑角色'));
+
+/** 回显已保存的菜单权限与按钮配置授权到权限树（勾选按钮联动父菜单由 el-tree 自动维护半选/全选状态） */
+async function applyCheckedState(): Promise<void> {
+  await nextTick();
+  await nextTick();
+  const tree = grantTreeRef.value;
+  if (!tree) {
+    return;
+  }
+  tree.setCheckedKeys([]);
+  const grantedMenuIds = new Set(form.menuIds);
+  const grantedConfigIds = new Set(form.buttonConfigIds);
+  for (const menu of grantTree.value) {
+    if (!grantedMenuIds.has(menu.id)) {
+      continue;
+    }
+    if (menu.children.length === 0) {
+      tree.setChecked(menu.key, true, false);
+      continue;
+    }
+    let grantedChildren = 0;
+    for (const child of menu.children) {
+      if (grantedConfigIds.has(child.configId)) {
+        tree.setChecked(child.key, true, false);
+        grantedChildren += 1;
+      }
+    }
+    if (grantedChildren === 0) {
+      // 仅授予菜单权限（未授予其下任何按钮配置）：父节点保持勾选，不连带勾选子节点
+      tree.setChecked(menu.key, true, false);
+    }
+    // 已勾选部分/全部按钮配置时：父节点状态由 el-tree 按子节点自动计算（全选为 checked，部分为 indeterminate 半选）
+  }
+}
+
+/** 收集权限树勾选结果：菜单 = 全选节点 + 半选节点；按钮配置 = 勾选的按钮配置节点（去重升序） */
+function collectGrantSelection(): { menuIds: number[]; buttonConfigIds: number[] } {
+  const tree = grantTreeRef.value;
+  if (!tree) {
+    return {
+      menuIds: [...form.menuIds].sort((a, b) => a - b),
+      buttonConfigIds: [...form.buttonConfigIds].sort((a, b) => a - b),
+    };
+  }
+  const checkedKeys = (tree.getCheckedKeys(false) as string[]) ?? [];
+  const halfCheckedKeys = (tree.getHalfCheckedKeys() as string[]) ?? [];
+  const menuIds = new Set<number>();
+  const buttonConfigIds = new Set<number>();
+  for (const key of [...checkedKeys, ...halfCheckedKeys]) {
+    if (key.startsWith('menu:')) {
+      menuIds.add(Number(key.slice('menu:'.length)));
+    }
+  }
+  for (const key of checkedKeys) {
+    if (key.startsWith('button:')) {
+      const parts = key.split(':');
+      const configId = Number(parts[2]);
+      if (Number.isInteger(configId) && configId > 0) {
+        buttonConfigIds.add(configId);
+      }
+    }
+  }
+  return {
+    menuIds: [...menuIds].sort((a, b) => a - b),
+    buttonConfigIds: [...buttonConfigIds].sort((a, b) => a - b),
+  };
+}
 
 function openCreate(): void {
   dialogMode.value = 'create';
@@ -121,8 +158,7 @@ function openCreate(): void {
   form.name = '';
   form.remark = '';
   form.menuIds = [];
-  form.buttonIds = [];
-  buttonFilterMenuId.value = '';
+  form.buttonConfigIds = [];
   dialogVisible.value = true;
 }
 
@@ -133,14 +169,19 @@ function openEdit(role: RoleItem): void {
   form.name = role.name;
   form.remark = role.remark ?? '';
   form.menuIds = [...role.menuIds];
-  form.buttonIds = [...role.buttonIds];
-  buttonFilterMenuId.value = '';
+  form.buttonConfigIds = [...role.buttonConfigIds];
   dialogVisible.value = true;
 }
 
-watch(dialogVisible, (visible) => {
-  if (!visible) {
-    buttonFilterMenuId.value = '';
+watch(dialogVisible, async (visible) => {
+  if (visible) {
+    await applyCheckedState();
+  }
+});
+
+watch(grantTree, () => {
+  if (dialogVisible.value) {
+    void applyCheckedState();
   }
 });
 
@@ -149,11 +190,12 @@ async function handleSubmit(): Promise<void> {
     return;
   }
   formError.value = '';
+  const selection = collectGrantSelection();
   const payload = {
     name: form.name.trim(),
     remark: form.remark.trim() === '' ? null : form.remark.trim(),
-    menuIds: [...form.menuIds],
-    buttonIds: [...form.buttonIds],
+    menuIds: selection.menuIds,
+    buttonConfigIds: selection.buttonConfigIds,
   };
   saving.value = true;
   try {
@@ -288,7 +330,7 @@ async function handleBatchDelete(): Promise<void> {
         </el-table-column>
         <el-table-column label="按钮权限" width="100" align="center">
           <template #default="{ row }">
-            <span data-testid="role-button-count">{{ row.buttonIds.length }} 个按钮</span>
+            <span data-testid="role-button-count">{{ row.buttonConfigIds.length }} 个按钮</span>
           </template>
         </el-table-column>
         <el-table-column label="引用用户" width="84" align="center">
@@ -344,76 +386,62 @@ async function handleBatchDelete(): Promise<void> {
         class="dialog-error"
         data-testid="role-form-error"
       />
-      <el-form label-width="84px" data-testid="role-form" @submit.prevent>
+      <el-form label-width="96px" data-testid="role-form" @submit.prevent>
         <el-form-item label="角色名称" required>
           <el-input v-model="form.name" placeholder="请输入角色名称" maxlength="64" data-testid="role-form-name" />
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" placeholder="选填" maxlength="255" data-testid="role-form-remark" />
         </el-form-item>
-        <el-form-item label="菜单权限">
-          <div class="grant-section" data-testid="role-menu-options">
-            <el-checkbox-group v-model="form.menuIds" class="grant-checkbox-group">
-              <el-checkbox
-                v-for="item in menus"
-                :key="item.id"
-                :value="item.id"
-                :data-testid="`role-menu-${item.code ?? `menu-${item.id}`}`"
-              >
-                <span class="menu-option-label">
-                  <MenuIcon :icon="item.icon" :icon-type="item.iconType" />
-                  {{ item.name }}
-                </span>
-              </el-checkbox>
-            </el-checkbox-group>
-          </div>
-        </el-form-item>
-        <el-form-item label="按钮权限">
-          <div class="grant-section" data-testid="role-button-options">
-            <div class="button-filter-row">
-              <span class="button-filter-label">按所属菜单筛选</span>
-              <el-select
-                v-model="buttonFilterMenuId"
-                class="button-filter"
-                size="small"
-                placeholder="全部菜单"
-                data-testid="role-button-filter"
-              >
-                <el-option label="全部菜单" :value="''" />
-                <el-option v-for="item in buttonMenuOptions" :key="item.id" :label="item.name" :value="item.id">
-                  <span class="menu-option-label">
-                    <MenuIcon :icon="item.icon" :icon-type="item.iconType" />
-                    {{ item.name }}
-                  </span>
-                </el-option>
-              </el-select>
-            </div>
-            <p v-if="buttons.length === 0" class="grant-empty" data-testid="role-button-empty">
-              暂无可授权的按钮（可在「按钮管理」中为菜单新增按钮）
+        <el-form-item label="菜单与按钮权限">
+          <div class="grant-section" data-testid="role-grant-options">
+            <p v-if="grantTree.length === 0" class="grant-empty" data-testid="role-grant-empty">
+              暂无可授权的菜单与按钮配置
             </p>
-            <p v-else-if="buttonGroups.length === 0" class="grant-empty">该菜单下暂无按钮</p>
-            <div v-else class="button-groups" data-testid="role-button-groups">
-              <div v-for="group in buttonGroups" :key="group.menu.id" class="button-group">
-                <div class="button-group-title">
-                  <MenuIcon :icon="group.menu.icon" :icon-type="group.menu.iconType" />
-                  {{ group.menu.name }}
-                </div>
-                <el-checkbox-group v-model="form.buttonIds" class="grant-checkbox-group">
-                  <el-checkbox
-                    v-for="button in group.buttons"
-                    :key="button.id"
-                    :value="button.id"
-                    :data-testid="`role-button-${button.id}`"
-                  >
-                    {{ button.name }}
-                    <code class="permission-code">{{ button.code }}</code>
-                  </el-checkbox>
-                </el-checkbox-group>
-              </div>
-            </div>
+            <el-tree
+              v-else
+              ref="grantTreeRef"
+              :data="grantTree"
+              node-key="key"
+              show-checkbox
+              default-expand-all
+              :expand-on-click-node="false"
+              check-on-click-node
+              :props="{ children: 'children', label: 'name' }"
+              class="grant-tree"
+              data-testid="role-grant-tree"
+            >
+              <template #default="{ data }">
+                <span
+                  v-if="data.nodeType === 'menu'"
+                  class="grant-tree-node grant-menu-node"
+                  :data-testid="`role-tree-menu-${data.id}`"
+                  :data-menu-code="data.code ?? ''"
+                >
+                  <MenuIcon :icon="data.icon" :icon-type="data.iconType" />
+                  <span class="grant-menu-name">{{ data.name }}</span>
+                  <span v-if="data.children.length > 0" class="grant-node-meta">{{ data.children.length }} 个按钮</span>
+                </span>
+                <span
+                  v-else
+                  class="grant-tree-node grant-button-node"
+                  :data-testid="`role-tree-button-${data.menuId}-${data.configId}`"
+                  :data-button-code="data.buttonCode"
+                  :data-config-id="data.configId"
+                  :title="`${data.name}（${data.buttonCode}）`"
+                >
+                  <span class="grant-button-label">{{ data.label }}</span>
+                  <span v-if="data.label !== data.name" class="grant-button-name">{{ data.name }}</span>
+                  <code class="permission-code">{{ data.code }}</code>
+                  <span class="grant-button-type">{{ data.type === 'standard' ? '标准' : '自定义' }}</span>
+                </span>
+              </template>
+            </el-tree>
           </div>
         </el-form-item>
-        <p class="dialog-hint">用户权限为其全部角色菜单权限与按钮权限的并集；按钮权限独立于菜单权限，可单独勾选。</p>
+        <p class="dialog-hint">
+          用户权限为其全部角色菜单权限与按钮权限的并集；勾选按钮会自动勾选所属菜单，取消菜单会连带取消其下按钮；流程按钮面向任务处理人，不参与角色授权。
+        </p>
       </el-form>
       <template #footer>
         <el-button data-testid="role-form-cancel" @click="dialogVisible = false">取消</el-button>
@@ -441,7 +469,7 @@ async function handleBatchDelete(): Promise<void> {
 
 .grant-section {
   width: 100%;
-  max-height: 180px;
+  max-height: 260px;
   overflow-y: auto;
   padding: 8px 10px;
   border: 1px solid var(--lc-border);
@@ -449,45 +477,56 @@ async function handleBatchDelete(): Promise<void> {
   background: var(--lc-surface-sunken);
 }
 
-.grant-checkbox-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
+.grant-tree {
+  background: transparent;
 }
 
-.button-filter-row {
-  display: flex;
+.grant-tree :deep(.el-tree-node__content) {
+  height: auto;
+  min-height: 28px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.grant-tree-node {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
+  gap: 6px;
+  min-width: 0;
+  line-height: 1.5;
 }
 
-.button-filter-label {
-  font-size: 12px;
+.grant-menu-name {
+  font-weight: 600;
+  color: var(--lc-text);
+}
+
+.grant-node-meta {
+  font-size: 11px;
+  color: var(--lc-text-faint);
+}
+
+.grant-button-label {
+  color: var(--lc-text-2);
+}
+
+.grant-button-name {
+  font-size: 11px;
+  color: var(--lc-text-faint);
+}
+
+.grant-button-type {
+  font-size: 11px;
   color: var(--lc-text-muted);
-}
-
-.button-filter {
-  width: 180px;
+  border: 1px solid var(--lc-border);
+  border-radius: 4px;
+  padding: 0 4px;
 }
 
 .grant-empty {
   margin: 4px 0;
   font-size: 12px;
   color: var(--lc-text-faint);
-}
-
-.button-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.button-group-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--lc-text-3);
-  margin-bottom: 2px;
 }
 
 .permission-code {
@@ -501,6 +540,6 @@ async function handleBatchDelete(): Promise<void> {
 }
 
 .dialog-hint {
-  margin-left: 84px;
+  margin-left: 96px;
 }
 </style>

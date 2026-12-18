@@ -14,11 +14,15 @@ import { parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import { ButtonService, type ButtonItem } from '../../button/service/ButtonService.ts';
 import { MenuService, type MenuItem } from '../../menu/service/MenuService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
-import { RoleService, type RoleItem } from '../service/RoleService.ts';
+import { RoleService, type RoleGrantMenuNode, type RoleItem } from '../service/RoleService.ts';
 
-/** 角色授权勾选所需的候选项：全部菜单 + 全部按钮（供角色管理页面使用，无需应用管理/按钮管理权限） */
+/** 角色授权勾选所需的候选项：授权树（菜单 → 按钮配置）与 v1 兼容的全量菜单/按钮列表 */
 export interface RoleGrantOptions {
+  /** 授权树：菜单为父节点、按钮配置为子节点（含本地名称/类型/有效权限码） */
+  tree: RoleGrantMenuNode[];
+  /** v1 兼容字段：全部菜单（新页面使用 tree） */
   menus: MenuItem[];
+  /** v1 兼容字段：全部按钮定义（新页面使用 tree） */
   buttons: ButtonItem[];
 }
 
@@ -55,12 +59,16 @@ export class RoleController {
     return success(await this.roleService.listRoles(parseListQuery({ page, pageSize, keyword })));
   }
 
-  /** 角色授权候选项：全部菜单与全部按钮（静态路径优先于 /:id 匹配） */
+  /** 角色授权候选项：授权树（菜单 → 按钮配置）+ v1 兼容全量菜单/按钮（静态路径优先于 /:id 匹配） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/grant-options' })
   async grantOptions(@HTTPContext() ctx: Context): Promise<ApiEnvelope<RoleGrantOptions>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
-    const [menus, buttons] = await Promise.all([this.menuService.listAllMenus(), this.buttonService.listAllButtons()]);
-    return success({ menus, buttons });
+    const [tree, menus, buttons] = await Promise.all([
+      this.roleService.getGrantOptionsTree(),
+      this.menuService.listAllMenus(),
+      this.buttonService.listAllButtons(),
+    ]);
+    return success({ tree, menus, buttons });
   }
 
   /** 角色详情 */

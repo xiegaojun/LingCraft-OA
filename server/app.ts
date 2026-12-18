@@ -10,6 +10,7 @@ import { DEFAULT_DEPT_NAME, SysDept } from './app/module/dept/model/SysDept.ts';
 import { BUILTIN_MENUS, SysMenu } from './app/module/menu/model/SysMenu.ts';
 import { BUILTIN_BUTTONS, MENU_DEFAULT_BUTTON_ACTIONS, SysButton } from './app/module/button/model/SysButton.ts';
 import { SysMenuButton } from './app/module/button/model/SysMenuButton.ts';
+import { migrateLegacyRoleButtonGrants } from './app/module/perm/service/button_grants.ts';
 import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/module/file/model/SysFileFolder.ts';
 
 /**
@@ -36,6 +37,7 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.ensureLegacyFlowColumns(realm);
     await this.ensureLegacyMenuColumns(realm);
     await this.ensureLegacyButtonColumns(realm);
+    await this.ensureLegacyRoleButtonColumns(realm);
     await realm.sync();
 
     await this.seedAdminUser();
@@ -43,6 +45,10 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.seedBuiltinMenus();
     await this.seedBuiltinButtons();
     await this.seedLegacyMenuButtonConfigs();
+    const migratedRoleButtons = await migrateLegacyRoleButtonGrants();
+    if (migratedRoleButtons > 0) {
+      this.app.logger.info('[bootstrap] migrated %d legacy role button grant(s)', migratedRoleButtons);
+    }
     await this.seedFileRootFolders();
   }
 
@@ -236,6 +242,28 @@ export default class AppBootHook implements ILifecycleBoot {
              ELSE \`sort\` END
          WHERE \`is_default\` = 1`,
       );
+    }
+  }
+
+  /**
+   * 旧开发库的 sys_role_button 只有 role_id/button_id；realm.sync 不会改已存在的表，
+   * 这里幂等补齐按钮配置授权列 config_id（旧行保持为空，由启动迁移映射到按钮配置）。
+   */
+  private async ensureLegacyRoleButtonColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
+    const result = (await realm.query(
+      `SELECT COLUMN_NAME AS column_name
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_role_button'`,
+    )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+    const rows = Array.isArray(result) ? result : (result?.rows ?? []);
+    if (rows.length === 0) {
+      // 空库：sys_role_button 尚不存在，稍后由 realm.sync 按模型完整建表
+      return;
+    }
+    const existing = new Set(rows.map((row) => String(Object.values(row)[0]).toLowerCase()));
+    if (!existing.has('config_id')) {
+      await realm.query('ALTER TABLE `sys_role_button` ADD COLUMN `config_id` BIGINT NULL');
+      this.app.logger.info('[bootstrap] added missing sys_role_button column: config_id');
     }
   }
 

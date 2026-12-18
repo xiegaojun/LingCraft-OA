@@ -2,11 +2,13 @@ import { AccessLevel, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isSuperAdmin, type SysUser } from '../../auth/model/SysUser.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
+import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { SysRoleMenu } from '../../role/model/SysRoleMenu.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
 import { ViewDef } from '../../view/model/ViewDef.ts';
+import { computeEffectiveButtonCodes } from './button_grants.ts';
 
 /** 用户权限：可访问菜单 id 集合、可访问内置菜单 code 集合与按钮权限码集合（所有角色权限的并集） */
 export interface UserPermissions {
@@ -31,8 +33,9 @@ export class PermissionService {
   /**
    * 用户权限集合：
    * - 菜单权限 = 所有角色授权的菜单并集（按菜单排序值升序，仅包含仍存在的菜单）；
-   * - 按钮权限码 = 所有角色授权的按钮并集（按按钮 id 升序，仅包含仍存在的按钮）；
-   * - 内置超管 admin 返回全部菜单与全部按钮权限码。
+   * - 按钮权限码 = 所有角色授权的按钮配置（两层按钮模型：标准按钮 `menu:<menuId>:<action>`、
+   *   自定义按钮定义 code；兼容 v1 遗留按钮授权）的并集（按按钮定义 id 升序去重）；
+   * - 内置超管 admin 返回全部菜单与全部按钮定义权限码。
    */
   async getUserPermissions(user: SysUser): Promise<UserPermissions> {
     const menus = await SysMenu.find().order('sort', 'asc').order('id', 'asc');
@@ -57,16 +60,38 @@ export class PermissionService {
     const visibleMenus = menus.filter((menu) => grantedMenuIds.has(Number(menu.id)));
 
     const roleButtonLinks = await SysRoleButton.find();
-    const grantedButtonIds = new Set(
-      roleButtonLinks.filter((link) => roleIds.has(Number(link.roleId))).map((link) => Number(link.buttonId)),
-    );
-    const grantedButtons = buttons.filter((button) => grantedButtonIds.has(Number(button.id)));
+    const grantedConfigIds = new Set<number>();
+    const legacyButtonIds = new Set<number>();
+    for (const link of roleButtonLinks) {
+      if (!roleIds.has(Number(link.roleId))) {
+        continue;
+      }
+      if (link.configId !== null && link.configId !== undefined) {
+        grantedConfigIds.add(Number(link.configId));
+      } else {
+        legacyButtonIds.add(Number(link.buttonId));
+      }
+    }
+    const grantedConfigs =
+      grantedConfigIds.size === 0
+        ? []
+        : (await SysMenuButton.find()).filter((config) => grantedConfigIds.has(Number(config.id)));
+    const buttonCodes = computeEffectiveButtonCodes(grantedConfigs, [...legacyButtonIds], buttons, menus);
 
     return {
       menuIds: visibleMenus.map((menu) => Number(menu.id)),
       menuCodes: visibleMenus.map((menu) => menu.code).filter((code): code is string => Boolean(code)),
-      buttonCodes: grantedButtons.map((button) => button.code),
+      buttonCodes,
     };
+  }
+
+  /** 当前用户是否拥有某按钮权限码（admin 始终为真；统一读取按角色按钮配置计算出的有效权限码） */
+  async hasButtonCode(user: SysUser, code: string): Promise<boolean> {
+    if (isSuperAdmin(user)) {
+      return true;
+    }
+    const permissions = await this.getUserPermissions(user);
+    return permissions.buttonCodes.includes(code);
   }
 
   /** 用户可访问的菜单 id 集合；返回 null 表示不受限（内置超管） */

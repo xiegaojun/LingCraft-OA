@@ -161,7 +161,9 @@ export interface RoleItem {
   remark: string | null;
   /** 菜单权限：可访问菜单 id 集合 */
   menuIds: number[];
-  /** 按钮权限：可执行按钮 id 集合 */
+  /** 按钮权限（授权点）：按钮配置 id 集合 */
+  buttonConfigIds: number[];
+  /** v1 兼容按钮权限：按钮定义 id 集合（由按钮配置推导） */
   buttonIds: number[];
   /** 引用该角色的用户数（大于 0 时不可删除） */
   userCount: number;
@@ -173,9 +175,50 @@ export interface RoleOption {
   name: string;
 }
 
-/** 角色授权候选项：全部菜单与全部按钮 */
+/** 角色授权树：按钮配置节点（菜单下的按钮配置，含本地名称/类型/有效权限码） */
+export interface RoleGrantButtonNode {
+  key: string;
+  nodeType: 'button';
+  /** 与 configId 相同（按钮配置 id，授权保存值） */
+  id: number;
+  configId: number;
+  menuId: number;
+  buttonId: number;
+  /** 按钮定义名称 */
+  name: string;
+  /** 生效本地名称（配置本地覆盖 ?? 按钮定义名称） */
+  label: string;
+  type: ButtonType;
+  /** 有效权限码：标准按钮 menu:<menuId>:<action>；自定义按钮为定义 code */
+  code: string;
+  buttonCode: string;
+  icon: string;
+  position: ButtonPosition;
+  visible: boolean;
+  ownerType: 'menu' | 'form' | 'view';
+  ownerId: number;
+  sort: number;
+}
+
+/** 角色授权树：菜单节点（父节点，children 为聚合的按钮配置） */
+export interface RoleGrantMenuNode {
+  key: string;
+  nodeType: 'menu';
+  id: number;
+  name: string;
+  code: string | null;
+  icon: string;
+  iconType: MenuIconType;
+  contentType: MenuContentType;
+  children: RoleGrantButtonNode[];
+}
+
+/** 角色授权候选项：权限树（菜单 → 按钮配置）与 v1 兼容的全量菜单/按钮 */
 export interface RoleGrantOptions {
+  tree: RoleGrantMenuNode[];
+  /** v1 兼容字段（页面使用 tree） */
   menus: MenuItem[];
+  /** v1 兼容字段（页面使用 tree） */
   buttons: ButtonItem[];
 }
 

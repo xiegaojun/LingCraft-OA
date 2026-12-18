@@ -257,6 +257,19 @@ export class ButtonService {
         script,
         sort: defaults.sort,
       });
+      if (legacyPayload && menuId !== null) {
+        // v1 兼容：菜单内按钮同步生成菜单按钮配置，纳入两层按钮模型的授权树与迁移映射
+        await SysMenuButton.create({
+          ownerType: 'menu',
+          ownerId: menuId,
+          buttonId: Number(button.id),
+          label: null,
+          icon: null,
+          position: null,
+          visible: true,
+          sort: defaults.sort,
+        });
+      }
       return this.toButtonItem(button, menu?.name ?? '');
     } catch (error) {
       if (isDuplicateKeyError(error)) {
@@ -398,6 +411,10 @@ export class ButtonService {
   /** 清理按钮配置/角色授权关系并删除按钮（调用方须先完成全部业务校验） */
   private async removeButtonCascade(button: SysButton): Promise<void> {
     // 静态调用角色授权模型：避免 button 模块与 role 模块循环依赖（tegg 模块图不允许）
+    const configs = await SysMenuButton.find({ buttonId: Number(button.id) });
+    for (const config of configs) {
+      await SysRoleButton.remove({ configId: Number(config.id) }, true);
+    }
     await SysMenuButton.remove({ buttonId: Number(button.id) }, true);
     await SysRoleButton.remove({ buttonId: Number(button.id) }, true);
     await button.remove(true);
