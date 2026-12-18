@@ -309,7 +309,7 @@ export const useDesktopStore = defineStore('desktop', () => {
     }
     const state: PersistedDesktopState = {
       version: 2,
-      // 仅持久化真实菜单窗口（虚拟表单运行时窗口不持久化）；x/y 与 minimized 不持久化
+      // 仅持久化真实菜单窗口；x/y、minimized 与标签页不持久化
       windows: windows.value
         .filter((win) => realMenuIds.has(win.menuId))
         .map((win) => ({
