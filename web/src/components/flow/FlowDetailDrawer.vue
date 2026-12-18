@@ -307,9 +307,7 @@ function onClosed(): void {
 
         <section class="detail-section">
           <h4 class="section-title">业务数据（只读）</h4>
-          <div v-if="!detail.record" class="detail-empty" data-testid="flow-record-missing">
-            业务记录不存在或已删除
-          </div>
+          <div v-if="!detail.record" class="detail-empty" data-testid="flow-record-missing">业务记录不存在或已删除</div>
           <dl v-else class="record-grid" data-testid="flow-detail-record">
             <template v-for="field in recordFields" :key="field.name">
               <dt>{{ field.label }}</dt>

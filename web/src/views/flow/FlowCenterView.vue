@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import {
-  fetchCcRecords,
-  fetchDoneTasks,
-  fetchStartedInstances,
-  fetchTodoTasks,
-  withdrawInstance,
-} from '@/api/flows';
+import { fetchCcRecords, fetchDoneTasks, fetchStartedInstances, fetchTodoTasks, withdrawInstance } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import FlowDetailDrawer from '@/components/flow/FlowDetailDrawer.vue';
 import { useDesktopStore } from '@/stores/desktop';
@@ -322,5 +316,4 @@ function recordTitleOf(formName: string, recordTitle: string): string {
   flex: 1;
   min-height: 0;
 }
-
 </style>

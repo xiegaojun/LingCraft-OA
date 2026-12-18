@@ -19,9 +19,7 @@ const detailInstanceId = ref<number | null>(null);
 const detailTaskId = ref<number | null>(null);
 const pendingTaskIds = computed(() => todo.items.map((item) => item.taskId));
 
-const visibleItems = computed<FlowTodoItem[]>(() =>
-  expanded.value ? todo.items : todo.items.slice(0, SUMMARY_LIMIT),
-);
+const visibleItems = computed<FlowTodoItem[]>(() => (expanded.value ? todo.items : todo.items.slice(0, SUMMARY_LIMIT)));
 
 function startForCurrentUser(): void {
   if (auth.user) {
@@ -99,9 +97,7 @@ function onProcessed(): void {
       <button type="button" class="todo-widget-retry" data-testid="todo-widget-retry" @click="refresh">重试</button>
     </div>
 
-    <div v-if="!todo.loaded && todo.loading" class="todo-widget-loading" data-testid="todo-widget-loading">
-      加载中…
-    </div>
+    <div v-if="!todo.loaded && todo.loading" class="todo-widget-loading" data-testid="todo-widget-loading">加载中…</div>
     <div v-else-if="todo.loaded && todo.items.length === 0" class="todo-widget-empty" data-testid="todo-widget-empty">
       暂无待办
     </div>

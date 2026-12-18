@@ -193,4 +193,99 @@ test.describe('桌面待办浮窗（Seam B）', () => {
     const todos = (await apiGet(request, approver.token, '/api/flow-center/todo')) as { list: unknown[] };
     expect(todos.list).toHaveLength(0);
   });
+
+  test('60s 轮询刷新待办；请求失败保留上次数据并提示重试', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const { token } = await adminSession(request);
+    const approver = await createFlowCenterApprover(request, token, 'd');
+    const flow = await createApprovalFlowFixture(request, token, {
+      formName: '轮询单',
+      tableName: 'e2e_todo_widget_poll',
+      flowName: '轮询审批',
+      approverIds: [approver.id],
+    });
+    await flow.submit('轮询待办一');
+
+    // 首次加载失败：提示错误与重试，无残留数据
+    const todoPattern = '**/api/flow-center/todo';
+    const failTodo = (route: import('@playwright/test').Route) =>
+      route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ code: 500, message: '待办服务暂不可用', data: null }),
+      });
+    await page.clock.install();
+    await page.route(todoPattern, failTodo);
+    await loginAs(page, approver.username, approver.password);
+    await waitDesktopReady(page);
+    const widget = page.getByTestId('todo-widget');
+    await expect(widget).toBeVisible();
+    await expect(widget.getByTestId('todo-widget-error')).toContainText('待办服务暂不可用');
+    await expect(widget.getByTestId('todo-widget-item')).toHaveCount(0);
+
+    // 恢复后点击重试：加载成功
+    await page.unroute(todoPattern);
+    await widget.getByTestId('todo-widget-retry').click();
+    await expect(widget.getByTestId('todo-widget-error')).toHaveCount(0);
+    await expect(widget.getByTestId('todo-widget-badge')).toHaveText('1');
+    await expect(widget.getByTestId('todo-widget-item')).toContainText('轮询待办一');
+
+    // 新增待办后不立即变化；60s 轮询后出现在浮窗
+    await flow.submit('轮询待办二');
+    await expect(widget.getByTestId('todo-widget-badge')).toHaveText('1');
+    await page.clock.fastForward(60_000);
+    await expect(widget.getByTestId('todo-widget-badge')).toHaveText('2');
+    await expect(widget.getByTestId('todo-widget-list')).toContainText('轮询待办二');
+
+    // 再次请求失败：保留上次数据并显示可重试提示
+    await page.route(todoPattern, failTodo);
+    await widget.getByTestId('todo-widget-refresh').click();
+    await expect(widget.getByTestId('todo-widget-error')).toContainText('待办服务暂不可用');
+    await expect(widget.getByTestId('todo-widget-badge')).toHaveText('2');
+    await expect(widget.getByTestId('todo-widget-list')).toContainText('轮询待办二');
+
+    // 重试成功：错误提示消失
+    await page.unroute(todoPattern);
+    await widget.getByTestId('todo-widget-retry').click();
+    await expect(widget.getByTestId('todo-widget-error')).toHaveCount(0);
+    await expect(widget.getByTestId('todo-widget-badge')).toHaveText('2');
+  });
+
+  test('退出登录并切换用户后不残留上一位用户的待办', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const { token } = await adminSession(request);
+    const approverA = await createFlowCenterApprover(request, token, 'e');
+    const approverB = await createFlowCenterApprover(request, token, 'f');
+    const flowA = await createApprovalFlowFixture(request, token, {
+      formName: '甲单',
+      tableName: 'e2e_todo_widget_user_a',
+      flowName: '甲用户审批',
+      approverIds: [approverA.id],
+    });
+    const flowB = await createApprovalFlowFixture(request, token, {
+      formName: '乙单',
+      tableName: 'e2e_todo_widget_user_b',
+      flowName: '乙用户审批',
+      approverIds: [approverB.id],
+    });
+    await flowA.submit('甲用户待办');
+    await flowB.submit('乙用户待办');
+
+    // 用户 A：浮窗显示自己的待办
+    await loginAs(page, approverA.username, approverA.password);
+    await waitDesktopReady(page);
+    const widget = page.getByTestId('todo-widget');
+    await expect(widget.getByTestId('todo-widget-badge')).toHaveText('1');
+    await expect(widget.getByTestId('todo-widget-list')).toContainText('甲用户待办');
+    await expect(widget).not.toContainText('乙用户待办');
+
+    // 退出登录 → 同一浏览器登录用户 B：只显示 B 的待办，不残留 A 的数据
+    await page.getByTestId('logout').click();
+    await expect(page).toHaveURL(/\/login(\?.*)?$/);
+    await loginAs(page, approverB.username, approverB.password);
+    await waitDesktopReady(page);
+    await expect(widget.getByTestId('todo-widget-badge')).toHaveText('1');
+    await expect(widget.getByTestId('todo-widget-list')).toContainText('乙用户待办');
+    await expect(widget).not.toContainText('甲用户待办');
+  });
 });
