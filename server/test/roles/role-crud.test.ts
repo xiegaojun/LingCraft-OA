@@ -27,6 +27,13 @@ interface RoleItemBody {
   userCount: number;
 }
 
+interface RoleListBody {
+  list: RoleItemBody[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 describe('角色管理：角色 CRUD 与菜单/按钮授权（Seam A）', () => {
   let app: MockApplication;
   let adminToken: string;
@@ -84,11 +91,29 @@ describe('角色管理：角色 CRUD 与菜单/按钮授权（Seam A）', () => 
     return withAuth(app.httpRequest().delete(`/api/roles/${id}`));
   }
 
-  async function listRoles(): Promise<RoleItemBody[]> {
-    const res = await withAuth(app.httpRequest().get('/api/roles'));
+  async function listRolesPage(query = '?pageSize=100'): Promise<RoleListBody> {
+    const res = await withAuth(app.httpRequest().get(`/api/roles${query}`));
     expect(res.status).toBe(200);
     expect(res.body.code).toBe(0);
-    return res.body.data as RoleItemBody[];
+    return res.body.data as RoleListBody;
+  }
+
+  async function listRoles(): Promise<RoleItemBody[]> {
+    return (await listRolesPage()).list;
+  }
+
+  async function batchDeleteRoles(ids: unknown) {
+    return withAuth(app.httpRequest().post('/api/roles/batch-delete')).send({ ids });
+  }
+
+  async function createUserWithRole(username: string, roleId: number): Promise<void> {
+    const res = await withAuth(app.httpRequest().post('/api/users')).send({
+      username,
+      name: `用户${username}`,
+      password: `${username}-pass-1`,
+      roleIds: [roleId],
+    });
+    expect(res.status).toBe(200);
   }
 
   async function getRole(id: number): Promise<RoleItemBody> {
@@ -286,5 +311,132 @@ describe('角色管理：角色 CRUD 与菜单/按钮授权（Seam A）', () => 
     const afterMenuDelete = await getRole(created.id);
     expect(afterMenuDelete.menuIds).toEqual([userMenuId]);
     expect(afterMenuDelete.buttonIds).toEqual([]);
+  });
+
+  describe('角色列表分页搜索与批量删除', () => {
+    test('未传分页参数按默认分页返回 { list, total, page, pageSize }；page/pageSize 切片', async () => {
+      const empty = await listRolesPage('');
+      expect(empty).toEqual({ list: [], total: 0, page: 1, pageSize: 20 });
+
+      for (let index = 1; index <= 11; index += 1) {
+        const res = await createRole({ name: `批量角色${String(index).padStart(2, '0')}` });
+        expect(res.status).toBe(200);
+      }
+
+      const all = await listRolesPage();
+      expect(all.total).toBe(11);
+      const first = await listRolesPage('?page=1&pageSize=10');
+      expect(first).toMatchObject({ total: 11, page: 1, pageSize: 10 });
+      expect(first.list.map((role) => role.id)).toEqual(all.list.slice(0, 10).map((role) => role.id));
+      const second = await listRolesPage('?page=2&pageSize=10');
+      expect(second).toMatchObject({ total: 11, page: 2, pageSize: 10 });
+      expect(second.list.map((role) => role.name)).toEqual(['批量角色11']);
+
+      const beyond = await listRolesPage('?page=5&pageSize=10');
+      expect(beyond).toMatchObject({ total: 11, page: 5, pageSize: 10, list: [] });
+
+      for (const size of [10, 20, 50, 100]) {
+        expect((await listRolesPage(`?pageSize=${size}`)).pageSize).toBe(size);
+      }
+    });
+
+    test('关键字搜索：按角色名称或备注模糊匹配（忽略大小写与首尾空白），与分页组合', async () => {
+      await createRole({ name: '人事专员', remark: '负责入职与组织维护' });
+      await createRole({ name: 'AdminRole', remark: null });
+      await createRole({ name: '访客' });
+
+      const byName = await listRolesPage(`?keyword=${encodeURIComponent('  人事  ')}`);
+      expect(byName.total).toBe(1);
+      expect(byName.list.map((role) => role.name)).toEqual(['人事专员']);
+
+      const byRemark = await listRolesPage(`?keyword=${encodeURIComponent('入职')}`);
+      expect(byRemark.list.map((role) => role.name)).toEqual(['人事专员']);
+
+      const byCase = await listRolesPage('?keyword=adminrole');
+      expect(byCase.list.map((role) => role.name)).toEqual(['AdminRole']);
+
+      const none = await listRolesPage(`?keyword=${encodeURIComponent('不存在')}`);
+      expect(none).toMatchObject({ total: 0, list: [] });
+
+      for (let index = 1; index <= 11; index += 1) {
+        await createRole({ name: `分页角色${String(index).padStart(2, '0')}` });
+      }
+      const paged = await listRolesPage(`?keyword=${encodeURIComponent('分页角色')}&page=2&pageSize=10`);
+      expect(paged).toMatchObject({ total: 11, page: 2, pageSize: 10 });
+      expect(paged.list.map((role) => role.name)).toEqual(['分页角色11']);
+    });
+
+    test('分页参数非法返回 400 明确提示', async () => {
+      for (const query of ['?pageSize=15', '?pageSize=0', '?pageSize=abc']) {
+        const res = await withAuth(app.httpRequest().get(`/api/roles${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body).toEqual({ code: 400, message: '每页条数只能是 10/20/50/100', data: null });
+      }
+      for (const query of ['?page=0', '?page=-1', '?page=abc']) {
+        const res = await withAuth(app.httpRequest().get(`/api/roles${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body).toEqual({ code: 400, message: '页码参数不正确', data: null });
+      }
+    });
+
+    test('批量删除角色成功：整批删除并清理授权关系，详情 404', async () => {
+      const orderMenu = await createExternalMenu('订单管理');
+      const exportBtn = await createButton(orderMenu.id, '导出', 'order:export');
+      const first = (
+        await createRole({
+          name: '待删一',
+          menuIds: [menuIdByCode['user-manage']],
+          buttonIds: [exportBtn.id],
+        })
+      ).body.data as RoleItemBody;
+      const second = (await createRole({ name: '待删二' })).body.data as RoleItemBody;
+
+      const res = await batchDeleteRoles([first.id, second.id]);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ code: 0, message: 'ok', data: null });
+
+      expect(await listRoles()).toEqual([]);
+      expect((await withAuth(app.httpRequest().get(`/api/roles/${first.id}`))).status).toBe(404);
+      expect((await withAuth(app.httpRequest().get(`/api/roles/${second.id}`))).status).toBe(404);
+    });
+
+    test('整批原子：包含被用户引用的角色时整批失败并返回具体原因，其他角色不被删除', async () => {
+      const free = (await createRole({ name: '空闲角色' })).body.data as RoleItemBody;
+      const inUse = (await createRole({ name: '在用角色' })).body.data as RoleItemBody;
+      await createUserWithRole('roletest', inUse.id);
+
+      const res = await batchDeleteRoles([free.id, inUse.id]);
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        code: 400,
+        message: '角色「在用角色」已分配给用户，无法删除，请先取消用户的该角色',
+        data: null,
+      });
+
+      const names = (await listRoles()).map((role) => role.name);
+      expect(names).toEqual(['空闲角色', '在用角色']);
+    });
+
+    test('整批原子：包含不存在的角色时整批失败并指出缺失 ID，其他角色不被删除', async () => {
+      const free = (await createRole({ name: '空闲角色' })).body.data as RoleItemBody;
+
+      const res = await batchDeleteRoles([free.id, 999999]);
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ code: 404, message: '角色不存在（ID：999999）', data: null });
+      expect((await listRoles()).map((role) => role.name)).toEqual(['空闲角色']);
+    });
+
+    test('ids 入参校验：空数组/非数组返回 400，非法元素返回 400', async () => {
+      for (const body of [{}, { ids: [] }, { ids: 'x' }, { ids: null }]) {
+        const res = await withAuth(app.httpRequest().post('/api/roles/batch-delete')).send(body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(res.body.message, JSON.stringify(body)).toBe('请选择要删除的记录');
+      }
+      for (const ids of [[0], [-1], [1.5], ['abc'], [null]]) {
+        const res = await withAuth(app.httpRequest().post('/api/roles/batch-delete')).send({ ids });
+        expect(res.status, JSON.stringify(ids)).toBe(400);
+        expect(res.body.message, JSON.stringify(ids)).toBe('删除项格式不正确');
+      }
+    });
   });
 });

@@ -315,13 +315,13 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
     const userId = createdRes.body.data.id as number;
 
     const rolesBefore = await withAuth(app.httpRequest().get('/api/roles'));
-    expect((rolesBefore.body.data as RoleItemBody[])[0]).toMatchObject({ id: role.id, userCount: 1 });
+    expect((rolesBefore.body.data as { list: RoleItemBody[] }).list[0]).toMatchObject({ id: role.id, userCount: 1 });
 
     const removed = await withAuth(app.httpRequest().delete(`/api/users/${userId}`));
     expect(removed.status).toBe(200);
 
     const rolesAfter = await withAuth(app.httpRequest().get('/api/roles'));
-    expect((rolesAfter.body.data as RoleItemBody[])[0]).toMatchObject({ id: role.id, userCount: 0 });
+    expect((rolesAfter.body.data as { list: RoleItemBody[] }).list[0]).toMatchObject({ id: role.id, userCount: 0 });
 
     const deleteRole = await withAuth(app.httpRequest().delete(`/api/roles/${role.id}`));
     expect(deleteRole.status).toBe(200);

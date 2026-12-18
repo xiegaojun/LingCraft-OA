@@ -2,7 +2,10 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { ApiError } from '@/api/http';
-import { createRole, deleteRole, fetchRoleGrantOptions, fetchRoles, updateRole } from '@/api/roles';
+import { batchDeleteRoles, createRole, deleteRole, fetchRoleGrantOptions, fetchRoles, updateRole } from '@/api/roles';
+import ListPagination from '@/components/ListPagination.vue';
+import ListSelectionBar from '@/components/ListSelectionBar.vue';
+import { usePagedList } from '@/composables/usePagedList';
 import type { ButtonItem, MenuItem, RoleItem } from '@/types/api';
 
 /** 角色管理页面：在「角色管理」内置菜单的窗口中渲染；勾选菜单权限与按钮权限并保存 */
@@ -10,41 +13,52 @@ defineProps<{
   menu: MenuItem;
 }>();
 
-const roles = ref<RoleItem[]>([]);
 const menus = ref<MenuItem[]>([]);
 const buttons = ref<ButtonItem[]>([]);
-const loading = ref(false);
-const loadError = ref('');
-const keyword = ref('');
 
-/** 按角色名称/备注过滤角色列表 */
-const filteredRoles = computed<RoleItem[]>(() => {
-  const kw = keyword.value.trim().toLowerCase();
-  if (!kw) {
-    return roles.value;
-  }
-  return roles.value.filter(
-    (role) => role.name.toLowerCase().includes(kw) || (role.remark ?? '').toLowerCase().includes(kw),
-  );
-});
+const {
+  items: roles,
+  total,
+  page,
+  pageSize,
+  keywordInput,
+  loading,
+  loadError,
+  tableRef,
+  selectedCount,
+  selectedIds,
+  load,
+  search,
+  reset,
+  handlePageChange,
+  handlePageSizeChange,
+  handleSelectionChange,
+  clearSelection,
+  reloadAfterBatchDelete,
+} = usePagedList<RoleItem>((query) => fetchRoles(query), '角色加载失败，请稍后重试');
 
-async function load(): Promise<void> {
-  loading.value = true;
-  loadError.value = '';
+/** 被用户引用的角色不可删除，禁用勾选 */
+function isRoleSelectable(row: RoleItem): boolean {
+  return row.userCount === 0;
+}
+
+async function loadOptions(): Promise<void> {
   try {
-    const [roleList, options] = await Promise.all([fetchRoles(), fetchRoleGrantOptions()]);
-    roles.value = roleList;
+    const options = await fetchRoleGrantOptions();
     menus.value = options.menus;
     buttons.value = options.buttons;
-  } catch (error) {
-    loadError.value = error instanceof ApiError ? error.message : '角色加载失败，请稍后重试';
-  } finally {
-    loading.value = false;
+  } catch {
+    // 菜单/按钮授权候选项加载失败不阻断角色列表展示
   }
 }
 
+/** 角色列表与菜单/按钮授权候选项一并刷新 */
+async function reloadAll(): Promise<void> {
+  await Promise.all([load(), loadOptions()]);
+}
+
 onMounted(() => {
-  void load();
+  void reloadAll();
 });
 
 // ---------- 新增 / 编辑 ----------
@@ -150,7 +164,7 @@ async function handleSubmit(): Promise<void> {
       ElMessage.success('角色已保存');
     }
     dialogVisible.value = false;
-    await load();
+    await reloadAll();
   } catch (error) {
     // 名称重复等业务错误在对话框内明确提示，不关闭对话框
     formError.value = error instanceof ApiError ? error.message : '保存失败，请稍后重试';
@@ -174,9 +188,34 @@ async function handleDelete(role: RoleItem): Promise<void> {
   try {
     await deleteRole(role.id);
     ElMessage.success('角色已删除');
-    await load();
+    await reloadAll();
   } catch (error) {
     // 角色已分配给用户时被拒绝并明确提示
+    ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
+  }
+}
+
+/** 批量删除选中角色：整批原子，任一被用户引用则整批失败并提示具体原因 */
+async function handleBatchDelete(): Promise<void> {
+  const ids = [...selectedIds.value];
+  if (ids.length === 0) {
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(`确定删除选中的 ${ids.length} 个角色吗？被用户引用的角色不可删除。`, '批量删除角色', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    });
+  } catch {
+    return;
+  }
+  try {
+    await batchDeleteRoles(ids);
+    ElMessage.success('已删除选中的角色');
+    await reloadAfterBatchDelete(ids.length);
+    await loadOptions();
+  } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
   }
 }
@@ -185,71 +224,107 @@ async function handleDelete(role: RoleItem): Promise<void> {
 <template>
   <div class="manage-page" data-testid="role-manage-page">
     <header class="manage-toolbar">
-      <el-input
-        v-model="keyword"
-        class="manage-search"
-        placeholder="搜索角色名称/备注"
-        clearable
-        size="small"
-        data-testid="role-search-input"
-      />
-      <el-button type="primary" size="small" data-testid="role-create-btn" @click="openCreate">新增角色</el-button>
+      <div class="manage-toolbar-left">
+        <el-input
+          v-model="keywordInput"
+          class="manage-search"
+          placeholder="搜索角色名称/备注"
+          clearable
+          size="small"
+          data-testid="role-search-input"
+          @keyup.enter="search"
+        />
+        <el-button size="small" data-testid="role-search-btn" @click="search">搜索</el-button>
+        <el-button size="small" data-testid="role-reset-btn" @click="reset()">重置</el-button>
+      </div>
+      <div class="manage-toolbar-right">
+        <el-button
+          type="danger"
+          size="small"
+          :disabled="selectedCount === 0"
+          data-testid="role-batch-delete-btn"
+          @click="handleBatchDelete"
+        >
+          批量删除
+        </el-button>
+        <el-button type="primary" size="small" data-testid="role-create-btn" @click="openCreate">新增角色</el-button>
+      </div>
     </header>
 
     <div v-if="loadError" class="manage-error" data-testid="role-load-error">
       <span>{{ loadError }}</span>
-      <el-button size="small" type="primary" @click="load">重新加载</el-button>
+      <el-button size="small" type="primary" @click="reloadAll">重新加载</el-button>
     </div>
 
-    <el-table
-      v-else
-      v-loading="loading"
-      :data="filteredRoles"
-      row-key="id"
-      size="small"
-      border
-      empty-text="暂无匹配的角色"
-      data-testid="role-table"
-    >
-      <el-table-column label="角色名称" min-width="130" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span class="role-name">{{ row.name }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="备注" min-width="150" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span v-if="row.remark">{{ row.remark }}</span>
-          <span v-else class="role-empty-cell">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="菜单权限" width="100" align="center">
-        <template #default="{ row }">
-          <span data-testid="role-menu-count">{{ row.menuIds.length }} 个菜单</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="按钮权限" width="100" align="center">
-        <template #default="{ row }">
-          <span data-testid="role-button-count">{{ row.buttonIds.length }} 个按钮</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="引用用户" width="84" align="center">
-        <template #default="{ row }">
-          <span data-testid="role-user-count">{{ row.userCount }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="140" align="center" fixed="right">
-        <template #default="{ row }">
-          <div class="row-actions">
-            <el-button size="small" link type="primary" data-testid="role-edit-btn" @click="openEdit(row)">
-              编辑
-            </el-button>
-            <el-button size="small" link type="danger" data-testid="role-delete-btn" @click="handleDelete(row)">
-              删除
-            </el-button>
-          </div>
-        </template>
-      </el-table-column>
-    </el-table>
+    <template v-else>
+      <el-table
+        ref="tableRef"
+        v-loading="loading"
+        :data="roles"
+        row-key="id"
+        size="small"
+        border
+        empty-text="暂无匹配的角色"
+        data-testid="role-table"
+        @selection-change="handleSelectionChange"
+      >
+        <el-table-column type="selection" width="44" :selectable="isRoleSelectable" />
+        <el-table-column label="角色名称" min-width="130" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span class="role-name">{{ row.name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="备注" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.remark">{{ row.remark }}</span>
+            <span v-else class="role-empty-cell">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="菜单权限" width="100" align="center">
+          <template #default="{ row }">
+            <span data-testid="role-menu-count">{{ row.menuIds.length }} 个菜单</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="按钮权限" width="100" align="center">
+          <template #default="{ row }">
+            <span data-testid="role-button-count">{{ row.buttonIds.length }} 个按钮</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="引用用户" width="84" align="center">
+          <template #default="{ row }">
+            <span
+              data-testid="role-user-count"
+              :title="row.userCount > 0 ? '角色已分配给用户，不可删除，不可勾选批量删除' : undefined"
+              >{{ row.userCount }}</span
+            >
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="140" align="center" fixed="right">
+          <template #default="{ row }">
+            <div class="row-actions">
+              <el-button size="small" link type="primary" data-testid="role-edit-btn" @click="openEdit(row)">
+                编辑
+              </el-button>
+              <el-button size="small" link type="danger" data-testid="role-delete-btn" @click="handleDelete(row)">
+                删除
+              </el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <footer class="list-footer">
+        <ListSelectionBar :count="selectedCount" testid="role" @clear="clearSelection" />
+        <ListPagination
+          :page="page"
+          :page-size="pageSize"
+          :total="total"
+          testid="role"
+          @page-change="handlePageChange"
+          @size-change="handlePageSizeChange"
+        />
+      </footer>
+    </template>
 
     <el-dialog
       v-model="dialogVisible"
