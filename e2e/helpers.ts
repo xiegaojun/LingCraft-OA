@@ -109,6 +109,21 @@ export async function openWindowByIcon(page: Page, menuCode: string): Promise<Lo
   return win;
 }
 
+/** 按住窗口标题栏拖动指定偏移（用于把窗口移出图标区等场景） */
+export async function dragWindowBy(page: Page, menuCode: string, dx: number, dy: number): Promise<void> {
+  const titlebar = windowFor(page, menuCode).getByTestId('window-titlebar');
+  const box = await titlebar.boundingBox();
+  if (!box) {
+    throw new Error(`titlebar of ${menuCode} has no bounding box`);
+  }
+  const startX = box.x + box.width / 2;
+  const startY = box.y + box.height / 2;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + dx, startY + dy, { steps: 8 });
+  await page.mouse.up();
+}
+
 /** 点开指定下拉框并点选可见选项（先等待其它下拉框的关闭动画结束，避免点到正在关闭的选项） */
 export async function pickFrom(page: Page, trigger: Locator, optionText: string | RegExp): Promise<void> {
   await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);

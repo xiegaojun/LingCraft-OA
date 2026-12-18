@@ -5,6 +5,7 @@ import {
   apiPost,
   apiPut,
   cleanupTestData,
+  dragWindowBy,
   loginAsAdmin,
   openWindowByIcon,
   pickSelectOption,
@@ -74,6 +75,8 @@ test.describe('双主题（深色玄岩 / 浅色）（Seam B）', () => {
     ).toBeLessThan(80);
 
     // 切换到浅色：自定义语义令牌与 Element Plus 同步变为浅色表面（实体哑光、无玻璃）
+    // 浮窗为桌面右上角预留了图标区空间，靠后的图标（设置/流程中心）换行到第二行；先把用户管理窗口拖到右下方腾出图标区再开设置
+    await dragWindowBy(page, 'user-manage', 560, 260);
     const settingsWin = await openWindowByIcon(page, 'settings');
     await settingsWin.getByTestId('settings-theme-light').click();
     await expect.poll(() => hasClass(page, 'light')).toBe(true);

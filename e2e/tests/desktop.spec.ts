@@ -1,5 +1,14 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { adminSession, adminToken, apiPost, apiPut, cleanupTestData, loginAsAdmin, windowFor } from '../helpers';
+import {
+  adminSession,
+  adminToken,
+  apiPost,
+  apiPut,
+  cleanupTestData,
+  dragWindowBy,
+  loginAsAdmin,
+  windowFor,
+} from '../helpers';
 
 /** 用例后清理非内置菜单（刷新用例会通过 API 创建临时菜单），并恢复 admin 默认偏好（偏好存于服务端） */
 test.afterEach(async ({ request }) => {
@@ -64,20 +73,6 @@ async function rightClickBlankDesktop(page: Page): Promise<void> {
   // 桌面右下方空白区域（避开左上角图标与底部任务栏）
   await page.mouse.click(box.x + box.width - 320, box.y + box.height - 260, { button: 'right' });
   await expect(page.getByTestId('desktop-context-menu')).toBeVisible();
-}
-
-async function dragWindowBy(page: Page, menuCode: string, dx: number, dy: number): Promise<void> {
-  const titlebar = windowFor(page, menuCode).getByTestId('window-titlebar');
-  const box = await titlebar.boundingBox();
-  if (!box) {
-    throw new Error(`titlebar of ${menuCode} has no bounding box`);
-  }
-  const startX = box.x + box.width / 2;
-  const startY = box.y + box.height / 2;
-  await page.mouse.move(startX, startY);
-  await page.mouse.down();
-  await page.mouse.move(startX + dx, startY + dy, { steps: 8 });
-  await page.mouse.up();
 }
 
 async function resizeWindowBy(page: Page, menuCode: string, dir: string, dx: number, dy: number): Promise<void> {
