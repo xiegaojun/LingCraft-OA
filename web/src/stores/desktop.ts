@@ -48,24 +48,41 @@ export interface OpenWindowEntry {
 
 interface PersistedWindow {
   menuId: number;
-  x: number;
-  y: number;
   width: number;
   height: number;
   maximized: boolean;
-  minimized: boolean;
   zIndex: number;
 }
 
 interface PersistedDesktopState {
-  version: 1;
+  version: number;
+  /** 已打开窗口集合（含当前宽高与最大化状态） */
   windows: PersistedWindow[];
+  /** 按窗口（菜单 id）记住的最近宽高与最大化状态：关闭窗口后保留，重开时沿用 */
+  savedWindows?: Record<string, PersistedWindowMetrics>;
+}
+
+interface PersistedWindowMetrics {
+  width: number;
+  height: number;
+  maximized: boolean;
+}
+
+interface SessionPosition {
+  x: number;
+  y: number;
+}
+
+interface PersistedSessionState {
+  version: 1;
+  /** 窗口菜单位置（仅随页面会话保留：刷新保留、关窗清除、浏览器重启不保留） */
+  positions: Record<string, SessionPosition>;
 }
 
 export const WINDOW_MIN_WIDTH = 360;
 export const WINDOW_MIN_HEIGHT = 240;
-export const WINDOW_DEFAULT_WIDTH = 760;
-export const WINDOW_DEFAULT_HEIGHT = 500;
+export const WINDOW_DEFAULT_WIDTH = 1000;
+export const WINDOW_DEFAULT_HEIGHT = 600;
 
 const CONTENT_TYPE_ORDER: Record<MenuContentType, number> = {
   builtin: 0,
@@ -80,6 +97,11 @@ export function desktopStorageKey(userId: number): string {
   return `lingcraft_oa_desktop_${userId}`;
 }
 
+/** 按用户保存窗口位置（仅页面会话）的 sessionStorage 键 */
+export function desktopSessionStorageKey(userId: number): string {
+  return `lingcraft_oa_desktop_session_${userId}`;
+}
+
 /** 菜单在桌面/窗口中的稳定标识：内置菜单用 code，其余用 id */
 export function menuKey(menu: Pick<MenuItem, 'id' | 'code'>): string {
   return menu.code ?? `menu-${menu.id}`;
@@ -89,12 +111,47 @@ function finiteNumber(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
+function viewportSize(): { width: number; height: number } {
+  if (typeof window === 'undefined') {
+    return { width: WINDOW_DEFAULT_WIDTH, height: WINDOW_DEFAULT_HEIGHT };
+  }
+  return { width: window.innerWidth, height: window.innerHeight };
+}
+
+/** 夹紧窗口尺寸到视口内（不小于最小尺寸） */
+function clampWindowSize(width: number, height: number): { width: number; height: number } {
+  const viewport = viewportSize();
+  return {
+    width: Math.max(WINDOW_MIN_WIDTH, Math.min(width, viewport.width)),
+    height: Math.max(WINDOW_MIN_HEIGHT, Math.min(height, viewport.height)),
+  };
+}
+
+/** 无保存尺寸时的默认窗口尺寸：1000×600，超出视口时夹紧（不小于最小尺寸） */
+function defaultWindowSize(): { width: number; height: number } {
+  return clampWindowSize(WINDOW_DEFAULT_WIDTH, WINDOW_DEFAULT_HEIGHT);
+}
+
+/** 默认位置：视口居中 + 窗口层叠偏移（slot 为已打开窗口数），并夹紧保证标题栏可见 */
+function defaultWindowPosition(width: number, height: number, slot: number): { x: number; y: number } {
+  const viewport = viewportSize();
+  const cascade = (slot % 6) * 28;
+  const x = Math.round((viewport.width - width) / 2) + cascade;
+  const y = Math.round((viewport.height - height) / 2) + cascade;
+  return {
+    x: Math.min(Math.max(0, x), Math.max(0, viewport.width - 96)),
+    y: Math.min(Math.max(0, y), Math.max(0, viewport.height - 40)),
+  };
+}
+
 export const useDesktopStore = defineStore('desktop', () => {
   const settings = useSettingsStore();
   const menus = ref<MenuItem[]>([]);
   /** 虚拟菜单（非真实菜单项）：视图运行时打开的主表单运行时窗口使用，不显示在桌面图标中、不持久化 */
   const virtualMenus = ref<Record<number, MenuItem>>({});
   const windows = ref<WindowState[]>([]);
+  /** 各窗口（菜单 id）最近宽高与最大化状态：关闭窗口后仍保留，重开沿用（按用户持久化） */
+  const savedMetrics = new Map<number, PersistedWindowMetrics>();
   /** 桌面偏好统一存于服务端用户设置（经 settings store 读写与本地缓存）；桌面图标直接使用 */
   const sortMode = computed<SortMode>(() => settings.desktopPrefs.sortBy);
   const viewMode = computed<ViewMode>(() => settings.desktopPrefs.viewMode);
@@ -102,6 +159,52 @@ export const useDesktopStore = defineStore('desktop', () => {
   let zCounter = 0;
 
   const storageKey = computed(() => (currentUserId.value === null ? null : desktopStorageKey(currentUserId.value)));
+  const sessionStorageKey = computed(() =>
+    currentUserId.value === null ? null : desktopSessionStorageKey(currentUserId.value),
+  );
+
+  function readSessionPositions(): Record<string, SessionPosition> {
+    const key = sessionStorageKey.value;
+    if (!key || typeof sessionStorage === 'undefined') return {};
+    try {
+      const raw = sessionStorage.getItem(key);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw) as Partial<PersistedSessionState>;
+      const positions = parsed.positions;
+      if (!positions || typeof positions !== 'object') return {};
+      const result: Record<string, SessionPosition> = {};
+      for (const [menuId, value] of Object.entries(positions)) {
+        if (
+          value &&
+          typeof value === 'object' &&
+          typeof value.x === 'number' &&
+          Number.isFinite(value.x) &&
+          typeof value.y === 'number' &&
+          Number.isFinite(value.y)
+        ) {
+          result[menuId] = { x: value.x, y: value.y };
+        }
+      }
+      return result;
+    } catch {
+      return {};
+    }
+  }
+
+  function writeSessionPositions(): void {
+    const key = sessionStorageKey.value;
+    if (!key || typeof sessionStorage === 'undefined') return;
+    const positions: Record<string, SessionPosition> = {};
+    for (const win of windows.value) {
+      positions[String(win.menuId)] = { x: win.x, y: win.y };
+    }
+    const state: PersistedSessionState = { version: 1, positions };
+    try {
+      sessionStorage.setItem(key, JSON.stringify(state));
+    } catch {
+      // 会话存储不可用时忽略，不影响当前页面内使用
+    }
+  }
 
   function menuById(menuId: number): MenuItem | undefined {
     return menus.value.find((menu) => menu.id === menuId) ?? virtualMenus.value[menuId];
@@ -145,24 +248,46 @@ export const useDesktopStore = defineStore('desktop', () => {
     const key = storageKey.value;
     if (!key) return;
     const realMenuIds = new Set(menus.value.map((menu) => menu.id));
+    for (const win of windows.value) {
+      if (realMenuIds.has(win.menuId)) {
+        savedMetrics.set(win.menuId, { width: win.width, height: win.height, maximized: win.maximized });
+      }
+    }
+    for (const menuId of [...savedMetrics.keys()]) {
+      if (!realMenuIds.has(menuId)) savedMetrics.delete(menuId);
+    }
+    const savedWindows: Record<string, PersistedWindowMetrics> = {};
+    for (const [menuId, metrics] of savedMetrics) {
+      savedWindows[String(menuId)] = metrics;
+    }
     const state: PersistedDesktopState = {
-      version: 1,
-      // 仅持久化真实菜单窗口（虚拟表单运行时窗口不持久化）
+      version: 2,
+      // 仅持久化真实菜单窗口（虚拟表单运行时窗口不持久化）；x/y 与 minimized 不持久化
       windows: windows.value
         .filter((win) => realMenuIds.has(win.menuId))
-        .map(({ reloadSeq: _reloadSeq, params: _params, ...rest }) => rest),
+        .map((win) => ({
+          menuId: win.menuId,
+          width: win.width,
+          height: win.height,
+          maximized: win.maximized,
+          zIndex: win.zIndex,
+        })),
+      savedWindows,
     };
     try {
       localStorage.setItem(key, JSON.stringify(state));
     } catch {
       // 存储不可用（隐私模式/配额满）时忽略，不影响当前会话使用
     }
+    // x/y 仅随页面会话保留：所有已打开窗口写入；关闭窗口后的下一次 persist 自动清除其位置
+    writeSessionPositions();
   }
 
   function resetState(): void {
     menus.value = [];
     virtualMenus.value = {};
     windows.value = [];
+    savedMetrics.clear();
     zCounter = 0;
   }
 
@@ -178,19 +303,42 @@ export const useDesktopStore = defineStore('desktop', () => {
     }
     if (!parsed) return;
 
+    const sessionPositions = readSessionPositions();
+    const defaults = defaultWindowSize();
     const validIds = new Set(menus.value.map((menu) => menu.id));
     const persistedWindows = Array.isArray(parsed.windows) ? parsed.windows : [];
+    // 旧版本没有 savedWindows：以当前打开窗口的宽高/最大化作为其记忆值
+    const persistedMetrics = parsed.savedWindows && typeof parsed.savedWindows === 'object' ? parsed.savedWindows : {};
+    savedMetrics.clear();
+    for (const [menuIdText, metrics] of Object.entries(persistedMetrics)) {
+      const menuId = Number(menuIdText);
+      if (!Number.isInteger(menuId) || !metrics || typeof metrics !== 'object') continue;
+      savedMetrics.set(menuId, {
+        width: Math.max(WINDOW_MIN_WIDTH, finiteNumber(metrics.width, defaults.width)),
+        height: Math.max(WINDOW_MIN_HEIGHT, finiteNumber(metrics.height, defaults.height)),
+        maximized: Boolean(metrics.maximized),
+      });
+    }
     const restored: WindowState[] = [];
     for (const item of persistedWindows) {
       if (!item || !validIds.has(item.menuId) || restored.some((win) => win.menuId === item.menuId)) continue;
+      const width = Math.max(WINDOW_MIN_WIDTH, finiteNumber(item.width, defaults.width));
+      const height = Math.max(WINDOW_MIN_HEIGHT, finiteNumber(item.height, defaults.height));
+      const size = clampWindowSize(width, height);
+      const maximized = Boolean(item.maximized);
+      savedMetrics.set(item.menuId, { width, height, maximized });
+      // 旧版本持久化数据中的 x/y 一律忽略：仅沿用当前页面会话位置，否则按居中 + 层叠偏移放置
+      const position =
+        sessionPositions[String(item.menuId)] ?? defaultWindowPosition(size.width, size.height, restored.length);
       restored.push({
         menuId: item.menuId,
-        x: finiteNumber(item.x, 96),
-        y: finiteNumber(item.y, 40),
-        width: Math.max(WINDOW_MIN_WIDTH, finiteNumber(item.width, WINDOW_DEFAULT_WIDTH)),
-        height: Math.max(WINDOW_MIN_HEIGHT, finiteNumber(item.height, WINDOW_DEFAULT_HEIGHT)),
-        maximized: Boolean(item.maximized),
-        minimized: Boolean(item.minimized),
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+        maximized,
+        // minimized 不持久化：重启/刷新后还原为非最小化
+        minimized: false,
         zIndex: finiteNumber(item.zIndex, 1),
         reloadSeq: 0,
       });
@@ -239,9 +387,10 @@ export const useDesktopStore = defineStore('desktop', () => {
   /**
    * 打开或聚焦窗口（openMenu / openFormRuntime 共用）：
    * 同一 menuId 单实例：已存在则取消最小化，params 存在时更新参数（recordId / permissionMenuId 变化递增刷新序号以重新挂载内容）并置顶；
-   * 否则按级联偏移创建新窗口并置顶。params 为 undefined 时不记录参数。
+   * 否则按默认尺寸（1000×600，超出视口夹紧）创建新窗口并置顶：位置优先沿用当前页面会话位置，否则居中 + 层叠偏移。
+   * params 为 undefined 时不记录参数。
    */
-  function openWindow(menuId: number, params: WindowParams | undefined, baseX: number, baseY: number): void {
+  function openWindow(menuId: number, params: WindowParams | undefined): void {
     const existing = windows.value.find((win) => win.menuId === menuId);
     if (existing) {
       existing.minimized = false;
@@ -259,14 +408,17 @@ export const useDesktopStore = defineStore('desktop', () => {
       persist();
       return;
     }
-    const cascade = (windows.value.length % 6) * 28;
+    const saved = savedMetrics.get(menuId);
+    const size = saved ? clampWindowSize(saved.width, saved.height) : defaultWindowSize();
+    const sessionPosition = readSessionPositions()[String(menuId)];
+    const position = sessionPosition ?? defaultWindowPosition(size.width, size.height, windows.value.length);
     const win: WindowState = {
       menuId,
-      x: baseX + cascade,
-      y: baseY + cascade,
-      width: WINDOW_DEFAULT_WIDTH,
-      height: WINDOW_DEFAULT_HEIGHT,
-      maximized: false,
+      x: position.x,
+      y: position.y,
+      width: size.width,
+      height: size.height,
+      maximized: saved ? saved.maximized : false,
       minimized: false,
       zIndex: 0,
       reloadSeq: 0,
@@ -285,7 +437,7 @@ export const useDesktopStore = defineStore('desktop', () => {
   function openMenu(menuId: number, params?: WindowParams): void {
     const menu = menuById(menuId);
     if (!menu) return;
-    openWindow(menuId, params, 96, 40);
+    openWindow(menuId, params);
   }
 
   /** 聚焦窗口（置顶）：点击窗口、打开或任务栏切换时调用 */
@@ -317,7 +469,7 @@ export const useDesktopStore = defineStore('desktop', () => {
       isBuiltin: false,
     };
     virtualMenus.value[virtualId] = virtualMenu;
-    openWindow(virtualId, params, 120, 56);
+    openWindow(virtualId, params);
   }
 
   /** 任务栏点击：最小化的窗口恢复显示并置顶；已显示的窗口仅置顶 */
@@ -348,7 +500,13 @@ export const useDesktopStore = defineStore('desktop', () => {
   function closeWindow(menuId: number): void {
     const index = windows.value.findIndex((item) => item.menuId === menuId);
     if (index === -1) return;
-    windows.value.splice(index, 1);
+    // 关闭窗口：记住关闭时的宽高/最大化供重开沿用，但清除页面会话位置（重开按居中 + 层叠偏移）
+    const [closed] = windows.value.splice(index, 1);
+    savedMetrics.set(closed.menuId, {
+      width: closed.width,
+      height: closed.height,
+      maximized: closed.maximized,
+    });
     persist();
   }
 
