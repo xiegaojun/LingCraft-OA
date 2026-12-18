@@ -336,7 +336,10 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
     expect((await fetchMe(tokenB)).buttonCodes).toEqual(['order:print']);
   });
 
-  async function createUser(username: string, extra: Record<string, unknown> = {}): Promise<{ id: number; token: string }> {
+  async function createUser(
+    username: string,
+    extra: Record<string, unknown> = {},
+  ): Promise<{ id: number; token: string }> {
     const res = await withAuth(app.httpRequest().post('/api/users')).send({
       username,
       name: username,
@@ -538,10 +541,10 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
       .send({ title: '按钮编辑' });
     expect(updated.status).toBe(200);
     expect(updated.body.data).toMatchObject({ title: '按钮编辑' });
-    const stillDenied = await withAuth(app.httpRequest().delete(`/api/forms/${form.id}/records/${recordId}`), operator).set(
-      'X-Menu-Id',
-      String(viewMenu.id),
-    );
+    const stillDenied = await withAuth(
+      app.httpRequest().delete(`/api/forms/${form.id}/records/${recordId}`),
+      operator,
+    ).set('X-Menu-Id', String(viewMenu.id));
     expect(stillDenied.status).toBe(403);
 
     const grantAll = await withAuth(app.httpRequest().put(`/api/roles/${roleId}`)).send({
@@ -578,10 +581,7 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
     });
     expect(applicantRole.status).toBe(200);
     const applicant = await createUser('flow-applicant', { roleIds: [applicantRole.body.data.id] });
-    const applicantRecordRes = await withAuth(
-      app.httpRequest().post(`/api/forms/${form.id}/records`),
-      applicant.token,
-    )
+    const applicantRecordRes = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`), applicant.token)
       .set('X-Menu-Id', String(formMenu.id))
       .send({ title: '申请单' });
     expect(applicantRecordRes.status).toBe(200);

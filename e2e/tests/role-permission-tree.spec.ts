@@ -86,7 +86,10 @@ test.afterEach(async ({ request }) => {
 });
 
 test.describe('角色权限树与按钮权限（Seam B 冒烟）', () => {
-  test('角色编辑弹窗权限树：勾选按钮联动父菜单半选、菜单取消连带取消按钮、保存与回显正确', async ({ page, request }) => {
+  test('角色编辑弹窗权限树：勾选按钮联动父菜单半选、菜单取消连带取消按钮、保存与回显正确', async ({
+    page,
+    request,
+  }) => {
     test.setTimeout(90_000);
     const token = await adminToken(request);
     const fixture = await createViewMenuFixture(request, token, '树');

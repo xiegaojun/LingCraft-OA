@@ -74,18 +74,26 @@ describe('启动引导：旧库 sys_role_button 补列与角色按钮授权映�
       expect(customRes.status).toBe(200);
       legacyCustomId = customRes.body.data.id as number;
 
-      const roleRes = await firstApp.httpRequest().post('/api/roles').set(auth).send({
-        name: '旧角色',
-        menuIds: [formMenuId, viewMenuId],
-      });
+      const roleRes = await firstApp
+        .httpRequest()
+        .post('/api/roles')
+        .set(auth)
+        .send({
+          name: '旧角色',
+          menuIds: [formMenuId, viewMenuId],
+        });
       expect(roleRes.status).toBe(200);
       roleId = roleRes.body.data.id as number;
-      const userRes = await firstApp.httpRequest().post('/api/users').set(auth).send({
-        username: 'olduser',
-        name: '旧用户',
-        password: 'olduser-pass-1',
-        roleIds: [roleId],
-      });
+      const userRes = await firstApp
+        .httpRequest()
+        .post('/api/users')
+        .set(auth)
+        .send({
+          username: 'olduser',
+          name: '旧用户',
+          password: 'olduser-pass-1',
+          roleIds: [roleId],
+        });
       expect(userRes.status).toBe(200);
     } finally {
       await closeTestApp(firstApp);

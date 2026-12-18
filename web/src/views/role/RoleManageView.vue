@@ -122,7 +122,10 @@ async function applyCheckedState(): Promise<void> {
 function collectGrantSelection(): { menuIds: number[]; buttonConfigIds: number[] } {
   const tree = grantTreeRef.value;
   if (!tree) {
-    return { menuIds: [...form.menuIds].sort((a, b) => a - b), buttonConfigIds: [...form.buttonConfigIds].sort((a, b) => a - b) };
+    return {
+      menuIds: [...form.menuIds].sort((a, b) => a - b),
+      buttonConfigIds: [...form.buttonConfigIds].sort((a, b) => a - b),
+    };
   }
   const checkedKeys = (tree.getCheckedKeys(false) as string[]) ?? [];
   const halfCheckedKeys = (tree.getHalfCheckedKeys() as string[]) ?? [];

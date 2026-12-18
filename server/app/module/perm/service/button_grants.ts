@@ -40,10 +40,7 @@ export function effectiveButtonCode(button: Pick<SysButton, 'type' | 'code'>, me
  * - ownerType=form/view：目标为该表单/视图定义的全部菜单；
  * - ownerType=flow：流程按钮面向任务处理人，不参与角色按钮授权（返回空）。
  */
-export function resolveConfigMenus(
-  config: Pick<SysMenuButton, 'ownerType' | 'ownerId'>,
-  menus: SysMenu[],
-): SysMenu[] {
+export function resolveConfigMenus(config: Pick<SysMenuButton, 'ownerType' | 'ownerId'>, menus: SysMenu[]): SysMenu[] {
   if (config.ownerType === 'menu') {
     const menuId = Number(config.ownerId);
     return menus.filter((menu) => Number(menu.id) === menuId);
