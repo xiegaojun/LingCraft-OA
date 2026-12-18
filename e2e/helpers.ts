@@ -300,3 +300,13 @@ export async function cleanupTestData(request: APIRequestContext, options: Clean
     }
   }
 }
+
+/** 在桌面空白处（避开图标、窗口与任务栏）右键并等待桌面右键菜单弹出 */
+export async function rightClickBlankDesktop(page: Page): Promise<void> {
+  const box = await page.getByTestId('desktop').boundingBox();
+  if (!box) {
+    throw new Error('desktop shell has no bounding box');
+  }
+  await page.mouse.click(box.x + box.width - 320, box.y + box.height - 260, { button: 'right' });
+  await expect(page.getByTestId('desktop-context-menu')).toBeVisible();
+}

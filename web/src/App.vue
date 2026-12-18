@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import { watch } from 'vue';
 import { useRoute } from 'vue-router';
+import { applyThemeClass, useSettingsStore } from '@/stores/settings';
 
 const route = useRoute();
+const settings = useSettingsStore();
 
-// 全站哑光控制台主题只在登录后的控制台路由生效（html.dark），登录页右侧浅色表单保持浅色
+// 控制台路由按用户主题切换 html.dark（深色「玄岩」）/ html.light（浅色）；
+// 登录页在双主题切片中再跟随当前主题，这里暂保持原有浅色分屏（不挂主题类）。
 watch(
-  () => route.name,
-  (name) => {
-    document.documentElement.classList.toggle('dark', Boolean(name) && name !== 'login');
+  [() => route.name, () => settings.theme],
+  ([name, theme]) => {
+    if (!name || name === 'login') {
+      document.documentElement.classList.remove('dark', 'light');
+      return;
+    }
+    applyThemeClass(theme);
   },
   { immediate: true },
 );

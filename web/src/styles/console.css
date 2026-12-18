@@ -717,3 +717,165 @@ html.dark .vgl-item--placeholder {
   border-radius: var(--lc-radius-lg);
   opacity: 1;
 }
+
+/* ========== 5. 设置页（SettingsView） ========== */
+
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 16px 18px 22px;
+  overflow: auto;
+  user-select: text;
+}
+
+.settings-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--lc-text);
+}
+
+.settings-sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}
+
+.settings-load-error {
+  margin: 0;
+}
+
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
+}
+
+.settings-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-section-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--lc-text);
+}
+
+.settings-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--lc-text-muted);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.settings-row-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-row-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lc-text-2);
+}
+
+.settings-row-hint {
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}
+
+.settings-select {
+  width: 176px;
+}
+
+.settings-theme-options {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.settings-theme-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius);
+  background: var(--lc-surface-raised);
+  color: var(--lc-text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.settings-theme-option:hover {
+  border-color: var(--lc-border-strong);
+  color: var(--lc-text);
+}
+
+.settings-theme-option.is-active {
+  border-color: var(--lc-signal);
+  color: var(--lc-text);
+  box-shadow: inset 0 0 0 1px var(--lc-signal);
+}
+
+.settings-theme-swatch {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 20px;
+  border-radius: 4px;
+  border: 1px solid var(--lc-border-strong);
+}
+
+.settings-swatch-dark {
+  background: var(--lc-ink);
+}
+
+.settings-swatch-light {
+  background: var(--lc-on-brand);
+}
+
+.settings-theme-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-theme-text strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-theme-text small {
+  font-size: 11px;
+  color: var(--lc-text-muted);
+}
