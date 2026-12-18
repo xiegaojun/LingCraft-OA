@@ -316,6 +316,41 @@ export async function cleanupTestData(request: APIRequestContext, options: Clean
   }
 }
 
+/** 清理文件管理测试数据：软删全部文件（含系统/业务归档），再删除全部用户文件夹（归档根保留） */
+export async function cleanupFileData(request: APIRequestContext): Promise<void> {
+  const login = await request.post('/api/auth/login', {
+    data: { username: ADMIN_USERNAME, password: ADMIN_PASSWORD },
+  });
+  if (!login.ok()) return;
+  const token = (await login.json()).data.token as string;
+  const headers = authHeaders(token);
+  try {
+    for (const file of await apiGetAllPages<{ id: number }>(request, token, '/api/files')) {
+      await request.delete(`/api/files/${file.id}`, { headers });
+    }
+  } catch {
+    // 清理失败不阻断用例收尾
+  }
+  try {
+    interface FolderNode {
+      id: number;
+      kind: string;
+      children?: FolderNode[];
+    }
+    const res = await request.get('/api/files/folders/tree', { headers });
+    if (res.ok()) {
+      const tree = (await res.json()).data as FolderNode[];
+      for (const root of tree) {
+        if (root.kind === 'user') {
+          await request.delete(`/api/files/folders/${root.id}`, { headers });
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
 /** 在桌面空白处（避开图标、窗口与任务栏）右键并等待桌面右键菜单弹出 */
 export async function rightClickBlankDesktop(page: Page): Promise<void> {
   const box = await page.getByTestId('desktop').boundingBox();

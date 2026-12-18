@@ -761,3 +761,42 @@ export interface UserSettingsPayload {
   desktopPrefs?: Partial<DesktopPrefs>;
   todoWidgetEnabled?: boolean;
 }
+
+
+/** 文件来源：system（头像/菜单图标等系统上传）/ business（业务表单上传）/ file（文件管理内上传） */
+export type FileSource = 'system' | 'business' | 'file';
+
+/** 文件（文件管理列表项 / 上传结果；url 为免登录直链 /files/<uuid>，前端拼接 origin 复制完整地址） */
+export interface FileItem {
+  id: number;
+  name: string;
+  key: string;
+  url: string;
+  size: number;
+  mime: string;
+  folderId: number;
+  folderName: string;
+  folderPath: string[];
+  source: FileSource;
+  uploaderId: number | null;
+  uploaderName: string | null;
+  createdAt: string | null;
+}
+
+/** 文件夹种类：system / business 为只读归档目录，user 为用户自建文件夹 */
+export type FileFolderKind = 'system' | 'business' | 'user';
+
+/** 文件夹项（新建/重命名/移动返回） */
+export interface FileFolderItem {
+  id: number;
+  name: string;
+  parentId: number | null;
+  kind: FileFolderKind;
+  sort: number;
+  readonly: boolean;
+}
+
+/** 文件夹树节点 */
+export interface FileFolderNode extends FileFolderItem {
+  children: FileFolderNode[];
+}
