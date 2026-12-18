@@ -444,4 +444,170 @@ describe('视图数据查询 API：分页、结构化筛选运算符、字段白
     expect(emptyFilters.status).toBe(200);
     expect((emptyFilters.body.data as RecordPageBody).total).toBe(4);
   });
+
+  test('扩展运算符：notContains/startsWith/endsWith/in/notIn/isNull/notNull 按字段类型生效', async () => {
+    const { viewId, formId, ids, customerIds } = await seed();
+    // 追加一条仅填标题且多选为空数组的记录：金额/日期/开关/选项/关联字段均为空
+    const zetaId = await createRecord(formId, { title: 'Zeta 订单', tags: [] });
+
+    // 文本：notContains / startsWith / endsWith / in / notIn（通配符按字面量转义）
+    expect(
+      idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'notContains', value: 'Beta' }] })),
+    ).toEqual([zetaId, ids.special, ids.gamma, ids.alpha]);
+    expect(
+      idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'startsWith', value: 'Alpha' }] })),
+    ).toEqual([ids.alpha]);
+    expect(
+      idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'startsWith', value: '100%' }] })),
+    ).toEqual([ids.special]);
+    expect(
+      idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'endsWith', value: '_订单' }] })),
+    ).toEqual([ids.special]);
+    expect(
+      idsOf(
+        await queryOk(viewId, {
+          filters: [{ field: 'title', operator: 'in', value: ['Alpha 订单', 'Gamma 订单'] }],
+        }),
+      ),
+    ).toEqual([ids.gamma, ids.alpha]);
+    expect(
+      idsOf(
+        await queryOk(viewId, {
+          filters: [{ field: 'title', operator: 'notIn', value: ['Alpha 订单', 'Gamma 订单'] }],
+        }),
+      ),
+    ).toEqual([zetaId, ids.special, ids.beta]);
+
+    // 数字 / 日期 / 日期时间：isNull / notNull
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'amount', operator: 'isNull' }] }))).toEqual([zetaId]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'amount', operator: 'notNull' }] }))).toEqual([
+      ids.special,
+      ids.gamma,
+      ids.beta,
+      ids.alpha,
+    ]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'due_date', operator: 'isNull' }] }))).toEqual([zetaId]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'submit_at', operator: 'notNull' }] }))).toEqual([
+      ids.special,
+      ids.gamma,
+      ids.beta,
+      ids.alpha,
+    ]);
+
+    // 单选 / 关联：in / notIn / isNull / notNull
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'status', operator: 'in', value: ['done'] }] }))).toEqual([
+      ids.beta,
+    ]);
+    expect(
+      idsOf(await queryOk(viewId, { filters: [{ field: 'status', operator: 'notIn', value: ['done'] }] })),
+    ).toEqual([ids.special, ids.gamma, ids.alpha]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'status', operator: 'isNull' }] }))).toEqual([zetaId]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'status', operator: 'notNull' }] }))).toEqual([
+      ids.special,
+      ids.gamma,
+      ids.beta,
+      ids.alpha,
+    ]);
+    expect(
+      idsOf(
+        await queryOk(viewId, {
+          filters: [{ field: 'customer', operator: 'in', value: [customerIds.c1, customerIds.c2] }],
+        }),
+      ),
+    ).toEqual([ids.beta, ids.alpha]);
+    expect(
+      idsOf(await queryOk(viewId, { filters: [{ field: 'customer', operator: 'notIn', value: [customerIds.c1] }] })),
+    ).toEqual([ids.beta]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'customer', operator: 'isNull' }] }))).toEqual([
+      zetaId,
+      ids.special,
+      ids.gamma,
+    ]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'customer', operator: 'notNull' }] }))).toEqual([
+      ids.beta,
+      ids.alpha,
+    ]);
+
+    // 开关：isNull / notNull（及 eq）
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'done', operator: 'isNull' }] }))).toEqual([zetaId]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'done', operator: 'notNull' }] }))).toEqual([
+      ids.special,
+      ids.gamma,
+      ids.beta,
+      ids.alpha,
+    ]);
+
+    // 多选：contains / notContains / in / notIn / isNull / notNull
+    expect(
+      idsOf(await queryOk(viewId, { filters: [{ field: 'tags', operator: 'notContains', value: 'a' }] })),
+    ).toEqual([zetaId, ids.gamma]);
+    expect(
+      idsOf(await queryOk(viewId, { filters: [{ field: 'tags', operator: 'in', value: ['b'] }] })),
+    ).toEqual([ids.special, ids.gamma, ids.beta]);
+    expect(
+      idsOf(await queryOk(viewId, { filters: [{ field: 'tags', operator: 'notIn', value: ['a'] }] })),
+    ).toEqual([zetaId, ids.gamma]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'tags', operator: 'isNull' }] }))).toEqual([zetaId]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'tags', operator: 'notNull' }] }))).toEqual([
+      ids.special,
+      ids.gamma,
+      ids.beta,
+      ids.alpha,
+    ]);
+
+    // in 值同样参数化绑定：注入字符串按字面量匹配
+    const injection = await queryOk(viewId, {
+      filters: [{ field: 'title', operator: 'in', value: ["' OR 1=1 -- "] }],
+    });
+    expect(injection.total).toBe(0);
+  });
+
+  test('扩展运算符非法组合与非法值被拒（400）', async () => {
+    const { viewId } = await seed();
+    const cases: Array<{ query: unknown; message: string }> = [
+      { query: [{ field: 'title', operator: 'gt', value: 'x' }], message: '字段「标题」不支持运算符「gt」' },
+      {
+        query: [{ field: 'title', operator: 'between', value: ['a', 'b'] }],
+        message: '字段「标题」不支持运算符「between」',
+      },
+      {
+        query: [{ field: 'amount', operator: 'startsWith', value: '1' }],
+        message: '字段「金额」不支持运算符「startsWith」',
+      },
+      { query: [{ field: 'amount', operator: 'in', value: [1] }], message: '字段「金额」不支持运算符「in」' },
+      { query: [{ field: 'done', operator: 'in', value: [true] }], message: '字段「是否完成」不支持运算符「in」' },
+      {
+        query: [{ field: 'status', operator: 'contains', value: 'todo' }],
+        message: '字段「状态」不支持运算符「contains」',
+      },
+      {
+        query: [{ field: 'due_date', operator: 'notContains', value: '2026' }],
+        message: '字段「截止日期」不支持运算符「notContains」',
+      },
+      { query: [{ field: 'status', operator: 'in', value: [] }], message: '筛选值不能为空' },
+      { query: [{ field: 'status', operator: 'in', value: 'todo' }], message: '筛选值必须是数组' },
+      {
+        query: [{ field: 'status', operator: 'in', value: ['todo', 'ghost'] }],
+        message: '值不在可选项中',
+      },
+      { query: [{ field: 'tags', operator: 'notContains', value: 'z' }], message: '值不在可选项中' },
+      { query: [{ field: 'tags', operator: 'in', value: [] }], message: '筛选值不能为空' },
+      { query: [{ field: 'title', operator: 'startsWith', value: '' }], message: '筛选值不能为空' },
+      {
+        query: [{ field: 'title', operator: 'notIn', value: ['x', null] }],
+        message: '筛选值不能为空',
+      },
+    ];
+    for (const item of cases) {
+      const res = await dataQuery(viewId, { filters: item.query });
+      expect(res.status, JSON.stringify(item.query)).toBe(400);
+      expect(res.body.code).toBe(400);
+      expect(res.body.message, JSON.stringify(item.query)).toContain(item.message);
+    }
+    // isNull/notNull 无值：携带多余值也不影响（规范化为无值）
+    const isNullWithValue = await dataQuery(viewId, {
+      filters: [{ field: 'title', operator: 'isNull', value: 'x' }],
+    });
+    expect(isNullWithValue.status).toBe(200);
+  });
 });

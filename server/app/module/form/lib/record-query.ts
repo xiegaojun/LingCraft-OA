@@ -1,43 +1,26 @@
 import { ApiError } from '../../../lib/api_response.ts';
-import { normalizeValueByOperator } from '../../../lib/condition_value.ts';
-import { quoteIdentifier, type FormField, type FormFieldType } from './schema.ts';
+import {
+  FILTER_OPERATORS,
+  isFilterOperator,
+  isListOperator,
+  isMultiValueField,
+  isValuelessOperator,
+  normalizeValueByOperator,
+  operatorsForFieldType,
+  type FilterOperator,
+} from '../../../lib/condition_value.ts';
+import { quoteIdentifier, type FormField } from './schema.ts';
 
 /**
- * 业务记录结构化筛选（视图数据查询共用）：
- * - 运算符白名单按字段类型区分（eq/ne/contains/gt/gte/lt/lte/between）；
+ * 业务记录结构化筛选（视图数据查询共用，运算符与值规范化来自共享库 server/app/lib/condition_value.ts）：
+ * - 运算符白名单按字段类型区分（15 种运算符）；
  * - 字段必须存在于表单字段元数据中（白名单校验），值按字段类型规范化；
- * - 生成参数化 SQL 片段（列名来自已校验元数据并加反引号，值一律走占位符）。
+ * - 生成参数化 SQL 片段（列名来自已校验元数据并加反引号，值一律走占位符）；
+ *   LIKE 模式转义 `%`/`_`/`\`；多选字段用 JSON_CONTAINS 及其否定；between 闭区间两参数；isNull/notNull 无参数。
  */
-export const FILTER_OPERATORS = ['eq', 'ne', 'contains', 'gt', 'gte', 'lt', 'lte', 'between'] as const;
-export type FilterOperator = (typeof FILTER_OPERATORS)[number];
+export { FILTER_OPERATORS, isFilterOperator, operatorsForFieldType, type FilterOperator };
 
-const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, readonly FilterOperator[]> = {
-  input: ['eq', 'ne', 'contains', 'gt', 'gte', 'lt', 'lte', 'between'],
-  textarea: ['eq', 'ne', 'contains', 'gt', 'gte', 'lt', 'lte', 'between'],
-  serial: ['eq', 'ne', 'contains', 'gt', 'gte', 'lt', 'lte', 'between'],
-  number: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between'],
-  date: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between'],
-  datetime: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between'],
-  radio: ['eq', 'ne'],
-  select: ['eq', 'ne'],
-  switch: ['eq', 'ne'],
-  userSelect: ['eq', 'ne'],
-  deptSelect: ['eq', 'ne'],
-  relation: ['eq', 'ne'],
-  checkbox: ['contains'],
-  multiSelect: ['contains'],
-};
-
-/** 字段类型支持的筛选运算符（视图搜索项配置与数据查询共用） */
-export function operatorsForFieldType(type: FormFieldType): readonly FilterOperator[] {
-  return OPERATORS_BY_FIELD_TYPE[type] ?? [];
-}
-
-function isFilterOperator(value: unknown): value is FilterOperator {
-  return typeof value === 'string' && (FILTER_OPERATORS as readonly string[]).includes(value);
-}
-
-/** 已校验/规范化的筛选条件：字段元数据 + 运算符 + 规范化后的值（between 为 [start, end]） */
+/** 已校验/规范化的筛选条件：字段元数据 + 运算符 + 规范化后的值（between 为 [start, end]，in/notIn 为数组，isNull/notNull 为 null） */
 export interface NormalizedRecordFilter {
   field: FormField;
   operator: FilterOperator;
@@ -105,6 +88,32 @@ export function buildFilterClauses(filters: NormalizedRecordFilter[]): { sql: st
   const params: unknown[] = [];
   for (const filter of filters) {
     const column = filter.column ?? quoteIdentifier(filter.field.name);
+    const multi = isMultiValueField(filter.field);
+    if (isValuelessOperator(filter.operator)) {
+      if (multi) {
+        // 多选/复选：NULL 或空 JSON 数组均视为「为空」
+        clauses.push(
+          filter.operator === 'isNull'
+            ? `(${column} IS NULL OR JSON_LENGTH(${column}) = 0)`
+            : `(${column} IS NOT NULL AND JSON_LENGTH(${column}) > 0)`,
+        );
+      } else {
+        clauses.push(filter.operator === 'isNull' ? `${column} IS NULL` : `${column} IS NOT NULL`);
+      }
+      continue;
+    }
+    if (isListOperator(filter.operator)) {
+      const values = filter.value as unknown[];
+      if (multi) {
+        const anyMatch = `(${values.map(() => `JSON_CONTAINS(${column}, JSON_QUOTE(?))`).join(' OR ')})`;
+        clauses.push(filter.operator === 'in' ? anyMatch : `NOT ${anyMatch}`);
+        params.push(...values);
+      } else {
+        clauses.push(`${column} ${filter.operator === 'in' ? 'IN' : 'NOT IN'} (${values.map(() => '?').join(', ')})`);
+        params.push(...values.map((value) => toDbValue(filter.field, value)));
+      }
+      continue;
+    }
     switch (filter.operator) {
       case 'eq':
         clauses.push(`${column} = ?`);
@@ -136,13 +145,19 @@ export function buildFilterClauses(filters: NormalizedRecordFilter[]): { sql: st
         params.push(toDbValue(filter.field, start), toDbValue(filter.field, end));
         break;
       }
-      case 'contains': {
-        if (filter.field.type === 'checkbox' || filter.field.type === 'multiSelect') {
-          clauses.push(`JSON_CONTAINS(${column}, JSON_QUOTE(?))`);
+      case 'contains':
+      case 'notContains':
+      case 'startsWith':
+      case 'endsWith': {
+        if (multi) {
+          const expr = `JSON_CONTAINS(${column}, JSON_QUOTE(?))`;
+          clauses.push(filter.operator === 'contains' ? expr : `NOT ${expr}`);
           params.push(filter.value);
         } else {
-          clauses.push(`${column} LIKE ?`);
-          params.push(`%${escapeLikePattern(String(filter.value))}%`);
+          const escaped = escapeLikePattern(String(filter.value));
+          const pattern = filter.operator === 'startsWith' ? `${escaped}%` : filter.operator === 'endsWith' ? `%${escaped}` : `%${escaped}%`;
+          clauses.push(filter.operator === 'notContains' ? `${column} NOT LIKE ?` : `${column} LIKE ?`);
+          params.push(pattern);
         }
         break;
       }
