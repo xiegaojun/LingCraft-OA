@@ -388,12 +388,13 @@ async function writeClipboard(text: string): Promise<void> {
   textarea.style.opacity = '0';
   document.body.appendChild(textarea);
   textarea.select();
-  let copied = false;
-  try {
-    copied = document.execCommand('copy');
-  } finally {
-    textarea.remove();
-  }
+  const copied = (() => {
+    try {
+      return document.execCommand('copy');
+    } finally {
+      textarea.remove();
+    }
+  })();
   if (!copied) {
     throw new Error('copy failed');
   }

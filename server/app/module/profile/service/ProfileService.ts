@@ -119,12 +119,12 @@ export class ProfileService {
     if (!AVATAR_MIME_TYPES.includes(input.mime)) {
       throw new ApiError(400, '仅支持 JPG/PNG/WebP 格式的图片');
     }
-    let size = 0;
-    try {
-      size = (await fsp.stat(input.filepath)).size;
-    } catch {
-      throw new ApiError(400, '请选择头像图片');
-    }
+    const size = await fsp
+      .stat(input.filepath)
+      .then((stat) => stat.size)
+      .catch(() => {
+        throw new ApiError(400, '请选择头像图片');
+      });
     if (size > AVATAR_MAX_BYTES) {
       throw new ApiError(400, '头像图片不能超过 2MB');
     }
