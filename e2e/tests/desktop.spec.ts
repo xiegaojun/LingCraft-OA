@@ -303,6 +303,21 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(iconLabels(page)).toHaveText(DEFAULT_ORDER);
   });
 
+  test('任务栏退出按钮使用可见图标而非缺字字符', async ({ page }) => {
+    await loginAsAdmin(page);
+
+    const logout = page.getByTestId('logout');
+    await expect(logout).toBeVisible();
+    // 不再依赖字体中可能缺失的 ⏻ 字符
+    await expect(logout).not.toContainText('⏻');
+    const icon = logout.locator('svg');
+    await expect(icon).toBeVisible();
+    const box = await icon.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.width).toBeGreaterThanOrEqual(10);
+    expect(box!.height).toBeGreaterThanOrEqual(10);
+  });
+
   test('任务栏菜单搜索：/ 聚焦、输入过滤、键盘与点击打开窗口、Esc 清空/关闭', async ({ page }) => {
     await loginAsAdmin(page);
 

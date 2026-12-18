@@ -139,7 +139,18 @@ const avatarText = computed(() => (auth.user?.name ?? '?').slice(0, 1));
         >{{ auth.user?.name }}（{{ auth.user?.username }}）</span
       >
       <button type="button" class="taskbar-logout" data-testid="logout" title="退出登录" @click="emit('logout')">
-        ⏻ 退出
+        <!-- 内联 SVG 电源图标：避免依赖字体中可能缺失的 ⏻ 字符 -->
+        <svg class="taskbar-logout-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M8 1.75v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+          <path
+            d="M4.4 4.05a5.25 5.25 0 1 0 7.2 0"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+          />
+        </svg>
+        <span>退出</span>
       </button>
     </div>
   </footer>

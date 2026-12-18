@@ -764,6 +764,10 @@
 }
 
 .taskbar-logout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   height: 30px;
   padding: 0 12px;
   border: 1px solid var(--desktop-border);
@@ -782,6 +786,13 @@
   background: #7f1d1d;
   border-color: #f87171;
   color: #fff;
+}
+
+.taskbar-logout-icon {
+  display: block;
+  width: 13px;
+  height: 13px;
+  flex: none;
 }
 
 /* ---------- 应用搜索结果面板 ---------- */
