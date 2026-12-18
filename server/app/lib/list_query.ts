@@ -79,6 +79,21 @@ export function paginate<T>(items: T[], query: Pick<ListQuery, 'page' | 'pageSiz
 }
 
 /**
+ * 解析列表的可选数据源（目标表单）筛选参数：未传/空串 → null（不筛选）；
+ * 其余必须是正整数，否则 400「数据源表单参数不正确」。
+ */
+export function parseFormIdFilter(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === '') {
+    return null;
+  }
+  const id = parsePositiveInt(raw);
+  if (id === null) {
+    throw new ApiError(400, '数据源表单参数不正确');
+  }
+  return id;
+}
+
+/**
  * 解析批量删除入参 `{ ids: number[] }`：非空数组，元素为正整数（数字或数字字符串），去重保序。
  * 空数组/非数组 400「请选择要删除的记录」；非法元素 400「删除项格式不正确」。
  */

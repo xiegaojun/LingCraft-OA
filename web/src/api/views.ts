@@ -1,12 +1,26 @@
 import { request } from './http';
-import type { FormRecordPage, ViewFilter, ViewFormOption, ViewItem, ViewPayload } from '@/types/api';
+import type { FormRecordPage, ListPage, ListQuery, ViewFilter, ViewFormOption, ViewItem, ViewPayload } from '@/types/api';
 
-/** 视图定义列表（排除已软删），可选关键字按名称搜索 */
-export function fetchViews(keyword?: string): Promise<ViewItem[]> {
-  const kw = keyword?.trim();
-  return request<ViewItem[]>({
-    url: kw ? `/views?keyword=${encodeURIComponent(kw)}` : '/views',
+export interface ViewQuery extends ListQuery {
+  /** 数据源（绑定目标表单）筛选 */
+  formId?: number;
+}
+
+/** 视图设计列表（统一分页形状，排除已软删）；keyword 按名称搜索，formId 按数据源表单筛选 */
+export function fetchViews(query: ViewQuery = {}): Promise<ListPage<ViewItem>> {
+  return request<ListPage<ViewItem>>({
+    url: '/views',
     method: 'GET',
+    params: query,
+  });
+}
+
+/** 批量删除视图（整批原子软删：任一不可删则整批失败并返回具体原因） */
+export function batchDeleteViews(ids: number[]): Promise<null> {
+  return request<null>({
+    url: '/views/batch-delete',
+    method: 'POST',
+    data: { ids },
   });
 }
 

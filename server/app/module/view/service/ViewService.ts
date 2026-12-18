@@ -1,6 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { readJsonArray } from '../../../lib/json.ts';
+import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
@@ -134,23 +135,33 @@ export class ViewService {
   @Inject()
   private readonly formRecordService: FormRecordService;
 
-  /** 视图定义列表（排除已软删），可按名称模糊搜索，按 id 升序 */
-  async listViews(keywordRaw?: unknown): Promise<ViewItem[]> {
-    const keyword = typeof keywordRaw === 'string' ? keywordRaw.trim().toLowerCase() : '';
+  /**
+   * 视图设计列表（统一分页形状，排除已软删，按 id 升序）：
+   * `keyword` 按视图名称模糊搜索（忽略大小写与首尾空白）；`formId` 按绑定目标表单（数据源）筛选
+   * （`formId` 为 null 不筛选，api 数据源视图 formId 为 null 不匹配任何表单筛选）；未传分页参数按默认分页返回。
+   */
+  async listViews(query: ListQuery, formId: number | null = null): Promise<ListPage<ViewItem>> {
+    const keyword = query.keyword.toLowerCase();
     const views = await this.ViewDef.find().order('id', 'asc');
     const formNames = await this.loadFormNames();
     const formCache = new Map<number, FormItem | null>();
-    const items: ViewItem[] = [];
-    for (const view of views) {
+    const filtered = views.filter((view) => {
       if (view.isDeleted) {
-        continue;
+        return false;
       }
       if (keyword && !view.name.toLowerCase().includes(keyword)) {
-        continue;
+        return false;
       }
+      if (formId !== null && formIdOf(view) !== formId) {
+        return false;
+      }
+      return true;
+    });
+    const items: ViewItem[] = [];
+    for (const view of filtered) {
       items.push(await this.toViewItem(view, formCache, formNames));
     }
-    return items;
+    return paginate(items, query);
   }
 
   /** 视图定义详情（已软删视为不存在） */
@@ -364,6 +375,25 @@ export class ViewService {
   async deleteView(rawId: unknown): Promise<void> {
     const view = await this.getActiveView(rawId);
     await this.ViewDef.update({ id: view.id }, { isDeleted: true });
+  }
+
+  /**
+   * 批量删除视图（整批原子软删）：先校验全部 id 存在且未软删，
+   * 任一不可删则整批失败并返回具体原因（404「视图不存在（ID：x）」），校验通过后再逐个软删。
+   */
+  async batchDeleteViews(input: unknown): Promise<void> {
+    const ids = parseBatchDeleteIds(input);
+    const views: ViewDef[] = [];
+    for (const id of ids) {
+      const view = await this.ViewDef.findOne({ id });
+      if (!view || view.isDeleted) {
+        throw new ApiError(404, `视图不存在（ID：${id}）`);
+      }
+      views.push(view);
+    }
+    for (const view of views) {
+      await this.ViewDef.update({ id: view.id }, { isDeleted: true });
+    }
   }
 
   /**
