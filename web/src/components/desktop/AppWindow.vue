@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import type { MenuItem } from '@/types/api';
 import { menuKey, useDesktopStore, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, type WindowState } from '@/stores/desktop';
 import MenuContent from './MenuContent.vue';
+import WindowTabContent from './WindowTabContent.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
 
 const props = defineProps<{
@@ -284,8 +285,47 @@ function onTitleDoubleClick(): void {
       </div>
     </header>
 
+    <nav class="app-window-tabs" data-testid="window-tabs" role="tablist" aria-label="窗口标签页">
+      <div
+        v-for="tab in win.tabs"
+        :key="tab.id"
+        class="app-window-tab"
+        :class="{ 'is-active': tab.id === win.activeTabId }"
+        role="tab"
+        :aria-selected="tab.id === win.activeTabId ? 'true' : 'false'"
+        :data-testid="tab.kind === 'root' ? 'window-tab-root' : 'window-tab'"
+        :data-tab-kind="tab.kind"
+        :data-active="tab.id === win.activeTabId ? 'true' : 'false'"
+        :title="tab.kind === 'root' ? menu.name : tab.title"
+        @click="store.activateTab(menu.id, tab.id)"
+      >
+        <span class="app-window-tab-label">{{ tab.kind === 'root' ? menu.name : tab.title }}</span>
+        <button
+          v-if="tab.kind !== 'root'"
+          type="button"
+          class="app-window-tab-close"
+          title="关闭标签页"
+          aria-label="关闭标签页"
+          data-testid="window-tab-close"
+          @click.stop="store.closeTab(menu.id, tab.id)"
+        >
+          ✕
+        </button>
+      </div>
+    </nav>
+
     <div class="app-window-body">
-      <MenuContent :key="`${menu.id}:${win.reloadSeq}`" :menu="menu" :params="win.params" />
+      <div
+        v-for="tab in win.tabs"
+        v-show="tab.id === win.activeTabId"
+        :key="tab.id"
+        class="app-window-tab-panel"
+        :data-tab-id="tab.id"
+        :data-tab-kind="tab.kind"
+      >
+        <MenuContent v-if="tab.kind === 'root'" :key="`root:${win.reloadSeq}`" :menu="menu" :params="win.params" />
+        <WindowTabContent v-else :win-menu-id="menu.id" :tab="tab" />
+      </div>
     </div>
 
     <template v-if="!win.maximized">

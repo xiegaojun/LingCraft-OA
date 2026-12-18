@@ -1,21 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { onMounted, onUnmounted } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { batchDeleteForms, deleteForm, fetchForms } from '@/api/forms';
 import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
 import { usePagedList } from '@/composables/usePagedList';
+import { useDesktopStore } from '@/stores/desktop';
 import type { FormItem, MenuItem } from '@/types/api';
-import FormDesigner from './FormDesigner.vue';
 
-/** 表单设计列表页：在「表单设计」内置菜单的窗口中渲染（table：搜索/重置/分页/勾选批量删除/新增/编辑/软删） */
-defineProps<{
+/**
+ * 表单设计列表页：在「表单设计」内置菜单的窗口中渲染（table：搜索/重置/分页/勾选批量删除/新增/编辑/软删）。
+ * 新增/编辑在当前窗口打开设计器子标签（携带编辑对象快照）；设计器保存成功后子标签自动关闭并刷新列表。
+ */
+const props = defineProps<{
   menu: MenuItem;
 }>();
 
-const mode = ref<'list' | 'designer'>('list');
-const editingForm = ref<FormItem | null>(null);
+const desktop = useDesktopStore();
 
 const {
   items: forms,
@@ -38,30 +40,31 @@ const {
   reloadAfterBatchDelete,
 } = usePagedList<FormItem>((query) => fetchForms(query), '表单加载失败，请稍后重试');
 
-const designerKey = computed(() => (editingForm.value ? `form-${editingForm.value.id}` : 'form-new'));
+let unsubscribeSaved: (() => void) | null = null;
 
 onMounted(() => {
+  unsubscribeSaved = desktop.onTabSaved(props.menu.id, (detail) => {
+    if (detail.kind === 'form-designer') {
+      void load();
+    }
+  });
   void load();
 });
 
+onUnmounted(() => {
+  unsubscribeSaved?.();
+});
+
 function openCreate(): void {
-  editingForm.value = null;
-  mode.value = 'designer';
+  desktop.openDesignerTab(props.menu.id, 'form-designer');
 }
 
 function openEdit(form: FormItem): void {
-  editingForm.value = form;
-  mode.value = 'designer';
-}
-
-function backToList(): void {
-  editingForm.value = null;
-  mode.value = 'list';
-}
-
-async function handleSaved(): Promise<void> {
-  backToList();
-  await load();
+  desktop.openDesignerTab(props.menu.id, 'form-designer', {
+    targetId: form.id,
+    name: form.name,
+    data: form,
+  });
 }
 
 async function handleDelete(form: FormItem): Promise<void> {
@@ -118,100 +121,88 @@ async function handleBatchDelete(): Promise<void> {
 
 <template>
   <div class="form-manage-page" data-testid="form-manage-page">
-    <FormDesigner
-      v-if="mode === 'designer'"
-      :key="designerKey"
-      :form="editingForm"
-      @saved="handleSaved"
-      @cancel="backToList"
-    />
+    <header class="manage-toolbar">
+      <div class="manage-toolbar-left">
+        <el-input
+          v-model="keywordInput"
+          class="manage-search"
+          placeholder="搜索表单名称或表名"
+          clearable
+          size="small"
+          data-testid="form-search-input"
+          @keyup.enter="search"
+        />
+        <el-button size="small" data-testid="form-search-btn" @click="search">搜索</el-button>
+        <el-button size="small" data-testid="form-reset-btn" @click="reset()">重置</el-button>
+      </div>
+      <div class="manage-toolbar-right">
+        <el-button
+          type="danger"
+          size="small"
+          :disabled="selectedCount === 0"
+          data-testid="form-batch-delete-btn"
+          @click="handleBatchDelete"
+        >
+          批量删除
+        </el-button>
+        <el-button type="primary" size="small" data-testid="form-create-btn" @click="openCreate"> 新增表单 </el-button>
+      </div>
+    </header>
+
+    <div v-if="loadError" class="manage-error" data-testid="form-load-error">
+      <span>{{ loadError }}</span>
+      <el-button size="small" type="primary" @click="load">重新加载</el-button>
+    </div>
 
     <template v-else>
-      <header class="manage-toolbar">
-        <div class="manage-toolbar-left">
-          <el-input
-            v-model="keywordInput"
-            class="manage-search"
-            placeholder="搜索表单名称或表名"
-            clearable
-            size="small"
-            data-testid="form-search-input"
-            @keyup.enter="search"
-          />
-          <el-button size="small" data-testid="form-search-btn" @click="search">搜索</el-button>
-          <el-button size="small" data-testid="form-reset-btn" @click="reset()">重置</el-button>
-        </div>
-        <div class="manage-toolbar-right">
-          <el-button
-            type="danger"
-            size="small"
-            :disabled="selectedCount === 0"
-            data-testid="form-batch-delete-btn"
-            @click="handleBatchDelete"
-          >
-            批量删除
-          </el-button>
-          <el-button type="primary" size="small" data-testid="form-create-btn" @click="openCreate">
-            新增表单
-          </el-button>
-        </div>
-      </header>
+      <el-table
+        :ref="setTableRef"
+        v-loading="loading"
+        :data="forms"
+        row-key="id"
+        size="small"
+        border
+        empty-text="暂无匹配的表单"
+        data-testid="form-table"
+        @selection-change="handleSelectionChange"
+      >
+        <el-table-column type="selection" width="44" />
+        <el-table-column prop="id" label="ID" width="64" align="center" />
+        <el-table-column prop="name" label="表单名称" min-width="140" show-overflow-tooltip />
+        <el-table-column label="业务表名" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">
+            <code class="form-table-name">{{ row.tableName }}</code>
+          </template>
+        </el-table-column>
+        <el-table-column label="字段数" width="80" align="center">
+          <template #default="{ row }">{{ row.fields.length }}</template>
+        </el-table-column>
+        <el-table-column prop="updatedAt" label="更新时间" width="158" show-overflow-tooltip />
+        <el-table-column label="操作" width="130" align="center" fixed="right">
+          <template #default="{ row }">
+            <div class="row-actions">
+              <el-button size="small" link type="primary" data-testid="form-edit-btn" @click="openEdit(row)">
+                编辑
+              </el-button>
+              <el-button size="small" link type="danger" data-testid="form-delete-btn" @click="handleDelete(row)">
+                删除
+              </el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
 
-      <div v-if="loadError" class="manage-error" data-testid="form-load-error">
-        <span>{{ loadError }}</span>
-        <el-button size="small" type="primary" @click="load">重新加载</el-button>
-      </div>
-
-      <template v-else>
-        <el-table
-          :ref="setTableRef"
-          v-loading="loading"
-          :data="forms"
-          row-key="id"
-          size="small"
-          border
-          empty-text="暂无匹配的表单"
-          data-testid="form-table"
-          @selection-change="handleSelectionChange"
-        >
-          <el-table-column type="selection" width="44" />
-          <el-table-column prop="id" label="ID" width="64" align="center" />
-          <el-table-column prop="name" label="表单名称" min-width="140" show-overflow-tooltip />
-          <el-table-column label="业务表名" min-width="150" show-overflow-tooltip>
-            <template #default="{ row }">
-              <code class="form-table-name">{{ row.tableName }}</code>
-            </template>
-          </el-table-column>
-          <el-table-column label="字段数" width="80" align="center">
-            <template #default="{ row }">{{ row.fields.length }}</template>
-          </el-table-column>
-          <el-table-column prop="updatedAt" label="更新时间" width="158" show-overflow-tooltip />
-          <el-table-column label="操作" width="130" align="center" fixed="right">
-            <template #default="{ row }">
-              <div class="row-actions">
-                <el-button size="small" link type="primary" data-testid="form-edit-btn" @click="openEdit(row)">
-                  编辑
-                </el-button>
-                <el-button size="small" link type="danger" data-testid="form-delete-btn" @click="handleDelete(row)">
-                  删除
-                </el-button>
-              </div>
-            </template>
-          </el-table-column>
-        </el-table>
-
-        <footer class="list-footer">
-          <ListSelectionBar :count="selectedCount" testid="form" @clear="clearSelection" />
-          <ListPagination
-            :page="page"
-            :page-size="pageSize"
-            :total="total"
-            testid="form"
-            @page-change="handlePageChange"
-            @size-change="handlePageSizeChange"
-          />
-        </footer>
-      </template>
+      <footer class="list-footer">
+        <ListSelectionBar :count="selectedCount" testid="form" @clear="clearSelection" />
+        <ListPagination
+          :page="page"
+          :page-size="pageSize"
+          :total="total"
+          testid="form"
+          @page-change="handlePageChange"
+          @size-change="handlePageSizeChange"
+        />
+      </footer>
     </template>
   </div>
 </template>

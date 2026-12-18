@@ -524,6 +524,57 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
   });
 
+  test('窗口内标签页：根标签不可关闭，子标签可关闭，切换保态，窗口刷新重置回根标签', async ({ page }) => {
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const win = windowFor(page, 'form-design');
+    await expect(win).toBeVisible();
+
+    // 根标签 = 窗口主页，不可关闭
+    const rootTab = win.getByTestId('window-tab-root');
+    await expect(rootTab).toContainText('表单设计');
+    await expect(rootTab).toHaveAttribute('data-active', 'true');
+    await expect(rootTab.getByTestId('window-tab-close')).toHaveCount(0);
+    await expect(win.getByTestId('window-tab')).toHaveCount(0);
+    await expect(win.getByTestId('form-table')).toBeVisible();
+
+    // 进入新建设计器：在当前窗口打开子标签并激活，根标签保留
+    await win.getByTestId('form-create-btn').click();
+    await expect(win.getByTestId('window-tab')).toHaveCount(1);
+    const child = win.getByTestId('window-tab');
+    await expect(child).toHaveAttribute('data-tab-kind', 'form-designer');
+    await expect(child).toHaveAttribute('data-active', 'true');
+    await expect(rootTab).toHaveAttribute('data-active', 'false');
+    const designer = win.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+    await designer.getByTestId('designer-form-name').fill('E2E 标签状态表单');
+
+    // 切换标签保持各自状态：切回根标签见列表，切回子标签输入值仍在
+    await rootTab.click();
+    await expect(win.getByTestId('form-table')).toBeVisible();
+    await expect(designer).toBeHidden();
+    await child.click();
+    await expect(designer).toBeVisible();
+    await expect(designer.getByTestId('designer-form-name')).toHaveValue('E2E 标签状态表单');
+
+    // 手动关闭子标签：回到根标签
+    await child.getByTestId('window-tab-close').click();
+    await expect(win.getByTestId('window-tab')).toHaveCount(0);
+    await expect(designer).toHaveCount(0);
+    await expect(rootTab).toHaveAttribute('data-active', 'true');
+    await expect(win.getByTestId('form-table')).toBeVisible();
+
+    // 再次打开子标签后点击窗口刷新：清空子标签回根标签
+    await win.getByTestId('form-create-btn').click();
+    await expect(win.getByTestId('window-tab')).toHaveCount(1);
+    await expect(designer).toBeVisible();
+    await win.getByTestId('window-refresh').click();
+    await expect(win.getByTestId('window-tab')).toHaveCount(0);
+    await expect(designer).toHaveCount(0);
+    await expect(rootTab).toHaveAttribute('data-active', 'true');
+    await expect(win.getByTestId('form-table')).toBeVisible();
+  });
+
   test('任务栏窗口项鼠标移入显示关闭按钮并可关闭窗口', async ({ page }) => {
     await loginAsAdmin(page);
     await page.getByTestId('desktop-icon-app-manage').dblclick();

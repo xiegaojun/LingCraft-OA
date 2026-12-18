@@ -17,6 +17,39 @@ export interface WindowParams {
   permissionMenuId?: number | null;
 }
 
+/** 标签页类型：root 为窗口主页（不可关闭），其余为窗口内跳转创建的子标签 */
+export type WindowTabKind =
+  'root' | 'form' | 'form-designer' | 'view-designer' | 'dashboard-designer' | 'flow-designer';
+
+/** 设计器类子标签类型 */
+export type DesignerTabKind = Exclude<WindowTabKind, 'root' | 'form'>;
+
+/** 窗口内标签页（不持久化）：根标签=窗口主页，子标签携带上下文（recordId、permissionMenuId、目标表单/编辑对象等） */
+export interface WindowTab {
+  /** 标签唯一 id（根标签固定为 ROOT_TAB_ID） */
+  id: string;
+  kind: WindowTabKind;
+  title: string;
+  /** 子标签去重键：相同上下文复用已有子标签 */
+  key?: string;
+  /** 表单子标签承载的合成表单菜单（取代虚拟表单窗口） */
+  menu?: MenuItem;
+  /** 表单子标签参数（recordId 编辑回填、permissionMenuId 按标签携带 X-Menu-Id 上下文） */
+  params?: WindowParams;
+  /** 设计器子标签：编辑对象 id（null 为新建） */
+  targetId?: number | null;
+  /** 设计器子标签：编辑对象快照（表单/视图/看板/流程定义） */
+  data?: unknown;
+}
+
+/** 标签上下文内的保存完成事件（取代全局 window 事件） */
+export interface TabSavedDetail {
+  tabId: string;
+  kind: WindowTabKind;
+  formId?: number | null;
+  recordId?: number | null;
+}
+
 /** 窗口状态（GLOSSARY: 窗口是桌面上承载菜单内容的容器，同一菜单最多只有一个窗口实例） */
 export interface WindowState {
   menuId: number;
@@ -29,8 +62,12 @@ export interface WindowState {
   zIndex: number;
   /** 刷新序号：递增时重新挂载窗口内容组件并重置其数据（不持久化） */
   reloadSeq: number;
-  /** 窗口参数（仅视图运行时打开主表单窗口等场景使用；不持久化） */
+  /** 窗口参数（根标签参数；不持久化） */
   params?: WindowParams;
+  /** 窗口内标签页（第一个为根标签；不持久化） */
+  tabs: WindowTab[];
+  /** 当前激活标签 id */
+  activeTabId: string;
 }
 
 export interface WindowRect {
@@ -83,6 +120,15 @@ export const WINDOW_MIN_WIDTH = 360;
 export const WINDOW_MIN_HEIGHT = 240;
 export const WINDOW_DEFAULT_WIDTH = 1000;
 export const WINDOW_DEFAULT_HEIGHT = 600;
+/** 根标签固定 id（窗口主页，不可关闭） */
+export const ROOT_TAB_ID = 'root';
+
+const DESIGNER_TAB_LABELS: Record<DesignerTabKind, string> = {
+  'form-designer': '表单',
+  'view-designer': '视图',
+  'dashboard-designer': '看板',
+  'flow-designer': '流程',
+};
 
 const CONTENT_TYPE_ORDER: Record<MenuContentType, number> = {
   builtin: 0,
@@ -157,6 +203,9 @@ export const useDesktopStore = defineStore('desktop', () => {
   const viewMode = computed<ViewMode>(() => settings.desktopPrefs.viewMode);
   const currentUserId = ref<number | null>(null);
   let zCounter = 0;
+  let tabCounter = 0;
+  /** 标签上下文内的保存事件监听：按窗口菜单 id 隔离（同一窗口内的父列表据此刷新） */
+  const tabSavedListeners = new Map<number, Set<(detail: TabSavedDetail) => void>>();
 
   const storageKey = computed(() => (currentUserId.value === null ? null : desktopStorageKey(currentUserId.value)));
   const sessionStorageKey = computed(() =>
@@ -288,6 +337,7 @@ export const useDesktopStore = defineStore('desktop', () => {
     virtualMenus.value = {};
     windows.value = [];
     savedMetrics.clear();
+    tabCounter = 0;
     zCounter = 0;
   }
 
@@ -341,6 +391,8 @@ export const useDesktopStore = defineStore('desktop', () => {
         minimized: false,
         zIndex: finiteNumber(item.zIndex, 1),
         reloadSeq: 0,
+        tabs: [createRootTab(item.menuId)],
+        activeTabId: ROOT_TAB_ID,
       });
     }
     windows.value = restored;
@@ -379,6 +431,26 @@ export const useDesktopStore = defineStore('desktop', () => {
     persist();
   }
 
+  function createRootTab(menuId: number): WindowTab {
+    return { id: ROOT_TAB_ID, kind: 'root', title: menuById(menuId)?.name ?? '' };
+  }
+
+  /** 子标签入栈：同去重键复用已有子标签并激活；否则新建并激活 */
+  function pushTab(win: WindowState, input: Omit<WindowTab, 'id'>): WindowTab {
+    if (input.key) {
+      const existing = win.tabs.find((tab) => tab.kind !== 'root' && tab.key === input.key);
+      if (existing) {
+        win.activeTabId = existing.id;
+        return existing;
+      }
+    }
+    tabCounter += 1;
+    const tab: WindowTab = { ...input, id: `tab-${tabCounter}` };
+    win.tabs.push(tab);
+    win.activeTabId = tab.id;
+    return tab;
+  }
+
   function bringToFront(win: WindowState): void {
     zCounter += 1;
     win.zIndex = zCounter;
@@ -401,6 +473,8 @@ export const useDesktopStore = defineStore('desktop', () => {
           (previous.permissionMenuId ?? null) !== (params.permissionMenuId ?? null);
         existing.params = { ...params };
         if (changed) {
+          existing.tabs = [createRootTab(existing.menuId)];
+          existing.activeTabId = ROOT_TAB_ID;
           existing.reloadSeq += 1;
         }
       }
@@ -423,6 +497,8 @@ export const useDesktopStore = defineStore('desktop', () => {
       zIndex: 0,
       reloadSeq: 0,
       ...(params ? { params: { ...params } } : {}),
+      tabs: [createRootTab(menuId)],
+      activeTabId: ROOT_TAB_ID,
     };
     bringToFront(win);
     windows.value.push(win);
@@ -510,11 +586,122 @@ export const useDesktopStore = defineStore('desktop', () => {
     persist();
   }
 
-  /** 刷新窗口内容：递增刷新序号以重新挂载内容组件并重置其数据 */
+  /** 刷新窗口内容：清空子标签回到根标签，并递增刷新序号以重新挂载根标签内容组件 */
   function refreshWindow(menuId: number): void {
     const win = windows.value.find((item) => item.menuId === menuId);
     if (!win) return;
+    win.tabs = [createRootTab(menuId)];
+    win.activeTabId = ROOT_TAB_ID;
     win.reloadSeq += 1;
+  }
+
+  /** 切换窗口内标签页（保持各标签组件状态） */
+  function activateTab(menuId: number, tabId: string): void {
+    const win = windows.value.find((item) => item.menuId === menuId);
+    if (!win || !win.tabs.some((tab) => tab.id === tabId)) return;
+    win.activeTabId = tabId;
+  }
+
+  /** 关闭子标签（根标签不可关闭）；关闭当前激活标签后回到其左侧标签或根标签 */
+  function closeTab(menuId: number, tabId: string): void {
+    const win = windows.value.find((item) => item.menuId === menuId);
+    if (!win) return;
+    const index = win.tabs.findIndex((tab) => tab.id === tabId);
+    if (index <= 0) return;
+    win.tabs.splice(index, 1);
+    if (win.activeTabId === tabId) {
+      const next = win.tabs[Math.min(index, win.tabs.length - 1)] ?? win.tabs[0];
+      win.activeTabId = next.id;
+    }
+  }
+
+  /**
+   * 在窗口内打开表单运行时子标签（取代虚拟表单窗口）：
+   * - 同一表单同一上下文（recordId / permissionMenuId）复用已有子标签；
+   * - 合成表单菜单 id 为负（不显示为桌面图标、不持久化），写记录 X-Menu-Id 由 permissionMenuId 携带。
+   */
+  function openFormTab(menuId: number, formId: number, formName: string, params: WindowParams = {}): void {
+    const win = windows.value.find((item) => item.menuId === menuId);
+    if (!win) return;
+    const tabMenu: MenuItem = {
+      id: -formId,
+      name: formName,
+      icon: '📝',
+      iconType: 'text',
+      sort: 0,
+      contentType: 'form',
+      target: String(formId),
+      targetName: formName,
+      code: `form-runtime-${formId}`,
+      isBuiltin: false,
+    };
+    const editing = typeof params.recordId === 'number' && params.recordId > 0;
+    pushTab(win, {
+      kind: 'form',
+      title: editing ? `编辑：${formName}` : `新增：${formName}`,
+      key: `form:${formId}:${params.recordId ?? 'new'}:${params.permissionMenuId ?? ''}`,
+      menu: tabMenu,
+      params: { ...params },
+    });
+  }
+
+  /** 在窗口内打开设计器子标签（管理页新建/编辑设计器）：同一编辑对象复用已有子标签 */
+  function openDesignerTab(
+    menuId: number,
+    kind: DesignerTabKind,
+    options: { targetId?: number | null; name?: string; data?: unknown } = {},
+  ): void {
+    const win = windows.value.find((item) => item.menuId === menuId);
+    if (!win) return;
+    const targetId = options.targetId ?? null;
+    const label = DESIGNER_TAB_LABELS[kind];
+    pushTab(win, {
+      kind,
+      title: targetId !== null ? `编辑${label}：${options.name ?? `#${targetId}`}` : `新建${label}`,
+      key: `${kind}:${targetId ?? 'new'}`,
+      targetId,
+      data: options.data ?? null,
+    });
+  }
+
+  /** 订阅窗口标签上下文内的保存完成事件（返回取消订阅函数） */
+  function onTabSaved(menuId: number, handler: (detail: TabSavedDetail) => void): () => void {
+    let listeners = tabSavedListeners.get(menuId);
+    if (!listeners) {
+      listeners = new Set();
+      tabSavedListeners.set(menuId, listeners);
+    }
+    listeners.add(handler);
+    return () => {
+      listeners.delete(handler);
+      if (listeners.size === 0) tabSavedListeners.delete(menuId);
+    };
+  }
+
+  /**
+   * 子标签保存/提交完成：自动关闭该子标签（根标签不关闭），并在标签上下文内通知同窗口的父列表刷新。
+   */
+  function completeTab(
+    menuId: number,
+    tabId: string,
+    detail: { formId?: number | null; recordId?: number | null } = {},
+  ): void {
+    const win = windows.value.find((item) => item.menuId === menuId);
+    if (!win) return;
+    const tab = win.tabs.find((item) => item.id === tabId);
+    if (!tab) return;
+    const kind = tab.kind;
+    if (kind !== 'root') closeTab(menuId, tabId);
+    const payload: TabSavedDetail = {
+      tabId,
+      kind,
+      formId: detail.formId ?? null,
+      recordId: detail.recordId ?? null,
+    };
+    const listeners = tabSavedListeners.get(menuId);
+    if (listeners) {
+      for (const handler of [...listeners]) handler(payload);
+    }
   }
 
   /** 拖拽移动 / 缩放期间更新窗口位置与尺寸（只传需要变更的字段） */
@@ -552,6 +739,12 @@ export const useDesktopStore = defineStore('desktop', () => {
     reloadMenus,
     openMenu,
     openFormRuntime,
+    openFormTab,
+    openDesignerTab,
+    activateTab,
+    closeTab,
+    completeTab,
+    onTabSaved,
     focusWindow,
     clickTaskbarItem,
     minimizeWindow,
