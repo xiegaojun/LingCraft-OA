@@ -959,4 +959,86 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     });
     expect(outsiderDetail.status()).toBe(403);
   });
+
+  test('流程设计器关闭路径（返回列表 / 窗口关闭 / 保存后返回）不报错且窗口正常关闭', async ({ page, request }) => {
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    page.on('console', (message) => {
+      // 忽略预览服务器对浏览器自动请求 /favicon.ico 的 404 资源提示（非脚本错误）
+      if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) {
+        consoleErrors.push(message.text());
+      }
+    });
+
+    // 夹具：绑定表单
+    const { token } = await adminSession(request);
+    await apiPost(request, token, '/api/forms', {
+      name: '流程关闭表单',
+      tableName: 'e2e_flow_close_form',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    });
+
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-flow-design').dblclick();
+    let designWin = windowFor(page, 'flow-design');
+    await expect(designWin).toBeVisible();
+    await expect(designWin.getByTestId('flow-table')).toBeVisible();
+
+    // 1. 返回列表：设计器卸载无报错
+    await designWin.getByTestId('flow-create-btn').click();
+    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
+    await expect(designWin.getByTestId('flow-canvas')).toBeVisible();
+    await designWin.getByTestId('flow-cancel-btn').click();
+    await expect(designWin.getByTestId('flow-designer')).toHaveCount(0);
+    await expect(designWin.getByTestId('flow-table')).toBeVisible();
+
+    // 2. 窗口关闭按钮：卸载无报错、窗口正常关闭
+    await designWin.getByTestId('flow-create-btn').click();
+    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
+    await designWin.getByTestId('window-close').click();
+    await expect(page.getByTestId('window')).toHaveCount(0);
+
+    // 3. 保存后返回：设计器卸载无报错，列表出现新流程；随后关闭窗口
+    await page.getByTestId('desktop-icon-flow-design').dblclick();
+    designWin = windowFor(page, 'flow-design');
+    await expect(designWin.getByTestId('flow-table')).toBeVisible();
+    await designWin.getByTestId('flow-create-btn').click();
+    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
+    await designWin.getByTestId('flow-name-input').fill('关闭路径流程');
+    await pickFrom(page, designWin.getByTestId('flow-form-select'), '流程关闭表单');
+
+    const canvas = designWin.getByTestId('flow-canvas');
+    const nodeNamed = (name: string): Locator => canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
+    await designWin.getByTestId('flow-palette-start').click();
+    await designWin.getByTestId('flow-palette-approval').click();
+    await designWin.getByTestId('flow-palette-end').click();
+    await expect(nodeNamed('开始')).toBeVisible();
+    await expect(nodeNamed('审批')).toBeVisible();
+    await expect(nodeNamed('结束')).toBeVisible();
+    // 审批节点指定审批人（内置超管），满足后端保存校验
+    await nodeNamed('审批').click();
+    await expect(designWin.getByTestId('flow-approver-select')).toBeVisible();
+    await designWin.getByTestId('flow-approver-select').click();
+    await page.locator('.el-select-dropdown__item:visible', { hasText: '超级管理员' }).first().click();
+    await page.keyboard.press('Escape');
+    await designWin.getByTestId('flow-palette-edge').click();
+    await nodeNamed('开始').click();
+    await nodeNamed('审批').click();
+    await designWin.getByTestId('flow-palette-edge').click();
+    await nodeNamed('审批').click();
+    await nodeNamed('结束').click();
+
+    await designWin.getByTestId('flow-save-btn').click();
+    await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
+    await expect(designWin.getByTestId('flow-designer')).toHaveCount(0);
+    await expect(designWin.getByTestId('flow-table')).toContainText('关闭路径流程');
+
+    await designWin.getByTestId('window-close').click();
+    await expect(page.getByTestId('window')).toHaveCount(0);
+
+    // 全流程无页面异常与 console 错误（含 LogicFlow destroy 抛出的 clearThemeMode TypeError）
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
 });

@@ -157,6 +157,7 @@ async function handleChangePassword(): Promise<void> {
                 v-model="profileForm.name"
                 placeholder="请输入姓名"
                 maxlength="64"
+                autocomplete="off"
                 data-testid="profile-form-name"
               />
             </el-form-item>
@@ -165,6 +166,7 @@ async function handleChangePassword(): Promise<void> {
                 v-model="profileForm.phone"
                 placeholder="选填"
                 maxlength="32"
+                autocomplete="off"
                 data-testid="profile-form-phone"
               />
             </el-form-item>
@@ -173,6 +175,7 @@ async function handleChangePassword(): Promise<void> {
                 v-model="profileForm.email"
                 placeholder="选填"
                 maxlength="128"
+                autocomplete="off"
                 data-testid="profile-form-email"
               />
             </el-form-item>
@@ -214,6 +217,7 @@ async function handleChangePassword(): Promise<void> {
                 show-password
                 placeholder="请输入原密码"
                 maxlength="64"
+                autocomplete="new-password"
                 data-testid="profile-password-old"
               />
             </el-form-item>
@@ -224,6 +228,7 @@ async function handleChangePassword(): Promise<void> {
                 show-password
                 placeholder="6-64 个字符"
                 maxlength="64"
+                autocomplete="new-password"
                 data-testid="profile-password-new"
               />
             </el-form-item>

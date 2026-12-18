@@ -240,24 +240,29 @@ body,
   box-shadow: 0 0 0 2px var(--lc-signal) inset;
 }
 
-/* 修复浏览器自动填充的黄色/蓝色背景（WebKit/Chromium） */
-.login-panel input:-webkit-autofill,
-.login-panel input:-webkit-autofill:hover,
-.login-panel input:-webkit-autofill:focus {
-  -webkit-text-fill-color: var(--lc-panel-ink);
-  -webkit-box-shadow: 0 0 0 1000px var(--lc-panel-surface) inset;
-  caret-color: var(--lc-panel-ink);
+/*
+ * 修复浏览器自动填充的黄色/蓝色底色（共享覆盖，替换原仅限 .login-panel 的写法）：
+ * 深浅主题跟随 --lc-autofill-bg / --lc-autofill-text / --lc-autofill-caret 令牌
+ * （:root 为登录页浅色面板默认，html.dark 为控制台深色主题）。
+ */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-text-fill-color: var(--lc-autofill-text);
+  -webkit-box-shadow: 0 0 0 1000px var(--lc-autofill-bg) inset;
+  caret-color: var(--lc-autofill-caret);
   transition: background-color 99999s ease-out;
 }
 
 /* 修复浏览器自动填充背景（Firefox/标准 :autofill） */
-.login-panel input:autofill,
-.login-panel input:autofill:hover,
-.login-panel input:autofill:focus {
-  -webkit-text-fill-color: var(--lc-panel-ink);
-  -webkit-box-shadow: 0 0 0 1000px var(--lc-panel-surface) inset;
-  box-shadow: 0 0 0 1000px var(--lc-panel-surface) inset;
-  caret-color: var(--lc-panel-ink);
+input:autofill,
+input:autofill:hover,
+input:autofill:focus {
+  -webkit-text-fill-color: var(--lc-autofill-text);
+  -webkit-box-shadow: 0 0 0 1000px var(--lc-autofill-bg) inset;
+  box-shadow: 0 0 0 1000px var(--lc-autofill-bg) inset;
+  caret-color: var(--lc-autofill-caret);
   transition: background-color 99999s ease-out;
 }
 

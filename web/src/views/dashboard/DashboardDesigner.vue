@@ -90,7 +90,18 @@ function syncChartsFromLayout(items: LayoutItem[]): void {
   }
 }
 
-watch(layout, (items) => syncChartsFromLayout(items), { deep: false });
+// grid-layout-plus 会原地修改 layout 数组项（x/y/w/h），必须 deep 监听才能同步回 charts[].layout
+watch(layout, (items) => syncChartsFromLayout(items), { deep: true });
+
+/**
+ * 网格渲染项：以 layout 为布局的唯一数据源（GridItem 的 x/y/w/h 直接读取 layout 项，
+ * 拖动/调整大小时原地更新即可即时反映到 GridItem props，不再从 charts[].layout 回读导致 resizeend 弹回）。
+ */
+const gridEntries = computed(() =>
+  layout.value
+    .map((item) => ({ item, chart: charts.value.find((chart) => chart.id === item.i) }))
+    .filter((entry): entry is { item: LayoutItem; chart: DashboardChart } => Boolean(entry.chart)),
+);
 
 function onLayoutUpdated(items: Array<{ i: number | string; x: number; y: number; w: number; h: number }>): void {
   syncChartsFromLayout(items.map((item) => ({ i: String(item.i), x: item.x, y: item.y, w: item.w, h: item.h })));
@@ -385,6 +396,7 @@ async function handleSave(): Promise<void> {
   saving.value = true;
   errorMessage.value = '';
   try {
+    syncChartsFromLayout(layout.value);
     const payload = { name: name.value, charts: cloneCharts(charts.value) };
     if (props.dashboard) {
       await updateDashboard(props.dashboard.id, payload);
@@ -473,44 +485,44 @@ async function handleSave(): Promise<void> {
             @layout-updated="onLayoutUpdated"
           >
             <GridItem
-              v-for="chart in charts"
-              :key="chart.id"
-              :i="chart.id"
-              :x="chart.layout.x"
-              :y="chart.layout.y"
-              :w="chart.layout.w"
-              :h="chart.layout.h"
+              v-for="entry in gridEntries"
+              :key="entry.chart.id"
+              :i="entry.item.i"
+              :x="entry.item.x"
+              :y="entry.item.y"
+              :w="entry.item.w"
+              :h="entry.item.h"
               drag-ignore-from=".chart-card-body, .chart-card-close"
             >
               <div
                 class="chart-card"
-                :class="{ 'is-selected': selectedId === chart.id }"
+                :class="{ 'is-selected': selectedId === entry.chart.id }"
                 data-testid="dashboard-chart-card"
-                :data-chart-id="chart.id"
-                :data-chart-type="chart.type"
-                @click="selectChart(chart.id)"
+                :data-chart-id="entry.chart.id"
+                :data-chart-type="entry.chart.type"
+                @click="selectChart(entry.chart.id)"
               >
                 <header class="chart-card-head">
                   <span class="chart-card-title" data-testid="dashboard-chart-title">
-                    {{ chartDisplayTitle(chart.type, chart.title) }}
+                    {{ chartDisplayTitle(entry.chart.type, entry.chart.title) }}
                   </span>
-                  <span class="chart-card-type">{{ CHART_TYPE_LABELS[chart.type] }}</span>
+                  <span class="chart-card-type">{{ CHART_TYPE_LABELS[entry.chart.type] }}</span>
                   <button
                     type="button"
                     class="chart-card-close"
                     title="删除图表"
                     data-testid="chart-card-delete"
-                    @click.stop="removeChart(chart.id)"
+                    @click.stop="removeChart(entry.chart.id)"
                   >
                     ×
                   </button>
                 </header>
                 <div class="chart-card-body">
                   <DashboardChartView
-                    :chart="chart"
-                    :data="previews[chart.id]?.data ?? null"
-                    :loading="previews[chart.id]?.loading ?? false"
-                    :error="previews[chart.id]?.error ?? ''"
+                    :chart="entry.chart"
+                    :data="previews[entry.chart.id]?.data ?? null"
+                    :loading="previews[entry.chart.id]?.loading ?? false"
+                    :error="previews[entry.chart.id]?.error ?? ''"
                   />
                 </div>
               </div>

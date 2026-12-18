@@ -111,21 +111,40 @@ const avatarText = computed(() => (auth.user?.name ?? '?').slice(0, 1));
     </div>
 
     <div class="taskbar-tasks">
-      <button
-        v-for="entry in store.openWindows"
-        :key="entry.win.menuId"
-        type="button"
-        class="task-item"
-        :class="{ 'is-active': store.activeMenuId === entry.win.menuId, 'is-minimized': entry.win.minimized }"
-        data-testid="taskbar-item"
-        :data-menu-code="menuKey(entry.menu)"
-        :data-minimized="entry.win.minimized ? 'true' : 'false'"
-        :title="entry.menu.name"
-        @click="store.clickTaskbarItem(entry.win.menuId)"
-      >
-        <span class="task-item-icon" aria-hidden="true">{{ entry.menu.icon }}</span>
-        <span class="task-item-label">{{ entry.menu.name }}</span>
-      </button>
+      <div v-for="entry in store.openWindows" :key="entry.win.menuId" class="task-item-wrap">
+        <button
+          type="button"
+          class="task-item"
+          :class="{ 'is-active': store.activeMenuId === entry.win.menuId, 'is-minimized': entry.win.minimized }"
+          data-testid="taskbar-item"
+          :data-menu-code="menuKey(entry.menu)"
+          :data-minimized="entry.win.minimized ? 'true' : 'false'"
+          :title="entry.menu.name"
+          @click="store.clickTaskbarItem(entry.win.menuId)"
+        >
+          <span class="task-item-icon" aria-hidden="true">{{ entry.menu.icon }}</span>
+          <span class="task-item-label">{{ entry.menu.name }}</span>
+        </button>
+        <button
+          type="button"
+          class="task-item-close"
+          data-testid="taskbar-item-close"
+          :data-menu-code="menuKey(entry.menu)"
+          :title="`关闭 ${entry.menu.name}`"
+          :aria-label="`关闭 ${entry.menu.name}`"
+          @click.stop="store.closeWindow(entry.win.menuId)"
+        >
+          <svg viewBox="0 0 10 10" aria-hidden="true" focusable="false">
+            <path
+              d="M1.5 1.5l7 7M8.5 1.5l-7 7"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+      </div>
     </div>
 
     <div class="taskbar-user">
@@ -139,7 +158,18 @@ const avatarText = computed(() => (auth.user?.name ?? '?').slice(0, 1));
         >{{ auth.user?.name }}（{{ auth.user?.username }}）</span
       >
       <button type="button" class="taskbar-logout" data-testid="logout" title="退出登录" @click="emit('logout')">
-        ⏻ 退出
+        <!-- 内联 SVG 电源图标：避免依赖字体中可能缺失的 ⏻ 字符 -->
+        <svg class="taskbar-logout-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M8 1.75v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+          <path
+            d="M4.4 4.05a5.25 5.25 0 1 0 7.2 0"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+          />
+        </svg>
+        <span>退出</span>
       </button>
     </div>
   </footer>

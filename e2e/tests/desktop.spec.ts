@@ -1,5 +1,10 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { loginAsAdmin, windowFor } from '../helpers';
+import { adminSession, apiPost, cleanupTestData, loginAsAdmin, windowFor } from '../helpers';
+
+/** 用例后清理非内置菜单（刷新用例会通过 API 创建临时菜单） */
+test.afterEach(async ({ request }) => {
+  await cleanupTestData(request, { menus: true });
+});
 
 /** 11 个内置菜单，默认按菜单排序值排列（与种子一致） */
 const DEFAULT_ORDER = [
@@ -301,6 +306,170 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     expect(response.ok()).toBeTruthy();
     await expect(page.getByTestId('desktop-context-menu')).toBeHidden();
     await expect(iconLabels(page)).toHaveText(DEFAULT_ORDER);
+  });
+
+  test('桌面加载动效：登录进入桌面与右键刷新共用，刷新重新拉取菜单，失败保留错误重试态', async ({ page, request }) => {
+    // 延迟 /api/menus/mine 响应以观察加载动效（仅首次与右键刷新各延迟一次）
+    let pendingGate: Promise<void> | null = null;
+    let menusRequests = 0;
+    await page.route('**/api/menus/mine', async (route) => {
+      menusRequests += 1;
+      const wait = pendingGate;
+      pendingGate = null;
+      if (wait) {
+        await wait;
+      }
+      await route.continue();
+    });
+
+    // ---------- 1. 登录进入桌面：显示加载动效（spinner 动画），完成后消失 ----------
+    let releaseInitial!: () => void;
+    pendingGate = new Promise<void>((resolve) => {
+      releaseInitial = resolve;
+    });
+    await page.goto('/login');
+    await page.getByTestId('login-username').fill('admin');
+    await page.getByTestId('login-password').fill('123456');
+    await page.getByTestId('login-submit').click();
+    await expect(page).toHaveURL(/\/desktop$/);
+
+    const loading = page.getByTestId('desktop-loading');
+    const spinner = loading.getByTestId('desktop-loading-spinner');
+    await expect(loading).toBeVisible();
+    await expect(spinner).toBeVisible();
+    const ring = spinner.locator('.desktop-loading-ring');
+    await expect(ring).toBeVisible();
+    expect(await ring.evaluate((el) => getComputedStyle(el).animationName)).not.toBe('none');
+    await expect(page.getByTestId('desktop-icon-app-manage')).toHaveCount(0);
+
+    releaseInitial();
+    await expect(loading).toBeHidden();
+    await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
+    expect(menusRequests).toBe(1);
+
+    // ---------- 2. 右键「刷新」：同一加载动效覆盖图标区，期间重新拉取菜单 ----------
+    const { token } = await adminSession(request);
+    const created = (await apiPost(request, token, '/api/menus', {
+      name: 'E2E 刷新菜单',
+      icon: '🧪',
+      sort: 500,
+      contentType: 'external',
+      target: 'https://example.com/',
+    })) as { id: number };
+    await expect(page.locator('.desktop-icon', { hasText: 'E2E 刷新菜单' })).toHaveCount(0);
+
+    let releaseRefresh!: () => void;
+    pendingGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    await rightClickBlankDesktop(page);
+    await page.getByTestId('ctx-refresh').click();
+    await expect(page.getByTestId('desktop-context-menu')).toBeHidden();
+    await expect(loading).toBeVisible();
+    await expect(spinner).toBeVisible();
+
+    // 动效覆盖桌面图标区（几何上包住已有图标）
+    const overlayBox = await loading.boundingBox();
+    const iconBox = await page.getByTestId('desktop-icon-app-manage').boundingBox();
+    expect(overlayBox).not.toBeNull();
+    expect(iconBox).not.toBeNull();
+    expect(overlayBox!.x).toBeLessThanOrEqual(iconBox!.x);
+    expect(overlayBox!.y).toBeLessThanOrEqual(iconBox!.y);
+    expect(overlayBox!.x + overlayBox!.width).toBeGreaterThanOrEqual(iconBox!.x + iconBox!.width);
+    expect(overlayBox!.y + overlayBox!.height).toBeGreaterThanOrEqual(iconBox!.y + iconBox!.height);
+
+    releaseRefresh();
+    await expect(loading).toBeHidden();
+    await expect(page.getByTestId(`desktop-icon-menu-${created.id}`)).toBeVisible();
+    expect(menusRequests).toBe(2);
+
+    // ---------- 3. 刷新失败：显示错误重试态，点击重新加载恢复 ----------
+    await page.route('**/api/menus/mine', (route) => route.abort('failed'), { times: 1 });
+    await rightClickBlankDesktop(page);
+    await page.getByTestId('ctx-refresh').click();
+    await expect(page.getByTestId('desktop-error')).toBeVisible();
+    await expect(page.getByTestId('desktop-retry')).toBeVisible();
+    await expect(loading).toBeHidden();
+    await expect(page.getByTestId('desktop-icon-app-manage')).toHaveCount(0);
+
+    await page.getByTestId('desktop-retry').click();
+    await expect(page.getByTestId('desktop-error')).toHaveCount(0);
+    await expect(page.getByTestId(`desktop-icon-menu-${created.id}`)).toBeVisible();
+    await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
+  });
+
+  test('任务栏窗口项鼠标移入显示关闭按钮并可关闭窗口', async ({ page }) => {
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-app-manage').dblclick();
+    const appWindow = windowFor(page, 'app-manage');
+    await expect(appWindow).toBeVisible();
+    // 最小化到任务栏后操作任务栏项
+    await appWindow.getByTestId('window-minimize').click();
+    await expect(appWindow).toBeHidden();
+
+    const taskbarItem = taskbarItemFor(page, 'app-manage');
+    const closeBtn = page.locator('[data-testid="taskbar-item-close"][data-menu-code="app-manage"]');
+    await expect(taskbarItem).toBeVisible();
+    // 未移入时关闭按钮隐藏
+    await expect(closeBtn).toBeHidden();
+
+    await taskbarItem.hover();
+    await expect(closeBtn).toBeVisible();
+    await closeBtn.click();
+    // 点击关闭按钮直接关闭窗口，不触发恢复/最小化
+    await expect(page.getByTestId('window')).toHaveCount(0);
+    await expect(page.getByTestId('taskbar-item')).toHaveCount(0);
+    await expect(page.getByTestId('taskbar-item-close')).toHaveCount(0);
+  });
+
+  test('窗口最大化/还原按钮图标尺寸正常且垂直居中', async ({ page }) => {
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-app-manage').dblclick();
+    const appWindow = windowFor(page, 'app-manage');
+    await expect(appWindow).toBeVisible();
+    const maximize = appWindow.getByTestId('window-maximize');
+
+    const expectCenteredIcon = async (): Promise<void> => {
+      const icon = maximize.locator('svg');
+      await expect(icon).toBeVisible();
+      const iconBox = await icon.boundingBox();
+      const buttonBox = await maximize.boundingBox();
+      expect(iconBox).not.toBeNull();
+      expect(buttonBox).not.toBeNull();
+      // 图标为正常尺寸（约 14px 见方），而非偏小的字体字形
+      expect(iconBox!.width).toBeGreaterThanOrEqual(12);
+      expect(iconBox!.width).toBeLessThanOrEqual(18);
+      expect(iconBox!.height).toBeGreaterThanOrEqual(12);
+      expect(iconBox!.height).toBeLessThanOrEqual(18);
+      // 垂直与水平居中（容许 1px 取整误差）
+      expect(Math.abs(iconBox!.y + iconBox!.height / 2 - (buttonBox!.y + buttonBox!.height / 2))).toBeLessThanOrEqual(
+        1,
+      );
+      expect(Math.abs(iconBox!.x + iconBox!.width / 2 - (buttonBox!.x + buttonBox!.width / 2))).toBeLessThanOrEqual(1);
+    };
+
+    await expectCenteredIcon();
+    await maximize.click();
+    await expect(appWindow).toHaveAttribute('data-maximized', 'true');
+    await expectCenteredIcon();
+    await maximize.click();
+    await expect(appWindow).toHaveAttribute('data-maximized', 'false');
+    await expectCenteredIcon();
+  });
+
+  test('任务栏退出按钮使用可见图标而非缺字字符', async ({ page }) => {
+    await loginAsAdmin(page);
+
+    const logout = page.getByTestId('logout');
+    await expect(logout).toBeVisible();
+    // 不再依赖字体中可能缺失的 ⏻ 字符
+    await expect(logout).not.toContainText('⏻');
+    const icon = logout.locator('svg');
+    await expect(icon).toBeVisible();
+    const box = await icon.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.width).toBeGreaterThanOrEqual(10);
+    expect(box!.height).toBeGreaterThanOrEqual(10);
   });
 
   test('任务栏菜单搜索：/ 聚焦、输入过滤、键盘与点击打开窗口、Esc 清空/关闭', async ({ page }) => {

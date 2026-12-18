@@ -57,6 +57,10 @@
   --lc-panel-label: #2c3542;
   --lc-panel-border: #cdd6e2;
   --lc-panel-border-hover: #9fb0c8;
+  /* 浏览器自动填充背景覆盖（浅色面板默认；控制台深色主题在 console.css 的 html.dark 覆盖） */
+  --lc-autofill-bg: var(--lc-panel-surface);
+  --lc-autofill-text: var(--lc-panel-ink);
+  --lc-autofill-caret: var(--lc-panel-ink);
   /* 品牌侧反白文字 / 紫色点缀（与看板、流程画布 JS 调色板同步） */
   --lc-on-brand: #ffffff;
   --lc-violet: #a78bfa;
@@ -117,14 +121,54 @@
   justify-content: start;
 }
 
-.desktop-empty,
-.desktop-loading {
+.desktop-empty {
   color: var(--desktop-muted);
   font-size: 13px;
 }
 
-.desktop-loading {
-  margin-top: 12px;
+/* 桌面加载动效（登录进入桌面与右键刷新共用）：覆盖桌面图标区 */
+.desktop-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  background: var(--desktop-bg);
+}
+
+.desktop-loading-spinner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+}
+
+.desktop-loading-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--desktop-border-strong);
+  border-top-color: var(--desktop-signal);
+  border-right-color: var(--desktop-signal);
+}
+
+.desktop-loading-dot {
+  width: 5px;
+  height: 5px;
+  margin: 0 2px;
+  border-radius: 50%;
+  background: var(--desktop-signal);
+}
+
+.desktop-loading-text {
+  font-size: 13px;
+  letter-spacing: 0.5px;
+  color: var(--desktop-muted);
 }
 
 .desktop-error {
@@ -406,6 +450,13 @@
   background: rgba(255, 255, 255, 0.1);
 }
 
+.app-window-action-icon {
+  display: block;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
 .app-window-action.is-close:hover {
   background: #ef4444;
   color: #fff;
@@ -656,6 +707,12 @@
   background: var(--desktop-signal);
 }
 
+.task-item-wrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+
 .task-item {
   position: relative;
   display: flex;
@@ -663,7 +720,7 @@
   gap: 7px;
   flex: none;
   height: 36px;
-  padding: 0 13px;
+  padding: 0 26px 0 13px;
   border: 1px solid var(--desktop-border);
   border-radius: 9px;
   background: var(--desktop-surface);
@@ -710,6 +767,50 @@
 .task-item-icon {
   font-size: 15px;
   line-height: 1;
+}
+
+.task-item-close {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--desktop-muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.12s ease,
+    background 0.12s ease,
+    color 0.12s ease;
+}
+
+.task-item-close svg {
+  display: block;
+  width: 10px;
+  height: 10px;
+}
+
+.task-item-wrap:hover .task-item-close,
+.task-item-wrap:focus-within .task-item-close,
+.task-item-close:focus-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.task-item-close:hover {
+  background: #7f1d1d;
+  color: #fff;
 }
 
 .taskbar-user {
@@ -764,6 +865,10 @@
 }
 
 .taskbar-logout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   height: 30px;
   padding: 0 12px;
   border: 1px solid var(--desktop-border);
@@ -782,6 +887,13 @@
   background: #7f1d1d;
   border-color: #f87171;
   color: #fff;
+}
+
+.taskbar-logout-icon {
+  display: block;
+  width: 13px;
+  height: 13px;
+  flex: none;
 }
 
 /* ---------- 应用搜索结果面板 ---------- */
@@ -1017,6 +1129,22 @@
   .desktop-context-menu {
     animation: panel-in 0.12s ease-out;
   }
+
+  .desktop-loading-ring {
+    animation: desktop-loading-spin 0.9s linear infinite;
+  }
+
+  .desktop-loading-dot {
+    animation: desktop-loading-pulse 1.1s ease-in-out infinite;
+  }
+
+  .desktop-loading-dot:nth-child(3) {
+    animation-delay: 0.16s;
+  }
+
+  .desktop-loading-dot:nth-child(4) {
+    animation-delay: 0.32s;
+  }
 }
 
 @keyframes hatch-drift {
@@ -1068,5 +1196,23 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes desktop-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes desktop-loading-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
   }
 }

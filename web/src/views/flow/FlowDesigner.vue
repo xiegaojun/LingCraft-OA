@@ -949,11 +949,31 @@ onMounted(async () => {
   await loadOptions();
 });
 
+/**
+ * 安全销毁 LogicFlow 实例：@logicflow/core@2.0.14 的实例 destroy() 在清理末尾会调用
+ * 不存在的实例方法 clearThemeMode()（该方法只存在于静态 LogicFlow.clearThemeMode），
+ * 会抛 TypeError 中断卸载。销毁前为实例补一个空实现让 destroy() 完整执行，并兜底捕获异常，
+ * 保证关闭窗口、返回列表、保存后返回都能正常卸载且不报错。
+ */
+function destroyCanvas(lf: LogicFlow | null): void {
+  if (!lf) return;
+  const target = lf as unknown as { clearThemeMode?: () => void };
+  if (typeof target.clearThemeMode !== 'function') {
+    target.clearThemeMode = () => undefined;
+  }
+  try {
+    lf.destroy();
+  } catch {
+    // 已清空数据并卸载画布，销毁过程异常不应中断组件卸载
+  }
+}
+
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
   resizeObserver = null;
-  lfRef.value?.destroy();
+  const lf = lfRef.value;
   lfRef.value = null;
+  destroyCanvas(lf);
 });
 
 async function handleSave(): Promise<void> {
