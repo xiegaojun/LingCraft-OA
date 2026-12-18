@@ -18,11 +18,7 @@ describe('启动引导：旧库 sys_role_button 补列与角色按钮授权映�
   test('旧角色按钮授权启动后映射到按钮配置，权限码不回归且重复启动幂等', async () => {
     await resetTestDatabase();
 
-    let formMenuId = 0;
-    let viewMenuId = 0;
-    let roleId = 0;
-    let legacyAddId = 0;
-    let legacyCustomId = 0;
+    const ids = { formMenuId: 0, viewMenuId: 0, roleId: 0, legacyAddId: 0, legacyCustomId: 0 };
 
     // 第一次启动：建表并创建菜单、v1 按钮、角色与用户
     const firstApp = await bootTestApp();
@@ -47,7 +43,7 @@ describe('启动引导：旧库 sys_role_button 补列与角色按钮授权映�
         target: formId,
       });
       expect(formMenuRes.status).toBe(200);
-      formMenuId = formMenuRes.body.data.id as number;
+      ids.formMenuId = formMenuRes.body.data.id as number;
       const viewMenuRes = await firstApp.httpRequest().post('/api/menus').set(auth).send({
         name: '旧订单台账',
         icon: '📋',
@@ -56,23 +52,23 @@ describe('启动引导：旧库 sys_role_button 补列与角色按钮授权映�
         target: viewId,
       });
       expect(viewMenuRes.status).toBe(200);
-      viewMenuId = viewMenuRes.body.data.id as number;
+      ids.viewMenuId = viewMenuRes.body.data.id as number;
 
       const legacyButtonsRes = await firstApp
         .httpRequest()
-        .get(`/api/buttons?menuId=${viewMenuId}&pageSize=100`)
+        .get(`/api/buttons?menuId=${ids.viewMenuId}&pageSize=100`)
         .set(auth);
       expect(legacyButtonsRes.status).toBe(200);
       const legacyButtons = (legacyButtonsRes.body.data as { list: Array<{ id: number; code: string }> }).list;
-      legacyAddId = legacyButtons.find((button) => button.code === `menu:${viewMenuId}:add`)!.id;
+      ids.legacyAddId = legacyButtons.find((button) => button.code === `menu:${ids.viewMenuId}:add`)!.id;
 
       const customRes = await firstApp.httpRequest().post('/api/buttons').set(auth).send({
-        menuId: formMenuId,
+        menuId: ids.formMenuId,
         name: '旧导出',
         code: 'legacy:export',
       });
       expect(customRes.status).toBe(200);
-      legacyCustomId = customRes.body.data.id as number;
+      ids.legacyCustomId = customRes.body.data.id as number;
 
       const roleRes = await firstApp
         .httpRequest()
@@ -80,10 +76,10 @@ describe('启动引导：旧库 sys_role_button 补列与角色按钮授权映�
         .set(auth)
         .send({
           name: '旧角色',
-          menuIds: [formMenuId, viewMenuId],
+          menuIds: [ids.formMenuId, ids.viewMenuId],
         });
       expect(roleRes.status).toBe(200);
-      roleId = roleRes.body.data.id as number;
+      ids.roleId = roleRes.body.data.id as number;
       const userRes = await firstApp
         .httpRequest()
         .post('/api/users')
@@ -92,7 +88,7 @@ describe('启动引导：旧库 sys_role_button 补列与角色按钮授权映�
           username: 'olduser',
           name: '旧用户',
           password: 'olduser-pass-1',
-          roleIds: [roleId],
+          roleIds: [ids.roleId],
         });
       expect(userRes.status).toBe(200);
     } finally {
@@ -104,14 +100,14 @@ describe('启动引导：旧库 sys_role_button 补列与角色按钮授权映�
     await executeSql('DELETE FROM sys_role_button');
     await executeSql('DELETE FROM sys_menu_button WHERE owner_type = ? AND owner_id = ? AND button_id = ?', [
       'menu',
-      formMenuId,
-      legacyCustomId,
+      ids.formMenuId,
+      ids.legacyCustomId,
     ]);
     await executeSql('ALTER TABLE sys_role_button DROP COLUMN config_id');
-    for (const buttonId of [legacyAddId, legacyCustomId]) {
+    for (const buttonId of [ids.legacyAddId, ids.legacyCustomId]) {
       await executeSql(
         'INSERT INTO sys_role_button (role_id, button_id, created_at, updated_at) VALUES (?, ?, NOW(), NOW())',
-        [roleId, buttonId],
+        [ids.roleId, buttonId],
       );
     }
     const configsBefore = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu_button');
@@ -131,7 +127,7 @@ describe('启动引导：旧库 sys_role_button 补列与角色按钮授权映�
       expect(links).toHaveLength(2);
       for (const link of links) {
         expect(link.config_id).not.toBeNull();
-        expect(Number(link.role_id)).toBe(roleId);
+        expect(Number(link.role_id)).toBe(ids.roleId);
       }
       // v1 自定义菜单按钮补齐了一条菜单按钮配置（原配置数 + 1）
       const configsAfter = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu_button');
@@ -140,18 +136,18 @@ describe('启动引导：旧库 sys_role_button 补列与角色按钮授权映�
       const { token: adminToken } = await loginAsAdmin(secondApp);
       const roleDetail = await secondApp
         .httpRequest()
-        .get(`/api/roles/${roleId}`)
+        .get(`/api/roles/${ids.roleId}`)
         .set('Authorization', `Bearer ${adminToken}`);
       expect(roleDetail.status).toBe(200);
       const role = roleDetail.body.data as RoleItemBody;
       expect(role.buttonConfigIds).toHaveLength(2);
-      expect(role.buttonIds).toContain(legacyCustomId);
+      expect(role.buttonIds).toContain(ids.legacyCustomId);
 
       const { token } = await loginAs(secondApp, 'olduser', 'olduser-pass-1');
       const me = await secondApp.httpRequest().get('/api/auth/me').set('Authorization', `Bearer ${token}`);
       expect(me.status).toBe(200);
       expect((me.body.data as { buttonCodes: string[] }).buttonCodes).toEqual([
-        `menu:${viewMenuId}:add`,
+        `menu:${ids.viewMenuId}:add`,
         'legacy:export',
       ]);
     } finally {
