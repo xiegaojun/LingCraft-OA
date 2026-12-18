@@ -423,6 +423,82 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
     });
   });
 
+  test('扩展运算符筛选：startsWith/endsWith/notContains/in/notIn/isNull/notNull 与多选、空值语义', async () => {
+    // 文本
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'title', operator: 'startsWith', value: 'A' }])),
+    ).toMatchObject({ value: 1 });
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'title', operator: 'endsWith', value: 'on' }])),
+    ).toMatchObject({ value: 1 });
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'title', operator: 'notContains', value: 'a' }])),
+    ).toMatchObject({ value: 1 });
+    expect(
+      await previewOk(
+        chart('metric', null, ['count'], [{ field: 'title', operator: 'in', value: ['Alpha', 'Delta'] }]),
+      ),
+    ).toMatchObject({ value: 2 });
+    expect(
+      await previewOk(
+        chart('metric', null, ['count'], [{ field: 'title', operator: 'notIn', value: ['Alpha', 'Delta'] }]),
+      ),
+    ).toMatchObject({ value: 4 });
+    // 数字 / 日期 / 开关空值（Zeta 缺省 amount）
+    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'isNull' }]))).toMatchObject({
+      value: 1,
+    });
+    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'notNull' }]))).toMatchObject(
+      { value: 5 },
+    );
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'due_date', operator: 'isNull' }])),
+    ).toMatchObject({ value: 0 });
+    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'done', operator: 'isNull' }]))).toMatchObject({
+      value: 0,
+    });
+    // 单选 / 多选
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'status', operator: 'in', value: ['done'] }])),
+    ).toMatchObject({ value: 2 });
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'status', operator: 'notIn', value: ['done'] }])),
+    ).toMatchObject({ value: 4 });
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'tags', operator: 'notContains', value: 'a' }])),
+    ).toMatchObject({ value: 3 });
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'tags', operator: 'in', value: ['b'] }])),
+    ).toMatchObject({ value: 2 });
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'tags', operator: 'notIn', value: ['a'] }])),
+    ).toMatchObject({ value: 3 });
+    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'tags', operator: 'isNull' }]))).toMatchObject({
+      value: 2,
+    });
+    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'tags', operator: 'notNull' }]))).toMatchObject({
+      value: 4,
+    });
+
+    // 保存后的看板筛选回读并按新运算符计算
+    const dashboard = await createDashboard({
+      name: '扩展筛选看板',
+      charts: [
+        {
+          id: 'ext',
+          type: 'metric',
+          title: '扩展筛选',
+          layout: { x: 0, y: 0, w: 6, h: 4 },
+          formId,
+          dimension: null,
+          metric: { agg: 'count' },
+          filters: [{ field: 'title', operator: 'in', value: ['Alpha', 'Beta'] }],
+        },
+      ],
+    });
+    expect((await dashboardData(dashboard.id)).charts[0]).toMatchObject({ value: 2 });
+  });
+
   test('筛选值中的注入字符串只作为参数比较（不改变查询语义、不破坏数据表）', async () => {
     const injection = "' OR '1'='1";
     expect(
@@ -572,6 +648,33 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
           filters: [{ field: 'title', operator: 'like', value: 'x' }],
         },
         message: '不支持的筛选运算符「like」',
+      },
+      {
+        payload: {
+          type: 'metric',
+          formId,
+          metric: { agg: 'count' },
+          filters: [{ field: 'title', operator: 'gt', value: 'x' }],
+        },
+        message: '字段「标题」不支持运算符「gt」',
+      },
+      {
+        payload: {
+          type: 'metric',
+          formId,
+          metric: { agg: 'count' },
+          filters: [{ field: 'amount', operator: 'in', value: [1] }],
+        },
+        message: '字段「金额」不支持运算符「in」',
+      },
+      {
+        payload: {
+          type: 'metric',
+          formId,
+          metric: { agg: 'count' },
+          filters: [{ field: 'status', operator: 'in', value: [] }],
+        },
+        message: '筛选值不能为空',
       },
       {
         payload: {

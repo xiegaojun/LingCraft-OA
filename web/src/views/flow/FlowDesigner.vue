@@ -34,6 +34,7 @@ import type {
   MultiMode,
 } from '@/types/api';
 import { CONDITION_OPERATOR_LABELS, conditionOperatorsForField } from './flow-format';
+import { isListOperator, isValuelessOperator } from '../view/view-rules';
 
 /**
  * 流程设计器：基于 LogicFlow 画布（ADR-0004）。
@@ -207,11 +208,11 @@ interface SelectedNodeState {
   recipientRoleIds: number[];
 }
 
-/** 条件规则编辑草稿：between 用 value（起）+ valueEnd（止），其余用 value（字符串或开关布尔值） */
+/** 条件规则编辑草稿：between 用 value（起）+ valueEnd（止）；in/notIn 用 value（字符串数组）；isNull/notNull 无值；其余用 value（字符串或开关布尔值） */
 interface ConditionRuleDraft {
   field: string;
   operator: ConditionOperator | '';
-  value: string | boolean | undefined;
+  value: string | boolean | string[] | undefined;
   valueEnd: string | undefined;
 }
 
@@ -259,11 +260,24 @@ function operatorOptionsOf(fieldName: string): ConditionOperator[] {
   return conditionOperatorsForField(fieldOf(fieldName));
 }
 
-/** 选项类字段（radio/select 及其 contains）用下拉选择条件值 */
+/** 选项类字段（radio/select，及多选的 contains/notContains/in/notIn）用下拉选择条件值 */
 function isOptionValueField(field: FormField | undefined, operator: ConditionOperator | ''): boolean {
   if (!field) return false;
   if (field.type === 'radio' || field.type === 'select') return true;
-  return operator === 'contains' && (field.type === 'checkbox' || field.type === 'multiSelect');
+  if (field.type === 'checkbox' || field.type === 'multiSelect') {
+    return operator === 'contains' || operator === 'notContains' || operator === 'in' || operator === 'notIn';
+  }
+  return false;
+}
+
+/** 无值运算符：isNull / notNull（条件值无需填写） */
+function isValuelessConditionOperator(operator: ConditionOperator | ''): boolean {
+  return operator !== '' && isValuelessOperator(operator);
+}
+
+/** 集合值运算符：in / notIn（多选控件，提交为数组） */
+function isMultiValueConditionOperator(operator: ConditionOperator | ''): boolean {
+  return operator !== '' && isListOperator(operator);
 }
 
 function lfTypeToNodeType(type: string): FlowNodeType {
@@ -361,6 +375,19 @@ function readRuleDraft(rule: FlowConditionRule): ConditionRuleDraft {
       valueEnd: rule.value[1] === undefined || rule.value[1] === null ? '' : String(rule.value[1]),
     };
   }
+  if (isListOperator(rule.operator)) {
+    return {
+      field: rule.field,
+      operator: rule.operator,
+      value: Array.isArray(rule.value)
+        ? rule.value.map((item) => (item === undefined || item === null ? '' : String(item)))
+        : [],
+      valueEnd: undefined,
+    };
+  }
+  if (isValuelessOperator(rule.operator)) {
+    return { field: rule.field, operator: rule.operator, value: undefined, valueEnd: undefined };
+  }
   const rawValue = rule.value;
   if (typeof rawValue === 'boolean') {
     return { field: rule.field, operator: rule.operator, value: rawValue, valueEnd: undefined };
@@ -376,6 +403,12 @@ function readRuleDraft(rule: FlowConditionRule): ConditionRuleDraft {
 /** 由连线条件草稿构造提交给后端的结构化条件（值原样提交，由后端按字段类型规范化校验） */
 function buildConditionPayload(edge: SelectedEdgeState): FlowCondition {
   const rules = edge.rules.map((rule) => {
+    if (isValuelessConditionOperator(rule.operator)) {
+      return { field: rule.field, operator: rule.operator, value: null };
+    }
+    if (isMultiValueConditionOperator(rule.operator)) {
+      return { field: rule.field, operator: rule.operator, value: Array.isArray(rule.value) ? rule.value : [] };
+    }
     if (rule.operator === 'between') {
       return {
         field: rule.field,
@@ -553,17 +586,21 @@ function onRuleFieldChange(rule: ConditionRuleDraft): void {
   if (!rule.operator || !operators.includes(rule.operator as ConditionOperator)) {
     rule.operator = operators[0] ?? '';
   }
-  rule.value = undefined;
+  rule.value = isMultiValueConditionOperator(rule.operator) ? [] : undefined;
   rule.valueEnd = undefined;
   applyEdgeCondition();
 }
 
 function onRuleOperatorChange(rule: ConditionRuleDraft): void {
+  rule.valueEnd = undefined;
   if (rule.operator === 'between') {
     rule.value = undefined;
-    rule.valueEnd = undefined;
-  } else {
-    rule.valueEnd = undefined;
+  } else if (isMultiValueConditionOperator(rule.operator)) {
+    rule.value = Array.isArray(rule.value) ? rule.value : [];
+  } else if (isValuelessConditionOperator(rule.operator)) {
+    rule.value = undefined;
+  } else if (typeof rule.value === 'boolean' || Array.isArray(rule.value)) {
+    rule.value = undefined;
   }
   applyEdgeCondition();
 }
@@ -1319,7 +1356,10 @@ async function handleSave(): Promise<void> {
                     :value="op"
                   />
                 </el-select>
-                <template v-if="rule.operator === 'between'">
+                <template v-if="isValuelessConditionOperator(rule.operator)">
+                  <span class="field-label" :data-testid="`flow-rule-novalue-${rule.field}`">无需填写比较值</span>
+                </template>
+                <template v-else-if="rule.operator === 'between'">
                   <div class="field-label">比较值（起）</div>
                   <el-input
                     v-model="rule.value"
@@ -1340,7 +1380,26 @@ async function handleSave(): Promise<void> {
                 <template v-else>
                   <div class="field-label">比较值</div>
                   <el-select
-                    v-if="isOptionValueField(fieldOf(rule.field), rule.operator)"
+                    v-if="isMultiValueConditionOperator(rule.operator)"
+                    v-model="rule.value"
+                    multiple
+                    filterable
+                    :allow-create="!isOptionValueField(fieldOf(rule.field), rule.operator)"
+                    default-first-option
+                    size="small"
+                    placeholder="选择或输入后回车添加"
+                    data-testid="flow-rule-value"
+                    @change="applyEdgeCondition"
+                  >
+                    <el-option
+                      v-for="option in fieldOf(rule.field)?.options ?? []"
+                      :key="option.value"
+                      :label="option.label"
+                      :value="option.value"
+                    />
+                  </el-select>
+                  <el-select
+                    v-else-if="isOptionValueField(fieldOf(rule.field), rule.operator)"
                     v-model="rule.value"
                     size="small"
                     placeholder="选择值"

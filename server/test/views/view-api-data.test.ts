@@ -547,4 +547,88 @@ describe('自定义 API 数据源：后端代理转发（分页/搜索/请求头
     expect(indexed.status).toBe(200);
     expect((indexed.body.data as RecordPageBody).total).toBe(10);
   });
+
+  test('扩展运算符：API 视图支持 in/notIn/isNull/notNull/startsWith/notContains，GET/POST 转发与运行时校验', async () => {
+    const extendedItems = [
+      { field: 'name', label: '名称', param: 'name', operator: 'in', control: 'input' },
+      { field: 'tag', label: '标签', param: 'tag', operator: 'notIn', control: 'input' },
+      { field: 'code', label: '编码', param: 'code', operator: 'startsWith', control: 'input' },
+      { field: 'status', label: '状态', param: 'status', operator: 'notContains', control: 'input' },
+      { field: 'remark', label: '备注', param: 'remark', operator: 'isNull', control: 'input' },
+      { field: 'owner', label: '负责人', param: 'owner', operator: 'notNull', control: 'input' },
+    ];
+    const viewId = await createApiView({ name: '扩展运算符视图', searchItems: extendedItems });
+    const ok = await queryOk(viewId, {
+      page: 1,
+      pageSize: 5,
+      filters: [
+        { field: 'name', operator: 'in', value: ['苹果', '橙子'] },
+        { field: 'tag', operator: 'notIn', value: ['x', 'y'] },
+        { field: 'code', operator: 'startsWith', value: 'A' },
+        { field: 'status', operator: 'notContains', value: 'done' },
+        { field: 'remark', operator: 'isNull' },
+        { field: 'owner', operator: 'notNull' },
+      ],
+    });
+    expect(ok).toEqual({ list: DATASET, total: 5, page: 1, pageSize: 5 });
+    const getUrl = new URL(captured[0].url, 'http://127.0.0.1');
+    expect(getUrl.searchParams.getAll('name')).toEqual(['苹果', '橙子']);
+    expect(getUrl.searchParams.getAll('tag')).toEqual(['x', 'y']);
+    expect(getUrl.searchParams.get('code')).toBe('A');
+    expect(getUrl.searchParams.get('status')).toBe('done');
+    expect(getUrl.searchParams.has('remark')).toBe(true);
+    expect(getUrl.searchParams.get('remark')).toBe('');
+    expect(getUrl.searchParams.has('owner')).toBe(true);
+
+    const postViewId = await createApiView({
+      name: '扩展运算符POST视图',
+      apiConfig: {
+        url: stubUrl('/api/items'),
+        method: 'POST',
+        listPath: 'data.records',
+        totalPath: 'data.total',
+      },
+      searchItems: extendedItems,
+    });
+    const posted = await queryOk(postViewId, {
+      page: 1,
+      pageSize: 3,
+      filters: [
+        { field: 'name', operator: 'in', value: ['苹果', '橙子'] },
+        { field: 'tag', operator: 'notIn', value: ['x'] },
+        { field: 'code', operator: 'startsWith', value: 'A' },
+        { field: 'remark', operator: 'isNull' },
+        { field: 'owner', operator: 'notNull' },
+      ],
+    });
+    expect(posted).toMatchObject({ total: 5, page: 1, pageSize: 3 });
+    expect(JSON.parse(captured[1].body)).toEqual({
+      page: 1,
+      pageSize: 3,
+      name: ['苹果', '橙子'],
+      tag: ['x'],
+      code: 'A',
+      remark: null,
+      owner: null,
+    });
+
+    const badCases: Array<{ filters: unknown; message: string }> = [
+      { filters: [{ field: 'name', operator: 'in', value: [] }], message: '筛选值不能为空' },
+      { filters: [{ field: 'name', operator: 'in', value: '苹果' }], message: '筛选值必须是数组' },
+      {
+        filters: [{ field: 'name', operator: 'in', value: ['苹果', { nested: true }] }],
+        message: '筛选值不合法',
+      },
+      { filters: [{ field: 'name', operator: 'eq', value: 'x' }], message: '字段「名称」不支持运算符「eq」' },
+      { filters: [{ field: 'remark', operator: 'eq', value: 'x' }], message: '字段「备注」不支持运算符「eq」' },
+      { filters: [{ field: 'code', operator: 'in', value: ['A'] }], message: '字段「编码」不支持运算符「in」' },
+    ];
+    for (const item of badCases) {
+      const res = await dataQuery(viewId, { filters: item.filters });
+      expect(res.status, JSON.stringify(item.filters)).toBe(400);
+      expect(res.body.code).toBe(400);
+      expect(res.body.message, JSON.stringify(item.filters)).toContain(item.message);
+    }
+    expect(captured).toHaveLength(2);
+  });
 });

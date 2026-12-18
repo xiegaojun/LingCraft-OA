@@ -32,6 +32,7 @@ import {
   VIEW_SOURCE_LABELS,
   VIEW_SOURCE_TYPES,
   defaultControlForField,
+  isValuelessOperator,
   operatorsForFieldType,
 } from './view-rules';
 
@@ -883,7 +884,12 @@ async function handleSave(): Promise<void> {
             </el-table-column>
             <el-table-column label="控件" width="160">
               <template #default="{ row }">
-                <el-select v-model="row.control" size="small" data-testid="search-item-control">
+                <el-select
+                  v-model="row.control"
+                  size="small"
+                  :disabled="isValuelessOperator(row.operator)"
+                  data-testid="search-item-control"
+                >
                   <el-option
                     v-for="control in VIEW_CONTROL_TYPES"
                     :key="control"
@@ -948,7 +954,12 @@ async function handleSave(): Promise<void> {
           </el-table-column>
           <el-table-column label="控件" width="150">
             <template #default="{ row }">
-              <el-select v-model="row.control" size="small" data-testid="search-item-control">
+              <el-select
+                v-model="row.control"
+                size="small"
+                :disabled="isValuelessOperator(row.operator)"
+                data-testid="search-item-control"
+              >
                 <el-option
                   v-for="control in API_SEARCH_CONTROLS"
                   :key="control"

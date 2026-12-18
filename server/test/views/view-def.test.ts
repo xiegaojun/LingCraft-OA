@@ -330,6 +330,45 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
     expect(await listViews()).toEqual([]);
   });
 
+  test('搜索项运算符白名单：15 种统一运算符按字段类型校验（新运算符可保存、非法组合被拒）', async () => {
+    const form = await createForm();
+    const accepted = [
+      { field: 'title', operator: 'notContains', control: 'input' },
+      { field: 'title', operator: 'startsWith', control: 'input' },
+      { field: 'title', operator: 'endsWith', control: 'input' },
+      { field: 'title', operator: 'in', control: 'input' },
+      { field: 'title', operator: 'notIn', control: 'input' },
+      { field: 'title', operator: 'isNull', control: 'input' },
+      { field: 'amount', operator: 'isNull', control: 'number' },
+      { field: 'amount', operator: 'notNull', control: 'number' },
+      { field: 'due_date', operator: 'isNull', control: 'date' },
+      { field: 'status', operator: 'in', control: 'select' },
+      { field: 'status', operator: 'notIn', control: 'select' },
+      { field: 'tags', operator: 'notContains', control: 'select' },
+      { field: 'tags', operator: 'in', control: 'select' },
+      { field: 'done', operator: 'isNull', control: 'switch' },
+    ];
+    const res = await createView({ name: '扩展运算符视图', formId: form.id, searchItems: accepted });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect((res.body.data as ViewItemBody).searchItems).toEqual(accepted);
+
+    const invalid = [
+      { item: { field: 'title', operator: 'gt' }, message: '字段「标题」不支持运算符「gt」' },
+      { item: { field: 'title', operator: 'between' }, message: '字段「标题」不支持运算符「between」' },
+      { item: { field: 'amount', operator: 'in' }, message: '字段「金额」不支持运算符「in」' },
+      { item: { field: 'amount', operator: 'startsWith' }, message: '字段「金额」不支持运算符「startsWith」' },
+      { item: { field: 'status', operator: 'contains' }, message: '字段「状态」不支持运算符「contains」' },
+      { item: { field: 'done', operator: 'in' }, message: '字段「是否完成」不支持运算符「in」' },
+      { item: { field: 'tags', operator: 'eq' }, message: '字段「标签」不支持运算符「eq」' },
+      { item: { field: 'title', operator: 'regex' }, message: '不支持的筛选运算符「regex」' },
+    ];
+    for (const { item, message } of invalid) {
+      const bad = await createView({ name: '非法运算符视图', formId: form.id, searchItems: [item] });
+      expect(bad.status, JSON.stringify(item)).toBe(400);
+      expect(bad.body.message, JSON.stringify(item)).toContain(message);
+    }
+  });
+
   test('视图列表搜索、更新（重校验配置）与软删：删除后详情/更新/再次删除 404，列表排除', async () => {
     const form = await createForm();
     const firstRes = await createView({ name: '订单列表', formId: form.id });

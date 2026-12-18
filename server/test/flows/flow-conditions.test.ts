@@ -650,4 +650,114 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
     const condNode = flow.definition.nodes.find((node) => node.id === 'cond_1')!;
     expect(condNode).toMatchObject({ id: 'cond_1', type: 'condition', name: '条件分支' });
   });
+
+  test('扩展运算符条件规则：保存规范化（isNull/in/notContains 等）与非法组合/非法值被拒', async () => {
+    const form = await fx.createForm('扩展条件表单', BRANCH_FIELDS);
+    const approver = await fx.createUser('approver1');
+    const flow = await fx.createFlow({
+      name: '扩展条件流程',
+      formId: form.id,
+      definition: branchDefinition(approver.id, approver.id, {
+        logic: 'and',
+        rules: [
+          { field: 'reason', operator: 'startsWith', value: '年' },
+          { field: 'kind', operator: 'in', value: ['annual', 'sick'] },
+          { field: 'tags', operator: 'notContains', value: 'b' },
+          { field: 'days', operator: 'isNull', value: null },
+          { field: 'urgent', operator: 'notNull', value: null },
+        ],
+      }),
+    });
+    expect(flow.definition.edges.find((edge) => edge.id === 'e2')!.condition).toEqual({
+      logic: 'and',
+      rules: [
+        { field: 'reason', operator: 'startsWith', value: '年' },
+        { field: 'kind', operator: 'in', value: ['annual', 'sick'] },
+        { field: 'tags', operator: 'notContains', value: 'b' },
+        { field: 'days', operator: 'isNull', value: null },
+        { field: 'urgent', operator: 'notNull', value: null },
+      ],
+    });
+
+    const invalidCases: Array<{ rule: { field: string; operator: string; value: unknown }; message: string }> = [
+      { rule: { field: 'reason', operator: 'gt', value: 'x' }, message: '字段「请假事由」不支持运算符「gt」' },
+      { rule: { field: 'days', operator: 'in', value: [1, 2] }, message: '字段「天数」不支持运算符「in」' },
+      {
+        rule: { field: 'urgent', operator: 'contains', value: 'x' },
+        message: '字段「是否紧急」不支持运算符「contains」',
+      },
+      { rule: { field: 'kind', operator: 'in', value: [] }, message: '条件值不能为空' },
+      { rule: { field: 'kind', operator: 'in', value: 'annual' }, message: '条件值必须是数组' },
+      { rule: { field: 'kind', operator: 'in', value: ['ghost'] }, message: '值不在可选项中' },
+      { rule: { field: 'tags', operator: 'notContains', value: 'z' }, message: '值不在可选项中' },
+      { rule: { field: 'reason', operator: 'startsWith', value: '' }, message: '条件值不能为空' },
+      { rule: { field: 'reason', operator: 'notIn', value: ['x', null] }, message: '条件值不能为空' },
+    ];
+    for (const item of invalidCases) {
+      const res = await fx.post('/api/flows', {
+        name: '非法条件流程',
+        formId: form.id,
+        definition: branchDefinition(approver.id, approver.id, { logic: 'and', rules: [item.rule] }),
+      });
+      expect(res.status, JSON.stringify(item.rule)).toBe(400);
+      expect(res.body.message, JSON.stringify(item.rule)).toContain(item.message);
+    }
+  });
+
+  test('扩展运算符求值：notContains/startsWith/endsWith/in/notIn/isNull/notNull 参与条件路由', async () => {
+    // 文本：startsWith / endsWith / notContains / in / notIn
+    const textCtx = await setupBranched({
+      logic: 'and',
+      rules: [
+        { field: 'reason', operator: 'startsWith', value: '年' },
+        { field: 'reason', operator: 'endsWith', value: '申请' },
+        { field: 'reason', operator: 'notContains', value: '病' },
+        { field: 'reason', operator: 'in', value: ['年假申请', '调休申请'] },
+        { field: 'reason', operator: 'notIn', value: ['事假申请'] },
+      ],
+    });
+    expect((await textCtx.submitRecord({ reason: '年假申请', days: 1 })).currentNodeId).toBe('approve_a');
+    expect((await textCtx.submitRecord({ reason: '病假申请', days: 1 })).currentNodeId).toBe('approve_b');
+    expect((await textCtx.submitRecord({ reason: '年假', days: 1 })).currentNodeId).toBe('approve_b');
+    expect((await textCtx.submitRecord({ reason: '事假申请', days: 1 })).currentNodeId).toBe('approve_b');
+
+    // 数字 / 选项 / 开关：isNull / notNull
+    const isNullCtx = await setupBranched({ logic: 'and', rules: [{ field: 'days', operator: 'isNull' }] });
+    expect((await isNullCtx.submitRecord({ reason: '无天数' })).currentNodeId).toBe('approve_a');
+    expect((await isNullCtx.submitRecord({ reason: '有点数', days: 1 })).currentNodeId).toBe('approve_b');
+
+    const notNullCtx = await setupBranched({
+      logic: 'and',
+      rules: [
+        { field: 'days', operator: 'notNull' },
+        { field: 'kind', operator: 'in', value: ['annual', 'sick'] },
+      ],
+    });
+    expect((await notNullCtx.submitRecord({ reason: 'x', days: 2, kind: 'sick' })).currentNodeId).toBe('approve_a');
+    expect((await notNullCtx.submitRecord({ reason: 'x', days: 2 })).currentNodeId).toBe('approve_b');
+
+    const switchNullCtx = await setupBranched({ logic: 'and', rules: [{ field: 'urgent', operator: 'isNull' }] });
+    expect((await switchNullCtx.submitRecord({ reason: 'x' })).currentNodeId).toBe('approve_a');
+    expect((await switchNullCtx.submitRecord({ reason: 'x', urgent: false })).currentNodeId).toBe('approve_b');
+
+    // 多选：in / notIn / notContains（空值不命中 notContains）
+    const multiCtx = await setupBranched({
+      logic: 'and',
+      rules: [
+        { field: 'tags', operator: 'in', value: ['a'] },
+        { field: 'tags', operator: 'notIn', value: ['b'] },
+      ],
+    });
+    expect((await multiCtx.submitRecord({ reason: 'x', tags: ['a'] })).currentNodeId).toBe('approve_a');
+    expect((await multiCtx.submitRecord({ reason: 'x', tags: ['a', 'b'] })).currentNodeId).toBe('approve_b');
+    expect((await multiCtx.submitRecord({ reason: 'x', tags: ['b'] })).currentNodeId).toBe('approve_b');
+
+    const notContainsCtx = await setupBranched({
+      logic: 'and',
+      rules: [{ field: 'tags', operator: 'notContains', value: 'b' }],
+    });
+    expect((await notContainsCtx.submitRecord({ reason: 'x', tags: ['a'] })).currentNodeId).toBe('approve_a');
+    expect((await notContainsCtx.submitRecord({ reason: 'x', tags: ['a', 'b'] })).currentNodeId).toBe('approve_b');
+    expect((await notContainsCtx.submitRecord({ reason: 'x' })).currentNodeId).toBe('approve_b');
+  });
 });

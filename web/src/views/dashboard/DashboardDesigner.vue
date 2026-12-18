@@ -16,7 +16,7 @@ import type {
   ViewFilterOperator,
 } from '@/types/api';
 import { OPTION_FIELD_TYPES } from '../form/form-schema';
-import { OPERATOR_LABELS, operatorsForFieldType } from '../view/view-rules';
+import { OPERATOR_LABELS, isListOperator, isValuelessOperator, operatorsForFieldType } from '../view/view-rules';
 import DashboardChartView from './DashboardChart.vue';
 import {
   CHART_TYPES,
@@ -268,7 +268,15 @@ function addFilter(): void {
   }
   const field = filterFields()[0];
   const operator = field ? operatorsForFieldType(field.type)[0] : 'eq';
-  const value = operator === 'between' ? ['', ''] : field?.type === 'switch' ? false : '';
+  const value = isValuelessOperator(operator)
+    ? null
+    : isListOperator(operator)
+      ? []
+      : operator === 'between'
+        ? ['', '']
+        : field?.type === 'switch'
+          ? false
+          : '';
   chart.filters.push({ field: field?.name ?? '', operator, value });
   touchPreview(chart);
 }
@@ -291,6 +299,12 @@ function filterOperators(filter: ViewFilter): ViewFilterOperator[] {
 }
 
 function resetFilterValue(filter: ViewFilter): unknown {
+  if (isValuelessOperator(filter.operator)) {
+    return null;
+  }
+  if (isListOperator(filter.operator)) {
+    return [];
+  }
   if (filter.operator === 'between') {
     return ['', ''];
   }
@@ -354,6 +368,20 @@ function onFilterBetweenInput(filter: ViewFilter, index: 0 | 1, raw: string): vo
 function isOptionField(filter: ViewFilter): boolean {
   const type = filterFieldOf(filter)?.type;
   return type !== undefined && OPTION_FIELD_TYPES.includes(type);
+}
+
+function filterListValues(filter: ViewFilter): string[] {
+  if (!Array.isArray(filter.value)) {
+    return [];
+  }
+  return (filter.value as unknown[]).map((item) => (item === null || item === undefined ? '' : String(item)));
+}
+
+function onFilterListInput(filter: ViewFilter, values: string[]): void {
+  filter.value = values;
+  if (selectedChart.value) {
+    touchPreview(selectedChart.value);
+  }
 }
 
 // ---------- 预览 ----------
@@ -667,7 +695,35 @@ async function handleSave(): Promise<void> {
                     :value="operator"
                   />
                 </el-select>
-                <template v-if="filter.operator === 'between'">
+                <span
+                  v-if="isValuelessOperator(filter.operator)"
+                  class="filter-no-value"
+                  data-testid="chart-filter-no-value"
+                >
+                  无需填写
+                </span>
+                <template v-else-if="isListOperator(filter.operator)">
+                  <el-select
+                    :model-value="filterListValues(filter)"
+                    multiple
+                    filterable
+                    :allow-create="!isOptionField(filter)"
+                    default-first-option
+                    size="small"
+                    class="panel-control"
+                    placeholder="选择或输入后回车添加"
+                    data-testid="chart-filter-value-list"
+                    @update:model-value="(value: string[]) => onFilterListInput(filter, value)"
+                  >
+                    <el-option
+                      v-for="option in filterFieldOf(filter)?.options ?? []"
+                      :key="option.value"
+                      :label="option.label"
+                      :value="option.value"
+                    />
+                  </el-select>
+                </template>
+                <template v-else-if="filter.operator === 'between'">
                   <div class="filter-between">
                     <el-input
                       :model-value="filterBetweenText(filter, 0)"

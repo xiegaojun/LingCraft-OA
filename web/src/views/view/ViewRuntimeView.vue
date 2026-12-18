@@ -17,7 +17,7 @@ import type {
   ViewSearchItem,
 } from '@/types/api';
 import { formatViewCell } from './view-format';
-import { OPERATOR_LABELS } from './view-rules';
+import { OPERATOR_LABELS, isListOperator, isValuelessOperator } from './view-rules';
 
 /**
  * 视图运行时窗口（视图类菜单）：顶部搜索表单（按视图 searchItems 配置渲染）+ 表格（按列配置格式化）
@@ -117,12 +117,21 @@ function resetSearchValues(): void {
     delete searchValues[key];
   }
   for (const [index, item] of searchItems.value.entries()) {
-    if (item.operator === 'between' && item.control !== 'date' && item.control !== 'datetime') {
+    if (isValuelessOperator(item.operator)) {
+      searchValues[index] = undefined;
+    } else if (isListOperator(item.operator)) {
+      searchValues[index] = [];
+    } else if (item.operator === 'between' && item.control !== 'date' && item.control !== 'datetime') {
       searchValues[index] = ['', ''];
     } else {
       searchValues[index] = undefined;
     }
   }
+}
+
+/** 搜索项是否带固定可选项（选项类/多选字段）；否则 in/notIn 多选控件允许输入后回车添加 */
+function hasSearchOptions(item: ViewSearchItem): boolean {
+  return (fieldOf(item.field)?.options.length ?? 0) > 0;
 }
 
 function coerceValue(item: ViewSearchItem, raw: unknown): unknown {
@@ -154,6 +163,21 @@ function buildFilters(): ViewFilter[] {
   const filters: ViewFilter[] = [];
   searchItems.value.forEach((item, index) => {
     const raw = searchValues[index];
+    if (isValuelessOperator(item.operator)) {
+      filters.push({ field: item.field, operator: item.operator, value: null });
+      return;
+    }
+    if (isListOperator(item.operator)) {
+      if (!Array.isArray(raw)) {
+        return;
+      }
+      const values = raw.map((entry) => coerceValue(item, entry)).filter((entry) => entry !== undefined);
+      if (values.length === 0) {
+        return;
+      }
+      filters.push({ field: item.field, operator: item.operator, value: values });
+      return;
+    }
     if (item.operator === 'between') {
       if (!Array.isArray(raw)) {
         return;
@@ -345,7 +369,14 @@ onUnmounted(() => {
         @submit.prevent="handleSearch"
       >
         <el-form-item v-for="(item, index) in searchItems" :key="index" :label="searchItemLabel(item)">
-          <template v-if="item.operator === 'between'">
+          <span
+            v-if="isValuelessOperator(item.operator)"
+            class="search-no-value"
+            :data-testid="`view-search-novalue-${item.field}`"
+          >
+            无需填写
+          </span>
+          <template v-else-if="item.operator === 'between'">
             <el-date-picker
               v-if="item.control === 'date'"
               v-model="searchValues[index]"
@@ -388,6 +419,26 @@ onUnmounted(() => {
               />
             </span>
           </template>
+          <el-select
+            v-else-if="isListOperator(item.operator)"
+            v-model="searchValues[index]"
+            multiple
+            clearable
+            filterable
+            :allow-create="!hasSearchOptions(item)"
+            default-first-option
+            size="small"
+            :placeholder="hasSearchOptions(item) ? '请选择（可多选）' : '输入后回车添加'"
+            class="search-control"
+            :data-testid="`view-search-multi-${item.field}`"
+          >
+            <el-option
+              v-for="option in fieldOf(item.field)?.options ?? []"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
           <el-select
             v-else-if="item.control === 'select'"
             v-model="searchValues[index]"
