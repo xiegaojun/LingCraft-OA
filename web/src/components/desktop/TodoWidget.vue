@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useAuthStore } from '@/stores/auth';
 import { useTodoWidgetStore } from '@/stores/todoWidget';
+import FlowDetailDrawer from '@/components/flow/FlowDetailDrawer.vue';
 import type { FlowTodoItem } from '@/types/api';
 
 /** 收起时展示的待办摘要条数（展开后显示完整列表） */
@@ -11,6 +12,12 @@ const auth = useAuthStore();
 const todo = useTodoWidgetStore();
 
 const expanded = ref(false);
+
+/** 流程详情抽屉（与工作台共用）：打开的实例与当前任务 id */
+const detailVisible = ref(false);
+const detailInstanceId = ref<number | null>(null);
+const detailTaskId = ref<number | null>(null);
+const pendingTaskIds = computed(() => todo.items.map((item) => item.taskId));
 
 const visibleItems = computed<FlowTodoItem[]>(() =>
   expanded.value ? todo.items : todo.items.slice(0, SUMMARY_LIMIT),
@@ -44,6 +51,18 @@ function toggleExpanded(): void {
 }
 
 function refresh(): void {
+  void todo.refresh();
+}
+
+/** 点击待办摘要：打开与工作台一致的流程详情抽屉（仅该任务可审批） */
+function openItem(item: FlowTodoItem): void {
+  detailInstanceId.value = item.instanceId;
+  detailTaskId.value = item.taskId;
+  detailVisible.value = true;
+}
+
+/** 抽屉内审批处理成功：立即刷新浮窗待办数量与列表 */
+function onProcessed(): void {
   void todo.refresh();
 }
 </script>
@@ -95,6 +114,7 @@ function refresh(): void {
             data-testid="todo-widget-item"
             :data-task-id="item.taskId"
             :title="`${item.formName} / ${item.recordTitle}`"
+            @click="openItem(item)"
           >
             <span class="todo-widget-item-title">{{ item.recordTitle }}</span>
             <span class="todo-widget-item-meta">{{ item.flowName }} · {{ item.nodeName }}</span>
@@ -116,5 +136,13 @@ function refresh(): void {
         {{ expanded ? '收起' : `展开全部（${todo.items.length}）` }}
       </button>
     </template>
+
+    <FlowDetailDrawer
+      v-model="detailVisible"
+      :instance-id="detailInstanceId"
+      :task-id="detailTaskId"
+      :pending-task-ids="pendingTaskIds"
+      @processed="onProcessed"
+    />
   </section>
 </template>

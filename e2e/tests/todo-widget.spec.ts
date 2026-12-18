@@ -146,4 +146,51 @@ test.describe('桌面待办浮窗（Seam B）', () => {
     await expect(page.getByTestId('todo-widget')).toBeVisible();
     await expect(page.getByTestId('todo-widget-badge')).toHaveText('1');
   });
+
+  test('点击浮窗条目打开流程详情抽屉，同意后浮窗数量与列表即时刷新', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const { token } = await adminSession(request);
+    const approver = await createFlowCenterApprover(request, token, 'c');
+    const flow = await createApprovalFlowFixture(request, token, {
+      formName: '请假单',
+      tableName: 'e2e_todo_widget_detail',
+      flowName: '请假审批',
+      nodeName: '主管审批',
+      approverIds: [approver.id],
+    });
+    await flow.submit('年假申请');
+
+    await loginAs(page, approver.username, approver.password);
+    await waitDesktopReady(page);
+    const widget = page.getByTestId('todo-widget');
+    await expect(widget.getByTestId('todo-widget-badge')).toHaveText('1');
+    const item = widget.getByTestId('todo-widget-item').first();
+    await expect(item).toContainText('年假申请');
+    await item.click();
+
+    // 与工作台一致的流程详情抽屉：基本信息、进度、业务数据（只读）、审批历史与审批处理面板
+    const drawer = page.getByTestId('flow-detail');
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByTestId('flow-detail-flow-name')).toHaveText('请假审批');
+    await expect(drawer.getByTestId('flow-detail-status')).toHaveText('审批中');
+    await expect(drawer.locator('[data-field="title"]')).toHaveText('年假申请');
+    const progressItems = drawer.getByTestId('flow-progress-item');
+    await expect(progressItems).toHaveCount(3);
+    await expect(progressItems.nth(0)).toHaveAttribute('data-status', 'done');
+    await expect(progressItems.nth(1)).toHaveAttribute('data-status', 'current');
+    await expect(progressItems.nth(2)).toHaveAttribute('data-status', 'pending');
+    await expect(drawer.getByTestId('flow-detail-history')).toContainText('暂无审批记录');
+    await expect(drawer.getByTestId('flow-approve-panel')).toBeVisible();
+
+    // 填写审批意见并同意 → 抽屉关闭，浮窗数量/列表即时刷新
+    await drawer.getByTestId('flow-approve-comment').fill('同意请假');
+    await drawer.getByTestId('flow-approve-submit').click();
+    await expect(drawer).toBeHidden();
+    await expect(widget.getByTestId('todo-widget-badge')).toHaveText('0');
+    await expect(widget.getByTestId('todo-widget-empty')).toHaveText('暂无待办');
+    await expect(widget.getByTestId('todo-widget-item')).toHaveCount(0);
+
+    const todos = (await apiGet(request, approver.token, '/api/flow-center/todo')) as { list: unknown[] };
+    expect(todos.list).toHaveLength(0);
+  });
 });
