@@ -235,7 +235,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(page.list.some((menu) => menu.id === first.id || menu.id === second.id)).toBe(false);
       const buttons = await withAuth(app.httpRequest().get(`/api/buttons?menuId=${first.id}`));
       expect(buttons.status).toBe(200);
-      expect(buttons.body.data).toEqual([]);
+      expect((buttons.body.data as { list: unknown[] }).list).toEqual([]);
     });
 
     test('整批原子：包含内置菜单时整批失败并返回具体原因，其他菜单不被删除', async () => {

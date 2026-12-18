@@ -1,6 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
+import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
@@ -61,8 +62,23 @@ export class ButtonService {
   @Inject()
   private readonly SysMenu: typeof SysMenu;
 
-  /** 按钮列表（按 id 升序）；可按所属菜单筛选 */
-  async listButtons(menuIdRaw?: unknown): Promise<ButtonItem[]> {
+  /**
+   * 按钮管理列表（统一分页形状，按 id 升序）：可按所属菜单筛选（`menuId`）；
+   * `keyword` 按按钮名称/权限码/所属菜单名称模糊搜索（忽略大小写与首尾空白）；未传分页参数按默认分页返回。
+   */
+  async listButtons(query: ListQuery, menuIdRaw?: unknown): Promise<ListPage<ButtonItem>> {
+    const buttons = await this.listAllButtons(menuIdRaw);
+    const keyword = query.keyword.toLowerCase();
+    const filtered = keyword
+      ? buttons.filter((button) =>
+          [button.name, button.code, button.menuName].some((field) => field.toLowerCase().includes(keyword)),
+        )
+      : buttons;
+    return paginate(filtered, query);
+  }
+
+  /** 全部按钮（按 id 升序，可按所属菜单筛选；供角色授权候选项等内部调用） */
+  async listAllButtons(menuIdRaw?: unknown): Promise<ButtonItem[]> {
     let buttons: SysButton[];
     if (menuIdRaw === undefined || menuIdRaw === '') {
       buttons = await this.SysButton.find().order('id', 'asc');
@@ -134,9 +150,41 @@ export class ButtonService {
     return this.getButtonItemOrThrow(Number(button.id));
   }
 
-  /** 删除按钮：同时清理角色对该按钮的授权关系（角色本身保留） */
+  /** 删除按钮：内置（默认）按钮不可删除；同时清理角色对该按钮的授权关系（角色本身保留） */
   async deleteButton(rawId: unknown): Promise<void> {
     const button = await this.findButtonOrThrow(rawId);
+    if (button.isDefault) {
+      throw new ApiError(400, `内置按钮「${button.name}」不可删除`);
+    }
+    await this.removeButtonCascade(button);
+  }
+
+  /**
+   * 批量删除按钮（整批原子）：先校验全部 id 存在且均非内置（默认）按钮，
+   * 任一不可删则整批失败并返回具体原因（不存在的 id → 404「按钮不存在（ID：x）」；
+   * 内置按钮 → 400「内置按钮「名称」不可删除」），校验通过后再逐个清理角色授权并删除按钮。
+   */
+  async batchDeleteButtons(input: unknown): Promise<void> {
+    const ids = parseBatchDeleteIds(input);
+    const buttons: SysButton[] = [];
+    for (const id of ids) {
+      const button = await this.SysButton.findOne({ id });
+      if (!button) {
+        throw new ApiError(404, `按钮不存在（ID：${id}）`);
+      }
+      buttons.push(button);
+    }
+    const builtin = buttons.find((button) => button.isDefault);
+    if (builtin) {
+      throw new ApiError(400, `内置按钮「${builtin.name}」不可删除`);
+    }
+    for (const button of buttons) {
+      await this.removeButtonCascade(button);
+    }
+  }
+
+  /** 清理角色授权关系并删除按钮（调用方须先完成全部业务校验） */
+  private async removeButtonCascade(button: SysButton): Promise<void> {
     // 静态调用角色授权模型：避免 button 模块与 role 模块循环依赖（tegg 模块图不允许）
     await SysRoleButton.remove({ buttonId: Number(button.id) }, true);
     await button.remove(true);

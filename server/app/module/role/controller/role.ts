@@ -59,7 +59,7 @@ export class RoleController {
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/grant-options' })
   async grantOptions(@HTTPContext() ctx: Context): Promise<ApiEnvelope<RoleGrantOptions>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
-    const [menus, buttons] = await Promise.all([this.menuService.listAllMenus(), this.buttonService.listButtons()]);
+    const [menus, buttons] = await Promise.all([this.menuService.listAllMenus(), this.buttonService.listAllButtons()]);
     return success({ menus, buttons });
   }
 
