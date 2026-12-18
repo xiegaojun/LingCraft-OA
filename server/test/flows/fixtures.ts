@@ -358,7 +358,7 @@ export function twoStepWithReturnDefinition(
   return definition;
 }
 
-/** 清理除元数据表外的业务表及流程/表单数据（保留 12 个内置菜单与 admin） */
+/** 清理除元数据表外的业务表及流程/表单数据（保留 13 个内置菜单与 admin） */
 export async function resetFlowFixtures(): Promise<void> {
   await resetRbacFixtures();
   const tables = await queryRows<Record<string, string>>('SHOW TABLES');

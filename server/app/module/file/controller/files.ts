@@ -1,13 +1,31 @@
-import { HTTPContext, HTTPController, HTTPMethod, HTTPMethodEnum, Inject, type Context } from 'egg';
+import { createReadStream } from 'node:fs';
+import {
+  HTTPBody,
+  HTTPContext,
+  HTTPController,
+  HTTPMethod,
+  HTTPMethodEnum,
+  HTTPParam,
+  HTTPQuery,
+  Inject,
+  type Context,
+} from 'egg';
 import { ApiError, success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
-import { FileService, parseUploadSource, type FileItem } from '../service/FileService.ts';
+import {
+  FileService,
+  parseUploadSource,
+  type FileItem,
+  type FolderItem,
+  type FolderTreeNode,
+} from '../service/FileService.ts';
 
 /**
  * 文件接口（/api 前缀，统一响应 { code, message, data }）。
  * - `POST /api/files/upload`：multipart 上传（仅需登录），系统/业务来源自动按日期归档；
  *   file 来源（文件管理内上传）需要「文件管理」菜单权限并指定用户文件夹。
- * - 其余文件管理接口（树/列表/文件夹与文件操作/下载）均需要「文件管理」菜单权限（见后续切片）。
+ * - 其余文件管理接口（文件夹树/增删改移、文件列表/重命名/移动/软删/下载）均需要「文件管理」（file-manage）菜单权限。
  */
 @HTTPController({ path: '/api/files' })
 export class FilesController {
@@ -57,5 +75,107 @@ export class FilesController {
       }
       throw error;
     }
+  }
+
+  /** 文件夹树（系统/业务归档根及日期层级 + 用户文件夹；归档只读） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/folders/tree' })
+  async folderTree(@HTTPContext() ctx: Context): Promise<ApiEnvelope<FolderTreeNode[]>> {
+    await this.assertAccess(ctx);
+    return success(await this.fileService.listFolderTree());
+  }
+
+  /** 新建用户文件夹 */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/folders' })
+  async createFolder(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<FolderItem>> {
+    await this.assertAccess(ctx);
+    return success(await this.fileService.createFolder(body));
+  }
+
+  /** 重命名用户文件夹（归档文件夹只读） */
+  @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/folders/:id' })
+  async renameFolder(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<FolderItem>> {
+    await this.assertAccess(ctx);
+    return success(await this.fileService.renameFolder(id, body));
+  }
+
+  /** 移动用户文件夹 */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/folders/:id/move' })
+  async moveFolder(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<FolderItem>> {
+    await this.assertAccess(ctx);
+    return success(await this.fileService.moveFolder(id, body));
+  }
+
+  /** 删除用户文件夹（递归删除子文件夹并软删其中文件；归档文件夹只读） */
+  @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/folders/:id' })
+  async deleteFolder(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
+    await this.assertAccess(ctx);
+    await this.fileService.deleteFolder(id);
+    return success(null);
+  }
+
+  /** 文件列表（统一分页形状 `{ list, total, page, pageSize }`）：?folderId=&keyword=&page=&pageSize= */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
+  async list(
+    @HTTPQuery({ name: 'page' }) page: string | undefined,
+    @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
+    @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPQuery({ name: 'folderId' }) folderId: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<ListPage<FileItem>>> {
+    await this.assertAccess(ctx);
+    return success(await this.fileService.listFiles(parseListQuery({ page, pageSize, keyword }), folderId));
+  }
+
+  /** 重命名文件 */
+  @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
+  async renameFile(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<FileItem>> {
+    await this.assertAccess(ctx);
+    return success(await this.fileService.renameFile(id, body));
+  }
+
+  /** 移动文件到用户文件夹 */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/:id/move' })
+  async moveFile(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<FileItem>> {
+    await this.assertAccess(ctx);
+    return success(await this.fileService.moveFile(id, body));
+  }
+
+  /** 软删文件（直链与列表随即失效） */
+  @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
+  async deleteFile(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
+    await this.assertAccess(ctx);
+    await this.fileService.deleteFile(id);
+    return success(null);
+  }
+
+  /** 下载文件（附件响应，原始文件名按 RFC 5987 UTF-8 编码） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id/download' })
+  async downloadFile(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<void> {
+    await this.assertAccess(ctx);
+    const { file, absPath } = await this.fileService.resolveDownload(id, ctx.app.config.fileStorage.dir);
+    ctx.set('Content-Type', file.mime || 'application/octet-stream');
+    ctx.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+    ctx.set('X-Content-Type-Options', 'nosniff');
+    ctx.body = createReadStream(absPath);
+  }
+
+  private async assertAccess(ctx: Context): Promise<void> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'file-manage');
   }
 }

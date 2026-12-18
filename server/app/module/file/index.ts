@@ -2,6 +2,7 @@ export {
   FileService,
   parseUploadSource,
   type FileItem,
+  type FolderItem,
   type FolderTreeNode,
   type UploadFileInput,
 } from './service/FileService.ts';
