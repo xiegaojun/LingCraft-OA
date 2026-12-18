@@ -185,7 +185,7 @@ onBeforeUnmount(() => {
   width: 100%;
   min-height: 0;
   border: none;
-  background: #fff;
+  background: var(--lc-panel-surface);
 }
 
 .external-loading {
@@ -197,9 +197,9 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   font-size: 12px;
   color: var(--lc-text-2);
-  background: rgba(27, 33, 43, 0.94);
+  background: var(--lc-surface-raised);
   border: 1px solid var(--lc-border);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--lc-shadow-sm);
 }
 
 .external-fallback {

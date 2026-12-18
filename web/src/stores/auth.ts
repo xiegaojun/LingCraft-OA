@@ -2,6 +2,7 @@ import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import * as authApi from '@/api/auth';
 import { TOKEN_STORAGE_KEY } from '@/api/http';
+import { useSettingsStore } from '@/stores/settings';
 import type { UserInfo } from '@/types/api';
 
 export const useAuthStore = defineStore('auth', () => {
@@ -23,6 +24,13 @@ export const useAuthStore = defineStore('auth', () => {
     const result = await authApi.login(username, password);
     setToken(result.token);
     user.value = result.user;
+    // 登录后拉取当前用户的服务端偏好（主题/桌面偏好/待办浮窗开关）并写入本地缓存
+    const settings = useSettingsStore();
+    try {
+      await settings.loadSettings();
+    } catch {
+      settings.markStale();
+    }
   }
 
   async function loadCurrentUser(): Promise<UserInfo> {
@@ -34,6 +42,8 @@ export const useAuthStore = defineStore('auth', () => {
   function clearAuth(): void {
     setToken(null);
     user.value = null;
+    // 偏好本地缓存保留（登录页按缓存主题展示），下次登录时重新从服务端拉取
+    useSettingsStore().markStale();
   }
 
   /** 是否拥有某按钮权限码（内置超管 admin 始终为真） */

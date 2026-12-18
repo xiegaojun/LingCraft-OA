@@ -1,12 +1,13 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { fetchMyMenus } from '@/api/menus';
-import type { MenuContentType, MenuItem } from '@/types/api';
+import { useSettingsStore } from '@/stores/settings';
+import type { DesktopSortBy, DesktopViewMode, MenuContentType, MenuItem } from '@/types/api';
 
-/** 图标排序方式：默认按菜单排序值、按名称、按内容类型 */
-export type SortMode = 'default' | 'name' | 'type';
-/** 图标显示方式：大图标 / 小图标 / 列表 */
-export type ViewMode = 'large' | 'small' | 'list';
+/** 图标排序方式：默认按菜单排序值、按名称、按内容类型（存于服务端用户设置的 desktopPrefs.sortBy） */
+export type SortMode = DesktopSortBy;
+/** 图标显示方式：大图标 / 小图标 / 列表（存于服务端用户设置的 desktopPrefs.viewMode） */
+export type ViewMode = DesktopViewMode;
 
 /** 窗口参数：由视图运行时等入口打开主表单运行时窗口时携带（不持久化） */
 export interface WindowParams {
@@ -59,7 +60,6 @@ interface PersistedWindow {
 interface PersistedDesktopState {
   version: 1;
   windows: PersistedWindow[];
-  prefs: { sortBy: SortMode; viewMode: ViewMode };
 }
 
 export const WINDOW_MIN_WIDTH = 360;
@@ -67,8 +67,6 @@ export const WINDOW_MIN_HEIGHT = 240;
 export const WINDOW_DEFAULT_WIDTH = 760;
 export const WINDOW_DEFAULT_HEIGHT = 500;
 
-const SORT_MODES: SortMode[] = ['default', 'name', 'type'];
-const VIEW_MODES: ViewMode[] = ['large', 'small', 'list'];
 const CONTENT_TYPE_ORDER: Record<MenuContentType, number> = {
   builtin: 0,
   external: 1,
@@ -77,7 +75,7 @@ const CONTENT_TYPE_ORDER: Record<MenuContentType, number> = {
   dashboard: 4,
 };
 
-/** 按用户持久化窗口与桌面偏好的 localStorage 键 */
+/** 按用户持久化窗口状态的 localStorage 键 */
 export function desktopStorageKey(userId: number): string {
   return `lingcraft_oa_desktop_${userId}`;
 }
@@ -92,12 +90,14 @@ function finiteNumber(value: unknown, fallback: number): number {
 }
 
 export const useDesktopStore = defineStore('desktop', () => {
+  const settings = useSettingsStore();
   const menus = ref<MenuItem[]>([]);
   /** 虚拟菜单（非真实菜单项）：视图运行时打开的主表单运行时窗口使用，不显示在桌面图标中、不持久化 */
   const virtualMenus = ref<Record<number, MenuItem>>({});
   const windows = ref<WindowState[]>([]);
-  const sortMode = ref<SortMode>('default');
-  const viewMode = ref<ViewMode>('large');
+  /** 桌面偏好统一存于服务端用户设置（经 settings store 读写与本地缓存）；桌面图标直接使用 */
+  const sortMode = computed<SortMode>(() => settings.desktopPrefs.sortBy);
+  const viewMode = computed<ViewMode>(() => settings.desktopPrefs.viewMode);
   const currentUserId = ref<number | null>(null);
   let zCounter = 0;
 
@@ -151,7 +151,6 @@ export const useDesktopStore = defineStore('desktop', () => {
       windows: windows.value
         .filter((win) => realMenuIds.has(win.menuId))
         .map(({ reloadSeq: _reloadSeq, params: _params, ...rest }) => rest),
-      prefs: { sortBy: sortMode.value, viewMode: viewMode.value },
     };
     try {
       localStorage.setItem(key, JSON.stringify(state));
@@ -164,8 +163,6 @@ export const useDesktopStore = defineStore('desktop', () => {
     menus.value = [];
     virtualMenus.value = {};
     windows.value = [];
-    sortMode.value = 'default';
-    viewMode.value = 'large';
     zCounter = 0;
   }
 
@@ -180,10 +177,6 @@ export const useDesktopStore = defineStore('desktop', () => {
       parsed = null;
     }
     if (!parsed) return;
-
-    const prefs = parsed.prefs;
-    if (prefs && SORT_MODES.includes(prefs.sortBy)) sortMode.value = prefs.sortBy;
-    if (prefs && VIEW_MODES.includes(prefs.viewMode)) viewMode.value = prefs.viewMode;
 
     const validIds = new Set(menus.value.map((menu) => menu.id));
     const persistedWindows = Array.isArray(parsed.windows) ? parsed.windows : [];
@@ -223,10 +216,11 @@ export const useDesktopStore = defineStore('desktop', () => {
     pruneWindows();
   }
 
-  /** 进入桌面：加载可见菜单并恢复该用户上次的窗口状态与桌面偏好 */
+  /** 进入桌面：确保已加载服务端用户偏好（排序/显示方式），再加载可见菜单并恢复该用户上次的窗口状态 */
   async function initialize(userId: number): Promise<void> {
     currentUserId.value = userId;
     resetState();
+    await settings.ensureLoaded();
     await reloadMenus();
     restoreFromStorage();
   }
@@ -374,14 +368,14 @@ export const useDesktopStore = defineStore('desktop', () => {
     if (rect.height !== undefined) win.height = Math.max(WINDOW_MIN_HEIGHT, rect.height);
   }
 
+  /** 修改桌面图标排序方式：经设置服务保存到当前用户服务端偏好（乐观更新立即生效） */
   function setSortMode(mode: SortMode): void {
-    sortMode.value = mode;
-    persist();
+    void settings.updateDesktopPrefs({ sortBy: mode }).catch(() => undefined);
   }
 
+  /** 修改桌面图标显示方式：经设置服务保存到当前用户服务端偏好（乐观更新立即生效） */
   function setViewMode(mode: ViewMode): void {
-    viewMode.value = mode;
-    persist();
+    void settings.updateDesktopPrefs({ viewMode: mode }).catch(() => undefined);
   }
 
   return {

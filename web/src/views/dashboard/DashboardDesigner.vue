@@ -901,7 +901,7 @@ async function handleSave(): Promise<void> {
 
 .chart-card.is-selected {
   border-color: var(--lc-signal);
-  box-shadow: 0 0 0 2px rgba(245, 165, 36, 0.2);
+  box-shadow: 0 0 0 2px var(--lc-signal-ring);
 }
 
 .chart-card-head {

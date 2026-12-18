@@ -5,6 +5,8 @@ import { BarChart, LineChart, PieChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { DashboardChart, DashboardChartData } from '@/types/api';
+import { useSettingsStore } from '@/stores/settings';
+import { cssToken } from '@/utils/theme-tokens';
 import { formatMetricValue } from './dashboard-rules';
 
 echarts.use([BarChart, LineChart, PieChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
@@ -23,20 +25,24 @@ const props = defineProps<{
 type ChartInstance = ReturnType<typeof echarts.init>;
 type ChartOption = Parameters<ChartInstance['setOption']>[0];
 
-// 图表调色板（ECharts 画布无法读取 CSS 变量）：与 --lc-* 令牌保持同步（keep in sync with --lc-* tokens）
-const PALETTE = ['#f5a524', '#34d399', '#a78bfa', '#f87171', '#fb923c', '#818cf8', '#facc15', '#e879f9'];
+const settings = useSettingsStore();
 
-// 哑光控制台图表文字 / 提示框配色（与 --lc-* 令牌一致）
-const CHART_TEXT = '#9fb0c8';
-const CHART_TEXT_STRONG = '#cdd6e2';
-const CHART_GRID = '#232b37';
-const CHART_AXIS = '#2c3542';
-const CHART_TOOLTIP = {
-  backgroundColor: '#232b37',
-  borderColor: '#3d4859',
-  borderWidth: 1,
-  textStyle: { color: '#e6ebf2', fontSize: 12 },
-};
+// 图表调色板（ECharts 画布无法读取 CSS 变量）：按当前主题从 --lc-chart-* 语义令牌取色，切换主题时重绘
+function readChartPalette() {
+  return {
+    colors: Array.from({ length: 8 }, (_, index) => cssToken(`--lc-chart-${index + 1}`)),
+    text: cssToken('--lc-chart-text'),
+    textStrong: cssToken('--lc-chart-text-strong'),
+    grid: cssToken('--lc-chart-grid'),
+    axis: cssToken('--lc-chart-axis'),
+    tooltip: {
+      backgroundColor: cssToken('--lc-chart-tooltip-bg'),
+      borderColor: cssToken('--lc-chart-tooltip-border'),
+      borderWidth: 1,
+      textStyle: { color: cssToken('--lc-chart-tooltip-text'), fontSize: 12 },
+    },
+  };
+}
 
 const canvasRef = ref<HTMLDivElement | null>(null);
 let instance: ChartInstance | null = null;
@@ -64,6 +70,7 @@ const state = computed<'error' | 'loading' | 'idle' | 'empty' | 'ready'>(() => {
 const seriesCount = computed(() => props.data?.rows.length ?? 0);
 
 function buildOption(): ChartOption {
+  const palette = readChartPalette();
   const rows = props.data?.rows ?? [];
   const labels = rows.map((row) => row.label);
   const values = rows.map((row) => row.value ?? 0);
@@ -71,17 +78,17 @@ function buildOption(): ChartOption {
 
   if (type === 'pie') {
     return {
-      color: PALETTE,
-      tooltip: { trigger: 'item', ...CHART_TOOLTIP },
-      legend: { type: 'scroll', bottom: 0, textStyle: { fontSize: 11, color: CHART_TEXT_STRONG } },
+      color: palette.colors,
+      tooltip: { trigger: 'item', ...palette.tooltip },
+      legend: { type: 'scroll', bottom: 0, textStyle: { fontSize: 11, color: palette.textStrong } },
       series: [
         {
           type: 'pie',
           radius: ['36%', '66%'],
           center: ['50%', '44%'],
           avoidLabelOverlap: true,
-          label: { fontSize: 11, color: CHART_TEXT_STRONG },
-          labelLine: { lineStyle: { color: CHART_AXIS } },
+          label: { fontSize: 11, color: palette.textStrong },
+          labelLine: { lineStyle: { color: palette.axis } },
           data: rows.map((row) => ({ name: row.label, value: row.value ?? 0 })),
         },
       ],
@@ -90,20 +97,20 @@ function buildOption(): ChartOption {
 
   const isLine = type === 'line';
   return {
-    color: PALETTE,
-    tooltip: { trigger: 'axis', ...CHART_TOOLTIP },
+    color: palette.colors,
+    tooltip: { trigger: 'axis', ...palette.tooltip },
     grid: { left: 8, right: 12, top: 16, bottom: 8, containLabel: true },
     xAxis: {
       type: 'category',
       data: labels,
-      axisLabel: { fontSize: 11, color: CHART_TEXT, hideOverlap: true },
-      axisLine: { lineStyle: { color: CHART_AXIS } },
+      axisLabel: { fontSize: 11, color: palette.text, hideOverlap: true },
+      axisLine: { lineStyle: { color: palette.axis } },
       axisTick: { show: false },
     },
     yAxis: {
       type: 'value',
-      axisLabel: { fontSize: 11, color: CHART_TEXT },
-      splitLine: { lineStyle: { color: CHART_GRID } },
+      axisLabel: { fontSize: 11, color: palette.text },
+      splitLine: { lineStyle: { color: palette.grid } },
     },
     series: [
       isLine
@@ -144,6 +151,15 @@ function renderChart(): void {
 
 watch(
   () => [props.data, props.chart.type, state.value],
+  async () => {
+    await nextTick();
+    renderChart();
+  },
+);
+
+// 主题切换：等待 html 主题类更新后按新主题令牌重绘图表
+watch(
+  () => settings.theme,
   async () => {
     await nextTick();
     renderChart();

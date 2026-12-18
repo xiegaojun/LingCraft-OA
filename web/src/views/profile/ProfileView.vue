@@ -281,13 +281,11 @@ async function handleChangePassword(): Promise<void> {
   width: 64px;
   height: 64px;
   border-radius: 50%;
-  color: #fff;
+  color: var(--lc-avatar-text);
   font-size: 28px;
   font-weight: 700;
   line-height: 1;
-  box-shadow:
-    inset 0 -2px 0 rgba(0, 0, 0, 0.25),
-    0 4px 10px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--lc-shadow-avatar);
 }
 
 .profile-identity {

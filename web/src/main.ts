@@ -11,6 +11,10 @@ import App from './App.vue';
 import router from './router';
 import { setUnauthorizedHandler } from './api/http';
 import { useAuthStore } from './stores/auth';
+import { applyThemeClass, readCachedSettings } from './stores/settings';
+
+// 启动时按本地缓存的用户主题立即应用 html 主题类（默认深色），避免首屏闪烁
+applyThemeClass(readCachedSettings().theme);
 
 const app = createApp(App);
 const pinia = createPinia();

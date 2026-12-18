@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import LogicFlow, {
   CircleNode,
@@ -14,6 +14,8 @@ import LogicFlow, {
 import '@logicflow/core/es/style/index.css';
 import { createFlow, fetchFlowDesignerOptions, updateFlow } from '@/api/flows';
 import { ApiError } from '@/api/http';
+import { useSettingsStore } from '@/stores/settings';
+import { cssToken } from '@/utils/theme-tokens';
 import type {
   ApproverConfig,
   CcConfig,
@@ -56,6 +58,8 @@ const emit = defineEmits<{
   (event: 'cancel'): void;
 }>();
 
+const settings = useSettingsStore();
+
 type ApproverType = ApproverConfig['type'];
 
 const NODE_TYPE_TO_LF: Record<FlowNodeType, string> = {
@@ -89,7 +93,7 @@ function outerNodeAttributes(type: FlowNodeType, text: unknown): Record<string, 
 
 /**
  * 开始节点样式（圆形、哑光控制台：深绿底 + 翠绿描边）。
- * 画布节点/连线配色为 LogicFlow JS 常量（无法读取 CSS 变量），与 --lc-* 令牌保持同步（keep in sync with --lc-* tokens）。
+ * 画布节点/连线配色为 LogicFlow JS 调色板：在样式计算时读取 --lc-flow-* 语义令牌（随深/浅主题切换重绘）。
  */
 class FlowStartModel extends CircleNodeModel {
   setAttributes(): void {
@@ -99,10 +103,15 @@ class FlowStartModel extends CircleNodeModel {
     return { className: '', ...outerNodeAttributes('start', this.text) };
   }
   getNodeStyle() {
-    return { ...super.getNodeStyle(), fill: '#12261f', stroke: '#34d399', strokeWidth: 2 };
+    return {
+      ...super.getNodeStyle(),
+      fill: cssToken('--lc-flow-start-fill'),
+      stroke: cssToken('--lc-flow-start-stroke'),
+      strokeWidth: 2,
+    };
   }
   getTextStyle() {
-    return { ...super.getTextStyle(), color: '#6ee7b7', fontSize: 12 };
+    return { ...super.getTextStyle(), color: cssToken('--lc-flow-start-text'), fontSize: 12 };
   }
 }
 class FlowStartView extends CircleNode {}
@@ -118,10 +127,15 @@ class FlowApprovalModel extends RectNodeModel {
     return { className: '', ...outerNodeAttributes('approval', this.text) };
   }
   getNodeStyle() {
-    return { ...super.getNodeStyle(), fill: '#2e2415', stroke: '#f5a524', strokeWidth: 2 };
+    return {
+      ...super.getNodeStyle(),
+      fill: cssToken('--lc-flow-approval-fill'),
+      stroke: cssToken('--lc-flow-approval-stroke'),
+      strokeWidth: 2,
+    };
   }
   getTextStyle() {
-    return { ...super.getTextStyle(), color: '#fcd34d', fontSize: 13 };
+    return { ...super.getTextStyle(), color: cssToken('--lc-flow-approval-text'), fontSize: 13 };
   }
 }
 class FlowApprovalView extends RectNode {}
@@ -137,10 +151,15 @@ class FlowCcModel extends RectNodeModel {
     return { className: '', ...outerNodeAttributes('cc', this.text) };
   }
   getNodeStyle() {
-    return { ...super.getNodeStyle(), fill: '#1f1b34', stroke: '#a78bfa', strokeWidth: 2 };
+    return {
+      ...super.getNodeStyle(),
+      fill: cssToken('--lc-flow-cc-fill'),
+      stroke: cssToken('--lc-flow-cc-stroke'),
+      strokeWidth: 2,
+    };
   }
   getTextStyle() {
-    return { ...super.getTextStyle(), color: '#c4b5fd', fontSize: 13 };
+    return { ...super.getTextStyle(), color: cssToken('--lc-flow-cc-text'), fontSize: 13 };
   }
 }
 class FlowCcView extends RectNode {}
@@ -155,10 +174,15 @@ class FlowConditionModel extends DiamondNodeModel {
     return { className: '', ...outerNodeAttributes('condition', this.text) };
   }
   getNodeStyle() {
-    return { ...super.getNodeStyle(), fill: '#1a2436', stroke: '#818cf8', strokeWidth: 2 };
+    return {
+      ...super.getNodeStyle(),
+      fill: cssToken('--lc-flow-condition-fill'),
+      stroke: cssToken('--lc-flow-condition-stroke'),
+      strokeWidth: 2,
+    };
   }
   getTextStyle() {
-    return { ...super.getTextStyle(), color: '#c7d2fe', fontSize: 12 };
+    return { ...super.getTextStyle(), color: cssToken('--lc-flow-condition-text'), fontSize: 12 };
   }
 }
 class FlowConditionView extends DiamondNode {}
@@ -172,10 +196,15 @@ class FlowEndModel extends CircleNodeModel {
     return { className: '', ...outerNodeAttributes('end', this.text) };
   }
   getNodeStyle() {
-    return { ...super.getNodeStyle(), fill: '#2a1a1e', stroke: '#f87171', strokeWidth: 2 };
+    return {
+      ...super.getNodeStyle(),
+      fill: cssToken('--lc-flow-end-fill'),
+      stroke: cssToken('--lc-flow-end-stroke'),
+      strokeWidth: 2,
+    };
   }
   getTextStyle() {
-    return { ...super.getTextStyle(), color: '#fecaca', fontSize: 12 };
+    return { ...super.getTextStyle(), color: cssToken('--lc-flow-end-text'), fontSize: 12 };
   }
 }
 class FlowEndView extends CircleNode {}
@@ -183,7 +212,12 @@ class FlowEndView extends CircleNode {}
 /** 退回线样式（红色虚线）：从审批节点指向更早节点，声明驳回时允许退回的目标 */
 class FlowReturnEdgeModel extends PolylineEdgeModel {
   getEdgeStyle() {
-    return { ...super.getEdgeStyle(), stroke: '#f87171', strokeDasharray: '6 4', strokeWidth: 2 };
+    return {
+      ...super.getEdgeStyle(),
+      stroke: cssToken('--lc-flow-end-stroke'),
+      strokeDasharray: '6 4',
+      strokeWidth: 2,
+    };
   }
 }
 class FlowReturnEdgeView extends PolylineEdge {}
@@ -879,13 +913,53 @@ function collectDefinition(lf: LogicFlow): FlowDefinition {
   return { version: 1, nodes, edges };
 }
 
+/** 流程画布网格配色：读取当前主题的 --lc-flow-grid 令牌 */
+function readFlowGrid() {
+  return {
+    size: 20,
+    visible: true,
+    type: 'dot' as const,
+    config: { color: cssToken('--lc-flow-grid'), thickness: 1 },
+  };
+}
+
+/**
+ * 流程画布主题（连线 / 锚点 / 文本 / 网格）：按当前主题从 --lc-* 与 --lc-flow-* 语义令牌取色；
+ * 切换主题后调用 lf.setTheme(readFlowTheme()) 重绘画布与节点。
+ */
+function readFlowTheme() {
+  const signal = cssToken('--lc-signal');
+  const edge = cssToken('--lc-flow-edge');
+  return {
+    grid: readFlowGrid(),
+    baseEdge: { stroke: edge, strokeWidth: 2 },
+    polyline: { stroke: edge, strokeWidth: 2 },
+    anchor: {
+      stroke: signal,
+      fill: cssToken('--lc-flow-anchor-fill'),
+      r: 4,
+      hover: { r: 8, fill: signal, fillOpacity: 0.35, stroke: signal },
+    },
+    anchorLine: { stroke: signal, strokeWidth: 2, strokeDasharray: '3,2' },
+    edgeText: {
+      color: cssToken('--lc-text-2'),
+      fontSize: 12,
+      textWidth: 100,
+      overflowMode: 'default',
+      background: { fill: cssToken('--lc-surface') },
+    },
+    nodeText: { color: cssToken('--lc-text'), fontSize: 12, overflowMode: 'default', lineHeight: 1.2 },
+    snapline: { stroke: cssToken('--lc-border-strong'), strokeWidth: 1 },
+  };
+}
+
 function initCanvas(): void {
   const container = canvasRef.value;
   if (!container) return;
   const lf = new LogicFlow({
     container,
-    // 哑光控制台画布：点状网格 + 深色底（底色由 console.css 的 .lf-graph 兜底）
-    grid: { size: 20, visible: true, type: 'dot', config: { color: '#2c3542', thickness: 1 } },
+    // 哑光控制台画布：点状网格 + 主题画布底（底色由 console.css 的 .lf-graph 兜底）
+    grid: readFlowGrid(),
     edgeType: 'polyline',
     stopScrollGraph: true,
     stopZoomGraph: true,
@@ -893,27 +967,8 @@ function initCanvas(): void {
     textEdit: false,
     history: true,
   });
-  // 连线 / 锚点 / 文本主题与控制台令牌一致：常规连线为低饱和灰蓝，锚点与悬停为琥珀交互指示
-  lf.setTheme({
-    baseEdge: { stroke: '#5b6b80', strokeWidth: 2 },
-    polyline: { stroke: '#5b6b80', strokeWidth: 2 },
-    anchor: {
-      stroke: '#f5a524',
-      fill: '#10141b',
-      r: 4,
-      hover: { r: 8, fill: '#f5a524', fillOpacity: 0.35, stroke: '#f5a524' },
-    },
-    anchorLine: { stroke: '#f5a524', strokeWidth: 2, strokeDasharray: '3,2' },
-    edgeText: {
-      color: '#cdd6e2',
-      fontSize: 12,
-      textWidth: 100,
-      overflowMode: 'default',
-      background: { fill: '#1b212b' },
-    },
-    nodeText: { color: '#e6ebf2', fontSize: 12, overflowMode: 'default', lineHeight: 1.2 },
-    snapline: { stroke: '#3d4859', strokeWidth: 1 },
-  } as unknown as Parameters<typeof lf.setTheme>[0]);
+  // 连线 / 锚点 / 文本主题与当前主题令牌一致：常规连线为低饱和灰蓝，锚点与悬停为琥珀交互指示
+  lf.setTheme(readFlowTheme() as unknown as Parameters<typeof lf.setTheme>[0]);
   lf.register({ type: 'flow-start', view: FlowStartView, model: FlowStartModel });
   lf.register({ type: 'flow-approval', view: FlowApprovalView, model: FlowApprovalModel });
   lf.register({ type: 'flow-cc', view: FlowCcView, model: FlowCcModel });
@@ -985,6 +1040,17 @@ onMounted(async () => {
   }
   await loadOptions();
 });
+
+// 主题切换：等待 html 主题类更新后重设 LogicFlow 主题（网格/连线/文本及自定义节点样式按新主题令牌重绘）
+watch(
+  () => settings.theme,
+  async () => {
+    await nextTick();
+    const lf = lfRef.value;
+    if (!lf) return;
+    lf.setTheme(readFlowTheme() as unknown as Parameters<typeof lf.setTheme>[0]);
+  },
+);
 
 /**
  * 安全销毁 LogicFlow 实例：@logicflow/core@2.0.14 的实例 destroy() 在清理末尾会调用
@@ -1547,40 +1613,40 @@ async function handleSave(): Promise<void> {
 }
 
 .palette-start {
-  border-color: rgba(52, 211, 153, 0.55);
-  background: #12261f;
-  color: #6ee7b7;
+  border-color: var(--lc-flow-start-stroke);
+  background: var(--lc-flow-start-fill);
+  color: var(--lc-flow-start-text);
 }
 
 .palette-approval {
-  border-color: rgba(245, 165, 36, 0.55);
-  background: #2e2415;
-  color: #fcd34d;
+  border-color: var(--lc-flow-approval-stroke);
+  background: var(--lc-flow-approval-fill);
+  color: var(--lc-flow-approval-text);
 }
 
 .palette-cc {
-  border-color: rgba(167, 139, 250, 0.55);
-  background: #1f1b34;
-  color: #c4b5fd;
+  border-color: var(--lc-flow-cc-stroke);
+  background: var(--lc-flow-cc-fill);
+  color: var(--lc-flow-cc-text);
 }
 
 .palette-condition {
-  border-color: rgba(129, 140, 248, 0.55);
-  background: #1a2436;
-  color: #c7d2fe;
+  border-color: var(--lc-flow-condition-stroke);
+  background: var(--lc-flow-condition-fill);
+  color: var(--lc-flow-condition-text);
 }
 
 .palette-end {
-  border-color: rgba(248, 113, 113, 0.55);
-  background: #2a1a1e;
-  color: #fecaca;
+  border-color: var(--lc-flow-end-stroke);
+  background: var(--lc-flow-end-fill);
+  color: var(--lc-flow-end-text);
 }
 
 .palette-return {
   border-style: dashed;
-  border-color: rgba(248, 113, 113, 0.55);
-  background: #2a1a1e;
-  color: #fecaca;
+  border-color: var(--lc-flow-end-stroke);
+  background: var(--lc-flow-end-fill);
+  color: var(--lc-flow-end-text);
 }
 
 .palette-item:hover {

@@ -732,3 +732,32 @@ export interface ChangePasswordPayload {
   oldPassword: string;
   newPassword: string;
 }
+
+/** 界面主题：dark = 深色「玄岩」（默认）/ light = 浅色 */
+export type ThemeMode = 'dark' | 'light';
+
+/** 桌面图标排序方式：default（菜单排序值）/ name（名称）/ type（内容类型） */
+export type DesktopSortBy = 'default' | 'name' | 'type';
+
+/** 桌面图标显示方式：large（大图标）/ small（小图标）/ list（列表） */
+export type DesktopViewMode = 'large' | 'small' | 'list';
+
+/** 桌面偏好（桌面图标排序与显示方式） */
+export interface DesktopPrefs {
+  sortBy: DesktopSortBy;
+  viewMode: DesktopViewMode;
+}
+
+/** 用户偏好设置（设置页与服务端 /api/settings；未设置过的字段返回默认值） */
+export interface UserSettings {
+  theme: ThemeMode;
+  desktopPrefs: DesktopPrefs;
+  todoWidgetEnabled: boolean;
+}
+
+/** 更新用户偏好入参（部分更新：仅提交需要修改的字段） */
+export interface UserSettingsPayload {
+  theme?: ThemeMode;
+  desktopPrefs?: Partial<DesktopPrefs>;
+  todoWidgetEnabled?: boolean;
+}

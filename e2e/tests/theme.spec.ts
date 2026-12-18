@@ -1,0 +1,223 @@
+import { expect, test, type Page } from '@playwright/test';
+import {
+  adminSession,
+  adminToken,
+  apiPost,
+  apiPut,
+  cleanupTestData,
+  loginAsAdmin,
+  openWindowByIcon,
+  pickSelectOption,
+  windowFor,
+} from '../helpers';
+
+const DEFAULT_SETTINGS = {
+  theme: 'dark',
+  desktopPrefs: { sortBy: 'default', viewMode: 'large' },
+  todoWidgetEnabled: true,
+};
+
+test.afterEach(async ({ request }) => {
+  await cleanupTestData(request, {
+    users: true,
+    roles: true,
+    menus: true,
+    views: true,
+    dashboards: true,
+    flows: true,
+    forms: true,
+  });
+  const token = await adminToken(request);
+  await apiPut(request, token, '/api/settings', DEFAULT_SETTINGS);
+});
+
+/** 计算 rgb/rgba 字符串的相对亮度（0-255），用于断言深/浅主题表面明暗 */
+function luminance(color: string): number {
+  const channels = (color.match(/[\d.]+/g) ?? ['0', '0', '0']).slice(0, 3).map(Number);
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+async function elementBackground(page: Page, selector: string): Promise<string> {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((el) => getComputedStyle(el).backgroundColor);
+}
+
+async function hasClass(page: Page, className: string): Promise<boolean> {
+  return page.evaluate((name) => document.documentElement.classList.contains(name), className);
+}
+
+test.describe('双主题（深色玄岩 / 浅色）（Seam B）', () => {
+  test('浅色令牌随主题切换并覆盖 Element Plus 与 LogicFlow 画布；默认深色；登录页跟随当前主题', async ({ page }) => {
+    test.setTimeout(120_000);
+
+    // 默认深色：登录页品牌侧为深色表面
+    await page.goto('/login');
+    await expect(page).toHaveURL(/\/login$/);
+    expect(await hasClass(page, 'dark')).toBe(true);
+    expect(luminance(await elementBackground(page, '.login-brand'))).toBeLessThan(80);
+
+    await loginAsAdmin(page);
+    expect(luminance(await page.evaluate(() => getComputedStyle(document.body).backgroundColor))).toBeLessThan(80);
+
+    // Element Plus 组件在深色下使用深色表面
+    const userWin = await openWindowByIcon(page, 'user-manage');
+    await expect(userWin.getByTestId('user-manage-page')).toBeVisible();
+    expect(
+      luminance(
+        await userWin
+          .locator('.el-input__wrapper')
+          .first()
+          .evaluate((el) => getComputedStyle(el).backgroundColor),
+      ),
+    ).toBeLessThan(80);
+
+    // 切换到浅色：自定义语义令牌与 Element Plus 同步变为浅色表面（实体哑光、无玻璃）
+    const settingsWin = await openWindowByIcon(page, 'settings');
+    await settingsWin.getByTestId('settings-theme-light').click();
+    await expect.poll(() => hasClass(page, 'light')).toBe(true);
+    await expect
+      .poll(async () => luminance(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)))
+      .toBeGreaterThan(180);
+    await expect
+      .poll(async () =>
+        luminance(
+          await page.getByTestId('desktop-icon-app-manage').evaluate((el) => getComputedStyle(el).backgroundColor),
+        ),
+      )
+      .toBeGreaterThan(180);
+    await expect
+      .poll(async () =>
+        luminance(
+          await userWin
+            .locator('.el-input__wrapper')
+            .first()
+            .evaluate((el) => getComputedStyle(el).backgroundColor),
+        ),
+      )
+      .toBeGreaterThan(180);
+    const backdropFilters = await page.evaluate(
+      () =>
+        Array.from(document.querySelectorAll('*')).filter((el) => getComputedStyle(el).backdropFilter !== 'none')
+          .length,
+    );
+    expect(backdropFilters).toBe(0);
+
+    // LogicFlow 画布容器与节点样式随主题同步（浅色画布 + 浅色节点填充）
+    const flowWin = await openWindowByIcon(page, 'flow-design');
+    await flowWin.getByTestId('flow-create-btn').click();
+    await expect(flowWin.getByTestId('flow-designer')).toBeVisible();
+    await expect
+      .poll(async () =>
+        luminance(await flowWin.locator('.lf-graph').evaluate((el) => getComputedStyle(el).backgroundColor)),
+      )
+      .toBeGreaterThan(180);
+    await flowWin.getByTestId('flow-palette-start').click();
+    const flowNode = flowWin.locator('[data-testid="flow-node"][data-node-type="start"]');
+    await expect(flowNode).toBeVisible();
+    const nodeFill = () =>
+      flowNode.evaluate((el) => {
+        const shape = el.querySelector('circle, ellipse, path, rect, polygon');
+        return shape ? getComputedStyle(shape).fill : '';
+      });
+    const lightFill = await nodeFill();
+    expect(luminance(lightFill)).toBeGreaterThan(180);
+
+    // 切回深色：LogicFlow 画布底色与节点填充随主题重绘
+    await page.locator('[data-testid="taskbar-item"][data-menu-code="settings"]').click();
+    await expect(settingsWin).toBeVisible();
+    await settingsWin.getByTestId('settings-theme-dark').click();
+    await expect.poll(() => hasClass(page, 'dark')).toBe(true);
+    await expect
+      .poll(async () =>
+        luminance(await flowWin.locator('.lf-graph').evaluate((el) => getComputedStyle(el).backgroundColor)),
+      )
+      .toBeLessThan(80);
+    await expect.poll(nodeFill).not.toBe(lightFill);
+    expect(luminance(await nodeFill())).toBeLessThan(120);
+
+    // 登录页跟随当前主题：浅色主题下退出登录，登录页品牌侧为浅色表面
+    await page.locator('[data-testid="taskbar-item"][data-menu-code="settings"]').click();
+    await settingsWin.getByTestId('settings-theme-light').click();
+    await expect.poll(() => hasClass(page, 'light')).toBe(true);
+    await page.getByTestId('logout').click();
+    await expect(page).toHaveURL(/\/login$/);
+    await expect.poll(() => hasClass(page, 'light')).toBe(true);
+    expect(await hasClass(page, 'dark')).toBe(false);
+    expect(luminance(await elementBackground(page, '.login-brand'))).toBeGreaterThan(180);
+
+    // 未登录状态下按本地缓存应用浅色主题，不出现深色类
+    await page.reload();
+    await expect(page.getByTestId('login-submit')).toBeVisible();
+    await expect.poll(() => hasClass(page, 'light')).toBe(true);
+    expect(await hasClass(page, 'dark')).toBe(false);
+  });
+
+  test('看板图表（ECharts）调色板按当前主题取色并在切换主题时重绘', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '主题订单',
+      tableName: 'e2e_theme_order',
+      fields: [
+        {
+          name: 'status',
+          label: '状态',
+          type: 'select',
+          options: [
+            { label: '待处理', value: 'todo' },
+            { label: '已完成', value: 'done' },
+          ],
+        },
+      ],
+    })) as { id: number };
+    await apiPost(request, token, `/api/forms/${form.id}/records`, { status: 'todo' });
+    await apiPost(request, token, `/api/forms/${form.id}/records`, { status: 'done' });
+
+    await loginAsAdmin(page);
+    const settingsWin = await openWindowByIcon(page, 'settings');
+    const designWin = await openWindowByIcon(page, 'dashboard-design');
+    await expect(designWin).toBeVisible();
+    await designWin.getByTestId('window-maximize').click();
+    await designWin.getByTestId('dashboard-create-btn').click();
+    const designer = designWin.getByTestId('dashboard-designer');
+    await expect(designer).toBeVisible();
+
+    await designer.getByTestId('dashboard-add-bar').click();
+    const barCard = designer.locator('[data-testid="dashboard-chart-card"][data-chart-type="bar"]');
+    await expect(barCard).toHaveCount(1);
+    await pickSelectOption(page, 'chart-config-form', '主题订单');
+    await pickSelectOption(page, 'chart-config-dimension', '状态（status）');
+    await designer.getByTestId('chart-config-preview').click();
+    const chart = barCard.locator('.dash-chart');
+    await expect(chart).toHaveAttribute('data-chart-state', 'ready');
+    await expect(barCard.locator('canvas')).toHaveCount(1);
+
+    const snapshot = () =>
+      page.evaluate(() => {
+        const canvas = document.querySelector(
+          '[data-testid="dashboard-chart-card"] canvas',
+        ) as HTMLCanvasElement | null;
+        return canvas ? canvas.toDataURL() : '';
+      });
+    const darkImage = await snapshot();
+    expect(darkImage.length).toBeGreaterThan(100);
+
+    // 浅色主题：图表按浅色调色板重绘（canvas 像素内容变化）
+    await page.locator('[data-testid="taskbar-item"][data-menu-code="settings"]').click();
+    await expect(settingsWin).toBeVisible();
+    await settingsWin.getByTestId('settings-theme-light').click();
+    await expect.poll(() => hasClass(page, 'light')).toBe(true);
+    await expect.poll(snapshot).not.toBe(darkImage);
+    const lightImage = await snapshot();
+
+    // 切回深色：再次重绘回深色调色板
+    await page.locator('[data-testid="taskbar-item"][data-menu-code="settings"]').click();
+    await expect(settingsWin).toBeVisible();
+    await settingsWin.getByTestId('settings-theme-dark').click();
+    await expect.poll(() => hasClass(page, 'dark')).toBe(true);
+    await expect.poll(snapshot).not.toBe(lightImage);
+    expect(await windowFor(page, 'settings').isVisible()).toBe(true);
+  });
+});

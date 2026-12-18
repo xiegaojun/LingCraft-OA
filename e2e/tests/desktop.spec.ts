@@ -1,12 +1,18 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { adminSession, apiPost, cleanupTestData, loginAsAdmin, windowFor } from '../helpers';
+import { adminSession, adminToken, apiPost, apiPut, cleanupTestData, loginAsAdmin, windowFor } from '../helpers';
 
-/** 用例后清理非内置菜单（刷新用例会通过 API 创建临时菜单） */
+/** 用例后清理非内置菜单（刷新用例会通过 API 创建临时菜单），并恢复 admin 默认偏好（偏好存于服务端） */
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { menus: true });
+  const token = await adminToken(request);
+  await apiPut(request, token, '/api/settings', {
+    theme: 'dark',
+    desktopPrefs: { sortBy: 'default', viewMode: 'large' },
+    todoWidgetEnabled: true,
+  });
 });
 
-/** 11 个内置菜单，默认按菜单排序值排列（与种子一致） */
+/** 12 个内置菜单，默认按菜单排序值排列（与种子一致） */
 const DEFAULT_ORDER = [
   '应用管理',
   '用户管理',
@@ -19,6 +25,7 @@ const DEFAULT_ORDER = [
   '流程设计',
   '看板设计',
   '流程中心',
+  '设置',
 ];
 
 /** 按名称（中文拼音）排序后的顺序 */
@@ -30,6 +37,7 @@ const NAME_SORTED_ORDER = [
   '看板设计',
   '流程设计',
   '流程中心',
+  '设置',
   '视图设计',
   '应用管理',
   '用户管理',
@@ -87,7 +95,7 @@ async function resizeWindowBy(page: Page, menuCode: string, dir: string, dx: num
 }
 
 test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
-  test('登录后进入桌面：11 个内置菜单图标（默认按排序值）、底部任务栏与桌面右键菜单', async ({ page }) => {
+  test('登录后进入桌面：12 个内置菜单图标（默认按排序值）、底部任务栏与桌面右键菜单', async ({ page }) => {
     await loginAsAdmin(page);
 
     await expect(iconLabels(page)).toHaveText(DEFAULT_ORDER);
@@ -482,7 +490,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     const search = page.getByTestId('menu-search');
     await expect(search).toBeFocused();
     await expect(search).toHaveAttribute('role', 'combobox');
-    await expect(page.getByRole('option')).toHaveCount(11);
+    await expect(page.getByRole('option')).toHaveCount(12);
 
     // 输入过滤 + 回车打开对应窗口
     await search.fill('表单');
@@ -501,7 +509,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(page.getByRole('option')).toHaveCount(0);
     await search.press('Escape');
     await expect(search).toHaveValue('');
-    await expect(page.getByRole('option')).toHaveCount(11);
+    await expect(page.getByRole('option')).toHaveCount(12);
     await search.press('Escape');
     await expect(page.getByRole('listbox')).toBeHidden();
 
