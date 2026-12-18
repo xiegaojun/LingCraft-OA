@@ -452,8 +452,8 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     username: string,
     options: { menuCodes?: string[]; menuIds?: number[]; buttonIds?: number[] } = {},
   ): Promise<{ id: number; token: string }> {
-    const menusRes = await get('/api/menus');
-    const menus = menusRes.body.data as MenuItemBody[];
+    const menusRes = await get('/api/menus?pageSize=100');
+    const menus = (menusRes.body.data as { list: MenuItemBody[] }).list;
     const menuIds = [
       ...(options.menuCodes ?? []).map((code) => {
         const menu = menus.find((item) => item.code === code);
@@ -469,8 +469,8 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
 
   /** 授予用户内置菜单权限（新建角色并整体替换用户角色） */
   async function grantMenus(userId: number, menuCodes: string[]): Promise<RoleItemBody> {
-    const menusRes = await get('/api/menus');
-    const menus = menusRes.body.data as MenuItemBody[];
+    const menusRes = await get('/api/menus?pageSize=100');
+    const menus = (menusRes.body.data as { list: MenuItemBody[] }).list;
     const menuIds = menuCodes.map((code) => {
       const menu = menus.find((item) => item.code === code);
       if (!menu) throw new Error(`builtin menu not found: ${code}`);
@@ -490,9 +490,9 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
   }
 
   async function defaultButton(menuId: number, suffix: 'submit' | 'add' | 'edit' | 'delete'): Promise<ButtonItemBody> {
-    const res = await get(`/api/buttons?menuId=${menuId}`);
+    const res = await get(`/api/buttons?menuId=${menuId}&pageSize=100`);
     expect(res.status).toBe(200);
-    const buttons = res.body.data as ButtonItemBody[];
+    const buttons = (res.body.data as { list: ButtonItemBody[] }).list;
     const button = buttons.find((item) => item.code === `menu:${menuId}:${suffix}`);
     if (!button) throw new Error(`default button not found: menu:${menuId}:${suffix}`);
     return button;

@@ -33,6 +33,13 @@ interface FormItemBody {
   updatedAt: string;
 }
 
+interface FormListBody {
+  list: FormItemBody[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 /** 元数据表（测试清理业务表时保留） */
 const METADATA_TABLES = new Set([
   'sys_user',
@@ -169,12 +176,20 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
     return request.set('Authorization', `Bearer ${adminToken}`);
   }
 
-  async function listForms(keyword?: string): Promise<FormItemBody[]> {
-    const url = keyword === undefined ? '/api/forms' : `/api/forms?keyword=${encodeURIComponent(keyword)}`;
-    const res = await withAuth(app.httpRequest().get(url));
+  async function listFormsPage(query = '?pageSize=100'): Promise<FormListBody> {
+    const res = await withAuth(app.httpRequest().get(`/api/forms${query}`));
     expect(res.status).toBe(200);
     expect(res.body.code).toBe(0);
-    return res.body.data as FormItemBody[];
+    return res.body.data as FormListBody;
+  }
+
+  async function listForms(keyword?: string): Promise<FormItemBody[]> {
+    const sep = keyword === undefined ? '' : `&keyword=${encodeURIComponent(keyword)}`;
+    return (await listFormsPage(`?pageSize=100${sep}`)).list;
+  }
+
+  async function batchDeleteForms(ids: unknown) {
+    return withAuth(app.httpRequest().post('/api/forms/batch-delete')).send({ ids });
   }
 
   async function createForm(payload: Record<string, unknown>) {
@@ -757,13 +772,118 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
     });
   });
 
+  describe('表单列表分页搜索、候选项与批量删除', () => {
+    test('未传分页参数按默认分页返回 { list, total, page, pageSize }；page/pageSize 切片并与 keyword 组合', async () => {
+      expect(await listFormsPage('')).toEqual({ list: [], total: 0, page: 1, pageSize: 20 });
+
+      for (let index = 1; index <= 11; index += 1) {
+        const res = await createForm({ name: `批量表单${String(index).padStart(2, '0')}`, fields: SIMPLE_FIELDS });
+        expect(res.status).toBe(200);
+      }
+      const all = await listFormsPage();
+      expect(all.total).toBe(11);
+      expect(all.list).toHaveLength(11);
+
+      const first = await listFormsPage('?page=1&pageSize=10');
+      expect(first).toMatchObject({ total: 11, page: 1, pageSize: 10 });
+      expect(first.list.map((form) => form.id)).toEqual(all.list.slice(0, 10).map((form) => form.id));
+      const second = await listFormsPage('?page=2&pageSize=10');
+      expect(second).toMatchObject({ total: 11, page: 2, pageSize: 10 });
+      expect(second.list.map((form) => form.name)).toEqual(['批量表单11']);
+
+      const filtered = await listFormsPage(`?keyword=${encodeURIComponent('批量表单')}&page=2&pageSize=10`);
+      expect(filtered).toMatchObject({ total: 11, page: 2, pageSize: 10 });
+      expect(filtered.list.map((form) => form.name)).toEqual(['批量表单11']);
+
+      const beyond = await listFormsPage('?page=5&pageSize=10');
+      expect(beyond).toMatchObject({ total: 11, page: 5, pageSize: 10, list: [] });
+
+      for (const size of [10, 20, 50, 100]) {
+        expect((await listFormsPage(`?pageSize=${size}`)).pageSize).toBe(size);
+      }
+    });
+
+    test('分页参数非法返回 400 明确提示', async () => {
+      for (const query of ['?pageSize=15', '?pageSize=0', '?pageSize=abc']) {
+        const res = await withAuth(app.httpRequest().get(`/api/forms${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body).toEqual({ code: 400, message: '每页条数只能是 10/20/50/100', data: null });
+      }
+      for (const query of ['?page=0', '?page=-1', '?page=abc']) {
+        const res = await withAuth(app.httpRequest().get(`/api/forms${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body).toEqual({ code: 400, message: '页码参数不正确', data: null });
+      }
+    });
+
+    test('表单候选项 GET /api/forms/options：仅返回未软删表单的 id 与名称（表单设计器关联目标用）', async () => {
+      const active = (await createForm({ name: '在用表单', fields: SIMPLE_FIELDS })).body.data as FormItemBody;
+      const removed = (await createForm({ name: '已删表单', fields: SIMPLE_FIELDS })).body.data as FormItemBody;
+      expect((await deleteForm(removed.id)).status).toBe(200);
+
+      const res = await withAuth(app.httpRequest().get('/api/forms/options'));
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual({ forms: [{ id: active.id, name: '在用表单' }] });
+    });
+
+    test('批量删除表单：整批软删（不 DROP 业务表），返回 data: null；列表与详情不再可见', async () => {
+      const first = (await createForm({ name: '批量删一', fields: SIMPLE_FIELDS })).body.data as FormItemBody;
+      const second = (await createForm({ name: '批量删二', fields: SIMPLE_FIELDS })).body.data as FormItemBody;
+
+      const res = await batchDeleteForms([first.id, second.id]);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ code: 0, message: 'ok', data: null });
+
+      expect(await listForms()).toEqual([]);
+      expect((await withAuth(app.httpRequest().get(`/api/forms/${first.id}`))).status).toBe(404);
+      expect((await withAuth(app.httpRequest().get(`/api/forms/${second.id}`))).status).toBe(404);
+      // 业务表保留（软删语义）
+      expect(Object.keys(await tableColumns(first.tableName)).length).toBeGreaterThan(0);
+    });
+
+    test('整批原子：包含不存在（或已软删）的表单时整批失败并指出缺失 ID，其他表单不被删除', async () => {
+      const active = (await createForm({ name: '保留表单', fields: SIMPLE_FIELDS })).body.data as FormItemBody;
+      const removed = (await createForm({ name: '已删表单', fields: SIMPLE_FIELDS })).body.data as FormItemBody;
+      expect((await deleteForm(removed.id)).status).toBe(200);
+
+      const missing = await batchDeleteForms([active.id, 999999]);
+      expect(missing.status).toBe(404);
+      expect(missing.body).toEqual({ code: 404, message: '表单不存在（ID：999999）', data: null });
+
+      const deleted = await batchDeleteForms([active.id, removed.id]);
+      expect(deleted.status).toBe(404);
+      expect(deleted.body).toEqual({ code: 404, message: `表单不存在（ID：${removed.id}）`, data: null });
+
+      const remaining = await listForms();
+      expect(remaining.map((form) => form.id)).toEqual([active.id]);
+    });
+
+    test('ids 入参校验：空数组/非数组返回 400，非法元素返回 400', async () => {
+      for (const body of [{}, { ids: [] }, { ids: 'x' }, { ids: null }]) {
+        const res = await withAuth(app.httpRequest().post('/api/forms/batch-delete')).send(body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(res.body.message, JSON.stringify(body)).toBe('请选择要删除的记录');
+      }
+      for (const ids of [[0], [-1], [1.5], ['abc'], [null]]) {
+        const res = await withAuth(app.httpRequest().post('/api/forms/batch-delete')).send({ ids });
+        expect(res.status, JSON.stringify(ids)).toBe(400);
+        expect(res.body.message, JSON.stringify(ids)).toBe('删除项格式不正确');
+      }
+    });
+  });
+
   test('未登录访问表单设计与记录接口返回 401 统一响应', async () => {
     const requests = [
       app.httpRequest().get('/api/forms'),
+      app.httpRequest().get('/api/forms/options'),
       app.httpRequest().get('/api/forms/1'),
       app.httpRequest().post('/api/forms').send({ name: 'x', fields: SIMPLE_FIELDS }),
       app.httpRequest().put('/api/forms/1').send({ name: 'x' }),
       app.httpRequest().delete('/api/forms/1'),
+      app
+        .httpRequest()
+        .post('/api/forms/batch-delete')
+        .send({ ids: [1] }),
       app.httpRequest().get('/api/forms/1/records'),
       app.httpRequest().get('/api/forms/1/records/1'),
       app.httpRequest().post('/api/forms/1/records').send({}),

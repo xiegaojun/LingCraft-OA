@@ -10,6 +10,7 @@ import {
   type Context,
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import { DeptService, type DeptTreeNode } from '../../dept/service/DeptService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { RoleService, type RoleOption } from '../../role/service/RoleService.ts';
@@ -39,14 +40,19 @@ export class UserController {
   @Inject()
   private readonly roleService: RoleService;
 
-  /** 用户列表；`?keyword=` 按账号/姓名/手机/邮箱搜索 */
+  /**
+   * 用户管理列表（统一分页形状 `{ list, total, page, pageSize }`）：
+   * `?page=&pageSize=&keyword=`，keyword 按账号/姓名/手机/邮箱/部门名称搜索；未传分页参数按默认分页返回。
+   */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(
+    @HTTPQuery({ name: 'page' }) page: string | undefined,
+    @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
     @HTTPContext() ctx: Context,
-  ): Promise<ApiEnvelope<UserItem[]>> {
+  ): Promise<ApiEnvelope<ListPage<UserItem>>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'user-manage');
-    return success(await this.userService.listUsers(keyword));
+    return success(await this.userService.listUsers(parseListQuery({ page, pageSize, keyword })));
   }
 
   /** 用户管理候选项：部门树 + 角色列表（无需组织架构/角色管理权限） */
@@ -84,6 +90,14 @@ export class UserController {
   ): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'user-manage');
     await this.userService.resetPassword(id, body);
+    return success(null);
+  }
+
+  /** 批量删除用户（整批原子：任一不可删则整批失败并返回具体原因；内置超管 admin 不可删除） */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
+  async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'user-manage');
+    await this.userService.batchDeleteUsers(body);
     return success(null);
   }
 

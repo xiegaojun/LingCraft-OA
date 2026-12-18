@@ -301,7 +301,7 @@ describe('组织架构：部门树 CRUD、非法上级与删除保护（Seam A�
 
       // 用户从市场部移走后即可删除市场部
       const users = await withAuth(app.httpRequest().get('/api/users?keyword=lisi'));
-      const lisiId = users.body.data[0].id as number;
+      const lisiId = (users.body.data as { list: Array<{ id: number }> }).list[0].id;
       const reassigned = await withAuth(app.httpRequest().put(`/api/users/${lisiId}`)).send({ deptId: null });
       expect(reassigned.status).toBe(200);
       const removedMarket = await deleteDept(market.id);

@@ -181,14 +181,16 @@ test.describe('组织架构与用户管理（Seam B 冒烟）', () => {
     await expect(page.getByTestId('user-form')).toBeHidden();
     await expect(rows).toHaveCount(3);
 
-    // 搜索过滤：按姓名与部门
+    // 搜索过滤：按姓名与部门（点击搜索按钮生效），重置清空关键字
     await win.getByTestId('user-search-input').fill('李四');
+    await win.getByTestId('user-search-btn').click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('lisi');
     await win.getByTestId('user-search-input').fill('研发部');
+    await win.getByTestId('user-search-btn').click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('zhangsan');
-    await win.getByTestId('user-search-input').fill('');
+    await win.getByTestId('user-reset-btn').click();
     await expect(rows).toHaveCount(3);
 
     // 编辑 zhangsan：修改姓名与手机

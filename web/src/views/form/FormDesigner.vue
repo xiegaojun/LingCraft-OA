@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { FormPayload } from '@/api/forms';
-import { createForm, fetchForms, updateForm } from '@/api/forms';
+import { createForm, fetchFormOptions, updateForm } from '@/api/forms';
 import { ApiError } from '@/api/http';
 import type { FormField, FormFieldType, FormItem } from '@/types/api';
 import { FIELD_TYPE_LABELS, buildDesignerRules, normalizeDesignerRules, type FieldOverride } from './form-schema';
@@ -98,7 +98,7 @@ const designerConfig = {
 onMounted(async () => {
   // 关联表单组件的「目标表单」候选项：当前未删除的表单列表
   try {
-    setRelationFormOptions(await fetchForms());
+    setRelationFormOptions((await fetchFormOptions()).forms);
   } catch {
     setRelationFormOptions([]);
   }

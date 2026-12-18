@@ -1,6 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
+import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
@@ -98,10 +99,20 @@ export class RoleService {
   @Inject()
   private readonly SysUserRole: typeof SysUserRole;
 
-  /** 角色列表（按 id 升序），含菜单/按钮授权集合与被引用用户数 */
-  async listRoles(): Promise<RoleItem[]> {
+  /**
+   * 角色管理列表（统一分页形状，按 id 升序）：`keyword` 按角色名称/备注模糊搜索（忽略大小写与首尾空白）；
+   * 未传分页参数按默认分页返回。
+   */
+  async listRoles(query: ListQuery): Promise<ListPage<RoleItem>> {
     const roles = await this.SysRole.find().order('id', 'asc');
-    return this.toRoleItems(roles);
+    const items = await this.toRoleItems(roles);
+    const keyword = query.keyword.toLowerCase();
+    const filtered = keyword
+      ? items.filter(
+          (role) => role.name.toLowerCase().includes(keyword) || (role.remark ?? '').toLowerCase().includes(keyword),
+        )
+      : items;
+    return paginate(filtered, query);
   }
 
   /** 角色候选项（id + 名称，按 id 升序；供用户管理分配角色使用） */
@@ -207,6 +218,39 @@ export class RoleService {
     if (userLinks.length > 0) {
       throw new ApiError(400, `角色「${role.name}」已分配给用户，无法删除，请先取消用户的该角色`);
     }
+    await this.removeRoleCascade(role);
+  }
+
+  /**
+   * 批量删除角色（整批原子）：先校验全部 id 存在且均未被用户引用，
+   * 任一不可删则整批失败并返回具体原因（不存在的 id → 404「角色不存在（ID：x）」；
+   * 被引用 → 400「角色「名称」已分配给用户，无法删除，请先取消用户的该角色」），
+   * 校验通过后再逐个清理菜单/按钮授权关系并删除角色。
+   */
+  async batchDeleteRoles(input: unknown): Promise<void> {
+    const ids = parseBatchDeleteIds(input);
+    const roles: SysRole[] = [];
+    for (const id of ids) {
+      const role = await this.SysRole.findOne({ id });
+      if (!role) {
+        throw new ApiError(404, `角色不存在（ID：${id}）`);
+      }
+      roles.push(role);
+    }
+    for (const role of roles) {
+      const userLinks = await this.SysUserRole.find({ roleId: Number(role.id) });
+      if (userLinks.length > 0) {
+        throw new ApiError(400, `角色「${role.name}」已分配给用户，无法删除，请先取消用户的该角色`);
+      }
+    }
+    for (const role of roles) {
+      await this.removeRoleCascade(role);
+    }
+  }
+
+  /** 清理角色授权关系并删除角色（调用方须先完成全部业务校验） */
+  private async removeRoleCascade(role: SysRole): Promise<void> {
+    const roleId = Number(role.id);
     await this.SysRoleMenu.remove({ roleId }, true);
     await this.SysRoleButton.remove({ roleId }, true);
     await role.remove(true);

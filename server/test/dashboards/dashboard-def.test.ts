@@ -22,6 +22,13 @@ interface DashboardItemBody {
   updatedAt: string | null;
 }
 
+interface DashboardListBody {
+  list: DashboardItemBody[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 interface FormItemBody {
   id: number;
   name: string;
@@ -120,11 +127,19 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
     return withAuth(app.httpRequest().post('/api/dashboards'), token).send(payload);
   }
 
-  async function listDashboards(keyword?: string, token = adminToken): Promise<DashboardItemBody[]> {
-    const url = keyword === undefined ? '/api/dashboards' : `/api/dashboards?keyword=${encodeURIComponent(keyword)}`;
-    const res = await withAuth(app.httpRequest().get(url), token);
+  async function listDashboardsPage(query = '?pageSize=100', token = adminToken): Promise<DashboardListBody> {
+    const res = await withAuth(app.httpRequest().get(`/api/dashboards${query}`), token);
     expect(res.status).toBe(200);
-    return res.body.data as DashboardItemBody[];
+    return res.body.data as DashboardListBody;
+  }
+
+  async function listDashboards(keyword?: string, token = adminToken): Promise<DashboardItemBody[]> {
+    const sep = keyword === undefined ? '' : `&keyword=${encodeURIComponent(keyword)}`;
+    return (await listDashboardsPage(`?pageSize=100${sep}`, token)).list;
+  }
+
+  async function batchDeleteDashboards(ids: unknown) {
+    return withAuth(app.httpRequest().post('/api/dashboards/batch-delete')).send({ ids });
   }
 
   async function getDashboard(id: number, token = adminToken) {
@@ -148,9 +163,11 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
   }
 
   async function menuIdByCode(code: string): Promise<number> {
-    const res = await withAuth(app.httpRequest().get('/api/menus'));
+    const res = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'));
     expect(res.status).toBe(200);
-    const menu = (res.body.data as Array<{ id: number; code: string | null }>).find((item) => item.code === code);
+    const menu = (res.body.data as { list: Array<{ id: number; code: string | null }> }).list.find(
+      (item) => item.code === code,
+    );
     expect(menu, `builtin menu ${code}`).toBeTruthy();
     return menu!.id;
   }
@@ -654,6 +671,7 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
       },
       { method: 'put', url: `/api/dashboards/${dashboard.id}`, body: { name: 'x' } },
       { method: 'delete', url: `/api/dashboards/${dashboard.id}` },
+      { method: 'post', url: '/api/dashboards/batch-delete', body: { ids: [dashboard.id] } },
     ];
     for (const check of deniedChecks) {
       const res = await withAuth(app.httpRequest()[check.method](check.url), nobodyToken).send(check.body ?? {});
@@ -705,5 +723,93 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
       const denied = await withAuth(app.httpRequest().get(url), designerToken);
       expect(denied.status, url).toBe(403);
     }
+  });
+
+  describe('看板列表分页搜索与批量删除', () => {
+    test('未传分页参数按默认分页返回 { list, total, page, pageSize }；page/pageSize 切片并与 keyword 组合', async () => {
+      expect(await listDashboardsPage('')).toEqual({ list: [], total: 0, page: 1, pageSize: 20 });
+
+      for (let index = 1; index <= 11; index += 1) {
+        const res = await createDashboard({ name: `批量看板${String(index).padStart(2, '0')}`, charts: [] });
+        expect(res.status).toBe(200);
+      }
+      const all = await listDashboardsPage();
+      expect(all.total).toBe(11);
+      const first = await listDashboardsPage('?page=1&pageSize=10');
+      expect(first).toMatchObject({ total: 11, page: 1, pageSize: 10 });
+      expect(first.list.map((item) => item.id)).toEqual(all.list.slice(0, 10).map((item) => item.id));
+      const second = await listDashboardsPage('?page=2&pageSize=10');
+      expect(second).toMatchObject({ total: 11, page: 2, pageSize: 10 });
+      expect(second.list.map((item) => item.name)).toEqual(['批量看板11']);
+
+      const filtered = await listDashboardsPage(`?keyword=${encodeURIComponent('批量看板')}&page=2&pageSize=10`);
+      expect(filtered).toMatchObject({ total: 11, page: 2, pageSize: 10 });
+      expect(filtered.list.map((item) => item.name)).toEqual(['批量看板11']);
+
+      expect(await listDashboardsPage('?page=5&pageSize=10')).toMatchObject({
+        total: 11,
+        page: 5,
+        pageSize: 10,
+        list: [],
+      });
+      for (const size of [10, 20, 50, 100]) {
+        expect((await listDashboardsPage(`?pageSize=${size}`)).pageSize).toBe(size);
+      }
+    });
+
+    test('分页参数非法返回 400 明确提示', async () => {
+      for (const query of ['?pageSize=15', '?pageSize=0', '?pageSize=abc']) {
+        const res = await withAuth(app.httpRequest().get(`/api/dashboards${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body).toEqual({ code: 400, message: '每页条数只能是 10/20/50/100', data: null });
+      }
+      for (const query of ['?page=0', '?page=-1', '?page=abc']) {
+        const res = await withAuth(app.httpRequest().get(`/api/dashboards${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body).toEqual({ code: 400, message: '页码参数不正确', data: null });
+      }
+    });
+
+    test('批量删除看板：整批软删，返回 data: null；列表与详情不再可见', async () => {
+      const first = (await createDashboard({ name: '待删看板一', charts: [] })).body.data as DashboardItemBody;
+      const second = (await createDashboard({ name: '待删看板二', charts: [] })).body.data as DashboardItemBody;
+
+      const res = await batchDeleteDashboards([first.id, second.id]);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ code: 0, message: 'ok', data: null });
+
+      expect(await listDashboards()).toEqual([]);
+      expect((await getDashboard(first.id)).status).toBe(404);
+      expect((await getDashboard(second.id)).status).toBe(404);
+    });
+
+    test('整批原子：包含不存在或已软删的看板时整批失败并指出具体 ID，其他看板不被删除', async () => {
+      const active = (await createDashboard({ name: '保留看板', charts: [] })).body.data as DashboardItemBody;
+      const removed = (await createDashboard({ name: '已删看板', charts: [] })).body.data as DashboardItemBody;
+      expect((await withAuth(app.httpRequest().delete(`/api/dashboards/${removed.id}`))).status).toBe(200);
+
+      const missing = await batchDeleteDashboards([active.id, 999999]);
+      expect(missing.status).toBe(404);
+      expect(missing.body).toEqual({ code: 404, message: '看板不存在（ID：999999）', data: null });
+
+      const deleted = await batchDeleteDashboards([active.id, removed.id]);
+      expect(deleted.status).toBe(404);
+      expect(deleted.body).toEqual({ code: 404, message: `看板不存在（ID：${removed.id}）`, data: null });
+
+      expect((await listDashboards()).map((item) => item.id)).toEqual([active.id]);
+    });
+
+    test('ids 入参校验：空数组/非数组返回 400，非法元素返回 400', async () => {
+      for (const body of [{}, { ids: [] }, { ids: 'x' }, { ids: null }]) {
+        const res = await withAuth(app.httpRequest().post('/api/dashboards/batch-delete')).send(body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(res.body.message, JSON.stringify(body)).toBe('请选择要删除的记录');
+      }
+      for (const ids of [[0], [-1], [1.5], ['abc'], [null]]) {
+        const res = await withAuth(app.httpRequest().post('/api/dashboards/batch-delete')).send({ ids });
+        expect(res.status, JSON.stringify(ids)).toBe(400);
+        expect(res.body.message, JSON.stringify(ids)).toBe('删除项格式不正确');
+      }
+    });
   });
 });

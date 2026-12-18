@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
   adminSession,
-  apiGet,
+  apiGetList,
   apiPost,
   cleanupTestData,
   fillControl,
@@ -164,7 +164,7 @@ test.describe('看板设计器与看板运行时（Seam B 冒烟）', () => {
     await expect(dashboardRow).toContainText('各状态金额');
 
     // 通过 API 校验保存结果：四类图表、布局（柱状图被拖拽后 x > 0）、数据源配置
-    const savedList = (await apiGet(request, token, '/api/dashboards')) as Array<{
+    const savedList = await apiGetList<{
       id: number;
       name: string;
       charts: Array<{
@@ -177,7 +177,7 @@ test.describe('看板设计器与看板运行时（Seam B 冒烟）', () => {
         metric: { agg: string; field: string | null };
         filters: Array<{ field: string; operator: string; value: unknown }>;
       }>;
-    }>;
+    }>(request, token, '/api/dashboards');
     const saved = savedList.find((item) => item.name === 'E2E 销售看板')!;
     expect(saved.charts.map((chart) => chart.type)).toEqual(['metric', 'bar', 'line', 'pie']);
     const savedMetric = saved.charts.find((chart) => chart.type === 'metric')!;
@@ -358,11 +358,11 @@ test.describe('看板设计器与看板运行时（Seam B 冒烟）', () => {
     await expect(dashboardRow).toHaveCount(1);
 
     // 服务端已保存调整后的网格宽高（指标卡默认 w=4, h=3）
-    const savedList = (await apiGet(request, token, '/api/dashboards')) as Array<{
+    const savedList = await apiGetList<{
       id: number;
       name: string;
       charts: Array<{ id: string; layout: { x: number; y: number; w: number; h: number } }>;
-    }>;
+    }>(request, token, '/api/dashboards');
     const saved = savedList.find((item) => item.name === 'E2E 尺寸看板')!;
     const savedLayout = saved.charts[0].layout;
     expect(savedLayout.w).toBeGreaterThan(4);

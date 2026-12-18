@@ -444,7 +444,9 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
 
       const record2 = await fx.createRecord(form.id, { reason: '停用', days: 1 });
       const submit2 = await fx.submit(form.id, record2.id, {
-        flowId: (await fx.get('/api/flows')).body.data.find((f: { name: string }) => f.name === '停用抄送').id,
+        flowId: (
+          (await fx.get('/api/flows?pageSize=100')).body.data as { list: Array<{ id: number; name: string }> }
+        ).list.find((f) => f.name === '停用抄送')!.id,
       });
       expect(submit2.status).toBe(200);
       const second = submit2.body.data.instance as FlowInstanceBody;
@@ -580,9 +582,9 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
       const role = await fx.createRole('抄送组');
       const roleUser = await fx.createUserWithAccess('cc-order-role', { menuCodes: ['flow-center'] });
       // 将 flow-center 权限角色与抄送角色同时授予：新建角色并替换用户角色
-      const centerMenuId = ((await fx.get('/api/menus')).body.data as Array<{ id: number; code: string | null }>).find(
-        (menu) => menu.code === 'flow-center',
-      )!.id;
+      const centerMenuId = (
+        (await fx.get('/api/menus?pageSize=100')).body.data as { list: Array<{ id: number; code: string | null }> }
+      ).list.find((menu) => menu.code === 'flow-center')!.id;
       const combined = await fx.createRole('抄送组+流程中心', { menuIds: [centerMenuId] });
       // roleUser 同时拥有抄送角色与流程中心权限（重新授予两角色）
       const userUpdate = await fx.put(`/api/users/${roleUser.id}`, { roleIds: [role.id, combined.id] });
@@ -607,11 +609,14 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
       expect(roleList.body.data.list[0]).toMatchObject({ instanceId: instance.id, nodeName: '抄送' });
 
       // 第二次流程：直接抄送 direct 与 roleUser；roleUser 的列表按时间倒序（新记录在前）
-      await fx.put(`/api/flows/${(await fx.get('/api/flows')).body.data[0].id}`, {
-        name: '角色抄送列表',
-        formId: form.id,
-        definition: approvalThenCcDefinition(approver.id, { type: 'user', userIds: [direct.id, roleUser.id] }),
-      });
+      await fx.put(
+        `/api/flows/${((await fx.get('/api/flows?pageSize=100')).body.data as { list: Array<{ id: number }> }).list[0].id}`,
+        {
+          name: '角色抄送列表',
+          formId: form.id,
+          definition: approvalThenCcDefinition(approver.id, { type: 'user', userIds: [direct.id, roleUser.id] }),
+        },
+      );
       const record2 = await fx.createRecord(form.id, { reason: '事假', days: 1 });
       const submitted2 = await fx.submit(form.id, record2.id);
       const instance2 = submitted2.body.data.instance as FlowInstanceBody;

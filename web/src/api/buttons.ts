@@ -1,7 +1,7 @@
 import { request } from './http';
-import type { ButtonItem, MenuItem } from '@/types/api';
+import type { ButtonItem, ListPage, ListQuery, MenuItem } from '@/types/api';
 
-export interface ButtonQuery {
+export interface ButtonQuery extends ListQuery {
   menuId?: number;
 }
 
@@ -11,12 +11,21 @@ export interface ButtonPayload {
   code: string;
 }
 
-/** 按钮列表（按所属菜单筛选可选） */
-export function fetchButtons(query: ButtonQuery = {}): Promise<ButtonItem[]> {
-  return request<ButtonItem[]>({
+/** 按钮管理列表（统一分页形状）；可按所属菜单 menuId 筛选，keyword 按名称/权限码/所属菜单名称搜索 */
+export function fetchButtons(query: ButtonQuery = {}): Promise<ListPage<ButtonItem>> {
+  return request<ListPage<ButtonItem>>({
     url: '/buttons',
     method: 'GET',
-    params: query.menuId === undefined ? undefined : { menuId: query.menuId },
+    params: query,
+  });
+}
+
+/** 批量删除按钮（整批原子：任一不可删则整批失败并返回具体原因） */
+export function batchDeleteButtons(ids: number[]): Promise<null> {
+  return request<null>({
+    url: '/buttons/batch-delete',
+    method: 'POST',
+    data: { ids },
   });
 }
 

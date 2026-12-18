@@ -116,9 +116,9 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
   }
 
   async function listButtons(menuId: number): Promise<ButtonItemBody[]> {
-    const res = await withAuth(app.httpRequest().get(`/api/buttons?menuId=${menuId}`));
+    const res = await withAuth(app.httpRequest().get(`/api/buttons?menuId=${menuId}&pageSize=100`));
     expect(res.status).toBe(200);
-    return res.body.data as ButtonItemBody[];
+    return (res.body.data as { list: ButtonItemBody[] }).list;
   }
 
   async function createRole(name: string, payload: Record<string, unknown> = {}): Promise<RoleItemBody> {
@@ -211,8 +211,8 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     expect((await listButtons(menu.id)).length).toBe(3);
 
     // 菜单列表显示目标名称；菜单选项包含视图候选项（表单 + 视图）
-    const listRes = await withAuth(app.httpRequest().get('/api/menus'));
-    const listed = (listRes.body.data as MenuItemBody[]).find((item) => item.id === menu.id);
+    const listRes = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'));
+    const listed = (listRes.body.data as { list: MenuItemBody[] }).list.find((item) => item.id === menu.id);
     expect(listed?.targetName).toBe('订单列表');
     const optionsRes = await withAuth(app.httpRequest().get('/api/menus/options'));
     expect(optionsRes.status).toBe(200);

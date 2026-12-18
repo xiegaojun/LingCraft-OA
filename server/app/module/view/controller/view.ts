@@ -10,6 +10,7 @@ import {
   type Context,
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { parseFormIdFilter, parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { ViewService, type ViewDataPage, type ViewFormOption, type ViewItem } from '../service/ViewService.ts';
 
@@ -26,14 +27,23 @@ export class ViewController {
   @Inject()
   private readonly permissionService: PermissionService;
 
-  /** 视图定义列表；`?keyword=` 按名称搜索 */
+  /**
+   * 视图设计列表（统一分页形状 `{ list, total, page, pageSize }`）：
+   * `?page=&pageSize=&keyword=&formId=`，keyword 按名称搜索，formId 按绑定目标表单（数据源）筛选；
+   * 未传分页参数按默认分页返回。
+   */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(
+    @HTTPQuery({ name: 'page' }) page: string | undefined,
+    @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPQuery({ name: 'formId' }) formId: string | undefined,
     @HTTPContext() ctx: Context,
-  ): Promise<ApiEnvelope<ViewItem[]>> {
+  ): Promise<ApiEnvelope<ListPage<ViewItem>>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'view-design');
-    return success(await this.viewService.listViews(keyword));
+    return success(
+      await this.viewService.listViews(parseListQuery({ page, pageSize, keyword }), parseFormIdFilter(formId)),
+    );
   }
 
   /** 视图设计器候选项：未删除表单及其字段元数据（配置列/搜索项用） */
@@ -83,6 +93,14 @@ export class ViewController {
   ): Promise<ApiEnvelope<ViewItem>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'view-design');
     return success(await this.viewService.updateView(id, body));
+  }
+
+  /** 批量删除视图（整批原子：任一不可删则整批失败并返回具体原因；软删） */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
+  async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'view-design');
+    await this.viewService.batchDeleteViews(body);
+    return success(null);
   }
 
   /** 删除视图（软删） */

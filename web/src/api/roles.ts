@@ -1,5 +1,5 @@
 import { request } from './http';
-import type { RoleGrantOptions, RoleItem } from '@/types/api';
+import type { ListPage, ListQuery, RoleGrantOptions, RoleItem } from '@/types/api';
 
 export interface RolePayload {
   name: string;
@@ -8,11 +8,21 @@ export interface RolePayload {
   buttonIds?: number[];
 }
 
-/** 角色列表（含菜单/按钮权限集合与被引用用户数） */
-export function fetchRoles(): Promise<RoleItem[]> {
-  return request<RoleItem[]>({
+/** 角色管理列表（统一分页形状，含菜单/按钮权限集合与被引用用户数）；keyword 按角色名称/备注搜索 */
+export function fetchRoles(query: ListQuery = {}): Promise<ListPage<RoleItem>> {
+  return request<ListPage<RoleItem>>({
     url: '/roles',
     method: 'GET',
+    params: query,
+  });
+}
+
+/** 批量删除角色（整批原子：任一不可删则整批失败并返回具体原因；被用户引用的角色不可删除） */
+export function batchDeleteRoles(ids: number[]): Promise<null> {
+  return request<null>({
+    url: '/roles/batch-delete',
+    method: 'POST',
+    data: { ids },
   });
 }
 

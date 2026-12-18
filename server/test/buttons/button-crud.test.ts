@@ -17,6 +17,13 @@ interface ButtonItemBody {
   isDefault: boolean;
 }
 
+interface ButtonListBody {
+  list: ButtonItemBody[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 describe('按钮管理：按钮 CRUD、权限码唯一性与删除菜单级联（Seam A）', () => {
   let app: MockApplication;
   let adminToken: string;
@@ -55,12 +62,20 @@ describe('按钮管理：按钮 CRUD、权限码唯一性与删除菜单级联�
     return withAuth(app.httpRequest().post('/api/buttons')).send(payload);
   }
 
-  async function listButtons(menuId?: number): Promise<ButtonItemBody[]> {
-    const url = menuId === undefined ? '/api/buttons' : `/api/buttons?menuId=${menuId}`;
-    const res = await withAuth(app.httpRequest().get(url));
+  async function listButtonsPage(query = '?pageSize=100'): Promise<ButtonListBody> {
+    const res = await withAuth(app.httpRequest().get(`/api/buttons${query}`));
     expect(res.status).toBe(200);
     expect(res.body.code).toBe(0);
-    return res.body.data as ButtonItemBody[];
+    return res.body.data as ButtonListBody;
+  }
+
+  async function listButtons(menuId?: number): Promise<ButtonItemBody[]> {
+    const query = menuId === undefined ? '?pageSize=100' : `?pageSize=100&menuId=${menuId}`;
+    return (await listButtonsPage(query)).list;
+  }
+
+  async function batchDeleteButtons(ids: unknown) {
+    return withAuth(app.httpRequest().post('/api/buttons/batch-delete')).send({ ids });
   }
 
   async function updateButton(id: number, payload: Record<string, unknown>) {
@@ -267,5 +282,170 @@ describe('按钮管理：按钮 CRUD、权限码唯一性与删除菜单级联�
 
     const remove = await app.httpRequest().delete('/api/buttons/1');
     expect(remove.status).toBe(401);
+
+    const batch = await app
+      .httpRequest()
+      .post('/api/buttons/batch-delete')
+      .send({ ids: [1] });
+    expect(batch.status).toBe(401);
+  });
+
+  describe('按钮列表分页搜索与批量删除', () => {
+    test('未传分页参数按默认分页返回 { list, total, page, pageSize }；page/pageSize 切片并与 menuId 筛选组合', async () => {
+      const empty = await listButtonsPage('');
+      expect(empty).toEqual({ list: [], total: 0, page: 1, pageSize: 20 });
+
+      const orderMenu = await createMenu('订单管理');
+      const stockMenu = await createMenu('库存管理');
+      for (let index = 1; index <= 11; index += 1) {
+        const res = await createButton({
+          menuId: orderMenu.id,
+          name: `批量按钮${String(index).padStart(2, '0')}`,
+          code: `order:bulk${String(index).padStart(2, '0')}`,
+        });
+        expect(res.status).toBe(200);
+      }
+      await createButton({ menuId: stockMenu.id, name: '库存打印', code: 'stock:print' });
+
+      const all = await listButtonsPage('?pageSize=100');
+      expect(all.total).toBe(12);
+      const first = await listButtonsPage('?page=1&pageSize=10');
+      expect(first).toMatchObject({ total: 12, page: 1, pageSize: 10 });
+      expect(first.list.map((button) => button.id)).toEqual(all.list.slice(0, 10).map((button) => button.id));
+      const second = await listButtonsPage('?page=2&pageSize=10');
+      expect(second).toMatchObject({ total: 12, page: 2, pageSize: 10 });
+      expect(second.list.map((button) => button.code)).toEqual(['order:bulk11', 'stock:print']);
+
+      const byMenu = await listButtonsPage(`?menuId=${stockMenu.id}&page=1&pageSize=10`);
+      expect(byMenu).toMatchObject({ total: 1, page: 1, pageSize: 10 });
+      expect(byMenu.list.map((button) => button.code)).toEqual(['stock:print']);
+
+      const beyond = await listButtonsPage('?page=5&pageSize=10');
+      expect(beyond).toMatchObject({ total: 12, page: 5, pageSize: 10, list: [] });
+
+      for (const size of [10, 20, 50, 100]) {
+        expect((await listButtonsPage(`?pageSize=${size}`)).pageSize).toBe(size);
+      }
+    });
+
+    test('关键字搜索：按按钮名称/权限码/所属菜单名称模糊匹配（忽略大小写与首尾空白），与 menuId 组合', async () => {
+      const orderMenu = await createMenu('订单管理');
+      const stockMenu = await createMenu('库存管理');
+      await createButton({ menuId: orderMenu.id, name: '导出', code: 'order:export' });
+      await createButton({ menuId: stockMenu.id, name: '打印', code: 'stock:print' });
+
+      expect((await listButtonsPage(`?keyword=${encodeURIComponent(' 导出 ')}`)).list.map((b) => b.code)).toEqual([
+        'order:export',
+      ]);
+      expect((await listButtonsPage('?keyword=EXPORT')).list.map((b) => b.code)).toEqual(['order:export']);
+      expect((await listButtonsPage(`?keyword=${encodeURIComponent('库存')}`)).list.map((b) => b.code)).toEqual([
+        'stock:print',
+      ]);
+      const none = await listButtonsPage(`?keyword=${encodeURIComponent('不存在')}`);
+      expect(none).toMatchObject({ total: 0, list: [] });
+
+      const combined = await listButtonsPage(`?keyword=${encodeURIComponent('导出')}&menuId=${stockMenu.id}`);
+      expect(combined).toMatchObject({ total: 0, list: [] });
+      const combinedMatch = await listButtonsPage(`?keyword=${encodeURIComponent('库存')}&menuId=${stockMenu.id}`);
+      expect(combinedMatch.total).toBe(1);
+      expect(combinedMatch.list[0]).toMatchObject({ code: 'stock:print' });
+    });
+
+    test('分页参数非法返回 400 明确提示', async () => {
+      for (const query of ['?pageSize=15', '?pageSize=0', '?pageSize=abc']) {
+        const res = await withAuth(app.httpRequest().get(`/api/buttons${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body).toEqual({ code: 400, message: '每页条数只能是 10/20/50/100', data: null });
+      }
+      for (const query of ['?page=0', '?page=-1', '?page=abc']) {
+        const res = await withAuth(app.httpRequest().get(`/api/buttons${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body).toEqual({ code: 400, message: '页码参数不正确', data: null });
+      }
+    });
+
+    test('批量删除按钮成功：整批删除并清理角色授权关系', async () => {
+      const menu = await createMenu('订单管理');
+      const first = (await createButton({ menuId: menu.id, name: '导出', code: 'order:export' })).body
+        .data as ButtonItemBody;
+      const second = (await createButton({ menuId: menu.id, name: '打印', code: 'order:print' })).body
+        .data as ButtonItemBody;
+      const role = await withAuth(app.httpRequest().post('/api/roles')).send({
+        name: '按钮角色',
+        buttonIds: [first.id],
+      });
+      expect(role.status).toBe(200);
+
+      const res = await batchDeleteButtons([first.id, second.id]);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ code: 0, message: 'ok', data: null });
+      expect(await listButtons()).toEqual([]);
+
+      const roleDetail = await withAuth(app.httpRequest().get(`/api/roles/${role.body.data.id}`));
+      expect(roleDetail.status).toBe(200);
+      expect((roleDetail.body.data as { buttonIds: number[] }).buttonIds).toEqual([]);
+      await withAuth(app.httpRequest().delete(`/api/roles/${role.body.data.id}`));
+    });
+
+    test('内置（默认）按钮不可删除：单个删除与批量删除均整批拒绝并返回具体原因', async () => {
+      const formRes = await withAuth(app.httpRequest().post('/api/forms')).send({
+        name: '报销单',
+        fields: [{ name: 'reason', label: '事由', type: 'input' }],
+      });
+      expect(formRes.status).toBe(200);
+      const formId = formRes.body.data.id as number;
+      const formMenu = await withAuth(app.httpRequest().post('/api/menus')).send({
+        name: '报销申请',
+        icon: '📝',
+        sort: 500,
+        contentType: 'form',
+        target: formId,
+      });
+      expect(formMenu.status).toBe(200);
+      const defaultButton = (await listButtons(formMenu.body.data.id as number))[0];
+      expect(defaultButton).toMatchObject({ isDefault: true, code: `menu:${formMenu.body.data.id}:submit` });
+
+      const single = await deleteButton(defaultButton.id);
+      expect(single.status).toBe(400);
+      expect(single.body).toEqual({ code: 400, message: '内置按钮「提交审批」不可删除', data: null });
+
+      const orderMenu = await createMenu('订单管理');
+      const custom = (await createButton({ menuId: orderMenu.id, name: '导出', code: 'order:export' })).body
+        .data as ButtonItemBody;
+      const batch = await batchDeleteButtons([custom.id, defaultButton.id]);
+      expect(batch.status).toBe(400);
+      expect(batch.body).toEqual({ code: 400, message: '内置按钮「提交审批」不可删除', data: null });
+
+      // 整批原子：自定义按钮未被删除
+      expect((await listButtons()).map((button) => button.id)).toEqual([defaultButton.id, custom.id]);
+
+      // 内置按钮默认按钮仍可编辑（如改名称），不影响删除保护
+      const update = await updateButton(defaultButton.id, { name: '提交审批（改）' });
+      expect(update.status).toBe(200);
+    });
+
+    test('整批原子：包含不存在的按钮时整批失败并指出缺失 ID，其他按钮不被删除', async () => {
+      const menu = await createMenu('订单管理');
+      const custom = (await createButton({ menuId: menu.id, name: '导出', code: 'order:export' })).body
+        .data as ButtonItemBody;
+
+      const res = await batchDeleteButtons([custom.id, 999999]);
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ code: 404, message: '按钮不存在（ID：999999）', data: null });
+      expect((await listButtons()).map((button) => button.id)).toEqual([custom.id]);
+    });
+
+    test('ids 入参校验：空数组/非数组返回 400，非法元素返回 400', async () => {
+      for (const body of [{}, { ids: [] }, { ids: 'x' }, { ids: null }]) {
+        const res = await withAuth(app.httpRequest().post('/api/buttons/batch-delete')).send(body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(res.body.message, JSON.stringify(body)).toBe('请选择要删除的记录');
+      }
+      for (const ids of [[0], [-1], [1.5], ['abc'], [null]]) {
+        const res = await withAuth(app.httpRequest().post('/api/buttons/batch-delete')).send({ ids });
+        expect(res.status, JSON.stringify(ids)).toBe(400);
+        expect(res.body.message, JSON.stringify(ids)).toBe('删除项格式不正确');
+      }
+    });
   });
 });

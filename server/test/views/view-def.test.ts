@@ -31,6 +31,13 @@ interface ViewItemBody {
   updatedAt: string | null;
 }
 
+interface ViewListBody {
+  list: ViewItemBody[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 interface FormItemBody {
   id: number;
   name: string;
@@ -126,10 +133,18 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
     return withAuth(app.httpRequest().post('/api/views'), token).send(payload);
   }
 
-  async function listViews(token = adminToken): Promise<ViewItemBody[]> {
-    const res = await withAuth(app.httpRequest().get('/api/views'), token);
+  async function listViewsPage(query = '?pageSize=100', token = adminToken): Promise<ViewListBody> {
+    const res = await withAuth(app.httpRequest().get(`/api/views${query}`), token);
     expect(res.status).toBe(200);
-    return res.body.data as ViewItemBody[];
+    return res.body.data as ViewListBody;
+  }
+
+  async function listViews(token = adminToken): Promise<ViewItemBody[]> {
+    return (await listViewsPage('?pageSize=100', token)).list;
+  }
+
+  async function batchDeleteViews(ids: unknown) {
+    return withAuth(app.httpRequest().post('/api/views/batch-delete')).send({ ids });
   }
 
   async function createRole(name: string, payload: Record<string, unknown> = {}): Promise<RoleItemBody> {
@@ -149,9 +164,11 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
   }
 
   async function menuIdByCode(code: string): Promise<number> {
-    const res = await withAuth(app.httpRequest().get('/api/menus'));
+    const res = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'));
     expect(res.status).toBe(200);
-    const menu = (res.body.data as Array<{ id: number; code: string | null }>).find((item) => item.code === code);
+    const menu = (res.body.data as { list: Array<{ id: number; code: string | null }> }).list.find(
+      (item) => item.code === code,
+    );
     expect(menu, `builtin menu ${code}`).toBeTruthy();
     return menu!.id;
   }
@@ -326,7 +343,7 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
 
     const searchRes = await withAuth(app.httpRequest().get('/api/views?keyword=客户'));
     expect(searchRes.status).toBe(200);
-    expect((searchRes.body.data as ViewItemBody[]).map((view) => view.name)).toEqual(['客户列表']);
+    expect((searchRes.body.data as ViewListBody).list.map((view) => view.name)).toEqual(['客户列表']);
 
     // 更新：名称/分页/列/搜索项
     const updateRes = await withAuth(app.httpRequest().put(`/api/views/${first.id}`)).send({
@@ -395,6 +412,7 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
       { method: 'post', url: '/api/views', body: { name: 'x', formId: form.id } },
       { method: 'put', url: `/api/views/${view.id}`, body: { name: 'x' } },
       { method: 'delete', url: `/api/views/${view.id}` },
+      { method: 'post', url: '/api/views/batch-delete', body: { ids: [view.id] } },
     ];
     for (const check of deniedChecks) {
       const res = await withAuth(app.httpRequest()[check.method](check.url), nobodyToken).send(check.body ?? {});
@@ -454,5 +472,115 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
       const denied = await withAuth(app.httpRequest().get(url), designerToken);
       expect(denied.status, url).toBe(403);
     }
+  });
+
+  describe('视图列表分页搜索、数据源筛选与批量删除', () => {
+    test('未传分页参数按默认分页返回 { list, total, page, pageSize }；page/pageSize 切片', async () => {
+      expect(await listViewsPage('')).toEqual({ list: [], total: 0, page: 1, pageSize: 20 });
+
+      const form = await createForm();
+      for (let index = 1; index <= 11; index += 1) {
+        const res = await createView({ name: `批量视图${String(index).padStart(2, '0')}`, formId: form.id });
+        expect(res.status).toBe(200);
+      }
+      const all = await listViewsPage();
+      expect(all.total).toBe(11);
+      const first = await listViewsPage('?page=1&pageSize=10');
+      expect(first).toMatchObject({ total: 11, page: 1, pageSize: 10 });
+      expect(first.list.map((view) => view.id)).toEqual(all.list.slice(0, 10).map((view) => view.id));
+      const second = await listViewsPage('?page=2&pageSize=10');
+      expect(second).toMatchObject({ total: 11, page: 2, pageSize: 10 });
+      expect(second.list.map((view) => view.name)).toEqual(['批量视图11']);
+      expect(await listViewsPage('?page=5&pageSize=10')).toMatchObject({ total: 11, page: 5, pageSize: 10, list: [] });
+      for (const size of [10, 20, 50, 100]) {
+        expect((await listViewsPage(`?pageSize=${size}`)).pageSize).toBe(size);
+      }
+    });
+
+    test('数据源筛选（formId）与名称搜索、重置语义、分页组合；api 数据源视图不匹配任何表单筛选', async () => {
+      const formA = await createForm('订单表单');
+      const formB = await createForm('客户表单');
+      const viewsA: ViewItemBody[] = [];
+      for (let index = 1; index <= 11; index += 1) {
+        const res = await createView({ name: `订单视图${String(index).padStart(2, '0')}`, formId: formA.id });
+        expect(res.status).toBe(200);
+        viewsA.push(res.body.data as ViewItemBody);
+      }
+      const viewB1 = (await createView({ name: '客户列表', formId: formB.id })).body.data as ViewItemBody;
+      const viewB2 = (await createView({ name: '客户导出', formId: formB.id })).body.data as ViewItemBody;
+
+      // 仅按数据源筛选
+      const filteredB = await listViewsPage(`?formId=${formB.id}`);
+      expect(filteredB.total).toBe(2);
+      expect(filteredB.list.map((view) => view.id)).toEqual([viewB1.id, viewB2.id]);
+
+      // 数据源 + 名称关键字组合
+      const combined = await listViewsPage(`?formId=${formB.id}&keyword=${encodeURIComponent('导出')}`);
+      expect(combined.total).toBe(1);
+      expect(combined.list.map((view) => view.id)).toEqual([viewB2.id]);
+
+      // 数据源 + 分页组合
+      const pagedA = await listViewsPage(`?formId=${formA.id}&page=2&pageSize=10`);
+      expect(pagedA).toMatchObject({ total: 11, page: 2, pageSize: 10 });
+      expect(pagedA.list.map((view) => view.id)).toEqual([viewsA[10].id]);
+
+      // 不存在的表单 id 返回空列表
+      expect(await listViewsPage('?formId=999999')).toMatchObject({ total: 0, list: [] });
+
+      // 非法数据源参数与分页参数
+      for (const query of ['?formId=abc', '?formId=0', '?formId=-1']) {
+        const res = await withAuth(app.httpRequest().get(`/api/views${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body).toEqual({ code: 400, message: '数据源表单参数不正确', data: null });
+      }
+      for (const query of ['?pageSize=15', '?pageSize=0', '?page=0', '?page=abc']) {
+        const res = await withAuth(app.httpRequest().get(`/api/views${query}`));
+        expect(res.status, query).toBe(400);
+      }
+    });
+
+    test('批量删除视图：整批软删，返回 data: null；列表与详情不再可见', async () => {
+      const form = await createForm();
+      const first = (await createView({ name: '待删视图一', formId: form.id })).body.data as ViewItemBody;
+      const second = (await createView({ name: '待删视图二', formId: form.id })).body.data as ViewItemBody;
+
+      const res = await batchDeleteViews([first.id, second.id]);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ code: 0, message: 'ok', data: null });
+
+      expect(await listViews()).toEqual([]);
+      expect((await withAuth(app.httpRequest().get(`/api/views/${first.id}`))).status).toBe(404);
+      expect((await withAuth(app.httpRequest().get(`/api/views/${second.id}`))).status).toBe(404);
+    });
+
+    test('整批原子：包含不存在或已软删的视图时整批失败并指出具体 ID，其他视图不被删除', async () => {
+      const form = await createForm();
+      const active = (await createView({ name: '保留视图', formId: form.id })).body.data as ViewItemBody;
+      const removed = (await createView({ name: '已删视图', formId: form.id })).body.data as ViewItemBody;
+      expect((await withAuth(app.httpRequest().delete(`/api/views/${removed.id}`))).status).toBe(200);
+
+      const missing = await batchDeleteViews([active.id, 999999]);
+      expect(missing.status).toBe(404);
+      expect(missing.body).toEqual({ code: 404, message: '视图不存在（ID：999999）', data: null });
+
+      const deleted = await batchDeleteViews([active.id, removed.id]);
+      expect(deleted.status).toBe(404);
+      expect(deleted.body).toEqual({ code: 404, message: `视图不存在（ID：${removed.id}）`, data: null });
+
+      expect((await listViews()).map((view) => view.id)).toEqual([active.id]);
+    });
+
+    test('ids 入参校验：空数组/非数组返回 400，非法元素返回 400', async () => {
+      for (const body of [{}, { ids: [] }, { ids: 'x' }, { ids: null }]) {
+        const res = await withAuth(app.httpRequest().post('/api/views/batch-delete')).send(body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(res.body.message, JSON.stringify(body)).toBe('请选择要删除的记录');
+      }
+      for (const ids of [[0], [-1], [1.5], ['abc'], [null]]) {
+        const res = await withAuth(app.httpRequest().post('/api/views/batch-delete')).send({ ids });
+        expect(res.status, JSON.stringify(ids)).toBe(400);
+        expect(res.body.message, JSON.stringify(ids)).toBe('删除项格式不正确');
+      }
+    });
   });
 });

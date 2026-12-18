@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import {
   adminSession,
   apiGet,
+  apiGetList,
   apiPost,
   cleanupTestData,
   fillControl,
@@ -158,7 +159,7 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
       }>;
       searchItems: Array<{ field: string; operator: string; control: string }>;
     }
-    const views = (await apiGet(request, token, '/api/views')) as ViewBody[];
+    const views = await apiGetList<ViewBody>(request, token, '/api/views');
     const savedView = views.find((view) => view.name === 'E2E 订单视图');
     expect(savedView).toBeTruthy();
     expect(savedView!.formId).toBe(orderForm.id);
@@ -227,18 +228,18 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
       target: string | null;
       targetName: string | null;
     }
-    const menus = (await apiGet(request, token, '/api/menus')) as MenuBody[];
+    const menus = await apiGetList<MenuBody>(request, token, '/api/menus');
     const viewMenu = menus.find((menu) => menu.name === '订单台账');
     expect(viewMenu).toMatchObject({
       contentType: 'view',
       target: String(savedView!.id),
       targetName: 'E2E 订单视图（改）',
     });
-    const buttons = (await apiGet(request, token, `/api/buttons?menuId=${viewMenu!.id}`)) as Array<{
+    const buttons = await apiGetList<{
       name: string;
       code: string;
       isDefault: boolean;
-    }>;
+    }>(request, token, `/api/buttons?menuId=${viewMenu!.id}`);
     expect(buttons.map((button) => [button.code, button.name, button.isDefault])).toEqual([
       [`menu:${viewMenu!.id}:add`, '新增', true],
       [`menu:${viewMenu!.id}:edit`, '编辑', true],
@@ -408,10 +409,10 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
       contentType: 'view',
       target: String(view.id),
     })) as { id: number };
-    const buttons = (await apiGet(request, token, `/api/buttons?menuId=${menu.id}`)) as Array<{
+    const buttons = await apiGetList<{
       id: number;
       code: string;
-    }>;
+    }>(request, token, `/api/buttons?menuId=${menu.id}`);
     const addButton = buttons.find((button) => button.code === `menu:${menu.id}:add`)!;
     const editButton = buttons.find((button) => button.code === `menu:${menu.id}:edit`)!;
 

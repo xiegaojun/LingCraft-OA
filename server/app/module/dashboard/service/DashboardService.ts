@@ -1,6 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { readJsonArray } from '../../../lib/json.ts';
+import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery, type RawQueryResult } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { normalizeRecordFilters } from '../../form/lib/record-query.ts';
@@ -94,14 +95,18 @@ export class DashboardService {
   @Inject()
   private readonly formService: FormService;
 
-  /** 看板定义列表（排除已软删），可按名称模糊搜索，按 id 升序 */
-  async listDashboards(keywordRaw?: unknown): Promise<DashboardItem[]> {
-    const keyword = typeof keywordRaw === 'string' ? keywordRaw.trim().toLowerCase() : '';
+  /**
+   * 看板设计列表（统一分页形状，排除已软删，按 id 升序）：
+   * `keyword` 按看板名称模糊搜索（忽略大小写与首尾空白）；未传分页参数按默认分页返回。
+   */
+  async listDashboards(query: ListQuery): Promise<ListPage<DashboardItem>> {
+    const keyword = query.keyword.toLowerCase();
     const dashboards = await this.DashboardDef.find().order('id', 'asc');
-    return dashboards
+    const filtered = dashboards
       .filter((dashboard) => !dashboard.isDeleted)
       .filter((dashboard) => !keyword || dashboard.name.toLowerCase().includes(keyword))
       .map((dashboard) => this.toDashboardItem(dashboard));
+    return paginate(filtered, query);
   }
 
   /** 看板定义详情（已软删视为不存在） */
@@ -152,9 +157,28 @@ export class DashboardService {
     await this.DashboardDef.update({ id: dashboard.id }, { isDeleted: true });
   }
 
+  /**
+   * 批量删除看板（整批原子软删）：先校验全部 id 存在且未软删，
+   * 任一不可删则整批失败并返回具体原因（404「看板不存在（ID：x）」），校验通过后再逐个软删。
+   */
+  async batchDeleteDashboards(input: unknown): Promise<void> {
+    const ids = parseBatchDeleteIds(input);
+    const dashboards: DashboardDef[] = [];
+    for (const id of ids) {
+      const dashboard = await this.DashboardDef.findOne({ id });
+      if (!dashboard || dashboard.isDeleted) {
+        throw new ApiError(404, `看板不存在（ID：${id}）`);
+      }
+      dashboards.push(dashboard);
+    }
+    for (const dashboard of dashboards) {
+      await this.DashboardDef.update({ id: dashboard.id }, { isDeleted: true });
+    }
+  }
+
   /** 看板设计器候选项：未删除表单及其字段元数据 */
   async listFormOptions(): Promise<DashboardFormOption[]> {
-    const forms = await this.formService.listForms();
+    const forms = await this.formService.listAllForms();
     return forms.map((form) => ({ id: form.id, name: form.name, fields: form.fields }));
   }
 

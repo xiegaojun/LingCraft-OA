@@ -5,10 +5,12 @@ import {
   HTTPMethod,
   HTTPMethodEnum,
   HTTPParam,
+  HTTPQuery,
   Inject,
   type Context,
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import { ButtonService, type ButtonItem } from '../../button/service/ButtonService.ts';
 import { MenuService, type MenuItem } from '../../menu/service/MenuService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
@@ -38,18 +40,26 @@ export class RoleController {
   @Inject()
   private readonly buttonService: ButtonService;
 
-  /** 角色列表（含菜单/按钮权限集合与被引用用户数） */
+  /**
+   * 角色管理列表（统一分页形状，含菜单/按钮权限集合与被引用用户数）：
+   * `?page=&pageSize=&keyword=`，keyword 按角色名称/备注搜索；未传分页参数按默认分页返回。
+   */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
-  async list(@HTTPContext() ctx: Context): Promise<ApiEnvelope<RoleItem[]>> {
+  async list(
+    @HTTPQuery({ name: 'page' }) page: string | undefined,
+    @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
+    @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<ListPage<RoleItem>>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
-    return success(await this.roleService.listRoles());
+    return success(await this.roleService.listRoles(parseListQuery({ page, pageSize, keyword })));
   }
 
   /** 角色授权候选项：全部菜单与全部按钮（静态路径优先于 /:id 匹配） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/grant-options' })
   async grantOptions(@HTTPContext() ctx: Context): Promise<ApiEnvelope<RoleGrantOptions>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
-    const [menus, buttons] = await Promise.all([this.menuService.listAllMenus(), this.buttonService.listButtons()]);
+    const [menus, buttons] = await Promise.all([this.menuService.listAllMenus(), this.buttonService.listAllButtons()]);
     return success({ menus, buttons });
   }
 
@@ -76,6 +86,14 @@ export class RoleController {
   ): Promise<ApiEnvelope<RoleItem>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
     return success(await this.roleService.updateRole(id, body));
+  }
+
+  /** 批量删除角色（整批原子：任一不可删则整批失败并返回具体原因；被用户引用的角色不可删除） */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
+  async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
+    await this.roleService.batchDeleteRoles(body);
+    return success(null);
   }
 
   /** 删除角色（被用户引用时拒绝；否则清理菜单/按钮授权后删除） */

@@ -24,7 +24,9 @@ describe('审批人类型：角色 / 部门负责人 / 发起人自选（Seam A�
   });
 
   async function builtinMenuId(code: string): Promise<number> {
-    const menus = (await fx.get('/api/menus')).body.data as Array<{ id: number; code: string | null }>;
+    const menus = (
+      (await fx.get('/api/menus?pageSize=100')).body.data as { list: Array<{ id: number; code: string | null }> }
+    ).list;
     const menu = menus.find((item) => item.code === code);
     if (!menu) throw new Error(`builtin menu not found: ${code}`);
     return menu.id;

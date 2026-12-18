@@ -19,11 +19,11 @@ test.describe('个人中心（Seam B 冒烟）', () => {
     expect(adminLogin.ok()).toBeTruthy();
     const adminHeaders = { Authorization: `Bearer ${(await adminLogin.json()).data.token as string}` };
 
-    const menusRes = await request.get('/api/menus', { headers: adminHeaders });
+    const menusRes = await request.get('/api/menus?pageSize=100', { headers: adminHeaders });
     expect(menusRes.ok()).toBeTruthy();
-    const profileMenu = ((await menusRes.json()).data as Array<{ id: number; code: string | null }>).find(
-      (menu) => menu.code === 'profile',
-    );
+    const profileMenu = (
+      (await menusRes.json()).data as { list: Array<{ id: number; code: string | null }> }
+    ).list.find((menu) => menu.code === 'profile');
     expect(profileMenu).toBeTruthy();
 
     const treeRes = await request.get('/api/depts/tree', { headers: adminHeaders });

@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   adminSession,
   apiGet,
+  apiGetList,
   apiPost,
   cleanupTestData,
   fillRight,
@@ -132,12 +133,12 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
       targetFormId?: number;
       serialPrefix?: string;
     }
-    const forms = (await apiGet(request, token, '/api/forms')) as Array<{
+    const forms = await apiGetList<{
       id: number;
       name: string;
       tableName: string;
       fields: SavedField[];
-    }>;
+    }>(request, token, '/api/forms');
     const savedForm = forms.find((form) => form.name === '业务组件测试单');
     expect(savedForm).toBeTruthy();
     expect(savedForm!.tableName).toBe('e2e_biz_form');

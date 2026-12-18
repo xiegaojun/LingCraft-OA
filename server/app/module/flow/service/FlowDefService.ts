@@ -1,5 +1,6 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
@@ -109,15 +110,23 @@ export class FlowDefService {
   @Inject()
   private readonly SysRole: typeof SysRole;
 
-  /** 流程定义列表（排除软删），可按名称模糊搜索，按 id 升序 */
-  async listFlows(keywordRaw?: unknown): Promise<FlowItem[]> {
-    const keyword = typeof keywordRaw === 'string' ? keywordRaw.trim().toLowerCase() : '';
+  /**
+   * 流程设计列表（统一分页形状，排除已软删，按 id 升序）：
+   * `keyword` 按流程名称模糊搜索（忽略大小写与首尾空白）；`formId` 按绑定表单（数据源）筛选
+   * （`formId` 为 null 不筛选）；未传分页参数按默认分页返回。
+   */
+  async listFlows(query: ListQuery, formId: number | null = null): Promise<ListPage<FlowItem>> {
+    const keyword = query.keyword.toLowerCase();
     const flows = await this.FlowDef.find().order('id', 'asc');
     const formNames = await this.loadFormNames();
-    return flows
+    const filtered = flows
       .filter((flow) => !flow.isDeleted)
       .filter((flow) => !keyword || flow.name.toLowerCase().includes(keyword))
-      .map((flow) => this.toFlowItem(flow, formNames));
+      .filter((flow) => formId === null || Number(flow.formId) === formId);
+    return paginate(
+      filtered.map((flow) => this.toFlowItem(flow, formNames)),
+      query,
+    );
   }
 
   /** 流程定义详情（已软删视为不存在） */
@@ -205,6 +214,26 @@ export class FlowDefService {
   async deleteFlow(rawId: unknown): Promise<void> {
     const flow = await this.getActiveFlow(rawId);
     await this.FlowDef.update({ id: flow.id }, { isDeleted: true });
+  }
+
+  /**
+   * 批量删除流程定义（整批原子软删）：先校验全部 id 存在且未软删，
+   * 任一不可删则整批失败并返回具体原因（404「流程不存在（ID：x）」），校验通过后再逐个软删；
+   * 运行中的实例使用发起时的定义快照，不受影响。
+   */
+  async batchDeleteFlows(input: unknown): Promise<void> {
+    const ids = parseBatchDeleteIds(input);
+    const flows: FlowDef[] = [];
+    for (const id of ids) {
+      const flow = await this.FlowDef.findOne({ id });
+      if (!flow || flow.isDeleted) {
+        throw new ApiError(404, `流程不存在（ID：${id}）`);
+      }
+      flows.push(flow);
+    }
+    for (const flow of flows) {
+      await this.FlowDef.update({ id: flow.id }, { isDeleted: true });
+    }
   }
 
   /** 取未软删的流程定义模型 */

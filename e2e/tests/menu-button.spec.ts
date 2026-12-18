@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { cleanupTestData, loginAsAdmin, openWindowByIcon, pickSelectOption } from '../helpers';
+import { adminToken, apiPost, cleanupTestData, loginAsAdmin, openWindowByIcon, pickSelectOption } from '../helpers';
 
 const WEB_PORT = process.env.E2E_WEB_PORT || '4273';
 const WEB_ORIGIN = `http://127.0.0.1:${WEB_PORT}`;
@@ -32,12 +32,24 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
     await expect(rows.first()).toContainText('应用管理');
     await expect(rows.first()).toContainText('内置');
 
-    // 搜索过滤
+    // 搜索过滤（点击搜索按钮生效），重置清空关键字并恢复全部
     await win.getByTestId('menu-search-input').fill('用户');
+    await win.getByTestId('menu-search-btn').click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('用户管理');
-    await win.getByTestId('menu-search-input').fill('');
+    await win.getByTestId('menu-reset-btn').click();
     await expect(rows).toHaveCount(11);
+
+    // 勾选列：内置菜单禁用勾选并提示；批量删除按钮在未勾选时禁用
+    const builtinUserRow = rows.filter({ hasText: '用户管理' });
+    await expect(builtinUserRow.locator('.el-checkbox').first()).toHaveClass(/is-disabled/);
+    await expect(builtinUserRow.locator('.menu-origin-builtin')).toHaveAttribute(
+      'title',
+      '内置菜单不可删除，不可勾选批量删除',
+    );
+    await expect(win.getByTestId('menu-selected-count')).toHaveText('已选 0 项');
+    await expect(win.getByTestId('menu-batch-delete-btn')).toBeDisabled();
+    await expect(win.getByTestId('menu-pagination')).toBeVisible();
 
     // 内置菜单不可删除（删除按钮禁用）
     const userRow = rows.filter({ hasText: '用户管理' });
@@ -191,6 +203,55 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
     await expect(menuRows(deleteWin).filter({ hasText: '外链测试' })).toHaveCount(0);
     await expect(page.getByTestId('desktop-icon-label')).toHaveCount(11);
     await expect(page.locator('.desktop-icon').filter({ hasText: '外链测试' })).toHaveCount(0);
+  });
+
+  test('应用管理：勾选自定义菜单批量删除成功刷新列表并清空勾选；清除勾选可用', async ({ page, request }) => {
+    const token = await adminToken(request);
+    await apiPost(request, token, '/api/menus', {
+      name: '批量外链A',
+      icon: '🔗',
+      sort: 300,
+      contentType: 'external',
+      target: 'https://example.com/batch-a',
+    });
+    await apiPost(request, token, '/api/menus', {
+      name: '批量外链B',
+      icon: '🔗',
+      sort: 310,
+      contentType: 'external',
+      target: 'https://example.com/batch-b',
+    });
+
+    await loginAsAdmin(page);
+    const win = await openAppManageWindow(page);
+    const rows = menuRows(win);
+    await expect(rows).toHaveCount(13);
+
+    const rowA = rows.filter({ hasText: '批量外链A' });
+    const rowB = rows.filter({ hasText: '批量外链B' });
+    await expect(rowA.locator('.el-checkbox').first()).not.toHaveClass(/is-disabled/);
+
+    // 勾选/清除勾选
+    await rowA.locator('.el-checkbox').first().click();
+    await rowB.locator('.el-checkbox').first().click();
+    await expect(win.getByTestId('menu-selected-count')).toHaveText('已选 2 项');
+    await expect(win.getByTestId('menu-batch-delete-btn')).toBeEnabled();
+    await win.getByTestId('menu-clear-selection-btn').click();
+    await expect(win.getByTestId('menu-selected-count')).toHaveText('已选 0 项');
+    await expect(win.getByTestId('menu-batch-delete-btn')).toBeDisabled();
+
+    // 重新勾选并批量删除
+    await rowA.locator('.el-checkbox').first().click();
+    await rowB.locator('.el-checkbox').first().click();
+    await win.getByTestId('menu-batch-delete-btn').click();
+    await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
+    await expect(rows).toHaveCount(11);
+    await expect(rows.filter({ hasText: '批量外链A' })).toHaveCount(0);
+    await expect(win.getByTestId('menu-selected-count')).toHaveText('已选 0 项');
+    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(11);
+
+    await win.getByTestId('window-close').click();
+    await expect(page.getByTestId('window')).toHaveCount(0);
   });
 
   test('按钮管理：列表、按菜单筛选、新增/编辑/删除与权限码唯一校验', async ({ page }) => {

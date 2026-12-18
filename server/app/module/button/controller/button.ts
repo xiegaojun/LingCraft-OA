@@ -10,6 +10,7 @@ import {
   type Context,
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import { MenuService, type MenuItem } from '../../menu/service/MenuService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { ButtonService, type ButtonItem } from '../service/ButtonService.ts';
@@ -34,14 +35,22 @@ export class ButtonController {
   @Inject()
   private readonly menuService: MenuService;
 
-  /** 按钮列表；`?menuId=` 按所属菜单筛选 */
+  /**
+   * 按钮管理列表（统一分页形状 `{ list, total, page, pageSize }`）：
+   * `?page=&pageSize=&keyword=&menuId=`，keyword 按按钮名称/权限码/所属菜单名称搜索，menuId 按所属菜单筛选；
+   * 未传分页参数按默认分页返回。
+   */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(
     @HTTPQuery({ name: 'menuId' }) menuId: string | undefined,
+    @HTTPQuery({ name: 'page' }) page: string | undefined,
+    @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
+    @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
     @HTTPContext() ctx: Context,
-  ): Promise<ApiEnvelope<ButtonItem[]>> {
+  ): Promise<ApiEnvelope<ListPage<ButtonItem>>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'button-manage');
-    return success(await this.buttonService.listButtons(menuId));
+    const query = parseListQuery({ page, pageSize, keyword });
+    return success(await this.buttonService.listButtons(query, menuId));
   }
 
   /** 按钮管理候选项：全部菜单（无需应用管理权限） */
@@ -67,6 +76,14 @@ export class ButtonController {
   ): Promise<ApiEnvelope<ButtonItem>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'button-manage');
     return success(await this.buttonService.updateButton(id, body));
+  }
+
+  /** 批量删除按钮（整批原子：任一不可删则整批失败并返回具体原因；内置按钮不可删除） */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
+  async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'button-manage');
+    await this.buttonService.batchDeleteButtons(body);
+    return success(null);
   }
 
   /** 删除按钮 */

@@ -68,9 +68,9 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
   beforeAll(async () => {
     app = await createTestApp();
     adminToken = (await loginAsAdmin(app)).token;
-    const res = await app.httpRequest().get('/api/menus').set('Authorization', `Bearer ${adminToken}`);
+    const res = await app.httpRequest().get('/api/menus?pageSize=100').set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(200);
-    const menus = res.body.data as MenuItemBody[];
+    const menus = (res.body.data as { list: MenuItemBody[] }).list;
     menuIdByCode = Object.fromEntries(menus.map((menu) => [menu.code ?? '', menu.id]));
     menuIdByCodeSorted = ALL_BUILTIN_CODES.map((code) => menuIdByCode[code]);
   });
@@ -224,7 +224,7 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
     // 用户列表中角色展示同步
     const list = await withAuth(app.httpRequest().get('/api/users'));
     expect(list.status).toBe(200);
-    const bob = (list.body.data as UserItemBody[]).find((user) => user.username === 'bob');
+    const bob = (list.body.data as { list: UserItemBody[] }).list.find((user) => user.username === 'bob');
     expect(bob).toMatchObject({ roleIds: [], roleNames: [] });
   });
 
@@ -315,13 +315,13 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
     const userId = createdRes.body.data.id as number;
 
     const rolesBefore = await withAuth(app.httpRequest().get('/api/roles'));
-    expect((rolesBefore.body.data as RoleItemBody[])[0]).toMatchObject({ id: role.id, userCount: 1 });
+    expect((rolesBefore.body.data as { list: RoleItemBody[] }).list[0]).toMatchObject({ id: role.id, userCount: 1 });
 
     const removed = await withAuth(app.httpRequest().delete(`/api/users/${userId}`));
     expect(removed.status).toBe(200);
 
     const rolesAfter = await withAuth(app.httpRequest().get('/api/roles'));
-    expect((rolesAfter.body.data as RoleItemBody[])[0]).toMatchObject({ id: role.id, userCount: 0 });
+    expect((rolesAfter.body.data as { list: RoleItemBody[] }).list[0]).toMatchObject({ id: role.id, userCount: 0 });
 
     const deleteRole = await withAuth(app.httpRequest().delete(`/api/roles/${role.id}`));
     expect(deleteRole.status).toBe(200);

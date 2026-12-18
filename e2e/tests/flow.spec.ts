@@ -2,6 +2,7 @@ import { expect, test, type Locator } from '@playwright/test';
 import {
   adminSession,
   apiGet,
+  apiGetList,
   apiPost,
   apiPut,
   cleanupTestData,
@@ -37,12 +38,9 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
       contentType: 'form',
       target: form.id,
     })) as { id: number; name: string };
-    const buttons = (await apiGet(request, token, `/api/buttons?menuId=${menu.id}`)) as Array<{
-      id: number;
-      code: string;
-    }>;
+    const buttons = await apiGetList<{ id: number; code: string }>(request, token, `/api/buttons?menuId=${menu.id}`);
     const submitButton = buttons.find((button) => button.code === `menu:${menu.id}:submit`)!;
-    const menus = (await apiGet(request, token, '/api/menus')) as Array<{ id: number; code: string | null }>;
+    const menus = await apiGetList<{ id: number; code: string | null }>(request, token, '/api/menus');
     const flowCenterMenuId = menus.find((item) => item.code === 'flow-center')!.id;
 
     const approver = (await apiPost(request, token, '/api/users', {
@@ -124,7 +122,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
         edges: Array<{ sourceNodeId: string; targetNodeId: string }>;
       };
     }
-    const savedFlows = (await apiGet(request, token, '/api/flows')) as SavedFlow[];
+    const savedFlows = await apiGetList<SavedFlow>(request, token, '/api/flows');
     expect(savedFlows).toHaveLength(1);
     const savedFlow = savedFlows[0];
     expect(savedFlow).toMatchObject({ name: '请假审批', formId: form.id });
@@ -292,12 +290,9 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
       contentType: 'form',
       target: form.id,
     })) as { id: number; name: string };
-    const buttons = (await apiGet(request, token, `/api/buttons?menuId=${menu.id}`)) as Array<{
-      id: number;
-      code: string;
-    }>;
+    const buttons = await apiGetList<{ id: number; code: string }>(request, token, `/api/buttons?menuId=${menu.id}`);
     const submitButton = buttons.find((button) => button.code === `menu:${menu.id}:submit`)!;
-    const menus = (await apiGet(request, token, '/api/menus')) as Array<{ id: number; code: string | null }>;
+    const menus = await apiGetList<{ id: number; code: string | null }>(request, token, '/api/menus');
     const flowCenterMenuId = menus.find((item) => item.code === 'flow-center')!.id;
     const centerRole = (await apiPost(request, token, '/api/roles', {
       name: 'flow-condition-approver-role',
@@ -418,7 +413,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
         }>;
       };
     }
-    const savedFlows = (await apiGet(request, token, '/api/flows')) as SavedFlow[];
+    const savedFlows = await apiGetList<SavedFlow>(request, token, '/api/flows');
     const savedFlow = savedFlows.find((flow) => flow.name === '条件分支审批')!;
     expect(savedFlow.definition.nodes.map((node) => node.type).sort()).toEqual([
       'approval',
@@ -577,12 +572,9 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
       contentType: 'form',
       target: form.id,
     })) as { id: number; name: string };
-    const buttons = (await apiGet(request, token, `/api/buttons?menuId=${menu.id}`)) as Array<{
-      id: number;
-      code: string;
-    }>;
+    const buttons = await apiGetList<{ id: number; code: string }>(request, token, `/api/buttons?menuId=${menu.id}`);
     const submitButton = buttons.find((button) => button.code === `menu:${menu.id}:submit`)!;
-    const menus = (await apiGet(request, token, '/api/menus')) as Array<{ id: number; code: string | null }>;
+    const menus = await apiGetList<{ id: number; code: string | null }>(request, token, '/api/menus');
     const flowCenterMenuId = menus.find((item) => item.code === 'flow-center')!.id;
 
     const approver = (await apiPost(request, token, '/api/users', {
@@ -669,7 +661,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
         edges: Array<{ id: string; sourceNodeId: string; targetNodeId: string; type?: string }>;
       };
     }
-    const savedFlows = (await apiGet(request, token, '/api/flows')) as SavedFlow[];
+    const savedFlows = await apiGetList<SavedFlow>(request, token, '/api/flows');
     const savedFlow = savedFlows.find((flow) => flow.name === '驳回撤回审批')!;
     const approvalNode = savedFlow.definition.nodes.find((node) => node.type === 'approval')!;
     const startNode = savedFlow.definition.nodes.find((node) => node.type === 'start')!;
@@ -810,7 +802,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
         { name: 'days', label: '天数', type: 'number' },
       ],
     })) as { id: number; name: string };
-    const menus = (await apiGet(request, token, '/api/menus')) as Array<{ id: number; code: string | null }>;
+    const menus = await apiGetList<{ id: number; code: string | null }>(request, token, '/api/menus');
     const flowCenterMenuId = menus.find((item) => item.code === 'flow-center')!.id;
     const centerRole = (await apiPost(request, token, '/api/roles', {
       name: 'flow-cc-center-role',
@@ -879,7 +871,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
         nodes: Array<{ id: string; type: string; name: string; recipients?: { type: string; userIds: number[] } }>;
       };
     }
-    const savedFlows = (await apiGet(request, token, '/api/flows')) as SavedCcFlow[];
+    const savedFlows = await apiGetList<SavedCcFlow>(request, token, '/api/flows');
     const savedFlow = savedFlows.find((flow) => flow.name === '抄送审批')!;
     expect(savedFlow.definition.nodes.map((node) => node.type).sort()).toEqual(['approval', 'cc', 'end', 'start']);
     const savedCcNode = savedFlow.definition.nodes.find((node) => node.type === 'cc')!;

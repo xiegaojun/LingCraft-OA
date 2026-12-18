@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { expect, test, type Page } from '@playwright/test';
 import {
   adminSession,
-  apiGet,
+  apiGetList,
   apiPost,
   cleanupTestData,
   fillControl,
@@ -213,7 +213,7 @@ test.describe('视图组合表单与自定义 API 数据源（Seam B 冒烟）',
     await expect(viewRow).toContainText('组合：订单');
 
     // 后端已保存组合视图配置
-    const views = (await apiGet(request, token, '/api/views')) as ViewBody[];
+    const views = await apiGetList<ViewBody>(request, token, '/api/views');
     const savedView = views.find((view) => view.name === 'E2E 组合视图');
     expect(savedView).toBeTruthy();
     expect(savedView!.sourceType).toBe('join');
@@ -334,7 +334,7 @@ test.describe('视图组合表单与自定义 API 数据源（Seam B 冒烟）',
     await expect(viewRow).toContainText('自定义 API');
 
     // 后端已保存 API 数据源配置
-    const views = (await apiGet(request, token, '/api/views')) as ViewBody[];
+    const views = await apiGetList<ViewBody>(request, token, '/api/views');
     const savedView = views.find((view) => view.name === 'E2E 外部 API 视图');
     expect(savedView).toBeTruthy();
     expect(savedView!.sourceType).toBe('api');

@@ -135,9 +135,9 @@ describe('视图数据源类型：单表单 / 组合多个表单（join）/ 自�
   }
 
   async function listViews(): Promise<ViewItemBody[]> {
-    const res = await withAuth(app.httpRequest().get('/api/views'));
+    const res = await withAuth(app.httpRequest().get('/api/views?pageSize=100'));
     expect(res.status).toBe(200);
-    return res.body.data as ViewItemBody[];
+    return (res.body.data as { list: ViewItemBody[] }).list;
   }
 
   async function getView(id: number): Promise<ViewItemBody> {

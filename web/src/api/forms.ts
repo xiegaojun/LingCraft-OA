@@ -12,6 +12,8 @@ import type {
   FormRelationRecordOption,
   FormUserOption,
   FormUserTreeNode,
+  ListPage,
+  ListQuery,
 } from '@/types/api';
 
 /** 表单定义保存入参（字段与布局为规范化后的元数据；未知属性会被后端忽略） */
@@ -22,12 +24,29 @@ export interface FormPayload {
   layout: FormLayoutNode[];
 }
 
-/** 表单定义列表（排除已软删），可选关键字按名称/表名搜索 */
-export function fetchForms(keyword?: string): Promise<FormItem[]> {
-  const kw = keyword?.trim();
-  return request<FormItem[]>({
-    url: kw ? `/forms?keyword=${encodeURIComponent(kw)}` : '/forms',
+/** 表单设计列表（统一分页形状，排除已软删）；keyword 按名称/表名搜索 */
+export function fetchForms(query: ListQuery = {}): Promise<ListPage<FormItem>> {
+  return request<ListPage<FormItem>>({
+    url: '/forms',
     method: 'GET',
+    params: query,
+  });
+}
+
+/** 表单候选项：未删除表单的 id 与名称（表单设计器关联目标用） */
+export function fetchFormOptions(): Promise<{ forms: Array<{ id: number; name: string }> }> {
+  return request<{ forms: Array<{ id: number; name: string }> }>({
+    url: '/forms/options',
+    method: 'GET',
+  });
+}
+
+/** 批量删除表单（整批原子软删：任一不可删则整批失败并返回具体原因；不删除业务表） */
+export function batchDeleteForms(ids: number[]): Promise<null> {
+  return request<null>({
+    url: '/forms/batch-delete',
+    method: 'POST',
+    data: { ids },
   });
 }
 
