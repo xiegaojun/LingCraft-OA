@@ -1,21 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { onMounted, onUnmounted } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { batchDeleteDashboards, deleteDashboard, fetchDashboards } from '@/api/dashboards';
 import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
 import { usePagedList } from '@/composables/usePagedList';
+import { useDesktopStore } from '@/stores/desktop';
 import type { DashboardChart, DashboardItem, MenuItem } from '@/types/api';
-import DashboardDesigner from './DashboardDesigner.vue';
 
 /** 看板设计列表页：在「看板设计」内置菜单的窗口中渲染（table：搜索/重置/分页/勾选批量删除/新增/编辑/删除） */
-defineProps<{
+const props = defineProps<{
   menu: MenuItem;
 }>();
 
-const mode = ref<'list' | 'designer'>('list');
-const editingDashboard = ref<DashboardItem | null>(null);
+const desktop = useDesktopStore();
 
 const {
   items: dashboards,
@@ -38,32 +37,31 @@ const {
   reloadAfterBatchDelete,
 } = usePagedList<DashboardItem>((query) => fetchDashboards(query), '看板加载失败，请稍后重试');
 
-const designerKey = computed(() =>
-  editingDashboard.value ? `dashboard-${editingDashboard.value.id}` : 'dashboard-new',
-);
+let unsubscribeSaved: (() => void) | null = null;
 
 onMounted(() => {
+  unsubscribeSaved = desktop.onTabSaved(props.menu.id, (detail) => {
+    if (detail.kind === 'dashboard-designer') {
+      void load();
+    }
+  });
   void load();
 });
 
+onUnmounted(() => {
+  unsubscribeSaved?.();
+});
+
 function openCreate(): void {
-  editingDashboard.value = null;
-  mode.value = 'designer';
+  desktop.openDesignerTab(props.menu.id, 'dashboard-designer');
 }
 
 function openEdit(dashboard: DashboardItem): void {
-  editingDashboard.value = dashboard;
-  mode.value = 'designer';
-}
-
-function backToList(): void {
-  editingDashboard.value = null;
-  mode.value = 'list';
-}
-
-async function handleSaved(): Promise<void> {
-  backToList();
-  await load();
+  desktop.openDesignerTab(props.menu.id, 'dashboard-designer', {
+    targetId: dashboard.id,
+    name: dashboard.name,
+    data: dashboard,
+  });
 }
 
 function chartSummary(charts: DashboardChart[]): string {
@@ -124,106 +122,90 @@ async function handleBatchDelete(): Promise<void> {
 
 <template>
   <div class="dashboard-manage-page" data-testid="dashboard-manage-page">
-    <DashboardDesigner
-      v-if="mode === 'designer'"
-      :key="designerKey"
-      :dashboard="editingDashboard"
-      @saved="handleSaved"
-      @cancel="backToList"
-    />
+    <header class="manage-toolbar">
+      <div class="manage-toolbar-left">
+        <el-input
+          v-model="keywordInput"
+          class="manage-search"
+          placeholder="搜索看板名称"
+          clearable
+          size="small"
+          data-testid="dashboard-search-input"
+          @keyup.enter="search"
+        />
+        <el-button size="small" data-testid="dashboard-search-btn" @click="search">搜索</el-button>
+        <el-button size="small" data-testid="dashboard-reset-btn" @click="reset()">重置</el-button>
+      </div>
+      <div class="manage-toolbar-right">
+        <el-button
+          type="danger"
+          size="small"
+          :disabled="selectedCount === 0"
+          data-testid="dashboard-batch-delete-btn"
+          @click="handleBatchDelete"
+        >
+          批量删除
+        </el-button>
+        <el-button type="primary" size="small" data-testid="dashboard-create-btn" @click="openCreate">
+          新增看板
+        </el-button>
+      </div>
+    </header>
+
+    <div v-if="loadError" class="manage-error" data-testid="dashboard-load-error">
+      <span>{{ loadError }}</span>
+      <el-button size="small" type="primary" @click="load">重新加载</el-button>
+    </div>
 
     <template v-else>
-      <header class="manage-toolbar">
-        <div class="manage-toolbar-left">
-          <el-input
-            v-model="keywordInput"
-            class="manage-search"
-            placeholder="搜索看板名称"
-            clearable
-            size="small"
-            data-testid="dashboard-search-input"
-            @keyup.enter="search"
-          />
-          <el-button size="small" data-testid="dashboard-search-btn" @click="search">搜索</el-button>
-          <el-button size="small" data-testid="dashboard-reset-btn" @click="reset()">重置</el-button>
-        </div>
-        <div class="manage-toolbar-right">
-          <el-button
-            type="danger"
-            size="small"
-            :disabled="selectedCount === 0"
-            data-testid="dashboard-batch-delete-btn"
-            @click="handleBatchDelete"
-          >
-            批量删除
-          </el-button>
-          <el-button type="primary" size="small" data-testid="dashboard-create-btn" @click="openCreate">
-            新增看板
-          </el-button>
-        </div>
-      </header>
+      <el-table
+        :ref="setTableRef"
+        v-loading="loading"
+        :data="dashboards"
+        row-key="id"
+        size="small"
+        border
+        empty-text="暂无看板，点击「新增看板」创建"
+        data-testid="dashboard-table"
+        @selection-change="handleSelectionChange"
+      >
+        <el-table-column type="selection" width="44" />
+        <el-table-column prop="id" label="ID" width="64" align="center" />
+        <el-table-column prop="name" label="看板名称" min-width="160" show-overflow-tooltip />
+        <el-table-column label="图表数" width="90" align="center">
+          <template #default="{ row }">{{ row.charts.length }}</template>
+        </el-table-column>
+        <el-table-column label="图表组成" min-width="200" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ chartSummary(row.charts) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="updatedAt" label="更新时间" width="158" show-overflow-tooltip />
+        <el-table-column label="操作" width="130" align="center" fixed="right">
+          <template #default="{ row }">
+            <div class="row-actions">
+              <el-button size="small" link type="primary" data-testid="dashboard-edit-btn" @click="openEdit(row)">
+                编辑
+              </el-button>
+              <el-button size="small" link type="danger" data-testid="dashboard-delete-btn" @click="handleDelete(row)">
+                删除
+              </el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
 
-      <div v-if="loadError" class="manage-error" data-testid="dashboard-load-error">
-        <span>{{ loadError }}</span>
-        <el-button size="small" type="primary" @click="load">重新加载</el-button>
-      </div>
-
-      <template v-else>
-        <el-table
-          :ref="setTableRef"
-          v-loading="loading"
-          :data="dashboards"
-          row-key="id"
-          size="small"
-          border
-          empty-text="暂无看板，点击「新增看板」创建"
-          data-testid="dashboard-table"
-          @selection-change="handleSelectionChange"
-        >
-          <el-table-column type="selection" width="44" />
-          <el-table-column prop="id" label="ID" width="64" align="center" />
-          <el-table-column prop="name" label="看板名称" min-width="160" show-overflow-tooltip />
-          <el-table-column label="图表数" width="90" align="center">
-            <template #default="{ row }">{{ row.charts.length }}</template>
-          </el-table-column>
-          <el-table-column label="图表组成" min-width="200" show-overflow-tooltip>
-            <template #default="{ row }">
-              <span>{{ chartSummary(row.charts) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="updatedAt" label="更新时间" width="158" show-overflow-tooltip />
-          <el-table-column label="操作" width="130" align="center" fixed="right">
-            <template #default="{ row }">
-              <div class="row-actions">
-                <el-button size="small" link type="primary" data-testid="dashboard-edit-btn" @click="openEdit(row)">
-                  编辑
-                </el-button>
-                <el-button
-                  size="small"
-                  link
-                  type="danger"
-                  data-testid="dashboard-delete-btn"
-                  @click="handleDelete(row)"
-                >
-                  删除
-                </el-button>
-              </div>
-            </template>
-          </el-table-column>
-        </el-table>
-
-        <footer class="list-footer">
-          <ListSelectionBar :count="selectedCount" testid="dashboard" @clear="clearSelection" />
-          <ListPagination
-            :page="page"
-            :page-size="pageSize"
-            :total="total"
-            testid="dashboard"
-            @page-change="handlePageChange"
-            @size-change="handlePageSizeChange"
-          />
-        </footer>
-      </template>
+      <footer class="list-footer">
+        <ListSelectionBar :count="selectedCount" testid="dashboard" @clear="clearSelection" />
+        <ListPagination
+          :page="page"
+          :page-size="pageSize"
+          :total="total"
+          testid="dashboard"
+          @page-change="handlePageChange"
+          @size-change="handlePageSizeChange"
+        />
+      </footer>
     </template>
   </div>
 </template>

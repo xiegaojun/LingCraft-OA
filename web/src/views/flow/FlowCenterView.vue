@@ -5,7 +5,7 @@ import { fetchCcRecords, fetchDoneTasks, fetchStartedInstances, fetchTodoTasks, 
 import { ApiError } from '@/api/http';
 import FlowDetailDrawer from '@/components/flow/FlowDetailDrawer.vue';
 import { useDesktopStore } from '@/stores/desktop';
-import type { FlowCcItem, FlowDoneItem, FlowInstanceItem, FlowTodoItem } from '@/types/api';
+import type { FlowCcItem, FlowDoneItem, FlowInstanceItem, FlowTodoItem, MenuItem } from '@/types/api';
 import { flowActionLabel, flowStatusLabel } from './flow-format';
 
 /**
@@ -15,6 +15,10 @@ import { flowActionLabel, flowStatusLabel } from './flow-format';
  * 发起人可在「我发起的」中撤回审批中的实例，被驳回/已撤回的实例可「重新提交」（打开表单窗口编辑记录后重新提交审批）；
  * 「抄送我的」列出抄送给当前用户的抄送记录，可只读打开流程详情（不显示审批处理面板）。
  */
+const props = defineProps<{
+  menu: MenuItem;
+}>();
+
 const desktopStore = useDesktopStore();
 
 type CenterTab = 'todo' | 'done' | 'started' | 'cc';
@@ -87,7 +91,7 @@ async function handleWithdraw(instance: FlowInstanceItem): Promise<void> {
   }
 }
 
-/** 重新提交：打开表单菜单窗口（携带 recordId 进入编辑模式），发起人修改记录后可再次提交审批 */
+/** 重新提交：优先打开表单菜单窗口（携带 recordId 进入编辑模式）；否则在本窗口打开表单子标签编辑记录 */
 function handleResubmit(instance: FlowInstanceItem): void {
   const formMenu = desktopStore.menus.find(
     (menu) => menu.contentType === 'form' && Number(menu.target) === instance.formId,
@@ -96,7 +100,7 @@ function handleResubmit(instance: FlowInstanceItem): void {
     desktopStore.openMenu(formMenu.id, { recordId: instance.recordId });
     return;
   }
-  desktopStore.openFormRuntime(instance.formId, instance.formName, { recordId: instance.recordId });
+  desktopStore.openFormTab(props.menu.id, instance.formId, instance.formName, { recordId: instance.recordId });
 }
 
 function statusTagType(status: string): 'warning' | 'success' | 'danger' | 'info' {

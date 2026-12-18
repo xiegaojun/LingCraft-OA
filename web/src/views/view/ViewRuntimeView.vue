@@ -5,7 +5,7 @@ import { deleteRecord, fetchForm } from '@/api/forms';
 import { ApiError } from '@/api/http';
 import { fetchView, fetchViewData } from '@/api/views';
 import { useAuthStore } from '@/stores/auth';
-import { useDesktopStore } from '@/stores/desktop';
+import { useDesktopStore, type TabSavedDetail } from '@/stores/desktop';
 import type {
   FormField,
   FormItem,
@@ -23,7 +23,8 @@ import { OPERATOR_LABELS, isListOperator, isValuelessOperator } from './view-rul
  * 视图运行时窗口（视图类菜单）：顶部搜索表单（按视图 searchItems 配置渲染）+ 表格（按列配置格式化）
  * + 分页 + 行操作（新增/编辑/删除）。
  * - 行操作按钮按按钮权限显示：menu:<当前菜单id>:add|edit|delete（auth.hasButton）；
- * - 新增/编辑打开主表单运行时窗口（编辑带记录 id），保存成功后列表刷新；
+ * - 新增/编辑在当前窗口打开主表单运行时子标签（编辑带记录 id，按标签携带视图菜单 id 作为 X-Menu-Id 权限上下文）；
+ * - 子标签保存成功后自动关闭并触发本窗口标签上下文内的保存事件，列表据此刷新；
  * - 删除为软删，请求头携带 X-Menu-Id 由后端校验 menu:<menuId>:delete 按钮权限。
  */
 const props = defineProps<{
@@ -275,7 +276,7 @@ function openCreate(): void {
   if (!view.value || !form.value || view.value.formId === null) {
     return;
   }
-  desktop.openFormRuntime(view.value.formId, form.value.name, {
+  desktop.openFormTab(props.menu.id, view.value.formId, form.value.name, {
     recordId: null,
     permissionMenuId: props.menu.id,
   });
@@ -285,7 +286,7 @@ function openEdit(record: FormRecordItem): void {
   if (!view.value || !form.value || view.value.formId === null) {
     return;
   }
-  desktop.openFormRuntime(view.value.formId, form.value.name, {
+  desktop.openFormTab(props.menu.id, view.value.formId, form.value.name, {
     recordId: record.id,
     permissionMenuId: props.menu.id,
   });
@@ -318,25 +319,30 @@ async function handleDelete(record: FormRecordItem): Promise<void> {
   }
 }
 
-/** 主表单窗口保存成功后刷新列表（新增的记录不在当前页时回到第 1 页） */
-function onRecordSaved(event: Event): void {
-  const detail = (event as CustomEvent<{ formId?: number; recordId?: number }>).detail;
-  if (!view.value || !detail || detail.formId !== view.value.formId) {
+/** 表单子标签保存成功后刷新列表（新增的记录不在当前页时回到第 1 页） */
+function onTabSaved(detail: TabSavedDetail): void {
+  if (!view.value || detail.formId !== view.value.formId) {
     return;
   }
-  if (detail.recordId !== undefined && !records.value.some((record) => record.id === detail.recordId)) {
+  if (
+    detail.recordId !== null &&
+    detail.recordId !== undefined &&
+    !records.value.some((record) => record.id === detail.recordId)
+  ) {
     page.value = 1;
   }
   void loadData();
 }
 
+let unsubscribeTabSaved: (() => void) | null = null;
+
 onMounted(() => {
-  window.addEventListener('lingcraft:record-saved', onRecordSaved);
+  unsubscribeTabSaved = desktop.onTabSaved(props.menu.id, onTabSaved);
   void load();
 });
 
 onUnmounted(() => {
-  window.removeEventListener('lingcraft:record-saved', onRecordSaved);
+  unsubscribeTabSaved?.();
 });
 </script>
 

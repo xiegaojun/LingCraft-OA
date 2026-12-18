@@ -1,21 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { batchDeleteViews, deleteView, fetchViewOptions, fetchViews } from '@/api/views';
 import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
 import { usePagedList } from '@/composables/usePagedList';
+import { useDesktopStore } from '@/stores/desktop';
 import type { MenuItem, ViewFormOption, ViewItem } from '@/types/api';
-import ViewDesigner from './ViewDesigner.vue';
 
 /** 视图设计列表页：在「视图设计」内置菜单的窗口中渲染（table：搜索/数据源筛选/分页/勾选批量删除/新增/编辑/删除） */
-defineProps<{
+const props = defineProps<{
   menu: MenuItem;
 }>();
 
-const mode = ref<'list' | 'designer'>('list');
-const editingView = ref<ViewItem | null>(null);
+const desktop = useDesktopStore();
 /** 数据源（目标表单）筛选：'' 表示全部 */
 const filterFormId = ref<number | ''>('');
 const formOptions = ref<ViewFormOption[]>([]);
@@ -44,8 +43,6 @@ const {
   '视图加载失败，请稍后重试',
 );
 
-const designerKey = computed(() => (editingView.value ? `view-${editingView.value.id}` : 'view-new'));
-
 async function loadOptions(): Promise<void> {
   try {
     formOptions.value = await fetchViewOptions();
@@ -58,8 +55,19 @@ async function reloadAll(): Promise<void> {
   await Promise.all([load(), loadOptions()]);
 }
 
+let unsubscribeSaved: (() => void) | null = null;
+
 onMounted(() => {
+  unsubscribeSaved = desktop.onTabSaved(props.menu.id, (detail) => {
+    if (detail.kind === 'view-designer') {
+      void load();
+    }
+  });
   void reloadAll();
+});
+
+onUnmounted(() => {
+  unsubscribeSaved?.();
 });
 
 /** 数据源筛选变化：回到第 1 页并重新加载（保留已应用的搜索关键字） */
@@ -77,23 +85,15 @@ function handleReset(): void {
 }
 
 function openCreate(): void {
-  editingView.value = null;
-  mode.value = 'designer';
+  desktop.openDesignerTab(props.menu.id, 'view-designer');
 }
 
 function openEdit(view: ViewItem): void {
-  editingView.value = view;
-  mode.value = 'designer';
-}
-
-function backToList(): void {
-  editingView.value = null;
-  mode.value = 'list';
-}
-
-async function handleSaved(): Promise<void> {
-  backToList();
-  await load();
+  desktop.openDesignerTab(props.menu.id, 'view-designer', {
+    targetId: view.id,
+    name: view.name,
+    data: view,
+  });
 }
 
 async function handleDelete(view: ViewItem): Promise<void> {
@@ -165,119 +165,107 @@ function sourceLabel(view: ViewItem): string {
 
 <template>
   <div class="view-manage-page" data-testid="view-manage-page">
-    <ViewDesigner
-      v-if="mode === 'designer'"
-      :key="designerKey"
-      :view="editingView"
-      @saved="handleSaved"
-      @cancel="backToList"
-    />
+    <header class="manage-toolbar">
+      <div class="manage-toolbar-left">
+        <el-input
+          v-model="keywordInput"
+          class="manage-search"
+          placeholder="搜索视图名称"
+          clearable
+          size="small"
+          data-testid="view-search-input"
+          @keyup.enter="search"
+        />
+        <span class="manage-filter-label">数据源</span>
+        <el-select
+          v-model="filterFormId"
+          class="manage-filter"
+          size="small"
+          placeholder="全部数据源"
+          clearable
+          data-testid="view-filter-source"
+          @change="handleFilterChange"
+        >
+          <el-option label="全部数据源" :value="''" />
+          <el-option v-for="form in formOptions" :key="form.id" :label="form.name" :value="form.id" />
+        </el-select>
+        <el-button size="small" data-testid="view-search-btn" @click="search">搜索</el-button>
+        <el-button size="small" data-testid="view-reset-btn" @click="handleReset">重置</el-button>
+      </div>
+      <div class="manage-toolbar-right">
+        <el-button
+          type="danger"
+          size="small"
+          :disabled="selectedCount === 0"
+          data-testid="view-batch-delete-btn"
+          @click="handleBatchDelete"
+        >
+          批量删除
+        </el-button>
+        <el-button type="primary" size="small" data-testid="view-create-btn" @click="openCreate"> 新增视图 </el-button>
+      </div>
+    </header>
+
+    <div v-if="loadError" class="manage-error" data-testid="view-load-error">
+      <span>{{ loadError }}</span>
+      <el-button size="small" type="primary" @click="reloadAll">重新加载</el-button>
+    </div>
 
     <template v-else>
-      <header class="manage-toolbar">
-        <div class="manage-toolbar-left">
-          <el-input
-            v-model="keywordInput"
-            class="manage-search"
-            placeholder="搜索视图名称"
-            clearable
-            size="small"
-            data-testid="view-search-input"
-            @keyup.enter="search"
-          />
-          <span class="manage-filter-label">数据源</span>
-          <el-select
-            v-model="filterFormId"
-            class="manage-filter"
-            size="small"
-            placeholder="全部数据源"
-            clearable
-            data-testid="view-filter-source"
-            @change="handleFilterChange"
-          >
-            <el-option label="全部数据源" :value="''" />
-            <el-option v-for="form in formOptions" :key="form.id" :label="form.name" :value="form.id" />
-          </el-select>
-          <el-button size="small" data-testid="view-search-btn" @click="search">搜索</el-button>
-          <el-button size="small" data-testid="view-reset-btn" @click="handleReset">重置</el-button>
-        </div>
-        <div class="manage-toolbar-right">
-          <el-button
-            type="danger"
-            size="small"
-            :disabled="selectedCount === 0"
-            data-testid="view-batch-delete-btn"
-            @click="handleBatchDelete"
-          >
-            批量删除
-          </el-button>
-          <el-button type="primary" size="small" data-testid="view-create-btn" @click="openCreate">
-            新增视图
-          </el-button>
-        </div>
-      </header>
+      <el-table
+        :ref="setTableRef"
+        v-loading="loading"
+        :data="views"
+        row-key="id"
+        size="small"
+        border
+        empty-text="暂无视图，点击「新增视图」创建"
+        data-testid="view-table"
+        @selection-change="handleSelectionChange"
+      >
+        <el-table-column type="selection" width="44" />
+        <el-table-column prop="id" label="ID" width="64" align="center" />
+        <el-table-column prop="name" label="视图名称" min-width="140" show-overflow-tooltip />
+        <el-table-column label="数据源" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ sourceLabel(row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="显示列数" width="90" align="center">
+          <template #default="{ row }">{{ visibleColumnCount(row) }}</template>
+        </el-table-column>
+        <el-table-column label="搜索项" width="80" align="center">
+          <template #default="{ row }">{{ row.searchItems.length }}</template>
+        </el-table-column>
+        <el-table-column label="分页大小" width="90" align="center">
+          <template #default="{ row }">{{ row.pageSize }}</template>
+        </el-table-column>
+        <el-table-column prop="updatedAt" label="更新时间" width="158" show-overflow-tooltip />
+        <el-table-column label="操作" width="130" align="center" fixed="right">
+          <template #default="{ row }">
+            <div class="row-actions">
+              <el-button size="small" link type="primary" data-testid="view-edit-btn" @click="openEdit(row)">
+                编辑
+              </el-button>
+              <el-button size="small" link type="danger" data-testid="view-delete-btn" @click="handleDelete(row)">
+                删除
+              </el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
 
-      <div v-if="loadError" class="manage-error" data-testid="view-load-error">
-        <span>{{ loadError }}</span>
-        <el-button size="small" type="primary" @click="reloadAll">重新加载</el-button>
-      </div>
-
-      <template v-else>
-        <el-table
-          :ref="setTableRef"
-          v-loading="loading"
-          :data="views"
-          row-key="id"
-          size="small"
-          border
-          empty-text="暂无视图，点击「新增视图」创建"
-          data-testid="view-table"
-          @selection-change="handleSelectionChange"
-        >
-          <el-table-column type="selection" width="44" />
-          <el-table-column prop="id" label="ID" width="64" align="center" />
-          <el-table-column prop="name" label="视图名称" min-width="140" show-overflow-tooltip />
-          <el-table-column label="数据源" min-width="140" show-overflow-tooltip>
-            <template #default="{ row }">
-              <span>{{ sourceLabel(row) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="显示列数" width="90" align="center">
-            <template #default="{ row }">{{ visibleColumnCount(row) }}</template>
-          </el-table-column>
-          <el-table-column label="搜索项" width="80" align="center">
-            <template #default="{ row }">{{ row.searchItems.length }}</template>
-          </el-table-column>
-          <el-table-column label="分页大小" width="90" align="center">
-            <template #default="{ row }">{{ row.pageSize }}</template>
-          </el-table-column>
-          <el-table-column prop="updatedAt" label="更新时间" width="158" show-overflow-tooltip />
-          <el-table-column label="操作" width="130" align="center" fixed="right">
-            <template #default="{ row }">
-              <div class="row-actions">
-                <el-button size="small" link type="primary" data-testid="view-edit-btn" @click="openEdit(row)">
-                  编辑
-                </el-button>
-                <el-button size="small" link type="danger" data-testid="view-delete-btn" @click="handleDelete(row)">
-                  删除
-                </el-button>
-              </div>
-            </template>
-          </el-table-column>
-        </el-table>
-
-        <footer class="list-footer">
-          <ListSelectionBar :count="selectedCount" testid="view" @clear="clearSelection" />
-          <ListPagination
-            :page="page"
-            :page-size="pageSize"
-            :total="total"
-            testid="view"
-            @page-change="handlePageChange"
-            @size-change="handlePageSizeChange"
-          />
-        </footer>
-      </template>
+      <footer class="list-footer">
+        <ListSelectionBar :count="selectedCount" testid="view" @clear="clearSelection" />
+        <ListPagination
+          :page="page"
+          :page-size="pageSize"
+          :total="total"
+          testid="view"
+          @page-change="handlePageChange"
+          @size-change="handlePageSizeChange"
+        />
+      </footer>
     </template>
   </div>
 </template>

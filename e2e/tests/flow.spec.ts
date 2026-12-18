@@ -76,6 +76,9 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     await expect(designWin).toBeVisible();
     await designWin.getByTestId('window-maximize').click();
     await designWin.getByTestId('flow-create-btn').click();
+    await expect(designWin.getByTestId('window-tab')).toHaveCount(1);
+    await expect(designWin.getByTestId('window-tab')).toHaveAttribute('data-tab-kind', 'flow-designer');
+    await expect(designWin.getByTestId('window-tab')).toContainText('新建流程');
     await expect(designWin.getByTestId('flow-designer')).toBeVisible();
 
     // 流程名称 + 绑定表单
@@ -105,9 +108,11 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     await nodeNamed('审批').click();
     await nodeNamed('结束').click();
 
-    // 保存：后端校验通过并返回列表，表格出现新流程
+    // 保存：后端校验通过，子标签自动关闭回到根标签列表，表格出现新流程
     await designWin.getByTestId('flow-save-btn').click();
     await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
+    await expect(designWin.getByTestId('window-tab')).toHaveCount(0);
+    await expect(designWin.getByTestId('window-tab-root')).toHaveAttribute('data-active', 'true');
     await expect(designWin.getByTestId('flow-table')).toBeVisible();
     await expect(designWin.getByTestId('flow-table')).toContainText('请假审批');
     await expect(designWin.getByTestId('flow-table')).toContainText('请假单');

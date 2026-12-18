@@ -14,6 +14,7 @@ import {
 import { fetchBoundFlows, submitApproval } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import { useAuthStore } from '@/stores/auth';
+import { ROOT_TAB_ID, useDesktopStore } from '@/stores/desktop';
 import {
   isBusinessFieldType,
   type BoundFlowOption,
@@ -27,11 +28,11 @@ import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
 import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-options';
 
 /**
- * 表单运行时窗口：按菜单绑定的目标表单渲染录入界面（新增录入；路由带 recordId 或窗口参数带 recordId 时为编辑）。
- * 输入控件统一使用 Element Plus；窗口刷新会重新挂载本组件并重置表单数据。
- * 写记录（新增/更新）请求头必须携带 X-Menu-Id 指定操作入口菜单：表单菜单窗口用当前表单菜单 id，
- * 由视图运行时打开的主表单虚拟窗口（窗口参数带 permissionMenuId）用打开它的视图菜单 id；
- * 保存成功后广播 record-saved 事件，视图运行时据此刷新列表。
+ * 表单运行时页面：按菜单绑定的目标表单渲染录入界面（新增录入；路由带 recordId 或标签参数带 recordId 时为编辑）。
+ * 输入控件统一使用 Element Plus；窗口刷新会清空子标签重挂根标签并重置表单数据。
+ * 写记录（新增/更新）请求头必须携带 X-Menu-Id 指定操作入口菜单：表单菜单窗口（根标签）用当前表单菜单 id，
+ * 由视图运行时打开的表单子标签（标签参数带 permissionMenuId）用打开它的视图菜单 id；
+ * 保存成功后通过标签上下文（completeTab）自动关闭对应子标签并通知同窗口父列表刷新；提交审批成功则保留标签并通知父列表刷新。
  * 提交审批：已保存记录且表单绑定流程时，且当前窗口菜单具备 menu:<menuId>:submit 按钮权限（admin 始终具备）
  * 才显示「提交审批」（多流程时可选择其一），请求头携带表单菜单 X-Menu-Id 校验 menu:<menuId>:submit 按钮权限；
  * 审批期间（flowStatus = pending）表单字段只读；
@@ -39,14 +40,19 @@ import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-o
  */
 const props = defineProps<{
   menu: MenuItem;
-  /** 窗口参数指定的记录 id：null 为新增；undefined 时回退读取路由 query.recordId */
+  /** 标签参数指定的记录 id：null 为新增；undefined 时回退读取路由 query.recordId */
   recordId?: number | null;
   /** 发起操作的视图菜单 id（按钮权限校验用 X-Menu-Id）；为空时写记录不携带该请求头 */
   permissionMenuId?: number | null;
+  /** 所属窗口的菜单 id（标签上下文内事件按窗口隔离；缺省用当前菜单 id） */
+  windowMenuId?: number;
+  /** 承载本页面的标签页 id（根标签不可关闭；缺省视为根标签） */
+  tabId?: string;
 }>();
 
 const route = useRoute();
 const auth = useAuthStore();
+const desktop = useDesktopStore();
 
 const loading = ref(true);
 const loadError = ref('');
@@ -105,7 +111,7 @@ const isReadOnly = computed(() => activeFlowStatus.value === 'pending');
 /** 提交审批时携带的菜单 id（表单菜单运行时为菜单 id；非真实菜单窗口时不带） */
 const submitMenuId = computed<number | undefined>(() => (props.menu.id > 0 ? props.menu.id : undefined));
 
-/** 写记录（新增/更新）请求头 X-Menu-Id：视图打开的主表单虚拟窗口用视图菜单 id，否则用当前表单菜单 id */
+/** 写记录（新增/更新）请求头 X-Menu-Id：视图打开的表单子标签用视图菜单 id，否则用当前表单菜单 id */
 const actionMenuId = computed<number | null>(() => {
   const permissionMenuId = props.permissionMenuId;
   if (typeof permissionMenuId === 'number' && Number.isInteger(permissionMenuId) && permissionMenuId > 0) {
@@ -116,9 +122,15 @@ const actionMenuId = computed<number | null>(() => {
 
 /**
  * 「提交审批」按钮显隐：按当前窗口菜单 id 计算按钮权限码 menu:<menuId>:submit（auth store 中 admin 始终为真）；
- * 无该按钮权限时不显示提交审批按钮（表单菜单默认生成 submit 按钮；视图打开的虚拟窗口无表单菜单提交上下文，非 admin 不显示）。
+ * 无该按钮权限时不显示提交审批按钮（表单菜单默认生成 submit 按钮；视图打开的表单子标签无表单菜单提交上下文，非 admin 不显示）。
  */
 const canSubmitApproval = computed<boolean>(() => auth.hasButton(`menu:${props.menu.id}:submit`));
+
+/** 所属窗口菜单 id 与标签页 id：用于标签上下文内关闭自身并通知同窗口父列表刷新 */
+const tabContext = computed(() => ({
+  menuId: props.windowMenuId ?? props.menu.id,
+  tabId: props.tabId ?? ROOT_TAB_ID,
+}));
 
 /** 可见字段（排除隐藏/停用字段）：运行时不显示、不接受输入；历史数据仍保留在后端 */
 const visibleFields = computed<FormField[]>(() => (form.value?.fields ?? []).filter((field) => !field.hidden));
@@ -350,10 +362,11 @@ async function handleSubmit(): Promise<void> {
     fillFromRecord(saved as Record<string, unknown>);
     savedTip.value = `保存成功（记录 ID：${saved.id}）`;
     ElMessage.success('保存成功');
-    // 通知视图运行时窗口刷新列表（同一表单的数据变更）
-    window.dispatchEvent(
-      new CustomEvent('lingcraft:record-saved', { detail: { formId: formId.value, recordId: saved.id } }),
-    );
+    // 标签上下文内联动：关闭对应子标签（根标签不关闭）并通知同窗口父列表刷新（同一表单的数据变更）
+    desktop.completeTab(tabContext.value.menuId, tabContext.value.tabId, {
+      formId: formId.value,
+      recordId: saved.id,
+    });
   } catch (error) {
     errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '保存失败，请稍后重试';
   } finally {
@@ -397,9 +410,11 @@ async function handleSubmitApproval(): Promise<void> {
     activeFlowInstanceId.value = instance.id;
     savedTip.value = `已提交审批（流程实例 ID：${instance.id}）`;
     ElMessage.success('已提交审批');
-    window.dispatchEvent(
-      new CustomEvent('lingcraft:record-saved', { detail: { formId: formId.value, recordId: activeRecordId.value } }),
-    );
+    // 保留当前标签（展示审批中状态），通知同窗口父列表刷新
+    desktop.notifyTabSaved(tabContext.value.menuId, tabContext.value.tabId, {
+      formId: formId.value,
+      recordId: activeRecordId.value,
+    });
   } catch (error) {
     errorMessage.value =
       error instanceof ApiError || error instanceof Error ? error.message : '提交审批失败，请稍后重试';

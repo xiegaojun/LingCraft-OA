@@ -181,8 +181,8 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await page.getByTestId('desktop-icon-user-manage').dblclick();
     const userWindow = windowFor(page, 'user-manage');
     await expect(userWindow).toBeVisible();
-    // 把第一个窗口拖到桌面右下，腾出左上角图标区再打开第二个窗口
-    await dragWindowBy(page, 'user-manage', 560, 260);
+    // 把第一个窗口拖到左下方，腾出图标区再打开第二个窗口
+    await dragWindowBy(page, 'user-manage', -200, 260);
 
     await page.getByTestId('desktop-icon-role-manage').dblclick();
     const roleWindow = windowFor(page, 'role-manage');
@@ -190,28 +190,61 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
 
     expect(await zIndexOf(roleWindow)).toBeGreaterThan(await zIndexOf(userWindow));
 
-    await userWindow.getByTestId('window-titlebar').click();
+    // 点击用户窗口标题栏左端（未被角色管理窗口遮挡的部分）置顶
+    await userWindow.getByTestId('window-titlebar').click({ position: { x: 30, y: 20 } });
     expect(await zIndexOf(userWindow)).toBeGreaterThan(await zIndexOf(roleWindow));
   });
 
-  test('窗口位置与状态按用户持久化：拖拽移动、缩放、最大化、最小化状态刷新页面后恢复', async ({ page }) => {
+  test('新开窗口默认 1000×600 并居中；再次打开按层叠偏移；超出视口时夹紧', async ({ page }) => {
     await loginAsAdmin(page);
+    const viewport = page.viewportSize()!;
 
-    // 打开表单设计并拖拽移动
     await page.getByTestId('desktop-icon-form-design').dblclick();
     const formWindow = windowFor(page, 'form-design');
     await expect(formWindow).toBeVisible();
-    const before = await formWindow.boundingBox();
-    await dragWindowBy(page, 'form-design', 140, 70);
-    const movedBeforeResize = await formWindow.boundingBox();
-    expect(movedBeforeResize!.x - before!.x).toBeGreaterThan(100);
-    expect(movedBeforeResize!.y - before!.y).toBeGreaterThan(40);
+    const box = await formWindow.boundingBox();
+    expect(Math.abs(box!.width - 1000)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box!.height - 600)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box!.x - (viewport.width - box!.width) / 2)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box!.y - (viewport.height - box!.height) / 2)).toBeLessThanOrEqual(2);
 
-    // 从右下角缩放窗口（8 向缩放中的 se 方向）
-    await resizeWindowBy(page, 'form-design', 'se', 120, 80);
+    // 第二个窗口按居中 + 层叠偏移放置
+    await page.getByTestId('desktop-icon-view-design').dblclick();
+    const viewWindow = windowFor(page, 'view-design');
+    await expect(viewWindow).toBeVisible();
+    const second = await viewWindow.boundingBox();
+    expect(Math.abs(second!.x - (box!.x + 28))).toBeLessThanOrEqual(2);
+    expect(Math.abs(second!.y - (box!.y + 28))).toBeLessThanOrEqual(2);
+
+    // 关闭窗口后缩小视口：无保存尺寸时按默认尺寸并夹紧到视口内
+    await formWindow.getByTestId('window-close').click();
+    await viewWindow.getByTestId('window-close').click();
+    await page.setViewportSize({ width: 800, height: 500 });
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const clamped = await windowFor(page, 'form-design').boundingBox();
+    expect(Math.abs(clamped!.width - 800)).toBeLessThanOrEqual(2);
+    expect(Math.abs(clamped!.height - 500)).toBeLessThanOrEqual(2);
+    await page.setViewportSize(viewport);
+  });
+
+  test('窗口状态持久化：宽高/最大化/打开集合恢复；x/y 仅页面会话保留；最小化不持久化；关窗再开位置重置', async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    const viewport = page.viewportSize()!;
+
+    // 打开表单设计：从 se 方向缩放后拖拽移动
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const formWindow = windowFor(page, 'form-design');
+    await expect(formWindow).toBeVisible();
+    await resizeWindowBy(page, 'form-design', 'se', 100, 80);
     const resized = await formWindow.boundingBox();
-    expect(resized!.width - movedBeforeResize!.width).toBeGreaterThan(100);
-    expect(resized!.height - movedBeforeResize!.height).toBeGreaterThan(60);
+    expect(resized!.width - 1000).toBeGreaterThan(60);
+    expect(resized!.height - 600).toBeGreaterThan(60);
+    await dragWindowBy(page, 'form-design', 120, 60);
+    const moved = await formWindow.boundingBox();
+    expect(moved!.x - resized!.x).toBeGreaterThan(100);
+    expect(moved!.y - resized!.y).toBeGreaterThan(40);
 
     // 打开视图设计：最大化后最小化
     await page.getByTestId('desktop-icon-view-design').dblclick();
@@ -222,7 +255,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await viewWindow.getByTestId('window-minimize').click();
     await expect(viewWindow).toBeHidden();
 
-    // 刷新页面：窗口集合、位置/大小、最大化与最小化状态恢复
+    // 刷新页面：打开集合、宽高、最大化与 x/y（页面会话）恢复；最小化不持久化 → 还原为非最小化
     await page.reload();
     await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
     await expect(page.getByTestId('window')).toHaveCount(2);
@@ -230,22 +263,109 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     const restoredForm = windowFor(page, 'form-design');
     await expect(restoredForm).toBeVisible();
     const restoredBox = await restoredForm.boundingBox();
-    expect(Math.abs(restoredBox!.x - resized!.x)).toBeLessThanOrEqual(2);
-    expect(Math.abs(restoredBox!.y - resized!.y)).toBeLessThanOrEqual(2);
-    expect(Math.abs(restoredBox!.width - resized!.width)).toBeLessThanOrEqual(2);
-    expect(Math.abs(restoredBox!.height - resized!.height)).toBeLessThanOrEqual(2);
+    expect(Math.abs(restoredBox!.x - moved!.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(restoredBox!.y - moved!.y)).toBeLessThanOrEqual(2);
+    expect(Math.abs(restoredBox!.width - moved!.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(restoredBox!.height - moved!.height)).toBeLessThanOrEqual(2);
 
     const restoredView = windowFor(page, 'view-design');
-    await expect(restoredView).toBeHidden();
-    await expect(restoredView).toHaveAttribute('data-minimized', 'true');
-    await expect(restoredView).toHaveAttribute('data-maximized', 'true');
-    const viewTaskbarItem = taskbarItemFor(page, 'view-design');
-    await expect(viewTaskbarItem).toBeVisible();
-    await expect(viewTaskbarItem).toHaveAttribute('data-minimized', 'true');
-    // 点击任务栏恢复：仍保持最大化状态
-    await viewTaskbarItem.click();
     await expect(restoredView).toBeVisible();
+    await expect(restoredView).toHaveAttribute('data-minimized', 'false');
     await expect(restoredView).toHaveAttribute('data-maximized', 'true');
+    await expect(taskbarItemFor(page, 'view-design')).toHaveAttribute('data-minimized', 'false');
+
+    // 关闭 form-design 再打开：沿用上次宽高，位置不沿用（居中 + 层叠偏移）
+    // 先还原最大化视图（否则覆盖桌面图标），待重新打开表单设计后再恢复其最大化
+    await restoredView.getByTestId('window-maximize').click();
+    await expect(restoredView).toHaveAttribute('data-maximized', 'false');
+    await taskbarItemFor(page, 'form-design').click();
+    await restoredForm.getByTestId('window-close').click();
+    await expect(restoredForm).toHaveCount(0);
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const reopened = await formWindow.boundingBox();
+    expect(Math.abs(reopened!.width - moved!.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(reopened!.height - moved!.height)).toBeLessThanOrEqual(2);
+    expect(Math.abs(reopened!.x - ((viewport.width - reopened!.width) / 2 + 28))).toBeLessThanOrEqual(2);
+    expect(Math.abs(reopened!.y - ((viewport.height - reopened!.height) / 2 + 28))).toBeLessThanOrEqual(2);
+    expect(Math.abs(reopened!.x - moved!.x)).toBeGreaterThan(10);
+
+    // 恢复视图最大化（置顶后点击最大化）
+    await taskbarItemFor(page, 'view-design').click();
+    await restoredView.getByTestId('window-maximize').click();
+    await expect(restoredView).toHaveAttribute('data-maximized', 'true');
+
+    // 模拟浏览器重启（会话存储清空）：x/y 不保留，窗口集合、宽高与最大化仍恢复
+    await page.evaluate(() => sessionStorage.clear());
+    await page.reload();
+    await expect(page.getByTestId('window')).toHaveCount(2);
+    const afterRestart = windowFor(page, 'form-design');
+    await expect(afterRestart).toBeVisible();
+    const restartedBox = await afterRestart.boundingBox();
+    expect(Math.abs(restartedBox!.width - moved!.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(restartedBox!.height - moved!.height)).toBeLessThanOrEqual(2);
+    expect(Math.abs(restartedBox!.x - ((viewport.width - restartedBox!.width) / 2 + 28))).toBeLessThanOrEqual(2);
+    expect(Math.abs(restartedBox!.y - ((viewport.height - restartedBox!.height) / 2 + 28))).toBeLessThanOrEqual(2);
+    const restartedView = windowFor(page, 'view-design');
+    await expect(restartedView).toHaveAttribute('data-maximized', 'true');
+
+    // 关闭应用重开：沿用上次宽高与最大化状态
+    await restartedView.getByTestId('window-close').click();
+    await expect(restartedView).toHaveCount(0);
+    await page.getByTestId('desktop-icon-view-design').dblclick();
+    const reopenedView = windowFor(page, 'view-design');
+    await expect(reopenedView).toBeVisible();
+    await expect(reopenedView).toHaveAttribute('data-maximized', 'true');
+  });
+
+  test('旧版本持久化数据：不沿用旧 x/y；宽高沿用；minimized 不还原', async ({ page }) => {
+    await loginAsAdmin(page);
+    const viewport = page.viewportSize()!;
+
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const formWindow = windowFor(page, 'form-design');
+    await expect(formWindow).toBeVisible();
+    const menuId = await formWindow.getAttribute('data-menu-id');
+
+    // 构造旧版（version 1，含 x/y/minimized）持久化数据并清空会话位置
+    await page.evaluate(
+      ({ id }) => {
+        const key = Object.keys(localStorage).find((k) => /^lingcraft_oa_desktop_\d+$/.test(k));
+        if (!key) {
+          throw new Error('desktop storage key not found');
+        }
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            version: 1,
+            windows: [
+              {
+                menuId: Number(id),
+                x: 777,
+                y: 333,
+                width: 820,
+                height: 420,
+                maximized: false,
+                minimized: true,
+                zIndex: 1,
+              },
+            ],
+          }),
+        );
+        sessionStorage.clear();
+      },
+      { id: menuId },
+    );
+    await page.reload();
+
+    const restored = windowFor(page, 'form-design');
+    await expect(restored).toBeVisible();
+    await expect(restored).toHaveAttribute('data-minimized', 'false');
+    const box = await restored.boundingBox();
+    expect(Math.abs(box!.width - 820)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box!.height - 420)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box!.x - (viewport.width - 820) / 2)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box!.y - (viewport.height - 420) / 2)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box!.x - 777)).toBeGreaterThan(50);
   });
 
   test('桌面右键菜单：打开应用管理、排序方式、显示方式与刷新', async ({ page }) => {
@@ -402,6 +522,57 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(page.getByTestId('desktop-error')).toHaveCount(0);
     await expect(page.getByTestId(`desktop-icon-menu-${created.id}`)).toBeVisible();
     await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
+  });
+
+  test('窗口内标签页：根标签不可关闭，子标签可关闭，切换保态，窗口刷新重置回根标签', async ({ page }) => {
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const win = windowFor(page, 'form-design');
+    await expect(win).toBeVisible();
+
+    // 根标签 = 窗口主页，不可关闭
+    const rootTab = win.getByTestId('window-tab-root');
+    await expect(rootTab).toContainText('表单设计');
+    await expect(rootTab).toHaveAttribute('data-active', 'true');
+    await expect(rootTab.getByTestId('window-tab-close')).toHaveCount(0);
+    await expect(win.getByTestId('window-tab')).toHaveCount(0);
+    await expect(win.getByTestId('form-table')).toBeVisible();
+
+    // 进入新建设计器：在当前窗口打开子标签并激活，根标签保留
+    await win.getByTestId('form-create-btn').click();
+    await expect(win.getByTestId('window-tab')).toHaveCount(1);
+    const child = win.getByTestId('window-tab');
+    await expect(child).toHaveAttribute('data-tab-kind', 'form-designer');
+    await expect(child).toHaveAttribute('data-active', 'true');
+    await expect(rootTab).toHaveAttribute('data-active', 'false');
+    const designer = win.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+    await designer.getByTestId('designer-form-name').fill('E2E 标签状态表单');
+
+    // 切换标签保持各自状态：切回根标签见列表，切回子标签输入值仍在
+    await rootTab.click();
+    await expect(win.getByTestId('form-table')).toBeVisible();
+    await expect(designer).toBeHidden();
+    await child.click();
+    await expect(designer).toBeVisible();
+    await expect(designer.getByTestId('designer-form-name')).toHaveValue('E2E 标签状态表单');
+
+    // 手动关闭子标签：回到根标签
+    await child.getByTestId('window-tab-close').click();
+    await expect(win.getByTestId('window-tab')).toHaveCount(0);
+    await expect(designer).toHaveCount(0);
+    await expect(rootTab).toHaveAttribute('data-active', 'true');
+    await expect(win.getByTestId('form-table')).toBeVisible();
+
+    // 再次打开子标签后点击窗口刷新：清空子标签回根标签
+    await win.getByTestId('form-create-btn').click();
+    await expect(win.getByTestId('window-tab')).toHaveCount(1);
+    await expect(designer).toBeVisible();
+    await win.getByTestId('window-refresh').click();
+    await expect(win.getByTestId('window-tab')).toHaveCount(0);
+    await expect(designer).toHaveCount(0);
+    await expect(rootTab).toHaveAttribute('data-active', 'true');
+    await expect(win.getByTestId('form-table')).toBeVisible();
   });
 
   test('任务栏窗口项鼠标移入显示关闭按钮并可关闭窗口', async ({ page }) => {

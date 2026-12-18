@@ -303,35 +303,72 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await viewWin.getByTestId('view-search-reset').click();
     await expect(rows).toHaveCount(10);
 
-    // ---------- 4. 行操作：新增/编辑打开主表单窗口，保存后列表刷新；删除为软删 ----------
-    await viewWin.getByTestId('view-add-btn').click();
-    const formWin = page.locator(`[data-testid="window"][data-menu-code="form-runtime-${orderForm.id}"]`);
-    await expect(formWin).toBeVisible();
-    await expect(formWin.getByTestId('window-titlebar')).toContainText('订单');
-    await expect(formWin.getByTestId('runtime-mode')).toHaveText('新增记录');
-    await formWin.getByTestId('runtime-field-title').fill('E2E 窗口新增订单');
-    await formWin.getByTestId('runtime-submit').click();
-    await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+    // ---------- 4. 行操作：新增/编辑在窗口内打开子标签，保存后自动关闭并刷新列表；删除为软删 ----------
+    const rootTab = viewWin.getByTestId('window-tab-root');
+    await expect(rootTab).toHaveAttribute('data-active', 'true');
+    await expect(rootTab.getByTestId('window-tab-close')).toHaveCount(0);
 
-    // 保存后视图列表自动刷新：新记录出现在第 1 页首行
+    await viewWin.getByTestId('view-add-btn').click();
+    // 当前窗口内打开表单运行时子标签（不再打开独立虚拟窗口）
+    const addTab = viewWin.getByTestId('window-tab');
+    await expect(addTab).toHaveCount(1);
+    await expect(addTab).toHaveAttribute('data-tab-kind', 'form');
+    await expect(addTab).toContainText('新增：订单');
+    await expect(page.locator('[data-testid="window"][data-menu-code^="form-runtime-"]')).toHaveCount(0);
+    const addPane = viewWin.getByTestId('form-runtime-view');
+    await expect(addPane).toBeVisible();
+    await expect(addPane.getByTestId('runtime-mode')).toHaveText('新增记录');
+
+    // 子标签切换保持各自状态；子标签可手动关闭（回到根标签）
+    await addPane.getByTestId('runtime-field-title').fill('临时草稿');
+    await rootTab.click();
+    await expect(viewWin.getByTestId('view-runtime-table')).toBeVisible();
+    await expect(addPane).toBeHidden();
+    await addTab.click();
+    await expect(addPane).toBeVisible();
+    await expect(addPane.getByTestId('runtime-field-title')).toHaveValue('临时草稿');
+    await addTab.getByTestId('window-tab-close').click();
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
+    await expect(viewWin.getByTestId('form-runtime-view')).toHaveCount(0);
+    await expect(rootTab).toHaveAttribute('data-active', 'true');
+
+    // 窗口刷新清空子标签回到根标签
+    await viewWin.getByTestId('view-add-btn').click();
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(1);
+    await expect(viewWin.getByTestId('form-runtime-view')).toBeVisible();
+    await viewWin.getByTestId('window-refresh').click();
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
+    await expect(viewWin.getByTestId('form-runtime-view')).toHaveCount(0);
+    await expect(rootTab).toHaveAttribute('data-active', 'true');
+    await expect(viewWin.getByTestId('view-runtime-name')).toHaveText('E2E 订单视图（改）');
+
+    // 新增：填写保存后子标签自动关闭，列表自动刷新（新记录出现在第 1 页首行）
+    await viewWin.getByTestId('view-add-btn').click();
+    const createPane = viewWin.getByTestId('form-runtime-view');
+    await expect(createPane).toBeVisible();
+    await createPane.getByTestId('runtime-field-title').fill('E2E 窗口新增订单');
+    await createPane.getByTestId('runtime-submit').click();
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
+    await expect(viewWin.getByTestId('form-runtime-view')).toHaveCount(0);
+    await expect(rootTab).toHaveAttribute('data-active', 'true');
     const newRow = rows.filter({ hasText: 'E2E 窗口新增订单' });
     await expect(newRow).toHaveCount(1);
     await expect(rows.first()).toContainText('E2E 窗口新增订单');
-    await formWin.getByTestId('window-close').click();
-    await expect(formWin).toHaveCount(0);
 
-    // 编辑：重新打开主表单窗口并进入编辑模式回显记录，保存后列表刷新
+    // 编辑：打开编辑子标签回显记录（recordId），保存后子标签自动关闭并刷新列表
     await newRow.getByTestId('view-row-edit-btn').click();
-    await expect(formWin).toBeVisible();
-    await expect(formWin.getByTestId('runtime-mode')).toHaveText('编辑记录');
-    await expect(formWin.getByTestId('runtime-field-title')).toHaveValue('E2E 窗口新增订单');
-    await formWin.getByTestId('runtime-field-title').fill('E2E 窗口编辑订单');
-    await formWin.getByTestId('runtime-submit').click();
-    await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+    const editTab = viewWin.getByTestId('window-tab');
+    await expect(editTab).toHaveCount(1);
+    await expect(editTab).toContainText('编辑：订单');
+    const editPane = viewWin.getByTestId('form-runtime-view');
+    await expect(editPane).toBeVisible();
+    await expect(editPane.getByTestId('runtime-mode')).toHaveText('编辑记录');
+    await expect(editPane.getByTestId('runtime-field-title')).toHaveValue('E2E 窗口新增订单');
+    await editPane.getByTestId('runtime-field-title').fill('E2E 窗口编辑订单');
+    await editPane.getByTestId('runtime-submit').click();
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
     const editedRow = rows.filter({ hasText: 'E2E 窗口编辑订单' });
     await expect(editedRow).toHaveCount(1);
-    await formWin.getByTestId('window-close').click();
-    await expect(formWin).toHaveCount(0);
 
     // 删除：确认后软删，列表排除且后端记录 404
     await editedRow.getByTestId('view-row-delete-btn').click();
@@ -449,28 +486,33 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await expect(rows.first().getByTestId('view-row-edit-btn')).toBeVisible();
     await expect(rows.first().getByTestId('view-row-delete-btn')).toHaveCount(0);
 
-    // 新增：点击新增打开主表单窗口，保存后列表自动刷新（X-Menu-Id 按钮权限校验通过）
+    // 新增：点击新增在窗口内打开表单子标签，保存后子标签自动关闭且列表自动刷新（X-Menu-Id 按钮权限校验通过）
+    const rootTab = viewWin.getByTestId('window-tab-root');
     await viewWin.getByTestId('view-add-btn').click();
-    const formWin = page.locator(`[data-testid="window"][data-menu-code="form-runtime-${form.id}"]`);
-    await expect(formWin).toBeVisible();
-    await expect(formWin.getByTestId('runtime-mode')).toHaveText('新增记录');
-    await formWin.getByTestId('runtime-field-title').fill('有权限新增记录');
-    await formWin.getByTestId('runtime-submit').click();
-    await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+    const addTab = viewWin.getByTestId('window-tab');
+    await expect(addTab).toHaveCount(1);
+    await expect(addTab).toHaveAttribute('data-tab-kind', 'form');
+    const addPane = viewWin.getByTestId('form-runtime-view');
+    await expect(addPane).toBeVisible();
+    await expect(addPane.getByTestId('runtime-mode')).toHaveText('新增记录');
+    await addPane.getByTestId('runtime-field-title').fill('有权限新增记录');
+    await addPane.getByTestId('runtime-submit').click();
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
+    await expect(rootTab).toHaveAttribute('data-active', 'true');
     await expect(rows).toHaveCount(2);
     await expect(rows.first()).toContainText('有权限新增记录');
     await expect(viewWin.getByTestId('view-row-delete-btn')).toHaveCount(0);
-    await formWin.getByTestId('window-close').click();
-    await expect(formWin).toHaveCount(0);
 
-    // 编辑：点击编辑重新打开主表单窗口并进入编辑模式保存
+    // 编辑：在窗口内打开编辑子标签并进入编辑模式保存（X-Menu-Id 按标签携带），保存后自动关闭子标签
     await rows.first().getByTestId('view-row-edit-btn').click();
-    await expect(formWin).toBeVisible();
-    await expect(formWin.getByTestId('runtime-mode')).toHaveText('编辑记录');
-    await expect(formWin.getByTestId('runtime-field-title')).toHaveValue('有权限新增记录');
-    await formWin.getByTestId('runtime-field-title').fill('有权限编辑记录');
-    await formWin.getByTestId('runtime-submit').click();
-    await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+    const editTab = viewWin.getByTestId('window-tab');
+    await expect(editTab).toContainText('编辑：权限单');
+    const editPane = viewWin.getByTestId('form-runtime-view');
+    await expect(editPane.getByTestId('runtime-mode')).toHaveText('编辑记录');
+    await expect(editPane.getByTestId('runtime-field-title')).toHaveValue('有权限新增记录');
+    await editPane.getByTestId('runtime-field-title').fill('有权限编辑记录');
+    await editPane.getByTestId('runtime-submit').click();
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
     await expect(rows.first()).toContainText('有权限编辑记录');
   });
 });

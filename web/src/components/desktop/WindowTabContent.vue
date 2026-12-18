@@ -1,0 +1,73 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import type { DashboardItem, FlowItem, FormItem, ViewItem } from '@/types/api';
+import { useDesktopStore, type WindowTab } from '@/stores/desktop';
+import FormDesigner from '@/views/form/FormDesigner.vue';
+import ViewDesigner from '@/views/view/ViewDesigner.vue';
+import DashboardDesigner from '@/views/dashboard/DashboardDesigner.vue';
+import FlowDesigner from '@/views/flow/FlowDesigner.vue';
+import MenuContent from './MenuContent.vue';
+
+/**
+ * 窗口子标签内容：按子标签类型渲染表单运行时（合成表单菜单）或设计器等页面。
+ * 表单运行时保存成功后由自身调用 completeTab 关闭子标签并通知父列表刷新；设计器保存成功后在此关闭子标签。
+ */
+const props = defineProps<{
+  /** 所属窗口的菜单 id（标签上下文内事件按窗口隔离） */
+  winMenuId: number;
+  tab: WindowTab;
+}>();
+
+const desktop = useDesktopStore();
+
+const editingForm = computed<FormItem | null>(() => (props.tab.data as FormItem | null) ?? null);
+const editingView = computed<ViewItem | null>(() => (props.tab.data as ViewItem | null) ?? null);
+const editingDashboard = computed<DashboardItem | null>(() => (props.tab.data as DashboardItem | null) ?? null);
+const editingFlow = computed<FlowItem | null>(() => (props.tab.data as FlowItem | null) ?? null);
+
+function onSaved(): void {
+  desktop.completeTab(props.winMenuId, props.tab.id);
+}
+
+function onCancel(): void {
+  desktop.closeTab(props.winMenuId, props.tab.id);
+}
+</script>
+
+<template>
+  <MenuContent
+    v-if="tab.kind === 'form' && tab.menu"
+    :menu="tab.menu"
+    :params="tab.params"
+    :window-menu-id="winMenuId"
+    :tab-id="tab.id"
+  />
+  <FormDesigner
+    v-else-if="tab.kind === 'form-designer'"
+    :key="tab.id"
+    :form="editingForm"
+    @saved="onSaved"
+    @cancel="onCancel"
+  />
+  <ViewDesigner
+    v-else-if="tab.kind === 'view-designer'"
+    :key="tab.id"
+    :view="editingView"
+    @saved="onSaved"
+    @cancel="onCancel"
+  />
+  <DashboardDesigner
+    v-else-if="tab.kind === 'dashboard-designer'"
+    :key="tab.id"
+    :dashboard="editingDashboard"
+    @saved="onSaved"
+    @cancel="onCancel"
+  />
+  <FlowDesigner
+    v-else-if="tab.kind === 'flow-designer'"
+    :key="tab.id"
+    :flow="editingFlow"
+    @saved="onSaved"
+    @cancel="onCancel"
+  />
+</template>
