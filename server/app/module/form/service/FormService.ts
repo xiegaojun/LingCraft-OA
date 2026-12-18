@@ -2,6 +2,7 @@ import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
 import { readJsonArray } from '../../../lib/json.ts';
+import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import {
@@ -44,19 +45,28 @@ export class FormService {
   @Inject()
   private readonly serialService: SerialService;
 
-  /** 表单定义列表（排除已软删），可按名称/表名模糊搜索，按 id 升序 */
-  async listForms(keywordRaw?: unknown): Promise<FormItem[]> {
-    const keyword = typeof keywordRaw === 'string' ? keywordRaw.trim().toLowerCase() : '';
+  /**
+   * 表单设计列表（统一分页形状，排除已软删，按 id 升序）：
+   * `keyword` 按名称/业务表名模糊搜索（忽略大小写与首尾空白）；未传分页参数按默认分页返回。
+   */
+  async listForms(query: ListQuery): Promise<ListPage<FormItem>> {
+    const keyword = query.keyword.toLowerCase();
+    const forms = (await this.listAllForms()).filter(
+      (form) => !keyword || form.name.toLowerCase().includes(keyword) || form.tableName.toLowerCase().includes(keyword),
+    );
+    return paginate(forms, query);
+  }
+
+  /** 全部未软删表单（按 id 升序；供跨模块候选项与表单设计器关联目标使用） */
+  async listAllForms(): Promise<FormItem[]> {
     const forms = await this.FormDef.find().order('id', 'asc');
-    return forms
-      .filter((form) => !form.isDeleted)
-      .filter(
-        (form) =>
-          !keyword ||
-          form.name.toLowerCase().includes(keyword) ||
-          String(form.tableName).toLowerCase().includes(keyword),
-      )
-      .map((form) => this.toFormItem(form));
+    return forms.filter((form) => !form.isDeleted).map((form) => this.toFormItem(form));
+  }
+
+  /** 表单候选项：未删除表单的 id 与名称（按 id 升序） */
+  async listFormOptions(): Promise<Array<{ id: number; name: string }>> {
+    const forms = await this.listAllForms();
+    return forms.map((form) => ({ id: form.id, name: form.name }));
   }
 
   /** 表单定义详情（已软删视为不存在） */
@@ -180,6 +190,26 @@ export class FormService {
   async deleteForm(rawId: unknown): Promise<void> {
     const form = await this.getActiveForm(rawId);
     await this.FormDef.update({ id: form.id }, { isDeleted: true });
+  }
+
+  /**
+   * 批量删除表单（整批原子软删）：先校验全部 id 存在且未软删，
+   * 任一不可删则整批失败并返回具体原因（404「表单不存在（ID：x）」），校验通过后再逐个软删元数据；
+   * 绝不 DROP 业务表（ADR-0002）。
+   */
+  async batchDeleteForms(input: unknown): Promise<void> {
+    const ids = parseBatchDeleteIds(input);
+    const forms: FormDef[] = [];
+    for (const id of ids) {
+      const form = await this.FormDef.findOne({ id });
+      if (!form || form.isDeleted) {
+        throw new ApiError(404, `表单不存在（ID：${id}）`);
+      }
+      forms.push(form);
+    }
+    for (const form of forms) {
+      await this.FormDef.update({ id: form.id }, { isDeleted: true });
+    }
   }
 
   /** 取未软删的表单定义模型（记录 API / 菜单目标校验复用） */

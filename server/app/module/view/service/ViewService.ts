@@ -495,7 +495,7 @@ export class ViewService {
 
   /** 视图设计器候选项：未删除表单及其字段元数据 */
   async listFormOptions(): Promise<ViewFormOption[]> {
-    const forms = await this.formService.listForms();
+    const forms = await this.formService.listAllForms();
     return forms.map((form) => ({ id: form.id, name: form.name, fields: form.fields }));
   }
 

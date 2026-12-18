@@ -10,6 +10,7 @@ import {
   type Context,
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import { requireEntryMenuIdHeader } from '../../../lib/request_meta.ts';
 import { isSuperAdmin } from '../../auth/model/SysUser.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
@@ -47,14 +48,26 @@ export class FormController {
     await this.permissionService.assertRecordActionPermission(ctx.currentUser!, header, formId, action);
   }
 
-  /** 表单定义列表；`?keyword=` 按名称/表名搜索 */
+  /**
+   * 表单设计列表（统一分页形状 `{ list, total, page, pageSize }`）：
+   * `?page=&pageSize=&keyword=`，keyword 按名称/表名搜索；未传分页参数按默认分页返回。
+   */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(
+    @HTTPQuery({ name: 'page' }) page: string | undefined,
+    @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
     @HTTPContext() ctx: Context,
-  ): Promise<ApiEnvelope<FormItem[]>> {
+  ): Promise<ApiEnvelope<ListPage<FormItem>>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
-    return success(await this.formService.listForms(keyword));
+    return success(await this.formService.listForms(parseListQuery({ page, pageSize, keyword })));
+  }
+
+  /** 表单候选项：未删除表单的 id 与名称（表单设计器关联目标用） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/options' })
+  async options(@HTTPContext() ctx: Context): Promise<ApiEnvelope<{ forms: Array<{ id: number; name: string }> }>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
+    return success({ forms: await this.formService.listFormOptions() });
   }
 
   /** 表单定义详情（表单设计或拥有指向该表单的表单菜单权限） */
@@ -80,6 +93,14 @@ export class FormController {
   ): Promise<ApiEnvelope<FormItem>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
     return success(await this.formService.updateForm(id, body));
+  }
+
+  /** 批量删除表单（整批原子软删：任一不存在则整批失败并返回具体原因；不 DROP 业务表） */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
+  async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
+    await this.formService.batchDeleteForms(body);
+    return success(null);
   }
 
   /** 删除表单（仅软删元数据，不删除物理业务表） */

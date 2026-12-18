@@ -71,7 +71,7 @@ export class MenuController {
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/options' })
   async options(@HTTPContext() ctx: Context): Promise<ApiEnvelope<MenuOptions>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');
-    const forms = await this.formService.listForms();
+    const forms = await this.formService.listAllForms();
     const views = await this.viewService.listViewOptions();
     const dashboards = await this.dashboardService.listDashboardOptions();
     return success({
