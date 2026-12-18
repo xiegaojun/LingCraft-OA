@@ -70,6 +70,10 @@ test.describe('看板设计器与看板运行时（Seam B 冒烟）', () => {
     await designWin.getByTestId('window-maximize').click();
     await expect(designWin.getByTestId('dashboard-manage-page')).toBeVisible();
     await designWin.getByTestId('dashboard-create-btn').click();
+    const designerTab = designWin.getByTestId('window-tab');
+    await expect(designerTab).toHaveCount(1);
+    await expect(designerTab).toHaveAttribute('data-tab-kind', 'dashboard-designer');
+    await expect(designerTab).toContainText('新建看板');
     const designer = designWin.getByTestId('dashboard-designer');
     await expect(designer).toBeVisible();
     await designer.getByTestId('dashboard-designer-name').fill('E2E 销售看板');
@@ -154,9 +158,11 @@ test.describe('看板设计器与看板运行时（Seam B 冒烟）', () => {
     await page.mouse.move(Math.min(dragStartX + 220, viewport!.width - 8), dragStartY, { steps: 12 });
     await page.mouse.up();
 
-    // 保存看板 → 回到列表显示 4 个图表
+    // 保存看板 → 子标签自动关闭回到根标签列表，显示 4 个图表
     await designer.getByTestId('dashboard-designer-save').click();
     await expect(designWin.getByTestId('dashboard-designer')).toHaveCount(0);
+    await expect(designWin.getByTestId('window-tab')).toHaveCount(0);
+    await expect(designWin.getByTestId('window-tab-root')).toHaveAttribute('data-active', 'true');
     const dashboardRows = designWin.getByTestId('dashboard-table').locator('.el-table__body tbody tr');
     const dashboardRow = dashboardRows.filter({ hasText: 'E2E 销售看板' });
     await expect(dashboardRow).toHaveCount(1);
@@ -201,8 +207,12 @@ test.describe('看板设计器与看板运行时（Seam B 冒烟）', () => {
     const savedPie = saved.charts.find((chart) => chart.type === 'pie')!;
     expect(savedPie).toMatchObject({ dimension: 'status', metric: { agg: 'count', field: null } });
 
-    // 重新打开设计器：恢复名称、图表卡片与布局/配置
+    // 重新打开设计器：在编辑子标签中恢复名称、图表卡片与布局/配置
     await dashboardRow.getByTestId('dashboard-edit-btn').click();
+    const editTab = designWin.getByTestId('window-tab');
+    await expect(editTab).toHaveCount(1);
+    await expect(editTab).toHaveAttribute('data-tab-kind', 'dashboard-designer');
+    await expect(editTab).toContainText('编辑看板：E2E 销售看板');
     await expect(designWin.getByTestId('dashboard-designer')).toBeVisible();
     await expect(designWin.getByTestId('dashboard-designer-name')).toHaveValue('E2E 销售看板');
     await expect(designWin.getByTestId('dashboard-chart-card')).toHaveCount(4);

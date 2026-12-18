@@ -174,6 +174,9 @@ test.describe('视图组合表单与自定义 API 数据源（Seam B 冒烟）',
     await expect(designWin).toBeVisible();
     await designWin.getByTestId('window-maximize').click();
     await designWin.getByTestId('view-create-btn').click();
+    await expect(designWin.getByTestId('window-tab')).toHaveCount(1);
+    await expect(designWin.getByTestId('window-tab')).toHaveAttribute('data-tab-kind', 'view-designer');
+    await expect(designWin.getByTestId('window-tab')).toContainText('新建视图');
     const designer = designWin.getByTestId('view-designer');
     await expect(designer).toBeVisible();
 
@@ -241,6 +244,7 @@ test.describe('视图组合表单与自定义 API 数据源（Seam B 冒烟）',
     await expect(designer.getByTestId('designer-search-table').locator('.el-table__body tbody tr')).toHaveCount(1);
     await designer.getByTestId('designer-cancel-btn').click();
     await expect(designer).toBeHidden();
+    await expect(designWin.getByTestId('window-tab')).toHaveCount(0);
     await designWin.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);
 
@@ -373,6 +377,7 @@ test.describe('视图组合表单与自定义 API 数据源（Seam B 冒烟）',
     await expect(designer.getByTestId('api-search-param')).toHaveValue('q');
     await designer.getByTestId('designer-cancel-btn').click();
     await expect(designer).toBeHidden();
+    await expect(designWin.getByTestId('window-tab')).toHaveCount(0);
     await designWin.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);
 
