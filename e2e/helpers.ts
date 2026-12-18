@@ -325,6 +325,12 @@ export async function cleanupFileData(request: APIRequestContext): Promise<void>
   const token = (await login.json()).data.token as string;
   const headers = authHeaders(token);
   try {
+    // 恢复 admin 默认头像（清空头像引用并软删头像文件）
+    await request.delete('/api/profile/avatar', { headers });
+  } catch {
+    // ignore
+  }
+  try {
     for (const file of await apiGetAllPages<{ id: number }>(request, token, '/api/files')) {
       await request.delete(`/api/files/${file.id}`, { headers });
     }

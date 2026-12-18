@@ -35,6 +35,10 @@ export class SysUser extends Bone {
   @Attribute(DataTypes.STRING(128), { allowNull: true })
   declare email: string | null;
 
+  /** 头像文件（sys_file.id）；为空时前端使用默认首字母头像 */
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare avatarFileId: bigint | null;
+
   @Attribute(DataTypes.STRING(255), { allowNull: false })
   declare passwordHash: string;
 

@@ -1043,6 +1043,13 @@ html:not(.dark) {
   font-weight: 800;
 }
 
+.taskbar-avatar-image {
+  display: block;
+  object-fit: cover;
+  overflow: hidden;
+  background: var(--lc-surface-raised);
+}
+
 .taskbar-username {
   font-size: 12px;
   color: var(--lc-text-2);

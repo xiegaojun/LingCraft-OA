@@ -1,12 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { cleanupTestData, loginAs, windowFor } from '../helpers';
+import { cleanupFileData, cleanupTestData, loginAs, loginAsAdmin, windowFor } from '../helpers';
 
 /**
  * 个人中心用例后清理测试数据：删除非内置用户、全部角色与测试期间创建的部门（非「总部」），
- * 保证角色/用户/组织基线（仅 admin、13 个内置菜单与「总部」）不被破坏。
+ * 清理文件域数据并恢复 admin 默认头像，保证基线（仅 admin、13 个内置菜单与「总部」）不被破坏。
  */
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { users: true, roles: true, depts: true });
+  await cleanupFileData(request);
 });
 
 test.describe('个人中心（Seam B 冒烟）', () => {
@@ -145,5 +146,99 @@ test.describe('个人中心（Seam B 冒烟）', () => {
     await expect(reopened.getByTestId('profile-form-phone')).toHaveValue('13900000002');
     await expect(reopened.getByTestId('profile-form-email')).toHaveValue('lisi@example.com');
     await expect(reopened.getByTestId('profile-dept')).toHaveText('研发部');
+  });
+
+  test('个人中心头像：上传/更换/恢复默认头像并同步任务栏（JPG/PNG/WebP ≤2MB，刷新保持）', async ({
+    page,
+    request,
+  }) => {
+    const PNG_RED = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const PNG_BLUE = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      'base64',
+    );
+    await loginAsAdmin(page);
+    // 初始为默认首字母头像（admin 姓名「超级管理员」→「超」），任务栏同样显示首字母
+    await expect(page.getByTestId('taskbar-avatar')).toHaveText('超');
+    await expect(page.getByTestId('taskbar-avatar-image')).toHaveCount(0);
+
+    await page.getByTestId('desktop-icon-profile').dblclick();
+    const win = windowFor(page, 'profile');
+    await expect(win.getByTestId('profile-page')).toBeVisible();
+    await expect(win.getByTestId('profile-avatar')).toHaveText('超');
+    await expect(win.getByTestId('profile-avatar-image')).toHaveCount(0);
+
+    // 客户端校验：非图片类型与超过 2MB 均被拒绝并提示，不改变头像
+    await win.getByTestId('profile-avatar-input').setInputFiles({
+      name: 'note.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('x'),
+    });
+    await expect(win.getByTestId('profile-avatar-error')).toContainText('JPG/PNG/WebP');
+    await win.getByTestId('profile-avatar-input').setInputFiles({
+      name: 'big.png',
+      mimeType: 'image/png',
+      buffer: Buffer.alloc(2 * 1024 * 1024 + 1, 1),
+    });
+    await expect(win.getByTestId('profile-avatar-error')).toContainText('2MB');
+    await expect(win.getByTestId('profile-avatar-image')).toHaveCount(0);
+
+    // 上传头像：个人中心圆形显示图片，任务栏同步显示，直链可访问
+    await win.getByTestId('profile-avatar-input').setInputFiles({
+      name: 'me.png',
+      mimeType: 'image/png',
+      buffer: PNG_RED,
+    });
+    await expect(page.locator('.el-message').filter({ hasText: '头像已更新' }).last()).toBeVisible();
+    const avatarImg = win.getByTestId('profile-avatar-image');
+    await expect(avatarImg).toBeVisible();
+    const firstSrc = await avatarImg.getAttribute('src');
+    expect(firstSrc).toMatch(/^\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    await expect(win.getByTestId('profile-avatar')).not.toHaveText('超');
+    const borderRadius = await avatarImg.evaluate((el) => getComputedStyle(el).borderRadius);
+    expect(borderRadius).not.toBe('0px');
+    const taskbarImg = page.getByTestId('taskbar-avatar-image');
+    await expect(taskbarImg).toBeVisible();
+    await expect(taskbarImg).toHaveAttribute('src', firstSrc!);
+    const origin = new URL(page.url()).origin;
+    const firstUrl = `${origin}${firstSrc}`;
+    const firstDirect = await request.get(firstUrl);
+    expect(firstDirect.status()).toBe(200);
+    expect(firstDirect.headers()['content-type']).toContain('image/png');
+
+    // 刷新整个页面：头像从服务端恢复，任务栏同步
+    await page.reload();
+    const restored = windowFor(page, 'profile');
+    await expect(restored.getByTestId('profile-avatar-image')).toBeVisible();
+    await expect(restored.getByTestId('profile-avatar-image')).toHaveAttribute('src', firstSrc!);
+    await expect(page.getByTestId('taskbar-avatar-image')).toHaveAttribute('src', firstSrc!);
+
+    // 更换头像：旧直链失效，新直链生效，任务栏同步更新
+    await restored.getByTestId('profile-avatar-input').setInputFiles({
+      name: 'me2.png',
+      mimeType: 'image/png',
+      buffer: PNG_BLUE,
+    });
+    await expect(page.locator('.el-message').filter({ hasText: '头像已更新' }).last()).toBeVisible();
+    await expect(restored.getByTestId('profile-avatar-image')).not.toHaveAttribute('src', firstSrc!);
+    const secondSrc = await restored.getByTestId('profile-avatar-image').getAttribute('src');
+    expect(secondSrc).toMatch(/^\/files\/[0-9a-f-]{36}$/i);
+    expect(secondSrc).not.toBe(firstSrc);
+    await expect(page.getByTestId('taskbar-avatar-image')).toHaveAttribute('src', secondSrc!);
+    expect((await request.get(firstUrl)).status()).toBe(404);
+    const secondUrl = `${origin}${secondSrc}`;
+    expect((await request.get(secondUrl)).status()).toBe(200);
+
+    // 恢复默认头像：回退首字母头像，任务栏同步，当前直链失效
+    await restored.getByTestId('profile-avatar-reset-btn').click();
+    await expect(page.locator('.el-message').filter({ hasText: '已恢复默认头像' }).last()).toBeVisible();
+    await expect(restored.getByTestId('profile-avatar-image')).toHaveCount(0);
+    await expect(restored.getByTestId('profile-avatar')).toHaveText('超');
+    await expect(page.getByTestId('taskbar-avatar-image')).toHaveCount(0);
+    await expect(page.getByTestId('taskbar-avatar')).toHaveText('超');
+    expect((await request.get(secondUrl)).status()).toBe(404);
   });
 });

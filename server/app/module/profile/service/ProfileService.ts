@@ -1,9 +1,11 @@
+import fsp from 'node:fs/promises';
 import { compare, hashSync } from 'bcryptjs';
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { BCRYPT_ROUNDS, isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
+import { FileService, type UploadFileInput } from '../../file/service/FileService.ts';
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -22,7 +24,13 @@ export interface ProfileInfo {
   deptId: number | null;
   deptName: string | null;
   isSuperAdmin: boolean;
+  /** 头像免登录直链（/files/<uuid>）；未设置头像时为 null */
+  avatarUrl: string | null;
 }
+
+/** 头像图片允许的 MIME 类型与大小上限（JPG/PNG/WebP ≤ 2MB） */
+const AVATAR_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
 
 function parseOldPassword(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0) {
@@ -52,6 +60,9 @@ export class ProfileService {
 
   @Inject()
   private readonly SysDept: typeof SysDept;
+
+  @Inject()
+  private readonly fileService: FileService;
 
   /** 当前登录用户的本人资料（含所属部门名称；未分配部门时 deptName 为 null） */
   async getProfile(user: SysUser): Promise<ProfileInfo> {
@@ -96,6 +107,51 @@ export class ProfileService {
     await this.SysUser.update({ id: fresh.id }, { passwordHash: hashSync(newPassword, BCRYPT_ROUNDS) });
   }
 
+  /**
+   * 上传/更换本人头像：仅接受单张 jpg/png/webp 且不超过 2MB 的图片（仅作用于当前令牌用户本人）。
+   * 头像文件以 source=system 存入文件域（自动归档到「系统文件/YYYY/MM/DD」）；旧头像随之软删（旧直链失效）。
+   */
+  async uploadAvatar(user: SysUser, files: UploadFileInput[], storageDir: string): Promise<ProfileInfo> {
+    if (files.length !== 1) {
+      throw new ApiError(400, '请选择一张头像图片');
+    }
+    const input = files[0];
+    if (!AVATAR_MIME_TYPES.includes(input.mime)) {
+      throw new ApiError(400, '仅支持 JPG/PNG/WebP 格式的图片');
+    }
+    let size = 0;
+    try {
+      size = (await fsp.stat(input.filepath)).size;
+    } catch {
+      throw new ApiError(400, '请选择头像图片');
+    }
+    if (size > AVATAR_MAX_BYTES) {
+      throw new ApiError(400, '头像图片不能超过 2MB');
+    }
+    const fresh = await this.requireFreshUser(user);
+    const oldAvatarFileId =
+      fresh.avatarFileId === null || fresh.avatarFileId === undefined ? null : Number(fresh.avatarFileId);
+    const uploaded = await this.fileService.uploadFiles(fresh, { source: 'system' }, files, storageDir);
+    const newFileId = uploaded[0].id;
+    if (oldAvatarFileId !== null && oldAvatarFileId !== newFileId) {
+      await this.fileService.discardFile(oldAvatarFileId);
+    }
+    await this.SysUser.update({ id: Number(fresh.id) }, { avatarFileId: newFileId });
+    return this.toProfileInfo(await this.requireFreshUser(fresh));
+  }
+
+  /** 恢复默认头像：软删当前头像文件并清空引用（幂等；仅作用于当前令牌用户本人） */
+  async removeAvatar(user: SysUser): Promise<ProfileInfo> {
+    const fresh = await this.requireFreshUser(user);
+    const avatarFileId =
+      fresh.avatarFileId === null || fresh.avatarFileId === undefined ? null : Number(fresh.avatarFileId);
+    if (avatarFileId !== null) {
+      await this.fileService.discardFile(avatarFileId);
+      await this.SysUser.update({ id: Number(fresh.id) }, { avatarFileId: null });
+    }
+    return this.toProfileInfo(await this.requireFreshUser(fresh));
+  }
+
   private async requireFreshUser(user: SysUser): Promise<SysUser> {
     const fresh = await this.SysUser.findOne({ id: Number(user.id) });
     if (!fresh) {
@@ -116,6 +172,7 @@ export class ProfileService {
       deptId,
       deptName: dept ? dept.name : null,
       isSuperAdmin: isSuperAdmin(user),
+      avatarUrl: await this.fileService.getAvatarUrl(user),
     };
   }
 }

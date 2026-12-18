@@ -12,6 +12,7 @@ interface ProfileBody {
   deptId: number | null;
   deptName: string | null;
   isSuperAdmin: boolean;
+  avatarUrl: string | null;
 }
 
 interface MenuItemBody {
@@ -150,6 +151,7 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
       deptId,
       deptName: '研发部',
       isSuperAdmin: false,
+      avatarUrl: null,
     });
     // 不泄漏密码哈希
     expect(JSON.stringify(res.body.data)).not.toContain('$2');
@@ -218,6 +220,7 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
       deptId,
       deptName: '研发部',
       isSuperAdmin: false,
+      avatarUrl: null,
     });
 
     // 重新获取（模拟刷新页面/重新打开窗口）仍为已保存的资料
@@ -336,6 +339,7 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
       deptId,
       deptName: '研发部',
       isSuperAdmin: false,
+      avatarUrl: null,
     });
 
     // admin 资料、账号、状态、密码均未被篡改，仍可登录

@@ -16,7 +16,7 @@ import {
 
 /**
  * 应用启动钩子：
- * 1. 兼容旧库：若 sys_user 表已存在但缺少后续版本新增的列（dept_id/phone/email），先幂等补齐；
+ * 1. 兼容旧库：若 sys_user 表已存在但缺少后续版本新增的列（dept_id/phone/email/avatar_file_id），先幂等补齐；
  * 2. 自动创建缺失的元数据表（Leoric realm.sync，仅创建不存在的表）；
  * 3. 空库（sys_user 无任何记录）时种子内置超级管理员 admin/123456（bcryptjs 哈希），重复启动不重复种子；
  * 4. 空库（sys_dept 无任何记录）时种子默认部门「总部」；admin 未分配部门时归属「总部」；
@@ -64,6 +64,7 @@ export default class AppBootHook implements ILifecycleBoot {
     if (!existing.has('dept_id')) additions.push('ADD COLUMN `dept_id` BIGINT NULL');
     if (!existing.has('phone')) additions.push('ADD COLUMN `phone` VARCHAR(32) NULL');
     if (!existing.has('email')) additions.push('ADD COLUMN `email` VARCHAR(128) NULL');
+    if (!existing.has('avatar_file_id')) additions.push('ADD COLUMN `avatar_file_id` BIGINT NULL');
     if (additions.length > 0) {
       await realm.query(`ALTER TABLE \`sys_user\` ${additions.join(', ')}`);
       this.app.logger.info('[bootstrap] added missing sys_user column(s): %s', additions.join(', '));

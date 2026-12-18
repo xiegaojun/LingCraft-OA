@@ -23,6 +23,8 @@ export interface UserInfo {
   id: number;
   username: string;
   name: string;
+  /** 头像免登录直链（/files/<uuid>）；未设置头像时为 null（任务栏显示默认首字母头像） */
+  avatarUrl: string | null;
   isSuperAdmin: boolean;
   /** 菜单权限：可访问菜单 id 集合（admin 为全部菜单） */
   menuIds: number[];
@@ -718,6 +720,8 @@ export interface ProfileInfo {
   deptId: number | null;
   deptName: string | null;
   isSuperAdmin: boolean;
+  /** 头像免登录直链（/files/<uuid>）；未设置头像时为 null（默认首字母头像） */
+  avatarUrl: string | null;
 }
 
 /** 个人中心修改资料入参（仅姓名/手机/邮箱；账号与部门不可自行修改） */

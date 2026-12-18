@@ -6,7 +6,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import type { ListPage, ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
-import { SysUser } from '../../auth/model/SysUser.ts';
+import type { SysUser } from '../../auth/model/SysUser.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import { SysFile, type FileSource } from '../model/SysFile.ts';
 import {
@@ -224,9 +224,6 @@ export class FileService {
 
   @Inject()
   private readonly SysFileFolder: typeof SysFileFolder;
-
-  @Inject()
-  private readonly SysUser: typeof SysUser;
 
   async uploadFiles(
     user: SysUser,
@@ -481,6 +478,24 @@ export class FileService {
     return this.buildFileItem(Number(file.id));
   }
 
+  /** 用户头像直链：头像文件未设置或已软删时返回 null（前端回退默认首字母头像） */
+  async getAvatarUrl(user: Pick<SysUser, 'avatarFileId'>): Promise<string | null> {
+    const avatarFileId = user.avatarFileId;
+    if (avatarFileId === null || avatarFileId === undefined) {
+      return null;
+    }
+    const file = await this.SysFile.findOne({ id: Number(avatarFileId) });
+    if (!file || file.isDeleted) {
+      return null;
+    }
+    return `/files/${file.storageKey}`;
+  }
+
+  /** 按文件 id 软删（用于更换/恢复默认头像时废弃旧头像文件，不影响未知 id） */
+  async discardFile(fileId: number): Promise<void> {
+    await this.SysFile.update({ id: fileId }, { isDeleted: true });
+  }
+
   /** 软删文件（保留物理文件与元数据记录，直链与列表随即失效） */
   async deleteFile(rawId: unknown): Promise<void> {
     const file = await this.requireActiveFile(rawId);
@@ -563,8 +578,14 @@ export class FileService {
     const uploaderId = toNullableNumber(file.uploaderId);
     let uploaderName: string | null = null;
     if (uploaderId !== null) {
-      const uploader = await this.SysUser.findOne({ id: uploaderId });
-      uploaderName = uploader ? uploader.name : null;
+      // 原始参数化 SQL 读取上传人姓名，避免文件模块依赖 auth 模块（tegg 模块循环依赖）
+      const userResult = await rawQuery(
+        this.SysFile,
+        'SELECT `name` FROM `sys_user` WHERE `id` = ? LIMIT 1',
+        [uploaderId],
+      );
+      const rawName = userResult.rows?.[0]?.name;
+      uploaderName = rawName === null || rawName === undefined ? null : String(rawName);
     }
     return this.toFileItem(
       file,

@@ -24,6 +24,29 @@ export class ProfileController {
     return success(await this.profileService.updateProfile(ctx.currentUser!, body));
   }
 
+  /** 上传/更换本人头像（multipart 单文件：jpg/png/webp ≤2MB；头像文件归入系统归档） */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/avatar' })
+  async uploadAvatar(@HTTPContext() ctx: Context): Promise<ApiEnvelope<ProfileInfo>> {
+    const files = (ctx.request.files ?? []).map((file) => ({
+      filepath: file.filepath,
+      filename: file.filename,
+      mime: file.mime,
+    }));
+    try {
+      const info = await this.profileService.uploadAvatar(ctx.currentUser!, files, ctx.app.config.fileStorage.dir);
+      return success(info);
+    } catch (error) {
+      await ctx.cleanupRequestFiles();
+      throw error;
+    }
+  }
+
+  /** 恢复默认头像（软删当前头像文件并清空引用；幂等） */
+  @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/avatar' })
+  async removeAvatar(@HTTPContext() ctx: Context): Promise<ApiEnvelope<ProfileInfo>> {
+    return success(await this.profileService.removeAvatar(ctx.currentUser!));
+  }
+
   /** 修改本人密码（需提供正确原密码；成功后旧密码失效） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/password' })
   async changePassword(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
