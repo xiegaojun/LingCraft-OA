@@ -25,6 +25,7 @@
     "test:forms": "pnpm --filter @lingcraft/server run test test/forms",
     "test:menus": "pnpm --filter @lingcraft/server run test test/menus",
     "test:profile": "pnpm --filter @lingcraft/server run test test/profile",
+    "test:settings": "pnpm --filter @lingcraft/server run test test/settings",
     "test:roles": "pnpm --filter @lingcraft/server run test test/roles",
     "test:users": "pnpm --filter @lingcraft/server run test test/users",
     "test:views": "pnpm --filter @lingcraft/server run test test/views",

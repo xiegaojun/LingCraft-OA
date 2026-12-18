@@ -15,7 +15,7 @@ import { BUILTIN_MENUS, SysMenu } from './app/module/menu/model/SysMenu.ts';
  * 2. 自动创建缺失的元数据表（Leoric realm.sync，仅创建不存在的表）；
  * 3. 空库（sys_user 无任何记录）时种子内置超级管理员 admin/123456（bcryptjs 哈希），重复启动不重复种子；
  * 4. 空库（sys_dept 无任何记录）时种子默认部门「总部」；admin 未分配部门时归属「总部」；
- * 5. 按内置 code 幂等补齐 11 个内置菜单：缺失才创建，已存在的不覆盖（保留管理员对名称/图标/排序的修改），
+ * 5. 按内置 code 幂等补齐 12 个内置菜单：缺失才创建，已存在的不覆盖（保留管理员对名称/图标/排序的修改），
  *    重复启动不重复种子。
  */
 export default class AppBootHook implements ILifecycleBoot {
