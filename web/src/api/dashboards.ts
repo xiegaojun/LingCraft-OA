@@ -6,14 +6,25 @@ import type {
   DashboardFormOption,
   DashboardItem,
   DashboardPayload,
+  ListPage,
+  ListQuery,
 } from '@/types/api';
 
-/** 看板定义列表（排除已软删），可选关键字按名称搜索 */
-export function fetchDashboards(keyword?: string): Promise<DashboardItem[]> {
-  const kw = keyword?.trim();
-  return request<DashboardItem[]>({
-    url: kw ? `/dashboards?keyword=${encodeURIComponent(kw)}` : '/dashboards',
+/** 看板设计列表（统一分页形状，排除已软删）；keyword 按名称搜索 */
+export function fetchDashboards(query: ListQuery = {}): Promise<ListPage<DashboardItem>> {
+  return request<ListPage<DashboardItem>>({
+    url: '/dashboards',
     method: 'GET',
+    params: query,
+  });
+}
+
+/** 批量删除看板（整批原子软删：任一不可删则整批失败并返回具体原因） */
+export function batchDeleteDashboards(ids: number[]): Promise<null> {
+  return request<null>({
+    url: '/dashboards/batch-delete',
+    method: 'POST',
+    data: { ids },
   });
 }
 
