@@ -159,4 +159,310 @@ describe('按钮定义目录：启动种子内置标准按钮（Seam A）', () =
       'action:approve',
     ]);
   });
+
+  describe('自定义按钮 CRUD、新字段校验与脚本语法校验', () => {
+    function withAuth<T extends { set(field: string, value: string): T }>(request: T): T {
+      return request.set('Authorization', `Bearer ${adminToken}`);
+    }
+
+    async function createButton(payload: Record<string, unknown>) {
+      return withAuth(app.httpRequest().post('/api/buttons')).send(payload);
+    }
+
+    async function updateButton(id: number, payload: Record<string, unknown>) {
+      return withAuth(app.httpRequest().put(`/api/buttons/${id}`)).send(payload);
+    }
+
+    async function deleteButton(id: number) {
+      return withAuth(app.httpRequest().delete(`/api/buttons/${id}`));
+    }
+
+    async function findButtonByCode(code: string): Promise<ButtonItemBody | undefined> {
+      return (await listAllButtons()).find((button) => button.code === code);
+    }
+
+    test('新增全局自定义按钮（不归属菜单）：新字段保存并回显，列表展示完整', async () => {
+      const created = await createButton({
+        name: '打印',
+        code: 'order:print',
+        icon: 'Printer',
+        category: 'view',
+        position: 'row',
+        visible: false,
+        type: 'custom',
+        script: 'api.notify("打印", ctx);',
+        sort: 25,
+      });
+      expect(created.status).toBe(200);
+      expect(created.body.code).toBe(0);
+      expect(created.body.data).toMatchObject({
+        name: '打印',
+        code: 'order:print',
+        icon: 'Printer',
+        category: 'view',
+        position: 'row',
+        visible: false,
+        type: 'custom',
+        builtin: false,
+        script: 'api.notify("打印", ctx);',
+        sort: 25,
+        menuId: null,
+        menuName: '',
+        isDefault: false,
+      });
+      const id = created.body.data.id as number;
+
+      const listed = await findButtonByCode('order:print');
+      expect(listed).toMatchObject({
+        id,
+        name: '打印',
+        icon: 'Printer',
+        category: 'view',
+        position: 'row',
+        visible: false,
+        type: 'custom',
+        builtin: false,
+        script: 'api.notify("打印", ctx);',
+        sort: 25,
+      });
+
+      const removed = await deleteButton(id);
+      expect(removed.status).toBe(200);
+      expect(await findButtonByCode('order:print')).toBeUndefined();
+    });
+
+    test('编辑自定义按钮：名称/权限码/所属/位置/图标/是否显示/脚本/排序均可修改并回显', async () => {
+      const created = await createButton({
+        name: '打印',
+        code: 'order:print',
+        icon: 'Printer',
+        category: 'view',
+        position: 'row',
+        visible: true,
+        type: 'custom',
+        script: 'api.log(ctx);',
+        sort: 25,
+      });
+      expect(created.status).toBe(200);
+      const id = created.body.data.id as number;
+
+      const updated = await updateButton(id, {
+        name: '批量打印',
+        code: 'order:batchPrint',
+        icon: 'Tickets',
+        category: 'flow',
+        position: 'flowAction',
+        visible: false,
+        type: 'custom',
+        script: 'if (ctx.ok) { api.done(); }',
+        sort: 99,
+      });
+      expect(updated.status).toBe(200);
+      expect(updated.body.data).toMatchObject({
+        id,
+        name: '批量打印',
+        code: 'order:batchPrint',
+        icon: 'Tickets',
+        category: 'flow',
+        position: 'flowAction',
+        visible: false,
+        type: 'custom',
+        builtin: false,
+        script: 'if (ctx.ok) { api.done(); }',
+        sort: 99,
+      });
+      expect(await findButtonByCode('order:print')).toBeUndefined();
+      expect(await findButtonByCode('order:batchPrint')).toMatchObject({ id, name: '批量打印', visible: false });
+
+      // 清空脚本（空串归一为 null）
+      const cleared = await updateButton(id, { script: '   ' });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body.data.script).toBeNull();
+
+      await deleteButton(id);
+    });
+
+    test('权限码校验：自定义按钮必填 <模块>:<动作> 且全系统唯一（含内置按钮占用）', async () => {
+      const cases: Array<{ payload: Record<string, unknown>; message: string }> = [
+        { payload: { name: '打印', type: 'custom' }, message: '请输入权限码' },
+        { payload: { name: '打印', code: '  ', type: 'custom' }, message: '请输入权限码' },
+        {
+          payload: { name: '打印', code: 'print', type: 'custom' },
+          message: '权限码格式应为 <模块>:<动作>，仅可包含字母、数字、下划线、中划线与冒号',
+        },
+        {
+          payload: { name: '打印', code: 'order:', type: 'custom' },
+          message: '权限码格式应为 <模块>:<动作>，仅可包含字母、数字、下划线、中划线与冒号',
+        },
+        {
+          payload: { name: '打印', code: 'order: print', type: 'custom' },
+          message: '权限码格式应为 <模块>:<动作>，仅可包含字母、数字、下划线、中划线与冒号',
+        },
+        {
+          payload: { name: '打印', code: `${'a'.repeat(123)}:print`, type: 'custom' },
+          message: '权限码不能超过 128 个字符',
+        },
+        { payload: { name: '打印', code: 'action:add', type: 'custom' }, message: '权限码「action:add」已存在' },
+      ];
+      for (const { payload, message } of cases) {
+        const res = await createButton(payload);
+        expect(res.status, JSON.stringify(payload)).toBe(400);
+        expect(res.body.code).toBe(400);
+        expect(res.body.data).toBeNull();
+        expect(res.body.message, JSON.stringify(payload)).toBe(message);
+      }
+      expect(await findButtonByCode('print')).toBeUndefined();
+
+      const first = await createButton({ name: '打印', code: 'order:print', type: 'custom' });
+      expect(first.status).toBe(200);
+      const second = await createButton({ name: '打印2', code: 'order:print2', type: 'custom' });
+      expect(second.status).toBe(200);
+
+      const duplicate = await createButton({ name: '重复', code: 'order:print', type: 'custom' });
+      expect(duplicate.status).toBe(400);
+      expect(duplicate.body.message).toBe('权限码「order:print」已存在');
+
+      // 编辑为他人已占用的权限码：拒绝且原值不变
+      const conflict = await updateButton(second.body.data.id as number, { code: 'order:print' });
+      expect(conflict.status).toBe(400);
+      expect(conflict.body.message).toBe('权限码「order:print」已存在');
+      expect((await findButtonByCode('order:print2'))?.id).toBe(second.body.data.id);
+
+      await deleteButton(first.body.data.id as number);
+      await deleteButton(second.body.data.id as number);
+    });
+
+    test('脚本语法校验：仅自定义可填；语法错误 400 拒绝并保留原值；合法脚本保存成功', async () => {
+      const standardWithScript = await createButton({
+        name: '标准带脚本',
+        code: 'order:std',
+        type: 'standard',
+        script: 'api.log(1);',
+      });
+      expect(standardWithScript.status).toBe(400);
+      expect(standardWithScript.body.message).toBe('仅自定义按钮可配置脚本');
+
+      for (const script of ['function (', 'const = ;', 'if (ctx) {', 'api.run(;']) {
+        const res = await createButton({ name: '坏脚本', code: 'order:badScript', type: 'custom', script });
+        expect(res.status, script).toBe(400);
+        expect(res.body.message, script).toContain('自定义按钮脚本语法错误');
+      }
+
+      const created = await createButton({
+        name: '好脚本',
+        code: 'order:goodScript',
+        type: 'custom',
+        script: 'api.submit(ctx);',
+      });
+      expect(created.status).toBe(200);
+      expect(created.body.data.script).toBe('api.submit(ctx);');
+      const id = created.body.data.id as number;
+
+      // 编辑：语法错误被拒且不覆盖原脚本
+      const badUpdate = await updateButton(id, { script: 'return (;' });
+      expect(badUpdate.status).toBe(400);
+      expect(badUpdate.body.message).toContain('自定义按钮脚本语法错误');
+      expect((await findButtonByCode('order:goodScript'))?.script).toBe('api.submit(ctx);');
+
+      // 编辑为标准类型时不可带脚本，且原脚本被清空
+      const toStandard = await updateButton(id, { type: 'standard' });
+      expect(toStandard.status).toBe(200);
+      expect(toStandard.body.data).toMatchObject({ type: 'standard', script: null });
+      const standardScript = await updateButton(id, { script: 'api.log(1);' });
+      expect(standardScript.status).toBe(400);
+      expect(standardScript.body.message).toBe('仅自定义按钮可配置脚本');
+
+      await deleteButton(id);
+    });
+
+    test('目录字段校验：所属/位置/类型/是否显示/图标/排序非法值返回 400 明确提示', async () => {
+      const cases: Array<{ payload: Record<string, unknown>; message: string }> = [
+        { payload: { category: 'unknown' }, message: '不支持的按钮所属' },
+        { payload: { position: 'sidebar' }, message: '不支持的按钮位置' },
+        { payload: { type: 'magic' }, message: '不支持的按钮类型' },
+        { payload: { visible: 'yes' }, message: '是否显示必须是布尔值' },
+        { payload: { icon: 'NoSuchIcon' }, message: '不存在的 Element 图标：NoSuchIcon' },
+        { payload: { sort: '10' }, message: '排序必须是整数' },
+        { payload: { sort: 1.5 }, message: '排序必须是整数' },
+      ];
+      for (const { payload, message } of cases) {
+        const res = await createButton({ name: '校验按钮', code: 'order:validate', type: 'custom', ...payload });
+        expect(res.status, JSON.stringify(payload)).toBe(400);
+        expect(res.body.message, JSON.stringify(payload)).toBe(message);
+      }
+      expect(await findButtonByCode('order:validate')).toBeUndefined();
+    });
+
+    test('内置标准按钮保护：不可删除（单个/批量整批原子），仅可改名/图标/是否显示/位置', async () => {
+      const addButton = (await findButtonByCode('action:add'))!;
+      expect(addButton).toMatchObject({ builtin: true, type: 'standard' });
+
+      // 单个删除与批量删除均拒绝
+      const single = await deleteButton(addButton.id);
+      expect(single.status).toBe(400);
+      expect(single.body).toEqual({ code: 400, message: '内置按钮「新增」不可删除', data: null });
+
+      const custom = await createButton({ name: '临时按钮', code: 'order:temp', type: 'custom' });
+      expect(custom.status).toBe(200);
+      const customId = custom.body.data.id as number;
+      const batch = await withAuth(app.httpRequest().post('/api/buttons/batch-delete')).send({
+        ids: [customId, addButton.id],
+      });
+      expect(batch.status).toBe(400);
+      expect(batch.body).toEqual({ code: 400, message: '内置按钮「新增」不可删除', data: null });
+      expect(await findButtonByCode('order:temp')).toBeTruthy();
+      await deleteButton(customId);
+
+      // 不可改动作语义（权限码/类型/所属/排序）
+      const codeChange = await updateButton(addButton.id, { code: 'action:add2' });
+      expect(codeChange.status).toBe(400);
+      expect(codeChange.body.message).toBe('内置标准按钮不可修改权限码');
+      const typeChange = await updateButton(addButton.id, { type: 'custom' });
+      expect(typeChange.status).toBe(400);
+      expect(typeChange.body.message).toBe('内置标准按钮不可修改按钮类型');
+      const categoryChange = await updateButton(addButton.id, { category: 'form' });
+      expect(categoryChange.status).toBe(400);
+      expect(categoryChange.body.message).toBe('内置标准按钮不可修改所属');
+      const sortChange = await updateButton(addButton.id, { sort: 999 });
+      expect(sortChange.status).toBe(400);
+      expect(sortChange.body.message).toBe('内置标准按钮仅可修改名称、图标、是否显示与位置');
+      const scriptChange = await updateButton(addButton.id, { script: 'api.log(1);' });
+      expect(scriptChange.status).toBe(400);
+      expect(scriptChange.body.message).toBe('仅自定义按钮可配置脚本');
+
+      // 允许改名/图标/是否显示/位置（附带未变化的权限码/类型/所属/排序同样接受）
+      const allowed = await updateButton(addButton.id, {
+        name: '新增副本',
+        icon: 'FolderAdd',
+        visible: false,
+        position: 'formInline',
+        code: 'action:add',
+        type: 'standard',
+        category: 'view',
+        sort: addButton.sort,
+      });
+      expect(allowed.status).toBe(200);
+      expect(allowed.body.data).toMatchObject({
+        id: addButton.id,
+        name: '新增副本',
+        icon: 'FolderAdd',
+        visible: false,
+        position: 'formInline',
+        code: 'action:add',
+        type: 'standard',
+        category: 'view',
+        builtin: true,
+      });
+
+      // 还原内置按钮以免影响后续用例
+      const restored = await updateButton(addButton.id, {
+        name: '新增',
+        icon: 'Plus',
+        visible: true,
+        position: 'toolbar',
+      });
+      expect(restored.status).toBe(200);
+      expect(restored.body.data).toMatchObject({ name: '新增', icon: 'Plus', visible: true, position: 'toolbar' });
+    });
+  });
 });
