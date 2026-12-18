@@ -72,7 +72,7 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
     }
 
     // 模拟旧库：还原为 v1 的 sys_button 结构（无目录新列、menu_id 非空），写入 v1 按钮数据
-    await executeSql('DROP TABLE IF EXISTS sys_menu_button');
+    await executeSql('DELETE FROM sys_menu_button');
     await executeSql('DELETE FROM sys_button');
     await executeSql(
       'ALTER TABLE sys_button DROP COLUMN icon, DROP COLUMN category, DROP COLUMN position, DROP COLUMN visible, ' +
@@ -175,6 +175,32 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
       });
       expect(menuButtons[1]).toMatchObject({ isDefault: false, builtin: false, type: 'custom', script: null });
 
+      // 旧库菜单默认按钮迁移为按钮配置：表单菜单 提交/保存/保存草稿（保留 v1 默认按钮名称），视图菜单 新增/编辑/删除/查看
+      const formConfigsRes = await secondApp
+        .httpRequest()
+        .get(`/api/menus/${formMenuId}/button-configs`)
+        .set(auth);
+      expect(formConfigsRes.status).toBe(200);
+      const formConfigs = (formConfigsRes.body.data as { configs: Array<Record<string, unknown>> }).configs;
+      expect(formConfigs.map((config) => config.buttonCode)).toEqual([
+        'action:submit',
+        'action:save',
+        'action:saveDraft',
+      ]);
+      expect(formConfigs.map((config) => config.label)).toEqual(['提交审批', '保存', '保存草稿']);
+      const viewConfigsRes = await secondApp
+        .httpRequest()
+        .get(`/api/menus/${viewMenuId}/button-configs`)
+        .set(auth);
+      expect(viewConfigsRes.status).toBe(200);
+      const viewConfigs = (viewConfigsRes.body.data as { configs: Array<Record<string, unknown>> }).configs;
+      expect(viewConfigs.map((config) => config.buttonCode)).toEqual([
+        'action:add',
+        'action:edit',
+        'action:delete',
+        'action:view',
+      ]);
+
       // 内置按钮不可删除（v1 默认按钮保留「内置按钮「名称」不可删除」提示）
       const legacyDelete = await secondApp
         .httpRequest()
@@ -218,6 +244,26 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
       for (const [, code] of legacyRows) {
         expect(rows.find((row) => row.code === code), code).toBeTruthy();
       }
+
+      // 按钮配置迁移幂等：重复启动不重复生成默认配置
+      const totalConfigs = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu_button');
+      expect(Number(totalConfigs[0].count)).toBe(7);
+      const { token } = await loginAsAdmin(thirdApp);
+      const auth = { Authorization: `Bearer ${token}` };
+      const formConfigsRes = await thirdApp
+        .httpRequest()
+        .get(`/api/menus/${formMenuId}/button-configs`)
+        .set(auth);
+      expect(formConfigsRes.status).toBe(200);
+      const formConfigs = (formConfigsRes.body.data as { configs: Array<Record<string, unknown>> }).configs;
+      expect(formConfigs).toHaveLength(3);
+      expect(formConfigs.map((config) => config.label)).toEqual(['提交审批', '保存', '保存草稿']);
+      const viewConfigsRes = await thirdApp
+        .httpRequest()
+        .get(`/api/menus/${viewMenuId}/button-configs`)
+        .set(auth);
+      expect(viewConfigsRes.status).toBe(200);
+      expect((viewConfigsRes.body.data as { configs: unknown[] }).configs).toHaveLength(4);
     } finally {
       await closeTestApp(thirdApp);
     }

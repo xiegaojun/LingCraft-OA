@@ -206,3 +206,52 @@ export class SysButton extends Bone {
   @Attribute(DataTypes.DATE, { allowNull: false })
   declare updatedAt: Date;
 }
+
+/** 按钮定义（API 返回项）：含目录新字段与 v1 兼容字段 */
+export interface ButtonItem {
+  id: number;
+  /** v1 兼容字段：遗留菜单内按钮的所属菜单 id（全局目录按钮为 null） */
+  menuId: number | null;
+  /** v1 兼容字段：所属菜单名称（全局目录按钮为空串） */
+  menuName: string;
+  name: string;
+  code: string;
+  /** v1 兼容字段：遗留默认按钮标记（内置保护以 builtin 为准） */
+  isDefault: boolean;
+  icon: string;
+  category: ButtonCategory;
+  position: ButtonPosition;
+  visible: boolean;
+  type: ButtonType;
+  builtin: boolean;
+  script: string | null;
+  sort: number;
+}
+
+/** 把按钮模型转换为 API 返回项（ButtonService 与 MenuService 的按钮目录共用） */
+export function buildButtonItem(button: SysButton, menuName = ''): ButtonItem {
+  const category = (['form', 'view', 'flow', 'menu'] as readonly string[]).includes(button.category)
+    ? (button.category as ButtonCategory)
+    : 'menu';
+  const position = (['toolbar', 'row', 'formFooter', 'formInline', 'flowAction'] as readonly string[]).includes(
+    button.position,
+  )
+    ? (button.position as ButtonPosition)
+    : 'toolbar';
+  return {
+    id: Number(button.id),
+    menuId: button.menuId === null || button.menuId === undefined ? null : Number(button.menuId),
+    menuName,
+    name: button.name,
+    code: button.code,
+    isDefault: Boolean(button.isDefault),
+    icon: button.icon ?? '',
+    category,
+    position,
+    visible: button.visible === undefined || button.visible === null ? true : Boolean(button.visible),
+    type: button.type === 'standard' ? 'standard' : 'custom',
+    builtin: Boolean(button.builtin) || Boolean(button.isDefault),
+    script: button.script ?? null,
+    sort: Number(button.sort ?? 0),
+  };
+}

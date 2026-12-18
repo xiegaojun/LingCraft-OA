@@ -20,6 +20,7 @@ const METADATA_TABLES = new Set([
   'sys_dept',
   'sys_menu',
   'sys_button',
+  'sys_menu_button',
   'sys_role',
   'sys_user_role',
   'sys_role_menu',
@@ -82,6 +83,7 @@ describe('视图数据查询 API：分页、结构化筛选运算符、字段白
         await executeSql(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
       }
     }
+    await executeSql('DELETE FROM sys_menu_button');
     await executeSql('DELETE FROM sys_button');
     await executeSql('DELETE FROM sys_menu WHERE is_builtin = 0');
     await executeSql('DELETE FROM form_def');

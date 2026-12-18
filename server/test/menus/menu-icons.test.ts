@@ -66,6 +66,7 @@ describe('菜单图标三来源：字段校验、存读与图片上传约束（S
   });
 
   beforeEach(async () => {
+    await executeSql('DELETE FROM sys_menu_button');
     await executeSql('DELETE FROM sys_button');
     await executeSql('DELETE FROM sys_menu WHERE is_builtin = 0');
     await executeSql('DELETE FROM sys_file');

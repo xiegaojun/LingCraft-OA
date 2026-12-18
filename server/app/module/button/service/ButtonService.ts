@@ -7,31 +7,16 @@ import { requireObject } from '../../../lib/validation.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import {
+  buildButtonItem,
   SysButton,
   type ButtonCategory,
+  type ButtonItem,
   type ButtonPosition,
   type ButtonType,
 } from '../model/SysButton.ts';
+import { SysMenuButton } from '../model/SysMenuButton.ts';
 
-export interface ButtonItem {
-  id: number;
-  /** v1 兼容字段：遗留菜单内按钮的所属菜单 id（全局目录按钮为 null） */
-  menuId: number | null;
-  /** v1 兼容字段：所属菜单名称（全局目录按钮为空串） */
-  menuName: string;
-  name: string;
-  code: string;
-  /** v1 兼容字段：遗留默认按钮标记（内置保护以 builtin 为准） */
-  isDefault: boolean;
-  icon: string;
-  category: ButtonCategory;
-  position: ButtonPosition;
-  visible: boolean;
-  type: ButtonType;
-  builtin: boolean;
-  script: string | null;
-  sort: number;
-}
+export type { ButtonItem };
 
 const NAME_MAX_LENGTH = 64;
 const CODE_MAX_LENGTH = 128;
@@ -401,9 +386,10 @@ export class ButtonService {
     }
   }
 
-  /** 清理角色授权关系并删除按钮（调用方须先完成全部业务校验） */
+  /** 清理按钮配置/角色授权关系并删除按钮（调用方须先完成全部业务校验） */
   private async removeButtonCascade(button: SysButton): Promise<void> {
     // 静态调用角色授权模型：避免 button 模块与 role 模块循环依赖（tegg 模块图不允许）
+    await SysMenuButton.remove({ buttonId: Number(button.id) }, true);
     await SysRoleButton.remove({ buttonId: Number(button.id) }, true);
     await button.remove(true);
   }
@@ -438,27 +424,6 @@ export class ButtonService {
   }
 
   private toButtonItem(button: SysButton, menuName: string): ButtonItem {
-    const category = (BUTTON_CATEGORIES as readonly string[]).includes(button.category)
-      ? (button.category as ButtonCategory)
-      : 'menu';
-    const position = (BUTTON_POSITIONS as readonly string[]).includes(button.position)
-      ? (button.position as ButtonPosition)
-      : 'toolbar';
-    return {
-      id: Number(button.id),
-      menuId: button.menuId === null || button.menuId === undefined ? null : Number(button.menuId),
-      menuName,
-      name: button.name,
-      code: button.code,
-      isDefault: Boolean(button.isDefault),
-      icon: button.icon ?? '',
-      category,
-      position,
-      visible: button.visible === undefined || button.visible === null ? true : Boolean(button.visible),
-      type: button.type === 'standard' ? 'standard' : 'custom',
-      builtin: Boolean(button.builtin) || Boolean(button.isDefault),
-      script: button.script ?? null,
-      sort: Number(button.sort ?? 0),
-    };
+    return buildButtonItem(button, menuName);
   }
 }

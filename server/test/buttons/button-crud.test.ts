@@ -38,6 +38,7 @@ describe('按钮管理：按钮 CRUD、权限码唯一性与删除菜单级联�
   });
 
   beforeEach(async () => {
+    await executeSql('DELETE FROM sys_menu_button');
     await executeSql('DELETE FROM sys_button');
     await executeSql('DELETE FROM sys_menu WHERE is_builtin = 0');
   });

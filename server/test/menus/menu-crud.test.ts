@@ -60,6 +60,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
   });
 
   beforeEach(async () => {
+    await executeSql('DELETE FROM sys_menu_button');
     await executeSql('DELETE FROM sys_button');
     await executeSql('DELETE FROM sys_menu WHERE is_builtin = 0');
   });

@@ -8,7 +8,12 @@ import {
 } from './app/module/auth/model/SysUser.ts';
 import { DEFAULT_DEPT_NAME, SysDept } from './app/module/dept/model/SysDept.ts';
 import { BUILTIN_MENUS, SysMenu } from './app/module/menu/model/SysMenu.ts';
-import { BUILTIN_BUTTONS, SysButton } from './app/module/button/model/SysButton.ts';
+import {
+  BUILTIN_BUTTONS,
+  MENU_DEFAULT_BUTTON_ACTIONS,
+  SysButton,
+} from './app/module/button/model/SysButton.ts';
+import { SysMenuButton } from './app/module/button/model/SysMenuButton.ts';
 import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/module/file/model/SysFileFolder.ts';
 
 /**
@@ -41,6 +46,7 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.seedDefaultDept();
     await this.seedBuiltinMenus();
     await this.seedBuiltinButtons();
+    await this.seedLegacyMenuButtonConfigs();
     await this.seedFileRootFolders();
   }
 
@@ -317,6 +323,59 @@ export default class AppBootHook implements ILifecycleBoot {
     }
     if (seeded > 0) {
       this.app.logger.info('[bootstrap] seeded %d built-in button(s)', seeded);
+    }
+  }
+
+  /**
+   * 幂等迁移 v1 菜单默认按钮为「默认按钮配置 + 内置按钮定义」（ADR-0009）：
+   * 表单类菜单带入 提交/保存/保存草稿，视图类菜单带入 新增/编辑/删除/查看；
+   * 已有按钮配置的菜单不覆盖；旧库同名 v1 默认按钮（如已改名）的名称保留为本地名称。
+   */
+  private async seedLegacyMenuButtonConfigs(): Promise<void> {
+    const buttons = await SysButton.find();
+    const defByCode = new Map(buttons.map((button) => [button.code, button]));
+    const menus = await SysMenu.find();
+    const configs = await SysMenuButton.find({ ownerType: 'menu' });
+    const configuredOwners = new Set(configs.map((config) => Number(config.ownerId)));
+    let migrated = 0;
+    for (const menu of menus) {
+      if (menu.isBuiltin) {
+        continue;
+      }
+      if (menu.contentType !== 'form' && menu.contentType !== 'view') {
+        continue;
+      }
+      const menuId = Number(menu.id);
+      if (configuredOwners.has(menuId)) {
+        continue;
+      }
+      const actions = MENU_DEFAULT_BUTTON_ACTIONS[menu.contentType];
+      let index = 0;
+      for (const action of actions) {
+        index += 1;
+        const def = defByCode.get(`action:${action}`);
+        if (!def) {
+          continue;
+        }
+        const legacy = buttons.find(
+          (button) =>
+            button.isDefault && button.menuId !== null && Number(button.menuId) === menuId && button.code === `menu:${menuId}:${action}`,
+        );
+        await SysMenuButton.create({
+          ownerType: 'menu',
+          ownerId: menuId,
+          buttonId: Number(def.id),
+          label: legacy ? legacy.name : null,
+          icon: null,
+          position: null,
+          visible: true,
+          sort: index * 10,
+        });
+        migrated += 1;
+      }
+    }
+    if (migrated > 0) {
+      this.app.logger.info('[bootstrap] migrated %d legacy menu button config(s)', migrated);
     }
   }
 

@@ -3,7 +3,16 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { isElementIconName } from '../../../lib/element-icons.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
-import { BUILTIN_BUTTONS, SysButton } from '../../button/model/SysButton.ts';
+import {
+  BUILTIN_BUTTONS,
+  buildButtonItem,
+  MENU_DEFAULT_BUTTON_ACTIONS,
+  SysButton,
+  type ButtonItem,
+  type ButtonPosition,
+  type ButtonType,
+} from '../../button/model/SysButton.ts';
+import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
 import { DashboardDef } from '../../dashboard/model/DashboardDef.ts';
 import { FileService } from '../../file/service/FileService.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
@@ -47,6 +56,115 @@ export const DEFAULT_VIEW_BUTTONS: ReadonlyArray<{ action: 'add' | 'edit' | 'del
 
 /** 业务菜单可创建/切换的内容类型（看板类菜单无默认按钮） */
 type CreatableContentType = 'external' | 'form' | 'view' | 'dashboard';
+
+/** 菜单按钮配置项（API 返回项）：label/icon/position 为生效值（本地覆盖优先，否则取按钮定义） */
+export interface MenuButtonConfigItem {
+  id: number;
+  ownerType: 'menu';
+  ownerId: number;
+  buttonId: number;
+  buttonName: string;
+  buttonCode: string;
+  buttonIcon: string;
+  buttonType: ButtonType;
+  buttonBuiltin: boolean;
+  label: string;
+  icon: string;
+  position: ButtonPosition;
+  visible: boolean;
+  sort: number;
+}
+
+/** 按钮配置入参（解析校验后） */
+interface MenuButtonConfigInput {
+  buttonId: number;
+  label: string | null;
+  icon: string | null;
+  position: ButtonPosition | null;
+  visible: boolean;
+  sort: number;
+}
+
+const BUTTON_POSITIONS: readonly ButtonPosition[] = ['toolbar', 'row', 'formFooter', 'formInline', 'flowAction'];
+const CONFIG_LABEL_MAX_LENGTH = 64;
+const CONFIG_ICON_MAX_LENGTH = 64;
+const CONFIG_SORT_MIN = -2147483648;
+const CONFIG_SORT_MAX = 2147483647;
+
+function parseConfigButtonId(value: unknown): number {
+  const id = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value.trim()) : value;
+  if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
+    throw new ApiError(400, '按钮配置缺少按钮 ID');
+  }
+  return id;
+}
+
+function parseConfigLabel(value: unknown): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value !== 'string') {
+    throw new ApiError(400, '按钮本地名称格式不正确');
+  }
+  const label = value.trim();
+  if (!label) {
+    return null;
+  }
+  if (label.length > CONFIG_LABEL_MAX_LENGTH) {
+    throw new ApiError(400, `按钮本地名称不能超过 ${CONFIG_LABEL_MAX_LENGTH} 个字符`);
+  }
+  return label;
+}
+
+function parseConfigIcon(value: unknown): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value !== 'string') {
+    throw new ApiError(400, '按钮图标格式不正确');
+  }
+  const icon = value.trim();
+  if (!icon) {
+    return null;
+  }
+  if (icon.length > CONFIG_ICON_MAX_LENGTH) {
+    throw new ApiError(400, `按钮图标不能超过 ${CONFIG_ICON_MAX_LENGTH} 个字符`);
+  }
+  if (!isElementIconName(icon)) {
+    throw new ApiError(400, `不存在的 Element 图标：${icon}`);
+  }
+  return icon;
+}
+
+function parseConfigPosition(value: unknown): ButtonPosition | null {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  if (typeof value === 'string' && (BUTTON_POSITIONS as readonly string[]).includes(value)) {
+    return value as ButtonPosition;
+  }
+  throw new ApiError(400, '不支持的按钮位置');
+}
+
+function parseConfigVisible(value: unknown): boolean {
+  if (value === undefined) {
+    return true;
+  }
+  if (typeof value !== 'boolean') {
+    throw new ApiError(400, '是否显示必须是布尔值');
+  }
+  return value;
+}
+
+function parseConfigSort(value: unknown, index: number): number {
+  if (value === undefined || value === null) {
+    return (index + 1) * 10;
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < CONFIG_SORT_MIN || value > CONFIG_SORT_MAX) {
+    throw new ApiError(400, '排序必须是整数');
+  }
+  return value;
+}
 
 function parseMenuId(rawId: unknown): number {
   const id = typeof rawId === 'number' ? rawId : Number(rawId);
@@ -203,9 +321,32 @@ export class MenuService {
     return visible.map((menu) => this.toMenuItem(menu, targetNames));
   }
 
+  /** 按钮目录（菜单按钮配置弹窗多选候选项）：全部按钮定义（排除 v1 遗留默认按钮），按排序值/id 升序 */
+  async listButtonCatalog(): Promise<ButtonItem[]> {
+    const buttons = await SysButton.find().order('sort', 'asc').order('id', 'asc');
+    const menus = await this.SysMenu.find();
+    const menuNames = new Map(menus.map((menu) => [Number(menu.id), menu.name]));
+    return buttons
+      .filter((button) => !(button.isDefault && button.menuId !== null))
+      .map((button) =>
+        buildButtonItem(button, button.menuId === null ? '' : (menuNames.get(Number(button.menuId)) ?? '')),
+      );
+  }
+
+  /** 菜单的按钮配置列表（按排序值/id 升序；菜单不存在 404） */
+  async listMenuButtonConfigs(rawId: unknown): Promise<MenuButtonConfigItem[]> {
+    const id = parseMenuId(rawId);
+    const menu = await this.SysMenu.findOne({ id });
+    if (!menu) {
+      throw new ApiError(404, '菜单不存在');
+    }
+    return this.loadMenuButtonConfigs(id);
+  }
+
   /**
    * 新建菜单：支持外链（URL）、表单（目标表单 id）、视图（目标视图 id）与看板（目标看板 id）；
-   * 表单类菜单自动生成默认按钮 menu:<menuId>:submit，视图类菜单自动生成 menu:<menuId>:add/edit/delete；看板类菜单无默认按钮。
+   * v1 兼容：表单类菜单自动生成默认按钮 menu:<menuId>:submit，视图类菜单自动生成 menu:<menuId>:add/edit/delete；
+   * 按钮配置：可显式传入 buttonConfigs（含空数组）；未传时视图菜单默认带入 新增/编辑/删除/查看，表单菜单默认带入 提交/保存/保存草稿。
    */
   async createMenu(input: unknown): Promise<MenuItem> {
     const payload = requireObject(input);
@@ -215,6 +356,8 @@ export class MenuService {
     const sort = parseSort(payload.sort);
     const contentType = parseCreatableContentType(payload.contentType);
     const target = await this.resolveTarget(contentType, payload.target);
+    const hasButtonConfigs = 'buttonConfigs' in payload;
+    const explicitConfigs = hasButtonConfigs ? await this.resolveMenuButtonConfigs(payload.buttonConfigs) : null;
 
     const menu = await this.SysMenu.create({
       name,
@@ -226,15 +369,22 @@ export class MenuService {
       code: null,
       isBuiltin: false,
     });
+    const menuId = Number(menu.id);
     await this.ensureDefaultButtons(menu, contentType);
-    return this.getMenuItemOrThrow(Number(menu.id));
+    if (explicitConfigs !== null) {
+      await this.replaceMenuButtonConfigs(menuId, explicitConfigs);
+    } else if (contentType === 'form' || contentType === 'view') {
+      await this.applyDefaultMenuButtonConfigs(menuId, contentType);
+    }
+    return this.getMenuItemOrThrow(menuId);
   }
 
   /**
    * 编辑菜单：名称/图标/排序对全部菜单可改；
-   * 内置菜单（builtin）不可修改内容类型与目标；业务菜单支持外链/表单/视图/看板，保存时校验目标存在。
-   * 表单类菜单保存后确保存在默认按钮 menu:<menuId>:submit；视图类菜单确保 menu:<menuId>:add/edit/delete；
-   * 看板类菜单不生成默认按钮。
+   * 内置菜单（builtin）不可修改内容类型与目标，可配置其按钮（含清空）；
+   * 业务菜单支持外链/表单/视图/看板，保存时校验目标存在。
+   * v1 兼容：表单类菜单保存后确保存在默认按钮 menu:<menuId>:submit；视图类菜单确保 menu:<menuId>:add/edit/delete；
+   * 按钮配置：传入 buttonConfigs 时整体替换；切换内容类型且未传时按新类型补齐默认配置。
    */
   async updateMenu(rawId: unknown, input: unknown): Promise<MenuItem> {
     const id = parseMenuId(rawId);
@@ -243,6 +393,8 @@ export class MenuService {
       throw new ApiError(404, '菜单不存在');
     }
     const payload = requireObject(input);
+    const hasButtonConfigs = 'buttonConfigs' in payload;
+    const explicitConfigs = hasButtonConfigs ? await this.resolveMenuButtonConfigs(payload.buttonConfigs) : null;
     const changes: {
       name?: string;
       icon?: string;
@@ -272,6 +424,7 @@ export class MenuService {
     }
 
     let ensureContentType: CreatableContentType | null = null;
+    let contentTypeChanged = false;
     if (menu.isBuiltin) {
       if ('contentType' in payload && payload.contentType !== 'builtin') {
         throw new ApiError(400, '内置菜单不可修改内容类型');
@@ -293,6 +446,9 @@ export class MenuService {
         changes.contentType = nextContentType;
       }
       const typeChanged = nextContentType !== menu.contentType;
+      if ('contentType' in payload) {
+        contentTypeChanged = typeChanged;
+      }
       if ('target' in payload) {
         changes.target = await this.resolveTarget(nextContentType, payload.target);
       } else if (typeChanged) {
@@ -305,6 +461,7 @@ export class MenuService {
       ensureContentType = nextContentType;
     }
 
+    const menuId = Number(menu.id);
     if (Object.keys(changes).length > 0) {
       await this.SysMenu.update({ id: menu.id }, changes);
     }
@@ -312,7 +469,12 @@ export class MenuService {
       // 保存表单/视图类菜单时确保默认按钮存在（幂等）
       await this.ensureDefaultButtons(menu, ensureContentType);
     }
-    return this.getMenuItemOrThrow(Number(menu.id));
+    if (explicitConfigs !== null) {
+      await this.replaceMenuButtonConfigs(menuId, explicitConfigs);
+    } else if (contentTypeChanged && (ensureContentType === 'form' || ensureContentType === 'view')) {
+      await this.applyDefaultMenuButtonConfigs(menuId, ensureContentType);
+    }
+    return this.getMenuItemOrThrow(menuId);
   }
 
   /**
@@ -355,8 +517,9 @@ export class MenuService {
     }
   }
 
-  /** 级联删除非内置菜单：清理按钮与角色授权关系后删除菜单本身（调用方须先完成全部业务校验） */
+  /** 级联删除非内置菜单：清理按钮配置、v1 菜单按钮与角色授权关系后删除菜单本身（调用方须先完成全部业务校验） */
   private async removeMenuCascade(id: number): Promise<void> {
+    await SysMenuButton.remove({ ownerType: 'menu', ownerId: id }, true);
     const buttons = await SysButton.find({ menuId: id });
     for (const button of buttons) {
       // 静态调用角色授权模型：避免 menu 模块与 role 模块循环依赖（tegg 模块图不允许）
@@ -455,6 +618,141 @@ export class MenuService {
       script: null,
       sort: seed?.sort ?? 0,
     });
+  }
+
+  /** 读取菜单按钮配置并关联按钮定义（生效值 = 本地覆盖 ?? 按钮定义默认值） */
+  private async loadMenuButtonConfigs(menuId: number): Promise<MenuButtonConfigItem[]> {
+    const configs = await SysMenuButton.find({ ownerType: 'menu', ownerId: menuId })
+      .order('sort', 'asc')
+      .order('id', 'asc');
+    if (configs.length === 0) {
+      return [];
+    }
+    const buttons = await SysButton.find();
+    const buttonById = new Map(buttons.map((button) => [Number(button.id), button]));
+    const items: MenuButtonConfigItem[] = [];
+    for (const config of configs) {
+      const button = buttonById.get(Number(config.buttonId));
+      if (!button) {
+        continue;
+      }
+      const buttonPosition = (BUTTON_POSITIONS as readonly string[]).includes(button.position)
+        ? (button.position as ButtonPosition)
+        : 'toolbar';
+      items.push({
+        id: Number(config.id),
+        ownerType: 'menu',
+        ownerId: menuId,
+        buttonId: Number(button.id),
+        buttonName: button.name,
+        buttonCode: button.code,
+        buttonIcon: button.icon ?? '',
+        buttonType: button.type === 'standard' ? 'standard' : 'custom',
+        buttonBuiltin: Boolean(button.builtin) || Boolean(button.isDefault),
+        label: config.label ?? button.name,
+        icon: config.icon ?? (button.icon ?? ''),
+        position: config.position ?? buttonPosition,
+        visible: Boolean(config.visible),
+        sort: Number(config.sort),
+      });
+    }
+    return items;
+  }
+
+  /** 解析按钮配置入参（结构与字段校验） */
+  private parseMenuButtonConfigs(value: unknown): MenuButtonConfigInput[] {
+    if (!Array.isArray(value)) {
+      throw new ApiError(400, '按钮配置格式不正确');
+    }
+    const configs: MenuButtonConfigInput[] = [];
+    const seen = new Set<number>();
+    value.forEach((raw, index) => {
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        throw new ApiError(400, '按钮配置格式不正确');
+      }
+      const item = raw as Record<string, unknown>;
+      const buttonId = parseConfigButtonId(item.buttonId);
+      if (seen.has(buttonId)) {
+        throw new ApiError(400, '按钮配置中存在重复按钮');
+      }
+      seen.add(buttonId);
+      configs.push({
+        buttonId,
+        label: parseConfigLabel(item.label),
+        icon: parseConfigIcon(item.icon),
+        position: parseConfigPosition(item.position),
+        visible: parseConfigVisible(item.visible),
+        sort: parseConfigSort(item.sort, index),
+      });
+    });
+    return configs;
+  }
+
+  /** 解析并校验按钮配置引用的按钮均存在 */
+  private async resolveMenuButtonConfigs(value: unknown): Promise<MenuButtonConfigInput[]> {
+    const configs = this.parseMenuButtonConfigs(value);
+    if (configs.length === 0) {
+      return configs;
+    }
+    const buttons = await SysButton.find();
+    const existingIds = new Set(buttons.map((button) => Number(button.id)));
+    for (const config of configs) {
+      if (!existingIds.has(config.buttonId)) {
+        throw new ApiError(400, `按钮不存在（ID：${config.buttonId}）`);
+      }
+    }
+    return configs;
+  }
+
+  /** 整体替换菜单按钮配置（调用方须先完成全部校验） */
+  private async replaceMenuButtonConfigs(menuId: number, configs: MenuButtonConfigInput[]): Promise<void> {
+    await SysMenuButton.remove({ ownerType: 'menu', ownerId: menuId }, true);
+    for (const config of configs) {
+      await SysMenuButton.create({
+        ownerType: 'menu',
+        ownerId: menuId,
+        buttonId: config.buttonId,
+        label: config.label,
+        icon: config.icon,
+        position: config.position,
+        visible: config.visible,
+        sort: config.sort,
+      });
+    }
+  }
+
+  /**
+   * 按内容类型补齐默认按钮配置（幂等，不删除已有配置）：
+   * 视图菜单带入 新增/编辑/删除/查看；表单菜单带入 提交/保存/保存草稿。
+   * 引用的内置标准按钮定义不存在时跳过（旧测试库清空 sys_button 场景兼容）。
+   */
+  private async applyDefaultMenuButtonConfigs(menuId: number, contentType: 'form' | 'view'): Promise<void> {
+    const actions = MENU_DEFAULT_BUTTON_ACTIONS[contentType];
+    if (!actions || actions.length === 0) {
+      return;
+    }
+    const defs = await SysButton.find();
+    const byCode = new Map(defs.map((def) => [def.code, def]));
+    const existing = await SysMenuButton.find({ ownerType: 'menu', ownerId: menuId });
+    const existingButtonIds = new Set(existing.map((config) => Number(config.buttonId)));
+    let index = 0;
+    for (const action of actions) {
+      index += 1;
+      const def = byCode.get(`action:${action}`);
+      if (!def || existingButtonIds.has(Number(def.id))) {
+        continue;
+      }
+      await SysMenuButton.create({
+        ownerType: 'menu',
+        ownerId: menuId,
+        buttonId: Number(def.id),
+        label: null,
+        icon: null,
+        position: null,
+        visible: true,
+        sort: index * 10,
+      });
+    }
   }
 
   private async loadTargetNames(): Promise<{
