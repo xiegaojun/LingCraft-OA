@@ -1,6 +1,6 @@
 # LingCraft-OA
 
-类桌面 OA 低代码平台：Egg 4 + TypeScript（`server/`）与 Vue 3 + TypeScript + Vite + Element Plus（`web/`）的单仓 pnpm workspace。完整规格见 GitHub Issue #1，术语见 `GLOSSARY.md`，架构决策见 `docs/adr/`，代码约定见 `CODING_STANDARDS.md`。
+类桌面 OA 低代码平台：Egg 4 + TypeScript（`server/`）与 Vue 3 + TypeScript + Vite + Element Plus（`web/`）的单仓 pnpm workspace。v1 完整规格见 GitHub Issue #1，v2 规划见 Issue #19；术语见 `GLOSSARY.md`，架构决策见 `docs/adr/`，代码约定见 `CODING_STANDARDS.md`。
 
 ## 环境要求
 
