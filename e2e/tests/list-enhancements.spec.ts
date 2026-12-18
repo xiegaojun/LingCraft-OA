@@ -99,7 +99,7 @@ test.describe('管理列表通用增强（Seam B 冒烟）', () => {
     await apiPost(request, token, '/api/views', { name: 'E2E视图乙', formId: formB.id });
 
     await loginAsAdmin(page);
-    const win = await openWindowByIcon(page, 'view-manage');
+    const win = await openWindowByIcon(page, 'view-design');
     await expect(win.getByTestId('view-manage-page')).toBeVisible();
     const rows = tableRows(win, 'view-table');
     await expect(rows).toHaveCount(2);
@@ -130,7 +130,7 @@ test.describe('管理列表通用增强（Seam B 冒烟）', () => {
     await expect(rows.first()).toContainText('E2E视图乙');
     await expect(win.getByTestId('view-selected-count')).toHaveText('已选 0 项');
 
-    await closeWindow(page, 'view-manage');
+    await closeWindow(page, 'view-design');
   });
 
   test('流程设计：数据源筛选与名称搜索/重置组合', async ({ page, request }) => {
@@ -166,7 +166,7 @@ test.describe('管理列表通用增强（Seam B 冒烟）', () => {
     await apiPost(request, token, '/api/flows', { name: 'E2E流程乙', formId: formB.id, definition });
 
     await loginAsAdmin(page);
-    const win = await openWindowByIcon(page, 'flow-manage');
+    const win = await openWindowByIcon(page, 'flow-design');
     await expect(win.getByTestId('flow-manage-page')).toBeVisible();
     const rows = tableRows(win, 'flow-table');
     await expect(rows).toHaveCount(2);
@@ -188,6 +188,6 @@ test.describe('管理列表通用增强（Seam B 冒烟）', () => {
     await expect(win.getByTestId('flow-search-input')).toHaveValue('');
     await expect(win.getByTestId('flow-filter-source')).toContainText('全部数据源');
 
-    await closeWindow(page, 'flow-manage');
+    await closeWindow(page, 'flow-design');
   });
 });
