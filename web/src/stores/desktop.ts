@@ -308,6 +308,7 @@ export const useDesktopStore = defineStore('desktop', () => {
       id: virtualId,
       name: formName,
       icon: '📝',
+      iconType: 'text',
       sort: 0,
       contentType: 'form',
       target: String(formId),

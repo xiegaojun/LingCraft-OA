@@ -1,10 +1,12 @@
 import { request } from './http';
 import type {
   DashboardOption,
+  FileItem,
   FormOption,
   ListPage,
   ListQuery,
   MenuContentType,
+  MenuIconType,
   MenuItem,
   ViewOption,
 } from '@/types/api';
@@ -50,10 +52,25 @@ export function fetchMenuOptions(): Promise<{
 export interface MenuPayload {
   name: string;
   icon: string;
+  iconType: MenuIconType;
   sort: number;
   contentType: MenuContentType;
   /** 外链为 http(s) URL；表单/视图/看板分别为目标表单/视图/看板 id 的字符串 */
   target: string | null;
+}
+
+/** 上传菜单图片图标：复用文件域上传（source=system 日期归档；purpose=menu-icon 仅接受 png/jpg/webp ≤2MB） */
+export function uploadMenuIcon(file: File): Promise<FileItem[]> {
+  const data = new FormData();
+  data.append('source', 'system');
+  data.append('purpose', 'menu-icon');
+  data.append('files', file, file.name);
+  return request<FileItem[]>({
+    url: '/files/upload',
+    method: 'POST',
+    data,
+    timeout: 120000,
+  });
 }
 
 /** 新建菜单（支持外链、表单、视图与看板内容类型） */
