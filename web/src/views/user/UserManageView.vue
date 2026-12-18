@@ -251,6 +251,7 @@ async function handleDelete(user: UserItem): Promise<void> {
         placeholder="搜索账号/姓名/手机/邮箱"
         clearable
         size="small"
+        autocomplete="off"
         data-testid="user-search-input"
       />
       <el-button type="primary" size="small" data-testid="user-create-btn" @click="openCreate">新增用户</el-button>
@@ -373,11 +374,18 @@ async function handleDelete(user: UserItem): Promise<void> {
             placeholder="请输入账号"
             maxlength="64"
             :disabled="isEditingSuperAdmin"
+            autocomplete="off"
             data-testid="user-form-username"
           />
         </el-form-item>
         <el-form-item label="姓名" required>
-          <el-input v-model="form.name" placeholder="请输入姓名" maxlength="64" data-testid="user-form-name" />
+          <el-input
+            v-model="form.name"
+            placeholder="请输入姓名"
+            maxlength="64"
+            autocomplete="off"
+            data-testid="user-form-name"
+          />
         </el-form-item>
         <el-form-item v-if="dialogMode === 'create'" label="密码" required>
           <el-input
@@ -386,6 +394,7 @@ async function handleDelete(user: UserItem): Promise<void> {
             show-password
             placeholder="6-64 个字符"
             maxlength="64"
+            autocomplete="new-password"
             data-testid="user-form-password"
           />
         </el-form-item>
@@ -409,10 +418,22 @@ async function handleDelete(user: UserItem): Promise<void> {
           </el-select>
         </el-form-item>
         <el-form-item label="手机">
-          <el-input v-model="form.phone" placeholder="选填" maxlength="32" data-testid="user-form-phone" />
+          <el-input
+            v-model="form.phone"
+            placeholder="选填"
+            maxlength="32"
+            autocomplete="off"
+            data-testid="user-form-phone"
+          />
         </el-form-item>
         <el-form-item label="邮箱">
-          <el-input v-model="form.email" placeholder="选填" maxlength="128" data-testid="user-form-email" />
+          <el-input
+            v-model="form.email"
+            placeholder="选填"
+            maxlength="128"
+            autocomplete="off"
+            data-testid="user-form-email"
+          />
         </el-form-item>
         <p v-if="isEditingSuperAdmin" class="dialog-hint">
           内置超管 admin 不可修改账号、不可停用、不可删除；admin 绕过所有权限校验，不受角色限制。
@@ -457,6 +478,7 @@ async function handleDelete(user: UserItem): Promise<void> {
             show-password
             placeholder="6-64 个字符"
             maxlength="64"
+            autocomplete="new-password"
             data-testid="reset-pwd-input"
           />
         </el-form-item>

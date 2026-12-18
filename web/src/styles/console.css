@@ -126,6 +126,11 @@ html.dark {
   --el-table-expanded-cell-bg-color: var(--lc-surface);
   --el-table-fixed-left-column: inset 10px 0 10px -10px rgba(0, 0, 0, 0.5);
   --el-table-fixed-right-column: inset -10px 0 10px -10px rgba(0, 0, 0, 0.5);
+
+  /* 浏览器自动填充背景覆盖（深色控制台）：与输入框底色/文字一致，去掉浏览器默认填充底色 */
+  --lc-autofill-bg: var(--lc-surface);
+  --lc-autofill-text: var(--lc-text);
+  --lc-autofill-caret: var(--lc-text);
 }
 
 html.dark body {

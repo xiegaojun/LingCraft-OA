@@ -57,6 +57,10 @@
   --lc-panel-label: #2c3542;
   --lc-panel-border: #cdd6e2;
   --lc-panel-border-hover: #9fb0c8;
+  /* 浏览器自动填充背景覆盖（浅色面板默认；控制台深色主题在 console.css 的 html.dark 覆盖） */
+  --lc-autofill-bg: var(--lc-panel-surface);
+  --lc-autofill-text: var(--lc-panel-ink);
+  --lc-autofill-caret: var(--lc-panel-ink);
   /* 品牌侧反白文字 / 紫色点缀（与看板、流程画布 JS 调色板同步） */
   --lc-on-brand: #ffffff;
   --lc-violet: #a78bfa;

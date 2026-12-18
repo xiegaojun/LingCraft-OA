@@ -101,7 +101,7 @@ async function handleSubmit(): Promise<void> {
             <el-input
               v-model="form.username"
               placeholder="请输入账号"
-              autocomplete="username"
+              autocomplete="off"
               size="large"
               data-testid="login-username"
             />
@@ -111,7 +111,7 @@ async function handleSubmit(): Promise<void> {
               v-model="form.password"
               type="password"
               placeholder="请输入密码"
-              autocomplete="current-password"
+              autocomplete="new-password"
               show-password
               size="large"
               data-testid="login-password"
