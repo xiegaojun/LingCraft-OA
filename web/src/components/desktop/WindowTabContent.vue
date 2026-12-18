@@ -3,10 +3,11 @@ import { computed } from 'vue';
 import type { FormItem } from '@/types/api';
 import { useDesktopStore, type WindowTab } from '@/stores/desktop';
 import FormDesigner from '@/views/form/FormDesigner.vue';
+import MenuContent from './MenuContent.vue';
 
 /**
- * 窗口子标签内容：按子标签类型渲染设计器等页面。
- * 保存成功后自动关闭当前子标签并通知同窗口父列表刷新（completeTab）；取消直接关闭子标签。
+ * 窗口子标签内容：按子标签类型渲染表单运行时（合成表单菜单）或设计器等页面。
+ * 表单运行时保存成功后由自身调用 completeTab 关闭子标签并通知父列表刷新；设计器保存成功后在此关闭子标签。
  */
 const props = defineProps<{
   /** 所属窗口的菜单 id（标签上下文内事件按窗口隔离） */
@@ -28,8 +29,15 @@ function onCancel(): void {
 </script>
 
 <template>
+  <MenuContent
+    v-if="tab.kind === 'form' && tab.menu"
+    :menu="tab.menu"
+    :params="tab.params"
+    :window-menu-id="winMenuId"
+    :tab-id="tab.id"
+  />
   <FormDesigner
-    v-if="tab.kind === 'form-designer'"
+    v-else-if="tab.kind === 'form-designer'"
     :key="tab.id"
     :form="editingForm"
     @saved="onSaved"

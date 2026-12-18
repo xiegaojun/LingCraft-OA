@@ -36,7 +36,7 @@ import SettingsView from '@/views/settings/SettingsView.vue';
  * - 文件管理（file-manage）→ 文件夹树、文件上传/浏览/下载/复制访问地址/重命名/移动/删除
  * - 设置（settings）→ 个人偏好（主题、桌面偏好、待办浮窗开关、快捷入口）
  * - 外链（external）→ 窗口内 iframe，失败回退新标签页
- * - 表单（form）→ 表单运行时窗口（新增录入；路由带 recordId 或窗口参数带 recordId 时为编辑）
+ * - 表单（form）→ 表单运行时页面（根标签：新增录入，路由或窗口参数带 recordId 时为编辑；表单子标签：params 带 recordId / permissionMenuId）
  * - 视图（view）→ 视图运行时列表页（顶部搜索、表格分页、行操作）
  * - 看板（dashboard）→ 看板运行时窗口（按保存的布局渲染全部图表并拉取聚合数据）
  * - 未识别的内置菜单 → 占位页面
@@ -44,6 +44,10 @@ import SettingsView from '@/views/settings/SettingsView.vue';
 defineProps<{
   menu: MenuItem;
   params?: WindowParams;
+  /** 所属窗口的菜单 id（标签上下文内事件按窗口隔离；表单子标签用于保存后关闭自身并通知父列表） */
+  windowMenuId?: number;
+  /** 承载本内容的标签页 id（根标签为 ROOT_TAB_ID） */
+  tabId?: string;
 }>();
 </script>
 
@@ -58,7 +62,7 @@ defineProps<{
   <ViewManageView v-else-if="menu.code === 'view-design'" :menu="menu" />
   <DashboardManageView v-else-if="menu.code === 'dashboard-design'" :menu="menu" />
   <FlowManageView v-else-if="menu.code === 'flow-design'" :menu="menu" />
-  <FlowCenterView v-else-if="menu.code === 'flow-center'" />
+  <FlowCenterView v-else-if="menu.code === 'flow-center'" :menu="menu" />
   <FileManageView v-else-if="menu.code === 'file-manage'" :menu="menu" />
   <SettingsView v-else-if="menu.code === 'settings'" :menu="menu" />
   <FormRuntimeView
@@ -66,6 +70,8 @@ defineProps<{
     :menu="menu"
     :record-id="params?.recordId"
     :permission-menu-id="params?.permissionMenuId"
+    :window-menu-id="windowMenuId"
+    :tab-id="tabId"
   />
   <ViewRuntimeView v-else-if="menu.contentType === 'view'" :menu="menu" />
   <DashboardRuntimeView v-else-if="menu.contentType === 'dashboard'" :menu="menu" />

@@ -193,8 +193,6 @@ function defaultWindowPosition(width: number, height: number, slot: number): { x
 export const useDesktopStore = defineStore('desktop', () => {
   const settings = useSettingsStore();
   const menus = ref<MenuItem[]>([]);
-  /** 虚拟菜单（非真实菜单项）：视图运行时打开的主表单运行时窗口使用，不显示在桌面图标中、不持久化 */
-  const virtualMenus = ref<Record<number, MenuItem>>({});
   const windows = ref<WindowState[]>([]);
   /** 各窗口（菜单 id）最近宽高与最大化状态：关闭窗口后仍保留，重开沿用（按用户持久化） */
   const savedMetrics = new Map<number, PersistedWindowMetrics>();
@@ -256,7 +254,7 @@ export const useDesktopStore = defineStore('desktop', () => {
   }
 
   function menuById(menuId: number): MenuItem | undefined {
-    return menus.value.find((menu) => menu.id === menuId) ?? virtualMenus.value[menuId];
+    return menus.value.find((menu) => menu.id === menuId);
   }
 
   /** 桌面图标顺序：默认按菜单排序值升序；可按名称或内容类型排序 */
@@ -334,7 +332,6 @@ export const useDesktopStore = defineStore('desktop', () => {
 
   function resetState(): void {
     menus.value = [];
-    virtualMenus.value = {};
     windows.value = [];
     savedMetrics.clear();
     tabCounter = 0;
@@ -401,10 +398,6 @@ export const useDesktopStore = defineStore('desktop', () => {
 
   function pruneWindows(): void {
     const validIds = new Set(menus.value.map((menu) => menu.id));
-    // 虚拟表单运行时窗口随菜单刷新保留，直到用户关闭
-    for (const key of Object.keys(virtualMenus.value)) {
-      validIds.add(Number(key));
-    }
     const kept = windows.value.filter((win) => validIds.has(win.menuId));
     if (kept.length !== windows.value.length) {
       windows.value = kept;
@@ -457,9 +450,9 @@ export const useDesktopStore = defineStore('desktop', () => {
   }
 
   /**
-   * 打开或聚焦窗口（openMenu / openFormRuntime 共用）：
-   * 同一 menuId 单实例：已存在则取消最小化，params 存在时更新参数（recordId / permissionMenuId 变化递增刷新序号以重新挂载内容）并置顶；
-   * 否则按默认尺寸（1000×600，超出视口夹紧）创建新窗口并置顶：位置优先沿用当前页面会话位置，否则居中 + 层叠偏移。
+   * 打开或聚焦窗口（openMenu 使用）：
+   * 同一 menuId 单实例：已存在则取消最小化，params 存在时更新参数（recordId / permissionMenuId 变化时重置回根标签并递增刷新序号以重新挂载内容）并置顶；
+   * 否则按已记忆的宽高/最大化状态（无则默认 1000×600，超出视口夹紧）创建新窗口并置顶：位置优先沿用当前页面会话位置，否则居中 + 层叠偏移。
    * params 为 undefined 时不记录参数。
    */
   function openWindow(menuId: number, params: WindowParams | undefined): void {
@@ -524,28 +517,25 @@ export const useDesktopStore = defineStore('desktop', () => {
     persist();
   }
 
-  /**
-   * 打开主表单运行时窗口（视图运行时行操作 新增/编辑 调用）：同一表单复用同一个虚拟窗口。
-   * - recordId 为 null 表示新增，为记录 id 表示编辑；
-   * - permissionMenuId 为发起操作的视图菜单 id：表单运行时写记录时作为 X-Menu-Id 请求头做按钮权限校验；
-   * - 已存在同一表单的虚拟窗口时更新参数并聚焦；参数变化会递增刷新序号以重新挂载窗口内容。
-   */
-  function openFormRuntime(formId: number, formName: string, params: WindowParams = {}): void {
-    const virtualId = -formId;
-    const virtualMenu: MenuItem = {
-      id: virtualId,
-      name: formName,
-      icon: '📝',
-      iconType: 'text',
-      sort: 0,
-      contentType: 'form',
-      target: String(formId),
-      targetName: formName,
-      code: `form-runtime-${formId}`,
-      isBuiltin: false,
+  /** 通知窗口标签上下文内的监听者（不关闭标签）：用于提交审批等需要刷新父列表但保留当前标签的场景 */
+  function notifyTabSaved(
+    menuId: number,
+    tabId: string,
+    detail: { formId?: number | null; recordId?: number | null } = {},
+  ): void {
+    const win = windows.value.find((item) => item.menuId === menuId);
+    if (!win) return;
+    const tab = win.tabs.find((item) => item.id === tabId);
+    if (!tab) return;
+    const listeners = tabSavedListeners.get(menuId);
+    if (!listeners) return;
+    const payload: TabSavedDetail = {
+      tabId,
+      kind: tab.kind,
+      formId: detail.formId ?? null,
+      recordId: detail.recordId ?? null,
     };
-    virtualMenus.value[virtualId] = virtualMenu;
-    openWindow(virtualId, params);
+    for (const handler of [...listeners]) handler(payload);
   }
 
   /** 任务栏点击：最小化的窗口恢复显示并置顶；已显示的窗口仅置顶 */
@@ -738,12 +728,12 @@ export const useDesktopStore = defineStore('desktop', () => {
     refreshDesktop,
     reloadMenus,
     openMenu,
-    openFormRuntime,
     openFormTab,
     openDesignerTab,
     activateTab,
     closeTab,
     completeTab,
+    notifyTabSaved,
     onTabSaved,
     focusWindow,
     clickTaskbarItem,

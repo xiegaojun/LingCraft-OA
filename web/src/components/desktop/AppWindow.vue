@@ -323,7 +323,14 @@ function onTitleDoubleClick(): void {
         :data-tab-id="tab.id"
         :data-tab-kind="tab.kind"
       >
-        <MenuContent v-if="tab.kind === 'root'" :key="`root:${win.reloadSeq}`" :menu="menu" :params="win.params" />
+        <MenuContent
+          v-if="tab.kind === 'root'"
+          :key="`root:${win.reloadSeq}`"
+          :menu="menu"
+          :params="win.params"
+          :window-menu-id="menu.id"
+          :tab-id="tab.id"
+        />
         <WindowTabContent v-else :win-menu-id="menu.id" :tab="tab" />
       </div>
     </div>
