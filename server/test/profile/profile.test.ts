@@ -231,8 +231,10 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     expect(me.body.data).toMatchObject({ name: '爱丽丝（改）' });
     const list = await withAuth(app.httpRequest().get('/api/users?keyword=alice'));
     expect(list.status).toBe(200);
-    expect(list.body.data).toHaveLength(1);
-    expect(list.body.data[0]).toMatchObject({
+    const listData = list.body.data as { list: UserItemBody[]; total: number };
+    expect(listData.list).toHaveLength(1);
+    expect(listData.total).toBe(1);
+    expect(listData.list[0]).toMatchObject({
       name: '爱丽丝（改）',
       phone: '13900000002',
       email: 'alice.new@example.com',
@@ -344,7 +346,7 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     const aliceLogin = await loginAs(app, 'alice', VALID_PASSWORD);
     expect((await fetchMine(aliceLogin.token)).map((menu) => menu.code)).toEqual(['profile']);
     const usersRes = await withAuth(app.httpRequest().get('/api/users?keyword=alice'));
-    const aliceRow = (usersRes.body.data as UserItemBody[]).find((item) => item.id === user.id)!;
+    const aliceRow = (usersRes.body.data as { list: UserItemBody[] }).list.find((item) => item.id === user.id)!;
     expect(aliceRow).toMatchObject({ username: 'alice', deptId, status: 'enabled' });
     const hackLogin = await loginRequest('alice', 'hacked-pass');
     expect(hackLogin.status).toBe(401);

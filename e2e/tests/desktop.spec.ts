@@ -162,6 +162,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
 
     const search = appWindow.getByTestId('user-search-input');
     await search.fill('zzz-no-such-user');
+    await appWindow.getByTestId('user-search-btn').click();
     await expect(appWindow.getByTestId('user-table')).toContainText('暂无匹配的用户');
 
     await appWindow.getByTestId('window-refresh').click();

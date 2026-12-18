@@ -1,9 +1,7 @@
 import { request } from './http';
-import type { UserItem, UserOptions, UserStatus } from '@/types/api';
+import type { ListPage, ListQuery, UserItem, UserOptions, UserStatus } from '@/types/api';
 
-export interface UserQuery {
-  keyword?: string;
-}
+export interface UserQuery extends ListQuery {}
 
 export interface CreateUserPayload {
   username: string;
@@ -25,13 +23,21 @@ export interface UpdateUserPayload {
   roleIds?: number[];
 }
 
-/** 用户列表；keyword 按账号/姓名/手机/邮箱搜索 */
-export function fetchUsers(query: UserQuery = {}): Promise<UserItem[]> {
-  const keyword = query.keyword?.trim();
-  return request<UserItem[]>({
+/** 用户管理列表（统一分页形状）；keyword 按账号/姓名/手机/邮箱/部门名称搜索 */
+export function fetchUsers(query: UserQuery = {}): Promise<ListPage<UserItem>> {
+  return request<ListPage<UserItem>>({
     url: '/users',
     method: 'GET',
-    params: keyword ? { keyword } : undefined,
+    params: query,
+  });
+}
+
+/** 批量删除用户（整批原子：任一不可删则整批失败并返回具体原因） */
+export function batchDeleteUsers(ids: number[]): Promise<null> {
+  return request<null>({
+    url: '/users/batch-delete',
+    method: 'POST',
+    data: { ids },
   });
 }
 

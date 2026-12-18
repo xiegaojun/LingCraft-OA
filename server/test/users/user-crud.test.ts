@@ -16,6 +16,13 @@ interface UserItemBody {
   isSuperAdmin: boolean;
 }
 
+interface UserListBody {
+  list: UserItemBody[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 interface DeptTreeNodeBody {
   id: number;
   name: string;
@@ -69,12 +76,20 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
     return res.body.data.id as number;
   }
 
-  async function getUsers(keyword?: string): Promise<UserItemBody[]> {
-    const url = keyword === undefined ? '/api/users' : `/api/users?keyword=${encodeURIComponent(keyword)}`;
-    const res = await withAuth(app.httpRequest().get(url));
+  async function getUsersPage(query = '?pageSize=100'): Promise<UserListBody> {
+    const res = await withAuth(app.httpRequest().get(`/api/users${query}`));
     expect(res.status).toBe(200);
     expect(res.body.code).toBe(0);
-    return res.body.data as UserItemBody[];
+    return res.body.data as UserListBody;
+  }
+
+  async function getUsers(keyword?: string): Promise<UserItemBody[]> {
+    const sep = keyword === undefined ? '' : `&keyword=${encodeURIComponent(keyword)}`;
+    return (await getUsersPage(`?pageSize=100${sep}`)).list;
+  }
+
+  async function batchDeleteUsers(ids: unknown) {
+    return withAuth(app.httpRequest().post('/api/users/batch-delete')).send({ ids });
   }
 
   async function createUser(payload: Record<string, unknown>) {
@@ -141,12 +156,64 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
         isSuperAdmin: false,
       });
 
-      // 关键字搜索：账号、姓名、手机、邮箱，忽略首尾空白
+      // 关键字搜索：账号、姓名、手机、邮箱、部门名称，忽略首尾空白与大小写
       expect((await getUsers('zhang')).map((user) => user.username)).toEqual(['zhangsan']);
       expect((await getUsers('  李四  ')).map((user) => user.username)).toEqual(['lisi']);
       expect((await getUsers('1390000')).map((user) => user.username)).toEqual(['lisi']);
       expect((await getUsers('zhangsan@example')).map((user) => user.username)).toEqual(['zhangsan']);
+      expect((await getUsers('研发部')).map((user) => user.username)).toEqual(['zhangsan']);
       expect(await getUsers('查无此人')).toHaveLength(0);
+    });
+
+    test('未传分页参数按默认分页返回 { list, total, page, pageSize }；page/pageSize 切片并返回过滤后 total', async () => {
+      const defaults = await getUsersPage('');
+      expect(defaults).toMatchObject({ total: 1, page: 1, pageSize: 20 });
+      expect(defaults.list.map((user) => user.username)).toEqual(['admin']);
+
+      for (let index = 1; index <= 11; index += 1) {
+        const res = await createUser({
+          username: `bulk${String(index).padStart(2, '0')}`,
+          name: `批量用户${index}`,
+          password: 'bulk-pass-1',
+        });
+        expect(res.status).toBe(200);
+      }
+      const all = await getUsersPage('?pageSize=100');
+      expect(all.total).toBe(12);
+      expect(all.list).toHaveLength(12);
+
+      const first = await getUsersPage('?page=1&pageSize=10');
+      expect(first).toMatchObject({ total: 12, page: 1, pageSize: 10 });
+      expect(first.list.map((user) => user.id)).toEqual(all.list.slice(0, 10).map((user) => user.id));
+
+      const second = await getUsersPage('?page=2&pageSize=10');
+      expect(second).toMatchObject({ total: 12, page: 2, pageSize: 10 });
+      expect(second.list.map((user) => user.id)).toEqual(all.list.slice(10, 20).map((user) => user.id));
+
+      const filtered = await getUsersPage(`?keyword=${encodeURIComponent('批量用户')}&page=2&pageSize=10`);
+      expect(filtered).toMatchObject({ total: 11, page: 2, pageSize: 10 });
+      expect(filtered.list.map((user) => user.username)).toEqual(['bulk11']);
+
+      const beyond = await getUsersPage('?page=9&pageSize=10');
+      expect(beyond).toMatchObject({ total: 12, page: 9, pageSize: 10 });
+      expect(beyond.list).toEqual([]);
+
+      for (const size of [10, 20, 50, 100]) {
+        expect((await getUsersPage(`?pageSize=${size}`)).pageSize).toBe(size);
+      }
+    });
+
+    test('分页参数非法返回 400 明确提示', async () => {
+      for (const query of ['?pageSize=15', '?pageSize=0', '?pageSize=abc']) {
+        const res = await withAuth(app.httpRequest().get(`/api/users${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body).toEqual({ code: 400, message: '每页条数只能是 10/20/50/100', data: null });
+      }
+      for (const query of ['?page=0', '?page=-1', '?page=abc']) {
+        const res = await withAuth(app.httpRequest().get(`/api/users${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body).toEqual({ code: 400, message: '页码参数不正确', data: null });
+      }
     });
 
     test('未登录访问用户接口返回 401 统一响应', async () => {
@@ -165,6 +232,9 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
 
       const remove = await app.httpRequest().delete('/api/users/1');
       expect(remove.status).toBe(401);
+
+      const batch = await app.httpRequest().post('/api/users/batch-delete').send({ ids: [1] });
+      expect(batch.status).toBe(401);
     });
 
     test('用户/部门接口需对应系统菜单权限：未授权普通用户返回 403，登录即可的 /api/auth/me 仍可用', async () => {
@@ -456,8 +526,7 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
   });
 
   describe('删除用户', () => {
-    test('admin 不可删除：返回 400 明确错误，admin 仍存在且可登录', async () => {
-      const admin = (await getUsers('admin'))[0];
+    test('admin 不可删除：返回 400 明确错误，admin 仍存在且可登录', async () => {      const admin = (await getUsers('admin'))[0];
 
       const res = await deleteUser(admin.id);
       expect(res.status).toBe(400);
@@ -499,6 +568,64 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
       const invalidId = await deleteUser('abc' as unknown as number);
       expect(invalidId.status).toBe(404);
       expect(invalidId.body.code).toBe(404);
+    });
+  });
+
+  describe('批量删除用户', () => {
+    test('整批删除成功：删除多个普通用户（清理角色关联与部门负责人引用），返回 data: null', async () => {
+      const rd = await createDept({ name: '研发部', parentId: rootDeptId });
+      const first = (await createUser({ ...VALID_USER, deptId: rd })).body.data as UserItemBody;
+      const second = (await createUser({ username: 'lisi', name: '李四', password: 'ls-pass-123' })).body
+        .data as UserItemBody;
+      const assigned = await withAuth(app.httpRequest().put(`/api/depts/${rd}`)).send({ leaderId: first.id });
+      expect(assigned.status).toBe(200);
+
+      const res = await batchDeleteUsers([first.id, second.id]);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ code: 0, message: 'ok', data: null });
+
+      expect((await getUsers()).map((user) => user.username)).toEqual(['admin']);
+      expect((await getDeptTree())[0].children.find((dept) => dept.id === rd)).toMatchObject({
+        leaderId: null,
+        leaderName: null,
+        userCount: 0,
+      });
+    });
+
+    test('整批原子：包含 admin 时整批失败并返回「内置超管 admin 不可删除」，其他用户不被删除', async () => {
+      const custom = (await createUser(VALID_USER)).body.data as UserItemBody;
+      const admin = (await getUsers('admin'))[0];
+
+      const res = await batchDeleteUsers([custom.id, admin.id]);
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ code: 400, message: '内置超管 admin 不可删除', data: null });
+
+      expect((await getUsers()).map((user) => user.username)).toEqual(['admin', 'zhangsan']);
+      expect((await login('admin', '123456')).status).toBe(200);
+    });
+
+    test('整批原子：包含不存在的用户时整批失败并指出缺失 ID，其他用户不被删除', async () => {
+      const custom = (await createUser(VALID_USER)).body.data as UserItemBody;
+
+      const res = await batchDeleteUsers([custom.id, 999999]);
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ code: 404, message: '用户不存在（ID：999999）', data: null });
+
+      expect((await getUsers()).map((user) => user.username)).toEqual(['admin', 'zhangsan']);
+    });
+
+    test('ids 入参校验：空数组/非数组返回 400，非法元素返回 400', async () => {
+      for (const body of [{}, { ids: [] }, { ids: 'x' }, { ids: null }]) {
+        const res = await withAuth(app.httpRequest().post('/api/users/batch-delete')).send(body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(res.body.message, JSON.stringify(body)).toBe('请选择要删除的记录');
+      }
+      for (const ids of [[0], [-1], [1.5], ['abc'], [null]]) {
+        const res = await withAuth(app.httpRequest().post('/api/users/batch-delete')).send({ ids });
+        expect(res.status, JSON.stringify(ids)).toBe(400);
+        expect(res.body.message, JSON.stringify(ids)).toBe('删除项格式不正确');
+      }
+      expect((await getUsers()).map((user) => user.username)).toEqual(['admin']);
     });
   });
 });

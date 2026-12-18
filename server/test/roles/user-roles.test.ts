@@ -224,7 +224,7 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
     // 用户列表中角色展示同步
     const list = await withAuth(app.httpRequest().get('/api/users'));
     expect(list.status).toBe(200);
-    const bob = (list.body.data as UserItemBody[]).find((user) => user.username === 'bob');
+    const bob = (list.body.data as { list: UserItemBody[] }).list.find((user) => user.username === 'bob');
     expect(bob).toMatchObject({ roleIds: [], roleNames: [] });
   });
 

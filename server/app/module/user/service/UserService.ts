@@ -2,6 +2,7 @@ import { hashSync } from 'bcryptjs';
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
+import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { BCRYPT_ROUNDS, isSuperAdmin, SysUser, type UserStatus } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
@@ -105,19 +106,22 @@ export class UserService {
   @Inject()
   private readonly SysUserRole: typeof SysUserRole;
 
-  /** 用户列表（按 id 升序）；`keyword` 按账号/姓名/手机/邮箱模糊搜索（忽略大小写与首尾空白） */
-  async listUsers(keywordRaw?: unknown): Promise<UserItem[]> {
+  /**
+   * 用户管理列表（统一分页形状，按 id 升序）：`keyword` 按账号/姓名/手机/邮箱/部门名称模糊搜索
+   * （忽略大小写与首尾空白）；未传分页参数按默认分页返回。
+   */
+  async listUsers(query: ListQuery): Promise<ListPage<UserItem>> {
     const users = await this.SysUser.find().order('id', 'asc');
     const items = await this.toUserItems(users);
-    const keyword = typeof keywordRaw === 'string' ? keywordRaw.trim().toLowerCase() : '';
-    if (!keyword) {
-      return items;
-    }
-    return items.filter((item) =>
-      [item.username, item.name, item.phone ?? '', item.email ?? ''].some((field) =>
-        field.toLowerCase().includes(keyword),
-      ),
-    );
+    const keyword = query.keyword.toLowerCase();
+    const filtered = keyword
+      ? items.filter((item) =>
+          [item.username, item.name, item.phone ?? '', item.email ?? '', item.deptName ?? ''].some((field) =>
+            field.toLowerCase().includes(keyword),
+          ),
+        )
+      : items;
+    return paginate(filtered, query);
   }
 
   /** 新增用户：账号唯一、必填校验、密码 bcryptjs 哈希存储；默认启用；可同时分配多个角色 */
@@ -238,6 +242,34 @@ export class UserService {
     if (isSuperAdmin(user)) {
       throw new ApiError(400, '内置超管 admin 不可删除');
     }
+    await this.removeUserCascade(user);
+  }
+
+  /**
+   * 批量删除用户（整批原子）：先校验全部 id 存在且均非内置超管 admin，
+   * 任一不可删则整批失败并返回具体原因（不存在的 id → 404「用户不存在（ID：x）」；
+   * 含 admin → 400「内置超管 admin 不可删除」），校验通过后再逐个删除并清理角色关联与部门负责人引用。
+   */
+  async batchDeleteUsers(input: unknown): Promise<void> {
+    const ids = parseBatchDeleteIds(input);
+    const users: SysUser[] = [];
+    for (const id of ids) {
+      const user = await this.SysUser.findOne({ id });
+      if (!user) {
+        throw new ApiError(404, `用户不存在（ID：${id}）`);
+      }
+      users.push(user);
+    }
+    if (users.some((user) => isSuperAdmin(user))) {
+      throw new ApiError(400, '内置超管 admin 不可删除');
+    }
+    for (const user of users) {
+      await this.removeUserCascade(user);
+    }
+  }
+
+  /** 删除用户并清理其角色关联与部门负责人引用（调用方须先完成全部业务校验） */
+  private async removeUserCascade(user: SysUser): Promise<void> {
     const userId = Number(user.id);
     await this.SysUserRole.remove({ userId }, true);
     await this.SysDept.update({ leaderId: userId }, { leaderId: null });

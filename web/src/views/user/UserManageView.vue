@@ -2,7 +2,18 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { ApiError } from '@/api/http';
-import { createUser, deleteUser, fetchUserOptions, fetchUsers, resetUserPassword, updateUser } from '@/api/users';
+import {
+  batchDeleteUsers,
+  createUser,
+  deleteUser,
+  fetchUserOptions,
+  fetchUsers,
+  resetUserPassword,
+  updateUser,
+} from '@/api/users';
+import ListPagination from '@/components/ListPagination.vue';
+import ListSelectionBar from '@/components/ListSelectionBar.vue';
+import { usePagedList } from '@/composables/usePagedList';
 import type { DeptTreeNode, MenuItem, RoleOption, UserItem } from '@/types/api';
 
 /** 用户管理页面：在「用户管理」内置菜单的窗口中渲染 */
@@ -23,25 +34,34 @@ function flattenDepts(nodes: DeptTreeNode[], depth = 0, out: Array<{ node: DeptT
   return out;
 }
 
-const users = ref<UserItem[]>([]);
 const deptTree = ref<DeptTreeNode[]>([]);
 const roleOptions = ref<RoleOption[]>([]);
-const loading = ref(false);
-const loadError = ref('');
-const keyword = ref('');
 
-/** 按账号/姓名/手机/邮箱/部门过滤用户列表 */
-const filteredUsers = computed<UserItem[]>(() => {
-  const kw = keyword.value.trim().toLowerCase();
-  if (!kw) {
-    return users.value;
-  }
-  return users.value.filter((user) =>
-    [user.username, user.name, user.phone ?? '', user.email ?? '', user.deptName ?? ''].some((field) =>
-      field.toLowerCase().includes(kw),
-    ),
-  );
-});
+const {
+  items: users,
+  total,
+  page,
+  pageSize,
+  keywordInput,
+  loading,
+  loadError,
+  tableRef,
+  selectedCount,
+  selectedIds,
+  load,
+  search,
+  reset,
+  handlePageChange,
+  handlePageSizeChange,
+  handleSelectionChange,
+  clearSelection,
+  reloadAfterBatchDelete,
+} = usePagedList<UserItem>((query) => fetchUsers(query), '用户加载失败，请稍后重试');
+
+/** 内置超管 admin 不可删除，禁用勾选 */
+function isUserSelectable(row: UserItem): boolean {
+  return !row.isSuperAdmin;
+}
 
 /** 部门下拉选项（树形缩进展示；0 表示不分配部门） */
 const deptOptions = computed<DeptOption[]>(() =>
@@ -51,23 +71,23 @@ const deptOptions = computed<DeptOption[]>(() =>
   })),
 );
 
-async function load(): Promise<void> {
-  loading.value = true;
-  loadError.value = '';
+async function loadOptions(): Promise<void> {
   try {
-    const [userList, options] = await Promise.all([fetchUsers(), fetchUserOptions()]);
-    users.value = userList;
+    const options = await fetchUserOptions();
     deptTree.value = options.depts;
     roleOptions.value = options.roles;
-  } catch (error) {
-    loadError.value = error instanceof ApiError ? error.message : '用户加载失败，请稍后重试';
-  } finally {
-    loading.value = false;
+  } catch {
+    // 部门/角色候选项加载失败不阻断用户列表展示
   }
 }
 
+/** 用户列表与部门/角色候选项一并刷新 */
+async function reloadAll(): Promise<void> {
+  await Promise.all([load(), loadOptions()]);
+}
+
 onMounted(() => {
-  void load();
+  void reloadAll();
 });
 
 // ---------- 新增 / 编辑 ----------
@@ -160,7 +180,7 @@ async function handleSubmit(): Promise<void> {
       ElMessage.success('用户已保存');
     }
     dialogVisible.value = false;
-    await load();
+    await reloadAll();
   } catch (error) {
     // 账号重复等业务错误在对话框内明确提示，不关闭对话框
     formError.value = error instanceof ApiError ? error.message : '保存失败，请稍后重试';
@@ -179,7 +199,7 @@ async function handleToggleStatus(user: UserItem): Promise<void> {
   try {
     await updateUser(user.id, { status: nextStatus });
     ElMessage.success(nextStatus === 'disabled' ? `用户「${user.name}」已停用` : `用户「${user.name}」已启用`);
-    await load();
+    await reloadAll();
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '操作失败，请稍后重试');
   }
@@ -235,7 +255,36 @@ async function handleDelete(user: UserItem): Promise<void> {
   try {
     await deleteUser(user.id);
     ElMessage.success('用户已删除');
-    await load();
+    await reloadAll();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
+  }
+}
+
+/** 批量删除选中用户：整批原子，任一不可删则整批失败并提示具体原因 */
+async function handleBatchDelete(): Promise<void> {
+  const ids = [...selectedIds.value];
+  if (ids.length === 0) {
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确定删除选中的 ${ids.length} 个用户吗？删除后将同时清理其角色关联与部门负责人引用。`,
+      '批量删除用户',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+      },
+    );
+  } catch {
+    return;
+  }
+  try {
+    await batchDeleteUsers(ids);
+    ElMessage.success('已删除选中的用户');
+    await reloadAfterBatchDelete(ids.length);
+    await loadOptions();
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
   }
@@ -245,39 +294,65 @@ async function handleDelete(user: UserItem): Promise<void> {
 <template>
   <div class="manage-page" data-testid="user-manage-page">
     <header class="manage-toolbar">
-      <el-input
-        v-model="keyword"
-        class="manage-search"
-        placeholder="搜索账号/姓名/手机/邮箱"
-        clearable
-        size="small"
-        autocomplete="off"
-        data-testid="user-search-input"
-      />
-      <el-button type="primary" size="small" data-testid="user-create-btn" @click="openCreate">新增用户</el-button>
+      <div class="manage-toolbar-left">
+        <el-input
+          v-model="keywordInput"
+          class="manage-search"
+          placeholder="搜索账号/姓名/手机/邮箱"
+          clearable
+          size="small"
+          autocomplete="off"
+          data-testid="user-search-input"
+          @keyup.enter="search"
+        />
+        <el-button size="small" data-testid="user-search-btn" @click="search">搜索</el-button>
+        <el-button size="small" data-testid="user-reset-btn" @click="reset()">重置</el-button>
+      </div>
+      <div class="manage-toolbar-right">
+        <el-button
+          type="danger"
+          size="small"
+          :disabled="selectedCount === 0"
+          data-testid="user-batch-delete-btn"
+          @click="handleBatchDelete"
+        >
+          批量删除
+        </el-button>
+        <el-button type="primary" size="small" data-testid="user-create-btn" @click="openCreate">新增用户</el-button>
+      </div>
     </header>
 
     <div v-if="loadError" class="manage-error" data-testid="user-load-error">
       <span>{{ loadError }}</span>
-      <el-button size="small" type="primary" @click="load">重新加载</el-button>
+      <el-button size="small" type="primary" @click="reloadAll">重新加载</el-button>
     </div>
 
-    <el-table
-      v-else
-      v-loading="loading"
-      :data="filteredUsers"
-      row-key="id"
-      size="small"
-      border
-      empty-text="暂无匹配的用户"
-      data-testid="user-table"
-    >
-      <el-table-column label="账号" min-width="112" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span class="user-username">{{ row.username }}</span>
-          <el-tag v-if="row.isSuperAdmin" size="small" type="warning" class="user-admin-tag">超管</el-tag>
-        </template>
-      </el-table-column>
+    <template v-else>
+      <el-table
+        ref="tableRef"
+        v-loading="loading"
+        :data="users"
+        row-key="id"
+        size="small"
+        border
+        empty-text="暂无匹配的用户"
+        data-testid="user-table"
+        @selection-change="handleSelectionChange"
+      >
+        <el-table-column type="selection" width="44" :selectable="isUserSelectable" />
+        <el-table-column label="账号" min-width="112" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span class="user-username">{{ row.username }}</span>
+            <el-tag
+              v-if="row.isSuperAdmin"
+              size="small"
+              type="warning"
+              class="user-admin-tag"
+              title="内置超管不可删除，不可勾选批量删除"
+              >超管</el-tag
+            >
+          </template>
+        </el-table-column>
       <el-table-column prop="name" label="姓名" min-width="96" show-overflow-tooltip />
       <el-table-column label="部门" min-width="92" show-overflow-tooltip>
         <template #default="{ row }">
@@ -348,7 +423,20 @@ async function handleDelete(user: UserItem): Promise<void> {
           </div>
         </template>
       </el-table-column>
-    </el-table>
+      </el-table>
+
+      <footer class="list-footer">
+        <ListSelectionBar :count="selectedCount" testid="user" @clear="clearSelection" />
+        <ListPagination
+          :page="page"
+          :page-size="pageSize"
+          :total="total"
+          testid="user"
+          @page-change="handlePageChange"
+          @size-change="handlePageSizeChange"
+        />
+      </footer>
+    </template>
 
     <el-dialog
       v-model="dialogVisible"

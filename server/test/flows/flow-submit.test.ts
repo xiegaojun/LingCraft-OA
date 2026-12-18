@@ -511,7 +511,8 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
       .list;
     const centerMenuId = menus.find((menu) => menu.code === 'flow-center')!.id;
     const role = await fx.createRole('center', { menuIds: [centerMenuId] });
-    const users = (await fx.get('/api/users')).body.data as Array<{ id: number; username: string }>;
+    const users = ((await fx.get('/api/users?pageSize=100')).body.data as { list: Array<{ id: number; username: string }> })
+      .list;
     for (const username of ['approver1', 'approver2']) {
       const user = users.find((item) => item.username === username)!;
       await fx.put(`/api/users/${user.id}`, { roleIds: [role.id] });
