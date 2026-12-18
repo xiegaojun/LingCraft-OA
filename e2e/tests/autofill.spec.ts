@@ -36,9 +36,7 @@ function matchesColor(actual: string, hex: string, rgb: string): boolean {
 }
 
 test.describe('浏览器自动填充策略与样式（Seam B 冒烟）', () => {
-  test('登录/个人中心/用户管理密码输入框统一 autocomplete 且共享 autofill 背景覆盖适配深浅主题', async ({
-    page,
-  }) => {
+  test('登录/个人中心/用户管理密码输入框统一 autocomplete 且共享 autofill 背景覆盖适配深浅主题', async ({ page }) => {
     // ---------- 1. 登录页（浅色面板）：账号 off、密码 new-password ----------
     await page.goto('/login');
     await expect(page.getByTestId('login-username')).toBeVisible();
@@ -64,7 +62,9 @@ test.describe('浏览器自动填充策略与样式（Seam B 冒烟）', () => {
       return found;
     });
     expect(autofillRules.length).toBeGreaterThan(0);
-    expect(autofillRules.some((text) => !text.includes('.login-panel') && text.includes('--lc-autofill-bg'))).toBe(true);
+    expect(autofillRules.some((text) => !text.includes('.login-panel') && text.includes('--lc-autofill-bg'))).toBe(
+      true,
+    );
 
     // 浅色主题令牌（登录面板：白底深字）
     const lightTokens = await autofillTokens(page.getByTestId('login-password'));

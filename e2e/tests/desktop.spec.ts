@@ -308,10 +308,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(iconLabels(page)).toHaveText(DEFAULT_ORDER);
   });
 
-  test('桌面加载动效：登录进入桌面与右键刷新共用，刷新重新拉取菜单，失败保留错误重试态', async ({
-    page,
-    request,
-  }) => {
+  test('桌面加载动效：登录进入桌面与右键刷新共用，刷新重新拉取菜单，失败保留错误重试态', async ({ page, request }) => {
     // 延迟 /api/menus/mine 响应以观察加载动效（仅首次与右键刷新各延迟一次）
     let pendingGate: Promise<void> | null = null;
     let menusRequests = 0;

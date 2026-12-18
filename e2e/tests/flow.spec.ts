@@ -960,10 +960,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     expect(outsiderDetail.status()).toBe(403);
   });
 
-  test('流程设计器关闭路径（返回列表 / 窗口关闭 / 保存后返回）不报错且窗口正常关闭', async ({
-    page,
-    request,
-  }) => {
+  test('流程设计器关闭路径（返回列表 / 窗口关闭 / 保存后返回）不报错且窗口正常关闭', async ({ page, request }) => {
     const pageErrors: string[] = [];
     const consoleErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
