@@ -60,14 +60,61 @@ export interface MenuItem {
   isBuiltin: boolean;
 }
 
-/** 按钮（GLOSSARY: 挂在某个菜单下的操作权限点，拥有名称与全系统唯一的权限码） */
+/** 按钮所属：表单 / 视图 / 流程 / 菜单 */
+export type ButtonCategory = 'form' | 'view' | 'flow' | 'menu';
+
+/** 按钮位置：顶部工具栏 / 行操作 / 表单底部 / 表单内联 / 流程动作 */
+export type ButtonPosition = 'toolbar' | 'row' | 'formFooter' | 'formInline' | 'flowAction';
+
+/** 按钮类型：standard（标准，系统预置语义动作）/ custom（自定义，执行 JS 脚本） */
+export type ButtonType = 'standard' | 'custom';
+
+/** 按钮定义（GLOSSARY: 全局按钮目录中的按钮定义，含内置与自建，权限码全系统唯一） */
 export interface ButtonItem {
   id: number;
-  menuId: number;
+  /** v1 兼容字段：遗留菜单内按钮的所属菜单 id（全局目录按钮为 null） */
+  menuId: number | null;
   menuName: string;
   name: string;
   code: string;
+  /** v1 兼容字段：遗留默认按钮标记（内置保护以 builtin 为准） */
   isDefault: boolean;
+  icon: string;
+  category: ButtonCategory;
+  position: ButtonPosition;
+  visible: boolean;
+  type: ButtonType;
+  builtin: boolean;
+  script: string | null;
+  sort: number;
+}
+
+/** 菜单按钮配置项（API 返回项）：label/icon/position 为生效值（本地覆盖优先，否则取按钮定义） */
+export interface MenuButtonConfigItem {
+  id: number;
+  ownerType: 'menu' | 'form' | 'view' | 'flow';
+  ownerId: number;
+  buttonId: number;
+  buttonName: string;
+  buttonCode: string;
+  buttonIcon: string;
+  buttonType: ButtonType;
+  buttonBuiltin: boolean;
+  label: string;
+  icon: string;
+  position: ButtonPosition;
+  visible: boolean;
+  sort: number;
+}
+
+/** 菜单按钮配置保存入参（随菜单新建/编辑提交，或由按钮配置弹窗组装） */
+export interface MenuButtonConfigInput {
+  buttonId: number;
+  label?: string | null;
+  icon?: string | null;
+  position?: ButtonPosition | null;
+  visible?: boolean;
+  sort?: number;
 }
 
 export type UserStatus = 'enabled' | 'disabled';

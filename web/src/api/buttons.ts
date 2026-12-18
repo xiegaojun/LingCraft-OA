@@ -1,14 +1,28 @@
 import { request } from './http';
-import type { ButtonItem, ListPage, ListQuery, MenuItem } from '@/types/api';
+import type {
+  ButtonCategory,
+  ButtonItem,
+  ButtonPosition,
+  ButtonType,
+  ListPage,
+  ListQuery,
+  MenuItem,
+} from '@/types/api';
 
 export interface ButtonQuery extends ListQuery {
   menuId?: number;
 }
 
 export interface ButtonPayload {
-  menuId: number;
   name: string;
   code: string;
+  icon?: string;
+  category?: ButtonCategory;
+  position?: ButtonPosition;
+  visible?: boolean;
+  type?: ButtonType;
+  script?: string | null;
+  sort?: number;
 }
 
 /** 按钮管理列表（统一分页形状）；可按所属菜单 menuId 筛选，keyword 按名称/权限码/所属菜单名称搜索 */

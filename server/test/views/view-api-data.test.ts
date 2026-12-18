@@ -24,6 +24,7 @@ const METADATA_TABLES = new Set([
   'sys_dept',
   'sys_menu',
   'sys_button',
+  'sys_menu_button',
   'sys_role',
   'sys_user_role',
   'sys_role_menu',
@@ -171,6 +172,7 @@ describe('自定义 API 数据源：后端代理转发（分页/搜索/请求头
         await executeSql(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
       }
     }
+    await executeSql('DELETE FROM sys_menu_button');
     await executeSql('DELETE FROM sys_button');
     await executeSql('DELETE FROM sys_menu WHERE is_builtin = 0');
     await executeSql('DELETE FROM form_def');

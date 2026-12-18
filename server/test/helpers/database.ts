@@ -131,6 +131,7 @@ export async function resetRbacFixtures(): Promise<void> {
   await executeSql('DELETE FROM sys_role_button');
   await executeSql('DELETE FROM sys_role');
   await executeSql('DELETE FROM sys_user WHERE is_builtin = 0');
+  await executeSql('DELETE FROM sys_menu_button');
   await executeSql('DELETE FROM sys_button');
   await executeSql('DELETE FROM sys_menu WHERE is_builtin = 0');
 }

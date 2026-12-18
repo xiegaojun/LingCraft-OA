@@ -19,6 +19,7 @@ const METADATA_TABLES = new Set([
   'sys_dept',
   'sys_menu',
   'sys_button',
+  'sys_menu_button',
   'sys_role',
   'sys_user_role',
   'sys_role_menu',
@@ -89,6 +90,7 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
         await executeSql(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
       }
     }
+    await executeSql('DELETE FROM sys_menu_button');
     await executeSql('DELETE FROM sys_button');
     await executeSql('DELETE FROM sys_menu WHERE is_builtin = 0');
     await executeSql('DELETE FROM form_def');

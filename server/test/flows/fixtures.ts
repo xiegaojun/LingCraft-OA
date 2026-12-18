@@ -9,6 +9,7 @@ export const FLOW_METADATA_TABLES = new Set([
   'sys_dept',
   'sys_menu',
   'sys_button',
+  'sys_menu_button',
   'sys_role',
   'sys_user_role',
   'sys_role_menu',

@@ -15,7 +15,8 @@ import { DashboardService, type DashboardOption } from '../../dashboard/service/
 import { FormService } from '../../form/service/FormService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { ViewService, type ViewOption } from '../../view/service/ViewService.ts';
-import { MenuService, type MenuItem } from '../service/MenuService.ts';
+import type { ButtonItem } from '../../button/model/SysButton.ts';
+import { MenuService, type MenuButtonConfigItem, type MenuItem } from '../service/MenuService.ts';
 
 /** 应用管理候选项：表单、视图与看板列表（新建表单/视图/看板类菜单时选择目标） */
 export interface MenuOptions {
@@ -79,6 +80,23 @@ export class MenuController {
       views,
       dashboards,
     });
+  }
+
+  /** 按钮目录（菜单按钮配置弹窗多选候选项）：全部按钮定义（排除 v1 遗留默认按钮） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/button-catalog' })
+  async buttonCatalog(@HTTPContext() ctx: Context): Promise<ApiEnvelope<{ buttons: ButtonItem[] }>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');
+    return success({ buttons: await this.menuService.listButtonCatalog() });
+  }
+
+  /** 菜单按钮配置列表（按排序值升序；菜单不存在 404） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id/button-configs' })
+  async buttonConfigs(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<{ configs: MenuButtonConfigItem[] }>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');
+    return success({ configs: await this.menuService.listMenuButtonConfigs(id) });
   }
 
   /** 新建菜单（支持外链、表单、视图与看板内容类型） */

@@ -8,6 +8,8 @@ import {
 } from './app/module/auth/model/SysUser.ts';
 import { DEFAULT_DEPT_NAME, SysDept } from './app/module/dept/model/SysDept.ts';
 import { BUILTIN_MENUS, SysMenu } from './app/module/menu/model/SysMenu.ts';
+import { BUILTIN_BUTTONS, MENU_DEFAULT_BUTTON_ACTIONS, SysButton } from './app/module/button/model/SysButton.ts';
+import { SysMenuButton } from './app/module/button/model/SysMenuButton.ts';
 import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/module/file/model/SysFileFolder.ts';
 
 /**
@@ -33,11 +35,14 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.ensureLegacyViewColumns(realm);
     await this.ensureLegacyFlowColumns(realm);
     await this.ensureLegacyMenuColumns(realm);
+    await this.ensureLegacyButtonColumns(realm);
     await realm.sync();
 
     await this.seedAdminUser();
     await this.seedDefaultDept();
     await this.seedBuiltinMenus();
+    await this.seedBuiltinButtons();
+    await this.seedLegacyMenuButtonConfigs();
     await this.seedFileRootFolders();
   }
 
@@ -155,6 +160,85 @@ export default class AppBootHook implements ILifecycleBoot {
     }
   }
 
+  /**
+   * 旧开发库的 sys_button 由 v1 创建（仅 id/menu_id/name/code/is_default/时间戳），
+   * realm.sync 不会改动已存在的表；这里幂等补齐按钮定义目录新列（ADR-0009），
+   * 允许 menu_id 为空（全局目录按钮），并把 v1 默认按钮迁移为内置标准按钮
+   * （保留原 id/code/授权关系）。
+   */
+  private async ensureLegacyButtonColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
+    const result = (await realm.query(
+      `SELECT COLUMN_NAME AS column_name, IS_NULLABLE AS is_nullable
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_button'`,
+    )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+    const rows = Array.isArray(result) ? result : (result?.rows ?? []);
+    if (rows.length === 0) {
+      // 空库：sys_button 尚不存在，稍后由 realm.sync 按模型完整建表
+      return;
+    }
+    const columns = new Map<string, string>();
+    for (const row of rows) {
+      const name = String(row.column_name ?? Object.values(row)[0]).toLowerCase();
+      const nullable = String(row.is_nullable ?? Object.values(row)[1] ?? '').toUpperCase();
+      columns.set(name, nullable);
+    }
+    const additions: string[] = [];
+    const catalogColumns: Array<[string, string]> = [
+      ['icon', "ADD COLUMN `icon` VARCHAR(64) NOT NULL DEFAULT ''"],
+      ['category', "ADD COLUMN `category` VARCHAR(16) NOT NULL DEFAULT 'menu'"],
+      ['position', "ADD COLUMN `position` VARCHAR(16) NOT NULL DEFAULT 'toolbar'"],
+      ['visible', 'ADD COLUMN `visible` TINYINT(1) NOT NULL DEFAULT 1'],
+      ['type', "ADD COLUMN `type` VARCHAR(16) NOT NULL DEFAULT 'custom'"],
+      ['builtin', 'ADD COLUMN `builtin` TINYINT(1) NOT NULL DEFAULT 0'],
+      ['script', 'ADD COLUMN `script` TEXT NULL'],
+      ['sort', 'ADD COLUMN `sort` INT NOT NULL DEFAULT 0'],
+    ];
+    let addedCatalogColumn = false;
+    for (const [name, ddl] of catalogColumns) {
+      if (!columns.has(name)) {
+        additions.push(ddl);
+        addedCatalogColumn = true;
+      }
+    }
+    if (columns.has('menu_id') && columns.get('menu_id') === 'NO') {
+      additions.push('MODIFY COLUMN `menu_id` BIGINT NULL');
+    }
+    if (additions.length > 0) {
+      await realm.query(`ALTER TABLE \`sys_button\` ${additions.join(', ')}`);
+      this.app.logger.info('[bootstrap] migrated sys_button columns: %s', additions.join(', '));
+    }
+    if (addedCatalogColumn) {
+      // v1 默认按钮（is_default=1）升格为内置标准按钮，并按动作补默认图标/所属/位置/排序
+      await realm.query(`UPDATE \`sys_button\` SET \`type\` = 'standard', \`builtin\` = 1 WHERE \`is_default\` = 1`);
+      await realm.query(
+        `UPDATE \`sys_button\` SET
+           \`icon\` = CASE
+             WHEN \`code\` LIKE 'menu:%:add' THEN 'Plus'
+             WHEN \`code\` LIKE 'menu:%:edit' THEN 'Edit'
+             WHEN \`code\` LIKE 'menu:%:delete' THEN 'Delete'
+             WHEN \`code\` LIKE 'menu:%:submit' THEN 'Promotion'
+             ELSE \`icon\` END,
+           \`category\` = CASE
+             WHEN \`code\` LIKE 'menu:%:submit' THEN 'form'
+             WHEN \`code\` LIKE 'menu:%:add' OR \`code\` LIKE 'menu:%:edit' OR \`code\` LIKE 'menu:%:delete' THEN 'view'
+             ELSE \`category\` END,
+           \`position\` = CASE
+             WHEN \`code\` LIKE 'menu:%:add' THEN 'toolbar'
+             WHEN \`code\` LIKE 'menu:%:edit' OR \`code\` LIKE 'menu:%:delete' THEN 'row'
+             WHEN \`code\` LIKE 'menu:%:submit' THEN 'formFooter'
+             ELSE \`position\` END,
+           \`sort\` = CASE
+             WHEN \`code\` LIKE 'menu:%:add' THEN 10
+             WHEN \`code\` LIKE 'menu:%:edit' THEN 20
+             WHEN \`code\` LIKE 'menu:%:delete' THEN 30
+             WHEN \`code\` LIKE 'menu:%:submit' THEN 110
+             ELSE \`sort\` END
+         WHERE \`is_default\` = 1`,
+      );
+    }
+  }
+
   private async seedAdminUser(): Promise<void> {
     const userCount = await SysUser.count();
     if (userCount === 0) {
@@ -204,6 +288,92 @@ export default class AppBootHook implements ILifecycleBoot {
     };
     await ensure('system', SYSTEM_ROOT_FOLDER, 10);
     await ensure('business', BUSINESS_ROOT_FOLDER, 20);
+  }
+
+  /** 幂等种子内置标准按钮（ADR-0009）：按 code 补齐缺失项，已存在的不覆盖（保留改名/图标/显示/位置） */
+  private async seedBuiltinButtons(): Promise<void> {
+    const existing = await SysButton.find();
+    const existingCodes = new Set(existing.map((button) => button.code));
+    let seeded = 0;
+    for (const builtin of BUILTIN_BUTTONS) {
+      if (existingCodes.has(builtin.code)) {
+        continue;
+      }
+      await SysButton.create({
+        menuId: null,
+        name: builtin.name,
+        code: builtin.code,
+        isDefault: false,
+        icon: builtin.icon,
+        category: builtin.category,
+        position: builtin.position,
+        visible: true,
+        type: 'standard',
+        builtin: true,
+        script: null,
+        sort: builtin.sort,
+      });
+      seeded += 1;
+    }
+    if (seeded > 0) {
+      this.app.logger.info('[bootstrap] seeded %d built-in button(s)', seeded);
+    }
+  }
+
+  /**
+   * 幂等迁移 v1 菜单默认按钮为「默认按钮配置 + 内置按钮定义」（ADR-0009）：
+   * 表单类菜单带入 提交/保存/保存草稿，视图类菜单带入 新增/编辑/删除/查看；
+   * 已有按钮配置的菜单不覆盖；旧库同名 v1 默认按钮（如已改名）的名称保留为本地名称。
+   */
+  private async seedLegacyMenuButtonConfigs(): Promise<void> {
+    const buttons = await SysButton.find();
+    const defByCode = new Map(buttons.map((button) => [button.code, button]));
+    const menus = await SysMenu.find();
+    const configs = await SysMenuButton.find({ ownerType: 'menu' });
+    const configuredOwners = new Set(configs.map((config) => Number(config.ownerId)));
+    let migrated = 0;
+    for (const menu of menus) {
+      if (menu.isBuiltin) {
+        continue;
+      }
+      if (menu.contentType !== 'form' && menu.contentType !== 'view') {
+        continue;
+      }
+      const menuId = Number(menu.id);
+      if (configuredOwners.has(menuId)) {
+        continue;
+      }
+      const actions = MENU_DEFAULT_BUTTON_ACTIONS[menu.contentType];
+      let index = 0;
+      for (const action of actions) {
+        index += 1;
+        const def = defByCode.get(`action:${action}`);
+        if (!def) {
+          continue;
+        }
+        const legacy = buttons.find(
+          (button) =>
+            button.isDefault &&
+            button.menuId !== null &&
+            Number(button.menuId) === menuId &&
+            button.code === `menu:${menuId}:${action}`,
+        );
+        await SysMenuButton.create({
+          ownerType: 'menu',
+          ownerId: menuId,
+          buttonId: Number(def.id),
+          label: legacy ? legacy.name : null,
+          icon: null,
+          position: null,
+          visible: true,
+          sort: index * 10,
+        });
+        migrated += 1;
+      }
+    }
+    if (migrated > 0) {
+      this.app.logger.info('[bootstrap] migrated %d legacy menu button config(s)', migrated);
+    }
   }
 
   private async seedBuiltinMenus(): Promise<void> {

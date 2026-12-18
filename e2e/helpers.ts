@@ -144,6 +144,47 @@ export async function fillControl(trigger: Locator, value: string): Promise<void
   await input.press('Tab');
 }
 
+/** 提交表单对话框（按 data-testid 前缀点击保存并等待对话框关闭） */
+export async function submitFormDialog(page: Page, testidPrefix: string): Promise<void> {
+  await page.getByTestId(`${testidPrefix}-submit`).click();
+  await expect(page.getByTestId(testidPrefix)).toBeHidden();
+}
+
+/** 在 Element 图标选择器中选择指定图标：prefix 对应 ElementIconPicker 的 testidPrefix（如 menu-form / button-form） */
+export async function selectElementIcon(page: Page, prefix: string, iconName: string): Promise<void> {
+  await page.getByTestId(`${prefix}-icon-element-trigger`).click();
+  await expect(page.getByTestId(`${prefix}-icon-element-panel`)).toBeVisible();
+  await page.getByTestId(`${prefix}-icon-element-search`).fill(iconName);
+  await expect(page.getByTestId(`element-icon-option-${iconName}`)).toBeVisible();
+  await page.getByTestId(`element-icon-option-${iconName}`).click();
+}
+
+/** 在菜单表单弹窗中打开「按钮配置」弹窗（从按钮目录多选/取消） */
+export async function openMenuButtonConfigDialog(page: Page): Promise<Locator> {
+  await page.getByTestId('menu-form-button-config-btn').click();
+  const dialog = page.getByTestId('menu-button-config-dialog');
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** 在菜单「按钮配置」弹窗中按目录权限码勾选/取消某个按钮（已是目标状态则不点击） */
+export async function toggleMenuButtonConfigOption(page: Page, buttonCode: string, checked: boolean): Promise<void> {
+  const option = page.getByTestId(`menu-button-config-option-${buttonCode}`);
+  await expect(option).toBeVisible();
+  const checkbox = option.locator('.el-checkbox').first();
+  const checkedNow = await checkbox.evaluate((el) => el.classList.contains('is-checked'));
+  if (checkedNow !== checked) {
+    await checkbox.click();
+  }
+  await expect(checkbox).toHaveClass(checked ? /is-checked/ : /^(?!.*is-checked).*$/);
+}
+
+/** 确认菜单「按钮配置」弹窗并等待关闭（回到菜单表单弹窗） */
+export async function confirmMenuButtonConfigDialog(page: Page): Promise<void> {
+  await page.getByTestId('menu-button-config-confirm').click();
+  await expect(page.getByTestId('menu-button-config-dialog')).toBeHidden();
+}
+
 /** 表单设计器右侧配置面板：按表单项标签精确定位 */
 export function rightItem(designer: Locator, label: string): Locator {
   return designer
@@ -241,8 +282,11 @@ export async function cleanupTestData(request: APIRequestContext, options: Clean
   }
   if (options.buttons) {
     try {
-      for (const button of await apiGetAllPages<{ id: number }>(request, token, '/api/buttons')) {
-        await request.delete(`/api/buttons/${button.id}`, { headers });
+      // 内置标准按钮不可删除（跳过），只清理自定义按钮
+      for (const button of await apiGetAllPages<{ id: number; builtin: boolean }>(request, token, '/api/buttons')) {
+        if (!button.builtin) {
+          await request.delete(`/api/buttons/${button.id}`, { headers });
+        }
       }
     } catch {
       // ignore
