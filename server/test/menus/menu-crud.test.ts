@@ -131,19 +131,19 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       }
 
       const all = await listMenusPage('?pageSize=100');
-      expect(all.total).toBe(15);
-      expect(all.list).toHaveLength(15);
+      expect(all.total).toBe(16);
+      expect(all.list).toHaveLength(16);
 
       const first = await listMenusPage('?page=1&pageSize=10');
-      expect(first).toMatchObject({ total: 15, page: 1, pageSize: 10 });
+      expect(first).toMatchObject({ total: 16, page: 1, pageSize: 10 });
       expect(first.list.map((menu) => menu.id)).toEqual(all.list.slice(0, 10).map((menu) => menu.id));
 
       const second = await listMenusPage('?page=2&pageSize=10');
-      expect(second).toMatchObject({ total: 15, page: 2, pageSize: 10 });
+      expect(second).toMatchObject({ total: 16, page: 2, pageSize: 10 });
       expect(second.list.map((menu) => menu.id)).toEqual(all.list.slice(10, 20).map((menu) => menu.id));
 
       const beyond = await listMenusPage('?page=3&pageSize=10');
-      expect(beyond).toMatchObject({ total: 15, page: 3, pageSize: 10 });
+      expect(beyond).toMatchObject({ total: 16, page: 3, pageSize: 10 });
       expect(beyond.list).toEqual([]);
 
       // 支持的每页条数：10/20/50/100
