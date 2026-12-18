@@ -1,10 +1,13 @@
 import { request } from './http';
 import type {
+  ButtonItem,
   DashboardOption,
   FileItem,
   FormOption,
   ListPage,
   ListQuery,
+  MenuButtonConfigInput,
+  MenuButtonConfigItem,
   MenuContentType,
   MenuIconType,
   MenuItem,
@@ -57,6 +60,24 @@ export interface MenuPayload {
   contentType: MenuContentType;
   /** 外链为 http(s) URL；表单/视图/看板分别为目标表单/视图/看板 id 的字符串 */
   target: string | null;
+  /** 菜单按钮配置：传入时整体替换/持久化；新建未传时按内容类型带入默认按钮 */
+  buttonConfigs?: MenuButtonConfigInput[];
+}
+
+/** 按钮目录（菜单按钮配置弹窗多选候选项）：全部按钮定义（排除 v1 遗留默认按钮） */
+export function fetchMenuButtonCatalog(): Promise<{ buttons: ButtonItem[] }> {
+  return request<{ buttons: ButtonItem[] }>({
+    url: '/menus/button-catalog',
+    method: 'GET',
+  });
+}
+
+/** 菜单的按钮配置列表（按排序值升序） */
+export function fetchMenuButtonConfigs(menuId: number): Promise<{ configs: MenuButtonConfigItem[] }> {
+  return request<{ configs: MenuButtonConfigItem[] }>({
+    url: `/menus/${menuId}/button-configs`,
+    method: 'GET',
+  });
 }
 
 /** 上传菜单图片图标：复用文件域上传（source=system 日期归档；purpose=menu-icon 仅接受 png/jpg/webp ≤2MB） */

@@ -159,6 +159,32 @@ export async function selectElementIcon(page: Page, prefix: string, iconName: st
   await page.getByTestId(`element-icon-option-${iconName}`).click();
 }
 
+/** 在菜单表单弹窗中打开「按钮配置」弹窗（从按钮目录多选/取消） */
+export async function openMenuButtonConfigDialog(page: Page): Promise<Locator> {
+  await page.getByTestId('menu-form-button-config-btn').click();
+  const dialog = page.getByTestId('menu-button-config-dialog');
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** 在菜单「按钮配置」弹窗中按目录权限码勾选/取消某个按钮（已是目标状态则不点击） */
+export async function toggleMenuButtonConfigOption(page: Page, buttonCode: string, checked: boolean): Promise<void> {
+  const option = page.getByTestId(`menu-button-config-option-${buttonCode}`);
+  await expect(option).toBeVisible();
+  const checkbox = option.locator('.el-checkbox').first();
+  const checkedNow = await checkbox.evaluate((el) => el.classList.contains('is-checked'));
+  if (checkedNow !== checked) {
+    await checkbox.click();
+  }
+  await expect(checkbox).toHaveClass(checked ? /is-checked/ : /^(?!.*is-checked).*$/);
+}
+
+/** 确认菜单「按钮配置」弹窗并等待关闭（回到菜单表单弹窗） */
+export async function confirmMenuButtonConfigDialog(page: Page): Promise<void> {
+  await page.getByTestId('menu-button-config-confirm').click();
+  await expect(page.getByTestId('menu-button-config-dialog')).toBeHidden();
+}
+
 /** 表单设计器右侧配置面板：按表单项标签精确定位 */
 export function rightItem(designer: Locator, label: string): Locator {
   return designer
