@@ -84,6 +84,26 @@ test.describe('桌面待办浮窗（Seam B）', () => {
     await expect(widget).toBeVisible();
     await expect(widget.getByTestId('todo-widget-badge')).toHaveText('4');
     await expect(widget.getByTestId('todo-widget-item')).toHaveCount(3);
+
+    // 浮窗不遮挡桌面图标：所有图标与浮窗包围盒无交叠（桌面为浮窗预留右侧空间）
+    const widgetBox = await widget.boundingBox();
+    expect(widgetBox).not.toBeNull();
+    const iconBoxes = await page.locator('.desktop-icon').evaluateAll((els) =>
+      els.map((el) => {
+        const rect = el.getBoundingClientRect();
+        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+      }),
+    );
+    expect(iconBoxes.length).toBeGreaterThan(0);
+    for (const box of iconBoxes) {
+      const overlaps =
+        box.x < widgetBox!.x + widgetBox!.width &&
+        box.x + box.width > widgetBox!.x &&
+        box.y < widgetBox!.y + widgetBox!.height &&
+        box.y + box.height > widgetBox!.y;
+      expect(overlaps).toBe(false);
+    }
+
     const firstItem = widget.getByTestId('todo-widget-item').first();
     await expect(firstItem).toContainText('待办');
     await expect(firstItem).toContainText('待办浮窗审批');

@@ -293,6 +293,11 @@ html:not(.dark) {
   overflow: hidden;
 }
 
+/* 显示待办浮窗时为桌面右上角浮窗预留空间（浮窗宽 300 + 右边距 16 + 间距 16），图标不被浮窗遮挡 */
+.desktop-surface.has-todo-widget {
+  padding-right: 332px;
+}
+
 .desktop-icons {
   display: grid;
   grid-template-columns: repeat(auto-fill, 96px);
@@ -1364,7 +1369,9 @@ html:not(.dark) {
   position: absolute;
   top: 16px;
   right: 16px;
-  z-index: 20;
+  /* 桌面层：位于图标/加载遮罩（1/2）之上、窗口层（.desktop-windows z-index:10）之下，
+     窗口最大化或移到右上角时由窗口覆盖，不遮挡也不拦截标题栏按钮点击 */
+  z-index: 5;
   display: flex;
   flex-direction: column;
   width: 300px;

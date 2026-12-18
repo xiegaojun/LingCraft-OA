@@ -106,7 +106,7 @@ async function handleLogout(): Promise<void> {
       <div class="wallpaper-hatch" />
     </div>
 
-    <main class="desktop-surface">
+    <main class="desktop-surface" :class="{ 'has-todo-widget': showTodoWidget }">
       <div v-if="loadError" class="desktop-error" data-testid="desktop-error">
         <p>{{ loadError }}</p>
         <el-button size="small" type="primary" data-testid="desktop-retry" @click="initDesktop">重新加载</el-button>
