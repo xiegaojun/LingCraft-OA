@@ -8,6 +8,7 @@ import AppWindow from '@/components/desktop/AppWindow.vue';
 import DesktopTaskbar from '@/components/desktop/DesktopTaskbar.vue';
 import DesktopContextMenu from '@/components/desktop/DesktopContextMenu.vue';
 import TodoWidget from '@/components/desktop/TodoWidget.vue';
+import MenuIcon from '@/components/MenuIcon.vue';
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -132,7 +133,9 @@ async function handleLogout(): Promise<void> {
           @dblclick="onIconOpen(menu.id)"
           @keydown.enter.prevent="onIconOpen(menu.id)"
         >
-          <span class="desktop-icon-glyph" :class="`tile-${index % 6}`" aria-hidden="true">{{ menu.icon }}</span>
+          <span class="desktop-icon-glyph" :class="`tile-${index % 6}`" aria-hidden="true">
+            <MenuIcon :icon="menu.icon" :icon-type="menu.iconType" />
+          </span>
           <span class="desktop-icon-label" data-testid="desktop-icon-label">{{ menu.name }}</span>
           <span class="desktop-icon-dot" aria-hidden="true" />
         </button>
