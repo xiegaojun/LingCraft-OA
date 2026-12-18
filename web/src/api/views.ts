@@ -1,5 +1,13 @@
 import { request } from './http';
-import type { FormRecordPage, ListPage, ListQuery, ViewFilter, ViewFormOption, ViewItem, ViewPayload } from '@/types/api';
+import type {
+  FormRecordPage,
+  ListPage,
+  ListQuery,
+  ViewFilter,
+  ViewFormOption,
+  ViewItem,
+  ViewPayload,
+} from '@/types/api';
 
 export interface ViewQuery extends ListQuery {
   /** 数据源（绑定目标表单）筛选 */

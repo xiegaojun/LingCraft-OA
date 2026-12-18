@@ -880,7 +880,10 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
       app.httpRequest().post('/api/forms').send({ name: 'x', fields: SIMPLE_FIELDS }),
       app.httpRequest().put('/api/forms/1').send({ name: 'x' }),
       app.httpRequest().delete('/api/forms/1'),
-      app.httpRequest().post('/api/forms/batch-delete').send({ ids: [1] }),
+      app
+        .httpRequest()
+        .post('/api/forms/batch-delete')
+        .send({ ids: [1] }),
       app.httpRequest().get('/api/forms/1/records'),
       app.httpRequest().get('/api/forms/1/records/1'),
       app.httpRequest().post('/api/forms/1/records').send({}),

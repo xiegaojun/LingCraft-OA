@@ -25,7 +25,7 @@ const {
   keywordInput,
   loading,
   loadError,
-  tableRef,
+  setTableRef,
   selectedCount,
   selectedIds,
   load,
@@ -170,7 +170,7 @@ async function handleBatchDelete(): Promise<void> {
 
       <template v-else>
         <el-table
-          ref="tableRef"
+          :ref="setTableRef"
           v-loading="loading"
           :data="dashboards"
           row-key="id"
@@ -198,7 +198,13 @@ async function handleBatchDelete(): Promise<void> {
                 <el-button size="small" link type="primary" data-testid="dashboard-edit-btn" @click="openEdit(row)">
                   编辑
                 </el-button>
-                <el-button size="small" link type="danger" data-testid="dashboard-delete-btn" @click="handleDelete(row)">
+                <el-button
+                  size="small"
+                  link
+                  type="danger"
+                  data-testid="dashboard-delete-btn"
+                  @click="handleDelete(row)"
+                >
                   删除
                 </el-button>
               </div>

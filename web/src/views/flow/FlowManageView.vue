@@ -31,7 +31,7 @@ const {
   keywordInput,
   loading,
   loadError,
-  tableRef,
+  setTableRef,
   selectedCount,
   selectedIds,
   load,
@@ -217,7 +217,7 @@ function formLabel(flow: FlowItem): string {
 
       <template v-else>
         <el-table
-          ref="tableRef"
+          :ref="setTableRef"
           v-loading="loading"
           :data="flows"
           row-key="id"

@@ -28,7 +28,7 @@ const {
   keywordInput,
   loading,
   loadError,
-  tableRef,
+  setTableRef,
   selectedCount,
   selectedIds,
   load,
@@ -224,7 +224,7 @@ function sourceLabel(view: ViewItem): string {
 
       <template v-else>
         <el-table
-          ref="tableRef"
+          :ref="setTableRef"
           v-loading="loading"
           :data="views"
           row-key="id"

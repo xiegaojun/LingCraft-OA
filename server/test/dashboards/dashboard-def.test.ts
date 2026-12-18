@@ -671,6 +671,7 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
       },
       { method: 'put', url: `/api/dashboards/${dashboard.id}`, body: { name: 'x' } },
       { method: 'delete', url: `/api/dashboards/${dashboard.id}` },
+      { method: 'post', url: '/api/dashboards/batch-delete', body: { ids: [dashboard.id] } },
     ];
     for (const check of deniedChecks) {
       const res = await withAuth(app.httpRequest()[check.method](check.url), nobodyToken).send(check.body ?? {});

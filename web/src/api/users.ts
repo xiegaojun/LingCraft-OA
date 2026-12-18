@@ -1,7 +1,7 @@
 import { request } from './http';
 import type { ListPage, ListQuery, UserItem, UserOptions, UserStatus } from '@/types/api';
 
-export interface UserQuery extends ListQuery {}
+export type UserQuery = ListQuery;
 
 export interface CreateUserPayload {
   username: string;

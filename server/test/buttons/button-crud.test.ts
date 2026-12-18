@@ -283,7 +283,10 @@ describe('按钮管理：按钮 CRUD、权限码唯一性与删除菜单级联�
     const remove = await app.httpRequest().delete('/api/buttons/1');
     expect(remove.status).toBe(401);
 
-    const batch = await app.httpRequest().post('/api/buttons/batch-delete').send({ ids: [1] });
+    const batch = await app
+      .httpRequest()
+      .post('/api/buttons/batch-delete')
+      .send({ ids: [1] });
     expect(batch.status).toBe(401);
   });
 

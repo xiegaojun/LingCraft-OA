@@ -89,6 +89,13 @@ export async function apiGetAllPages<T>(request: APIRequestContext, token: strin
   return all;
 }
 
+/** 拉取统一分页列表接口的全部条目（pageSize=100）：对形状 { list, total, page, pageSize } 取 list */
+export async function apiGetList<T>(request: APIRequestContext, token: string, url: string): Promise<T[]> {
+  const sep = url.includes('?') ? '&' : '?';
+  const data = (await apiGet(request, token, `${url}${sep}pageSize=100`)) as { list: T[] };
+  return data.list;
+}
+
 /** 按菜单 code 定位桌面窗口 */
 export function windowFor(page: Page, menuCode: string): Locator {
   return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);

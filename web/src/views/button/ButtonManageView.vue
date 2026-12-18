@@ -32,7 +32,7 @@ const {
   keywordInput,
   loading,
   loadError,
-  tableRef,
+  setTableRef,
   selectedCount,
   selectedIds,
   load,
@@ -259,7 +259,7 @@ async function handleBatchDelete(): Promise<void> {
 
     <template v-else>
       <el-table
-        ref="tableRef"
+        :ref="setTableRef"
         v-loading="loading"
         :data="buttons"
         row-key="id"

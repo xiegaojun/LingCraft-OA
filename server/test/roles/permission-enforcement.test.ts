@@ -163,6 +163,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
       { method: 'put', url: '/api/users/1', body: { name: 'x' } },
       { method: 'post', url: '/api/users/1/reset-password', body: { password: '123456' } },
       { method: 'delete', url: '/api/users/1' },
+      { method: 'post', url: '/api/users/batch-delete', body: { ids: [1] } },
       { method: 'get', url: '/api/users/options' },
       { method: 'get', url: '/api/depts/tree' },
       { method: 'post', url: '/api/depts', body: { name: 'x' } },
@@ -175,6 +176,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
       { method: 'post', url: '/api/roles', body: { name: 'x' } },
       { method: 'put', url: '/api/roles/1', body: { name: 'x' } },
       { method: 'delete', url: '/api/roles/1' },
+      { method: 'post', url: '/api/roles/batch-delete', body: { ids: [1] } },
       { method: 'get', url: '/api/menus' },
       { method: 'get', url: '/api/menus/options' },
       {
@@ -184,16 +186,20 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
       },
       { method: 'put', url: '/api/menus/1', body: { name: 'x' } },
       { method: 'delete', url: '/api/menus/1' },
+      { method: 'post', url: '/api/menus/batch-delete', body: { ids: [1] } },
       { method: 'get', url: '/api/buttons' },
       { method: 'get', url: '/api/buttons/options' },
       { method: 'post', url: '/api/buttons', body: { menuId: 1, name: 'x', code: 'x:y' } },
       { method: 'put', url: '/api/buttons/1', body: { name: 'x' } },
       { method: 'delete', url: '/api/buttons/1' },
+      { method: 'post', url: '/api/buttons/batch-delete', body: { ids: [1] } },
       { method: 'get', url: '/api/forms' },
       { method: 'get', url: `/api/forms/${formId}` },
       { method: 'post', url: '/api/forms', body: FORM_PAYLOAD },
       { method: 'put', url: `/api/forms/${formId}`, body: { name: 'x' } },
       { method: 'delete', url: `/api/forms/${formId}` },
+      { method: 'post', url: '/api/forms/batch-delete', body: { ids: [formId] } },
+      { method: 'get', url: '/api/forms/options' },
     ];
 
     for (const check of checks) {

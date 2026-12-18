@@ -210,7 +210,10 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       const remove = await app.httpRequest().delete('/api/menus/1');
       expect(remove.status).toBe(401);
 
-      const batch = await app.httpRequest().post('/api/menus/batch-delete').send({ ids: [1] });
+      const batch = await app
+        .httpRequest()
+        .post('/api/menus/batch-delete')
+        .send({ ids: [1] });
       expect(batch.status).toBe(401);
     });
   });
@@ -239,8 +242,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
     });
 
     test('整批原子：包含内置菜单时整批失败并返回具体原因，其他菜单不被删除', async () => {
-      const custom = (await createMenu({ ...EXTERNAL_MENU, name: '应保留菜单', sort: 201 })).body
-        .data as MenuItemBody;
+      const custom = (await createMenu({ ...EXTERNAL_MENU, name: '应保留菜单', sort: 201 })).body.data as MenuItemBody;
       const builtin = (await listMenus()).find((menu) => menu.code === 'user-manage')!;
 
       const res = await batchDeleteMenus([custom.id, builtin.id]);
@@ -254,8 +256,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
     });
 
     test('整批原子：包含不存在的菜单时整批失败并指出缺失 ID，其他菜单不被删除', async () => {
-      const custom = (await createMenu({ ...EXTERNAL_MENU, name: '应保留菜单', sort: 201 })).body
-        .data as MenuItemBody;
+      const custom = (await createMenu({ ...EXTERNAL_MENU, name: '应保留菜单', sort: 201 })).body.data as MenuItemBody;
 
       const res = await batchDeleteMenus([custom.id, 999999]);
       expect(res.status).toBe(404);

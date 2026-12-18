@@ -45,7 +45,7 @@ const {
   keywordInput,
   loading,
   loadError,
-  tableRef,
+  setTableRef,
   selectedCount,
   selectedIds,
   load,
@@ -329,7 +329,7 @@ async function handleBatchDelete(): Promise<void> {
 
     <template v-else>
       <el-table
-        ref="tableRef"
+        :ref="setTableRef"
         v-loading="loading"
         :data="users"
         row-key="id"
@@ -353,76 +353,76 @@ async function handleBatchDelete(): Promise<void> {
             >
           </template>
         </el-table-column>
-      <el-table-column prop="name" label="姓名" min-width="96" show-overflow-tooltip />
-      <el-table-column label="部门" min-width="92" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span v-if="row.deptName">{{ row.deptName }}</span>
-          <span v-else class="user-empty-cell">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="角色" min-width="120" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span v-if="row.roleNames.length" class="user-roles-cell" data-testid="user-roles-cell">
-            <el-tag v-for="roleName in row.roleNames" :key="roleName" size="small" type="info" class="user-role-tag">
-              {{ roleName }}
+        <el-table-column prop="name" label="姓名" min-width="96" show-overflow-tooltip />
+        <el-table-column label="部门" min-width="92" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.deptName">{{ row.deptName }}</span>
+            <span v-else class="user-empty-cell">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="角色" min-width="120" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.roleNames.length" class="user-roles-cell" data-testid="user-roles-cell">
+              <el-tag v-for="roleName in row.roleNames" :key="roleName" size="small" type="info" class="user-role-tag">
+                {{ roleName }}
+              </el-tag>
+            </span>
+            <span v-else class="user-empty-cell">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="手机" min-width="112" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.phone">{{ row.phone }}</span>
+            <span v-else class="user-empty-cell">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="76" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.status === 'enabled' ? 'success' : 'danger'" data-testid="user-status-tag">
+              {{ row.status === 'enabled' ? '启用' : '停用' }}
             </el-tag>
-          </span>
-          <span v-else class="user-empty-cell">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="手机" min-width="112" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span v-if="row.phone">{{ row.phone }}</span>
-          <span v-else class="user-empty-cell">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="状态" width="76" align="center">
-        <template #default="{ row }">
-          <el-tag size="small" :type="row.status === 'enabled' ? 'success' : 'danger'" data-testid="user-status-tag">
-            {{ row.status === 'enabled' ? '启用' : '停用' }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="220" align="center" fixed="right">
-        <template #default="{ row }">
-          <div class="row-actions">
-            <el-button size="small" link type="primary" data-testid="user-edit-btn" @click="openEdit(row)">
-              编辑
-            </el-button>
-            <el-button
-              size="small"
-              link
-              :type="row.status === 'enabled' ? 'warning' : 'success'"
-              :disabled="row.isSuperAdmin && row.status === 'enabled'"
-              :title="row.isSuperAdmin && row.status === 'enabled' ? '内置超管不可停用' : undefined"
-              data-testid="user-toggle-btn"
-              @click="handleToggleStatus(row)"
-            >
-              {{ row.status === 'enabled' ? '停用' : '启用' }}
-            </el-button>
-            <el-button
-              size="small"
-              link
-              type="primary"
-              data-testid="user-reset-pwd-btn"
-              @click="openResetPassword(row)"
-            >
-              重置密码
-            </el-button>
-            <el-button
-              size="small"
-              link
-              type="danger"
-              :disabled="row.isSuperAdmin"
-              :title="row.isSuperAdmin ? '内置超管不可删除' : undefined"
-              data-testid="user-delete-btn"
-              @click="handleDelete(row)"
-            >
-              删除
-            </el-button>
-          </div>
-        </template>
-      </el-table-column>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="220" align="center" fixed="right">
+          <template #default="{ row }">
+            <div class="row-actions">
+              <el-button size="small" link type="primary" data-testid="user-edit-btn" @click="openEdit(row)">
+                编辑
+              </el-button>
+              <el-button
+                size="small"
+                link
+                :type="row.status === 'enabled' ? 'warning' : 'success'"
+                :disabled="row.isSuperAdmin && row.status === 'enabled'"
+                :title="row.isSuperAdmin && row.status === 'enabled' ? '内置超管不可停用' : undefined"
+                data-testid="user-toggle-btn"
+                @click="handleToggleStatus(row)"
+              >
+                {{ row.status === 'enabled' ? '停用' : '启用' }}
+              </el-button>
+              <el-button
+                size="small"
+                link
+                type="primary"
+                data-testid="user-reset-pwd-btn"
+                @click="openResetPassword(row)"
+              >
+                重置密码
+              </el-button>
+              <el-button
+                size="small"
+                link
+                type="danger"
+                :disabled="row.isSuperAdmin"
+                :title="row.isSuperAdmin ? '内置超管不可删除' : undefined"
+                data-testid="user-delete-btn"
+                @click="handleDelete(row)"
+              >
+                删除
+              </el-button>
+            </div>
+          </template>
+        </el-table-column>
       </el-table>
 
       <footer class="list-footer">

@@ -233,7 +233,10 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
       const remove = await app.httpRequest().delete('/api/users/1');
       expect(remove.status).toBe(401);
 
-      const batch = await app.httpRequest().post('/api/users/batch-delete').send({ ids: [1] });
+      const batch = await app
+        .httpRequest()
+        .post('/api/users/batch-delete')
+        .send({ ids: [1] });
       expect(batch.status).toBe(401);
     });
 
@@ -526,7 +529,8 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
   });
 
   describe('删除用户', () => {
-    test('admin 不可删除：返回 400 明确错误，admin 仍存在且可登录', async () => {      const admin = (await getUsers('admin'))[0];
+    test('admin 不可删除：返回 400 明确错误，admin 仍存在且可登录', async () => {
+      const admin = (await getUsers('admin'))[0];
 
       const res = await deleteUser(admin.id);
       expect(res.status).toBe(400);

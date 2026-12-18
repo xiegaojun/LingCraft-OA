@@ -42,9 +42,7 @@ function parsePositiveInt(value: unknown): number | null {
  * - `pageSize` 未传或空串 → 20；其余必须是 10/20/50/100，否则 400「每页条数只能是 10/20/50/100」；
  * - `keyword` 未传或非字符串 → 空串；字符串去除首尾空白（是否忽略大小写由各模块匹配逻辑决定）。
  */
-export function parseListQuery(
-  raw: { page?: unknown; pageSize?: unknown; keyword?: unknown } = {},
-): ListQuery {
+export function parseListQuery(raw: { page?: unknown; pageSize?: unknown; keyword?: unknown } = {}): ListQuery {
   let page = DEFAULT_LIST_PAGE;
   if (raw.page !== undefined && raw.page !== '') {
     const parsed = parsePositiveInt(raw.page);

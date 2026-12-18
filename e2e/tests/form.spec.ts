@@ -2,6 +2,7 @@ import { expect, test, type Locator } from '@playwright/test';
 import {
   adminToken,
   apiGet,
+  apiGetList,
   apiPost,
   cleanupTestData,
   fillRight,
@@ -116,7 +117,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
 
     // 校验后端已建表并写入规范化字段元数据（业务表存在性由记录写入在下方验证）
     const token = await adminToken(request);
-    const forms = (await apiGet(request, token, '/api/forms')) as Array<{
+    const forms = await apiGetList<{
       id: number;
       name: string;
       tableName: string;
@@ -130,7 +131,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
         options: unknown[];
       }>;
       layout: Array<{ type: string }>;
-    }>;
+    }>(request, token, '/api/forms');
     const savedForm = forms.find((form) => form.name === '报销申请单');
     expect(savedForm).toBeTruthy();
     expect(savedForm!.tableName).toBe('e2e_expense_claim');
@@ -184,19 +185,19 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await expect(menuRow).toContainText('表单：报销申请单');
 
     // 自动生成默认按钮 menu:<menuId>:submit（提交审批）
-    const menus = (await apiGet(request, token, '/api/menus')) as Array<{
+    const menus = await apiGetList<{
       id: number;
       name: string;
       contentType: string;
       target: string | null;
-    }>;
+    }>(request, token, '/api/menus');
     const formMenu = menus.find((menu) => menu.name === '报销申请');
     expect(formMenu).toMatchObject({ contentType: 'form', target: String(savedForm!.id) });
-    const buttons = (await apiGet(request, token, `/api/buttons?menuId=${formMenu!.id}`)) as Array<{
+    const buttons = await apiGetList<{
       name: string;
       code: string;
       isDefault: boolean;
-    }>;
+    }>(request, token, `/api/buttons?menuId=${formMenu!.id}`);
     expect(buttons).toHaveLength(1);
     expect(buttons[0]).toMatchObject({ name: '提交审批', code: `menu:${formMenu!.id}:submit`, isDefault: true });
     await menuWin.getByTestId('window-close').click();
@@ -346,14 +347,16 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await expect(win.getByTestId('form-table')).toContainText('e2e_list_form_a');
     await expect(win.getByTestId('form-table')).toContainText(`lc_form_${formB.id}`);
 
-    // 搜索：按名称/表名过滤
+    // 搜索：按名称/表名过滤（点击搜索按钮生效），重置清空关键字
     await win.getByTestId('form-search-input').fill('甲');
+    await win.getByTestId('form-search-btn').click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('列表测试甲');
     await win.getByTestId('form-search-input').fill('lc_form_');
+    await win.getByTestId('form-search-btn').click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('列表测试乙');
-    await win.getByTestId('form-search-input').fill('');
+    await win.getByTestId('form-reset-btn').click();
     await expect(rows).toHaveCount(2);
 
     // 编辑：打开设计器并回填已保存字段，修改表单名称后保存

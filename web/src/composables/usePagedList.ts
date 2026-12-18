@@ -39,6 +39,11 @@ export function usePagedList<T extends { id: number }>(
   const selectedCount = computed(() => selectedRows.value.length);
   const selectedIds = computed(() => selectedRows.value.map((row) => row.id));
 
+  /** 表格实例设置函数（模板 `:ref="setTableRef"`），用于批量删除/刷新后清空表格内部勾选态 */
+  function setTableRef(instance: unknown): void {
+    tableRef.value = (instance as SelectionTableHandle | null) ?? null;
+  }
+
   /** 清空勾选（含表格内部勾选状态） */
   function clearSelection(): void {
     tableRef.value?.clearSelection?.();
@@ -111,7 +116,7 @@ export function usePagedList<T extends { id: number }>(
     keyword,
     loading,
     loadError,
-    tableRef,
+    setTableRef,
     selectedRows,
     selectedCount,
     selectedIds,

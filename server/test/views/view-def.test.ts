@@ -412,6 +412,7 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
       { method: 'post', url: '/api/views', body: { name: 'x', formId: form.id } },
       { method: 'put', url: `/api/views/${view.id}`, body: { name: 'x' } },
       { method: 'delete', url: `/api/views/${view.id}` },
+      { method: 'post', url: '/api/views/batch-delete', body: { ids: [view.id] } },
     ];
     for (const check of deniedChecks) {
       const res = await withAuth(app.httpRequest()[check.method](check.url), nobodyToken).send(check.body ?? {});
