@@ -54,9 +54,23 @@ const NUMBER_DATE_OPERATORS = [
   'notNull',
 ] as const satisfies readonly FilterOperator[];
 /** 标量引用类（单选/下拉/用户/部门/关联表单等）支持的运算符 */
-const SCALAR_REF_OPERATORS = ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'] as const satisfies readonly FilterOperator[];
+const SCALAR_REF_OPERATORS = [
+  'eq',
+  'ne',
+  'in',
+  'notIn',
+  'isNull',
+  'notNull',
+] as const satisfies readonly FilterOperator[];
 /** 多选/复选类字段支持的运算符 */
-const MULTI_OPERATORS = ['contains', 'notContains', 'in', 'notIn', 'isNull', 'notNull'] as const satisfies readonly FilterOperator[];
+const MULTI_OPERATORS = [
+  'contains',
+  'notContains',
+  'in',
+  'notIn',
+  'isNull',
+  'notNull',
+] as const satisfies readonly FilterOperator[];
 /** 开关字段支持的运算符 */
 const SWITCH_OPERATORS = ['eq', 'ne', 'isNull', 'notNull'] as const satisfies readonly FilterOperator[];
 

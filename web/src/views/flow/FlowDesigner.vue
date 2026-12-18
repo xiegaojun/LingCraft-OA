@@ -265,9 +265,7 @@ function isOptionValueField(field: FormField | undefined, operator: ConditionOpe
   if (!field) return false;
   if (field.type === 'radio' || field.type === 'select') return true;
   if (field.type === 'checkbox' || field.type === 'multiSelect') {
-    return (
-      operator === 'contains' || operator === 'notContains' || operator === 'in' || operator === 'notIn'
-    );
+    return operator === 'contains' || operator === 'notContains' || operator === 'in' || operator === 'notIn';
   }
   return false;
 }

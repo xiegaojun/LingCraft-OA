@@ -445,18 +445,18 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
       ),
     ).toMatchObject({ value: 4 });
     // 数字 / 日期 / 开关空值（Zeta 缺省 amount）
-    expect(
-      await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'isNull' }])),
-    ).toMatchObject({ value: 1 });
-    expect(
-      await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'notNull' }])),
-    ).toMatchObject({ value: 5 });
+    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'isNull' }]))).toMatchObject({
+      value: 1,
+    });
+    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'notNull' }]))).toMatchObject(
+      { value: 5 },
+    );
     expect(
       await previewOk(chart('metric', null, ['count'], [{ field: 'due_date', operator: 'isNull' }])),
     ).toMatchObject({ value: 0 });
-    expect(
-      await previewOk(chart('metric', null, ['count'], [{ field: 'done', operator: 'isNull' }])),
-    ).toMatchObject({ value: 0 });
+    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'done', operator: 'isNull' }]))).toMatchObject({
+      value: 0,
+    });
     // 单选 / 多选
     expect(
       await previewOk(chart('metric', null, ['count'], [{ field: 'status', operator: 'in', value: ['done'] }])),
@@ -473,12 +473,12 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
     expect(
       await previewOk(chart('metric', null, ['count'], [{ field: 'tags', operator: 'notIn', value: ['a'] }])),
     ).toMatchObject({ value: 3 });
-    expect(
-      await previewOk(chart('metric', null, ['count'], [{ field: 'tags', operator: 'isNull' }])),
-    ).toMatchObject({ value: 2 });
-    expect(
-      await previewOk(chart('metric', null, ['count'], [{ field: 'tags', operator: 'notNull' }])),
-    ).toMatchObject({ value: 4 });
+    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'tags', operator: 'isNull' }]))).toMatchObject({
+      value: 2,
+    });
+    expect(await previewOk(chart('metric', null, ['count'], [{ field: 'tags', operator: 'notNull' }]))).toMatchObject({
+      value: 4,
+    });
 
     // 保存后的看板筛选回读并按新运算符计算
     const dashboard = await createDashboard({

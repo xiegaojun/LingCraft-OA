@@ -112,7 +112,11 @@ test.describe('条件运算符扩展：搜索项运算符切换与值控件（Se
     const designWin = await openWindowByIcon(page, 'view-design');
     await expect(designWin.getByTestId('view-manage-page')).toBeVisible();
     const viewRows = designWin.getByTestId('view-table').locator('.el-table__body tbody tr');
-    await viewRows.filter({ hasText: '运算符视图' }).filter({ hasNotText: '为空运算符视图' }).getByTestId('view-edit-btn').click();
+    await viewRows
+      .filter({ hasText: '运算符视图' })
+      .filter({ hasNotText: '为空运算符视图' })
+      .getByTestId('view-edit-btn')
+      .click();
     const designer = designWin.getByTestId('view-designer');
     await expect(designer).toBeVisible();
     const searchRows = designer.getByTestId('designer-search-table').locator('.el-table__body tbody tr');

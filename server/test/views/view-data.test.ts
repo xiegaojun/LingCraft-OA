@@ -538,15 +538,18 @@ describe('视图数据查询 API：分页、结构化筛选运算符、字段白
     ]);
 
     // 多选：contains / notContains / in / notIn / isNull / notNull
-    expect(
-      idsOf(await queryOk(viewId, { filters: [{ field: 'tags', operator: 'notContains', value: 'a' }] })),
-    ).toEqual([zetaId, ids.gamma]);
-    expect(
-      idsOf(await queryOk(viewId, { filters: [{ field: 'tags', operator: 'in', value: ['b'] }] })),
-    ).toEqual([ids.special, ids.gamma, ids.beta]);
-    expect(
-      idsOf(await queryOk(viewId, { filters: [{ field: 'tags', operator: 'notIn', value: ['a'] }] })),
-    ).toEqual([zetaId, ids.gamma]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'tags', operator: 'notContains', value: 'a' }] }))).toEqual(
+      [zetaId, ids.gamma],
+    );
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'tags', operator: 'in', value: ['b'] }] }))).toEqual([
+      ids.special,
+      ids.gamma,
+      ids.beta,
+    ]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'tags', operator: 'notIn', value: ['a'] }] }))).toEqual([
+      zetaId,
+      ids.gamma,
+    ]);
     expect(idsOf(await queryOk(viewId, { filters: [{ field: 'tags', operator: 'isNull' }] }))).toEqual([zetaId]);
     expect(idsOf(await queryOk(viewId, { filters: [{ field: 'tags', operator: 'notNull' }] }))).toEqual([
       ids.special,

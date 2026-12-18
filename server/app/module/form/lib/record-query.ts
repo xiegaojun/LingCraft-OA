@@ -155,7 +155,12 @@ export function buildFilterClauses(filters: NormalizedRecordFilter[]): { sql: st
           params.push(filter.value);
         } else {
           const escaped = escapeLikePattern(String(filter.value));
-          const pattern = filter.operator === 'startsWith' ? `${escaped}%` : filter.operator === 'endsWith' ? `%${escaped}` : `%${escaped}%`;
+          const pattern =
+            filter.operator === 'startsWith'
+              ? `${escaped}%`
+              : filter.operator === 'endsWith'
+                ? `%${escaped}`
+                : `%${escaped}%`;
           clauses.push(filter.operator === 'notContains' ? `${column} NOT LIKE ?` : `${column} LIKE ?`);
           params.push(pattern);
         }
