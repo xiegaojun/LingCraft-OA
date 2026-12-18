@@ -15,6 +15,7 @@ import { parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import {
   FileService,
+  parseUploadPurpose,
   parseUploadSource,
   type FileItem,
   type FolderItem,
@@ -35,14 +36,16 @@ export class FilesController {
   @Inject()
   private readonly permissionService: PermissionService;
 
-  /** 上传文件（multipart，字段 source=system|business|file，file 来源需 folderId；支持多文件） */
+  /** 上传文件（multipart，字段 source=system|business|file，file 来源需 folderId；purpose=menu-icon 时仅接受 png/jpg/webp ≤2MB；支持多文件） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/upload' })
   async upload(@HTTPContext() ctx: Context): Promise<ApiEnvelope<FileItem[]>> {
     const user = ctx.currentUser!;
     const body = (ctx.request.body ?? {}) as Record<string, unknown>;
     let source;
+    let purpose;
     try {
       source = parseUploadSource(body.source);
+      purpose = parseUploadPurpose(body.purpose);
     } catch (error) {
       await ctx.cleanupRequestFiles();
       throw error;
@@ -63,7 +66,7 @@ export class FilesController {
     try {
       const items = await this.fileService.uploadFiles(
         user,
-        { source, folderId: body.folderId },
+        { source, folderId: body.folderId, purpose },
         files,
         ctx.app.config.fileStorage.dir,
       );

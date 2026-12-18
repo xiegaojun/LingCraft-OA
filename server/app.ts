@@ -32,6 +32,7 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.ensureLegacyUserColumns(realm);
     await this.ensureLegacyViewColumns(realm);
     await this.ensureLegacyFlowColumns(realm);
+    await this.ensureLegacyMenuColumns(realm);
     await realm.sync();
 
     await this.seedAdminUser();
@@ -132,6 +133,28 @@ export default class AppBootHook implements ILifecycleBoot {
     }
   }
 
+  /**
+   * 旧开发库的 sys_menu 由早期版本创建（无 icon_type 列），realm.sync 不会改动已存在的表；
+   * 这里幂等补齐图标来源类型列（默认 text，旧菜单/内置菜单均按文字图标兼容）。
+   */
+  private async ensureLegacyMenuColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
+    const result = (await realm.query(
+      `SELECT COLUMN_NAME AS column_name
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_menu'`,
+    )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+    const rows = Array.isArray(result) ? result : (result?.rows ?? []);
+    if (rows.length === 0) {
+      // 空库：sys_menu 尚不存在，稍后由 realm.sync 按模型完整建表
+      return;
+    }
+    const existing = new Set(rows.map((row) => String(Object.values(row)[0]).toLowerCase()));
+    if (!existing.has('icon_type')) {
+      await realm.query("ALTER TABLE `sys_menu` ADD COLUMN `icon_type` VARCHAR(16) NOT NULL DEFAULT 'text'");
+      this.app.logger.info('[bootstrap] added missing sys_menu column: icon_type');
+    }
+  }
+
   private async seedAdminUser(): Promise<void> {
     const userCount = await SysUser.count();
     if (userCount === 0) {
@@ -194,6 +217,7 @@ export default class AppBootHook implements ILifecycleBoot {
       await SysMenu.create({
         name: builtin.name,
         icon: builtin.icon,
+        iconType: 'text',
         sort: builtin.sort,
         contentType: 'builtin',
         target: null,

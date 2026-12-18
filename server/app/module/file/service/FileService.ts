@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { IMAGE_MAX_BYTES, IMAGE_MIME_TYPES } from '../../../lib/image_upload.ts';
 import type { ListPage, ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
@@ -50,9 +51,13 @@ export interface UploadFileInput {
   mime: string;
 }
 
+/** 上传用途：menu-icon 要求单张图片（png/jpg/webp ≤2MB），其余上传不受此约束 */
+export type UploadPurpose = 'menu-icon';
+
 export interface UploadFilesOptions {
   source: FileSource;
   folderId?: unknown;
+  purpose?: UploadPurpose;
 }
 
 export interface ResolvedFile {
@@ -79,6 +84,17 @@ export function parseUploadSource(raw: unknown): FileSource {
     return raw;
   }
   throw new ApiError(400, '不支持的文件来源');
+}
+
+/** 解析上传用途：缺省为普通上传；仅支持 menu-icon（菜单图片图标） */
+export function parseUploadPurpose(raw: unknown): UploadPurpose | undefined {
+  if (raw === undefined || raw === null || raw === '') {
+    return undefined;
+  }
+  if (raw === 'menu-icon') {
+    return raw;
+  }
+  throw new ApiError(400, '不支持的上传用途');
 }
 
 function parsePositiveId(raw: unknown, message: string): number {
@@ -172,6 +188,32 @@ function sanitizeMime(raw: string): string {
   return mime || DEFAULT_MIME;
 }
 
+/** 图片文件元数据约束：仅 JPG/PNG/WebP 且 ≤2MB，否则 400 */
+function assertImageFileMeta(mime: string, size: number): void {
+  if (!IMAGE_MIME_TYPES.includes(mime)) {
+    throw new ApiError(400, '仅支持 JPG/PNG/WebP 格式的图片');
+  }
+  if (size > IMAGE_MAX_BYTES) {
+    throw new ApiError(400, '图片不能超过 2MB');
+  }
+}
+
+/** 菜单图片图标上传校验：用途为 menu-icon 时仅接受单张 png/jpg/webp 且 ≤2MB */
+async function assertMenuIconImage(input: UploadFileInput): Promise<void> {
+  if (!IMAGE_MIME_TYPES.includes(input.mime)) {
+    throw new ApiError(400, '菜单图标仅支持 JPG/PNG/WebP 格式的图片');
+  }
+  const size = await fsp.stat(input.filepath).then(
+    (stat) => stat.size,
+    () => {
+      throw new ApiError(400, '请选择菜单图标图片');
+    },
+  );
+  if (size > IMAGE_MAX_BYTES) {
+    throw new ApiError(400, '菜单图标图片不能超过 2MB');
+  }
+}
+
 function toNullableNumber(value: bigint | number | null | undefined): number | null {
   return value === null || value === undefined ? null : Number(value);
 }
@@ -228,6 +270,11 @@ export class FileService {
   ): Promise<FileItem[]> {
     if (files.length === 0) {
       throw new ApiError(400, '请选择要上传的文件');
+    }
+    if (options.purpose === 'menu-icon') {
+      for (const input of files) {
+        await assertMenuIconImage(input);
+      }
     }
     const folder =
       options.source === 'file'
@@ -471,6 +518,27 @@ export class FileService {
       await this.SysFile.update({ id: Number(file.id) }, { folderId });
     }
     return this.buildFileItem(Number(file.id));
+  }
+
+  /**
+   * 校验菜单图片图标（文件域图片直链 /files/<uuid> 或裸文件 key）：
+   * 须指向文件域内非软删、JPG/PNG/WebP 且 ≤2MB 的图片，返回规范化直链；否则 400。
+   */
+  async normalizeImageFileUrl(raw: unknown): Promise<string> {
+    if (typeof raw !== 'string' || !raw.trim()) {
+      throw new ApiError(400, '请上传菜单图标图片');
+    }
+    const value = raw.trim();
+    const key = value.startsWith('/files/') ? value.slice('/files/'.length) : value;
+    if (!UUID_PATTERN.test(key)) {
+      throw new ApiError(400, '菜单图片图标须为文件域图片地址或文件 key');
+    }
+    const file = await this.SysFile.findOne({ storageKey: key });
+    if (!file || file.isDeleted) {
+      throw new ApiError(400, '菜单图标图片不存在或已删除');
+    }
+    assertImageFileMeta(file.mime, Number(file.size));
+    return `/files/${file.storageKey}`;
   }
 
   /** 用户头像直链：头像文件未设置或已软删时返回 null（前端回退默认首字母头像） */

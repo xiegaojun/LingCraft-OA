@@ -8,6 +8,14 @@ import { Bone, DataTypes } from 'leoric';
  */
 export type MenuContentType = 'builtin' | 'external' | 'form' | 'view' | 'dashboard';
 
+/**
+ * 菜单图标来源类型：
+ * - text：文字/emoji（缺省，兼容旧数据）
+ * - element：Element Plus 图标名（见 server/app/lib/element-icons.ts 白名单）
+ * - image：文件域图片直链（/files/<uuid>）
+ */
+export type MenuIconType = 'text' | 'element' | 'image';
+
 export interface BuiltinMenuSeed {
   code: string;
   name: string;
@@ -51,6 +59,10 @@ export class SysMenu extends Bone {
 
   @Attribute(DataTypes.STRING(64), { allowNull: false })
   declare icon: string;
+
+  /** 图标来源类型（text/element/image；旧库经启动迁移补列，默认 text） */
+  @Attribute(DataTypes.STRING(16), { allowNull: false })
+  declare iconType: MenuIconType;
 
   @Attribute(DataTypes.INTEGER, { allowNull: false })
   declare sort: number;

@@ -1,21 +1,25 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { isElementIconName } from '../../../lib/element-icons.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import { DashboardDef } from '../../dashboard/model/DashboardDef.ts';
+import { FileService } from '../../file/service/FileService.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { SysRoleMenu } from '../../role/model/SysRoleMenu.ts';
 import type { SysUser } from '../../auth/model/SysUser.ts';
 import { ViewDef } from '../../view/model/ViewDef.ts';
-import { SysMenu, type MenuContentType } from '../model/SysMenu.ts';
+import { SysMenu, type MenuContentType, type MenuIconType } from '../model/SysMenu.ts';
 
 export interface MenuItem {
   id: number;
   name: string;
   icon: string;
+  /** 图标来源类型：text（文字/emoji，缺省）/ element（Element Plus 图标名）/ image（文件域图片直链） */
+  iconType: MenuIconType;
   sort: number;
   contentType: MenuContentType;
   target: string | null;
@@ -72,6 +76,19 @@ function parseIcon(value: unknown): string {
     throw new ApiError(400, `菜单图标不能超过 ${ICON_MAX_LENGTH} 个字符`);
   }
   return icon;
+}
+
+/** 读取旧数据/旧客户端的图标类型：缺失或非法值一律按 text 兼容 */
+function normalizeIconType(value: unknown): MenuIconType {
+  return value === 'element' || value === 'image' ? value : 'text';
+}
+
+/** 解析入参图标类型：仅接受 text / element / image */
+function parseIconType(value: unknown): MenuIconType {
+  if (value === 'text' || value === 'element' || value === 'image') {
+    return value;
+  }
+  throw new ApiError(400, '不支持的图标类型');
 }
 
 function parseSort(value: unknown): number {
@@ -146,6 +163,9 @@ export class MenuService {
   @Inject()
   private readonly permissionService: PermissionService;
 
+  @Inject()
+  private readonly fileService: FileService;
+
   /**
    * 全部菜单（菜单管理列表），按菜单排序值升序（同值按 id 升序）。
    * 访问控制由 MenuController 校验「应用管理」菜单权限（app-manage）。
@@ -190,7 +210,8 @@ export class MenuService {
   async createMenu(input: unknown): Promise<MenuItem> {
     const payload = requireObject(input);
     const name = parseName(payload.name);
-    const icon = parseIcon(payload.icon);
+    const iconType = payload.iconType === undefined ? 'text' : parseIconType(payload.iconType);
+    const icon = await this.parseIconForType(iconType, payload.icon);
     const sort = parseSort(payload.sort);
     const contentType = parseCreatableContentType(payload.contentType);
     const target = await this.resolveTarget(contentType, payload.target);
@@ -198,6 +219,7 @@ export class MenuService {
     const menu = await this.SysMenu.create({
       name,
       icon,
+      iconType,
       sort,
       contentType,
       target,
@@ -224,6 +246,7 @@ export class MenuService {
     const changes: {
       name?: string;
       icon?: string;
+      iconType?: MenuIconType;
       sort?: number;
       contentType?: MenuContentType;
       target?: string | null;
@@ -232,8 +255,17 @@ export class MenuService {
     if ('name' in payload) {
       changes.name = parseName(payload.name);
     }
+    const currentIconType = normalizeIconType(menu.iconType);
+    let nextIconType = currentIconType;
+    if ('iconType' in payload) {
+      nextIconType = parseIconType(payload.iconType);
+      changes.iconType = nextIconType;
+    }
     if ('icon' in payload) {
-      changes.icon = parseIcon(payload.icon);
+      changes.icon = await this.parseIconForType(nextIconType, payload.icon);
+    } else if (nextIconType !== currentIconType) {
+      // 仅切换图标类型：按新类型校验现有图标（不兼容则 400）
+      changes.icon = await this.parseIconForType(nextIconType, menu.icon);
     }
     if ('sort' in payload) {
       changes.sort = parseSort(payload.sort);
@@ -333,6 +365,21 @@ export class MenuService {
     await SysRoleMenu.remove({ menuId: id }, true);
     await SysButton.remove({ menuId: id }, true);
     await this.SysMenu.remove({ id }, true);
+  }
+
+  /** 按图标来源类型校验并规范化菜单图标：text=文字/emoji；element=Element Plus 图标名；image=文件域图片直链 */
+  private async parseIconForType(iconType: MenuIconType, value: unknown): Promise<string> {
+    if (iconType === 'element') {
+      const name = parseIcon(value);
+      if (!isElementIconName(name)) {
+        throw new ApiError(400, `不存在的 Element 图标：${name}`);
+      }
+      return name;
+    }
+    if (iconType === 'image') {
+      return this.fileService.normalizeImageFileUrl(value);
+    }
+    return parseIcon(value);
   }
 
   /** 校验并规范化菜单目标（外链 URL / 表单 id / 视图 id / 看板 id → 字符串存储） */
@@ -454,6 +501,7 @@ export class MenuService {
       id: Number(menu.id),
       name: menu.name,
       icon: menu.icon,
+      iconType: normalizeIconType(menu.iconType),
       sort: Number(menu.sort),
       contentType: menu.contentType,
       target: menu.target ?? null,
