@@ -3,19 +3,24 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
 import { menuKey, useDesktopStore } from '@/stores/desktop';
+import { useSettingsStore } from '@/stores/settings';
 import AppWindow from '@/components/desktop/AppWindow.vue';
 import DesktopTaskbar from '@/components/desktop/DesktopTaskbar.vue';
 import DesktopContextMenu from '@/components/desktop/DesktopContextMenu.vue';
+import TodoWidget from '@/components/desktop/TodoWidget.vue';
 
 const router = useRouter();
 const auth = useAuthStore();
 const desktop = useDesktopStore();
+const settings = useSettingsStore();
 
 const loading = ref(true);
 const loadError = ref('');
 const contextMenu = ref<{ x: number; y: number } | null>(null);
 
 const openMenuIds = computed(() => new Set(desktop.windows.map((win) => win.menuId)));
+/** 待办浮窗：仅当用户拥有工作台（flow-center）菜单权限且设置中开启待办浮窗时显示 */
+const showTodoWidget = computed(() => auth.hasMenuCode('flow-center') && settings.todoWidgetEnabled);
 
 async function loadDesktop(task: () => Promise<void>, fallbackMessage: string): Promise<void> {
   loading.value = true;
@@ -60,8 +65,10 @@ function closeContextMenu(): void {
 
 function onDesktopContextMenu(event: MouseEvent): void {
   const target = event.target as HTMLElement | null;
-  // 仅桌面空白处（图标、窗口、任务栏、搜索面板、右键菜单以外）弹出桌面右键菜单
-  if (target?.closest('.app-window, .desktop-context-menu, .desktop-taskbar, .desktop-search-panel')) return;
+  // 仅桌面空白处（图标、窗口、任务栏、搜索面板、待办浮窗、右键菜单以外）弹出桌面右键菜单
+  if (target?.closest('.app-window, .desktop-context-menu, .desktop-taskbar, .desktop-search-panel, .todo-widget')) {
+    return;
+  }
   event.preventDefault();
   contextMenu.value = { x: event.clientX, y: event.clientY };
 }
@@ -151,6 +158,8 @@ async function handleLogout(): Promise<void> {
     <div class="desktop-windows">
       <AppWindow v-for="entry in desktop.openWindows" :key="entry.win.menuId" :win="entry.win" :menu="entry.menu" />
     </div>
+
+    <TodoWidget v-if="showTodoWidget" />
 
     <DesktopTaskbar @logout="handleLogout" />
 
