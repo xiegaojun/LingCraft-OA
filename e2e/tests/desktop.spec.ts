@@ -303,6 +303,41 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(iconLabels(page)).toHaveText(DEFAULT_ORDER);
   });
 
+  test('窗口最大化/还原按钮图标尺寸正常且垂直居中', async ({ page }) => {
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-app-manage').dblclick();
+    const appWindow = windowFor(page, 'app-manage');
+    await expect(appWindow).toBeVisible();
+    const maximize = appWindow.getByTestId('window-maximize');
+
+    const expectCenteredIcon = async (): Promise<void> => {
+      const icon = maximize.locator('svg');
+      await expect(icon).toBeVisible();
+      const iconBox = await icon.boundingBox();
+      const buttonBox = await maximize.boundingBox();
+      expect(iconBox).not.toBeNull();
+      expect(buttonBox).not.toBeNull();
+      // 图标为正常尺寸（约 14px 见方），而非偏小的字体字形
+      expect(iconBox!.width).toBeGreaterThanOrEqual(12);
+      expect(iconBox!.width).toBeLessThanOrEqual(18);
+      expect(iconBox!.height).toBeGreaterThanOrEqual(12);
+      expect(iconBox!.height).toBeLessThanOrEqual(18);
+      // 垂直与水平居中（容许 1px 取整误差）
+      expect(Math.abs(iconBox!.y + iconBox!.height / 2 - (buttonBox!.y + buttonBox!.height / 2))).toBeLessThanOrEqual(
+        1,
+      );
+      expect(Math.abs(iconBox!.x + iconBox!.width / 2 - (buttonBox!.x + buttonBox!.width / 2))).toBeLessThanOrEqual(1);
+    };
+
+    await expectCenteredIcon();
+    await maximize.click();
+    await expect(appWindow).toHaveAttribute('data-maximized', 'true');
+    await expectCenteredIcon();
+    await maximize.click();
+    await expect(appWindow).toHaveAttribute('data-maximized', 'false');
+    await expectCenteredIcon();
+  });
+
   test('任务栏退出按钮使用可见图标而非缺字字符', async ({ page }) => {
     await loginAsAdmin(page);
 

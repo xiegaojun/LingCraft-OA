@@ -406,6 +406,13 @@
   background: rgba(255, 255, 255, 0.1);
 }
 
+.app-window-action-icon {
+  display: block;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
 .app-window-action.is-close:hover {
   background: #ef4444;
   color: #fff;

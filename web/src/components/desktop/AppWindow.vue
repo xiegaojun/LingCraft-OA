@@ -229,7 +229,44 @@ function onTitleDoubleClick(): void {
           data-testid="window-maximize"
           @click="store.toggleMaximize(menu.id)"
         >
-          {{ win.maximized ? '❐' : '□' }}
+          <!-- 内联 SVG 图标：尺寸统一且垂直居中（避免字体字形偏小/偏下） -->
+          <svg
+            v-if="win.maximized"
+            class="app-window-action-icon"
+            viewBox="0 0 14 14"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <rect
+              x="1.6"
+              y="3.9"
+              width="8.5"
+              height="8.5"
+              rx="1.4"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.4"
+            />
+            <path
+              d="M4.4 3.9V3.1c0-.8.6-1.5 1.4-1.5h5.2c.8 0 1.5.7 1.5 1.5v5.2c0 .8-.7 1.4-1.5 1.4h-.8"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <svg v-else class="app-window-action-icon" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
+            <rect
+              x="1.75"
+              y="1.75"
+              width="10.5"
+              height="10.5"
+              rx="1.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
         </button>
         <button
           type="button"
