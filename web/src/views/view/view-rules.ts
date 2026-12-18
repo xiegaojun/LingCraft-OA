@@ -30,10 +30,29 @@ export const VIEW_FILTER_OPERATORS: ViewFilterOperator[] = [
   'notIn',
 ];
 
+// 文本类保留 gt/gte/lt/lte/between：兼容 v1 已保存的旧配置（与服务端 condition_value.ts 一致）
+const TEXT_OPERATORS: ViewFilterOperator[] = [
+  'eq',
+  'ne',
+  'contains',
+  'notContains',
+  'startsWith',
+  'endsWith',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'between',
+  'in',
+  'notIn',
+  'isNull',
+  'notNull',
+];
+
 const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, ViewFilterOperator[]> = {
-  input: ['eq', 'ne', 'contains', 'notContains', 'startsWith', 'endsWith', 'in', 'notIn', 'isNull', 'notNull'],
-  textarea: ['eq', 'ne', 'contains', 'notContains', 'startsWith', 'endsWith', 'in', 'notIn', 'isNull', 'notNull'],
-  serial: ['eq', 'ne', 'contains', 'notContains', 'startsWith', 'endsWith', 'in', 'notIn', 'isNull', 'notNull'],
+  input: TEXT_OPERATORS,
+  textarea: TEXT_OPERATORS,
+  serial: TEXT_OPERATORS,
   number: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'isNull', 'notNull'],
   date: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'isNull', 'notNull'],
   datetime: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'isNull', 'notNull'],

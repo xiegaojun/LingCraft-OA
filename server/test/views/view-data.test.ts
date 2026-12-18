@@ -568,11 +568,6 @@ describe('视图数据查询 API：分页、结构化筛选运算符、字段白
   test('扩展运算符非法组合与非法值被拒（400）', async () => {
     const { viewId } = await seed();
     const cases: Array<{ query: unknown; message: string }> = [
-      { query: [{ field: 'title', operator: 'gt', value: 'x' }], message: '字段「标题」不支持运算符「gt」' },
-      {
-        query: [{ field: 'title', operator: 'between', value: ['a', 'b'] }],
-        message: '字段「标题」不支持运算符「between」',
-      },
       {
         query: [{ field: 'amount', operator: 'startsWith', value: '1' }],
         message: '字段「金额」不支持运算符「startsWith」',
@@ -612,5 +607,39 @@ describe('视图数据查询 API：分页、结构化筛选运算符、字段白
       filters: [{ field: 'title', operator: 'isNull', value: 'x' }],
     });
     expect(isNullWithValue.status).toBe(200);
+  });
+
+  test('旧配置兼容：文本类比较运算符 gt/gte/lt/lte/between 仍被接受且 SQL 语义正确', async () => {
+    const { viewId, ids, formId } = await seed();
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'gt', value: 'Beta 订单' }] }))).toEqual([
+      ids.gamma,
+    ]);
+    expect(
+      idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'gte', value: 'Beta 订单' }] })),
+    ).toEqual([ids.gamma, ids.beta]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'lt', value: 'Beta 订单' }] }))).toEqual([
+      ids.special,
+      ids.alpha,
+    ]);
+    expect(
+      idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'lte', value: 'Beta 订单' }] })),
+    ).toEqual([ids.special, ids.beta, ids.alpha]);
+    expect(
+      idsOf(
+        await queryOk(viewId, {
+          filters: [{ field: 'title', operator: 'between', value: ['Beta 订单', 'Gamma 订单'] }],
+        }),
+      ),
+    ).toEqual([ids.gamma, ids.beta]);
+    // 旧配置保存的搜索项（文本 + gt/between）重新保存仍被接受
+    const titleView = await createView({
+      name: '旧搜索项视图',
+      formId,
+      searchItems: [
+        { field: 'title', operator: 'gt', control: 'input' },
+        { field: 'title', operator: 'between', control: 'input' },
+      ],
+    });
+    expect(titleView.id).toBeGreaterThan(0);
   });
 });

@@ -339,6 +339,12 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
       { field: 'title', operator: 'in', control: 'input' },
       { field: 'title', operator: 'notIn', control: 'input' },
       { field: 'title', operator: 'isNull', control: 'input' },
+      // 兼容 v1 旧配置：文本类比较运算符仍被接受
+      { field: 'title', operator: 'gt', control: 'input' },
+      { field: 'title', operator: 'gte', control: 'input' },
+      { field: 'title', operator: 'lt', control: 'input' },
+      { field: 'title', operator: 'lte', control: 'input' },
+      { field: 'title', operator: 'between', control: 'input' },
       { field: 'amount', operator: 'isNull', control: 'number' },
       { field: 'amount', operator: 'notNull', control: 'number' },
       { field: 'due_date', operator: 'isNull', control: 'date' },
@@ -353,8 +359,6 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
     expect((res.body.data as ViewItemBody).searchItems).toEqual(accepted);
 
     const invalid = [
-      { item: { field: 'title', operator: 'gt' }, message: '字段「标题」不支持运算符「gt」' },
-      { item: { field: 'title', operator: 'between' }, message: '字段「标题」不支持运算符「between」' },
       { item: { field: 'amount', operator: 'in' }, message: '字段「金额」不支持运算符「in」' },
       { item: { field: 'amount', operator: 'startsWith' }, message: '字段「金额」不支持运算符「startsWith」' },
       { item: { field: 'status', operator: 'contains' }, message: '字段「状态」不支持运算符「contains」' },

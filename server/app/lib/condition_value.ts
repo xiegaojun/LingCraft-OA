@@ -28,7 +28,11 @@ export const FILTER_OPERATORS = [
 ] as const;
 export type FilterOperator = (typeof FILTER_OPERATORS)[number];
 
-/** 文本类字段（input/textarea/serial）支持的运算符 */
+/**
+ * 文本类字段（input/textarea/serial）支持的运算符。
+ * gt/gte/lt/lte/between 不在 v2 白名单内，但 v1 文本类允许比较运算，保留以兼容已保存的旧配置
+ * （读取/校验/查询仍可用；前端 view-rules 与之一致）。
+ */
 const TEXT_OPERATORS = [
   'eq',
   'ne',
@@ -36,6 +40,11 @@ const TEXT_OPERATORS = [
   'notContains',
   'startsWith',
   'endsWith',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'between',
   'in',
   'notIn',
   'isNull',

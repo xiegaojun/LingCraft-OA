@@ -444,6 +444,15 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
         chart('metric', null, ['count'], [{ field: 'title', operator: 'notIn', value: ['Alpha', 'Delta'] }]),
       ),
     ).toMatchObject({ value: 4 });
+    // 旧配置兼容：文本类比较运算符仍被接受并生效
+    expect(
+      await previewOk(chart('metric', null, ['count'], [{ field: 'title', operator: 'gt', value: 'Delta' }])),
+    ).toMatchObject({ value: 3 });
+    expect(
+      await previewOk(
+        chart('metric', null, ['count'], [{ field: 'title', operator: 'between', value: ['Beta', 'Delta'] }]),
+      ),
+    ).toMatchObject({ value: 2 });
     // 数字 / 日期 / 开关空值（Zeta 缺省 amount）
     expect(await previewOk(chart('metric', null, ['count'], [{ field: 'amount', operator: 'isNull' }]))).toMatchObject({
       value: 1,
@@ -654,9 +663,9 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
           type: 'metric',
           formId,
           metric: { agg: 'count' },
-          filters: [{ field: 'title', operator: 'gt', value: 'x' }],
+          filters: [{ field: 'amount', operator: 'contains', value: '1' }],
         },
-        message: '字段「标题」不支持运算符「gt」',
+        message: '字段「金额」不支持运算符「contains」',
       },
       {
         payload: {

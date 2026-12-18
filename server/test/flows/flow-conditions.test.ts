@@ -661,6 +661,9 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
         logic: 'and',
         rules: [
           { field: 'reason', operator: 'startsWith', value: '年' },
+          // 兼容 v1 旧配置：文本类比较运算符仍被接受
+          { field: 'reason', operator: 'gt', value: '年' },
+          { field: 'reason', operator: 'between', value: ['年', '年假申请'] },
           { field: 'kind', operator: 'in', value: ['annual', 'sick'] },
           { field: 'tags', operator: 'notContains', value: 'b' },
           { field: 'days', operator: 'isNull', value: null },
@@ -672,6 +675,8 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
       logic: 'and',
       rules: [
         { field: 'reason', operator: 'startsWith', value: '年' },
+        { field: 'reason', operator: 'gt', value: '年' },
+        { field: 'reason', operator: 'between', value: ['年', '年假申请'] },
         { field: 'kind', operator: 'in', value: ['annual', 'sick'] },
         { field: 'tags', operator: 'notContains', value: 'b' },
         { field: 'days', operator: 'isNull', value: null },
@@ -680,7 +685,6 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
     });
 
     const invalidCases: Array<{ rule: { field: string; operator: string; value: unknown }; message: string }> = [
-      { rule: { field: 'reason', operator: 'gt', value: 'x' }, message: '字段「请假事由」不支持运算符「gt」' },
       { rule: { field: 'days', operator: 'in', value: [1, 2] }, message: '字段「天数」不支持运算符「in」' },
       {
         rule: { field: 'urgent', operator: 'contains', value: 'x' },
@@ -720,6 +724,18 @@ describe('条件分支：结构化条件路由与保存校验（Seam A）', () =
     expect((await textCtx.submitRecord({ reason: '病假申请', days: 1 })).currentNodeId).toBe('approve_b');
     expect((await textCtx.submitRecord({ reason: '年假', days: 1 })).currentNodeId).toBe('approve_b');
     expect((await textCtx.submitRecord({ reason: '事假申请', days: 1 })).currentNodeId).toBe('approve_b');
+
+    // 旧配置兼容：文本类比较运算符 gt / between 仍参与路由
+    const legacyCtx = await setupBranched({
+      logic: 'and',
+      rules: [
+        { field: 'reason', operator: 'gt', value: '年' },
+        { field: 'reason', operator: 'between', value: ['年', '年假申请'] },
+      ],
+    });
+    expect((await legacyCtx.submitRecord({ reason: '年假申请', days: 1 })).currentNodeId).toBe('approve_a');
+    expect((await legacyCtx.submitRecord({ reason: '年假', days: 1 })).currentNodeId).toBe('approve_a');
+    expect((await legacyCtx.submitRecord({ reason: '事假申请', days: 1 })).currentNodeId).toBe('approve_b');
 
     // 数字 / 选项 / 开关：isNull / notNull
     const isNullCtx = await setupBranched({ logic: 'and', rules: [{ field: 'days', operator: 'isNull' }] });
