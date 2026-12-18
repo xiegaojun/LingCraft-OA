@@ -77,9 +77,9 @@ test.describe('菜单按钮配置（Seam B）', () => {
 
     await openMenuButtonConfigDialog(page);
     for (const code of ['action:add', 'action:edit', 'action:delete', 'action:view']) {
-      await expect(
-        page.getByTestId(`menu-button-config-option-${code}`).locator('.el-checkbox').first(),
-      ).toHaveClass(/is-checked/);
+      await expect(page.getByTestId(`menu-button-config-option-${code}`).locator('.el-checkbox').first()).toHaveClass(
+        /is-checked/,
+      );
     }
     await expect(
       page.getByTestId('menu-button-config-option-action:export').locator('.el-checkbox').first(),
@@ -140,9 +140,9 @@ test.describe('菜单按钮配置（Seam B）', () => {
     await pickSelectOption(page, 'menu-form-target-form', '配置用表单');
     await openMenuButtonConfigDialog(page);
     for (const code of ['action:submit', 'action:save', 'action:saveDraft']) {
-      await expect(
-        page.getByTestId(`menu-button-config-option-${code}`).locator('.el-checkbox').first(),
-      ).toHaveClass(/is-checked/);
+      await expect(page.getByTestId(`menu-button-config-option-${code}`).locator('.el-checkbox').first()).toHaveClass(
+        /is-checked/,
+      );
     }
     await expect(page.getByTestId('menu-button-config-count')).toHaveText('已选 3 个按钮');
     await page.getByTestId('menu-button-config-cancel').click();
@@ -161,9 +161,9 @@ test.describe('菜单按钮配置（Seam B）', () => {
     await expect(page.getByTestId('menu-form-button-config-summary')).toHaveText('已选 3 个按钮');
     await openMenuButtonConfigDialog(page);
     for (const code of ['action:submit', 'action:save', 'action:saveDraft']) {
-      await expect(
-        page.getByTestId(`menu-button-config-option-${code}`).locator('.el-checkbox').first(),
-      ).toHaveClass(/is-checked/);
+      await expect(page.getByTestId(`menu-button-config-option-${code}`).locator('.el-checkbox').first()).toHaveClass(
+        /is-checked/,
+      );
     }
     await page.getByTestId('menu-button-config-cancel').click();
     await expect(page.getByTestId('menu-button-config-dialog')).toBeHidden();
@@ -201,12 +201,12 @@ test.describe('菜单按钮配置（Seam B）', () => {
     await expect(page.getByTestId('menu-form')).toBeVisible();
     await expect(page.getByTestId('menu-form-button-config-summary')).toHaveText('已选 2 个按钮');
     await openMenuButtonConfigDialog(page);
-    await expect(
-      page.getByTestId('menu-button-config-option-action:add').locator('.el-checkbox').first(),
-    ).toHaveClass(/is-checked/);
-    await expect(
-      page.getByTestId('menu-button-config-option-action:view').locator('.el-checkbox').first(),
-    ).toHaveClass(/is-checked/);
+    await expect(page.getByTestId('menu-button-config-option-action:add').locator('.el-checkbox').first()).toHaveClass(
+      /is-checked/,
+    );
+    await expect(page.getByTestId('menu-button-config-option-action:view').locator('.el-checkbox').first()).toHaveClass(
+      /is-checked/,
+    );
     await toggleMenuButtonConfigOption(page, 'action:add', false);
     await toggleMenuButtonConfigOption(page, 'action:view', false);
     await confirmMenuButtonConfigDialog(page);

@@ -8,11 +8,7 @@ import {
 } from './app/module/auth/model/SysUser.ts';
 import { DEFAULT_DEPT_NAME, SysDept } from './app/module/dept/model/SysDept.ts';
 import { BUILTIN_MENUS, SysMenu } from './app/module/menu/model/SysMenu.ts';
-import {
-  BUILTIN_BUTTONS,
-  MENU_DEFAULT_BUTTON_ACTIONS,
-  SysButton,
-} from './app/module/button/model/SysButton.ts';
+import { BUILTIN_BUTTONS, MENU_DEFAULT_BUTTON_ACTIONS, SysButton } from './app/module/button/model/SysButton.ts';
 import { SysMenuButton } from './app/module/button/model/SysMenuButton.ts';
 import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/module/file/model/SysFileFolder.ts';
 
@@ -214,9 +210,7 @@ export default class AppBootHook implements ILifecycleBoot {
     }
     if (addedCatalogColumn) {
       // v1 默认按钮（is_default=1）升格为内置标准按钮，并按动作补默认图标/所属/位置/排序
-      await realm.query(
-        `UPDATE \`sys_button\` SET \`type\` = 'standard', \`builtin\` = 1 WHERE \`is_default\` = 1`,
-      );
+      await realm.query(`UPDATE \`sys_button\` SET \`type\` = 'standard', \`builtin\` = 1 WHERE \`is_default\` = 1`);
       await realm.query(
         `UPDATE \`sys_button\` SET
            \`icon\` = CASE
@@ -359,7 +353,10 @@ export default class AppBootHook implements ILifecycleBoot {
         }
         const legacy = buttons.find(
           (button) =>
-            button.isDefault && button.menuId !== null && Number(button.menuId) === menuId && button.code === `menu:${menuId}:${action}`,
+            button.isDefault &&
+            button.menuId !== null &&
+            Number(button.menuId) === menuId &&
+            button.code === `menu:${menuId}:${action}`,
         );
         await SysMenuButton.create({
           ownerType: 'menu',

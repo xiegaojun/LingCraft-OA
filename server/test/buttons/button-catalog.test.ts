@@ -53,10 +53,7 @@ describe('按钮定义目录：启动种子内置标准按钮（Seam A）', () =
   });
 
   async function listAllButtons(): Promise<ButtonItemBody[]> {
-    const res = await app
-      .httpRequest()
-      .get('/api/buttons?pageSize=100')
-      .set('Authorization', `Bearer ${adminToken}`);
+    const res = await app.httpRequest().get('/api/buttons?pageSize=100').set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(200);
     return (res.body.data as { list: ButtonItemBody[] }).list;
   }
@@ -83,7 +80,12 @@ describe('按钮定义目录：启动种子内置标准按钮（Seam A）', () =
       isDefault: false,
     });
     expect(byName.get('编辑')).toMatchObject({ code: 'action:edit', icon: 'Edit', category: 'view', position: 'row' });
-    expect(byName.get('删除')).toMatchObject({ code: 'action:delete', icon: 'Delete', category: 'view', position: 'row' });
+    expect(byName.get('删除')).toMatchObject({
+      code: 'action:delete',
+      icon: 'Delete',
+      category: 'view',
+      position: 'row',
+    });
     expect(byName.get('查看')).toMatchObject({ code: 'action:view', icon: 'View', category: 'view', position: 'row' });
     expect(byName.get('导入')).toMatchObject({
       code: 'action:import',
@@ -103,7 +105,12 @@ describe('按钮定义目录：启动种子内置标准按钮（Seam A）', () =
       category: 'view',
       position: 'toolbar',
     });
-    expect(byName.get('保存')).toMatchObject({ code: 'action:save', icon: 'Check', category: 'form', position: 'formFooter' });
+    expect(byName.get('保存')).toMatchObject({
+      code: 'action:save',
+      icon: 'Check',
+      category: 'form',
+      position: 'formFooter',
+    });
     expect(byName.get('保存草稿')).toMatchObject({
       code: 'action:saveDraft',
       category: 'form',

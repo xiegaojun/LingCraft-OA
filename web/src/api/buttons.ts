@@ -1,5 +1,13 @@
 import { request } from './http';
-import type { ButtonCategory, ButtonItem, ButtonPosition, ButtonType, ListPage, ListQuery, MenuItem } from '@/types/api';
+import type {
+  ButtonCategory,
+  ButtonItem,
+  ButtonPosition,
+  ButtonType,
+  ListPage,
+  ListQuery,
+  MenuItem,
+} from '@/types/api';
 
 export interface ButtonQuery extends ListQuery {
   menuId?: number;

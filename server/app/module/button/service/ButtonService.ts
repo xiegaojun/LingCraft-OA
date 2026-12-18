@@ -149,7 +149,6 @@ function parseButtonScript(value: unknown, type: ButtonType): string | null {
     throw new ApiError(400, '仅自定义按钮可配置脚本');
   }
   try {
-    // eslint-disable-next-line no-new-func
     new Function('api', 'ctx', script);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -208,7 +207,10 @@ export class ButtonService {
 
     let menu: SysMenu | null = null;
     let menuId: number | null = null;
-    if (legacyPayload || ('menuId' in payload && payload.menuId !== null && payload.menuId !== undefined && payload.menuId !== '')) {
+    if (
+      legacyPayload ||
+      ('menuId' in payload && payload.menuId !== null && payload.menuId !== undefined && payload.menuId !== '')
+    ) {
       const parsedMenuId = parseMenuId(payload.menuId);
       menu = await this.SysMenu.findOne({ id: parsedMenuId });
       if (!menu) {
@@ -222,7 +224,14 @@ export class ButtonService {
     await this.ensureCodeAvailable(code);
 
     const defaults = legacyPayload
-      ? { type: 'custom' as ButtonType, icon: '', category: 'menu' as ButtonCategory, position: 'toolbar' as ButtonPosition, visible: true, sort: 0 }
+      ? {
+          type: 'custom' as ButtonType,
+          icon: '',
+          category: 'menu' as ButtonCategory,
+          position: 'toolbar' as ButtonPosition,
+          visible: true,
+          sort: 0,
+        }
       : {
           type: 'type' in payload ? parseButtonType(payload.type) : ('custom' as ButtonType),
           icon: 'icon' in payload ? parseButtonIcon(payload.icon) : '',

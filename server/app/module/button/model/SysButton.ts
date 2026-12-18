@@ -29,7 +29,15 @@ export interface BuiltinButtonSeed {
 export const BUILTIN_BUTTONS: readonly BuiltinButtonSeed[] = [
   { action: 'add', code: 'action:add', name: '新增', icon: 'Plus', category: 'view', position: 'toolbar', sort: 10 },
   { action: 'edit', code: 'action:edit', name: '编辑', icon: 'Edit', category: 'view', position: 'row', sort: 20 },
-  { action: 'delete', code: 'action:delete', name: '删除', icon: 'Delete', category: 'view', position: 'row', sort: 30 },
+  {
+    action: 'delete',
+    code: 'action:delete',
+    name: '删除',
+    icon: 'Delete',
+    category: 'view',
+    position: 'row',
+    sort: 30,
+  },
   { action: 'view', code: 'action:view', name: '查看', icon: 'View', category: 'view', position: 'row', sort: 40 },
   {
     action: 'import',
@@ -58,7 +66,15 @@ export const BUILTIN_BUTTONS: readonly BuiltinButtonSeed[] = [
     position: 'toolbar',
     sort: 80,
   },
-  { action: 'save', code: 'action:save', name: '保存', icon: 'Check', category: 'form', position: 'formFooter', sort: 90 },
+  {
+    action: 'save',
+    code: 'action:save',
+    name: '保存',
+    icon: 'Check',
+    category: 'form',
+    position: 'formFooter',
+    sort: 90,
+  },
   {
     action: 'saveDraft',
     code: 'action:saveDraft',

@@ -32,7 +32,6 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
     const firstApp = await bootTestApp();
     let formMenuId = 0;
     let viewMenuId = 0;
-    let formId = 0;
     try {
       const { token } = await loginAsAdmin(firstApp);
       const auth = { Authorization: `Bearer ${token}` };
@@ -42,7 +41,7 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
         .set(auth)
         .send({ name: '旧报销单', fields: [{ name: 'title', label: '标题', type: 'input', required: true }] });
       expect(formRes.status).toBe(200);
-      formId = formRes.body.data.id as number;
+      const formId = formRes.body.data.id as number;
 
       const viewRes = await firstApp.httpRequest().post('/api/views').set(auth).send({ name: '旧订单视图', formId });
       expect(viewRes.status).toBe(200);
@@ -159,10 +158,7 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
       // API 兼容：按 menuId 仍可查到 v1 默认按钮（含兼容字段）
       const { token } = await loginAsAdmin(secondApp);
       const auth = { Authorization: `Bearer ${token}` };
-      const listRes = await secondApp
-        .httpRequest()
-        .get(`/api/buttons?menuId=${formMenuId}&pageSize=100`)
-        .set(auth);
+      const listRes = await secondApp.httpRequest().get(`/api/buttons?menuId=${formMenuId}&pageSize=100`).set(auth);
       expect(listRes.status).toBe(200);
       const menuButtons = (listRes.body.data as { list: Array<Record<string, unknown>> }).list;
       expect(menuButtons.map((button) => button.code)).toEqual([`menu:${formMenuId}:submit`, 'order:export']);
@@ -176,10 +172,7 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
       expect(menuButtons[1]).toMatchObject({ isDefault: false, builtin: false, type: 'custom', script: null });
 
       // 旧库菜单默认按钮迁移为按钮配置：表单菜单 提交/保存/保存草稿（保留 v1 默认按钮名称），视图菜单 新增/编辑/删除/查看
-      const formConfigsRes = await secondApp
-        .httpRequest()
-        .get(`/api/menus/${formMenuId}/button-configs`)
-        .set(auth);
+      const formConfigsRes = await secondApp.httpRequest().get(`/api/menus/${formMenuId}/button-configs`).set(auth);
       expect(formConfigsRes.status).toBe(200);
       const formConfigs = (formConfigsRes.body.data as { configs: Array<Record<string, unknown>> }).configs;
       expect(formConfigs.map((config) => config.buttonCode)).toEqual([
@@ -188,10 +181,7 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
         'action:saveDraft',
       ]);
       expect(formConfigs.map((config) => config.label)).toEqual(['提交审批', '保存', '保存草稿']);
-      const viewConfigsRes = await secondApp
-        .httpRequest()
-        .get(`/api/menus/${viewMenuId}/button-configs`)
-        .set(auth);
+      const viewConfigsRes = await secondApp.httpRequest().get(`/api/menus/${viewMenuId}/button-configs`).set(auth);
       expect(viewConfigsRes.status).toBe(200);
       const viewConfigs = (viewConfigsRes.body.data as { configs: Array<Record<string, unknown>> }).configs;
       expect(viewConfigs.map((config) => config.buttonCode)).toEqual([
@@ -242,7 +232,10 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
       expect(renamed).toMatchObject({ name: '新增（改）', icon: 'FolderAdd', position: 'formInline' });
       expect(Number(renamed.visible)).toBe(0);
       for (const [, code] of legacyRows) {
-        expect(rows.find((row) => row.code === code), code).toBeTruthy();
+        expect(
+          rows.find((row) => row.code === code),
+          code,
+        ).toBeTruthy();
       }
 
       // 按钮配置迁移幂等：重复启动不重复生成默认配置
@@ -250,18 +243,12 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
       expect(Number(totalConfigs[0].count)).toBe(7);
       const { token } = await loginAsAdmin(thirdApp);
       const auth = { Authorization: `Bearer ${token}` };
-      const formConfigsRes = await thirdApp
-        .httpRequest()
-        .get(`/api/menus/${formMenuId}/button-configs`)
-        .set(auth);
+      const formConfigsRes = await thirdApp.httpRequest().get(`/api/menus/${formMenuId}/button-configs`).set(auth);
       expect(formConfigsRes.status).toBe(200);
       const formConfigs = (formConfigsRes.body.data as { configs: Array<Record<string, unknown>> }).configs;
       expect(formConfigs).toHaveLength(3);
       expect(formConfigs.map((config) => config.label)).toEqual(['提交审批', '保存', '保存草稿']);
-      const viewConfigsRes = await thirdApp
-        .httpRequest()
-        .get(`/api/menus/${viewMenuId}/button-configs`)
-        .set(auth);
+      const viewConfigsRes = await thirdApp.httpRequest().get(`/api/menus/${viewMenuId}/button-configs`).set(auth);
       expect(viewConfigsRes.status).toBe(200);
       expect((viewConfigsRes.body.data as { configs: unknown[] }).configs).toHaveLength(4);
     } finally {

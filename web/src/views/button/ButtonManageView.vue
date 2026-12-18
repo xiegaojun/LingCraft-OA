@@ -483,7 +483,8 @@ async function handleBatchDelete(): Promise<void> {
           内置标准按钮不可删除，仅可修改名称、图标、是否显示与位置。
         </p>
         <p v-else class="dialog-hint">
-          权限码格式为 &lt;模块&gt;:&lt;动作&gt;（如 order:export），全系统唯一；自定义按钮脚本保存时仅做语法校验（不执行）。
+          权限码格式为 &lt;模块&gt;:&lt;动作&gt;（如
+          order:export），全系统唯一；自定义按钮脚本保存时仅做语法校验（不执行）。
         </p>
       </el-form>
       <template #footer>

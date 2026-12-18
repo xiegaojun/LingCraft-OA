@@ -382,9 +382,7 @@ describe('菜单按钮配置：默认按钮、配置持久化、级联清理与�
     expect(badCreate.status).toBe(400);
     expect(badCreate.body.message).toBe('按钮不存在（ID：999999）');
     const menus = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'));
-    expect(
-      (menus.body.data as { list: MenuItemBody[] }).list.some((item) => item.name === '坏配置菜单'),
-    ).toBe(false);
+    expect((menus.body.data as { list: MenuItemBody[] }).list.some((item) => item.name === '坏配置菜单')).toBe(false);
   });
 
   test('新建菜单可显式传入按钮配置（含空数组）；内置菜单可配置且可清空', async () => {

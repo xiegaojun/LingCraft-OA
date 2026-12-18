@@ -613,16 +613,15 @@ describe('视图数据查询 API：分页、结构化筛选运算符、字段白
 
   test('旧配置兼容：文本类比较运算符 gt/gte/lt/lte/between 仍被接受且 SQL 语义正确', async () => {
     const { viewId, ids, formId } = await seed();
-    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'gt', value: 'Beta 订单' }] }))).toEqual([
-      ids.gamma,
-    ]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'gt', value: 'Beta 订单' }] }))).toEqual(
+      [ids.gamma],
+    );
     expect(
       idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'gte', value: 'Beta 订单' }] })),
     ).toEqual([ids.gamma, ids.beta]);
-    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'lt', value: 'Beta 订单' }] }))).toEqual([
-      ids.special,
-      ids.alpha,
-    ]);
+    expect(idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'lt', value: 'Beta 订单' }] }))).toEqual(
+      [ids.special, ids.alpha],
+    );
     expect(
       idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'lte', value: 'Beta 订单' }] })),
     ).toEqual([ids.special, ids.beta, ids.alpha]);

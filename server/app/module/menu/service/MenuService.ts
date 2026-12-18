@@ -523,6 +523,7 @@ export class MenuService {
     const buttons = await SysButton.find({ menuId: id });
     for (const button of buttons) {
       // 静态调用角色授权模型：避免 menu 模块与 role 模块循环依赖（tegg 模块图不允许）
+      await SysMenuButton.remove({ buttonId: Number(button.id) }, true);
       await SysRoleButton.remove({ buttonId: Number(button.id) }, true);
     }
     await SysRoleMenu.remove({ menuId: id }, true);
@@ -650,7 +651,7 @@ export class MenuService {
         buttonType: button.type === 'standard' ? 'standard' : 'custom',
         buttonBuiltin: Boolean(button.builtin) || Boolean(button.isDefault),
         label: config.label ?? button.name,
-        icon: config.icon ?? (button.icon ?? ''),
+        icon: config.icon ?? button.icon ?? '',
         position: config.position ?? buttonPosition,
         visible: Boolean(config.visible),
         sort: Number(config.sort),
