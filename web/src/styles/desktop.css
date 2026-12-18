@@ -2,6 +2,23 @@
 
 :root {
   --taskbar-height: 52px;
+  /* 常量令牌（深浅主题共用）：圆角与登录页右栏固定浅色面板 */
+  --lc-radius-sm: 6px;
+  --lc-radius: 8px;
+  --lc-radius-lg: 10px;
+  --lc-panel-bg: #f4f5f7;
+  --lc-panel-surface: #ffffff;
+  --lc-panel-ink: #10141b;
+  --lc-panel-text: #1f2937;
+  --lc-panel-label: #2c3542;
+  --lc-panel-border: #cdd6e2;
+  --lc-panel-border-hover: #9fb0c8;
+}
+
+/* ---------- 深色「玄岩」（默认主题）语义令牌 ---------- */
+html.dark {
+  color-scheme: dark;
+  /* 桌面壳 */
   --desktop-bg: #10141b;
   --desktop-surface: #1b212b;
   --desktop-surface-raised: #232b37;
@@ -12,30 +29,33 @@
   --desktop-text: #e6ebf2;
   --desktop-muted: #8b97a8;
 
-  /* ---------- 控制台语义令牌（玄岩 · 哑光） ---------- */
-  /* 表面：bg 为窗口内容底色，surface 为卡片/输入/表格，raised 为悬浮/表头/弹窗，sunken 为凹槽/画布 */
+  /* 控制台语义令牌（玄岩 · 哑光）：bg 窗口内容底，surface 卡片/输入/表格，raised 悬浮/表头/弹窗，sunken 凹槽/画布 */
   --lc-bg: var(--desktop-bg);
   --lc-surface: var(--desktop-surface);
   --lc-surface-raised: var(--desktop-surface-raised);
   --lc-surface-sunken: #0f131a;
   --lc-surface-bar: #161b24;
-  /* 描边 */
   --lc-border: var(--desktop-border);
   --lc-border-strong: var(--desktop-border-strong);
-  /* 文字梯度 */
   --lc-text: var(--desktop-text);
   --lc-text-2: #cdd6e2;
   --lc-text-3: #9fb0c8;
   --lc-text-muted: var(--desktop-muted);
   --lc-text-faint: #6b7686;
+  --lc-text-strong: #ffffff;
   --lc-ink: #0b0e14;
-  /* 品牌（仅填充）/ 交互指示（琥珀）/ 语义色 */
+  --lc-ink-muted: rgba(11, 14, 20, 0.55);
   --lc-brand: var(--desktop-brand);
   --lc-signal: var(--desktop-signal);
+  --lc-signal-rgb: 245, 165, 36;
   --lc-signal-soft: rgba(245, 165, 36, 0.14);
+  --lc-signal-ring: rgba(245, 165, 36, 0.2);
   --lc-success: #34d399;
   --lc-warning: #f5a524;
   --lc-danger: #f87171;
+  --lc-danger-strong: #7f1d1d;
+  --lc-danger-fill: #ef4444;
+  --lc-on-danger: #ffffff;
   --lc-info: #8b97a8;
   --lc-danger-bg: #2a1a1e;
   --lc-danger-border: #7f1d1d;
@@ -43,27 +63,179 @@
   --lc-success-soft: rgba(52, 211, 153, 0.12);
   --lc-success-border: rgba(52, 211, 153, 0.4);
   --lc-success-text: #6ee7b7;
-  /* 圆角 / 阴影 */
-  --lc-radius-sm: 6px;
-  --lc-radius: 8px;
-  --lc-radius-lg: 10px;
+  /* 阴影 / 覆盖层 / 装饰 */
   --lc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
   --lc-shadow-pop: 0 18px 44px rgba(0, 0, 0, 0.55);
-  /* 浅色面板（登录页右栏）：与深色桌面令牌互为明暗对照 */
-  --lc-panel-bg: #f4f5f7;
-  --lc-panel-surface: #ffffff;
-  --lc-panel-ink: #10141b;
-  --lc-panel-text: #1f2937;
-  --lc-panel-label: #2c3542;
-  --lc-panel-border: #cdd6e2;
-  --lc-panel-border-hover: #9fb0c8;
-  /* 浏览器自动填充背景覆盖（浅色面板默认；控制台深色主题在 console.css 的 html.dark 覆盖） */
-  --lc-autofill-bg: var(--lc-panel-surface);
-  --lc-autofill-text: var(--lc-panel-ink);
-  --lc-autofill-caret: var(--lc-panel-ink);
-  /* 品牌侧反白文字 / 紫色点缀（与看板、流程画布 JS 调色板同步） */
+  --lc-shadow-window: 0 24px 60px rgba(0, 0, 0, 0.55);
+  --lc-shadow-sub: 0 14px 34px rgba(0, 0, 0, 0.5);
+  --lc-shadow-brand: 0 4px 12px rgba(34, 211, 238, 0.3);
+  --lc-shadow-avatar: inset 0 -2px 0 rgba(0, 0, 0, 0.25), 0 4px 10px rgba(0, 0, 0, 0.35);
+  --lc-hover-overlay: rgba(255, 255, 255, 0.1);
+  --lc-contour: #2a3342;
+  --lc-loading-mask: rgba(16, 20, 27, 0.72);
+  --lc-table-fixed-left: inset 10px 0 10px -10px rgba(0, 0, 0, 0.5);
+  --lc-table-fixed-right: inset -10px 0 10px -10px rgba(0, 0, 0, 0.5);
+  /* 浏览器自动填充背景覆盖（控制台深色） */
+  --lc-autofill-bg: var(--lc-surface);
+  --lc-autofill-text: var(--lc-text);
+  --lc-autofill-caret: var(--lc-text);
+  /* 品牌侧反白文字（登录页品牌侧）/ 点缀色 / 头像 */
   --lc-on-brand: #ffffff;
   --lc-violet: #a78bfa;
+  --lc-orange: #fb923c;
+  --lc-indigo: #818cf8;
+  --lc-avatar-text: #ffffff;
+  --lc-avatar-1: #b45309;
+  --lc-avatar-2: #0f766e;
+  --lc-avatar-3: #1d4ed8;
+  --lc-avatar-4: #7c3aed;
+  --lc-avatar-5: #be123c;
+  --lc-avatar-6: #4d7c0f;
+  --lc-avatar-7: #0369a1;
+  --lc-avatar-8: #a21caf;
+  /* 图表 JS 调色板（ECharts 画布无法读 CSS 变量；DashboardChart 读取这些令牌并随主题重绘） */
+  --lc-chart-1: #f5a524;
+  --lc-chart-2: #34d399;
+  --lc-chart-3: #a78bfa;
+  --lc-chart-4: #f87171;
+  --lc-chart-5: #fb923c;
+  --lc-chart-6: #818cf8;
+  --lc-chart-7: #facc15;
+  --lc-chart-8: #e879f9;
+  --lc-chart-text: #9fb0c8;
+  --lc-chart-text-strong: #cdd6e2;
+  --lc-chart-grid: #232b37;
+  --lc-chart-axis: #2c3542;
+  --lc-chart-tooltip-bg: #232b37;
+  --lc-chart-tooltip-border: #3d4859;
+  --lc-chart-tooltip-text: #e6ebf2;
+  /* 流程画布 JS 调色板（LogicFlow 节点/连线读取这些令牌并随主题重绘） */
+  --lc-flow-start-fill: #12261f;
+  --lc-flow-start-stroke: #34d399;
+  --lc-flow-start-text: #6ee7b7;
+  --lc-flow-approval-fill: #2e2415;
+  --lc-flow-approval-stroke: #f5a524;
+  --lc-flow-approval-text: #fcd34d;
+  --lc-flow-cc-fill: #1f1b34;
+  --lc-flow-cc-stroke: #a78bfa;
+  --lc-flow-cc-text: #c4b5fd;
+  --lc-flow-condition-fill: #1a2436;
+  --lc-flow-condition-stroke: #818cf8;
+  --lc-flow-condition-text: #c7d2fe;
+  --lc-flow-end-fill: #2a1a1e;
+  --lc-flow-end-stroke: #f87171;
+  --lc-flow-end-text: #fecaca;
+  --lc-flow-grid: #2c3542;
+  --lc-flow-edge: #5b6b80;
+  --lc-flow-anchor-fill: #10141b;
+}
+
+/* ---------- 浅色主题语义令牌（与深色共用同一组 --lc-* 名称，实体哑光、crisp 1px 描边） ---------- */
+html:not(.dark) {
+  color-scheme: light;
+  --desktop-bg: #eef1f5;
+  --desktop-surface: #ffffff;
+  --desktop-surface-raised: #f8fafc;
+  --desktop-border: #cbd5e1;
+  --desktop-border-strong: #94a3b8;
+  --desktop-brand: #22d3ee;
+  --desktop-signal: #f5a524;
+  --desktop-text: #0f172a;
+  --desktop-muted: #64748b;
+
+  --lc-bg: var(--desktop-bg);
+  --lc-surface: var(--desktop-surface);
+  --lc-surface-raised: var(--desktop-surface-raised);
+  --lc-surface-sunken: #e9eef4;
+  --lc-surface-bar: #f1f5f9;
+  --lc-border: var(--desktop-border);
+  --lc-border-strong: var(--desktop-border-strong);
+  --lc-text: var(--desktop-text);
+  --lc-text-2: #1e293b;
+  --lc-text-3: #475569;
+  --lc-text-muted: var(--desktop-muted);
+  --lc-text-faint: #7c8798;
+  --lc-text-strong: #0b1220;
+  --lc-ink: #0b0e14;
+  --lc-ink-muted: rgba(11, 14, 20, 0.5);
+  --lc-brand: var(--desktop-brand);
+  --lc-signal: var(--desktop-signal);
+  --lc-signal-rgb: 245, 165, 36;
+  --lc-signal-soft: rgba(245, 165, 36, 0.18);
+  --lc-signal-ring: rgba(245, 165, 36, 0.28);
+  --lc-success: #059669;
+  --lc-warning: #f5a524;
+  --lc-danger: #dc2626;
+  --lc-danger-strong: #b91c1c;
+  --lc-danger-fill: #ef4444;
+  --lc-on-danger: #ffffff;
+  --lc-info: #64748b;
+  --lc-danger-bg: #fef2f2;
+  --lc-danger-border: #fecaca;
+  --lc-danger-text: #b91c1c;
+  --lc-success-soft: rgba(5, 150, 105, 0.12);
+  --lc-success-border: rgba(5, 150, 105, 0.35);
+  --lc-success-text: #047857;
+  --lc-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --lc-shadow-pop: 0 18px 44px rgba(15, 23, 42, 0.18);
+  --lc-shadow-window: 0 24px 60px rgba(15, 23, 42, 0.22);
+  --lc-shadow-sub: 0 14px 34px rgba(15, 23, 42, 0.16);
+  --lc-shadow-brand: 0 4px 12px rgba(8, 145, 178, 0.25);
+  --lc-shadow-avatar: inset 0 -2px 0 rgba(15, 23, 42, 0.16), 0 4px 10px rgba(15, 23, 42, 0.2);
+  --lc-hover-overlay: rgba(15, 23, 42, 0.06);
+  --lc-contour: #cbd5e1;
+  --lc-loading-mask: rgba(241, 245, 249, 0.72);
+  --lc-table-fixed-left: inset 10px 0 10px -10px rgba(15, 23, 42, 0.12);
+  --lc-table-fixed-right: inset -10px 0 10px -10px rgba(15, 23, 42, 0.12);
+  --lc-autofill-bg: var(--lc-surface);
+  --lc-autofill-text: var(--lc-text);
+  --lc-autofill-caret: var(--lc-text);
+  --lc-on-brand: #0f172a;
+  --lc-violet: #8b5cf6;
+  --lc-orange: #ea580c;
+  --lc-indigo: #4f46e5;
+  --lc-avatar-text: #ffffff;
+  --lc-avatar-1: #b45309;
+  --lc-avatar-2: #0f766e;
+  --lc-avatar-3: #1d4ed8;
+  --lc-avatar-4: #7c3aed;
+  --lc-avatar-5: #be123c;
+  --lc-avatar-6: #4d7c0f;
+  --lc-avatar-7: #0369a1;
+  --lc-avatar-8: #a21caf;
+  --lc-chart-1: #d97706;
+  --lc-chart-2: #059669;
+  --lc-chart-3: #7c3aed;
+  --lc-chart-4: #dc2626;
+  --lc-chart-5: #ea580c;
+  --lc-chart-6: #4f46e5;
+  --lc-chart-7: #ca8a04;
+  --lc-chart-8: #c026d3;
+  --lc-chart-text: #475569;
+  --lc-chart-text-strong: #1e293b;
+  --lc-chart-grid: #e2e8f0;
+  --lc-chart-axis: #cbd5e1;
+  --lc-chart-tooltip-bg: #ffffff;
+  --lc-chart-tooltip-border: #cbd5e1;
+  --lc-chart-tooltip-text: #0f172a;
+  --lc-flow-start-fill: #ecfdf5;
+  --lc-flow-start-stroke: #059669;
+  --lc-flow-start-text: #047857;
+  --lc-flow-approval-fill: #fffbeb;
+  --lc-flow-approval-stroke: #d97706;
+  --lc-flow-approval-text: #b45309;
+  --lc-flow-cc-fill: #f5f3ff;
+  --lc-flow-cc-stroke: #7c3aed;
+  --lc-flow-cc-text: #6d28d9;
+  --lc-flow-condition-fill: #eef2ff;
+  --lc-flow-condition-stroke: #4f46e5;
+  --lc-flow-condition-text: #3730a3;
+  --lc-flow-end-fill: #fef2f2;
+  --lc-flow-end-stroke: #dc2626;
+  --lc-flow-end-text: #b91c1c;
+  --lc-flow-grid: #cbd5e1;
+  --lc-flow-edge: #64748b;
+  --lc-flow-anchor-fill: #ffffff;
 }
 
 .desktop-shell {
@@ -90,6 +262,10 @@
   width: 100%;
   height: 100%;
   opacity: 0.6;
+}
+
+.wallpaper-contour g {
+  stroke: var(--lc-contour);
 }
 
 .wallpaper-hatch {
@@ -178,10 +354,10 @@
   width: fit-content;
   padding: 12px 16px;
   border-radius: 10px;
-  color: #fecaca;
+  color: var(--lc-danger-text);
   font-size: 13px;
-  background: #2a1a1e;
-  border: 1px solid #7f1d1d;
+  background: var(--lc-danger-bg);
+  border: 1px solid var(--lc-danger-border);
 }
 
 .desktop-error p {
@@ -231,20 +407,20 @@
   border-radius: 11px;
   font-size: 25px;
   line-height: 1;
-  color: #0b0e14;
+  color: var(--lc-ink);
 }
 
 /* 图标磁贴配色（青/蓝系仅留给品牌填充） */
 .desktop-icon-glyph.tile-0 {
-  background: #f5a524;
+  background: var(--lc-signal);
 }
 
 .desktop-icon-glyph.tile-1 {
-  background: #34d399;
+  background: var(--lc-success);
 }
 
 .desktop-icon-glyph.tile-2 {
-  background: #f87171;
+  background: var(--lc-danger);
 }
 
 .desktop-icon-glyph.tile-3 {
@@ -252,11 +428,11 @@
 }
 
 .desktop-icon-glyph.tile-4 {
-  background: #fb923c;
+  background: var(--lc-orange);
 }
 
 .desktop-icon-glyph.tile-5 {
-  background: #818cf8;
+  background: var(--lc-indigo);
 }
 
 .desktop-icon-label {
@@ -372,7 +548,7 @@
   color: var(--lc-text);
   background: var(--lc-bg);
   border: 1px solid var(--desktop-border);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--lc-shadow-window);
 }
 
 .app-window.is-maximized {
@@ -440,14 +616,14 @@
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: #9fb0c8;
+  color: var(--lc-text-3);
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
 }
 
 .app-window-action:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--lc-hover-overlay);
 }
 
 .app-window-action-icon {
@@ -458,8 +634,8 @@
 }
 
 .app-window-action.is-close:hover {
-  background: #ef4444;
-  color: #fff;
+  background: var(--lc-danger-fill);
+  color: var(--lc-on-danger);
 }
 
 .app-window-body {
@@ -609,7 +785,7 @@
   gap: 14px;
   height: var(--taskbar-height);
   padding: 0 14px;
-  background: #161b24;
+  background: var(--lc-surface-bar);
   border-top: 1px solid var(--desktop-border);
 }
 
@@ -622,11 +798,11 @@
   height: 30px;
   border-radius: 9px;
   background: var(--desktop-brand);
-  color: #0b0e14;
+  color: var(--lc-ink);
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.5px;
-  box-shadow: 0 4px 12px rgba(34, 211, 238, 0.3);
+  box-shadow: var(--lc-shadow-brand);
 }
 
 .taskbar-search {
@@ -639,7 +815,7 @@
   height: 36px;
   padding: 0 12px;
   border-radius: 10px;
-  background: #0f131a;
+  background: var(--lc-surface-sunken);
   border: 1px solid var(--desktop-border);
   transition:
     border-color 0.14s ease,
@@ -668,7 +844,7 @@
 }
 
 .taskbar-search-input::placeholder {
-  color: #6b7686;
+  color: var(--lc-text-faint);
 }
 
 .taskbar-search-kbd {
@@ -724,7 +900,7 @@
   border: 1px solid var(--desktop-border);
   border-radius: 9px;
   background: var(--desktop-surface);
-  color: #cdd6e2;
+  color: var(--lc-text-2);
   font: inherit;
   font-size: 12.5px;
   white-space: nowrap;
@@ -738,13 +914,13 @@
 .task-item:hover {
   background: var(--desktop-surface-raised);
   border-color: var(--desktop-border-strong);
-  color: #fff;
+  color: var(--lc-text-strong);
 }
 
 .task-item.is-active {
   background: var(--desktop-surface-raised);
   border-color: var(--desktop-border-strong);
-  color: #fff;
+  color: var(--lc-text-strong);
 }
 
 /* 活动窗口：居中短琥珀指示条（替代整圈青色描边） */
@@ -809,8 +985,8 @@
 }
 
 .task-item-close:hover {
-  background: #7f1d1d;
-  color: #fff;
+  background: var(--lc-danger-strong);
+  color: var(--lc-on-danger);
 }
 
 .taskbar-user {
@@ -853,14 +1029,14 @@
   height: 28px;
   border-radius: 8px;
   background: var(--desktop-brand);
-  color: #0b0e14;
+  color: var(--lc-ink);
   font-size: 12px;
   font-weight: 800;
 }
 
 .taskbar-username {
   font-size: 12px;
-  color: #cdd6e2;
+  color: var(--lc-text-2);
   white-space: nowrap;
 }
 
@@ -874,7 +1050,7 @@
   border: 1px solid var(--desktop-border);
   border-radius: 8px;
   background: var(--desktop-surface);
-  color: #cdd6e2;
+  color: var(--lc-text-2);
   font-size: 12px;
   cursor: pointer;
   transition:
@@ -884,9 +1060,9 @@
 }
 
 .taskbar-logout:hover {
-  background: #7f1d1d;
-  border-color: #f87171;
-  color: #fff;
+  background: var(--lc-danger-strong);
+  border-color: var(--lc-danger);
+  color: var(--lc-on-danger);
 }
 
 .taskbar-logout-icon {
@@ -911,7 +1087,7 @@
   border-radius: 12px;
   background: var(--desktop-surface);
   border: 1px solid var(--desktop-border);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--lc-shadow-window);
   overflow: hidden;
 }
 
@@ -929,7 +1105,7 @@
 .search-count {
   padding: 1px 8px;
   border-radius: 999px;
-  background: #0f131a;
+  background: var(--lc-surface-sunken);
   color: var(--desktop-signal);
   font-weight: 700;
 }
@@ -993,7 +1169,7 @@
   width: 30px;
   height: 30px;
   border-radius: 8px;
-  background: #0f131a;
+  background: var(--lc-surface-sunken);
   font-size: 16px;
 }
 
@@ -1010,7 +1186,7 @@
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 10.5px;
-  color: #0b0e14;
+  color: var(--lc-ink);
   background: var(--desktop-signal);
   font-weight: 700;
 }
@@ -1018,7 +1194,7 @@
 .search-foot {
   padding: 8px 10px 4px;
   font-size: 10.5px;
-  color: #6b7686;
+  color: var(--lc-text-faint);
   border-top: 1px solid var(--desktop-border);
 }
 
@@ -1034,7 +1210,7 @@
   font-size: 13px;
   background: var(--desktop-surface);
   border: 1px solid var(--desktop-border);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--lc-shadow-pop);
   user-select: none;
 }
 
@@ -1052,7 +1228,7 @@
 
 .ctx-item:hover,
 .ctx-item.is-open {
-  background: rgba(245, 165, 36, 0.14);
+  background: var(--lc-signal-soft);
 }
 
 .ctx-item.is-disabled {
@@ -1098,7 +1274,7 @@
   border-radius: 12px;
   background: var(--desktop-surface);
   border: 1px solid var(--desktop-border);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--lc-shadow-sub);
   z-index: 1;
 }
 

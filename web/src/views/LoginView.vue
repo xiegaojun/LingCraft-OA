@@ -45,7 +45,7 @@ async function handleSubmit(): Promise<void> {
   <div class="login-page">
     <section class="login-brand">
       <svg class="login-contour" viewBox="0 0 800 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-        <g fill="none" stroke="#2a3342" stroke-width="1.3">
+        <g fill="none" stroke-width="1.3">
           <path d="M-40 640 C 200 560 380 720 640 620 S 900 540 900 660" />
           <path d="M-40 700 C 200 620 380 780 640 680 S 900 600 900 720" />
           <path d="M-40 760 C 200 680 380 840 640 740 S 900 660 900 780" />

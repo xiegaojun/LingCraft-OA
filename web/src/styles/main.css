@@ -27,6 +27,7 @@ body,
 .login-page {
   display: flex;
   min-height: 100%;
+  background: var(--lc-bg);
 }
 
 .login-brand {
@@ -47,6 +48,10 @@ body,
   width: 100%;
   height: 100%;
   opacity: 0.7;
+}
+
+.login-contour g {
+  stroke: var(--lc-contour);
 }
 
 .login-brand-inner {
@@ -129,7 +134,7 @@ body,
   overflow: hidden;
   background: var(--lc-surface);
   border: 1px solid var(--lc-border);
-  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--lc-shadow-window);
 }
 
 .login-mock-bar {
@@ -189,6 +194,17 @@ body,
 }
 
 .login-panel {
+  /* 登录页右栏固定浅色面板：局部覆盖 Element Plus 变量，深色主题下输入框仍保持浅色高对比 */
+  --el-text-color-primary: var(--lc-panel-ink);
+  --el-text-color-regular: var(--lc-panel-text);
+  --el-text-color-secondary: var(--lc-panel-label);
+  --el-text-color-placeholder: var(--lc-panel-border-hover);
+  --el-text-color-disabled: var(--lc-panel-border);
+  --el-fill-color-blank: var(--lc-panel-surface);
+  --el-bg-color: var(--lc-panel-surface);
+  --el-bg-color-overlay: var(--lc-panel-surface);
+  --el-border-color: var(--lc-panel-border);
+  --el-border-color-light: var(--lc-panel-border);
   flex: 1;
   display: flex;
   align-items: center;
@@ -219,7 +235,7 @@ body,
   margin-bottom: 16px;
 }
 
-.login-panel .el-form-item__label {
+.login-page .login-panel .el-form-item__label {
   font-weight: 700;
   color: var(--lc-panel-label);
 }

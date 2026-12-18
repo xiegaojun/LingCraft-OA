@@ -87,7 +87,7 @@ async function handleLogout(): Promise<void> {
   >
     <div class="desktop-wallpaper" aria-hidden="true">
       <svg class="wallpaper-contour" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
-        <g fill="none" stroke="#2a3342" stroke-width="1.2">
+        <g fill="none" stroke-width="1.2">
           <path d="M-40 620 C 240 540 420 700 720 600 S 1240 520 1500 640" />
           <path d="M-40 680 C 240 600 420 760 720 660 S 1240 580 1500 700" />
           <path d="M-40 740 C 240 660 420 820 720 720 S 1240 640 1500 760" />
