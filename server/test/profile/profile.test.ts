@@ -150,6 +150,9 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
       email: 'alice@example.com',
       deptId,
       deptName: '研发部',
+      deptIds: [deptId],
+      primaryDeptId: deptId,
+      deptNames: ['研发部'],
       isSuperAdmin: false,
       avatarUrl: null,
     });
@@ -219,6 +222,9 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
       email: 'alice.new@example.com',
       deptId,
       deptName: '研发部',
+      deptIds: [deptId],
+      primaryDeptId: deptId,
+      deptNames: ['研发部'],
       isSuperAdmin: false,
       avatarUrl: null,
     });
@@ -338,6 +344,9 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
       email: 'alice2@example.com',
       deptId,
       deptName: '研发部',
+      deptIds: [deptId],
+      primaryDeptId: deptId,
+      deptNames: ['研发部'],
       isSuperAdmin: false,
       avatarUrl: null,
     });

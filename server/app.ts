@@ -7,6 +7,7 @@ import {
   SysUser,
 } from './app/module/auth/model/SysUser.ts';
 import { DEFAULT_DEPT_NAME, SysDept } from './app/module/dept/model/SysDept.ts';
+import { SysUserDept } from './app/module/dept/model/SysUserDept.ts';
 import { BUILTIN_MENUS, SysMenu } from './app/module/menu/model/SysMenu.ts';
 import { BUILTIN_BUTTONS, MENU_DEFAULT_BUTTON_ACTIONS, SysButton } from './app/module/button/model/SysButton.ts';
 import { SysMenuButton } from './app/module/button/model/SysMenuButton.ts';
@@ -42,6 +43,7 @@ export default class AppBootHook implements ILifecycleBoot {
 
     await this.seedAdminUser();
     await this.seedDefaultDept();
+    await this.migrateLegacyUserDepts();
     await this.seedBuiltinMenus();
     await this.seedBuiltinButtons();
     await this.seedLegacyMenuButtonConfigs();
@@ -71,6 +73,8 @@ export default class AppBootHook implements ILifecycleBoot {
     const additions: string[] = [];
     if (!existing.has('dept_id')) additions.push('ADD COLUMN `dept_id` BIGINT NULL');
     if (!existing.has('phone')) additions.push('ADD COLUMN `phone` VARCHAR(32) NULL');
+    if (!existing.has('id_card')) additions.push('ADD COLUMN `id_card` VARCHAR(18) NULL');
+    if (!existing.has('last_seen_at')) additions.push('ADD COLUMN `last_seen_at` DATETIME NULL');
     if (!existing.has('email')) additions.push('ADD COLUMN `email` VARCHAR(128) NULL');
     if (!existing.has('avatar_file_id')) additions.push('ADD COLUMN `avatar_file_id` BIGINT NULL');
     if (additions.length > 0) {
@@ -300,6 +304,42 @@ export default class AppBootHook implements ILifecycleBoot {
       if (target) {
         await SysUser.update({ id: admin.id }, { deptId: Number(target.id) });
       }
+    }
+    // 确保内置 admin 的 sys_user_dept 关系与默认部门保持一致（空库首次启动时 admin 关系尚未存在）
+    if (admin) {
+      const adminLinks = await SysUserDept.find({ userId: Number(admin.id) });
+      if (adminLinks.length === 0) {
+        const fresh = await SysUser.findOne({ id: Number(admin.id) });
+        if (fresh && fresh.deptId !== null && fresh.deptId !== undefined) {
+          await SysUserDept.create({ userId: Number(fresh.id), deptId: Number(fresh.deptId), isPrimary: true });
+        }
+      }
+    }
+  }
+
+  /**
+   * 幂等迁移旧数据 sys_user.dept_id → 用户-部门关系（sys_user_dept，作为主部门）：
+   * 对尚未有任何部门关系记录且 dept_id 非空的用户插入一行 is_primary = 1；重复启动不重复插入。
+   * 必须在 realm.sync 建表与 seedDefaultDept 之后执行（保证 admin 的默认部门也被迁移）。
+   */
+  private async migrateLegacyUserDepts(): Promise<void> {
+    const users = await SysUser.find();
+    const links = await SysUserDept.find();
+    const migrated = new Set<number>();
+    for (const link of links) {
+      migrated.add(Number(link.userId));
+    }
+    let count = 0;
+    for (const user of users) {
+      const userId = Number(user.id);
+      if (migrated.has(userId) || user.deptId === null || user.deptId === undefined) {
+        continue;
+      }
+      await SysUserDept.create({ userId, deptId: Number(user.deptId), isPrimary: true });
+      count += 1;
+    }
+    if (count > 0) {
+      this.app.logger.info('[bootstrap] migrated %d legacy user department relation(s)', count);
     }
   }
 

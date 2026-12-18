@@ -7,6 +7,7 @@ import { requireObject } from '../../../lib/validation.ts';
 import { BCRYPT_ROUNDS, isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import { FileService, type UploadFileInput } from '../../file/service/FileService.ts';
+import { SysUserDept } from '../../dept/model/SysUserDept.ts';
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -22,8 +23,16 @@ export interface ProfileInfo {
   name: string;
   phone: string | null;
   email: string | null;
+  /** 主部门 id（兼容旧字段，无主部门时为 null） */
   deptId: number | null;
+  /** 主部门名称（兼容旧字段） */
   deptName: string | null;
+  /** 所属部门 id 集合（主部门在前，其余按 id 升序） */
+  deptIds: number[];
+  /** 主部门 id（至多一个，可为 null） */
+  primaryDeptId: number | null;
+  /** 所属部门名称集合（与 deptIds 一一对应、顺序一致） */
+  deptNames: string[];
   isSuperAdmin: boolean;
   /** 头像免登录直链（/files/<uuid>）；未设置头像时为 null */
   avatarUrl: string | null;
@@ -61,6 +70,9 @@ export class ProfileService {
 
   @Inject()
   private readonly SysDept: typeof SysDept;
+
+  @Inject()
+  private readonly SysUserDept: typeof SysUserDept;
 
   @Inject()
   private readonly fileService: FileService;
@@ -162,16 +174,41 @@ export class ProfileService {
   }
 
   private async toProfileInfo(user: SysUser): Promise<ProfileInfo> {
-    const deptId = user.deptId === null || user.deptId === undefined ? null : Number(user.deptId);
-    const dept = deptId === null ? null : await this.SysDept.findOne({ id: deptId });
+    const userId = Number(user.id);
+    const depts = await this.SysDept.find();
+    const deptNames = new Map(depts.map((dept) => [Number(dept.id), dept.name]));
+    const links = (await this.SysUserDept.find({ userId })).filter((link) => deptNames.has(Number(link.deptId)));
+    let deptIds: number[];
+    let primaryDeptId: number | null;
+    if (links.length > 0) {
+      primaryDeptId = links.find((link) => Boolean(link.isPrimary))?.deptId
+        ? Number(links.find((link) => Boolean(link.isPrimary))!.deptId)
+        : null;
+      const others = [...new Set(links.map((link) => Number(link.deptId)))]
+        .filter((deptId) => deptId !== primaryDeptId)
+        .sort((a, b) => a - b);
+      deptIds = primaryDeptId === null ? others : [primaryDeptId, ...others];
+    } else {
+      const legacy = user.deptId === null || user.deptId === undefined ? null : Number(user.deptId);
+      if (legacy !== null && deptNames.has(legacy)) {
+        deptIds = [legacy];
+        primaryDeptId = legacy;
+      } else {
+        deptIds = [];
+        primaryDeptId = null;
+      }
+    }
     return {
-      id: Number(user.id),
+      id: userId,
       username: user.username,
       name: user.name,
       phone: user.phone ?? null,
       email: user.email ?? null,
-      deptId,
-      deptName: dept ? dept.name : null,
+      deptId: primaryDeptId,
+      deptName: primaryDeptId === null ? null : (deptNames.get(primaryDeptId) ?? null),
+      deptIds,
+      primaryDeptId,
+      deptNames: deptIds.map((deptId) => deptNames.get(deptId)!),
       isSuperAdmin: isSuperAdmin(user),
       avatarUrl: await this.fileService.getAvatarUrl(user),
     };
