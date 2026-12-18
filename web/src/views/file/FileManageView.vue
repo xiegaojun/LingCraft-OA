@@ -301,10 +301,7 @@ const folderMoveSaving = ref(false);
 const folderMoveOptions = computed(() => {
   const moving = selectedFolder.value;
   const blocked = moving ? collectSubtreeIds(moving) : new Set<number>();
-  return [
-    { id: 0, label: '根目录（顶级）' },
-    ...userFolderOptions.value.filter((option) => !blocked.has(option.id)),
-  ];
+  return [{ id: 0, label: '根目录（顶级）' }, ...userFolderOptions.value.filter((option) => !blocked.has(option.id))];
 });
 
 function openMoveFolder(): void {
@@ -661,16 +658,34 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
                   <el-button size="small" link type="primary" data-testid="file-copy-btn" @click="handleCopy(row)">
                     复制访问地址
                   </el-button>
-                  <el-button size="small" link type="primary" data-testid="file-download-btn" @click="handleDownload(row)">
+                  <el-button
+                    size="small"
+                    link
+                    type="primary"
+                    data-testid="file-download-btn"
+                    @click="handleDownload(row)"
+                  >
                     下载
                   </el-button>
-                  <el-button size="small" link type="primary" data-testid="file-rename-btn" @click="openRenameFile(row)">
+                  <el-button
+                    size="small"
+                    link
+                    type="primary"
+                    data-testid="file-rename-btn"
+                    @click="openRenameFile(row)"
+                  >
                     重命名
                   </el-button>
                   <el-button size="small" link type="primary" data-testid="file-move-btn" @click="openMoveFile(row)">
                     移动
                   </el-button>
-                  <el-button size="small" link type="danger" data-testid="file-delete-btn" @click="handleDeleteFile(row)">
+                  <el-button
+                    size="small"
+                    link
+                    type="danger"
+                    data-testid="file-delete-btn"
+                    @click="handleDeleteFile(row)"
+                  >
                     删除
                   </el-button>
                 </div>
@@ -713,7 +728,13 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
       />
       <template #footer>
         <el-button size="small" data-testid="file-folder-cancel" @click="folderDialogVisible = false">取消</el-button>
-        <el-button size="small" type="primary" :loading="folderSaving" data-testid="file-folder-submit" @click="submitFolderDialog">
+        <el-button
+          size="small"
+          type="primary"
+          :loading="folderSaving"
+          data-testid="file-folder-submit"
+          @click="submitFolderDialog"
+        >
           保存
         </el-button>
       </template>
@@ -733,7 +754,9 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
         <el-option v-for="option in folderMoveOptions" :key="option.id" :label="option.label" :value="option.id" />
       </el-select>
       <template #footer>
-        <el-button size="small" data-testid="file-folder-move-cancel" @click="folderMoveVisible = false">取消</el-button>
+        <el-button size="small" data-testid="file-folder-move-cancel" @click="folderMoveVisible = false"
+          >取消</el-button
+        >
         <el-button
           size="small"
           type="primary"
@@ -758,7 +781,13 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
       />
       <template #footer>
         <el-button size="small" data-testid="file-rename-cancel" @click="fileRenameVisible = false">取消</el-button>
-        <el-button size="small" type="primary" :loading="fileRenameSaving" data-testid="file-rename-submit" @click="submitRenameFile">
+        <el-button
+          size="small"
+          type="primary"
+          :loading="fileRenameSaving"
+          data-testid="file-rename-submit"
+          @click="submitRenameFile"
+        >
           保存
         </el-button>
       </template>
@@ -778,7 +807,13 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
       <p v-if="userFolderOptions.length === 0" class="file-dialog-hint">暂无可用的用户文件夹，请先新建文件夹。</p>
       <template #footer>
         <el-button size="small" data-testid="file-move-cancel" @click="fileMoveVisible = false">取消</el-button>
-        <el-button size="small" type="primary" :loading="fileMoveSaving" data-testid="file-move-submit" @click="submitMoveFile">
+        <el-button
+          size="small"
+          type="primary"
+          :loading="fileMoveSaving"
+          data-testid="file-move-submit"
+          @click="submitMoveFile"
+        >
           确定
         </el-button>
       </template>

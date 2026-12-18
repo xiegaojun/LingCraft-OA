@@ -117,11 +117,8 @@ describe('文件域：上传、日期归档、本地磁盘存储与 UUID 直链�
     }
     expect(files[0].folderId).toBe(files[1].folderId);
     expect(files[0].folderId).not.toBe(
-      (
-        await uploadRequest(adminToken)
-          .field('source', 'system')
-          .attach('files', Buffer.from('sys'), 'sys.txt')
-      ).body.data[0].folderId,
+      (await uploadRequest(adminToken).field('source', 'system').attach('files', Buffer.from('sys'), 'sys.txt')).body
+        .data[0].folderId,
     );
   });
 

@@ -148,10 +148,7 @@ test.describe('个人中心（Seam B 冒烟）', () => {
     await expect(reopened.getByTestId('profile-dept')).toHaveText('研发部');
   });
 
-  test('个人中心头像：上传/更换/恢复默认头像并同步任务栏（JPG/PNG/WebP ≤2MB，刷新保持）', async ({
-    page,
-    request,
-  }) => {
+  test('个人中心头像：上传/更换/恢复默认头像并同步任务栏（JPG/PNG/WebP ≤2MB，刷新保持）', async ({ page, request }) => {
     const PNG_RED = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
       'base64',

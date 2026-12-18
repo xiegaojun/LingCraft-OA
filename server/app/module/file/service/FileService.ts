@@ -9,12 +9,7 @@ import { requireObject } from '../../../lib/validation.ts';
 import type { SysUser } from '../../auth/model/SysUser.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import { SysFile, type FileSource } from '../model/SysFile.ts';
-import {
-  BUSINESS_ROOT_FOLDER,
-  SYSTEM_ROOT_FOLDER,
-  SysFileFolder,
-  type FolderKind,
-} from '../model/SysFileFolder.ts';
+import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder, type FolderKind } from '../model/SysFileFolder.ts';
 
 /** 文件列表项 / 上传结果（不含物理路径） */
 export interface FileItem {
@@ -579,21 +574,13 @@ export class FileService {
     let uploaderName: string | null = null;
     if (uploaderId !== null) {
       // 原始参数化 SQL 读取上传人姓名，避免文件模块依赖 auth 模块（tegg 模块循环依赖）
-      const userResult = await rawQuery(
-        this.SysFile,
-        'SELECT `name` FROM `sys_user` WHERE `id` = ? LIMIT 1',
-        [uploaderId],
-      );
+      const userResult = await rawQuery(this.SysFile, 'SELECT `name` FROM `sys_user` WHERE `id` = ? LIMIT 1', [
+        uploaderId,
+      ]);
       const rawName = userResult.rows?.[0]?.name;
       uploaderName = rawName === null || rawName === undefined ? null : String(rawName);
     }
-    return this.toFileItem(
-      file,
-      folder?.name ?? '',
-      buildFolderPath(folderId, foldersById),
-      uploaderId,
-      uploaderName,
-    );
+    return this.toFileItem(file, folder?.name ?? '', buildFolderPath(folderId, foldersById), uploaderId, uploaderName);
   }
 
   private async rollbackUpload(created: SysFile[], storedPaths: string[]): Promise<void> {
@@ -697,8 +684,7 @@ export class FileService {
       const parentId = Number(current.id);
       const existingChild: SysFileFolder | null = await this.SysFileFolder.findOne({ name: segment, parentId });
       const child: SysFileFolder =
-        existingChild ??
-        (await this.SysFileFolder.create({ name: segment, parentId, kind, sort: 10 }));
+        existingChild ?? (await this.SysFileFolder.create({ name: segment, parentId, kind, sort: 10 }));
       current = child;
     }
     return current;

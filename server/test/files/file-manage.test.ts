@@ -1,12 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
-import {
-  closeTestApp,
-  createTestApp,
-  executeSql,
-  resetRbacFixtures,
-} from '../helpers/database.ts';
+import { closeTestApp, createTestApp, executeSql, resetRbacFixtures } from '../helpers/database.ts';
 
 interface FileItemBody {
   id: number;
@@ -140,7 +135,10 @@ describe('文件管理：权限、文件夹树/CRUD/只读归档、文件列表/
     return res.body.data as FolderTreeNodeBody[];
   }
 
-  function findNode(nodes: FolderTreeNodeBody[], predicate: (node: FolderTreeNodeBody) => boolean): FolderTreeNodeBody | null {
+  function findNode(
+    nodes: FolderTreeNodeBody[],
+    predicate: (node: FolderTreeNodeBody) => boolean,
+  ): FolderTreeNodeBody | null {
     for (const node of nodes) {
       if (predicate(node)) return node;
       const found = findNode(node.children, predicate);
@@ -190,7 +188,8 @@ describe('文件管理：权限、文件夹树/CRUD/只读归档、文件列表/
       () => withAuth(app.httpRequest().get('/api/files'), aliceToken),
       () => withAuth(app.httpRequest().post('/api/files/folders'), aliceToken).send({ name: '无权新建' }),
       () => withAuth(app.httpRequest().put(`/api/files/folders/${folderId}`), aliceToken).send({ name: '改名' }),
-      () => withAuth(app.httpRequest().post(`/api/files/folders/${folderId}/move`), aliceToken).send({ parentId: null }),
+      () =>
+        withAuth(app.httpRequest().post(`/api/files/folders/${folderId}/move`), aliceToken).send({ parentId: null }),
       () => withAuth(app.httpRequest().delete(`/api/files/folders/${folderId}`), aliceToken),
       () => withAuth(app.httpRequest().put(`/api/files/${systemFile.id}`), aliceToken).send({ name: '改名.txt' }),
       () => withAuth(app.httpRequest().post(`/api/files/${systemFile.id}/move`), aliceToken).send({ folderId }),
@@ -275,7 +274,9 @@ describe('文件管理：权限、文件夹树/CRUD/只读归档、文件列表/
     expect(createChild.status).toBe(400);
     expect(createChild.body.message).toContain('只读');
 
-    const renameRoot = await withAuth(app.httpRequest().put(`/api/files/folders/${systemRoot.id}`)).send({ name: '改名' });
+    const renameRoot = await withAuth(app.httpRequest().put(`/api/files/folders/${systemRoot.id}`)).send({
+      name: '改名',
+    });
     expect(renameRoot.status).toBe(400);
     expect(renameRoot.body.message).toContain('只读');
 
@@ -501,7 +502,12 @@ describe('文件管理：权限、文件夹树/CRUD/只读归档、文件列表/
       folderId: folderB.id,
     });
     expect(moveRes.status).toBe(200);
-    expect(moveRes.body.data).toMatchObject({ id: file.id, folderId: folderB.id, folderName: '夹乙', folderPath: ['夹乙'] });
+    expect(moveRes.body.data).toMatchObject({
+      id: file.id,
+      folderId: folderB.id,
+      folderName: '夹乙',
+      folderPath: ['夹乙'],
+    });
 
     const listA = await listFiles({ folderId: folderA.id });
     expect(listA.body.data.total).toBe(0);

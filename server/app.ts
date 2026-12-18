@@ -8,11 +8,7 @@ import {
 } from './app/module/auth/model/SysUser.ts';
 import { DEFAULT_DEPT_NAME, SysDept } from './app/module/dept/model/SysDept.ts';
 import { BUILTIN_MENUS, SysMenu } from './app/module/menu/model/SysMenu.ts';
-import {
-  BUSINESS_ROOT_FOLDER,
-  SYSTEM_ROOT_FOLDER,
-  SysFileFolder,
-} from './app/module/file/model/SysFileFolder.ts';
+import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/module/file/model/SysFileFolder.ts';
 
 /**
  * 应用启动钩子：

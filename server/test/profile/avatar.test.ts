@@ -91,10 +91,14 @@ describe('个人中心头像：上传/更换/恢复默认、系统归档、直�
     return { token: login.token, userId: userRes.body.data.id as number };
   }
 
-  function uploadAvatar(token: string, content: Buffer, filename: string, contentType: string, fields?: Record<string, string>) {
-    let req = app.httpRequest()
-      .post('/api/profile/avatar')
-      .set('Authorization', `Bearer ${token}`);
+  function uploadAvatar(
+    token: string,
+    content: Buffer,
+    filename: string,
+    contentType: string,
+    fields?: Record<string, string>,
+  ) {
+    let req = app.httpRequest().post('/api/profile/avatar').set('Authorization', `Bearer ${token}`);
     for (const [key, value] of Object.entries(fields ?? {})) {
       req = req.field(key, value);
     }
@@ -114,7 +118,8 @@ describe('个人中心头像：上传/更换/恢复默认、系统归档、直�
   }
 
   test('未登录上传或恢复默认头像返回 401', async () => {
-    const upload = await app.httpRequest()
+    const upload = await app
+      .httpRequest()
       .post('/api/profile/avatar')
       .attach('file', Buffer.from('x'), { filename: 'a.png', contentType: 'image/png' });
     expect(upload.status).toBe(401);
@@ -130,7 +135,12 @@ describe('个人中心头像：上传/更换/恢复默认、系统归档、直�
     expect(res.status).toBe(200);
     expect(res.body.code).toBe(0);
     const profile = res.body.data as ProfileBody;
-    expect(profile).toMatchObject({ id: bob.userId, username: 'bob', name: '鲍勃', avatarUrl: expect.stringMatching(AVATAR_URL_PATTERN) });
+    expect(profile).toMatchObject({
+      id: bob.userId,
+      username: 'bob',
+      name: '鲍勃',
+      avatarUrl: expect.stringMatching(AVATAR_URL_PATTERN),
+    });
     const avatarUrl = profile.avatarUrl!;
 
     // 免登录直链可访问（头像由 <img> 直接加载）
@@ -163,13 +173,13 @@ describe('个人中心头像：上传/更换/恢复默认、系统归档、直�
 
   test('更换头像使旧直链失效；恢复默认头像清除引用并使当前直链失效（幂等）', async () => {
     const bob = await seedBob();
-    const first = (await uploadAvatar(bob.token, Buffer.from('first'), 'first.png', 'image/png')).body.data as ProfileBody;
+    const first = (await uploadAvatar(bob.token, Buffer.from('first'), 'first.png', 'image/png')).body
+      .data as ProfileBody;
     const firstUrl = first.avatarUrl!;
     expect(firstUrl).toMatch(AVATAR_URL_PATTERN);
 
-    const second = (
-      await uploadAvatar(bob.token, Buffer.from('second'), 'second.webp', 'image/webp')
-    ).body.data as ProfileBody;
+    const second = (await uploadAvatar(bob.token, Buffer.from('second'), 'second.webp', 'image/webp')).body
+      .data as ProfileBody;
     const secondUrl = second.avatarUrl!;
     expect(secondUrl).toMatch(AVATAR_URL_PATTERN);
     expect(secondUrl).not.toBe(firstUrl);

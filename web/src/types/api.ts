@@ -766,7 +766,6 @@ export interface UserSettingsPayload {
   todoWidgetEnabled?: boolean;
 }
 
-
 /** 文件来源：system（头像/菜单图标等系统上传）/ business（业务表单上传）/ file（文件管理内上传） */
 export type FileSource = 'system' | 'business' | 'file';
 

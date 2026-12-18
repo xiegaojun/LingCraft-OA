@@ -1,12 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import {
-  adminToken,
-  apiGetList,
-  cleanupFileData,
-  loginAsAdmin,
-  openWindowByIcon,
-  pickSelectOption,
-} from '../helpers';
+import { adminToken, apiGetList, cleanupFileData, loginAsAdmin, openWindowByIcon, pickSelectOption } from '../helpers';
 
 /** 用例后清理文件测试数据（软删全部文件并删除全部用户文件夹，归档根保留） */
 test.afterEach(async ({ request }) => {
@@ -146,12 +139,16 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(win.getByTestId('file-breadcrumb')).toContainText('子夹');
 
     // 子夹中上传文件，并记录其免登录直链
-    await win.getByTestId('file-upload-input').setInputFiles([
-      { name: 'child.txt', mimeType: 'text/plain', buffer: Buffer.from('nested') },
-    ]);
+    await win
+      .getByTestId('file-upload-input')
+      .setInputFiles([{ name: 'child.txt', mimeType: 'text/plain', buffer: Buffer.from('nested') }]);
     await expect(toast(page, '已上传 1 个文件')).toBeVisible();
     const token = await adminToken(request);
-    const listed = await apiGetList<{ id: number; name: string; url: string }>(request, token, '/api/files?keyword=child');
+    const listed = await apiGetList<{ id: number; name: string; url: string }>(
+      request,
+      token,
+      '/api/files?keyword=child',
+    );
     expect(listed).toHaveLength(1);
     const childUrl = new URL(listed[0].url, new URL(page.url()).origin).toString();
     expect((await request.get(childUrl)).status()).toBe(200);
