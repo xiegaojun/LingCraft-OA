@@ -1,6 +1,12 @@
 import { ApiError } from '../../../lib/api_response.ts';
-import { normalizeValueByOperator } from '../../../lib/condition_value.ts';
-import { FILTER_OPERATORS, operatorsForFieldType, type FilterOperator } from '../../form/lib/record-query.ts';
+import {
+  isFilterOperator,
+  isListOperator,
+  isValuelessOperator,
+  normalizeValueByOperator,
+  operatorsForFieldType,
+  type FilterOperator,
+} from '../../../lib/condition_value.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 
 /**
@@ -23,11 +29,11 @@ export type FlowNodeType = 'start' | 'approval' | 'cc' | 'condition' | 'end';
 /** 条件逻辑分组：and（全部规则命中）/ or（任一规则命中） */
 export type ConditionLogic = 'and' | 'or';
 
-/** 结构化条件规则：字段 + 运算符 + 值（运算符与视图筛选一致：eq/ne/contains/gt/gte/lt/lte/between） */
+/** 结构化条件规则：字段 + 运算符 + 值（运算符与视图筛选共用 15 种白名单运算符） */
 export interface FlowConditionRule {
   field: string;
   operator: FilterOperator;
-  /** 规范化后的比较值（between 为 [start, end] 两元素数组） */
+  /** 规范化后的比较值（between 为 [start, end] 两元素数组；in/notIn 为非空数组；isNull/notNull 为 null） */
   value: unknown;
 }
 
@@ -271,10 +277,10 @@ function normalizeCondition(raw: unknown, edgeId: string, fields?: FormField[]):
       throw new ApiError(400, `${prefix}的第 ${index + 1} 条条件规则缺少字段`);
     }
     const operator = item.operator;
-    if (typeof operator !== 'string' || !(FILTER_OPERATORS as readonly string[]).includes(operator)) {
+    if (!isFilterOperator(operator)) {
       throw new ApiError(400, `${prefix}的运算符不合法：${String(operator ?? '')}`);
     }
-    const op = operator as FilterOperator;
+    const op = operator;
     if (fieldMap) {
       const field = fieldMap.get(fieldName);
       if (!field) {
@@ -286,6 +292,15 @@ function normalizeCondition(raw: unknown, edgeId: string, fields?: FormField[]):
       return { field: fieldName, operator: op, value: normalizeValueByOperator(field, op, item.value, '条件值') };
     }
     // 未提供字段元数据（如读取已保存定义做运行前规范化）：仅校验结构，保留已规范化的值
+    if (isValuelessOperator(op)) {
+      return { field: fieldName, operator: op, value: null };
+    }
+    if (isListOperator(op)) {
+      if (!Array.isArray(item.value) || item.value.length === 0) {
+        throw new ApiError(400, `${prefix}的第 ${index + 1} 条条件规则比较值不合法`);
+      }
+      return { field: fieldName, operator: op, value: item.value };
+    }
     if (item.value === undefined || item.value === null || item.value === '') {
       throw new ApiError(400, `${prefix}的第 ${index + 1} 条条件规则缺少比较值`);
     }
@@ -604,9 +619,31 @@ function containsValue(actual: unknown, expected: unknown): boolean {
   return false;
 }
 
-/** 单条规则求值：记录字段值为空（null/undefined/空串）时一律不命中（包括 ne） */
+function isEmptyValue(actual: unknown): boolean {
+  return actual === null || actual === undefined || actual === '' || (Array.isArray(actual) && actual.length === 0);
+}
+
+function inValues(actual: unknown, expected: unknown): boolean {
+  const list = Array.isArray(expected) ? expected : [];
+  if (Array.isArray(actual)) {
+    return actual.some((item) => list.some((expectedItem) => valuesEqual(item, expectedItem)));
+  }
+  return list.some((expectedItem) => valuesEqual(actual, expectedItem));
+}
+
+/**
+ * 单条规则求值（15 种运算符）：
+ * - isNull / notNull 按记录字段值是否为空判定（null/undefined/空串/空数组视为空）；
+ * - 其余运算符在记录字段值为空时一律不命中（包括 ne / notIn / notContains）。
+ */
 function evaluateRule(rule: FlowConditionRule, actual: unknown): boolean {
-  if (actual === null || actual === undefined || actual === '') {
+  if (rule.operator === 'isNull') {
+    return isEmptyValue(actual);
+  }
+  if (rule.operator === 'notNull') {
+    return !isEmptyValue(actual);
+  }
+  if (isEmptyValue(actual)) {
     return false;
   }
   switch (rule.operator) {
@@ -616,6 +653,12 @@ function evaluateRule(rule: FlowConditionRule, actual: unknown): boolean {
       return !valuesEqual(actual, rule.value);
     case 'contains':
       return containsValue(actual, rule.value);
+    case 'notContains':
+      return !containsValue(actual, rule.value);
+    case 'startsWith':
+      return typeof actual === 'string' && actual.startsWith(String(rule.value));
+    case 'endsWith':
+      return typeof actual === 'string' && actual.endsWith(String(rule.value));
     case 'gt': {
       const compared = compareValues(actual, rule.value);
       return compared !== null && compared > 0;
@@ -638,6 +681,10 @@ function evaluateRule(rule: FlowConditionRule, actual: unknown): boolean {
       const upper = compareValues(actual, end);
       return lower !== null && upper !== null && lower >= 0 && upper <= 0;
     }
+    case 'in':
+      return inValues(actual, rule.value);
+    case 'notIn':
+      return !inValues(actual, rule.value);
     default:
       return false;
   }

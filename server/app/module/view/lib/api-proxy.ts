@@ -1,5 +1,10 @@
 import { ApiError } from '../../../lib/api_response.ts';
-import { FILTER_OPERATORS, type FilterOperator } from '../../form/lib/record-query.ts';
+import {
+  isFilterOperator,
+  isListOperator,
+  isValuelessOperator,
+  type FilterOperator,
+} from '../../../lib/condition_value.ts';
 import { extractJsonPath } from './json-path.ts';
 import { parseApiConfig, type ViewApiConfig, type ViewSearchItem } from './view-schema.ts';
 
@@ -39,8 +44,9 @@ function normalizeFilterScalar(label: string, raw: unknown): string | number | b
 
 /**
  * 校验并转换 API 视图筛选条件（与视图 searchItems 配置白名单比对）为上游搜索参数：
- * - 字段必须是已配置的搜索项；运算符必须与该搜索项配置一致；
- * - between 值为 [start, end] 两元素数组，其余为标量（字符串/数字/布尔，空值被拒）；
+ * - 字段必须是已配置的搜索项；运算符必须与该搜索项配置一致（15 种统一运算符）；
+ * - between 值为 [start, end] 两元素数组；in/notIn 值为非空数组（元素为字符串/数字/布尔）；
+ *   isNull/notNull 无值（规范化为 null）；其余为标量（字符串/数字/布尔，空值被拒）；
  * - 参数名为搜索项映射的 param（缺省为 field）。
  */
 export function resolveApiSearchParams(filters: unknown, items: ViewSearchItem[]): ApiSearchParam[] {
@@ -63,14 +69,24 @@ export function resolveApiSearchParams(filters: unknown, items: ViewSearchItem[]
     }
     const label = configured.label || configured.field;
     const operator = entry.operator;
-    if (typeof operator !== 'string' || !(FILTER_OPERATORS as readonly string[]).includes(operator)) {
+    if (!isFilterOperator(operator)) {
       throw new ApiError(400, `不支持的筛选运算符「${String(operator ?? '')}」`);
     }
     if (operator !== configured.operator) {
       throw new ApiError(400, `字段「${label}」不支持运算符「${operator}」`);
     }
     let value: unknown;
-    if (operator === 'between') {
+    if (isValuelessOperator(operator)) {
+      value = null;
+    } else if (isListOperator(operator)) {
+      if (!Array.isArray(entry.value)) {
+        throw new ApiError(400, `字段「${label}」的筛选值必须是数组`);
+      }
+      if (entry.value.length === 0) {
+        throw new ApiError(400, `字段「${label}」的筛选值不能为空`);
+      }
+      value = entry.value.map((item) => normalizeFilterScalar(label, item));
+    } else if (operator === 'between') {
       if (!Array.isArray(entry.value) || entry.value.length !== 2) {
         throw new ApiError(400, `字段「${label}」的筛选值必须是包含两个值的数组`);
       }
@@ -78,15 +94,16 @@ export function resolveApiSearchParams(filters: unknown, items: ViewSearchItem[]
     } else {
       value = normalizeFilterScalar(label, entry.value);
     }
-    return { param: configured.param || configured.field, operator: operator as FilterOperator, value };
+    return { param: configured.param || configured.field, operator, value };
   });
 }
 
 /**
  * 请求自定义 API 并按 JSON Path 映射为 { list, total }：
  * - 仅允许 http/https 地址（请求前再次校验，防止库中配置被篡改）；
- * - GET：page/pageSize 与搜索参数追加到查询串（保留配置 URL 中原有查询参数；between 以同名参数重复两次发送）；
- * - POST：以 JSON 对象作为请求体发送（键名同 GET，between 为 [start, end] 数组），自动补 Content-Type；
+ * - GET：page/pageSize 与搜索参数追加到查询串（保留配置 URL 中原有查询参数；between 以同名参数重复两次发送；
+ *   in/notIn 逐值重复同名参数；isNull/notNull 以空值参数发送）；
+ * - POST：以 JSON 对象作为请求体发送（键名同 GET，between/in/notIn 为数组，isNull/notNull 为 null），自动补 Content-Type；
  * - 超时（AbortSignal.timeout）返回 504；非 2xx / 网络失败 / 非法 JSON / 缺少路径 / 类型不符返回 502 与明确信息。
  */
 export async function requestApiDataSource(config: ViewApiConfig, request: ApiProxyRequest): Promise<ApiProxyResult> {
@@ -115,6 +132,12 @@ export async function requestApiDataSource(config: ViewApiConfig, request: ApiPr
         const [start, end] = search.value as [unknown, unknown];
         url.searchParams.append(search.param, String(start));
         url.searchParams.append(search.param, String(end));
+      } else if (isListOperator(search.operator)) {
+        for (const item of search.value as unknown[]) {
+          url.searchParams.append(search.param, String(item));
+        }
+      } else if (isValuelessOperator(search.operator)) {
+        url.searchParams.append(search.param, '');
       } else {
         url.searchParams.append(search.param, String(search.value));
       }
