@@ -17,17 +17,28 @@ const contextMenu = ref<{ x: number; y: number } | null>(null);
 
 const openMenuIds = computed(() => new Set(desktop.windows.map((win) => win.menuId)));
 
-async function initDesktop(): Promise<void> {
-  if (!auth.user) return;
+async function loadDesktop(task: () => Promise<void>, fallbackMessage: string): Promise<void> {
   loading.value = true;
   loadError.value = '';
   try {
-    await desktop.initialize(auth.user.id);
+    await task();
   } catch (error) {
-    loadError.value = error instanceof Error ? error.message : '桌面加载失败，请稍后重试';
+    loadError.value = error instanceof Error && error.message ? error.message : fallbackMessage;
   } finally {
     loading.value = false;
   }
+}
+
+/** 进入桌面：显示加载动效并加载菜单/窗口状态；失败显示错误重试态 */
+async function initDesktop(): Promise<void> {
+  if (!auth.user) return;
+  const userId = auth.user.id;
+  await loadDesktop(() => desktop.initialize(userId), '桌面加载失败，请稍后重试');
+}
+
+/** 右键「刷新」：与进入桌面共用同一加载动效重新拉取菜单；失败保留错误重试态 */
+async function refreshDesktop(): Promise<void> {
+  await loadDesktop(() => desktop.refreshDesktop(), '桌面刷新失败，请稍后重试');
 }
 
 onMounted(() => {
@@ -120,7 +131,21 @@ async function handleLogout(): Promise<void> {
         </button>
         <span v-if="!loading && !desktop.sortedMenus.length" class="desktop-empty">暂无可见菜单</span>
       </div>
-      <div v-if="loading" class="desktop-loading">正在加载桌面…</div>
+      <div
+        v-if="loading"
+        class="desktop-loading-overlay"
+        data-testid="desktop-loading"
+        role="status"
+        aria-live="polite"
+      >
+        <div class="desktop-loading-spinner" data-testid="desktop-loading-spinner" aria-hidden="true">
+          <span class="desktop-loading-ring" />
+          <span class="desktop-loading-dot" />
+          <span class="desktop-loading-dot" />
+          <span class="desktop-loading-dot" />
+        </div>
+        <span class="desktop-loading-text">正在加载桌面…</span>
+      </div>
     </main>
 
     <div class="desktop-windows">
@@ -129,6 +154,12 @@ async function handleLogout(): Promise<void> {
 
     <DesktopTaskbar @logout="handleLogout" />
 
-    <DesktopContextMenu v-if="contextMenu" :x="contextMenu.x" :y="contextMenu.y" @close="closeContextMenu" />
+    <DesktopContextMenu
+      v-if="contextMenu"
+      :x="contextMenu.x"
+      :y="contextMenu.y"
+      @close="closeContextMenu"
+      @refresh="refreshDesktop"
+    />
   </div>
 </template>

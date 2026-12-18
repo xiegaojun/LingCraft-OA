@@ -117,14 +117,54 @@
   justify-content: start;
 }
 
-.desktop-empty,
-.desktop-loading {
+.desktop-empty {
   color: var(--desktop-muted);
   font-size: 13px;
 }
 
-.desktop-loading {
-  margin-top: 12px;
+/* 桌面加载动效（登录进入桌面与右键刷新共用）：覆盖桌面图标区 */
+.desktop-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  background: var(--desktop-bg);
+}
+
+.desktop-loading-spinner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+}
+
+.desktop-loading-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--desktop-border-strong);
+  border-top-color: var(--desktop-signal);
+  border-right-color: var(--desktop-signal);
+}
+
+.desktop-loading-dot {
+  width: 5px;
+  height: 5px;
+  margin: 0 2px;
+  border-radius: 50%;
+  background: var(--desktop-signal);
+}
+
+.desktop-loading-text {
+  font-size: 13px;
+  letter-spacing: 0.5px;
+  color: var(--desktop-muted);
 }
 
 .desktop-error {
@@ -1085,6 +1125,22 @@
   .desktop-context-menu {
     animation: panel-in 0.12s ease-out;
   }
+
+  .desktop-loading-ring {
+    animation: desktop-loading-spin 0.9s linear infinite;
+  }
+
+  .desktop-loading-dot {
+    animation: desktop-loading-pulse 1.1s ease-in-out infinite;
+  }
+
+  .desktop-loading-dot:nth-child(3) {
+    animation-delay: 0.16s;
+  }
+
+  .desktop-loading-dot:nth-child(4) {
+    animation-delay: 0.32s;
+  }
 }
 
 @keyframes hatch-drift {
@@ -1136,5 +1192,23 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes desktop-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes desktop-loading-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
   }
 }

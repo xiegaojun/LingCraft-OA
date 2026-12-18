@@ -9,6 +9,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'close'): void;
+  (e: 'refresh'): void;
 }>();
 
 const store = useDesktopStore();
@@ -24,13 +25,10 @@ const menuStyle = computed(() => {
   return { left: `${left}px`, top: `${top}px` };
 });
 
-async function handleRefresh(): Promise<void> {
+function handleRefresh(): void {
   emit('close');
-  try {
-    await store.refreshDesktop();
-  } catch {
-    // 刷新失败时保持当前桌面内容，不中断操作
-  }
+  // 由桌面视图统一驱动刷新加载动效与错误重试态（失败时不再静默忽略）
+  emit('refresh');
 }
 
 function applySort(mode: SortMode): void {
