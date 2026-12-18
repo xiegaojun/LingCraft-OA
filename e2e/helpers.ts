@@ -71,6 +71,24 @@ export async function apiPut(request: APIRequestContext, token: string, url: str
   return (await res.json()).data;
 }
 
+/** 拉取统一分页列表接口的全部条目（pageSize=100 逐页拉取，按 total 收敛） */
+export async function apiGetAllPages<T>(request: APIRequestContext, token: string, url: string): Promise<T[]> {
+  const all: T[] = [];
+  let page = 1;
+  for (;;) {
+    const sep = url.includes('?') ? '&' : '?';
+    const res = await request.get(`${url}${sep}page=${page}&pageSize=100`, { headers: authHeaders(token) });
+    expect(res.ok(), `GET ${url}`).toBeTruthy();
+    const data = (await res.json()).data as { list: T[]; total: number };
+    all.push(...data.list);
+    if (data.list.length === 0 || all.length >= data.total) {
+      break;
+    }
+    page += 1;
+  }
+  return all;
+}
+
 /** 按菜单 code 定位桌面窗口 */
 export function windowFor(page: Page, menuCode: string): Locator {
   return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);
@@ -180,71 +198,79 @@ export async function cleanupTestData(request: APIRequestContext, options: Clean
   const headers = authHeaders(token);
 
   if (options.users) {
-    const usersRes = await request.get('/api/users', { headers });
-    if (usersRes.ok()) {
-      for (const user of (await usersRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
+    try {
+      for (const user of await apiGetAllPages<{ id: number; isBuiltin: boolean }>(request, token, '/api/users')) {
         if (!user.isBuiltin) {
           await request.delete(`/api/users/${user.id}`, { headers });
         }
       }
+    } catch {
+      // 清理失败不阻断用例收尾（与原有行为一致）
     }
   }
   if (options.roles) {
-    const rolesRes = await request.get('/api/roles', { headers });
-    if (rolesRes.ok()) {
-      for (const role of (await rolesRes.json()).data as Array<{ id: number }>) {
+    try {
+      for (const role of await apiGetAllPages<{ id: number }>(request, token, '/api/roles')) {
         await request.delete(`/api/roles/${role.id}`, { headers });
       }
+    } catch {
+      // ignore
     }
   }
   if (options.buttons) {
-    const buttonsRes = await request.get('/api/buttons', { headers });
-    if (buttonsRes.ok()) {
-      for (const button of (await buttonsRes.json()).data as Array<{ id: number }>) {
+    try {
+      for (const button of await apiGetAllPages<{ id: number }>(request, token, '/api/buttons')) {
         await request.delete(`/api/buttons/${button.id}`, { headers });
       }
+    } catch {
+      // ignore
     }
   }
   if (options.menus) {
-    const menusRes = await request.get('/api/menus', { headers });
-    if (menusRes.ok()) {
-      for (const menu of (await menusRes.json()).data as Array<{ id: number; isBuiltin: boolean }>) {
+    try {
+      for (const menu of await apiGetAllPages<{ id: number; isBuiltin: boolean }>(request, token, '/api/menus')) {
         if (!menu.isBuiltin) {
           await request.delete(`/api/menus/${menu.id}`, { headers });
         }
       }
+    } catch {
+      // ignore
     }
   }
   if (options.views) {
-    const viewsRes = await request.get('/api/views', { headers });
-    if (viewsRes.ok()) {
-      for (const view of (await viewsRes.json()).data as Array<{ id: number }>) {
+    try {
+      for (const view of await apiGetAllPages<{ id: number }>(request, token, '/api/views')) {
         await request.delete(`/api/views/${view.id}`, { headers });
       }
+    } catch {
+      // ignore
     }
   }
   if (options.dashboards) {
-    const dashboardsRes = await request.get('/api/dashboards', { headers });
-    if (dashboardsRes.ok()) {
-      for (const dashboard of (await dashboardsRes.json()).data as Array<{ id: number }>) {
+    try {
+      for (const dashboard of await apiGetAllPages<{ id: number }>(request, token, '/api/dashboards')) {
         await request.delete(`/api/dashboards/${dashboard.id}`, { headers });
       }
+    } catch {
+      // ignore
     }
   }
   if (options.flows) {
-    const flowsRes = await request.get('/api/flows', { headers });
-    if (flowsRes.ok()) {
-      for (const flow of (await flowsRes.json()).data as Array<{ id: number }>) {
+    try {
+      for (const flow of await apiGetAllPages<{ id: number }>(request, token, '/api/flows')) {
         await request.delete(`/api/flows/${flow.id}`, { headers });
       }
+    } catch {
+      // ignore
     }
   }
   if (options.forms) {
-    const formsRes = await request.get('/api/forms', { headers });
-    if (formsRes.ok()) {
-      for (const form of (await formsRes.json()).data as Array<{ id: number }>) {
+    try {
+      for (const form of await apiGetAllPages<{ id: number }>(request, token, '/api/forms')) {
         await request.delete(`/api/forms/${form.id}`, { headers });
       }
+    } catch {
+      // ignore
     }
   }
   if (options.depts) {

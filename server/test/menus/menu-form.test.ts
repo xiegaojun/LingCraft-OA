@@ -132,7 +132,7 @@ describe('菜单内容类型「表单」：目标表单校验与默认按钮生�
     });
 
     // 出现在菜单列表与桌面可见菜单中
-    const all = (await withAuth(app.httpRequest().get('/api/menus'))).body.data as MenuItemBody[];
+    const all = ((await withAuth(app.httpRequest().get('/api/menus'))).body.data as { list: MenuItemBody[] }).list;
     expect(all.find((menu) => menu.id === created.id)).toEqual(created);
     const mine = await listMyMenus();
     expect(mine.find((menu) => menu.id === created.id)).toEqual(created);
@@ -182,7 +182,7 @@ describe('菜单内容类型「表单」：目标表单校验与默认按钮生�
     }
 
     // 被拒绝的请求不产生菜单，也不产生按钮
-    const menus = (await withAuth(app.httpRequest().get('/api/menus'))).body.data as MenuItemBody[];
+    const menus = ((await withAuth(app.httpRequest().get('/api/menus'))).body.data as { list: MenuItemBody[] }).list;
     expect(menus).toHaveLength(11);
     expect(await listButtons()).toHaveLength(0);
 

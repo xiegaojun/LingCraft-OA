@@ -1,5 +1,13 @@
 import { request } from './http';
-import type { DashboardOption, FormOption, MenuContentType, MenuItem, ViewOption } from '@/types/api';
+import type {
+  DashboardOption,
+  FormOption,
+  ListPage,
+  ListQuery,
+  MenuContentType,
+  MenuItem,
+  ViewOption,
+} from '@/types/api';
 
 /** 当前用户可见的菜单（桌面图标数据源），默认按菜单排序值升序 */
 export function fetchMyMenus(): Promise<MenuItem[]> {
@@ -9,11 +17,21 @@ export function fetchMyMenus(): Promise<MenuItem[]> {
   });
 }
 
-/** 全部菜单（菜单管理列表），按菜单排序值升序 */
-export function fetchMenus(): Promise<MenuItem[]> {
-  return request<MenuItem[]>({
+/** 菜单管理列表（统一分页形状）；keyword 按名称或内置 code 搜索 */
+export function fetchMenus(query: ListQuery = {}): Promise<ListPage<MenuItem>> {
+  return request<ListPage<MenuItem>>({
     url: '/menus',
     method: 'GET',
+    params: query,
+  });
+}
+
+/** 批量删除菜单（整批原子：任一不可删则整批失败并返回具体原因） */
+export function batchDeleteMenus(ids: number[]): Promise<null> {
+  return request<null>({
+    url: '/menus/batch-delete',
+    method: 'POST',
+    data: { ids },
   });
 }
 

@@ -29,6 +29,13 @@ interface MenuItemBody {
   isBuiltin: boolean;
 }
 
+interface MenuListBody {
+  list: MenuItemBody[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 const EXTERNAL_MENU = {
   name: '订单查询',
   icon: '🔗',
@@ -59,11 +66,19 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
     return request.set('Authorization', `Bearer ${adminToken}`);
   }
 
-  async function listMenus(): Promise<MenuItemBody[]> {
-    const res = await withAuth(app.httpRequest().get('/api/menus'));
+  async function listMenusPage(query = ''): Promise<MenuListBody> {
+    const res = await withAuth(app.httpRequest().get(`/api/menus${query}`));
     expect(res.status).toBe(200);
     expect(res.body.code).toBe(0);
-    return res.body.data as MenuItemBody[];
+    return res.body.data as MenuListBody;
+  }
+
+  async function listMenus(): Promise<MenuItemBody[]> {
+    return (await listMenusPage()).list;
+  }
+
+  async function batchDeleteMenus(ids: unknown) {
+    return withAuth(app.httpRequest().post('/api/menus/batch-delete')).send({ ids });
   }
 
   async function listMyMenus(): Promise<MenuItemBody[]> {
@@ -100,6 +115,87 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect([...sorts].sort((a, b) => a - b)).toEqual(sorts);
     });
 
+    test('未传分页参数按默认分页返回 { list, total, page, pageSize }（page=1，pageSize=20）', async () => {
+      const page = await listMenusPage();
+
+      expect(page).toMatchObject({ total: 11, page: 1, pageSize: 20 });
+      expect(page.list.map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES);
+    });
+
+    test('分页：page/pageSize 切片、total 为过滤后总数，超出页码返回空列表', async () => {
+      for (const [index, name] of ['批量甲', '批量乙', '批量丙'].entries()) {
+        const res = await createMenu({ ...EXTERNAL_MENU, name, sort: 200 + index * 10 });
+        expect(res.status).toBe(200);
+      }
+
+      const all = await listMenusPage('?pageSize=100');
+      expect(all.total).toBe(14);
+      expect(all.list).toHaveLength(14);
+
+      const first = await listMenusPage('?page=1&pageSize=10');
+      expect(first).toMatchObject({ total: 14, page: 1, pageSize: 10 });
+      expect(first.list.map((menu) => menu.id)).toEqual(all.list.slice(0, 10).map((menu) => menu.id));
+
+      const second = await listMenusPage('?page=2&pageSize=10');
+      expect(second).toMatchObject({ total: 14, page: 2, pageSize: 10 });
+      expect(second.list.map((menu) => menu.id)).toEqual(all.list.slice(10, 20).map((menu) => menu.id));
+
+      const beyond = await listMenusPage('?page=3&pageSize=10');
+      expect(beyond).toMatchObject({ total: 14, page: 3, pageSize: 10 });
+      expect(beyond.list).toEqual([]);
+
+      // 支持的每页条数：10/20/50/100
+      for (const size of [10, 20, 50, 100]) {
+        const res = await listMenusPage(`?pageSize=${size}`);
+        expect(res.pageSize).toBe(size);
+      }
+    });
+
+    test('关键字搜索：按名称或内置 code 模糊匹配（忽略首尾空白），无匹配返回空列表', async () => {
+      const created = (await createMenu({ ...EXTERNAL_MENU, name: '订单查询中心', sort: 200 })).body
+        .data as MenuItemBody;
+
+      const byName = await listMenusPage(`?keyword=${encodeURIComponent('订单')}`);
+      expect(byName.total).toBe(1);
+      expect(byName.list.map((menu) => menu.id)).toEqual([created.id]);
+
+      const byBuiltinName = await listMenusPage(`?keyword=${encodeURIComponent('  用户管理  ')}`);
+      expect(byBuiltinName.total).toBe(1);
+      expect(byBuiltinName.list[0]).toMatchObject({ name: '用户管理', code: 'user-manage' });
+
+      const byCode = await listMenusPage('?keyword=role-manage');
+      expect(byCode.list.map((menu) => menu.code)).toEqual(['role-manage']);
+
+      const byMultiline = await listMenusPage(`?keyword=${encodeURIComponent('个人')}`);
+      expect(byMultiline.list.map((menu) => menu.name)).toEqual(['个人中心']);
+
+      const none = await listMenusPage(`?keyword=${encodeURIComponent('不存在的菜单关键字')}`);
+      expect(none).toMatchObject({ total: 0, page: 1, pageSize: 20 });
+      expect(none.list).toEqual([]);
+
+      // 关键字与分页组合：total 为过滤后总数
+      const combined = await listMenusPage(`?keyword=${encodeURIComponent('用户')}&page=1&pageSize=10`);
+      expect(combined.total).toBe(1);
+      expect(combined.list).toHaveLength(1);
+    });
+
+    test('分页参数非法返回 400 明确提示', async () => {
+      const badPageSize = await withAuth(app.httpRequest().get('/api/menus?pageSize=15'));
+      expect(badPageSize.status).toBe(400);
+      expect(badPageSize.body).toEqual({ code: 400, message: '每页条数只能是 10/20/50/100', data: null });
+
+      for (const query of ['?pageSize=0', '?pageSize=abc', '?pageSize=25']) {
+        const res = await withAuth(app.httpRequest().get(`/api/menus${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body.message, query).toBe('每页条数只能是 10/20/50/100');
+      }
+      for (const query of ['?page=0', '?page=-1', '?page=abc', '?page=1.5']) {
+        const res = await withAuth(app.httpRequest().get(`/api/menus${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body.message, query).toBe('页码参数不正确');
+      }
+    });
+
     test('未登录访问菜单管理接口返回 401 统一响应', async () => {
       const list = await app.httpRequest().get('/api/menus');
       expect(list.status).toBe(401);
@@ -113,6 +209,75 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
 
       const remove = await app.httpRequest().delete('/api/menus/1');
       expect(remove.status).toBe(401);
+
+      const batch = await app.httpRequest().post('/api/menus/batch-delete').send({ ids: [1] });
+      expect(batch.status).toBe(401);
+    });
+  });
+
+  describe('批量删除菜单', () => {
+    test('整批删除成功：同时清理菜单下的按钮，返回 data: null', async () => {
+      const first = (await createMenu({ ...EXTERNAL_MENU, name: '批量一', sort: 201 })).body.data as MenuItemBody;
+      const second = (await createMenu({ ...EXTERNAL_MENU, name: '批量二', sort: 202 })).body.data as MenuItemBody;
+      const button = await withAuth(app.httpRequest().post('/api/buttons')).send({
+        menuId: first.id,
+        name: '导出',
+        code: 'batch:export',
+      });
+      expect(button.status).toBe(200);
+
+      const res = await batchDeleteMenus([first.id, second.id]);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ code: 0, message: 'ok', data: null });
+
+      const page = await listMenusPage();
+      expect(page.total).toBe(11);
+      expect(page.list.some((menu) => menu.id === first.id || menu.id === second.id)).toBe(false);
+      const buttons = await withAuth(app.httpRequest().get(`/api/buttons?menuId=${first.id}`));
+      expect(buttons.status).toBe(200);
+      expect(buttons.body.data).toEqual([]);
+    });
+
+    test('整批原子：包含内置菜单时整批失败并返回具体原因，其他菜单不被删除', async () => {
+      const custom = (await createMenu({ ...EXTERNAL_MENU, name: '应保留菜单', sort: 201 })).body
+        .data as MenuItemBody;
+      const builtin = (await listMenus()).find((menu) => menu.code === 'user-manage')!;
+
+      const res = await batchDeleteMenus([custom.id, builtin.id]);
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ code: 400, message: '内置菜单「用户管理」不可删除', data: null });
+
+      const page = await listMenusPage();
+      expect(page.total).toBe(12);
+      expect(page.list.some((menu) => menu.id === custom.id)).toBe(true);
+      expect(page.list.some((menu) => menu.id === builtin.id)).toBe(true);
+    });
+
+    test('整批原子：包含不存在的菜单时整批失败并指出缺失 ID，其他菜单不被删除', async () => {
+      const custom = (await createMenu({ ...EXTERNAL_MENU, name: '应保留菜单', sort: 201 })).body
+        .data as MenuItemBody;
+
+      const res = await batchDeleteMenus([custom.id, 999999]);
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ code: 404, message: '菜单不存在（ID：999999）', data: null });
+
+      const page = await listMenusPage();
+      expect(page.total).toBe(12);
+      expect(page.list.some((menu) => menu.id === custom.id)).toBe(true);
+    });
+
+    test('ids 入参校验：空数组/非数组返回 400，非法元素返回 400', async () => {
+      for (const body of [{}, { ids: [] }, { ids: 'x' }, { ids: null }]) {
+        const res = await withAuth(app.httpRequest().post('/api/menus/batch-delete')).send(body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(res.body.message, JSON.stringify(body)).toBe('请选择要删除的记录');
+      }
+      for (const ids of [[0], [-1], [1.5], ['abc'], [null]]) {
+        const res = await withAuth(app.httpRequest().post('/api/menus/batch-delete')).send({ ids });
+        expect(res.status, JSON.stringify(ids)).toBe(400);
+        expect(res.body.message, JSON.stringify(ids)).toBe('删除项格式不正确');
+      }
+      expect((await listMenusPage()).total).toBe(11);
     });
   });
 

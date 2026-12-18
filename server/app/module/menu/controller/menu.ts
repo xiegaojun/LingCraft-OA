@@ -5,10 +5,12 @@ import {
   HTTPMethod,
   HTTPMethodEnum,
   HTTPParam,
+  HTTPQuery,
   Inject,
   type Context,
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import { DashboardService, type DashboardOption } from '../../dashboard/service/DashboardService.ts';
 import { FormService } from '../../form/service/FormService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
@@ -44,11 +46,19 @@ export class MenuController {
   @Inject()
   private readonly dashboardService: DashboardService;
 
-  /** 全部菜单（应用管理/菜单管理列表，按排序值升序） */
+  /**
+   * 菜单管理列表（统一分页形状 `{ list, total, page, pageSize }`，按排序值升序）：
+   * `?page=&pageSize=&keyword=`；未传分页参数按默认分页（page=1，pageSize=20）返回。
+   */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
-  async list(@HTTPContext() ctx: Context): Promise<ApiEnvelope<MenuItem[]>> {
+  async list(
+    @HTTPQuery({ name: 'page' }) page: string | undefined,
+    @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
+    @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<ListPage<MenuItem>>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');
-    return success(await this.menuService.listAllMenus());
+    return success(await this.menuService.listMenus(parseListQuery({ page, pageSize, keyword })));
   }
 
   /** 当前用户可见的菜单（桌面图标数据源；仅需登录，按菜单权限过滤；按排序值升序） */
@@ -87,6 +97,14 @@ export class MenuController {
   ): Promise<ApiEnvelope<MenuItem>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');
     return success(await this.menuService.updateMenu(id, body));
+  }
+
+  /** 批量删除菜单（整批原子：任一不可删则整批失败并返回具体原因；内置菜单不可删除） */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
+  async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');
+    await this.menuService.batchDeleteMenus(body);
+    return success(null);
   }
 
   /** 删除菜单（内置菜单不可删除；同时清理其按钮与角色授权关系） */

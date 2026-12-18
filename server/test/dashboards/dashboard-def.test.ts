@@ -148,9 +148,11 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
   }
 
   async function menuIdByCode(code: string): Promise<number> {
-    const res = await withAuth(app.httpRequest().get('/api/menus'));
+    const res = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'));
     expect(res.status).toBe(200);
-    const menu = (res.body.data as Array<{ id: number; code: string | null }>).find((item) => item.code === code);
+    const menu = (res.body.data as { list: Array<{ id: number; code: string | null }> }).list.find(
+      (item) => item.code === code,
+    );
     expect(menu, `builtin menu ${code}`).toBeTruthy();
     return menu!.id;
   }

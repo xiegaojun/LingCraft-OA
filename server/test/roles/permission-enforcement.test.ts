@@ -80,9 +80,11 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     const login = await loginAsAdmin(app);
     adminToken = login.token;
     adminId = login.body.data.user.id;
-    const res = await app.httpRequest().get('/api/menus').set('Authorization', `Bearer ${adminToken}`);
+    const res = await app.httpRequest().get('/api/menus?pageSize=100').set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(200);
-    menuIdByCode = Object.fromEntries((res.body.data as MenuItemBody[]).map((menu) => [menu.code ?? '', menu.id]));
+    menuIdByCode = Object.fromEntries(
+      (res.body.data as { list: MenuItemBody[] }).list.map((menu) => [menu.code ?? '', menu.id]),
+    );
   });
 
   afterAll(async () => {
@@ -344,7 +346,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     // 应用管理（app-manage）
     const listMenus = await withAuth(app.httpRequest().get('/api/menus'), appAdmin.token);
     expect(listMenus.status).toBe(200);
-    expect((listMenus.body.data as MenuItemBody[]).length).toBe(11);
+    expect((listMenus.body.data as { list: MenuItemBody[] }).list.length).toBe(11);
     const menuRes = await withAuth(app.httpRequest().post('/api/menus'), appAdmin.token).send({
       name: '外链菜单',
       icon: '🔗',

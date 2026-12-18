@@ -2,9 +2,12 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { ApiError } from '@/api/http';
-import { createMenu, deleteMenu, fetchMenuOptions, fetchMenus, updateMenu } from '@/api/menus';
+import { batchDeleteMenus, createMenu, deleteMenu, fetchMenuOptions, fetchMenus, updateMenu } from '@/api/menus';
+import ListPagination from '@/components/ListPagination.vue';
+import ListSelectionBar from '@/components/ListSelectionBar.vue';
+import { usePagedList } from '@/composables/usePagedList';
 import { useDesktopStore } from '@/stores/desktop';
-import { matchesMenuKeyword, menuContentTypeLabel } from '@/utils/menu';
+import { menuContentTypeLabel } from '@/utils/menu';
 import type { DashboardOption, FormOption, MenuContentType, MenuItem, ViewOption } from '@/types/api';
 
 /** 应用管理（菜单管理）页面：在「应用管理」内置菜单的窗口中渲染 */
@@ -14,27 +17,34 @@ defineProps<{
 
 const desktop = useDesktopStore();
 
-const menus = ref<MenuItem[]>([]);
 const forms = ref<FormOption[]>([]);
 const views = ref<ViewOption[]>([]);
 const dashboards = ref<DashboardOption[]>([]);
-const loading = ref(false);
-const loadError = ref('');
-const keyword = ref('');
 
-/** 按名称/内置 code 搜索过滤菜单 */
-const filteredMenus = computed<MenuItem[]>(() => menus.value.filter((menu) => matchesMenuKeyword(menu, keyword.value)));
+const {
+  items: menus,
+  total,
+  page,
+  pageSize,
+  keywordInput,
+  loading,
+  loadError,
+  tableRef,
+  selectedCount,
+  selectedIds,
+  load,
+  search,
+  reset,
+  handlePageChange,
+  handlePageSizeChange,
+  handleSelectionChange,
+  clearSelection,
+  reloadAfterBatchDelete,
+} = usePagedList<MenuItem>((query) => fetchMenus(query), '菜单加载失败，请稍后重试');
 
-async function load(): Promise<void> {
-  loading.value = true;
-  loadError.value = '';
-  try {
-    menus.value = await fetchMenus();
-  } catch (error) {
-    loadError.value = error instanceof ApiError ? error.message : '菜单加载失败，请稍后重试';
-  } finally {
-    loading.value = false;
-  }
+/** 内置菜单不可删除，禁用勾选 */
+function isMenuSelectable(row: MenuItem): boolean {
+  return !row.isBuiltin;
 }
 
 async function loadForms(): Promise<void> {
@@ -48,15 +58,20 @@ async function loadForms(): Promise<void> {
   }
 }
 
+/** 桌面图标刷新失败不阻断菜单管理操作 */
+async function refreshDesktop(): Promise<void> {
+  try {
+    await desktop.reloadMenus();
+  } catch {
+    // ignore
+  }
+}
+
 /** 菜单增删改后刷新管理列表与桌面图标（桌面图标来自 /api/menus/mine） */
 async function refreshAll(): Promise<void> {
   await load();
   await loadForms();
-  try {
-    await desktop.reloadMenus();
-  } catch {
-    // 桌面图标刷新失败不阻断菜单管理操作
-  }
+  await refreshDesktop();
 }
 
 onMounted(() => {
@@ -229,20 +244,66 @@ async function handleDelete(menu: MenuItem): Promise<void> {
     ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
   }
 }
+
+/** 批量删除选中菜单：整批原子，任一不可删则整批失败并提示具体原因 */
+async function handleBatchDelete(): Promise<void> {
+  const ids = [...selectedIds.value];
+  if (ids.length === 0) {
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确定删除选中的 ${ids.length} 个菜单吗？删除后其按钮与角色授权也将一并清理。`,
+      '批量删除菜单',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+      },
+    );
+  } catch {
+    return;
+  }
+  try {
+    await batchDeleteMenus(ids);
+    ElMessage.success('已删除选中的菜单');
+    await reloadAfterBatchDelete(ids.length);
+    await loadForms();
+    await refreshDesktop();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
+  }
+}
 </script>
 
 <template>
   <div class="manage-page" data-testid="menu-manage-page">
     <header class="manage-toolbar">
-      <el-input
-        v-model="keyword"
-        class="manage-search"
-        placeholder="搜索菜单名称"
-        clearable
-        size="small"
-        data-testid="menu-search-input"
-      />
-      <el-button type="primary" size="small" data-testid="menu-create-btn" @click="openCreate">新增菜单</el-button>
+      <div class="manage-toolbar-left">
+        <el-input
+          v-model="keywordInput"
+          class="manage-search"
+          placeholder="搜索菜单名称"
+          clearable
+          size="small"
+          data-testid="menu-search-input"
+          @keyup.enter="search"
+        />
+        <el-button size="small" data-testid="menu-search-btn" @click="search">搜索</el-button>
+        <el-button size="small" data-testid="menu-reset-btn" @click="reset()">重置</el-button>
+      </div>
+      <div class="manage-toolbar-right">
+        <el-button
+          type="danger"
+          size="small"
+          :disabled="selectedCount === 0"
+          data-testid="menu-batch-delete-btn"
+          @click="handleBatchDelete"
+        >
+          批量删除
+        </el-button>
+        <el-button type="primary" size="small" data-testid="menu-create-btn" @click="openCreate">新增菜单</el-button>
+      </div>
     </header>
 
     <div v-if="loadError" class="manage-error" data-testid="menu-load-error">
@@ -250,73 +311,92 @@ async function handleDelete(menu: MenuItem): Promise<void> {
       <el-button size="small" type="primary" @click="load">重新加载</el-button>
     </div>
 
-    <el-table
-      v-else
-      v-loading="loading"
-      :data="filteredMenus"
-      row-key="id"
-      size="small"
-      border
-      empty-text="暂无匹配的菜单"
-      data-testid="menu-table"
-    >
-      <el-table-column label="图标" width="64" align="center">
-        <template #default="{ row }">
-          <span class="menu-icon-cell">{{ row.icon }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="name" label="名称" min-width="120" show-overflow-tooltip />
-      <el-table-column prop="sort" label="排序" width="70" align="center" />
-      <el-table-column label="内容类型" width="92" align="center">
-        <template #default="{ row }">
-          <el-tag size="small" :type="row.isBuiltin ? 'info' : 'success'">{{
-            menuContentTypeLabel(row.contentType)
-          }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="目标" min-width="160" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span v-if="row.contentType === 'form'" class="menu-target-cell">
-            表单：{{ row.targetName || `#${row.target}` }}
-          </span>
-          <span v-else-if="row.contentType === 'view'" class="menu-target-cell">
-            视图：{{ row.targetName || `#${row.target}` }}
-          </span>
-          <span v-else-if="row.contentType === 'dashboard'" class="menu-target-cell">
-            看板：{{ row.targetName || `#${row.target}` }}
-          </span>
-          <span v-else-if="row.target" class="menu-target-cell">{{ row.target }}</span>
-          <span v-else class="menu-target-empty">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="来源" width="76" align="center">
-        <template #default="{ row }">
-          <span :class="row.isBuiltin ? 'menu-origin-builtin' : 'menu-origin-custom'">
-            {{ row.isBuiltin ? '内置' : '自定义' }}
-          </span>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="140" align="center" fixed="right">
-        <template #default="{ row }">
-          <div class="row-actions">
-            <el-button size="small" link type="primary" data-testid="menu-edit-btn" @click="openEdit(row)">
-              编辑
-            </el-button>
-            <el-button
-              size="small"
-              link
-              type="danger"
-              :disabled="row.isBuiltin"
-              :title="row.isBuiltin ? '内置菜单不可删除' : undefined"
-              data-testid="menu-delete-btn"
-              @click="handleDelete(row)"
+    <template v-else>
+      <el-table
+        ref="tableRef"
+        v-loading="loading"
+        :data="menus"
+        row-key="id"
+        size="small"
+        border
+        empty-text="暂无匹配的菜单"
+        data-testid="menu-table"
+        @selection-change="handleSelectionChange"
+      >
+        <el-table-column type="selection" width="44" :selectable="isMenuSelectable" />
+        <el-table-column label="图标" width="64" align="center">
+          <template #default="{ row }">
+            <span class="menu-icon-cell">{{ row.icon }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="name" label="名称" min-width="120" show-overflow-tooltip />
+        <el-table-column prop="sort" label="排序" width="70" align="center" />
+        <el-table-column label="内容类型" width="92" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.isBuiltin ? 'info' : 'success'">{{
+              menuContentTypeLabel(row.contentType)
+            }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="目标" min-width="160" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.contentType === 'form'" class="menu-target-cell">
+              表单：{{ row.targetName || `#${row.target}` }}
+            </span>
+            <span v-else-if="row.contentType === 'view'" class="menu-target-cell">
+              视图：{{ row.targetName || `#${row.target}` }}
+            </span>
+            <span v-else-if="row.contentType === 'dashboard'" class="menu-target-cell">
+              看板：{{ row.targetName || `#${row.target}` }}
+            </span>
+            <span v-else-if="row.target" class="menu-target-cell">{{ row.target }}</span>
+            <span v-else class="menu-target-empty">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="来源" width="76" align="center">
+          <template #default="{ row }">
+            <span
+              :class="row.isBuiltin ? 'menu-origin-builtin' : 'menu-origin-custom'"
+              :title="row.isBuiltin ? '内置菜单不可删除，不可勾选批量删除' : undefined"
             >
-              删除
-            </el-button>
-          </div>
-        </template>
-      </el-table-column>
-    </el-table>
+              {{ row.isBuiltin ? '内置' : '自定义' }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="140" align="center" fixed="right">
+          <template #default="{ row }">
+            <div class="row-actions">
+              <el-button size="small" link type="primary" data-testid="menu-edit-btn" @click="openEdit(row)">
+                编辑
+              </el-button>
+              <el-button
+                size="small"
+                link
+                type="danger"
+                :disabled="row.isBuiltin"
+                :title="row.isBuiltin ? '内置菜单不可删除' : undefined"
+                data-testid="menu-delete-btn"
+                @click="handleDelete(row)"
+              >
+                删除
+              </el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <footer class="list-footer">
+        <ListSelectionBar :count="selectedCount" testid="menu" @clear="clearSelection" />
+        <ListPagination
+          :page="page"
+          :page-size="pageSize"
+          :total="total"
+          testid="menu"
+          @page-change="handlePageChange"
+          @size-change="handlePageSizeChange"
+        />
+      </footer>
+    </template>
 
     <el-dialog
       v-model="dialogVisible"

@@ -348,6 +348,40 @@ html.dark a[href]:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+.manage-toolbar-left,
+.manage-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 管理列表底部：左侧「已选 N 项 + 清除勾选」，右侧分页 */
+.list-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.list-selection-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--lc-text-3);
+}
+
+.list-selected-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.list-pagination {
+  margin-left: auto;
 }
 
 /* 页内错误横幅（实体深红表面 + 1px 描边） */

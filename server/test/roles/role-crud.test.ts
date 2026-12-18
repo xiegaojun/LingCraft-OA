@@ -35,9 +35,11 @@ describe('角色管理：角色 CRUD 与菜单/按钮授权（Seam A）', () => 
   beforeAll(async () => {
     app = await createTestApp();
     adminToken = (await loginAsAdmin(app)).token;
-    const res = await app.httpRequest().get('/api/menus').set('Authorization', `Bearer ${adminToken}`);
+    const res = await app.httpRequest().get('/api/menus?pageSize=100').set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(200);
-    menuIdByCode = Object.fromEntries((res.body.data as MenuItemBody[]).map((menu) => [menu.code ?? '', menu.id]));
+    menuIdByCode = Object.fromEntries(
+      (res.body.data as { list: MenuItemBody[] }).list.map((menu) => [menu.code ?? '', menu.id]),
+    );
   });
 
   afterAll(async () => {

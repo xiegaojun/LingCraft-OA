@@ -580,9 +580,9 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
       const role = await fx.createRole('抄送组');
       const roleUser = await fx.createUserWithAccess('cc-order-role', { menuCodes: ['flow-center'] });
       // 将 flow-center 权限角色与抄送角色同时授予：新建角色并替换用户角色
-      const centerMenuId = ((await fx.get('/api/menus')).body.data as Array<{ id: number; code: string | null }>).find(
-        (menu) => menu.code === 'flow-center',
-      )!.id;
+      const centerMenuId = (
+        (await fx.get('/api/menus?pageSize=100')).body.data as { list: Array<{ id: number; code: string | null }> }
+      ).list.find((menu) => menu.code === 'flow-center')!.id;
       const combined = await fx.createRole('抄送组+流程中心', { menuIds: [centerMenuId] });
       // roleUser 同时拥有抄送角色与流程中心权限（重新授予两角色）
       const userUpdate = await fx.put(`/api/users/${roleUser.id}`, { roleIds: [role.id, combined.id] });

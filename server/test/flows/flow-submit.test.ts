@@ -507,7 +507,8 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
       buttonIds: [submitButton.id],
     });
     // 审批人授予流程中心权限
-    const menus = (await fx.get('/api/menus')).body.data as Array<{ id: number; code: string | null }>;
+    const menus = ((await fx.get('/api/menus?pageSize=100')).body.data as { list: Array<{ id: number; code: string | null }> })
+      .list;
     const centerMenuId = menus.find((menu) => menu.code === 'flow-center')!.id;
     const role = await fx.createRole('center', { menuIds: [centerMenuId] });
     const users = (await fx.get('/api/users')).body.data as Array<{ id: number; username: string }>;

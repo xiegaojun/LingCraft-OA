@@ -68,9 +68,9 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
   beforeAll(async () => {
     app = await createTestApp();
     adminToken = (await loginAsAdmin(app)).token;
-    const res = await app.httpRequest().get('/api/menus').set('Authorization', `Bearer ${adminToken}`);
+    const res = await app.httpRequest().get('/api/menus?pageSize=100').set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(200);
-    const menus = res.body.data as MenuItemBody[];
+    const menus = (res.body.data as { list: MenuItemBody[] }).list;
     menuIdByCode = Object.fromEntries(menus.map((menu) => [menu.code ?? '', menu.id]));
     menuIdByCodeSorted = ALL_BUILTIN_CODES.map((code) => menuIdByCode[code]);
   });

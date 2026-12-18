@@ -152,8 +152,8 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
   }
 
   async function grantMenusToNewUser(username: string, menuCodes: string[]): Promise<string> {
-    const menusRes = await withAuth(app.httpRequest().get('/api/menus'));
-    const menus = menusRes.body.data as MenuItemBody[];
+    const menusRes = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'));
+    const menus = (menusRes.body.data as { list: MenuItemBody[] }).list;
     const menuIds = menuCodes.map((code) => {
       const menu = menus.find((item) => item.code === code);
       if (!menu) throw new Error(`builtin menu not found: ${code}`);

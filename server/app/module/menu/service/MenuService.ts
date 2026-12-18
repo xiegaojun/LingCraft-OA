@@ -1,5 +1,6 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import { DashboardDef } from '../../dashboard/model/DashboardDef.ts';
@@ -156,6 +157,21 @@ export class MenuService {
   }
 
   /**
+   * 菜单管理列表（统一分页形状）：按名称或内置 code 模糊搜索（忽略大小写），
+   * 先按排序值升序（同值按 id 升序）排序再分页。
+   */
+  async listMenus(query: ListQuery): Promise<ListPage<MenuItem>> {
+    const menus = await this.listAllMenus();
+    const keyword = query.keyword.toLowerCase();
+    const filtered = keyword
+      ? menus.filter(
+          (menu) => menu.name.toLowerCase().includes(keyword) || (menu.code ?? '').toLowerCase().includes(keyword),
+        )
+      : menus;
+    return paginate(filtered, query);
+  }
+
+  /**
    * 当前用户可见的菜单（桌面图标数据源），按菜单排序值升序（同值按 id 升序）。
    * 只返回用户拥有菜单权限的菜单（所有角色菜单权限的并集）；内置超管 admin 可见全部菜单。
    */
@@ -280,6 +296,35 @@ export class MenuService {
     if (menu.isBuiltin) {
       throw new ApiError(400, '内置菜单不可删除');
     }
+    await this.removeMenuCascade(Number(menu.id));
+  }
+
+  /**
+   * 批量删除菜单（整批原子）：先校验全部 id 存在且均为非内置菜单，任一不可删则整批失败并返回具体原因
+   * （不存在的 id → 404「菜单不存在（ID：x）」；内置菜单 → 400「内置菜单「名称」不可删除」），
+   * 校验通过后再逐个级联清理按钮与角色授权并删除菜单。
+   */
+  async batchDeleteMenus(input: unknown): Promise<void> {
+    const ids = parseBatchDeleteIds(input);
+    const menus: SysMenu[] = [];
+    for (const id of ids) {
+      const menu = await this.SysMenu.findOne({ id });
+      if (!menu) {
+        throw new ApiError(404, `菜单不存在（ID：${id}）`);
+      }
+      menus.push(menu);
+    }
+    const builtin = menus.find((menu) => menu.isBuiltin);
+    if (builtin) {
+      throw new ApiError(400, `内置菜单「${builtin.name}」不可删除`);
+    }
+    for (const menu of menus) {
+      await this.removeMenuCascade(Number(menu.id));
+    }
+  }
+
+  /** 级联删除非内置菜单：清理按钮与角色授权关系后删除菜单本身（调用方须先完成全部业务校验） */
+  private async removeMenuCascade(id: number): Promise<void> {
     const buttons = await SysButton.find({ menuId: id });
     for (const button of buttons) {
       // 静态调用角色授权模型：避免 menu 模块与 role 模块循环依赖（tegg 模块图不允许）
@@ -287,7 +332,7 @@ export class MenuService {
     }
     await SysRoleMenu.remove({ menuId: id }, true);
     await SysButton.remove({ menuId: id }, true);
-    await menu.remove(true);
+    await this.SysMenu.remove({ id }, true);
   }
 
   /** 校验并规范化菜单目标（外链 URL / 表单 id / 视图 id / 看板 id → 字符串存储） */

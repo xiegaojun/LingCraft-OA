@@ -263,8 +263,8 @@ describe('菜单内容类型「看板」：目标校验、选项与看板运行�
     expect(await listButtons(external.id)).toEqual([]);
 
     // 菜单列表显示看板目标名称；菜单选项包含看板候选项
-    const listRes = await withAuth(app.httpRequest().get('/api/menus'));
-    const listed = (listRes.body.data as MenuItemBody[]).find((item) => item.id === created.id);
+    const listRes = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'));
+    const listed = (listRes.body.data as { list: MenuItemBody[] }).list.find((item) => item.id === created.id);
     expect(listed?.targetName).toBe('销售看板');
     const optionsRes = await withAuth(app.httpRequest().get('/api/menus/options'));
     expect(optionsRes.status).toBe(200);

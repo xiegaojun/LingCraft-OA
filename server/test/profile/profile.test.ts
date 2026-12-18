@@ -58,9 +58,9 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
   beforeEach(async () => {
     await resetOrgFixtures();
     await resetRbacFixtures();
-    const menusRes = await withAuth(app.httpRequest().get('/api/menus'));
+    const menusRes = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'));
     expect(menusRes.status).toBe(200);
-    const menus = menusRes.body.data as MenuItemBody[];
+    const menus = (menusRes.body.data as { list: MenuItemBody[] }).list;
     profileMenuId = menus.find((menu) => menu.code === 'profile')!.id;
     userManageMenuId = menus.find((menu) => menu.code === 'user-manage')!.id;
     const treeRes = await withAuth(app.httpRequest().get('/api/depts/tree'));
