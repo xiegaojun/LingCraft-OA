@@ -287,8 +287,23 @@ export interface ViewApiConfig {
   timeoutMs: number;
 }
 
-/** 视图筛选运算符（按字段类型白名单支持） */
-export type ViewFilterOperator = 'eq' | 'ne' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'between';
+/** 统一条件运算符（15 种；按字段类型白名单支持）：视图筛选 / 看板筛选 / 流程条件 / API 视图共用 */
+export type ViewFilterOperator =
+  | 'eq'
+  | 'ne'
+  | 'contains'
+  | 'notContains'
+  | 'startsWith'
+  | 'endsWith'
+  | 'gt'
+  | 'gte'
+  | 'lt'
+  | 'lte'
+  | 'between'
+  | 'isNull'
+  | 'notNull'
+  | 'in'
+  | 'notIn';
 
 /** 视图搜索项控件类型 */
 export type ViewControlType = 'input' | 'number' | 'select' | 'date' | 'datetime' | 'switch';
@@ -387,10 +402,10 @@ export type MultiMode = 'or' | 'and';
 /** 条件逻辑分组：and 全部命中 / or 任一命中 */
 export type ConditionLogic = 'and' | 'or';
 
-/** 条件运算符（与视图筛选一致） */
-export type ConditionOperator = 'eq' | 'ne' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'between';
+/** 条件运算符（与视图筛选一致，15 种统一运算符） */
+export type ConditionOperator = ViewFilterOperator;
 
-/** 结构化条件规则：字段 + 运算符 + 值（between 为 [start, end]） */
+/** 结构化条件规则：字段 + 运算符 + 值（between 为 [start, end]；in/notIn 为数组；isNull/notNull 为 null） */
 export interface FlowConditionRule {
   field: string;
   operator: ConditionOperator;

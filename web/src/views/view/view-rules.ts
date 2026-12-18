@@ -9,35 +9,42 @@ import type {
 } from '@/types/api';
 
 /**
- * 视图配置规则（与服务端 view 模块的白名单保持一致）：
- * 运算符按字段类型支持 eq/ne/contains/gt/gte/lt/lte/between；控件缺省按字段类型推导。
+ * 视图配置规则（与服务端 view 模块 / 共享条件库 server/app/lib/condition_value.ts 保持一致）：
+ * 统一 15 种运算符按字段类型白名单支持；控件缺省按字段类型推导。
  */
 export const VIEW_FILTER_OPERATORS: ViewFilterOperator[] = [
   'eq',
   'ne',
   'contains',
+  'notContains',
+  'startsWith',
+  'endsWith',
   'gt',
   'gte',
   'lt',
   'lte',
   'between',
+  'isNull',
+  'notNull',
+  'in',
+  'notIn',
 ];
 
 const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, ViewFilterOperator[]> = {
-  input: ['eq', 'ne', 'contains', 'gt', 'gte', 'lt', 'lte', 'between'],
-  textarea: ['eq', 'ne', 'contains', 'gt', 'gte', 'lt', 'lte', 'between'],
-  serial: ['eq', 'ne', 'contains', 'gt', 'gte', 'lt', 'lte', 'between'],
-  number: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between'],
-  date: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between'],
-  datetime: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between'],
-  radio: ['eq', 'ne'],
-  select: ['eq', 'ne'],
-  switch: ['eq', 'ne'],
-  userSelect: ['eq', 'ne'],
-  deptSelect: ['eq', 'ne'],
-  relation: ['eq', 'ne'],
-  checkbox: ['contains'],
-  multiSelect: ['contains'],
+  input: ['eq', 'ne', 'contains', 'notContains', 'startsWith', 'endsWith', 'in', 'notIn', 'isNull', 'notNull'],
+  textarea: ['eq', 'ne', 'contains', 'notContains', 'startsWith', 'endsWith', 'in', 'notIn', 'isNull', 'notNull'],
+  serial: ['eq', 'ne', 'contains', 'notContains', 'startsWith', 'endsWith', 'in', 'notIn', 'isNull', 'notNull'],
+  number: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'isNull', 'notNull'],
+  date: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'isNull', 'notNull'],
+  datetime: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'isNull', 'notNull'],
+  radio: ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'],
+  select: ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'],
+  switch: ['eq', 'ne', 'isNull', 'notNull'],
+  userSelect: ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'],
+  deptSelect: ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'],
+  relation: ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'],
+  checkbox: ['contains', 'notContains', 'in', 'notIn', 'isNull', 'notNull'],
+  multiSelect: ['contains', 'notContains', 'in', 'notIn', 'isNull', 'notNull'],
 };
 
 export function operatorsForFieldType(type: FormFieldType | undefined): ViewFilterOperator[] {
@@ -48,12 +55,34 @@ export const OPERATOR_LABELS: Record<ViewFilterOperator, string> = {
   eq: '等于',
   ne: '不等于',
   contains: '包含',
+  notContains: '不包含',
+  startsWith: '开头是',
+  endsWith: '结尾是',
   gt: '大于',
   gte: '大于等于',
   lt: '小于',
   lte: '小于等于',
   between: '介于',
+  isNull: '为空',
+  notNull: '不为空',
+  in: '属于',
+  notIn: '不属于',
 };
+
+/** 无值运算符：isNull（为空）/ notNull（不为空），筛选/条件值控件不渲染（提交时值为 null） */
+export function isValuelessOperator(operator: ViewFilterOperator): boolean {
+  return operator === 'isNull' || operator === 'notNull';
+}
+
+/** 集合值运算符：in（属于）/ notIn（不属于），值控件为多选（提交时值为数组） */
+export function isListOperator(operator: ViewFilterOperator): boolean {
+  return operator === 'in' || operator === 'notIn';
+}
+
+/** 区间运算符：between（介于），值控件为双控件（提交时值为 [min, max]） */
+export function isBetweenOperator(operator: ViewFilterOperator): boolean {
+  return operator === 'between';
+}
 
 export const VIEW_COLUMN_FORMATS: ViewColumnFormat[] = ['none', 'date', 'option', 'switch', 'relation'];
 

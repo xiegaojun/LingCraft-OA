@@ -38,7 +38,8 @@ export interface FlowNodeBody {
 
 export interface FlowConditionBody {
   logic: 'and' | 'or';
-  rules: Array<{ field: string; operator: string; value: unknown }>;
+  /** value 对 isNull/notNull 可省略（无值运算符） */
+  rules: Array<{ field: string; operator: string; value?: unknown }>;
 }
 
 export interface FlowEdgeBody {
