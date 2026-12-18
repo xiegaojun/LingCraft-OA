@@ -10,8 +10,9 @@
 
 ## 前端
 
-- **颜色只用 `--lc-*` 语义令牌**（定义在 `web/src/styles/desktop.css` 的 `:root`，经 `--desktop-*` 派生）；页面/组件里不硬编码色值。ECharts、LogicFlow 等画布内的 JS 调色板无法读 CSS 变量，须与 `--lc-*` 令牌保持同步（改令牌时一并更新）。
-- **遵循 ADR-0005「玄岩 · 哑光控制台」**：实体不透明表面、crisp 1px 描边、等高线壁纸，禁止 `backdrop-filter` / 玻璃拟态。琥珀 `#f5a524` 仅作交互指示（活动项、状态点、聚焦、主按钮填充），青色 `#22d3ee` 仅作品牌填充（图标/头像/登录按钮/任务栏品牌标记）。
+- **颜色只用 `--lc-*` 语义令牌**（定义在 `web/src/styles/desktop.css`：`html.dark` 深色「玄岩」与 `html:not(.dark)`（`html.light`）浅色各一套，经 `--desktop-*` 派生）；页面/组件样式与脚本里不硬编码色值；新增令牌必须同时提供深/浅两套值。`web/src/styles/console.css` 以两套 `--el-*` 映射 Element Plus，组件与第三方容器（form-create designer、LogicFlow、grid-layout-plus）的重皮肤挂在 `:root` 下统一使用令牌。ECharts、LogicFlow 等画布内的 JS 调色板无法直接读 CSS 变量，须经 `web/src/utils/theme-tokens.ts` 的 `cssToken()` 读取当前主题的 `--lc-chart-*` / `--lc-flow-*` 等令牌，并在主题切换时重绘（不要写死色值）。
+- **遵循 ADR-0005「玄岩 · 哑光控制台」与 ADR-0006 双主题**：深浅两套主题共用同一套令牌名与实体哑光规则（不透明表面、crisp 1px 描边、等高线壁纸），禁止 `backdrop-filter` / 玻璃拟态；琥珀 `#f5a524` 仅作交互指示（活动项、状态点、聚焦、主按钮填充），青色 `#22d3ee` 仅作品牌填充（图标/头像/登录按钮/任务栏品牌标记）。登录页品牌侧跟随当前主题，右栏固定浅色面板。
+- 用户偏好（主题、桌面偏好、待办浮窗开关）以服务端 `/api/settings` 为准，统一经 `stores/settings.ts` 读写并写 localStorage 缓存（键 `lingcraft_oa_settings`）；启动前由 `index.html` 内联脚本按缓存主题应用 `html.dark`/`html.light` 避免闪烁，内联脚本的键名与主题判定须与 store 保持同步；桌面图标排序/显示方式不要再写回 localStorage。
 - 全站主题与共享页面骨架集中在 `web/src/styles/console.css`；页面不要重复造已有骨架/覆盖样式。
 
 ## 测试

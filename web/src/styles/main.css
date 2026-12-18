@@ -205,6 +205,10 @@ body,
   --el-bg-color-overlay: var(--lc-panel-surface);
   --el-border-color: var(--lc-panel-border);
   --el-border-color-light: var(--lc-panel-border);
+  /* 登录页输入框始终为浅色面板：自动填充覆盖令牌同步使用面板色（深色主题下也不变暗） */
+  --lc-autofill-bg: var(--lc-panel-surface);
+  --lc-autofill-text: var(--lc-panel-ink);
+  --lc-autofill-caret: var(--lc-panel-ink);
   flex: 1;
   display: flex;
   align-items: center;
