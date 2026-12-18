@@ -444,7 +444,7 @@ describe('抄送节点与「抄送我的」（Seam A）', () => {
 
       const record2 = await fx.createRecord(form.id, { reason: '停用', days: 1 });
       const submit2 = await fx.submit(form.id, record2.id, {
-        flowId: (await fx.get('/api/flows')).body.data.find((f: { name: string }) => f.name === '停用抄送').id,
+        flowId: ((await fx.get('/api/flows?pageSize=100')).body.data as { list: Array<{ id: number; name: string }> }).list.find((f) => f.name === '停用抄送')!.id,
       });
       expect(submit2.status).toBe(200);
       const second = submit2.body.data.instance as FlowInstanceBody;

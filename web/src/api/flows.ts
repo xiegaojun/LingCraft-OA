@@ -9,14 +9,30 @@ import type {
   FlowItem,
   FlowPayload,
   FlowTodoItem,
+  ListPage,
+  ListQuery,
 } from '@/types/api';
 
-/** 流程定义列表（需 flow-design 菜单权限），可选关键字按名称搜索 */
-export function fetchFlows(keyword?: string): Promise<FlowItem[]> {
-  const kw = keyword?.trim();
-  return request<FlowItem[]>({
-    url: kw ? `/flows?keyword=${encodeURIComponent(kw)}` : '/flows',
+export interface FlowQuery extends ListQuery {
+  /** 数据源（绑定表单）筛选 */
+  formId?: number;
+}
+
+/** 流程设计列表（统一分页形状，需 flow-design 菜单权限）；keyword 按名称搜索，formId 按绑定表单筛选 */
+export function fetchFlows(query: FlowQuery = {}): Promise<ListPage<FlowItem>> {
+  return request<ListPage<FlowItem>>({
+    url: '/flows',
     method: 'GET',
+    params: query,
+  });
+}
+
+/** 批量删除流程（整批原子软删：任一不可删则整批失败并返回具体原因） */
+export function batchDeleteFlows(ids: number[]): Promise<null> {
+  return request<null>({
+    url: '/flows/batch-delete',
+    method: 'POST',
+    data: { ids },
   });
 }
 

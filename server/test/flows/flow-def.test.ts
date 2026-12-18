@@ -29,6 +29,13 @@ interface FlowItemBody {
   updatedAt: string | null;
 }
 
+interface FlowListBody {
+  list: FlowItemBody[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 interface MenuItemBody {
   id: number;
   code: string | null;
@@ -170,6 +177,16 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     return withAuth(app.httpRequest().post('/api/flows'), token).send(payload);
   }
 
+  async function listFlowsPage(query = '?pageSize=100'): Promise<FlowListBody> {
+    const res = await withAuth(app.httpRequest().get(`/api/flows${query}`));
+    expect(res.status).toBe(200);
+    return res.body.data as FlowListBody;
+  }
+
+  async function batchDeleteFlows(ids: unknown) {
+    return withAuth(app.httpRequest().post('/api/flows/batch-delete')).send({ ids });
+  }
+
   test('流程定义增删改查：绑定表单、列表搜索、详情、更新、软删', async () => {
     const form = await createForm();
     const created = await createFlow({
@@ -222,9 +239,9 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     // 列表 + 关键字搜索
     const listRes = await withAuth(app.httpRequest().get('/api/flows'));
     expect(listRes.status).toBe(200);
-    expect((listRes.body.data as FlowItemBody[]).map((item) => item.name)).toEqual(['请假审批', '最简流程']);
+    expect((listRes.body.data as FlowListBody).list.map((item) => item.name)).toEqual(['请假审批', '最简流程']);
     const searchRes = await withAuth(app.httpRequest().get('/api/flows?keyword=请假'));
-    expect((searchRes.body.data as FlowItemBody[]).map((item) => item.name)).toEqual(['请假审批']);
+    expect((searchRes.body.data as FlowListBody).list.map((item) => item.name)).toEqual(['请假审批']);
 
     // 详情
     const detailRes = await withAuth(app.httpRequest().get(`/api/flows/${flow.id}`));
@@ -248,7 +265,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     const delRes = await withAuth(app.httpRequest().delete(`/api/flows/${flow.id}`));
     expect(delRes.status).toBe(200);
     const afterList = await withAuth(app.httpRequest().get('/api/flows'));
-    expect((afterList.body.data as FlowItemBody[]).map((item) => item.id)).toEqual([minimalFlow.id]);
+    expect((afterList.body.data as FlowListBody).list.map((item) => item.id)).toEqual([minimalFlow.id]);
     const gone = await withAuth(app.httpRequest().get(`/api/flows/${flow.id}`));
     expect(gone.status).toBe(404);
     const delAgain = await withAuth(app.httpRequest().delete(`/api/flows/${flow.id}`));
@@ -742,6 +759,9 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     expect(createDenied.status).toBe(403);
     expect((await withAuth(app.httpRequest().put('/api/flows/1'), noPermToken).send({ name: 'x' })).status).toBe(403);
     expect((await withAuth(app.httpRequest().delete('/api/flows/1'), noPermToken)).status).toBe(403);
+    expect(
+      (await withAuth(app.httpRequest().post('/api/flows/batch-delete'), noPermToken).send({ ids: [1] })).status,
+    ).toBe(403);
 
     const designerToken = await grantMenusToNewUser('designer', ['flow-design']);
     expect((await withAuth(app.httpRequest().get('/api/flows'), designerToken)).status).toBe(200);
@@ -750,5 +770,134 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       designerToken,
     );
     expect(createdByDesigner.status).toBe(200);
+  });
+
+  describe('流程列表分页搜索、数据源筛选与批量删除', () => {
+    test('未传分页参数按默认分页返回 { list, total, page, pageSize }；page/pageSize 切片', async () => {
+      expect(await listFlowsPage('')).toEqual({ list: [], total: 0, page: 1, pageSize: 20 });
+
+      const form = await createForm('流程表单');
+      for (let index = 1; index <= 11; index += 1) {
+        const res = await createFlow({
+          name: `批量流程${String(index).padStart(2, '0')}`,
+          formId: form.id,
+          definition: linearDefinition([approverId]),
+        });
+        expect(res.status).toBe(200);
+      }
+      const all = await listFlowsPage();
+      expect(all.total).toBe(11);
+      const first = await listFlowsPage('?page=1&pageSize=10');
+      expect(first).toMatchObject({ total: 11, page: 1, pageSize: 10 });
+      expect(first.list.map((flow) => flow.id)).toEqual(all.list.slice(0, 10).map((flow) => flow.id));
+      const second = await listFlowsPage('?page=2&pageSize=10');
+      expect(second).toMatchObject({ total: 11, page: 2, pageSize: 10 });
+      expect(second.list.map((flow) => flow.name)).toEqual(['批量流程11']);
+      expect(await listFlowsPage('?page=5&pageSize=10')).toMatchObject({ total: 11, page: 5, pageSize: 10, list: [] });
+      for (const size of [10, 20, 50, 100]) {
+        expect((await listFlowsPage(`?pageSize=${size}`)).pageSize).toBe(size);
+      }
+    });
+
+    test('数据源筛选（formId）与名称搜索、分页组合；非法参数返回 400', async () => {
+      const formA = await createForm('请假表单');
+      const formB = await createForm('报销表单');
+      const flowsA: FlowItemBody[] = [];
+      for (let index = 1; index <= 11; index += 1) {
+        const res = await createFlow({
+          name: `请假流程${String(index).padStart(2, '0')}`,
+          formId: formA.id,
+          definition: linearDefinition([approverId]),
+        });
+        expect(res.status).toBe(200);
+        flowsA.push(res.body.data as FlowItemBody);
+      }
+      const flowB1 = (
+        await createFlow({ name: '报销流程', formId: formB.id, definition: linearDefinition([approverId]) })
+      ).body.data as FlowItemBody;
+      const flowB2 = (
+        await createFlow({ name: '报销加急流程', formId: formB.id, definition: linearDefinition([approverId]) })
+      ).body.data as FlowItemBody;
+
+      // 仅按数据源筛选
+      const filteredB = await listFlowsPage(`?formId=${formB.id}`);
+      expect(filteredB.total).toBe(2);
+      expect(filteredB.list.map((flow) => flow.id)).toEqual([flowB1.id, flowB2.id]);
+
+      // 数据源 + 名称关键字组合
+      const combined = await listFlowsPage(`?formId=${formB.id}&keyword=${encodeURIComponent('加急')}`);
+      expect(combined.total).toBe(1);
+      expect(combined.list.map((flow) => flow.id)).toEqual([flowB2.id]);
+
+      // 数据源 + 分页组合
+      const pagedA = await listFlowsPage(`?formId=${formA.id}&page=2&pageSize=10`);
+      expect(pagedA).toMatchObject({ total: 11, page: 2, pageSize: 10 });
+      expect(pagedA.list.map((flow) => flow.id)).toEqual([flowsA[10].id]);
+
+      // 不存在的表单 id 返回空列表
+      expect(await listFlowsPage('?formId=999999')).toMatchObject({ total: 0, list: [] });
+
+      for (const query of ['?formId=abc', '?formId=0', '?formId=-1']) {
+        const res = await withAuth(app.httpRequest().get(`/api/flows${query}`));
+        expect(res.status, query).toBe(400);
+        expect(res.body).toEqual({ code: 400, message: '数据源表单参数不正确', data: null });
+      }
+      for (const query of ['?pageSize=15', '?pageSize=0', '?page=0', '?page=abc']) {
+        const res = await withAuth(app.httpRequest().get(`/api/flows${query}`));
+        expect(res.status, query).toBe(400);
+      }
+    });
+
+    test('批量删除流程：整批软删，返回 data: null；列表与详情不再可见', async () => {
+      const form = await createForm();
+      const first = (
+        await createFlow({ name: '待删流程一', formId: form.id, definition: linearDefinition([approverId]) })
+      ).body.data as FlowItemBody;
+      const second = (
+        await createFlow({ name: '待删流程二', formId: form.id, definition: linearDefinition([approverId]) })
+      ).body.data as FlowItemBody;
+
+      const res = await batchDeleteFlows([first.id, second.id]);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ code: 0, message: 'ok', data: null });
+
+      expect((await listFlowsPage('')).list).toEqual([]);
+      expect((await withAuth(app.httpRequest().get(`/api/flows/${first.id}`))).status).toBe(404);
+      expect((await withAuth(app.httpRequest().get(`/api/flows/${second.id}`))).status).toBe(404);
+    });
+
+    test('整批原子：包含不存在或已软删的流程时整批失败并指出具体 ID，其他流程不被删除', async () => {
+      const form = await createForm();
+      const active = (
+        await createFlow({ name: '保留流程', formId: form.id, definition: linearDefinition([approverId]) })
+      ).body.data as FlowItemBody;
+      const removed = (
+        await createFlow({ name: '已删流程', formId: form.id, definition: linearDefinition([approverId]) })
+      ).body.data as FlowItemBody;
+      expect((await withAuth(app.httpRequest().delete(`/api/flows/${removed.id}`))).status).toBe(200);
+
+      const missing = await batchDeleteFlows([active.id, 999999]);
+      expect(missing.status).toBe(404);
+      expect(missing.body).toEqual({ code: 404, message: '流程不存在（ID：999999）', data: null });
+
+      const deleted = await batchDeleteFlows([active.id, removed.id]);
+      expect(deleted.status).toBe(404);
+      expect(deleted.body).toEqual({ code: 404, message: `流程不存在（ID：${removed.id}）`, data: null });
+
+      expect((await listFlowsPage('')).list.map((flow) => flow.id)).toEqual([active.id]);
+    });
+
+    test('ids 入参校验：空数组/非数组返回 400，非法元素返回 400', async () => {
+      for (const body of [{}, { ids: [] }, { ids: 'x' }, { ids: null }]) {
+        const res = await withAuth(app.httpRequest().post('/api/flows/batch-delete')).send(body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(res.body.message, JSON.stringify(body)).toBe('请选择要删除的记录');
+      }
+      for (const ids of [[0], [-1], [1.5], ['abc'], [null]]) {
+        const res = await withAuth(app.httpRequest().post('/api/flows/batch-delete')).send({ ids });
+        expect(res.status, JSON.stringify(ids)).toBe(400);
+        expect(res.body.message, JSON.stringify(ids)).toBe('删除项格式不正确');
+      }
+    });
   });
 });
