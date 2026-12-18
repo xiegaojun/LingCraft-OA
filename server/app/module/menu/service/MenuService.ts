@@ -3,7 +3,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { isElementIconName } from '../../../lib/element-icons.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
-import { SysButton } from '../../button/model/SysButton.ts';
+import { BUILTIN_BUTTONS, SysButton } from '../../button/model/SysButton.ts';
 import { DashboardDef } from '../../dashboard/model/DashboardDef.ts';
 import { FileService } from '../../file/service/FileService.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
@@ -439,11 +439,21 @@ export class MenuService {
     if (existing) {
       return;
     }
+    // v1 兼容：保留 menu:<menuId>:<action> 按钮（权限码与既有角色授权不变），并标记为内置标准按钮
+    const seed = BUILTIN_BUTTONS.find((button) => button.action === action);
     await SysButton.create({
       menuId,
       name,
       code,
       isDefault: true,
+      icon: seed?.icon ?? '',
+      category: seed?.category ?? 'menu',
+      position: seed?.position ?? 'toolbar',
+      visible: true,
+      type: 'standard',
+      builtin: true,
+      script: null,
+      sort: seed?.sort ?? 0,
     });
   }
 
