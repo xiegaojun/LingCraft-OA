@@ -3,6 +3,7 @@ import { defineStore } from 'pinia';
 import * as authApi from '@/api/auth';
 import { TOKEN_STORAGE_KEY } from '@/api/http';
 import { useSettingsStore } from '@/stores/settings';
+import { useTodoWidgetStore } from '@/stores/todoWidget';
 import type { UserInfo } from '@/types/api';
 
 export const useAuthStore = defineStore('auth', () => {
@@ -44,6 +45,8 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null;
     // 偏好本地缓存保留（登录页按缓存主题展示），下次登录时重新从服务端拉取
     useSettingsStore().markStale();
+    // 清空待办浮窗数据并停止轮询，避免退出/切换用户后残留他人待办
+    useTodoWidgetStore().reset();
   }
 
   /** 是否拥有某按钮权限码（内置超管 admin 始终为真） */

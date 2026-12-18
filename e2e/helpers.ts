@@ -310,3 +310,117 @@ export async function rightClickBlankDesktop(page: Page): Promise<void> {
   await page.mouse.click(box.x + box.width - 320, box.y + box.height - 260, { button: 'right' });
   await expect(page.getByTestId('desktop-context-menu')).toBeVisible();
 }
+
+/** 以指定账号经 HTTP API 登录，返回令牌 */
+export async function loginToken(request: APIRequestContext, username: string, password: string): Promise<string> {
+  const login = await request.post('/api/auth/login', { data: { username, password } });
+  expect(login.ok(), `POST /api/auth/login (${username})`).toBeTruthy();
+  return (await login.json()).data.token as string;
+}
+
+/** 按内置菜单 code 查菜单 id */
+export async function menuIdByCode(request: APIRequestContext, token: string, code: string): Promise<number> {
+  const menus = await apiGetList<{ id: number; code: string | null }>(request, token, '/api/menus');
+  const found = menus.find((menu) => menu.code === code);
+  if (!found) {
+    throw new Error(`menu not found: ${code}`);
+  }
+  return found.id;
+}
+
+export interface CreateUserWithPermissionsOptions {
+  username: string;
+  name: string;
+  password: string;
+  roleName: string;
+  menuIds?: number[];
+  buttonIds?: number[];
+}
+
+/** 创建非内置用户并分配仅含指定菜单/按钮权限的角色（权限相关用例夹具） */
+export async function createUserWithPermissions(
+  request: APIRequestContext,
+  token: string,
+  options: CreateUserWithPermissionsOptions,
+): Promise<{ id: number; username: string; password: string; roleId: number }> {
+  const user = (await apiPost(request, token, '/api/users', {
+    username: options.username,
+    name: options.name,
+    password: options.password,
+    roleIds: [],
+  })) as { id: number };
+  const role = (await apiPost(request, token, '/api/roles', {
+    name: options.roleName,
+    menuIds: options.menuIds ?? [],
+    buttonIds: options.buttonIds ?? [],
+  })) as { id: number };
+  await apiPut(request, token, `/api/users/${user.id}`, { roleIds: [role.id] });
+  return { id: user.id, username: options.username, password: options.password, roleId: role.id };
+}
+
+export interface ApprovalFlowFixtureOptions {
+  formName: string;
+  /** 数据表名（用例内唯一；afterEach 软删表单清理） */
+  tableName: string;
+  flowName: string;
+  /** 审批节点名称（默认「审批」） */
+  nodeName?: string;
+  /** 审批节点审批人 id 列表 */
+  approverIds: number[];
+}
+
+export interface ApprovalFlowFixture {
+  formId: number;
+  flowId: number;
+  /** 提交一条业务记录（标题字段 title）发起审批，返回记录 id 与流程实例 id */
+  submit: (title: string) => Promise<{ recordId: number; instanceId: number }>;
+}
+
+/** 审批待办夹具：创建「表单 + 单审批节点流程」，返回经 API 发起审批生成待办的方法 */
+export async function createApprovalFlowFixture(
+  request: APIRequestContext,
+  token: string,
+  options: ApprovalFlowFixtureOptions,
+): Promise<ApprovalFlowFixture> {
+  const form = (await apiPost(request, token, '/api/forms', {
+    name: options.formName,
+    tableName: options.tableName,
+    fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+  })) as { id: number };
+  const nodeName = options.nodeName ?? '审批';
+  const flow = (await apiPost(request, token, '/api/flows', {
+    name: options.flowName,
+    formId: form.id,
+    definition: {
+      version: 1,
+      nodes: [
+        { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+        {
+          id: 'approve_1',
+          type: 'approval',
+          name: nodeName,
+          x: 320,
+          y: 160,
+          approver: { type: 'user', userIds: options.approverIds },
+        },
+        { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
+      ],
+      edges: [
+        { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+        { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+      ],
+    },
+  })) as { id: number };
+  return {
+    formId: form.id,
+    flowId: flow.id,
+    async submit(title: string) {
+      const record = (await apiPost(request, token, `/api/forms/${form.id}/records`, { title })) as { id: number };
+      const submitted = (await apiPost(request, token, '/api/flows/submit', {
+        formId: form.id,
+        recordId: record.id,
+      })) as { instance: { id: number } };
+      return { recordId: record.id, instanceId: submitted.instance.id };
+    },
+  };
+}

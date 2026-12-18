@@ -71,6 +71,8 @@ html.dark {
   --lc-shadow-brand: 0 4px 12px rgba(34, 211, 238, 0.3);
   --lc-shadow-avatar: inset 0 -2px 0 rgba(0, 0, 0, 0.25), 0 4px 10px rgba(0, 0, 0, 0.35);
   --lc-hover-overlay: rgba(255, 255, 255, 0.1);
+  /* 待办浮窗表面：色值 alpha 半透明（无 backdrop-filter 模糊） */
+  --lc-widget-bg: rgba(23, 29, 39, 0.86);
   --lc-contour: #2a3342;
   --lc-loading-mask: rgba(16, 20, 27, 0.72);
   --lc-table-fixed-left: inset 10px 0 10px -10px rgba(0, 0, 0, 0.5);
@@ -183,6 +185,8 @@ html:not(.dark) {
   --lc-shadow-brand: 0 4px 12px rgba(8, 145, 178, 0.25);
   --lc-shadow-avatar: inset 0 -2px 0 rgba(15, 23, 42, 0.16), 0 4px 10px rgba(15, 23, 42, 0.2);
   --lc-hover-overlay: rgba(15, 23, 42, 0.06);
+  /* 待办浮窗表面：色值 alpha 半透明（无 backdrop-filter 模糊） */
+  --lc-widget-bg: rgba(255, 255, 255, 0.86);
   --lc-contour: #cbd5e1;
   --lc-loading-mask: rgba(241, 245, 249, 0.72);
   --lc-table-fixed-left: inset 10px 0 10px -10px rgba(15, 23, 42, 0.12);
@@ -1352,6 +1356,208 @@ html:not(.dark) {
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+/* ---------- 待办浮窗（桌面右上角常驻；半透明实体表面，无 backdrop-filter） ---------- */
+
+.todo-widget {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: 300px;
+  max-height: calc(100vh - var(--taskbar-height) - 32px);
+  overflow: hidden;
+  color: var(--lc-text);
+  font-size: 13px;
+  background: var(--lc-widget-bg);
+  border: 1px solid var(--lc-border-strong);
+  border-radius: var(--lc-radius-lg);
+  box-shadow: var(--lc-shadow-sub);
+  user-select: none;
+  animation: panel-in 0.16s ease-out;
+}
+
+.todo-widget-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 9px 10px 9px 12px;
+  border-bottom: 1px solid var(--lc-border);
+}
+
+.todo-widget-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lc-text);
+}
+
+.todo-widget-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--lc-ink);
+  background: var(--lc-signal);
+}
+
+.todo-widget-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  border-radius: var(--lc-radius-sm);
+  color: var(--lc-text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.todo-widget-refresh:hover:not(:disabled) {
+  color: var(--lc-text);
+  background: var(--lc-hover-overlay);
+}
+
+.todo-widget-refresh:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.todo-widget-refresh svg {
+  width: 14px;
+  height: 14px;
+}
+
+.todo-widget-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 7px 12px;
+  font-size: 12px;
+  color: var(--lc-danger-text);
+  background: var(--lc-danger-bg);
+  border-bottom: 1px solid var(--lc-danger-border);
+}
+
+.todo-widget-error-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.todo-widget-retry {
+  flex: none;
+  padding: 0;
+  border: none;
+  color: var(--lc-danger-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  background: transparent;
+  cursor: pointer;
+}
+
+.todo-widget-loading,
+.todo-widget-empty {
+  padding: 14px 12px;
+  color: var(--lc-text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.todo-widget-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.todo-widget-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--lc-radius);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+}
+
+.todo-widget-item:hover {
+  background: var(--lc-hover-overlay);
+  border-color: var(--lc-border);
+}
+
+.todo-widget-item:focus-visible {
+  outline: none;
+  border-color: var(--lc-signal);
+  box-shadow: 0 0 0 2px var(--lc-signal-ring);
+}
+
+.todo-widget-item-title {
+  overflow: hidden;
+  color: var(--lc-text);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-widget-item-meta {
+  overflow: hidden;
+  color: var(--lc-text-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-widget-item-sub {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  color: var(--lc-text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.todo-widget-toggle {
+  flex: none;
+  padding: 7px 12px;
+  border: none;
+  border-top: 1px solid var(--lc-border);
+  color: var(--lc-text-3);
+  font-size: 12px;
+  text-align: center;
+  background: transparent;
+  cursor: pointer;
+}
+
+.todo-widget-toggle:hover {
+  color: var(--lc-text);
+  background: var(--lc-hover-overlay);
 }
 
 /* 仅透明度变化，避免影响窗口几何测量 */
