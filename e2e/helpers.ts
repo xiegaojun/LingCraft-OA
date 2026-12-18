@@ -434,7 +434,10 @@ export interface CreateUserWithPermissionsOptions {
   password: string;
   roleName: string;
   menuIds?: number[];
+  /** v1 兼容：按钮定义 id 集合 */
   buttonIds?: number[];
+  /** 两层按钮模型：按钮配置 id 集合 */
+  buttonConfigIds?: number[];
 }
 
 /** 创建非内置用户并分配仅含指定菜单/按钮权限的角色（权限相关用例夹具） */
@@ -449,13 +452,72 @@ export async function createUserWithPermissions(
     password: options.password,
     roleIds: [],
   })) as { id: number };
-  const role = (await apiPost(request, token, '/api/roles', {
+  const rolePayload: Record<string, unknown> = {
     name: options.roleName,
     menuIds: options.menuIds ?? [],
-    buttonIds: options.buttonIds ?? [],
-  })) as { id: number };
+  };
+  if (options.buttonConfigIds !== undefined) {
+    rolePayload.buttonConfigIds = options.buttonConfigIds;
+  }
+  if (options.buttonIds !== undefined) {
+    rolePayload.buttonIds = options.buttonIds;
+  }
+  const role = (await apiPost(request, token, '/api/roles', rolePayload)) as { id: number };
   await apiPut(request, token, `/api/users/${user.id}`, { roleIds: [role.id] });
   return { id: user.id, username: options.username, password: options.password, roleId: role.id };
+}
+
+/** 角色权限树：菜单节点 testid（按菜单 id） */
+export function roleGrantMenuTestId(menuId: number): string {
+  return `role-tree-menu-${menuId}`;
+}
+
+/** 角色权限树：按钮配置节点 testid（按菜单 id 与按钮配置 id） */
+export function roleGrantButtonTestId(menuId: number, configId: number): string {
+  return `role-tree-button-${menuId}-${configId}`;
+}
+
+function roleGrantTreeNode(page: Page, testId: string): Locator {
+  return page
+    .getByTestId(testId)
+    .locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " el-tree-node ")][1]');
+}
+
+/** 角色权限树节点勾选状态：checked（全选）/ indeterminate（半选）/ unchecked（未选） */
+export async function roleGrantNodeState(
+  page: Page,
+  testId: string,
+): Promise<'checked' | 'indeterminate' | 'unchecked'> {
+  const node = roleGrantTreeNode(page, testId);
+  const nodeClass = (await node.getAttribute('class')) ?? '';
+  if (/\bis-checked\b/.test(nodeClass)) {
+    return 'checked';
+  }
+  const checkboxInput = node.locator('input[type="checkbox"]').first();
+  const indeterminate = await checkboxInput.evaluate((el) => (el as HTMLInputElement).indeterminate);
+  if (indeterminate) {
+    return 'indeterminate';
+  }
+  const checkbox = node.locator('.el-checkbox').first();
+  const checkboxClass = (await checkbox.getAttribute('class')) ?? '';
+  if (/\bis-indeterminate\b/.test(checkboxClass)) {
+    return 'indeterminate';
+  }
+  return 'unchecked';
+}
+
+/** 在角色权限树中勾选/取消节点（已是目标勾选状态则不点击；半选视为未全选） */
+export async function setRoleGrantNodeChecked(page: Page, testId: string, checked: boolean): Promise<void> {
+  const state = await roleGrantNodeState(page, testId);
+  if ((state === 'checked') !== checked) {
+    const checkbox = roleGrantTreeNode(page, testId).locator('.el-checkbox').first();
+    await checkbox.click();
+  }
+  if (checked) {
+    await expect.poll(() => roleGrantNodeState(page, testId)).toBe('checked');
+  } else {
+    await expect.poll(() => roleGrantNodeState(page, testId)).not.toBe('checked');
+  }
 }
 
 export interface ApprovalFlowFixtureOptions {

@@ -1,5 +1,17 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { cleanupTestData, loginAs, loginAsAdmin, openWindowByIcon, pickSelectOption, windowFor } from '../helpers';
+import {
+  adminToken,
+  cleanupTestData,
+  loginAs,
+  loginAsAdmin,
+  menuIdByCode,
+  openWindowByIcon,
+  pickSelectOption,
+  roleGrantMenuTestId,
+  roleGrantNodeState,
+  setRoleGrantNodeChecked,
+  windowFor,
+} from '../helpers';
 
 const TOKEN_STORAGE_KEY = 'lingcraft_oa_token';
 
@@ -22,6 +34,11 @@ test.afterEach(async ({ request }) => {
 
 test.describe('角色管理与权限生效（Seam B 冒烟）', () => {
   test('管理员建角色授权 → 分配用户 → 该用户登录仅见授权菜单图标且被拒绝访问未授权接口', async ({ page, request }) => {
+    const apiToken = await adminToken(request);
+    const userMenuId = await menuIdByCode(request, apiToken, 'user-manage');
+    const roleMenuId = await menuIdByCode(request, apiToken, 'role-manage');
+    const appMenuId = await menuIdByCode(request, apiToken, 'app-manage');
+    const profileMenuId = await menuIdByCode(request, apiToken, 'profile');
     await loginAsAdmin(page);
 
     // ---------- 角色管理：新增角色并只勾选「用户管理」菜单权限 ----------
@@ -33,10 +50,11 @@ test.describe('角色管理与权限生效（Seam B 冒烟）', () => {
     await expect(page.getByTestId('role-form')).toBeVisible();
     await page.getByTestId('role-form-name').fill('用户管理员');
     await page.getByTestId('role-form-remark').fill('仅能维护用户');
-    await page.getByTestId('role-menu-user-manage').click();
-    // 未授权其他菜单：其余菜单复选框保持未选中
-    await expect(page.getByTestId('role-menu-role-manage')).not.toHaveClass(/is-checked/);
-    await expect(page.getByTestId('role-menu-app-manage')).not.toHaveClass(/is-checked/);
+    await expect(page.getByTestId('role-grant-tree')).toBeVisible();
+    await setRoleGrantNodeChecked(page, roleGrantMenuTestId(userMenuId), true);
+    // 未授权其他菜单：其余菜单节点保持未选中
+    expect(await roleGrantNodeState(page, roleGrantMenuTestId(roleMenuId))).toBe('unchecked');
+    expect(await roleGrantNodeState(page, roleGrantMenuTestId(appMenuId))).toBe('unchecked');
     await page.getByTestId('role-form-submit').click();
     await expect(page.getByTestId('role-form')).toBeHidden();
 
@@ -60,16 +78,16 @@ test.describe('角色管理与权限生效（Seam B 冒烟）', () => {
     await roleRow.getByTestId('role-edit-btn').click();
     await expect(page.getByTestId('role-form')).toBeVisible();
     await expect(page.getByTestId('role-form-name')).toHaveValue('用户管理员');
-    await expect(page.getByTestId('role-menu-user-manage')).toHaveClass(/is-checked/);
-    await page.getByTestId('role-menu-profile').click();
+    await expect.poll(() => roleGrantNodeState(page, roleGrantMenuTestId(userMenuId))).toBe('checked');
+    await setRoleGrantNodeChecked(page, roleGrantMenuTestId(profileMenuId), true);
     await page.getByTestId('role-form-submit').click();
     await expect(page.getByTestId('role-form')).toBeHidden();
     await expect(roleRow.getByTestId('role-menu-count')).toHaveText('2 个菜单');
 
     await roleRow.getByTestId('role-edit-btn').click();
     await expect(page.getByTestId('role-form')).toBeVisible();
-    await expect(page.getByTestId('role-menu-profile')).toHaveClass(/is-checked/);
-    await page.getByTestId('role-menu-profile').click();
+    await expect.poll(() => roleGrantNodeState(page, roleGrantMenuTestId(profileMenuId))).toBe('checked');
+    await setRoleGrantNodeChecked(page, roleGrantMenuTestId(profileMenuId), false);
     await page.getByTestId('role-form-submit').click();
     await expect(page.getByTestId('role-form')).toBeHidden();
     await expect(roleRow.getByTestId('role-menu-count')).toHaveText('1 个菜单');

@@ -5,6 +5,9 @@ export interface RolePayload {
   name: string;
   remark?: string | null;
   menuIds?: number[];
+  /** 按钮权限：按钮配置 id 集合（两层按钮模型授权点） */
+  buttonConfigIds?: number[];
+  /** v1 兼容字段：按钮定义 id 集合（仅旧客户端使用） */
   buttonIds?: number[];
 }
 
@@ -34,7 +37,7 @@ export function fetchRole(id: number): Promise<RoleItem> {
   });
 }
 
-/** 角色授权候选项：全部菜单与全部按钮（无需应用管理/按钮管理权限） */
+/** 角色授权候选项：权限树（菜单 → 按钮配置）与 v1 兼容的全量菜单/按钮（无需应用管理/按钮管理权限） */
 export function fetchRoleGrantOptions(): Promise<RoleGrantOptions> {
   return request<RoleGrantOptions>({
     url: '/roles/grant-options',
