@@ -24,6 +24,11 @@ export default defineConfig({
         target: apiTarget,
         changeOrigin: true,
       },
+      // 文件免登录直链（非 /api 前缀）
+      '/files': {
+        target: apiTarget,
+        changeOrigin: true,
+      },
     },
   },
   preview: {
@@ -32,6 +37,11 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
+        target: apiTarget,
+        changeOrigin: true,
+      },
+      // 文件免登录直链（非 /api 前缀）
+      '/files': {
         target: apiTarget,
         changeOrigin: true,
       },

@@ -1,3 +1,4 @@
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
@@ -51,6 +52,8 @@ export default defineConfig({
         JWT_SECRET: process.env.JWT_SECRET || 'lingcraft-oa-e2e-secret',
         // 关闭文件监听触发的 worker 重载（见 server/config/config.local.ts），避免 Windows fs.watch 误报导致测试服务重启
         LINGCRAFT_E2E: '1',
+        // E2E 上传文件隔离到临时目录，不污染仓库工作区
+        FILE_STORAGE_DIR: process.env.FILE_STORAGE_DIR || path.join(os.tmpdir(), 'lingcraft-oa-e2e-uploads'),
       },
     },
     {

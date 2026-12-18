@@ -8,6 +8,11 @@ import {
 } from './app/module/auth/model/SysUser.ts';
 import { DEFAULT_DEPT_NAME, SysDept } from './app/module/dept/model/SysDept.ts';
 import { BUILTIN_MENUS, SysMenu } from './app/module/menu/model/SysMenu.ts';
+import {
+  BUSINESS_ROOT_FOLDER,
+  SYSTEM_ROOT_FOLDER,
+  SysFileFolder,
+} from './app/module/file/model/SysFileFolder.ts';
 
 /**
  * 应用启动钩子：
@@ -36,6 +41,7 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.seedAdminUser();
     await this.seedDefaultDept();
     await this.seedBuiltinMenus();
+    await this.seedFileRootFolders();
   }
 
   /**
@@ -163,6 +169,21 @@ export default class AppBootHook implements ILifecycleBoot {
         await SysUser.update({ id: admin.id }, { deptId: Number(target.id) });
       }
     }
+  }
+
+  /** 幂等种子文件归档根文件夹「系统文件」「业务文件」（ADR-0007；只读归档根） */
+  private async seedFileRootFolders(): Promise<void> {
+    const folders = await SysFileFolder.find();
+    const roots = folders.filter((folder) => folder.parentId === null || folder.parentId === undefined);
+    const ensure = async (kind: 'system' | 'business', name: string, sort: number): Promise<void> => {
+      if (roots.some((folder) => folder.kind === kind && folder.name === name)) {
+        return;
+      }
+      await SysFileFolder.create({ name, parentId: null, kind, sort });
+      this.app.logger.info('[bootstrap] seeded file root folder "%s"', name);
+    };
+    await ensure('system', SYSTEM_ROOT_FOLDER, 10);
+    await ensure('business', BUSINESS_ROOT_FOLDER, 20);
   }
 
   private async seedBuiltinMenus(): Promise<void> {

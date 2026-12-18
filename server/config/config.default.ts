@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { defineConfigFactory, type Context, type PartialEggConfig } from 'egg';
 
 /** 默认配置：所有可变的连接信息都可以通过环境变量覆盖 */
@@ -24,6 +25,10 @@ export default defineConfigFactory((appInfo) => {
 
     multipart: {
       mode: 'file' as const,
+      // 文件域允许任意扩展名的业务附件（类型/大小校验由文件与头像接口负责）
+      whitelist: () => true,
+      fileSize: '50mb',
+      files: 20,
     },
 
     // 前端开发服务器直连后端时的跨域配置（凭证由 Authorization 头携带，不使用 Cookie）
@@ -58,6 +63,11 @@ export default defineConfigFactory((appInfo) => {
     // auth 中间件配置：无需登录即可访问的 /api 路径
     auth: {
       publicPaths: ['/api/auth/login', '/api/auth/logout'],
+    },
+
+    // 文件域本地磁盘存储目录（ADR-0007）：默认 server/uploads，可用 FILE_STORAGE_DIR 覆盖
+    fileStorage: {
+      dir: process.env.FILE_STORAGE_DIR || path.join(appInfo.baseDir, 'uploads'),
     },
   } as PartialEggConfig;
 
