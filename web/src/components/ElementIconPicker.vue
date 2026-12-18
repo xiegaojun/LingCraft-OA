@@ -2,8 +2,10 @@
 import { computed, ref } from 'vue';
 import { ELEMENT_ICON_OPTIONS, elementIconComponent } from '@/utils/menu-icons';
 
-/** Element Plus 图标选择器：带搜索与网格预览，选中后回填图标名 */
-const props = defineProps<{ modelValue: string }>();
+/** Element Plus 图标选择器：带搜索与网格预览，选中后回填图标名（testidPrefix 区分菜单表单/按钮表单复用） */
+const props = withDefaults(defineProps<{ modelValue: string; testidPrefix?: string }>(), {
+  testidPrefix: 'menu-form',
+});
 const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>();
 
 const visible = ref(false);
@@ -31,7 +33,7 @@ function choose(name: string): void {
     popper-class="element-icon-picker-popper"
   >
     <template #reference>
-      <button type="button" class="icon-picker-trigger" data-testid="menu-form-icon-element-trigger">
+      <button type="button" class="icon-picker-trigger" :data-testid="`${props.testidPrefix}-icon-element-trigger`">
         <el-icon v-if="selectedComponent" class="icon-picker-trigger-glyph" aria-hidden="true">
           <component :is="selectedComponent" />
         </el-icon>
@@ -39,13 +41,13 @@ function choose(name: string): void {
         <span class="icon-picker-trigger-label">{{ modelValue || '选择 Element 图标' }}</span>
       </button>
     </template>
-    <div class="icon-picker-panel" data-testid="menu-form-icon-element-panel">
+    <div class="icon-picker-panel" :data-testid="`${props.testidPrefix}-icon-element-panel`">
       <el-input
         v-model="keyword"
         size="small"
         placeholder="搜索图标名称（英文，如 setting）"
         clearable
-        data-testid="menu-form-icon-element-search"
+        :data-testid="`${props.testidPrefix}-icon-element-search`"
       />
       <div v-if="filtered.length" class="icon-picker-grid">
         <button
