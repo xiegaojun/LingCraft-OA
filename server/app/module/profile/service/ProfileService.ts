@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import { compare, hashSync } from 'bcryptjs';
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { IMAGE_MAX_BYTES, IMAGE_MIME_TYPES } from '../../../lib/image_upload.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { BCRYPT_ROUNDS, isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
@@ -28,9 +29,9 @@ export interface ProfileInfo {
   avatarUrl: string | null;
 }
 
-/** 头像图片允许的 MIME 类型与大小上限（JPG/PNG/WebP ≤ 2MB） */
-const AVATAR_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+/** 头像图片允许的 MIME 类型与大小上限（JPG/PNG/WebP ≤ 2MB，与文件域图片约束共用） */
+const AVATAR_MIME_TYPES = IMAGE_MIME_TYPES;
+const AVATAR_MAX_BYTES = IMAGE_MAX_BYTES;
 
 function parseOldPassword(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0) {

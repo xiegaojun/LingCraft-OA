@@ -12,6 +12,7 @@ import {
 import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
+import MenuIcon from '@/components/MenuIcon.vue';
 import { usePagedList } from '@/composables/usePagedList';
 import type { ButtonItem, MenuItem } from '@/types/api';
 
@@ -224,7 +225,12 @@ async function handleBatchDelete(): Promise<void> {
           @change="handleFilterChange"
         >
           <el-option label="全部菜单" :value="''" />
-          <el-option v-for="item in menus" :key="item.id" :label="`${item.icon} ${item.name}`" :value="item.id" />
+          <el-option v-for="item in menus" :key="item.id" :label="item.name" :value="item.id">
+            <span class="menu-option-label">
+              <MenuIcon :icon="item.icon" :icon-type="item.iconType" />
+              {{ item.name }}
+            </span>
+          </el-option>
         </el-select>
         <el-input
           v-model="keywordInput"
@@ -350,7 +356,12 @@ async function handleBatchDelete(): Promise<void> {
             placeholder="请选择所属菜单"
             data-testid="button-form-menu"
           >
-            <el-option v-for="item in menus" :key="item.id" :label="`${item.icon} ${item.name}`" :value="item.id" />
+            <el-option v-for="item in menus" :key="item.id" :label="item.name" :value="item.id">
+              <span class="menu-option-label">
+                <MenuIcon :icon="item.icon" :icon-type="item.iconType" />
+                {{ item.name }}
+              </span>
+            </el-option>
           </el-select>
         </el-form-item>
         <el-form-item label="名称" required>

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import type { MenuItem } from '@/types/api';
 import { menuKey, useDesktopStore, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, type WindowState } from '@/stores/desktop';
 import MenuContent from './MenuContent.vue';
+import MenuIcon from '@/components/MenuIcon.vue';
 
 const props = defineProps<{
   win: WindowState;
@@ -198,7 +199,9 @@ function onTitleDoubleClick(): void {
       @pointerdown="onDragStart"
       @dblclick="onTitleDoubleClick"
     >
-      <span class="app-window-icon" aria-hidden="true">{{ menu.icon }}</span>
+      <span class="app-window-icon" aria-hidden="true">
+        <MenuIcon :icon="menu.icon" :icon-type="menu.iconType" />
+      </span>
       <span class="app-window-title">{{ menu.name }}</span>
       <div class="app-window-actions" @pointerdown.stop @dblclick.stop>
         <button

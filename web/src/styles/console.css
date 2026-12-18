@@ -982,3 +982,11 @@ html:not(.dark) {
   font-size: 11px;
   color: var(--lc-text-muted);
 }
+
+/* 菜单图标 + 名称（下拉选项/复选框/分组标题等按 iconType 渲染菜单图标） */
+.menu-option-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1;
+}

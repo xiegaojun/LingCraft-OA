@@ -5,6 +5,7 @@ import { ApiError } from '@/api/http';
 import { batchDeleteRoles, createRole, deleteRole, fetchRoleGrantOptions, fetchRoles, updateRole } from '@/api/roles';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
+import MenuIcon from '@/components/MenuIcon.vue';
 import { usePagedList } from '@/composables/usePagedList';
 import type { ButtonItem, MenuItem, RoleItem } from '@/types/api';
 
@@ -359,7 +360,10 @@ async function handleBatchDelete(): Promise<void> {
                 :value="item.id"
                 :data-testid="`role-menu-${item.code ?? `menu-${item.id}`}`"
               >
-                {{ item.icon }} {{ item.name }}
+                <span class="menu-option-label">
+                  <MenuIcon :icon="item.icon" :icon-type="item.iconType" />
+                  {{ item.name }}
+                </span>
               </el-checkbox>
             </el-checkbox-group>
           </div>
@@ -376,12 +380,12 @@ async function handleBatchDelete(): Promise<void> {
                 data-testid="role-button-filter"
               >
                 <el-option label="全部菜单" :value="''" />
-                <el-option
-                  v-for="item in buttonMenuOptions"
-                  :key="item.id"
-                  :label="`${item.icon} ${item.name}`"
-                  :value="item.id"
-                />
+                <el-option v-for="item in buttonMenuOptions" :key="item.id" :label="item.name" :value="item.id">
+                  <span class="menu-option-label">
+                    <MenuIcon :icon="item.icon" :icon-type="item.iconType" />
+                    {{ item.name }}
+                  </span>
+                </el-option>
               </el-select>
             </div>
             <p v-if="buttons.length === 0" class="grant-empty" data-testid="role-button-empty">
@@ -390,7 +394,10 @@ async function handleBatchDelete(): Promise<void> {
             <p v-else-if="buttonGroups.length === 0" class="grant-empty">该菜单下暂无按钮</p>
             <div v-else class="button-groups" data-testid="role-button-groups">
               <div v-for="group in buttonGroups" :key="group.menu.id" class="button-group">
-                <div class="button-group-title">{{ group.menu.icon }} {{ group.menu.name }}</div>
+                <div class="button-group-title">
+                  <MenuIcon :icon="group.menu.icon" :icon-type="group.menu.iconType" />
+                  {{ group.menu.name }}
+                </div>
                 <el-checkbox-group v-model="form.buttonIds" class="grant-checkbox-group">
                   <el-checkbox
                     v-for="button in group.buttons"

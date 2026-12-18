@@ -11,6 +11,7 @@
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
+    "@element-plus/icons-vue": "2.3.2",
     "@form-create/designer": "3.6.0",
     "@form-create/element-ui": "3.3.6",
     "@logicflow/core": "2.0.14",

@@ -1,14 +1,25 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus';
 import { ApiError } from '@/api/http';
-import { batchDeleteMenus, createMenu, deleteMenu, fetchMenuOptions, fetchMenus, updateMenu } from '@/api/menus';
+import {
+  batchDeleteMenus,
+  createMenu,
+  deleteMenu,
+  fetchMenuOptions,
+  fetchMenus,
+  updateMenu,
+  uploadMenuIcon,
+} from '@/api/menus';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
+import ElementIconPicker from '@/components/ElementIconPicker.vue';
+import MenuIcon from '@/components/MenuIcon.vue';
 import { usePagedList } from '@/composables/usePagedList';
 import { useDesktopStore } from '@/stores/desktop';
+import { MENU_ICON_IMAGE_MAX_BYTES, MENU_ICON_IMAGE_TYPES, normalizeMenuIconType } from '@/utils/menu-icons';
 import { menuContentTypeLabel } from '@/utils/menu';
-import type { DashboardOption, FormOption, MenuContentType, MenuItem, ViewOption } from '@/types/api';
+import type { DashboardOption, FormOption, MenuContentType, MenuIconType, MenuItem, ViewOption } from '@/types/api';
 
 /** 应用管理（菜单管理）页面：在「应用管理」内置菜单的窗口中渲染 */
 defineProps<{
@@ -91,6 +102,7 @@ const saving = ref(false);
 const form = reactive<{
   name: string;
   icon: string;
+  iconType: MenuIconType;
   sort: number | null;
   contentType: MenuContentType;
   target: string;
@@ -100,6 +112,7 @@ const form = reactive<{
 }>({
   name: '',
   icon: '',
+  iconType: 'text',
   sort: 0,
   contentType: 'external',
   target: '',
@@ -122,6 +135,7 @@ function openCreate(): void {
   formError.value = '';
   form.name = '';
   form.icon = '';
+  form.iconType = 'text';
   form.sort = nextSort();
   form.contentType = 'external';
   form.target = '';
@@ -138,6 +152,7 @@ function openEdit(menu: MenuItem): void {
   formError.value = '';
   form.name = menu.name;
   form.icon = menu.icon;
+  form.iconType = normalizeMenuIconType(menu.iconType);
   form.sort = menu.sort;
   form.contentType = menu.contentType === 'builtin' ? 'external' : menu.contentType;
   form.target =
@@ -152,6 +167,40 @@ function openEdit(menu: MenuItem): void {
   form.dashboardId = Number.isInteger(parsedDashboardId) && parsedDashboardId > 0 ? parsedDashboardId : null;
   void loadForms();
   dialogVisible.value = true;
+}
+
+/** 切换图标类型时清空已选图标（不同类型取值不通用：emoji / 图标名 / 图片地址） */
+function handleIconTypeChange(): void {
+  form.icon = '';
+}
+
+/** 图片图标上传前校验：仅 PNG/JPG/WebP 且 ≤2MB */
+function validateIconImage(file: File): boolean {
+  if (!MENU_ICON_IMAGE_TYPES.includes(file.type)) {
+    ElMessage.error('仅支持 PNG/JPG/WebP 格式的图片');
+    return false;
+  }
+  if (file.size > MENU_ICON_IMAGE_MAX_BYTES) {
+    ElMessage.error('图片不能超过 2MB');
+    return false;
+  }
+  return true;
+}
+
+/** 上传图片图标：复用文件域上传（source=system 日期归档），成功后回填图片直链 */
+async function handleIconUpload(options: UploadRequestOptions): Promise<void> {
+  if (!validateIconImage(options.file)) {
+    return;
+  }
+  try {
+    const uploaded = await uploadMenuIcon(options.file);
+    if (uploaded.length > 0) {
+      form.icon = uploaded[0].url;
+      ElMessage.success('图标图片已上传');
+    }
+  } catch (error) {
+    ElMessage.error(error instanceof ApiError ? error.message : '图标上传失败，请稍后重试');
+  }
 }
 
 async function handleSubmit(): Promise<void> {
@@ -178,6 +227,7 @@ async function handleSubmit(): Promise<void> {
   const sort: number = form.sort;
   const name = form.name.trim();
   const icon = form.icon.trim();
+  const iconType = form.iconType;
   const target =
     form.contentType === 'form'
       ? String(form.formId)
@@ -192,6 +242,7 @@ async function handleSubmit(): Promise<void> {
       await createMenu({
         name,
         icon,
+        iconType,
         sort,
         contentType: form.contentType,
         target,
@@ -200,11 +251,12 @@ async function handleSubmit(): Promise<void> {
     } else if (editing.value) {
       if (editing.value.isBuiltin) {
         // 内置菜单只允许修改名称/图标/排序
-        await updateMenu(editing.value.id, { name, icon, sort });
+        await updateMenu(editing.value.id, { name, icon, iconType, sort });
       } else {
         await updateMenu(editing.value.id, {
           name,
           icon,
+          iconType,
           sort,
           contentType: form.contentType,
           target,
@@ -326,7 +378,7 @@ async function handleBatchDelete(): Promise<void> {
         <el-table-column type="selection" width="44" :selectable="isMenuSelectable" />
         <el-table-column label="图标" width="64" align="center">
           <template #default="{ row }">
-            <span class="menu-icon-cell">{{ row.icon }}</span>
+            <span class="menu-icon-cell"><MenuIcon :icon="row.icon" :icon-type="row.iconType" /></span>
           </template>
         </el-table-column>
         <el-table-column prop="name" label="名称" min-width="120" show-overflow-tooltip />
@@ -419,8 +471,44 @@ async function handleBatchDelete(): Promise<void> {
         <el-form-item label="名称" required>
           <el-input v-model="form.name" placeholder="请输入菜单名称" maxlength="64" data-testid="menu-form-name" />
         </el-form-item>
+        <el-form-item label="图标类型" required>
+          <el-radio-group v-model="form.iconType" data-testid="menu-form-icon-type" @change="handleIconTypeChange">
+            <el-radio-button value="text">文字</el-radio-button>
+            <el-radio-button value="element">Element 图标</el-radio-button>
+            <el-radio-button value="image">上传图片</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item label="图标" required>
-          <el-input v-model="form.icon" placeholder="请输入图标（如 🔗）" maxlength="64" data-testid="menu-form-icon" />
+          <div class="icon-editor" data-testid="menu-form-icon-editor">
+            <el-input
+              v-if="form.iconType === 'text'"
+              v-model="form.icon"
+              placeholder="请输入图标（如 🔗 或 emoji）"
+              maxlength="64"
+              data-testid="menu-form-icon"
+            />
+            <ElementIconPicker v-else-if="form.iconType === 'element'" v-model="form.icon" />
+            <div v-else class="icon-upload-row">
+              <el-upload
+                class="icon-upload"
+                :show-file-list="false"
+                :http-request="handleIconUpload"
+                accept="image/png,image/jpeg,image/webp"
+              >
+                <el-button size="small" data-testid="menu-form-icon-upload">
+                  {{ form.icon ? '更换图片' : '上传图片' }}
+                </el-button>
+              </el-upload>
+              <span class="icon-upload-hint">PNG/JPG/WebP，不超过 2MB</span>
+            </div>
+            <div class="icon-preview-row">
+              <span class="icon-preview-label">预览</span>
+              <span class="icon-preview-box" data-testid="menu-form-icon-preview">
+                <MenuIcon v-if="form.icon" :icon="form.icon" :icon-type="form.iconType" />
+                <span v-else class="icon-preview-empty">未选择图标</span>
+              </span>
+            </div>
+          </div>
         </el-form-item>
         <el-form-item label="排序" required>
           <el-input-number
@@ -519,8 +607,59 @@ async function handleBatchDelete(): Promise<void> {
 }
 
 .menu-icon-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 16px;
   line-height: 1;
+}
+
+.icon-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.icon-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.icon-upload-hint {
+  font-size: 12px;
+  color: var(--lc-text-3);
+}
+
+.icon-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon-preview-label {
+  font-size: 12px;
+  color: var(--lc-text-3);
+}
+
+.icon-preview-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 8px;
+  background: var(--lc-surface-sunken);
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.icon-preview-empty {
+  font-size: 12px;
+  color: var(--lc-text-faint);
 }
 
 .menu-target-cell {

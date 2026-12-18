@@ -4,6 +4,7 @@ import { menuKey, useDesktopStore } from '@/stores/desktop';
 import { useMenuSearch } from '@/composables/useMenuSearch';
 import { menuContentTypeLabel } from '@/utils/menu';
 import { useAuthStore } from '@/stores/auth';
+import MenuIcon from '@/components/MenuIcon.vue';
 
 const emit = defineEmits<{ (e: 'logout'): void }>();
 
@@ -78,7 +79,7 @@ const avatarText = computed(() => (auth.user?.name ?? '?').slice(0, 1));
           @click="openMenu(menu)"
           @mouseenter="setActive(index)"
         >
-          <span class="search-ico" aria-hidden="true">{{ menu.icon }}</span>
+          <span class="search-ico" aria-hidden="true"><MenuIcon :icon="menu.icon" :icon-type="menu.iconType" /></span>
           <span class="search-name">{{ menu.name }}</span>
           <span class="search-type">{{ menuContentTypeLabel(menu.contentType) }}</span>
         </button>
@@ -122,7 +123,9 @@ const avatarText = computed(() => (auth.user?.name ?? '?').slice(0, 1));
           :title="entry.menu.name"
           @click="store.clickTaskbarItem(entry.win.menuId)"
         >
-          <span class="task-item-icon" aria-hidden="true">{{ entry.menu.icon }}</span>
+          <span class="task-item-icon" aria-hidden="true">
+            <MenuIcon :icon="entry.menu.icon" :icon-type="entry.menu.iconType" />
+          </span>
           <span class="task-item-label">{{ entry.menu.name }}</span>
         </button>
         <button
