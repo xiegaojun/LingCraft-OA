@@ -3,12 +3,15 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
+import { SysButton, type ButtonPosition, type ButtonType } from '../../button/model/SysButton.ts';
+import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
 import {
+  effectiveButtonCode,
   resolveButtonConfigGrants,
   resolveLegacyButtonGrants,
   type ButtonGrantDescriptor,
 } from '../../perm/service/button_grants.ts';
-import { SysMenu } from '../../menu/model/SysMenu.ts';
+import { SysMenu, type MenuContentType, type MenuIconType } from '../../menu/model/SysMenu.ts';
 import { SysRole } from '../model/SysRole.ts';
 import { SysRoleButton } from '../model/SysRoleButton.ts';
 import { SysRoleMenu } from '../model/SysRoleMenu.ts';
@@ -33,6 +36,48 @@ export interface RoleItem {
 export interface RoleOption {
   id: number;
   name: string;
+}
+
+/** 角色授权树按钮节点：菜单下的按钮配置（授权点为配置 id，含有效权限码） */
+export interface RoleGrantButtonNode {
+  /** el-tree 节点唯一键（`button:<menuId>:<configId>`，同一表单/视图定义配置可在多菜单下出现） */
+  key: string;
+  nodeType: 'button';
+  /** 与 configId 相同（按钮配置 id，授权保存值） */
+  id: number;
+  configId: number;
+  menuId: number;
+  buttonId: number;
+  /** 按钮定义名称 */
+  name: string;
+  /** 生效本地名称（按钮配置本地覆盖 ?? 按钮定义名称） */
+  label: string;
+  /** 按钮类型：标准 / 自定义 */
+  type: ButtonType;
+  /** 有效权限码：标准按钮 `menu:<menuId>:<action>`；自定义按钮为定义 code */
+  code: string;
+  /** 按钮定义目录权限码 */
+  buttonCode: string;
+  icon: string;
+  position: ButtonPosition;
+  visible: boolean;
+  /** 配置归属：menu（菜单自身）/ form（目标表单定义）/ view（目标视图定义） */
+  ownerType: 'menu' | 'form' | 'view';
+  ownerId: number;
+  sort: number;
+}
+
+/** 角色授权树菜单节点：菜单为父节点，聚合该菜单按钮配置与目标表单/视图定义上的按钮配置 */
+export interface RoleGrantMenuNode {
+  key: string;
+  nodeType: 'menu';
+  id: number;
+  name: string;
+  code: string | null;
+  icon: string;
+  iconType: MenuIconType;
+  contentType: MenuContentType;
+  children: RoleGrantButtonNode[];
 }
 
 const NAME_MAX_LENGTH = 64;
@@ -94,6 +139,12 @@ export class RoleService {
   private readonly SysMenu: typeof SysMenu;
 
   @Inject()
+  private readonly SysButton: typeof SysButton;
+
+  @Inject()
+  private readonly SysMenuButton: typeof SysMenuButton;
+
+  @Inject()
   private readonly SysRoleMenu: typeof SysRoleMenu;
 
   @Inject()
@@ -122,6 +173,72 @@ export class RoleService {
   async listRoleOptions(): Promise<RoleOption[]> {
     const roles = await this.SysRole.find().order('id', 'asc');
     return roles.map((role) => ({ id: Number(role.id), name: role.name }));
+  }
+
+  /**
+   * 角色授权树（菜单 → 按钮配置）：菜单为父节点（按排序值/id 升序），
+   * 子节点聚合该菜单自身按钮配置 + 目标表单/视图定义上配置的按钮（按排序值/id 升序；
+   * 流程按钮 ownerType=flow 不参与角色按钮授权，不出现）。子节点含名称/本地名称/类型/有效权限码。
+   */
+  async getGrantOptionsTree(): Promise<RoleGrantMenuNode[]> {
+    const menus = await this.SysMenu.find().order('sort', 'asc').order('id', 'asc');
+    const buttons = await this.SysButton.find();
+    const configs = await this.SysMenuButton.find();
+    const buttonById = new Map(buttons.map((button) => [Number(button.id), button]));
+    return menus.map((menu) => {
+      const menuId = Number(menu.id);
+      const targetType = menu.contentType === 'form' || menu.contentType === 'view' ? menu.contentType : null;
+      const targetId = menu.target === null || menu.target === undefined ? null : Number(menu.target);
+      const candidates = configs
+        .filter((config) => {
+          if (config.ownerType === 'menu') {
+            return Number(config.ownerId) === menuId;
+          }
+          if (targetType !== null && config.ownerType === targetType && targetId !== null) {
+            return Number(config.ownerId) === targetId;
+          }
+          return false;
+        })
+        .sort((a, b) => Number(a.sort) - Number(b.sort) || Number(a.id) - Number(b.id));
+      const children: RoleGrantButtonNode[] = [];
+      for (const config of candidates) {
+        const button = buttonById.get(Number(config.buttonId));
+        if (!button) {
+          continue;
+        }
+        const configId = Number(config.id);
+        children.push({
+          key: `button:${menuId}:${configId}`,
+          nodeType: 'button',
+          id: configId,
+          configId,
+          menuId,
+          buttonId: Number(button.id),
+          name: button.name,
+          label: config.label ?? button.name,
+          type: button.type === 'standard' ? 'standard' : 'custom',
+          code: effectiveButtonCode(button, menuId),
+          buttonCode: button.code,
+          icon: config.icon ?? button.icon ?? '',
+          position: config.position ?? button.position ?? 'toolbar',
+          visible: config.visible === undefined || config.visible === null ? true : Boolean(config.visible),
+          ownerType: config.ownerType as 'menu' | 'form' | 'view',
+          ownerId: Number(config.ownerId),
+          sort: Number(config.sort),
+        });
+      }
+      return {
+        key: `menu:${menuId}`,
+        nodeType: 'menu',
+        id: menuId,
+        name: menu.name,
+        code: menu.code ?? null,
+        icon: menu.icon ?? '',
+        iconType: menu.iconType ?? 'text',
+        contentType: menu.contentType,
+        children,
+      };
+    });
   }
 
   /** 角色详情 */

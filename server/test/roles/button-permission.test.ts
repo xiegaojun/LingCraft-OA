@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { MockApplication } from '@eggjs/mock';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, executeSql, queryRows } from '../helpers/database.ts';
+import { singleApprovalDefinition } from '../flows/fixtures.ts';
 
 interface MenuItemBody {
   id: number;
@@ -43,6 +44,33 @@ interface MeBody {
   buttonCodes: string[];
 }
 
+interface GrantButtonNode {
+  key: string;
+  nodeType: 'button';
+  id: number;
+  configId: number;
+  menuId: number;
+  buttonId: number;
+  name: string;
+  label: string;
+  type: string;
+  code: string;
+  buttonCode: string;
+  ownerType: string;
+  ownerId: number;
+}
+
+interface GrantMenuNode {
+  key: string;
+  nodeType: 'menu';
+  id: number;
+  name: string;
+  code: string | null;
+  icon: string;
+  iconType: string;
+  children: GrantButtonNode[];
+}
+
 const METADATA_TABLES = new Set([
   'sys_user',
   'sys_dept',
@@ -57,6 +85,12 @@ const METADATA_TABLES = new Set([
   'view_def',
   'dashboard_def',
   'serial_counter',
+  'flow_def',
+  'flow_instance',
+  'flow_task',
+  'flow_approval_record',
+  'flow_cc_record',
+  'flow_route',
 ]);
 
 const FORM_PAYLOAD = {
@@ -98,10 +132,16 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
     await executeSql(
       `DELETE FROM sys_menu_button WHERE owner_type <> 'menu' OR owner_id NOT IN (SELECT id FROM sys_menu WHERE is_builtin = 1)`,
     );
-    await executeSql('DELETE FROM sys_button WHERE menu_id IS NOT NULL');
+    await executeSql('DELETE FROM sys_button WHERE builtin = 0 OR menu_id IS NOT NULL');
     await executeSql('DELETE FROM sys_menu WHERE is_builtin = 0');
     await executeSql('DELETE FROM form_def');
     await executeSql('DELETE FROM view_def');
+    await executeSql('DELETE FROM flow_def');
+    await executeSql('DELETE FROM flow_instance');
+    await executeSql('DELETE FROM flow_task');
+    await executeSql('DELETE FROM flow_approval_record');
+    await executeSql('DELETE FROM flow_cc_record');
+    await executeSql('DELETE FROM flow_route');
   });
 
   function withAuth<T extends { set(field: string, value: string): T }>(request: T, token = adminToken): T {
@@ -294,6 +334,278 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
     expect(roleB.status).toBe(200);
     const tokenB = await createUserWithRole('printer-b', roleB.body.data.id as number);
     expect((await fetchMe(tokenB)).buttonCodes).toEqual(['order:print']);
+  });
+
+  async function createUser(username: string, extra: Record<string, unknown> = {}): Promise<{ id: number; token: string }> {
+    const res = await withAuth(app.httpRequest().post('/api/users')).send({
+      username,
+      name: username,
+      password: `${username}-pass-1`,
+      ...extra,
+    });
+    expect(res.status).toBe(200);
+    const login = await loginAs(app, username, `${username}-pass-1`);
+    return { id: res.body.data.id as number, token: login.token };
+  }
+
+  test('GET /api/roles/grant-options 返回菜单→按钮配置授权树：聚合菜单自身与目标视图/表单定义配置，排除流程按钮', async () => {
+    const form = await createForm();
+    const view = await createView('订单台账', form.id);
+    const menuA = await createMenu({
+      name: '订单列表A',
+      icon: '📋',
+      sort: 220,
+      contentType: 'view',
+      target: view.id,
+    });
+    const menuB = await createMenu({
+      name: '订单列表B',
+      icon: '📋',
+      sort: 221,
+      contentType: 'view',
+      target: view.id,
+    });
+    const formMenu = await createMenu({
+      name: '报销录入',
+      icon: '📝',
+      sort: 222,
+      contentType: 'form',
+      target: form.id,
+    });
+    const custom = await createCustomButton({ name: '打印', code: 'order:print' });
+    await withAuth(app.httpRequest().put(`/api/menus/${menuA.id}`)).send({
+      buttonConfigs: [
+        { buttonId: builtinsByCode.get('action:add')!.id, label: '新增单据' },
+        { buttonId: custom.id, label: '打印单据' },
+      ],
+    });
+    // 目标视图定义上配置的按钮：聚合到所有指向该视图的菜单
+    await executeSql(
+      `INSERT INTO sys_menu_button (owner_type, owner_id, button_id, label, icon, position, visible, sort, created_at, updated_at)
+       VALUES ('view', ?, ?, '导出视图', NULL, NULL, 1, 50, NOW(), NOW())`,
+      [view.id, builtinsByCode.get('action:export')!.id],
+    );
+    const viewExportRows = await queryRows<{ id: number }>(
+      `SELECT id FROM sys_menu_button WHERE owner_type = 'view' AND owner_id = ? ORDER BY id DESC LIMIT 1`,
+      [view.id],
+    );
+    const viewExportConfigId = Number(viewExportRows[0].id);
+    // 目标表单定义上配置的按钮：聚合到指向该表单的菜单
+    await executeSql(
+      `INSERT INTO sys_menu_button (owner_type, owner_id, button_id, label, icon, position, visible, sort, created_at, updated_at)
+       VALUES ('form', ?, ?, '表单导入', NULL, NULL, 1, 5, NOW(), NOW())`,
+      [form.id, builtinsByCode.get('action:import')!.id],
+    );
+    // 流程按钮配置（ownerType=flow）不参与角色按钮授权，也不出现在授权树
+    const flowOnly = await createCustomButton({ name: '流程专用', code: 'flow:only' });
+    await executeSql(
+      `INSERT INTO sys_menu_button (owner_type, owner_id, button_id, label, icon, position, visible, sort, created_at, updated_at)
+       VALUES ('flow', 1, ?, '流程专用', NULL, NULL, 1, 0, NOW(), NOW())`,
+      [flowOnly.id],
+    );
+
+    const res = await withAuth(app.httpRequest().get('/api/roles/grant-options'));
+    expect(res.status).toBe(200);
+    const data = res.body.data as { tree: GrantMenuNode[]; menus: unknown[]; buttons: unknown[] };
+    // v1 兼容字段仍保留
+    expect(Array.isArray(data.menus)).toBe(true);
+    expect(Array.isArray(data.buttons)).toBe(true);
+
+    const nodeA = data.tree.find((node) => node.id === menuA.id)!;
+    expect(nodeA).toMatchObject({
+      key: `menu:${menuA.id}`,
+      nodeType: 'menu',
+      id: menuA.id,
+      name: '订单列表A',
+      code: null,
+      icon: '📋',
+      iconType: 'text',
+    });
+    expect(nodeA.children.map((child) => child.label)).toEqual(['新增单据', '打印单据', '导出视图']);
+    const addConfig = nodeA.children.find((child) => child.buttonCode === 'action:add')!;
+    expect(addConfig).toMatchObject({
+      key: `button:${menuA.id}:${addConfig.configId}`,
+      nodeType: 'button',
+      id: addConfig.configId,
+      menuId: menuA.id,
+      buttonId: builtinsByCode.get('action:add')!.id,
+      name: '新增',
+      label: '新增单据',
+      type: 'standard',
+      code: `menu:${menuA.id}:add`,
+      buttonCode: 'action:add',
+      ownerType: 'menu',
+      ownerId: menuA.id,
+    });
+    const customNode = nodeA.children.find((child) => child.buttonCode === 'order:print')!;
+    expect(customNode).toMatchObject({
+      name: '打印',
+      label: '打印单据',
+      type: 'custom',
+      code: 'order:print',
+    });
+    const viewExportNode = nodeA.children.find((child) => child.configId === viewExportConfigId)!;
+    expect(viewExportNode).toMatchObject({
+      label: '导出视图',
+      type: 'standard',
+      code: `menu:${menuA.id}:export`,
+      buttonCode: 'action:export',
+      ownerType: 'view',
+      ownerId: view.id,
+    });
+
+    // 同一视图配置在另一指向该视图的菜单下按该菜单上下文生成有效权限码
+    const nodeB = data.tree.find((node) => node.id === menuB.id)!;
+    expect(nodeB.children.find((child) => child.configId === viewExportConfigId)).toMatchObject({
+      label: '导出视图',
+      code: `menu:${menuB.id}:export`,
+      menuId: menuB.id,
+    });
+
+    // 表单定义配置聚合到表单菜单
+    const formNode = data.tree.find((node) => node.id === formMenu.id)!;
+    expect(formNode.children.map((child) => child.label)).toContain('表单导入');
+    expect(formNode.children.find((child) => child.label === '表单导入')).toMatchObject({
+      ownerType: 'form',
+      ownerId: form.id,
+      code: `menu:${formMenu.id}:import`,
+      buttonCode: 'action:import',
+    });
+
+    // 流程按钮不出现
+    const allChildren = data.tree.flatMap((node) => node.children);
+    expect(allChildren.some((child) => child.ownerType === 'flow')).toBe(false);
+    expect(allChildren.some((child) => child.buttonCode === 'flow:only')).toBe(false);
+  });
+
+  test('运行时校验：视图记录写操作按按钮配置授权放行/403（兼容 v1 权限码），表单提交审批按 submit 按钮配置校验', async () => {
+    const form = await createForm('订单');
+    const view = await createView('订单视图', form.id);
+    const viewMenu = await createMenu({
+      name: '订单台账',
+      icon: '📋',
+      sort: 230,
+      contentType: 'view',
+      target: view.id,
+    });
+    const viewConfigs = await listMenuConfigs(viewMenu.id);
+    const addConfig = viewConfigs.find((config) => config.buttonCode === 'action:add')!;
+    const editConfig = viewConfigs.find((config) => config.buttonCode === 'action:edit')!;
+    const deleteConfig = viewConfigs.find((config) => config.buttonCode === 'action:delete')!;
+
+    const runRole = async (username: string, configIds: number[]): Promise<string> => {
+      const roleRes = await createRole({
+        name: `${username}-role`,
+        menuIds: [viewMenu.id],
+        buttonConfigIds: configIds,
+      });
+      expect(roleRes.status).toBe(200);
+      const user = await createUser(username, { roleIds: [roleRes.body.data.id] });
+      return user.token;
+    };
+    const operator = await runRole('view-operator', [addConfig.id]);
+
+    const createRes = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`), operator)
+      .set('X-Menu-Id', String(viewMenu.id))
+      .send({ title: '按钮新增' });
+    expect(createRes.status).toBe(200);
+    const recordId = (createRes.body.data as { id: number }).id;
+    const deniedUpdate = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${recordId}`), operator)
+      .set('X-Menu-Id', String(viewMenu.id))
+      .send({ title: '未授权编辑' });
+    expect(deniedUpdate.status).toBe(403);
+    expect(deniedUpdate.body.message).toContain(`缺少按钮权限「menu:${viewMenu.id}:edit」`);
+    const deniedDelete = await withAuth(
+      app.httpRequest().delete(`/api/forms/${form.id}/records/${recordId}`),
+      operator,
+    ).set('X-Menu-Id', String(viewMenu.id));
+    expect(deniedDelete.status).toBe(403);
+    expect(deniedDelete.body.message).toContain(`缺少按钮权限「menu:${viewMenu.id}:delete」`);
+
+    const roleId = Number(
+      (
+        (await withAuth(app.httpRequest().get('/api/roles?pageSize=100'))).body.data as {
+          list: Array<{ id: number; name: string }>;
+        }
+      ).list.find((role) => role.name === 'view-operator-role')!.id,
+    );
+    const grant = await withAuth(app.httpRequest().put(`/api/roles/${roleId}`)).send({
+      buttonConfigIds: [addConfig.id, editConfig.id],
+    });
+    expect(grant.status).toBe(200);
+    const updated = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${recordId}`), operator)
+      .set('X-Menu-Id', String(viewMenu.id))
+      .send({ title: '按钮编辑' });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data).toMatchObject({ title: '按钮编辑' });
+    const stillDenied = await withAuth(app.httpRequest().delete(`/api/forms/${form.id}/records/${recordId}`), operator).set(
+      'X-Menu-Id',
+      String(viewMenu.id),
+    );
+    expect(stillDenied.status).toBe(403);
+
+    const grantAll = await withAuth(app.httpRequest().put(`/api/roles/${roleId}`)).send({
+      buttonConfigIds: [addConfig.id, editConfig.id, deleteConfig.id],
+    });
+    expect(grantAll.status).toBe(200);
+    const deleted = await withAuth(app.httpRequest().delete(`/api/forms/${form.id}/records/${recordId}`), operator).set(
+      'X-Menu-Id',
+      String(viewMenu.id),
+    );
+    expect(deleted.status).toBe(200);
+
+    // 表单「提交审批」按菜单的 submit 按钮配置授权校验
+    const approver = await createUser('flow-approver');
+    const flowRes = await withAuth(app.httpRequest().post('/api/flows')).send({
+      name: '订单审批',
+      formId: form.id,
+      definition: singleApprovalDefinition([approver.id], '部门审批'),
+    });
+    expect(flowRes.status).toBe(200);
+    const formMenu = await createMenu({
+      name: '订单录入',
+      icon: '📝',
+      sort: 231,
+      contentType: 'form',
+      target: form.id,
+    });
+    const formConfigs = await listMenuConfigs(formMenu.id);
+    const submitConfig = formConfigs.find((config) => config.buttonCode === 'action:submit')!;
+    const applicantRole = await createRole({
+      name: '申请人角色',
+      menuIds: [formMenu.id],
+      buttonConfigIds: [submitConfig.id],
+    });
+    expect(applicantRole.status).toBe(200);
+    const applicant = await createUser('flow-applicant', { roleIds: [applicantRole.body.data.id] });
+    const applicantRecordRes = await withAuth(
+      app.httpRequest().post(`/api/forms/${form.id}/records`),
+      applicant.token,
+    )
+      .set('X-Menu-Id', String(formMenu.id))
+      .send({ title: '申请单' });
+    expect(applicantRecordRes.status).toBe(200);
+    const applicantRecordId = (applicantRecordRes.body.data as { id: number }).id;
+    const submitted = await withAuth(app.httpRequest().post('/api/flows/submit'), applicant.token)
+      .set('X-Menu-Id', String(formMenu.id))
+      .send({ formId: form.id, recordId: applicantRecordId });
+    expect(submitted.status).toBe(200);
+
+    const noButtonRole = await createRole({ name: '无按钮申请人', menuIds: [formMenu.id] });
+    expect(noButtonRole.status).toBe(200);
+    const noButtonUser = await createUser('flow-nobutton', { roleIds: [noButtonRole.body.data.id] });
+    const noButtonRecordRes = await withAuth(
+      app.httpRequest().post(`/api/forms/${form.id}/records`),
+      noButtonUser.token,
+    )
+      .set('X-Menu-Id', String(formMenu.id))
+      .send({ title: '无按钮申请' });
+    expect(noButtonRecordRes.status).toBe(200);
+    const deniedSubmit = await withAuth(app.httpRequest().post('/api/flows/submit'), noButtonUser.token)
+      .set('X-Menu-Id', String(formMenu.id))
+      .send({ formId: form.id, recordId: (noButtonRecordRes.body.data as { id: number }).id });
+    expect(deniedSubmit.status).toBe(403);
+    expect(deniedSubmit.body.message).toContain(`menu:${formMenu.id}:submit`);
   });
 
   test('v1 兼容：buttonIds 授权旧默认按钮映射到菜单按钮配置并保留 menu:<menuId>:<action> 权限码；无法映射的旧行仍按定义 code 生效', async () => {

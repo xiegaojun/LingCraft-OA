@@ -257,6 +257,19 @@ export class ButtonService {
         script,
         sort: defaults.sort,
       });
+      if (legacyPayload && menuId !== null) {
+        // v1 兼容：菜单内按钮同步生成菜单按钮配置，纳入两层按钮模型的授权树与迁移映射
+        await SysMenuButton.create({
+          ownerType: 'menu',
+          ownerId: menuId,
+          buttonId: Number(button.id),
+          label: null,
+          icon: null,
+          position: null,
+          visible: true,
+          sort: defaults.sort,
+        });
+      }
       return this.toButtonItem(button, menu?.name ?? '');
     } catch (error) {
       if (isDuplicateKeyError(error)) {

@@ -91,8 +91,14 @@ describe('启动引导：旧库 sys_role_button 补列与角色按钮授权映�
       await closeTestApp(firstApp);
     }
 
-    // 模拟旧库：sys_role_button 还原为 v1 结构（无 config_id 列），仅保留旧按钮定义授权行
+    // 模拟旧库：sys_role_button 还原为 v1 结构（无 config_id 列），仅保留旧按钮定义授权行；
+    // v1 自定义菜单按钮当时尚未生成按钮配置（由迁移补齐）
     await executeSql('DELETE FROM sys_role_button');
+    await executeSql('DELETE FROM sys_menu_button WHERE owner_type = ? AND owner_id = ? AND button_id = ?', [
+      'menu',
+      formMenuId,
+      legacyCustomId,
+    ]);
     await executeSql('ALTER TABLE sys_role_button DROP COLUMN config_id');
     for (const buttonId of [legacyAddId, legacyCustomId]) {
       await executeSql(
