@@ -57,6 +57,7 @@ const ALL_BUILTIN_CODES = [
   'flow-design',
   'dashboard-design',
   'flow-center',
+  'settings',
 ];
 
 describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/api/menus/mine 过滤与 admin 绕过（Seam A）', () => {
@@ -344,6 +345,6 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
 
     // 即使创建了没有任何角色的普通用户，admin 也不受影响
     await createUser({ username: 'frank', name: '弗兰克', password: 'frank-pass-1' });
-    expect((await fetchMine(adminToken)).length).toBe(12);
+    expect((await fetchMine(adminToken)).length).toBe(13);
   });
 });
