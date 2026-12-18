@@ -111,21 +111,40 @@ const avatarText = computed(() => (auth.user?.name ?? '?').slice(0, 1));
     </div>
 
     <div class="taskbar-tasks">
-      <button
-        v-for="entry in store.openWindows"
-        :key="entry.win.menuId"
-        type="button"
-        class="task-item"
-        :class="{ 'is-active': store.activeMenuId === entry.win.menuId, 'is-minimized': entry.win.minimized }"
-        data-testid="taskbar-item"
-        :data-menu-code="menuKey(entry.menu)"
-        :data-minimized="entry.win.minimized ? 'true' : 'false'"
-        :title="entry.menu.name"
-        @click="store.clickTaskbarItem(entry.win.menuId)"
-      >
-        <span class="task-item-icon" aria-hidden="true">{{ entry.menu.icon }}</span>
-        <span class="task-item-label">{{ entry.menu.name }}</span>
-      </button>
+      <div v-for="entry in store.openWindows" :key="entry.win.menuId" class="task-item-wrap">
+        <button
+          type="button"
+          class="task-item"
+          :class="{ 'is-active': store.activeMenuId === entry.win.menuId, 'is-minimized': entry.win.minimized }"
+          data-testid="taskbar-item"
+          :data-menu-code="menuKey(entry.menu)"
+          :data-minimized="entry.win.minimized ? 'true' : 'false'"
+          :title="entry.menu.name"
+          @click="store.clickTaskbarItem(entry.win.menuId)"
+        >
+          <span class="task-item-icon" aria-hidden="true">{{ entry.menu.icon }}</span>
+          <span class="task-item-label">{{ entry.menu.name }}</span>
+        </button>
+        <button
+          type="button"
+          class="task-item-close"
+          data-testid="taskbar-item-close"
+          :data-menu-code="menuKey(entry.menu)"
+          :title="`关闭 ${entry.menu.name}`"
+          :aria-label="`关闭 ${entry.menu.name}`"
+          @click.stop="store.closeWindow(entry.win.menuId)"
+        >
+          <svg viewBox="0 0 10 10" aria-hidden="true" focusable="false">
+            <path
+              d="M1.5 1.5l7 7M8.5 1.5l-7 7"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+      </div>
     </div>
 
     <div class="taskbar-user">

@@ -303,6 +303,30 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(iconLabels(page)).toHaveText(DEFAULT_ORDER);
   });
 
+  test('任务栏窗口项鼠标移入显示关闭按钮并可关闭窗口', async ({ page }) => {
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-app-manage').dblclick();
+    const appWindow = windowFor(page, 'app-manage');
+    await expect(appWindow).toBeVisible();
+    // 最小化到任务栏后操作任务栏项
+    await appWindow.getByTestId('window-minimize').click();
+    await expect(appWindow).toBeHidden();
+
+    const taskbarItem = taskbarItemFor(page, 'app-manage');
+    const closeBtn = page.locator('[data-testid="taskbar-item-close"][data-menu-code="app-manage"]');
+    await expect(taskbarItem).toBeVisible();
+    // 未移入时关闭按钮隐藏
+    await expect(closeBtn).toBeHidden();
+
+    await taskbarItem.hover();
+    await expect(closeBtn).toBeVisible();
+    await closeBtn.click();
+    // 点击关闭按钮直接关闭窗口，不触发恢复/最小化
+    await expect(page.getByTestId('window')).toHaveCount(0);
+    await expect(page.getByTestId('taskbar-item')).toHaveCount(0);
+    await expect(page.getByTestId('taskbar-item-close')).toHaveCount(0);
+  });
+
   test('窗口最大化/还原按钮图标尺寸正常且垂直居中', async ({ page }) => {
     await loginAsAdmin(page);
     await page.getByTestId('desktop-icon-app-manage').dblclick();

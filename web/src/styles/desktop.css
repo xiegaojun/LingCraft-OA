@@ -663,6 +663,12 @@
   background: var(--desktop-signal);
 }
 
+.task-item-wrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+
 .task-item {
   position: relative;
   display: flex;
@@ -670,7 +676,7 @@
   gap: 7px;
   flex: none;
   height: 36px;
-  padding: 0 13px;
+  padding: 0 26px 0 13px;
   border: 1px solid var(--desktop-border);
   border-radius: 9px;
   background: var(--desktop-surface);
@@ -717,6 +723,50 @@
 .task-item-icon {
   font-size: 15px;
   line-height: 1;
+}
+
+.task-item-close {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--desktop-muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.12s ease,
+    background 0.12s ease,
+    color 0.12s ease;
+}
+
+.task-item-close svg {
+  display: block;
+  width: 10px;
+  height: 10px;
+}
+
+.task-item-wrap:hover .task-item-close,
+.task-item-wrap:focus-within .task-item-close,
+.task-item-close:focus-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.task-item-close:hover {
+  background: #7f1d1d;
+  color: #fff;
 }
 
 .taskbar-user {
