@@ -15,10 +15,10 @@ import {
 } from '../helpers';
 
 /**
- * 视图用例后清理测试数据：删除非内置用户（解除角色引用）→ 删除角色 → 删除非内置菜单（级联按钮）→ 删除视图 → 软删全部表单。
+ * 视图用例后清理测试数据：删除非内置用户（解除角色引用）→ 删除角色 → 删除非内置菜单（级联按钮）→ 删除视图 → 删除流程 → 软删全部表单。
  */
 test.afterEach(async ({ request }) => {
-  await cleanupTestData(request, { users: true, roles: true, menus: true, views: true, forms: true });
+  await cleanupTestData(request, { users: true, roles: true, menus: true, views: true, flows: true, forms: true });
 });
 
 const CUSTOMER_FIELDS = [{ name: 'customer_name', label: '客户名称', type: 'input', required: true }];
@@ -514,5 +514,86 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await editPane.getByTestId('runtime-submit').click();
     await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
     await expect(rows.first()).toContainText('有权限编辑记录');
+  });
+
+  test('视图编辑子标签内提交审批成功后自动关闭子标签并刷新父列表', async ({ page, request }) => {
+    test.setTimeout(90_000);
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '审批单',
+      tableName: 'e2e_view_approval_form',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    })) as { id: number; name: string };
+    await apiPost(request, token, `/api/forms/${form.id}/records`, { title: '待提交记录' });
+    const approver = (await apiPost(request, token, '/api/users', {
+      username: 'e2e-view-approver',
+      name: '视图审批人',
+      password: 'e2e-view-approver-pass',
+      roleIds: [],
+    })) as { id: number };
+    await apiPost(request, token, '/api/flows', {
+      name: '视图审批流',
+      formId: form.id,
+      definition: {
+        nodes: [
+          { id: 'start', type: 'start', name: '开始' },
+          { id: 'approve_1', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approver.id] } },
+          { id: 'end', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+        ],
+      },
+    });
+    const view = (await apiPost(request, token, '/api/views', {
+      name: '审批视图',
+      formId: form.id,
+      columns: [{ field: 'title', title: '标题', visible: true, order: 0, format: 'none' }],
+      searchItems: [],
+      pageSize: 20,
+    })) as { id: number };
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '审批台账',
+      icon: '📋',
+      sort: 32,
+      contentType: 'view',
+      target: String(view.id),
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+    await page.locator(`[data-testid="desktop-icon-menu-${menu.id}"]`).dblclick();
+    const viewWin = windowFor(page, `menu-${menu.id}`);
+    await expect(viewWin.getByTestId('view-runtime-name')).toHaveText('审批视图');
+    const rows = viewWin.getByTestId('view-runtime-table').locator('.el-table__body tbody tr');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('待提交记录');
+
+    // 编辑子标签内提交审批（表单已绑定流程）：成功后子标签自动关闭回根标签，父列表刷新
+    await rows.first().getByTestId('view-row-edit-btn').click();
+    const editTab = viewWin.getByTestId('window-tab');
+    await expect(editTab).toHaveCount(1);
+    await expect(editTab).toContainText('编辑：审批单');
+    const editPane = viewWin.getByTestId('form-runtime-view');
+    await expect(editPane.getByTestId('runtime-mode')).toHaveText('编辑记录');
+    await expect(editPane.getByTestId('runtime-submit-approval')).toBeVisible();
+    const listReload = page.waitForResponse(
+      (response) => response.url().includes(`/api/views/${view.id}/data`) && response.request().method() === 'GET',
+    );
+    await editPane.getByTestId('runtime-submit-approval').click();
+    await listReload;
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
+    await expect(viewWin.getByTestId('form-runtime-view')).toHaveCount(0);
+    await expect(viewWin.getByTestId('window-tab-root')).toHaveAttribute('data-active', 'true');
+    await expect(rows).toHaveCount(1);
+
+    interface RecordItem {
+      flowStatus: string;
+      flowInstanceId: number | null;
+    }
+    const records = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as { list: RecordItem[] };
+    expect(records.list).toHaveLength(1);
+    expect(records.list[0].flowStatus).toBe('pending');
+    expect(records.list[0].flowInstanceId).toBeGreaterThan(0);
   });
 });

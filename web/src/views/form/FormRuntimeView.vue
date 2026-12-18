@@ -32,7 +32,7 @@ import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-o
  * 输入控件统一使用 Element Plus；窗口刷新会清空子标签重挂根标签并重置表单数据。
  * 写记录（新增/更新）请求头必须携带 X-Menu-Id 指定操作入口菜单：表单菜单窗口（根标签）用当前表单菜单 id，
  * 由视图运行时打开的表单子标签（标签参数带 permissionMenuId）用打开它的视图菜单 id；
- * 保存成功后通过标签上下文（completeTab）自动关闭对应子标签并通知同窗口父列表刷新；提交审批成功则保留标签并通知父列表刷新。
+ * 保存/提交审批成功后通过标签上下文（completeTab）自动关闭对应子标签（根标签不关闭）并通知同窗口父列表刷新。
  * 提交审批：已保存记录且表单绑定流程时，且当前窗口菜单具备 menu:<menuId>:submit 按钮权限（admin 始终具备）
  * 才显示「提交审批」（多流程时可选择其一），请求头携带表单菜单 X-Menu-Id 校验 menu:<menuId>:submit 按钮权限；
  * 审批期间（flowStatus = pending）表单字段只读；
@@ -410,8 +410,8 @@ async function handleSubmitApproval(): Promise<void> {
     activeFlowInstanceId.value = instance.id;
     savedTip.value = `已提交审批（流程实例 ID：${instance.id}）`;
     ElMessage.success('已提交审批');
-    // 保留当前标签（展示审批中状态），通知同窗口父列表刷新
-    desktop.notifyTabSaved(tabContext.value.menuId, tabContext.value.tabId, {
+    // 标签上下文内联动：关闭对应子标签（根标签不关闭）并通知同窗口父列表刷新
+    desktop.completeTab(tabContext.value.menuId, tabContext.value.tabId, {
       formId: formId.value,
       recordId: activeRecordId.value,
     });

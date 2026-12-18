@@ -517,27 +517,6 @@ export const useDesktopStore = defineStore('desktop', () => {
     persist();
   }
 
-  /** 通知窗口标签上下文内的监听者（不关闭标签）：用于提交审批等需要刷新父列表但保留当前标签的场景 */
-  function notifyTabSaved(
-    menuId: number,
-    tabId: string,
-    detail: { formId?: number | null; recordId?: number | null } = {},
-  ): void {
-    const win = windows.value.find((item) => item.menuId === menuId);
-    if (!win) return;
-    const tab = win.tabs.find((item) => item.id === tabId);
-    if (!tab) return;
-    const listeners = tabSavedListeners.get(menuId);
-    if (!listeners) return;
-    const payload: TabSavedDetail = {
-      tabId,
-      kind: tab.kind,
-      formId: detail.formId ?? null,
-      recordId: detail.recordId ?? null,
-    };
-    for (const handler of [...listeners]) handler(payload);
-  }
-
   /** 任务栏点击：最小化的窗口恢复显示并置顶；已显示的窗口仅置顶 */
   function clickTaskbarItem(menuId: number): void {
     const win = windows.value.find((item) => item.menuId === menuId);
@@ -733,7 +712,6 @@ export const useDesktopStore = defineStore('desktop', () => {
     activateTab,
     closeTab,
     completeTab,
-    notifyTabSaved,
     onTabSaved,
     focusWindow,
     clickTaskbarItem,
