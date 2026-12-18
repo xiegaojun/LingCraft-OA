@@ -8,14 +8,15 @@ import {
 } from './app/module/auth/model/SysUser.ts';
 import { DEFAULT_DEPT_NAME, SysDept } from './app/module/dept/model/SysDept.ts';
 import { BUILTIN_MENUS, SysMenu } from './app/module/menu/model/SysMenu.ts';
+import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/module/file/model/SysFileFolder.ts';
 
 /**
  * 应用启动钩子：
- * 1. 兼容旧库：若 sys_user 表已存在但缺少后续版本新增的列（dept_id/phone/email），先幂等补齐；
+ * 1. 兼容旧库：若 sys_user 表已存在但缺少后续版本新增的列（dept_id/phone/email/avatar_file_id），先幂等补齐；
  * 2. 自动创建缺失的元数据表（Leoric realm.sync，仅创建不存在的表）；
  * 3. 空库（sys_user 无任何记录）时种子内置超级管理员 admin/123456（bcryptjs 哈希），重复启动不重复种子；
  * 4. 空库（sys_dept 无任何记录）时种子默认部门「总部」；admin 未分配部门时归属「总部」；
- * 5. 按内置 code 幂等补齐 12 个内置菜单：缺失才创建，已存在的不覆盖（保留管理员对名称/图标/排序的修改），
+ * 5. 按内置 code 幂等补齐 13 个内置菜单：缺失才创建，已存在的不覆盖（保留管理员对名称/图标/排序的修改），
  *    重复启动不重复种子。
  */
 export default class AppBootHook implements ILifecycleBoot {
@@ -36,6 +37,7 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.seedAdminUser();
     await this.seedDefaultDept();
     await this.seedBuiltinMenus();
+    await this.seedFileRootFolders();
   }
 
   /**
@@ -58,6 +60,7 @@ export default class AppBootHook implements ILifecycleBoot {
     if (!existing.has('dept_id')) additions.push('ADD COLUMN `dept_id` BIGINT NULL');
     if (!existing.has('phone')) additions.push('ADD COLUMN `phone` VARCHAR(32) NULL');
     if (!existing.has('email')) additions.push('ADD COLUMN `email` VARCHAR(128) NULL');
+    if (!existing.has('avatar_file_id')) additions.push('ADD COLUMN `avatar_file_id` BIGINT NULL');
     if (additions.length > 0) {
       await realm.query(`ALTER TABLE \`sys_user\` ${additions.join(', ')}`);
       this.app.logger.info('[bootstrap] added missing sys_user column(s): %s', additions.join(', '));
@@ -163,6 +166,21 @@ export default class AppBootHook implements ILifecycleBoot {
         await SysUser.update({ id: admin.id }, { deptId: Number(target.id) });
       }
     }
+  }
+
+  /** 幂等种子文件归档根文件夹「系统文件」「业务文件」（ADR-0007；只读归档根） */
+  private async seedFileRootFolders(): Promise<void> {
+    const folders = await SysFileFolder.find();
+    const roots = folders.filter((folder) => folder.parentId === null || folder.parentId === undefined);
+    const ensure = async (kind: 'system' | 'business', name: string, sort: number): Promise<void> => {
+      if (roots.some((folder) => folder.kind === kind && folder.name === name)) {
+        return;
+      }
+      await SysFileFolder.create({ name, parentId: null, kind, sort });
+      this.app.logger.info('[bootstrap] seeded file root folder "%s"', name);
+    };
+    await ensure('system', SYSTEM_ROOT_FOLDER, 10);
+    await ensure('business', BUSINESS_ROOT_FOLDER, 20);
   }
 
   private async seedBuiltinMenus(): Promise<void> {

@@ -66,3 +66,9 @@ export async function request<T>(config: AxiosRequestConfig): Promise<T> {
   const response = await instance.request<ApiEnvelope<T>>(config);
   return response.data.data;
 }
+
+/** 下载二进制响应（如文件下载）：跳过统一响应解包，直接返回 Blob */
+export async function requestBlob(config: AxiosRequestConfig): Promise<Blob> {
+  const response = await instance.request<Blob>({ ...config, responseType: 'blob' });
+  return response.data;
+}

@@ -2,15 +2,17 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { ApiError } from '@/api/http';
-import { changePassword, fetchProfile, updateProfile } from '@/api/profile';
+import { changePassword, fetchProfile, removeAvatar, updateProfile, uploadAvatar } from '@/api/profile';
 import { useAuthStore } from '@/stores/auth';
 import { avatarColor, avatarInitial } from '@/utils/avatar';
 import type { MenuItem, ProfileInfo } from '@/types/api';
 
 /**
  * 个人中心页面：在「个人中心」内置菜单的窗口中渲染。
- * 展示姓名首字母彩色头像（同姓名颜色确定）、账号与所属部门；可编辑本人姓名/手机/邮箱并保存；
- * 修改密码需提供正确原密码，成功后旧密码失效。所有操作仅作用于当前登录用户本人。
+ * 展示头像（已上传图片圆形裁切显示；未上传时为首字母彩色头像）、账号与所属部门；
+ * 可上传/更换/恢复默认头像（JPG/PNG/WebP ≤2MB，任务栏同步）；
+ * 可编辑本人姓名/手机/邮箱并保存；修改密码需提供正确原密码，成功后旧密码失效。
+ * 所有操作仅作用于当前登录用户本人。
  */
 defineProps<{
   menu: MenuItem;
@@ -34,6 +36,71 @@ const displayName = computed(() => profile.value?.name ?? '');
 const avatarInitials = computed(() => avatarInitial(displayName.value));
 const avatarBackground = computed(() => avatarColor(displayName.value));
 const deptLabel = computed(() => profile.value?.deptName ?? '未分配部门');
+const hasAvatar = computed(() => Boolean(profile.value?.avatarUrl));
+
+const ALLOWED_AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const AVATAR_MAX_SIZE = 2 * 1024 * 1024;
+const avatarInputRef = ref<HTMLInputElement | null>(null);
+const avatarUploading = ref(false);
+const avatarRemoving = ref(false);
+const avatarError = ref('');
+
+function triggerAvatarUpload(): void {
+  avatarError.value = '';
+  avatarInputRef.value?.click();
+}
+
+/** 上传/更换头像：先做客户端类型与大小校验，再提交服务端保存（成功同步任务栏当前用户头像） */
+async function handleAvatarChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) {
+    return;
+  }
+  avatarError.value = '';
+  if (!ALLOWED_AVATAR_TYPES.includes(file.type)) {
+    avatarError.value = '仅支持 JPG/PNG/WebP 格式的图片';
+    return;
+  }
+  if (file.size > AVATAR_MAX_SIZE) {
+    avatarError.value = '头像图片不能超过 2MB';
+    return;
+  }
+  if (avatarUploading.value) {
+    return;
+  }
+  avatarUploading.value = true;
+  try {
+    const updated = await uploadAvatar(file);
+    applyProfile(updated);
+    await auth.loadCurrentUser().catch(() => undefined);
+    ElMessage.success('头像已更新');
+  } catch (error) {
+    avatarError.value = error instanceof ApiError ? error.message : '头像上传失败，请稍后重试';
+  } finally {
+    avatarUploading.value = false;
+  }
+}
+
+/** 恢复默认头像：清除服务端头像引用并回退首字母头像，同步任务栏 */
+async function handleAvatarReset(): Promise<void> {
+  if (avatarRemoving.value) {
+    return;
+  }
+  avatarRemoving.value = true;
+  avatarError.value = '';
+  try {
+    const updated = await removeAvatar();
+    applyProfile(updated);
+    await auth.loadCurrentUser().catch(() => undefined);
+    ElMessage.success('已恢复默认头像');
+  } catch (error) {
+    avatarError.value = error instanceof ApiError ? error.message : '操作失败，请稍后重试';
+  } finally {
+    avatarRemoving.value = false;
+  }
+}
 
 function applyProfile(info: ProfileInfo): void {
   profile.value = info;
@@ -109,8 +176,53 @@ async function handleChangePassword(): Promise<void> {
 
     <div v-else v-loading="loading" class="profile-layout">
       <section class="profile-summary">
-        <div class="profile-avatar" :style="{ backgroundColor: avatarBackground }" data-testid="profile-avatar">
-          {{ avatarInitials }}
+        <div class="profile-avatar-wrap">
+          <div
+            class="profile-avatar"
+            :class="{ 'is-image': hasAvatar }"
+            :style="hasAvatar ? undefined : { backgroundColor: avatarBackground }"
+            data-testid="profile-avatar"
+          >
+            <img
+              v-if="profile?.avatarUrl"
+              class="profile-avatar-image"
+              :src="profile.avatarUrl"
+              alt="头像"
+              data-testid="profile-avatar-image"
+            />
+            <template v-else>{{ avatarInitials }}</template>
+          </div>
+          <input
+            ref="avatarInputRef"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            class="profile-avatar-input"
+            data-testid="profile-avatar-input"
+            @change="handleAvatarChange"
+          />
+          <div class="profile-avatar-actions">
+            <el-button
+              size="small"
+              :loading="avatarUploading"
+              data-testid="profile-avatar-upload-btn"
+              @click="triggerAvatarUpload"
+            >
+              {{ hasAvatar ? '更换头像' : '上传头像' }}
+            </el-button>
+            <el-button
+              v-if="hasAvatar"
+              size="small"
+              :loading="avatarRemoving"
+              data-testid="profile-avatar-reset-btn"
+              @click="handleAvatarReset"
+            >
+              恢复默认头像
+            </el-button>
+          </div>
+          <p v-if="avatarError" class="profile-avatar-error" data-testid="profile-avatar-error">
+            {{ avatarError }}
+          </p>
+          <p class="profile-avatar-hint">支持 JPG/PNG/WebP，不超过 2MB，圆形裁切显示</p>
         </div>
         <div class="profile-identity">
           <h2 class="profile-name" data-testid="profile-display-name">{{ displayName }}</h2>
@@ -273,6 +385,15 @@ async function handleChangePassword(): Promise<void> {
   background: linear-gradient(135deg, var(--lc-surface) 0%, var(--lc-surface-raised) 100%);
 }
 
+.profile-avatar-wrap {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 148px;
+}
+
 .profile-avatar {
   flex: none;
   display: flex;
@@ -281,11 +402,51 @@ async function handleChangePassword(): Promise<void> {
   width: 64px;
   height: 64px;
   border-radius: 50%;
+  overflow: hidden;
   color: var(--lc-avatar-text);
   font-size: 28px;
   font-weight: 700;
   line-height: 1;
   box-shadow: var(--lc-shadow-avatar);
+}
+
+.profile-avatar.is-image {
+  background: var(--lc-surface-raised);
+}
+
+.profile-avatar-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+.profile-avatar-input {
+  display: none;
+}
+
+.profile-avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+
+.profile-avatar-error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--lc-danger-text);
+  text-align: center;
+}
+
+.profile-avatar-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--lc-text-muted);
+  text-align: center;
 }
 
 .profile-identity {

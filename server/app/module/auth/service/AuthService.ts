@@ -2,6 +2,7 @@ import { compare } from 'bcryptjs';
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { signAccessToken, type JwtConfig } from '../../../lib/jwt.ts';
+import { FileService } from '../../file/service/FileService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { isSuperAdmin, SysUser } from '../model/SysUser.ts';
 
@@ -9,6 +10,8 @@ export interface UserInfo {
   id: number;
   username: string;
   name: string;
+  /** 头像免登录直链（/files/<uuid>）；未设置头像时为 null（前端显示默认首字母头像） */
+  avatarUrl: string | null;
   isSuperAdmin: boolean;
   /** 菜单权限：可访问菜单 id 集合（按菜单排序值升序；admin 为全部菜单） */
   menuIds: number[];
@@ -42,6 +45,9 @@ export class AuthService {
 
   @Inject()
   private readonly permissionService: PermissionService;
+
+  @Inject()
+  private readonly fileService: FileService;
 
   /**
    * 账号 + 密码登录：校验通过后签发 24h JWT。
@@ -78,6 +84,7 @@ export class AuthService {
       id: Number(user.id),
       username: user.username,
       name: user.name,
+      avatarUrl: await this.fileService.getAvatarUrl(user),
       isSuperAdmin: isSuperAdmin(user),
       menuIds: permissions.menuIds,
       menuCodes: permissions.menuCodes,

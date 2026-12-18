@@ -26,3 +26,23 @@ export function changePassword(data: ChangePasswordPayload): Promise<null> {
     data,
   });
 }
+
+/** 个人中心：上传/更换本人头像（jpg/png/webp ≤2MB，仅作用于当前令牌用户） */
+export function uploadAvatar(file: File): Promise<ProfileInfo> {
+  const data = new FormData();
+  data.append('file', file, file.name);
+  return request<ProfileInfo>({
+    url: '/profile/avatar',
+    method: 'POST',
+    data,
+    timeout: 120000,
+  });
+}
+
+/** 个人中心：恢复默认首字母头像（软删当前头像文件） */
+export function removeAvatar(): Promise<ProfileInfo> {
+  return request<ProfileInfo>({
+    url: '/profile/avatar',
+    method: 'DELETE',
+  });
+}

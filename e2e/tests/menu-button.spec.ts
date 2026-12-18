@@ -28,7 +28,7 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
     const win = await openAppManageWindow(page);
 
     const rows = menuRows(win);
-    await expect(rows).toHaveCount(12);
+    await expect(rows).toHaveCount(13);
     await expect(rows.first()).toContainText('应用管理');
     await expect(rows.first()).toContainText('内置');
 
@@ -38,7 +38,7 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('用户管理');
     await win.getByTestId('menu-reset-btn').click();
-    await expect(rows).toHaveCount(12);
+    await expect(rows).toHaveCount(13);
 
     // 勾选列：内置菜单禁用勾选并提示；批量删除按钮在未勾选时禁用
     const builtinUserRow = rows.filter({ hasText: '用户管理' });
@@ -143,7 +143,7 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
 
     // 桌面出现新图标（默认按排序值：应用管理 10 → 外链测试 15 → 用户管理 20）
     const labels = page.getByTestId('desktop-icon-label');
-    await expect(labels).toHaveCount(13);
+    await expect(labels).toHaveCount(14);
     await expect(labels.nth(0)).toHaveText('应用管理');
     await expect(labels.nth(1)).toHaveText('外链测试');
     await expect(labels.nth(2)).toHaveText('用户管理');
@@ -199,9 +199,9 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
     const deleteWin = await openAppManageWindow(page);
     await menuRows(deleteWin).filter({ hasText: '外链测试' }).getByTestId('menu-delete-btn').click();
     await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
-    await expect(menuRows(deleteWin)).toHaveCount(12);
+    await expect(menuRows(deleteWin)).toHaveCount(13);
     await expect(menuRows(deleteWin).filter({ hasText: '外链测试' })).toHaveCount(0);
-    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(12);
+    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(13);
     await expect(page.locator('.desktop-icon').filter({ hasText: '外链测试' })).toHaveCount(0);
   });
 
@@ -225,7 +225,7 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
     await loginAsAdmin(page);
     const win = await openAppManageWindow(page);
     const rows = menuRows(win);
-    await expect(rows).toHaveCount(14);
+    await expect(rows).toHaveCount(15);
 
     const rowA = rows.filter({ hasText: '批量外链A' });
     const rowB = rows.filter({ hasText: '批量外链B' });
@@ -245,10 +245,10 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
     await rowB.locator('.el-checkbox').first().click();
     await win.getByTestId('menu-batch-delete-btn').click();
     await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
-    await expect(rows).toHaveCount(12);
+    await expect(rows).toHaveCount(13);
     await expect(rows.filter({ hasText: '批量外链A' })).toHaveCount(0);
     await expect(win.getByTestId('menu-selected-count')).toHaveText('已选 0 项');
-    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(12);
+    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(13);
 
     await win.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);

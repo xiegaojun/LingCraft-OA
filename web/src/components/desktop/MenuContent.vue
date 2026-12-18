@@ -17,6 +17,7 @@ import DashboardRuntimeView from '@/views/dashboard/DashboardRuntimeView.vue';
 import FlowManageView from '@/views/flow/FlowManageView.vue';
 import FlowCenterView from '@/views/flow/FlowCenterView.vue';
 import ProfileView from '@/views/profile/ProfileView.vue';
+import FileManageView from '@/views/file/FileManageView.vue';
 import SettingsView from '@/views/settings/SettingsView.vue';
 
 /**
@@ -32,6 +33,7 @@ import SettingsView from '@/views/settings/SettingsView.vue';
  * - 流程设计（flow-design）→ 流程设计列表与 LogicFlow 设计器
  * - 看板设计（dashboard-design）→ 看板设计列表与网格设计器
  * - 流程中心（flow-center）→ 我的待办 / 我的已办 / 我发起的 / 抄送我的
+ * - 文件管理（file-manage）→ 文件夹树、文件上传/浏览/下载/复制访问地址/重命名/移动/删除
  * - 设置（settings）→ 个人偏好（主题、桌面偏好、待办浮窗开关、快捷入口）
  * - 外链（external）→ 窗口内 iframe，失败回退新标签页
  * - 表单（form）→ 表单运行时窗口（新增录入；路由带 recordId 或窗口参数带 recordId 时为编辑）
@@ -57,6 +59,7 @@ defineProps<{
   <DashboardManageView v-else-if="menu.code === 'dashboard-design'" :menu="menu" />
   <FlowManageView v-else-if="menu.code === 'flow-design'" :menu="menu" />
   <FlowCenterView v-else-if="menu.code === 'flow-center'" />
+  <FileManageView v-else-if="menu.code === 'file-manage'" :menu="menu" />
   <SettingsView v-else-if="menu.code === 'settings'" :menu="menu" />
   <FormRuntimeView
     v-else-if="menu.contentType === 'form'"

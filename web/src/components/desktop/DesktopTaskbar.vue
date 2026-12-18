@@ -153,7 +153,14 @@ const avatarText = computed(() => (auth.user?.name ?? '?').slice(0, 1));
         <span>{{ dateLabel }}</span>
       </div>
       <span class="taskbar-divider" aria-hidden="true" />
-      <span class="taskbar-avatar" aria-hidden="true">{{ avatarText }}</span>
+      <img
+        v-if="auth.user?.avatarUrl"
+        class="taskbar-avatar taskbar-avatar-image"
+        :src="auth.user.avatarUrl"
+        alt="当前用户头像"
+        data-testid="taskbar-avatar-image"
+      />
+      <span v-else class="taskbar-avatar" aria-hidden="true" data-testid="taskbar-avatar">{{ avatarText }}</span>
       <span class="taskbar-username" data-testid="current-user"
         >{{ auth.user?.name }}（{{ auth.user?.username }}）</span
       >

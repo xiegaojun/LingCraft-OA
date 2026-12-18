@@ -57,6 +57,7 @@ const ALL_BUILTIN_CODES = [
   'flow-design',
   'dashboard-design',
   'flow-center',
+  'file-manage',
   'settings',
 ];
 
@@ -345,6 +346,6 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
 
     // 即使创建了没有任何角色的普通用户，admin 也不受影响
     await createUser({ username: 'frank', name: '弗兰克', password: 'frank-pass-1' });
-    expect((await fetchMine(adminToken)).length).toBe(13);
+    expect((await fetchMine(adminToken)).length).toBe(14);
   });
 });

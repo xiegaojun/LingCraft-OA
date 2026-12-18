@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import { defineConfig } from 'egg';
 
 type ConsoleLevel = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR' | 'NONE';
@@ -6,6 +8,10 @@ type ConsoleLevel = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR' | 'NONE';
 export default defineConfig({
   orm: {
     database: process.env.MYSQL_DATABASE_TEST || 'LingCraft-OA-test',
+  },
+  // Seam A 上传文件隔离到系统临时目录（每个测试进程独立子目录），不污染仓库工作区
+  fileStorage: {
+    dir: process.env.FILE_STORAGE_DIR || path.join(os.tmpdir(), 'lingcraft-oa-test-uploads', String(process.pid)),
   },
   logger: {
     consoleLevel: (process.env.TEST_LOG_LEVEL as ConsoleLevel | undefined) || 'WARN',

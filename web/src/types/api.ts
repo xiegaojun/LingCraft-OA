@@ -23,6 +23,8 @@ export interface UserInfo {
   id: number;
   username: string;
   name: string;
+  /** 头像免登录直链（/files/<uuid>）；未设置头像时为 null（任务栏显示默认首字母头像） */
+  avatarUrl: string | null;
   isSuperAdmin: boolean;
   /** 菜单权限：可访问菜单 id 集合（admin 为全部菜单） */
   menuIds: number[];
@@ -718,6 +720,8 @@ export interface ProfileInfo {
   deptId: number | null;
   deptName: string | null;
   isSuperAdmin: boolean;
+  /** 头像免登录直链（/files/<uuid>）；未设置头像时为 null（默认首字母头像） */
+  avatarUrl: string | null;
 }
 
 /** 个人中心修改资料入参（仅姓名/手机/邮箱；账号与部门不可自行修改） */
@@ -760,4 +764,42 @@ export interface UserSettingsPayload {
   theme?: ThemeMode;
   desktopPrefs?: Partial<DesktopPrefs>;
   todoWidgetEnabled?: boolean;
+}
+
+/** 文件来源：system（头像/菜单图标等系统上传）/ business（业务表单上传）/ file（文件管理内上传） */
+export type FileSource = 'system' | 'business' | 'file';
+
+/** 文件（文件管理列表项 / 上传结果；url 为免登录直链 /files/<uuid>，前端拼接 origin 复制完整地址） */
+export interface FileItem {
+  id: number;
+  name: string;
+  key: string;
+  url: string;
+  size: number;
+  mime: string;
+  folderId: number;
+  folderName: string;
+  folderPath: string[];
+  source: FileSource;
+  uploaderId: number | null;
+  uploaderName: string | null;
+  createdAt: string | null;
+}
+
+/** 文件夹种类：system / business 为只读归档目录，user 为用户自建文件夹 */
+export type FileFolderKind = 'system' | 'business' | 'user';
+
+/** 文件夹项（新建/重命名/移动返回） */
+export interface FileFolderItem {
+  id: number;
+  name: string;
+  parentId: number | null;
+  kind: FileFolderKind;
+  sort: number;
+  readonly: boolean;
+}
+
+/** 文件夹树节点 */
+export interface FileFolderNode extends FileFolderItem {
+  children: FileFolderNode[];
 }

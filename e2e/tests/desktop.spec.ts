@@ -21,7 +21,7 @@ test.afterEach(async ({ request }) => {
   });
 });
 
-/** 12 个内置菜单，默认按菜单排序值排列（与种子一致） */
+/** 13 个内置菜单，默认按菜单排序值排列（与种子一致） */
 const DEFAULT_ORDER = [
   '应用管理',
   '用户管理',
@@ -34,6 +34,7 @@ const DEFAULT_ORDER = [
   '流程设计',
   '看板设计',
   '流程中心',
+  '文件管理',
   '设置',
 ];
 
@@ -48,6 +49,7 @@ const NAME_SORTED_ORDER = [
   '流程中心',
   '设置',
   '视图设计',
+  '文件管理',
   '应用管理',
   '用户管理',
   '组织架构',
@@ -90,7 +92,7 @@ async function resizeWindowBy(page: Page, menuCode: string, dir: string, dx: num
 }
 
 test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
-  test('登录后进入桌面：12 个内置菜单图标（默认按排序值）、底部任务栏与桌面右键菜单', async ({ page }) => {
+  test('登录后进入桌面：13 个内置菜单图标（默认按排序值）、底部任务栏与桌面右键菜单', async ({ page }) => {
     await loginAsAdmin(page);
 
     await expect(iconLabels(page)).toHaveText(DEFAULT_ORDER);
@@ -485,7 +487,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     const search = page.getByTestId('menu-search');
     await expect(search).toBeFocused();
     await expect(search).toHaveAttribute('role', 'combobox');
-    await expect(page.getByRole('option')).toHaveCount(12);
+    await expect(page.getByRole('option')).toHaveCount(13);
 
     // 输入过滤 + 回车打开对应窗口
     await search.fill('表单');
@@ -504,7 +506,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(page.getByRole('option')).toHaveCount(0);
     await search.press('Escape');
     await expect(search).toHaveValue('');
-    await expect(page.getByRole('option')).toHaveCount(12);
+    await expect(page.getByRole('option')).toHaveCount(13);
     await search.press('Escape');
     await expect(page.getByRole('listbox')).toBeHidden();
 

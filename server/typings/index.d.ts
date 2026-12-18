@@ -12,6 +12,10 @@ declare module 'egg' {
     auth: {
       publicPaths: string[];
     };
+    /** 文件域本地磁盘存储配置（ADR-0007） */
+    fileStorage: {
+      dir: string;
+    };
   }
 
   interface Context {

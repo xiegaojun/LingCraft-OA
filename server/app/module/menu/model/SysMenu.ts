@@ -3,7 +3,7 @@ import { Bone, DataTypes } from 'leoric';
 
 /**
  * 菜单内容类型：
- * - builtin：系统内置模块（12 个内置菜单，窗口由前端内置模块渲染）
+ * - builtin：系统内置模块（13 个内置菜单，窗口由前端内置模块渲染）
  * - external / form / view / dashboard：管理员创建的业务菜单（外链 / 表单 / 视图 / 看板）
  */
 export type MenuContentType = 'builtin' | 'external' | 'form' | 'view' | 'dashboard';
@@ -16,7 +16,7 @@ export interface BuiltinMenuSeed {
 }
 
 /**
- * 12 个内置菜单（GLOSSARY: 菜单是桌面上的一个应用图标；内置菜单不可删除）。
+ * 13 个内置菜单（GLOSSARY: 菜单是桌面上的一个应用图标；内置菜单不可删除）。
  * sort 按 10 递增，方便后续在任意两个内置菜单之间插入自定义菜单。
  */
 export const BUILTIN_MENUS: readonly BuiltinMenuSeed[] = [
@@ -31,7 +31,8 @@ export const BUILTIN_MENUS: readonly BuiltinMenuSeed[] = [
   { code: 'flow-design', name: '流程设计', icon: '🔀', sort: 90 },
   { code: 'dashboard-design', name: '看板设计', icon: '📊', sort: 100 },
   { code: 'flow-center', name: '流程中心', icon: '📥', sort: 110 },
-  { code: 'settings', name: '设置', icon: '⚙️', sort: 120 },
+  { code: 'file-manage', name: '文件管理', icon: '📁', sort: 120 },
+  { code: 'settings', name: '设置', icon: '⚙️', sort: 130 },
 ];
 
 /**

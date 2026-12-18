@@ -352,7 +352,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     // 应用管理（app-manage）
     const listMenus = await withAuth(app.httpRequest().get('/api/menus'), appAdmin.token);
     expect(listMenus.status).toBe(200);
-    expect((listMenus.body.data as { list: MenuItemBody[] }).list.length).toBe(12);
+    expect((listMenus.body.data as { list: MenuItemBody[] }).list.length).toBe(13);
     const menuRes = await withAuth(app.httpRequest().post('/api/menus'), appAdmin.token).send({
       name: '外链菜单',
       icon: '🔗',
@@ -498,7 +498,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     const grantOptions = await withAuth(app.httpRequest().get('/api/roles/grant-options'), roleAdmin.token);
     expect(grantOptions.status).toBe(200);
     expect(grantOptions.body.data.menus.map((menu: MenuItemBody) => menu.name)).toContain('订单管理');
-    expect(grantOptions.body.data.menus).toHaveLength(13);
+    expect(grantOptions.body.data.menus).toHaveLength(14);
     expect(grantOptions.body.data.buttons).toHaveLength(1);
     expect(grantOptions.body.data.buttons[0]).toMatchObject({
       menuId: orderMenu.id,
@@ -526,7 +526,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     // 按钮管理候选项：全部菜单
     const buttonOptions = await withAuth(app.httpRequest().get('/api/buttons/options'), buttonAdmin.token);
     expect(buttonOptions.status).toBe(200);
-    expect(buttonOptions.body.data.menus).toHaveLength(13);
+    expect(buttonOptions.body.data.menus).toHaveLength(14);
     expect(buttonOptions.body.data.menus.map((menu: MenuItemBody) => menu.name)).toContain('订单管理');
 
     // 应用管理候选项：表单列表（供新建表单类菜单选择目标表单）
@@ -576,6 +576,6 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     }
     const me = await withAuth(app.httpRequest().get('/api/auth/me'));
     expect(me.body.data).toMatchObject({ isSuperAdmin: true });
-    expect((me.body.data.menuCodes as string[]).length).toBe(12);
+    expect((me.body.data.menuCodes as string[]).length).toBe(13);
   });
 });

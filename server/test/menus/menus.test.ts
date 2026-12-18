@@ -3,7 +3,7 @@ import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, deleteNonBuiltinUsers, executeSql, insertUser } from '../helpers/database.ts';
 
-/** 约定的 12 个内置菜单（顺序与菜单排序值一致） */
+/** 约定的 13 个内置菜单（顺序与菜单排序值一致） */
 const BUILTIN_MENU_NAMES = [
   '应用管理',
   '用户管理',
@@ -16,6 +16,7 @@ const BUILTIN_MENU_NAMES = [
   '流程设计',
   '看板设计',
   '流程中心',
+  '文件管理',
   '设置',
 ];
 
@@ -51,14 +52,14 @@ describe('菜单：当前用户可见菜单（Seam A）', () => {
     return app.httpRequest().get('/api/menus/mine').set('Authorization', `Bearer ${token}`);
   }
 
-  test('admin 可见菜单：返回 12 个内置菜单，默认按排序值升序', async () => {
+  test('admin 可见菜单：返回 13 个内置菜单，默认按排序值升序', async () => {
     const res = await fetchMine(adminToken);
 
     expect(res.status).toBe(200);
     expect(res.body.code).toBe(0);
     const menus = res.body.data as MenuItemBody[];
     expect(Array.isArray(menus)).toBe(true);
-    expect(menus).toHaveLength(12);
+    expect(menus).toHaveLength(13);
     expect(menus.map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES);
 
     for (const menu of menus) {
@@ -76,7 +77,7 @@ describe('菜单：当前用户可见菜单（Seam A）', () => {
     // 排序值严格递增，且内置菜单 code 唯一
     const sorts = menus.map((menu) => menu.sort);
     expect([...sorts].sort((a, b) => a - b)).toEqual(sorts);
-    expect(new Set(menus.map((menu) => menu.code)).size).toBe(12);
+    expect(new Set(menus.map((menu) => menu.code)).size).toBe(13);
 
     // 应用管理使用稳定 code，供桌面右键「打开应用管理」与后续模块路由使用
     expect(menus.find((menu) => menu.name === '应用管理')).toMatchObject({
