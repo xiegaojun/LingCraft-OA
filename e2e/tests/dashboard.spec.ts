@@ -275,4 +275,113 @@ test.describe('看板设计器与看板运行时（Seam B 冒烟）', () => {
     expect(barBox).not.toBeNull();
     expect(barBox!.x).toBeGreaterThan(metricBox!.x);
   });
+
+  test('看板设计器可调整图表卡片宽高，保存重开后尺寸保持', async ({ page, request }) => {
+    test.setTimeout(90_000);
+    // 夹具：看板数据源表单（保存校验要求图表绑定的数据源表单存在）
+    const { token } = await adminSession(request);
+    await apiPost(request, token, '/api/forms', {
+      name: '看板尺寸表单',
+      tableName: 'e2e_dashboard_resize',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    });
+
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-dashboard-design').dblclick();
+    const designWin = windowFor(page, 'dashboard-design');
+    await expect(designWin).toBeVisible();
+    await designWin.getByTestId('window-maximize').click();
+    await expect(designWin.getByTestId('dashboard-manage-page')).toBeVisible();
+    await designWin.getByTestId('dashboard-create-btn').click();
+    const designer = designWin.getByTestId('dashboard-designer');
+    await expect(designer).toBeVisible();
+    await designer.getByTestId('dashboard-designer-name').fill('E2E 尺寸看板');
+
+    // 添加指标卡（默认 w=4, h=3）并绑定数据源表单
+    await designer.getByTestId('dashboard-add-metric').click();
+    const card = designer.locator('[data-testid="dashboard-chart-card"][data-chart-type="metric"]');
+    await expect(card).toHaveCount(1);
+    await pickSelectOption(page, 'chart-config-form', '看板尺寸表单');
+
+    // 拖拽卡片右下角调整大小手柄前：关闭残留浮层并复位滚动，确保坐标稳定
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
+    await page.evaluate(() => {
+      window.scrollTo(0, 0);
+      document.documentElement.scrollLeft = 0;
+      document.body.scrollLeft = 0;
+    });
+
+    const gridItem = card.locator('xpath=..');
+    const before = await gridItem.boundingBox();
+    expect(before).not.toBeNull();
+    const resizer = gridItem.locator('.vgl-item__resizer');
+    await resizer.scrollIntoViewIfNeeded();
+    await expect(resizer).toBeVisible();
+    const resizerBox = await resizer.boundingBox();
+    expect(resizerBox).not.toBeNull();
+
+    // 向右下放大：宽高都应增加且 resizeend 后不弹回
+    const startX = resizerBox!.x + resizerBox!.width / 2;
+    const startY = resizerBox!.y + resizerBox!.height / 2;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX + 220, startY + 100, { steps: 12 });
+    await page.mouse.up();
+
+    await expect
+      .poll(async () => {
+        const box = await gridItem.boundingBox();
+        return box ? Math.round(box.width - before!.width) : 0;
+      })
+      .toBeGreaterThan(100);
+    await expect
+      .poll(async () => {
+        const box = await gridItem.boundingBox();
+        return box ? Math.round(box.height - before!.height) : 0;
+      })
+      .toBeGreaterThan(50);
+    // 等待过渡稳定后尺寸仍保持（不弹回默认尺寸）
+    await page.waitForTimeout(400);
+    const resized = await gridItem.boundingBox();
+    expect(resized).not.toBeNull();
+    expect(resized!.width - before!.width).toBeGreaterThan(100);
+    expect(resized!.height - before!.height).toBeGreaterThan(50);
+
+    // 保存 → 回到列表
+    await designer.getByTestId('dashboard-designer-save').click();
+    await expect(designWin.getByTestId('dashboard-designer')).toHaveCount(0);
+    const dashboardRow = designWin
+      .getByTestId('dashboard-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: 'E2E 尺寸看板' });
+    await expect(dashboardRow).toHaveCount(1);
+
+    // 服务端已保存调整后的网格宽高（指标卡默认 w=4, h=3）
+    const savedList = (await apiGet(request, token, '/api/dashboards')) as Array<{
+      id: number;
+      name: string;
+      charts: Array<{ id: string; layout: { x: number; y: number; w: number; h: number } }>;
+    }>;
+    const saved = savedList.find((item) => item.name === 'E2E 尺寸看板')!;
+    const savedLayout = saved.charts[0].layout;
+    expect(savedLayout.w).toBeGreaterThan(4);
+    expect(savedLayout.h).toBeGreaterThan(3);
+
+    // 重新打开设计器：卡片尺寸与调整后一致
+    await dashboardRow.getByTestId('dashboard-edit-btn').click();
+    await expect(designWin.getByTestId('dashboard-designer')).toBeVisible();
+    await expect(designWin.getByTestId('dashboard-designer-name')).toHaveValue('E2E 尺寸看板');
+    const reopenedItem = designWin.locator('.vgl-item:has([data-testid="dashboard-chart-card"])');
+    await expect(reopenedItem).toHaveCount(1);
+    await expect
+      .poll(async () => {
+        const box = await reopenedItem.boundingBox();
+        return box ? Math.abs(box.width - resized!.width) : 999;
+      })
+      .toBeLessThanOrEqual(6);
+    const reopenedBox = await reopenedItem.boundingBox();
+    expect(reopenedBox).not.toBeNull();
+    expect(Math.abs(reopenedBox!.height - resized!.height)).toBeLessThanOrEqual(6);
+  });
 });
