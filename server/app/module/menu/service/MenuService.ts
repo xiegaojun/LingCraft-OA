@@ -519,13 +519,25 @@ export class MenuService {
 
   /** 级联删除非内置菜单：清理按钮配置、v1 菜单按钮与角色授权关系后删除菜单本身（调用方须先完成全部业务校验） */
   private async removeMenuCascade(id: number): Promise<void> {
-    await SysMenuButton.remove({ ownerType: 'menu', ownerId: id }, true);
+    const removedConfigIds = new Set<number>();
+    const menuConfigs = await SysMenuButton.find({ ownerType: 'menu', ownerId: id });
+    for (const config of menuConfigs) {
+      removedConfigIds.add(Number(config.id));
+    }
     const buttons = await SysButton.find({ menuId: id });
     for (const button of buttons) {
       // 静态调用角色授权模型：避免 menu 模块与 role 模块循环依赖（tegg 模块图不允许）
+      const buttonConfigs = await SysMenuButton.find({ buttonId: Number(button.id) });
+      for (const config of buttonConfigs) {
+        removedConfigIds.add(Number(config.id));
+      }
       await SysMenuButton.remove({ buttonId: Number(button.id) }, true);
       await SysRoleButton.remove({ buttonId: Number(button.id) }, true);
     }
+    for (const configId of removedConfigIds) {
+      await SysRoleButton.remove({ configId }, true);
+    }
+    await SysMenuButton.remove({ ownerType: 'menu', ownerId: id }, true);
     await SysRoleMenu.remove({ menuId: id }, true);
     await SysButton.remove({ menuId: id }, true);
     await this.SysMenu.remove({ id }, true);

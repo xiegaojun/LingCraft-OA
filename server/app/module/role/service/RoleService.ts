@@ -3,7 +3,11 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
-import { SysButton } from '../../button/model/SysButton.ts';
+import {
+  resolveButtonConfigGrants,
+  resolveLegacyButtonGrants,
+  type ButtonGrantDescriptor,
+} from '../../perm/service/button_grants.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
 import { SysRole } from '../model/SysRole.ts';
 import { SysRoleButton } from '../model/SysRoleButton.ts';
@@ -17,7 +21,9 @@ export interface RoleItem {
   remark: string | null;
   /** 菜单权限：可访问菜单 id 集合（升序） */
   menuIds: number[];
-  /** 按钮权限：可执行按钮 id 集合（升序） */
+  /** 按钮权限（新授权点）：按钮配置 id 集合（升序） */
+  buttonConfigIds: number[];
+  /** 按钮权限（v1 兼容）：按钮定义 id 集合（由按钮配置推导，升序） */
   buttonIds: number[];
   /** 引用该角色的用户数（大于 0 时不可删除） */
   userCount: number;
@@ -88,9 +94,6 @@ export class RoleService {
   private readonly SysMenu: typeof SysMenu;
 
   @Inject()
-  private readonly SysButton: typeof SysButton;
-
-  @Inject()
   private readonly SysRoleMenu: typeof SysRoleMenu;
 
   @Inject()
@@ -128,17 +131,34 @@ export class RoleService {
     return item;
   }
 
-  /** 新增角色：名称唯一；可同时保存菜单权限与按钮权限 */
+  /** 解析按钮授权入参：新字段 buttonConfigIds（按钮配置 id 集合）与 v1 兼容字段 buttonIds（按钮定义 id 集合，可同时提交并集） */
+  private async resolveButtonGrants(payload: Record<string, unknown>): Promise<ButtonGrantDescriptor[]> {
+    const configIds = 'buttonConfigIds' in payload ? parseIdSet(payload.buttonConfigIds, '按钮权限') : [];
+    const buttonIds = 'buttonIds' in payload ? parseIdSet(payload.buttonIds, '按钮权限') : [];
+    const configGrants = await resolveButtonConfigGrants(configIds);
+    const legacyGrants = await resolveLegacyButtonGrants(buttonIds);
+    const seen = new Set<string>();
+    const grants: ButtonGrantDescriptor[] = [];
+    for (const grant of [...configGrants, ...legacyGrants]) {
+      const key = grant.configId !== null ? `config:${grant.configId}` : `button:${grant.buttonId}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        grants.push(grant);
+      }
+    }
+    return grants;
+  }
+
+  /** 新增角色：名称唯一；可同时保存菜单权限与按钮权限（buttonConfigIds 与 v1 兼容 buttonIds） */
   async createRole(input: unknown): Promise<RoleItem> {
     const payload = requireObject(input);
     const name = parseRoleName(payload.name);
     const remark = 'remark' in payload ? parseRemark(payload.remark) : null;
     const menuIds = parseIdSet(payload.menuIds, '菜单权限');
-    const buttonIds = parseIdSet(payload.buttonIds, '按钮权限');
 
     await this.ensureNameAvailable(name);
     await this.validateMenuIds(menuIds);
-    await this.validateButtonIds(buttonIds);
+    const buttonGrants = await this.resolveButtonGrants(payload);
 
     let role: SysRole;
     try {
@@ -151,12 +171,13 @@ export class RoleService {
     }
     const roleId = Number(role.id);
     await this.insertMenuLinks(roleId, menuIds);
-    await this.insertButtonLinks(roleId, buttonIds);
+    await this.insertButtonGrants(roleId, buttonGrants);
     return this.getRoleByIdOrThrow(roleId);
   }
 
   /**
-   * 编辑角色：可修改名称/备注，并可整体替换菜单权限与按钮权限集合（未提交的授权字段保持不变）。
+   * 编辑角色：可修改名称/备注，并可整体替换菜单权限与按钮权限集合（未提交的授权字段保持不变；
+   * 按钮权限可提交 buttonConfigIds 与/或 v1 兼容 buttonIds，任一出现即按并集整体替换）。
    */
   async updateRole(rawId: unknown, input: unknown): Promise<RoleItem> {
     const role = await this.findRoleOrThrow(rawId);
@@ -176,15 +197,12 @@ export class RoleService {
     }
 
     const hasMenuIds = 'menuIds' in payload;
-    const hasButtonIds = 'buttonIds' in payload;
+    const hasButtonGrants = 'buttonConfigIds' in payload || 'buttonIds' in payload;
     const menuIds = hasMenuIds ? parseIdSet(payload.menuIds, '菜单权限') : [];
-    const buttonIds = hasButtonIds ? parseIdSet(payload.buttonIds, '按钮权限') : [];
     if (hasMenuIds) {
       await this.validateMenuIds(menuIds);
     }
-    if (hasButtonIds) {
-      await this.validateButtonIds(buttonIds);
-    }
+    const buttonGrants = hasButtonGrants ? await this.resolveButtonGrants(payload) : [];
 
     if (Object.keys(changes).length > 0) {
       try {
@@ -200,9 +218,9 @@ export class RoleService {
       await this.SysRoleMenu.remove({ roleId }, true);
       await this.insertMenuLinks(roleId, menuIds);
     }
-    if (hasButtonIds) {
+    if (hasButtonGrants) {
       await this.SysRoleButton.remove({ roleId }, true);
-      await this.insertButtonLinks(roleId, buttonIds);
+      await this.insertButtonGrants(roleId, buttonGrants);
     }
     return this.getRoleByIdOrThrow(roleId);
   }
@@ -292,12 +310,18 @@ export class RoleService {
       list.push(Number(link.menuId));
       menuIdsByRole.set(roleId, list);
     }
-    const buttonIdsByRole = new Map<number, number[]>();
+    const buttonIdsByRole = new Map<number, Set<number>>();
+    const buttonConfigIdsByRole = new Map<number, Set<number>>();
     for (const link of roleButtonLinks) {
       const roleId = Number(link.roleId);
-      const list = buttonIdsByRole.get(roleId) ?? [];
-      list.push(Number(link.buttonId));
-      buttonIdsByRole.set(roleId, list);
+      const buttonSet = buttonIdsByRole.get(roleId) ?? new Set<number>();
+      buttonSet.add(Number(link.buttonId));
+      buttonIdsByRole.set(roleId, buttonSet);
+      if (link.configId !== null && link.configId !== undefined) {
+        const configSet = buttonConfigIdsByRole.get(roleId) ?? new Set<number>();
+        configSet.add(Number(link.configId));
+        buttonConfigIdsByRole.set(roleId, configSet);
+      }
     }
     const userCountByRole = new Map<number, number>();
     for (const link of userLinks) {
@@ -312,7 +336,8 @@ export class RoleService {
         name: role.name,
         remark: role.remark ?? null,
         menuIds: (menuIdsByRole.get(roleId) ?? []).sort((a, b) => a - b),
-        buttonIds: (buttonIdsByRole.get(roleId) ?? []).sort((a, b) => a - b),
+        buttonConfigIds: [...(buttonConfigIdsByRole.get(roleId) ?? [])].sort((a, b) => a - b),
+        buttonIds: [...(buttonIdsByRole.get(roleId) ?? [])].sort((a, b) => a - b),
         userCount: userCountByRole.get(roleId) ?? 0,
       };
     });
@@ -336,26 +361,15 @@ export class RoleService {
     }
   }
 
-  private async validateButtonIds(buttonIds: number[]): Promise<void> {
-    if (buttonIds.length === 0) {
-      return;
-    }
-    const buttons = await this.SysButton.find();
-    const existing = new Set(buttons.map((button) => Number(button.id)));
-    if (buttonIds.some((id) => !existing.has(id))) {
-      throw new ApiError(400, '按钮权限中包含不存在的按钮');
-    }
-  }
-
   private async insertMenuLinks(roleId: number, menuIds: number[]): Promise<void> {
     for (const menuId of menuIds) {
       await this.SysRoleMenu.create({ roleId, menuId });
     }
   }
 
-  private async insertButtonLinks(roleId: number, buttonIds: number[]): Promise<void> {
-    for (const buttonId of buttonIds) {
-      await this.SysRoleButton.create({ roleId, buttonId });
+  private async insertButtonGrants(roleId: number, grants: ButtonGrantDescriptor[]): Promise<void> {
+    for (const grant of grants) {
+      await this.SysRoleButton.create({ roleId, buttonId: grant.buttonId, configId: grant.configId });
     }
   }
 }
