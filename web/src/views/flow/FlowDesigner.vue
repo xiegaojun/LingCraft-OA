@@ -1193,6 +1193,7 @@ async function handleSave(): Promise<void> {
         v-model="formId"
         class="form-select"
         size="small"
+        filterable
         placeholder="绑定表单"
         data-testid="flow-form-select"
       >
