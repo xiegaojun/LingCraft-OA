@@ -75,12 +75,14 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
   let app: MockApplication;
   let adminToken: string;
   let adminName: string;
+  let adminId: number;
 
   beforeAll(async () => {
     app = await createTestApp();
     const login = await loginAsAdmin(app);
     adminToken = login.token;
     adminName = login.body.data.user.name;
+    adminId = login.body.data.user.id;
   });
 
   afterAll(async () => {
@@ -647,6 +649,163 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
       });
       expect(idsOf(page)).toEqual([ids.o1]);
       expect(page.list[0]).toMatchObject({ 'customer.customer_name': '客户甲' });
+    });
+  });
+
+  describe('列字段全量：业务组件派生显示字段与系统字段', () => {
+    test('单表单视图列/搜索项可选派生字段（Name/Names/Title）与系统字段，运行时带出、筛选与非法校验', async () => {
+      const customerFormId = await createForm('客户', CUSTOMER_FIELDS);
+      const c1 = await createRecord(customerFormId, {
+        customer_name: '客户甲',
+        code: 'C1',
+        level: 'vip',
+        credit: 300,
+      });
+      const formId = await createForm('全量字段订单', [
+        { name: 'title', label: '标题', type: 'input', required: true },
+        { name: 'owner', label: '负责人', type: 'userSelect' },
+        { name: 'dept', label: '归属部门', type: 'deptSelect' },
+        { name: 'members', label: '成员', type: 'userPicker', multiple: true },
+        { name: 'customer', label: '客户', type: 'relation', targetFormId: customerFormId },
+      ]);
+      const r1 = await createRecord(formId, {
+        title: '全量甲',
+        owner: adminId,
+        dept: 1,
+        members: [adminId],
+        customer: c1,
+      });
+      const r2 = await createRecord(formId, { title: '全量乙' });
+
+      const view = await createViewOk({
+        name: '全量字段视图',
+        formId,
+        columns: [
+          { field: 'title' },
+          { field: 'ownerName', title: '负责人姓名' },
+          { field: 'deptName' },
+          { field: 'membersNames' },
+          { field: 'customerTitle' },
+          { field: 'id' },
+          { field: 'createdAt' },
+          { field: 'flowStatus' },
+        ],
+        searchItems: [
+          { field: 'ownerName', operator: 'eq' },
+          { field: 'customerTitle', operator: 'contains', control: 'input' },
+          { field: 'flowStatus', operator: 'eq', control: 'input' },
+        ],
+      });
+      expect(view.columns.map((col) => col.field)).toEqual([
+        'title',
+        'ownerName',
+        'deptName',
+        'membersNames',
+        'customerTitle',
+        'id',
+        'createdAt',
+        'flowStatus',
+      ]);
+      expect(view.columns.find((col) => col.field === 'ownerName')).toMatchObject({ title: '负责人姓名' });
+      expect(view.columns.find((col) => col.field === 'deptName')).toMatchObject({ title: '归属部门名称' });
+      expect(view.searchItems.map((item) => item.control)).toEqual(['input', 'input', 'input']);
+
+      const page = await queryOk(view.id);
+      expect(page.total).toBe(2);
+      const byId = new Map(page.list.map((record) => [record.id, record]));
+      expect(byId.get(r1)).toMatchObject({
+        ownerName: adminName,
+        deptName: '总部',
+        membersNames: [adminName],
+        customerTitle: '客户甲',
+        id: r1,
+        flowStatus: 'none',
+      });
+      expect(byId.get(r1)!.createdAt).toBeTruthy();
+      expect(byId.get(r2)).toMatchObject({
+        ownerName: null,
+        deptName: null,
+        membersNames: [],
+        customerTitle: null,
+        flowStatus: 'none',
+      });
+
+      // 派生字段与系统字段筛选（Name/Names/Title 文本语义、系统时间/枚举）
+      expect(
+        idsOf(await queryOk(view.id, { filters: [{ field: 'ownerName', operator: 'eq', value: adminName }] })),
+      ).toEqual([r1]);
+      expect(
+        idsOf(await queryOk(view.id, { filters: [{ field: 'deptName', operator: 'contains', value: '总' }] })),
+      ).toEqual([r1]);
+      expect(
+        idsOf(await queryOk(view.id, { filters: [{ field: 'membersNames', operator: 'contains', value: adminName }] })),
+      ).toEqual([r1]);
+      expect(
+        idsOf(await queryOk(view.id, { filters: [{ field: 'customerTitle', operator: 'eq', value: '客户甲' }] })),
+      ).toEqual([r1]);
+      expect(
+        idsOf(await queryOk(view.id, { filters: [{ field: 'flowStatus', operator: 'eq', value: 'none' }] })),
+      ).toEqual([r2, r1]);
+      expect(
+        idsOf(await queryOk(view.id, { filters: [{ field: 'createdAt', operator: 'gte', value: '2000-01-01 00:00:00' }] })),
+      ).toEqual([r2, r1]);
+      expect(
+        idsOf(await queryOk(view.id, { filters: [{ field: 'id', operator: 'eq', value: r1 }] })),
+      ).toEqual([r1]);
+
+      // 非法字段 / 运算符 / 值仍 400
+      const invalidCases: Array<{ filters: unknown; message: string }> = [
+        { filters: [{ field: 'ghostName', operator: 'eq', value: 'x' }], message: '不支持的筛选字段「ghostName」' },
+        {
+          filters: [{ field: 'createdAt', operator: 'contains', value: '2026' }],
+          message: '字段「创建时间」不支持运算符「contains」',
+        },
+        { filters: [{ field: 'ownerName', operator: 'eq', value: '' }], message: '字段「负责人名称」的筛选值不能为空' },
+      ];
+      for (const item of invalidCases) {
+        const res = await dataQuery(view.id, { filters: item.filters });
+        expect(res.status, JSON.stringify(item.filters)).toBe(400);
+        expect(res.body.message, JSON.stringify(item.filters)).toContain(item.message);
+      }
+
+      // 非法列字段（派生键不存在）仍 400
+      const badColumn = await createView({
+        name: '坏派生列视图',
+        formId,
+        columns: [{ field: 'ownerNameX' }],
+      });
+      expect(badColumn.status).toBe(400);
+      expect(badColumn.body.message).toContain('列字段「ownerNameX」不存在');
+    });
+
+    test('旧组合视图同样允许被关联表的派生显示字段与系统字段作为列与筛选条件', async () => {
+      const { orderFormId, ids } = await seed();
+      const view = await createViewOk({
+        name: '旧组合派生列视图',
+        sourceType: 'join',
+        formId: orderFormId,
+        columns: [
+          { field: 'title' },
+          { field: 'customer.ownerName' },
+          { field: 'customer.createdAt' },
+        ],
+      });
+      // 旧组合视图 joinedFields 保持仅被关联业务字段；派生/系统字段仍在白名单内
+      expect(view.joinedFields.map((field) => field.name)).not.toContain('customer.ownerName');
+      const page = await queryOk(view.id);
+      const byId = new Map(page.list.map((record) => [record.id, record]));
+      expect(byId.get(ids.o1)).toMatchObject({
+        'customer.ownerName': adminName,
+      });
+      expect(byId.get(ids.o1)!['customer.createdAt']).toBeTruthy();
+      expect(byId.get(ids.o3)).toMatchObject({ 'customer.ownerName': null, 'customer.createdAt': null });
+      expect(
+        idsOf(
+          await queryOk(view.id, {
+            filters: [{ field: 'customer.ownerName', operator: 'eq', value: adminName }],
+          }),
+        ),
+      ).toEqual([ids.o2, ids.o1]);
     });
   });
 });

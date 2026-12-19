@@ -176,6 +176,11 @@ function readViewJoins(view: ViewDef): ViewJoin[] {
   }
 }
 
+/** 单表单数据源的可寻址字段：业务字段 + 派生显示字段（Name/Names/Title）+ 系统字段 */
+function mainAddressableFields(meta: FormItem): FormField[] {
+  return [...meta.fields, ...derivedDisplayFieldSpecs(meta.fields).map((spec) => spec.field), ...systemFormFields()];
+}
+
 function readJsonObject<T>(raw: unknown): T | null {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     return raw as T;
@@ -312,14 +317,15 @@ export class ViewService {
               joinMissingMessage('搜索项字段', resolution),
             );
     } else {
+      const fields = mainAddressableFields(meta);
       columns =
         payload.columns === undefined || payload.columns === null
           ? defaultViewColumns(meta.fields)
-          : normalizeViewColumns(payload.columns, meta.fields);
+          : normalizeViewColumns(payload.columns, fields);
       searchItems =
         payload.searchItems === undefined || payload.searchItems === null
           ? []
-          : normalizeViewSearchItems(payload.searchItems, meta.fields);
+          : normalizeViewSearchItems(payload.searchItems, fields);
     }
 
     const created = await this.ViewDef.create({
@@ -453,7 +459,7 @@ export class ViewService {
         columnMissing = joinMissingMessage('列字段', resolution);
         searchMissing = joinMissingMessage('搜索项字段', resolution);
       } else {
-        fields = meta.fields;
+        fields = mainAddressableFields(meta);
       }
       if ('columns' in payload) {
         changes.columns =
