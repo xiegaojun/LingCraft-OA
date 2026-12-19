@@ -1,0 +1,392 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import type { MockApplication } from '@eggjs/mock';
+import { loginAsAdmin } from '../helpers/auth.ts';
+import { closeTestApp, createTestApp, queryRows } from '../helpers/database.ts';
+
+const METADATA_TABLES = new Set([
+  'sys_user',
+  'sys_dept',
+  'sys_menu',
+  'sys_button',
+  'sys_menu_button',
+  'sys_user_dept',
+  'sys_dept_leader',
+  'sys_role',
+  'sys_user_role',
+  'sys_role_menu',
+  'sys_role_button',
+  'form_def',
+  'view_def',
+  'dashboard_def',
+  'serial_counter',
+]);
+
+async function dropBusinessTables(): Promise<void> {
+  const tables = await queryRows<Record<string, string>>('SHOW TABLES');
+  for (const row of tables) {
+    const name = String(Object.values(row)[0]);
+    if (!METADATA_TABLES.has(name)) {
+      await queryRows(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
+    }
+  }
+}
+
+interface FormItemBody {
+  id: number;
+  fields: Array<Record<string, unknown>>;
+  layout: Array<Record<string, unknown>>;
+  settings?: Record<string, unknown>;
+}
+
+interface RecordBody {
+  id: number;
+  [key: string]: unknown;
+}
+
+const SIGNATURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+const OPTION_TYPES = ['cascader', 'transfer', 'tree', 'treeSelect'] as const;
+
+const newFields = [
+  { name: 'secret', label: '口令', type: 'password' },
+  { name: 'score', label: '评分', type: 'rate' },
+  { name: 'progress', label: '进度', type: 'slider' },
+  { name: 'color', label: '颜色', type: 'colorPicker' },
+  { name: 'alarm', label: '时间', type: 'time' },
+  { name: 'span', label: '日期区间', type: 'dateRange' },
+  { name: 'work_span', label: '时间区间', type: 'timeRange' },
+  {
+    name: 'area',
+    label: '级联',
+    type: 'cascader',
+    options: [
+      { label: '华东', value: 'east' },
+      { label: '上海', value: 'shanghai' },
+    ],
+  },
+  {
+    name: 'members',
+    label: '穿梭',
+    type: 'transfer',
+    options: [
+      { label: '张三', value: 'u1' },
+      { label: '李四', value: 'u2' },
+    ],
+  },
+  {
+    name: 'tags_tree',
+    label: '树形',
+    type: 'tree',
+    options: [
+      { label: '研发', value: 'dev' },
+      { label: '测试', value: 'qa' },
+    ],
+  },
+  {
+    name: 'category',
+    label: '树选择',
+    type: 'treeSelect',
+    options: [
+      { label: '硬件', value: 'hw' },
+      { label: '软件', value: 'sw' },
+    ],
+  },
+  { name: 'files', label: '附件', type: 'upload' },
+  { name: 'content', label: '富文本', type: 'richText' },
+  { name: 'sign', label: '签名', type: 'signaturePad' },
+];
+
+describe('表单组件补齐：新原子字段类型、布局/辅助节点与组件配置（Seam A）', () => {
+  let app: MockApplication;
+  let adminToken: string;
+
+  beforeAll(async () => {
+    app = await createTestApp();
+    adminToken = (await loginAsAdmin(app)).token;
+  });
+
+  afterAll(async () => {
+    await closeTestApp(app);
+  });
+
+  beforeEach(async () => {
+    await dropBusinessTables();
+    await queryRows('DELETE FROM form_def');
+  });
+
+  function withAuth<T extends { set(field: string, value: string): T }>(request: T): T {
+    return request.set('Authorization', `Bearer ${adminToken}`);
+  }
+
+  async function createForm(payload: Record<string, unknown>): Promise<FormItemBody> {
+    const res = await withAuth(app.httpRequest().post('/api/forms')).send(payload);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.data as FormItemBody;
+  }
+
+  test('新原子字段类型：建表保存、记录写入/回显/更新与逐类校验', async () => {
+    const form = await createForm({ name: '新组件单', fields: newFields });
+    expect(form.fields.map((field) => field.type)).toEqual(newFields.map((field) => field.type));
+
+    const payload = {
+      secret: 'p@ssw0rd',
+      score: 4.5,
+      progress: 62.5,
+      color: '#ff8800',
+      alarm: '09:30:00',
+      span: ['2026-12-01', '2026-12-31'],
+      work_span: ['08:00:00', '18:30:00'],
+      area: ['east', 'shanghai'],
+      members: ['u1', 'u2'],
+      tags_tree: ['dev'],
+      category: 'hw',
+      files: [{ id: 7, name: '合同.pdf', url: '/files/abc' }],
+      content: '<p>你好<b>世界</b></p>',
+      sign: SIGNATURE,
+    };
+    const created = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send(payload);
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const record = created.body.data as RecordBody;
+    expect(record).toMatchObject(payload);
+    expect(record.area).toEqual(['east', 'shanghai']);
+    expect(record.files).toEqual([{ id: 7, name: '合同.pdf', url: '/files/abc' }]);
+
+    const detail = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records/${record.id}`));
+    expect(detail.status, JSON.stringify(detail.body)).toBe(200);
+    expect(detail.body.data).toMatchObject(payload);
+
+    // 更新（部分字段 + 清空区间）
+    const updated = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${record.id}`)).send({
+      score: 2,
+      span: [],
+      files: [],
+      category: 'sw',
+    });
+    expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+    expect(updated.body.data).toMatchObject({ score: 2, span: [], files: [], category: 'sw', secret: 'p@ssw0rd' });
+
+    const invalidCases: Array<[string, unknown, number]> = [
+      ['color', 'red', 400],
+      ['alarm', '25:00:00', 400],
+      ['span', ['2026-12-31', '2026-12-01'], 400],
+      ['span', ['2026-12-01'], 400],
+      ['work_span', ['18:00:00', '08:00:00'], 400],
+      ['area', ['east', 'unknown'], 400],
+      ['members', ['u1', 'nobody'], 400],
+      ['tags_tree', 'dev', 400],
+      ['category', 'unknown', 400],
+      ['files', [{ id: 0 }], 400],
+      ['files', 'not-array', 400],
+      ['sign', 'data:text/html;base64,AAAA', 400],
+      ['sign', 'not-a-signature', 400],
+      ['score', 11, 400],
+      ['score', 'abc', 400],
+      ['progress', 'abc', 400],
+      ['secret', 123, 400],
+      ['content', { html: 'x' }, 400],
+    ];
+    for (const [field, value, status] of invalidCases) {
+      const res = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({ [field]: value });
+      expect(res.status, `${field}=${JSON.stringify(value)} → ${JSON.stringify(res.body)}`).toBe(status);
+    }
+
+    // 重新读取表单定义：新类型与选项完整保留
+    const reloaded = await withAuth(app.httpRequest().get(`/api/forms/${form.id}`));
+    const reloadedTypes = (reloaded.body.data.fields as Array<{ type: string; options: unknown[] }>).map((f) => f.type);
+    expect(reloadedTypes).toEqual(newFields.map((field) => field.type));
+    for (const type of OPTION_TYPES) {
+      const field = (reloaded.body.data.fields as Array<{ type: string; options: unknown[] }>).find(
+        (item) => item.type === type,
+      );
+      expect(field?.options.length).toBe(2);
+    }
+  });
+
+  test('布局容器与辅助节点：折叠面板/表格/间距/文本/标题/分隔线/提示/HTML/标签/图片/辅助按钮校验与往返', async () => {
+    const fields = [{ name: 'title', label: '标题', type: 'input' }];
+    const layout = [
+      {
+        type: 'collapse',
+        items: [
+          { title: '基本信息', children: [{ type: 'field', name: 'title' }] },
+          {
+            title: '说明',
+            children: [
+              { type: 'text', content: '请如实填写' },
+              { type: 'title', content: '大标题', level: 2 },
+              { type: 'divider', content: '分隔' },
+              { type: 'alert', title: '注意', description: '后果自负', alertType: 'warning' },
+              { type: 'html', content: '<p>富 HTML</p>' },
+              { type: 'tag', content: '重要', tagType: 'danger' },
+              { type: 'image', src: '/files/logo.png', alt: '标志', width: 120 },
+              { type: 'space', size: 24 },
+              { type: 'table', cols: 2, cells: [{ type: 'text', content: '甲' }, { type: 'text', content: '乙' }] },
+              { type: 'auxButton', label: '触发', buttonStyle: 'primary', events: { click: 'api.message("ok")' } },
+              {
+                type: 'auxButtonGroup',
+                buttons: [
+                  { label: '甲', buttonStyle: 'default' },
+                  { label: '乙', buttonStyle: 'danger', events: { click: 'api.reset()' } },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+    const form = await createForm({ name: '布局辅助单', fields, layout });
+    expect(form.layout).toEqual(layout);
+
+    const reloaded = await withAuth(app.httpRequest().get(`/api/forms/${form.id}`));
+    expect(reloaded.body.data.layout).toEqual(layout);
+
+    const invalidLayouts: Array<[Record<string, unknown>, number]> = [
+      [{ type: 'marquee', content: 'x' }, 400],
+      [{ type: 'image', src: 'javascript:alert(1)' }, 400],
+      [{ type: 'alert', title: 'x', alertType: 'fatal' }, 400],
+      [{ type: 'table', cols: 9, cells: [{ type: 'text', content: 'a' }] }, 400],
+      [{ type: 'table', cols: 2, cells: [] }, 400],
+      [{ type: 'collapse', items: [] }, 400],
+      [{ type: 'space', size: 500 }, 400],
+      [{ type: 'auxButton', label: '坏脚本', events: { click: 'if (' } }, 400],
+      [{ type: 'auxButtonGroup', buttons: [] }, 400],
+      [{ type: 'tag', content: 'x', tagType: 'neon' }, 400],
+    ];
+    for (const [node] of invalidLayouts) {
+      const res = await withAuth(app.httpRequest().post('/api/forms')).send({
+        name: '非法布局单',
+        fields,
+        layout: [{ type: 'field', name: 'title' }, node],
+      });
+      expect(res.status, JSON.stringify(node)).toBe(400);
+    }
+  });
+
+  test('组件配置：校验规则/样式/自定义 props/联动条件/公式语法校验与记录写入执行规则', async () => {
+    const form = await createForm({
+      name: '组件配置单',
+      fields: [
+        {
+          name: 'code',
+          label: '编码',
+          type: 'input',
+          rules: [
+            { type: 'minLength', value: 3, message: '编码至少 3 位' },
+            { type: 'pattern', value: '^[A-Z]{2}-\\d+$', message: '编码格式应为 AA-1' },
+            { type: 'custom', value: '\\d{2,}' },
+          ],
+          style: { id: 'code-item', className: 'wide-item', style: 'width: 240px' },
+          props: { maxlength: 20, clearable: true, 'show-word-limit': true },
+        },
+        {
+          name: 'amount',
+          label: '金额',
+          type: 'number',
+          computed: 'IF(amount > 100, amount * 0.9, amount)',
+        },
+        {
+          name: 'total',
+          label: '合计',
+          type: 'number',
+          computed: 'ROUND(amount * 1.1, 2)',
+        },
+        {
+          name: 'status',
+          label: '状态',
+          type: 'select',
+          options: [
+            { label: '草稿', value: 'draft' },
+            { label: '完成', value: 'done' },
+          ],
+        },
+        {
+          name: 'remark',
+          label: '说明',
+          type: 'textarea',
+          control: {
+            show: { logic: 'and', conditions: [{ field: 'status', operator: 'eq', value: 'done' }] },
+            disable: { logic: 'or', conditions: [{ field: 'amount', operator: 'gt', value: '100' }] },
+          },
+        },
+      ],
+    });
+    const saved = form.fields as Array<Record<string, any>>;
+    expect(saved[0].rules).toEqual([
+      { type: 'minLength', value: 3, message: '编码至少 3 位' },
+      { type: 'pattern', value: '^[A-Z]{2}-\\d+$', message: '编码格式应为 AA-1' },
+      { type: 'custom', value: '\\d{2,}' },
+    ]);
+    expect(saved[0].style).toEqual({ id: 'code-item', className: 'wide-item', style: 'width: 240px' });
+    expect(saved[0].props).toEqual({ maxlength: 20, clearable: true, 'show-word-limit': true });
+    expect(saved[1].computed).toBe('IF(amount > 100, amount * 0.9, amount)');
+    expect(saved[4].control).toEqual({
+      show: { logic: 'and', conditions: [{ field: 'status', operator: 'eq', value: 'done' }] },
+      disable: { logic: 'or', conditions: [{ field: 'amount', operator: 'gt', value: 100 }] },
+    });
+
+    // 记录写入执行校验规则（服务端）
+    const short = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({ code: 'A' });
+    expect(short.status).toBe(400);
+    expect(String(short.body.message)).toContain('编码至少 3 位');
+    const badPattern = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      code: 'xx-123',
+    });
+    expect(badPattern.status).toBe(400);
+    expect(String(badPattern.body.message)).toContain('编码格式应为 AA-1');
+    const ok = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      code: 'AA-123',
+      amount: 120,
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.data).toMatchObject({ code: 'AA-123', amount: 120 });
+
+    // 非法配置入参 400
+    const badFieldPayloads: Array<[Record<string, unknown>, RegExp]> = [
+      [{ rules: [{ type: 'pattern', value: '(' }] }, /正则表达式不合法/],
+      [{ rules: [{ type: 'minLength', value: 0 }] }, /长度校验/],
+      [{ rules: [{ type: 'unknown', value: 1 }] }, /不支持的校验规则类型/],
+      [{ style: { style: 'background: url(javascript:alert(1))' } }, /行内样式不合法/],
+      [{ style: { id: 'bad id!' } }, /样式 id 不合法/],
+      [{ props: { modelValue: 'x' } }, /保留属性/],
+      [{ props: { 'bad key': 'x' } }, /属性名/],
+      [{ computed: 'EVAL("1+1")' }, /不支持的公式函数/],
+      [{ computed: 'amount +' }, /公式错误/],
+      [{ control: { show: { logic: 'and', conditions: [{ field: 'ghost', operator: 'eq', value: 'x' }] } } }, /不存在/],
+      [{ control: { show: { logic: 'and', conditions: [{ field: 'code', operator: 'like', value: 'x' }] } } }, /不合法/],
+      [{ control: { show: { logic: 'and', conditions: [{ field: 'code', operator: 'gt', value: 'x' }] } } }, /不能引用自身/],
+      [{ control: { show: { conditions: [] } } }, /至少需要一条/],
+    ];
+    for (const [extra, pattern] of badFieldPayloads) {
+      const res = await withAuth(app.httpRequest().post('/api/forms')).send({
+        name: '非法配置单',
+        fields: [{ name: 'code', label: '编码', type: 'input', ...extra }],
+      });
+      expect(res.status, `${JSON.stringify(extra)} → ${JSON.stringify(res.body)}`).toBe(400);
+      expect(String(res.body.message)).toMatch(pattern);
+    }
+
+    // 联动运算符须在引用字段类型的统一运算符白名单内
+    const badOperator = await withAuth(app.httpRequest().post('/api/forms')).send({
+      name: '非法联动运算符',
+      fields: [
+        {
+          name: 'code',
+          label: '编码',
+          type: 'input',
+          control: { show: { logic: 'and', conditions: [{ field: 'count', operator: 'contains', value: 'x' }] } },
+        },
+        { name: 'count', label: '数量', type: 'number' },
+      ],
+    });
+    expect(badOperator.status).toBe(400);
+    expect(String(badOperator.body.message)).toContain('不适用于');
+
+    // 公式计算不允许用于上传/子表单等类型
+    const badComputedType = await withAuth(app.httpRequest().post('/api/forms')).send({
+      name: '非法公式类型',
+      fields: [{ name: 'files', label: '附件', type: 'upload', computed: 'LEN(files)' }],
+    });
+    expect(badComputedType.status).toBe(400);
+    expect(String(badComputedType.body.message)).toContain('不支持公式计算');
+  });
+});

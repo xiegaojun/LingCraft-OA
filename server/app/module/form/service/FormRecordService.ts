@@ -91,6 +91,12 @@ function toDbParam(field: FormField, value: FieldDefaultValue): unknown {
       return value ? 1 : 0;
     case 'checkbox':
     case 'multiSelect':
+    case 'timeRange':
+    case 'dateRange':
+    case 'cascader':
+    case 'transfer':
+    case 'tree':
+    case 'upload':
       return JSON.stringify(value);
     case 'userPicker':
     case 'deptPicker':
@@ -132,7 +138,9 @@ function convertRowValue(field: FormField, value: unknown): unknown {
     return null;
   }
   switch (field.type) {
-    case 'number': {
+    case 'number':
+    case 'rate':
+    case 'slider': {
       const num = Number(value);
       return Number.isFinite(num) ? num : null;
     }
@@ -143,7 +151,13 @@ function convertRowValue(field: FormField, value: unknown): unknown {
       return Boolean(Number(value));
     }
     case 'checkbox':
-    case 'multiSelect': {
+    case 'multiSelect':
+    case 'timeRange':
+    case 'dateRange':
+    case 'cascader':
+    case 'transfer':
+    case 'tree':
+    case 'upload': {
       if (Array.isArray(value)) {
         return value;
       }

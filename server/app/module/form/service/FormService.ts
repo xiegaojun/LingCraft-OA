@@ -5,6 +5,7 @@ import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
+import { normalizeValueByOperator, operatorsForFieldType } from '../../../lib/condition_value.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import {
   CARRY_TARGET_TYPES,
@@ -100,6 +101,7 @@ export class FormService {
     const fields = normalizeFields(payload.fields);
     await this.assertRelationTargets(fields);
     this.assertCarryOverTargets(fields);
+    this.assertFieldControls(fields);
     await this.ensureSerialCounter(fields);
     const layout =
       payload.layout === undefined || payload.layout === null
@@ -196,6 +198,7 @@ export class FormService {
       this.assertNoFieldRemoved(existingFields, normalized);
       await this.assertRelationTargets(normalized);
       this.assertCarryOverTargets(normalized);
+      this.assertFieldControls(normalized);
       await this.ensureSerialCounter(normalized);
       fields = normalized;
       fieldsChanged = true;
@@ -444,6 +447,41 @@ export class FormService {
           throw new ApiError(400, `字段「${field.label}」的带出目标字段「${target.label}」重复`);
         }
         seenTargets.add(target.name);
+      }
+    }
+  }
+
+  /**
+   * 字段联动（control）校验：条件字段须存在且非自身、运算符须在该字段类型的统一白名单内、
+   * 条件值按统一运算符语义规范化（原地写回规范化后的条件值）。
+   */
+  private assertFieldControls(fields: FormField[]): void {
+    const byName = new Map(fields.map((field) => [field.name, field]));
+    for (const field of fields) {
+      if (!field.control) {
+        continue;
+      }
+      for (const key of ['show', 'disable'] as const) {
+        const group = field.control[key];
+        if (!group) {
+          continue;
+        }
+        for (const condition of group.conditions) {
+          const target = byName.get(condition.field);
+          if (!target) {
+            throw new ApiError(400, `字段「${field.label}」的联动条件字段「${condition.field}」不存在`);
+          }
+          if (target.name === field.name) {
+            throw new ApiError(400, `字段「${field.label}」的联动条件不能引用自身`);
+          }
+          if (!operatorsForFieldType(target.type).includes(condition.operator)) {
+            throw new ApiError(
+              400,
+              `字段「${field.label}」的联动条件运算符「${condition.operator}」不适用于字段「${target.label}」`,
+            );
+          }
+          condition.value = normalizeValueByOperator(target, condition.operator, condition.value, '条件值');
+        }
       }
     }
   }

@@ -1,18 +1,34 @@
 import { ApiError } from '../../../lib/api_response.ts';
 import { parseEventScripts } from '../../../lib/script.ts';
 import { requireObject } from '../../../lib/validation.ts';
+import { assertFormulaSyntax } from './formula.ts';
+import type { FilterOperator } from '../../../lib/condition_value.ts';
 
 /** 表单字段类型白名单（组件 → 物理列类型），与 GLOSSARY / Spec「表单」一节一致 */
 export const FIELD_TYPES = [
   'input',
   'textarea',
+  'password',
   'number',
+  'rate',
+  'slider',
+  'colorPicker',
   'date',
   'datetime',
+  'time',
+  'dateRange',
+  'timeRange',
   'radio',
   'checkbox',
   'select',
   'multiSelect',
+  'cascader',
+  'transfer',
+  'tree',
+  'treeSelect',
+  'upload',
+  'richText',
+  'signaturePad',
   'switch',
   'userSelect',
   'deptSelect',
@@ -31,13 +47,27 @@ export type FormFieldType = (typeof FIELD_TYPES)[number];
 export const FIELD_COLUMN_TYPES: Record<FormFieldType, string> = {
   input: 'VARCHAR(255)',
   textarea: 'TEXT',
+  password: 'VARCHAR(255)',
   number: 'DECIMAL(18,4)',
+  rate: 'DECIMAL(6,2)',
+  slider: 'DECIMAL(18,4)',
+  colorPicker: 'VARCHAR(32)',
   date: 'DATE',
   datetime: 'DATETIME',
+  time: 'TIME',
+  dateRange: 'JSON',
+  timeRange: 'JSON',
   radio: 'VARCHAR(64)',
   checkbox: 'JSON',
   select: 'VARCHAR(64)',
   multiSelect: 'JSON',
+  cascader: 'JSON',
+  transfer: 'JSON',
+  tree: 'JSON',
+  treeSelect: 'VARCHAR(64)',
+  upload: 'JSON',
+  richText: 'MEDIUMTEXT',
+  signaturePad: 'MEDIUMTEXT',
   switch: 'TINYINT(1)',
   userSelect: 'BIGINT',
   deptSelect: 'BIGINT',
@@ -74,8 +104,17 @@ export interface SubFormField {
   options: FieldOption[];
 }
 
-/** 选项类字段（单选、多选、下拉单选、下拉多选） */
-export const OPTION_FIELD_TYPES: readonly FormFieldType[] = ['radio', 'checkbox', 'select', 'multiSelect'];
+/** 选项类字段（单选、多选、下拉单选、下拉多选、级联、穿梭框、树、树选择） */
+export const OPTION_FIELD_TYPES: readonly FormFieldType[] = [
+  'radio',
+  'checkbox',
+  'select',
+  'multiSelect',
+  'cascader',
+  'transfer',
+  'tree',
+  'treeSelect',
+];
 
 /** 弹窗选择器字段（userPicker/deptPicker 可单选或多选；rolePicker 固定多选） */
 export const PICKER_FIELD_TYPES: readonly FormFieldType[] = ['userPicker', 'deptPicker', 'rolePicker'];
@@ -457,7 +496,107 @@ export interface FormField {
   subFields?: SubFormField[];
   /** 组件事件脚本（事件名 → 用户脚本，如 change/click）；保存时仅做语法编译校验，不执行 */
   events?: Record<string, string>;
+  /** 校验规则（长度/正则/自定义正则；必填仍由 required 控制） */
+  rules?: FieldRule[];
+  /** 组件样式（id/class/行内样式） */
+  style?: FieldStyle;
+  /** 自定义 props（透传给运行时控件，保留属性除外） */
+  props?: Record<string, FieldCustomPropValue>;
+  /** 字段联动：显隐（show）与禁用（disable）条件组（运算符使用统一 15 种语义） */
+  control?: FieldControl;
+  /** 计算字段公式（安全表达式，不执行任意 JS；随字段值变化在运行时重新计算） */
+  computed?: string;
 }
+
+/** 字段校验规则：minLength/maxLength 针对字符串长度；pattern/custom 为正则表达式源码 */
+export interface FieldRule {
+  type: 'minLength' | 'maxLength' | 'pattern' | 'custom';
+  value: number | string;
+  message?: string;
+}
+
+/** 字段样式配置（空白项省略） */
+export interface FieldStyle {
+  id?: string;
+  className?: string;
+  style?: string;
+}
+
+export type FieldCustomPropValue = string | number | boolean;
+
+/** 字段联动条件：运算符沿用统一 15 种语义（eq/ne/contains/.../isNull/notNull） */
+export interface FieldCondition {
+  field: string;
+  operator: FilterOperator;
+  value?: unknown;
+}
+
+/** 字段联动条件组：logic 缺省为 and */
+export interface FieldConditionGroup {
+  logic: 'and' | 'or';
+  conditions: FieldCondition[];
+}
+
+export interface FieldControl {
+  /** 满足条件时显示，否则隐藏 */
+  show?: FieldConditionGroup;
+  /** 满足条件时禁用 */
+  disable?: FieldConditionGroup;
+}
+
+/** 可作为控件自定义 props 的属性名（保留给运行时自身的属性会被拒绝） */
+const RESERVED_CUSTOM_PROPS = new Set([
+  'modelValue',
+  'model-value',
+  'value',
+  'disabled',
+  'key',
+  'ref',
+  'class',
+  'style',
+  'id',
+  'data-testid',
+  'on',
+  'native',
+  'onUpdate:modelValue',
+]);
+const FIELD_CONDITION_OPERATORS = [
+  'eq',
+  'ne',
+  'contains',
+  'notContains',
+  'startsWith',
+  'endsWith',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'between',
+  'isNull',
+  'notNull',
+  'in',
+  'notIn',
+] as const;
+export type { FilterOperator } from '../../../lib/condition_value.ts';
+
+/** 计算字段允许的字段类型（标量/文本类；业务组件/子表单/上传等不支持公式计算） */
+export const COMPUTED_ALLOWED_TYPES: readonly FormFieldType[] = [
+  'input',
+  'textarea',
+  'password',
+  'number',
+  'rate',
+  'slider',
+  'colorPicker',
+  'date',
+  'datetime',
+  'time',
+  'radio',
+  'select',
+  'treeSelect',
+  'switch',
+  'hidden',
+];
 
 /** 表单按钮配置：引用全局按钮目录，可本地改名/图标/显隐/排序（ADR-0009 按钮定义+配置两层） */
 export interface FormButtonConfig {
@@ -516,12 +655,46 @@ export interface FormApprovalRecordLayoutNode {
   title: string;
 }
 
-/** 规范化后的布局节点（纯布局容器：分组 / 分栏 / 标签页 + 字段引用 + 按钮节点 + 审批记录组件） */
+/** 辅助按钮节点（非业务数据：不建列、不入记录入参；点击可执行用户脚本） */
+export interface FormAuxButtonItem {
+  label: string;
+  buttonStyle: FormButtonStyle;
+  events?: Record<string, string>;
+}
+
+export interface FormAuxButtonLayoutNode extends FormAuxButtonItem {
+  type: 'auxButton';
+}
+
+export interface FormAuxButtonGroupLayoutNode {
+  type: 'auxButtonGroup';
+  buttons: FormAuxButtonItem[];
+}
+
+/** 辅助展示节点类别与告警/标签类型 */
+export const ALERT_TYPES = ['success', 'info', 'warning', 'error'] as const;
+export type FormAlertType = (typeof ALERT_TYPES)[number];
+export const TAG_TYPES = ['primary', 'success', 'info', 'warning', 'danger'] as const;
+export type FormTagType = (typeof TAG_TYPES)[number];
+
+/** 规范化后的布局节点（纯布局容器 + 字段引用 + 业务组件 + 布局容器/辅助展示节点，辅助节点不建业务列） */
 export type FormLayoutNode =
   | { type: 'field'; name: string }
   | { type: 'group'; title: string; children: FormLayoutNode[] }
   | { type: 'grid'; cols: number; cells: FormLayoutNode[][] }
   | { type: 'tabs'; tabs: { label: string; children: FormLayoutNode[] }[] }
+  | { type: 'collapse'; items: { title: string; children: FormLayoutNode[] }[] }
+  | { type: 'table'; cols: number; cells: FormLayoutNode[] }
+  | { type: 'space'; size: number }
+  | { type: 'text'; content: string }
+  | { type: 'title'; content: string; level: number }
+  | { type: 'divider'; content: string }
+  | { type: 'alert'; title: string; description: string; alertType: FormAlertType }
+  | { type: 'html'; content: string }
+  | { type: 'tag'; content: string; tagType: FormTagType }
+  | { type: 'image'; src: string; alt: string; width: number }
+  | FormAuxButtonLayoutNode
+  | FormAuxButtonGroupLayoutNode
   | FormButtonLayoutNode
   | FormApprovalRecordLayoutNode;
 
@@ -685,6 +858,29 @@ function normalizeField(raw: unknown, position: number): FormField {
     field.events = events;
   }
 
+  const rules = normalizeFieldRules(input.rules, label);
+  if (rules.length > 0) {
+    field.rules = rules;
+  }
+  const style = normalizeFieldStyle(input.style, label);
+  if (style) {
+    field.style = style;
+  }
+  const customProps = normalizeFieldProps(input.props, label);
+  if (customProps) {
+    field.props = customProps;
+  }
+  const control = normalizeFieldControl(input.control, label);
+  if (control) {
+    field.control = control;
+  }
+  if (input.computed !== undefined && input.computed !== null && input.computed !== '') {
+    if (!COMPUTED_ALLOWED_TYPES.includes(type)) {
+      throw new ApiError(400, `字段「${label}」的类型不支持公式计算`);
+    }
+    field.computed = assertFormulaSyntax(input.computed, `字段「${label}」公式`);
+  }
+
   // 业务组件的值由后端校验/生成，不支持默认值（忽略入参）；子表单无默认值
   if (
     !isBusinessFieldType(type) &&
@@ -703,6 +899,223 @@ function normalizeField(raw: unknown, position: number): FormField {
 }
 
 const MAX_SUBFIELDS = 20;
+const MAX_FIELD_RULES = 10;
+const MAX_CUSTOM_PROPS = 30;
+const MAX_CONDITIONS = 10;
+
+/** 校验规则规范化：长度为正整数，正则规则校验可编译（仅编译，不执行）；message 可选 */
+function normalizeFieldRules(raw: unknown, label: string): FieldRule[] {
+  if (raw === undefined || raw === null) {
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    throw new ApiError(400, `字段「${label}」的校验规则格式不正确，应为数组`);
+  }
+  if (raw.length > MAX_FIELD_RULES) {
+    throw new ApiError(400, `字段「${label}」的校验规则不能超过 ${MAX_FIELD_RULES} 条`);
+  }
+  const rules: FieldRule[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new ApiError(400, `字段「${label}」的校验规则格式不正确`);
+    }
+    const entry = item as Record<string, unknown>;
+    const type = entry.type;
+    if (type !== 'minLength' && type !== 'maxLength' && type !== 'pattern' && type !== 'custom') {
+      throw new ApiError(400, `字段「${label}」不支持的校验规则类型「${String(type ?? '')}」`);
+    }
+    let message = '';
+    if (entry.message !== undefined && entry.message !== null) {
+      if (typeof entry.message !== 'string') {
+        throw new ApiError(400, `字段「${label}」的校验规则提示必须是字符串`);
+      }
+      message = entry.message.trim();
+      if (message.length > 100) {
+        throw new ApiError(400, `字段「${label}」的校验规则提示不能超过 100 个字符`);
+      }
+    }
+    if (type === 'minLength' || type === 'maxLength') {
+      const value = entry.value;
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 65535) {
+        throw new ApiError(400, `字段「${label}」的长度校验必须为 1-65535 的整数`);
+      }
+      rules.push(message ? { type, value, message } : { type, value });
+    } else {
+      const pattern = typeof entry.value === 'string' ? entry.value : '';
+      if (!pattern) {
+        throw new ApiError(400, `字段「${label}」的正则校验不能为空`);
+      }
+      if (pattern.length > 500) {
+        throw new ApiError(400, `字段「${label}」的正则表达式不能超过 500 个字符`);
+      }
+      try {
+        void new RegExp(pattern);
+      } catch {
+        throw new ApiError(400, `字段「${label}」的正则表达式不合法`);
+      }
+      rules.push(message ? { type, value: pattern, message } : { type, value: pattern });
+    }
+  }
+  return rules;
+}
+
+/** 校验字段值是否满足规则（仅对字符串值生效；失败抛出 400） */
+function assertFieldRules(field: FormField, value: unknown): void {
+  const rules = field.rules;
+  if (!rules || rules.length === 0 || typeof value !== 'string') {
+    return;
+  }
+  for (const rule of rules) {
+    let passed = true;
+    const message = rule.message || `字段「${field.label}」不满足校验规则`;
+    if (rule.type === 'minLength') {
+      passed = value.length >= (rule.value as number);
+    } else if (rule.type === 'maxLength') {
+      passed = value.length <= (rule.value as number);
+    } else {
+      passed = new RegExp(rule.value as string).test(value);
+    }
+    if (!passed) {
+      throw new ApiError(400, message);
+    }
+  }
+}
+
+const SAFE_TOKEN = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+/** 组件样式规范化：id / className / style 均为可选字符串；拒绝危险样式内容 */
+function normalizeFieldStyle(raw: unknown, label: string): FieldStyle | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ApiError(400, `字段「${label}」的样式配置格式不正确`);
+  }
+  const input = raw as Record<string, unknown>;
+  const style: FieldStyle = {};
+  if (input.id !== undefined && input.id !== null && input.id !== '') {
+    if (typeof input.id !== 'string' || !SAFE_TOKEN.test(input.id.trim()) || input.id.trim().length > 64) {
+      throw new ApiError(400, `字段「${label}」的样式 id 不合法`);
+    }
+    style.id = input.id.trim();
+  }
+  if (input.className !== undefined && input.className !== null && input.className !== '') {
+    const className = typeof input.className === 'string' ? input.className.trim() : '';
+    if (!className || !/^[A-Za-z0-9_ -]+$/.test(className) || className.length > 128) {
+      throw new ApiError(400, `字段「${label}」的样式 class 不合法`);
+    }
+    style.className = className;
+  }
+  if (input.style !== undefined && input.style !== null && input.style !== '') {
+    if (typeof input.style !== 'string') {
+      throw new ApiError(400, `字段「${label}」的行内样式必须是字符串`);
+    }
+    const styleText = input.style.trim();
+    if (
+      !styleText ||
+      styleText.length > 500 ||
+      /[<>{}]|expression\s*\(|javascript:|url\s*\(/i.test(styleText)
+    ) {
+      throw new ApiError(400, `字段「${label}」的行内样式不合法`);
+    }
+    style.style = styleText;
+  }
+  return Object.keys(style).length > 0 ? style : null;
+}
+
+/** 自定义 props 规范化：键为合法属性名（非保留属性），值为字符串/数字/布尔 */
+function normalizeFieldProps(raw: unknown, label: string): Record<string, FieldCustomPropValue> | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ApiError(400, `字段「${label}」的自定义属性格式不正确`);
+  }
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length > MAX_CUSTOM_PROPS) {
+    throw new ApiError(400, `字段「${label}」的自定义属性不能超过 ${MAX_CUSTOM_PROPS} 个`);
+  }
+  const props: Record<string, FieldCustomPropValue> = {};
+  for (const [key, value] of entries) {
+    if (!/^[A-Za-z][A-Za-z0-9-]*$/.test(key) || RESERVED_CUSTOM_PROPS.has(key)) {
+      throw new ApiError(400, `字段「${label}」的自定义属性名「${key}」不合法或为保留属性`);
+    }
+    if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
+      props[key] = value;
+    } else if (typeof value === 'string') {
+      if (value.length > 500) {
+        throw new ApiError(400, `字段「${label}」的自定义属性「${key}」不能超过 500 个字符`);
+      }
+      props[key] = value;
+    } else {
+      throw new ApiError(400, `字段「${label}」的自定义属性「${key}」必须是字符串、数字或布尔值`);
+    }
+  }
+  return Object.keys(props).length > 0 ? props : null;
+}
+
+/** 字段联动条件规范化：形状与运算符白名单校验（字段存在性与值规范化由 FormService 结合全量字段校验） */
+function normalizeFieldControl(raw: unknown, label: string): FieldControl | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ApiError(400, `字段「${label}」的联动配置格式不正确`);
+  }
+  const input = raw as Record<string, unknown>;
+  const control: FieldControl = {};
+  for (const key of ['show', 'disable'] as const) {
+    const rawGroup = input[key];
+    if (rawGroup === undefined || rawGroup === null) {
+      continue;
+    }
+    if (typeof rawGroup !== 'object' || Array.isArray(rawGroup)) {
+      throw new ApiError(400, `字段「${label}」的联动条件格式不正确`);
+    }
+    const group = rawGroup as Record<string, unknown>;
+    const logic = group.logic === undefined || group.logic === null ? 'and' : group.logic;
+    if (logic !== 'and' && logic !== 'or') {
+      throw new ApiError(400, `字段「${label}」的联动条件关系仅支持 and 或 or`);
+    }
+    const rawConditions = group.conditions;
+    if (!Array.isArray(rawConditions) || rawConditions.length === 0) {
+      throw new ApiError(400, `字段「${label}」的联动条件至少需要一条`);
+    }
+    if (rawConditions.length > MAX_CONDITIONS) {
+      throw new ApiError(400, `字段「${label}」的联动条件不能超过 ${MAX_CONDITIONS} 条`);
+    }
+    const conditions: FieldCondition[] = [];
+    for (const item of rawConditions) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new ApiError(400, `字段「${label}」的联动条件格式不正确`);
+      }
+      const entry = item as Record<string, unknown>;
+      const field = typeof entry.field === 'string' ? entry.field.trim() : '';
+      if (!field || !IDENTIFIER_PATTERN.test(field)) {
+        throw new ApiError(400, `字段「${label}」的联动条件缺少合法的条件字段`);
+      }
+      const operator = entry.operator;
+      if (typeof operator !== 'string' || !(FIELD_CONDITION_OPERATORS as readonly string[]).includes(operator)) {
+        throw new ApiError(400, `字段「${label}」的联动条件运算符「${String(operator ?? '')}」不合法`);
+      }
+      const value = entry.value;
+      if (value !== undefined && value !== null) {
+        const scalar = typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+        const list = Array.isArray(value) && value.length <= 50;
+        if (!scalar && !list) {
+          throw new ApiError(400, `字段「${label}」的联动条件值格式不正确`);
+        }
+      }
+      const condition: FieldCondition = { field, operator: operator as FilterOperator };
+      if (value !== undefined && value !== null) {
+        condition.value = value;
+      }
+      conditions.push(condition);
+    }
+    control[key] = { logic, conditions };
+  }
+  return Object.keys(control).length > 0 ? control : null;
+}
 
 /** 子表单子字段元数据规范化与校验：至少 1 个、列名唯一且合法、类型白名单（不可嵌套子表单）、选项类须配置选项 */
 function normalizeSubFields(raw: unknown, fieldLabel: string): SubFormField[] {
@@ -876,6 +1289,23 @@ export function isFieldValueEmpty(_field: FormField, value: unknown): boolean {
 
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DATETIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/;
+const TIME_PATTERN = /^(\d{2}):(\d{2}):(\d{2})$/;
+
+/** 数值型字段（rate/slider）入参解析：接受有限数字或数字字符串 */
+function parseFiniteNumberValue(raw: unknown, label: string): number {
+  let value: number;
+  if (typeof raw === 'number') {
+    value = raw;
+  } else if (typeof raw === 'string' && raw.trim() !== '' && /^-?\d+(\.\d+)?$/.test(raw.trim())) {
+    value = Number(raw.trim());
+  } else {
+    throw new ApiError(400, `字段「${label}」必须是数字`);
+  }
+  if (!Number.isFinite(value)) {
+    throw new ApiError(400, `字段「${label}」必须是数字`);
+  }
+  return value;
+}
 
 function isValidCalendarDate(year: number, month: number, day: number): boolean {
   if (month < 1 || month > 12 || day < 1 || day > 31) {
@@ -891,6 +1321,21 @@ function isValidCalendarDate(year: number, month: number, day: number): boolean 
  * 返回 null 表示「未填写」。
  */
 export function normalizeFieldValue(
+  field: FormField,
+  raw: unknown,
+  options: { skipRequired?: boolean } = {},
+): FieldDefaultValue {
+  const value = normalizeBaseFieldValue(field, raw, options);
+  assertFieldRules(field, value);
+  return value;
+}
+
+/**
+ * 按字段类型校验并规范化单个值（API 入参 / 默认值共用）。
+ * 空串与 undefined/null 归一为 null；空数组原样返回（是否为空由必填校验判断）。
+ * 返回 null 表示「未填写」。
+ */
+function normalizeBaseFieldValue(
   field: FormField,
   raw: unknown,
   options: { skipRequired?: boolean } = {},
@@ -1035,6 +1480,225 @@ export function normalizeFieldValue(
         return String(raw);
       }
       throw new ApiError(400, `字段「${label}」必须是字符串`);
+    }
+    case 'password': {
+      if (typeof raw !== 'string') {
+        throw new ApiError(400, `字段「${label}」必须是字符串`);
+      }
+      if (raw === '') {
+        return null;
+      }
+      if (raw.length > TEXT_MAX_LENGTH) {
+        throw new ApiError(400, `字段「${label}」长度不能超过 ${TEXT_MAX_LENGTH} 个字符`);
+      }
+      return raw;
+    }
+    case 'rate': {
+      const value = parseFiniteNumberValue(raw, label);
+      if (value < 0 || value > 10) {
+        throw new ApiError(400, `字段「${label}」评分必须在 0 到 10 之间`);
+      }
+      return Math.round(value * 100) / 100;
+    }
+    case 'slider': {
+      const value = parseFiniteNumberValue(raw, label);
+      if (Math.abs(value) > MAX_NUMBER_ABS) {
+        throw new ApiError(400, `字段「${label}」超出数字范围（最多 14 位整数、4 位小数）`);
+      }
+      return Math.round(value * 10000) / 10000;
+    }
+    case 'colorPicker': {
+      if (typeof raw !== 'string') {
+        throw new ApiError(400, `字段「${label}」必须是颜色字符串`);
+      }
+      const text = raw.trim();
+      if (text === '') {
+        return null;
+      }
+      if (!/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(text)) {
+        throw new ApiError(400, `字段「${label}」颜色格式不正确，应为 #RRGGBB`);
+      }
+      return text;
+    }
+    case 'time': {
+      if (typeof raw !== 'string') {
+        throw new ApiError(400, `字段「${label}」时间格式不正确，应为 HH:mm:ss`);
+      }
+      const text = raw.trim();
+      const matched = TIME_PATTERN.exec(text);
+      if (
+        !matched ||
+        Number(matched[1]) > 23 ||
+        Number(matched[2]) > 59 ||
+        Number(matched[3]) > 59
+      ) {
+        throw new ApiError(400, `字段「${label}」时间格式不正确，应为 HH:mm:ss`);
+      }
+      return text;
+    }
+    case 'dateRange': {
+      if (!Array.isArray(raw)) {
+        throw new ApiError(400, `字段「${label}」日期区间格式不正确，应为 YYYY-MM-DD 数组`);
+      }
+      if (raw.length === 0) {
+        return [];
+      }
+      if (raw.length !== 2) {
+        throw new ApiError(400, `字段「${label}」日期区间必须包含开始与结束两个日期`);
+      }
+      const range = raw.map((item) => {
+        if (typeof item !== 'string') {
+          throw new ApiError(400, `字段「${label}」日期区间格式不正确，应为 YYYY-MM-DD`);
+        }
+        const matched = DATE_PATTERN.exec(item.trim());
+        if (!matched || !isValidCalendarDate(Number(matched[1]), Number(matched[2]), Number(matched[3]))) {
+          throw new ApiError(400, `字段「${label}」日期区间格式不正确，应为 YYYY-MM-DD`);
+        }
+        return `${matched[1]}-${matched[2]}-${matched[3]}`;
+      });
+      if (range[0] > range[1]) {
+        throw new ApiError(400, `字段「${label}」日期区间的开始日期不能晚于结束日期`);
+      }
+      return range;
+    }
+    case 'timeRange': {
+      if (!Array.isArray(raw)) {
+        throw new ApiError(400, `字段「${label}」时间区间格式不正确，应为 HH:mm:ss 数组`);
+      }
+      if (raw.length === 0) {
+        return [];
+      }
+      if (raw.length !== 2) {
+        throw new ApiError(400, `字段「${label}」时间区间必须包含开始与结束两个时间`);
+      }
+      const range = raw.map((item) => {
+        if (typeof item !== 'string') {
+          throw new ApiError(400, `字段「${label}」时间区间格式不正确，应为 HH:mm:ss`);
+        }
+        const matched = TIME_PATTERN.exec(item.trim());
+        if (!matched || Number(matched[1]) > 23 || Number(matched[2]) > 59 || Number(matched[3]) > 59) {
+          throw new ApiError(400, `字段「${label}」时间区间格式不正确，应为 HH:mm:ss`);
+        }
+        return item.trim();
+      });
+      if (range[0] > range[1]) {
+        throw new ApiError(400, `字段「${label}」时间区间的开始时间不能晚于结束时间`);
+      }
+      return range;
+    }
+    case 'cascader': {
+      if (!Array.isArray(raw)) {
+        throw new ApiError(400, `字段「${label}」必须是数组`);
+      }
+      const values: string[] = [];
+      for (const item of raw) {
+        if (typeof item !== 'string' || !field.options.some((option) => option.value === item)) {
+          throw new ApiError(400, `字段「${label}」的值不在可选项中`);
+        }
+        values.push(item);
+      }
+      if (values.length > 3) {
+        throw new ApiError(400, `字段「${label}」最多选择 3 级`);
+      }
+      return values;
+    }
+    case 'transfer':
+    case 'tree': {
+      if (!Array.isArray(raw)) {
+        throw new ApiError(400, `字段「${label}」必须是数组`);
+      }
+      const values: string[] = [];
+      for (const item of raw) {
+        if (typeof item !== 'string' || !field.options.some((option) => option.value === item)) {
+          throw new ApiError(400, `字段「${label}」的值不在可选项中`);
+        }
+        if (!values.includes(item)) {
+          values.push(item);
+        }
+      }
+      return values;
+    }
+    case 'treeSelect': {
+      if (typeof raw !== 'string') {
+        throw new ApiError(400, `字段「${label}」必须是字符串`);
+      }
+      if (raw === '') {
+        return null;
+      }
+      if (!field.options.some((option) => option.value === raw)) {
+        throw new ApiError(400, `字段「${label}」的值不在可选项中`);
+      }
+      return raw;
+    }
+    case 'upload': {
+      if (!Array.isArray(raw)) {
+        throw new ApiError(400, `字段「${label}」必须是文件数组`);
+      }
+      if (raw.length > 20) {
+        throw new ApiError(400, `字段「${label}」最多上传 20 个文件`);
+      }
+      const files: Array<Record<string, FieldDefaultValue>> = [];
+      const seenIds = new Set<number>();
+      for (const item of raw) {
+        let id = NaN;
+        let name = '';
+        let url = '';
+        if (typeof item === 'number') {
+          id = item;
+        } else if (typeof item === 'string' && /^\d+$/.test(item.trim())) {
+          id = Number(item.trim());
+        } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+          const entry = item as Record<string, unknown>;
+          const rawId = entry.id ?? entry.fileId;
+          id = typeof rawId === 'number' ? rawId : typeof rawId === 'string' && /^\d+$/.test(rawId.trim()) ? Number(rawId.trim()) : NaN;
+          if (entry.name !== undefined && entry.name !== null) {
+            if (typeof entry.name !== 'string' || entry.name.length > 255) {
+              throw new ApiError(400, `字段「${label}」的文件名不合法`);
+            }
+            name = entry.name.trim();
+          }
+          if (entry.url !== undefined && entry.url !== null) {
+            if (typeof entry.url !== 'string' || entry.url.length > 500 || entry.url.includes('<')) {
+              throw new ApiError(400, `字段「${label}」的文件地址不合法`);
+            }
+            url = entry.url.trim();
+          }
+        }
+        if (!Number.isSafeInteger(id) || id <= 0) {
+          throw new ApiError(400, `字段「${label}」的文件项缺少有效的文件 ID`);
+        }
+        if (seenIds.has(id)) {
+          continue;
+        }
+        seenIds.add(id);
+        files.push({ id, name, url });
+      }
+      return files;
+    }
+    case 'richText': {
+      if (typeof raw !== 'string') {
+        throw new ApiError(400, `字段「${label}」必须是字符串`);
+      }
+      if (raw === '') {
+        return null;
+      }
+      if (raw.length > TEXTAREA_MAX_LENGTH) {
+        throw new ApiError(400, `字段「${label}」长度不能超过 ${TEXTAREA_MAX_LENGTH} 个字符`);
+      }
+      return raw;
+    }
+    case 'signaturePad': {
+      if (typeof raw !== 'string') {
+        throw new ApiError(400, `字段「${label}」签名格式不正确`);
+      }
+      const text = raw.trim();
+      if (text === '') {
+        return null;
+      }
+      if (text.length > 1_000_000 || !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(text)) {
+        throw new ApiError(400, `字段「${label}」签名格式不正确`);
+      }
+      return text;
     }
     case 'subform': {
       // 子表单：JSON 数组，每行为 { 子列名: 值 }；按子字段元数据逐行校验与规范化（草稿跳过子字段必填校验）
@@ -1248,6 +1912,135 @@ function normalizeLayoutNode(
       });
       return { type: 'tabs', tabs };
     }
+    case 'collapse': {
+      if (!Array.isArray(input.items) || input.items.length === 0) {
+        throw new ApiError(400, '折叠面板至少需要一个面板');
+      }
+      if (input.items.length > 20) {
+        throw new ApiError(400, '折叠面板的面板数量不能超过 20 个');
+      }
+      const items = input.items.map((rawItem) => {
+        if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+          throw new ApiError(400, '折叠面板节点格式错误');
+        }
+        const item = rawItem as Record<string, unknown>;
+        let title = '面板';
+        if (item.title !== undefined && item.title !== null && item.title !== '') {
+          if (typeof item.title !== 'string') {
+            throw new ApiError(400, '折叠面板标题必须是字符串');
+          }
+          const trimmed = item.title.trim();
+          if (trimmed.length > NAME_MAX_LENGTH) {
+            throw new ApiError(400, `折叠面板标题不能超过 ${NAME_MAX_LENGTH} 个字符`);
+          }
+          if (trimmed !== '') title = trimmed;
+        }
+        const children = normalizeLayoutNodes(item.children ?? [], fieldNames, referenced, buttonIds, '折叠面板');
+        return { title, children };
+      });
+      return { type: 'collapse', items };
+    }
+    case 'table': {
+      const cols = input.cols;
+      if (typeof cols !== 'number' || !Number.isInteger(cols) || cols < 1 || cols > MAX_GRID_COLS) {
+        throw new ApiError(400, `表格列数必须在 1 到 ${MAX_GRID_COLS} 之间`);
+      }
+      if (!Array.isArray(input.cells) || input.cells.length === 0) {
+        throw new ApiError(400, '表格布局至少需要一个单元格');
+      }
+      if (input.cells.length > 100) {
+        throw new ApiError(400, '表格布局的单元格数量不能超过 100 个');
+      }
+      const cells = input.cells.map((cell) =>
+        normalizeLayoutNode(cell, fieldNames, referenced, buttonIds, '表格布局'),
+      );
+      return { type: 'table', cols, cells };
+    }
+    case 'space': {
+      let size = 20;
+      if (input.size !== undefined && input.size !== null) {
+        if (typeof input.size !== 'number' || !Number.isInteger(input.size) || input.size < 0 || input.size > 200) {
+          throw new ApiError(400, '间距高度必须为 0-200 的整数');
+        }
+        size = input.size;
+      }
+      return { type: 'space', size };
+    }
+    case 'text': {
+      const content = normalizeNodeText(input.content, '文本内容', 2000);
+      return { type: 'text', content };
+    }
+    case 'title': {
+      const content = normalizeNodeText(input.content, '标题内容', 200);
+      let level = 3;
+      if (input.level !== undefined && input.level !== null) {
+        if (typeof input.level !== 'number' || !Number.isInteger(input.level) || input.level < 2 || input.level > 5) {
+          throw new ApiError(400, '标题级别必须为 2-5 的整数');
+        }
+        level = input.level;
+      }
+      return { type: 'title', content, level };
+    }
+    case 'divider': {
+      const content = normalizeNodeText(input.content, '分割线文本', 100);
+      return { type: 'divider', content };
+    }
+    case 'alert': {
+      const title = normalizeNodeText(input.title, '提示标题', 200) || '提示';
+      const description = normalizeNodeText(input.description, '提示描述', 500);
+      let alertType: FormAlertType = 'info';
+      if (input.alertType !== undefined && input.alertType !== null && input.alertType !== '') {
+        if (typeof input.alertType !== 'string' || !(ALERT_TYPES as readonly string[]).includes(input.alertType)) {
+          throw new ApiError(400, `不支持的提示类型「${String(input.alertType)}」`);
+        }
+        alertType = input.alertType as FormAlertType;
+      }
+      return { type: 'alert', title, description, alertType };
+    }
+    case 'html': {
+      const content = normalizeNodeText(input.content, 'HTML 内容', 20000);
+      return { type: 'html', content };
+    }
+    case 'tag': {
+      const content = normalizeNodeText(input.content, '标签内容', 200);
+      let tagType: FormTagType = 'primary';
+      if (input.tagType !== undefined && input.tagType !== null && input.tagType !== '') {
+        if (typeof input.tagType !== 'string' || !(TAG_TYPES as readonly string[]).includes(input.tagType)) {
+          throw new ApiError(400, `不支持的标签类型「${String(input.tagType)}」`);
+        }
+        tagType = input.tagType as FormTagType;
+      }
+      return { type: 'tag', content, tagType };
+    }
+    case 'image': {
+      const src = typeof input.src === 'string' ? input.src.trim() : '';
+      if (!src || src.length > 500 || !/^(https?:\/\/|\/|data:image\/)/.test(src)) {
+        throw new ApiError(400, '图片地址不合法，需为 http(s) 地址、站内路径或 data:image 数据');
+      }
+      const alt = normalizeNodeText(input.alt, '图片说明', 100);
+      let width = 100;
+      if (input.width !== undefined && input.width !== null) {
+        if (typeof input.width !== 'number' || !Number.isFinite(input.width) || input.width < 20 || input.width > 800) {
+          throw new ApiError(400, '图片宽度必须为 20-800 的数字');
+        }
+        width = Math.round(input.width);
+      }
+      return { type: 'image', src, alt, width };
+    }
+    case 'auxButton': {
+      const button = normalizeAuxButton(input, '辅助按钮节点');
+      return { type: 'auxButton', ...button };
+    }
+    case 'auxButtonGroup': {
+      if (!Array.isArray(input.buttons) || input.buttons.length === 0) {
+        throw new ApiError(400, '按钮组至少需要一个按钮');
+      }
+      if (input.buttons.length > 10) {
+        throw new ApiError(400, '按钮组最多包含 10 个按钮');
+      }
+      const buttons = input.buttons.map((item) => normalizeAuxButton(item, '按钮组节点'));
+      return { type: 'auxButtonGroup', buttons };
+    }
     case 'button':
       return normalizeButtonLayoutNode(input, buttonIds);
     case 'approvalRecord': {
@@ -1322,6 +2115,49 @@ function normalizeButtonLayoutNode(
     node.events = events;
   }
   return node;
+}
+
+/** 布局节点文本内容规范化：未提供按空串处理；非字符串/超长 400 */
+function normalizeNodeText(value: unknown, label: string, maxLength: number): string {
+  if (value === undefined || value === null) {
+    return '';
+  }
+  if (typeof value !== 'string') {
+    throw new ApiError(400, `${label}必须是字符串`);
+  }
+  if (value.length > maxLength) {
+    throw new ApiError(400, `${label}不能超过 ${maxLength} 个字符`);
+  }
+  return value;
+}
+
+/** 辅助按钮（按钮/按钮组，不建业务列）：名称、样式与点击事件脚本 */
+function normalizeAuxButton(raw: unknown, subject: string): FormAuxButtonItem {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ApiError(400, `${subject}格式错误`);
+  }
+  const input = raw as Record<string, unknown>;
+  const label = normalizeButtonNodeText(input.label, `${subject}名称`) || '按钮';
+  let buttonStyle: FormButtonStyle = 'default';
+  if (input.buttonStyle !== undefined && input.buttonStyle !== null && input.buttonStyle !== '') {
+    if (
+      typeof input.buttonStyle !== 'string' ||
+      !(FORM_BUTTON_STYLES as readonly string[]).includes(input.buttonStyle)
+    ) {
+      throw new ApiError(400, `不支持的按钮样式「${String(input.buttonStyle)}」`);
+    }
+    buttonStyle = input.buttonStyle as FormButtonStyle;
+  }
+  const item: FormAuxButtonItem = { label, buttonStyle };
+  const events = parseEventScripts(input.events, {
+    allowed: BUTTON_EVENT_NAMES,
+    subject,
+    eventKindLabel: '按钮事件',
+  });
+  if (events) {
+    item.events = events;
+  }
+  return item;
 }
 
 function normalizeButtonNodeText(value: unknown, fieldLabel: string): string {
