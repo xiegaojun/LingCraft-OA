@@ -17,6 +17,7 @@ import type {
   RoleOption,
 } from '@/types/api';
 import { resolveButtonDisplay } from './form-buttons';
+import ApprovalRecordPanel from './ApprovalRecordPanel.vue';
 import type { RuntimeFieldOptions } from './runtime-options';
 
 /**
@@ -48,6 +49,10 @@ const props = defineProps<{
   /** 字段值变更/点击回调（表单运行时触发组件事件脚本） */
   fieldChangeHandler?: (name: string, value: unknown) => void;
   fieldClickHandler?: (name: string) => void;
+  /** 审批记录组件上下文：当前表单/记录/流程实例（只读展示流程进度与审批历史） */
+  formId?: number | null;
+  recordId?: number | null;
+  flowInstanceId?: number | null;
 }>();
 
 const auth = useAuthStore();
@@ -553,6 +558,14 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
     </el-button>
   </template>
 
+  <ApprovalRecordPanel
+    v-else-if="node.type === 'approvalRecord'"
+    :form-id="formId ?? null"
+    :record-id="recordId ?? null"
+    :flow-instance-id="flowInstanceId ?? null"
+    :title="node.title"
+  />
+
   <el-card v-else-if="node.type === 'group'" shadow="never" class="runtime-group" data-testid="runtime-group">
     <template #header>
       <span>{{ node.title || '分组' }}</span>
@@ -570,6 +583,9 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       :button-click-handler="buttonClickHandler"
       :field-change-handler="fieldChangeHandler"
       :field-click-handler="fieldClickHandler"
+      :form-id="formId"
+      :record-id="recordId"
+      :flow-instance-id="flowInstanceId"
     />
   </el-card>
 
@@ -588,6 +604,9 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :button-click-handler="buttonClickHandler"
         :field-change-handler="fieldChangeHandler"
         :field-click-handler="fieldClickHandler"
+        :form-id="formId"
+        :record-id="recordId"
+        :flow-instance-id="flowInstanceId"
       />
     </el-col>
   </el-row>
@@ -607,6 +626,9 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :button-click-handler="buttonClickHandler"
         :field-change-handler="fieldChangeHandler"
         :field-click-handler="fieldClickHandler"
+        :form-id="formId"
+        :record-id="recordId"
+        :flow-instance-id="flowInstanceId"
       />
     </el-tab-pane>
   </el-tabs>

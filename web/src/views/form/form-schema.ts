@@ -387,6 +387,10 @@ function normalizeRuleNode(
     return ruleToButtonNode(node);
   }
 
+  if (tag === 'lcApprovalRecord' || props.lcBizType === 'approvalRecord') {
+    return ruleToApprovalRecordNode(node);
+  }
+
   if (GROUP_RULE_TYPES.has(type) || tag === 'lcGroup') {
     const title = textOf(props.header) || textOf(node.title);
     return {
@@ -437,6 +441,14 @@ function normalizeRuleNode(
   }
 
   throw new Error(`不支持的组件类型「${type || tag || '未知'}」`);
+}
+
+/** 审批记录业务组件规则 → 规范化布局节点：只读不建列，标题缺省「审批记录」 */
+function ruleToApprovalRecordNode(rule: DesignerRule) {
+  const props = (rule.props ?? {}) as Record<string, unknown>;
+  const rawTitle = typeof props.title === 'string' ? props.title.trim() : textOf(rule.title);
+  const title = rawTitle && rawTitle !== '审批记录' ? rawTitle : rawTitle || '审批记录';
+  return { type: 'approvalRecord' as const, title };
 }
 
 /** 按钮业务组件规则 → 规范化按钮布局节点：必须已从按钮目录选择按钮，本地样式/位置白名单校验 */
@@ -690,6 +702,19 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
           props: { label: tab.label },
           children: tab.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
         })),
+      };
+    case 'approvalRecord':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcApprovalRecord',
+        title: node.title || '审批记录',
+        props: {
+          lcBizType: 'approvalRecord',
+          title: node.title || '审批记录',
+          header: node.title || '审批记录',
+          shadow: 'never',
+        },
+        style: { width: '100%' },
       };
     case 'button':
       return {

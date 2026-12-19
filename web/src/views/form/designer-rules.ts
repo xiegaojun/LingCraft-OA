@@ -333,6 +333,27 @@ const hiddenDragRule = {
   },
 };
 
+/** 自定义拖拽规则：业务组件-审批记录（只读，按当前记录展示流程进度与审批历史；右侧可配置标题） */
+const approvalRecordDragRule = {
+  menu: 'business',
+  icon: 'icon-card',
+  label: '审批记录',
+  name: 'lcApprovalRecord',
+  drag: true,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '审批记录',
+      info: '',
+      props: { lcBizType: 'approvalRecord', title: '审批记录', header: '审批记录', shadow: 'never' },
+      style: { width: '100%' },
+    };
+  },
+  props() {
+    return [{ type: 'input', field: 'title', title: '标题', props: { placeholder: '默认：审批记录' } }];
+  },
+};
+
 /** 自定义拖拽规则：业务组件-流水号（后端新增记录时生成，右侧可配置前缀） */
 const serialDragRule = {
   menu: 'business',
@@ -367,6 +388,7 @@ designerStatic.addDragRule([
   relationDragRule,
   serialDragRule,
   hiddenDragRule,
+  approvalRecordDragRule,
   buttonDragRule,
 ]);
 
@@ -421,6 +443,7 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcRelation', label: '关联表单', icon: 'icon-select' },
       { name: 'lcSerial', label: '流水号', icon: 'icon-input' },
       { name: 'lcHidden', label: '隐藏域', icon: 'icon-input' },
+      { name: 'lcApprovalRecord', label: '审批记录', icon: 'icon-card' },
       { name: 'lcButton', label: '按钮', icon: 'icon-btn' },
     ],
   },

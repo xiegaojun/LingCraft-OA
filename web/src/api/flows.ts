@@ -34,6 +34,18 @@ export async function updateFormFlowBindings(formId: number, flowIds: number[]):
   return data.flows;
 }
 
+/**
+ * 按业务记录读取流程进度与审批历史（审批记录业务组件用；仅需登录，无实例返回 null）：
+ * 按记录 flow_instance_id 定位实例，缺失时回退该记录最新实例。
+ */
+export async function fetchRecordFlowDetail(formId: number, recordId: number): Promise<FlowDetail | null> {
+  const data = await request<{ detail: FlowDetail | null }>({
+    url: `/flows/records/${formId}/${recordId}/detail`,
+    method: 'GET',
+  });
+  return data.detail;
+}
+
 export interface FlowQuery extends ListQuery {
   /** 数据源（绑定表单）筛选 */
   formId?: number;

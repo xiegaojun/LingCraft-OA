@@ -21,7 +21,7 @@ import {
   type FlowDesignerOptions,
   type FlowItem,
 } from '../service/FlowDefService.ts';
-import { FlowEngineService, type FlowInstanceItem } from '../service/FlowEngineService.ts';
+import { FlowEngineService, type FlowDetail, type FlowInstanceItem } from '../service/FlowEngineService.ts';
 
 /**
  * 流程定义与提交审批接口（/api/flows）：
@@ -112,6 +112,15 @@ export class FlowController {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
     const payload = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
     return success({ flows: await this.flowDefService.setFormBoundFlows(payload?.formId, payload) });
+  }
+
+  /** 按业务记录读取流程进度与审批历史（审批记录业务组件用；仅需登录，无实例返回 detail: null） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/records/:formId/:recordId/detail' })
+  async recordFlowDetail(
+    @HTTPParam({ name: 'formId' }) formId: string,
+    @HTTPParam({ name: 'recordId' }) recordId: string,
+  ): Promise<ApiEnvelope<{ detail: FlowDetail | null }>> {
+    return success({ detail: await this.flowEngineService.getRecordFlowDetail(formId, recordId) });
   }
 
   /** 流程定义详情 */

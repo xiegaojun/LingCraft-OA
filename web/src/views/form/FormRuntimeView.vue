@@ -761,6 +761,9 @@ async function handleSubmitApproval(): Promise<void> {
           :button-click-handler="handleLayoutButtonClick"
           :field-change-handler="handleFieldChange"
           :field-click-handler="handleFieldClick"
+          :form-id="formId"
+          :record-id="activeRecordId"
+          :flow-instance-id="activeFlowInstanceId"
         />
         <div class="runtime-actions">
           <template v-if="!isReadOnly">

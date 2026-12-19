@@ -359,13 +359,21 @@ export interface FormButtonLayoutNode {
   events?: Record<string, string>;
 }
 
-/** 表单布局节点：字段引用或纯布局容器（分组 / 分栏 / 标签页）+ 按钮业务组件节点 */
+/** 审批记录业务组件布局节点（只读：按当前记录展示流程进度与审批历史，不建业务列、不参与保存入参） */
+export interface FormApprovalRecordLayoutNode {
+  type: 'approvalRecord';
+  /** 组件标题（默认「审批记录」） */
+  title: string;
+}
+
+/** 表单布局节点：字段引用或纯布局容器（分组 / 分栏 / 标签页）+ 按钮业务组件节点 + 审批记录组件节点 */
 export type FormLayoutNode =
   | { type: 'field'; name: string }
   | { type: 'group'; title: string; children: FormLayoutNode[] }
   | { type: 'grid'; cols: number; cells: FormLayoutNode[][] }
   | { type: 'tabs'; tabs: Array<{ label: string; children: FormLayoutNode[] }> }
-  | FormButtonLayoutNode;
+  | FormButtonLayoutNode
+  | FormApprovalRecordLayoutNode;
 
 /** 表单按钮配置：引用全局按钮目录，可本地改名/图标/显隐/排序（ADR-0009 按钮定义+配置两层） */
 export interface FormButtonConfig {

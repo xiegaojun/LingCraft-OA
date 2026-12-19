@@ -446,3 +446,123 @@ test.describe('表单设计增强（#32）：隐藏域与带出字段（Seam B�
     expect(savedAgain).toMatchObject({ hidden_value: '带出张三', title: '超级管理员,带出张三' });
   });
 });
+
+test.describe('表单设计增强（#32）：审批记录业务组件（Seam B）', () => {
+  test('设计器配置审批记录标题 → 运行时无实例空态 → 提交审批展示进度与历史 → 审批通过后展示同意记录', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { token, adminId } = await adminSession(request);
+    await loginAsAdmin(page);
+
+    // ---------- 1. 设计器：字段 + 审批记录组件（配置标题） ----------
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const designWin = windowFor(page, 'form-design');
+    await expect(designWin).toBeVisible();
+    await designWin.getByTestId('form-create-btn').click();
+    const designer = designWin.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+    await designer.getByTestId('designer-form-name').fill('审批记录测试单');
+    await designer.getByTestId('designer-table-name').fill('e2e_enh_record');
+    await clickPaletteItem(designer, '单行文本');
+    await fillRight(designer, '字段 ID', 'title');
+    await fillRight(designer, '字段名称', '标题');
+    const paletteLabels = await designer.locator('._fc-l-item').allInnerTexts();
+    expect(paletteLabels).toContain('审批记录');
+    await clickPaletteItem(designer, '审批记录');
+    await fillRight(designer, '标题', '我的审批记录');
+    await designer.getByTestId('designer-save').click();
+    await expect(designWin.getByTestId('form-table')).toBeVisible();
+
+    const forms = await apiGetList<{
+      id: number;
+      name: string;
+      fields: Array<{ name: string }>;
+      layout: Array<{ type: string; title?: string; name?: string }>;
+    }>(request, token, '/api/forms');
+    const savedForm = forms.find((form) => form.name === '审批记录测试单');
+    expect(savedForm).toBeTruthy();
+    expect(savedForm!.fields.map((field) => field.name)).toEqual(['title']);
+    expect(savedForm!.layout).toEqual([
+      { type: 'field', name: 'title' },
+      { type: 'approvalRecord', title: '我的审批记录' },
+    ]);
+
+    // ---------- 2. 流程绑定本表单 + 表单菜单 ----------
+    const flow = (await apiPost(request, token, '/api/flows', {
+      name: '审批记录测试流程',
+      formId: savedForm!.id,
+      definition: {
+        version: 1,
+        nodes: [
+          { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+          {
+            id: 'approve_1',
+            type: 'approval',
+            name: '记录审批',
+            x: 320,
+            y: 160,
+            approver: { type: 'user', userIds: [adminId] },
+          },
+          { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
+        ],
+        edges: [
+          { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+        ],
+      },
+    })) as { id: number };
+    expect(flow.id).toBeGreaterThan(0);
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '审批记录测试',
+      icon: '📝',
+      sort: 244,
+      contentType: 'form',
+      target: String(savedForm!.id),
+    })) as { id: number };
+    await designWin.getByTestId('window-close').click();
+    await expect(page.getByTestId('window')).toHaveCount(0);
+
+    // ---------- 3. 运行时：新增记录空态 → 保存后仍空态 → 提交审批后展示进度 ----------
+    await page.goto('/desktop');
+    const menuIcon = page.locator(`.desktop-icon[data-menu-id="${menu.id}"]`);
+    await expect(menuIcon).toBeVisible();
+    await menuIcon.dblclick();
+    const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
+    await runtimeWin.getByTestId('window-maximize').click();
+    await expect(runtimeWin.getByTestId('approval-record-title')).toHaveText('我的审批记录');
+    await expect(runtimeWin.getByTestId('approval-record-empty')).toBeVisible();
+
+    await runtimeWin.getByTestId('runtime-field-title').fill('审批记录单据');
+    await runtimeWin.getByTestId('runtime-submit').click();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+    const recordId = Number(/(\d+)/.exec(await runtimeWin.getByTestId('runtime-record-id').innerText())![1]);
+    await expect(runtimeWin.getByTestId('approval-record-empty')).toContainText('暂无审批记录');
+
+    await runtimeWin.getByTestId('runtime-submit-approval').click();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('已提交审批');
+    await expect(runtimeWin.getByTestId('approval-record-status')).toHaveText('审批中');
+    await expect(runtimeWin.getByTestId('approval-record-flow-name')).toHaveText('审批记录测试流程');
+    const progressItems = runtimeWin.getByTestId('approval-record-progress-item');
+    await expect(progressItems.filter({ hasText: '记录审批' })).toHaveAttribute('data-status', 'current');
+    await expect(runtimeWin.getByTestId('approval-record-history')).toContainText('暂无审批记录');
+
+    // ---------- 4. 审批人同意 → 重新打开记录展示已通过与同意历史 ----------
+    const todo = (await apiGet(request, token, '/api/flow-center/todo')) as { list: Array<{ taskId: number }> };
+    const task = todo.list.find((item) => item.taskId > 0);
+    expect(task).toBeTruthy();
+    await apiPost(request, token, `/api/flow-center/tasks/${task!.taskId}/approve`, { comment: '同意通过' });
+
+    await page.goto(`/desktop?recordId=${recordId}`);
+    const restoredWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(restoredWin.getByTestId('approval-record-status')).toHaveText('已通过');
+    await expect(
+      restoredWin.getByTestId('approval-record-progress-item').filter({ hasText: '记录审批' }),
+    ).toHaveAttribute('data-status', 'done');
+    const history = restoredWin.getByTestId('approval-record-history');
+    await expect(history).toContainText('同意');
+    await expect(history).toContainText('同意通过');
+  });
+});

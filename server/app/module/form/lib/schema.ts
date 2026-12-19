@@ -480,13 +480,21 @@ export interface FormButtonLayoutNode {
   events?: Record<string, string>;
 }
 
-/** 规范化后的布局节点（纯布局容器：分组 / 分栏 / 标签页 + 字段引用 + 按钮节点） */
+/** 审批记录业务组件布局节点（只读：按当前记录展示流程进度与审批历史，不建业务列、不参与保存入参） */
+export interface FormApprovalRecordLayoutNode {
+  type: 'approvalRecord';
+  /** 组件标题（默认「审批记录」） */
+  title: string;
+}
+
+/** 规范化后的布局节点（纯布局容器：分组 / 分栏 / 标签页 + 字段引用 + 按钮节点 + 审批记录组件） */
 export type FormLayoutNode =
   | { type: 'field'; name: string }
   | { type: 'group'; title: string; children: FormLayoutNode[] }
   | { type: 'grid'; cols: number; cells: FormLayoutNode[][] }
   | { type: 'tabs'; tabs: { label: string; children: FormLayoutNode[] }[] }
-  | FormButtonLayoutNode;
+  | FormButtonLayoutNode
+  | FormApprovalRecordLayoutNode;
 
 const NAME_MAX_LENGTH = 64;
 const OPTION_VALUE_MAX_LENGTH = 64;
@@ -1114,6 +1122,22 @@ function normalizeLayoutNode(
     }
     case 'button':
       return normalizeButtonLayoutNode(input, buttonIds);
+    case 'approvalRecord': {
+      let title = '审批记录';
+      if (input.title !== undefined && input.title !== null) {
+        if (typeof input.title !== 'string') {
+          throw new ApiError(400, '审批记录标题必须是字符串');
+        }
+        const trimmed = input.title.trim();
+        if (trimmed.length > NAME_MAX_LENGTH) {
+          throw new ApiError(400, `审批记录标题不能超过 ${NAME_MAX_LENGTH} 个字符`);
+        }
+        if (trimmed !== '') {
+          title = trimmed;
+        }
+      }
+      return { type: 'approvalRecord', title };
+    }
     default:
       throw new ApiError(400, `不支持的布局节点类型「${String(type ?? '')}」`);
   }
