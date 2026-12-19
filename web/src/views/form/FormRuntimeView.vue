@@ -68,6 +68,8 @@ const props = defineProps<{
   windowMenuId?: number;
   /** 承载本页面的标签页 id（根标签不可关闭；缺省视为根标签） */
   tabId?: string;
+  /** 只读查看模式（视图「查看」行操作）：禁用输入并隐藏保存/重置/提交/脚本动作按钮 */
+  readOnly?: boolean;
 }>();
 
 const route = useRoute();
@@ -141,8 +143,13 @@ const formId = computed(() => {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 });
 
-/** 审批期间（pending）表单字段只读：禁用输入、隐藏保存/重置与提交审批 */
-const isReadOnly = computed(() => activeFlowStatus.value === 'pending');
+/** 审批期间（pending）或视图「查看」只读模式：禁用输入、隐藏保存/重置与提交审批 */
+const isReadOnly = computed(() => activeFlowStatus.value === 'pending' || props.readOnly === true);
+/** 记录模式标签：查看（只读）/ 编辑 / 新增 */
+const runtimeModeLabel = computed(() => {
+  if (props.readOnly === true) return '查看记录';
+  return activeRecordId.value ? '编辑记录' : '新增记录';
+});
 /** 启用草稿：显示「保存草稿」按钮（跳过前端必填校验，后端以 draft 参数保存 flow_status=none 记录） */
 const draftEnabled = computed(() => form.value?.draftEnabled === true);
 /** 合并保存与提交：隐藏单独「保存」按钮，提交按钮一步保存并发起审批 */
@@ -1012,7 +1019,7 @@ async function handleSubmitApproval(): Promise<void> {
       <header class="runtime-header">
         <strong class="runtime-form-name" data-testid="runtime-form-name">{{ form.name }}</strong>
         <el-tag size="small" :type="activeRecordId ? 'warning' : 'success'" data-testid="runtime-mode">
-          {{ activeRecordId ? '编辑记录' : '新增记录' }}
+          {{ runtimeModeLabel }}
         </el-tag>
         <span v-if="activeRecordId" class="runtime-record-id" data-testid="runtime-record-id"
           >记录 ID：{{ activeRecordId }}</span
@@ -1051,12 +1058,16 @@ async function handleSubmitApproval(): Promise<void> {
       />
       <el-alert
         v-if="isReadOnly"
-        title="记录正在审批中，表单字段只读，审批通过后可继续编辑"
+        :title="
+          props.readOnly === true
+            ? '查看模式：仅可查看记录内容，不可修改'
+            : '记录正在审批中，表单字段只读，审批通过后可继续编辑'
+        "
         type="warning"
         show-icon
         :closable="false"
         class="runtime-alert"
-        data-testid="runtime-readonly-tip"
+        :data-testid="props.readOnly === true ? 'runtime-view-readonly-tip' : 'runtime-readonly-tip'"
       />
       <el-alert
         v-if="canResubmitAfterReturn"

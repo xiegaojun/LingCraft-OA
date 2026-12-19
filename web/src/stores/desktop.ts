@@ -17,6 +17,8 @@ export interface WindowParams {
   permissionMenuId?: number | null;
   /** 提交审批使用的表单菜单 id（工作台草稿子标签携带：提交审批 X-Menu-Id 与 submit 按钮权限校验用） */
   submitMenuId?: number | null;
+  /** 只读查看（视图「查看」行操作打开的表单子标签：禁用输入、隐藏保存/重置/提交） */
+  readOnly?: boolean | null;
 }
 
 /** 标签页类型：root 为窗口主页（不可关闭），其余为窗口内跳转创建的子标签 */
@@ -607,10 +609,12 @@ export const useDesktopStore = defineStore('desktop', () => {
       isBuiltin: false,
     };
     const editing = typeof params.recordId === 'number' && params.recordId > 0;
+    const readOnly = params.readOnly === true;
+    const title = readOnly ? `查看：${formName}` : editing ? `编辑：${formName}` : `新增：${formName}`;
     pushTab(win, {
       kind: 'form',
-      title: editing ? `编辑：${formName}` : `新增：${formName}`,
-      key: `form:${formId}:${params.recordId ?? 'new'}:${params.permissionMenuId ?? ''}`,
+      title,
+      key: `form:${formId}:${params.recordId ?? 'new'}:${params.permissionMenuId ?? ''}${readOnly ? ':view' : ''}`,
       menu: tabMenu,
       params: { ...params },
     });
