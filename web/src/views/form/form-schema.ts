@@ -27,6 +27,13 @@ import {
   type ChartType,
   type MermaidDiagramType,
 } from './chart-config';
+import {
+  DISPLAY_NODE_LABELS,
+  DISPLAY_NODE_NAMES,
+  detectDisplayNodeKind,
+  isDisplayNodeKind,
+  normalizeDisplayRuleNode,
+} from './display-config';
 
 export type DesignerRule = Record<string, any>;
 
@@ -334,7 +341,8 @@ export function isDisplayNodeBizType(bizType: string): boolean {
     bizType === 'button' ||
     bizType === 'approvalRecord' ||
     Object.prototype.hasOwnProperty.call(CHART_MARKER_TYPES, bizType) ||
-    Object.prototype.hasOwnProperty.call(MERMAID_MARKER_TYPES, bizType)
+    Object.prototype.hasOwnProperty.call(MERMAID_MARKER_TYPES, bizType) ||
+    isDisplayNodeKind(bizType)
   );
 }
 
@@ -841,6 +849,11 @@ function normalizeRuleNode(
   const mermaidType = detectMermaidType(node, tag);
   if (mermaidType) {
     return ruleToMermaidNode(node, mermaidType);
+  }
+
+  const displayKind = detectDisplayNodeKind(tag, props);
+  if (displayKind) {
+    return normalizeDisplayRuleNode(displayKind, props);
   }
 
   if (tag === 'lcStepForm' || props.lcLayout === 'steps') {
@@ -1800,6 +1813,147 @@ function nodeToRule(
         },
         style: { width: '100%' },
       };
+    case 'statistic': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.statistic,
+        field: `lc_statistic_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.statistic,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'statistic',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.statistic}（运行时渲染）`,
+          title: node.title,
+          value: node.value,
+          precision: node.precision,
+          prefix: node.prefix,
+          suffix: node.suffix,
+        },
+      };
+    }
+    case 'link': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.link,
+        field: `lc_link_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.link,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'link',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.link}（运行时渲染）`,
+          content: node.content,
+          href: node.href,
+          linkType: node.linkType,
+          underline: node.underline,
+        },
+      };
+    }
+    case 'tooltip': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.tooltip,
+        field: `lc_tooltip_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.tooltip,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'tooltip',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.tooltip}（运行时渲染）`,
+          content: node.content,
+          text: node.text,
+          placement: node.placement,
+          effect: node.effect,
+        },
+      };
+    }
+    case 'watermark': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.watermark,
+        field: `lc_watermark_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.watermark,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'watermark',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.watermark}（运行时渲染）`,
+          content: node.content,
+          fontSize: node.fontSize,
+          opacity: node.opacity,
+          rotate: node.rotate,
+          gap: node.gap,
+          height: node.height,
+        },
+      };
+    }
+    case 'avatar': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.avatar,
+        field: `lc_avatar_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.avatar,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'avatar',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.avatar}（运行时渲染）`,
+          src: node.src,
+          text: node.text,
+          shape: node.shape,
+          size: node.size,
+        },
+      };
+    }
+    case 'descriptions': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.descriptions,
+        field: `lc_descriptions_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.descriptions,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'descriptions',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.descriptions}（运行时渲染）`,
+          title: node.title,
+          columns: node.columns,
+          border: node.border,
+          descriptionsItems: JSON.stringify(node.items),
+        },
+      };
+    }
+    case 'paragraph': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.paragraph,
+        field: `lc_paragraph_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.paragraph,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'paragraph',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.paragraph}（运行时渲染）`,
+          content: node.content,
+          align: node.align,
+        },
+      };
+    }
     case 'button':
       return {
         type: 'elButton',

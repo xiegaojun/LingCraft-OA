@@ -313,7 +313,7 @@ export function normalizeChartData(
   }
 }
 
-function normalizeBooleanField(raw: unknown, fallback: boolean, subject: string, label: string): boolean {
+export function normalizeBooleanField(raw: unknown, fallback: boolean, subject: string, label: string): boolean {
   if (raw === undefined || raw === null) {
     return fallback;
   }

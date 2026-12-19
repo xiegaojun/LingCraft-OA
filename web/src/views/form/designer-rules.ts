@@ -17,6 +17,7 @@ import {
   type MermaidDiagramType,
 } from './chart-config';
 import type { DesignerRule } from './form-schema';
+import { DISPLAY_NODE_LABELS, DISPLAY_NODE_NAMES, type DisplayNodeKind } from './display-config';
 
 /**
  * @form-create/designer 定制配置：
@@ -1009,9 +1010,212 @@ function mermaidDragRule(diagramType: MermaidDiagramType) {
 
 const mermaidDragRules = MERMAID_DIAGRAM_TYPES.map((diagramType) => mermaidDragRule(diagramType));
 
+/** 展示/辅助类布局节点拖拽规则工厂：占位为只读输入（props.lcBizType 标记，规范化时不建业务列） */
+function displayDragRule(
+  kind: DisplayNodeKind,
+  options: { icon: string; defaults: Record<string, unknown>; props: () => DesignerRule[] },
+) {
+  const label = DISPLAY_NODE_LABELS[kind];
+  return {
+    menu: 'display',
+    icon: options.icon,
+    label,
+    name: DISPLAY_NODE_NAMES[kind],
+    input: true,
+    rule() {
+      return {
+        type: 'input',
+        field: nextFieldName(`display${kind}`),
+        title: label,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: kind,
+          disabled: true,
+          placeholder: `${label}（运行时渲染）`,
+          ...options.defaults,
+        },
+      };
+    },
+    props: options.props,
+  };
+}
+
+const statisticDragRule = displayDragRule('statistic', {
+  icon: 'icon-number',
+  defaults: { title: '统计数值', value: 0, precision: 0, prefix: '', suffix: '' },
+  props: () => [
+    { type: 'input', field: 'title', title: '统计标题', props: { placeholder: '选填，统计项标题' } },
+    { type: 'inputNumber', field: 'value', title: '数值', value: 0, props: { step: 1 } },
+    { type: 'inputNumber', field: 'precision', title: '小数位数', value: 0, props: { min: 0, max: 6, step: 1 } },
+    { type: 'input', field: 'prefix', title: '前缀', props: { placeholder: '选填，如 ¥' } },
+    { type: 'input', field: 'suffix', title: '后缀', props: { placeholder: '选填，如 元' } },
+  ],
+});
+
+const linkDragRule = displayDragRule('link', {
+  icon: 'icon-text',
+  defaults: { content: '示例链接', href: 'https://example.com', linkType: 'default', underline: true },
+  props: () => [
+    { type: 'input', field: 'content', title: '链接文字' },
+    { type: 'input', field: 'href', title: '链接地址', props: { placeholder: 'http(s):// 或 /站内路径' } },
+    {
+      type: 'select',
+      field: 'linkType',
+      title: '链接类型',
+      value: 'default',
+      options: [
+        { label: '默认', value: 'default' },
+        { label: '主要', value: 'primary' },
+        { label: '成功', value: 'success' },
+        { label: '警告', value: 'warning' },
+        { label: '危险', value: 'danger' },
+        { label: '信息', value: 'info' },
+      ],
+    },
+    { type: 'switch', field: 'underline', title: '显示下划线', value: true },
+  ],
+});
+
+const tooltipDragRule = displayDragRule('tooltip', {
+  icon: 'icon-alert',
+  defaults: { content: '提示内容', text: '悬停查看', placement: 'top', effect: 'dark' },
+  props: () => [
+    { type: 'input', field: 'text', title: '展示文字' },
+    { type: 'input', field: 'content', title: '提示内容' },
+    {
+      type: 'select',
+      field: 'placement',
+      title: '弹出位置',
+      value: 'top',
+      options: [
+        { label: '上方', value: 'top' },
+        { label: '下方', value: 'bottom' },
+        { label: '左侧', value: 'left' },
+        { label: '右侧', value: 'right' },
+      ],
+    },
+    {
+      type: 'select',
+      field: 'effect',
+      title: '主题',
+      value: 'dark',
+      options: [
+        { label: '深色', value: 'dark' },
+        { label: '浅色', value: 'light' },
+      ],
+    },
+  ],
+});
+
+const watermarkDragRule = displayDragRule('watermark', {
+  icon: 'icon-tag',
+  defaults: { content: '内部资料', fontSize: 16, opacity: 0.2, rotate: -22, gap: 100, height: 120 },
+  props: () => [
+    { type: 'input', field: 'content', title: '水印文字' },
+    { type: 'inputNumber', field: 'fontSize', title: '字号', value: 16, props: { min: 12, max: 120, step: 1 } },
+    {
+      type: 'inputNumber',
+      field: 'opacity',
+      title: '透明度',
+      value: 0.2,
+      props: { min: 0.05, max: 1, step: 0.05 },
+    },
+    {
+      type: 'inputNumber',
+      field: 'rotate',
+      title: '旋转角度',
+      value: -22,
+      props: { min: -180, max: 180, step: 1 },
+    },
+    { type: 'inputNumber', field: 'gap', title: '间距', value: 100, props: { min: 20, max: 400, step: 10 } },
+    { type: 'inputNumber', field: 'height', title: '高度', value: 120, props: { min: 40, max: 600, step: 10 } },
+  ],
+});
+
+const avatarDragRule = displayDragRule('avatar', {
+  icon: 'icon-image',
+  defaults: { src: '', text: '张三', shape: 'circle', size: 48 },
+  props: () => [
+    { type: 'input', field: 'src', title: '图片地址', props: { placeholder: '选填，http(s):// 或 /站内路径' } },
+    { type: 'input', field: 'text', title: '头像文字', props: { placeholder: '选填，最多 8 个字符' } },
+    {
+      type: 'select',
+      field: 'shape',
+      title: '形状',
+      value: 'circle',
+      options: [
+        { label: '圆形', value: 'circle' },
+        { label: '方形', value: 'square' },
+      ],
+    },
+    { type: 'inputNumber', field: 'size', title: '尺寸', value: 48, props: { min: 16, max: 160, step: 4 } },
+  ],
+});
+
+const descriptionsDragRule = displayDragRule('descriptions', {
+  icon: 'icon-card',
+  defaults: {
+    title: '基本信息',
+    columns: 2,
+    border: true,
+    descriptionsItems: '[{"label":"姓名","value":"张三"},{"label":"部门","value":"研发部"}]',
+  },
+  props: () => [
+    { type: 'input', field: 'title', title: '列表标题', props: { placeholder: '选填' } },
+    { type: 'inputNumber', field: 'columns', title: '列数', value: 2, props: { min: 1, max: 4, step: 1 } },
+    { type: 'switch', field: 'border', title: '显示边框', value: true },
+    {
+      type: 'input',
+      field: 'descriptionsItems',
+      title: '描述项 JSON',
+      props: {
+        type: 'textarea',
+        rows: 3,
+        placeholder: '[{"label":"姓名","value":"张三"}]',
+      },
+    },
+  ],
+});
+
+const paragraphDragRule = displayDragRule('paragraph', {
+  icon: 'icon-text',
+  defaults: { content: '段落内容', align: 'left' },
+  props: () => [
+    {
+      type: 'input',
+      field: 'content',
+      title: '段落内容',
+      props: { type: 'textarea', rows: 3, placeholder: '支持换行' },
+    },
+    {
+      type: 'select',
+      field: 'align',
+      title: '对齐方式',
+      value: 'left',
+      options: [
+        { label: '左对齐', value: 'left' },
+        { label: '居中', value: 'center' },
+        { label: '右对齐', value: 'right' },
+      ],
+    },
+  ],
+});
+
+const displayDragRules = [
+  statisticDragRule,
+  linkDragRule,
+  tooltipDragRule,
+  watermarkDragRule,
+  avatarDragRule,
+  descriptionsDragRule,
+  paragraphDragRule,
+];
+
 designerStatic.addDragRule([
   ...chartDragRules,
   ...mermaidDragRules,
+  ...displayDragRules,
   dateTimeDragRule,
   multiSelectDragRule,
   groupDragRule,
@@ -1189,6 +1393,19 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'elButtonGroup', label: '按钮组', icon: 'icon-btn-group' },
     ],
   },
+  {
+    name: 'display',
+    title: '展示组件',
+    list: [
+      { name: 'lcStatistic', label: '统计数值', icon: 'icon-number' },
+      { name: 'lcLink', label: '链接', icon: 'icon-text' },
+      { name: 'lcTooltip', label: '文字提示', icon: 'icon-alert' },
+      { name: 'lcWatermark', label: '水印', icon: 'icon-tag' },
+      { name: 'lcAvatar', label: '头像', icon: 'icon-image' },
+      { name: 'lcDescriptions', label: '描述列表', icon: 'icon-card' },
+      { name: 'lcParagraph', label: '段落', icon: 'icon-text' },
+    ],
+  },
 ];
 
 const zhCn = ((zhCnLocaleModule as { default?: Record<string, unknown> }).default ?? zhCnLocaleModule) as Record<
@@ -1212,6 +1429,7 @@ export const DESIGNER_LOCALE: Record<string, unknown> = {
     chart: '图表',
     mermaid: 'Mermaid 图表',
     aide: '辅助组件',
+    display: '展示组件',
   },
   com: {
     ...zhCnCom,
@@ -1387,6 +1605,12 @@ for (const chartType of CHART_TYPES) {
 for (const diagramType of MERMAID_DIAGRAM_TYPES) {
   DESIGNER_UPDATE_DEFAULT_RULE[MERMAID_COMPONENT_NAMES[diagramType]] = (rule) => {
     rule.field = nextFieldName(`mermaid${diagramType}`);
+  };
+}
+/** 展示组件拖入时重置合法伪列名（仅设计器占位，规范化时不建业务列） */
+for (const kind of Object.keys(DISPLAY_NODE_NAMES) as DisplayNodeKind[]) {
+  DESIGNER_UPDATE_DEFAULT_RULE[DISPLAY_NODE_NAMES[kind]] = (rule) => {
+    rule.field = nextFieldName(`display${kind}`);
   };
 }
 

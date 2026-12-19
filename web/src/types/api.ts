@@ -532,6 +532,86 @@ export interface FormAuxButtonItem {
   events?: Record<string, string>;
 }
 
+export type FormLinkType = 'default' | 'primary' | 'success' | 'warning' | 'danger' | 'info';
+export type FormTooltipPlacement = 'top' | 'bottom' | 'left' | 'right';
+export type FormTooltipEffect = 'dark' | 'light';
+export type FormAvatarShape = 'circle' | 'square';
+export type FormParagraphAlign = 'left' | 'center' | 'right';
+
+/** 统计数值展示节点（elStatistic：标题/数值/精度/前后缀，不建业务列） */
+export interface FormStatisticLayoutNode {
+  type: 'statistic';
+  title: string;
+  value: number;
+  precision: number;
+  prefix: string;
+  suffix: string;
+}
+
+/** 链接展示节点（elLink：文字 + 安全地址，仅允许 http(s):// 或站内路径） */
+export interface FormLinkLayoutNode {
+  type: 'link';
+  content: string;
+  href: string;
+  linkType: FormLinkType;
+  underline: boolean;
+}
+
+/** 文字提示展示节点（elTooltip：展示文字 + 悬停提示内容） */
+export interface FormTooltipLayoutNode {
+  type: 'tooltip';
+  content: string;
+  text: string;
+  placement: FormTooltipPlacement;
+  effect: FormTooltipEffect;
+}
+
+/** 水印展示节点（elWatermark：平铺水印区域） */
+export interface FormWatermarkLayoutNode {
+  type: 'watermark';
+  content: string;
+  fontSize: number;
+  opacity: number;
+  rotate: number;
+  gap: number;
+  height: number;
+}
+
+/** 头像展示节点（elAvatar：图片或文字头像） */
+export interface FormAvatarLayoutNode {
+  type: 'avatar';
+  src: string;
+  text: string;
+  shape: FormAvatarShape;
+  size: number;
+}
+
+/** 描述列表展示节点（elDescriptions：标签-内容对） */
+export interface FormDescriptionsLayoutNode {
+  type: 'descriptions';
+  title: string;
+  columns: number;
+  border: boolean;
+  items: Array<{ label: string; value: string }>;
+}
+
+/** 段落展示节点（paragraph：保留换行的多行文本） */
+export interface FormParagraphLayoutNode {
+  type: 'paragraph';
+  content: string;
+  align: FormParagraphAlign;
+}
+
+/** 展示类布局节点联合类型（不建业务列、不入记录入参） */
+export type FormDisplayLayoutNode =
+  | FormStatisticLayoutNode
+  | FormLinkLayoutNode
+  | FormTooltipLayoutNode
+  | FormWatermarkLayoutNode
+  | FormAvatarLayoutNode
+  | FormDescriptionsLayoutNode
+  | FormParagraphLayoutNode;
+
 export type FormAlertType = 'success' | 'info' | 'warning' | 'error';
 export type FormTagType = 'primary' | 'success' | 'info' | 'warning' | 'danger';
 
@@ -560,7 +640,8 @@ export type FormLayoutNode =
   | FormButtonLayoutNode
   | FormApprovalRecordLayoutNode
   | FormChartLayoutNode
-  | FormMermaidLayoutNode;
+  | FormMermaidLayoutNode
+  | FormDisplayLayoutNode;
 
 /** 表单动作按钮配置（提交/重置按钮的显隐与文案；text 为空时使用默认文案） */
 export interface FormActionButtonSetting {

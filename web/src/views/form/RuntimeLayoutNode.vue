@@ -11,6 +11,7 @@ import type {
   DeptTreeNode,
   FormButtonLayoutNode,
   FormButtonStyle,
+  FormDisplayLayoutNode,
   FormField,
   FormLayoutNode,
   FormUserOption,
@@ -18,7 +19,9 @@ import type {
   RoleOption,
 } from '@/types/api';
 import { resolveButtonDisplay } from './form-buttons';
+import { isDisplayNodeKind } from './display-config';
 import ApprovalRecordPanel from './ApprovalRecordPanel.vue';
+import RuntimeDisplayNode from './RuntimeDisplayNode.vue';
 import RuntimeChartNode from './RuntimeChartNode.vue';
 import RuntimeDataSelect from './RuntimeDataSelect.vue';
 import RuntimeMermaidNode from './RuntimeMermaidNode.vue';
@@ -106,6 +109,11 @@ function fieldIsVisible(name: string): boolean {
 /** 模板回调（箭头函数）中取当前字段节点列名：保持 TypeScript 对联合节点类型的收窄可用 */
 function nodeFieldName(node: FormLayoutNode): string {
   return node.type === 'field' ? node.name : '';
+}
+
+/** 展示/辅助类布局节点（统计数值/链接/Markdown/二维码等）统一交由 RuntimeDisplayNode 渲染 */
+function displayNode(node: FormLayoutNode): FormDisplayLayoutNode | null {
+  return isDisplayNodeKind(node.type) ? (node as FormDisplayLayoutNode) : null;
 }
 
 function fieldIsDisabled(name: string): boolean {
@@ -1350,6 +1358,13 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
   <RuntimeChartNode v-else-if="node.type === 'chart'" :node="node" />
 
   <RuntimeMermaidNode v-else-if="node.type === 'mermaid'" :node="node" />
+
+  <RuntimeDisplayNode
+    v-else-if="displayNode(node)"
+    :node="displayNode(node)!"
+    :values="values"
+    :script-runner="scriptRunner"
+  />
 
   <el-card v-else-if="node.type === 'group'" shadow="never" class="runtime-group" data-testid="runtime-group">
     <template #header>

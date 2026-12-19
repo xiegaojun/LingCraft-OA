@@ -4,6 +4,7 @@ import { requireObject } from '../../../lib/validation.ts';
 import { assertFormulaSyntax } from './formula.ts';
 import { normalizeChartNode, type FormChartLayoutNode } from './chart.ts';
 import { normalizeMermaidNode, type FormMermaidLayoutNode } from './mermaid.ts';
+import { normalizeDisplayNode, type FormDisplayLayoutNode } from './display.ts';
 import type { FilterOperator } from '../../../lib/condition_value.ts';
 
 /** 表单字段类型白名单（组件 → 物理列类型），与 GLOSSARY / Spec「表单」一节一致 */
@@ -922,7 +923,8 @@ export type FormLayoutNode =
   | FormButtonLayoutNode
   | FormApprovalRecordLayoutNode
   | FormChartLayoutNode
-  | FormMermaidLayoutNode;
+  | FormMermaidLayoutNode
+  | FormDisplayLayoutNode;
 
 const NAME_MAX_LENGTH = 64;
 const OPTION_VALUE_MAX_LENGTH = 64;
@@ -2857,8 +2859,13 @@ function normalizeLayoutNode(
       }
       return { type: 'approvalRecord', title };
     }
-    default:
+    default: {
+      const displayNode = normalizeDisplayNode(typeof type === 'string' ? type : '', input);
+      if (displayNode) {
+        return displayNode;
+      }
       throw new ApiError(400, `不支持的布局节点类型「${String(type ?? '')}」`);
+    }
   }
 }
 
