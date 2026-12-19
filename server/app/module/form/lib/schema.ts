@@ -2,6 +2,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { parseEventScripts } from '../../../lib/script.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { assertFormulaSyntax } from './formula.ts';
+import { normalizeChartNode, type FormChartLayoutNode } from './chart.ts';
 import type { FilterOperator } from '../../../lib/condition_value.ts';
 
 /** 表单字段类型白名单（组件 → 物理列类型），与 GLOSSARY / Spec「表单」一节一致 */
@@ -918,7 +919,8 @@ export type FormLayoutNode =
   | FormAuxButtonLayoutNode
   | FormAuxButtonGroupLayoutNode
   | FormButtonLayoutNode
-  | FormApprovalRecordLayoutNode;
+  | FormApprovalRecordLayoutNode
+  | FormChartLayoutNode;
 
 const NAME_MAX_LENGTH = 64;
 const OPTION_VALUE_MAX_LENGTH = 64;
@@ -2833,6 +2835,8 @@ function normalizeLayoutNode(
     }
     case 'button':
       return normalizeButtonLayoutNode(input, buttonIds);
+    case 'chart':
+      return normalizeChartNode(input);
     case 'approvalRecord': {
       let title = '审批记录';
       if (input.title !== undefined && input.title !== null) {

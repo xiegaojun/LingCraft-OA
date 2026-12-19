@@ -26,6 +26,7 @@ import {
   SUBFORM_FIELD_TYPE_OPTIONS,
   SUBFORM_OPTION_TYPES,
   buildDesignerRules,
+  isDisplayNodeBizType,
   normalizeDesignerRules,
   type FieldOverride,
 } from './form-schema';
@@ -521,7 +522,7 @@ function collectFieldEntries(input: unknown, out: Array<{ name: string; label: s
   const rule = input as Record<string, unknown>;
   const ruleProps = (rule.props ?? {}) as Record<string, unknown>;
   const bizType = typeof ruleProps.lcBizType === 'string' ? ruleProps.lcBizType : '';
-  const isNonField = bizType === 'button' || bizType === 'approvalRecord';
+  const isNonField = isDisplayNodeBizType(bizType);
   if (!isNonField && typeof rule.field === 'string' && rule.field.trim()) {
     const name = rule.field.trim();
     const label = ruleTitleText(rule.title) || ruleTitleText(ruleProps.label) || name;

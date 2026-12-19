@@ -19,6 +19,7 @@ import type {
 } from '@/types/api';
 import { resolveButtonDisplay } from './form-buttons';
 import ApprovalRecordPanel from './ApprovalRecordPanel.vue';
+import RuntimeChartNode from './RuntimeChartNode.vue';
 import RuntimeDataSelect from './RuntimeDataSelect.vue';
 import RuntimeDataTable from './RuntimeDataTable.vue';
 import RuntimeSubform from './RuntimeSubform.vue';
@@ -1344,6 +1345,8 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
     :flow-instance-id="flowInstanceId ?? null"
     :title="node.title"
   />
+
+  <RuntimeChartNode v-else-if="node.type === 'chart'" :node="node" />
 
   <el-card v-else-if="node.type === 'group'" shadow="never" class="runtime-group" data-testid="runtime-group">
     <template #header>

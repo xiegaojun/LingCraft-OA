@@ -12,6 +12,14 @@ import {
   type FormLayoutNode,
 } from '@/types/api';
 import { FORM_BUTTON_POSITION_OPTIONS, FORM_BUTTON_STYLE_OPTIONS } from './form-buttons';
+import {
+  CHART_TYPE_LABELS,
+  normalizeChartData,
+  normalizeChartFlag,
+  normalizeChartHeight,
+  normalizeChartTitle,
+  type ChartType,
+} from './chart-config';
 
 export type DesignerRule = Record<string, any>;
 
@@ -243,6 +251,66 @@ function detectBusinessType(node: DesignerRule, tag: string): FormFieldType | nu
     return marker as FormFieldType;
   }
   return null;
+}
+
+/** Pro 复刻-ECharts 图表组件拖拽规则标识 → 图表类型 */
+const CHART_TAG_TYPES: Record<string, ChartType> = {
+  lcLineChart: 'line',
+  lcAreaChart: 'area',
+  lcBarChart: 'bar',
+  lcStripeChart: 'stripe',
+  lcPieChart: 'pie',
+  lcFunnelChart: 'funnel',
+  lcGaugeChart: 'gauge',
+  lcRadarChart: 'radar',
+  lcScatterChart: 'scatter',
+  lcCustomChart: 'custom',
+};
+
+/** 图表组件标记（props.lcBizType）：`<chartType>Chart` → 图表类型 */
+const CHART_MARKER_TYPES: Record<string, ChartType> = {
+  lineChart: 'line',
+  areaChart: 'area',
+  barChart: 'bar',
+  stripeChart: 'stripe',
+  pieChart: 'pie',
+  funnelChart: 'funnel',
+  gaugeChart: 'gauge',
+  radarChart: 'radar',
+  scatterChart: 'scatter',
+  customChart: 'custom',
+};
+
+/** 图表类型 → 导出设计器规则时的拖拽规则标识与 lcBizType 标记 */
+const CHART_NODE_TAGS: Record<ChartType, string> = {
+  line: 'lcLineChart',
+  area: 'lcAreaChart',
+  bar: 'lcBarChart',
+  stripe: 'lcStripeChart',
+  pie: 'lcPieChart',
+  funnel: 'lcFunnelChart',
+  gauge: 'lcGaugeChart',
+  radar: 'lcRadarChart',
+  scatter: 'lcScatterChart',
+  custom: 'lcCustomChart',
+};
+
+function detectChartType(node: DesignerRule, tag: string): ChartType | null {
+  if (CHART_TAG_TYPES[tag]) {
+    return CHART_TAG_TYPES[tag];
+  }
+  const props = (node.props ?? {}) as Record<string, unknown>;
+  const marker = props.lcBizType;
+  return typeof marker === 'string' && CHART_MARKER_TYPES[marker] ? CHART_MARKER_TYPES[marker] : null;
+}
+
+/** 展示类/非字段布局组件的 lcBizType 标记（设计器收集字段配置时跳过，不视为业务字段） */
+export function isDisplayNodeBizType(bizType: string): boolean {
+  return (
+    bizType === 'button' ||
+    bizType === 'approvalRecord' ||
+    Object.prototype.hasOwnProperty.call(CHART_MARKER_TYPES, bizType)
+  );
 }
 
 const SERIAL_PREFIX_MAX_LENGTH = 32;
@@ -665,6 +733,26 @@ function rowConfigFromRuleProps(props: Record<string, unknown>, label: string): 
   };
 }
 
+/** 图表组件规则 → 规范化布局节点：标题/高度/开关取默认值，chartData JSON 按图表类型校验并规范化 */
+function ruleToChartNode(rule: DesignerRule, chartType: ChartType): FormLayoutNode {
+  const props = (rule.props ?? {}) as Record<string, unknown>;
+  const title = normalizeChartTitle(props.title);
+  const subject = title ? `图表「${title}」` : `图表「${CHART_TYPE_LABELS[chartType]}」`;
+  const rawData = parseRuleJsonProp(props.chartData, `${subject}的图表数据`, undefined);
+  const data = normalizeChartData(chartType, rawData, subject);
+  return {
+    type: 'chart',
+    chartType,
+    title,
+    height: normalizeChartHeight(props.height),
+    showLegend: normalizeChartFlag(props.showLegend, true, '图例'),
+    showLabel: normalizeChartFlag(props.showLabel, false, '标签'),
+    smooth: normalizeChartFlag(props.smooth, true, '平滑'),
+    doughnut: normalizeChartFlag(props.doughnut, false, '环形'),
+    data,
+  };
+}
+
 function normalizeRuleNode(
   rule: unknown,
   fields: FormField[],
@@ -692,6 +780,11 @@ function normalizeRuleNode(
 
   if (tag === 'lcApprovalRecord' || props.lcBizType === 'approvalRecord') {
     return ruleToApprovalRecordNode(node);
+  }
+
+  const chartType = detectChartType(node, tag);
+  if (chartType) {
+    return ruleToChartNode(node, chartType);
   }
 
   if (tag === 'lcStepForm' || props.lcLayout === 'steps') {
@@ -1384,7 +1477,11 @@ function fieldToRule(field: FormField): DesignerRule {
   }
 }
 
-function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): DesignerRule | null {
+interface RuleBuildContext {
+  pseudoSeq: number;
+}
+
+function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>, context: RuleBuildContext): DesignerRule | null {
   switch (node.type) {
     case 'field': {
       const field = fieldMap.get(node.name);
@@ -1397,7 +1494,7 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
         title: node.title || '分组',
         props: { header: node.title || '分组', shadow: 'never' },
         style: { width: '100%' },
-        children: node.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+        children: node.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
       };
     case 'grid':
       return {
@@ -1408,7 +1505,7 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
           type: 'col',
           _fc_drag_tag: 'col',
           props: { span: Math.max(1, Math.floor(24 / node.cols)) },
-          children: cell.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+          children: cell.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
         })),
       };
     case 'tabs':
@@ -1421,7 +1518,7 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
           type: 'elTabPane',
           _fc_drag_tag: 'elTabPane',
           props: { label: tab.label },
-          children: tab.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+          children: tab.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
         })),
       };
     case 'collapse':
@@ -1434,7 +1531,7 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
           type: 'elCollapseItem',
           _fc_drag_tag: 'elCollapseItem',
           props: { title: item.title },
-          children: item.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+          children: item.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
         })),
       };
     case 'table':
@@ -1444,7 +1541,7 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
         title: '表格布局',
         props: { header: '表格布局', shadow: 'never', cols: node.cols, lcLayout: 'table' },
         style: { width: '100%' },
-        children: node.cells.map((cell) => nodeToRule(cell, fieldMap)).filter(Boolean),
+        children: node.cells.map((cell) => nodeToRule(cell, fieldMap, context)).filter(Boolean),
       };
     case 'space':
       return {
@@ -1468,7 +1565,7 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
           title: step.title,
           props: { lcLayout: 'step', title: step.title, header: step.title, shadow: 'never' },
           style: { width: '100%' },
-          children: step.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+          children: step.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
         })),
       };
     case 'dialog':
@@ -1478,7 +1575,7 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
         title: node.title || '弹窗',
         props: { lcLayout: 'dialog', title: node.title, header: `弹窗：${node.title || '弹窗'}`, shadow: 'never' },
         style: { width: '100%' },
-        children: node.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+        children: node.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
       };
     case 'drawer':
       return {
@@ -1487,7 +1584,7 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
         title: node.title || '抽屉',
         props: { lcLayout: 'drawer', title: node.title, header: `抽屉：${node.title || '抽屉'}`, shadow: 'never' },
         style: { width: '100%' },
-        children: node.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+        children: node.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
       };
     case 'text':
       return {
@@ -1585,6 +1682,30 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
           children: [button.label],
         })),
       };
+    case 'chart': {
+      const label = CHART_TYPE_LABELS[node.chartType] ?? '图表';
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: CHART_NODE_TAGS[node.chartType],
+        field: `lc_chart_${node.chartType}_${context.pseudoSeq}`,
+        title: label,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: `${node.chartType}Chart`,
+          disabled: true,
+          placeholder: label,
+          title: node.title,
+          height: node.height,
+          showLegend: node.showLegend,
+          showLabel: node.showLabel,
+          smooth: node.smooth,
+          doughnut: node.doughnut,
+          chartData: JSON.stringify(node.data),
+        },
+      };
+    }
     case 'approvalRecord':
       return {
         type: 'elCard',
@@ -1621,5 +1742,8 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
 /** 已保存表单的规范化 schema → 设计器规则（用于编辑时回填设计器） */
 export function buildDesignerRules(form: Pick<FormItem, 'fields' | 'layout'>): DesignerRule[] {
   const fieldMap = new Map(form.fields.map((field) => [field.name, field]));
-  return form.layout.map((node) => nodeToRule(node, fieldMap)).filter((rule): rule is DesignerRule => Boolean(rule));
+  const context: RuleBuildContext = { pseudoSeq: 0 };
+  return form.layout
+    .map((node) => nodeToRule(node, fieldMap, context))
+    .filter((rule): rule is DesignerRule => Boolean(rule));
 }

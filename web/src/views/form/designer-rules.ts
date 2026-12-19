@@ -3,6 +3,14 @@ import FcDesigner from '@form-create/designer';
 // @ts-expect-error 语言包入口无类型声明
 import zhCnLocaleModule from '@form-create/designer/locale/zh-cn.js';
 import { FORM_BUTTON_POSITION_OPTIONS, FORM_BUTTON_STYLE_OPTIONS } from './form-buttons';
+import {
+  CHART_COMPONENT_NAMES,
+  CHART_DEFAULT_HEIGHT,
+  CHART_TYPE_LABELS,
+  CHART_TYPES,
+  DEFAULT_CHART_DATA,
+  type ChartType,
+} from './chart-config';
 import type { DesignerRule } from './form-schema';
 
 /**
@@ -870,7 +878,71 @@ const vxeDataTableDragRule = {
   },
 };
 
+/** 自定义拖拽规则：Pro 复刻-ECharts 图表组件（10 种；设计器画布显示只读占位，运行时由共享适配器渲染） */
+function chartDragRule(chartType: ChartType) {
+  const label = CHART_TYPE_LABELS[chartType];
+  const isLine = chartType === 'line' || chartType === 'area';
+  return {
+    menu: 'chart',
+    icon: 'icon-data',
+    label,
+    name: CHART_COMPONENT_NAMES[chartType],
+    input: true,
+    rule() {
+      return {
+        type: 'input',
+        field: nextFieldName(`chart${chartType}`),
+        title: label,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: `${chartType}Chart`,
+          disabled: true,
+          placeholder: `${label}（运行时渲染）`,
+          title: label,
+          height: CHART_DEFAULT_HEIGHT,
+          showLegend: true,
+          showLabel: false,
+          smooth: true,
+          doughnut: false,
+          chartData: DEFAULT_CHART_DATA[chartType],
+        },
+      };
+    },
+    props() {
+      const list: DesignerRule[] = [
+        { type: 'input', field: 'title', title: '图表标题', props: { placeholder: '选填，图表卡片标题' } },
+        {
+          type: 'input',
+          field: 'chartData',
+          title: '图表数据 JSON',
+          props: { type: 'textarea', rows: 4, placeholder: '按图表类型配置静态数据 JSON（见 README 图表组件）' },
+        },
+        {
+          type: 'inputNumber',
+          field: 'height',
+          title: '高度',
+          value: CHART_DEFAULT_HEIGHT,
+          props: { min: 120, max: 800, step: 10 },
+        },
+        { type: 'switch', field: 'showLegend', title: '显示图例', value: true },
+        { type: 'switch', field: 'showLabel', title: '显示标签', value: false },
+      ];
+      if (isLine) {
+        list.push({ type: 'switch', field: 'smooth', title: '平滑曲线', value: true });
+      }
+      if (chartType === 'pie') {
+        list.push({ type: 'switch', field: 'doughnut', title: '环形图', value: false });
+      }
+      return list;
+    },
+  };
+}
+
+const chartDragRules = CHART_TYPES.map((chartType) => chartDragRule(chartType));
+
 designerStatic.addDragRule([
+  ...chartDragRules,
   dateTimeDragRule,
   multiSelectDragRule,
   groupDragRule,
@@ -1008,6 +1080,15 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
     ],
   },
   {
+    name: 'chart',
+    title: '图表',
+    list: CHART_TYPES.map((chartType) => ({
+      name: CHART_COMPONENT_NAMES[chartType],
+      label: CHART_TYPE_LABELS[chartType],
+      icon: 'icon-data',
+    })),
+  },
+  {
     name: 'popup',
     title: '弹层',
     list: [
@@ -1050,6 +1131,7 @@ export const DESIGNER_LOCALE: Record<string, unknown> = {
     advanced: '高级表单',
     data: '数据/表格',
     popup: '弹层',
+    chart: '图表',
     aide: '辅助组件',
   },
   com: {
@@ -1216,6 +1298,13 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
     rule.field = nextFieldName('signature');
   },
 };
+
+/** 图表组件拖入时重置合法伪列名（仅设计器占位，规范化时不建业务列） */
+for (const chartType of CHART_TYPES) {
+  DESIGNER_UPDATE_DEFAULT_RULE[CHART_COMPONENT_NAMES[chartType]] = (rule) => {
+    rule.field = nextFieldName(`chart${chartType}`);
+  };
+}
 
 /** 设计器右侧「基础配置」追加的默认值输入（formCreateValue 映射到 rule.value） */
 export const DESIGNER_BASE_RULE = {

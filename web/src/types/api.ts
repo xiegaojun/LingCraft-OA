@@ -478,6 +478,24 @@ export interface FormApprovalRecordLayoutNode {
   title: string;
 }
 
+/** 表单图表组件类型（ECharts 10 种；pie 通过 doughnut 支持环形图） */
+export type FormChartType = 'line' | 'area' | 'bar' | 'stripe' | 'pie' | 'funnel' | 'gauge' | 'radar' | 'scatter' | 'custom';
+
+/** 图表布局节点（展示类组件：不建业务列、不入记录入参；data 为规范化后的静态数据配置） */
+export interface FormChartLayoutNode {
+  type: 'chart';
+  chartType: FormChartType;
+  /** 图表卡片标题（空串不显示标题区） */
+  title: string;
+  /** 图表高度（px） */
+  height: number;
+  showLegend: boolean;
+  showLabel: boolean;
+  smooth: boolean;
+  doughnut: boolean;
+  data: Record<string, unknown>;
+}
+
 /** 辅助按钮节点（非业务数据：不建列、不入记录入参；点击可执行用户脚本） */
 export interface FormAuxButtonItem {
   label: string;
@@ -511,7 +529,8 @@ export type FormLayoutNode =
   | ({ type: 'auxButton' } & FormAuxButtonItem)
   | { type: 'auxButtonGroup'; buttons: FormAuxButtonItem[] }
   | FormButtonLayoutNode
-  | FormApprovalRecordLayoutNode;
+  | FormApprovalRecordLayoutNode
+  | FormChartLayoutNode;
 
 /** 表单动作按钮配置（提交/重置按钮的显隐与文案；text 为空时使用默认文案） */
 export interface FormActionButtonSetting {
