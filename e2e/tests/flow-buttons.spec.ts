@@ -160,7 +160,7 @@ test.describe('流程按钮化：设计器按钮配置、列表筛选/自动最�
       fields: [{ name: 'reason', label: '事由', type: 'input' }],
     })) as { id: number };
     const approver1 = await createApprover(request, token, null, 'btn_approver1', '审批人一');
-    const approver2 = await createApprover(request, token, null, 'btn_approver2', '审批人二');
+    await createApprover(request, token, null, 'btn_approver2', '审批人二');
     const singleDefinition = (userId: number) => ({
       version: 1,
       nodes: [

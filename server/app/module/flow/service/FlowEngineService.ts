@@ -580,7 +580,7 @@ export class FlowEngineService {
     }
     const catalog = await this.SysButton.find().order('sort', 'asc').order('id', 'asc');
     let target: FlowNode;
-    let rejectEdge: FlowEdge | null = null;
+    let rejectEdge: FlowEdge | null;
     if (requestedEdgeId !== null) {
       // 退回按钮：必须指向本审批节点出发的退回线，退回到该退回线目标
       const edge = definition.edges.find(
