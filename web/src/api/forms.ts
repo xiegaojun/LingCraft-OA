@@ -198,9 +198,9 @@ export async function fetchFormDeptOptions(): Promise<DeptTreeNode[]> {
   return data.depts;
 }
 
-/** 业务组件「角色弹窗选择器」候选项：角色列表（仅需登录） */
-export async function fetchFormRoleOptions(): Promise<Array<{ id: number; name: string }>> {
-  const data = await request<{ roles: Array<{ id: number; name: string }> }>({
+/** 业务组件「角色弹窗选择器」候选项：角色列表（含备注供带出字段；仅需登录） */
+export async function fetchFormRoleOptions(): Promise<Array<{ id: number; name: string; remark: string | null }>> {
+  const data = await request<{ roles: Array<{ id: number; name: string; remark: string | null }> }>({
     url: '/form-options/roles',
     method: 'GET',
   });

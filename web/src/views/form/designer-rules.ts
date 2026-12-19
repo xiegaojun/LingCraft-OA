@@ -311,6 +311,28 @@ const relationDragRule = {
   },
 };
 
+/** 自定义拖拽规则：业务组件-隐藏域（不渲染，可设默认值，参与保存/回显；常作为带出字段目标） */
+const hiddenDragRule = {
+  menu: 'business',
+  icon: 'icon-input',
+  label: '隐藏域',
+  name: 'lcHidden',
+  input: true,
+  rule() {
+    return {
+      type: 'input',
+      field: nextFieldName('hidden'),
+      title: '隐藏域',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'hidden' },
+    };
+  },
+  props() {
+    return [{ type: 'input', field: 'placeholder', title: '占位提示' }];
+  },
+};
+
 /** 自定义拖拽规则：业务组件-流水号（后端新增记录时生成，右侧可配置前缀） */
 const serialDragRule = {
   menu: 'business',
@@ -344,6 +366,7 @@ designerStatic.addDragRule([
   rolePickerDragRule,
   relationDragRule,
   serialDragRule,
+  hiddenDragRule,
   buttonDragRule,
 ]);
 
@@ -397,6 +420,7 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcRolePicker', label: '角色选择器', icon: 'icon-select' },
       { name: 'lcRelation', label: '关联表单', icon: 'icon-select' },
       { name: 'lcSerial', label: '流水号', icon: 'icon-input' },
+      { name: 'lcHidden', label: '隐藏域', icon: 'icon-input' },
       { name: 'lcButton', label: '按钮', icon: 'icon-btn' },
     ],
   },
@@ -485,6 +509,9 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   },
   lcSerial: (rule) => {
     rule.field = nextFieldName('serial');
+  },
+  lcHidden: (rule) => {
+    rule.field = nextFieldName('hidden');
   },
 };
 

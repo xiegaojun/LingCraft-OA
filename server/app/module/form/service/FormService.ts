@@ -7,6 +7,7 @@ import { rawQuery } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import {
+  CARRY_TARGET_TYPES,
   DEFAULT_TABLE_PREFIX,
   buildCreateTableSql,
   columnTypeForField,
@@ -98,6 +99,7 @@ export class FormService {
 
     const fields = normalizeFields(payload.fields);
     await this.assertRelationTargets(fields);
+    this.assertCarryOverTargets(fields);
     await this.ensureSerialCounter(fields);
     const layout =
       payload.layout === undefined || payload.layout === null
@@ -193,6 +195,7 @@ export class FormService {
       const normalized = normalizeFields(payload.fields);
       this.assertNoFieldRemoved(existingFields, normalized);
       await this.assertRelationTargets(normalized);
+      this.assertCarryOverTargets(normalized);
       await this.ensureSerialCounter(normalized);
       fields = normalized;
       fieldsChanged = true;
@@ -354,6 +357,35 @@ export class FormService {
       const target = targetId ? await this.FormDef.findOne({ id: targetId }) : null;
       if (!target || target.isDeleted) {
         throw new ApiError(400, `关联表单字段「${field.label}」的目标表单不存在`);
+      }
+    }
+  }
+
+  /**
+   * 带出字段映射校验：目标字段须存在且为普通字段或隐藏域（非自身/非业务组件/非子表单），同一选择器内目标不重复。
+   */
+  private assertCarryOverTargets(fields: FormField[]): void {
+    const byName = new Map(fields.map((field) => [field.name, field]));
+    for (const field of fields) {
+      if (!field.carryOver || field.carryOver.length === 0) {
+        continue;
+      }
+      const seenTargets = new Set<string>();
+      for (const mapping of field.carryOver) {
+        const target = byName.get(mapping.target);
+        if (!target) {
+          throw new ApiError(400, `字段「${field.label}」的带出目标字段「${mapping.target}」不存在`);
+        }
+        if (target.name === field.name) {
+          throw new ApiError(400, `字段「${field.label}」的带出目标字段不能是自身`);
+        }
+        if (!CARRY_TARGET_TYPES.includes(target.type)) {
+          throw new ApiError(400, `字段「${field.label}」的带出目标字段「${target.label}」不支持作为带出目标`);
+        }
+        if (seenTargets.has(target.name)) {
+          throw new ApiError(400, `字段「${field.label}」的带出目标字段「${target.label}」重复`);
+        }
+        seenTargets.add(target.name);
       }
     }
   }

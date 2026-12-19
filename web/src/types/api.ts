@@ -193,6 +193,8 @@ export interface RoleItem {
 export interface RoleOption {
   id: number;
   name: string;
+  /** 角色备注（带出字段「备注」源；无备注为 null） */
+  remark?: string | null;
 }
 
 /** 角色授权树：按钮配置节点（菜单下的按钮配置，含本地名称/类型/有效权限码） */
@@ -284,9 +286,10 @@ export type FormFieldType =
   | 'deptPicker'
   | 'rolePicker'
   | 'relation'
-  | 'serial';
+  | 'serial'
+  | 'hidden';
 
-/** 业务组件字段类型（用户选择、部门选择、弹窗选择器、关联表单、流水号） */
+/** 业务组件字段类型（用户选择、部门选择、弹窗选择器、关联表单、流水号）；隐藏域不在此列（支持默认值） */
 export const BUSINESS_FIELD_TYPES: FormFieldType[] = [
   'userSelect',
   'deptSelect',
@@ -308,6 +311,12 @@ export interface FieldOption {
 
 export type FieldDefaultValue = string | number | boolean | string[] | number[] | null;
 
+/** 弹窗选择器带出字段映射：选中后把 source 指代的数据写入当前表单 target 字段（多选写为英文逗号分隔字符串） */
+export interface PickerCarryOver {
+  source: string;
+  target: string;
+}
+
 /** 表单字段元数据（后端校验并规范化后的白名单属性） */
 export interface FormField {
   name: string;
@@ -325,6 +334,8 @@ export interface FormField {
   serialPrefix?: string;
   /** 弹窗选择器：是否多选（userPicker/deptPicker 可配；rolePicker 固定 true） */
   multiple?: boolean;
+  /** 弹窗选择器：带出字段映射（源字段 → 目标字段） */
+  carryOver?: PickerCarryOver[];
   /** 组件事件脚本（事件名 → 用户脚本，如 change/click）；保存时仅做语法编译校验，不执行 */
   events?: Record<string, string>;
 }
@@ -405,10 +416,18 @@ export interface FormRecordPage {
   pageSize: number;
 }
 
-/** 业务组件「用户选择」候选项：仅启用用户 */
+/** 业务组件「用户选择」候选项：启用用户（含带出字段所需的账号/手机/邮箱/所属部门/角色/状态） */
 export interface FormUserOption {
   id: number;
   name: string;
+  username: string;
+  phone: string | null;
+  email: string | null;
+  deptId: number | null;
+  deptName: string | null;
+  roleIds: number[];
+  roleNames: string[];
+  status: string;
 }
 
 /**

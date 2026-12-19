@@ -8,7 +8,13 @@ import { fetchButtonCatalog } from '@/api/buttons';
 import { ApiError } from '@/api/http';
 import { useDesktopStore } from '@/stores/desktop';
 import type { FlowBindingItem, FlowDesignerContext, FormField, FormFieldType, FormItem } from '@/types/api';
-import { FIELD_TYPE_LABELS, buildDesignerRules, normalizeDesignerRules, type FieldOverride } from './form-schema';
+import {
+  FIELD_TYPE_LABELS,
+  PICKER_CARRY_SOURCE_OPTIONS,
+  buildDesignerRules,
+  normalizeDesignerRules,
+  type FieldOverride,
+} from './form-schema';
 import {
   DESIGNER_BASE_RULE,
   DESIGNER_LOCALE,
@@ -43,6 +49,26 @@ interface EventRow {
   label: string;
   change: string;
   click: string;
+}
+
+type PickerFieldType = 'userPicker' | 'deptPicker' | 'rolePicker';
+
+interface CarryMappingRow {
+  source: string;
+  target: string;
+}
+
+interface CarryGroup {
+  fieldName: string;
+  label: string;
+  pickerType: PickerFieldType;
+  rows: CarryMappingRow[];
+}
+
+const PICKER_TYPES: PickerFieldType[] = ['userPicker', 'deptPicker', 'rolePicker'];
+
+function isPickerType(type: string): type is PickerFieldType {
+  return (PICKER_TYPES as string[]).includes(type);
 }
 
 const props = defineProps<{
@@ -205,6 +231,27 @@ const eventRows = ref<EventRow[]>(
   })),
 );
 
+/** 带出字段配置：按弹窗选择器字段分组的「源字段 → 目标字段」映射行 */
+const carryGroups = ref<CarryGroup[]>([]);
+const carryTargetEntries = ref<Array<{ name: string; label: string }>>([]);
+const initialCarryOver = new Map<string, CarryMappingRow[]>();
+for (const field of props.form?.fields ?? []) {
+  if (field.carryOver && field.carryOver.length > 0) {
+    initialCarryOver.set(
+      field.name,
+      field.carryOver.map((mapping) => ({ ...mapping })),
+    );
+  }
+}
+
+function carrySourceOptions(type: PickerFieldType): Array<{ value: string; label: string }> {
+  return PICKER_CARRY_SOURCE_OPTIONS[type];
+}
+
+function addCarryRow(group: CarryGroup): void {
+  group.rows.push({ source: PICKER_CARRY_SOURCE_OPTIONS[group.pickerType][0].value, target: '' });
+}
+
 function ruleTitleText(value: unknown): string {
   if (typeof value === 'string') {
     return value.trim();
@@ -218,7 +265,7 @@ function ruleTitleText(value: unknown): string {
   return '';
 }
 
-function collectFieldEntries(input: unknown, out: Array<{ name: string; label: string }>): void {
+function collectFieldEntries(input: unknown, out: Array<{ name: string; label: string; bizType: string }>): void {
   if (Array.isArray(input)) {
     for (const item of input) {
       collectFieldEntries(item, out);
@@ -230,18 +277,19 @@ function collectFieldEntries(input: unknown, out: Array<{ name: string; label: s
   }
   const rule = input as Record<string, unknown>;
   const ruleProps = (rule.props ?? {}) as Record<string, unknown>;
-  const isButton = rule._fc_drag_tag === 'lcButton' || ruleProps.lcBizType === 'button';
-  if (!isButton && typeof rule.field === 'string' && rule.field.trim()) {
+  const bizType = typeof ruleProps.lcBizType === 'string' ? ruleProps.lcBizType : '';
+  const isNonField = bizType === 'button' || bizType === 'approvalRecord';
+  if (!isNonField && typeof rule.field === 'string' && rule.field.trim()) {
     const name = rule.field.trim();
     const label = ruleTitleText(rule.title) || ruleTitleText(ruleProps.label) || name;
-    out.push({ name, label });
+    out.push({ name, label, bizType });
   }
   if (rule.children) {
     collectFieldEntries(rule.children, out);
   }
 }
 
-/** 从设计器当前规则同步字段组件列表（保留已填写的变更/点击事件脚本） */
+/** 从设计器当前规则同步字段组件列表（保留已填写的变更/点击事件脚本与带出字段映射） */
 function refreshEventRows(): void {
   let rules: unknown;
   try {
@@ -252,7 +300,7 @@ function refreshEventRows(): void {
   if (!rules) {
     return;
   }
-  const entries: Array<{ name: string; label: string }> = [];
+  const entries: Array<{ name: string; label: string; bizType: string }> = [];
   collectFieldEntries(rules, entries);
   const existing = new Map(eventRows.value.map((row) => [row.name, row]));
   const seen = new Set<string>();
@@ -271,6 +319,51 @@ function refreshEventRows(): void {
     });
   }
   eventRows.value = rows;
+
+  // 带出字段：弹窗选择器字段的源字段→目标字段映射行（目标候选为隐藏域与普通字段）
+  const existingGroups = new Map(carryGroups.value.map((group) => [group.fieldName, group]));
+  const pickerEntries = entries.filter((entry) => isPickerType(entry.bizType));
+  carryGroups.value = pickerEntries.map((entry) => {
+    const prev = existingGroups.get(entry.name);
+    const rowsOfGroup = prev ? prev.rows : (initialCarryOver.get(entry.name) ?? []).map((row) => ({ ...row }));
+    return {
+      fieldName: entry.name,
+      label: entry.label || entry.name,
+      pickerType: entry.bizType as PickerFieldType,
+      rows: rowsOfGroup,
+    };
+  });
+  carryTargetEntries.value = entries
+    .filter(
+      (entry) =>
+        !isPickerType(entry.bizType) &&
+        entry.bizType !== 'button' &&
+        entry.bizType !== 'approvalRecord' &&
+        entry.bizType !== 'subform',
+    )
+    .map((entry) => ({ name: entry.name, label: entry.label || entry.name }));
+}
+
+/** 保存前把带出字段映射合并到弹窗选择器字段元数据（无效/未选目标的空行忽略） */
+function applyCarryOverToFields(fields: FormField[]): FormField[] {
+  const rowsByField = new Map(carryGroups.value.map((group) => [group.fieldName, group.rows]));
+  return fields.map((field) => {
+    if (!isPickerType(field.type)) {
+      return field;
+    }
+    const rows = rowsByField.get(field.name);
+    if (!rows) {
+      return field;
+    }
+    const cleaned = rows
+      .filter((row) => row.source !== '' && row.target !== '')
+      .map((row) => ({ source: row.source, target: row.target }));
+    if (cleaned.length === 0) {
+      const { carryOver: _removed, ...rest } = field;
+      return rest;
+    }
+    return { ...field, carryOver: cleaned };
+  });
 }
 
 /** 保存前把事件面板中的脚本合并到字段元数据（空白事件不发送；语法由后端编译校验） */
@@ -341,6 +434,8 @@ async function handleSave(): Promise<void> {
     errorMessage.value = '请输入表单名称';
     return;
   }
+  // 先同步画布字段列表（组件事件 / 带出字段配置依赖最新字段集合）
+  refreshEventRows();
   let rules: unknown;
   try {
     rules = designerRef.value?.getRule?.();
@@ -352,7 +447,7 @@ async function handleSave(): Promise<void> {
   let layout;
   try {
     const schema = normalizeDesignerRules(rules, buildOverrides());
-    fields = applyEventsToFields(schema.fields);
+    fields = applyCarryOverToFields(applyEventsToFields(schema.fields));
     layout = schema.layout;
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '表单设计数据不合法';
@@ -563,6 +658,74 @@ async function handleSave(): Promise<void> {
           </div>
         </section>
 
+        <section class="designer-carry" data-testid="designer-carry-over">
+          <div class="evolution-title">带出字段</div>
+          <p class="evolution-tip">
+            弹窗选择器选中后把所选数据的其它字段写入目标字段（隐藏域或普通字段；多选以英文逗号分隔）。点击「同步组件列表」读取最新字段。
+          </p>
+          <p v-if="carryGroups.length === 0" class="events-empty" data-testid="designer-carry-empty">
+            拖入弹窗选择器后点击「同步组件列表」，可配置「源字段 → 目标字段」映射行。
+          </p>
+          <div
+            v-for="group in carryGroups"
+            :key="group.fieldName"
+            class="evolution-row"
+            :data-testid="`carry-group-${group.fieldName}`"
+          >
+            <div class="evolution-field">
+              <span class="evolution-label">{{ group.label }}</span>
+              <code class="evolution-name">{{ group.fieldName }}</code>
+            </div>
+            <div
+              v-for="(row, index) in group.rows"
+              :key="index"
+              class="carry-row"
+              :data-testid="`carry-row-${group.fieldName}-${index}`"
+            >
+              <el-select
+                v-model="row.source"
+                size="small"
+                class="carry-select"
+                :data-testid="`carry-source-${group.fieldName}-${index}`"
+              >
+                <el-option
+                  v-for="option in carrySourceOptions(group.pickerType)"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+              <span class="carry-arrow">→</span>
+              <el-select
+                v-model="row.target"
+                size="small"
+                class="carry-select"
+                placeholder="目标字段"
+                :data-testid="`carry-target-${group.fieldName}-${index}`"
+              >
+                <el-option
+                  v-for="option in carryTargetEntries"
+                  :key="option.name"
+                  :label="`${option.label}（${option.name}）`"
+                  :value="option.name"
+                />
+              </el-select>
+              <el-button
+                size="small"
+                link
+                type="danger"
+                :data-testid="`carry-remove-${group.fieldName}-${index}`"
+                @click="group.rows.splice(index, 1)"
+              >
+                删除
+              </el-button>
+            </div>
+            <el-button size="small" :data-testid="`carry-add-${group.fieldName}`" @click="addCarryRow(group)">
+              添加带出字段
+            </el-button>
+          </div>
+        </section>
+
         <section v-if="isEdit" class="designer-evolution" data-testid="designer-evolution">
           <div class="evolution-title">字段演进</div>
           <p class="evolution-tip">已保存字段可修改类型或隐藏/停用；不删除列与历史数据，新增字段请直接拖入左侧组件。</p>
@@ -758,10 +921,28 @@ async function handleSave(): Promise<void> {
   color: var(--lc-text-muted);
 }
 
-.designer-evolution {
+.designer-evolution,
+.designer-carry {
   margin-top: 12px;
   padding-top: 8px;
   border-top: 1px solid var(--lc-border);
+}
+
+.carry-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.carry-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.carry-arrow {
+  flex: none;
+  font-size: 12px;
+  color: var(--lc-text-muted);
 }
 
 .evolution-title {

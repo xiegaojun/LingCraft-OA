@@ -188,7 +188,7 @@ const fieldMap = computed<Record<string, FormField>>(() => {
 const formRules = computed<Record<string, Array<Record<string, unknown>>>>(() => {
   const rules: Record<string, Array<Record<string, unknown>>> = {};
   for (const field of visibleFields.value) {
-    if (!field.required || field.type === 'serial') continue;
+    if (!field.required || field.type === 'serial' || field.type === 'hidden') continue;
     const optionLike = [
       'radio',
       'checkbox',

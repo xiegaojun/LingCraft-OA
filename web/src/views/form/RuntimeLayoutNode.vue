@@ -12,7 +12,9 @@ import type {
   FormButtonStyle,
   FormField,
   FormLayoutNode,
+  FormUserOption,
   FormUserTreeNode,
+  RoleOption,
 } from '@/types/api';
 import { resolveButtonDisplay } from './form-buttons';
 import type { RuntimeFieldOptions } from './runtime-options';
@@ -209,6 +211,114 @@ function setFieldDisplay(name: string, value: string | null): void {
   target[name] = value;
 }
 
+/** 带出字段：弹窗选择器选中后把源字段数据写入目标字段（多选写为英文逗号分隔字符串；目标字段响应式更新） */
+function findByDept(nodes: DeptTreeNode[], id: number): DeptTreeNode | null {
+  for (const node of nodes) {
+    if (node.id === id) {
+      return node;
+    }
+    const found = findByDept(node.children ?? [], id);
+    if (found) {
+      return found;
+    }
+  }
+  return null;
+}
+
+function userCarryValue(user: FormUserOption, source: string): string {
+  switch (source) {
+    case 'name':
+      return user.name ?? '';
+    case 'username':
+      return user.username ?? '';
+    case 'phone':
+      return user.phone ?? '';
+    case 'email':
+      return user.email ?? '';
+    case 'dept':
+      return user.deptName ?? '';
+    case 'roles':
+      return (user.roleNames ?? []).join(',');
+    case 'status':
+      return user.status === 'enabled' ? '启用' : user.status === 'disabled' ? '停用' : (user.status ?? '');
+    default:
+      return '';
+  }
+}
+
+function deptCarryValue(node: DeptTreeNode, source: string): string {
+  switch (source) {
+    case 'name':
+      return node.name ?? '';
+    case 'parent': {
+      const parent =
+        node.parentId === null || node.parentId === undefined ? null : findByDept(props.options.depts, node.parentId);
+      return parent ? parent.name : '';
+    }
+    case 'leader':
+      return (node.leaderNames ?? []).join(',');
+    case 'sort':
+      return String(node.sort ?? '');
+    default:
+      return '';
+  }
+}
+
+function roleCarryValue(role: RoleOption, source: string): string {
+  if (source === 'name') {
+    return role.name ?? '';
+  }
+  if (source === 'remark') {
+    return role.remark ?? '';
+  }
+  return '';
+}
+
+function carryValueOf(field: FormField, id: number, source: string): string {
+  if (field.type === 'userPicker') {
+    const user = props.options.users.find((item) => item.id === id);
+    return user ? userCarryValue(user, source) : '';
+  }
+  if (field.type === 'deptPicker') {
+    const node = findByDept(props.options.depts, id);
+    return node ? deptCarryValue(node, source) : '';
+  }
+  const role = props.options.roles.find((item) => item.id === id);
+  return role ? roleCarryValue(role, source) : '';
+}
+
+/** 按目标字段类型写入带出值（字符串/逗号分隔选项/数字/布尔） */
+function coerceCarryValue(field: FormField, text: string): unknown {
+  if (field.type === 'checkbox' || field.type === 'multiSelect') {
+    return text === '' ? [] : text.split(',').filter((item) => item !== '');
+  }
+  if (field.type === 'number') {
+    return text === '' ? undefined : Number(text);
+  }
+  if (field.type === 'switch') {
+    return text === 'true' || text === '1';
+  }
+  return text;
+}
+
+function applyCarryOver(field: FormField, ids: number[]): void {
+  const mappings = field.carryOver;
+  if (!mappings || mappings.length === 0) {
+    return;
+  }
+  for (const mapping of mappings) {
+    const targetField = props.fields[mapping.target];
+    if (!targetField) {
+      continue;
+    }
+    const text = ids
+      .map((id) => carryValueOf(field, id, mapping.source))
+      .filter((value) => value !== '')
+      .join(',');
+    setFieldValue(mapping.target, coerceCarryValue(targetField, text));
+  }
+}
+
 function handlePickerConfirm(ids: number[]): void {
   const field = activePickerField.value;
   if (!field) {
@@ -217,16 +327,19 @@ function handlePickerConfirm(ids: number[]): void {
   if (pickerMultiple(field)) {
     setFieldValue(field.name, [...ids]);
     setFieldDisplay(field.name, ids.length > 0 ? ids.map((id) => pickerOptionName(field, id)).join('、') : null);
+    applyCarryOver(field, ids);
     props.fieldChangeHandler?.(field.name, [...ids]);
   } else {
     const id = ids[0];
     if (typeof id === 'number' && id > 0) {
       setFieldValue(field.name, id);
       setFieldDisplay(field.name, pickerOptionName(field, id));
+      applyCarryOver(field, [id]);
       props.fieldChangeHandler?.(field.name, id);
     } else {
       setFieldValue(field.name, undefined);
       setFieldDisplay(field.name, null);
+      applyCarryOver(field, []);
       props.fieldChangeHandler?.(field.name, undefined);
     }
   }
@@ -243,7 +356,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 <template>
   <template v-if="node.type === 'field'">
     <el-form-item
-      v-if="fields[node.name]"
+      v-if="fields[node.name] && fields[node.name].type !== 'hidden'"
       :label="fields[node.name].label"
       :prop="node.name"
       :data-testid="`runtime-item-${node.name}`"

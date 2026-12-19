@@ -48,7 +48,49 @@ export const FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
   rolePicker: '角色选择器',
   relation: '关联表单',
   serial: '流水号',
+  hidden: '隐藏域',
 };
+
+/** 弹窗选择器带出源字段候选项（与后端 PICKER_CARRY_SOURCES 白名单一致） */
+export const PICKER_CARRY_SOURCE_OPTIONS: Record<
+  'userPicker' | 'deptPicker' | 'rolePicker',
+  Array<{ value: string; label: string }>
+> = {
+  userPicker: [
+    { value: 'name', label: '姓名' },
+    { value: 'username', label: '账号' },
+    { value: 'phone', label: '手机' },
+    { value: 'email', label: '邮箱' },
+    { value: 'dept', label: '所属部门' },
+    { value: 'roles', label: '角色' },
+    { value: 'status', label: '状态' },
+  ],
+  deptPicker: [
+    { value: 'name', label: '名称' },
+    { value: 'parent', label: '上级' },
+    { value: 'leader', label: '负责人' },
+    { value: 'sort', label: '排序' },
+  ],
+  rolePicker: [
+    { value: 'name', label: '名称' },
+    { value: 'remark', label: '备注' },
+  ],
+};
+
+/** 带出目标字段可选的字段类型（隐藏域或任意普通字段；不含业务组件/子表单/流水号） */
+export const CARRY_TARGET_FIELD_TYPES: FormFieldType[] = [
+  'input',
+  'textarea',
+  'number',
+  'date',
+  'datetime',
+  'radio',
+  'checkbox',
+  'select',
+  'multiSelect',
+  'switch',
+  'hidden',
+];
 
 export const OPTION_FIELD_TYPES: FormFieldType[] = ['radio', 'checkbox', 'select', 'multiSelect'];
 
@@ -72,7 +114,11 @@ const BUSINESS_TAG_TYPES: Record<string, FormFieldType> = {
   lcRolePicker: 'rolePicker',
   lcRelation: 'relation',
   lcSerial: 'serial',
+  lcHidden: 'hidden',
 };
+
+/** 以 lcBizType 标记识别为字段组件的类型（业务组件 + 隐藏域） */
+const BUSINESS_MARKER_TYPES = new Set<string>([...BUSINESS_FIELD_TYPES, 'hidden']);
 
 function detectBusinessType(node: DesignerRule, tag: string): FormFieldType | null {
   if (BUSINESS_TAG_TYPES[tag]) {
@@ -80,7 +126,7 @@ function detectBusinessType(node: DesignerRule, tag: string): FormFieldType | nu
   }
   const props = (node.props ?? {}) as Record<string, unknown>;
   const marker = props.lcBizType;
-  if (typeof marker === 'string' && (BUSINESS_FIELD_TYPES as string[]).includes(marker)) {
+  if (typeof marker === 'string' && BUSINESS_MARKER_TYPES.has(marker)) {
     return marker as FormFieldType;
   }
   return null;
@@ -592,6 +638,13 @@ function fieldToRule(field: FormField): DesignerRule {
         type: 'input',
         _fc_drag_tag: 'lcSerial',
         props: { lcBizType: 'serial', serialPrefix: field.serialPrefix ?? '', disabled: true },
+      };
+    case 'hidden':
+      return {
+        ...base,
+        type: 'input',
+        _fc_drag_tag: 'lcHidden',
+        props: { ...props, lcBizType: 'hidden' },
       };
     default:
       return { ...base, type: 'input', _fc_drag_tag: 'input', props };

@@ -98,6 +98,7 @@ const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, readonly FilterOperator[]> 
   deptPicker: SCALAR_REF_OPERATORS,
   rolePicker: SCALAR_REF_OPERATORS,
   relation: SCALAR_REF_OPERATORS,
+  hidden: TEXT_OPERATORS,
   checkbox: MULTI_OPERATORS,
   multiSelect: MULTI_OPERATORS,
   switch: SWITCH_OPERATORS,

@@ -21,6 +21,7 @@ export const FIELD_TYPES = [
   'rolePicker',
   'relation',
   'serial',
+  'hidden',
 ] as const;
 
 export type FormFieldType = (typeof FIELD_TYPES)[number];
@@ -44,6 +45,7 @@ export const FIELD_COLUMN_TYPES: Record<FormFieldType, string> = {
   rolePicker: 'JSON',
   relation: 'BIGINT',
   serial: 'VARCHAR(64)',
+  hidden: 'VARCHAR(255)',
 };
 
 /** 选项类字段（单选、多选、下拉单选、下拉多选） */
@@ -69,6 +71,34 @@ export function isBusinessFieldType(type: FormFieldType): boolean {
 
 export function isPickerFieldType(type: FormFieldType): boolean {
   return PICKER_FIELD_TYPES.includes(type);
+}
+
+/** 弹窗选择器「带出字段」可用的源字段白名单（按选择器类型区分；不含密码等敏感字段） */
+export const PICKER_CARRY_SOURCES: Record<'userPicker' | 'deptPicker' | 'rolePicker', readonly string[]> = {
+  userPicker: ['name', 'username', 'phone', 'email', 'dept', 'roles', 'status'],
+  deptPicker: ['name', 'parent', 'leader', 'sort'],
+  rolePicker: ['name', 'remark'],
+};
+
+/** 可作为带出目标字段的字段类型（隐藏域或任意普通字段；不含业务组件/子表单/流水号） */
+export const CARRY_TARGET_TYPES: readonly FormFieldType[] = [
+  'input',
+  'textarea',
+  'number',
+  'date',
+  'datetime',
+  'radio',
+  'checkbox',
+  'select',
+  'multiSelect',
+  'switch',
+  'hidden',
+];
+
+/** 弹窗选择器带出字段映射：选中后把 source 指代的数据写入当前表单 target 字段 */
+export interface PickerCarryOver {
+  source: string;
+  target: string;
 }
 
 /** 字段对应物理列类型：单选弹窗选择器 BIGINT，多选（含 rolePicker）JSON，其余按字段类型映射 */
@@ -394,6 +424,8 @@ export interface FormField {
   serialPrefix?: string;
   /** 弹窗选择器：是否多选（userPicker/deptPicker 可配；rolePicker 固定为 true） */
   multiple?: boolean;
+  /** 弹窗选择器：带出字段映射（源字段 → 目标字段，目标存在性/类型由 FormService 结合全量字段校验） */
+  carryOver?: PickerCarryOver[];
   /** 组件事件脚本（事件名 → 用户脚本，如 change/click）；保存时仅做语法编译校验，不执行 */
   events?: Record<string, string>;
 }
@@ -566,7 +598,8 @@ function normalizeField(raw: unknown, position: number): FormField {
   }
   const type = typeRaw as FormFieldType;
 
-  const required = input.required === true;
+  // 隐藏域不渲染、不参与必填校验（即使入参标记必填也忽略）
+  const required = type === 'hidden' ? false : input.required === true;
 
   let placeholder = '';
   if (input.placeholder !== undefined && input.placeholder !== null) {
@@ -598,6 +631,10 @@ function normalizeField(raw: unknown, position: number): FormField {
     field.serialPrefix = parseSerialPrefix(input.serialPrefix, label);
   } else if (isPickerFieldType(type)) {
     field.multiple = type === 'rolePicker' ? true : input.multiple === true;
+    const carryOver = parseCarryOver(input.carryOver, type as 'userPicker' | 'deptPicker' | 'rolePicker', label);
+    if (carryOver.length > 0) {
+      field.carryOver = carryOver;
+    }
   }
 
   const events = parseEventScripts(input.events, {
@@ -619,6 +656,41 @@ function normalizeField(raw: unknown, position: number): FormField {
     }
   }
   return field;
+}
+
+/** 弹窗选择器带出字段映射规范化：源字段须在对应选择器白名单内，目标列名非空（存在性/类型由 FormService 校验） */
+function parseCarryOver(
+  raw: unknown,
+  type: 'userPicker' | 'deptPicker' | 'rolePicker',
+  label: string,
+): PickerCarryOver[] {
+  if (raw === undefined || raw === null) {
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    throw new ApiError(400, `字段「${label}」的带出字段配置格式错误，应为数组`);
+  }
+  const allowedSources = PICKER_CARRY_SOURCES[type];
+  const mapping: PickerCarryOver[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new ApiError(400, `字段「${label}」的带出字段配置格式错误`);
+    }
+    const entry = item as Record<string, unknown>;
+    const source = typeof entry.source === 'string' ? entry.source.trim() : '';
+    const target = typeof entry.target === 'string' ? entry.target.trim() : '';
+    if (!source || !allowedSources.includes(source)) {
+      throw new ApiError(400, `字段「${label}」的带出源字段「${source}」不在允许范围`);
+    }
+    if (!target) {
+      throw new ApiError(400, `字段「${label}」的带出目标字段不能为空`);
+    }
+    if (mapping.some((row) => row.source === source)) {
+      throw new ApiError(400, `字段「${label}」的带出源字段「${source}」重复`);
+    }
+    mapping.push({ source, target });
+  }
+  return mapping;
 }
 
 /** 关联表单目标表单 id：必须是正整数 id（存在性由 FormService 结合元数据校验） */
@@ -853,6 +925,22 @@ export function normalizeFieldValue(field: FormField, raw: unknown): FieldDefaul
     case 'serial':
       // 流水号由后端在新增记录时生成，不接受客户端输入
       return null;
+    case 'hidden': {
+      // 隐藏域：不渲染，参与保存/回显（存字符串，数字/布尔转字符串）
+      if (typeof raw === 'string') {
+        if (raw === '') {
+          return null;
+        }
+        if (raw.length > TEXT_MAX_LENGTH) {
+          throw new ApiError(400, `字段「${label}」长度不能超过 ${TEXT_MAX_LENGTH} 个字符`);
+        }
+        return raw;
+      }
+      if (typeof raw === 'number' || typeof raw === 'boolean') {
+        return String(raw);
+      }
+      throw new ApiError(400, `字段「${label}」必须是字符串`);
+    }
     default:
       throw new ApiError(400, `不支持的字段类型「${String(field.type)}」`);
   }

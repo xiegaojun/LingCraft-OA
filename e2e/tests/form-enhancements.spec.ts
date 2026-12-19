@@ -10,6 +10,7 @@ import {
   createApprovalFlowFixture,
   fillRight,
   loginAsAdmin,
+  pickFrom,
   rightItem,
   windowFor,
 } from '../helpers';
@@ -289,5 +290,159 @@ test.describe('表单设计增强（#32）：表单设置绑定流程（Seam B�
     expect(boundAfter.flows).toEqual([]);
     await expect(optionCheckbox).not.toHaveClass(/is-checked/);
     expect(approverOptionId).toBeGreaterThan(0);
+  });
+});
+
+interface SavedEnhanceForm {
+  id: number;
+  fields: Array<{
+    name: string;
+    type: string;
+    defaultValue: unknown;
+    multiple?: boolean;
+    carryOver?: Array<{ source: string; target: string }>;
+  }>;
+}
+
+test.describe('表单设计增强（#32）：隐藏域与带出字段（Seam B）', () => {
+  test('设计器配置隐藏域默认值与弹窗选择器带出映射 → 运行时选中带出写入目标字段（多选逗号分隔）→ 保存回显', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const zhangSan = (await apiPost(request, token, '/api/users', {
+      username: 'enh_carry',
+      name: '带出张三',
+      password: 'enh_carry-pass',
+      phone: '13900002222',
+      email: 'carryzs@example.com',
+      roleIds: [],
+    })) as { id: number; name: string };
+
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const designWin = windowFor(page, 'form-design');
+    await expect(designWin).toBeVisible();
+    await designWin.getByTestId('form-create-btn').click();
+    const designer = designWin.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+    await designer.getByTestId('designer-form-name').fill('隐藏与带出测试单');
+    await designer.getByTestId('designer-table-name').fill('e2e_enh_carry');
+
+    // 普通文本 + 隐藏域（默认值）+ 两个用户选择器（单选/多选）
+    await clickPaletteItem(designer, '单行文本');
+    await fillRight(designer, '字段 ID', 'title');
+    await fillRight(designer, '字段名称', '标题');
+    await clickPaletteItem(designer, '隐藏域');
+    await fillRight(designer, '字段 ID', 'hidden_value');
+    await fillRight(designer, '字段名称', '隐藏值');
+    await fillRight(designer, '默认值', '默认隐藏');
+    await clickPaletteItem(designer, '用户选择器');
+    await fillRight(designer, '字段 ID', 'owner');
+    await fillRight(designer, '字段名称', '负责人');
+    await clickPaletteItem(designer, '用户选择器');
+    await fillRight(designer, '字段 ID', 'members');
+    await fillRight(designer, '字段名称', '成员');
+    await rightItem(designer, '多选').locator('.el-switch').click();
+    await page.waitForTimeout(150);
+
+    // 同步组件列表后配置带出字段映射：负责人 姓名→隐藏值、手机→标题；成员 姓名→标题（多选逗号分隔）
+    await designer.getByTestId('designer-events-sync').click();
+    await designer.getByTestId('carry-add-owner').click();
+    await pickFrom(page, page.getByTestId('carry-target-owner-0'), /hidden_value/);
+    await designer.getByTestId('carry-add-owner').click();
+    await pickFrom(page, page.getByTestId('carry-source-owner-1'), '手机');
+    await pickFrom(page, page.getByTestId('carry-target-owner-1'), /title/);
+    await designer.getByTestId('carry-add-members').click();
+    await pickFrom(page, page.getByTestId('carry-target-members-0'), /title/);
+
+    await designer.getByTestId('designer-save').click();
+    await expect(designWin.getByTestId('form-table')).toBeVisible();
+
+    const forms = await apiGetList<SavedEnhanceForm>(request, token, '/api/forms');
+    const savedForm = forms.find((form) => form.name === '隐藏与带出测试单');
+    expect(savedForm).toBeTruthy();
+    const fieldsByName = new Map(savedForm!.fields.map((field) => [field.name, field]));
+    expect(fieldsByName.get('hidden_value')).toMatchObject({
+      type: 'hidden',
+      defaultValue: '默认隐藏',
+    });
+    expect(fieldsByName.get('owner')!.carryOver).toEqual([
+      { source: 'name', target: 'hidden_value' },
+      { source: 'phone', target: 'title' },
+    ]);
+    expect(fieldsByName.get('members')!.carryOver).toEqual([{ source: 'name', target: 'title' }]);
+
+    // 创建菜单并打开运行时
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '隐藏与带出测试',
+      icon: '📝',
+      sort: 243,
+      contentType: 'form',
+      target: String(savedForm!.id),
+    })) as { id: number };
+    await designWin.getByTestId('window-close').click();
+    await expect(page.getByTestId('window')).toHaveCount(0);
+    await page.goto('/desktop');
+    const menuIcon = page.locator(`.desktop-icon[data-menu-id="${menu.id}"]`);
+    await expect(menuIcon).toBeVisible();
+    await menuIcon.dblclick();
+    const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
+    await runtimeWin.getByTestId('window-maximize').click();
+
+    // 隐藏域不渲染
+    await expect(runtimeWin.getByTestId('runtime-item-hidden_value')).toHaveCount(0);
+    await expect(runtimeWin.getByTestId('runtime-field-hidden_value')).toHaveCount(0);
+
+    // 单选用户选择器：选中带出张三 → 手机带出写入普通字段（响应式更新），姓名写入隐藏域
+    const userDialog = page.getByTestId('runtime-user-picker-dialog');
+    await runtimeWin.getByTestId('runtime-field-owner').click();
+    await expect(userDialog).toBeVisible();
+    await userDialog.locator('[data-testid^="runtime-user-picker-option-"]').filter({ hasText: '带出张三' }).click();
+    await page.getByTestId('runtime-user-picker-confirm').click();
+    await expect(userDialog).toBeHidden();
+    await expect(runtimeWin.getByTestId('runtime-field-title')).toHaveValue('13900002222');
+
+    // 多选用户选择器：选两个用户 → 姓名以英文逗号分隔写入目标字段
+    await runtimeWin.getByTestId('runtime-field-members').click();
+    await expect(userDialog).toBeVisible();
+    await userDialog.locator('[data-testid^="runtime-user-picker-option-"]').filter({ hasText: '超级管理员' }).click();
+    await userDialog.locator('[data-testid^="runtime-user-picker-option-"]').filter({ hasText: '带出张三' }).click();
+    await page.getByTestId('runtime-user-picker-confirm').click();
+    await expect(userDialog).toBeHidden();
+    await expect(runtimeWin.getByTestId('runtime-field-title')).toHaveValue('超级管理员,带出张三');
+
+    // 保存 → 后端记录带出值与隐藏域值
+    await runtimeWin.getByTestId('runtime-submit').click();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+    const recordId = Number(/(\d+)/.exec(await runtimeWin.getByTestId('runtime-record-id').innerText())![1]);
+    const record = (await apiGet(
+      request,
+      token,
+      `/api/forms/${savedForm!.id}/records/${recordId}`,
+    )) as RecordBody;
+    expect(record).toMatchObject({
+      title: '超级管理员,带出张三',
+      hidden_value: '带出张三',
+      owner: zhangSan.id,
+    });
+    expect(record.members).toEqual(expect.arrayContaining([zhangSan.id]));
+
+    // 重新打开编辑：选择器回显且隐藏域值随记录回填后再次保存不丢失
+    await page.goto(`/desktop?recordId=${recordId}`);
+    const restoredWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(restoredWin.getByTestId('runtime-mode')).toHaveText('编辑记录');
+    await expect(restoredWin.getByTestId('runtime-field-owner')).toContainText('带出张三');
+    await expect(restoredWin.getByTestId('runtime-field-title')).toHaveValue('超级管理员,带出张三');
+    await restoredWin.getByTestId('runtime-submit').click();
+    await expect(restoredWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+    const savedAgain = (await apiGet(
+      request,
+      token,
+      `/api/forms/${savedForm!.id}/records/${recordId}`,
+    )) as RecordBody;
+    expect(savedAgain).toMatchObject({ hidden_value: '带出张三', title: '超级管理员,带出张三' });
   });
 });
