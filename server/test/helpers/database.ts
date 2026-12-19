@@ -138,9 +138,11 @@ export async function resetRbacFixtures(): Promise<void> {
 
 /**
  * 清理组织夹具：删除非内置用户与测试期间创建的部门，恢复种子「总部」为根部门，
- * 并让内置超管 admin 始终归属「总部」。
+ * 并让内置超管 admin 始终归属「总部」（清理用户-部门 / 部门-负责人关系后重建 admin 的主部门关系）。
  */
 export async function resetOrgFixtures(): Promise<void> {
+  await executeSql('DELETE FROM sys_user_dept');
+  await executeSql('DELETE FROM sys_dept_leader');
   await executeSql('DELETE FROM sys_user WHERE is_builtin = 0');
   await executeSql('UPDATE sys_dept SET leader_id = NULL');
   await executeSql('DELETE FROM sys_dept WHERE name <> ?', ['总部']);
@@ -151,5 +153,10 @@ export async function resetOrgFixtures(): Promise<void> {
     const rootId = Number(roots[0].id);
     await executeSql('UPDATE sys_dept SET parent_id = NULL, sort = 10, leader_id = NULL WHERE id = ?', [rootId]);
     await executeSql('UPDATE sys_user SET dept_id = ? WHERE username = ?', [rootId, 'admin']);
+    await executeSql(
+      `INSERT INTO sys_user_dept (user_id, dept_id, is_primary, created_at, updated_at)
+       SELECT id, ?, 1, NOW(), NOW() FROM sys_user WHERE username = ?`,
+      [rootId, 'admin'],
+    );
   }
 }

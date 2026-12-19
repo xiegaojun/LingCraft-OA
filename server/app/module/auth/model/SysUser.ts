@@ -9,7 +9,8 @@ export const BCRYPT_ROUNDS = 10;
 export type UserStatus = 'enabled' | 'disabled';
 
 /**
- * 用户（GLOSSARY: 系统账号，归属唯一主部门，可拥有多个角色；内置账号 admin 是超级管理员）。
+ * 用户（GLOSSARY: 系统账号，归属一个或多个部门、至多一个主部门，可拥有多个角色；内置账号 admin 是超级管理员）。
+ * 主部门同时保存在 dept_id（兼容旧查询），部门关系明细见 sys_user_dept。
  * 本表为元数据表，启动时由 Leoric 自动建表。
  *
  * 注意：属性必须使用 `declare`（不能是 ES class field），否则会遮蔽 Leoric 的属性访问器。
@@ -31,6 +32,14 @@ export class SysUser extends Bone {
 
   @Attribute(DataTypes.STRING(32), { allowNull: true })
   declare phone: string | null;
+
+  /** 身份证号（18 位国标格式，选填；含校验位校验） */
+  @Attribute(DataTypes.STRING(18), { allowNull: true })
+  declare idCard: string | null;
+
+  /** 最近一次认证请求时间（登录与受保护请求刷新；退出登录置空；15 分钟内视为在线） */
+  @Attribute(DataTypes.DATE, { allowNull: true })
+  declare lastSeenAt: Date | null;
 
   @Attribute(DataTypes.STRING(128), { allowNull: true })
   declare email: string | null;

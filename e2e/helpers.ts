@@ -586,3 +586,46 @@ export async function createApprovalFlowFixture(
     },
   };
 }
+
+/** 打开弹窗列表选择器（用户/角色等）：点触发器 → 依次点选选项 → 确定；prefix 为组件 testid 前缀 */
+export async function pickDialogOptions(
+  page: Page,
+  trigger: Locator,
+  prefix: string,
+  optionTexts: Array<string | RegExp>,
+): Promise<void> {
+  await trigger.click();
+  const dialog = page.getByTestId(`${prefix}-dialog`);
+  await expect(dialog).toBeVisible();
+  for (const text of optionTexts) {
+    await dialog.locator(`[data-testid^="${prefix}-option-"]`).filter({ hasText: text }).first().click();
+  }
+  await page.getByTestId(`${prefix}-confirm`).click();
+  await expect(dialog).toBeHidden();
+}
+
+/** 打开部门树弹窗选择器：点触发器 → 依次点选部门树节点 → 确定 */
+export async function pickDeptDialogOptions(
+  page: Page,
+  trigger: Locator,
+  prefix: string,
+  deptNames: Array<string | RegExp>,
+): Promise<void> {
+  await trigger.click();
+  const dialog = page.getByTestId(`${prefix}-dialog`);
+  await expect(dialog).toBeVisible();
+  for (const name of deptNames) {
+    await dialog.locator('.el-tree-node__content').filter({ hasText: name }).first().click();
+  }
+  await page.getByTestId(`${prefix}-confirm`).click();
+  await expect(dialog).toBeHidden();
+}
+
+/** 点击表单设计器左侧调色板项将其添加到画布（避免拖拽落点不稳） */
+export async function clickPaletteItem(designer: Locator, label: string): Promise<void> {
+  const item = designer.locator('._fc-l-item').filter({ hasText: label }).first();
+  await expect(item).toBeVisible();
+  await item.click();
+  await expect(designer.locator('._fc-m').first()).toBeVisible();
+  await designer.page().waitForTimeout(200);
+}

@@ -15,13 +15,16 @@ export const FIELD_TYPES = [
   'switch',
   'userSelect',
   'deptSelect',
+  'userPicker',
+  'deptPicker',
+  'rolePicker',
   'relation',
   'serial',
 ] as const;
 
 export type FormFieldType = (typeof FIELD_TYPES)[number];
 
-/** 字段类型 → 物理列类型（物理列默认允许 NULL，必填由应用层校验） */
+/** 字段类型 → 物理列类型（物理列默认允许 NULL，必填由应用层校验；弹窗选择器多选时由 columnTypeForField 改为 JSON） */
 export const FIELD_COLUMN_TYPES: Record<FormFieldType, string> = {
   input: 'VARCHAR(255)',
   textarea: 'TEXT',
@@ -35,6 +38,9 @@ export const FIELD_COLUMN_TYPES: Record<FormFieldType, string> = {
   switch: 'TINYINT(1)',
   userSelect: 'BIGINT',
   deptSelect: 'BIGINT',
+  userPicker: 'BIGINT',
+  deptPicker: 'BIGINT',
+  rolePicker: 'JSON',
   relation: 'BIGINT',
   serial: 'VARCHAR(64)',
 };
@@ -42,11 +48,37 @@ export const FIELD_COLUMN_TYPES: Record<FormFieldType, string> = {
 /** 选项类字段（单选、多选、下拉单选、下拉多选） */
 export const OPTION_FIELD_TYPES: readonly FormFieldType[] = ['radio', 'checkbox', 'select', 'multiSelect'];
 
-/** 业务组件字段（用户选择、部门选择、关联表单、流水号）：值由后端校验/生成，不支持默认值 */
-export const BUSINESS_FIELD_TYPES: readonly FormFieldType[] = ['userSelect', 'deptSelect', 'relation', 'serial'];
+/** 弹窗选择器字段（userPicker/deptPicker 可单选或多选；rolePicker 固定多选） */
+export const PICKER_FIELD_TYPES: readonly FormFieldType[] = ['userPicker', 'deptPicker', 'rolePicker'];
+
+/** 业务组件字段（用户选择、部门选择、关联表单、流水号、弹窗选择器）：值由后端校验/生成，不支持默认值 */
+export const BUSINESS_FIELD_TYPES: readonly FormFieldType[] = [
+  'userSelect',
+  'deptSelect',
+  'userPicker',
+  'deptPicker',
+  'rolePicker',
+  'relation',
+  'serial',
+];
 
 export function isBusinessFieldType(type: FormFieldType): boolean {
   return BUSINESS_FIELD_TYPES.includes(type);
+}
+
+export function isPickerFieldType(type: FormFieldType): boolean {
+  return PICKER_FIELD_TYPES.includes(type);
+}
+
+/** 字段对应物理列类型：单选弹窗选择器 BIGINT，多选（含 rolePicker）JSON，其余按字段类型映射 */
+export function columnTypeForField(field: Pick<FormField, 'type' | 'multiple'>): string {
+  if (field.type === 'rolePicker') {
+    return 'JSON';
+  }
+  if ((field.type === 'userPicker' || field.type === 'deptPicker') && field.multiple === true) {
+    return 'JSON';
+  }
+  return FIELD_COLUMN_TYPES[field.type];
 }
 
 /** 每张业务表自动携带的系统列（字段列名不得与之重名） */
@@ -342,7 +374,7 @@ export interface FieldOption {
   value: string;
 }
 
-export type FieldDefaultValue = string | number | boolean | string[] | null;
+export type FieldDefaultValue = string | number | boolean | string[] | number[] | null;
 
 /** 规范化后的字段元数据（前端设计器 JSON 仅作为来源，后端只存储并接受这些属性） */
 export interface FormField {
@@ -359,6 +391,8 @@ export interface FormField {
   targetFormId?: number;
   /** 流水号：前缀（仅 serial 字段携带，可为空串） */
   serialPrefix?: string;
+  /** 弹窗选择器：是否多选（userPicker/deptPicker 可配；rolePicker 固定为 true） */
+  multiple?: boolean;
 }
 
 /** 规范化后的布局节点（纯布局容器：分组 / 分栏 / 标签页 + 字段引用） */
@@ -508,6 +542,8 @@ function normalizeField(raw: unknown, position: number): FormField {
     field.targetFormId = parseRelationTargetFormId(input.targetFormId, label);
   } else if (type === 'serial') {
     field.serialPrefix = parseSerialPrefix(input.serialPrefix, label);
+  } else if (isPickerFieldType(type)) {
+    field.multiple = type === 'rolePicker' ? true : input.multiple === true;
   }
 
   // 业务组件的值由后端校验/生成，不支持默认值（忽略入参）
@@ -743,6 +779,12 @@ export function normalizeFieldValue(field: FormField, raw: unknown): FieldDefaul
       return normalizeIdValue(raw, label, '用户 ID');
     case 'deptSelect':
       return normalizeIdValue(raw, label, '部门 ID');
+    case 'userPicker':
+      return field.multiple ? normalizeIdArray(raw, label, '用户') : normalizeIdValue(raw, label, '用户 ID');
+    case 'deptPicker':
+      return field.multiple ? normalizeIdArray(raw, label, '部门') : normalizeIdValue(raw, label, '部门 ID');
+    case 'rolePicker':
+      return normalizeIdArray(raw, label, '角色');
     case 'relation':
       return normalizeIdValue(raw, label, '关联记录 ID');
     case 'serial':
@@ -772,6 +814,37 @@ function normalizeIdValue(raw: unknown, label: string, subject: string): number 
     return raw;
   }
   throw new ApiError(400, `字段「${label}」必须是${subject}`);
+}
+
+/** 弹窗选择器多选：正整数 ID 数组（允许数字或纯数字字符串，去重保序）；空串视为未填写 */
+function normalizeIdArray(raw: unknown, label: string, subject: string): number[] | null {
+  if (typeof raw === 'string') {
+    if (raw.trim() === '') {
+      return null;
+    }
+    throw new ApiError(400, `字段「${label}」必须是${subject} ID 数组`);
+  }
+  if (!Array.isArray(raw)) {
+    throw new ApiError(400, `字段「${label}」必须是${subject} ID 数组`);
+  }
+  const values: number[] = [];
+  for (const item of raw) {
+    let value: number;
+    if (typeof item === 'number' && Number.isSafeInteger(item) && item > 0) {
+      value = item;
+    } else if (typeof item === 'string' && /^\d+$/.test(item.trim())) {
+      value = Number(item.trim());
+      if (!Number.isSafeInteger(value) || value <= 0) {
+        throw new ApiError(400, `字段「${label}」必须是${subject} ID 数组`);
+      }
+    } else {
+      throw new ApiError(400, `字段「${label}」必须是${subject} ID 数组`);
+    }
+    if (!values.includes(value)) {
+      values.push(value);
+    }
+  }
+  return values;
 }
 
 /** 校验业务记录入参对象（表单字段值） */
@@ -892,7 +965,7 @@ export function quoteIdentifier(identifier: string): string {
 
 /** 按字段元数据生成业务表 CREATE TABLE 语句（含系统列） */
 export function buildCreateTableSql(tableName: string, fields: FormField[]): string {
-  const columns = fields.map((field) => `${quoteIdentifier(field.name)} ${FIELD_COLUMN_TYPES[field.type]} NULL`);
+  const columns = fields.map((field) => `${quoteIdentifier(field.name)} ${columnTypeForField(field)} NULL`);
   const definitions = [
     '`id` BIGINT NOT NULL AUTO_INCREMENT',
     '`created_by` BIGINT NULL',

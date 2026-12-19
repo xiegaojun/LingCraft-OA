@@ -160,6 +160,75 @@ const deptSelectDragRule = {
   },
 };
 
+/** 自定义拖拽规则：业务组件-用户弹窗选择器（弹窗用户列表，可配单选/多选；存用户 ID 或 ID 数组） */
+const userPickerDragRule = {
+  menu: 'business',
+  icon: 'icon-select',
+  label: '用户选择器',
+  name: 'lcUserPicker',
+  input: true,
+  rule() {
+    return {
+      type: 'select',
+      field: nextFieldName('users'),
+      title: '用户选择器',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'userPicker', multiple: false },
+      options: [],
+    };
+  },
+  props() {
+    return [{ type: 'switch', field: 'multiple', title: '多选', value: false }];
+  },
+};
+
+/** 自定义拖拽规则：业务组件-部门弹窗选择器（弹窗部门树，可配单选/多选；存部门 ID 或 ID 数组） */
+const deptPickerDragRule = {
+  menu: 'business',
+  icon: 'icon-select',
+  label: '部门选择器',
+  name: 'lcDeptPicker',
+  input: true,
+  rule() {
+    return {
+      type: 'select',
+      field: nextFieldName('depts'),
+      title: '部门选择器',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'deptPicker', multiple: false },
+      options: [],
+    };
+  },
+  props() {
+    return [{ type: 'switch', field: 'multiple', title: '多选', value: false }];
+  },
+};
+
+/** 自定义拖拽规则：业务组件-角色弹窗选择器（弹窗角色列表，固定多选；存角色 ID 数组） */
+const rolePickerDragRule = {
+  menu: 'business',
+  icon: 'icon-select',
+  label: '角色选择器',
+  name: 'lcRolePicker',
+  input: true,
+  rule() {
+    return {
+      type: 'select',
+      field: nextFieldName('roles'),
+      title: '角色选择器',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'rolePicker', multiple: true },
+      options: [],
+    };
+  },
+  props() {
+    return [];
+  },
+};
+
 /** 自定义拖拽规则：业务组件-关联表单（选择目标表单的一条记录，存记录 ID；右侧可配置目标表单） */
 const relationDragRule = {
   menu: 'business',
@@ -212,6 +281,9 @@ designerStatic.addDragRule([
   groupDragRule,
   userSelectDragRule,
   deptSelectDragRule,
+  userPickerDragRule,
+  deptPickerDragRule,
+  rolePickerDragRule,
   relationDragRule,
   serialDragRule,
 ]);
@@ -261,6 +333,9 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
     list: [
       { name: 'lcUserSelect', label: '用户选择', icon: 'icon-select' },
       { name: 'lcDeptSelect', label: '部门选择', icon: 'icon-select' },
+      { name: 'lcUserPicker', label: '用户选择器', icon: 'icon-select' },
+      { name: 'lcDeptPicker', label: '部门选择器', icon: 'icon-select' },
+      { name: 'lcRolePicker', label: '角色选择器', icon: 'icon-select' },
       { name: 'lcRelation', label: '关联表单', icon: 'icon-select' },
       { name: 'lcSerial', label: '流水号', icon: 'icon-input' },
     ],
@@ -335,6 +410,15 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   },
   lcDeptSelect: (rule) => {
     rule.field = nextFieldName('dept');
+  },
+  lcUserPicker: (rule) => {
+    rule.field = nextFieldName('users');
+  },
+  lcDeptPicker: (rule) => {
+    rule.field = nextFieldName('depts');
+  },
+  lcRolePicker: (rule) => {
+    rule.field = nextFieldName('roles');
   },
   lcRelation: (rule) => {
     rule.field = nextFieldName('relation');

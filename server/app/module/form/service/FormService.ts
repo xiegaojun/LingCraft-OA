@@ -7,8 +7,8 @@ import { rawQuery } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import {
   DEFAULT_TABLE_PREFIX,
-  FIELD_COLUMN_TYPES,
   buildCreateTableSql,
+  columnTypeForField,
   defaultLayout,
   normalizeFields,
   normalizeLayout,
@@ -293,7 +293,7 @@ export class FormService {
         added.push(field);
         continue;
       }
-      if (FIELD_COLUMN_TYPES[previous.type] !== FIELD_COLUMN_TYPES[field.type]) {
+      if (columnTypeForField(previous) !== columnTypeForField(field)) {
         modified.push(field);
       }
     }
@@ -301,8 +301,8 @@ export class FormService {
       return;
     }
     const clauses = [
-      ...modified.map((field) => `MODIFY COLUMN ${quoteIdentifier(field.name)} ${FIELD_COLUMN_TYPES[field.type]} NULL`),
-      ...added.map((field) => `ADD COLUMN ${quoteIdentifier(field.name)} ${FIELD_COLUMN_TYPES[field.type]} NULL`),
+      ...modified.map((field) => `MODIFY COLUMN ${quoteIdentifier(field.name)} ${columnTypeForField(field)} NULL`),
+      ...added.map((field) => `ADD COLUMN ${quoteIdentifier(field.name)} ${columnTypeForField(field)} NULL`),
     ];
     try {
       await this.FormDef.query(`ALTER TABLE ${quoteIdentifier(tableName)} ${clauses.join(', ')}`);

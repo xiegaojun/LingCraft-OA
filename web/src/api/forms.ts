@@ -183,6 +183,15 @@ export async function fetchFormDeptOptions(): Promise<DeptTreeNode[]> {
   return data.depts;
 }
 
+/** 业务组件「角色弹窗选择器」候选项：角色列表（仅需登录） */
+export async function fetchFormRoleOptions(): Promise<Array<{ id: number; name: string }>> {
+  const data = await request<{ roles: Array<{ id: number; name: string }> }>({
+    url: '/form-options/roles',
+    method: 'GET',
+  });
+  return data.roles;
+}
+
 /** 业务组件「关联表单」候选项：目标表单未软删记录（id + 推导标题，仅需登录） */
 export async function fetchFormRecordOptions(formId: number): Promise<FormRelationRecordOption[]> {
   const data = await request<{ records: FormRelationRecordOption[] }>({

@@ -28,6 +28,19 @@ export function formatFlowFieldValue(field: FormField, record: Record<string, un
       const display = record[`${field.name}Name`];
       return typeof display === 'string' && display !== '' ? display : `#${String(raw)}`;
     }
+    case 'userPicker':
+    case 'deptPicker':
+    case 'rolePicker': {
+      if (field.multiple || field.type === 'rolePicker') {
+        const names = record[`${field.name}Names`];
+        if (Array.isArray(names) && names.length > 0) {
+          return names.map((name) => String(name)).join('、');
+        }
+        return Array.isArray(raw) && raw.length > 0 ? raw.map((item) => String(item)).join('、') : '—';
+      }
+      const display = record[`${field.name}Name`];
+      return typeof display === 'string' && display !== '' ? display : `#${String(raw)}`;
+    }
     case 'relation': {
       const title = record[`${field.name}Title`];
       return typeof title === 'string' && title !== '' ? title : `记录 #${String(raw)}`;

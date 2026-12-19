@@ -6,9 +6,18 @@ import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '..
 import { requireObject } from '../../../lib/validation.ts';
 import { BCRYPT_ROUNDS, isSuperAdmin, SysUser, type UserStatus } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
+import { SysDeptLeader } from '../../dept/model/SysDeptLeader.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, parseEmail, parseName, parsePhone } from '../lib/user-input.ts';
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  parseEmail,
+  parseIdCard,
+  parseName,
+  parsePhone,
+} from '../lib/user-input.ts';
+import { SysUserDept } from '../../dept/model/SysUserDept.ts';
 
 /** 用户（列表项）：不含密码哈希；admin 为内置超管（不可删除、不可停用）；角色多选 */
 export interface UserItem {
@@ -17,8 +26,22 @@ export interface UserItem {
   name: string;
   phone: string | null;
   email: string | null;
+  /** 身份证号（18 位国标格式，选填） */
+  idCard: string | null;
+  /** 是否在线：最近 15 分钟内有认证请求 */
+  online: boolean;
+  /** 最近一次认证请求时间（ISO 字符串）；从未认证/已登出为 null */
+  lastSeenAt: string | null;
+  /** 主部门 id（兼容旧字段，无主部门时为 null） */
   deptId: number | null;
+  /** 主部门名称（兼容旧字段） */
   deptName: string | null;
+  /** 所属部门 id 集合（主部门在前，其余按 id 升序） */
+  deptIds: number[];
+  /** 主部门 id（至多一个，可为 null） */
+  primaryDeptId: number | null;
+  /** 所属部门名称集合（与 deptIds 一一对应、顺序一致） */
+  deptNames: string[];
   status: UserStatus;
   isBuiltin: boolean;
   isSuperAdmin: boolean;
@@ -30,6 +53,24 @@ export interface UserItem {
 
 const USERNAME_MAX_LENGTH = 64;
 const USER_STATUSES: UserStatus[] = ['enabled', 'disabled'];
+/** 在线判定阈值：最近 15 分钟内有认证请求 */
+const ONLINE_WINDOW_MS = 15 * 60 * 1000;
+
+function toIsoString(value: Date | string | null | undefined): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function isOnline(lastSeenAt: Date | string | null | undefined, now: number = Date.now()): boolean {
+  if (lastSeenAt === null || lastSeenAt === undefined) {
+    return false;
+  }
+  const time = lastSeenAt instanceof Date ? lastSeenAt.getTime() : new Date(lastSeenAt).getTime();
+  return Number.isFinite(time) && now - time <= ONLINE_WINDOW_MS;
+}
 
 function parseUsername(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {
@@ -73,6 +114,21 @@ function parseDeptId(value: unknown): number | null {
   return value;
 }
 
+/** 所属部门 id 集合：必须为数组，元素为正整数；去重并升序（存在性由调用方校验） */
+function parseDeptIds(value: unknown): number[] {
+  if (!Array.isArray(value)) {
+    throw new ApiError(400, '部门格式不正确');
+  }
+  const ids = new Set<number>();
+  for (const item of value) {
+    if (typeof item !== 'number' || !Number.isInteger(item) || item <= 0) {
+      throw new ApiError(400, '部门不存在');
+    }
+    ids.add(item);
+  }
+  return [...ids].sort((a, b) => a - b);
+}
+
 /** 角色 id 集合：必须为数组，元素为正整数；去重并升序（存在性由调用方校验） */
 function parseRoleIds(value: unknown): number[] {
   if (!Array.isArray(value)) {
@@ -106,6 +162,12 @@ export class UserService {
   @Inject()
   private readonly SysUserRole: typeof SysUserRole;
 
+  @Inject()
+  private readonly SysUserDept: typeof SysUserDept;
+
+  @Inject()
+  private readonly SysDeptLeader: typeof SysDeptLeader;
+
   /**
    * 用户管理列表（统一分页形状，按 id 升序）：`keyword` 按账号/姓名/手机/邮箱/部门名称模糊搜索
    * （忽略大小写与首尾空白）；未传分页参数按默认分页返回。
@@ -116,7 +178,7 @@ export class UserService {
     const keyword = query.keyword.toLowerCase();
     const filtered = keyword
       ? items.filter((item) =>
-          [item.username, item.name, item.phone ?? '', item.email ?? '', item.deptName ?? ''].some((field) =>
+          [item.username, item.name, item.phone ?? '', item.email ?? '', ...item.deptNames].some((field) =>
             field.toLowerCase().includes(keyword),
           ),
         )
@@ -132,12 +194,10 @@ export class UserService {
     const password = parsePassword(payload.password);
     const phone = parsePhone(payload.phone);
     const email = parseEmail(payload.email);
-    const deptId = parseDeptId(payload.deptId);
+    const idCard = parseIdCard(payload.idCard);
+    const { deptIds, primaryDeptId } = await this.resolveCreateDeptAssignment(payload);
     const status = payload.status === undefined ? 'enabled' : parseStatus(payload.status);
     const roleIds = 'roleIds' in payload ? parseRoleIds(payload.roleIds) : [];
-    if (deptId !== null) {
-      await this.requireDeptExists(deptId);
-    }
     await this.validateRoleIds(roleIds);
     await this.ensureUsernameAvailable(username);
 
@@ -147,11 +207,13 @@ export class UserService {
         name,
         phone,
         email,
-        deptId,
+        idCard,
+        deptId: primaryDeptId,
         status,
         passwordHash: hashSync(password, BCRYPT_ROUNDS),
         isBuiltin: false,
       });
+      await this.replaceUserDepts(Number(user.id), deptIds, primaryDeptId);
       await this.replaceUserRoles(Number(user.id), roleIds);
       return this.getUserItemOrThrow(Number(user.id));
     } catch (error) {
@@ -176,9 +238,11 @@ export class UserService {
       name?: string;
       phone?: string | null;
       email?: string | null;
+      idCard?: string | null;
       deptId?: number | null;
       status?: UserStatus;
     } = {};
+    const deptAssignment = await this.resolveUpdateDeptAssignment(payload, userId);
     const hasRoleIds = 'roleIds' in payload;
     let roleIds: number[] = [];
     if (hasRoleIds) {
@@ -205,12 +269,8 @@ export class UserService {
     if ('email' in payload) {
       changes.email = parseEmail(payload.email);
     }
-    if ('deptId' in payload) {
-      const deptId = parseDeptId(payload.deptId);
-      if (deptId !== null) {
-        await this.requireDeptExists(deptId);
-      }
-      changes.deptId = deptId;
+    if ('idCard' in payload) {
+      changes.idCard = parseIdCard(payload.idCard);
     }
     if ('status' in payload) {
       const status = parseStatus(payload.status);
@@ -229,6 +289,9 @@ export class UserService {
         }
         throw error;
       }
+    }
+    if (deptAssignment) {
+      await this.replaceUserDepts(userId, deptAssignment.deptIds, deptAssignment.primaryDeptId);
     }
     if (hasRoleIds) {
       await this.replaceUserRoles(userId, roleIds);
@@ -272,7 +335,14 @@ export class UserService {
   private async removeUserCascade(user: SysUser): Promise<void> {
     const userId = Number(user.id);
     await this.SysUserRole.remove({ userId }, true);
-    await this.SysDept.update({ leaderId: userId }, { leaderId: null });
+    await this.SysUserDept.remove({ userId }, true);
+    const ledDepts = await this.SysDept.find({ leaderId: userId });
+    await this.SysDeptLeader.remove({ userId }, true);
+    for (const dept of ledDepts) {
+      const remaining = await this.SysDeptLeader.find({ deptId: Number(dept.id) });
+      const nextLeaderId = remaining.length > 0 ? Math.min(...remaining.map((row) => Number(row.userId))) : null;
+      await this.SysDept.update({ id: dept.id }, { leaderId: nextLeaderId });
+    }
     await user.remove(true);
   }
 
@@ -312,11 +382,106 @@ export class UserService {
     }
   }
 
-  private async requireDeptExists(deptId: number): Promise<void> {
-    const dept = await this.SysDept.findOne({ id: deptId });
-    if (!dept) {
+  private async validateDeptIds(deptIds: number[]): Promise<void> {
+    if (deptIds.length === 0) {
+      return;
+    }
+    const existing = new Set((await this.SysDept.find()).map((dept) => Number(dept.id)));
+    if (deptIds.some((id) => !existing.has(id))) {
       throw new ApiError(400, '部门不存在');
     }
+  }
+
+  /** 解析新增用户的部门分配：兼容旧 deptId；deptIds + primaryDeptId；主部门必须在所属部门中 */
+  private async resolveCreateDeptAssignment(
+    payload: Record<string, unknown>,
+  ): Promise<{ deptIds: number[]; primaryDeptId: number | null }> {
+    const hasDeptIds = 'deptIds' in payload;
+    const hasPrimary = 'primaryDeptId' in payload;
+    const hasLegacy = 'deptId' in payload;
+    let deptIds: number[];
+    let primaryDeptId: number | null;
+    if (hasDeptIds) {
+      deptIds = parseDeptIds(payload.deptIds);
+      if (hasPrimary) {
+        primaryDeptId = parseDeptId(payload.primaryDeptId);
+        if (primaryDeptId !== null && !deptIds.includes(primaryDeptId)) {
+          throw new ApiError(400, '主部门必须是所属部门之一');
+        }
+      } else if (hasLegacy) {
+        const legacy = parseDeptId(payload.deptId);
+        primaryDeptId = legacy !== null && deptIds.includes(legacy) ? legacy : (deptIds[0] ?? null);
+      } else {
+        primaryDeptId = deptIds[0] ?? null;
+      }
+    } else if (hasPrimary) {
+      primaryDeptId = parseDeptId(payload.primaryDeptId);
+      deptIds = primaryDeptId === null ? [] : [primaryDeptId];
+    } else {
+      primaryDeptId = parseDeptId(hasLegacy ? payload.deptId : null);
+      deptIds = primaryDeptId === null ? [] : [primaryDeptId];
+    }
+    await this.validateDeptIds(deptIds);
+    return { deptIds, primaryDeptId };
+  }
+
+  /** 解析更新用户的部门分配：未传部门相关字段返回 null（保持不变）；规则同新增 */
+  private async resolveUpdateDeptAssignment(
+    payload: Record<string, unknown>,
+    userId: number,
+  ): Promise<{ deptIds: number[]; primaryDeptId: number | null } | null> {
+    const hasDeptIds = 'deptIds' in payload;
+    const hasPrimary = 'primaryDeptId' in payload;
+    const hasLegacy = 'deptId' in payload;
+    if (!hasDeptIds && !hasPrimary && !hasLegacy) {
+      return null;
+    }
+    const existingRows = await this.SysUserDept.find({ userId });
+    const currentDeptIds = existingRows.map((row) => Number(row.deptId)).sort((a, b) => a - b);
+    const currentPrimaryRow = existingRows.find((row) => Boolean(row.isPrimary));
+    const currentPrimary = currentPrimaryRow ? Number(currentPrimaryRow.deptId) : null;
+    let deptIds: number[];
+    let primaryDeptId: number | null;
+    if (hasDeptIds) {
+      deptIds = parseDeptIds(payload.deptIds);
+      if (hasPrimary) {
+        primaryDeptId = parseDeptId(payload.primaryDeptId);
+        if (primaryDeptId !== null && !deptIds.includes(primaryDeptId)) {
+          throw new ApiError(400, '主部门必须是所属部门之一');
+        }
+      } else if (hasLegacy) {
+        const legacy = parseDeptId(payload.deptId);
+        primaryDeptId =
+          legacy !== null && deptIds.includes(legacy)
+            ? legacy
+            : currentPrimary !== null && deptIds.includes(currentPrimary)
+              ? currentPrimary
+              : (deptIds[0] ?? null);
+      } else {
+        primaryDeptId =
+          currentPrimary !== null && deptIds.includes(currentPrimary) ? currentPrimary : (deptIds[0] ?? null);
+      }
+    } else if (hasPrimary && !hasLegacy) {
+      primaryDeptId = parseDeptId(payload.primaryDeptId);
+      if (primaryDeptId !== null && !currentDeptIds.includes(primaryDeptId)) {
+        throw new ApiError(400, '主部门必须是所属部门之一');
+      }
+      deptIds = currentDeptIds;
+    } else {
+      primaryDeptId = parseDeptId(hasLegacy ? payload.deptId : null);
+      deptIds = primaryDeptId === null ? [] : [primaryDeptId];
+    }
+    await this.validateDeptIds(deptIds);
+    return { deptIds, primaryDeptId };
+  }
+
+  /** 整体替换用户的部门关系（主部门标记 isPrimary），并同步 sys_user.dept_id = 主部门 */
+  private async replaceUserDepts(userId: number, deptIds: number[], primaryDeptId: number | null): Promise<void> {
+    await this.SysUserDept.remove({ userId }, true);
+    for (const deptId of deptIds) {
+      await this.SysUserDept.create({ userId, deptId, isPrimary: deptId === primaryDeptId });
+    }
+    await this.SysUser.update({ id: userId }, { deptId: primaryDeptId });
   }
 
   /** 校验角色 id 均存在 */
@@ -352,8 +517,16 @@ export class UserService {
       list.push(Number(link.roleId));
       roleIdsByUser.set(userId, list);
     }
+    const deptLinks = await this.SysUserDept.find();
+    const deptLinksByUser = new Map<number, Array<{ deptId: number; isPrimary: boolean }>>();
+    for (const link of deptLinks) {
+      const userId = Number(link.userId);
+      const list = deptLinksByUser.get(userId) ?? [];
+      list.push({ deptId: Number(link.deptId), isPrimary: Boolean(link.isPrimary) });
+      deptLinksByUser.set(userId, list);
+    }
     return users.map((user) => {
-      const deptId = nullableId(user.deptId);
+      const { deptIds, primaryDeptId } = this.resolveUserDepts(user, deptLinksByUser, deptNames);
       const roleIds = (roleIdsByUser.get(Number(user.id)) ?? [])
         .filter((roleId) => roleNameById.has(roleId))
         .sort((a, b) => a - b);
@@ -363,8 +536,14 @@ export class UserService {
         name: user.name,
         phone: user.phone ?? null,
         email: user.email ?? null,
-        deptId,
-        deptName: deptId === null ? null : (deptNames.get(deptId) ?? null),
+        idCard: user.idCard ?? null,
+        online: isOnline(user.lastSeenAt),
+        lastSeenAt: toIsoString(user.lastSeenAt),
+        deptId: primaryDeptId,
+        deptName: primaryDeptId === null ? null : (deptNames.get(primaryDeptId) ?? null),
+        deptIds,
+        primaryDeptId,
+        deptNames: deptIds.map((deptId) => deptNames.get(deptId)!),
         status: user.status,
         isBuiltin: Boolean(user.isBuiltin),
         isSuperAdmin: isSuperAdmin(user),
@@ -372,5 +551,28 @@ export class UserService {
         roleNames: roleIds.map((roleId) => roleNameById.get(roleId)!),
       };
     });
+  }
+
+  /**
+   * 用户所属部门（主部门在前，其余按 id 升序）；关系表缺失时回退旧 sys_user.dept_id 视为唯一主部门。
+   */
+  private resolveUserDepts(
+    user: SysUser,
+    deptLinksByUser: Map<number, Array<{ deptId: number; isPrimary: boolean }>>,
+    deptNames: Map<number, string>,
+  ): { deptIds: number[]; primaryDeptId: number | null } {
+    const links = (deptLinksByUser.get(Number(user.id)) ?? []).filter((link) => deptNames.has(link.deptId));
+    if (links.length === 0) {
+      const legacy = nullableId(user.deptId);
+      if (legacy !== null && deptNames.has(legacy)) {
+        return { deptIds: [legacy], primaryDeptId: legacy };
+      }
+      return { deptIds: [], primaryDeptId: null };
+    }
+    const primary = links.find((link) => link.isPrimary)?.deptId ?? null;
+    const others = [...new Set(links.map((link) => link.deptId))]
+      .filter((deptId) => deptId !== primary)
+      .sort((a, b) => a - b);
+    return { deptIds: primary === null ? others : [primary, ...others], primaryDeptId: primary };
   }
 }

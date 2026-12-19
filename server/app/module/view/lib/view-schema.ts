@@ -88,6 +88,9 @@ const DEFAULT_CONTROLS_BY_FIELD_TYPE: Record<FormFieldType, ViewControlType> = {
   switch: 'switch',
   userSelect: 'input',
   deptSelect: 'input',
+  userPicker: 'input',
+  deptPicker: 'input',
+  rolePicker: 'input',
   relation: 'input',
   serial: 'input',
 };
