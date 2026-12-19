@@ -112,9 +112,7 @@ const DEFAULT_BUTTON_CODES = ['action:submit', 'action:save', 'action:saveDraft'
 
 function initializeButtonConfigs(buttons: ButtonItem[]): void {
   if (props.form) {
-    buttonConfigs.value = [...props.form.buttons]
-      .sort((a, b) => a.sort - b.sort)
-      .map((config) => ({ ...config }));
+    buttonConfigs.value = [...props.form.buttons].sort((a, b) => a.sort - b.sort).map((config) => ({ ...config }));
     return;
   }
   const defaults: FormButtonConfig[] = [];
@@ -205,9 +203,7 @@ async function toggleFlowBinding(flow: FlowBindingItem, checked: boolean): Promi
   if (!props.form || bindingSaving.value) {
     return;
   }
-  const ids = new Set(
-    bindingFlows.value.filter((item) => item.formId === props.form!.id).map((item) => item.id),
-  );
+  const ids = new Set(bindingFlows.value.filter((item) => item.formId === props.form!.id).map((item) => item.id));
   if (checked) {
     ids.add(flow.id);
   } else {
@@ -749,7 +745,8 @@ async function handleSave(): Promise<void> {
       <div class="settings-section settings-buttons" data-testid="settings-buttons">
         <div class="settings-subtitle">按钮配置</div>
         <p class="settings-hint">
-          从按钮目录选择按钮，可本地改名/图标/显隐/排序；默认带入提交/保存/保存草稿。标准按钮走内置语义，自定义按钮执行其 JS 脚本。
+          从按钮目录选择按钮，可本地改名/图标/显隐/排序；默认带入提交/保存/保存草稿。标准按钮走内置语义，自定义按钮执行其
+          JS 脚本。
         </p>
         <p v-if="buttonConfigs.length === 0" class="settings-hint" data-testid="settings-buttons-empty">
           未配置按钮，运行时使用默认按钮行为。

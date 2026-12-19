@@ -194,7 +194,9 @@ export default class AppBootHook implements ILifecycleBoot {
       // 空库：flow_def 尚不存在，稍后由 realm.sync 按模型完整建表
       return;
     }
-    const formIdColumn = rows.find((row) => String(row.column_name ?? Object.values(row)[0]).toLowerCase() === 'form_id');
+    const formIdColumn = rows.find(
+      (row) => String(row.column_name ?? Object.values(row)[0]).toLowerCase() === 'form_id',
+    );
     const nullable = String(formIdColumn?.is_nullable ?? Object.values(formIdColumn ?? {})[1] ?? '').toUpperCase();
     if (formIdColumn && nullable === 'NO') {
       await realm.query('ALTER TABLE `flow_def` MODIFY COLUMN `form_id` BIGINT NULL');

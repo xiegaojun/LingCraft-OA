@@ -108,7 +108,12 @@ describe('草稿与合并保存提交配置（Seam A）', () => {
     });
     expect(bad.status).toBe(400);
 
-    const created = await createForm({ name: '直接开启单', fields: baseFields, draftEnabled: true, mergeSaveSubmit: true });
+    const created = await createForm({
+      name: '直接开启单',
+      fields: baseFields,
+      draftEnabled: true,
+      mergeSaveSubmit: true,
+    });
     expect(created).toMatchObject({ draftEnabled: true, mergeSaveSubmit: true });
 
     const badUpdate = await withAuth(app.httpRequest().put(`/api/forms/${created.id}`)).send({ mergeSaveSubmit: 1 });
@@ -137,22 +142,23 @@ describe('草稿与合并保存提交配置（Seam A）', () => {
     expect(loaded.body.data).toMatchObject({ title: null, note: '草稿备注', flowStatus: 'none' });
 
     // 草稿更新同样跳过必填校验
-    const draftUpdate = await withAuth(
-      app.httpRequest().put(`/api/forms/${form.id}/records/${draft.id}?draft=1`),
-    ).send({ title: '', note: '草稿备注2' });
+    const draftUpdate = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${draft.id}?draft=1`)).send(
+      { title: '', note: '草稿备注2' },
+    );
     expect(draftUpdate.status, JSON.stringify(draftUpdate.body)).toBe(200);
     expect(draftUpdate.body.data).toMatchObject({ title: null, note: '草稿备注2', flowStatus: 'none' });
 
     // 正式保存仍需必填校验
-    const stillMissing = await withAuth(
-      app.httpRequest().put(`/api/forms/${form.id}/records/${draft.id}`),
-    ).send({ note: '正式提交备注' });
+    const stillMissing = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${draft.id}`)).send({
+      note: '正式提交备注',
+    });
     expect(stillMissing.status).toBe(400);
 
     // 补齐必填后正式保存成功，记录仍为非审批状态
-    const submitted = await withAuth(
-      app.httpRequest().put(`/api/forms/${form.id}/records/${draft.id}`),
-    ).send({ title: '补齐标题', note: '正式提交备注' });
+    const submitted = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${draft.id}`)).send({
+      title: '补齐标题',
+      note: '正式提交备注',
+    });
     expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
     expect(submitted.body.data).toMatchObject({
       title: '补齐标题',

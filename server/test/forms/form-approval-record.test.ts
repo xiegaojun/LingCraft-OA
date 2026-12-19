@@ -53,7 +53,11 @@ describe('审批记录业务组件（Seam A）', () => {
     const badType = await fx.post('/api/forms', {
       name: '非法审批记录标题',
       fields,
-      layout: [{ type: 'field', name: 'title' }, { type: 'field', name: 'note' }, { type: 'approvalRecord', title: 123 }],
+      layout: [
+        { type: 'field', name: 'title' },
+        { type: 'field', name: 'note' },
+        { type: 'approvalRecord', title: 123 },
+      ],
     });
     expect(badType.status).toBe(400);
     const tooLong = await fx.post('/api/forms', {
@@ -96,7 +100,12 @@ describe('审批记录业务组件（Seam A）', () => {
     const running = await fx.get(`/api/flows/records/${form.id}/${record.id}/detail`);
     expect(running.status, JSON.stringify(running.body)).toBe(200);
     const runningDetail = running.body.data.detail as FlowDetailBody;
-    expect(runningDetail.instance).toMatchObject({ id: instanceId, status: 'running', formId: form.id, recordId: record.id });
+    expect(runningDetail.instance).toMatchObject({
+      id: instanceId,
+      status: 'running',
+      formId: form.id,
+      recordId: record.id,
+    });
     expect(runningDetail.progress.find((item) => item.nodeName === '部门审批')?.status).toBe('current');
     expect(runningDetail.history).toEqual([]);
 
@@ -121,7 +130,11 @@ describe('审批记录业务组件（Seam A）', () => {
     expect(finishedDetail.instance.status).toBe('approved');
     expect(finishedDetail.progress.every((item) => item.status === 'done')).toBe(true);
     expect(finishedDetail.history).toHaveLength(1);
-    expect(finishedDetail.history[0]).toMatchObject({ action: 'approve', nodeName: '部门审批', operatorId: approver.id });
+    expect(finishedDetail.history[0]).toMatchObject({
+      action: 'approve',
+      nodeName: '部门审批',
+      operatorId: approver.id,
+    });
   });
 
   test('记录重新提交审批（撤回后再次提交）时按最新实例展示进度与历史', async () => {

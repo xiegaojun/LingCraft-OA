@@ -56,7 +56,7 @@ onUnmounted(() => {
 });
 
 function openCreate(): void {
-  desktop.openDesignerTab(props.menu.id, 'form-designer');
+  desktop.openDesignerTab(props.menu.id, 'form-designer', { maximize: true });
 }
 
 function openEdit(form: FormItem): void {
@@ -64,6 +64,7 @@ function openEdit(form: FormItem): void {
     targetId: form.id,
     name: form.name,
     data: form,
+    maximize: true,
   });
 }
 

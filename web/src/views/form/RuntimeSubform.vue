@@ -35,11 +35,7 @@ function removeRow(index: number): void {
 
 <template>
   <div class="runtime-subform" :data-field="field.name" :data-testid="`runtime-subform-${field.name}`">
-    <div
-      v-if="rows.length === 0"
-      class="runtime-subform-empty"
-      :data-testid="`runtime-subform-empty-${field.name}`"
-    >
+    <div v-if="rows.length === 0" class="runtime-subform-empty" :data-testid="`runtime-subform-empty-${field.name}`">
       暂未添加行
     </div>
     <div
@@ -111,12 +107,7 @@ function removeRow(index: number): void {
             clearable
             :data-testid="`runtime-subform-${field.name}-${rowIndex}-${sub.name}`"
           >
-            <el-option
-              v-for="option in sub.options"
-              :key="option.value"
-              :label="option.label"
-              :value="option.value"
-            />
+            <el-option v-for="option in sub.options" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
           <el-select
             v-else-if="sub.type === 'multiSelect'"
@@ -125,12 +116,7 @@ function removeRow(index: number): void {
             clearable
             :data-testid="`runtime-subform-${field.name}-${rowIndex}-${sub.name}`"
           >
-            <el-option
-              v-for="option in sub.options"
-              :key="option.value"
-              :label="option.label"
-              :value="option.value"
-            />
+            <el-option v-for="option in sub.options" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
           <el-switch
             v-else-if="sub.type === 'switch'"

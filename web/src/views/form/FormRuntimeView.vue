@@ -402,7 +402,9 @@ function fillFromRecord(record: Record<string, unknown>): void {
       values[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
     } else if (field.type === 'subform') {
       values[field.name] = Array.isArray(raw)
-        ? raw.map((row) => (row && typeof row === 'object' && !Array.isArray(row) ? { ...(row as Record<string, unknown>) } : {}))
+        ? raw.map((row) =>
+            row && typeof row === 'object' && !Array.isArray(row) ? { ...(row as Record<string, unknown>) } : {},
+          )
         : [];
     } else if (field.type === 'switch') {
       values[field.name] = raw === true;

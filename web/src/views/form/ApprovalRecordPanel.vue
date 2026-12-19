@@ -78,9 +78,7 @@ function statusTagType(status: string): 'warning' | 'success' | 'danger' | 'info
         <el-tag size="small" :type="statusTagType(detail.instance.status)" data-testid="approval-record-status">
           {{ flowStatusLabel(detail.instance.status) }}
         </el-tag>
-        <span class="approval-record-meta" data-testid="approval-record-flow-name">{{
-          detail.instance.flowName
-        }}</span>
+        <span class="approval-record-meta" data-testid="approval-record-flow-name">{{ detail.instance.flowName }}</span>
       </template>
     </header>
 

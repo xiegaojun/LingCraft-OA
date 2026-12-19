@@ -144,9 +144,11 @@ describe('表单按钮配置（Seam A）', () => {
     expect((renamed.body.data as FormItemBody).buttons).toEqual(createdButtons);
 
     // 更新：替换配置（缺省 sort 按顺序补齐）
-    const replaced = await withAuth(app.httpRequest().put(`/api/forms/${(created.body.data as FormItemBody).id}`)).send({
-      buttons: [{ buttonId: submitId }],
-    });
+    const replaced = await withAuth(app.httpRequest().put(`/api/forms/${(created.body.data as FormItemBody).id}`)).send(
+      {
+        buttons: [{ buttonId: submitId }],
+      },
+    );
     expect(replaced.status, JSON.stringify(replaced.body)).toBe(200);
     expect((replaced.body.data as FormItemBody).buttons).toEqual([
       { buttonId: submitId, label: '', icon: '', visible: true, sort: 10 },

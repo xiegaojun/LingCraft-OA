@@ -310,20 +310,24 @@ export interface FieldOption {
   value: string;
 }
 
-export type FieldDefaultValue =
-  | string
-  | number
-  | boolean
-  | string[]
-  | number[]
-  | Array<Record<string, unknown>>
-  | null;
+export type FieldDefaultValue = string | number | boolean | string[] | number[] | Array<Record<string, unknown>> | null;
 
 /** 子表单子字段元数据（标签/列名/类型/必填/选项子集；不含子表单本身，不可嵌套） */
 export interface SubFormField {
   name: string;
   label: string;
-  type: Exclude<FormFieldType, 'userSelect' | 'deptSelect' | 'userPicker' | 'deptPicker' | 'rolePicker' | 'relation' | 'serial' | 'hidden' | 'subform'>;
+  type: Exclude<
+    FormFieldType,
+    | 'userSelect'
+    | 'deptSelect'
+    | 'userPicker'
+    | 'deptPicker'
+    | 'rolePicker'
+    | 'relation'
+    | 'serial'
+    | 'hidden'
+    | 'subform'
+  >;
   required: boolean;
   options: FieldOption[];
 }

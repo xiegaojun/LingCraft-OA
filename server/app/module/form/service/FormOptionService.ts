@@ -74,9 +74,7 @@ export class FormOptionService {
     if (users.length === 0) {
       return [];
     }
-    const deptRows = this.resultRows(
-      await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_dept` ORDER BY id ASC'),
-    );
+    const deptRows = this.resultRows(await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_dept` ORDER BY id ASC'));
     const deptNames = new Map(deptRows.map((row) => [Number(row.id), String(row.name)]));
     const roleRows = this.resultRows(await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_role` ORDER BY id ASC'));
     const roleNames = new Map(roleRows.map((row) => [Number(row.id), String(row.name)]));

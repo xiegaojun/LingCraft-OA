@@ -268,7 +268,10 @@ describe('隐藏域与带出字段（Seam A）', () => {
     });
     expect(deptRes.status, JSON.stringify(deptRes.body)).toBe(200);
     const deptId = Number(deptRes.body.data.id as number);
-    const roleA = await withAuth(app.httpRequest().post('/api/roles')).send({ name: '带出角色甲', remark: '角色备注甲' });
+    const roleA = await withAuth(app.httpRequest().post('/api/roles')).send({
+      name: '带出角色甲',
+      remark: '角色备注甲',
+    });
     expect(roleA.status, JSON.stringify(roleA.body)).toBe(200);
     const roleId = Number(roleA.body.data.id as number);
     const user = await withAuth(app.httpRequest().post('/api/users')).send({
@@ -313,9 +316,7 @@ describe('隐藏域与带出字段（Seam A）', () => {
     expect(carryUser.password).toBeUndefined();
 
     const rolesRes = await withAuth(app.httpRequest().get('/api/form-options/roles'));
-    const roleEntry = (rolesRes.body.data.roles as Array<Record<string, unknown>>).find(
-      (item) => item.id === roleId,
-    )!;
+    const roleEntry = (rolesRes.body.data.roles as Array<Record<string, unknown>>).find((item) => item.id === roleId)!;
     expect(roleEntry).toMatchObject({ id: roleId, name: '带出角色甲', remark: '角色备注甲' });
     expect(roleEntry.password).toBeUndefined();
 

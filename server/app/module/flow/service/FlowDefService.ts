@@ -182,7 +182,13 @@ export class FlowDefService {
     }
     const flows = await this.FlowDef.find().order('id', 'asc');
     return flows
-      .filter((flow) => !flow.isDeleted && flow.formId !== null && flow.formId !== undefined && Number(flow.formId) === Number(form.id))
+      .filter(
+        (flow) =>
+          !flow.isDeleted &&
+          flow.formId !== null &&
+          flow.formId !== undefined &&
+          Number(flow.formId) === Number(form.id),
+      )
       .map((flow) => ({
         id: Number(flow.id),
         name: flow.name,

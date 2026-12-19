@@ -165,18 +165,20 @@ export function parseViewPageSize(value: unknown): number {
 
 /** 默认列配置：表单未隐藏字段按字段顺序全部显示，列标题取字段标签，格式化为「无」 */
 export function defaultViewColumns(fields: FormField[]): ViewColumn[] {
-  return fields
-    // 子表单（ADR-0008）不参与视图列
-    .filter((field) => !field.hidden && field.type !== 'subform')
-    .map((field, index) => ({
-      field: field.name,
-      title: field.label,
-      visible: true,
-      order: index,
-      width: null,
-      format: 'none' as const,
-      dateFormat: null,
-    }));
+  return (
+    fields
+      // 子表单（ADR-0008）不参与视图列
+      .filter((field) => !field.hidden && field.type !== 'subform')
+      .map((field, index) => ({
+        field: field.name,
+        title: field.label,
+        visible: true,
+        order: index,
+        width: null,
+        format: 'none' as const,
+        dateFormat: null,
+      }))
+  );
 }
 
 function parseColumnFormat(

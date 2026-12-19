@@ -432,13 +432,7 @@ export interface FieldOption {
 }
 
 export type FieldDefaultValue =
-  | string
-  | number
-  | boolean
-  | string[]
-  | number[]
-  | Array<Record<string, FieldDefaultValue>>
-  | null;
+  string | number | boolean | string[] | number[] | Array<Record<string, FieldDefaultValue>> | null;
 
 /** 规范化后的字段元数据（前端设计器 JSON 仅作为来源，后端只存储并接受这些属性） */
 export interface FormField {
@@ -692,7 +686,12 @@ function normalizeField(raw: unknown, position: number): FormField {
   }
 
   // 业务组件的值由后端校验/生成，不支持默认值（忽略入参）；子表单无默认值
-  if (!isBusinessFieldType(type) && type !== 'subform' && input.defaultValue !== undefined && input.defaultValue !== null) {
+  if (
+    !isBusinessFieldType(type) &&
+    type !== 'subform' &&
+    input.defaultValue !== undefined &&
+    input.defaultValue !== null
+  ) {
     const defaultValue = normalizeFieldValue(field, input.defaultValue);
     if (!isFieldValueEmpty(field, defaultValue)) {
       field.defaultValue = defaultValue;

@@ -105,11 +105,7 @@ test.describe('表单设计增强（#32）：草稿与合并保存提交（Seam 
     await expect(runtimeWin.getByTestId('runtime-mode')).toHaveText('编辑记录');
     const recordId = Number(/(\d+)/.exec(await runtimeWin.getByTestId('runtime-record-id').innerText())![1]);
     expect(recordId).toBeGreaterThan(0);
-    const draftRecord = (await apiGet(
-      request,
-      token,
-      `/api/forms/${savedForm!.id}/records/${recordId}`,
-    )) as RecordBody;
+    const draftRecord = (await apiGet(request, token, `/api/forms/${savedForm!.id}/records/${recordId}`)) as RecordBody;
     expect(draftRecord).toMatchObject({ title: null, note: '草稿备注', flowStatus: 'none' });
 
     // ---------- 4. 重新打开记录回填草稿继续编辑 → 补齐必填正式保存 ----------
@@ -120,11 +116,7 @@ test.describe('表单设计增强（#32）：草稿与合并保存提交（Seam 
     await restoredWin.getByTestId('runtime-field-title').fill('补齐标题');
     await restoredWin.getByTestId('runtime-submit').click();
     await expect(restoredWin.getByTestId('runtime-save-success')).toContainText('保存成功');
-    const savedRecord = (await apiGet(
-      request,
-      token,
-      `/api/forms/${savedForm!.id}/records/${recordId}`,
-    )) as RecordBody;
+    const savedRecord = (await apiGet(request, token, `/api/forms/${savedForm!.id}/records/${recordId}`)) as RecordBody;
     expect(savedRecord).toMatchObject({ title: '补齐标题', note: '草稿备注', flowStatus: 'none' });
   });
 
@@ -214,7 +206,10 @@ test.describe('表单设计增强（#32）：表单设置绑定流程（Seam B�
     const designWin = windowFor(page, 'form-design');
     await expect(designWin).toBeVisible();
     // 列表中点击「编辑」进入设计器
-    const formRow = designWin.getByTestId('form-table').locator('.el-table__body tbody tr').filter({ hasText: '绑定流程表单' });
+    const formRow = designWin
+      .getByTestId('form-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '绑定流程表单' });
     await expect(formRow).toHaveCount(1);
     await formRow.getByTestId('form-edit-btn').click();
     const designer = designWin.getByTestId('form-designer');
@@ -419,11 +414,7 @@ test.describe('表单设计增强（#32）：隐藏域与带出字段（Seam B�
     await runtimeWin.getByTestId('runtime-submit').click();
     await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');
     const recordId = Number(/(\d+)/.exec(await runtimeWin.getByTestId('runtime-record-id').innerText())![1]);
-    const record = (await apiGet(
-      request,
-      token,
-      `/api/forms/${savedForm!.id}/records/${recordId}`,
-    )) as RecordBody;
+    const record = (await apiGet(request, token, `/api/forms/${savedForm!.id}/records/${recordId}`)) as RecordBody;
     expect(record).toMatchObject({
       title: '超级管理员,带出张三',
       hidden_value: '带出张三',
@@ -439,11 +430,7 @@ test.describe('表单设计增强（#32）：隐藏域与带出字段（Seam B�
     await expect(restoredWin.getByTestId('runtime-field-title')).toHaveValue('超级管理员,带出张三');
     await restoredWin.getByTestId('runtime-submit').click();
     await expect(restoredWin.getByTestId('runtime-save-success')).toContainText('保存成功');
-    const savedAgain = (await apiGet(
-      request,
-      token,
-      `/api/forms/${savedForm!.id}/records/${recordId}`,
-    )) as RecordBody;
+    const savedAgain = (await apiGet(request, token, `/api/forms/${savedForm!.id}/records/${recordId}`)) as RecordBody;
     expect(savedAgain).toMatchObject({ hidden_value: '带出张三', title: '超级管理员,带出张三' });
   });
 });
@@ -621,7 +608,10 @@ test.describe('表单设计增强（#32）：子表单业务组件（Seam B）',
     const dropdownItems = page.locator('.el-select-dropdown:visible .el-select-dropdown__item');
     await expect(dropdownItems.first()).toBeVisible();
     await expect(dropdownItems.filter({ hasText: '子表单' })).toHaveCount(0);
-    await dropdownItems.filter({ hasText: /^数字$/ }).first().click();
+    await dropdownItems
+      .filter({ hasText: /^数字$/ })
+      .first()
+      .click();
 
     await designer.getByTestId('sub-add-items').click();
     await page.getByTestId('sub-label-items-2').fill('类型');
@@ -634,7 +624,11 @@ test.describe('表单设计增强（#32）：子表单业务组件（Seam B）',
     await designer.getByTestId('designer-save').click();
     await expect(designWin.getByTestId('form-table')).toBeVisible();
 
-    const forms = await apiGetList<{ id: number; name: string; fields: SavedSubformField[] }>(request, token, '/api/forms');
+    const forms = await apiGetList<{ id: number; name: string; fields: SavedSubformField[] }>(
+      request,
+      token,
+      '/api/forms',
+    );
     const savedForm = forms.find((form) => form.name === '子表单测试单');
     expect(savedForm).toBeTruthy();
     const itemsField = savedForm!.fields.find((field) => field.name === 'items')!;
@@ -700,11 +694,9 @@ test.describe('表单设计增强（#32）：子表单业务组件（Seam B）',
     await runtimeWin.getByTestId('runtime-submit').click();
     await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');
     const recordId = Number(/(\d+)/.exec(await runtimeWin.getByTestId('runtime-record-id').innerText())![1]);
-    const record = (await apiGet(
-      request,
-      token,
-      `/api/forms/${savedForm!.id}/records/${recordId}`,
-    )) as RecordBody & { items?: unknown };
+    const record = (await apiGet(request, token, `/api/forms/${savedForm!.id}/records/${recordId}`)) as RecordBody & {
+      items?: unknown;
+    };
     expect(record.title).toBe('采购单甲');
     expect(record.items).toEqual([
       { item_name: '铅笔', qty: 10, kind: 'a' },
@@ -845,11 +837,55 @@ test.describe('表单设计增强（#32）：表单按钮配置（Seam B）', ()
     await saveButton.click();
     await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');
     const recordId = Number(/(\d+)/.exec(await runtimeWin.getByTestId('runtime-record-id').innerText())![1]);
-    const record = (await apiGet(
-      request,
-      token,
-      `/api/forms/${savedForm!.id}/records/${recordId}`,
-    )) as RecordBody;
+    const record = (await apiGet(request, token, `/api/forms/${savedForm!.id}/records/${recordId}`)) as RecordBody;
     expect(record.title).toBe('自定义按钮已执行');
+  });
+});
+
+test.describe('表单设计增强（#32）：进入设计器自动最大化（Seam B）', () => {
+  test('从表单设计列表新建/编辑进入设计器时窗口自动最大化，返回根标签后保持最大化且不误切换还原', async ({
+    page,
+    request,
+  }) => {
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '自动最大化测试单',
+      tableName: 'e2e_enh_maximize',
+      fields: [{ name: 'title', label: '标题', type: 'input' }],
+    })) as { id: number; name: string };
+    expect(form.id).toBeGreaterThan(0);
+
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const designWin = windowFor(page, 'form-design');
+    await expect(designWin).toBeVisible();
+    await expect(designWin).toHaveAttribute('data-maximized', 'false');
+
+    // 新建：窗口自动最大化，子标签进入设计器，根标签行为保持
+    await designWin.getByTestId('form-create-btn').click();
+    const designer = designWin.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+    await expect(designWin).toHaveAttribute('data-maximized', 'true');
+    await expect(designWin.getByTestId('window-tab')).toHaveCount(1);
+    await expect(designWin.getByTestId('window-tab')).toHaveAttribute('data-tab-kind', 'form-designer');
+    await expect(designWin.getByTestId('window-tab-root')).toHaveAttribute('data-active', 'false');
+
+    // 返回列表（根标签激活）：窗口仍保持最大化
+    await designer.getByTestId('designer-back').click();
+    await expect(designWin.getByTestId('form-table')).toBeVisible();
+    await expect(designWin.getByTestId('window-tab')).toHaveCount(0);
+    await expect(designWin.getByTestId('window-tab-root')).toHaveAttribute('data-active', 'true');
+    await expect(designWin).toHaveAttribute('data-maximized', 'true');
+
+    // 编辑：已最大化窗口再次进入设计器保持最大化（不切换回还原）
+    const formRow = designWin
+      .getByTestId('form-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '自动最大化测试单' });
+    await expect(formRow).toHaveCount(1);
+    await formRow.getByTestId('form-edit-btn').click();
+    await expect(designWin.getByTestId('form-designer')).toBeVisible();
+    await expect(designWin).toHaveAttribute('data-maximized', 'true');
+    await expect(designWin.getByTestId('designer-form-name')).toHaveValue('自动最大化测试单');
   });
 });

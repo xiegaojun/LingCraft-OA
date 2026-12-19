@@ -113,7 +113,13 @@ describe('子表单业务组件（Seam A，ADR-0008 单列 JSON 数组）', () =
       name: '子表单测试单',
       fields: [
         { name: 'title', label: '标题', type: 'input' },
-        { name: 'items', label: '采购明细', type: 'subform', subFields: SUB_FIELDS, defaultValue: [{ item_name: '忽略' }] },
+        {
+          name: 'items',
+          label: '采购明细',
+          type: 'subform',
+          subFields: SUB_FIELDS,
+          defaultValue: [{ item_name: '忽略' }],
+        },
       ],
     });
     const itemsField = form.fields.find((field) => field.name === 'items')!;
@@ -146,7 +152,10 @@ describe('子表单业务组件（Seam A，ADR-0008 单列 JSON 数组）', () =
     const badPayloads: Array<[Record<string, unknown>, string]> = [
       [{ type: 'subform' }, '至少需要一个子字段'],
       [
-        { type: 'subform', subFields: [{ name: 'nested_field', label: '嵌套', type: 'subform', subFields: SUB_FIELDS }] },
+        {
+          type: 'subform',
+          subFields: [{ name: 'nested_field', label: '嵌套', type: 'subform', subFields: SUB_FIELDS }],
+        },
         '不支持的类型',
       ],
       [
@@ -166,7 +175,10 @@ describe('子表单业务组件（Seam A，ADR-0008 单列 JSON 数组）', () =
     for (const [fieldExtra, expectedText] of badPayloads) {
       const res = await createForm({
         name: '非法子表单',
-        fields: [{ name: 'title', label: '标题', type: 'input' }, { name: 'items', label: '明细', ...fieldExtra }],
+        fields: [
+          { name: 'title', label: '标题', type: 'input' },
+          { name: 'items', label: '明细', ...fieldExtra },
+        ],
       });
       expect(res.status, JSON.stringify(res.body)).toBe(400);
       expect(String(res.body.message)).toContain(expectedText);
@@ -241,9 +253,9 @@ describe('子表单业务组件（Seam A，ADR-0008 单列 JSON 数组）', () =
     });
     expect(updated.status, JSON.stringify(updated.body)).toBe(200);
     expect(updated.body.data.items).toEqual([{ item_name: '钢笔', qty: 1, kind: null }]);
-    const draftRow = await withAuth(
-      app.httpRequest().put(`/api/forms/${form.id}/records/${record.id}?draft=1`),
-    ).send({ items: [{ item_name: '', qty: 3 }] });
+    const draftRow = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${record.id}?draft=1`)).send({
+      items: [{ item_name: '', qty: 3 }],
+    });
     expect(draftRow.status, JSON.stringify(draftRow.body)).toBe(200);
     expect(draftRow.body.data.items).toEqual([{ item_name: null, qty: 3, kind: null }]);
     const strictRow = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${record.id}`)).send({
