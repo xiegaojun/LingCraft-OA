@@ -19,6 +19,8 @@ import type {
 } from '@/types/api';
 import { resolveButtonDisplay } from './form-buttons';
 import ApprovalRecordPanel from './ApprovalRecordPanel.vue';
+import RuntimeDataSelect from './RuntimeDataSelect.vue';
+import RuntimeDataTable from './RuntimeDataTable.vue';
 import RuntimeSubform from './RuntimeSubform.vue';
 import TdtMapPicker from './TdtMapPicker.vue';
 import { cityCodeName, cityOptions } from './china-area';
@@ -63,6 +65,10 @@ const props = defineProps<{
   fieldDisabled?: (name: string) => boolean;
   /** 用户脚本执行器（辅助按钮点击事件复用表单运行时执行器） */
   scriptRunner?: (script: string, label: string) => Promise<boolean> | void;
+  /** 分步表单：校验当前步骤字段（由表单运行时调用 el-form 校验） */
+  validateHandler?: () => Promise<boolean>;
+  /** 分步表单：最后一步「提交」（由表单运行时执行保存/提交） */
+  stepSubmitHandler?: () => Promise<void> | void;
 }>();
 
 const auth = useAuthStore();
@@ -84,6 +90,8 @@ const childProps = computed(() => ({
   fieldVisible: props.fieldVisible,
   fieldDisabled: props.fieldDisabled,
   scriptRunner: props.scriptRunner,
+  validateHandler: props.validateHandler,
+  stepSubmitHandler: props.stepSubmitHandler,
 }));
 
 function fieldIsVisible(name: string): boolean {
@@ -459,6 +467,63 @@ function tdtPoint(fieldName: string): TdtPoint | null {
 function updateTdtPoint(name: string, value: TdtPoint | null): void {
   setFieldValue(name, value);
   props.fieldChangeHandler?.(name, value);
+}
+
+function updateDataSelect(name: string, value: string | string[] | null): void {
+  const field = props.fields[name];
+  if (value === null) {
+    setFieldValue(name, field?.multiple ? [] : undefined);
+  } else {
+    setFieldValue(name, value);
+  }
+  props.fieldChangeHandler?.(name, value);
+}
+
+function tableSelected(name: string): Array<string | number> {
+  const value = props.values[name];
+  return Array.isArray(value) ? (value as Array<string | number>) : [];
+}
+
+function updateTableSelection(name: string, value: Array<string | number>): void {
+  setFieldValue(name, value);
+  props.fieldChangeHandler?.(name, value);
+}
+
+// ---------- 分步表单（steps）/ 弹层（dialog / drawer） ----------
+
+const stepIndex = ref(0);
+const stepValidating = ref(false);
+
+async function goNextStep(node: FormLayoutNode): Promise<void> {
+  if (node.type !== 'steps' || stepValidating.value) return;
+  if (stepIndex.value >= node.steps.length - 1) return;
+  stepValidating.value = true;
+  try {
+    const valid = props.validateHandler ? await props.validateHandler() : true;
+    if (valid && stepIndex.value < node.steps.length - 1) {
+      stepIndex.value += 1;
+    }
+  } finally {
+    stepValidating.value = false;
+  }
+}
+
+function goPrevStep(): void {
+  if (stepIndex.value > 0) {
+    stepIndex.value -= 1;
+  }
+}
+
+function submitSteps(): void {
+  void props.stepSubmitHandler?.();
+}
+
+const dialogVisible = ref(false);
+const drawerVisible = ref(false);
+
+function activeStepChildren(node: FormLayoutNode): FormLayoutNode[] {
+  if (node.type !== 'steps') return [];
+  return node.steps[stepIndex.value]?.children ?? [];
 }
 
 /** 展示值节点（fcValue）：只读展示目标字段当前值（选项显示文本、省市区显示名称、数组以「、」连接） */
@@ -938,6 +1003,27 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :placeholder="placeholderOf(fields[node.name], '新增时自动生成编号')"
         :data-testid="`runtime-field-${node.name}`"
       />
+      <RuntimeDataSelect
+        v-else-if="fields[node.name].type === 'dataSelect'"
+        :field="fields[node.name]"
+        :model-value="values[node.name] as string | string[] | undefined"
+        :disabled="fieldIsDisabled(node.name)"
+        :testid="`runtime-field-${node.name}`"
+        @update:model-value="(value: string | string[] | null) => updateDataSelect(nodeFieldName(node), value)"
+      />
+      <div
+        v-else-if="fields[node.name].type === 'dataTable'"
+        class="runtime-control-wrap"
+        :data-testid="`runtime-field-${node.name}`"
+      >
+        <RuntimeDataTable
+          :field="fields[node.name]"
+          :model-value="tableSelected(node.name)"
+          :disabled="fieldIsDisabled(node.name)"
+          :testid="`runtime-table-${node.name}`"
+          @update:model-value="(value: Array<string | number>) => updateTableSelection(nodeFieldName(node), value)"
+        />
+      </div>
       <div
         v-else-if="fields[node.name].type === 'city'"
         class="runtime-control-wrap"
@@ -1231,23 +1317,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 
   <el-row v-else-if="node.type === 'grid'" :gutter="16" class="runtime-grid" data-testid="runtime-grid">
     <el-col v-for="(cell, cellIndex) in node.cells" :key="cellIndex" :span="Math.max(1, Math.floor(24 / node.cols))">
-      <RuntimeLayoutNode
-        v-for="(child, index) in cell"
-        :key="index"
-        :node="child"
-        :fields="fields"
-        :values="values"
-        :options="options"
-        :displays="displays"
-        :buttons="buttons"
-        :button-menu-id="buttonMenuId"
-        :button-click-handler="buttonClickHandler"
-        :field-change-handler="fieldChangeHandler"
-        :field-click-handler="fieldClickHandler"
-        :form-id="formId"
-        :record-id="recordId"
-        :flow-instance-id="flowInstanceId"
-      />
+      <RuntimeLayoutNode v-for="(child, index) in cell" :key="index" :node="child" v-bind="childProps" />
     </el-col>
   </el-row>
 
@@ -1296,6 +1366,78 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
   <div v-else-if="node.type === 'value'" class="runtime-value-node" data-testid="runtime-value">
     <span class="runtime-value-label">{{ node.label || '展示值' }}</span>
     <span class="runtime-value-content" data-testid="runtime-value-content">{{ formatValueNode(node) }}</span>
+  </div>
+
+  <div v-else-if="node.type === 'steps'" class="runtime-steps" data-testid="runtime-steps">
+    <el-steps :active="stepIndex" finish-status="success" align-center class="runtime-steps-header">
+      <el-step v-for="(step, index) in node.steps" :key="index" :title="step.title" />
+    </el-steps>
+    <div class="runtime-steps-body" :data-testid="`runtime-step-body-${stepIndex}`">
+      <RuntimeLayoutNode
+        v-for="(child, index) in activeStepChildren(node)"
+        :key="`${stepIndex}-${index}`"
+        :node="child"
+        v-bind="childProps"
+      />
+    </div>
+    <div class="runtime-steps-actions">
+      <el-button v-if="stepIndex > 0" data-testid="runtime-step-prev" @click="goPrevStep">上一步</el-button>
+      <el-button
+        v-if="stepIndex < node.steps.length - 1"
+        type="primary"
+        :loading="stepValidating"
+        data-testid="runtime-step-next"
+        @click="goNextStep(node)"
+      >
+        下一步
+      </el-button>
+      <el-button
+        v-else-if="stepSubmitHandler"
+        type="primary"
+        data-testid="runtime-step-submit"
+        @click="submitSteps"
+      >
+        提交
+      </el-button>
+    </div>
+  </div>
+
+  <div v-else-if="node.type === 'dialog'" class="runtime-dialog-node" data-testid="runtime-dialog-node">
+    <el-button type="primary" plain data-testid="runtime-dialog-open" @click="dialogVisible = true">
+      打开{{ node.title || '弹窗' }}
+    </el-button>
+    <el-dialog
+      v-model="dialogVisible"
+      :title="node.title || '弹窗'"
+      width="680px"
+      append-to-body
+      class="runtime-popup-dialog"
+    >
+      <div class="runtime-popup-body" data-testid="runtime-dialog-body">
+        <RuntimeLayoutNode
+          v-for="(child, index) in node.children"
+          :key="index"
+          :node="child"
+          v-bind="childProps"
+        />
+      </div>
+    </el-dialog>
+  </div>
+
+  <div v-else-if="node.type === 'drawer'" class="runtime-drawer-node" data-testid="runtime-drawer-node">
+    <el-button type="primary" plain data-testid="runtime-drawer-open" @click="drawerVisible = true">
+      打开{{ node.title || '抽屉' }}
+    </el-button>
+    <el-drawer v-model="drawerVisible" :title="node.title || '抽屉'" size="480px" append-to-body>
+      <div class="runtime-popup-body" data-testid="runtime-drawer-body">
+        <RuntimeLayoutNode
+          v-for="(child, index) in node.children"
+          :key="index"
+          :node="child"
+          v-bind="childProps"
+        />
+      </div>
+    </el-drawer>
   </div>
 
   <!-- eslint-disable-next-line vue/no-v-html -->
@@ -1349,23 +1491,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 
   <el-tabs v-else-if="node.type === 'tabs'" class="runtime-tabs" data-testid="runtime-tabs">
     <el-tab-pane v-for="(tab, tabIndex) in node.tabs" :key="tabIndex" :label="tab.label">
-      <RuntimeLayoutNode
-        v-for="(child, index) in tab.children"
-        :key="index"
-        :node="child"
-        :fields="fields"
-        :values="values"
-        :options="options"
-        :displays="displays"
-        :buttons="buttons"
-        :button-menu-id="buttonMenuId"
-        :button-click-handler="buttonClickHandler"
-        :field-change-handler="fieldChangeHandler"
-        :field-click-handler="fieldClickHandler"
-        :form-id="formId"
-        :record-id="recordId"
-        :flow-instance-id="flowInstanceId"
-      />
+      <RuntimeLayoutNode v-for="(child, index) in tab.children" :key="index" :node="child" v-bind="childProps" />
     </el-tab-pane>
   </el-tabs>
 
@@ -1588,5 +1714,52 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 
 .is-linkage-disabled {
   opacity: 0.75;
+}
+
+.runtime-value-node {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--lc-text);
+}
+
+.runtime-value-label {
+  color: var(--lc-text-muted);
+}
+
+.runtime-value-content {
+  font-weight: 500;
+}
+
+.runtime-steps {
+  width: 100%;
+  margin-bottom: 14px;
+}
+
+.runtime-steps-header {
+  margin-bottom: 14px;
+}
+
+.runtime-steps-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.runtime-steps-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.runtime-dialog-node,
+.runtime-drawer-node {
+  margin-bottom: 12px;
+}
+
+.runtime-popup-body {
+  display: flex;
+  flex-direction: column;
 }
 </style>

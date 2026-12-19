@@ -129,6 +129,10 @@ function toDbParam(field: FormField, value: FieldDefaultValue): unknown {
     case 'userPicker':
     case 'deptPicker':
       return field.multiple ? JSON.stringify(value) : value;
+    case 'dataSelect':
+      return field.multiple ? JSON.stringify(value) : value;
+    case 'dataTable':
+      return JSON.stringify(value);
     case 'rolePicker':
       return JSON.stringify(value);
     case 'subform':
@@ -225,6 +229,31 @@ function convertRowValue(field: FormField, value: unknown): unknown {
         }
       }
       return raw ?? null;
+    }
+    case 'dataTable': {
+      let raw: unknown = value;
+      if (typeof raw === 'string') {
+        try {
+          raw = JSON.parse(raw) as unknown;
+        } catch {
+          return [];
+        }
+      }
+      return Array.isArray(raw) ? raw : [];
+    }
+    case 'dataSelect': {
+      if (!field.multiple) {
+        return String(value);
+      }
+      let raw: unknown = value;
+      if (typeof raw === 'string') {
+        try {
+          raw = JSON.parse(raw) as unknown;
+        } catch {
+          return [];
+        }
+      }
+      return Array.isArray(raw) ? raw.map((item) => String(item)) : [];
     }
     case 'subform': {
       let raw: unknown = value;

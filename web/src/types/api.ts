@@ -307,7 +307,9 @@ export type FormFieldType =
   | 'segmented'
   | 'autoId'
   | 'city'
-  | 'tdtMap';
+  | 'tdtMap'
+  | 'dataTable'
+  | 'dataSelect';
 
 /** 业务组件字段类型（用户选择、部门选择、弹窗选择器、关联表单、流水号）；隐藏域/子表单不在此列 */
 export const BUSINESS_FIELD_TYPES: FormFieldType[] = [
@@ -329,7 +331,41 @@ export interface FieldOption {
   value: string;
 }
 
-export type FieldDefaultValue = string | number | boolean | string[] | number[] | Array<Record<string, unknown>> | null;
+/** 数据表格列配置（dataTable / fcVxeDataTable 共用，自定 schema） */
+export interface FormTableColumn {
+  field: string;
+  label: string;
+  width: number | null;
+  sortable: boolean;
+}
+
+export type FormTableScalar = string | number | boolean | null;
+
+/** 数据表格数据行（标量单元格；树表模式下 children 为子行数组） */
+export type FormTableRow = { [key: string]: FormTableScalar | FormTableRow[] };
+
+/** 数据表格配置（自定 schema：列、静态数据/接口地址、分页、选择、行键、树表） */
+export interface FormTableConfig {
+  columns: FormTableColumn[];
+  rows: FormTableRow[];
+  fetchUrl: string;
+  /** 每页条数（0 表示不分页） */
+  pageSize: number;
+  selectable: 'none' | 'single' | 'multi';
+  rowKey: string;
+  tree: boolean;
+}
+
+export type FieldDefaultValue =
+  | string
+  | number
+  | boolean
+  | string[]
+  | number[]
+  | Array<string | number>
+  | Record<string, string | number | boolean>
+  | Array<Record<string, unknown>>
+  | null;
 
 /** 子表单子字段元数据（标签/列名/类型/必填/选项子集；不含子表单本身，不可嵌套） */
 export interface SubFormField {
@@ -393,6 +429,8 @@ export interface FormField {
   };
   /** 计算字段公式（安全表达式，不执行任意 JS） */
   computed?: string;
+  /** 数据表格配置（仅 dataTable / vxeTable 字段携带） */
+  tableConfig?: FormTableConfig;
 }
 
 /** 按钮节点本地样式（映射 Element Plus 按钮类型） */
@@ -439,6 +477,9 @@ export type FormLayoutNode =
   | { type: 'tabs'; tabs: Array<{ label: string; children: FormLayoutNode[] }> }
   | { type: 'collapse'; items: Array<{ title: string; children: FormLayoutNode[] }> }
   | { type: 'table'; cols: number; cells: FormLayoutNode[] }
+  | { type: 'steps'; steps: Array<{ title: string; children: FormLayoutNode[] }> }
+  | { type: 'dialog'; title: string; children: FormLayoutNode[] }
+  | { type: 'drawer'; title: string; children: FormLayoutNode[] }
   | { type: 'value'; label: string; target: string }
   | { type: 'space'; size: number }
   | { type: 'text'; content: string }

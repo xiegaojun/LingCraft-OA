@@ -340,6 +340,8 @@ const CHANGE_TRIGGER_TYPES = new Set([
   'select',
   'multiSelect',
   'segmented',
+  'dataSelect',
+  'dataTable',
   'rate',
   'slider',
   'colorPicker',
@@ -532,6 +534,12 @@ function defaultToInputValue(field: FormField): unknown {
   if (field.type === 'city' || field.type === 'tdtMap') {
     return undefined;
   }
+  if (field.type === 'dataTable') {
+    return [];
+  }
+  if (field.type === 'dataSelect') {
+    return field.multiple ? [] : undefined;
+  }
   if (field.type === 'autoId') {
     // fcId 编号生成：新增记录时自动生成唯一编号（前缀可选）；编辑记录回显时由记录值覆盖
     const prefix = field.serialPrefix ? `${field.serialPrefix}-` : '';
@@ -593,6 +601,16 @@ function fillFromRecord(record: Record<string, unknown>): void {
     } else if (field.type === 'tdtMap') {
       values[field.name] =
         raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : undefined;
+    } else if (field.type === 'dataSelect') {
+      if (field.multiple) {
+        values[field.name] = Array.isArray(raw) ? raw.map((item) => String(item)) : [];
+      } else {
+        values[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
+      }
+    } else if (field.type === 'dataTable') {
+      values[field.name] = Array.isArray(raw)
+        ? raw.filter((item): item is string | number => typeof item === 'string' || typeof item === 'number')
+        : [];
     } else if (field.type === 'subform') {
       values[field.name] = Array.isArray(raw)
         ? raw.map((row) =>
@@ -746,6 +764,14 @@ function buildPayload(): Record<string, unknown> {
       payload[field.name] = Array.isArray(raw) ? [...raw] : [];
     } else if (field.type === 'tdtMap') {
       payload[field.name] = raw && typeof raw === 'object' ? { ...(raw as Record<string, unknown>) } : null;
+    } else if (field.type === 'dataSelect') {
+      if (field.multiple) {
+        payload[field.name] = Array.isArray(raw) ? [...raw] : [];
+      } else {
+        payload[field.name] = typeof raw === 'string' && raw !== '' ? raw : null;
+      }
+    } else if (field.type === 'dataTable') {
+      payload[field.name] = Array.isArray(raw) ? [...raw] : [];
     } else if (field.type === 'switch') {
       payload[field.name] = Boolean(raw);
     } else if (field.type === 'number' || field.type === 'rate' || field.type === 'slider') {
@@ -809,6 +835,13 @@ async function handleSubmit(
   } finally {
     saving.value = false;
   }
+}
+
+/** 分步表单（stepForm）：下一步前校验当前步骤已挂载字段（el-form 仅校验已注册的当前步骤字段） */
+async function validateStepFields(): Promise<boolean> {
+  if (!formRef.value) return true;
+  const valid = await formRef.value.validate().catch(() => false);
+  return valid === true;
 }
 
 /** 保存草稿：跳过前端必填校验，后端按 draft 保存（flow_status 保持 none） */
@@ -1138,6 +1171,8 @@ async function handleSubmitApproval(): Promise<void> {
           :field-visible="isFieldVisible"
           :field-disabled="isFieldDisabled"
           :script-runner="runScript"
+          :validate-handler="validateStepFields"
+          :step-submit-handler="isReadOnly ? undefined : handleSubmitWithApproval"
         />
         <div class="runtime-actions">
           <template v-if="!isReadOnly">

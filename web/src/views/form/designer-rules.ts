@@ -569,6 +569,157 @@ const valueDragRule = {
   },
 };
 
+/** 自定义拖拽规则：Pro 复刻-步骤容器（仅放置在分步表单内，每个步骤可容纳任意字段） */
+function stepRule(title: string) {
+  return {
+    type: 'elCard',
+    _fc_drag_tag: 'lcStep',
+    title,
+    props: { lcLayout: 'step', title, header: title, shadow: 'never' },
+    style: { width: '100%' },
+    children: [],
+  };
+}
+
+const stepDragRule = {
+  menu: 'advanced',
+  icon: 'icon-card',
+  label: '步骤',
+  name: 'lcStep',
+  drag: true,
+  inside: true,
+  mask: false,
+  rule() {
+    return stepRule('步骤');
+  },
+  props() {
+    return [{ type: 'input', field: 'title', title: '步骤标题' }];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-分步表单（stepForm，自带 steps 步骤容器；运行时上一步/下一步/提交与分步校验） */
+const stepFormDragRule = {
+  menu: 'advanced',
+  icon: 'icon-tab',
+  label: '分步表单',
+  name: 'lcStepForm',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '分步表单',
+      props: { lcLayout: 'steps', header: '分步表单', shadow: 'never' },
+      style: { width: '100%' },
+      children: [stepRule('步骤1'), stepRule('步骤2')],
+    };
+  },
+  props() {
+    return [];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-数据表格（dataTable，Element Plus 表格：列/数据/接口/分页/选择/排序） */
+const dataTableDragRule = {
+  menu: 'data',
+  icon: 'icon-table',
+  label: '数据表格',
+  name: 'lcDataTable',
+  input: true,
+  rule() {
+    return {
+      type: 'input',
+      field: nextFieldName('table'),
+      title: '数据表格',
+      info: '',
+      $required: false,
+      props: {
+        lcBizType: 'dataTable',
+        disabled: true,
+        placeholder: '数据表格',
+        tableColumns: '[{"field":"id","label":"编号"},{"field":"name","label":"名称"}]',
+        tableRows: '[]',
+        fetchUrl: '',
+        pageSize: 10,
+        selectable: 'multi',
+        rowKey: 'id',
+        tree: false,
+      },
+    };
+  },
+  props() {
+    return [
+      {
+        type: 'input',
+        field: 'tableColumns',
+        title: '列配置 JSON',
+        props: {
+          type: 'textarea',
+          rows: 3,
+          placeholder: '[{"field":"id","label":"编号","width":80,"sortable":true}]',
+        },
+      },
+      {
+        type: 'input',
+        field: 'tableRows',
+        title: '静态数据 JSON',
+        props: { type: 'textarea', rows: 3, placeholder: '[{"id":1,"name":"示例"}]' },
+      },
+      {
+        type: 'input',
+        field: 'fetchUrl',
+        title: '接口地址',
+        props: { placeholder: '选填，GET 接口（以 / 或 http(s):// 开头）' },
+      },
+      {
+        type: 'inputNumber',
+        field: 'pageSize',
+        title: '每页条数',
+        value: 10,
+        props: { min: 0, max: 200, step: 1 },
+      },
+      {
+        type: 'select',
+        field: 'selectable',
+        title: '选择模式',
+        value: 'multi',
+        options: [
+          { label: '无', value: 'none' },
+          { label: '单选', value: 'single' },
+          { label: '多选', value: 'multi' },
+        ],
+      },
+      { type: 'input', field: 'rowKey', title: '行键字段', value: 'id' },
+      { type: 'switch', field: 'tree', title: '树表', value: false },
+    ];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-弹窗选择（fcDataSelect，弹窗列表 + 搜索 + 多选，值为选项值/选项值数组） */
+const dataSelectDragRule = {
+  menu: 'data',
+  icon: 'icon-select',
+  label: '弹窗选择',
+  name: 'lcDataSelect',
+  input: true,
+  event: ['change'],
+  rule() {
+    return {
+      type: 'select',
+      field: nextFieldName('dselect'),
+      title: '弹窗选择',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'dataSelect', multiple: false },
+      options: defaultOptions(),
+    };
+  },
+  props(_rule: unknown, { t }: { t: (name: string) => string }) {
+    return [designerStatic.makeOptionsRule(t, 'options'), { type: 'switch', field: 'multiple', title: '多选', value: false }];
+  },
+};
+
 designerStatic.addDragRule([
   dateTimeDragRule,
   multiSelectDragRule,
@@ -591,6 +742,10 @@ designerStatic.addDragRule([
   tdtMapDragRule,
   idDragRule,
   valueDragRule,
+  stepFormDragRule,
+  stepDragRule,
+  dataTableDragRule,
+  dataSelectDragRule,
 ]);
 
 export interface DesignerMenuItem {
@@ -677,6 +832,15 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcTdtMap', label: '天地图选点', icon: 'icon-cascader' },
       { name: 'lcId', label: '编号生成', icon: 'icon-input' },
       { name: 'lcValue', label: '展示值', icon: 'icon-text' },
+      { name: 'lcStepForm', label: '分步表单', icon: 'icon-tab' },
+    ],
+  },
+  {
+    name: 'data',
+    title: '数据/表格',
+    list: [
+      { name: 'lcDataTable', label: '数据表格', icon: 'icon-table' },
+      { name: 'lcDataSelect', label: '弹窗选择', icon: 'icon-select' },
     ],
   },
   {
@@ -712,6 +876,7 @@ export const DESIGNER_LOCALE: Record<string, unknown> = {
     layout: '组合组件',
     business: '业务组件',
     advanced: '高级表单',
+    data: '数据/表格',
     aide: '辅助组件',
   },
   com: {
@@ -809,6 +974,12 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   },
   lcId: (rule) => {
     rule.field = nextFieldName('autoid');
+  },
+  lcDataTable: (rule) => {
+    rule.field = nextFieldName('table');
+  },
+  lcDataSelect: (rule) => {
+    rule.field = nextFieldName('dselect');
   },
   // 开源补齐组件：内置拖拽规则默认列名是随机串，替换为合法的 [a-z][a-z0-9_]* 列名
   password: (rule) => {

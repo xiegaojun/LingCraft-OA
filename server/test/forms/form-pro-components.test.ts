@@ -210,6 +210,134 @@ describe('Pro 复刻（二A）：高级字段与布局节点（Seam A）', () =>
     }
   });
 
+  test('dataTable 与 fcDataSelect：表格配置规范化、选中键数组与弹窗选择值存储校验', async () => {
+    const form = await createFormOk({
+      name: '表格与弹窗选择单',
+      fields: [
+        {
+          name: 'products',
+          label: '产品清单',
+          type: 'dataTable',
+          tableConfig: {
+            columns: [
+              { field: 'id', label: '编号', width: 80 },
+              { field: 'name', label: '名称', sortable: true },
+              { field: 'price', label: '单价' },
+            ],
+            rows: [
+              { id: 'p1', name: '铅笔', price: 1.5 },
+              { id: 'p2', name: '橡皮', price: 2, children: [{ id: 'p2-1', name: '小号橡皮' }] },
+              { id: 3, name: '钢笔', price: null, extra: '忽略' },
+            ],
+            pageSize: 2,
+            selectable: 'multi',
+            rowKey: 'id',
+            tree: true,
+          },
+        },
+        {
+          name: 'customer',
+          label: '客户',
+          type: 'dataSelect',
+          multiple: true,
+          options: [
+            { label: '甲公司', value: 'c1' },
+            { label: '乙公司', value: 'c2' },
+          ],
+        },
+        {
+          name: 'owner',
+          label: '负责人',
+          type: 'dataSelect',
+          options: [
+            { label: '张三', value: 'u1' },
+            { label: '李四', value: 'u2' },
+          ],
+        },
+      ],
+    });
+    const tableField = form.fields.find((field) => field.name === 'products')!;
+    const tableConfig = tableField.tableConfig as Record<string, unknown>;
+    expect(tableConfig).toMatchObject({
+      pageSize: 2,
+      selectable: 'multi',
+      rowKey: 'id',
+      tree: true,
+      fetchUrl: '',
+    });
+    expect(tableConfig.columns).toEqual([
+      { field: 'id', label: '编号', width: 80, sortable: false },
+      { field: 'name', label: '名称', width: null, sortable: true },
+      { field: 'price', label: '单价', width: null, sortable: false },
+    ]);
+    expect(tableConfig.rows).toEqual([
+      { id: 'p1', name: '铅笔', price: 1.5 },
+      { id: 'p2', name: '橡皮', price: 2, children: [{ id: 'p2-1', name: '小号橡皮' }] },
+      { id: 3, name: '钢笔', price: null },
+    ]);
+    const customer = form.fields.find((field) => field.name === 'customer')!;
+    expect(customer).toMatchObject({ type: 'dataSelect', multiple: true });
+    expect(customer.options).toEqual([
+      { label: '甲公司', value: 'c1' },
+      { label: '乙公司', value: 'c2' },
+    ]);
+    expect(form.fields.find((field) => field.name === 'owner')).toMatchObject({ type: 'dataSelect', multiple: false });
+
+    const created = await createRecord(form.id, { products: ['p1', 3], customer: ['c1', 'c2'], owner: 'u2' });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const saved = created.body.data as RecordBody;
+    expect(saved).toMatchObject({ products: ['p1', 3], customer: ['c1', 'c2'], owner: 'u2' });
+    const fetched = await getRecord(form.id, saved.id);
+    expect(fetched).toMatchObject({ products: ['p1', 3], customer: ['c1', 'c2'], owner: 'u2' });
+
+    const badCases: Array<[string, Record<string, unknown>, string]> = [
+      ['dataTable-not-array', { products: 'p1', owner: 'u1' }, '必须是数组'],
+      ['dataTable-item', { products: [{ id: 'p1' }], owner: 'u1' }, '选中键'],
+      ['dataSelect-value', { owner: 'u9' }, '不在可选项中'],
+      ['dataSelect-multi', { customer: ['c1', 'c9'], owner: 'u1' }, '不在可选项中'],
+      ['dataSelect-not-array', { customer: 'c1', owner: 'u1' }, '必须是数组'],
+    ];
+    for (const [label, payload, message] of badCases) {
+      const res = await createRecord(form.id, payload);
+      expect(res.status, `${label}: ${JSON.stringify(res.body)}`).toBe(400);
+      expect(String(res.body.message), label).toContain(message);
+    }
+  });
+
+  test('dataTable 配置非法：缺列/重复列/行值非标量/接口地址非法返回 400', async () => {
+    const invalidConfigs: Array<[string, Record<string, unknown>, string]> = [
+      ['no-columns', { columns: [] }, '至少需要配置一列'],
+      [
+        'dup-columns',
+        { columns: [{ field: 'id', label: '编号' }, { field: 'id', label: '重复' }] },
+        '重复',
+      ],
+      [
+        'bad-row',
+        { columns: [{ field: 'id', label: '编号' }], rows: [{ id: { nested: true } }] },
+        '标量',
+      ],
+      [
+        'bad-fetch',
+        { columns: [{ field: 'id', label: '编号' }], fetchUrl: 'ftp://example.com/data' },
+        '接口地址',
+      ],
+      [
+        'bad-pageSize',
+        { columns: [{ field: 'id', label: '编号' }], pageSize: 999 },
+        '每页条数',
+      ],
+    ];
+    for (const [label, tableConfig, message] of invalidConfigs) {
+      const res = await createForm({
+        name: `非法表格-${label}`,
+        fields: [{ name: 'grid', label: '表格', type: 'dataTable', tableConfig }],
+      });
+      expect(res.status, `${label}: ${JSON.stringify(res.body)}`).toBe(400);
+      expect(String(res.body.message), label).toContain(message);
+    }
+  });
+
   test('高级字段配置非法与布局节点校验：选项缺失/展示节点引用不存在字段/分步与弹层节点结构', async () => {
     const baseFields = [{ name: 'title', label: '标题', type: 'input' }];
     const invalidPayloads: Array<[string, Record<string, unknown>, string]> = [

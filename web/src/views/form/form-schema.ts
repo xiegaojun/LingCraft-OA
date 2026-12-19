@@ -69,6 +69,8 @@ export const FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
   autoId: '编号生成',
   city: '省市区选择',
   tdtMap: '地图选点',
+  dataTable: '数据表格',
+  dataSelect: '弹窗选择',
 };
 
 /** 子表单子字段可选类型（不可嵌套子表单：选项不含 subform） */
@@ -135,6 +137,7 @@ export const OPTION_FIELD_TYPES: FormFieldType[] = [
   'select',
   'multiSelect',
   'segmented',
+  'dataSelect',
   'cascader',
   'transfer',
   'tree',
@@ -182,10 +185,12 @@ const BUSINESS_TAG_TYPES: Record<string, FormFieldType> = {
   lcId: 'autoId',
   lcCity: 'city',
   lcTdtMap: 'tdtMap',
+  lcDataTable: 'dataTable',
+  lcDataSelect: 'dataSelect',
 };
 
 /** Pro 复刻字段类型标记（以 props.lcBizType 识别；不含布局/弹层节点） */
-const PRO_FIELD_MARKERS = ['mention', 'segmented', 'autoId', 'city', 'tdtMap'];
+const PRO_FIELD_MARKERS = ['mention', 'segmented', 'autoId', 'city', 'tdtMap', 'dataTable', 'dataSelect'];
 
 /** 以 lcBizType 标记识别为字段组件的类型（业务组件 + 隐藏域 + 子表单 + Pro 复刻字段） */
 const BUSINESS_MARKER_TYPES = new Set<string>([...BUSINESS_FIELD_TYPES, 'hidden', 'subform', ...PRO_FIELD_MARKERS]);
@@ -505,6 +510,10 @@ function ruleToField(
       throw new Error(`字段「${label}」的编号前缀不能超过 ${SERIAL_PREFIX_MAX_LENGTH} 个字符`);
     }
     field.serialPrefix = prefix;
+  } else if (type === 'dataSelect') {
+    field.multiple = props.multiple === true;
+  } else if (type === 'dataTable') {
+    field.tableConfig = tableConfigFromRuleProps(props, label);
   }
 
   // 业务组件的值由后端校验/生成，不支持默认值；子表单无默认值（子字段在右侧配置）
@@ -512,6 +521,78 @@ function ruleToField(
     field.defaultValue = normalizeRuleDefaultValue(rule, field);
   }
   return field;
+}
+
+/** 解析设计器规则 props 中的 JSON 文本配置（空值取 fallback；非法 JSON 抛出可读错误） */
+function parseRuleJsonProp(value: unknown, subject: string, fallback: unknown): unknown {
+  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
+    return fallback;
+  }
+  if (typeof value !== 'string') {
+    return value;
+  }
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error(`${subject} JSON 格式不正确`);
+  }
+}
+
+/** 数据表格规则 props → 表格配置（列/静态数据/接口地址/每页条数/选择模式/行键/树表）；后端保存时再次校验 */
+function tableConfigFromRuleProps(props: Record<string, unknown>, label: string): NonNullable<FormField['tableConfig']> {
+  const rawColumns = parseRuleJsonProp(props.tableColumns, `字段「${label}」的列配置`, []);
+  if (!Array.isArray(rawColumns)) {
+    throw new Error(`字段「${label}」的列配置必须为数组`);
+  }
+  if (rawColumns.length === 0) {
+    throw new Error(`字段「${label}」至少需要配置一列`);
+  }
+  const columns = rawColumns.map((raw, index) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error(`字段「${label}」第 ${index + 1} 列配置格式错误`);
+    }
+    const entry = raw as Record<string, unknown>;
+    const field = typeof entry.field === 'string' ? entry.field.trim() : '';
+    if (!field) {
+      throw new Error(`字段「${label}」第 ${index + 1} 列缺少字段名`);
+    }
+    const colLabel = typeof entry.label === 'string' ? entry.label.trim() : '';
+    return {
+      field,
+      label: colLabel || field,
+      width: typeof entry.width === 'number' && Number.isFinite(entry.width) ? Math.round(entry.width) : null,
+      sortable: entry.sortable === true,
+    };
+  });
+  const rawRows = parseRuleJsonProp(props.tableRows, `字段「${label}」的静态数据`, []);
+  if (!Array.isArray(rawRows)) {
+    throw new Error(`字段「${label}」的静态数据必须为数组`);
+  }
+  let pageSize = 10;
+  const rawPageSize = props.pageSize;
+  if (rawPageSize !== undefined && rawPageSize !== null && rawPageSize !== '') {
+    const parsed = typeof rawPageSize === 'number' ? rawPageSize : Number(rawPageSize);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 200) {
+      throw new Error(`字段「${label}」的每页条数必须为 0-200 的整数`);
+    }
+    pageSize = parsed;
+  }
+  const selectable =
+    props.selectable === 'none' || props.selectable === 'single' || props.selectable === 'multi'
+      ? props.selectable
+      : 'multi';
+  const rawRowKey = typeof props.rowKey === 'string' ? props.rowKey.trim() : '';
+  const rowKey = rawRowKey || (columns.some((column) => column.field === 'id') ? 'id' : columns[0].field);
+  const fetchUrl = typeof props.fetchUrl === 'string' ? props.fetchUrl.trim() : '';
+  return {
+    columns,
+    rows: rawRows as NonNullable<FormField['tableConfig']>['rows'],
+    fetchUrl,
+    pageSize,
+    selectable,
+    rowKey,
+    tree: props.tree === true,
+  };
 }
 
 function normalizeRuleNode(
@@ -541,6 +622,50 @@ function normalizeRuleNode(
 
   if (tag === 'lcApprovalRecord' || props.lcBizType === 'approvalRecord') {
     return ruleToApprovalRecordNode(node);
+  }
+
+  if (tag === 'lcStepForm' || props.lcLayout === 'steps') {
+    const rawSteps = (Array.isArray(node.children) ? node.children : []).filter(
+      (child: any) => child && typeof child === 'object',
+    );
+    if (rawSteps.length === 0) {
+      throw new Error('分步表单至少需要一个步骤');
+    }
+    if (rawSteps.length > 10) {
+      throw new Error('分步表单的步骤数量不能超过 10 个');
+    }
+    const steps = rawSteps.map((child: DesignerRule, index: number) => {
+      const stepProps = (child.props ?? {}) as Record<string, unknown>;
+      const stepTag = typeof child._fc_drag_tag === 'string' ? child._fc_drag_tag : '';
+      if (stepTag !== 'lcStep' && stepProps.lcLayout !== 'step') {
+        throw new Error('分步表单内仅支持放置「步骤」容器');
+      }
+      return {
+        title: textOf(stepProps.title) || textOf(child.title) || `步骤${index + 1}`,
+        children: normalizeRuleNodes(child.children, fields, usedNames, overrides),
+      };
+    });
+    return { type: 'steps', steps };
+  }
+
+  if (tag === 'lcStep' || props.lcLayout === 'step') {
+    throw new Error('步骤组件只能放在分步表单内');
+  }
+
+  if (tag === 'lcDialog' || props.lcLayout === 'dialog') {
+    return {
+      type: 'dialog',
+      title: textOf(props.title) || textOf(node.title) || '弹窗',
+      children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
+    };
+  }
+
+  if (tag === 'lcDrawer' || props.lcLayout === 'drawer') {
+    return {
+      type: 'drawer',
+      title: textOf(props.title) || textOf(node.title) || '抽屉',
+      children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
+    };
   }
 
   if (tag === 'lcTable' || props.lcLayout === 'table') {
@@ -1116,6 +1241,43 @@ function fieldToRule(field: FormField): DesignerRule {
         _fc_drag_tag: 'lcTdtMap',
         props: { ...props, lcBizType: 'tdtMap', disabled: true, placeholder: '天地图选点' },
       };
+    case 'dataSelect':
+      return {
+        ...base,
+        type: 'select',
+        _fc_drag_tag: 'lcDataSelect',
+        props: { ...props, lcBizType: 'dataSelect', multiple: field.multiple === true },
+        options: field.options,
+      };
+    case 'dataTable': {
+      const cfg = field.tableConfig ?? {
+        columns: [],
+        rows: [],
+        fetchUrl: '',
+        pageSize: 10,
+        selectable: 'multi' as const,
+        rowKey: 'id',
+        tree: false,
+      };
+      return {
+        ...base,
+        type: 'input',
+        _fc_drag_tag: 'lcDataTable',
+        props: {
+          ...props,
+          lcBizType: 'dataTable',
+          disabled: true,
+          placeholder: field.placeholder || '数据表格',
+          tableColumns: JSON.stringify(cfg.columns),
+          tableRows: JSON.stringify(cfg.rows),
+          fetchUrl: cfg.fetchUrl,
+          pageSize: cfg.pageSize,
+          selectable: cfg.selectable,
+          rowKey: cfg.rowKey,
+          tree: cfg.tree,
+        },
+      };
+    }
     default:
       return { ...base, type: 'input', _fc_drag_tag: 'input', props };
   }
@@ -1191,6 +1353,40 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
         native: true,
         style: { width: '100%', height: `${node.size}px` },
         children: [],
+      };
+    case 'steps':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcStepForm',
+        title: '分步表单',
+        props: { lcLayout: 'steps', header: '分步表单', shadow: 'never' },
+        style: { width: '100%' },
+        children: node.steps.map((step) => ({
+          type: 'elCard',
+          _fc_drag_tag: 'lcStep',
+          title: step.title,
+          props: { lcLayout: 'step', title: step.title, header: step.title, shadow: 'never' },
+          style: { width: '100%' },
+          children: step.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+        })),
+      };
+    case 'dialog':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcDialog',
+        title: node.title || '弹窗',
+        props: { lcLayout: 'dialog', title: node.title, header: `弹窗：${node.title || '弹窗'}`, shadow: 'never' },
+        style: { width: '100%' },
+        children: node.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+      };
+    case 'drawer':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcDrawer',
+        title: node.title || '抽屉',
+        props: { lcLayout: 'drawer', title: node.title, header: `抽屉：${node.title || '抽屉'}`, shadow: 'never' },
+        style: { width: '100%' },
+        children: node.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
       };
     case 'text':
       return {

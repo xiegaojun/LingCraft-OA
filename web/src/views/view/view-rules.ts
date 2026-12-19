@@ -90,6 +90,8 @@ const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, ViewFilterOperator[]> = {
   autoId: TEXT_OPERATORS,
   city: [],
   tdtMap: [],
+  dataTable: [],
+  dataSelect: ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'],
 };
 
 export function operatorsForFieldType(type: FormFieldType | undefined): ViewFilterOperator[] {
@@ -204,6 +206,8 @@ const DEFAULT_CONTROLS_BY_FIELD_TYPE: Record<FormFieldType, ViewControlType> = {
   autoId: 'input',
   city: 'input',
   tdtMap: 'input',
+  dataTable: 'input',
+  dataSelect: 'select',
 };
 
 export function defaultControlForField(field: FormField | undefined): ViewControlType {
