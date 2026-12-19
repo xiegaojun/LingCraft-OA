@@ -77,10 +77,7 @@ export function deleteView(id: number): Promise<null> {
 }
 
 /** 视图运行时自定义按钮：绑定到视图或其视图菜单的可见自定义按钮（后端已按当前用户按钮权限过滤） */
-export async function fetchViewRuntimeButtons(
-  viewId: number,
-  menuId?: number,
-): Promise<ViewRuntimeButtonItem[]> {
+export async function fetchViewRuntimeButtons(viewId: number, menuId?: number): Promise<ViewRuntimeButtonItem[]> {
   const params: Record<string, number> = {};
   if (menuId !== undefined && Number.isInteger(menuId) && menuId > 0) {
     params.menuId = menuId;

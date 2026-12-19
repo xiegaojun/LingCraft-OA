@@ -77,10 +77,7 @@ export function parseEventScripts(raw: unknown, options: EventScriptOptions): Re
       continue;
     }
     if (value.length > USER_SCRIPT_MAX_LENGTH) {
-      throw new ApiError(
-        400,
-        `${options.subject}事件「${eventName}」脚本不能超过 ${USER_SCRIPT_MAX_LENGTH} 个字符`,
-      );
+      throw new ApiError(400, `${options.subject}事件「${eventName}」脚本不能超过 ${USER_SCRIPT_MAX_LENGTH} 个字符`);
     }
     assertScriptSyntax(value, `${options.subject}事件「${eventName}」脚本`);
     events[eventName] = value;

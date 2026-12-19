@@ -157,9 +157,7 @@ const footerButtonEntries = computed<Array<{ node: FormButtonLayoutNode; display
   const nodes = collectFooterButtonNodes(form.value?.layout ?? []);
   const entries: Array<{ node: FormButtonLayoutNode; display: RuntimeButtonDisplay }> = [];
   for (const node of nodes) {
-    const display = resolveButtonDisplay(node, buttonCatalog.value, renderMenuId.value, (code) =>
-      auth.hasButton(code),
-    );
+    const display = resolveButtonDisplay(node, buttonCatalog.value, renderMenuId.value, (code) => auth.hasButton(code));
     if (display) {
       entries.push({ node, display });
     }
@@ -418,7 +416,9 @@ function buildPayload(): Record<string, unknown> {
  * 保存记录（新增或更新）：默认做前端必填校验；草稿（draft）跳过前端必填校验并按草稿提示。
  * 成功返回保存后的记录（供脚本 api.submit / api.saveDraft 返回），失败返回 undefined 并展示错误提示。
  */
-async function handleSubmit(options: { validate?: boolean; draft?: boolean } = {}): Promise<FormRecordItem | undefined> {
+async function handleSubmit(
+  options: { validate?: boolean; draft?: boolean } = {},
+): Promise<FormRecordItem | undefined> {
   if (!form.value || !formId.value || saving.value) return undefined;
   errorMessage.value = '';
   savedTip.value = '';

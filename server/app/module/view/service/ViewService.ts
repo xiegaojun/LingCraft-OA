@@ -83,7 +83,13 @@ export interface ViewRuntimeButton {
   sort: number;
 }
 
-const RUNTIME_BUTTON_POSITIONS: readonly ButtonPosition[] = ['toolbar', 'row', 'formFooter', 'formInline', 'flowAction'];
+const RUNTIME_BUTTON_POSITIONS: readonly ButtonPosition[] = [
+  'toolbar',
+  'row',
+  'formFooter',
+  'formInline',
+  'flowAction',
+];
 
 /** 组合视图（join）中可用的关联：主表单关联字段 → 被关联表单元数据 */
 export interface JoinRelation {

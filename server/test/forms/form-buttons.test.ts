@@ -308,7 +308,11 @@ describe('表单按钮布局节点与组件事件脚本（Seam A）', () => {
 
   test('按钮目录接口（登录可读）与视图运行时自定义按钮（按授权过滤）', async () => {
     const printButton = await createCustomButton({ name: '打印', code: 'order:print', script: PRINT_SCRIPT });
-    const hiddenButton = await createCustomButton({ name: '隐藏动作', code: 'order:hidden', script: 'api.message(1);' });
+    const hiddenButton = await createCustomButton({
+      name: '隐藏动作',
+      code: 'order:hidden',
+      script: 'api.message(1);',
+    });
 
     const adminCatalog = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
     expect(adminCatalog.status).toBe(200);
@@ -354,7 +358,11 @@ describe('表单按钮布局节点与组件事件脚本（Seam A）', () => {
     const configs = (configsRes.body.data as { configs: Array<{ id: number; buttonId: number }> }).configs;
     const printConfig = configs.find((config) => config.buttonId === printButton.id)!;
 
-    const viewOwned = await createCustomButton({ name: '视图动作', code: 'order:viewAction', script: 'api.message(2);' });
+    const viewOwned = await createCustomButton({
+      name: '视图动作',
+      code: 'order:viewAction',
+      script: 'api.message(2);',
+    });
     await executeSql(
       `INSERT INTO sys_menu_button (owner_type, owner_id, button_id, label, icon, position, visible, sort, created_at, updated_at)
        VALUES ('view', ?, ?, '视图动作', NULL, NULL, 1, 8, NOW(), NOW())`,

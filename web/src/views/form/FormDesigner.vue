@@ -78,7 +78,8 @@ const evolutionRows = ref<EvolutionRow[]>(
     : [],
 );
 
-const designerConfig = {  showMenuBar: false,
+const designerConfig = {
+  showMenuBar: false,
   showPreviewBtn: false,
   showSaveBtn: false,
   showDevice: false,
@@ -420,8 +421,18 @@ async function handleSave(): Promise<void> {
               <span class="evolution-label">{{ row.label }}</span>
               <code class="evolution-name">{{ row.name }}</code>
             </div>
-            <el-select v-model="row.type" size="small" class="evolution-type" :data-testid="`evolution-type-${row.name}`">
-              <el-option v-for="option in typeOptions" :key="option.value" :label="option.label" :value="option.value" />
+            <el-select
+              v-model="row.type"
+              size="small"
+              class="evolution-type"
+              :data-testid="`evolution-type-${row.name}`"
+            >
+              <el-option
+                v-for="option in typeOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
             </el-select>
             <el-switch
               v-model="row.hidden"

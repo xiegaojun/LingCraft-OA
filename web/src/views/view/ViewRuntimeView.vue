@@ -376,7 +376,8 @@ async function handleCustomButtonClick(button: ViewRuntimeButtonItem): Promise<v
 }
 
 /** 表单子标签保存成功后刷新列表（新增的记录不在当前页时回到第 1 页） */
-function onTabSaved(detail: TabSavedDetail): void {  if (!view.value || detail.formId !== view.value.formId) {
+function onTabSaved(detail: TabSavedDetail): void {
+  if (!view.value || detail.formId !== view.value.formId) {
     return;
   }
   if (
@@ -428,12 +429,7 @@ onUnmounted(() => {
           :data-button-id="button.buttonId"
           @click="handleCustomButtonClick(button)"
         >
-          <MenuIcon
-            v-if="button.icon"
-            :icon="button.icon"
-            icon-type="element"
-            class="view-custom-button-icon"
-          />
+          <MenuIcon v-if="button.icon" :icon="button.icon" icon-type="element" class="view-custom-button-icon" />
           <span>{{ button.label }}</span>
         </el-button>
       </header>

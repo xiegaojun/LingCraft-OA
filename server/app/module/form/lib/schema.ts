@@ -1014,7 +1014,11 @@ function normalizeButtonLayoutNode(
 ): FormButtonLayoutNode {
   const rawId = input.buttonId;
   const buttonId =
-    typeof rawId === 'number' ? rawId : typeof rawId === 'string' && /^\d+$/.test(rawId.trim()) ? Number(rawId.trim()) : NaN;
+    typeof rawId === 'number'
+      ? rawId
+      : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
+        ? Number(rawId.trim())
+        : NaN;
   if (!Number.isSafeInteger(buttonId) || buttonId <= 0) {
     throw new ApiError(400, '按钮节点缺少有效的按钮 ID');
   }

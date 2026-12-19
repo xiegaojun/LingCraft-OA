@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { adminSession, apiPost, cleanupTestData, loginAsAdmin, windowFor } from '../helpers';
+import { adminSession, apiPost, cleanupTestData, loginAsAdmin } from '../helpers';
 
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { buttons: true, menus: true, views: true, forms: true });
@@ -69,7 +69,14 @@ test.describe('视图自定义按钮：视图 api 执行器（Seam B）', () => 
       target: view.id,
       buttonConfigs: [
         { buttonId: reportButton.id, label: '选中汇总', icon: 'Printer', position: 'toolbar', visible: true, sort: 10 },
-        { buttonId: openFormButton.id, label: '打开新增表单', icon: 'Plus', position: 'toolbar', visible: true, sort: 20 },
+        {
+          buttonId: openFormButton.id,
+          label: '打开新增表单',
+          icon: 'Plus',
+          position: 'toolbar',
+          visible: true,
+          sort: 20,
+        },
       ],
     })) as { id: number };
 

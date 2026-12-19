@@ -87,7 +87,7 @@ test.describe('表单脚本执行器：按钮业务组件、组件事件与自�
       visible: true,
       sort: 50,
       script: [
-        "const all = api.getValues();",
+        'const all = api.getValues();',
         "const me = await api.callApi('/api/auth/me');",
         "api.setValue('note', '脚本处理:' + all.title + ':' + me.username + ':' + ctx.user.username);",
         "api.message('脚本提示 ' + api.getValue('title'));",
