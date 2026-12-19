@@ -1,7 +1,14 @@
 import { CHART_TYPE_LABELS, CHART_TYPES, type ChartType } from '@/utils/chart-options';
+import {
+  MERMAID_DIAGRAM_LABELS,
+  MERMAID_DIAGRAM_TYPES,
+  MERMAID_THEMES,
+  type MermaidDiagramType,
+  type MermaidTheme,
+} from '@/utils/mermaid-adapter';
 
-export { CHART_TYPE_LABELS, CHART_TYPES };
-export type { ChartType };
+export { CHART_TYPE_LABELS, CHART_TYPES, MERMAID_DIAGRAM_LABELS, MERMAID_DIAGRAM_TYPES, MERMAID_THEMES };
+export type { ChartType, MermaidDiagramType, MermaidTheme };
 
 /** 图表类型 → 设计器拖拽规则名（与 form-schema 的 CHART_TAG_TYPES 对齐） */
 export const CHART_COMPONENT_NAMES: Record<ChartType, string> = {
@@ -405,4 +412,82 @@ export function normalizeChartFlag(raw: unknown, fallback: boolean, label: strin
     throw new Error(`图表的${label}配置必须为布尔值`);
   }
   return raw;
+}
+
+
+/** Mermaid 图表类型 → 设计器拖拽规则名（与 form-schema 对齐） */
+export const MERMAID_COMPONENT_NAMES: Record<MermaidDiagramType, string> = {
+  flowDiagram: 'lcFlowDiagram',
+  sequenceDiagram: 'lcSequenceDiagram',
+  classDiagram: 'lcClassDiagram',
+  stateDiagram: 'lcStateDiagram',
+  quadrantDiagram: 'lcQuadrantDiagram',
+  mindmapDiagram: 'lcMindmapDiagram',
+  timelineDiagram: 'lcTimelineDiagram',
+  packetDiagram: 'lcPacketDiagram',
+  kanbanDiagram: 'lcKanbanDiagram',
+};
+
+/** 设计器拖入 Mermaid 组件时的默认源码（均为合法示例，可替换） */
+export const DEFAULT_MERMAID_SOURCE: Record<MermaidDiagramType, string> = {
+  flowDiagram: 'flowchart TD\n  A[开始] --> B{是否通过}\n  B -->|是| C[结束]\n  B -->|否| D[退回修改]',
+  sequenceDiagram: 'sequenceDiagram\n  participant U as 用户\n  participant S as 系统\n  U->>S: 提交申请\n  S-->>U: 返回结果',
+  classDiagram: 'classDiagram\n  class 表单 {\n    +String name\n    +save()\n  }\n  表单 <|-- 请假单',
+  stateDiagram: 'stateDiagram-v2\n  [*] --> 草稿\n  草稿 --> 审批中: 提交\n  审批中 --> [*]: 通过',
+  quadrantDiagram:
+    'quadrantChart\n  title 任务优先级\n  x-axis 低影响 --> 高影响\n  y-axis 低成本 --> 高成本\n  quadrant-1 立即做\n  quadrant-2 计划做\n  quadrant-3 暂缓\n  quadrant-4 避免\n  任务A: [0.8, 0.7]',
+  mindmapDiagram: 'mindmap\n  root((项目计划))\n    需求分析\n    方案设计\n    开发测试',
+  timelineDiagram: 'timeline\n  title 项目里程碑\n  2024 : 立项\n  2025 : 上线',
+  packetDiagram: 'packet-beta\n  0-15: "源端口"\n  16-31: "目的端口"\n  32-63: "序号"',
+  kanbanDiagram: 'kanban\n  todo[待办]\n    task1[需求评审]\n  doing[进行中]\n    task2[接口开发]\n  done[已完成]\n    task3[上线]',
+};
+
+const MERMAID_TITLE_MAX_LENGTH = 64;
+const MERMAID_CONFIG_MAX_SIZE = 4000;
+
+/** Mermaid 卡片标题：选填，去首尾空白，最长 64 字符 */
+export function normalizeMermaidTitle(raw: unknown): string {
+  if (raw === undefined || raw === null) {
+    return '';
+  }
+  if (typeof raw !== 'string') {
+    throw new Error('Mermaid 图表的标题必须是字符串');
+  }
+  const title = raw.trim();
+  if (title.length > MERMAID_TITLE_MAX_LENGTH) {
+    throw new Error(`Mermaid 图表的标题不能超过 ${MERMAID_TITLE_MAX_LENGTH} 个字符`);
+  }
+  return title;
+}
+
+/** Mermaid 初始化配置规范化：普通 JSON 对象，安全键校验 + 长度上限（与后端同规则） */
+export function normalizeMermaidConfig(raw: unknown, subject: string): Record<string, unknown> {
+  if (raw === undefined || raw === null) {
+    return {};
+  }
+  if (!isPlainObject(raw)) {
+    throw new Error(`${subject}的配置必须为 JSON 对象`);
+  }
+  assertSafeJson(raw, subject);
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(raw);
+  } catch {
+    throw new Error(`${subject}的配置无法序列化`);
+  }
+  if (serialized.length > MERMAID_CONFIG_MAX_SIZE) {
+    throw new Error(`${subject}的配置不能超过 ${MERMAID_CONFIG_MAX_SIZE} 个字符`);
+  }
+  return JSON.parse(serialized) as Record<string, unknown>;
+}
+
+/** Mermaid 主题规范化：缺省/空串为 auto（跟随应用双主题），其余须在主题白名单内 */
+export function normalizeMermaidTheme(raw: unknown, subject: string): MermaidTheme {
+  if (raw === undefined || raw === null || raw === '') {
+    return 'auto';
+  }
+  if (typeof raw !== 'string' || !(MERMAID_THEMES as readonly string[]).includes(raw)) {
+    throw new Error(`${subject}不支持的主题「${String(raw)}」`);
+  }
+  return raw as MermaidTheme;
 }

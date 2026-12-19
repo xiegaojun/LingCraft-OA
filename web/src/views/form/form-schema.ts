@@ -14,11 +14,18 @@ import {
 import { FORM_BUTTON_POSITION_OPTIONS, FORM_BUTTON_STYLE_OPTIONS } from './form-buttons';
 import {
   CHART_TYPE_LABELS,
+  MERMAID_COMPONENT_NAMES,
+  MERMAID_DIAGRAM_LABELS,
+  MERMAID_DIAGRAM_TYPES,
   normalizeChartData,
   normalizeChartFlag,
   normalizeChartHeight,
   normalizeChartTitle,
+  normalizeMermaidConfig,
+  normalizeMermaidTheme,
+  normalizeMermaidTitle,
   type ChartType,
+  type MermaidDiagramType,
 } from './chart-config';
 
 export type DesignerRule = Record<string, any>;
@@ -295,6 +302,23 @@ const CHART_NODE_TAGS: Record<ChartType, string> = {
   custom: 'lcCustomChart',
 };
 
+/** Mermaid 图表类型 → 拖拽规则标识 / lcBizType 标记（两者同名，如 lcFlowDiagram / flowDiagram） */
+const MERMAID_TAG_TYPES: Record<string, MermaidDiagramType> = Object.fromEntries(
+  MERMAID_DIAGRAM_TYPES.map((type) => [MERMAID_COMPONENT_NAMES[type], type]),
+) as Record<string, MermaidDiagramType>;
+const MERMAID_MARKER_TYPES: Record<string, MermaidDiagramType> = Object.fromEntries(
+  MERMAID_DIAGRAM_TYPES.map((type) => [type, type]),
+) as Record<string, MermaidDiagramType>;
+
+function detectMermaidType(node: DesignerRule, tag: string): MermaidDiagramType | null {
+  if (MERMAID_TAG_TYPES[tag]) {
+    return MERMAID_TAG_TYPES[tag];
+  }
+  const props = (node.props ?? {}) as Record<string, unknown>;
+  const marker = props.lcBizType;
+  return typeof marker === 'string' && MERMAID_MARKER_TYPES[marker] ? MERMAID_MARKER_TYPES[marker] : null;
+}
+
 function detectChartType(node: DesignerRule, tag: string): ChartType | null {
   if (CHART_TAG_TYPES[tag]) {
     return CHART_TAG_TYPES[tag];
@@ -309,7 +333,8 @@ export function isDisplayNodeBizType(bizType: string): boolean {
   return (
     bizType === 'button' ||
     bizType === 'approvalRecord' ||
-    Object.prototype.hasOwnProperty.call(CHART_MARKER_TYPES, bizType)
+    Object.prototype.hasOwnProperty.call(CHART_MARKER_TYPES, bizType) ||
+    Object.prototype.hasOwnProperty.call(MERMAID_MARKER_TYPES, bizType)
   );
 }
 
@@ -753,6 +778,32 @@ function ruleToChartNode(rule: DesignerRule, chartType: ChartType): FormLayoutNo
   };
 }
 
+const MERMAID_CONTENT_MAX_LENGTH = 20_000;
+
+/** Mermaid 组件规则 → 规范化布局节点：源码保真（仅校验非空/类型/长度）、config JSON 安全校验、主题白名单 */
+function ruleToMermaidNode(rule: DesignerRule, diagramType: MermaidDiagramType): FormLayoutNode {
+  const props = (rule.props ?? {}) as Record<string, unknown>;
+  const title = normalizeMermaidTitle(props.title);
+  const subject = title ? `Mermaid 图表「${title}」` : `Mermaid 图表「${MERMAID_DIAGRAM_LABELS[diagramType]}」`;
+  const content = props.content;
+  if (content === undefined || content === null) {
+    throw new Error(`${subject}的源码不能为空`);
+  }
+  if (typeof content !== 'string') {
+    throw new Error(`${subject}的源码必须为字符串`);
+  }
+  if (content.trim() === '') {
+    throw new Error(`${subject}的源码不能为空`);
+  }
+  if (content.length > MERMAID_CONTENT_MAX_LENGTH) {
+    throw new Error(`${subject}的源码不能超过 ${MERMAID_CONTENT_MAX_LENGTH} 个字符`);
+  }
+  const rawConfig = parseRuleJsonProp(props.mermaidConfig, `${subject}的配置`, {});
+  const config = normalizeMermaidConfig(rawConfig, subject);
+  const theme = normalizeMermaidTheme(props.theme, subject);
+  return { type: 'mermaid', diagramType, title, content, config, theme };
+}
+
 function normalizeRuleNode(
   rule: unknown,
   fields: FormField[],
@@ -785,6 +836,11 @@ function normalizeRuleNode(
   const chartType = detectChartType(node, tag);
   if (chartType) {
     return ruleToChartNode(node, chartType);
+  }
+
+  const mermaidType = detectMermaidType(node, tag);
+  if (mermaidType) {
+    return ruleToMermaidNode(node, mermaidType);
   }
 
   if (tag === 'lcStepForm' || props.lcLayout === 'steps') {
@@ -1703,6 +1759,27 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>, cont
           smooth: node.smooth,
           doughnut: node.doughnut,
           chartData: JSON.stringify(node.data),
+        },
+      };
+    }
+    case 'mermaid': {
+      const label = MERMAID_DIAGRAM_LABELS[node.diagramType] ?? 'Mermaid';
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: MERMAID_COMPONENT_NAMES[node.diagramType],
+        field: `lc_mermaid_${node.diagramType}_${context.pseudoSeq}`,
+        title: label,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: node.diagramType,
+          disabled: true,
+          placeholder: label,
+          title: node.title,
+          content: node.content,
+          mermaidConfig: JSON.stringify(node.config),
+          theme: node.theme,
         },
       };
     }

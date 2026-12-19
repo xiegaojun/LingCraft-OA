@@ -387,4 +387,119 @@ describe('图表组件（ECharts 10 种与 Mermaid 9 种）布局节点（Seam A
       data: { value: null, name: '', max: 100 },
     });
   });
+
+  test('9 种 Mermaid 布局节点：源码/配置/主题规范化保存、重开回显且不建业务列', async () => {
+    const diagrams: Array<[string, string]> = [
+      ['flowDiagram', 'flowchart TD\n  A[开始] --> B{是否通过}\n  B -->|是| C[结束]'],
+      ['sequenceDiagram', 'sequenceDiagram\n  participant U as 用户\n  U->>U: 提交'],
+      ['classDiagram', 'classDiagram\n  class 表单 {\n    +String name\n  }'],
+      ['stateDiagram', 'stateDiagram-v2\n  [*] --> 草稿\n  草稿 --> [*]'],
+      ['quadrantDiagram', 'quadrantChart\n  title 优先级\n  x-axis 低 --> 高\n  y-axis 低 --> 高\n  任务A: [0.8, 0.7]'],
+      ['mindmapDiagram', 'mindmap\n  root((项目))\n    需求\n    设计'],
+      ['timelineDiagram', 'timeline\n  title 里程碑\n  2024 : 立项'],
+      ['packetDiagram', 'packet-beta\n  0-15: "源端口"'],
+      ['kanbanDiagram', 'kanban\n  todo[待办]\n    t1[评审]'],
+    ];
+    const mermaidNodes: LayoutNodeBody[] = diagrams.map(([diagramType, content], index) => ({
+      type: 'mermaid',
+      diagramType,
+      title: index === 0 ? '审批流程' : '',
+      content,
+      ...(index === 0 ? { config: { themeVariables: { primaryColor: '#ff8800' } }, theme: 'forest' } : {}),
+    }));
+    const form = await createFormOk({
+      name: 'Mermaid 单',
+      tableName: 'e2e_mermaid_form',
+      fields: [{ name: 'title', label: '标题', type: 'input' }],
+      layout: [{ type: 'field', name: 'title' }, ...mermaidNodes],
+    });
+    // 第一种显式配置：保留源码缩进与换行，config/theme 原样规范化
+    expect(form.layout[1]).toEqual({
+      type: 'mermaid',
+      diagramType: 'flowDiagram',
+      title: '审批流程',
+      content: 'flowchart TD\n  A[开始] --> B{是否通过}\n  B -->|是| C[结束]',
+      config: { themeVariables: { primaryColor: '#ff8800' } },
+      theme: 'forest',
+    });
+    // 其余缺省：title 空串、config {}、theme auto，diagramType 全覆盖
+    expect(form.layout.slice(2)).toEqual(
+      diagrams.slice(1).map(([diagramType, content]) => ({
+        type: 'mermaid',
+        diagramType,
+        title: '',
+        content,
+        config: {},
+        theme: 'auto',
+      })),
+    );
+    expect(form.layout.map((node) => node.type)).toEqual(['field', ...diagrams.map(() => 'mermaid')]);
+
+    // 重开回显
+    const reopened = await getForm(form.id);
+    expect(reopened.layout).toEqual(form.layout);
+
+    // 不建业务列
+    const columns = await queryRows<Record<string, string>>('SHOW COLUMNS FROM `e2e_mermaid_form`');
+    const columnNames = columns.map((column) => String(column.Field));
+    expect(columnNames).toContain('title');
+    expect(columnNames.length).toBeLessThanOrEqual(10);
+
+    const created = await recordRequest('post', `/api/forms/${form.id}/records`).send({ title: 'Mermaid 记录' });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+  });
+
+  test('Mermaid 配置结构校验：非法类型/空源码/超长/非法主题/非法配置均 400 拒绝', async () => {
+    const base = {
+      name: 'Mermaid 校验单',
+      fields: [{ name: 'title', label: '标题', type: 'input' }],
+    };
+    const withMermaid = (node: Record<string, unknown>) => ({
+      ...base,
+      layout: [{ type: 'field', name: 'title' }, { type: 'mermaid', ...node }],
+    });
+    const deepConfig = JSON.parse('{"a":{"b":{"c":{"d":{"e":{"f":{"g":1}}}}}}}') as Record<string, unknown>;
+    const badCases: Array<[string, Record<string, unknown>, string]> = [
+      ['diagramType', { diagramType: 'ganttDiagram', content: 'gantt' }, '不支持的 Mermaid 图表类型'],
+      ['content-missing', { diagramType: 'flowDiagram' }, '源码不能为空'],
+      ['content-empty', { diagramType: 'flowDiagram', content: '   \n  ' }, '源码不能为空'],
+      ['content-type', { diagramType: 'flowDiagram', content: 123 }, '源码必须为字符串'],
+      ['content-too-long', { diagramType: 'flowDiagram', content: 'a'.repeat(20_001) }, '不能超过'],
+      ['title-type', { diagramType: 'flowDiagram', title: 1, content: 'flowchart TD\nA-->B' }, '标题'],
+      ['theme', { diagramType: 'flowDiagram', content: 'flowchart TD\nA-->B', theme: 'neon' }, '不支持的 Mermaid 主题'],
+      ['config-type', { diagramType: 'flowDiagram', content: 'flowchart TD\nA-->B', config: 'x' }, '配置'],
+      ['config-array', { diagramType: 'flowDiagram', content: 'flowchart TD\nA-->B', config: [] }, '配置'],
+      [
+        'config-oversized',
+        { diagramType: 'flowDiagram', content: 'flowchart TD\nA-->B', config: { themeVariables: { x: 'a'.repeat(5000) } } },
+        '不能超过',
+      ],
+      [
+        'config-proto',
+        {
+          diagramType: 'flowDiagram',
+          content: 'flowchart TD\nA-->B',
+          config: JSON.parse('{"prototype":{"polluted":true}}'),
+        },
+        '属性',
+      ],
+      ['config-deep', { diagramType: 'flowDiagram', content: 'flowchart TD\nA-->B', config: deepConfig }, '嵌套层级'],
+    ];
+    for (const [label, node, message] of badCases) {
+      const res = await createForm(withMermaid(node));
+      expect(res.status, `${label}: ${JSON.stringify(res.body)}`).toBe(400);
+      expect(String(res.body.message), label).toContain(message);
+    }
+
+    // 合法最小配置：默认标题/配置/主题
+    const ok = await createFormOk(withMermaid({ diagramType: 'sequenceDiagram', content: 'sequenceDiagram\n  A->>B: hi' }));
+    expect(ok.layout[1]).toEqual({
+      type: 'mermaid',
+      diagramType: 'sequenceDiagram',
+      title: '',
+      content: 'sequenceDiagram\n  A->>B: hi',
+      config: {},
+      theme: 'auto',
+    });
+  });
 });

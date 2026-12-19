@@ -9,7 +9,12 @@ import {
   CHART_TYPE_LABELS,
   CHART_TYPES,
   DEFAULT_CHART_DATA,
+  DEFAULT_MERMAID_SOURCE,
+  MERMAID_COMPONENT_NAMES,
+  MERMAID_DIAGRAM_LABELS,
+  MERMAID_DIAGRAM_TYPES,
   type ChartType,
+  type MermaidDiagramType,
 } from './chart-config';
 import type { DesignerRule } from './form-schema';
 
@@ -941,8 +946,72 @@ function chartDragRule(chartType: ChartType) {
 
 const chartDragRules = CHART_TYPES.map((chartType) => chartDragRule(chartType));
 
+/** 自定义拖拽规则：Pro 复刻-Mermaid 图表组件（9 种；设计器画布显示只读占位，运行时由共享 MermaidChart 安全渲染） */
+function mermaidDragRule(diagramType: MermaidDiagramType) {
+  const label = MERMAID_DIAGRAM_LABELS[diagramType];
+  return {
+    menu: 'mermaid',
+    icon: 'icon-tab',
+    label,
+    name: MERMAID_COMPONENT_NAMES[diagramType],
+    input: true,
+    rule() {
+      return {
+        type: 'input',
+        field: nextFieldName(`mermaid${diagramType}`),
+        title: label,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: diagramType,
+          disabled: true,
+          placeholder: `${label}（运行时渲染）`,
+          title: label,
+          content: DEFAULT_MERMAID_SOURCE[diagramType],
+          mermaidConfig: '{}',
+          theme: 'auto',
+        },
+      };
+    },
+    props() {
+      return [
+        { type: 'input', field: 'title', title: '图表标题', props: { placeholder: '选填，图表卡片标题' } },
+        {
+          type: 'input',
+          field: 'content',
+          title: '源码',
+          props: { type: 'textarea', rows: 5, placeholder: 'Mermaid 图表源码' },
+        },
+        {
+          type: 'input',
+          field: 'mermaidConfig',
+          title: '配置 JSON',
+          props: { type: 'textarea', rows: 2, placeholder: '{"themeVariables":{"primaryColor":"#ff8800"}}' },
+        },
+        {
+          type: 'select',
+          field: 'theme',
+          title: '主题',
+          value: 'auto',
+          options: [
+            { label: '跟随主题', value: 'auto' },
+            { label: '默认', value: 'default' },
+            { label: '深色', value: 'dark' },
+            { label: '森林', value: 'forest' },
+            { label: '中性', value: 'neutral' },
+            { label: '基础', value: 'base' },
+          ],
+        },
+      ];
+    },
+  };
+}
+
+const mermaidDragRules = MERMAID_DIAGRAM_TYPES.map((diagramType) => mermaidDragRule(diagramType));
+
 designerStatic.addDragRule([
   ...chartDragRules,
+  ...mermaidDragRules,
   dateTimeDragRule,
   multiSelectDragRule,
   groupDragRule,
@@ -1089,6 +1158,15 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
     })),
   },
   {
+    name: 'mermaid',
+    title: 'Mermaid 图表',
+    list: MERMAID_DIAGRAM_TYPES.map((diagramType) => ({
+      name: MERMAID_COMPONENT_NAMES[diagramType],
+      label: MERMAID_DIAGRAM_LABELS[diagramType],
+      icon: 'icon-tab',
+    })),
+  },
+  {
     name: 'popup',
     title: '弹层',
     list: [
@@ -1132,6 +1210,7 @@ export const DESIGNER_LOCALE: Record<string, unknown> = {
     data: '数据/表格',
     popup: '弹层',
     chart: '图表',
+    mermaid: 'Mermaid 图表',
     aide: '辅助组件',
   },
   com: {
@@ -1299,10 +1378,15 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   },
 };
 
-/** 图表组件拖入时重置合法伪列名（仅设计器占位，规范化时不建业务列） */
+/** 图表/Mermaid 组件拖入时重置合法伪列名（仅设计器占位，规范化时不建业务列） */
 for (const chartType of CHART_TYPES) {
   DESIGNER_UPDATE_DEFAULT_RULE[CHART_COMPONENT_NAMES[chartType]] = (rule) => {
     rule.field = nextFieldName(`chart${chartType}`);
+  };
+}
+for (const diagramType of MERMAID_DIAGRAM_TYPES) {
+  DESIGNER_UPDATE_DEFAULT_RULE[MERMAID_COMPONENT_NAMES[diagramType]] = (rule) => {
+    rule.field = nextFieldName(`mermaid${diagramType}`);
   };
 }
 
