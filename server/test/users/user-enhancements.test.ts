@@ -90,7 +90,9 @@ describe('用户管理增强：身份证号与在线状态（Seam A）', () => {
       expect((await getUsers()).map((user) => user.username)).toEqual(['admin']);
 
       const created = (await createUser(BASE_USER)).body.data as UserItemBody;
-      const badUpdate = await withAuth(app.httpRequest().put(`/api/users/${created.id}`)).send({ idCard: '110105194912310021' });
+      const badUpdate = await withAuth(app.httpRequest().put(`/api/users/${created.id}`)).send({
+        idCard: '110105194912310021',
+      });
       expect(badUpdate.status).toBe(400);
       expect(badUpdate.body.message).toBe('身份证号格式不正确');
     });

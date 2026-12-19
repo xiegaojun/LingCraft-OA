@@ -139,9 +139,7 @@ const leaderPickerOptions = computed(() =>
   })),
 );
 const leaderNameById = computed(() => new Map(users.value.map((user) => [user.id, user.name])));
-const selectedLeaderNames = computed(() =>
-  form.leaderIds.map((id) => leaderNameById.value.get(id) ?? `用户 #${id}`),
-);
+const selectedLeaderNames = computed(() => form.leaderIds.map((id) => leaderNameById.value.get(id) ?? `用户 #${id}`));
 
 function openLeaderPicker(): void {
   leaderDialogVisible.value = true;
@@ -268,9 +266,7 @@ async function handleNodeDrop(draggingNode: TreeNodeLike, dropNode: TreeNodeLike
   } else {
     const parentNode = dropNode.parent;
     const parentId = parentNode?.data?.id !== undefined ? Number(parentNode.data.id) : null;
-    const siblings = (parentNode?.childNodes ?? []).filter(
-      (node) => Number(node.data?.id) !== draggingId,
-    );
+    const siblings = (parentNode?.childNodes ?? []).filter((node) => Number(node.data?.id) !== draggingId);
     const dropIndex = siblings.findIndex((node) => Number(node.data?.id) === Number(dropNode.data?.id));
     const position = Math.max(0, dropIndex) + (dropType === 'after' || dropType === 'next' ? 1 : 0);
     target = { parentId, position };
@@ -390,7 +386,9 @@ async function handleNodeDrop(draggingNode: TreeNodeLike, dropNode: TreeNodeLike
             <span v-else class="picker-placeholder">点击选择负责人（可多选）</span>
           </div>
         </el-form-item>
-        <p class="dialog-hint">上级部门不可选择自身或自身的下级部门；拖拽树节点可调整上级或同级排序；部门下存在子部门或用户时不可删除。</p>
+        <p class="dialog-hint">
+          上级部门不可选择自身或自身的下级部门；拖拽树节点可调整上级或同级排序；部门下存在子部门或用户时不可删除。
+        </p>
       </el-form>
       <template #footer>
         <el-button data-testid="org-form-cancel" @click="dialogVisible = false">取消</el-button>

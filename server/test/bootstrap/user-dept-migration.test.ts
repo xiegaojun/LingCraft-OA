@@ -90,7 +90,9 @@ describe('启动引导：旧库 sys_user.dept_id 幂等迁移为用户-部门关
     try {
       const [{ total }] = await queryRows<{ total: number }>('SELECT COUNT(*) AS total FROM sys_user_dept');
       expect(Number(total)).toBe(2);
-      const [{ leaderTotal }] = await queryRows<{ leaderTotal: number }>('SELECT COUNT(*) AS leaderTotal FROM sys_dept_leader');
+      const [{ leaderTotal }] = await queryRows<{ leaderTotal: number }>(
+        'SELECT COUNT(*) AS leaderTotal FROM sys_dept_leader',
+      );
       expect(Number(leaderTotal)).toBe(1);
     } finally {
       await closeTestApp(thirdApp);

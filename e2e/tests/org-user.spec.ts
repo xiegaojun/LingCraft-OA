@@ -30,7 +30,10 @@ interface DeptTreeItem {
 }
 
 /** 通过 API 读取当前部门树 */
-async function fetchDeptTreeViaApi(request: Parameters<typeof adminSession>[0], token: string): Promise<DeptTreeItem[]> {
+async function fetchDeptTreeViaApi(
+  request: Parameters<typeof adminSession>[0],
+  token: string,
+): Promise<DeptTreeItem[]> {
   return (await apiGet(request, token, '/api/depts/tree')) as DeptTreeItem[];
 }
 
@@ -197,11 +200,7 @@ test.describe('组织架构与用户管理（Seam B 冒烟）', () => {
     const orgWin = await openWindowByIcon(page, 'org-manage');
     await expect(orgWin.getByTestId('org-manage-page')).toBeVisible();
     for (const deptName of ['研发部', '市场部']) {
-      await deptNodes(orgWin)
-        .filter({ hasText: '总部' })
-        .first()
-        .getByTestId('org-node-add')
-        .click();
+      await deptNodes(orgWin).filter({ hasText: '总部' }).first().getByTestId('org-node-add').click();
       await expect(page.getByTestId('org-form')).toBeVisible();
       await page.getByTestId('org-form-name').fill(deptName);
       await page.getByTestId('org-form-submit').click();
@@ -421,9 +420,7 @@ test.describe('组织架构与用户管理（Seam B 冒烟）', () => {
 
     // 拖到节点上：市场部成为研发部的子部门并排在末尾
     await dragDeptNode(page, win, '市场部', '研发部', 'inner');
-    await expect
-      .poll(async () => findDept(await fetchDeptTreeViaApi(request, token), '市场部')?.parentId)
-      .toBe(rd.id);
+    await expect.poll(async () => findDept(await fetchDeptTreeViaApi(request, token), '市场部')?.parentId).toBe(rd.id);
     currentTree = await fetchDeptTreeViaApi(request, token);
     expect(findDept(currentTree, '研发部')?.children.map((node) => node.name)).toEqual(['前端组', '市场部']);
     await expect(deptNodes(win).filter({ hasText: '市场部' })).toContainText('排序 20');

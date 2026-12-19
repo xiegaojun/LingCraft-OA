@@ -77,7 +77,12 @@ describe('弹窗选择器业务组件：字段元数据/建表/校验/回显/选
     await queryRows('DELETE FROM sys_role');
     userA = await createUserOk({ username: 'picker_a', name: '张三', password: 'pass-123456' });
     userB = await createUserOk({ username: 'picker_b', name: '李四', password: 'pass-123456' });
-    disabledUser = await createUserOk({ username: 'picker_c', name: '停用丙', password: 'pass-123456', status: 'disabled' });
+    disabledUser = await createUserOk({
+      username: 'picker_c',
+      name: '停用丙',
+      password: 'pass-123456',
+      status: 'disabled',
+    });
     const rootId = await rootDeptId();
     deptA = await createDeptOk({ name: '研发部', parentId: rootId });
     deptB = await createDeptOk({ name: '市场部', parentId: rootId });
@@ -202,7 +207,7 @@ describe('弹窗选择器业务组件：字段元数据/建表/校验/回显/选
       rolesNames: ['管理员', '审批员'],
     });
     const list = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records`));
-    expect(((list.body.data as { list: RecordBody[] }).list)[0]).toMatchObject({
+    expect((list.body.data as { list: RecordBody[] }).list[0]).toMatchObject({
       owner: userA.id,
       depts: [deptA.id, deptB.id],
       deptsNames: ['研发部', '市场部'],
@@ -236,10 +241,7 @@ describe('弹窗选择器业务组件：字段元数据/建表/校验/回显/选
   test('保存校验：非法格式、不存在的用户/部门/角色、已停用用户均返回 400', async () => {
     const form = await createFormOk({
       name: '选择器校验',
-      fields: [
-        ...PICKER_FIELDS,
-        { name: 'required_owner', label: '必选负责人', type: 'userPicker', required: true },
-      ],
+      fields: [...PICKER_FIELDS, { name: 'required_owner', label: '必选负责人', type: 'userPicker', required: true }],
     });
     const base = { required_owner: userA.id };
     const cases: Array<{ payload: Record<string, unknown>; message: string }> = [

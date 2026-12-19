@@ -188,12 +188,7 @@ describe('用户多部门与主部门（Seam A）', () => {
     expect(noPrimary.body.data).toMatchObject({ primaryDeptId: null, deptId: null, deptName: null });
 
     // 非法格式与不存在的部门
-    for (const payload of [
-      { deptIds: 'x' },
-      { deptIds: [0] },
-      { deptIds: ['abc'] },
-      { primaryDeptId: 'abc' },
-    ]) {
+    for (const payload of [{ deptIds: 'x' }, { deptIds: [0] }, { deptIds: ['abc'] }, { primaryDeptId: 'abc' }]) {
       const res = await updateUser(created.id, payload);
       expect(res.status, JSON.stringify(payload)).toBe(400);
     }
@@ -257,7 +252,11 @@ describe('用户多部门与主部门（Seam A）', () => {
   test('部门树 userCount 按用户-部门关系统计（多部门用户计入各部门）', async () => {
     await createUser({ ...BASE_USER, deptIds: [rdDeptId, marketDeptId], primaryDeptId: rdDeptId });
     const tree = await withAuth(app.httpRequest().get('/api/depts/tree'));
-    const roots = tree.body.data as Array<{ id: number; userCount: number; children: Array<{ id: number; userCount: number }> }>;
+    const roots = tree.body.data as Array<{
+      id: number;
+      userCount: number;
+      children: Array<{ id: number; userCount: number }>;
+    }>;
     const root = roots[0];
     expect(root.userCount).toBe(1); // admin
     const rd = root.children.find((dept) => dept.id === rdDeptId)!;

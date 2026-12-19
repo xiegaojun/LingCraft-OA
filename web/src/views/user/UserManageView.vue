@@ -217,7 +217,8 @@ async function handleSubmit(): Promise<void> {
     formError.value = '身份证号格式不正确';
     return;
   }
-  const primaryDeptId = form.primaryDeptId !== null && form.deptIds.includes(form.primaryDeptId) ? form.primaryDeptId : null;
+  const primaryDeptId =
+    form.primaryDeptId !== null && form.deptIds.includes(form.primaryDeptId) ? form.primaryDeptId : null;
   const deptIds = [...form.deptIds];
   saving.value = true;
   try {
@@ -612,7 +613,12 @@ async function handleBatchDelete(): Promise<void> {
               placeholder="主部门（可选）"
               data-testid="user-form-primary-dept"
             >
-              <el-option v-for="option in primaryDeptOptions" :key="option.id" :label="option.name" :value="option.id" />
+              <el-option
+                v-for="option in primaryDeptOptions"
+                :key="option.id"
+                :label="option.name"
+                :value="option.id"
+              />
             </el-select>
           </div>
         </el-form-item>
@@ -620,7 +626,13 @@ async function handleBatchDelete(): Promise<void> {
           <div class="picker-field">
             <div class="picker-trigger" data-testid="user-form-roles" @click="openRolePicker">
               <template v-if="selectedRoleNames.length > 0">
-                <el-tag v-for="roleName in selectedRoleNames" :key="roleName" size="small" type="info" class="picker-tag">
+                <el-tag
+                  v-for="roleName in selectedRoleNames"
+                  :key="roleName"
+                  size="small"
+                  type="info"
+                  class="picker-tag"
+                >
                   {{ roleName }}
                 </el-tag>
               </template>

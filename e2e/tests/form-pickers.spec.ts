@@ -200,7 +200,10 @@ test.describe('弹窗选择器业务组件：设计器配置 → 运行时弹窗
     await expect(runtimeWin.getByTestId('runtime-field-roles')).toContainText('角色甲');
 
     // 后端已落库：单选存 ID、多选存 ID 数组，并回显名称（Name / Names）
-    const records = (await apiGet(request, token, `/api/forms/${savedForm!.id}/records`)) as { list: RecordBody[]; total: number };
+    const records = (await apiGet(request, token, `/api/forms/${savedForm!.id}/records`)) as {
+      list: RecordBody[];
+      total: number;
+    };
     expect(records.total).toBe(1);
     expect(records.list[0]).toMatchObject({
       id: recordId,

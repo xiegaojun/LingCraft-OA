@@ -139,9 +139,7 @@ function pickerSelectedIds(): number[] {
   }
   const value = props.values[field.name];
   if (pickerMultiple(field)) {
-    return Array.isArray(value)
-      ? value.map((item) => Number(item)).filter((id) => Number.isInteger(id) && id > 0)
-      : [];
+    return Array.isArray(value) ? value.map((item) => Number(item)).filter((id) => Number.isInteger(id) && id > 0) : [];
   }
   return typeof value === 'number' && value > 0 ? [value] : [];
 }

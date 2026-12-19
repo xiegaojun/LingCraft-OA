@@ -444,7 +444,6 @@ export class DeptService {
       cursor = parentOf.get(cursor) ?? null;
     }
   }
-
 }
 
 /** 旧版单个 leaderId 入参 → 负责人集合（null/未传为空数组） */
