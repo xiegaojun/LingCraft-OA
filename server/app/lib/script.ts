@@ -4,12 +4,20 @@ import { ApiError } from './api_response.ts';
 export const USER_SCRIPT_MAX_LENGTH = 20_000;
 
 /**
- * 用户配置脚本的语法编译校验（ADR-0010）：`new Function` 只编译不执行，支持返回 Promise 的异步脚本；
+ * 用户脚本编译构造器：`AsyncFunction('api', 'ctx', code)` 与 `new Function` 语法一致但支持 async/await，
+ * 只编译不执行（ADR-0010）；脚本在浏览器端执行，后端仅做语法校验。
+ */
+const AsyncScriptFunction = Object.getPrototypeOf(async function () {
+  /* 仅用于取得 AsyncFunction 构造器 */
+}).constructor as new (...args: string[]) => unknown;
+
+/**
+ * 用户配置脚本的语法编译校验（ADR-0010）：只编译不执行，支持顶层 await 的异步脚本；
  * 语法错误统一抛出 400 `${subject}语法错误：${detail}`。
  */
 export function assertScriptSyntax(code: string, subject: string): void {
   try {
-    new Function('api', 'ctx', code);
+    void new AsyncScriptFunction('api', 'ctx', code);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new ApiError(400, `${subject}语法错误：${detail}`);

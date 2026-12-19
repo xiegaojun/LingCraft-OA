@@ -3,7 +3,18 @@ import { computed, ref } from 'vue';
 import DeptPickerDialog from '@/components/pickers/DeptPickerDialog.vue';
 import RolePickerDialog from '@/components/pickers/RolePickerDialog.vue';
 import UserPickerDialog from '@/components/pickers/UserPickerDialog.vue';
-import type { DeptTreeNode, FormField, FormLayoutNode, FormUserTreeNode } from '@/types/api';
+import MenuIcon from '@/components/MenuIcon.vue';
+import { useAuthStore } from '@/stores/auth';
+import type {
+  ButtonItem,
+  DeptTreeNode,
+  FormButtonLayoutNode,
+  FormButtonStyle,
+  FormField,
+  FormLayoutNode,
+  FormUserTreeNode,
+} from '@/types/api';
+import { resolveButtonDisplay } from './form-buttons';
 import type { RuntimeFieldOptions } from './runtime-options';
 
 /**
@@ -26,7 +37,26 @@ const props = defineProps<{
   options: RuntimeFieldOptions;
   /** 业务组件回显名称（记录响应中的 <列名>Name / <列名>Title，缺失为 null） */
   displays: Record<string, string | null>;
+  /** 全局按钮目录按 id 索引（按钮业务组件按定义解析名称/图标/类型/脚本） */
+  buttons?: Record<number, ButtonItem>;
+  /** 按钮有效权限码所属窗口菜单 id */
+  buttonMenuId?: number;
+  /** 按钮节点点击回调（表单运行时执行标准/自定义动作与点击事件脚本） */
+  buttonClickHandler?: (node: FormButtonLayoutNode) => void;
+  /** 字段值变更/点击回调（表单运行时触发组件事件脚本） */
+  fieldChangeHandler?: (name: string, value: unknown) => void;
+  fieldClickHandler?: (name: string) => void;
 }>();
+
+const auth = useAuthStore();
+
+function buttonDisplay(node: FormButtonLayoutNode) {
+  return resolveButtonDisplay(node, props.buttons ?? {}, props.buttonMenuId ?? 0, (code) => auth.hasButton(code));
+}
+
+function elButtonType(style: FormButtonStyle): 'primary' | 'success' | 'warning' | 'danger' | 'info' | undefined {
+  return style === 'default' ? undefined : style;
+}
 
 function placeholderOf(field: FormField, fallback: string): string {
   return field.placeholder || fallback;
@@ -187,14 +217,17 @@ function handlePickerConfirm(ids: number[]): void {
   if (pickerMultiple(field)) {
     setFieldValue(field.name, [...ids]);
     setFieldDisplay(field.name, ids.length > 0 ? ids.map((id) => pickerOptionName(field, id)).join('、') : null);
+    props.fieldChangeHandler?.(field.name, [...ids]);
   } else {
     const id = ids[0];
     if (typeof id === 'number' && id > 0) {
       setFieldValue(field.name, id);
       setFieldDisplay(field.name, pickerOptionName(field, id));
+      props.fieldChangeHandler?.(field.name, id);
     } else {
       setFieldValue(field.name, undefined);
       setFieldDisplay(field.name, null);
+      props.fieldChangeHandler?.(field.name, undefined);
     }
   }
 }
@@ -214,6 +247,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       :label="fields[node.name].label"
       :prop="node.name"
       :data-testid="`runtime-item-${node.name}`"
+      @click="fieldClickHandler?.(node.name)"
     >
       <el-input
         v-if="fields[node.name].type === 'input'"
@@ -221,6 +255,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :placeholder="placeholderOf(fields[node.name], `请输入${fields[node.name].label}`)"
         clearable
         :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
       />
       <el-input
         v-else-if="fields[node.name].type === 'textarea'"
@@ -229,6 +264,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :rows="3"
         :placeholder="placeholderOf(fields[node.name], `请输入${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
       />
       <el-input-number
         v-else-if="fields[node.name].type === 'number'"
@@ -236,6 +272,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         controls-position="right"
         :placeholder="placeholderOf(fields[node.name], `请输入${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
       />
       <el-date-picker
         v-else-if="fields[node.name].type === 'date'"
@@ -244,6 +281,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         value-format="YYYY-MM-DD"
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
       />
       <el-date-picker
         v-else-if="fields[node.name].type === 'datetime'"
@@ -253,11 +291,13 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         value-format="YYYY-MM-DD HH:mm:ss"
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
       />
       <el-radio-group
         v-else-if="fields[node.name].type === 'radio'"
         v-model="values[node.name] as string"
         :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
       >
         <el-radio v-for="option in fields[node.name].options" :key="option.value" :value="option.value">
           {{ option.label }}
@@ -267,6 +307,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         v-else-if="fields[node.name].type === 'checkbox'"
         v-model="values[node.name] as string[]"
         :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
       >
         <el-checkbox v-for="option in fields[node.name].options" :key="option.value" :value="option.value">
           {{ option.label }}
@@ -278,6 +319,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         clearable
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
       >
         <el-option
           v-for="option in fields[node.name].options"
@@ -293,6 +335,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         clearable
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
       >
         <el-option
           v-for="option in fields[node.name].options"
@@ -305,6 +348,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         v-else-if="fields[node.name].type === 'switch'"
         v-model="values[node.name] as boolean"
         :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
       />
       <el-tree-select
         v-else-if="fields[node.name].type === 'userSelect'"
@@ -319,6 +363,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         clearable
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
       />
       <el-tree-select
         v-else-if="fields[node.name].type === 'deptSelect'"
@@ -333,6 +378,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         clearable
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
       />
       <el-select
         v-else-if="fields[node.name].type === 'relation'"
@@ -341,6 +387,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         clearable
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
       >
         <el-option
           v-for="option in relationOptions(node.name)"
@@ -374,6 +421,25 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
     </el-form-item>
   </template>
 
+  <template v-else-if="node.type === 'button'">
+    <el-button
+      v-if="node.position === 'formInline' && buttonDisplay(node)"
+      :type="elButtonType(node.buttonStyle)"
+      class="runtime-layout-button"
+      :data-testid="`runtime-button-${buttonDisplay(node)!.button.code}`"
+      :data-button-id="node.buttonId"
+      @click="buttonClickHandler?.(node)"
+    >
+      <MenuIcon
+        v-if="buttonDisplay(node)!.icon"
+        :icon="buttonDisplay(node)!.icon"
+        icon-type="element"
+        class="runtime-button-icon"
+      />
+      <span>{{ buttonDisplay(node)!.label }}</span>
+    </el-button>
+  </template>
+
   <el-card v-else-if="node.type === 'group'" shadow="never" class="runtime-group" data-testid="runtime-group">
     <template #header>
       <span>{{ node.title || '分组' }}</span>
@@ -386,6 +452,11 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       :values="values"
       :options="options"
       :displays="displays"
+      :buttons="buttons"
+      :button-menu-id="buttonMenuId"
+      :button-click-handler="buttonClickHandler"
+      :field-change-handler="fieldChangeHandler"
+      :field-click-handler="fieldClickHandler"
     />
   </el-card>
 
@@ -399,6 +470,11 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :values="values"
         :options="options"
         :displays="displays"
+        :buttons="buttons"
+        :button-menu-id="buttonMenuId"
+        :button-click-handler="buttonClickHandler"
+        :field-change-handler="fieldChangeHandler"
+        :field-click-handler="fieldClickHandler"
       />
     </el-col>
   </el-row>
@@ -413,6 +489,11 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :values="values"
         :options="options"
         :displays="displays"
+        :buttons="buttons"
+        :button-menu-id="buttonMenuId"
+        :button-click-handler="buttonClickHandler"
+        :field-change-handler="fieldChangeHandler"
+        :field-click-handler="fieldClickHandler"
       />
     </el-tab-pane>
   </el-tabs>
@@ -486,5 +567,13 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 
 .runtime-picker-trigger.is-empty .runtime-picker-text {
   color: var(--lc-text-muted);
+}
+
+.runtime-layout-button {
+  margin-bottom: 10px;
+}
+
+.runtime-button-icon {
+  margin-right: 4px;
 }
 </style>

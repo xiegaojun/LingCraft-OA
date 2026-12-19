@@ -7,6 +7,7 @@ import type {
   ViewFormOption,
   ViewItem,
   ViewPayload,
+  ViewRuntimeButtonItem,
 } from '@/types/api';
 
 export interface ViewQuery extends ListQuery {
@@ -73,6 +74,23 @@ export function deleteView(id: number): Promise<null> {
     url: `/views/${id}`,
     method: 'DELETE',
   });
+}
+
+/** 视图运行时自定义按钮：绑定到视图或其视图菜单的可见自定义按钮（后端已按当前用户按钮权限过滤） */
+export async function fetchViewRuntimeButtons(
+  viewId: number,
+  menuId?: number,
+): Promise<ViewRuntimeButtonItem[]> {
+  const params: Record<string, number> = {};
+  if (menuId !== undefined && Number.isInteger(menuId) && menuId > 0) {
+    params.menuId = menuId;
+  }
+  const data = await request<{ buttons: ViewRuntimeButtonItem[] }>({
+    url: `/views/${viewId}/buttons`,
+    method: 'GET',
+    params,
+  });
+  return data.buttons;
 }
 
 /** 视图数据查询：分页 + 结构化筛选（多条件 AND）；filters 以 JSON 查询串传给后端 */

@@ -13,19 +13,33 @@ import {
   updateRecord,
 } from '@/api/forms';
 import { fetchBoundFlows, submitApproval } from '@/api/flows';
+import { fetchButtonCatalog } from '@/api/buttons';
 import { ApiError } from '@/api/http';
+import MenuIcon from '@/components/MenuIcon.vue';
 import { useAuthStore } from '@/stores/auth';
 import { ROOT_TAB_ID, useDesktopStore } from '@/stores/desktop';
 import {
   isBusinessFieldType,
   type BoundFlowOption,
+  type ButtonItem,
+  type FormButtonLayoutNode,
+  type FormButtonStyle,
   type FormField,
   type FormItem,
+  type FormRecordItem,
   type FormRelationRecordOption,
   type MenuItem,
 } from '@/types/api';
 import { recordFlowStatusLabel } from '@/views/flow/flow-format';
+import { executeUserScript } from '@/utils/script-runner';
 import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
+import {
+  collectFooterButtonNodes,
+  resolveButtonDisplay,
+  standardButtonActionOf,
+  type RuntimeButtonDisplay,
+} from './form-buttons';
+import { buildFormScriptApi, buildFormScriptCtx } from './form-script-api';
 import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-options';
 
 /**
@@ -78,6 +92,8 @@ const approverSelections = reactive<Record<string, number[]>>({});
 const activeFlowStatus = ref('none');
 const activeFlowInstanceId = ref<number | null>(null);
 const submittingApproval = ref(false);
+/** 全局按钮目录按 id 索引（按钮业务组件按按钮定义解析名称/图标/类型/脚本；加载失败时不渲染按钮节点） */
+const buttonCatalog = ref<Record<number, ButtonItem>>({});
 
 /** 表单状态标签颜色：审批中警示、已通过成功、已驳回危险、已撤回中性 */
 const flowStatusTagType = computed<'warning' | 'success' | 'danger' | 'info'>(() => {
@@ -132,6 +148,28 @@ const tabContext = computed(() => ({
   menuId: props.windowMenuId ?? props.menu.id,
   tabId: props.tabId ?? ROOT_TAB_ID,
 }));
+
+/** 按钮有效权限码所属窗口菜单 id（标准按钮 menu:<menuId>:<action>；与 X-Menu-Id 上下文一致） */
+const renderMenuId = computed<number>(() => props.windowMenuId ?? props.menu.id);
+
+/** 表单底部位置（formFooter）的按钮布局节点及其运行时展示（无权限/定义隐藏时过滤） */
+const footerButtonEntries = computed<Array<{ node: FormButtonLayoutNode; display: RuntimeButtonDisplay }>>(() => {
+  const nodes = collectFooterButtonNodes(form.value?.layout ?? []);
+  const entries: Array<{ node: FormButtonLayoutNode; display: RuntimeButtonDisplay }> = [];
+  for (const node of nodes) {
+    const display = resolveButtonDisplay(node, buttonCatalog.value, renderMenuId.value, (code) =>
+      auth.hasButton(code),
+    );
+    if (display) {
+      entries.push({ node, display });
+    }
+  }
+  return entries;
+});
+
+function elButtonType(style: FormButtonStyle): 'primary' | 'success' | 'warning' | 'danger' | 'info' | undefined {
+  return style === 'default' ? undefined : style;
+}
 
 /** 可见字段（排除隐藏/停用字段）：运行时不显示、不接受输入；历史数据仍保留在后端 */
 const visibleFields = computed<FormField[]>(() => (form.value?.fields ?? []).filter((field) => !field.hidden));
@@ -306,6 +344,12 @@ async function load(): Promise<void> {
     activeFlowStatus.value = 'none';
     activeFlowInstanceId.value = null;
     try {
+      const buttons = await fetchButtonCatalog();
+      buttonCatalog.value = Object.fromEntries(buttons.map((button) => [button.id, button]));
+    } catch {
+      buttonCatalog.value = {};
+    }
+    try {
       boundFlows.value = await fetchBoundFlows(formId.value);
       selectedFlowId.value = boundFlows.value.length === 1 ? boundFlows.value[0].id : null;
     } catch {
@@ -370,13 +414,17 @@ function buildPayload(): Record<string, unknown> {
   return payload;
 }
 
-async function handleSubmit(): Promise<void> {
-  if (!form.value || !formId.value || saving.value) return;
+/**
+ * 保存记录（新增或更新）：默认做前端必填校验；草稿（draft）跳过前端必填校验并按草稿提示。
+ * 成功返回保存后的记录（供脚本 api.submit / api.saveDraft 返回），失败返回 undefined 并展示错误提示。
+ */
+async function handleSubmit(options: { validate?: boolean; draft?: boolean } = {}): Promise<FormRecordItem | undefined> {
+  if (!form.value || !formId.value || saving.value) return undefined;
   errorMessage.value = '';
   savedTip.value = '';
-  if (formRef.value) {
+  if (options.validate !== false && formRef.value) {
     const valid = await formRef.value.validate().catch(() => false);
-    if (!valid) return;
+    if (!valid) return undefined;
   }
   saving.value = true;
   try {
@@ -390,23 +438,153 @@ async function handleSubmit(): Promise<void> {
     activeFlowInstanceId.value = saved.flowInstanceId;
     // 以保存后的记录回填：流水号生成结果与业务组件回显名称（<列名>Name / <列名>Title）立即生效
     fillFromRecord(saved as Record<string, unknown>);
-    savedTip.value = `保存成功（记录 ID：${saved.id}）`;
-    ElMessage.success('保存成功');
+    const draft = options.draft === true;
+    savedTip.value = `${draft ? '草稿已保存' : '保存成功'}（记录 ID：${saved.id}）`;
+    ElMessage.success(draft ? '草稿已保存' : '保存成功');
     // 标签上下文内联动：关闭对应子标签（根标签不关闭）并通知同窗口父列表刷新（同一表单的数据变更）
     desktop.completeTab(tabContext.value.menuId, tabContext.value.tabId, {
       formId: formId.value,
       recordId: saved.id,
     });
+    return saved;
   } catch (error) {
     errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '保存失败，请稍后重试';
+    return undefined;
   } finally {
     saving.value = false;
   }
 }
 
+/** 保存草稿：跳过前端必填校验（最终以后端校验为准） */
+async function handleSaveDraft(): Promise<FormRecordItem | undefined> {
+  return handleSubmit({ validate: false, draft: true });
+}
+
 function handleReset(): void {
   resetValues();
   formRef.value?.validate().catch(() => undefined);
+}
+
+/** 脚本内 openForm(target, params?)：在当前窗口内打开表单子标签（目标可为表单 id；params.recordId 为编辑记录） */
+async function openFormFromScript(rawTarget: unknown, rawParams?: unknown): Promise<void> {
+  const targetId = typeof rawTarget === 'number' ? rawTarget : Number(String(rawTarget ?? '').trim());
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    throw new Error('openForm 需要合法的目标表单 ID');
+  }
+  const params = rawParams && typeof rawParams === 'object' ? (rawParams as Record<string, unknown>) : {};
+  const rawRecordId = params.recordId;
+  const recordId =
+    typeof rawRecordId === 'number' && Number.isInteger(rawRecordId) && rawRecordId > 0 ? rawRecordId : null;
+  const targetForm = form.value && form.value.id === targetId ? form.value : await fetchForm(targetId);
+  desktop.openFormTab(renderMenuId.value, targetId, targetForm.name, {
+    recordId,
+    permissionMenuId: actionMenuId.value,
+  });
+}
+
+/** 脚本内 openView(target)：按视图对应的桌面菜单打开视图窗口（当前用户可见菜单内查找） */
+function openViewFromScript(rawTarget: unknown): void {
+  const targetViewId = typeof rawTarget === 'number' ? rawTarget : Number(String(rawTarget ?? '').trim());
+  if (!Number.isInteger(targetViewId) || targetViewId <= 0) {
+    throw new Error('openView 需要合法的目标视图 ID');
+  }
+  const menu = desktop.menus.find((item) => item.contentType === 'view' && Number(item.target) === targetViewId);
+  if (!menu) {
+    throw new Error(`未找到目标视图（ID：${targetViewId}）对应的桌面菜单`);
+  }
+  desktop.openMenu(menu.id);
+}
+
+/** 执行用户脚本（按钮脚本 / 组件事件脚本共用同一执行器与表单 api、只读 ctx） */
+async function runScript(script: string, label: string): Promise<boolean> {
+  const api = buildFormScriptApi({
+    menuId: renderMenuId.value,
+    recordId: activeRecordId.value,
+    user: auth.user,
+    getValues: () => ({ ...values }),
+    getValue: (field: string) => values[field],
+    setValue: (field: string, value: unknown) => {
+      if (!Object.prototype.hasOwnProperty.call(fieldMap.value, field)) {
+        throw new Error(`字段「${field}」不存在或已隐藏`);
+      }
+      values[field] = value;
+    },
+    submit: () => handleSubmit(),
+    saveDraft: () => handleSaveDraft(),
+    reset: () => handleReset(),
+    openForm: (target, params) => openFormFromScript(target, params),
+    openView: (target) => openViewFromScript(target),
+  });
+  const ctx = buildFormScriptCtx({
+    menuId: renderMenuId.value,
+    recordId: activeRecordId.value,
+    user: auth.user,
+  });
+  const result = await executeUserScript(script, api, ctx, { label });
+  return result.ok;
+}
+
+/** 标准按钮内置语义（按表单运行时上下文）：保存 / 保存草稿 / 提交 / 重置 */
+async function runStandardFormAction(action: string | null, label: string): Promise<void> {
+  switch (action) {
+    case 'save':
+      await handleSubmit();
+      break;
+    case 'saveDraft':
+      await handleSaveDraft();
+      break;
+    case 'submit':
+      if (activeRecordId.value !== null && boundFlows.value.length > 0 && canSubmitApproval.value) {
+        await handleSubmitApproval();
+      } else {
+        await handleSubmit();
+      }
+      break;
+    case 'reset':
+      handleReset();
+      break;
+    default:
+      ElMessage.warning(`表单暂不支持标准按钮动作「${action ?? label}」`);
+  }
+}
+
+/** 按钮业务组件点击：标准按钮走内置语义，自定义按钮执行按钮定义脚本，随后执行节点点击事件脚本 */
+async function handleLayoutButtonClick(node: FormButtonLayoutNode): Promise<void> {
+  const display = resolveButtonDisplay(node, buttonCatalog.value, renderMenuId.value, (code) => auth.hasButton(code));
+  if (!display) {
+    return;
+  }
+  if (display.button.type === 'custom') {
+    if (display.button.script && display.button.script.trim()) {
+      await runScript(display.button.script, `按钮「${display.label}」`);
+    }
+  } else {
+    await runStandardFormAction(standardButtonActionOf(display.button), display.label);
+  }
+  const clickScript = node.events?.click;
+  if (clickScript && clickScript.trim()) {
+    await runScript(clickScript, `按钮「${display.label}」点击事件`);
+  }
+}
+
+/** 字段组件事件（change）：通过同一执行器触发字段配置的变更脚本 */
+async function handleFieldChange(name: string, _value: unknown): Promise<void> {
+  const field = fieldMap.value[name];
+  const script = field?.events?.change;
+  if (!field || !script || !script.trim()) {
+    return;
+  }
+  await runScript(script, `字段「${field.label}」变更事件`);
+}
+
+/** 字段组件事件（click）：通过同一执行器触发字段配置的点击脚本 */
+async function handleFieldClick(name: string): Promise<void> {
+  const field = fieldMap.value[name];
+  const script = field?.events?.click;
+  if (!field || !script || !script.trim()) {
+    return;
+  }
+  await runScript(script, `字段「${field.label}」点击事件`);
 }
 
 /** 提交审批：创建流程实例并回写记录 flow_status = pending、flow_instance_id；提交后表单只读 */
@@ -543,10 +721,31 @@ async function handleSubmitApproval(): Promise<void> {
           :values="values"
           :options="options"
           :displays="displays"
+          :buttons="buttonCatalog"
+          :button-menu-id="renderMenuId"
+          :button-click-handler="handleLayoutButtonClick"
+          :field-change-handler="handleFieldChange"
+          :field-click-handler="handleFieldClick"
         />
         <div class="runtime-actions">
           <template v-if="!isReadOnly">
-            <el-button type="primary" :loading="saving" data-testid="runtime-submit" @click="handleSubmit">
+            <el-button
+              v-for="(entry, index) in footerButtonEntries"
+              :key="index"
+              :type="elButtonType(entry.display.buttonStyle)"
+              :data-testid="`runtime-button-${entry.display.button.code}`"
+              :data-button-id="entry.node.buttonId"
+              @click="handleLayoutButtonClick(entry.node)"
+            >
+              <MenuIcon
+                v-if="entry.display.icon"
+                :icon="entry.display.icon"
+                icon-type="element"
+                class="runtime-button-icon"
+              />
+              <span>{{ entry.display.label }}</span>
+            </el-button>
+            <el-button type="primary" :loading="saving" data-testid="runtime-submit" @click="handleSubmit()">
               保存
             </el-button>
             <el-button data-testid="runtime-reset" @click="handleReset">重置</el-button>
@@ -645,6 +844,10 @@ async function handleSubmitApproval(): Promise<void> {
   align-items: center;
   gap: 10px;
   margin-top: 8px;
+}
+
+.runtime-button-icon {
+  margin-right: 4px;
 }
 
 .runtime-flow-select {
