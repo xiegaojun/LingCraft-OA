@@ -339,6 +339,7 @@ const CHANGE_TRIGGER_TYPES = new Set([
   'checkbox',
   'select',
   'multiSelect',
+  'segmented',
   'rate',
   'slider',
   'colorPicker',
@@ -348,6 +349,8 @@ const CHANGE_TRIGGER_TYPES = new Set([
   'dateRange',
   'timeRange',
   'cascader',
+  'city',
+  'tdtMap',
   'transfer',
   'tree',
   'treeSelect',
@@ -365,7 +368,9 @@ const CHANGE_TRIGGER_TYPES = new Set([
 const formRules = computed<Record<string, Array<Record<string, unknown>>>>(() => {
   const rules: Record<string, Array<Record<string, unknown>>> = {};
   for (const field of visibleFields.value) {
-    if (field.type === 'serial' || field.type === 'hidden' || field.type === 'subform') continue;
+    if (field.type === 'serial' || field.type === 'hidden' || field.type === 'subform' || field.type === 'autoId') {
+      continue;
+    }
     if (isFieldHiddenByControl(field, values as Record<string, unknown>)) continue;
     const entryRules: Array<Record<string, unknown>> = [];
     if (field.required) {
@@ -524,6 +529,15 @@ function defaultToInputValue(field: FormField): unknown {
   if (field.type === 'subform') {
     return [];
   }
+  if (field.type === 'city' || field.type === 'tdtMap') {
+    return undefined;
+  }
+  if (field.type === 'autoId') {
+    // fcId 编号生成：新增记录时自动生成唯一编号（前缀可选）；编辑记录回显时由记录值覆盖
+    const prefix = field.serialPrefix ? `${field.serialPrefix}-` : '';
+    const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+    return `${prefix}${Date.now().toString(36).toUpperCase()}${suffix}`.slice(0, 64);
+  }
   if (field.type === 'number' || field.type === 'rate' || field.type === 'slider') {
     return typeof value === 'number' || typeof value === 'string' ? value : undefined;
   }
@@ -574,6 +588,11 @@ function fillFromRecord(record: Record<string, unknown>): void {
       }
     } else if (field.type === 'serial') {
       values[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
+    } else if (field.type === 'city') {
+      values[field.name] = Array.isArray(raw) && raw.length > 0 ? raw.map((item) => String(item)) : undefined;
+    } else if (field.type === 'tdtMap') {
+      values[field.name] =
+        raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : undefined;
     } else if (field.type === 'subform') {
       values[field.name] = Array.isArray(raw)
         ? raw.map((row) =>
@@ -723,6 +742,10 @@ function buildPayload(): Record<string, unknown> {
       payload[field.name] = Array.isArray(raw) ? raw.map((item) => ({ ...(item as Record<string, unknown>) })) : [];
     } else if (field.type === 'dateRange' || field.type === 'timeRange' || field.type === 'cascader') {
       payload[field.name] = Array.isArray(raw) ? [...raw] : [];
+    } else if (field.type === 'city') {
+      payload[field.name] = Array.isArray(raw) ? [...raw] : [];
+    } else if (field.type === 'tdtMap') {
+      payload[field.name] = raw && typeof raw === 'object' ? { ...(raw as Record<string, unknown>) } : null;
     } else if (field.type === 'switch') {
       payload[field.name] = Boolean(raw);
     } else if (field.type === 'number' || field.type === 'rate' || field.type === 'slider') {

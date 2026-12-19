@@ -20,7 +20,10 @@ import type {
 import { resolveButtonDisplay } from './form-buttons';
 import ApprovalRecordPanel from './ApprovalRecordPanel.vue';
 import RuntimeSubform from './RuntimeSubform.vue';
+import TdtMapPicker from './TdtMapPicker.vue';
+import { cityCodeName, cityOptions } from './china-area';
 import type { RuntimeFieldOptions } from './runtime-options';
+import type { TdtPoint } from './tianditu';
 
 /**
  * 表单运行时布局递归渲染：按规范化 schema 渲染字段控件（Element Plus）与布局容器（分组/分栏/标签页）。
@@ -422,6 +425,82 @@ function serialText(fieldName: string): string {
   return typeof value === 'string' ? value : '';
 }
 
+function autoIdText(fieldName: string): string {
+  const value = props.values[fieldName];
+  return typeof value === 'string' ? value : '';
+}
+
+/** elMention：@ 触发字符（默认 @）与候选项（来自字段选项） */
+function mentionPrefix(field: FormField): string {
+  const prefix = field.props?.prefix;
+  return typeof prefix === 'string' && prefix.length === 1 ? prefix : '@';
+}
+
+function mentionOptions(field: FormField): Array<{ label: string; value: string }> {
+  return field.options.map((option) => ({ label: option.label, value: option.value }));
+}
+
+function tdtPoint(fieldName: string): TdtPoint | null {
+  const value = props.values[fieldName];
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.lng !== 'number' || typeof record.lat !== 'number') {
+    return null;
+  }
+  const point: TdtPoint = { lng: record.lng, lat: record.lat };
+  if (typeof record.address === 'string' && record.address !== '') {
+    point.address = record.address;
+  }
+  return point;
+}
+
+function updateTdtPoint(name: string, value: TdtPoint | null): void {
+  setFieldValue(name, value);
+  props.fieldChangeHandler?.(name, value);
+}
+
+/** 展示值节点（fcValue）：只读展示目标字段当前值（选项显示文本、省市区显示名称、数组以「、」连接） */
+function formatValueNode(node: FormLayoutNode): string {
+  if (node.type !== 'value' || !node.target) {
+    return '-';
+  }
+  const field = props.fields[node.target];
+  const value = props.values[node.target];
+  if (value === undefined || value === null || value === '') {
+    return '-';
+  }
+  const optionLabel = (raw: unknown): string => {
+    if (!field || field.options.length === 0) return String(raw);
+    const matched = field.options.find((option) => option.value === String(raw));
+    return matched ? matched.label : String(raw);
+  };
+  if (field?.type === 'city' && Array.isArray(value)) {
+    return value.length > 0 ? value.map((code) => cityCodeName(String(code))).join(' / ') : '-';
+  }
+  if (field?.type === 'tdtMap' && typeof value === 'object' && !Array.isArray(value)) {
+    const point = value as Record<string, unknown>;
+    return typeof point.lng === 'number' && typeof point.lat === 'number'
+      ? `${point.lng}, ${point.lat}`
+      : '-';
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '-';
+    if (value.every((item) => typeof item === 'string' || typeof item === 'number')) {
+      return value.map((item) => optionLabel(item)).join('、');
+    }
+    return `${value.length} 行`;
+  }
+  if (typeof value === 'boolean') {
+    return value ? '是' : '否';
+  }
+  if (typeof value === 'object') {
+    return JSON.stringify(value);
+  }
+  return optionLabel(value);
+}
+
 // ---------- 弹窗选择器（userPicker / deptPicker / rolePicker） ----------
 
 const pickerVisible = ref(false);
@@ -664,6 +743,16 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
       />
+      <el-mention
+        v-else-if="fields[node.name].type === 'mention'"
+        v-model="values[node.name] as string"
+        :options="mentionOptions(fields[node.name])"
+        :prefix="mentionPrefix(fields[node.name])"
+        :disabled="fieldIsDisabled(node.name)"
+        :placeholder="placeholderOf(fields[node.name], `请输入${fields[node.name].label}，输入 @ 可提及其他人员`)"
+        :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
+      />
       <el-input-number
         v-else-if="fields[node.name].type === 'number'"
         v-model="values[node.name] as number | undefined"
@@ -749,6 +838,14 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
           :value="option.value"
         />
       </el-select>
+      <el-segmented
+        v-else-if="fields[node.name].type === 'segmented'"
+        v-model="values[node.name] as string"
+        :options="fields[node.name].options"
+        :disabled="fieldIsDisabled(node.name)"
+        :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
+      />
       <el-switch
         v-else-if="fields[node.name].type === 'switch'"
         v-model="values[node.name] as boolean"
@@ -832,6 +929,37 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         disabled
         :placeholder="placeholderOf(fields[node.name], '保存后自动生成')"
         :data-testid="`runtime-field-${node.name}`"
+      />
+      <el-input
+        v-else-if="fields[node.name].type === 'autoId'"
+        :model-value="autoIdText(node.name)"
+        readonly
+        disabled
+        :placeholder="placeholderOf(fields[node.name], '新增时自动生成编号')"
+        :data-testid="`runtime-field-${node.name}`"
+      />
+      <div
+        v-else-if="fields[node.name].type === 'city'"
+        class="runtime-control-wrap"
+        :data-testid="`runtime-field-${node.name}`"
+      >
+        <el-cascader
+          v-model="values[node.name] as string[] | undefined"
+          :options="cityOptions()"
+          clearable
+          filterable
+          :disabled="fieldIsDisabled(node.name)"
+          :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
+          :data-testid="`runtime-city-${node.name}`"
+          @change="fieldChangeHandler?.(node.name, $event)"
+        />
+      </div>
+      <TdtMapPicker
+        v-else-if="fields[node.name].type === 'tdtMap'"
+        :model-value="tdtPoint(node.name)"
+        :disabled="fieldIsDisabled(node.name)"
+        :testid="`runtime-field-${node.name}`"
+        @update:model-value="(value: TdtPoint | null) => updateTdtPoint(nodeFieldName(node), value)"
       />
       <el-input
         v-else-if="fields[node.name].type === 'password'"
@@ -1164,6 +1292,11 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
     class="runtime-alert-node"
     data-testid="runtime-alert"
   />
+
+  <div v-else-if="node.type === 'value'" class="runtime-value-node" data-testid="runtime-value">
+    <span class="runtime-value-label">{{ node.label || '展示值' }}</span>
+    <span class="runtime-value-content" data-testid="runtime-value-content">{{ formatValueNode(node) }}</span>
+  </div>
 
   <!-- eslint-disable-next-line vue/no-v-html -->
   <div

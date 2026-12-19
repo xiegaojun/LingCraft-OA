@@ -64,6 +64,11 @@ export const FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
   serial: '流水号',
   hidden: '隐藏域',
   subform: '子表单',
+  mention: '提及输入',
+  segmented: '分段选择',
+  autoId: '编号生成',
+  city: '省市区选择',
+  tdtMap: '地图选点',
 };
 
 /** 子表单子字段可选类型（不可嵌套子表单：选项不含 subform） */
@@ -129,6 +134,7 @@ export const OPTION_FIELD_TYPES: FormFieldType[] = [
   'checkbox',
   'select',
   'multiSelect',
+  'segmented',
   'cascader',
   'transfer',
   'tree',
@@ -171,10 +177,18 @@ const BUSINESS_TAG_TYPES: Record<string, FormFieldType> = {
   lcSerial: 'serial',
   lcHidden: 'hidden',
   lcSubform: 'subform',
+  lcMention: 'mention',
+  lcSegmented: 'segmented',
+  lcId: 'autoId',
+  lcCity: 'city',
+  lcTdtMap: 'tdtMap',
 };
 
-/** 以 lcBizType 标记识别为字段组件的类型（业务组件 + 隐藏域 + 子表单） */
-const BUSINESS_MARKER_TYPES = new Set<string>([...BUSINESS_FIELD_TYPES, 'hidden', 'subform']);
+/** Pro 复刻字段类型标记（以 props.lcBizType 识别；不含布局/弹层节点） */
+const PRO_FIELD_MARKERS = ['mention', 'segmented', 'autoId', 'city', 'tdtMap'];
+
+/** 以 lcBizType 标记识别为字段组件的类型（业务组件 + 隐藏域 + 子表单 + Pro 复刻字段） */
+const BUSINESS_MARKER_TYPES = new Set<string>([...BUSINESS_FIELD_TYPES, 'hidden', 'subform', ...PRO_FIELD_MARKERS]);
 
 function detectBusinessType(node: DesignerRule, tag: string): FormFieldType | null {
   if (BUSINESS_TAG_TYPES[tag]) {
@@ -448,7 +462,7 @@ function ruleToField(
     required,
     defaultValue: null,
     placeholder: typeof props.placeholder === 'string' ? props.placeholder : '',
-    options: isOptionType(type) ? normalizeRuleOptions(rule, type) : [],
+    options: isOptionType(type) || type === 'mention' ? normalizeRuleOptions(rule, type) : [],
     hidden: override.hidden === true,
   };
   if (type === 'timeRange' || type === 'dateRange') {
@@ -481,6 +495,16 @@ function ruleToField(
     field.multiple = props.multiple === true;
   } else if (type === 'rolePicker') {
     field.multiple = true;
+  } else if (type === 'autoId') {
+    const rawPrefix = props.prefix;
+    if (rawPrefix !== undefined && rawPrefix !== null && typeof rawPrefix !== 'string') {
+      throw new Error(`字段「${label}」的编号前缀必须是字符串`);
+    }
+    const prefix = typeof rawPrefix === 'string' ? rawPrefix.trim() : '';
+    if (prefix.length > SERIAL_PREFIX_MAX_LENGTH) {
+      throw new Error(`字段「${label}」的编号前缀不能超过 ${SERIAL_PREFIX_MAX_LENGTH} 个字符`);
+    }
+    field.serialPrefix = prefix;
   }
 
   // 业务组件的值由后端校验/生成，不支持默认值；子表单无默认值（子字段在右侧配置）
@@ -578,6 +602,14 @@ function normalizeRuleNode(
     }
     size = Math.min(200, Math.round(size));
     return { type: 'space', size };
+  }
+
+  if (tag === 'lcValue' || props.lcBizType === 'value') {
+    return {
+      type: 'value',
+      label: textOf(props.label) || textOf(node.title) || '展示值',
+      target: textOf(props.target),
+    };
   }
 
   const auxNode = normalizeAuxRuleNode(node, tag, type, props);
@@ -1047,6 +1079,43 @@ function fieldToRule(field: FormField): DesignerRule {
         _fc_drag_tag: 'lcSubform',
         props: { ...props, lcBizType: 'subform', disabled: true, placeholder: '子表单（运行时以列表展示，可增删行）' },
       };
+    case 'mention':
+      return {
+        ...base,
+        type: 'input',
+        _fc_drag_tag: 'lcMention',
+        props: { ...props, lcBizType: 'mention', prefix: '@' },
+        options: field.options,
+      };
+    case 'segmented':
+      return {
+        ...base,
+        type: 'select',
+        _fc_drag_tag: 'lcSegmented',
+        props: { ...props, lcBizType: 'segmented' },
+        options: field.options,
+      };
+    case 'autoId':
+      return {
+        ...base,
+        type: 'input',
+        _fc_drag_tag: 'lcId',
+        props: { ...props, lcBizType: 'autoId', prefix: field.serialPrefix ?? '', disabled: true },
+      };
+    case 'city':
+      return {
+        ...base,
+        type: 'input',
+        _fc_drag_tag: 'lcCity',
+        props: { ...props, lcBizType: 'city', disabled: true, placeholder: '省市区选择' },
+      };
+    case 'tdtMap':
+      return {
+        ...base,
+        type: 'input',
+        _fc_drag_tag: 'lcTdtMap',
+        props: { ...props, lcBizType: 'tdtMap', disabled: true, placeholder: '天地图选点' },
+      };
     default:
       return { ...base, type: 'input', _fc_drag_tag: 'input', props };
   }
@@ -1157,6 +1226,15 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
           closable: false,
         },
         children: [],
+      };
+    case 'value':
+      return {
+        type: 'elTag',
+        _fc_drag_tag: 'lcValue',
+        title: '',
+        native: true,
+        props: { lcBizType: 'value', label: node.label, target: node.target },
+        children: [node.label || '展示值'],
       };
     case 'html':
       return {

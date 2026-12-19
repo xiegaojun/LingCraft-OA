@@ -117,6 +117,9 @@ importers:
       axios:
         specifier: ^1.22.0
         version: 1.22.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
+      china-area-data:
+        specifier: ^5.0.1
+        version: 5.0.1
       echarts:
         specifier: ^6.1.0
         version: 6.1.0
@@ -138,6 +141,12 @@ importers:
       vue-router:
         specifier: ^5.7.1
         version: 5.7.1(@vue/compiler-sfc@3.5.47)(esbuild@0.28.2)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@5.9.3)(vue@3.5.47(typescript@5.9.3)))(rolldown@1.5.0)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@10.2.2))(terser@5.51.4)(tsx@4.23.15))(vue@3.5.47(typescript@5.9.3))(webpack@5.113.0(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.35))
+      vxe-pc-ui:
+        specifier: ^4.21.30
+        version: 4.21.30(vue@3.5.47(typescript@5.9.3))
+      vxe-table:
+        specifier: ^4.24.17
+        version: 4.24.17
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
@@ -1776,6 +1785,11 @@ packages:
     peerDependencies:
       vue: ^3.5.0
 
+  '@vxe-ui/core@4.5.18':
+    resolution: {integrity: sha512-CvcaUZDtsQn9z3EKnal4vR0hDpVskVhuoE2uAj2VzXGkNrRw4EnDAax/MS7MU0WvbgmrhIDE8Tgc8jThPG0qMQ==}
+    peerDependencies:
+      vue: ^3.2.0
+
   '@webassemblyjs/ast@1.14.1':
     resolution: {integrity: sha512-nuBEDgQfm1ccRp/8bCQrx1frohyufl4JlbMMZ4P1wpeOfDhF6FQkxZJ1b/e+PLwr6X1Nhw6OLme5usuBWYBvuQ==}
 
@@ -2111,6 +2125,9 @@ packages:
   chan@0.6.1:
     resolution: {integrity: sha512-/TdBP2UhbBmw7qnqkzo9Mk4rzvwRv4dlNPXFerqWy90T8oBspKagJNZxrDbExKHhx9uXXHjo3f9mHgs9iKO3nQ==}
 
+  china-area-data@5.0.1:
+    resolution: {integrity: sha512-BQDPpiv5Nn+018ekcJK2oSD9PAD+E1bvXB0wgabc//dFVS/KvRqCgg0QOEUt3vBkx9XzB5a9BmkJCEZDBxVjVw==}
+
   chokidar@3.6.0:
     resolution: {integrity: sha512-7VT13fmjotKpGipCW9JEQAusEPE+Ei8nl6/g4FBAmIm0GOOLMua9NDDo/DWp0ZAxCr3cPq5ZpBqmPAQgDda2Pw==}
     engines: {node: '>= 8.10.0'}
@@ -2363,6 +2380,9 @@ packages:
   dir-glob@3.0.1:
     resolution: {integrity: sha512-WkrWp9GR4KXfKGYzOLmTuGVi1UWFfws377n9cc55/tb6DuqyF6pcQ5AbiHEshaDpY9v6oaSr2XCDidGmMwdzIA==}
     engines: {node: '>=8'}
+
+  dom-zindex@1.0.8:
+    resolution: {integrity: sha512-n6UB0BU5pltbvMWNu3zZqnLO35uFvOjTBO/s2GiPbdnfhyVGYLhLxynou/B2QSQEPJR4d398/0jbUZHLNiOmfA==}
 
   domparser-darwin-arm64@0.0.7:
     resolution: {integrity: sha512-6lsDppVTrqV9G688q3OWYxghFd3g6gmelA9SR87waAic+eZ+FB7Goco3UxW936lJ0GvSpokiJlqcFX+QnkCfEw==}
@@ -4744,6 +4764,12 @@ packages:
     peerDependencies:
       vue: ^3.0.1
 
+  vxe-pc-ui@4.21.30:
+    resolution: {integrity: sha512-AdEeWl21QfX9uW/Wn/vLnsaBwAE4qd90s7NcVCsTd9weg6DVjBeM9X0LZx/i9k2ipocI6z0yVzjrEM88GNmYnw==}
+
+  vxe-table@4.24.17:
+    resolution: {integrity: sha512-i0+N8E3iW6kxmUGRVBR8SK2xVY7GguNrXxynGy1DZIgdroQNtBZydguWj41SmS41NDpzGK0Osh6/oHqyKcEupg==}
+
   wangeditor@4.7.15:
     resolution: {integrity: sha512-aPTdREd8BxXVyJ5MI+LU83FQ7u1EPd341iXIorRNYSOvoimNoZ4nPg+yn3FGbB93/owEa6buLw8wdhYnMCJQLg==}
 
@@ -4831,6 +4857,9 @@ packages:
   wsl-utils@0.4.0:
     resolution: {integrity: sha512-9YmF+2sFEd+T7TkwlmE337F0IVzfDvDknhtpBQxxXzEOfgPphGlFYpyx0cTuCIFj8/p+sqwBYAeGxOMNSzPPDA==}
     engines: {node: '>=20'}
+
+  xe-utils@4.4.1:
+    resolution: {integrity: sha512-l7YJifou0a3JhUtfRE9m4p29NnewYiYkukE2W40/9gH4ubNTNkTBOMl4hrmTECXyGMdPYk0h9xcZu0Txc39URg==}
 
   xml-name-validator@5.0.0:
     resolution: {integrity: sha512-EvGK8EJ3DhaHfbRlETOWAS5pO9MZITeauHKJyb8wyajUfQUenkIg2MvLDTZ4T/TgIcm3HU0TFBgWWboAZ30UHg==}
@@ -6875,6 +6904,12 @@ snapshots:
     dependencies:
       vue: 3.5.47(typescript@5.9.3)
 
+  '@vxe-ui/core@4.5.18(vue@3.5.47(typescript@5.9.3))':
+    dependencies:
+      dom-zindex: 1.0.8
+      vue: 3.5.47(typescript@5.9.3)
+      xe-utils: 4.4.1
+
   '@webassemblyjs/ast@1.14.1':
     dependencies:
       '@webassemblyjs/helper-numbers': 1.13.2
@@ -7239,6 +7274,8 @@ snapshots:
 
   chan@0.6.1: {}
 
+  china-area-data@5.0.1: {}
+
   chokidar@3.6.0:
     dependencies:
       anymatch: 3.1.3
@@ -7504,6 +7541,8 @@ snapshots:
   dir-glob@3.0.1:
     dependencies:
       path-type: 4.0.0
+
+  dom-zindex@1.0.8: {}
 
   domparser-darwin-arm64@0.0.7:
     optional: true
@@ -9844,6 +9883,14 @@ snapshots:
       sortablejs: 1.14.0
       vue: 3.5.47(typescript@5.9.3)
 
+  vxe-pc-ui@4.21.30(vue@3.5.47(typescript@5.9.3)):
+    dependencies:
+      '@vxe-ui/core': 4.5.18(vue@3.5.47(typescript@5.9.3))
+    transitivePeerDependencies:
+      - vue
+
+  vxe-table@4.24.17: {}
+
   wangeditor@4.7.15:
     dependencies:
       '@babel/runtime': 7.29.19
@@ -9957,6 +10004,8 @@ snapshots:
     dependencies:
       is-wsl: 3.1.1
       powershell-utils: 0.1.0
+
+  xe-utils@4.4.1: {}
 
   xml-name-validator@5.0.0: {}
 

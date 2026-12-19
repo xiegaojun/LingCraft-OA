@@ -302,7 +302,12 @@ export type FormFieldType =
   | 'relation'
   | 'serial'
   | 'hidden'
-  | 'subform';
+  | 'subform'
+  | 'mention'
+  | 'segmented'
+  | 'autoId'
+  | 'city'
+  | 'tdtMap';
 
 /** 业务组件字段类型（用户选择、部门选择、弹窗选择器、关联表单、流水号）；隐藏域/子表单不在此列 */
 export const BUSINESS_FIELD_TYPES: FormFieldType[] = [
@@ -434,6 +439,7 @@ export type FormLayoutNode =
   | { type: 'tabs'; tabs: Array<{ label: string; children: FormLayoutNode[] }> }
   | { type: 'collapse'; items: Array<{ title: string; children: FormLayoutNode[] }> }
   | { type: 'table'; cols: number; cells: FormLayoutNode[] }
+  | { type: 'value'; label: string; target: string }
   | { type: 'space'; size: number }
   | { type: 'text'; content: string }
   | { type: 'title'; content: string; level: number }

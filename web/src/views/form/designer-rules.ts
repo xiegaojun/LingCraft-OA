@@ -428,6 +428,147 @@ const serialDragRule = {
   },
 };
 
+/** 自定义拖拽规则：Pro 复刻-提及输入（elMention，@ 触发候选项，存文本） */
+const mentionDragRule = {
+  menu: 'advanced',
+  icon: 'icon-input',
+  label: '提及输入',
+  name: 'lcMention',
+  input: true,
+  event: ['change'],
+  rule() {
+    return {
+      type: 'input',
+      field: nextFieldName('mention'),
+      title: '提及输入',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'mention', prefix: '@' },
+      options: [],
+    };
+  },
+  props(_rule: unknown, { t }: { t: (name: string) => string }) {
+    return [
+      designerStatic.makeOptionsRule(t, 'options'),
+      { type: 'input', field: 'placeholder', title: '占位提示' },
+      { type: 'input', field: 'prefix', title: '触发字符', value: '@' },
+    ];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-分段选择（elSegmented，选项类单选，存选项值） */
+const segmentedDragRule = {
+  menu: 'advanced',
+  icon: 'icon-radio',
+  label: '分段选择',
+  name: 'lcSegmented',
+  input: true,
+  event: ['change'],
+  rule() {
+    return {
+      type: 'select',
+      field: nextFieldName('segmented'),
+      title: '分段选择',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'segmented' },
+      options: defaultOptions(),
+    };
+  },
+  props(_rule: unknown, { t }: { t: (name: string) => string }) {
+    return [designerStatic.makeOptionsRule(t, 'options'), { type: 'input', field: 'placeholder', title: '占位提示' }];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-省市区选择（fcCity，内置省市区静态数据包，值为行政区划代码数组） */
+const cityDragRule = {
+  menu: 'advanced',
+  icon: 'icon-cascader',
+  label: '省市区选择',
+  name: 'lcCity',
+  input: true,
+  rule() {
+    return {
+      type: 'input',
+      field: nextFieldName('city'),
+      title: '省市区选择',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'city', disabled: true, placeholder: '请选择省 / 市 / 区' },
+    };
+  },
+  props() {
+    return [{ type: 'input', field: 'placeholder', title: '占位提示' }];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-天地图选点（FcTdtMapPicker，需配置天地图 Key，值为 { lng, lat }） */
+const tdtMapDragRule = {
+  menu: 'advanced',
+  icon: 'icon-cascader',
+  label: '天地图选点',
+  name: 'lcTdtMap',
+  input: true,
+  rule() {
+    return {
+      type: 'input',
+      field: nextFieldName('location'),
+      title: '天地图选点',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'tdtMap', disabled: true, placeholder: '点击地图选点' },
+    };
+  },
+  props() {
+    return [{ type: 'input', field: 'placeholder', title: '占位提示' }];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-编号生成（fcId，新增记录时自动生成编号，只读展示） */
+const idDragRule = {
+  menu: 'advanced',
+  icon: 'icon-input',
+  label: '编号生成',
+  name: 'lcId',
+  input: true,
+  rule() {
+    return {
+      type: 'input',
+      field: nextFieldName('autoid'),
+      title: '编号生成',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'autoId', prefix: '', disabled: true, placeholder: '新增时自动生成编号' },
+    };
+  },
+  props() {
+    return [{ type: 'input', field: 'prefix', title: '编号前缀', props: { placeholder: '选填，如 NO' } }];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-展示值（fcValue，只读展示目标字段的值，不建业务列） */
+const valueDragRule = {
+  menu: 'advanced',
+  icon: 'icon-text',
+  label: '展示值',
+  name: 'lcValue',
+  rule() {
+    return {
+      type: 'elTag',
+      title: '',
+      native: true,
+      props: { lcBizType: 'value', label: '展示值', target: '' },
+      children: ['展示值'],
+    };
+  },
+  props() {
+    return [
+      { type: 'input', field: 'label', title: '标题' },
+      { type: 'input', field: 'target', title: '目标字段', props: { placeholder: '目标字段列名（选填）' } },
+    ];
+  },
+};
+
 designerStatic.addDragRule([
   dateTimeDragRule,
   multiSelectDragRule,
@@ -444,6 +585,12 @@ designerStatic.addDragRule([
   subformDragRule,
   approvalRecordDragRule,
   buttonDragRule,
+  mentionDragRule,
+  segmentedDragRule,
+  cityDragRule,
+  tdtMapDragRule,
+  idDragRule,
+  valueDragRule,
 ]);
 
 export interface DesignerMenuItem {
@@ -521,6 +668,18 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
     ],
   },
   {
+    name: 'advanced',
+    title: '高级表单',
+    list: [
+      { name: 'lcMention', label: '提及输入', icon: 'icon-input' },
+      { name: 'lcSegmented', label: '分段选择', icon: 'icon-radio' },
+      { name: 'lcCity', label: '省市区选择', icon: 'icon-cascader' },
+      { name: 'lcTdtMap', label: '天地图选点', icon: 'icon-cascader' },
+      { name: 'lcId', label: '编号生成', icon: 'icon-input' },
+      { name: 'lcValue', label: '展示值', icon: 'icon-text' },
+    ],
+  },
+  {
     name: 'aide',
     title: '辅助组件',
     list: [
@@ -552,6 +711,7 @@ export const DESIGNER_LOCALE: Record<string, unknown> = {
     atomic: '原子组件',
     layout: '组合组件',
     business: '业务组件',
+    advanced: '高级表单',
     aide: '辅助组件',
   },
   com: {
@@ -634,6 +794,21 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   },
   lcSubform: (rule) => {
     rule.field = nextFieldName('subform');
+  },
+  lcMention: (rule) => {
+    rule.field = nextFieldName('mention');
+  },
+  lcSegmented: (rule) => {
+    rule.field = nextFieldName('segmented');
+  },
+  lcCity: (rule) => {
+    rule.field = nextFieldName('city');
+  },
+  lcTdtMap: (rule) => {
+    rule.field = nextFieldName('location');
+  },
+  lcId: (rule) => {
+    rule.field = nextFieldName('autoid');
   },
   // 开源补齐组件：内置拖拽规则默认列名是随机串，替换为合法的 [a-z][a-z0-9_]* 列名
   password: (rule) => {

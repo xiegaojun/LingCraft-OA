@@ -123,6 +123,8 @@ function toDbParam(field: FormField, value: FieldDefaultValue): unknown {
     case 'transfer':
     case 'tree':
     case 'upload':
+    case 'city':
+    case 'tdtMap':
       return JSON.stringify(value);
     case 'userPicker':
     case 'deptPicker':
@@ -212,6 +214,18 @@ function convertRowValue(field: FormField, value: unknown): unknown {
       return parseIdArray(value);
     case 'serial':
       return String(value);
+    case 'city':
+    case 'tdtMap': {
+      let raw: unknown = value;
+      if (typeof raw === 'string') {
+        try {
+          raw = JSON.parse(raw) as unknown;
+        } catch {
+          return null;
+        }
+      }
+      return raw ?? null;
+    }
     case 'subform': {
       let raw: unknown = value;
       if (typeof raw === 'string') {

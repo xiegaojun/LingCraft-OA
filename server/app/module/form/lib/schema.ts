@@ -39,6 +39,11 @@ export const FIELD_TYPES = [
   'serial',
   'hidden',
   'subform',
+  'mention',
+  'segmented',
+  'autoId',
+  'city',
+  'tdtMap',
 ] as const;
 
 export type FormFieldType = (typeof FIELD_TYPES)[number];
@@ -78,6 +83,11 @@ export const FIELD_COLUMN_TYPES: Record<FormFieldType, string> = {
   serial: 'VARCHAR(64)',
   hidden: 'VARCHAR(255)',
   subform: 'JSON',
+  mention: 'VARCHAR(255)',
+  segmented: 'VARCHAR(64)',
+  autoId: 'VARCHAR(64)',
+  city: 'JSON',
+  tdtMap: 'JSON',
 };
 
 /** 子表单子字段类型白名单（不含子表单本身：不可嵌套，ADR-0008） */
@@ -104,12 +114,13 @@ export interface SubFormField {
   options: FieldOption[];
 }
 
-/** 选项类字段（单选、多选、下拉单选、下拉多选、级联、穿梭框、树、树选择） */
+/** 选项类字段（单选、多选、下拉单选、下拉多选、分段选择、级联、穿梭框、树、树选择） */
 export const OPTION_FIELD_TYPES: readonly FormFieldType[] = [
   'radio',
   'checkbox',
   'select',
   'multiSelect',
+  'segmented',
   'cascader',
   'transfer',
   'tree',
@@ -812,6 +823,10 @@ export type FormLayoutNode =
   | { type: 'tabs'; tabs: { label: string; children: FormLayoutNode[] }[] }
   | { type: 'collapse'; items: { title: string; children: FormLayoutNode[] }[] }
   | { type: 'table'; cols: number; cells: FormLayoutNode[] }
+  | { type: 'steps'; steps: { title: string; children: FormLayoutNode[] }[] }
+  | { type: 'dialog'; title: string; children: FormLayoutNode[] }
+  | { type: 'drawer'; title: string; children: FormLayoutNode[] }
+  | { type: 'value'; label: string; target: string }
   | { type: 'space'; size: number }
   | { type: 'text'; content: string }
   | { type: 'title'; content: string; level: number }
@@ -965,6 +980,8 @@ function normalizeField(raw: unknown, position: number): FormField {
   if (type === 'relation') {
     field.targetFormId = parseRelationTargetFormId(input.targetFormId, label);
   } else if (type === 'serial') {
+    field.serialPrefix = parseSerialPrefix(input.serialPrefix, label);
+  } else if (type === 'autoId') {
     field.serialPrefix = parseSerialPrefix(input.serialPrefix, label);
   } else if (isPickerFieldType(type)) {
     field.multiple = type === 'rolePicker' ? true : input.multiple === true;
@@ -1352,10 +1369,20 @@ function parseSerialPrefix(value: unknown, label: string): string {
 }
 
 function normalizeOptions(type: FormFieldType | SubFormFieldType, label: string, raw: unknown): FieldOption[] {
-  if (!(OPTION_FIELD_TYPES as readonly string[]).includes(type)) {
+  if (type === 'mention') {
+    // 提醒候选项（@ 提及对象）可选：未配置时不报错
+    if (raw === undefined || raw === null) {
+      return [];
+    }
+    if (!Array.isArray(raw)) {
+      throw new ApiError(400, `字段「${label}」的提醒候选项格式不正确，应为数组`);
+    }
+    if (raw.length === 0) {
+      return [];
+    }
+  } else if (!(OPTION_FIELD_TYPES as readonly string[]).includes(type)) {
     return [];
-  }
-  if (!Array.isArray(raw) || raw.length === 0) {
+  } else if (!Array.isArray(raw) || raw.length === 0) {
     throw new ApiError(400, `选项类字段「${label}」至少需要一个选项`);
   }
   if (raw.length > 100) {
@@ -1468,7 +1495,8 @@ function normalizeBaseFieldValue(
   }
   const label = field.label;
   switch (field.type) {
-    case 'input': {
+    case 'input':
+    case 'mention': {
       if (typeof raw !== 'string') {
         throw new ApiError(400, `字段「${label}」必须是字符串`);
       }
@@ -1479,6 +1507,72 @@ function normalizeBaseFieldValue(
         throw new ApiError(400, `字段「${label}」长度不能超过 ${TEXT_MAX_LENGTH} 个字符`);
       }
       return raw;
+    }
+    case 'autoId': {
+      if (typeof raw !== 'string') {
+        throw new ApiError(400, `字段「${label}」必须是字符串`);
+      }
+      const text = raw.trim();
+      if (text === '') {
+        return null;
+      }
+      if (text.length > 64) {
+        throw new ApiError(400, `字段「${label}」长度不能超过 64 个字符`);
+      }
+      return text;
+    }
+    case 'city': {
+      if (!Array.isArray(raw)) {
+        throw new ApiError(400, `字段「${label}」省市区选择格式不正确，应为 6 位行政区划代码数组`);
+      }
+      if (raw.length === 0) {
+        return [];
+      }
+      if (raw.length > 3) {
+        throw new ApiError(400, `字段「${label}」省市区选择最多 3 级`);
+      }
+      const codes: string[] = [];
+      for (const item of raw) {
+        if (typeof item !== 'string' || !/^\d{6}$/.test(item.trim())) {
+          throw new ApiError(400, `字段「${label}」省市区选择格式不正确，应为 6 位行政区划代码`);
+        }
+        codes.push(item.trim());
+      }
+      return codes;
+    }
+    case 'tdtMap': {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new ApiError(400, `字段「${label}」地图选点经纬度格式不正确`);
+      }
+      const entry = raw as Record<string, unknown>;
+      const lng = entry.lng;
+      const lat = entry.lat;
+      if (
+        typeof lng !== 'number' ||
+        typeof lat !== 'number' ||
+        !Number.isFinite(lng) ||
+        !Number.isFinite(lat) ||
+        lng < -180 ||
+        lng > 180 ||
+        lat < -90 ||
+        lat > 90
+      ) {
+        throw new ApiError(400, `字段「${label}」地图选点经纬度不合法（lng -180~180，lat -90~90）`);
+      }
+      const point: Record<string, string | number> = { lng, lat };
+      if (entry.address !== undefined && entry.address !== null) {
+        if (typeof entry.address !== 'string') {
+          throw new ApiError(400, `字段「${label}」地图选点地址必须是字符串`);
+        }
+        const address = entry.address.trim();
+        if (address.length > 255) {
+          throw new ApiError(400, `字段「${label}」地图选点地址不能超过 255 个字符`);
+        }
+        if (address !== '') {
+          point.address = address;
+        }
+      }
+      return point;
     }
     case 'textarea': {
       if (typeof raw !== 'string') {
@@ -1536,7 +1630,8 @@ function normalizeBaseFieldValue(
       return `${matched[1]}-${matched[2]}-${matched[3]} ${matched[4]}:${matched[5]}:${matched[6]}`;
     }
     case 'radio':
-    case 'select': {
+    case 'select':
+    case 'segmented': {
       if (typeof raw !== 'string') {
         throw new ApiError(400, `字段「${label}」必须是字符串`);
       }
@@ -2076,6 +2171,81 @@ function normalizeLayoutNode(
       }
       const cells = input.cells.map((cell) => normalizeLayoutNode(cell, fieldNames, referenced, buttonIds, '表格布局'));
       return { type: 'table', cols, cells };
+    }
+    case 'steps': {
+      if (!Array.isArray(input.steps) || input.steps.length === 0) {
+        throw new ApiError(400, '分步表单至少需要一个步骤');
+      }
+      if (input.steps.length > 10) {
+        throw new ApiError(400, '分步表单的步骤数量不能超过 10 个');
+      }
+      const steps = input.steps.map((rawStep, index) => {
+        if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) {
+          throw new ApiError(400, '步骤节点格式错误');
+        }
+        const step = rawStep as Record<string, unknown>;
+        let title = `步骤${index + 1}`;
+        if (step.title !== undefined && step.title !== null && step.title !== '') {
+          if (typeof step.title !== 'string') {
+            throw new ApiError(400, '步骤标题必须是字符串');
+          }
+          const trimmed = step.title.trim();
+          if (trimmed.length > NAME_MAX_LENGTH) {
+            throw new ApiError(400, `步骤标题不能超过 ${NAME_MAX_LENGTH} 个字符`);
+          }
+          if (trimmed !== '') {
+            title = trimmed;
+          }
+        }
+        const children = normalizeLayoutNodes(step.children ?? [], fieldNames, referenced, buttonIds, '分步表单');
+        return { title, children };
+      });
+      return { type: 'steps', steps };
+    }
+    case 'dialog':
+    case 'drawer': {
+      const fallback = type === 'dialog' ? '弹窗' : '抽屉';
+      let title = fallback;
+      if (input.title !== undefined && input.title !== null) {
+        if (typeof input.title !== 'string') {
+          throw new ApiError(400, `${fallback}标题必须是字符串`);
+        }
+        const trimmed = input.title.trim();
+        if (trimmed.length > NAME_MAX_LENGTH) {
+          throw new ApiError(400, `${fallback}标题不能超过 ${NAME_MAX_LENGTH} 个字符`);
+        }
+        if (trimmed !== '') {
+          title = trimmed;
+        }
+      }
+      const children = normalizeLayoutNodes(input.children ?? [], fieldNames, referenced, buttonIds, fallback);
+      return type === 'dialog' ? { type: 'dialog', title, children } : { type: 'drawer', title, children };
+    }
+    case 'value': {
+      let label = '';
+      if (input.label !== undefined && input.label !== null) {
+        if (typeof input.label !== 'string') {
+          throw new ApiError(400, '展示值标题必须是字符串');
+        }
+        label = input.label.trim();
+        if (label.length > NAME_MAX_LENGTH) {
+          throw new ApiError(400, `展示值标题不能超过 ${NAME_MAX_LENGTH} 个字符`);
+        }
+      }
+      let target = '';
+      if (input.target !== undefined && input.target !== null) {
+        if (typeof input.target !== 'string') {
+          throw new ApiError(400, '展示值目标字段必须是字符串');
+        }
+        target = input.target.trim();
+        if (target.length > NAME_MAX_LENGTH) {
+          throw new ApiError(400, `展示值目标字段不能超过 ${NAME_MAX_LENGTH} 个字符`);
+        }
+        if (target !== '' && !fieldNames.has(target)) {
+          throw new ApiError(400, `展示值节点引用了不存在的字段「${target}」`);
+        }
+      }
+      return { type: 'value', label, target };
     }
     case 'space': {
       let size = 20;
