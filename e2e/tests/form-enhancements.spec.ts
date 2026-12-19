@@ -538,8 +538,10 @@ test.describe('表单设计增强（#32）：审批记录业务组件（Seam B�
     await expect(runtimeWin.getByTestId('approval-record-history')).toContainText('暂无审批记录');
 
     // ---------- 4. 审批人同意 → 重新打开记录展示已通过与同意历史 ----------
-    const todo = (await apiGet(request, token, '/api/flow-center/todo')) as { list: Array<{ taskId: number }> };
-    const task = todo.list.find((item) => item.taskId > 0);
+    const todo = (await apiGet(request, token, '/api/flow-center/todo')) as {
+      list: Array<{ taskId: number; formId: number; recordId: number }>;
+    };
+    const task = todo.list.find((item) => item.formId === savedForm!.id && item.recordId === recordId);
     expect(task).toBeTruthy();
     await apiPost(request, token, `/api/flow-center/tasks/${task!.taskId}/approve`, { comment: '同意通过' });
 
