@@ -92,9 +92,37 @@ function toDbParam(field: FormField, value: FieldDefaultValue): unknown {
     case 'checkbox':
     case 'multiSelect':
       return JSON.stringify(value);
+    case 'userPicker':
+    case 'deptPicker':
+      return field.multiple ? JSON.stringify(value) : value;
+    case 'rolePicker':
+      return JSON.stringify(value);
     default:
       return value;
   }
+}
+
+/** 按字段元数据把 JSON 数组列转为数字 ID 数组（容忍非法/空值 → 空数组） */
+function parseIdArray(value: unknown): number[] {
+  let raw: unknown = value;
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw) as unknown;
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const ids: number[] = [];
+  for (const item of raw) {
+    const id = Number(item);
+    if (Number.isFinite(id) && id > 0) {
+      ids.push(id);
+    }
+  }
+  return ids;
 }
 
 function convertRowValue(field: FormField, value: unknown): unknown {
@@ -135,6 +163,11 @@ function convertRowValue(field: FormField, value: unknown): unknown {
     case 'deptSelect':
     case 'relation':
       return toNullableNumber(value);
+    case 'userPicker':
+    case 'deptPicker':
+      return field.multiple ? parseIdArray(value) : toNullableNumber(value);
+    case 'rolePicker':
+      return parseIdArray(value);
     case 'serial':
       return String(value);
     default:
@@ -142,9 +175,20 @@ function convertRowValue(field: FormField, value: unknown): unknown {
   }
 }
 
-/** 业务组件显示名称在记录响应中的附加键：用户/部门为 `<列名>Name`，关联表单为 `<列名>Title` */
+/**
+ * 业务组件显示名称在记录响应中的附加键：
+ * - 用户/部门单值选择（userSelect/deptSelect）与单选弹窗选择器为 `<列名>Name`；
+ * - 多选弹窗选择器（userPicker/deptPicker 多选、rolePicker）为 `<列名>Names`（名称数组，与 ID 顺序一致）；
+ * - 关联表单为 `<列名>Title`。
+ */
 export function businessDisplayKey(field: FormField): string {
-  return field.type === 'relation' ? `${field.name}Title` : `${field.name}Name`;
+  if (field.type === 'relation') {
+    return `${field.name}Title`;
+  }
+  if (field.type === 'rolePicker' || ((field.type === 'userPicker' || field.type === 'deptPicker') && field.multiple)) {
+    return `${field.name}Names`;
+  }
+  return `${field.name}Name`;
 }
 
 /**
@@ -430,23 +474,40 @@ export class FormRecordService {
 
   /**
    * 行 → 记录响应：在字段值之外解析业务组件显示名称：
-   * - 用户选择 `<列名>Name`：用户姓名（用户已删除则为 null）；
-   * - 部门选择 `<列名>Name`：部门名称（部门已删除则为 null）；
+   * - 用户选择/单选用户弹窗 `<列名>Name`：用户姓名（用户已删除则为 null）；
+   * - 部门选择/单选部门弹窗 `<列名>Name`：部门名称（部门已删除则为 null）；
+   * - 多选弹窗选择器 `<列名>Names`：名称数组（与 ID 顺序一致，已删除的目标跳过）；
    * - 关联表单 `<列名>Title`：目标记录标题（目标记录/目标表单不存在则为 null）。
    */
   private async rowsToRecords(meta: FormItem, rows: Record<string, unknown>[]): Promise<FormRecordItem[]> {
     const records = rows.map((row) => this.rowToRecord(meta, row));
-    const userFields = meta.fields.filter((field) => field.type === 'userSelect');
-    const deptFields = meta.fields.filter((field) => field.type === 'deptSelect');
+    const userFields = meta.fields.filter(
+      (field) => field.type === 'userSelect' || (field.type === 'userPicker' && !field.multiple),
+    );
+    const deptFields = meta.fields.filter(
+      (field) => field.type === 'deptSelect' || (field.type === 'deptPicker' && !field.multiple),
+    );
+    const multiUserFields = meta.fields.filter((field) => field.type === 'userPicker' && field.multiple === true);
+    const multiDeptFields = meta.fields.filter((field) => field.type === 'deptPicker' && field.multiple === true);
+    const roleFields = meta.fields.filter((field) => field.type === 'rolePicker');
     const relationFields = meta.fields.filter((field) => field.type === 'relation');
-    if (records.length === 0 || (userFields.length === 0 && deptFields.length === 0 && relationFields.length === 0)) {
+    const hasAny =
+      userFields.length > 0 ||
+      deptFields.length > 0 ||
+      multiUserFields.length > 0 ||
+      multiDeptFields.length > 0 ||
+      roleFields.length > 0 ||
+      relationFields.length > 0;
+    if (records.length === 0 || !hasAny) {
       return records;
     }
 
-    const userIds = this.collectIds(records, userFields);
-    const deptIds = this.collectIds(records, deptFields);
+    const userIds = this.collectIds(records, [...userFields, ...multiUserFields]);
+    const deptIds = this.collectIds(records, [...deptFields, ...multiDeptFields]);
+    const roleIds = this.collectIds(records, roleFields);
     const userNames = userIds.size > 0 ? await this.lookupNameMap('sys_user', userIds) : new Map<number, string>();
     const deptNames = deptIds.size > 0 ? await this.lookupNameMap('sys_dept', deptIds) : new Map<number, string>();
+    const roleNames = roleIds.size > 0 ? await this.lookupNameMap('sys_role', roleIds) : new Map<number, string>();
 
     for (const field of userFields) {
       for (const record of records) {
@@ -460,6 +521,19 @@ export class FormRecordService {
         record[businessDisplayKey(field)] = typeof id === 'number' ? (deptNames.get(id) ?? null) : null;
       }
     }
+    const assignNames = (fields: FormField[], names: Map<number, string>): void => {
+      for (const field of fields) {
+        for (const record of records) {
+          const ids = Array.isArray(record[field.name]) ? (record[field.name] as number[]) : [];
+          record[businessDisplayKey(field)] = ids
+            .map((id) => names.get(id))
+            .filter((name): name is string => typeof name === 'string');
+        }
+      }
+    };
+    assignNames(multiUserFields, userNames);
+    assignNames(multiDeptFields, deptNames);
+    assignNames(roleFields, roleNames);
     for (const field of relationFields) {
       const titles = await this.resolveRelationTitles(field, records);
       for (const record of records) {
@@ -477,14 +551,23 @@ export class FormRecordService {
         const value = record[field.name];
         if (typeof value === 'number') {
           ids.add(value);
+        } else if (Array.isArray(value)) {
+          for (const item of value) {
+            if (typeof item === 'number') {
+              ids.add(item);
+            }
+          }
         }
       }
     }
     return ids;
   }
 
-  /** 批量查询 id → name（sys_user / sys_dept 元数据表） */
-  private async lookupNameMap(table: 'sys_user' | 'sys_dept', ids: Set<number>): Promise<Map<number, string>> {
+  /** 批量查询 id → name（sys_user / sys_dept / sys_role 元数据表） */
+  private async lookupNameMap(
+    table: 'sys_user' | 'sys_dept' | 'sys_role',
+    ids: Set<number>,
+  ): Promise<Map<number, string>> {
     const list = [...ids];
     const placeholders = list.map(() => '?').join(', ');
     const result = await this.query(
@@ -531,8 +614,9 @@ export class FormRecordService {
 
   /**
    * 业务组件引用校验（仅校验本次提交的非空值；更新时与库中现值相同则跳过，避免历史失效引用阻塞其它字段更新）：
-   * - 用户选择：用户必须存在且处于启用状态；
-   * - 部门选择：部门必须存在；
+   * - 用户选择 / 用户弹窗选择器：用户必须存在且处于启用状态；
+   * - 部门选择 / 部门弹窗选择器：部门必须存在；
+   * - 角色弹窗选择器：角色必须存在；
    * - 关联表单：目标表单存在且未软删、目标记录存在且未软删。
    */
   private async assertBusinessReferences(
@@ -543,27 +627,43 @@ export class FormRecordService {
     for (let index = 0; index < fields.length; index += 1) {
       const field = fields[index];
       const value = values[index];
-      if (value === null || value === undefined || typeof value !== 'number') {
+      if (value === null || value === undefined) {
         continue;
       }
-      if (existingRow && toNullableNumber(existingRow[field.name]) === value) {
+      if (existingRow && this.sameBusinessValue(field, existingRow, value)) {
         continue;
       }
+      const ids = Array.isArray(value) ? value.map((item) => Number(item)) : [Number(value)];
       switch (field.type) {
-        case 'userSelect': {
-          const user = await this.SysUser.findOne({ id: value });
-          if (!user) {
-            throw new ApiError(400, `字段「${field.label}」选择的用户不存在`);
-          }
-          if (user.status !== 'enabled') {
-            throw new ApiError(400, `字段「${field.label}」选择的用户已停用`);
+        case 'userSelect':
+        case 'userPicker': {
+          for (const userId of ids) {
+            const user = await this.SysUser.findOne({ id: userId });
+            if (!user) {
+              throw new ApiError(400, `字段「${field.label}」选择的用户不存在`);
+            }
+            if (user.status !== 'enabled') {
+              throw new ApiError(400, `字段「${field.label}」选择的用户已停用`);
+            }
           }
           break;
         }
-        case 'deptSelect': {
-          const dept = await this.SysDept.findOne({ id: value });
-          if (!dept) {
-            throw new ApiError(400, `字段「${field.label}」选择的部门不存在`);
+        case 'deptSelect':
+        case 'deptPicker': {
+          for (const deptId of ids) {
+            const dept = await this.SysDept.findOne({ id: deptId });
+            if (!dept) {
+              throw new ApiError(400, `字段「${field.label}」选择的部门不存在`);
+            }
+          }
+          break;
+        }
+        case 'rolePicker': {
+          for (const roleId of ids) {
+            const rows = this.expectRows(await this.query('SELECT id FROM `sys_role` WHERE id = ? LIMIT 1', [roleId]));
+            if (rows.length === 0) {
+              throw new ApiError(400, `字段「${field.label}」选择的角色不存在`);
+            }
           }
           break;
         }
@@ -577,7 +677,7 @@ export class FormRecordService {
           const rows = this.expectRows(
             await this.query(
               `SELECT id FROM ${quoteIdentifier(targetMeta.tableName)} WHERE id = ? AND is_deleted = 0 LIMIT 1`,
-              [value],
+              [ids[0]],
             ),
           );
           if (rows.length === 0) {
@@ -589,6 +689,15 @@ export class FormRecordService {
           break;
       }
     }
+  }
+
+  /** 本次提交值与库中现值是否一致（单值为数字、多选为 ID 数组；一致则跳过引用校验） */
+  private sameBusinessValue(field: FormField, existingRow: Record<string, unknown>, value: FieldDefaultValue): boolean {
+    const existing = convertRowValue(field, existingRow[field.name]);
+    if (Array.isArray(value)) {
+      return Array.isArray(existing) && JSON.stringify(existing) === JSON.stringify(value);
+    }
+    return typeof existing === 'number' && existing === value;
   }
 
   private expectRows(result: RawQueryResult): Record<string, unknown>[] {

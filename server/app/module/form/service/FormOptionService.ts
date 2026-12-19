@@ -32,6 +32,12 @@ export interface FormRelationRecordOption {
   title: string;
 }
 
+/** 角色弹窗选择器候选项：角色 id + 名称 */
+export interface FormRoleOption {
+  id: number;
+  name: string;
+}
+
 const RELATION_OPTIONS_LIMIT = 100;
 
 /**
@@ -113,6 +119,13 @@ export class FormOptionService {
   /** 部门树候选项（根部门数组，子部门按排序值升序） */
   async getDeptTree(): Promise<DeptTreeNode[]> {
     return this.deptService.getDeptTree();
+  }
+
+  /** 角色候选项（角色弹窗选择器使用；按 id 升序） */
+  async listRoles(): Promise<FormRoleOption[]> {
+    const result = await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_role` ORDER BY id ASC');
+    const rows = Array.isArray(result.rows) ? result.rows : [];
+    return rows.map((row) => ({ id: Number(row.id), name: String(row.name) }));
   }
 
   /** 关联表单可选记录：目标表单未软删，按 id 倒序最多 100 条，标题按 deriveRecordTitle 推导 */
