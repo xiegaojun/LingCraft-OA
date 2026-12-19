@@ -2923,7 +2923,7 @@ function normalizeLayoutNode(
       return { type: 'inlineForm', gap, children };
     }
     default: {
-      const displayNode = normalizeDisplayNode(typeof type === 'string' ? type : '', input);
+      const displayNode = normalizeDisplayNode(typeof type === 'string' ? type : '', input, fieldNames);
       if (displayNode) {
         return displayNode;
       }

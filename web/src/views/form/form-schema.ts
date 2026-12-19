@@ -2226,6 +2226,44 @@ function nodeToRule(
         },
       };
     }
+    case 'chineseAmount': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.chineseAmount,
+        field: `lc_chinese_amount_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.chineseAmount,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'chineseAmount',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.chineseAmount}（运行时渲染）`,
+          title: node.title,
+          source: node.source,
+          amount: node.amount,
+        },
+      };
+    }
+    case 'duration': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.duration,
+        field: `lc_duration_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.duration,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'duration',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.duration}（运行时渲染）`,
+          title: node.title,
+          source: node.source,
+          seconds: node.seconds,
+        },
+      };
+    }
     case 'button':
       return {
         type: 'elButton',

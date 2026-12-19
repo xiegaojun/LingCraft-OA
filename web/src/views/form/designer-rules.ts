@@ -1160,11 +1160,11 @@ const mermaidDragRules = MERMAID_DIAGRAM_TYPES.map((diagramType) => mermaidDragR
 /** 展示/辅助类布局节点拖拽规则工厂：占位为只读输入（props.lcBizType 标记，规范化时不建业务列） */
 function displayDragRule(
   kind: DisplayNodeKind,
-  options: { icon: string; defaults: Record<string, unknown>; props: () => DesignerRule[] },
+  options: { icon: string; menu?: string; defaults: Record<string, unknown>; props: () => DesignerRule[] },
 ) {
   const label = DISPLAY_NODE_LABELS[kind];
   return {
-    menu: 'display',
+    menu: options.menu ?? 'display',
     icon: options.icon,
     label,
     name: DISPLAY_NODE_NAMES[kind],
@@ -1501,6 +1501,109 @@ const dropdownDragRule = displayDragRule('dropdown', {
   ],
 });
 
+const chineseAmountDragRule = displayDragRule('chineseAmount', {
+  menu: 'template',
+  icon: 'icon-text',
+  defaults: { title: '中文大写金额', source: '', amount: 0 },
+  props: () => [
+    { type: 'input', field: 'title', title: '金额标题', props: { placeholder: '选填' } },
+    {
+      type: 'input',
+      field: 'source',
+      title: '金额来源字段',
+      props: { placeholder: '字段列名（选填，留空用静态金额）' },
+    },
+    { type: 'input', field: 'amount', title: '静态金额', props: { placeholder: '如 1234.56' } },
+  ],
+});
+
+const durationDragRule = displayDragRule('duration', {
+  menu: 'template',
+  icon: 'icon-time',
+  defaults: { title: '时长', source: '', seconds: 0 },
+  props: () => [
+    { type: 'input', field: 'title', title: '时长标题', props: { placeholder: '选填' } },
+    {
+      type: 'input',
+      field: 'source',
+      title: '时长来源字段',
+      props: { placeholder: '字段列名（选填，留空用静态秒数）' },
+    },
+    {
+      type: 'inputNumber',
+      field: 'seconds',
+      title: '静态秒数',
+      value: 0,
+      props: { min: 0, max: 315360000, step: 1 },
+    },
+  ],
+});
+
+/** 自定义拖拽规则：模板-三列/四列快捷布局（返回带空列的 fcRow，归一化为 grid 三/四栏） */
+function columnTemplateDragRule(name: string, label: string, cols: number) {
+  return {
+    menu: 'template',
+    icon: 'icon-row',
+    label,
+    name,
+    drag: true,
+    inside: false,
+    mask: false,
+    rule() {
+      return {
+        type: 'fcRow',
+        _fc_drag_tag: 'fcRow',
+        props: {},
+        children: Array.from({ length: cols }, () => ({
+          type: 'col',
+          _fc_drag_tag: 'col',
+          props: { span: Math.floor(24 / cols) },
+          children: [],
+        })),
+      };
+    },
+    props() {
+      return [];
+    },
+  };
+}
+
+const col3DragRule = columnTemplateDragRule('lcCol3', '三列布局', 3);
+const col4DragRule = columnTemplateDragRule('lcCol4', '四列布局', 4);
+
+/** 自定义拖拽规则：模板-4×3 表格布局（4 列 × 3 行共 12 个布局单元，可继续拖入字段） */
+const table43DragRule = {
+  menu: 'template',
+  icon: 'icon-table',
+  label: '4×3 表格布局',
+  name: 'lcTable43',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      _fc_drag_tag: 'lcTable43',
+      title: '表格布局',
+      props: { lcLayout: 'table', header: '4×3 表格布局', shadow: 'never', cols: 4 },
+      style: { width: '100%' },
+      children: Array.from({ length: 12 }, () => ({
+        type: 'elCard',
+        _fc_drag_tag: 'lcCell',
+        title: '单元',
+        props: { lcLayout: 'cell', header: '单元', shadow: 'never', span: 24 },
+        style: { width: '100%' },
+        children: [],
+      })),
+    };
+  },
+  props() {
+    return [];
+  },
+};
+
+const templateDragRules = [col3DragRule, col4DragRule, table43DragRule, chineseAmountDragRule, durationDragRule];
+
 const displayDragRules = [
   statisticDragRule,
   linkDragRule,
@@ -1523,6 +1626,7 @@ designerStatic.addDragRule([
   ...mermaidDragRules,
   ...displayDragRules,
   ...layoutContainerDragRules,
+  ...templateDragRules,
   dateTimeDragRule,
   multiSelectDragRule,
   groupDragRule,
@@ -1724,6 +1828,17 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcDropdown', label: '下拉菜单', icon: 'icon-select' },
     ],
   },
+  {
+    name: 'template',
+    title: '模板',
+    list: [
+      { name: 'lcCol3', label: '三列布局', icon: 'icon-row' },
+      { name: 'lcCol4', label: '四列布局', icon: 'icon-row' },
+      { name: 'lcTable43', label: '4×3 表格布局', icon: 'icon-table' },
+      { name: 'lcChineseAmount', label: '中文大写金额', icon: 'icon-text' },
+      { name: 'lcDuration', label: '时长', icon: 'icon-time' },
+    ],
+  },
 ];
 
 const zhCn = ((zhCnLocaleModule as { default?: Record<string, unknown> }).default ?? zhCnLocaleModule) as Record<
@@ -1748,6 +1863,7 @@ export const DESIGNER_LOCALE: Record<string, unknown> = {
     mermaid: 'Mermaid 图表',
     aide: '辅助组件',
     display: '展示组件',
+    template: '模板',
   },
   com: {
     ...zhCnCom,

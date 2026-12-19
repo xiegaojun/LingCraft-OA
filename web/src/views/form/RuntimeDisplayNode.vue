@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { useSettingsStore } from '@/stores/settings';
 import { cssToken } from '@/utils/theme-tokens';
-import type { FormButtonStyle, FormDisplayLayoutNode, FormDropdownItem, FormWatermarkLayoutNode } from '@/types/api';
+import { formatChineseAmount, formatDuration } from '@/utils/display-format';
+import type {
+  FormButtonStyle,
+  FormChineseAmountLayoutNode,
+  FormDisplayLayoutNode,
+  FormDropdownItem,
+  FormDurationLayoutNode,
+  FormWatermarkLayoutNode,
+} from '@/types/api';
 import { isExternalHttpUrl } from './display-config';
 import RuntimeBarcodeNode from './RuntimeBarcodeNode.vue';
 import RuntimeMarkdownNode from './RuntimeMarkdownNode.vue';
@@ -40,6 +48,32 @@ function runDropdownItem(item: FormDropdownItem): void {
   if (script && script.trim()) {
     void props.scriptRunner?.(script, `下拉菜单项「${item.label}」点击事件`);
   }
+}
+
+/** 读取来源字段的数值（记录值/表单值，支持数值字符串；缺失或非数值返回 null） */
+function sourceNumber(source: string): number | null {
+  if (!source) {
+    return null;
+  }
+  const raw = props.values?.[source];
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw;
+  }
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const parsed = Number(raw.trim());
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
+function chineseAmountText(node: FormChineseAmountLayoutNode): string {
+  return formatChineseAmount(sourceNumber(node.source) ?? node.amount);
+}
+
+function durationText(node: FormDurationLayoutNode): string {
+  return formatDuration(sourceNumber(node.source) ?? node.seconds);
 }
 </script>
 
@@ -193,6 +227,24 @@ function runDropdownItem(item: FormDropdownItem): void {
       </template>
     </el-dropdown>
   </div>
+
+  <div
+    v-else-if="node.type === 'chineseAmount'"
+    class="runtime-display-node runtime-calc-item"
+    data-testid="runtime-chinese-amount"
+  >
+    <span class="runtime-calc-label">{{ node.title || '中文大写金额' }}</span>
+    <span class="runtime-calc-value" data-testid="runtime-chinese-amount-text">{{ chineseAmountText(node) }}</span>
+  </div>
+
+  <div
+    v-else-if="node.type === 'duration'"
+    class="runtime-display-node runtime-calc-item"
+    data-testid="runtime-duration"
+  >
+    <span class="runtime-calc-label">{{ node.title || '时长' }}</span>
+    <span class="runtime-calc-value" data-testid="runtime-duration-text">{{ durationText(node) }}</span>
+  </div>
 </template>
 
 <style scoped>
@@ -285,5 +337,27 @@ function runDropdownItem(item: FormDropdownItem): void {
 .runtime-dropdown {
   display: flex;
   align-items: center;
+}
+
+.runtime-calc-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--lc-border);
+  border-radius: 10px;
+  background: var(--lc-surface-sunken);
+}
+
+.runtime-calc-label {
+  color: var(--lc-text-muted);
+  font-size: 12px;
+}
+
+.runtime-calc-value {
+  color: var(--lc-text-strong);
+  font-size: 14px;
+  font-weight: 600;
+  word-break: break-word;
 }
 </style>

@@ -169,6 +169,22 @@ export interface FormDropdownLayoutNode {
   items: FormDropdownItem[];
 }
 
+/** 中文大写金额展示节点（chineseAmount：静态金额或按来源字段金额转人民币大写） */
+export interface FormChineseAmountLayoutNode {
+  type: 'chineseAmount';
+  title: string;
+  source: string;
+  amount: number;
+}
+
+/** 时长展示节点（duration：静态秒数或按来源字段秒数格式化为天/时/分/秒） */
+export interface FormDurationLayoutNode {
+  type: 'duration';
+  title: string;
+  source: string;
+  seconds: number;
+}
+
 /** 展示类布局节点联合类型（不建业务列、不入记录入参） */
 export type FormDisplayLayoutNode =
   | FormStatisticLayoutNode
@@ -184,7 +200,9 @@ export type FormDisplayLayoutNode =
   | FormAudioLayoutNode
   | FormVideoLayoutNode
   | FormIframeLayoutNode
-  | FormDropdownLayoutNode;
+  | FormDropdownLayoutNode
+  | FormChineseAmountLayoutNode
+  | FormDurationLayoutNode;
 
 const TITLE_MAX_LENGTH = 64;
 const HTTP_URL_RE = /^https?:\/\/[^\s]+$/;
@@ -606,8 +624,67 @@ function normalizeDropdownNode(input: Record<string, unknown>): FormDropdownLayo
   return { type: 'dropdown', label, trigger, buttonStyle, items };
 }
 
+const MAX_CHINESE_AMOUNT = 999_999_999_999.99;
+const MAX_DURATION_SECONDS = 315_360_000;
+
+function readSourceField(value: unknown, subject: string, fieldNames: ReadonlySet<string>): string {
+  if (value === undefined || value === null) {
+    return '';
+  }
+  if (typeof value !== 'string') {
+    throw new ApiError(400, `${subject}的来源字段必须是字符串`);
+  }
+  const source = value.trim();
+  if (source.length > TITLE_MAX_LENGTH) {
+    throw new ApiError(400, `${subject}的来源字段不能超过 ${TITLE_MAX_LENGTH} 个字符`);
+  }
+  if (source !== '' && !fieldNames.has(source)) {
+    throw new ApiError(400, `${subject}引用了不存在的字段「${source}」`);
+  }
+  return source;
+}
+
+function normalizeChineseAmountNode(
+  input: Record<string, unknown>,
+  fieldNames: ReadonlySet<string>,
+): FormChineseAmountLayoutNode {
+  const title = readNodeText(input.title, '中文大写金额', '标题', TITLE_MAX_LENGTH);
+  const source = readSourceField(input.source, '中文大写金额', fieldNames);
+  const rawAmount = input.amount;
+  if (typeof rawAmount !== 'number' || !Number.isFinite(rawAmount)) {
+    throw new ApiError(400, '中文大写金额的金额必须为数字');
+  }
+  if (Math.abs(rawAmount) > MAX_CHINESE_AMOUNT) {
+    throw new ApiError(400, '中文大写金额的金额超出允许范围');
+  }
+  const amount = Math.round(rawAmount * 100) / 100;
+  return { type: 'chineseAmount', title, source, amount: Object.is(amount, -0) ? 0 : amount };
+}
+
+function normalizeDurationNode(
+  input: Record<string, unknown>,
+  fieldNames: ReadonlySet<string>,
+): FormDurationLayoutNode {
+  const title = readNodeText(input.title, '时长', '标题', TITLE_MAX_LENGTH);
+  const source = readSourceField(input.source, '时长', fieldNames);
+  const rawSeconds = input.seconds;
+  if (
+    typeof rawSeconds !== 'number' ||
+    !Number.isInteger(rawSeconds) ||
+    rawSeconds < 0 ||
+    rawSeconds > MAX_DURATION_SECONDS
+  ) {
+    throw new ApiError(400, `时长的秒数必须为 0-${MAX_DURATION_SECONDS} 的整数`);
+  }
+  return { type: 'duration', title, source, seconds: rawSeconds };
+}
+
 /** 展示类叶子节点规范化：按节点类型分派；非展示叶子节点（布局容器/字段等）返回 null 交由调用方处理 */
-export function normalizeDisplayNode(type: string, input: Record<string, unknown>): FormDisplayLayoutNode | null {
+export function normalizeDisplayNode(
+  type: string,
+  input: Record<string, unknown>,
+  fieldNames: ReadonlySet<string>,
+): FormDisplayLayoutNode | null {
   switch (type) {
     case 'statistic':
       return normalizeStatisticNode(input);
@@ -637,6 +714,10 @@ export function normalizeDisplayNode(type: string, input: Record<string, unknown
       return normalizeIframeNode(input);
     case 'dropdown':
       return normalizeDropdownNode(input);
+    case 'chineseAmount':
+      return normalizeChineseAmountNode(input, fieldNames);
+    case 'duration':
+      return normalizeDurationNode(input, fieldNames);
     default:
       return null;
   }

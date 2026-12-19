@@ -717,6 +717,22 @@ export interface FormDropdownLayoutNode {
   items: FormDropdownItem[];
 }
 
+/** 中文大写金额展示节点（chineseAmount：静态金额或按来源字段金额转人民币大写） */
+export interface FormChineseAmountLayoutNode {
+  type: 'chineseAmount';
+  title: string;
+  source: string;
+  amount: number;
+}
+
+/** 时长展示节点（duration：静态秒数或按来源字段秒数格式化） */
+export interface FormDurationLayoutNode {
+  type: 'duration';
+  title: string;
+  source: string;
+  seconds: number;
+}
+
 /** 展示类布局节点联合类型（不建业务列、不入记录入参） */
 export type FormDisplayLayoutNode =
   | FormStatisticLayoutNode
@@ -732,7 +748,9 @@ export type FormDisplayLayoutNode =
   | FormAudioLayoutNode
   | FormVideoLayoutNode
   | FormIframeLayoutNode
-  | FormDropdownLayoutNode;
+  | FormDropdownLayoutNode
+  | FormChineseAmountLayoutNode
+  | FormDurationLayoutNode;
 
 export type FormAlertType = 'success' | 'info' | 'warning' | 'error';
 export type FormTagType = 'primary' | 'success' | 'info' | 'warning' | 'danger';

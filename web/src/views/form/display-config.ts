@@ -2,10 +2,12 @@ import type {
   FormAudioLayoutNode,
   FormAvatarLayoutNode,
   FormBarcodeLayoutNode,
+  FormChineseAmountLayoutNode,
   FormDescriptionsLayoutNode,
   FormDisplayLayoutNode,
   FormDropdownItem,
   FormDropdownLayoutNode,
+  FormDurationLayoutNode,
   FormIframeLayoutNode,
   FormLinkLayoutNode,
   FormMarkdownLayoutNode,
@@ -36,7 +38,9 @@ export type DisplayNodeKind =
   | 'audio'
   | 'video'
   | 'iframe'
-  | 'dropdown';
+  | 'dropdown'
+  | 'chineseAmount'
+  | 'duration';
 
 /** 展示节点类型 → 设计器拖拽规则名（与 form-schema 的展示节点识别对齐） */
 export const DISPLAY_NODE_NAMES: Record<DisplayNodeKind, string> = {
@@ -54,6 +58,8 @@ export const DISPLAY_NODE_NAMES: Record<DisplayNodeKind, string> = {
   video: 'lcVideo',
   iframe: 'lcIframe',
   dropdown: 'lcDropdown',
+  chineseAmount: 'lcChineseAmount',
+  duration: 'lcDuration',
 };
 
 export const DISPLAY_NODE_LABELS: Record<DisplayNodeKind, string> = {
@@ -71,6 +77,8 @@ export const DISPLAY_NODE_LABELS: Record<DisplayNodeKind, string> = {
   video: '视频',
   iframe: '内嵌页面',
   dropdown: '下拉菜单',
+  chineseAmount: '中文大写金额',
+  duration: '时长',
 };
 
 export const DISPLAY_NODE_KINDS = Object.keys(DISPLAY_NODE_NAMES) as DisplayNodeKind[];
@@ -487,5 +495,55 @@ export function normalizeDisplayRuleNode(kind: DisplayNodeKind, props: Record<st
       return normalizeIframeProps(props);
     case 'dropdown':
       return normalizeDropdownProps(props);
+    case 'chineseAmount':
+      return normalizeChineseAmountProps(props);
+    case 'duration':
+      return normalizeDurationProps(props);
   }
+}
+
+const MAX_CHINESE_AMOUNT = 999_999_999_999.99;
+const MAX_DURATION_SECONDS = 315_360_000;
+
+function normalizeChineseAmountProps(props: Record<string, unknown>): FormChineseAmountLayoutNode {
+  const source = readText(props.source);
+  if (source.length > 64) {
+    throw new Error('中文大写金额的来源字段不能超过 64 个字符');
+  }
+  const raw = props.amount;
+  let amount = 0;
+  if (raw !== undefined && raw !== null && raw !== '') {
+    const parsed = numericValue(raw);
+    if (parsed === null) {
+      throw new Error('中文大写金额的金额必须为数字');
+    }
+    amount = parsed;
+  }
+  if (Math.abs(amount) > MAX_CHINESE_AMOUNT) {
+    throw new Error('中文大写金额的金额超出允许范围');
+  }
+  const rounded = Math.round(amount * 100) / 100;
+  return {
+    type: 'chineseAmount',
+    title: readText(props.title),
+    source,
+    amount: Object.is(rounded, -0) ? 0 : rounded,
+  };
+}
+
+function normalizeDurationProps(props: Record<string, unknown>): FormDurationLayoutNode {
+  const source = readText(props.source);
+  if (source.length > 64) {
+    throw new Error('时长的来源字段不能超过 64 个字符');
+  }
+  const raw = props.seconds;
+  let seconds = 0;
+  if (raw !== undefined && raw !== null && raw !== '') {
+    const parsed = numericValue(raw);
+    if (parsed === null || !Number.isInteger(parsed) || parsed < 0 || parsed > MAX_DURATION_SECONDS) {
+      throw new Error('时长的秒数必须为 0-315360000 的整数');
+    }
+    seconds = parsed;
+  }
+  return { type: 'duration', title: readText(props.title), source, seconds };
 }

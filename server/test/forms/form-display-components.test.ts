@@ -529,4 +529,97 @@ describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam A）',
       expect(String(res.body.message), label).toContain(message);
     }
   });
+
+  test('模板归一化结构（三列/四列/4×3 表格）与中文大写金额/时长展示节点：保存、重开回显与校验', async () => {
+    const fields = [
+      { name: 'title', label: '标题', type: 'input' },
+      { name: 'amount', label: '金额', type: 'number' },
+      { name: 'seconds', label: '秒数', type: 'number' },
+    ];
+    const tableCells: LayoutNodeBody[] = Array.from({ length: 12 }, (_, index) => ({
+      type: 'cell',
+      span: 24,
+      children: index === 0 ? [{ type: 'field', name: 'seconds' }] : [],
+    }));
+    const layout: LayoutNodeBody[] = [
+      { type: 'field', name: 'title' },
+      { type: 'grid', cols: 3, cells: [[], [], []] },
+      { type: 'grid', cols: 4, cells: [[{ type: 'field', name: 'amount' }], [], [], []] },
+      { type: 'table', cols: 4, cells: tableCells },
+      { type: 'chineseAmount', title: '金额大写', source: 'amount', amount: 0 },
+      { type: 'chineseAmount', amount: 1234.56 },
+      { type: 'chineseAmount', amount: 12.345 },
+      { type: 'chineseAmount', amount: -1001.05 },
+      { type: 'duration', title: '办理时长', source: 'seconds', seconds: 0 },
+      { type: 'duration', seconds: 90061 },
+    ];
+
+    const form = await createFormOk({ name: '模板展示单', tableName: 'e2e_display_template', fields, layout });
+    expect(form.layout).toEqual([
+      { type: 'field', name: 'title' },
+      { type: 'grid', cols: 3, cells: [[], [], []] },
+      { type: 'grid', cols: 4, cells: [[{ type: 'field', name: 'amount' }], [], [], []] },
+      { type: 'table', cols: 4, cells: tableCells },
+      { type: 'chineseAmount', title: '金额大写', source: 'amount', amount: 0 },
+      { type: 'chineseAmount', title: '', source: '', amount: 1234.56 },
+      { type: 'chineseAmount', title: '', source: '', amount: 12.35 },
+      { type: 'chineseAmount', title: '', source: '', amount: -1001.05 },
+      { type: 'duration', title: '办理时长', source: 'seconds', seconds: 0 },
+      { type: 'duration', title: '', source: '', seconds: 90061 },
+    ]);
+
+    const reopened = await getForm(form.id);
+    expect(reopened.layout).toEqual(form.layout);
+    expect(reopened.fields.map((field) => field.name)).toEqual(['title', 'amount', 'seconds']);
+
+    const columns = await queryRows<Record<string, string>>('SHOW COLUMNS FROM `e2e_display_template`');
+    const columnNames = columns.map((column) => String(column.Field));
+    expect(columnNames).toEqual(expect.arrayContaining(['title', 'amount', 'seconds']));
+    expect(columnNames.length).toBeLessThanOrEqual(12);
+
+    const created = await recordRequest('post', `/api/forms/${form.id}/records`).send({
+      title: '模板记录',
+      amount: 1234.56,
+      seconds: 90061,
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+  });
+
+  test('中文大写金额/时长结构校验：非法金额/秒数/来源字段均 400 拒绝', async () => {
+    const fields = [
+      { name: 'title', label: '标题', type: 'input' },
+      { name: 'amount', label: '金额', type: 'number' },
+      { name: 'seconds', label: '秒数', type: 'number' },
+    ];
+    const withNode = (node: Record<string, unknown>) => ({
+      name: '模板校验单',
+      fields,
+      layout: [
+        { type: 'field', name: 'title' },
+        { type: 'field', name: 'amount' },
+        { type: 'field', name: 'seconds' },
+        node,
+      ],
+    });
+    const badCases: Array<[string, Record<string, unknown>, string]> = [
+      ['amount-missing', { type: 'chineseAmount' }, '金额必须为数字'],
+      ['amount-type', { type: 'chineseAmount', amount: 'abc' }, '金额必须为数字'],
+      ['amount-range', { type: 'chineseAmount', amount: 1e13 }, '超出允许范围'],
+      ['amount-title', { type: 'chineseAmount', amount: 1, title: 1 }, '标题'],
+      ['amount-source-type', { type: 'chineseAmount', amount: 1, source: 1 }, '来源字段'],
+      ['amount-source-missing', { type: 'chineseAmount', amount: 1, source: 'missing' }, '不存在的字段'],
+      ['duration-missing', { type: 'duration' }, '秒数必须为 0-315360000 的整数'],
+      ['duration-negative', { type: 'duration', seconds: -1 }, '秒数必须为 0-315360000 的整数'],
+      ['duration-int', { type: 'duration', seconds: 1.5 }, '秒数必须为 0-315360000 的整数'],
+      ['duration-range', { type: 'duration', seconds: 400000000 }, '秒数必须为 0-315360000 的整数'],
+      ['duration-title', { type: 'duration', seconds: 1, title: 1 }, '标题'],
+      ['duration-source-type', { type: 'duration', seconds: 1, source: 1 }, '来源字段'],
+      ['duration-source-missing', { type: 'duration', seconds: 1, source: 'missing' }, '不存在的字段'],
+    ];
+    for (const [label, node, message] of badCases) {
+      const res = await createForm(withNode(node));
+      expect(res.status, `${label}: ${JSON.stringify(res.body)}`).toBe(400);
+      expect(String(res.body.message), label).toContain(message);
+    }
+  });
 });
