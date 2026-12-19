@@ -608,8 +608,8 @@ describe('表单受控演进：新增字段、修改字段类型、隐藏停用�
           message: '列名「flow_status」与系统列重名',
         },
         {
-          fields: [...BASE_FIELDS, { name: 'attachment', label: '附件', type: 'upload' }],
-          message: '不支持的字段类型「upload」',
+          fields: [...BASE_FIELDS, { name: 'attachment', label: '附件', type: 'bogus' }],
+          message: '不支持的字段类型「bogus」',
         },
         {
           fields: [...BASE_FIELDS, { name: 'BadName', label: '坏列名', type: 'input' }],

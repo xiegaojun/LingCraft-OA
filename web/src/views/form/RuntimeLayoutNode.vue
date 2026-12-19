@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import DeptPickerDialog from '@/components/pickers/DeptPickerDialog.vue';
 import RolePickerDialog from '@/components/pickers/RolePickerDialog.vue';
 import UserPickerDialog from '@/components/pickers/UserPickerDialog.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
+import { uploadFormFieldFile } from '@/api/forms';
 import { useAuthStore } from '@/stores/auth';
 import type {
   ButtonItem,
@@ -54,9 +55,271 @@ const props = defineProps<{
   formId?: number | null;
   recordId?: number | null;
   flowInstanceId?: number | null;
+  /** 字段联动：是否按 control.show 可见 / 按 control.disable 或只读/计算字段禁用 */
+  fieldVisible?: (name: string) => boolean;
+  fieldDisabled?: (name: string) => boolean;
+  /** 用户脚本执行器（辅助按钮点击事件复用表单运行时执行器） */
+  scriptRunner?: (script: string, label: string) => Promise<boolean> | void;
 }>();
 
 const auth = useAuthStore();
+
+/** 递归子节点透传属性（避免在模板多处重复列出） */
+const childProps = computed(() => ({
+  fields: props.fields,
+  values: props.values,
+  options: props.options,
+  displays: props.displays,
+  buttons: props.buttons,
+  buttonMenuId: props.buttonMenuId,
+  buttonClickHandler: props.buttonClickHandler,
+  fieldChangeHandler: props.fieldChangeHandler,
+  fieldClickHandler: props.fieldClickHandler,
+  formId: props.formId,
+  recordId: props.recordId,
+  flowInstanceId: props.flowInstanceId,
+  fieldVisible: props.fieldVisible,
+  fieldDisabled: props.fieldDisabled,
+  scriptRunner: props.scriptRunner,
+}));
+
+function fieldIsVisible(name: string): boolean {
+  return props.fieldVisible ? props.fieldVisible(name) : true;
+}
+
+/** 模板回调（箭头函数）中取当前字段节点列名：保持 TypeScript 对联合节点类型的收窄可用 */
+function nodeFieldName(node: FormLayoutNode): string {
+  return node.type === 'field' ? node.name : '';
+}
+
+function fieldIsDisabled(name: string): boolean {
+  return props.fieldDisabled ? props.fieldDisabled(name) : false;
+}
+
+/** 自定义 props 透传：过滤保留属性（避免覆盖运行时绑定） */
+const RESERVED_PROP_KEYS = new Set([
+  'modelValue',
+  'model-value',
+  'value',
+  'disabled',
+  'key',
+  'ref',
+  'class',
+  'style',
+  'id',
+  'data-testid',
+  'on',
+  'native',
+]);
+function customProps(field: FormField | undefined): Record<string, unknown> {
+  if (!field?.props) return {};
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(field.props)) {
+    if (!RESERVED_PROP_KEYS.has(key)) result[key] = value;
+  }
+  return result;
+}
+
+function numberProp(field: FormField, key: string, fallback: number): number {
+  const value = field.props?.[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function cascadeOptions(field: FormField): Array<{ label: string; value: string }> {
+  return field.options.map((option) => ({ label: option.label, value: option.value }));
+}
+
+function transferData(field: FormField): Array<{ key: string; label: string }> {
+  return field.options.map((option) => ({ key: option.value, label: option.label }));
+}
+
+function treeData(field: FormField): Array<{ label: string; value: string }> {
+  return field.options.map((option) => ({ label: option.label, value: option.value }));
+}
+
+function treeChecked(name: string): string[] {
+  const value = props.values[name];
+  return Array.isArray(value) ? value.map((item) => String(item)) : [];
+}
+
+function handleTreeCheck(name: string, info: { checkedKeys: Array<string | number> }): void {
+  const next = info.checkedKeys.map((key) => String(key));
+  setFieldValue(name, next);
+  props.fieldChangeHandler?.(name, next);
+}
+
+function uploadedFiles(name: string): Array<{ id: number; name: string; url: string }> {
+  const value = props.values[name];
+  return Array.isArray(value) ? (value as Array<{ id: number; name: string; url: string }>) : [];
+}
+
+interface UploadRequestOptions {
+  file: File;
+  onSuccess?: (response: unknown) => void;
+  onError?: (error: Error) => void;
+}
+
+/** 上传组件：文件进入文件域「业务文件」日期归档目录（source=business），记录中保存 { id, name, url } 列表 */
+async function handleUploadRequest(name: string, options: UploadRequestOptions): Promise<void> {
+  try {
+    const uploaded = await uploadFormFieldFile(options.file);
+    const current = [...uploadedFiles(name)];
+    for (const item of uploaded) {
+      if (!current.some((existing) => existing.id === item.id)) {
+        current.push(item);
+      }
+    }
+    setFieldValue(name, current);
+    props.fieldChangeHandler?.(name, current);
+    options.onSuccess?.(uploaded);
+  } catch (error) {
+    options.onError?.(error instanceof Error ? error : new Error('上传失败'));
+  }
+}
+
+function removeUploadedFile(name: string, fileId: number): void {
+  const next = uploadedFiles(name).filter((item) => item.id !== fileId);
+  setFieldValue(name, next);
+  props.fieldChangeHandler?.(name, next);
+}
+
+// ---------- 富文本（contenteditable 简易编辑）：非受控 DOM，外部值变化时仅同步非聚焦编辑器 ----------
+const richTextEls = new Map<string, HTMLElement>();
+
+function bindRichText(name: string, el: unknown): void {
+  if (!(el instanceof HTMLElement)) return;
+  richTextEls.set(name, el);
+  if (el.dataset.lcRichBound !== '1') {
+    el.dataset.lcRichBound = '1';
+    const value = props.values[name];
+    el.innerHTML = typeof value === 'string' ? value : '';
+  }
+}
+
+function handleRichTextInput(name: string, event: Event): void {
+  const target = event.target as HTMLElement | null;
+  if (target) {
+    setFieldValue(name, target.innerHTML);
+  }
+}
+
+function handleRichTextBlur(name: string): void {
+  props.fieldChangeHandler?.(name, props.values[name]);
+}
+
+// ---------- 手写签名（canvas 绘制，值为 PNG data URL） ----------
+interface SignatureDrawing {
+  name: string;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  lastX: number;
+  lastY: number;
+}
+
+const signatureCanvases = new Map<string, HTMLCanvasElement>();
+let signatureDrawing: SignatureDrawing | null = null;
+
+function bindSignatureCanvas(name: string, el: unknown): void {
+  if (!(el instanceof HTMLCanvasElement)) return;
+  signatureCanvases.set(name, el);
+  const ctx = el.getContext('2d');
+  if (ctx) {
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = getComputedStyle(el).color || 'currentColor';
+  }
+}
+
+function signaturePoint(event: MouseEvent, canvas: HTMLCanvasElement): { x: number; y: number } {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: rect.width > 0 ? ((event.clientX - rect.left) * canvas.width) / rect.width : 0,
+    y: rect.height > 0 ? ((event.clientY - rect.top) * canvas.height) / rect.height : 0,
+  };
+}
+
+function startSignature(name: string, event: MouseEvent): void {
+  if (fieldIsDisabled(name)) return;
+  const canvas = signatureCanvases.get(name);
+  const ctx = canvas?.getContext('2d');
+  if (!canvas || !ctx) return;
+  const point = signaturePoint(event, canvas);
+  signatureDrawing = { name, canvas, ctx, lastX: point.x, lastY: point.y };
+}
+
+function moveSignature(name: string, event: MouseEvent): void {
+  if (!signatureDrawing || signatureDrawing.name !== name) return;
+  const point = signaturePoint(event, signatureDrawing.canvas);
+  signatureDrawing.ctx.beginPath();
+  signatureDrawing.ctx.moveTo(signatureDrawing.lastX, signatureDrawing.lastY);
+  signatureDrawing.ctx.lineTo(point.x, point.y);
+  signatureDrawing.ctx.stroke();
+  signatureDrawing.lastX = point.x;
+  signatureDrawing.lastY = point.y;
+}
+
+function endSignature(name: string): void {
+  if (!signatureDrawing || signatureDrawing.name !== name) return;
+  const { canvas } = signatureDrawing;
+  signatureDrawing = null;
+  const url = canvas.toDataURL('image/png');
+  setFieldValue(name, url);
+  props.fieldChangeHandler?.(name, url);
+}
+
+function clearSignature(name: string): void {
+  const canvas = signatureCanvases.get(name);
+  if (canvas) {
+    canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+  }
+  setFieldValue(name, undefined);
+  props.fieldChangeHandler?.(name, undefined);
+}
+
+watch(
+  () => props.values,
+  () => {
+    for (const [name, el] of richTextEls) {
+      if (document.activeElement === el) continue;
+      const value = props.values[name];
+      const next = typeof value === 'string' ? value : '';
+      if (el.innerHTML !== next) {
+        el.innerHTML = next;
+      }
+    }
+  },
+  { deep: true },
+);
+
+/** 辅助节点 HTML 安全清洗：去除 script/iframe/事件属性与 javascript: 协议 */
+function safeHtml(content: string): string {
+  return content
+    .replace(/<(script|iframe|object|embed)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|iframe|object|embed)[^>]*\/?>/gi, '')
+    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
+function runAuxButtonClick(item: { label: string; events?: Record<string, string> }): void {
+  const script = item.events?.click;
+  if (script && script.trim()) {
+    void props.scriptRunner?.(script, `按钮「${item.label}」点击事件`);
+  }
+}
+
+function tableRows(node: FormLayoutNode): Array<Array<FormLayoutNode | null>> {
+  if (node.type !== 'table') return [];
+  const rows: Array<Array<FormLayoutNode | null>> = [];
+  const cols = Math.max(1, node.cols);
+  for (let index = 0; index < node.cells.length; index += cols) {
+    const row: Array<FormLayoutNode | null> = [];
+    for (let offset = 0; offset < cols; offset += 1) {
+      row.push(node.cells[index + offset] ?? null);
+    }
+    rows.push(row);
+  }
+  return rows;
+}
 
 function buttonDisplay(node: FormButtonLayoutNode) {
   return resolveButtonDisplay(node, props.buttons ?? {}, props.buttonMenuId ?? 0, (code) => auth.hasButton(code));
@@ -368,15 +631,20 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 <template>
   <template v-if="node.type === 'field'">
     <el-form-item
-      v-if="fields[node.name] && fields[node.name].type !== 'hidden'"
+      v-if="fields[node.name] && fields[node.name].type !== 'hidden' && fieldIsVisible(node.name)"
       :label="fields[node.name].label"
       :prop="node.name"
+      :id="fields[node.name].style?.id || undefined"
+      :class="[{ 'is-linkage-disabled': fieldIsDisabled(node.name) }, fields[node.name].style?.className]"
+      :style="fields[node.name].style?.style || undefined"
       :data-testid="`runtime-item-${node.name}`"
       @click="fieldClickHandler?.(node.name)"
     >
       <el-input
         v-if="fields[node.name].type === 'input'"
         v-model="values[node.name] as string"
+        v-bind="customProps(fields[node.name])"
+        :disabled="fieldIsDisabled(node.name)"
         :placeholder="placeholderOf(fields[node.name], `请输入${fields[node.name].label}`)"
         clearable
         :data-testid="`runtime-field-${node.name}`"
@@ -385,8 +653,10 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       <el-input
         v-else-if="fields[node.name].type === 'textarea'"
         v-model="values[node.name] as string"
+        v-bind="customProps(fields[node.name])"
         type="textarea"
         :rows="3"
+        :disabled="fieldIsDisabled(node.name)"
         :placeholder="placeholderOf(fields[node.name], `请输入${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
@@ -395,6 +665,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         v-else-if="fields[node.name].type === 'number'"
         v-model="values[node.name] as number | undefined"
         controls-position="right"
+        :disabled="fieldIsDisabled(node.name)"
         :placeholder="placeholderOf(fields[node.name], `请输入${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
@@ -404,6 +675,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         v-model="values[node.name] as string | null"
         type="date"
         value-format="YYYY-MM-DD"
+        :disabled="fieldIsDisabled(node.name)"
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
@@ -414,6 +686,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         type="datetime"
         format="YYYY-MM-DD HH:mm:ss"
         value-format="YYYY-MM-DD HH:mm:ss"
+        :disabled="fieldIsDisabled(node.name)"
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
@@ -421,6 +694,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       <el-radio-group
         v-else-if="fields[node.name].type === 'radio'"
         v-model="values[node.name] as string"
+        :disabled="fieldIsDisabled(node.name)"
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
       >
@@ -431,6 +705,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       <el-checkbox-group
         v-else-if="fields[node.name].type === 'checkbox'"
         v-model="values[node.name] as string[]"
+        :disabled="fieldIsDisabled(node.name)"
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
       >
@@ -442,6 +717,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         v-else-if="fields[node.name].type === 'select'"
         v-model="values[node.name] as string"
         clearable
+        :disabled="fieldIsDisabled(node.name)"
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
@@ -458,6 +734,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         v-model="values[node.name] as string[]"
         multiple
         clearable
+        :disabled="fieldIsDisabled(node.name)"
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
@@ -472,6 +749,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       <el-switch
         v-else-if="fields[node.name].type === 'switch'"
         v-model="values[node.name] as boolean"
+        :disabled="fieldIsDisabled(node.name)"
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
       />
@@ -486,6 +764,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :render-after-expand="false"
         filterable
         clearable
+        :disabled="fieldIsDisabled(node.name)"
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
@@ -501,6 +780,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :render-after-expand="false"
         filterable
         clearable
+        :disabled="fieldIsDisabled(node.name)"
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
@@ -510,6 +790,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         v-model="values[node.name] as number | undefined"
         filterable
         clearable
+        :disabled="fieldIsDisabled(node.name)"
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
@@ -528,9 +809,9 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
           fields[node.name].type === 'rolePicker'
         "
         class="runtime-picker-trigger"
-        :class="{ 'is-empty': !pickerText(fields[node.name]) }"
+        :class="{ 'is-empty': !pickerText(fields[node.name]), 'is-disabled': fieldIsDisabled(node.name) }"
         :data-testid="`runtime-field-${node.name}`"
-        @click="openPicker(fields[node.name])"
+        @click="fieldIsDisabled(node.name) ? undefined : openPicker(fields[node.name])"
       >
         <span class="runtime-picker-text">{{
           pickerText(fields[node.name]) || placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)
@@ -549,6 +830,237 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :placeholder="placeholderOf(fields[node.name], '保存后自动生成')"
         :data-testid="`runtime-field-${node.name}`"
       />
+      <el-input
+        v-else-if="fields[node.name].type === 'password'"
+        v-model="values[node.name] as string"
+        v-bind="customProps(fields[node.name])"
+        type="password"
+        show-password
+        :disabled="fieldIsDisabled(node.name)"
+        :placeholder="placeholderOf(fields[node.name], `请输入${fields[node.name].label}`)"
+        :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
+      />
+      <el-rate
+        v-else-if="fields[node.name].type === 'rate'"
+        v-model="values[node.name] as number"
+        v-bind="customProps(fields[node.name])"
+        :max="numberProp(fields[node.name], 'max', 5)"
+        :disabled="fieldIsDisabled(node.name)"
+        :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
+      />
+      <el-slider
+        v-else-if="fields[node.name].type === 'slider'"
+        v-model="values[node.name] as number"
+        v-bind="customProps(fields[node.name])"
+        :min="numberProp(fields[node.name], 'min', 0)"
+        :max="numberProp(fields[node.name], 'max', 100)"
+        :disabled="fieldIsDisabled(node.name)"
+        :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
+      />
+      <el-color-picker
+        v-else-if="fields[node.name].type === 'colorPicker'"
+        v-model="values[node.name] as string"
+        v-bind="customProps(fields[node.name])"
+        :disabled="fieldIsDisabled(node.name)"
+        :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
+      />
+      <el-time-picker
+        v-else-if="fields[node.name].type === 'time'"
+        v-model="values[node.name] as string | null"
+        v-bind="customProps(fields[node.name])"
+        format="HH:mm:ss"
+        value-format="HH:mm:ss"
+        :disabled="fieldIsDisabled(node.name)"
+        :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
+        :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
+      />
+      <el-time-picker
+        v-else-if="fields[node.name].type === 'timeRange'"
+        v-model="values[node.name] as string[] | undefined"
+        v-bind="customProps(fields[node.name])"
+        is-range
+        format="HH:mm:ss"
+        value-format="HH:mm:ss"
+        :disabled="fieldIsDisabled(node.name)"
+        :start-placeholder="placeholderOf(fields[node.name], '开始时间')"
+        end-placeholder="结束时间"
+        :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
+      />
+      <el-date-picker
+        v-else-if="fields[node.name].type === 'dateRange'"
+        v-model="values[node.name] as string[] | undefined"
+        v-bind="customProps(fields[node.name])"
+        type="daterange"
+        value-format="YYYY-MM-DD"
+        :disabled="fieldIsDisabled(node.name)"
+        :start-placeholder="placeholderOf(fields[node.name], '开始日期')"
+        end-placeholder="结束日期"
+        :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
+      />
+      <div
+        v-else-if="fields[node.name].type === 'cascader'"
+        class="runtime-control-wrap"
+        :data-testid="`runtime-field-${node.name}`"
+      >
+        <el-cascader
+          v-model="values[node.name] as string[] | undefined"
+          v-bind="customProps(fields[node.name])"
+          :options="cascadeOptions(fields[node.name])"
+          clearable
+          :disabled="fieldIsDisabled(node.name)"
+          :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
+          @change="fieldChangeHandler?.(node.name, $event)"
+        />
+      </div>
+      <div
+        v-else-if="fields[node.name].type === 'treeSelect'"
+        class="runtime-control-wrap"
+        :data-testid="`runtime-field-${node.name}`"
+      >
+        <el-tree-select
+          v-model="values[node.name] as string | undefined"
+          v-bind="customProps(fields[node.name])"
+          :data="treeData(fields[node.name])"
+          node-key="value"
+          :props="{ label: 'label', children: 'children' }"
+          check-strictly
+          default-expand-all
+          :render-after-expand="false"
+          filterable
+          clearable
+          :disabled="fieldIsDisabled(node.name)"
+          :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
+          @change="fieldChangeHandler?.(node.name, $event)"
+        />
+      </div>
+      <el-transfer
+        v-else-if="fields[node.name].type === 'transfer'"
+        v-model="values[node.name] as string[]"
+        v-bind="customProps(fields[node.name])"
+        :data="transferData(fields[node.name])"
+        :props="{ key: 'key', label: 'label' }"
+        :disabled="fieldIsDisabled(node.name)"
+        :data-testid="`runtime-field-${node.name}`"
+        @change="fieldChangeHandler?.(node.name, $event)"
+      />
+      <div
+        v-else-if="fields[node.name].type === 'tree'"
+        class="runtime-tree"
+        :data-testid="`runtime-field-${node.name}`"
+      >
+        <el-tree
+          :key="`${node.name}-${JSON.stringify(treeChecked(node.name))}`"
+          :data="treeData(fields[node.name])"
+          :props="{ label: 'label', children: 'children' }"
+          node-key="value"
+          show-checkbox
+          default-expand-all
+          :default-checked-keys="treeChecked(node.name)"
+          :data-testid="`runtime-tree-${node.name}`"
+          @check="
+            (_data: unknown, info: { checkedKeys: Array<string | number> }) =>
+              handleTreeCheck(nodeFieldName(node), info)
+          "
+        />
+      </div>
+      <div
+        v-else-if="fields[node.name].type === 'upload'"
+        class="runtime-upload"
+        :data-testid="`runtime-field-${node.name}`"
+      >
+        <el-upload
+          v-if="!fieldIsDisabled(node.name)"
+          :show-file-list="false"
+          :http-request="(options: UploadRequestOptions) => handleUploadRequest(nodeFieldName(node), options)"
+          multiple
+          :data-testid="`runtime-upload-trigger-${node.name}`"
+        >
+          <el-button size="small" data-testid="runtime-upload-button">选择文件</el-button>
+        </el-upload>
+        <ul class="runtime-upload-list">
+          <li
+            v-for="file in uploadedFiles(node.name)"
+            :key="file.id"
+            class="runtime-upload-item"
+            :data-testid="`runtime-upload-item-${node.name}-${file.id}`"
+          >
+            <a :href="file.url || undefined" target="_blank" rel="noopener" class="runtime-upload-link">{{
+              file.name || `文件 #${file.id}`
+            }}</a>
+            <el-button
+              v-if="!fieldIsDisabled(node.name)"
+              size="small"
+              link
+              type="danger"
+              :data-testid="`runtime-upload-remove-${node.name}-${file.id}`"
+              @click="removeUploadedFile(node.name, file.id)"
+            >
+              移除
+            </el-button>
+          </li>
+        </ul>
+      </div>
+      <div
+        v-else-if="fields[node.name].type === 'richText'"
+        class="runtime-richtext-wrap"
+        :data-testid="`runtime-field-${node.name}`"
+      >
+        <div
+          :ref="(el) => bindRichText(nodeFieldName(node), el)"
+          class="runtime-richtext"
+          :class="{ 'is-disabled': fieldIsDisabled(node.name) }"
+          contenteditable="true"
+          :data-testid="`runtime-richtext-${node.name}`"
+          :data-placeholder="placeholderOf(fields[node.name], `请输入${fields[node.name].label}`)"
+          @input="handleRichTextInput(node.name, $event)"
+          @blur="handleRichTextBlur(node.name)"
+        />
+      </div>
+      <div
+        v-else-if="fields[node.name].type === 'signaturePad'"
+        class="runtime-signature"
+        :data-testid="`runtime-field-${node.name}`"
+      >
+        <canvas
+          :ref="(el) => bindSignatureCanvas(nodeFieldName(node), el)"
+          width="320"
+          height="120"
+          class="runtime-signature-canvas"
+          :class="{ 'is-disabled': fieldIsDisabled(node.name) }"
+          :data-testid="`runtime-signature-${node.name}`"
+          @mousedown.prevent="startSignature(node.name, $event)"
+          @mousemove="moveSignature(node.name, $event)"
+          @mouseup="endSignature(node.name)"
+          @mouseleave="endSignature(node.name)"
+        />
+        <div class="runtime-signature-actions">
+          <span class="runtime-signature-tip">按住鼠标在画布上手写签名</span>
+          <el-button
+            v-if="!fieldIsDisabled(node.name)"
+            size="small"
+            link
+            type="danger"
+            :data-testid="`runtime-signature-clear-${node.name}`"
+            @click="clearSignature(node.name)"
+          >
+            清除
+          </el-button>
+        </div>
+        <img
+          v-if="typeof values[node.name] === 'string' && values[node.name]"
+          :src="String(values[node.name])"
+          alt="签名预览"
+          class="runtime-signature-preview"
+          :data-testid="`runtime-signature-preview-${node.name}`"
+        />
+      </div>
     </el-form-item>
   </template>
 
@@ -583,23 +1095,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
     <template #header>
       <span>{{ node.title || '分组' }}</span>
     </template>
-    <RuntimeLayoutNode
-      v-for="(child, index) in node.children"
-      :key="index"
-      :node="child"
-      :fields="fields"
-      :values="values"
-      :options="options"
-      :displays="displays"
-      :buttons="buttons"
-      :button-menu-id="buttonMenuId"
-      :button-click-handler="buttonClickHandler"
-      :field-change-handler="fieldChangeHandler"
-      :field-click-handler="fieldClickHandler"
-      :form-id="formId"
-      :record-id="recordId"
-      :flow-instance-id="flowInstanceId"
-    />
+    <RuntimeLayoutNode v-for="(child, index) in node.children" :key="index" :node="child" v-bind="childProps" />
   </el-card>
 
   <el-row v-else-if="node.type === 'grid'" :gutter="16" class="runtime-grid" data-testid="runtime-grid">
@@ -623,6 +1119,97 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       />
     </el-col>
   </el-row>
+
+  <el-collapse v-else-if="node.type === 'collapse'" class="runtime-collapse" data-testid="runtime-collapse">
+    <el-collapse-item v-for="(item, itemIndex) in node.items" :key="itemIndex" :title="item.title">
+      <RuntimeLayoutNode v-for="(child, index) in item.children" :key="index" :node="child" v-bind="childProps" />
+    </el-collapse-item>
+  </el-collapse>
+
+  <table v-else-if="node.type === 'table'" class="runtime-table" data-testid="runtime-table">
+    <tbody>
+      <tr v-for="(row, rowIndex) in tableRows(node)" :key="rowIndex">
+        <td v-for="(cell, cellIndex) in row" :key="cellIndex" class="runtime-table-cell">
+          <RuntimeLayoutNode v-if="cell" :node="cell" v-bind="childProps" />
+        </td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div
+    v-else-if="node.type === 'space'"
+    class="runtime-space"
+    :style="{ height: `${node.size}px` }"
+    data-testid="runtime-space"
+  />
+
+  <div v-else-if="node.type === 'text'" class="runtime-text" data-testid="runtime-text">{{ node.content }}</div>
+
+  <component :is="`h${node.level}`" v-else-if="node.type === 'title'" class="runtime-title" data-testid="runtime-title">
+    {{ node.content }}
+  </component>
+
+  <el-divider v-else-if="node.type === 'divider'" data-testid="runtime-divider">{{ node.content }}</el-divider>
+
+  <el-alert
+    v-else-if="node.type === 'alert'"
+    :title="node.title"
+    :description="node.description"
+    :type="node.alertType"
+    :closable="false"
+    show-icon
+    class="runtime-alert-node"
+    data-testid="runtime-alert"
+  />
+
+  <!-- eslint-disable-next-line vue/no-v-html -->
+  <div
+    v-else-if="node.type === 'html'"
+    class="runtime-html"
+    data-testid="runtime-html"
+    v-html="safeHtml(node.content)"
+  />
+
+  <el-tag v-else-if="node.type === 'tag'" :type="node.tagType" class="runtime-tag-node" data-testid="runtime-tag">
+    {{ node.content }}
+  </el-tag>
+
+  <img
+    v-else-if="node.type === 'image'"
+    :src="node.src"
+    :alt="node.alt"
+    :style="{ width: `${node.width}px` }"
+    class="runtime-image-node"
+    data-testid="runtime-image"
+  />
+
+  <div v-else-if="node.type === 'auxButton'" class="runtime-aux-button">
+    <el-button
+      :type="elButtonType(node.buttonStyle)"
+      :data-testid="`runtime-aux-button-${node.label}`"
+      @click="runAuxButtonClick(node)"
+    >
+      {{ node.label }}
+    </el-button>
+  </div>
+
+  <div
+    v-else-if="node.type === 'auxButtonGroup'"
+    class="runtime-aux-button-group"
+    data-testid="runtime-aux-button-group"
+  >
+    <el-button-group>
+      <el-button
+        v-for="(button, buttonIndex) in node.buttons"
+        :key="buttonIndex"
+        :type="elButtonType(button.buttonStyle)"
+        :data-testid="`runtime-aux-button-${button.label}`"
+        @click="runAuxButtonClick(button)"
+      >
+        {{ button.label }}
+      </el-button>
+    </el-button-group>
+  </div>
 
   <el-tabs v-else-if="node.type === 'tabs'" class="runtime-tabs" data-testid="runtime-tabs">
     <el-tab-pane v-for="(tab, tabIndex) in node.tabs" :key="tabIndex" :label="tab.label">
@@ -723,5 +1310,147 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 
 .runtime-button-icon {
   margin-right: 4px;
+}
+
+.runtime-collapse,
+.runtime-table,
+.runtime-alert-node,
+.runtime-tag-node,
+.runtime-image-node,
+.runtime-text,
+.runtime-title,
+.runtime-html,
+.runtime-aux-button {
+  margin-bottom: 12px;
+}
+
+.runtime-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.runtime-table-cell {
+  border: 1px solid var(--lc-border);
+  padding: 6px 8px;
+  vertical-align: top;
+}
+
+.runtime-text {
+  white-space: pre-line;
+  color: var(--lc-text);
+}
+
+.runtime-html {
+  color: var(--lc-text);
+  overflow-wrap: anywhere;
+}
+
+.runtime-aux-button-group {
+  margin-bottom: 12px;
+}
+
+.runtime-control-wrap {
+  width: 100%;
+}
+
+.runtime-control-wrap > .el-cascader,
+.runtime-control-wrap > .el-tree-select {
+  width: 100%;
+}
+
+.runtime-tree {
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-md, 6px);
+  background: var(--lc-surface);
+  box-sizing: border-box;
+}
+
+.runtime-upload {
+  width: 100%;
+}
+
+.runtime-upload-list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.runtime-upload-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 24px;
+}
+
+.runtime-upload-link {
+  color: var(--lc-accent);
+  text-decoration: none;
+}
+
+.runtime-richtext {
+  min-height: 80px;
+  padding: 6px 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-md, 6px);
+  background: var(--lc-surface);
+  color: var(--lc-text);
+  outline: none;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+
+.runtime-richtext:focus {
+  border-color: var(--lc-accent);
+}
+
+.runtime-richtext.is-disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.runtime-signature {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.runtime-signature-canvas {
+  width: 320px;
+  max-width: 100%;
+  height: 120px;
+  border: 1px dashed var(--lc-border);
+  border-radius: var(--lc-radius-md, 6px);
+  background: var(--lc-surface);
+  cursor: crosshair;
+  box-sizing: border-box;
+}
+
+.runtime-signature-canvas.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.runtime-signature-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.runtime-signature-tip {
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}
+
+.runtime-signature-preview {
+  max-width: 200px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-md, 6px);
+  background: var(--lc-surface);
+}
+
+.is-linkage-disabled {
+  opacity: 0.75;
 }
 </style>

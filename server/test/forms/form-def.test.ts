@@ -480,7 +480,7 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
           fields: [{ label: '排序', name: 'order', type: 'number' }],
           message: '列名「order」为 MySQL 保留字，请更换',
         },
-        { fields: [{ label: '附件', name: 'file', type: 'upload' }], message: '不支持的字段类型「upload」' },
+        { fields: [{ label: '附件', name: 'file', type: 'bogus' }], message: '不支持的字段类型「bogus」' },
         {
           fields: [{ label: '级别', name: 'level', type: 'radio' }],
           message: '选项类字段「级别」至少需要一个选项',
@@ -592,7 +592,7 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
             required: true,
             component: 'el-input',
             id: 'rule-1',
-            props: { hack: true },
+            designerExtra: { hack: true },
             hack: 'ignored',
           },
         ],

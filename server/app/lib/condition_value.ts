@@ -104,6 +104,21 @@ const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, readonly FilterOperator[]> 
   checkbox: MULTI_OPERATORS,
   multiSelect: MULTI_OPERATORS,
   switch: SWITCH_OPERATORS,
+  // v2 新增原子字段：文本/标量/数值类按语义归类；区间、多值 JSON 与上传/签名不参与结构化筛选
+  password: TEXT_OPERATORS,
+  richText: TEXT_OPERATORS,
+  colorPicker: TEXT_OPERATORS,
+  signaturePad: TEXT_OPERATORS,
+  rate: NUMBER_DATE_OPERATORS,
+  slider: NUMBER_DATE_OPERATORS,
+  time: SCALAR_REF_OPERATORS,
+  treeSelect: SCALAR_REF_OPERATORS,
+  dateRange: [],
+  timeRange: [],
+  cascader: [],
+  transfer: [],
+  tree: [],
+  upload: [],
 };
 
 /** 字段类型支持的运算符白名单（视图搜索项配置、数据筛选、看板、流程条件与前端规则表共用） */

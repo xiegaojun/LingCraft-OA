@@ -69,6 +69,20 @@ const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, ViewFilterOperator[]> = {
   multiSelect: ['contains', 'notContains', 'in', 'notIn', 'isNull', 'notNull'],
   hidden: TEXT_OPERATORS,
   subform: [],
+  password: TEXT_OPERATORS,
+  richText: TEXT_OPERATORS,
+  colorPicker: TEXT_OPERATORS,
+  signaturePad: TEXT_OPERATORS,
+  rate: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'isNull', 'notNull'],
+  slider: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'isNull', 'notNull'],
+  time: ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'],
+  treeSelect: ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'],
+  dateRange: [],
+  timeRange: [],
+  cascader: [],
+  transfer: [],
+  tree: [],
+  upload: [],
 };
 
 export function operatorsForFieldType(type: FormFieldType | undefined): ViewFilterOperator[] {
@@ -149,6 +163,20 @@ const DEFAULT_CONTROLS_BY_FIELD_TYPE: Record<FormFieldType, ViewControlType> = {
   serial: 'input',
   hidden: 'input',
   subform: 'input',
+  password: 'input',
+  rate: 'number',
+  slider: 'number',
+  colorPicker: 'input',
+  time: 'input',
+  dateRange: 'date',
+  timeRange: 'input',
+  cascader: 'input',
+  transfer: 'input',
+  tree: 'input',
+  treeSelect: 'input',
+  upload: 'input',
+  richText: 'input',
+  signaturePad: 'input',
 };
 
 export function defaultControlForField(field: FormField | undefined): ViewControlType {

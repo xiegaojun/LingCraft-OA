@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
@@ -28,10 +28,13 @@ import {
   type FormItem,
   type FormRecordItem,
   type FormRelationRecordOption,
+  type FormSettings,
   type MenuItem,
 } from '@/types/api';
 import { recordFlowStatusLabel } from '@/views/flow/flow-format';
 import { executeUserScript } from '@/utils/script-runner';
+import { evaluateFormula } from '@/utils/formula';
+import { isFieldDisabledByControl, isFieldHiddenByControl } from './field-control';
 import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
 import {
   collectFooterButtonNodes,
@@ -78,6 +81,20 @@ const savedTip = ref('');
 const saving = ref(false);
 const form = ref<FormItem | null>(null);
 const activeRecordId = ref<number | null>(null);
+
+/** 表单级配置（标签位置/宽度、尺寸、必填星号、提交/重置按钮、表单事件）；历史数据缺失时按默认值 */
+const formSettings = computed<FormSettings>(() => {
+  const stored = form.value?.settings;
+  return {
+    labelPosition: stored?.labelPosition ?? 'top',
+    labelWidth: stored?.labelWidth ?? '',
+    size: stored?.size ?? 'default',
+    hideRequiredAsterisk: stored?.hideRequiredAsterisk ?? false,
+    submitButton: { visible: stored?.submitButton?.visible ?? true, text: stored?.submitButton?.text ?? '' },
+    resetButton: { visible: stored?.resetButton?.visible ?? true, text: stored?.resetButton?.text ?? '' },
+    events: stored?.events,
+  };
+});
 const values = reactive<Record<string, unknown>>({});
 const formRef = ref<{ validate: () => Promise<boolean> } | null>(null);
 /** 业务组件候选项（用户/部门树/关联表单记录），按表单字段按需加载 */
@@ -233,12 +250,12 @@ const actionEntries = computed<RuntimeActionEntry[]>(() => {
     }
     const action = standardButtonActionOf(def);
     if (action === 'save') {
-      if (mergeSaveSubmit.value) continue;
+      if (mergeSaveSubmit.value || formSettings.value.submitButton.visible === false) continue;
       entries.push({
         key: 'save',
         action,
         testId: 'runtime-submit',
-        label: config.label || def.name,
+        label: formSettings.value.submitButton.text || config.label || def.name,
         icon,
         style: 'primary',
         custom: false,
@@ -264,7 +281,10 @@ const actionEntries = computed<RuntimeActionEntry[]>(() => {
         key: 'submit',
         action,
         testId: 'runtime-submit-approval',
-        label: config.label || (mergeSaveSubmit.value ? def.name : '提交审批'),
+        label:
+          (mergeSaveSubmit.value && formSettings.value.submitButton.text) ||
+          config.label ||
+          (mergeSaveSubmit.value ? def.name : '提交审批'),
         icon,
         style: 'warning',
         custom: false,
@@ -306,35 +326,155 @@ const fieldMap = computed<Record<string, FormField>>(() => {
   return map;
 });
 
-/** 必填校验规则（前端提示；最终以后端应用层校验为准；隐藏字段不参与校验） */
+/** 必填校验 + 组件校验规则（前端提示；最终以后端应用层校验为准；隐藏字段与联动隐藏字段不参与校验） */
+const CHANGE_TRIGGER_TYPES = new Set([
+  'radio',
+  'checkbox',
+  'select',
+  'multiSelect',
+  'rate',
+  'slider',
+  'colorPicker',
+  'date',
+  'datetime',
+  'time',
+  'dateRange',
+  'timeRange',
+  'cascader',
+  'transfer',
+  'tree',
+  'treeSelect',
+  'upload',
+  'richText',
+  'signaturePad',
+  'userSelect',
+  'deptSelect',
+  'userPicker',
+  'deptPicker',
+  'rolePicker',
+  'relation',
+]);
+
 const formRules = computed<Record<string, Array<Record<string, unknown>>>>(() => {
   const rules: Record<string, Array<Record<string, unknown>>> = {};
   for (const field of visibleFields.value) {
-    if (!field.required || field.type === 'serial' || field.type === 'hidden' || field.type === 'subform') continue;
-    const optionLike = [
-      'radio',
-      'checkbox',
-      'select',
-      'multiSelect',
-      'date',
-      'datetime',
-      'userSelect',
-      'deptSelect',
-      'userPicker',
-      'deptPicker',
-      'rolePicker',
-      'relation',
-    ].includes(field.type);
-    rules[field.name] = [
-      {
+    if (field.type === 'serial' || field.type === 'hidden' || field.type === 'subform') continue;
+    if (isFieldHiddenByControl(field, values as Record<string, unknown>)) continue;
+    const entryRules: Array<Record<string, unknown>> = [];
+    if (field.required) {
+      const optionLike = CHANGE_TRIGGER_TYPES.has(field.type);
+      entryRules.push({
         required: true,
         message: optionLike ? `请选择${field.label}` : `请输入${field.label}`,
         trigger: optionLike ? 'change' : 'blur',
-      },
-    ];
+      });
+    }
+    for (const rule of field.rules ?? []) {
+      if (rule.type === 'minLength') {
+        entryRules.push({
+          min: Number(rule.value),
+          message: rule.message || `长度不能少于 ${rule.value} 个字符`,
+          trigger: 'blur',
+        });
+      } else if (rule.type === 'maxLength') {
+        entryRules.push({
+          max: Number(rule.value),
+          message: rule.message || `长度不能超过 ${rule.value} 个字符`,
+          trigger: 'blur',
+        });
+      } else {
+        try {
+          entryRules.push({
+            pattern: new RegExp(String(rule.value)),
+            message: rule.message || '格式不正确',
+            trigger: 'blur',
+          });
+        } catch {
+          // 非法正则（历史脏数据）不阻断运行时
+        }
+      }
+    }
+    if (entryRules.length > 0) {
+      rules[field.name] = entryRules;
+    }
   }
   return rules;
 });
+
+/** 字段联动显隐：control.show 不满足时隐藏（表单规则与保存入参同步跳过） */
+function isFieldVisible(name: string): boolean {
+  const field = fieldMap.value[name];
+  if (!field) return false;
+  return !isFieldHiddenByControl(field, values as Record<string, unknown>);
+}
+
+/** 字段禁用：只读（审批中）/计算字段/联动 control.disable 满足时禁用 */
+function isFieldDisabled(name: string): boolean {
+  const field = fieldMap.value[name];
+  if (!field) return false;
+  if (isReadOnly.value || field.computed || field.type === 'serial') return true;
+  return isFieldDisabledByControl(field, values as Record<string, unknown>);
+}
+
+/** 计算字段：按公式（安全白名单求值器）随字段值变化重算，结果写回表单值 */
+let recomputingComputed = false;
+
+function coerceComputedValue(field: FormField, raw: unknown): unknown {
+  switch (field.type) {
+    case 'number':
+    case 'rate':
+    case 'slider': {
+      const num = Number(raw);
+      return Number.isFinite(num) ? num : undefined;
+    }
+    case 'switch':
+      return Boolean(raw);
+    case 'input':
+    case 'textarea':
+    case 'password':
+    case 'colorPicker':
+    case 'date':
+    case 'datetime':
+    case 'time':
+    case 'radio':
+    case 'select':
+    case 'treeSelect':
+    case 'hidden':
+      return raw === undefined || raw === null ? undefined : String(raw);
+    default:
+      return raw;
+  }
+}
+
+function recomputeComputedFields(): void {
+  if (recomputingComputed) return;
+  const computedFields = visibleFields.value.filter(
+    (field) => typeof field.computed === 'string' && field.computed.trim() !== '',
+  );
+  if (computedFields.length === 0) return;
+  recomputingComputed = true;
+  try {
+    const scope: Record<string, unknown> = { ...(values as Record<string, unknown>) };
+    for (const field of computedFields) {
+      const result = evaluateFormula(field.computed as string, scope);
+      const next = coerceComputedValue(field, result);
+      if (scope[field.name] !== next) {
+        scope[field.name] = next;
+        (values as Record<string, unknown>)[field.name] = next;
+      }
+    }
+  } finally {
+    recomputingComputed = false;
+  }
+}
+
+watch(
+  values,
+  () => {
+    recomputeComputedFields();
+  },
+  { deep: true },
+);
 
 function targetRecordId(): number | null {
   if (props.recordId !== undefined) {
@@ -359,8 +499,17 @@ function defaultToInputValue(field: FormField): unknown {
   if (field.type === 'switch') {
     return value === true;
   }
-  if (field.type === 'checkbox' || field.type === 'multiSelect') {
+  if (
+    field.type === 'checkbox' ||
+    field.type === 'multiSelect' ||
+    field.type === 'transfer' ||
+    field.type === 'tree' ||
+    field.type === 'upload'
+  ) {
     return Array.isArray(value) ? [...value] : [];
+  }
+  if (field.type === 'dateRange' || field.type === 'timeRange' || field.type === 'cascader') {
+    return Array.isArray(value) && value.length > 0 ? [...value] : undefined;
   }
   if (field.type === 'userPicker' || field.type === 'deptPicker') {
     return field.multiple ? [] : undefined;
@@ -368,8 +517,8 @@ function defaultToInputValue(field: FormField): unknown {
   if (field.type === 'subform') {
     return [];
   }
-  if (field.type === 'number') {
-    return typeof value === 'number' ? value : undefined;
+  if (field.type === 'number' || field.type === 'rate' || field.type === 'slider') {
+    return typeof value === 'number' || typeof value === 'string' ? value : undefined;
   }
   if (value === null || value === undefined) {
     return undefined;
@@ -390,6 +539,7 @@ function resetValues(): void {
     delete displays[key];
   }
   savedTip.value = '';
+  recomputeComputedFields();
 }
 
 function fillFromRecord(record: Record<string, unknown>): void {
@@ -427,12 +577,33 @@ function fillFromRecord(record: Record<string, unknown>): void {
       values[field.name] = raw === true;
     } else if (field.type === 'checkbox' || field.type === 'multiSelect') {
       values[field.name] = Array.isArray(raw) ? [...(raw as string[])] : [];
-    } else if (field.type === 'number') {
-      values[field.name] = typeof raw === 'number' ? raw : undefined;
+    } else if (field.type === 'transfer' || field.type === 'tree') {
+      values[field.name] = Array.isArray(raw) ? raw.map((item) => String(item)) : [];
+    } else if (field.type === 'upload') {
+      values[field.name] = Array.isArray(raw)
+        ? raw
+            .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+            .map((item) => ({ ...item }))
+        : [];
+    } else if (field.type === 'dateRange' || field.type === 'timeRange' || field.type === 'cascader') {
+      values[field.name] = Array.isArray(raw) && raw.length > 0 ? [...raw] : undefined;
+    } else if (field.type === 'number' || field.type === 'rate' || field.type === 'slider') {
+      const numeric = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+      values[field.name] = Number.isFinite(numeric) ? numeric : undefined;
+    } else if (
+      field.type === 'colorPicker' ||
+      field.type === 'time' ||
+      field.type === 'treeSelect' ||
+      field.type === 'richText' ||
+      field.type === 'signaturePad' ||
+      field.type === 'password'
+    ) {
+      values[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
     } else {
       values[field.name] = raw === null || raw === undefined ? undefined : raw;
     }
   }
+  recomputeComputedFields();
 }
 
 /** 按表单中的业务组件字段加载运行时候选项：启用用户、部门树、角色列表、关联表单目标记录 */
@@ -524,6 +695,9 @@ function buildPayload(): Record<string, unknown> {
     if (field.type === 'serial') {
       // 流水号由后端生成/维护，不随提交发送
       continue;
+    } else if (!isFieldVisible(field.name)) {
+      // 联动隐藏字段不提交（必填校验与保存入参同步跳过）
+      continue;
     } else if (field.type === 'subform') {
       payload[field.name] = Array.isArray(raw) ? raw.map((row) => ({ ...(row as Record<string, unknown>) })) : [];
     } else if (field.type === 'userSelect' || field.type === 'deptSelect' || field.type === 'relation') {
@@ -536,10 +710,18 @@ function buildPayload(): Record<string, unknown> {
       }
     } else if (field.type === 'checkbox' || field.type === 'multiSelect') {
       payload[field.name] = Array.isArray(raw) ? raw : [];
+    } else if (field.type === 'transfer' || field.type === 'tree') {
+      payload[field.name] = Array.isArray(raw) ? raw.map((item) => String(item)) : [];
+    } else if (field.type === 'upload') {
+      payload[field.name] = Array.isArray(raw) ? raw.map((item) => ({ ...(item as Record<string, unknown>) })) : [];
+    } else if (field.type === 'dateRange' || field.type === 'timeRange' || field.type === 'cascader') {
+      payload[field.name] = Array.isArray(raw) ? [...raw] : [];
     } else if (field.type === 'switch') {
       payload[field.name] = Boolean(raw);
-    } else if (field.type === 'number') {
-      payload[field.name] = typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+    } else if (field.type === 'number' || field.type === 'rate' || field.type === 'slider') {
+      const numeric = typeof raw === 'number' ? raw : Number(raw);
+      payload[field.name] =
+        typeof raw !== 'undefined' && raw !== null && raw !== '' && Number.isFinite(numeric) ? numeric : null;
     } else if (raw === undefined || raw === null || raw === '') {
       payload[field.name] = null;
     } else {
@@ -581,6 +763,8 @@ async function handleSubmit(
     fillFromRecord(saved as Record<string, unknown>);
     savedTip.value = `${draft ? '草稿已保存' : '保存成功'}（记录 ID：${saved.id}）`;
     ElMessage.success(draft ? '草稿已保存' : '保存成功');
+    // 表单事件 onSubmit：保存成功后执行（复用用户脚本执行器与 api/ctx；失败仅提示不撤销已保存记录）
+    await runFormEvent('onSubmit');
     // 标签上下文内联动：关闭对应子标签（根标签不关闭）并通知同窗口父列表刷新（同一表单的数据变更）
     if (options.completeTab !== false) {
       desktop.completeTab(tabContext.value.menuId, tabContext.value.tabId, {
@@ -605,6 +789,7 @@ async function handleSaveDraft(): Promise<FormRecordItem | undefined> {
 function handleReset(): void {
   resetValues();
   formRef.value?.validate().catch(() => undefined);
+  void runFormEvent('onReset');
 }
 
 /** 脚本内 openForm(target, params?)：在当前窗口内打开表单子标签（目标可为表单 id；params.recordId 为编辑记录） */
@@ -664,6 +849,22 @@ async function runScript(script: string, label: string): Promise<boolean> {
   });
   const result = await executeUserScript(script, api, ctx, { label });
   return result.ok;
+}
+
+/** 表单级事件（onSubmit/onReset）：同一执行器运行；防重入避免脚本内 api.reset()/api.submit() 递归触发 */
+let formEventRunning = false;
+
+async function runFormEvent(name: 'onSubmit' | 'onReset'): Promise<void> {
+  const script = form.value?.settings?.events?.[name];
+  if (!script || !script.trim() || formEventRunning) {
+    return;
+  }
+  formEventRunning = true;
+  try {
+    await runScript(script, `表单「${name}」事件`);
+  } finally {
+    formEventRunning = false;
+  }
 }
 
 /** 提交（提交审批）按钮显隐：有绑定流程且具备 submit 按钮权限；合并保存与提交时未保存的新记录也显示 */
@@ -876,7 +1077,10 @@ async function handleSubmitApproval(): Promise<void> {
         :model="values"
         :rules="formRules"
         :disabled="isReadOnly"
-        label-position="top"
+        :label-position="formSettings.labelPosition"
+        :label-width="formSettings.labelWidth || undefined"
+        :size="formSettings.size"
+        :hide-required-asterisk="formSettings.hideRequiredAsterisk"
         class="runtime-form"
         data-testid="form-runtime-form"
         @submit.prevent="handleSubmit"
@@ -897,6 +1101,9 @@ async function handleSubmitApproval(): Promise<void> {
           :form-id="formId"
           :record-id="activeRecordId"
           :flow-instance-id="activeFlowInstanceId"
+          :field-visible="isFieldVisible"
+          :field-disabled="isFieldDisabled"
+          :script-runner="runScript"
         />
         <div class="runtime-actions">
           <template v-if="!isReadOnly">
@@ -927,6 +1134,9 @@ async function handleSubmitApproval(): Promise<void> {
             >
               <MenuIcon v-if="entry.icon" :icon="entry.icon" icon-type="element" class="runtime-button-icon" />
               <span>{{ entry.label }}</span>
+            </el-button>
+            <el-button v-if="formSettings.resetButton.visible" data-testid="runtime-reset-button" @click="handleReset">
+              {{ formSettings.resetButton.text || '重置' }}
             </el-button>
           </template>
           <template v-if="showApprovalControls">

@@ -95,6 +95,20 @@ const DEFAULT_CONTROLS_BY_FIELD_TYPE: Record<FormFieldType, ViewControlType> = {
   serial: 'input',
   hidden: 'input',
   subform: 'input',
+  password: 'input',
+  rate: 'number',
+  slider: 'number',
+  colorPicker: 'input',
+  time: 'input',
+  dateRange: 'date',
+  timeRange: 'input',
+  cascader: 'input',
+  transfer: 'input',
+  tree: 'input',
+  treeSelect: 'input',
+  upload: 'input',
+  richText: 'input',
+  signaturePad: 'input',
 };
 
 const NAME_MAX_LENGTH = 64;

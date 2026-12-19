@@ -85,6 +85,36 @@ const multiSelectDragRule = {
   },
 };
 
+/** 自定义拖拽规则：表格布局（容器，每个子组件占一个单元格，按右侧列数在运行时渲染为表格） */
+const tableDragRule = {
+  menu: 'layout',
+  icon: 'icon-table',
+  label: '表格布局',
+  name: 'lcTable',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '表格布局',
+      props: { lcLayout: 'table', header: '表格布局', shadow: 'never', cols: 2 },
+      style: { width: '100%' },
+      children: [],
+    };
+  },
+  props() {
+    return [
+      {
+        type: 'inputNumber',
+        field: 'cols',
+        title: '列数',
+        props: { min: 1, max: 6, step: 1 },
+      },
+    ];
+  },
+};
+
 /** 自定义拖拽规则：分组（elCard 纯布局容器，接受任意子组件） */
 const groupDragRule = {
   menu: 'layout',
@@ -402,6 +432,7 @@ designerStatic.addDragRule([
   dateTimeDragRule,
   multiSelectDragRule,
   groupDragRule,
+  tableDragRule,
   userSelectDragRule,
   deptSelectDragRule,
   userPickerDragRule,
@@ -427,7 +458,7 @@ export interface DesignerMenuGroup {
   list: DesignerMenuItem[];
 }
 
-/** 设计器左侧菜单：原子组件（10 个预设）与组合组件（3 个） */
+/** 设计器左侧菜单：原子组件、组合组件（布局容器）、业务组件与辅助组件 */
 export const DESIGNER_MENU: DesignerMenuGroup[] = [
   {
     name: 'atomic',
@@ -435,13 +466,27 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
     list: [
       { name: 'input', label: '单行文本', icon: 'icon-input' },
       { name: 'textarea', label: '多行文本', icon: 'icon-textarea' },
+      { name: 'password', label: '密码框', icon: 'icon-password' },
       { name: 'inputNumber', label: '数字', icon: 'icon-number' },
+      { name: 'rate', label: '评分', icon: 'icon-rate' },
+      { name: 'slider', label: '滑块', icon: 'icon-slider' },
+      { name: 'colorPicker', label: '颜色选择', icon: 'icon-color' },
       { name: 'datePicker', label: '日期', icon: 'icon-date' },
       { name: 'lcDateTime', label: '日期时间', icon: 'icon-date' },
+      { name: 'timePicker', label: '时间', icon: 'icon-time' },
+      { name: 'dateRange', label: '日期区间', icon: 'icon-date-range' },
+      { name: 'timeRange', label: '时间区间', icon: 'icon-time-range' },
       { name: 'radio', label: '单选', icon: 'icon-radio' },
       { name: 'checkbox', label: '多选', icon: 'icon-checkbox' },
       { name: 'select', label: '下拉单选', icon: 'icon-select' },
       { name: 'lcMultiSelect', label: '下拉多选', icon: 'icon-select' },
+      { name: 'cascader', label: '级联选择', icon: 'icon-cascader' },
+      { name: 'upload', label: '上传', icon: 'icon-upload' },
+      { name: 'elTransfer', label: '穿梭框', icon: 'icon-transfer' },
+      { name: 'tree', label: '树形控件', icon: 'icon-tree' },
+      { name: 'elTreeSelect', label: '树选择', icon: 'icon-tree' },
+      { name: 'fcEditor', label: '富文本', icon: 'icon-editor' },
+      { name: 'signaturePad', label: '手写签名', icon: 'icon-sign' },
       { name: 'switch', label: '开关', icon: 'icon-switch' },
     ],
   },
@@ -452,6 +497,10 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcGroup', label: '分组', icon: 'icon-card' },
       { name: 'fcRow', label: '分栏', icon: 'icon-row' },
       { name: 'elTabs', label: '标签页', icon: 'icon-tab' },
+      { name: 'elCard', label: '卡片', icon: 'icon-card' },
+      { name: 'elCollapse', label: '折叠面板', icon: 'icon-collapse' },
+      { name: 'lcTable', label: '表格布局', icon: 'icon-table' },
+      { name: 'space', label: '间距', icon: 'icon-space' },
     ],
   },
   {
@@ -471,6 +520,21 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcButton', label: '按钮', icon: 'icon-btn' },
     ],
   },
+  {
+    name: 'aide',
+    title: '辅助组件',
+    list: [
+      { name: 'elDivider', label: '分割线', icon: 'icon-divider' },
+      { name: 'elAlert', label: '提示', icon: 'icon-alert' },
+      { name: 'text', label: '文字', icon: 'icon-text' },
+      { name: 'fcTitle', label: '标题', icon: 'icon-title' },
+      { name: 'html', label: 'HTML', icon: 'icon-html' },
+      { name: 'elTag', label: '标签', icon: 'icon-tag' },
+      { name: 'elImage', label: '图片', icon: 'icon-image' },
+      { name: 'elButton', label: '普通按钮', icon: 'icon-btn' },
+      { name: 'elButtonGroup', label: '按钮组', icon: 'icon-btn-group' },
+    ],
+  },
 ];
 
 const zhCn = ((zhCnLocaleModule as { default?: Record<string, unknown> }).default ?? zhCnLocaleModule) as Record<
@@ -488,6 +552,7 @@ export const DESIGNER_LOCALE: Record<string, unknown> = {
     atomic: '原子组件',
     layout: '组合组件',
     business: '业务组件',
+    aide: '辅助组件',
   },
   com: {
     ...zhCnCom,
@@ -501,6 +566,13 @@ export const DESIGNER_LOCALE: Record<string, unknown> = {
     switch: { ...zhCnCom.switch, name: '开关' },
     fcRow: { ...(zhCnCom.fcRow ?? {}), name: '分栏' },
     elTabs: { ...(zhCnCom.elTabs ?? {}), name: '标签页' },
+    password: { ...(zhCnCom.password ?? {}), name: '密码框' },
+    colorPicker: { ...(zhCnCom.colorPicker ?? {}), name: '颜色选择' },
+    cascader: { ...(zhCnCom.cascader ?? {}), name: '级联选择' },
+    elTreeSelect: { ...(zhCnCom.elTreeSelect ?? {}), name: '树选择' },
+    fcEditor: { ...(zhCnCom.fcEditor ?? {}), name: '富文本' },
+    elCard: { ...(zhCnCom.elCard ?? {}), name: '卡片' },
+    elButton: { ...(zhCnCom.elButton ?? {}), name: '普通按钮' },
   },
 };
 
@@ -562,6 +634,49 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   },
   lcSubform: (rule) => {
     rule.field = nextFieldName('subform');
+  },
+  // 开源补齐组件：内置拖拽规则默认列名是随机串，替换为合法的 [a-z][a-z0-9_]* 列名
+  password: (rule) => {
+    rule.field = nextFieldName('password');
+  },
+  rate: (rule) => {
+    rule.field = nextFieldName('rate');
+  },
+  slider: (rule) => {
+    rule.field = nextFieldName('slider');
+  },
+  colorPicker: (rule) => {
+    rule.field = nextFieldName('color');
+  },
+  timePicker: (rule) => {
+    rule.field = nextFieldName('time');
+  },
+  timeRange: (rule) => {
+    rule.field = nextFieldName('timerange');
+  },
+  dateRange: (rule) => {
+    rule.field = nextFieldName('daterange');
+  },
+  cascader: (rule) => {
+    rule.field = nextFieldName('cascader');
+  },
+  upload: (rule) => {
+    rule.field = nextFieldName('upload');
+  },
+  elTransfer: (rule) => {
+    rule.field = nextFieldName('transfer');
+  },
+  tree: (rule) => {
+    rule.field = nextFieldName('tree');
+  },
+  elTreeSelect: (rule) => {
+    rule.field = nextFieldName('treeselect');
+  },
+  fcEditor: (rule) => {
+    rule.field = nextFieldName('richtext');
+  },
+  signaturePad: (rule) => {
+    rule.field = nextFieldName('signature');
   },
 };
 
