@@ -25,9 +25,10 @@ export class AuthController {
     return success(await this.authService.getUserInfo(ctx.currentUser!));
   }
 
-  /** 登出：JWT 无状态，服务端仅返回成功；前端负责清除本地令牌 */
+  /** 登出：JWT 无状态；携带有效令牌时置该用户离线（清空最近认证时间），前端负责清除本地令牌 */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/logout' })
-  async logout(): Promise<ApiEnvelope<null>> {
+  async logout(@HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
+    await this.authService.logout(ctx.get('authorization'), ctx.app.config.jwt);
     return success(null);
   }
 }

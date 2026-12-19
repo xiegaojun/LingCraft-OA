@@ -28,6 +28,10 @@ describe('启动引导：旧库 sys_user.dept_id 幂等迁移为用户-部门关
     const rootDeptId = Number(rootRows[0].id);
     await executeSql('DELETE FROM sys_user_dept');
     await executeSql('DELETE FROM sys_dept_leader');
+    // 模拟旧库缺列：sys_user 尚无 id_card / last_seen_at
+    await executeSql('ALTER TABLE sys_user DROP COLUMN id_card, DROP COLUMN last_seen_at');
+    const rootRowsAfter = await queryRows<{ id: number }>('SELECT id FROM sys_dept WHERE name = ? LIMIT 1', ['总部']);
+    expect(Number(rootRowsAfter[0].id)).toBe(rootDeptId);
     await executeSql(
       `INSERT INTO sys_user (username, name, dept_id, password_hash, status, is_builtin, created_at, updated_at)
        SELECT 'legacy', '旧用户', ?, password_hash, 'enabled', 0, NOW(), NOW() FROM sys_user WHERE username = 'admin'`,
@@ -56,6 +60,14 @@ describe('启动引导：旧库 sys_user.dept_id 幂等迁移为用户-部门关
          JOIN sys_user u ON u.id = ud.user_id WHERE u.username = 'nodept'`,
       );
       expect(nodept).toHaveLength(0);
+
+      // 旧库补齐 sys_user 新列（id_card / last_seen_at）
+      const columns = await queryRows<{ column_name: string }>(
+        `SELECT COLUMN_NAME AS column_name FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_user'`,
+      );
+      const columnNames = columns.map((column) => column.column_name.toLowerCase());
+      expect(columnNames).toEqual(expect.arrayContaining(['id_card', 'last_seen_at']));
     } finally {
       await closeTestApp(secondApp);
     }

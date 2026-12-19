@@ -1,7 +1,7 @@
 import { compare } from 'bcryptjs';
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
-import { signAccessToken, type JwtConfig } from '../../../lib/jwt.ts';
+import { signAccessToken, verifyAccessToken, type JwtConfig } from '../../../lib/jwt.ts';
 import { FileService } from '../../file/service/FileService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { isSuperAdmin, SysUser } from '../model/SysUser.ts';
@@ -70,11 +70,33 @@ export class AuthService {
     }
 
     const token = signAccessToken({ sub: String(user.id), username: user.username }, jwtConfig);
+    // 登录即视为在线（刷新 last_seen_at）
+    await this.SysUser.update({ id: user.id }, { lastSeenAt: new Date() });
     return {
       token,
       expiresIn: jwtConfig.expiresInSeconds,
       user: await this.getUserInfo(user),
     };
+  }
+
+  /**
+   * 登出：置离线（清空 last_seen_at）。登出接口保持公开（JWT 无状态），
+   * 携带有效 Bearer 令牌时清除该用户的最近认证时间；缺失或无效令牌同样返回成功（幂等）。
+   */
+  async logout(authorizationHeader: string | undefined, jwtConfig: JwtConfig): Promise<void> {
+    const matched = /^Bearer\s+(\S+)$/i.exec((authorizationHeader ?? '').trim());
+    if (!matched) {
+      return;
+    }
+    try {
+      const payload = verifyAccessToken(matched[1], jwtConfig);
+      const userId = Number(payload.sub);
+      if (Number.isFinite(userId)) {
+        await this.SysUser.update({ id: userId }, { lastSeenAt: null });
+      }
+    } catch {
+      // 令牌无效/过期时登出仍视为成功
+    }
   }
 
   /** 当前用户信息（含菜单权限集合与按钮权限码集合，实时按角色计算） */

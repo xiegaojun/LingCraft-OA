@@ -59,6 +59,8 @@ export default function authMiddleware(options: AuthMiddlewareOptions, app: Appl
     }
 
     ctx.currentUser = user;
+    // 受保护请求刷新最近认证时间（用于用户管理「是否在线」列）
+    await SysUser.update({ id: user.id }, { lastSeenAt: new Date() });
     await next();
   };
 }

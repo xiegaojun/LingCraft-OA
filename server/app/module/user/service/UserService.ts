@@ -9,7 +9,14 @@ import { SysDept } from '../../dept/model/SysDept.ts';
 import { SysDeptLeader } from '../../dept/model/SysDeptLeader.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, parseEmail, parseName, parsePhone } from '../lib/user-input.ts';
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  parseEmail,
+  parseIdCard,
+  parseName,
+  parsePhone,
+} from '../lib/user-input.ts';
 import { SysUserDept } from '../../dept/model/SysUserDept.ts';
 
 /** 用户（列表项）：不含密码哈希；admin 为内置超管（不可删除、不可停用）；角色多选 */
@@ -19,6 +26,12 @@ export interface UserItem {
   name: string;
   phone: string | null;
   email: string | null;
+  /** 身份证号（18 位国标格式，选填） */
+  idCard: string | null;
+  /** 是否在线：最近 15 分钟内有认证请求 */
+  online: boolean;
+  /** 最近一次认证请求时间（ISO 字符串）；从未认证/已登出为 null */
+  lastSeenAt: string | null;
   /** 主部门 id（兼容旧字段，无主部门时为 null） */
   deptId: number | null;
   /** 主部门名称（兼容旧字段） */
@@ -40,6 +53,24 @@ export interface UserItem {
 
 const USERNAME_MAX_LENGTH = 64;
 const USER_STATUSES: UserStatus[] = ['enabled', 'disabled'];
+/** 在线判定阈值：最近 15 分钟内有认证请求 */
+const ONLINE_WINDOW_MS = 15 * 60 * 1000;
+
+function toIsoString(value: Date | string | null | undefined): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function isOnline(lastSeenAt: Date | string | null | undefined, now: number = Date.now()): boolean {
+  if (lastSeenAt === null || lastSeenAt === undefined) {
+    return false;
+  }
+  const time = lastSeenAt instanceof Date ? lastSeenAt.getTime() : new Date(lastSeenAt).getTime();
+  return Number.isFinite(time) && now - time <= ONLINE_WINDOW_MS;
+}
 
 function parseUsername(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {
@@ -163,6 +194,7 @@ export class UserService {
     const password = parsePassword(payload.password);
     const phone = parsePhone(payload.phone);
     const email = parseEmail(payload.email);
+    const idCard = parseIdCard(payload.idCard);
     const { deptIds, primaryDeptId } = await this.resolveCreateDeptAssignment(payload);
     const status = payload.status === undefined ? 'enabled' : parseStatus(payload.status);
     const roleIds = 'roleIds' in payload ? parseRoleIds(payload.roleIds) : [];
@@ -175,6 +207,7 @@ export class UserService {
         name,
         phone,
         email,
+        idCard,
         deptId: primaryDeptId,
         status,
         passwordHash: hashSync(password, BCRYPT_ROUNDS),
@@ -205,6 +238,7 @@ export class UserService {
       name?: string;
       phone?: string | null;
       email?: string | null;
+      idCard?: string | null;
       deptId?: number | null;
       status?: UserStatus;
     } = {};
@@ -234,6 +268,9 @@ export class UserService {
     }
     if ('email' in payload) {
       changes.email = parseEmail(payload.email);
+    }
+    if ('idCard' in payload) {
+      changes.idCard = parseIdCard(payload.idCard);
     }
     if ('status' in payload) {
       const status = parseStatus(payload.status);
@@ -494,6 +531,9 @@ export class UserService {
         name: user.name,
         phone: user.phone ?? null,
         email: user.email ?? null,
+        idCard: user.idCard ?? null,
+        online: isOnline(user.lastSeenAt),
+        lastSeenAt: toIsoString(user.lastSeenAt),
         deptId: primaryDeptId,
         deptName: primaryDeptId === null ? null : (deptNames.get(primaryDeptId) ?? null),
         deptIds,
