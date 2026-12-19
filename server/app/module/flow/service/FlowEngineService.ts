@@ -1281,7 +1281,8 @@ export class FlowEngineService {
       nodeName: node.name,
     }));
     // 当前审批节点的审批按钮组 / 退回按钮组（仅审批中的实例有）
-    const currentNode = instance.status === 'running' ? findNode(definition, instance.currentNodeId ?? null) : undefined;
+    const currentNode =
+      instance.status === 'running' ? findNode(definition, instance.currentNodeId ?? null) : undefined;
     const actionButtons =
       currentNode && currentNode.type === 'approval' ? this.buildActionButtons(definition, currentNode, catalog) : [];
     const rejectButtons =

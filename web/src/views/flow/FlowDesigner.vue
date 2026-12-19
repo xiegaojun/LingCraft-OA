@@ -1482,7 +1482,11 @@ async function handleSave(): Promise<void> {
               data-testid="flow-edge-button-visible"
               @change="applyEdgeButton"
             />
-            <p v-if="selectedEdge.fromApproval && !selectedEdge.isReturn" class="config-empty" data-testid="flow-edge-button-tip">
+            <p
+              v-if="selectedEdge.fromApproval && !selectedEdge.isReturn"
+              class="config-empty"
+              data-testid="flow-edge-button-tip"
+            >
               审批节点有多条普通出线时，每条出线须绑定按钮目录中的按钮：待办将显示按钮组，点击哪个按钮就沿对应出线流转。
             </p>
           </template>

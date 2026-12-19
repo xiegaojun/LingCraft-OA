@@ -305,7 +305,9 @@ test.describe('流程按钮化：设计器按钮配置、列表筛选/自动最�
     const approve2 = nodeByName.get('审批2')!;
     const endNode = nodeByName.get('结束')!;
     const startNode = nodeByName.get('开始')!;
-    const outEdges = saved.definition.edges.filter((edge) => edge.sourceNodeId === approve1.id && edge.type !== 'return');
+    const outEdges = saved.definition.edges.filter(
+      (edge) => edge.sourceNodeId === approve1.id && edge.type !== 'return',
+    );
     expect(outEdges).toHaveLength(2);
     expect(outEdges.find((edge) => edge.targetNodeId === approve2.id)?.button).toEqual({
       buttonId: approveButton.id,
@@ -481,12 +483,7 @@ test.describe('流程按钮化：设计器按钮配置、列表筛选/自动最�
       }
       const detailA = (await apiGet(request, token, `/api/flow-center/instances/${recordA.instanceId}`)) as DetailBody;
       expect(detailA.instance.status).toBe('rejected');
-      expect(detailA.history.map((item) => item.buttonLabel)).toEqual([
-        '转总监审批',
-        '退回修改',
-        '转总监审批',
-        '驳回',
-      ]);
+      expect(detailA.history.map((item) => item.buttonLabel)).toEqual(['转总监审批', '退回修改', '转总监审批', '驳回']);
       expect(detailA.history[1]).toMatchObject({ action: 'reject', targetNodeId: 'approve_1' });
       expect(detailA.history[3]).toMatchObject({ action: 'reject', targetNodeId: 'start' });
 

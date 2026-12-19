@@ -134,7 +134,20 @@ describe('出线按钮化：多出线人工分支、按钮配置与审批历史�
       expect(res.status).toBe(200);
       return res.body.data as FlowDetailBody;
     };
-    return { form, u1, u2, applicant, record, instance, token1, token2, approveButton, archiveButton, todoTask, detail };
+    return {
+      form,
+      u1,
+      u2,
+      applicant,
+      record,
+      instance,
+      token1,
+      token2,
+      approveButton,
+      archiveButton,
+      todoTask,
+      detail,
+    };
   }
 
   test('保存校验：多条普通出线必须各自绑定按钮目录按钮；非法按钮/图标/显隐 400；合法定义保留规范化按钮配置', async () => {
@@ -149,7 +162,14 @@ describe('出线按钮化：多出线人工分支、按钮配置与审批历史�
       version: 1,
       nodes: [
         { id: 'start', type: 'start', name: '开始', x: 80, y: 160 },
-        { id: 'approve_1', type: 'approval', name: '部门审批', x: 280, y: 160, approver: { type: 'user', userIds: [u1.id] } },
+        {
+          id: 'approve_1',
+          type: 'approval',
+          name: '部门审批',
+          x: 280,
+          y: 160,
+          approver: { type: 'user', userIds: [u1.id] },
+        },
         { id: 'cc_1', type: 'cc', name: '抄送', x: 480, y: 220, recipients: { type: 'user', userIds: [u1.id] } },
         { id: 'end', type: 'end', name: '结束', x: 680, y: 160 },
       ],
@@ -276,7 +296,11 @@ describe('出线按钮化：多出线人工分支、按钮配置与审批历史�
     expect((await s.todoTask(s.token1))?.taskId).toBe(firstTask!.taskId);
 
     // 点击「转总监审批」：沿 e_approve 流转到总监审批，历史记录所点按钮
-    const approved = await fx.approve(firstTask!.taskId, { token: s.token1, edgeId: 'e_approve', comment: '请总监审批' });
+    const approved = await fx.approve(firstTask!.taskId, {
+      token: s.token1,
+      edgeId: 'e_approve',
+      comment: '请总监审批',
+    });
     expect(approved.status, approved.body.message).toBe(200);
     expect(approved.body.data.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_2' });
     const afterFirst = await s.detail(s.applicant.token);
@@ -351,7 +375,14 @@ describe('出线按钮化：多出线人工分支、按钮配置与审批历史�
       version: 1,
       nodes: [
         { id: 'start', type: 'start', name: '开始', x: 80, y: 160 },
-        { id: 'approve_1', type: 'approval', name: '部门审批', x: 280, y: 160, approver: { type: 'user', userIds: [u1.id] } },
+        {
+          id: 'approve_1',
+          type: 'approval',
+          name: '部门审批',
+          x: 280,
+          y: 160,
+          approver: { type: 'user', userIds: [u1.id] },
+        },
         { id: 'end', type: 'end', name: '结束', x: 520, y: 160 },
       ],
       edges: [
@@ -372,7 +403,11 @@ describe('出线按钮化：多出线人工分支、按钮配置与审批历史�
       { reason: '年假', days: 1 },
       { token: applicant.token, menuId: formMenu.id },
     );
-    const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id, flowId: flow.id });
+    const submitted = await fx.submit(form.id, record.id, {
+      token: applicant.token,
+      menuId: formMenu.id,
+      flowId: flow.id,
+    });
     expect(submitted.status, submitted.body.message).toBe(200);
     const instanceId = (submitted.body.data.instance as FlowInstanceBody).id;
     const token1 = await fx.login('approver1');

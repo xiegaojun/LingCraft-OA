@@ -640,11 +640,7 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
   }
 
   /** 新增自定义流程按钮（用例结束由调用方删除） */
-  async function createFlowButton(
-    name: string,
-    code: string,
-    icon = 'Star',
-  ): Promise<ButtonItemBody> {
+  async function createFlowButton(name: string, code: string, icon = 'Star'): Promise<ButtonItemBody> {
     const res = await post('/api/buttons', {
       name,
       code,
