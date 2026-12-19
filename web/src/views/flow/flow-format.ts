@@ -2,7 +2,7 @@ import type { ConditionOperator, FormField } from '@/types/api';
 import { optionLabelOf } from '../view/view-format';
 import { OPERATOR_LABELS, operatorsForFieldType } from '../view/view-rules';
 
-/** 流程中心业务数据只读展示：按字段类型格式化记录值（与表单/视图展示规则一致） */
+/** 工作台业务数据只读展示：按字段类型格式化记录值（与表单/视图展示规则一致） */
 
 /** 取只读展示文本：选项取显示文本、开关为是/否、多选以顿号连接、业务组件取回显名称/标题 */
 export function formatFlowFieldValue(field: FormField, record: Record<string, unknown>): string {
