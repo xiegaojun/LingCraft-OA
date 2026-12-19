@@ -157,8 +157,8 @@ export default class AppBootHook implements ILifecycleBoot {
   }
 
   /**
-   * 旧开发库的 form_def 由 #8 创建（无草稿/合并保存提交开关与按钮配置列），
-   * realm.sync 不会改动已存在的表；这里幂等补齐 #32 新增列。
+   * 旧开发库的 form_def 由 #8 创建（无草稿/合并保存提交开关、按钮配置列与表单级配置列），
+   * realm.sync 不会改动已存在的表；这里幂等补齐 #32/#33 新增列。
    */
   private async ensureLegacyFormColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
     const result = (await realm.query(
@@ -177,6 +177,7 @@ export default class AppBootHook implements ILifecycleBoot {
     if (!existing.has('merge_save_submit'))
       additions.push('ADD COLUMN `merge_save_submit` TINYINT(1) NOT NULL DEFAULT 0');
     if (!existing.has('buttons')) additions.push('ADD COLUMN `buttons` JSON NULL');
+    if (!existing.has('settings')) additions.push('ADD COLUMN `settings` JSON NULL');
     if (additions.length > 0) {
       await realm.query(`ALTER TABLE \`form_def\` ${additions.join(', ')}`);
       this.app.logger.info('[bootstrap] added missing form_def column(s): %s', additions.join(', '));

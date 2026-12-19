@@ -184,15 +184,22 @@ function removeUploadedFile(name: string, fileId: number): void {
 }
 
 // ---------- 富文本（contenteditable 简易编辑）：非受控 DOM，外部值变化时仅同步非聚焦编辑器 ----------
+// 渲染回显统一经 safeHtml 清洗（去除 script/iframe/事件属性/javascript: 协议），避免历史或接口写入的 HTML 执行脚本
 const richTextEls = new Map<string, HTMLElement>();
+
+function renderRichText(el: HTMLElement, value: unknown): void {
+  const next = typeof value === 'string' ? safeHtml(value) : '';
+  if (el.innerHTML !== next) {
+    el.innerHTML = next;
+  }
+}
 
 function bindRichText(name: string, el: unknown): void {
   if (!(el instanceof HTMLElement)) return;
   richTextEls.set(name, el);
   if (el.dataset.lcRichBound !== '1') {
     el.dataset.lcRichBound = '1';
-    const value = props.values[name];
-    el.innerHTML = typeof value === 'string' ? value : '';
+    renderRichText(el, props.values[name]);
   }
 }
 
@@ -281,11 +288,7 @@ watch(
   () => {
     for (const [name, el] of richTextEls) {
       if (document.activeElement === el) continue;
-      const value = props.values[name];
-      const next = typeof value === 'string' ? value : '';
-      if (el.innerHTML !== next) {
-        el.innerHTML = next;
-      }
+      renderRichText(el, props.values[name]);
     }
   },
   { deep: true },

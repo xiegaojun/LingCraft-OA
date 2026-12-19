@@ -1,5 +1,12 @@
 import { ApiError } from './api_response.ts';
-import { normalizeFieldValue, type FormField, type FormFieldType } from '../module/form/lib/schema.ts';
+import {
+  normalizeFieldValue,
+  type FieldCondition,
+  type FieldConditionGroup,
+  type FieldControl,
+  type FormField,
+  type FormFieldType,
+} from '../module/form/lib/schema.ts';
 
 /**
  * 共享条件运算符库（视图筛选 / 看板筛选 / 流程条件 / 自定义 API 视图共用，不复制副本）：
@@ -205,4 +212,151 @@ export function normalizeValueByOperator(
     return normalizeOptionValue(field, raw, noun);
   }
   return normalizeScalar(field, raw, noun);
+}
+
+/** 运行条件求值：空值判定（null/undefined/空白字符串/空数组） */
+function isEmptyConditionValue(value: unknown): boolean {
+  if (value === null || value === undefined) {
+    return true;
+  }
+  if (typeof value === 'string') {
+    return value.trim() === '';
+  }
+  if (Array.isArray(value)) {
+    return value.length === 0;
+  }
+  return false;
+}
+
+function numericConditionValue(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim() !== '' && /^-?\d+(\.\d+)?$/.test(value.trim())) {
+    return Number(value.trim());
+  }
+  return null;
+}
+
+function conditionScalarEquals(left: unknown, right: unknown): boolean {
+  const leftNum = numericConditionValue(left);
+  const rightNum = numericConditionValue(right);
+  if (leftNum !== null && rightNum !== null) {
+    return leftNum === rightNum;
+  }
+  if (typeof left === 'boolean' || typeof right === 'boolean') {
+    return Boolean(left) === Boolean(right);
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return JSON.stringify(left ?? []) === JSON.stringify(right ?? []);
+  }
+  return String(left ?? '') === String(right ?? '');
+}
+
+function conditionCompareOrder(left: unknown, right: unknown): number | null {
+  const leftNum = numericConditionValue(left);
+  const rightNum = numericConditionValue(right);
+  if (leftNum !== null && rightNum !== null) {
+    return leftNum - rightNum;
+  }
+  if (isEmptyConditionValue(left) || isEmptyConditionValue(right)) {
+    return null;
+  }
+  const leftText = String(left);
+  const rightText = String(right);
+  if (leftText === rightText) {
+    return 0;
+  }
+  return leftText < rightText ? -1 : 1;
+}
+
+/**
+ * 按统一运算符语义求值单个联动条件（与前端 web/src/views/form/field-control.ts 语义一致）。
+ * values 为记录字段值（已规范化）。
+ */
+export function evaluateConditionValue(condition: FieldCondition, values: Record<string, unknown>): boolean {
+  const actual = values[condition.field];
+  const expected = condition.value;
+  switch (condition.operator) {
+    case 'eq':
+      return !isEmptyConditionValue(actual) && conditionScalarEquals(actual, expected);
+    case 'ne':
+      return isEmptyConditionValue(actual)
+        ? !isEmptyConditionValue(expected)
+        : !conditionScalarEquals(actual, expected);
+    case 'contains':
+      if (Array.isArray(actual)) {
+        return actual.some((item) => conditionScalarEquals(item, expected));
+      }
+      if (Array.isArray(expected)) {
+        return expected.some((item) => conditionScalarEquals(actual, item));
+      }
+      return String(actual ?? '').includes(String(expected ?? ''));
+    case 'notContains':
+      if (Array.isArray(actual)) {
+        return !actual.some((item) => conditionScalarEquals(item, expected));
+      }
+      if (Array.isArray(expected)) {
+        return !expected.some((item) => conditionScalarEquals(actual, item));
+      }
+      return !String(actual ?? '').includes(String(expected ?? ''));
+    case 'startsWith':
+      return !isEmptyConditionValue(actual) && String(actual).startsWith(String(expected ?? ''));
+    case 'endsWith':
+      return !isEmptyConditionValue(actual) && String(actual).endsWith(String(expected ?? ''));
+    case 'gt':
+    case 'gte':
+    case 'lt':
+    case 'lte': {
+      const diff = conditionCompareOrder(actual, expected);
+      if (diff === null) {
+        return false;
+      }
+      if (condition.operator === 'gt') return diff > 0;
+      if (condition.operator === 'gte') return diff >= 0;
+      if (condition.operator === 'lt') return diff < 0;
+      return diff <= 0;
+    }
+    case 'between': {
+      if (!Array.isArray(expected) || expected.length !== 2) {
+        return false;
+      }
+      const low = conditionCompareOrder(actual, expected[0]);
+      const high = conditionCompareOrder(actual, expected[1]);
+      return low !== null && high !== null && low >= 0 && high <= 0;
+    }
+    case 'isNull':
+      return isEmptyConditionValue(actual);
+    case 'notNull':
+      return !isEmptyConditionValue(actual);
+    case 'in':
+      return Array.isArray(expected) ? expected.some((item) => conditionScalarEquals(actual, item)) : false;
+    case 'notIn':
+      return Array.isArray(expected) ? !expected.some((item) => conditionScalarEquals(actual, item)) : true;
+    default:
+      return false;
+  }
+}
+
+/** 求值联动条件组：logic 缺省为 and；空条件组视为成立 */
+export function evaluateConditionGroupValue(group: FieldConditionGroup, values: Record<string, unknown>): boolean {
+  if (!group.conditions || group.conditions.length === 0) {
+    return true;
+  }
+  if (group.logic === 'or') {
+    return group.conditions.some((condition) => evaluateConditionValue(condition, values));
+  }
+  return group.conditions.every((condition) => evaluateConditionValue(condition, values));
+}
+
+/** 字段联动显隐：control.show 满足时显示，否则隐藏（未配置视为显示） */
+export function isFieldHiddenByControl(
+  field: Pick<FormField, 'control'> | { control?: FieldControl | null },
+  values: Record<string, unknown>,
+): boolean {
+  const show = field.control?.show;
+  if (!show) {
+    return false;
+  }
+  return !evaluateConditionGroupValue(show, values);
 }

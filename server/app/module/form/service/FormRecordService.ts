@@ -1,5 +1,6 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { isFieldHiddenByControl } from '../../../lib/condition_value.ts';
 import { rawQuery, type RawQueryResult } from '../../../lib/raw_query.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
@@ -359,25 +360,42 @@ export class FormRecordService {
     const payload = requireRecordPayload(input);
 
     const fieldValues: FieldDefaultValue[] = [];
+    const merged: Record<string, unknown> = {};
     for (const field of meta.fields) {
       if (field.hidden) {
         // 隐藏/停用字段不接受输入：不校验、不套用默认值，新记录该列为 NULL（物理列仍保留）
         fieldValues.push(null);
+        merged[field.name] = null;
         continue;
       }
       if (field.type === 'serial') {
         // 流水号由后端在新增记录时生成（见下方），入参忽略
         fieldValues.push(null);
+        merged[field.name] = null;
         continue;
       }
       const raw = payload[field.name];
       const value = normalizeFieldValue(field, raw === undefined ? field.defaultValue : raw, {
         skipRequired: options.draft === true,
       });
-      if (!options.draft && field.required && isFieldValueEmpty(field, value)) {
+      fieldValues.push(value);
+      merged[field.name] = value;
+    }
+    if (!options.draft) {
+      for (let index = 0; index < meta.fields.length; index += 1) {
+        const field = meta.fields[index];
+        if (field.hidden || field.type === 'serial' || !field.required) {
+          continue;
+        }
+        if (!isFieldValueEmpty(field, fieldValues[index])) {
+          continue;
+        }
+        // 联动隐藏（control.show 不满足）的字段跳过必填校验：运行时隐藏字段不参与提交，与前端语义一致
+        if (isFieldHiddenByControl(field, merged)) {
+          continue;
+        }
         throw new ApiError(400, `字段「${field.label}」为必填项`);
       }
-      fieldValues.push(value);
     }
     await this.assertBusinessReferences(meta.fields, fieldValues, null);
 
@@ -440,33 +458,46 @@ export class FormRecordService {
     const sets: string[] = [];
     const params: unknown[] = [];
     const nextValues: FieldDefaultValue[] = meta.fields.map(() => null);
+    // 合并后的字段值（提交值 + 库中现值）：用于联动条件求值（control.show 隐藏的必填字段跳过必填校验）
+    const merged: Record<string, unknown> = {};
     for (let index = 0; index < meta.fields.length; index += 1) {
       const field = meta.fields[index];
       if (field.hidden) {
         // 隐藏/停用字段不接受输入：忽略提交值，保留列中的历史数据
+        merged[field.name] = convertRowValue(field, existingRow[field.name]);
         continue;
       }
       if (field.type === 'serial') {
         // 流水号由后端生成后不可修改：忽略提交值
+        merged[field.name] = convertRowValue(field, existingRow[field.name]);
         continue;
       }
       if (!(field.name in payload) || payload[field.name] === undefined) {
-        // 部分字段更新：未提交的必填字段按库中现值校验（草稿保存跳过），避免草稿记录绕过必填后正式保存
-        if (!options.draft && field.required) {
-          const existingValue = convertRowValue(field, existingRow[field.name]);
-          if (isFieldValueEmpty(field, existingValue)) {
-            throw new ApiError(400, `字段「${field.label}」为必填项`);
-          }
-        }
+        // 部分字段更新：未提交字段保留库中现值
+        merged[field.name] = convertRowValue(field, existingRow[field.name]);
         continue;
       }
       const value = normalizeFieldValue(field, payload[field.name], { skipRequired: options.draft === true });
-      if (!options.draft && field.required && isFieldValueEmpty(field, value)) {
-        throw new ApiError(400, `字段「${field.label}」为必填项`);
-      }
+      merged[field.name] = value;
       nextValues[index] = value;
       sets.push(`${quoteIdentifier(field.name)} = ?`);
       params.push(toDbParam(field, value));
+    }
+    if (!options.draft) {
+      for (let index = 0; index < meta.fields.length; index += 1) {
+        const field = meta.fields[index];
+        if (field.hidden || field.type === 'serial' || !field.required) {
+          continue;
+        }
+        if (!isFieldValueEmpty(field, merged[field.name])) {
+          continue;
+        }
+        // 联动隐藏（control.show 不满足）的字段跳过必填校验：运行时隐藏字段不参与提交，与前端语义一致
+        if (isFieldHiddenByControl(field, merged)) {
+          continue;
+        }
+        throw new ApiError(400, `字段「${field.label}」为必填项`);
+      }
     }
     await this.assertBusinessReferences(meta.fields, nextValues, existingRow);
     sets.push('`updated_by` = ?', '`updated_at` = NOW()');

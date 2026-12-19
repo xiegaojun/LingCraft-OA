@@ -404,6 +404,89 @@ describe('表单组件补齐：新原子字段类型、布局/辅助节点与组
     expect(String(badComputedType.body.message)).toContain('不支持公式计算');
   });
 
+  test('联动隐藏的必填字段跳过必填校验：新建与更新均按 control.show 是否满足判断', async () => {
+    const form = await createForm({
+      name: '联动必填单',
+      fields: [
+        { name: 'flag', label: '开关', type: 'switch' },
+        { name: 'amount', label: '金额', type: 'number' },
+        {
+          name: 'code',
+          label: '编码',
+          type: 'input',
+          required: true,
+          control: {
+            show: { logic: 'and', conditions: [{ field: 'flag', operator: 'eq', value: true }] },
+          },
+        },
+        {
+          name: 'extra',
+          label: '补充',
+          type: 'input',
+          required: true,
+          control: {
+            show: { logic: 'or', conditions: [{ field: 'amount', operator: 'gte', value: 100 }] },
+          },
+        },
+      ],
+    });
+
+    // 条件不满足：两个必填字段隐藏，不提交也能保存
+    const hiddenSaved = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      flag: false,
+      amount: 50,
+    });
+    expect(hiddenSaved.status, JSON.stringify(hiddenSaved.body)).toBe(200);
+    const hiddenRecord = hiddenSaved.body.data as RecordBody;
+    expect(hiddenRecord.code).toBeNull();
+    expect(hiddenRecord.extra).toBeNull();
+
+    // 条件满足：隐藏变为显示，必填校验生效
+    const missing = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      flag: true,
+      amount: 50,
+    });
+    expect(missing.status).toBe(400);
+    expect(String(missing.body.message)).toContain('编码');
+    const missingExtra = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      flag: false,
+      amount: 100,
+    });
+    expect(missingExtra.status).toBe(400);
+    expect(String(missingExtra.body.message)).toContain('补充');
+
+    // 条件满足且填写完整可保存
+    const visibleSaved = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      flag: false,
+      amount: 50,
+      code: 'A-1',
+      extra: '补充说明',
+    });
+    expect(visibleSaved.status, JSON.stringify(visibleSaved.body)).toBe(200);
+
+    // 更新：由隐藏变为显示时，未提交的必填字段按合并后的状态校验
+    const updateToVisible = await withAuth(
+      app.httpRequest().put(`/api/forms/${form.id}/records/${hiddenRecord.id}`),
+    ).send({ flag: true });
+    expect(updateToVisible.status).toBe(400);
+    expect(String(updateToVisible.body.message)).toContain('编码');
+    const updateOk = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${hiddenRecord.id}`)).send({
+      flag: true,
+      code: 'B-2',
+    });
+    expect(updateOk.status, JSON.stringify(updateOk.body)).toBe(200);
+    expect(updateOk.body.data).toMatchObject({ flag: true, code: 'B-2' });
+
+    // 更新：由显示变为隐藏时，必填跳过（额外字段仍保留历史值）
+    const updateHidden = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${hiddenRecord.id}`)).send(
+      {
+        flag: false,
+      },
+    );
+    expect(updateHidden.status, JSON.stringify(updateHidden.body)).toBe(200);
+    expect(updateHidden.body.data).toMatchObject({ flag: false, code: 'B-2' });
+  });
+
   test('表单配置与表单事件：标签位置/宽度、尺寸、必填星号、提交/重置按钮、onSubmit/onReset 脚本语法校验', async () => {
     const form = await createForm({
       name: '表单配置单',
