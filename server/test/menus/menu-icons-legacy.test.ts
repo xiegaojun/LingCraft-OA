@@ -51,7 +51,10 @@ describe('启动引导：旧库 sys_menu 幂等补齐图标类型列（Seam A）
 
       // 旧菜单经 API 读取按 text 返回，并可编辑为 Element 图标
       const { token } = await loginAsAdmin(secondApp);
-      const listRes = await secondApp.httpRequest().get('/api/menus?pageSize=100').set('Authorization', `Bearer ${token}`);
+      const listRes = await secondApp
+        .httpRequest()
+        .get('/api/menus?pageSize=100')
+        .set('Authorization', `Bearer ${token}`);
       expect(listRes.status).toBe(200);
       const list = (listRes.body.data as { list: Array<{ id: number; iconType: string; code: string | null }> }).list;
       expect(list.every((menu) => menu.iconType === 'text')).toBe(true);
