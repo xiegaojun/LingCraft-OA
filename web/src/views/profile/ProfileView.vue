@@ -45,6 +45,9 @@ const deptLabel = computed(() => {
   if (names.length === 0) {
     return '未分配部门';
   }
+  if (names.length === 1) {
+    return names[0];
+  }
   const primaryId = info.primaryDeptId ?? info.deptId ?? null;
   const ids = info.deptIds ?? [];
   return names

@@ -620,3 +620,12 @@ export async function pickDeptDialogOptions(
   await page.getByTestId(`${prefix}-confirm`).click();
   await expect(dialog).toBeHidden();
 }
+
+/** 点击表单设计器左侧调色板项将其添加到画布（避免拖拽落点不稳） */
+export async function clickPaletteItem(designer: Locator, label: string): Promise<void> {
+  const item = designer.locator('._fc-l-item').filter({ hasText: label }).first();
+  await expect(item).toBeVisible();
+  await item.click();
+  await expect(designer.locator('._fc-m').first()).toBeVisible();
+  await designer.page().waitForTimeout(200);
+}

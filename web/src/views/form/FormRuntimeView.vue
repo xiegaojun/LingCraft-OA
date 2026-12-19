@@ -7,6 +7,7 @@ import {
   fetchForm,
   fetchFormDeptOptions,
   fetchFormRecordOptions,
+  fetchFormRoleOptions,
   fetchFormUserOptionData,
   fetchRecord,
   updateRecord,
@@ -157,6 +158,9 @@ const formRules = computed<Record<string, Array<Record<string, unknown>>>>(() =>
       'datetime',
       'userSelect',
       'deptSelect',
+      'userPicker',
+      'deptPicker',
+      'rolePicker',
       'relation',
     ].includes(field.type);
     rules[field.name] = [
@@ -196,6 +200,9 @@ function defaultToInputValue(field: FormField): unknown {
   if (field.type === 'checkbox' || field.type === 'multiSelect') {
     return Array.isArray(value) ? [...value] : [];
   }
+  if (field.type === 'userPicker' || field.type === 'deptPicker') {
+    return field.multiple ? [] : undefined;
+  }
   if (field.type === 'number') {
     return typeof value === 'number' ? value : undefined;
   }
@@ -229,6 +236,20 @@ function fillFromRecord(record: Record<string, unknown>): void {
       const displayKey = field.type === 'relation' ? `${field.name}Title` : `${field.name}Name`;
       const display = record[displayKey];
       displays[field.name] = typeof display === 'string' && display !== '' ? display : null;
+    } else if (field.type === 'userPicker' || field.type === 'deptPicker' || field.type === 'rolePicker') {
+      const multiple = field.type === 'rolePicker' || field.multiple === true;
+      if (multiple) {
+        values[field.name] = Array.isArray(raw)
+          ? raw.map((item) => Number(item)).filter((id) => Number.isInteger(id) && id > 0)
+          : [];
+        const names = record[`${field.name}Names`];
+        displays[field.name] =
+          Array.isArray(names) && names.length > 0 ? names.map((name) => String(name)).join('、') : null;
+      } else {
+        values[field.name] = typeof raw === 'number' && raw > 0 ? raw : undefined;
+        const display = record[`${field.name}Name`];
+        displays[field.name] = typeof display === 'string' && display !== '' ? display : null;
+      }
     } else if (field.type === 'serial') {
       values[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
     } else if (field.type === 'switch') {
@@ -243,24 +264,27 @@ function fillFromRecord(record: Record<string, unknown>): void {
   }
 }
 
-/** 按表单中的业务组件字段加载运行时候选项：启用用户、部门树、关联表单目标记录 */
+/** 按表单中的业务组件字段加载运行时候选项：启用用户、部门树、角色列表、关联表单目标记录 */
 async function loadOptions(loadedForm: FormItem): Promise<void> {
   const fields = loadedForm.fields.filter((field) => !field.hidden);
-  const hasUser = fields.some((field) => field.type === 'userSelect');
+  const hasUser = fields.some((field) => field.type === 'userSelect' || field.type === 'userPicker');
   // 绑定流程含「发起人自选」节点时，提交审批前需要启用用户候选项选人
   const needsApproverUsers = boundFlows.value.some((flow) => flow.initiatorSelectNodes.length > 0);
-  const hasDept = fields.some((field) => field.type === 'deptSelect');
+  const hasDept = fields.some((field) => field.type === 'deptSelect' || field.type === 'deptPicker');
+  const hasRole = fields.some((field) => field.type === 'rolePicker');
   const relationFields = fields.filter(
     (field) => field.type === 'relation' && typeof field.targetFormId === 'number' && field.targetFormId > 0,
   );
-  const [userData, depts, ...relationLists] = await Promise.all([
+  const [userData, depts, roles, ...relationLists] = await Promise.all([
     hasUser || needsApproverUsers ? fetchFormUserOptionData() : Promise.resolve({ users: [], userTree: [] }),
     hasDept ? fetchFormDeptOptions() : Promise.resolve([]),
+    hasRole ? fetchFormRoleOptions() : Promise.resolve([]),
     ...relationFields.map((field) => fetchFormRecordOptions(field.targetFormId as number)),
   ]);
   options.users = userData.users;
   options.userTree = userData.userTree;
   options.depts = depts;
+  options.roles = roles;
   options.relations = {};
   relationFields.forEach((field, index) => {
     options.relations[field.name] = relationLists[index] as FormRelationRecordOption[];
@@ -325,6 +349,12 @@ function buildPayload(): Record<string, unknown> {
       continue;
     } else if (field.type === 'userSelect' || field.type === 'deptSelect' || field.type === 'relation') {
       payload[field.name] = typeof raw === 'number' && raw > 0 ? raw : null;
+    } else if (field.type === 'userPicker' || field.type === 'deptPicker' || field.type === 'rolePicker') {
+      if (field.type === 'rolePicker' || field.multiple === true) {
+        payload[field.name] = Array.isArray(raw) ? [...raw] : [];
+      } else {
+        payload[field.name] = typeof raw === 'number' && raw > 0 ? raw : null;
+      }
     } else if (field.type === 'checkbox' || field.type === 'multiSelect') {
       payload[field.name] = Array.isArray(raw) ? raw : [];
     } else if (field.type === 'switch') {

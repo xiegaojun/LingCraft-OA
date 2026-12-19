@@ -1,10 +1,15 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue';
+import DeptPickerDialog from '@/components/pickers/DeptPickerDialog.vue';
+import RolePickerDialog from '@/components/pickers/RolePickerDialog.vue';
+import UserPickerDialog from '@/components/pickers/UserPickerDialog.vue';
 import type { DeptTreeNode, FormField, FormLayoutNode, FormUserTreeNode } from '@/types/api';
 import type { RuntimeFieldOptions } from './runtime-options';
 
 /**
  * 表单运行时布局递归渲染：按规范化 schema 渲染字段控件（Element Plus）与布局容器（分组/分栏/标签页）。
  * 业务组件：用户选择（按部门分组的树形选择，部门分组节点不可选、仅用户叶子可选）、部门选择（部门树选择）、
+ * 弹窗选择器（userPicker/deptPicker/rolePicker：点击触发器打开弹窗选择，单选存 ID / 多选存 ID 数组，显示名称回显）、
  * 关联表单（目标表单记录下拉）、流水号（只读展示）。
  */
 defineOptions({ name: 'RuntimeLayoutNode' });
@@ -112,6 +117,96 @@ function serialText(fieldName: string): string {
   const value = props.values[fieldName];
   return typeof value === 'string' ? value : '';
 }
+
+// ---------- 弹窗选择器（userPicker / deptPicker / rolePicker） ----------
+
+const pickerVisible = ref(false);
+const activePickerField = ref<FormField | null>(null);
+
+function openPicker(field: FormField): void {
+  activePickerField.value = field;
+  pickerVisible.value = true;
+}
+
+function pickerMultiple(field: FormField): boolean {
+  return field.type === 'rolePicker' || field.multiple === true;
+}
+
+function pickerSelectedIds(): number[] {
+  const field = activePickerField.value;
+  if (!field) {
+    return [];
+  }
+  const value = props.values[field.name];
+  if (pickerMultiple(field)) {
+    return Array.isArray(value)
+      ? value.map((item) => Number(item)).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
+  }
+  return typeof value === 'number' && value > 0 ? [value] : [];
+}
+
+function findDeptNameById(nodes: DeptTreeNode[], id: number): string | null {
+  for (const node of nodes) {
+    if (node.id === id) {
+      return node.name;
+    }
+    const found = findDeptNameById(node.children ?? [], id);
+    if (found) {
+      return found;
+    }
+  }
+  return null;
+}
+
+function pickerOptionName(field: FormField, id: number): string {
+  if (field.type === 'userPicker') {
+    return props.options.users.find((user) => user.id === id)?.name ?? `用户 #${id}`;
+  }
+  if (field.type === 'deptPicker') {
+    return findDeptNameById(props.options.depts, id) ?? `部门 #${id}`;
+  }
+  return props.options.roles.find((role) => role.id === id)?.name ?? `角色 #${id}`;
+}
+
+/** 写入当前表单值（values 为运行时表单的响应式对象） */
+function setFieldValue(name: string, value: unknown): void {
+  const target = props.values as Record<string, unknown>;
+  target[name] = value;
+}
+
+/** 写入业务组件回显名称（displays 为运行时表单的响应式对象） */
+function setFieldDisplay(name: string, value: string | null): void {
+  const target = props.displays as Record<string, string | null>;
+  target[name] = value;
+}
+
+function handlePickerConfirm(ids: number[]): void {
+  const field = activePickerField.value;
+  if (!field) {
+    return;
+  }
+  if (pickerMultiple(field)) {
+    setFieldValue(field.name, [...ids]);
+    setFieldDisplay(field.name, ids.length > 0 ? ids.map((id) => pickerOptionName(field, id)).join('、') : null);
+  } else {
+    const id = ids[0];
+    if (typeof id === 'number' && id > 0) {
+      setFieldValue(field.name, id);
+      setFieldDisplay(field.name, pickerOptionName(field, id));
+    } else {
+      setFieldValue(field.name, undefined);
+      setFieldDisplay(field.name, null);
+    }
+  }
+}
+
+function pickerText(field: FormField): string {
+  const display = props.displays[field.name];
+  return typeof display === 'string' && display !== '' ? display : '';
+}
+
+const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id: role.id, name: role.name })));
 </script>
 
 <template>
@@ -256,6 +351,21 @@ function serialText(fieldName: string): string {
           :value="option.id"
         />
       </el-select>
+      <div
+        v-else-if="
+          fields[node.name].type === 'userPicker' ||
+          fields[node.name].type === 'deptPicker' ||
+          fields[node.name].type === 'rolePicker'
+        "
+        class="runtime-picker-trigger"
+        :class="{ 'is-empty': !pickerText(fields[node.name]) }"
+        :data-testid="`runtime-field-${node.name}`"
+        @click="openPicker(fields[node.name])"
+      >
+        <span class="runtime-picker-text">{{
+          pickerText(fields[node.name]) || placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)
+        }}</span>
+      </div>
       <el-input
         v-else-if="fields[node.name].type === 'serial'"
         :model-value="serialText(node.name)"
@@ -308,6 +418,36 @@ function serialText(fieldName: string): string {
       />
     </el-tab-pane>
   </el-tabs>
+
+  <UserPickerDialog
+    v-if="activePickerField && activePickerField.type === 'userPicker'"
+    v-model="pickerVisible"
+    :title="`选择${activePickerField.label}`"
+    :options="options.users"
+    :selected-ids="pickerSelectedIds()"
+    :multiple="pickerMultiple(activePickerField)"
+    testid="runtime-user-picker"
+    @confirm="handlePickerConfirm"
+  />
+  <DeptPickerDialog
+    v-if="activePickerField && activePickerField.type === 'deptPicker'"
+    v-model="pickerVisible"
+    :title="`选择${activePickerField.label}`"
+    :tree="options.depts"
+    :selected-ids="pickerSelectedIds()"
+    :multiple="pickerMultiple(activePickerField)"
+    testid="runtime-dept-picker"
+    @confirm="handlePickerConfirm"
+  />
+  <RolePickerDialog
+    v-if="activePickerField && activePickerField.type === 'rolePicker'"
+    v-model="pickerVisible"
+    :title="`选择${activePickerField.label}`"
+    :options="rolePickerOptions"
+    :selected-ids="pickerSelectedIds()"
+    testid="runtime-role-picker"
+    @confirm="handlePickerConfirm"
+  />
 </template>
 
 <style scoped>
@@ -322,5 +462,31 @@ function serialText(fieldName: string): string {
 
 .runtime-tabs {
   margin-bottom: 12px;
+}
+
+.runtime-picker-trigger {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-md, 6px);
+  background: var(--lc-surface);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.runtime-picker-trigger:hover {
+  border-color: var(--lc-accent);
+}
+
+.runtime-picker-text {
+  font-size: 13px;
+  color: var(--lc-text);
+}
+
+.runtime-picker-trigger.is-empty .runtime-picker-text {
+  color: var(--lc-text-muted);
 }
 </style>
