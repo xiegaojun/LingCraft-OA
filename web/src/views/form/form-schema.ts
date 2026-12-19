@@ -1537,7 +1537,11 @@ interface RuleBuildContext {
   pseudoSeq: number;
 }
 
-function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>, context: RuleBuildContext): DesignerRule | null {
+function nodeToRule(
+  node: FormLayoutNode,
+  fieldMap: Map<string, FormField>,
+  context: RuleBuildContext,
+): DesignerRule | null {
   switch (node.type) {
     case 'field': {
       const field = fieldMap.get(node.name);

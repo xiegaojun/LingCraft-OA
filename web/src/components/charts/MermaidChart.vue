@@ -1,11 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { useSettingsStore } from '@/stores/settings';
-import {
-  renderMermaidSvg,
-  summarizeMermaidError,
-  type MermaidTheme,
-} from '@/utils/mermaid-adapter';
+import { renderMermaidSvg, summarizeMermaidError, type MermaidTheme } from '@/utils/mermaid-adapter';
 
 /**
  * 共享 Mermaid 图表渲染组件（动态 import mermaid + securityLevel strict）：

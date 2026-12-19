@@ -257,10 +257,7 @@ function normalizeScatterData(input: Record<string, unknown>, subject: string): 
         !Number.isFinite(point[0]) ||
         !Number.isFinite(point[1])
       ) {
-        throw new ApiError(
-          400,
-          `${subject}的第 ${position} 个系列 data 第 ${pointIndex + 1} 项必须为 [x, y] 数字坐标`,
-        );
+        throw new ApiError(400, `${subject}的第 ${position} 个系列 data 第 ${pointIndex + 1} 项必须为 [x, y] 数字坐标`);
       }
       return [point[0], point[1]];
     });

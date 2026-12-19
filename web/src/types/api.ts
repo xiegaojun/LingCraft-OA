@@ -479,7 +479,8 @@ export interface FormApprovalRecordLayoutNode {
 }
 
 /** 表单图表组件类型（ECharts 10 种；pie 通过 doughnut 支持环形图） */
-export type FormChartType = 'line' | 'area' | 'bar' | 'stripe' | 'pie' | 'funnel' | 'gauge' | 'radar' | 'scatter' | 'custom';
+export type FormChartType =
+  'line' | 'area' | 'bar' | 'stripe' | 'pie' | 'funnel' | 'gauge' | 'radar' | 'scatter' | 'custom';
 
 /** 图表布局节点（展示类组件：不建业务列、不入记录入参；data 为规范化后的静态数据配置） */
 export interface FormChartLayoutNode {

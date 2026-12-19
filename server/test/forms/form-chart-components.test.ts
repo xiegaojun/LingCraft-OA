@@ -176,7 +176,13 @@ describe('图表组件（ECharts 10 种与 Mermaid 9 种）布局节点（Seam A
         title: '散点图',
         data: {
           series: [
-            { name: '样本', data: [[10, 25], [20, 42]] },
+            {
+              name: '样本',
+              data: [
+                [10, 25],
+                [20, 42],
+              ],
+            },
           ],
         },
       },
@@ -242,7 +248,12 @@ describe('图表组件（ECharts 10 种与 Mermaid 9 种）布局节点（Seam A
     expect(form.layout[5]).toMatchObject({
       chartType: 'pie',
       doughnut: true,
-      data: { items: [{ name: '搜索', value: 1048 }, { name: '直达', value: 735 }] },
+      data: {
+        items: [
+          { name: '搜索', value: 1048 },
+          { name: '直达', value: 735 },
+        ],
+      },
     });
     expect(form.layout[6]).toMatchObject({ chartType: 'funnel', showLabel: true });
     expect(form.layout[7]).toMatchObject({
@@ -252,13 +263,26 @@ describe('图表组件（ECharts 10 种与 Mermaid 9 种）布局节点（Seam A
     expect(form.layout[8]).toMatchObject({
       chartType: 'radar',
       data: {
-        indicators: [{ name: '质量', max: 100 }, { name: '效率', max: 100 }],
+        indicators: [
+          { name: '质量', max: 100 },
+          { name: '效率', max: 100 },
+        ],
         series: [{ name: '本季度', data: [85, 90] }],
       },
     });
     expect(form.layout[9]).toMatchObject({
       chartType: 'scatter',
-      data: { series: [{ name: '样本', data: [[10, 25], [20, 42]] }] },
+      data: {
+        series: [
+          {
+            name: '样本',
+            data: [
+              [10, 25],
+              [20, 42],
+            ],
+          },
+        ],
+      },
     });
     expect(form.layout[10]).toMatchObject({
       chartType: 'custom',
@@ -314,7 +338,10 @@ describe('图表组件（ECharts 10 种与 Mermaid 9 种）布局节点（Seam A
     };
     const withChart = (node: Record<string, unknown>) => ({
       ...base,
-      layout: [{ type: 'field', name: 'title' }, { type: 'chart', ...node }],
+      layout: [
+        { type: 'field', name: 'title' },
+        { type: 'chart', ...node },
+      ],
     });
     const badCases: Array<[string, Record<string, unknown>, string]> = [
       ['chartType', { chartType: 'heatmap', data: { categories: [], series: [] } }, '不支持的图表类型'],
@@ -335,11 +362,7 @@ describe('图表组件（ECharts 10 种与 Mermaid 9 种）布局节点（Seam A
         { chartType: 'line', data: { categories: 'A', series: [{ name: 's', data: [1] }] } },
         'categories',
       ],
-      [
-        'series-not-array',
-        { chartType: 'bar', data: { categories: ['A'], series: 'x' } },
-        'series',
-      ],
+      ['series-not-array', { chartType: 'bar', data: { categories: ['A'], series: 'x' } }, 'series'],
       [
         'series-data-not-number',
         { chartType: 'bar', data: { categories: ['A'], series: [{ name: 's', data: ['x'] }] } },
@@ -355,7 +378,10 @@ describe('图表组件（ECharts 10 种与 Mermaid 9 种）布局节点（Seam A
       ['custom-option-array', { chartType: 'custom', data: { option: [] } }, 'option'],
       [
         'custom-option-oversized',
-        { chartType: 'custom', data: { option: { series: [{ type: 'bar', data: Array.from({ length: 5000 }, () => 12345) }] } } },
+        {
+          chartType: 'custom',
+          data: { option: { series: [{ type: 'bar', data: Array.from({ length: 5000 }, () => 12345) }] } },
+        },
         '不能超过',
       ],
       [
@@ -376,9 +402,7 @@ describe('图表组件（ECharts 10 种与 Mermaid 9 种）布局节点（Seam A
     }
 
     // 合法最小配置（省略标题/高度等使用默认值；gauge 缺省 value 视为空数据）
-    const ok = await createFormOk(
-      withChart({ chartType: 'gauge', title: '进度', data: {} }),
-    );
+    const ok = await createFormOk(withChart({ chartType: 'gauge', title: '进度', data: {} }));
     expect(ok.layout[1]).toMatchObject({
       type: 'chart',
       chartType: 'gauge',
@@ -456,7 +480,10 @@ describe('图表组件（ECharts 10 种与 Mermaid 9 种）布局节点（Seam A
     };
     const withMermaid = (node: Record<string, unknown>) => ({
       ...base,
-      layout: [{ type: 'field', name: 'title' }, { type: 'mermaid', ...node }],
+      layout: [
+        { type: 'field', name: 'title' },
+        { type: 'mermaid', ...node },
+      ],
     });
     const deepConfig = JSON.parse('{"a":{"b":{"c":{"d":{"e":{"f":{"g":1}}}}}}}') as Record<string, unknown>;
     const badCases: Array<[string, Record<string, unknown>, string]> = [
@@ -471,7 +498,11 @@ describe('图表组件（ECharts 10 种与 Mermaid 9 种）布局节点（Seam A
       ['config-array', { diagramType: 'flowDiagram', content: 'flowchart TD\nA-->B', config: [] }, '配置'],
       [
         'config-oversized',
-        { diagramType: 'flowDiagram', content: 'flowchart TD\nA-->B', config: { themeVariables: { x: 'a'.repeat(5000) } } },
+        {
+          diagramType: 'flowDiagram',
+          content: 'flowchart TD\nA-->B',
+          config: { themeVariables: { x: 'a'.repeat(5000) } },
+        },
         '不能超过',
       ],
       [
@@ -492,7 +523,9 @@ describe('图表组件（ECharts 10 种与 Mermaid 9 种）布局节点（Seam A
     }
 
     // 合法最小配置：默认标题/配置/主题
-    const ok = await createFormOk(withMermaid({ diagramType: 'sequenceDiagram', content: 'sequenceDiagram\n  A->>B: hi' }));
+    const ok = await createFormOk(
+      withMermaid({ diagramType: 'sequenceDiagram', content: 'sequenceDiagram\n  A->>B: hi' }),
+    );
     expect(ok.layout[1]).toEqual({
       type: 'mermaid',
       diagramType: 'sequenceDiagram',

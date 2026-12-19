@@ -103,6 +103,29 @@ pnpm dev            # 并行启动后端 (http://127.0.0.1:7001) 与前端 (默�
 - **设计器**：左侧新增「高级表单 / 数据/表格 / 弹层」分组；「分步表单」默认含两个步骤容器（`lcStep`，可配置步骤标题）；表格表单族与嵌套列在「子表单 / 表格表单配置」面板配置；JSON 导入导出支持全部新字段与布局节点往返，保存重开设计器可回显。
 - **差异清单（不纳入）**：`fcSlot`、`fcDynamicRender` 依赖宿主代码注入，未实现；Pro 复刻组件采用我方自定 schema（`tableConfig` / `rowConfig` / `nestedSubFields` / `nestedRows` / `steps` / `dialog` / `drawer` / `value`），不追求与 form-create Pro JSON 字段级兼容；fcValue 复刻为只读展示目标字段值（不嵌入任意宿主组件）；vxe 表格沿用 vxe 默认样式，未做双主题深度重皮肤。
 
+## 图表组件（#41）
+
+按「Pro 复刻二B」新增 ECharts 10 种与 Mermaid 9 种表单图表组件（设计器可拖入、配置、保存重开、运行时渲染）。图表为**展示类布局节点**（`chart` / `mermaid`），不建业务列、不入记录入参；后端校验见 `server/app/module/form/lib/chart.ts`、`server/app/module/form/lib/mermaid.ts`（`schema.ts` 布局节点 `chart` / `mermaid`），前端配置/默认值见 `web/src/views/form/chart-config.ts`，运行时组件 `RuntimeChartNode.vue` / `RuntimeMermaidNode.vue`。
+
+- **ECharts 组件（10 种，设计器「图表」分组）**：`lineChart` 折线图、`areaChart` 面积图、`barChart` 柱状图、`stripeChart` 条形图（横向条形）、`pieChart` 饼图（`doughnut` 开关切环形图）、`funnelChart` 漏斗图、`gaugeChart` 仪表盘、`radarChart` 雷达图、`scatterChart` 散点图、`customChart` 自定义图表（直接配置 ECharts option）。
+  - 布局节点 schema：`{ type: 'chart', chartType: 'line'|'area'|'bar'|'stripe'|'pie'|'funnel'|'gauge'|'radar'|'scatter'|'custom', title, height, showLegend, showLabel, smooth, doughnut, data }`；默认值 `height: 300`（120-800 整数）、`showLegend: true`、`showLabel: false`、`smooth: true`、`doughnut: false`。
+  - **数据源（统一为静态 JSON 数据配置，`data` 字段）**，设计器右侧「图表数据 JSON」按类型填写：
+    - 折线/面积/柱状/条形：`{ "categories": ["周一","周二"], "series": [{ "name": "访问量", "data": [120, 200] }] }`（`categories` 或 `series` 为空时运行时显示「暂无数据」）；
+    - 饼图/漏斗图：`{ "items": [{ "name": "搜索", "value": 1048 }] }`；
+    - 仪表盘：`{ "value": 72, "name": "完成率", "max": 100 }`（`value` 可空表示空数据，`max` 默认 100）；
+    - 雷达图：`{ "indicators": [{ "name": "质量", "max": 100 }], "series": [{ "name": "本季度", "data": [85] }] }`；
+    - 散点图：`{ "series": [{ "name": "样本", "data": [[10, 25], [20, 42]] }] }`；
+    - 自定义图表：`{ "option": { ...ECharts option } }`（普通 JSON 对象，≤ 20000 字符，禁止 `__proto__`/`constructor`/`prototype` 键；未设置 `color` 时自动使用当前主题调色板）。
+  - 双主题：画布调色板经 `readChartPalette()` 从当前主题 `--lc-chart-*` 令牌取色，应用主题切换时自动重绘；空数据/配置错误显示占位或错误态不崩溃。
+- **Mermaid 组件（9 种，设计器「Mermaid 图表」分组）**：`flowDiagram` 流程图、`sequenceDiagram` 时序图、`classDiagram` 类图、`stateDiagram` 状态图、`quadrantDiagram` 象限图、`mindmapDiagram` 思维导图、`timelineDiagram` 时间线图、`packetDiagram` 数据包图、`kanbanDiagram` 看板图。
+  - 布局节点 schema：`{ type: 'mermaid', diagramType, title, content, config, theme }`；`content` 为 Mermaid 源码（保留缩进与换行，非空、≤ 20000 字符），`config` 为 Mermaid 初始化配置 JSON 对象（≤ 4000 字符，禁止原型污染键），`theme` 为 `auto`（默认，跟随应用双主题：深色 `dark` / 浅色 `default`）或内置主题 `default|dark|forest|neutral|base`。
+  - 安全渲染：`mermaid` 依赖按需动态 `import()`（控制首屏体积）；固定 `securityLevel: 'strict'`、`suppressErrorRendering: true`，`config` 不允许覆盖安全级别/主题；非法源码解析失败时显示「Mermaid 渲染失败：…」错误态，不抛出未捕获异常、不向页面注入错误 SVG。
+- **共享渲染适配器（供 #37 看板增强直接复用）**：
+  - `web/src/utils/chart-adapter.ts`：统一注册 ECharts 模块，导出 `readChartPalette()`（主题调色板取色）、`useEChartRenderer()`（初始化 / ResizeObserver / 主题切换重绘 / 销毁）与 `ChartOption`/`ChartPalette` 类型；看板 `DashboardChart.vue` 与表单 `RuntimeChartNode.vue` 共用。
+  - `web/src/utils/chart-options.ts`：`ChartSpec` → `buildChartOption(spec, palette)` 与 `isChartDataEmpty(spec)`（10 种图表通用 option 构建，看板新图表类型可直接传入 spec 复用）。
+  - `web/src/utils/mermaid-adapter.ts`：`renderMermaidSvg(source, { theme, appDark, config })`（动态加载 + strict 安全配置 + 错误摘要）；`web/src/components/charts/MermaidChart.vue` 为通用 Mermaid 渲染组件（源码/配置/主题/应用主题变化时自动重绘，非法源码错误态）。
+- **设计器与运行时**：调色板新增「图表」「Mermaid 图表」分组；右侧属性面板配置「图表标题 / 图表数据 JSON / 高度 / 显示图例 / 显示标签（折线/面积另配平滑曲线，饼图另配环形图）」与 Mermaid「图表标题 / 源码 / 配置 JSON / 主题」；JSON 导入导出支持 `chart` / `mermaid` 布局节点往返；运行时渲染为卡片（标题 + 图表）。
+
 ## 已知限制
 
 - 文件存储为服务端本地磁盘（ADR-0007）：默认目录 `server/uploads`（`FILE_STORAGE_DIR` 可覆盖），需纳入备份；软删文件（含删除文件夹递归软删、更换/恢复默认头像废弃旧头像）仅更新元数据，不立即清理物理文件，当前无物理文件清理任务与回收站。

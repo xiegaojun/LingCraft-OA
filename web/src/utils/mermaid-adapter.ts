@@ -86,7 +86,10 @@ export function summarizeMermaidError(error: unknown): string {
 }
 
 /** 渲染 Mermaid 源码为 SVG 字符串（非法源码抛出错误，不向页面注入错误 SVG） */
-export async function renderMermaidSvg(source: string, options: MermaidRenderOptions = {}): Promise<MermaidRenderResult> {
+export async function renderMermaidSvg(
+  source: string,
+  options: MermaidRenderOptions = {},
+): Promise<MermaidRenderResult> {
   if (typeof source !== 'string' || source.trim() === '') {
     throw new Error('源码不能为空');
   }

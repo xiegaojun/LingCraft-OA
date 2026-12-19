@@ -237,7 +237,13 @@ export function buildChartOption(spec: ChartSpec, palette: ChartPalette): ChartO
         color: palette.colors,
         tooltip: { trigger: 'axis', ...palette.tooltip },
         legend,
-        grid: { left: 8, right: isHorizontal ? 28 : 12, top: showLegend && series.length > 0 ? 32 : 16, bottom: 8, containLabel: true },
+        grid: {
+          left: 8,
+          right: isHorizontal ? 28 : 12,
+          top: showLegend && series.length > 0 ? 32 : 16,
+          bottom: 8,
+          containLabel: true,
+        },
       };
       const xAxis = isHorizontal ? valueAxis(palette) : categoryAxis(categories, palette);
       const yAxis = isHorizontal ? categoryAxis(categories, palette, true) : valueAxis(palette);

@@ -396,7 +396,8 @@ export function normalizeChartHeight(raw: unknown): number {
   if (raw === undefined || raw === null || raw === '') {
     return CHART_DEFAULT_HEIGHT;
   }
-  const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' && /^-?\d+$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
+  const parsed =
+    typeof raw === 'number' ? raw : typeof raw === 'string' && /^-?\d+$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
   if (!Number.isInteger(parsed) || parsed < CHART_MIN_HEIGHT || parsed > CHART_MAX_HEIGHT) {
     throw new Error(`图表高度必须为 ${CHART_MIN_HEIGHT}-${CHART_MAX_HEIGHT} 的整数`);
   }
@@ -414,7 +415,6 @@ export function normalizeChartFlag(raw: unknown, fallback: boolean, label: strin
   return raw;
 }
 
-
 /** Mermaid 图表类型 → 设计器拖拽规则名（与 form-schema 对齐） */
 export const MERMAID_COMPONENT_NAMES: Record<MermaidDiagramType, string> = {
   flowDiagram: 'lcFlowDiagram',
@@ -431,7 +431,8 @@ export const MERMAID_COMPONENT_NAMES: Record<MermaidDiagramType, string> = {
 /** 设计器拖入 Mermaid 组件时的默认源码（均为合法示例，可替换） */
 export const DEFAULT_MERMAID_SOURCE: Record<MermaidDiagramType, string> = {
   flowDiagram: 'flowchart TD\n  A[开始] --> B{是否通过}\n  B -->|是| C[结束]\n  B -->|否| D[退回修改]',
-  sequenceDiagram: 'sequenceDiagram\n  participant U as 用户\n  participant S as 系统\n  U->>S: 提交申请\n  S-->>U: 返回结果',
+  sequenceDiagram:
+    'sequenceDiagram\n  participant U as 用户\n  participant S as 系统\n  U->>S: 提交申请\n  S-->>U: 返回结果',
   classDiagram: 'classDiagram\n  class 表单 {\n    +String name\n    +save()\n  }\n  表单 <|-- 请假单',
   stateDiagram: 'stateDiagram-v2\n  [*] --> 草稿\n  草稿 --> 审批中: 提交\n  审批中 --> [*]: 通过',
   quadrantDiagram:
@@ -439,7 +440,8 @@ export const DEFAULT_MERMAID_SOURCE: Record<MermaidDiagramType, string> = {
   mindmapDiagram: 'mindmap\n  root((项目计划))\n    需求分析\n    方案设计\n    开发测试',
   timelineDiagram: 'timeline\n  title 项目里程碑\n  2024 : 立项\n  2025 : 上线',
   packetDiagram: 'packet-beta\n  0-15: "源端口"\n  16-31: "目的端口"\n  32-63: "序号"',
-  kanbanDiagram: 'kanban\n  todo[待办]\n    task1[需求评审]\n  doing[进行中]\n    task2[接口开发]\n  done[已完成]\n    task3[上线]',
+  kanbanDiagram:
+    'kanban\n  todo[待办]\n    task1[需求评审]\n  doing[进行中]\n    task2[接口开发]\n  done[已完成]\n    task3[上线]',
 };
 
 const MERMAID_TITLE_MAX_LENGTH = 64;

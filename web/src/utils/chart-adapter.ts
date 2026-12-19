@@ -1,13 +1,7 @@
 import { nextTick, onBeforeUnmount, onMounted, watch, type Ref } from 'vue';
 import * as echarts from 'echarts/core';
 import { BarChart, FunnelChart, GaugeChart, LineChart, PieChart, RadarChart, ScatterChart } from 'echarts/charts';
-import {
-  GridComponent,
-  LegendComponent,
-  RadarComponent,
-  TitleComponent,
-  TooltipComponent,
-} from 'echarts/components';
+import { GridComponent, LegendComponent, RadarComponent, TitleComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useSettingsStore } from '@/stores/settings';
 import { cssToken } from '@/utils/theme-tokens';
@@ -126,10 +120,7 @@ export function useEChartRenderer(canvasRef: Ref<HTMLElement | null>, options: E
     render();
   }
 
-  watch(
-    () => (options.watchSources ? options.watchSources() : []),
-    renderAfterTick,
-  );
+  watch(() => (options.watchSources ? options.watchSources() : []), renderAfterTick);
 
   // 主题切换：等待 html 主题类更新后按新主题令牌重绘图表
   watch(() => settings.theme, renderAfterTick);
