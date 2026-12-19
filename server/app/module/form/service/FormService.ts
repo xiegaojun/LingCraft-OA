@@ -12,8 +12,10 @@ import {
   DEFAULT_TABLE_PREFIX,
   buildCreateTableSql,
   columnTypeForField,
+  defaultFormSettings,
   defaultLayout,
   normalizeFields,
+  normalizeFormSettings,
   normalizeLayout,
   parseBooleanFlag,
   parseFormId,
@@ -23,6 +25,7 @@ import {
   type FormButtonConfig,
   type FormField,
   type FormLayoutNode,
+  type FormSettings,
 } from '../lib/schema.ts';
 import { formatDateTime } from '../lib/time.ts';
 import { FormDef } from '../model/FormDef.ts';
@@ -40,6 +43,8 @@ export interface FormItem {
   mergeSaveSubmit: boolean;
   /** 表单按钮配置（未配置时返回默认配置：提交/保存/保存草稿） */
   buttons: FormButtonConfig[];
+  /** 表单级配置（标签位置/宽度、尺寸、必填星号、提交/重置按钮、表单事件） */
+  settings: FormSettings;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -110,6 +115,7 @@ export class FormService {
     const draftEnabled = parseBooleanFlag(payload.draftEnabled, '启用草稿') ?? false;
     const mergeSaveSubmit = parseBooleanFlag(payload.mergeSaveSubmit, '合并保存与提交') ?? false;
     const buttons = await this.parseFormButtons(payload.buttons);
+    const settings = normalizeFormSettings(payload.settings);
 
     // 默认表名依赖自增 id：先以临时唯一表名占位落库，拿到 id 后换成最终表名
     const placeholderTableName = `lc_new_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -123,6 +129,7 @@ export class FormService {
         draftEnabled,
         mergeSaveSubmit,
         buttons,
+        settings,
         isDeleted: false,
       });
     } catch (error) {
@@ -168,6 +175,7 @@ export class FormService {
       draftEnabled?: boolean;
       mergeSaveSubmit?: boolean;
       buttons?: FormButtonConfig[] | null;
+      settings?: FormSettings;
     } = {};
 
     if ('name' in payload) {
@@ -183,6 +191,9 @@ export class FormService {
     }
     if ('buttons' in payload) {
       changes.buttons = await this.parseFormButtons(payload.buttons);
+    }
+    if ('settings' in payload) {
+      changes.settings = normalizeFormSettings(payload.settings, this.readSettings(form));
     }
     if ('tableName' in payload && payload.tableName !== undefined && payload.tableName !== null) {
       if (String(payload.tableName).trim() !== form.tableName) {
@@ -273,6 +284,7 @@ export class FormService {
       draftEnabled: form.draftEnabled === true || Number(form.draftEnabled) === 1,
       mergeSaveSubmit: form.mergeSaveSubmit === true || Number(form.mergeSaveSubmit) === 1,
       buttons: stored ?? defaultButtons,
+      settings: this.readSettings(form),
       createdAt: formatDateTime(form.createdAt),
       updatedAt: formatDateTime(form.updatedAt),
     };
@@ -390,6 +402,23 @@ export class FormService {
 
   private readLayout(form: FormDef): FormLayoutNode[] {
     return readJsonArray<FormLayoutNode>(form.layout as unknown);
+  }
+
+  /** 读取表单级配置：null/历史数据回退默认配置 */
+  private readSettings(form: FormDef): FormSettings {
+    let raw = form.settings as unknown;
+    if (typeof raw === 'string') {
+      try {
+        raw = JSON.parse(raw) as unknown;
+      } catch {
+        raw = null;
+      }
+    }
+    try {
+      return normalizeFormSettings(raw, defaultFormSettings());
+    } catch {
+      return defaultFormSettings();
+    }
   }
 
   /** 全局按钮目录中现有按钮定义 id 集合（布局按钮节点引用校验用） */

@@ -272,13 +272,27 @@ export interface FormOption {
 export type FormFieldType =
   | 'input'
   | 'textarea'
+  | 'password'
   | 'number'
+  | 'rate'
+  | 'slider'
+  | 'colorPicker'
   | 'date'
   | 'datetime'
+  | 'time'
+  | 'dateRange'
+  | 'timeRange'
   | 'radio'
   | 'checkbox'
   | 'select'
   | 'multiSelect'
+  | 'cascader'
+  | 'transfer'
+  | 'tree'
+  | 'treeSelect'
+  | 'upload'
+  | 'richText'
+  | 'signaturePad'
   | 'switch'
   | 'userSelect'
   | 'deptSelect'
@@ -361,6 +375,19 @@ export interface FormField {
   subFields?: SubFormField[];
   /** 组件事件脚本（事件名 → 用户脚本，如 change/click）；保存时仅做语法编译校验，不执行 */
   events?: Record<string, string>;
+  /** 校验规则（长度/正则/自定义正则） */
+  rules?: Array<{ type: 'minLength' | 'maxLength' | 'pattern' | 'custom'; value: number | string; message?: string }>;
+  /** 组件样式（id/class/行内样式） */
+  style?: { id?: string; className?: string; style?: string };
+  /** 自定义 props（透传给运行时控件，保留属性除外） */
+  props?: Record<string, string | number | boolean>;
+  /** 字段联动：显隐（show）与禁用（disable）条件组（统一 15 种运算符语义） */
+  control?: {
+    show?: { logic: 'and' | 'or'; conditions: Array<{ field: string; operator: string; value?: unknown }> };
+    disable?: { logic: 'and' | 'or'; conditions: Array<{ field: string; operator: string; value?: unknown }> };
+  };
+  /** 计算字段公式（安全表达式，不执行任意 JS） */
+  computed?: string;
 }
 
 /** 按钮节点本地样式（映射 Element Plus 按钮类型） */
@@ -389,14 +416,53 @@ export interface FormApprovalRecordLayoutNode {
   title: string;
 }
 
-/** 表单布局节点：字段引用或纯布局容器（分组 / 分栏 / 标签页）+ 按钮业务组件节点 + 审批记录组件节点 */
+/** 辅助按钮节点（非业务数据：不建列、不入记录入参；点击可执行用户脚本） */
+export interface FormAuxButtonItem {
+  label: string;
+  buttonStyle: FormButtonStyle;
+  events?: Record<string, string>;
+}
+
+export type FormAlertType = 'success' | 'info' | 'warning' | 'error';
+export type FormTagType = 'primary' | 'success' | 'info' | 'warning' | 'danger';
+
+/** 表单布局节点：字段引用、布局容器、辅助展示节点（不建业务列）与业务组件节点 */
 export type FormLayoutNode =
   | { type: 'field'; name: string }
   | { type: 'group'; title: string; children: FormLayoutNode[] }
   | { type: 'grid'; cols: number; cells: FormLayoutNode[][] }
   | { type: 'tabs'; tabs: Array<{ label: string; children: FormLayoutNode[] }> }
+  | { type: 'collapse'; items: Array<{ title: string; children: FormLayoutNode[] }> }
+  | { type: 'table'; cols: number; cells: FormLayoutNode[] }
+  | { type: 'space'; size: number }
+  | { type: 'text'; content: string }
+  | { type: 'title'; content: string; level: number }
+  | { type: 'divider'; content: string }
+  | { type: 'alert'; title: string; description: string; alertType: FormAlertType }
+  | { type: 'html'; content: string }
+  | { type: 'tag'; content: string; tagType: FormTagType }
+  | { type: 'image'; src: string; alt: string; width: number }
+  | ({ type: 'auxButton' } & FormAuxButtonItem)
+  | { type: 'auxButtonGroup'; buttons: FormAuxButtonItem[] }
   | FormButtonLayoutNode
   | FormApprovalRecordLayoutNode;
+
+/** 表单动作按钮配置（提交/重置按钮的显隐与文案；text 为空时使用默认文案） */
+export interface FormActionButtonSetting {
+  visible: boolean;
+  text: string;
+}
+
+/** 表单级配置：标签位置/宽度、尺寸、隐藏必填星号、提交/重置按钮与表单事件脚本 */
+export interface FormSettings {
+  labelPosition: 'top' | 'left' | 'right';
+  labelWidth: string;
+  size: 'small' | 'default' | 'large';
+  hideRequiredAsterisk: boolean;
+  submitButton: FormActionButtonSetting;
+  resetButton: FormActionButtonSetting;
+  events?: Record<string, string>;
+}
 
 /** 表单按钮配置：引用全局按钮目录，可本地改名/图标/显隐/排序（ADR-0009 按钮定义+配置两层） */
 export interface FormButtonConfig {
@@ -424,6 +490,8 @@ export interface FormItem {
   mergeSaveSubmit: boolean;
   /** 表单按钮配置（未配置时后端返回默认配置：提交/保存/保存草稿） */
   buttons: FormButtonConfig[];
+  /** 表单级配置（标签位置/宽度、尺寸、必填星号、提交/重置按钮、表单事件） */
+  settings: FormSettings;
   createdAt: string | null;
   updatedAt: string | null;
 }

@@ -634,6 +634,133 @@ export type FormButtonPosition = (typeof FORM_BUTTON_POSITIONS)[number];
 export const FIELD_EVENT_NAMES = ['change', 'click'] as const;
 /** 按钮节点支持的事件脚本名 */
 export const BUTTON_EVENT_NAMES = ['click'] as const;
+/** 表单级事件脚本名：保存成功后触发 onSubmit，重置后触发 onReset */
+export const FORM_EVENT_NAMES = ['onSubmit', 'onReset'] as const;
+export const FORM_LABEL_POSITIONS = ['top', 'left', 'right'] as const;
+export const FORM_SIZES = ['small', 'default', 'large'] as const;
+
+/** 提交/重置按钮配置：是否显示与文案（text 为空时使用默认文案） */
+export interface FormActionButtonSetting {
+  visible: boolean;
+  text: string;
+}
+
+/** 表单级配置：标签位置/宽度、尺寸、隐藏必填星号、提交/重置按钮与表单事件脚本 */
+export interface FormSettings {
+  labelPosition: (typeof FORM_LABEL_POSITIONS)[number];
+  labelWidth: string;
+  size: (typeof FORM_SIZES)[number];
+  hideRequiredAsterisk: boolean;
+  submitButton: FormActionButtonSetting;
+  resetButton: FormActionButtonSetting;
+  events?: Record<string, string>;
+}
+
+export function defaultFormSettings(): FormSettings {
+  return {
+    labelPosition: 'top',
+    labelWidth: '',
+    size: 'default',
+    hideRequiredAsterisk: false,
+    submitButton: { visible: true, text: '' },
+    resetButton: { visible: true, text: '' },
+  };
+}
+
+/** 表单级配置规范化：未提供的键沿用 base（创建时为默认值，更新时为已存配置） */
+export function normalizeFormSettings(raw: unknown, base: FormSettings = defaultFormSettings()): FormSettings {
+  const settings: FormSettings = {
+    labelPosition: base.labelPosition,
+    labelWidth: base.labelWidth,
+    size: base.size,
+    hideRequiredAsterisk: base.hideRequiredAsterisk,
+    submitButton: { ...base.submitButton },
+    resetButton: { ...base.resetButton },
+  };
+  if (base.events) {
+    settings.events = { ...base.events };
+  }
+  if (raw === undefined || raw === null) {
+    return settings;
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ApiError(400, '表单配置格式不正确');
+  }
+  const input = raw as Record<string, unknown>;
+  if (input.labelPosition !== undefined && input.labelPosition !== null) {
+    if (
+      typeof input.labelPosition !== 'string' ||
+      !(FORM_LABEL_POSITIONS as readonly string[]).includes(input.labelPosition)
+    ) {
+      throw new ApiError(400, `标签位置仅支持 ${FORM_LABEL_POSITIONS.join(' / ')}`);
+    }
+    settings.labelPosition = input.labelPosition as FormSettings['labelPosition'];
+  }
+  if (input.labelWidth !== undefined && input.labelWidth !== null) {
+    if (typeof input.labelWidth !== 'string') {
+      throw new ApiError(400, '标签宽度必须是字符串');
+    }
+    const width = input.labelWidth.trim();
+    if (width !== '' && !/^(\d+(px|%)?|auto)$/.test(width)) {
+      throw new ApiError(400, '标签宽度格式不正确，应为数字+px/% 或 auto');
+    }
+    settings.labelWidth = width;
+  }
+  if (input.size !== undefined && input.size !== null) {
+    if (typeof input.size !== 'string' || !(FORM_SIZES as readonly string[]).includes(input.size)) {
+      throw new ApiError(400, `表单尺寸仅支持 ${FORM_SIZES.join(' / ')}`);
+    }
+    settings.size = input.size as FormSettings['size'];
+  }
+  if (input.hideRequiredAsterisk !== undefined && input.hideRequiredAsterisk !== null) {
+    if (typeof input.hideRequiredAsterisk !== 'boolean') {
+      throw new ApiError(400, '隐藏必填星号必须为布尔值');
+    }
+    settings.hideRequiredAsterisk = input.hideRequiredAsterisk;
+  }
+  for (const key of ['submitButton', 'resetButton'] as const) {
+    const value = input[key];
+    if (value === undefined || value === null) {
+      continue;
+    }
+    if (typeof value !== 'object' || Array.isArray(value)) {
+      throw new ApiError(400, `${key === 'submitButton' ? '提交' : '重置'}按钮配置格式不正确`);
+    }
+    const entry = value as Record<string, unknown>;
+    const label = key === 'submitButton' ? '提交' : '重置';
+    const next = { ...settings[key] };
+    if (entry.visible !== undefined && entry.visible !== null) {
+      if (typeof entry.visible !== 'boolean') {
+        throw new ApiError(400, `${label}按钮显示配置必须为布尔值`);
+      }
+      next.visible = entry.visible;
+    }
+    if (entry.text !== undefined && entry.text !== null) {
+      if (typeof entry.text !== 'string') {
+        throw new ApiError(400, `${label}按钮文案必须是字符串`);
+      }
+      const text = entry.text.trim();
+      if (text.length > 20) {
+        throw new ApiError(400, `${label}按钮文案不能超过 20 个字符`);
+      }
+      next.text = text;
+    }
+    settings[key] = next;
+  }
+  if (input.events !== undefined && input.events !== null) {
+    const events = parseEventScripts(input.events, {
+      allowed: FORM_EVENT_NAMES,
+      subject: '表单',
+      eventKindLabel: '表单事件',
+    });
+    if (events) {
+      settings.events = events;
+    } else {
+      delete settings.events;
+    }
+  }
+  return settings;
+}
 
 /** 按钮业务组件布局节点（引用全局按钮目录，不建业务列） */
 export interface FormButtonLayoutNode {
@@ -966,7 +1093,7 @@ function assertFieldRules(field: FormField, value: unknown): void {
     return;
   }
   for (const rule of rules) {
-    let passed = true;
+    let passed: boolean;
     const message = rule.message || `字段「${field.label}」不满足校验规则`;
     if (rule.type === 'minLength') {
       passed = value.length >= (rule.value as number);

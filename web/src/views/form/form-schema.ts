@@ -33,13 +33,27 @@ function isFormFieldType(value: unknown): value is FormFieldType {
 export const FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
   input: '单行文本',
   textarea: '多行文本',
+  password: '密码框',
   number: '数字',
+  rate: '评分',
+  slider: '滑块',
+  colorPicker: '颜色选择',
   date: '日期',
   datetime: '日期时间',
+  time: '时间',
+  dateRange: '日期区间',
+  timeRange: '时间区间',
   radio: '单选',
   checkbox: '多选',
   select: '下拉单选',
   multiSelect: '下拉多选',
+  cascader: '级联选择',
+  transfer: '穿梭框',
+  tree: '树形控件',
+  treeSelect: '树选择',
+  upload: '上传',
+  richText: '富文本',
+  signaturePad: '手写签名',
   switch: '开关',
   userSelect: '用户选择',
   deptSelect: '部门选择',
@@ -110,13 +124,36 @@ export const CARRY_TARGET_FIELD_TYPES: FormFieldType[] = [
   'hidden',
 ];
 
-export const OPTION_FIELD_TYPES: FormFieldType[] = ['radio', 'checkbox', 'select', 'multiSelect'];
+export const OPTION_FIELD_TYPES: FormFieldType[] = [
+  'radio',
+  'checkbox',
+  'select',
+  'multiSelect',
+  'cascader',
+  'transfer',
+  'tree',
+  'treeSelect',
+];
 
 const ATOMIC_RULE_TYPES = new Set([
   'input',
   'textarea',
+  'password',
   'inputNumber',
+  'rate',
+  'slider',
+  'colorPicker',
   'datePicker',
+  'timePicker',
+  'cascader',
+  'upload',
+  'elTransfer',
+  'transfer',
+  'tree',
+  'elTreeSelect',
+  'treeSelect',
+  'fcEditor',
+  'signaturePad',
   'radio',
   'checkbox',
   'select',
@@ -183,6 +220,26 @@ function isOptionType(type: FormFieldType): boolean {
   return OPTION_FIELD_TYPES.includes(type);
 }
 
+/** 内置/自建拖拽规则标识 → 新增原子字段类型（开源组件补齐） */
+const ATOMIC_TAG_TYPES: Record<string, FormFieldType> = {
+  password: 'password',
+  rate: 'rate',
+  slider: 'slider',
+  colorPicker: 'colorPicker',
+  timePicker: 'time',
+  timeRange: 'timeRange',
+  dateRange: 'dateRange',
+  cascader: 'cascader',
+  upload: 'upload',
+  elTransfer: 'transfer',
+  transfer: 'transfer',
+  tree: 'tree',
+  elTreeSelect: 'treeSelect',
+  treeSelect: 'treeSelect',
+  fcEditor: 'richText',
+  signaturePad: 'signaturePad',
+};
+
 function mapFieldType(rule: DesignerRule, label: string): FormFieldType {
   const type = String(rule.type ?? '');
   const props = (rule.props ?? {}) as Record<string, unknown>;
@@ -192,15 +249,26 @@ function mapFieldType(rule: DesignerRule, label: string): FormFieldType {
       if (inputType === 'textarea') {
         return 'textarea';
       }
+      if (inputType === 'password') {
+        return 'password';
+      }
       if (inputType === undefined || inputType === null || inputType === '' || inputType === 'text') {
         return 'input';
       }
-      throw new Error(`字段「${label}」的输入框类型仅支持单行文本或多行文本，当前为「${String(inputType)}」`);
+      throw new Error(`字段「${label}」的输入框类型仅支持单行文本、多行文本或密码框，当前为「${String(inputType)}」`);
     }
     case 'textarea':
       return 'textarea';
     case 'inputNumber':
       return 'number';
+    case 'rate':
+      return 'rate';
+    case 'slider':
+      return 'slider';
+    case 'colorPicker':
+      return 'colorPicker';
+    case 'timePicker':
+      return props.isRange === true ? 'timeRange' : 'time';
     case 'datePicker': {
       const dateType = props.type;
       if (dateType === undefined || dateType === null || dateType === '' || dateType === 'date') {
@@ -209,8 +277,29 @@ function mapFieldType(rule: DesignerRule, label: string): FormFieldType {
       if (dateType === 'datetime') {
         return 'datetime';
       }
-      throw new Error(`字段「${label}」的日期类型仅支持「日期」或「日期时间」，当前为「${String(dateType)}」`);
+      if (dateType === 'daterange' || dateType === 'datetimerange') {
+        return 'dateRange';
+      }
+      throw new Error(
+        `字段「${label}」的日期类型仅支持「日期」「日期时间」或「日期区间」，当前为「${String(dateType)}」`,
+      );
     }
+    case 'cascader':
+      return 'cascader';
+    case 'upload':
+      return 'upload';
+    case 'elTransfer':
+    case 'transfer':
+      return 'transfer';
+    case 'tree':
+      return 'tree';
+    case 'elTreeSelect':
+    case 'treeSelect':
+      return 'treeSelect';
+    case 'fcEditor':
+      return 'richText';
+    case 'signaturePad':
+      return 'signaturePad';
     case 'radio':
       return 'radio';
     case 'checkbox':
@@ -224,31 +313,48 @@ function mapFieldType(rule: DesignerRule, label: string): FormFieldType {
   }
 }
 
-function normalizeRuleOptions(rule: DesignerRule): FieldOption[] {
-  const raw = rule.options;
+/** 选项类字段的选项来源：兼容开源组件把选项放在 props.options/props.data 的层级结构 */
+function normalizeRuleOptions(rule: DesignerRule, type?: FormFieldType): FieldOption[] {
+  const props = (rule.props ?? {}) as Record<string, unknown>;
+  let raw: unknown = rule.options;
+  if (type === 'cascader' && !Array.isArray(raw)) {
+    raw = props.options;
+  }
+  if ((type === 'transfer' || type === 'tree' || type === 'treeSelect') && !Array.isArray(raw)) {
+    raw = props.data ?? props.options;
+  }
   if (!Array.isArray(raw)) {
     return [];
   }
   const options: FieldOption[] = [];
-  for (const item of raw) {
-    if (typeof item === 'string') {
-      const text = item.trim();
-      if (text) {
-        options.push({ label: text, value: text });
+  const seen = new Set<string>();
+  const collect = (items: unknown[]): void => {
+    for (const item of items) {
+      if (typeof item === 'string') {
+        const text = item.trim();
+        if (text && !seen.has(text)) {
+          seen.add(text);
+          options.push({ label: text, value: text });
+        }
+        continue;
       }
-      continue;
+      if (!item || typeof item !== 'object') {
+        continue;
+      }
+      const entry = item as Record<string, unknown>;
+      const label = textOf(entry.label ?? entry.title ?? entry.name);
+      const rawValue = entry.value ?? entry.key ?? entry.id ?? label;
+      const value = rawValue === undefined || rawValue === null ? '' : String(rawValue).trim();
+      if ((label || value) && value && !seen.has(value)) {
+        seen.add(value);
+        options.push({ label: label || value, value });
+      }
+      if (Array.isArray(entry.children)) {
+        collect(entry.children);
+      }
     }
-    if (!item || typeof item !== 'object') {
-      continue;
-    }
-    const entry = item as Record<string, unknown>;
-    const label = textOf(entry.label);
-    const value = entry.value === undefined || entry.value === null ? '' : String(entry.value).trim();
-    if (!label && !value) {
-      continue;
-    }
-    options.push({ label, value });
-  }
+  };
+  collect(raw);
   return options;
 }
 
@@ -342,9 +448,12 @@ function ruleToField(
     required,
     defaultValue: null,
     placeholder: typeof props.placeholder === 'string' ? props.placeholder : '',
-    options: isOptionType(type) ? normalizeRuleOptions(rule) : [],
+    options: isOptionType(type) ? normalizeRuleOptions(rule, type) : [],
     hidden: override.hidden === true,
   };
+  if (type === 'timeRange' || type === 'dateRange') {
+    field.defaultValue = null;
+  }
 
   if (type === 'relation') {
     const rawTarget = props.targetFormId;
@@ -410,13 +519,70 @@ function normalizeRuleNode(
     return ruleToApprovalRecordNode(node);
   }
 
-  if (GROUP_RULE_TYPES.has(type) || tag === 'lcGroup') {
+  if (tag === 'lcTable' || props.lcLayout === 'table') {
+    const rawCols = props.cols;
+    let cols = 2;
+    if (rawCols !== undefined && rawCols !== null && rawCols !== '') {
+      const parsed = Number(rawCols);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_GRID_COLS) {
+        throw new Error(`表格布局列数必须在 1 到 ${MAX_GRID_COLS} 之间`);
+      }
+      cols = parsed;
+    }
+    const cells: FormLayoutNode[] = [];
+    for (const child of Array.isArray(node.children) ? node.children : []) {
+      if (!child || typeof child !== 'object') {
+        continue;
+      }
+      cells.push(normalizeRuleNode(child, fields, usedNames, overrides));
+    }
+    if (cells.length === 0) {
+      throw new Error('表格布局至少需要放置一个组件');
+    }
+    return { type: 'table', cols, cells };
+  }
+
+  if (GROUP_RULE_TYPES.has(type) || tag === 'lcGroup' || tag === 'elCard' || type === 'elCard') {
     const title = textOf(props.header) || textOf(node.title);
     return {
       type: 'group',
       title,
       children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
     };
+  }
+
+  if (type === 'elCollapse' || tag === 'elCollapse') {
+    const rawItems = Array.isArray(node.children) ? node.children : [];
+    const panelNodes = rawItems.filter((child: any) => child && typeof child === 'object');
+    if (panelNodes.length === 0) {
+      throw new Error('折叠面板至少需要一个面板');
+    }
+    const items = panelNodes.map((child: DesignerRule, index: number) => {
+      const panelProps = (child.props ?? {}) as Record<string, unknown>;
+      const title = textOf(panelProps.title) || textOf(child.title) || `面板${index + 1}`;
+      return {
+        title,
+        children: normalizeRuleNodes(child.children, fields, usedNames, overrides),
+      };
+    });
+    return { type: 'collapse', items };
+  }
+
+  if (tag === 'space' || (type === 'div' && node.native === true && !hasTextChildren(node))) {
+    const style = (node.style ?? {}) as Record<string, unknown>;
+    const heightText = typeof style.height === 'string' ? style.height : '';
+    const matched = /^(\d+)(px)?$/.exec(heightText.trim());
+    let size = matched ? Number(matched[1]) : 20;
+    if (!Number.isFinite(size) || size < 0) {
+      size = 20;
+    }
+    size = Math.min(200, Math.round(size));
+    return { type: 'space', size };
+  }
+
+  const auxNode = normalizeAuxRuleNode(node, tag, type, props);
+  if (auxNode) {
+    return auxNode;
   }
 
   if (GRID_RULE_TYPES.has(type) || tag === 'fcRow') {
@@ -453,6 +619,16 @@ function normalizeRuleNode(
     return { type: 'tabs', tabs };
   }
 
+  let forcedType: FormFieldType | undefined = ATOMIC_TAG_TYPES[tag];
+  if (tag === 'timePicker' && props.isRange === true) {
+    forcedType = 'timeRange';
+  }
+  if (forcedType) {
+    const field = ruleToField(node, usedNames, overrides, forcedType);
+    fields.push(field);
+    return { type: 'field', name: field.name };
+  }
+
   if (ATOMIC_RULE_TYPES.has(type)) {
     const field = ruleToField(node, usedNames, overrides);
     fields.push(field);
@@ -460,6 +636,110 @@ function normalizeRuleNode(
   }
 
   throw new Error(`不支持的组件类型「${type || tag || '未知'}」`);
+}
+
+function joinTextChildren(children: unknown): string {
+  if (!Array.isArray(children)) {
+    return '';
+  }
+  return children
+    .filter((child): child is string | number => typeof child === 'string' || typeof child === 'number')
+    .map((child) => String(child))
+    .join('');
+}
+
+function hasTextChildren(node: DesignerRule): boolean {
+  return joinTextChildren(node.children).trim() !== '';
+}
+
+function normalizeAlertType(value: unknown): 'success' | 'info' | 'warning' | 'error' {
+  return value === 'success' || value === 'warning' || value === 'error' ? value : 'info';
+}
+
+function normalizeTagType(value: unknown): 'primary' | 'success' | 'info' | 'warning' | 'danger' {
+  return value === 'success' || value === 'info' || value === 'warning' || value === 'danger' ? value : 'primary';
+}
+
+function normalizeAuxButtonStyle(value: unknown): FormButtonStyle {
+  const allowed = ['default', 'primary', 'success', 'warning', 'danger', 'info'];
+  return typeof value === 'string' && allowed.includes(value) ? (value as FormButtonStyle) : 'default';
+}
+
+/** 辅助按钮（elButton）：文本来自 children 或 props.label，样式来自 props.type，点击脚本来自 props.lcClickScript */
+function ruleToAuxButton(rule: DesignerRule) {
+  const props = (rule.props ?? {}) as Record<string, unknown>;
+  const label = joinTextChildren(rule.children).trim() || textOf(props.label) || textOf(rule.title) || '按钮';
+  const buttonStyle = normalizeAuxButtonStyle(props.type ?? props.buttonStyle);
+  const clickScript = typeof props.lcClickScript === 'string' ? props.lcClickScript.trim() : '';
+  return clickScript ? { label, buttonStyle, events: { click: clickScript } } : { label, buttonStyle };
+}
+
+/** 辅助展示节点（分割线/提示/文字/标题/HTML/标签/图片/辅助按钮与按钮组）：不建业务列、不入记录入参 */
+function normalizeAuxRuleNode(
+  node: DesignerRule,
+  tag: string,
+  type: string,
+  props: Record<string, unknown>,
+): FormLayoutNode | null {
+  if (type === 'fcTitle' || tag === 'fcTitle') {
+    const content = textOf(props.title) || joinTextChildren(node.children).trim() || '标题';
+    const rawLevel = Number(props.level ?? props.size ?? 3);
+    const level = Number.isInteger(rawLevel) && rawLevel >= 2 && rawLevel <= 5 ? rawLevel : 3;
+    return { type: 'title', content, level };
+  }
+  if (type === 'elDivider' || tag === 'elDivider') {
+    return { type: 'divider', content: joinTextChildren(node.children).trim() || textOf(props.content) };
+  }
+  if (type === 'elAlert' || tag === 'elAlert') {
+    return {
+      type: 'alert',
+      title: textOf(props.title) || textOf(node.title) || '提示',
+      description: textOf(props.description),
+      alertType: normalizeAlertType(props.type),
+    };
+  }
+  if (type === 'html' || tag === 'html') {
+    const attrs = (node.attrs ?? {}) as Record<string, unknown>;
+    const inner = typeof attrs.innerHTML === 'string' ? attrs.innerHTML : '';
+    const content = inner || joinTextChildren(node.children) || textOf(props.content);
+    return { type: 'html', content };
+  }
+  if (type === 'elTag' || tag === 'elTag') {
+    return {
+      type: 'tag',
+      content: joinTextChildren(node.children).trim() || textOf(props.content) || textOf(node.title),
+      tagType: normalizeTagType(props.type),
+    };
+  }
+  if (type === 'elImage' || tag === 'elImage') {
+    const style = (node.style ?? {}) as Record<string, unknown>;
+    const widthText = typeof style.width === 'string' ? style.width : '';
+    const rawWidth = Number(props.width ?? widthText.replace(/px$/, ''));
+    const width = Number.isFinite(rawWidth) && rawWidth >= 20 && rawWidth <= 800 ? Math.round(rawWidth) : 100;
+    return {
+      type: 'image',
+      src: textOf(props.src),
+      alt: textOf(props.alt),
+      width,
+    };
+  }
+  if (type === 'elButtonGroup' || tag === 'elButtonGroup') {
+    const rawChildren = Array.isArray(node.children) ? node.children : [];
+    const buttons = rawChildren
+      .filter((child: any) => child && typeof child === 'object')
+      .map((child: DesignerRule) => ruleToAuxButton(child));
+    if (buttons.length === 0) {
+      throw new Error('按钮组至少需要一个按钮');
+    }
+    return { type: 'auxButtonGroup', buttons };
+  }
+  if (type === 'elButton' || tag === 'elButton') {
+    return { type: 'auxButton', ...ruleToAuxButton(node) };
+  }
+  if (type === 'text' || tag === 'text') {
+    return { type: 'text', content: joinTextChildren(node.children) || textOf(props.content) };
+  }
+  return null;
 }
 
 /** 审批记录业务组件规则 → 规范化布局节点：只读不建列，标题缺省「审批记录」 */
@@ -614,6 +894,89 @@ function fieldToRule(field: FormField): DesignerRule {
         props: { ...props, multiple: true },
         options: field.options,
       };
+    case 'password':
+      return { ...base, type: 'input', _fc_drag_tag: 'password', props: { ...props, type: 'password' } };
+    case 'rate':
+      return { ...base, type: 'rate', _fc_drag_tag: 'rate', props };
+    case 'slider':
+      return { ...base, type: 'slider', _fc_drag_tag: 'slider', props };
+    case 'colorPicker':
+      return { ...base, type: 'colorPicker', _fc_drag_tag: 'colorPicker', props };
+    case 'time':
+      return {
+        ...base,
+        type: 'timePicker',
+        _fc_drag_tag: 'timePicker',
+        props: { ...props, valueFormat: 'HH:mm:ss', format: 'HH:mm:ss' },
+      };
+    case 'timeRange':
+      return {
+        ...base,
+        type: 'timePicker',
+        _fc_drag_tag: 'timeRange',
+        props: { ...props, isRange: true, valueFormat: 'HH:mm:ss', format: 'HH:mm:ss' },
+      };
+    case 'dateRange':
+      return {
+        ...base,
+        type: 'datePicker',
+        _fc_drag_tag: 'dateRange',
+        props: { ...props, type: 'daterange', valueFormat: 'YYYY-MM-DD' },
+      };
+    case 'cascader':
+      return {
+        ...base,
+        type: 'cascader',
+        _fc_drag_tag: 'cascader',
+        props: { ...props, options: field.options },
+        options: field.options,
+      };
+    case 'upload':
+      return {
+        ...base,
+        type: 'upload',
+        _fc_drag_tag: 'upload',
+        props: { ...props, action: '/api/files/upload', multiple: true },
+      };
+    case 'transfer':
+      return {
+        ...base,
+        type: 'elTransfer',
+        _fc_drag_tag: 'elTransfer',
+        props: { ...props, data: field.options.map((option) => ({ key: option.value, label: option.label })) },
+        options: field.options,
+      };
+    case 'tree':
+      return {
+        ...base,
+        type: 'tree',
+        _fc_drag_tag: 'tree',
+        props: {
+          ...props,
+          nodeKey: 'value',
+          showCheckbox: true,
+          defaultExpandAll: true,
+          data: field.options.map((option) => ({ value: option.value, label: option.label })),
+        },
+        options: field.options,
+      };
+    case 'treeSelect':
+      return {
+        ...base,
+        type: 'elTreeSelect',
+        _fc_drag_tag: 'elTreeSelect',
+        props: {
+          ...props,
+          nodeKey: 'value',
+          showCheckbox: false,
+          data: field.options.map((option) => ({ value: option.value, label: option.label })),
+        },
+        options: field.options,
+      };
+    case 'richText':
+      return { ...base, type: 'fcEditor', _fc_drag_tag: 'fcEditor', props };
+    case 'signaturePad':
+      return { ...base, type: 'signaturePad', _fc_drag_tag: 'signaturePad', props };
     case 'switch':
       return {
         ...base,
@@ -727,6 +1090,124 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
           _fc_drag_tag: 'elTabPane',
           props: { label: tab.label },
           children: tab.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+        })),
+      };
+    case 'collapse':
+      return {
+        type: 'elCollapse',
+        _fc_drag_tag: 'elCollapse',
+        style: { width: '100%' },
+        props: {},
+        children: node.items.map((item) => ({
+          type: 'elCollapseItem',
+          _fc_drag_tag: 'elCollapseItem',
+          props: { title: item.title },
+          children: item.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
+        })),
+      };
+    case 'table':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcTable',
+        title: '表格布局',
+        props: { header: '表格布局', shadow: 'never', cols: node.cols, lcLayout: 'table' },
+        style: { width: '100%' },
+        children: node.cells.map((cell) => nodeToRule(cell, fieldMap)).filter(Boolean),
+      };
+    case 'space':
+      return {
+        type: 'div',
+        _fc_drag_tag: 'space',
+        wrap: { show: false },
+        native: true,
+        style: { width: '100%', height: `${node.size}px` },
+        children: [],
+      };
+    case 'text':
+      return {
+        type: 'div',
+        _fc_drag_tag: 'text',
+        title: '',
+        native: true,
+        style: { whiteSpace: 'pre-line', width: '100%' },
+        children: [node.content],
+      };
+    case 'title':
+      return {
+        type: 'fcTitle',
+        _fc_drag_tag: 'fcTitle',
+        props: { title: node.content, size: node.level },
+      };
+    case 'divider':
+      return {
+        type: 'elDivider',
+        _fc_drag_tag: 'elDivider',
+        props: {},
+        children: node.content ? [node.content] : [],
+      };
+    case 'alert':
+      return {
+        type: 'elAlert',
+        _fc_drag_tag: 'elAlert',
+        props: {
+          title: node.title,
+          description: node.description,
+          type: node.alertType,
+          effect: 'light',
+          closable: false,
+        },
+        children: [],
+      };
+    case 'html':
+      return {
+        type: 'html',
+        _fc_drag_tag: 'html',
+        title: '',
+        native: true,
+        attrs: { innerHTML: node.content },
+        style: { display: 'block', width: '100%' },
+        children: [node.content],
+      };
+    case 'tag':
+      return {
+        type: 'elTag',
+        _fc_drag_tag: 'elTag',
+        title: '',
+        native: true,
+        props: { type: node.tagType },
+        children: [node.content],
+      };
+    case 'image':
+      return {
+        type: 'elImage',
+        _fc_drag_tag: 'elImage',
+        title: '',
+        style: { width: `${node.width}px` },
+        props: { src: node.src, alt: node.alt },
+      };
+    case 'auxButton':
+      return {
+        type: 'elButton',
+        _fc_drag_tag: 'elButton',
+        props: {
+          type: node.buttonStyle === 'default' ? '' : node.buttonStyle,
+          lcClickScript: node.events?.click ?? '',
+        },
+        children: [node.label],
+      };
+    case 'auxButtonGroup':
+      return {
+        type: 'elButtonGroup',
+        _fc_drag_tag: 'elButtonGroup',
+        props: {},
+        children: node.buttons.map((button) => ({
+          type: 'elButton',
+          _fc_drag_tag: 'elButton',
+          props: {
+            type: button.buttonStyle === 'default' ? '' : button.buttonStyle,
+            lcClickScript: button.events?.click ?? '',
+          },
+          children: [button.label],
         })),
       };
     case 'approvalRecord':

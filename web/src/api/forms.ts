@@ -11,6 +11,7 @@ import type {
   FormRecordItem,
   FormRecordPage,
   FormRelationRecordOption,
+  FormSettings,
   FormUserOption,
   FormUserTreeNode,
   ListPage,
@@ -29,6 +30,8 @@ export interface FormPayload {
   mergeSaveSubmit?: boolean;
   /** 表单按钮配置 */
   buttons?: FormButtonConfig[];
+  /** 表单级配置（标签位置/宽度、尺寸、必填星号、提交/重置按钮、表单事件） */
+  settings?: FormSettings;
 }
 
 /** 表单设计列表（统一分页形状，排除已软删）；keyword 按名称/表名搜索 */
@@ -214,6 +217,19 @@ export async function fetchFormRecordOptions(formId: number): Promise<FormRelati
     method: 'GET',
   });
   return data.records;
+}
+
+/** 表单上传组件：上传文件到文件域「业务文件」日期归档目录（source=business），返回文件项（id/name/url） */
+export function uploadFormFieldFile(file: File): Promise<Array<{ id: number; name: string; url: string }>> {
+  const data = new FormData();
+  data.append('source', 'business');
+  data.append('files', file, file.name);
+  return request<Array<{ id: number; name: string; url: string }>>({
+    url: '/files/upload',
+    method: 'POST',
+    data,
+    timeout: 120000,
+  }).then((items) => items.map((item) => ({ id: item.id, name: item.name, url: item.url })));
 }
 
 export type { FieldDefaultValue, FieldOption, FormField, FormFieldType, FormLayoutNode };

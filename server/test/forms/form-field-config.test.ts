@@ -389,4 +389,82 @@ describe('表单组件补齐：新原子字段类型、布局/辅助节点与组
     expect(badComputedType.status).toBe(400);
     expect(String(badComputedType.body.message)).toContain('不支持公式计算');
   });
+
+  test('表单配置与表单事件：标签位置/宽度、尺寸、必填星号、提交/重置按钮、onSubmit/onReset 脚本语法校验', async () => {
+    const form = await createForm({
+      name: '表单配置单',
+      fields: [{ name: 'title', label: '标题', type: 'input' }],
+    });
+    const defaults = {
+      labelPosition: 'top',
+      labelWidth: '',
+      size: 'default',
+      hideRequiredAsterisk: false,
+      submitButton: { visible: true, text: '' },
+      resetButton: { visible: true, text: '' },
+    };
+    expect(form.settings).toEqual(defaults);
+
+    const updated = await withAuth(app.httpRequest().put(`/api/forms/${form.id}`)).send({
+      settings: {
+        labelPosition: 'left',
+        labelWidth: '120px',
+        size: 'small',
+        hideRequiredAsterisk: true,
+        submitButton: { visible: true, text: '立即提交' },
+        resetButton: { visible: false, text: '清空' },
+        events: {
+          onSubmit: 'api.message("已提交");',
+          onReset: 'api.message("已重置");',
+        },
+      },
+    });
+    expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+    const expected = {
+      labelPosition: 'left',
+      labelWidth: '120px',
+      size: 'small',
+      hideRequiredAsterisk: true,
+      submitButton: { visible: true, text: '立即提交' },
+      resetButton: { visible: false, text: '清空' },
+      events: { onSubmit: 'api.message("已提交");', onReset: 'api.message("已重置");' },
+    };
+    expect(updated.body.data.settings).toEqual(expected);
+
+    // 局部更新合并保留其它配置
+    const partial = await withAuth(app.httpRequest().put(`/api/forms/${form.id}`)).send({
+      settings: { submitButton: { text: '保存并提交' } },
+    });
+    expect(partial.status, JSON.stringify(partial.body)).toBe(200);
+    expect(partial.body.data.settings).toEqual({
+      ...expected,
+      submitButton: { visible: true, text: '保存并提交' },
+    });
+
+    // 仅改名不传 settings 时保留原配置
+    const renamed = await withAuth(app.httpRequest().put(`/api/forms/${form.id}`)).send({ name: '表单配置单改' });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.data.settings).toMatchObject({ labelPosition: 'left', size: 'small' });
+
+    const detail = await withAuth(app.httpRequest().get(`/api/forms/${form.id}`));
+    expect(detail.body.data.settings).toMatchObject({ labelPosition: 'left', labelWidth: '120px' });
+
+    const invalidSettings: Array<[Record<string, unknown>, RegExp]> = [
+      [{ labelPosition: 'bottom' }, /标签位置/],
+      [{ labelWidth: '10rem' }, /标签宽度格式/],
+      [{ size: 'huge' }, /表单尺寸/],
+      [{ hideRequiredAsterisk: 'yes' }, /隐藏必填星号/],
+      [{ submitButton: { visible: 'yes' } }, /提交按钮显示配置/],
+      [{ resetButton: { text: 123 } }, /重置按钮文案/],
+      [{ resetButton: { text: '超过二十个字符的按钮文案会被拒绝掉的呀呀呀' } }, /不能超过 20 个字符/],
+      [{ events: { onLoad: 'api.message("x")' } }, /不支持的表单事件/],
+      [{ events: { onSubmit: 'if (' } }, /语法错误/],
+      [{ events: { onSubmit: 123 } }, /脚本格式/],
+    ];
+    for (const [settings, pattern] of invalidSettings) {
+      const res = await withAuth(app.httpRequest().put(`/api/forms/${form.id}`)).send({ settings });
+      expect(res.status, `${JSON.stringify(settings)} → ${JSON.stringify(res.body)}`).toBe(400);
+      expect(String(res.body.message)).toMatch(pattern);
+    }
+  });
 });
