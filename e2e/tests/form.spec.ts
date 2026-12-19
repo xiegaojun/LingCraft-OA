@@ -51,7 +51,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await designer.getByTestId('designer-form-name').fill('报销申请单');
     await designer.getByTestId('designer-table-name').fill('e2e_expense_claim');
 
-    // 调色板：10 个原子组件预设 + 3 个组合组件（分组、分栏、标签页）+ 7 个业务组件（用户选择、部门选择、三个弹窗选择器、关联表单、流水号）
+    // 调色板：10 个原子组件预设 + 3 个组合组件（分组、分栏、标签页）+ 8 个业务组件（用户选择、部门选择、三个弹窗选择器、关联表单、流水号、按钮）
     const paletteLabels = await designer.locator('._fc-l-item').allInnerTexts();
     expect(paletteLabels).toEqual([
       '单行文本',
@@ -74,6 +74,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '角色选择器',
       '关联表单',
       '流水号',
+      '按钮',
     ]);
 
     // 先添加单行文本（添加后自动选中）：编辑中文标签/列名/默认值/占位提示/必填
