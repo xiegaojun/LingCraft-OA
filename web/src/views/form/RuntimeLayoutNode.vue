@@ -634,7 +634,9 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       v-if="fields[node.name] && fields[node.name].type !== 'hidden' && fieldIsVisible(node.name)"
       :label="fields[node.name].label"
       :prop="node.name"
-      :class="{ 'is-linkage-disabled': fieldIsDisabled(node.name) }"
+      :id="fields[node.name].style?.id || undefined"
+      :class="[{ 'is-linkage-disabled': fieldIsDisabled(node.name) }, fields[node.name].style?.className]"
+      :style="fields[node.name].style?.style || undefined"
       :data-testid="`runtime-item-${node.name}`"
       @click="fieldClickHandler?.(node.name)"
     >
@@ -902,34 +904,42 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
       />
-      <el-cascader
+      <div
         v-else-if="fields[node.name].type === 'cascader'"
-        v-model="values[node.name] as string[] | undefined"
-        v-bind="customProps(fields[node.name])"
-        :options="cascadeOptions(fields[node.name])"
-        clearable
-        :disabled="fieldIsDisabled(node.name)"
-        :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
+        class="runtime-control-wrap"
         :data-testid="`runtime-field-${node.name}`"
-        @change="fieldChangeHandler?.(node.name, $event)"
-      />
-      <el-tree-select
+      >
+        <el-cascader
+          v-model="values[node.name] as string[] | undefined"
+          v-bind="customProps(fields[node.name])"
+          :options="cascadeOptions(fields[node.name])"
+          clearable
+          :disabled="fieldIsDisabled(node.name)"
+          :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
+          @change="fieldChangeHandler?.(node.name, $event)"
+        />
+      </div>
+      <div
         v-else-if="fields[node.name].type === 'treeSelect'"
-        v-model="values[node.name] as string | undefined"
-        v-bind="customProps(fields[node.name])"
-        :data="treeData(fields[node.name])"
-        node-key="value"
-        :props="{ label: 'label', children: 'children' }"
-        check-strictly
-        default-expand-all
-        :render-after-expand="false"
-        filterable
-        clearable
-        :disabled="fieldIsDisabled(node.name)"
-        :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
+        class="runtime-control-wrap"
         :data-testid="`runtime-field-${node.name}`"
-        @change="fieldChangeHandler?.(node.name, $event)"
-      />
+      >
+        <el-tree-select
+          v-model="values[node.name] as string | undefined"
+          v-bind="customProps(fields[node.name])"
+          :data="treeData(fields[node.name])"
+          node-key="value"
+          :props="{ label: 'label', children: 'children' }"
+          check-strictly
+          default-expand-all
+          :render-after-expand="false"
+          filterable
+          clearable
+          :disabled="fieldIsDisabled(node.name)"
+          :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
+          @change="fieldChangeHandler?.(node.name, $event)"
+        />
+      </div>
       <el-transfer
         v-else-if="fields[node.name].type === 'transfer'"
         v-model="values[node.name] as string[]"
@@ -954,7 +964,10 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
           default-expand-all
           :default-checked-keys="treeChecked(node.name)"
           :data-testid="`runtime-tree-${node.name}`"
-          @check="(_data: unknown, info: { checkedKeys: Array<string | number> }) => handleTreeCheck(nodeFieldName(node), info)"
+          @check="
+            (_data: unknown, info: { checkedKeys: Array<string | number> }) =>
+              handleTreeCheck(nodeFieldName(node), info)
+          "
         />
       </div>
       <div
@@ -1082,12 +1095,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
     <template #header>
       <span>{{ node.title || '分组' }}</span>
     </template>
-    <RuntimeLayoutNode
-      v-for="(child, index) in node.children"
-      :key="index"
-      :node="child"
-      v-bind="childProps"
-    />
+    <RuntimeLayoutNode v-for="(child, index) in node.children" :key="index" :node="child" v-bind="childProps" />
   </el-card>
 
   <el-row v-else-if="node.type === 'grid'" :gutter="16" class="runtime-grid" data-testid="runtime-grid">
@@ -1137,12 +1145,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 
   <div v-else-if="node.type === 'text'" class="runtime-text" data-testid="runtime-text">{{ node.content }}</div>
 
-  <component
-    :is="`h${node.level}`"
-    v-else-if="node.type === 'title'"
-    class="runtime-title"
-    data-testid="runtime-title"
-  >
+  <component :is="`h${node.level}`" v-else-if="node.type === 'title'" class="runtime-title" data-testid="runtime-title">
     {{ node.content }}
   </component>
 
@@ -1190,7 +1193,11 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
     </el-button>
   </div>
 
-  <div v-else-if="node.type === 'auxButtonGroup'" class="runtime-aux-button-group" data-testid="runtime-aux-button-group">
+  <div
+    v-else-if="node.type === 'auxButtonGroup'"
+    class="runtime-aux-button-group"
+    data-testid="runtime-aux-button-group"
+  >
     <el-button-group>
       <el-button
         v-for="(button, buttonIndex) in node.buttons"
@@ -1340,6 +1347,15 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 
 .runtime-aux-button-group {
   margin-bottom: 12px;
+}
+
+.runtime-control-wrap {
+  width: 100%;
+}
+
+.runtime-control-wrap > .el-cascader,
+.runtime-control-wrap > .el-tree-select {
+  width: 100%;
 }
 
 .runtime-tree {

@@ -256,7 +256,9 @@ function toText(value: FormulaValue): string {
   return String(value);
 }
 
-function parseDateParts(value: FormulaValue): { y: number; m: number; d: number; h: number; mi: number; s: number } | null {
+function parseDateParts(
+  value: FormulaValue,
+): { y: number; m: number; d: number; h: number; mi: number; s: number } | null {
   const text = toText(value).trim();
   const match = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(text);
   if (!match) return null;
@@ -476,7 +478,9 @@ function evaluateNode(node: AstNode, scope: Record<string, unknown>): FormulaVal
       }
     }
     case 'ternary':
-      return evaluateNode(node.test, scope) ? evaluateNode(node.consequent, scope) : evaluateNode(node.alternate, scope);
+      return evaluateNode(node.test, scope)
+        ? evaluateNode(node.consequent, scope)
+        : evaluateNode(node.alternate, scope);
     default:
       return undefined;
   }

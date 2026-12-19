@@ -1138,11 +1138,7 @@ function normalizeFieldStyle(raw: unknown, label: string): FieldStyle | null {
       throw new ApiError(400, `字段「${label}」的行内样式必须是字符串`);
     }
     const styleText = input.style.trim();
-    if (
-      !styleText ||
-      styleText.length > 500 ||
-      /[<>{}]|expression\s*\(|javascript:|url\s*\(/i.test(styleText)
-    ) {
+    if (!styleText || styleText.length > 500 || /[<>{}]|expression\s*\(|javascript:|url\s*\(/i.test(styleText)) {
       throw new ApiError(400, `字段「${label}」的行内样式不合法`);
     }
     style.style = styleText;
@@ -1653,12 +1649,7 @@ function normalizeBaseFieldValue(
       }
       const text = raw.trim();
       const matched = TIME_PATTERN.exec(text);
-      if (
-        !matched ||
-        Number(matched[1]) > 23 ||
-        Number(matched[2]) > 59 ||
-        Number(matched[3]) > 59
-      ) {
+      if (!matched || Number(matched[1]) > 23 || Number(matched[2]) > 59 || Number(matched[3]) > 59) {
         throw new ApiError(400, `字段「${label}」时间格式不正确，应为 HH:mm:ss`);
       }
       return text;
@@ -1777,7 +1768,12 @@ function normalizeBaseFieldValue(
         } else if (item && typeof item === 'object' && !Array.isArray(item)) {
           const entry = item as Record<string, unknown>;
           const rawId = entry.id ?? entry.fileId;
-          id = typeof rawId === 'number' ? rawId : typeof rawId === 'string' && /^\d+$/.test(rawId.trim()) ? Number(rawId.trim()) : NaN;
+          id =
+            typeof rawId === 'number'
+              ? rawId
+              : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
+                ? Number(rawId.trim())
+                : NaN;
           if (entry.name !== undefined && entry.name !== null) {
             if (typeof entry.name !== 'string' || entry.name.length > 255) {
               throw new ApiError(400, `字段「${label}」的文件名不合法`);
@@ -2078,9 +2074,7 @@ function normalizeLayoutNode(
       if (input.cells.length > 100) {
         throw new ApiError(400, '表格布局的单元格数量不能超过 100 个');
       }
-      const cells = input.cells.map((cell) =>
-        normalizeLayoutNode(cell, fieldNames, referenced, buttonIds, '表格布局'),
-      );
+      const cells = input.cells.map((cell) => normalizeLayoutNode(cell, fieldNames, referenced, buttonIds, '表格布局'));
       return { type: 'table', cols, cells };
     }
     case 'space': {

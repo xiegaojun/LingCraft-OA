@@ -583,9 +583,7 @@ function buildConfigRow(field: FormField): ComponentConfigRow {
 const initialComponentRows = new Map<string, ComponentConfigRow>(
   (props.form?.fields ?? []).map((field) => [field.name, buildConfigRow(field)]),
 );
-const componentConfigRows = ref<ComponentConfigRow[]>(
-  (props.form?.fields ?? []).map((field) => buildConfigRow(field)),
-);
+const componentConfigRows = ref<ComponentConfigRow[]>((props.form?.fields ?? []).map((field) => buildConfigRow(field)));
 
 function parseConditionGroupLines(
   logic: 'and' | 'or',
@@ -610,6 +608,10 @@ function parseConditionGroupLines(
           .split(/[,，]/)
           .map((item) => item.trim())
           .filter((item) => item !== '');
+      } else if (valueText === 'true') {
+        condition.value = true;
+      } else if (valueText === 'false') {
+        condition.value = false;
       } else {
         condition.value = valueText;
       }
@@ -1021,9 +1023,7 @@ async function handleSave(): Promise<void> {
   let layout;
   try {
     const schema = normalizeDesignerRules(rules, buildOverrides());
-    fields = applyComponentConfigs(
-      applySubformConfigs(applyCarryOverToFields(applyEventsToFields(schema.fields))),
-    );
+    fields = applyComponentConfigs(applySubformConfigs(applyCarryOverToFields(applyEventsToFields(schema.fields))));
     layout = schema.layout;
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '表单设计数据不合法';
@@ -1172,12 +1172,7 @@ async function handleSave(): Promise<void> {
           <div class="settings-label"><span>提交按钮</span><small>显示与文案（留空用默认文案）</small></div>
           <div class="config-inline">
             <el-switch v-model="submitButtonVisible" data-testid="settings-submit-visible" />
-            <el-input
-              v-model="submitButtonText"
-              size="small"
-              placeholder="提交"
-              data-testid="settings-submit-text"
-            />
+            <el-input v-model="submitButtonText" size="small" placeholder="提交" data-testid="settings-submit-text" />
           </div>
         </div>
         <div class="settings-row">
@@ -1192,8 +1187,8 @@ async function handleSave(): Promise<void> {
       <div class="settings-section" data-testid="settings-form-events">
         <div class="settings-subtitle">表单事件</div>
         <p class="settings-hint">
-          脚本在用户浏览器中执行，出错会提示且不影响表单其它功能；保存时仅做语法校验（不执行）。onSubmit 在保存成功后执行，onReset
-          在重置后执行，可使用 api 与 ctx。
+          脚本在用户浏览器中执行，出错会提示且不影响表单其它功能；保存时仅做语法校验（不执行）。onSubmit
+          在保存成功后执行，onReset 在重置后执行，可使用 api 与 ctx。
         </p>
         <el-input
           v-model="formEventSubmit"
@@ -1448,8 +1443,8 @@ async function handleSave(): Promise<void> {
           <div class="evolution-title">组件配置</div>
           <p class="evolution-tip">
             校验规则（长度/正则/自定义规则）、样式（id/class/行内样式）、自定义 props（每行
-            属性名=值）、计算公式（安全表达式，如 IF(amount>100,1,0)）与字段联动（每行：字段 运算符
-            [值]，运算符用统一 15 种）；点击「同步组件列表」读取最新字段。
+            属性名=值）、计算公式（安全表达式，如 IF(amount>100,1,0)）与字段联动（每行：字段 运算符 [值]，运算符用统一
+            15 种）；点击「同步组件列表」读取最新字段。
           </p>
           <p v-if="componentConfigRows.length === 0" class="events-empty" data-testid="designer-config-empty">
             拖入字段组件后点击「同步组件列表」，可配置校验/样式/自定义属性/联动/公式。

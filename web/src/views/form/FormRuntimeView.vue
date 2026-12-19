@@ -34,10 +34,7 @@ import {
 import { recordFlowStatusLabel } from '@/views/flow/flow-format';
 import { executeUserScript } from '@/utils/script-runner';
 import { evaluateFormula } from '@/utils/formula';
-import {
-  isFieldDisabledByControl,
-  isFieldHiddenByControl,
-} from './field-control';
+import { isFieldDisabledByControl, isFieldHiddenByControl } from './field-control';
 import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
 import {
   collectFooterButtonNodes,
@@ -387,7 +384,11 @@ const formRules = computed<Record<string, Array<Record<string, unknown>>>>(() =>
         });
       } else {
         try {
-          entryRules.push({ pattern: new RegExp(String(rule.value)), message: rule.message || '格式不正确', trigger: 'blur' });
+          entryRules.push({
+            pattern: new RegExp(String(rule.value)),
+            message: rule.message || '格式不正确',
+            trigger: 'blur',
+          });
         } catch {
           // 非法正则（历史脏数据）不阻断运行时
         }
@@ -719,7 +720,8 @@ function buildPayload(): Record<string, unknown> {
       payload[field.name] = Boolean(raw);
     } else if (field.type === 'number' || field.type === 'rate' || field.type === 'slider') {
       const numeric = typeof raw === 'number' ? raw : Number(raw);
-      payload[field.name] = typeof raw !== 'undefined' && raw !== null && raw !== '' && Number.isFinite(numeric) ? numeric : null;
+      payload[field.name] =
+        typeof raw !== 'undefined' && raw !== null && raw !== '' && Number.isFinite(numeric) ? numeric : null;
     } else if (raw === undefined || raw === null || raw === '') {
       payload[field.name] = null;
     } else {
@@ -1133,11 +1135,7 @@ async function handleSubmitApproval(): Promise<void> {
               <MenuIcon v-if="entry.icon" :icon="entry.icon" icon-type="element" class="runtime-button-icon" />
               <span>{{ entry.label }}</span>
             </el-button>
-            <el-button
-              v-if="formSettings.resetButton.visible"
-              data-testid="runtime-reset-button"
-              @click="handleReset"
-            >
+            <el-button v-if="formSettings.resetButton.visible" data-testid="runtime-reset-button" @click="handleReset">
               {{ formSettings.resetButton.text || '重置' }}
             </el-button>
           </template>

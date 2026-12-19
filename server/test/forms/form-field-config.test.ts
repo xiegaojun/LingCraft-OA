@@ -43,7 +43,8 @@ interface RecordBody {
   [key: string]: unknown;
 }
 
-const SIGNATURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const SIGNATURE =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 const OPTION_TYPES = ['cascader', 'transfer', 'tree', 'treeSelect'] as const;
 
@@ -220,7 +221,14 @@ describe('表单组件补齐：新原子字段类型、布局/辅助节点与组
               { type: 'tag', content: '重要', tagType: 'danger' },
               { type: 'image', src: '/files/logo.png', alt: '标志', width: 120 },
               { type: 'space', size: 24 },
-              { type: 'table', cols: 2, cells: [{ type: 'text', content: '甲' }, { type: 'text', content: '乙' }] },
+              {
+                type: 'table',
+                cols: 2,
+                cells: [
+                  { type: 'text', content: '甲' },
+                  { type: 'text', content: '乙' },
+                ],
+              },
               { type: 'auxButton', label: '触发', buttonStyle: 'primary', events: { click: 'api.message("ok")' } },
               {
                 type: 'auxButtonGroup',
@@ -352,8 +360,14 @@ describe('表单组件补齐：新原子字段类型、布局/辅助节点与组
       [{ computed: 'EVAL("1+1")' }, /不支持的公式函数/],
       [{ computed: 'amount +' }, /公式错误/],
       [{ control: { show: { logic: 'and', conditions: [{ field: 'ghost', operator: 'eq', value: 'x' }] } } }, /不存在/],
-      [{ control: { show: { logic: 'and', conditions: [{ field: 'code', operator: 'like', value: 'x' }] } } }, /不合法/],
-      [{ control: { show: { logic: 'and', conditions: [{ field: 'code', operator: 'gt', value: 'x' }] } } }, /不能引用自身/],
+      [
+        { control: { show: { logic: 'and', conditions: [{ field: 'code', operator: 'like', value: 'x' }] } } },
+        /不合法/,
+      ],
+      [
+        { control: { show: { logic: 'and', conditions: [{ field: 'code', operator: 'gt', value: 'x' }] } } },
+        /不能引用自身/,
+      ],
       [{ control: { show: { conditions: [] } } }, /至少需要一条/],
     ];
     for (const [extra, pattern] of badFieldPayloads) {

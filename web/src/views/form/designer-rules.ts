@@ -566,6 +566,13 @@ export const DESIGNER_LOCALE: Record<string, unknown> = {
     switch: { ...zhCnCom.switch, name: '开关' },
     fcRow: { ...(zhCnCom.fcRow ?? {}), name: '分栏' },
     elTabs: { ...(zhCnCom.elTabs ?? {}), name: '标签页' },
+    password: { ...(zhCnCom.password ?? {}), name: '密码框' },
+    colorPicker: { ...(zhCnCom.colorPicker ?? {}), name: '颜色选择' },
+    cascader: { ...(zhCnCom.cascader ?? {}), name: '级联选择' },
+    elTreeSelect: { ...(zhCnCom.elTreeSelect ?? {}), name: '树选择' },
+    fcEditor: { ...(zhCnCom.fcEditor ?? {}), name: '富文本' },
+    elCard: { ...(zhCnCom.elCard ?? {}), name: '卡片' },
+    elButton: { ...(zhCnCom.elButton ?? {}), name: '普通按钮' },
   },
 };
 
