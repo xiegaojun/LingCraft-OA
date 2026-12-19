@@ -126,6 +126,7 @@ html.dark {
   --lc-flow-condition-text: #c7d2fe;
   --lc-flow-end-fill: #2a1a1e;
   --lc-flow-end-stroke: #f87171;
+  --lc-flow-return-stroke: #ff7b7b;
   --lc-flow-end-text: #fecaca;
   --lc-flow-grid: #2c3542;
   --lc-flow-edge: #5b6b80;
@@ -236,6 +237,7 @@ html:not(.dark) {
   --lc-flow-condition-text: #3730a3;
   --lc-flow-end-fill: #fef2f2;
   --lc-flow-end-stroke: #dc2626;
+  --lc-flow-return-stroke: #b91c1c;
   --lc-flow-end-text: #b91c1c;
   --lc-flow-grid: #cbd5e1;
   --lc-flow-edge: #64748b;

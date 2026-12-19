@@ -193,20 +193,23 @@ export function fetchFlowDetail(instanceId: number): Promise<FlowDetail> {
   });
 }
 
-/** 处理审批任务（同意，可填审批意见） */
-export async function approveTask(taskId: number, comment?: string): Promise<FlowInstanceItem> {
+/** 处理审批任务（同意，可填审批意见；edgeId 为所点审批按钮对应的出线） */
+export async function approveTask(taskId: number, comment?: string, edgeId?: string | null): Promise<FlowInstanceItem> {
   const data = await request<{ instance: FlowInstanceItem }>({
     url: `/flow-center/tasks/${taskId}/approve`,
     method: 'POST',
-    data: { comment: comment?.trim() ? comment.trim() : null },
+    data: {
+      comment: comment?.trim() ? comment.trim() : null,
+      ...(edgeId ? { edgeId } : {}),
+    },
   });
   return data.instance;
 }
 
-/** 驳回审批任务：targetNodeId 缺省退回上一审批节点；有退回线时可选退回线指向的更早节点（含开始节点） */
+/** 驳回审批任务：targetNodeId 缺省退回上一审批节点；edgeId 为所点退回按钮对应的退回线 */
 export async function rejectTask(
   taskId: number,
-  options: { comment?: string; targetNodeId?: string | null } = {},
+  options: { comment?: string; targetNodeId?: string | null; edgeId?: string | null } = {},
 ): Promise<FlowInstanceItem> {
   const data = await request<{ instance: FlowInstanceItem }>({
     url: `/flow-center/tasks/${taskId}/reject`,
@@ -214,6 +217,7 @@ export async function rejectTask(
     data: {
       comment: options.comment?.trim() ? options.comment.trim() : null,
       targetNodeId: options.targetNodeId ?? undefined,
+      edgeId: options.edgeId ?? undefined,
     },
   });
   return data.instance;
