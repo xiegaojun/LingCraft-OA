@@ -1,19 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import * as echarts from 'echarts/core';
-import { BarChart, LineChart, PieChart } from 'echarts/charts';
-import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
-import { CanvasRenderer } from 'echarts/renderers';
+import { computed, ref } from 'vue';
 import type { DashboardChart, DashboardChartData } from '@/types/api';
-import { useSettingsStore } from '@/stores/settings';
-import { cssToken } from '@/utils/theme-tokens';
+import { readChartPalette, useEChartRenderer, type ChartOption } from '@/utils/chart-adapter';
 import { formatMetricValue } from './dashboard-rules';
-
-echarts.use([BarChart, LineChart, PieChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 
 /**
  * 图表组件渲染（指标卡文本 / ECharts 柱状图、折线图、饼图）：
  * 看板设计器预览与看板运行时共用；data 为空表示尚未预览/加载。
+ * 画布初始化/主题重绘/自适应/销毁复用共享适配器 useEChartRenderer 与 readChartPalette。
  */
 const props = defineProps<{
   chart: DashboardChart;
@@ -22,32 +16,7 @@ const props = defineProps<{
   error?: string;
 }>();
 
-type ChartInstance = ReturnType<typeof echarts.init>;
-type ChartOption = Parameters<ChartInstance['setOption']>[0];
-
-const settings = useSettingsStore();
-
-// 图表调色板（ECharts 画布无法读取 CSS 变量）：按当前主题从 --lc-chart-* 语义令牌取色，切换主题时重绘
-function readChartPalette() {
-  return {
-    colors: Array.from({ length: 8 }, (_, index) => cssToken(`--lc-chart-${index + 1}`)),
-    text: cssToken('--lc-chart-text'),
-    textStrong: cssToken('--lc-chart-text-strong'),
-    grid: cssToken('--lc-chart-grid'),
-    axis: cssToken('--lc-chart-axis'),
-    tooltip: {
-      backgroundColor: cssToken('--lc-chart-tooltip-bg'),
-      borderColor: cssToken('--lc-chart-tooltip-border'),
-      borderWidth: 1,
-      textStyle: { color: cssToken('--lc-chart-tooltip-text'), fontSize: 12 },
-    },
-  };
-}
-
 const canvasRef = ref<HTMLDivElement | null>(null);
-let instance: ChartInstance | null = null;
-let observer: ResizeObserver | null = null;
-
 const isEchart = computed(() => props.chart.type !== 'metric');
 
 const state = computed<'error' | 'loading' | 'idle' | 'empty' | 'ready'>(() => {
@@ -132,55 +101,14 @@ function buildOption(): ChartOption {
   };
 }
 
-function renderChart(): void {
-  if (!isEchart.value || !canvasRef.value) {
-    return;
-  }
-  const option = buildOption();
-  if (state.value !== 'ready') {
-    if (instance) {
-      instance.clear();
+useEChartRenderer(canvasRef, {
+  buildOption: () => {
+    if (!isEchart.value || state.value !== 'ready') {
+      return null;
     }
-    return;
-  }
-  if (!instance) {
-    instance = echarts.init(canvasRef.value);
-  }
-  instance.setOption(option, true);
-}
-
-watch(
-  () => [props.data, props.chart.type, state.value],
-  async () => {
-    await nextTick();
-    renderChart();
+    return buildOption();
   },
-);
-
-// 主题切换：等待 html 主题类更新后按新主题令牌重绘图表
-watch(
-  () => settings.theme,
-  async () => {
-    await nextTick();
-    renderChart();
-  },
-);
-
-onMounted(() => {
-  if (canvasRef.value && typeof ResizeObserver !== 'undefined') {
-    observer = new ResizeObserver(() => {
-      instance?.resize();
-    });
-    observer.observe(canvasRef.value);
-  }
-  renderChart();
-});
-
-onBeforeUnmount(() => {
-  observer?.disconnect();
-  observer = null;
-  instance?.dispose();
-  instance = null;
+  watchSources: () => [props.data, props.chart.type, state.value],
 });
 </script>
 
