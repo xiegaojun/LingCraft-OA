@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { FormPayload } from '@/api/forms';
 import { createForm, fetchFormOptions, updateForm } from '@/api/forms';
+import { fetchButtonCatalog } from '@/api/buttons';
 import { ApiError } from '@/api/http';
 import type { FormField, FormFieldType, FormItem } from '@/types/api';
 import { FIELD_TYPE_LABELS, buildDesignerRules, normalizeDesignerRules, type FieldOverride } from './form-schema';
@@ -12,6 +13,7 @@ import {
   DESIGNER_MENU,
   DESIGNER_UPDATE_DEFAULT_RULE,
   FcDesigner,
+  setButtonCatalogOptions,
   setRelationFormOptions,
 } from './designer-rules';
 
@@ -32,6 +34,13 @@ interface EvolutionRow {
   originalType: FormFieldType;
   type: FormFieldType;
   hidden: boolean;
+}
+
+interface EventRow {
+  name: string;
+  label: string;
+  change: string;
+  click: string;
 }
 
 const props = defineProps<{
@@ -96,16 +105,121 @@ const designerConfig = {
 };
 
 onMounted(async () => {
-  // 关联表单组件的「目标表单」候选项：当前未删除的表单列表
-  try {
-    setRelationFormOptions((await fetchFormOptions()).forms);
-  } catch {
-    setRelationFormOptions([]);
-  }
+  // 关联表单组件的「目标表单」候选项与按钮业务组件的按钮目录候选项：当前未删除的表单与全局按钮目录
+  await Promise.all([
+    fetchFormOptions()
+      .then((result) => setRelationFormOptions(result.forms))
+      .catch(() => setRelationFormOptions([])),
+    fetchButtonCatalog()
+      .then((buttons) => setButtonCatalogOptions(buttons))
+      .catch(() => setButtonCatalogOptions([])),
+  ]);
   if (!props.form) return;
   await nextTick();
   designerRef.value?.setRule?.(buildDesignerRules(props.form));
+  await nextTick();
+  refreshEventRows();
 });
+
+/** 组件事件最小配置入口（完整组件配置面板由后续票扩展）：按设计器当前字段组件列表同步事件行 */
+const eventRows = ref<EventRow[]>(
+  (props.form?.fields ?? []).map((field) => ({
+    name: field.name,
+    label: field.label,
+    change: field.events?.change ?? '',
+    click: field.events?.click ?? '',
+  })),
+);
+
+function ruleTitleText(value: unknown): string {
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    if (typeof record['zh-cn'] === 'string') {
+      return record['zh-cn'].trim();
+    }
+  }
+  return '';
+}
+
+function collectFieldEntries(input: unknown, out: Array<{ name: string; label: string }>): void {
+  if (Array.isArray(input)) {
+    for (const item of input) {
+      collectFieldEntries(item, out);
+    }
+    return;
+  }
+  if (!input || typeof input !== 'object') {
+    return;
+  }
+  const rule = input as Record<string, unknown>;
+  const ruleProps = (rule.props ?? {}) as Record<string, unknown>;
+  const isButton = rule._fc_drag_tag === 'lcButton' || ruleProps.lcBizType === 'button';
+  if (!isButton && typeof rule.field === 'string' && rule.field.trim()) {
+    const name = rule.field.trim();
+    const label = ruleTitleText(rule.title) || ruleTitleText(ruleProps.label) || name;
+    out.push({ name, label });
+  }
+  if (rule.children) {
+    collectFieldEntries(rule.children, out);
+  }
+}
+
+/** 从设计器当前规则同步字段组件列表（保留已填写的变更/点击事件脚本） */
+function refreshEventRows(): void {
+  let rules: unknown;
+  try {
+    rules = designerRef.value?.getRule?.();
+  } catch {
+    return;
+  }
+  if (!rules) {
+    return;
+  }
+  const entries: Array<{ name: string; label: string }> = [];
+  collectFieldEntries(rules, entries);
+  const existing = new Map(eventRows.value.map((row) => [row.name, row]));
+  const seen = new Set<string>();
+  const rows: EventRow[] = [];
+  for (const entry of entries) {
+    if (seen.has(entry.name)) {
+      continue;
+    }
+    seen.add(entry.name);
+    const prev = existing.get(entry.name);
+    rows.push({
+      name: entry.name,
+      label: entry.label || prev?.label || entry.name,
+      change: prev?.change ?? '',
+      click: prev?.click ?? '',
+    });
+  }
+  eventRows.value = rows;
+}
+
+/** 保存前把事件面板中的脚本合并到字段元数据（空白事件不发送；语法由后端编译校验） */
+function applyEventsToFields(fields: FormField[]): FormField[] {
+  const rowsByName = new Map(eventRows.value.map((row) => [row.name, row]));
+  return fields.map((field) => {
+    const row = rowsByName.get(field.name);
+    if (!row) {
+      return field;
+    }
+    const events: Record<string, string> = {};
+    if (row.change.trim() !== '') {
+      events.change = row.change;
+    }
+    if (row.click.trim() !== '') {
+      events.click = row.click;
+    }
+    if (Object.keys(events).length === 0) {
+      return field;
+    }
+    return { ...field, events };
+  });
+}
 
 function handleCancel(): void {
   emit('cancel');
@@ -164,7 +278,7 @@ async function handleSave(): Promise<void> {
   let layout;
   try {
     const schema = normalizeDesignerRules(rules, buildOverrides());
-    fields = schema.fields;
+    fields = applyEventsToFields(schema.fields);
     layout = schema.layout;
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '表单设计数据不合法';
@@ -253,30 +367,82 @@ async function handleSave(): Promise<void> {
         />
       </div>
 
-      <aside v-if="isEdit" class="designer-evolution" data-testid="designer-evolution">
-        <div class="evolution-title">字段演进</div>
-        <p class="evolution-tip">已保存字段可修改类型或隐藏/停用；不删除列与历史数据，新增字段请直接拖入左侧组件。</p>
-        <div
-          v-for="row in evolutionRows"
-          :key="row.name"
-          class="evolution-row"
-          :data-testid="`evolution-row-${row.name}`"
-        >
-          <div class="evolution-field">
-            <span class="evolution-label">{{ row.label }}</span>
-            <code class="evolution-name">{{ row.name }}</code>
+      <aside class="designer-side">
+        <section class="designer-events" data-testid="designer-events">
+          <div class="evolution-title">组件事件</div>
+          <p class="evolution-tip">
+            事件脚本在用户浏览器中执行，出错会提示且不影响表单其它功能；保存时仅做语法校验（不执行）。仅拥有表单设计权限的管理员可配置。
+          </p>
+          <div class="events-toolbar">
+            <el-button size="small" data-testid="designer-events-sync" @click="refreshEventRows">
+              同步组件列表
+            </el-button>
           </div>
-          <el-select v-model="row.type" size="small" class="evolution-type" :data-testid="`evolution-type-${row.name}`">
-            <el-option v-for="option in typeOptions" :key="option.value" :label="option.label" :value="option.value" />
-          </el-select>
-          <el-switch
-            v-model="row.hidden"
-            size="small"
-            active-text="隐藏/停用"
-            class="evolution-hidden"
-            :data-testid="`evolution-hidden-${row.name}`"
-          />
-        </div>
+          <p v-if="eventRows.length === 0" class="events-empty" data-testid="designer-events-empty">
+            拖入字段组件后点击「同步组件列表」，可配置 change / click 事件脚本（按钮组件的点击脚本在右侧属性面板配置）。
+          </p>
+          <div
+            v-for="row in eventRows"
+            :key="row.name"
+            class="evolution-row"
+            :data-testid="`designer-event-row-${row.name}`"
+          >
+            <div class="evolution-field">
+              <span class="evolution-label">{{ row.label }}</span>
+              <code class="evolution-name">{{ row.name }}</code>
+            </div>
+            <el-input
+              v-model="row.change"
+              type="textarea"
+              :rows="2"
+              placeholder="变更事件（change）脚本，可使用 api 与 ctx"
+              :data-testid="`designer-event-change-${row.name}`"
+            />
+            <el-input
+              v-model="row.click"
+              type="textarea"
+              :rows="2"
+              placeholder="点击事件（click）脚本，可使用 api 与 ctx"
+              :data-testid="`designer-event-click-${row.name}`"
+            />
+          </div>
+        </section>
+
+        <section v-if="isEdit" class="designer-evolution" data-testid="designer-evolution">
+          <div class="evolution-title">字段演进</div>
+          <p class="evolution-tip">已保存字段可修改类型或隐藏/停用；不删除列与历史数据，新增字段请直接拖入左侧组件。</p>
+          <div
+            v-for="row in evolutionRows"
+            :key="row.name"
+            class="evolution-row"
+            :data-testid="`evolution-row-${row.name}`"
+          >
+            <div class="evolution-field">
+              <span class="evolution-label">{{ row.label }}</span>
+              <code class="evolution-name">{{ row.name }}</code>
+            </div>
+            <el-select
+              v-model="row.type"
+              size="small"
+              class="evolution-type"
+              :data-testid="`evolution-type-${row.name}`"
+            >
+              <el-option
+                v-for="option in typeOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
+            </el-select>
+            <el-switch
+              v-model="row.hidden"
+              size="small"
+              active-text="隐藏/停用"
+              class="evolution-hidden"
+              :data-testid="`evolution-hidden-${row.name}`"
+            />
+          </div>
+        </section>
       </aside>
     </div>
   </div>
@@ -340,15 +506,36 @@ async function handleSave(): Promise<void> {
   border: 1px solid var(--lc-border);
 }
 
-.designer-evolution {
+.designer-side {
   flex: none;
-  width: 230px;
+  width: 250px;
   overflow: auto;
   padding: 10px 10px 12px;
   box-sizing: border-box;
   border-radius: var(--lc-radius-lg);
   background: var(--lc-surface);
   border: 1px solid var(--lc-border);
+}
+
+.designer-events {
+  min-width: 0;
+}
+
+.events-toolbar {
+  margin: 4px 0 6px;
+}
+
+.events-empty {
+  margin: 4px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--lc-text-muted);
+}
+
+.designer-evolution {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--lc-border);
 }
 
 .evolution-title {

@@ -8,6 +8,8 @@ import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { FormRecordService, type FormRecordPage, type RecordQueryJoin } from '../../form/service/FormRecordService.ts';
 import { FormService, type FormItem } from '../../form/service/FormService.ts';
+import { SysButton, type ButtonPosition } from '../../button/model/SysButton.ts';
+import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
 import { requestApiDataSource, resolveApiSearchParams } from '../lib/api-proxy.ts';
 import {
   DEFAULT_VIEW_PAGE_SIZE,
@@ -64,6 +66,30 @@ export interface ViewOption {
   id: number;
   name: string;
 }
+
+/** 视图运行时自定义按钮（绑定到视图或其视图菜单的可见自定义按钮配置，按授权码过滤前） */
+export interface ViewRuntimeButton {
+  configId: number;
+  buttonId: number;
+  /** 生效显示名称（本地覆盖优先，否则取按钮定义名称） */
+  label: string;
+  /** 生效图标（本地覆盖优先，否则取按钮定义图标） */
+  icon: string;
+  /** 按钮权限码（自定义按钮即按钮定义 code） */
+  code: string;
+  /** 按钮定义保存的用户脚本（可为空） */
+  script: string | null;
+  position: ButtonPosition;
+  sort: number;
+}
+
+const RUNTIME_BUTTON_POSITIONS: readonly ButtonPosition[] = [
+  'toolbar',
+  'row',
+  'formFooter',
+  'formInline',
+  'flowAction',
+];
 
 /** 组合视图（join）中可用的关联：主表单关联字段 → 被关联表单元数据 */
 export interface JoinRelation {
@@ -533,6 +559,69 @@ export class ViewService {
   async listViewOptions(): Promise<ViewOption[]> {
     const views = await this.ViewDef.find().order('id', 'asc');
     return views.filter((view) => !view.isDeleted).map((view) => ({ id: Number(view.id), name: view.name }));
+  }
+
+  /**
+   * 视图运行时自定义按钮：绑定到该视图（ownerType=view）或当前视图菜单（ownerType=menu）的按钮配置中，
+   * 类型为自定义且可见的按钮（同一按钮定义去重，按排序值/配置 id 升序）。
+   * 标准按钮由视图内置行操作承担，不在此返回；调用方按当前用户按钮权限码过滤。
+   */
+  async listRuntimeButtons(rawViewId: unknown, rawMenuId?: unknown): Promise<ViewRuntimeButton[]> {
+    const viewId = typeof rawViewId === 'number' ? rawViewId : Number(rawViewId);
+    if (!Number.isInteger(viewId) || viewId <= 0) {
+      throw new ApiError(400, '视图 ID 不合法');
+    }
+    let menuId: number | null = null;
+    if (rawMenuId !== undefined && rawMenuId !== null && rawMenuId !== '') {
+      menuId = typeof rawMenuId === 'number' ? rawMenuId : Number(rawMenuId);
+      if (!Number.isInteger(menuId) || menuId <= 0) {
+        throw new ApiError(400, '菜单 ID 不合法');
+      }
+    }
+    const allConfigs = await SysMenuButton.find();
+    const configs = allConfigs
+      .filter((config) => {
+        if (config.ownerType === 'view' && Number(config.ownerId) === viewId) {
+          return true;
+        }
+        return menuId !== null && config.ownerType === 'menu' && Number(config.ownerId) === menuId;
+      })
+      .sort((a, b) => Number(a.sort) - Number(b.sort) || Number(a.id) - Number(b.id));
+    if (configs.length === 0) {
+      return [];
+    }
+    const buttons = await SysButton.find();
+    const buttonById = new Map(buttons.map((button) => [Number(button.id), button]));
+    const items: ViewRuntimeButton[] = [];
+    const seenButtonIds = new Set<number>();
+    for (const config of configs) {
+      const button = buttonById.get(Number(config.buttonId));
+      if (!button || button.type !== 'custom' || config.visible === false) {
+        continue;
+      }
+      const buttonId = Number(button.id);
+      if (seenButtonIds.has(buttonId)) {
+        continue;
+      }
+      seenButtonIds.add(buttonId);
+      const fallbackPosition = RUNTIME_BUTTON_POSITIONS.includes(button.position as ButtonPosition)
+        ? (button.position as ButtonPosition)
+        : 'toolbar';
+      const position = RUNTIME_BUTTON_POSITIONS.includes(config.position as ButtonPosition)
+        ? (config.position as ButtonPosition)
+        : fallbackPosition;
+      items.push({
+        configId: Number(config.id),
+        buttonId,
+        label: config.label ?? button.name,
+        icon: config.icon ?? button.icon ?? '',
+        code: button.code,
+        script: button.script ?? null,
+        position,
+        sort: Number(config.sort),
+      });
+    }
+    return items;
   }
 
   /** 数据源表单须存在且未软删；返回表单元数据供白名单校验 */

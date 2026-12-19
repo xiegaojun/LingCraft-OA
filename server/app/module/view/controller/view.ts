@@ -12,7 +12,13 @@ import {
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { parseFormIdFilter, parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
-import { ViewService, type ViewDataPage, type ViewFormOption, type ViewItem } from '../service/ViewService.ts';
+import {
+  ViewService,
+  type ViewDataPage,
+  type ViewFormOption,
+  type ViewItem,
+  type ViewRuntimeButton,
+} from '../service/ViewService.ts';
 
 /**
  * 视图接口（/api 前缀，统一响应 { code, message, data }）：
@@ -75,6 +81,24 @@ export class ViewController {
   ): Promise<ApiEnvelope<ViewDataPage>> {
     await this.permissionService.assertCanViewView(ctx.currentUser!, id);
     return success(await this.viewService.queryViewData(id, { page, pageSize, filters }));
+  }
+
+  /**
+   * 视图运行时自定义按钮：绑定到该视图（ownerType=view）或当前视图菜单（menuId，ownerType=menu）的
+   * 可见自定义按钮配置；仅返回当前用户拥有按钮权限码的按钮（按排序值升序）。
+   * 视图设计或拥有指向该视图的视图菜单权限可读（视图运行时列表页）。
+   */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id/buttons' })
+  async runtimeButtons(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPQuery({ name: 'menuId' }) menuId: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<{ buttons: ViewRuntimeButton[] }>> {
+    await this.permissionService.assertCanViewView(ctx.currentUser!, id);
+    const buttons = await this.viewService.listRuntimeButtons(id, menuId);
+    const permissions = await this.permissionService.getUserPermissions(ctx.currentUser!);
+    const allowed = new Set(permissions.buttonCodes);
+    return success({ buttons: buttons.filter((button) => allowed.has(button.code)) });
   }
 
   /** 新建视图 */

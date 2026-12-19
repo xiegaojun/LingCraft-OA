@@ -325,14 +325,36 @@ export interface FormField {
   serialPrefix?: string;
   /** 弹窗选择器：是否多选（userPicker/deptPicker 可配；rolePicker 固定 true） */
   multiple?: boolean;
+  /** 组件事件脚本（事件名 → 用户脚本，如 change/click）；保存时仅做语法编译校验，不执行 */
+  events?: Record<string, string>;
 }
 
-/** 表单布局节点：字段引用或纯布局容器（分组 / 分栏 / 标签页） */
+/** 按钮节点本地样式（映射 Element Plus 按钮类型） */
+export type FormButtonStyle = 'default' | 'primary' | 'success' | 'warning' | 'danger' | 'info';
+
+/** 按钮节点在表单内的位置：表单内联（布局节点原位）或表单底部动作区 */
+export type FormButtonPosition = 'formInline' | 'formFooter';
+
+/** 按钮业务组件布局节点（引用全局按钮目录，不建业务列） */
+export interface FormButtonLayoutNode {
+  type: 'button';
+  buttonId: number;
+  /** 本地显示名称覆盖（空串时使用按钮定义名称） */
+  label: string;
+  /** 本地图标覆盖（Element 图标名，空串时使用按钮定义图标） */
+  icon: string;
+  buttonStyle: FormButtonStyle;
+  position: FormButtonPosition;
+  events?: Record<string, string>;
+}
+
+/** 表单布局节点：字段引用或纯布局容器（分组 / 分栏 / 标签页）+ 按钮业务组件节点 */
 export type FormLayoutNode =
   | { type: 'field'; name: string }
   | { type: 'group'; title: string; children: FormLayoutNode[] }
   | { type: 'grid'; cols: number; cells: FormLayoutNode[][] }
-  | { type: 'tabs'; tabs: Array<{ label: string; children: FormLayoutNode[] }> };
+  | { type: 'tabs'; tabs: Array<{ label: string; children: FormLayoutNode[] }> }
+  | FormButtonLayoutNode;
 
 /** 表单（GLOSSARY: 一类业务数据的结构定义及其录入界面；一个表单拥有唯一一张业务数据表） */
 export interface FormItem {
@@ -507,6 +529,22 @@ export interface ViewFormOption {
 export interface ViewOption {
   id: number;
   name: string;
+}
+
+/** 视图运行时自定义按钮（绑定到视图或其视图菜单的可见自定义按钮配置，后端已按当前用户按钮权限过滤） */
+export interface ViewRuntimeButtonItem {
+  configId: number;
+  buttonId: number;
+  /** 生效显示名称（本地覆盖优先，否则取按钮定义名称） */
+  label: string;
+  /** 生效图标（本地覆盖优先，否则取按钮定义图标） */
+  icon: string;
+  /** 按钮权限码（自定义按钮即按钮定义 code） */
+  code: string;
+  /** 按钮定义保存的用户脚本（可为空） */
+  script: string | null;
+  position: ButtonPosition;
+  sort: number;
 }
 
 /** 流程节点类型：开始 / 审批 / 抄送 / 条件分支 / 结束 */

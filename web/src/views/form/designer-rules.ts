@@ -2,6 +2,7 @@ import FcDesigner from '@form-create/designer';
 // 官方 zh-cn 语言包（UMD/CJS 入口，无类型声明），在其基础上覆盖组件菜单显示名称
 // @ts-expect-error 语言包入口无类型声明
 import zhCnLocaleModule from '@form-create/designer/locale/zh-cn.js';
+import { FORM_BUTTON_POSITION_OPTIONS, FORM_BUTTON_STYLE_OPTIONS } from './form-buttons';
 import type { DesignerRule } from './form-schema';
 
 /**
@@ -113,6 +114,63 @@ let relationFormOptions: Array<{ label: string; value: number }> = [];
 export function setRelationFormOptions(forms: Array<{ id: number; name: string }>): void {
   relationFormOptions = forms.map((form) => ({ label: form.name, value: form.id }));
 }
+
+/** 按钮业务组件「选择按钮」下拉候选项（由 FormDesigner 在挂载时加载全局按钮目录后注入） */
+let buttonCatalogOptions: Array<{ label: string; value: number }> = [];
+
+export function setButtonCatalogOptions(buttons: Array<{ id: number; name: string; code: string }>): void {
+  buttonCatalogOptions = buttons.map((button) => ({ label: `${button.name}（${button.code}）`, value: button.id }));
+}
+
+/** 自定义拖拽规则：业务组件-按钮（引用全局按钮目录，不建业务列；右侧可配置本地名称/图标/样式/位置与点击事件脚本） */
+const buttonDragRule = {
+  menu: 'business',
+  icon: 'icon-btn',
+  label: '按钮',
+  name: 'lcButton',
+  drag: true,
+  rule() {
+    return {
+      type: 'elButton',
+      title: '按钮',
+      info: '',
+      props: {
+        lcBizType: 'button',
+        buttonId: null,
+        label: '',
+        icon: '',
+        buttonStyle: 'default',
+        position: 'formInline',
+        lcClickScript: '',
+      },
+    };
+  },
+  props() {
+    return [
+      { type: 'select', field: 'buttonId', title: '选择按钮', options: [...buttonCatalogOptions] },
+      { type: 'input', field: 'label', title: '按钮名称', props: { placeholder: '留空使用按钮目录中的名称' } },
+      { type: 'input', field: 'icon', title: '按钮图标', props: { placeholder: 'Element 图标名，留空使用按钮图标' } },
+      {
+        type: 'select',
+        field: 'buttonStyle',
+        title: '按钮样式',
+        options: FORM_BUTTON_STYLE_OPTIONS.map((option) => ({ label: option.label, value: option.value })),
+      },
+      {
+        type: 'select',
+        field: 'position',
+        title: '按钮位置',
+        options: FORM_BUTTON_POSITION_OPTIONS.map((option) => ({ label: option.label, value: option.value })),
+      },
+      {
+        type: 'input',
+        field: 'lcClickScript',
+        title: '点击事件脚本',
+        props: { type: 'textarea', rows: 2, placeholder: '点击时执行的脚本（可使用 api 与 ctx）' },
+      },
+    ];
+  },
+};
 
 /** 自定义拖拽规则：业务组件-用户选择（选择启用用户，存用户 ID） */
 const userSelectDragRule = {
@@ -286,6 +344,7 @@ designerStatic.addDragRule([
   rolePickerDragRule,
   relationDragRule,
   serialDragRule,
+  buttonDragRule,
 ]);
 
 export interface DesignerMenuItem {
@@ -338,6 +397,7 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcRolePicker', label: '角色选择器', icon: 'icon-select' },
       { name: 'lcRelation', label: '关联表单', icon: 'icon-select' },
       { name: 'lcSerial', label: '流水号', icon: 'icon-input' },
+      { name: 'lcButton', label: '按钮', icon: 'icon-btn' },
     ],
   },
 ];

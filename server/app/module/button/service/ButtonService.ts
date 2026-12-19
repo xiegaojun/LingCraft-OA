@@ -3,6 +3,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
 import { isElementIconName } from '../../../lib/element-icons.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
+import { assertScriptSyntax } from '../../../lib/script.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
@@ -148,12 +149,7 @@ function parseButtonScript(value: unknown, type: ButtonType): string | null {
   if (type !== 'custom') {
     throw new ApiError(400, '仅自定义按钮可配置脚本');
   }
-  try {
-    new Function('api', 'ctx', script);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new ApiError(400, `自定义按钮脚本语法错误：${detail}`);
-  }
+  assertScriptSyntax(script, '自定义按钮脚本');
   return script;
 }
 
@@ -194,6 +190,21 @@ export class ButtonService {
     return buttons.map((button) =>
       this.toButtonItem(button, button.menuId === null ? '' : (menuNames.get(Number(button.menuId)) ?? '')),
     );
+  }
+
+  /**
+   * 按钮目录（表单设计器选择按钮、运行时解析按钮定义用）：全部按钮定义（排除 v1 遗留默认按钮），
+   * 按排序值升序（同值按 id 升序）。
+   */
+  async listCatalogButtons(): Promise<ButtonItem[]> {
+    const buttons = await this.SysButton.find().order('sort', 'asc').order('id', 'asc');
+    const menus = await this.SysMenu.find();
+    const menuNames = new Map(menus.map((menu) => [Number(menu.id), menu.name]));
+    return buttons
+      .filter((button) => !(button.isDefault && button.menuId !== null))
+      .map((button) =>
+        this.toButtonItem(button, button.menuId === null ? '' : (menuNames.get(Number(button.menuId)) ?? '')),
+      );
   }
 
   /**

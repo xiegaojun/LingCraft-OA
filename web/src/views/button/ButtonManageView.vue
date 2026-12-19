@@ -482,9 +482,9 @@ async function handleBatchDelete(): Promise<void> {
         <p v-if="isBuiltinEditing" class="dialog-hint" data-testid="button-form-builtin-hint">
           内置标准按钮不可删除，仅可修改名称、图标、是否显示与位置。
         </p>
-        <p v-else class="dialog-hint">
+        <p v-else class="dialog-hint" data-testid="button-form-script-hint">
           权限码格式为 &lt;模块&gt;:&lt;动作&gt;（如
-          order:export），全系统唯一；自定义按钮脚本保存时仅做语法校验（不执行）。
+          order:export），全系统唯一；自定义按钮脚本在用户浏览器中执行，保存时仅做语法校验（不执行）。仅拥有按钮/表单/视图设计权限的管理员可配置。
         </p>
       </el-form>
       <template #footer>

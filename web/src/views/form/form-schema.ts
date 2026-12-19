@@ -3,11 +3,15 @@ import {
   isBusinessFieldType,
   type FieldDefaultValue,
   type FieldOption,
+  type FormButtonLayoutNode,
+  type FormButtonPosition,
+  type FormButtonStyle,
   type FormField,
   type FormFieldType,
   type FormItem,
   type FormLayoutNode,
 } from '@/types/api';
+import { FORM_BUTTON_POSITION_OPTIONS, FORM_BUTTON_STYLE_OPTIONS } from './form-buttons';
 
 export type DesignerRule = Record<string, any>;
 
@@ -332,8 +336,12 @@ function normalizeRuleNode(
     return { type: 'field', name: field.name };
   }
 
+  const props = (node.props ?? {}) as Record<string, unknown>;
+  if (tag === 'lcButton' || props.lcBizType === 'button') {
+    return ruleToButtonNode(node);
+  }
+
   if (GROUP_RULE_TYPES.has(type) || tag === 'lcGroup') {
-    const props = (node.props ?? {}) as Record<string, unknown>;
     const title = textOf(props.header) || textOf(node.title);
     return {
       type: 'group',
@@ -383,6 +391,45 @@ function normalizeRuleNode(
   }
 
   throw new Error(`不支持的组件类型「${type || tag || '未知'}」`);
+}
+
+/** 按钮业务组件规则 → 规范化按钮布局节点：必须已从按钮目录选择按钮，本地样式/位置白名单校验 */
+function ruleToButtonNode(rule: DesignerRule): FormButtonLayoutNode {
+  const props = (rule.props ?? {}) as Record<string, unknown>;
+  const rawId = props.buttonId;
+  const buttonId =
+    typeof rawId === 'number'
+      ? rawId
+      : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
+        ? Number(rawId.trim())
+        : NaN;
+  if (!Number.isSafeInteger(buttonId) || buttonId <= 0) {
+    throw new Error('按钮组件必须从按钮目录选择按钮');
+  }
+  const label = typeof props.label === 'string' ? props.label.trim() : '';
+  const icon = typeof props.icon === 'string' ? props.icon.trim() : '';
+  const styleValues = FORM_BUTTON_STYLE_OPTIONS.map((option) => option.value);
+  let buttonStyle: FormButtonStyle = 'default';
+  if (props.buttonStyle !== undefined && props.buttonStyle !== null && props.buttonStyle !== '') {
+    if (typeof props.buttonStyle !== 'string' || !styleValues.includes(props.buttonStyle as FormButtonStyle)) {
+      throw new Error(`不支持的按钮样式「${String(props.buttonStyle)}」`);
+    }
+    buttonStyle = props.buttonStyle as FormButtonStyle;
+  }
+  const positionValues = FORM_BUTTON_POSITION_OPTIONS.map((option) => option.value);
+  let position: FormButtonPosition = 'formInline';
+  if (props.position !== undefined && props.position !== null && props.position !== '') {
+    if (typeof props.position !== 'string' || !positionValues.includes(props.position as FormButtonPosition)) {
+      throw new Error(`不支持的按钮位置「${String(props.position)}」`);
+    }
+    position = props.position as FormButtonPosition;
+  }
+  const node: FormButtonLayoutNode = { type: 'button', buttonId, label, icon, buttonStyle, position };
+  const clickScript = typeof props.lcClickScript === 'string' ? props.lcClickScript.trim() : '';
+  if (clickScript) {
+    node.events = { click: clickScript };
+  }
+  return node;
 }
 
 function normalizeRuleNodes(
@@ -590,6 +637,21 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
           props: { label: tab.label },
           children: tab.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
         })),
+      };
+    case 'button':
+      return {
+        type: 'elButton',
+        _fc_drag_tag: 'lcButton',
+        title: node.label || '按钮',
+        props: {
+          lcBizType: 'button',
+          buttonId: node.buttonId,
+          label: node.label,
+          icon: node.icon,
+          buttonStyle: node.buttonStyle,
+          position: node.position,
+          lcClickScript: node.events?.click ?? '',
+        },
       };
     default:
       return null;
