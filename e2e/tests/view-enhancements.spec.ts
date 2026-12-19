@@ -3,7 +3,6 @@ import {
   adminSession,
   apiGetList,
   apiPost,
-  apiPut,
   cleanupTestData,
   fillControl,
   loginAsAdmin,
@@ -106,11 +105,11 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
       tableName: 'e2e_ve_agent',
       fields: AGENT_FIELDS,
     })) as { id: number };
-    const order = (await apiPost(request, token, '/api/forms', {
+    await apiPost(request, token, '/api/forms', {
       name: '增强订单',
       tableName: 'e2e_ve_order',
       fields: orderFields(customer.id),
-    })) as { id: number };
+    });
     const customButton = (await apiPost(request, token, '/api/buttons', {
       name: '批量汇总',
       code: 'e2e:veSummary',

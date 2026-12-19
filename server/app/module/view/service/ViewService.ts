@@ -852,7 +852,8 @@ export class ViewService {
     }
     const view = await this.ViewDef.findOne({ id: viewId });
     const storedButtons = view && !view.isDeleted ? this.readViewButtons(view) : null;
-    const viewButtons = storedButtons ?? (await this.loadDefaultViewButtons());
+    const isApiView = Boolean(view && viewSourceTypeOf(view) === 'api');
+    const viewButtons = storedButtons ?? (isApiView ? [] : await this.loadDefaultViewButtons());
     const allConfigs = await SysMenuButton.find();
     const viewConfigRows = allConfigs
       .filter((config) => config.ownerType === 'view' && Number(config.ownerId) === viewId)
@@ -921,7 +922,9 @@ export class ViewService {
           source: 'view',
         });
       });
-    for (const config of [...viewConfigRows, ...menuConfigRows]) {
+    for (const config of [...viewConfigRows, ...menuConfigRows].sort(
+      (a, b) => Number(a.sort) - Number(b.sort) || Number(a.id) - Number(b.id),
+    )) {
       push({
         configId: Number(config.id),
         buttonId: Number(config.buttonId),
@@ -1069,7 +1072,10 @@ export class ViewService {
       }
       const targetField = relation.targetForm.fields.find((field) => field.name === targetName);
       if (!targetField) {
-        if (derivedByRelation.get(relationName)?.has(targetName) || systemByRelation.get(relationName)?.has(targetName)) {
+        if (
+          derivedByRelation.get(relationName)?.has(targetName) ||
+          systemByRelation.get(relationName)?.has(targetName)
+        ) {
           return null;
         }
         return `关联表单「${relation.targetForm.name}」中不存在字段「${targetName}」`;
@@ -1274,7 +1280,7 @@ export class ViewService {
       apiConfig = readJsonObject<ViewApiConfig>(view.apiConfig);
     }
     const storedButtons = this.readViewButtons(view);
-    const buttons = storedButtons ?? (await this.loadDefaultViewButtons());
+    const buttons = storedButtons ?? (sourceType === 'api' ? [] : await this.loadDefaultViewButtons());
     return {
       id: Number(view.id),
       name: view.name,

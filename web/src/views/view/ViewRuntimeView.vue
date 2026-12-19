@@ -107,7 +107,8 @@ const selectionEnabled = computed(() => selectionMode.value !== 'none');
 /** 工具栏按钮：位置为 toolbar 的按钮（新增始终位于工具栏；自定义 API 数据源无表单主体，不显示标准表单动作） */
 const toolbarButtons = computed(() =>
   runtimeButtons.value.filter(
-    (button) => (button.position === 'toolbar' || button.action === 'add') && !(isApi.value && button.type === 'standard'),
+    (button) =>
+      (button.position === 'toolbar' || button.action === 'add') && !(isApi.value && button.type === 'standard'),
   ),
 );
 /** 行操作按钮：位置为 row 的按钮 */
@@ -451,15 +452,11 @@ async function batchDeleteSelected(): Promise<void> {
     return;
   }
   try {
-    await ElMessageBox.confirm(
-      `确定删除选中的 ${rows.length} 条记录吗？删除后列表将不再显示这些记录。`,
-      '批量删除',
-      {
-        type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-      },
-    );
+    await ElMessageBox.confirm(`确定删除选中的 ${rows.length} 条记录吗？删除后列表将不再显示这些记录。`, '批量删除', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    });
   } catch {
     return;
   }

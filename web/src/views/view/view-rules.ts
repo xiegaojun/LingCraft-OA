@@ -260,7 +260,10 @@ export function businessDisplayKeyOf(field: FormField): string | null {
     field.type === 'deptPicker' ||
     field.type === 'rolePicker'
   ) {
-    if (field.type === 'rolePicker' || ((field.type === 'userPicker' || field.type === 'deptPicker') && field.multiple)) {
+    if (
+      field.type === 'rolePicker' ||
+      ((field.type === 'userPicker' || field.type === 'deptPicker') && field.multiple)
+    ) {
       return `${field.name}Names`;
     }
     return `${field.name}Name`;

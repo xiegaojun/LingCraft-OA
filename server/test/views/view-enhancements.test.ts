@@ -243,9 +243,9 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
       agent_code: 'A1',
       buyer: 1,
     });
-    expect(
-      (await withAuth(app.httpRequest().delete(`/api/forms/${customerFormId}/records/${cDeleted}`))).status,
-    ).toBe(200);
+    expect((await withAuth(app.httpRequest().delete(`/api/forms/${customerFormId}/records/${cDeleted}`))).status).toBe(
+      200,
+    );
     expect((await withAuth(app.httpRequest().delete(`/api/forms/${orderFormId}/records/${o5}`))).status).toBe(200);
     return {
       customerFormId,
@@ -360,7 +360,9 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
 
       // 被关联字段筛选：contains / eq / gte 多条件 AND
       expect(
-        idsOf(await queryOk(view.id, { filters: [{ field: 'cust.customer_name', operator: 'contains', value: '客户甲' }] })),
+        idsOf(
+          await queryOk(view.id, { filters: [{ field: 'cust.customer_name', operator: 'contains', value: '客户甲' }] }),
+        ),
       ).toEqual([ids.o1]);
       expect(
         idsOf(await queryOk(view.id, { filters: [{ field: 'agt.region', operator: 'contains', value: '华东' }] })),
@@ -399,12 +401,7 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
         sourceType: 'join',
         formId: orderFormId,
         joins: explicitJoins(customerFormId, agentFormId),
-        columns: [
-          { field: 'title' },
-          { field: 'cust.ownerName' },
-          { field: 'cust.createdAt' },
-          { field: 'buyerName' },
-        ],
+        columns: [{ field: 'title' }, { field: 'cust.ownerName' }, { field: 'cust.createdAt' }, { field: 'buyerName' }],
       });
       // 被关联派生字段 ownerName：委托后台按关联表业务组件显示名筛选
       expect(
@@ -415,9 +412,10 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
         idsOf(await queryOk(view.id, { filters: [{ field: 'cust.createdAt', operator: 'notNull', value: null }] })),
       ).toEqual([ids.o2, ids.o1]);
       // 被关联系统字段 id（number 类型运算符）
-      expect(
-        idsOf(await queryOk(view.id, { filters: [{ field: 'cust.id', operator: 'gte', value: 1 }] })),
-      ).toEqual([ids.o2, ids.o1]);
+      expect(idsOf(await queryOk(view.id, { filters: [{ field: 'cust.id', operator: 'gte', value: 1 }] }))).toEqual([
+        ids.o2,
+        ids.o1,
+      ]);
 
       // 主表派生字段 buyerName / 系统字段 flowStatus 也可筛选
       expect(
@@ -427,7 +425,9 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
         idsOf(await queryOk(view.id, { filters: [{ field: 'flowStatus', operator: 'eq', value: 'none' }] })),
       ).toEqual([ids.o4, ids.o3, ids.o2, ids.o1]);
       expect(
-        idsOf(await queryOk(view.id, { filters: [{ field: 'createdAt', operator: 'gte', value: '2000-01-01 00:00:00' }] })),
+        idsOf(
+          await queryOk(view.id, { filters: [{ field: 'createdAt', operator: 'gte', value: '2000-01-01 00:00:00' }] }),
+        ),
       ).toEqual([ids.o4, ids.o3, ids.o2, ids.o1]);
     });
 
@@ -579,7 +579,12 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
           message: '列字段「cust.nope」不存在：被关联表单「客户」中不存在字段「nope」',
         },
         {
-          payload: { name: 'j', sourceType: 'single', formId: orderFormId, joins: explicitJoins(customerFormId, agentFormId) },
+          payload: {
+            name: 'j',
+            sourceType: 'single',
+            formId: orderFormId,
+            joins: explicitJoins(customerFormId, agentFormId),
+          },
           message: '仅组合多个表单数据源支持关联关系',
         },
       ];
@@ -754,11 +759,11 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
         idsOf(await queryOk(view.id, { filters: [{ field: 'flowStatus', operator: 'eq', value: 'none' }] })),
       ).toEqual([r2, r1]);
       expect(
-        idsOf(await queryOk(view.id, { filters: [{ field: 'createdAt', operator: 'gte', value: '2000-01-01 00:00:00' }] })),
+        idsOf(
+          await queryOk(view.id, { filters: [{ field: 'createdAt', operator: 'gte', value: '2000-01-01 00:00:00' }] }),
+        ),
       ).toEqual([r2, r1]);
-      expect(
-        idsOf(await queryOk(view.id, { filters: [{ field: 'id', operator: 'eq', value: r1 }] })),
-      ).toEqual([r1]);
+      expect(idsOf(await queryOk(view.id, { filters: [{ field: 'id', operator: 'eq', value: r1 }] }))).toEqual([r1]);
 
       // 非法字段 / 运算符 / 值仍 400
       const invalidCases: Array<{ filters: unknown; message: string }> = [
@@ -791,11 +796,7 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
         name: '旧组合派生列视图',
         sourceType: 'join',
         formId: orderFormId,
-        columns: [
-          { field: 'title' },
-          { field: 'customer.ownerName' },
-          { field: 'customer.createdAt' },
-        ],
+        columns: [{ field: 'title' }, { field: 'customer.ownerName' }, { field: 'customer.createdAt' }],
       });
       // 旧组合视图 joinedFields 保持仅被关联业务字段；派生/系统字段仍在白名单内
       expect(view.joinedFields.map((field) => field.name)).not.toContain('customer.ownerName');
@@ -1223,7 +1224,9 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
       expect((replaced.body.data as ViewBody).buttons).toEqual([
         { buttonId: editDef.id, label: '编辑订单', icon: 'Edit', position: 'row', visible: true, sort: 1 },
       ]);
-      const renamed = await withAuth(app.httpRequest().put(`/api/views/${configured.id}`)).send({ name: '改名按钮视图' });
+      const renamed = await withAuth(app.httpRequest().put(`/api/views/${configured.id}`)).send({
+        name: '改名按钮视图',
+      });
       expect(renamed.status).toBe(200);
       expect((renamed.body.data as ViewBody).buttons).toHaveLength(1);
       const reset = await withAuth(app.httpRequest().put(`/api/views/${configured.id}`)).send({ buttons: null });
@@ -1277,7 +1280,9 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
     });
 
     test('运行时按钮列表：视图配置（改名/图标/位置/显隐/排序）+ 菜单按钮配置旧兼容 + 标准自定义有效权限码', async () => {
-      const form = await createForm('运行时按钮表单', [{ name: 'title', label: '标题', type: 'input', required: true }]);
+      const form = await createForm('运行时按钮表单', [
+        { name: 'title', label: '标题', type: 'input', required: true },
+      ]);
       const catalog = await catalogButtons();
       const addDef = catalog.get('action:add')!;
       const editDef = catalog.get('action:edit')!;
@@ -1340,14 +1345,21 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
       expect(menuUpdate.status, JSON.stringify(menuUpdate.body)).toBe(200);
 
       const buttons = await runtimeButtons(view.id, menuId);
-      expect(buttons.map((button) => [button.label, button.type, button.action, button.position, button.code])).toEqual([
-        ['批量执行', 'custom', null, 'toolbar', 'view:batchRun'],
-        ['新建单据', 'standard', 'add', 'toolbar', `menu:${menuId}:add`],
-        ['编辑', 'standard', 'edit', 'row', `menu:${menuId}:edit`],
-        ['行处理', 'custom', null, 'row', 'view:rowRun'],
-        ['菜单按钮', 'custom', null, 'toolbar', 'view:menuOnly'],
-      ]);
-      expect(buttons[0]).toMatchObject({ icon: 'Cpu', script: 'api.refresh();', buttonId: batchRun.id, source: 'view' });
+      expect(buttons.map((button) => [button.label, button.type, button.action, button.position, button.code])).toEqual(
+        [
+          ['批量执行', 'custom', null, 'toolbar', 'view:batchRun'],
+          ['新建单据', 'standard', 'add', 'toolbar', `menu:${menuId}:add`],
+          ['编辑', 'standard', 'edit', 'row', `menu:${menuId}:edit`],
+          ['行处理', 'custom', null, 'row', 'view:rowRun'],
+          ['菜单按钮', 'custom', null, 'toolbar', 'view:menuOnly'],
+        ],
+      );
+      expect(buttons[0]).toMatchObject({
+        icon: 'Cpu',
+        script: 'api.refresh();',
+        buttonId: batchRun.id,
+        source: 'view',
+      });
       expect(buttons[1]).toMatchObject({ icon: 'Plus', buttonId: addDef.id });
       expect(buttons[4]).toMatchObject({ icon: 'Star', script: 'api.message("menu");', source: 'menu' });
       // 隐藏按钮不返回；未配置的查看按钮不出现
@@ -1362,9 +1374,7 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
         sort: 91,
         contentType: 'view',
         target: legacyView.id,
-        buttonConfigs: [
-          { buttonId: batchRun.id, label: '菜单批量', position: 'toolbar', visible: true, sort: 10 },
-        ],
+        buttonConfigs: [{ buttonId: batchRun.id, label: '菜单批量', position: 'toolbar', visible: true, sort: 10 }],
       });
       expect(menuBRes.status, JSON.stringify(menuBRes.body)).toBe(200);
       const menuBId = (menuBRes.body.data as { id: number }).id;

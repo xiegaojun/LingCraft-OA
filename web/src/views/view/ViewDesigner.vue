@@ -933,9 +933,7 @@ async function handleSave(): Promise<void> {
             >
               <el-option-group v-for="group in fieldGroups" :key="group.key" :label="group.label">
                 <el-option
-                  v-for="field in group.fields.filter(
-                    (item) => !columns.some((column) => column.field === item.name),
-                  )"
+                  v-for="field in group.fields.filter((item) => !columns.some((column) => column.field === item.name))"
                   :key="field.name"
                   :label="`${field.label}（${field.name}）`"
                   :value="field.name"
@@ -1214,18 +1212,12 @@ async function handleSave(): Promise<void> {
       <section class="designer-section" data-testid="designer-button-config">
         <h4 class="section-title">按钮配置</h4>
         <p class="section-hint">
-          从按钮目录选择按钮（工具栏 / 行操作），可本地修改显示名称、图标、显隐与排序；未配置时默认带入新增、编辑、删除、查看。
+          从按钮目录选择按钮（工具栏 /
+          行操作），可本地修改显示名称、图标、显隐与排序；未配置时默认带入新增、编辑、删除、查看。
           运行时按当前用户按钮权限显示：标准按钮执行内置动作（新增/编辑/删除/查看/批量删除），自定义按钮执行按钮脚本。
         </p>
         <p v-if="buttons.length === 0" class="section-hint" data-testid="view-button-empty-hint">未配置按钮</p>
-        <el-table
-          v-else
-          :data="buttons"
-          size="small"
-          border
-          class="button-table"
-          data-testid="designer-button-table"
-        >
+        <el-table v-else :data="buttons" size="small" border class="button-table" data-testid="designer-button-table">
           <el-table-column label="顺序" width="104" align="center">
             <template #default="{ $index }">
               <div class="order-cell">

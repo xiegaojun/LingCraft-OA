@@ -595,16 +595,7 @@ export type ViewFilterOperator =
 
 /** 视图搜索项控件类型（缺省按表单字段组件类型映射，可手动覆盖为简单控件） */
 export type ViewControlType =
-  | 'input'
-  | 'number'
-  | 'select'
-  | 'multiSelect'
-  | 'date'
-  | 'datetime'
-  | 'switch'
-  | 'user'
-  | 'dept'
-  | 'relation';
+  'input' | 'number' | 'select' | 'multiSelect' | 'date' | 'datetime' | 'switch' | 'user' | 'dept' | 'relation';
 
 /** 视图表格选择模式：无 / 单选 / 多选 */
 export type ViewSelectionMode = 'none' | 'single' | 'multi';
