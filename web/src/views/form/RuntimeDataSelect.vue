@@ -104,18 +104,9 @@ function clearSelection(): void {
     </div>
     <el-dialog v-model="visible" :title="`选择${field.label}`" width="520px" append-to-body>
       <div class="runtime-data-select-body" :data-testid="`${testid}-dialog`">
-        <el-input
-          v-model="keyword"
-          clearable
-          placeholder="输入关键字搜索"
-          :data-testid="`${testid}-search`"
-        />
+        <el-input v-model="keyword" clearable placeholder="输入关键字搜索" :data-testid="`${testid}-search`" />
         <div class="runtime-data-select-options" role="listbox">
-          <div
-            v-if="filteredOptions.length === 0"
-            class="runtime-data-select-empty"
-            :data-testid="`${testid}-empty`"
-          >
+          <div v-if="filteredOptions.length === 0" class="runtime-data-select-empty" :data-testid="`${testid}-empty`">
             无匹配选项
           </div>
           <div

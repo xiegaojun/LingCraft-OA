@@ -149,12 +149,7 @@ function handlePageChange(params: { currentPage?: number }): void {
       @checkbox-change="handleCheckboxChange"
       @checkbox-all="handleCheckboxAll"
     >
-      <vxe-column
-        v-if="config.selectable === 'multi'"
-        type="checkbox"
-        width="48"
-        :disabled="disabled"
-      />
+      <vxe-column v-if="config.selectable === 'multi'" type="checkbox" width="48" :disabled="disabled" />
       <vxe-column v-if="config.selectable === 'single'" field="__single" title="" width="48">
         <template #default="{ row }">
           <el-radio

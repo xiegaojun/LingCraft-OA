@@ -36,9 +36,7 @@ export function extractTableRows(payload: unknown): FormTableRow[] {
     }
   }
   if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (item): item is FormTableRow => Boolean(item) && typeof item === 'object' && !Array.isArray(item),
-  );
+  return raw.filter((item): item is FormTableRow => Boolean(item) && typeof item === 'object' && !Array.isArray(item));
 }
 
 /** 加载表格数据：配置了 fetchUrl 时请求接口（站内 /api/ 地址走统一客户端并自动解包），否则使用静态数据 */

@@ -1469,7 +1469,12 @@ function normalizeTableRow(
       throw new ApiError(400, `数据表格「${fieldLabel}」的单元格值必须为标量（字符串/数字/布尔/空）`);
     }
   }
-  if (tree && Object.prototype.hasOwnProperty.call(entry, 'children') && entry.children !== undefined && entry.children !== null) {
+  if (
+    tree &&
+    Object.prototype.hasOwnProperty.call(entry, 'children') &&
+    entry.children !== undefined &&
+    entry.children !== null
+  ) {
     if (!Array.isArray(entry.children)) {
       throw new ApiError(400, `数据表格「${fieldLabel}」的子行 children 必须为数组`);
     }

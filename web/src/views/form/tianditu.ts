@@ -36,7 +36,7 @@ export const TIANDITU_KEY_STORAGE = 'lingcraft_tdt_key';
 
 export function resolveTiandituKey(): string {
   const envKey = typeof import.meta.env.VITE_TIANDITU_KEY === 'string' ? import.meta.env.VITE_TIANDITU_KEY : '';
-  let stored = '';
+  let stored: string;
   try {
     stored = window.localStorage.getItem(TIANDITU_KEY_STORAGE) ?? '';
   } catch {

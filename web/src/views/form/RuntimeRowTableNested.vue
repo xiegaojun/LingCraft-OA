@@ -39,7 +39,7 @@ function removeRow(index: number): void {
 
 function setCell(row: Record<string, unknown>, name: string, value: unknown): void {
   row[name] = value;
-  emit('update:rows', [...props.rows]);
+  emit('update:rows', props.rows);
 }
 </script>
 

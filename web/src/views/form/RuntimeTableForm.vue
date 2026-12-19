@@ -40,7 +40,12 @@ const canAdd = computed(
   () => !props.disabled && (rowConfig.value.maxRows === null || props.rows.length < rowConfig.value.maxRows),
 );
 const canDelete = computed(() => !props.disabled && props.rows.length > minRows.value);
-const canCopy = computed(() => !props.disabled && (rowConfig.value.copyable || isPro.value));
+const canCopy = computed(
+  () =>
+    !props.disabled &&
+    (rowConfig.value.copyable || isPro.value) &&
+    (rowConfig.value.maxRows === null || props.rows.length < rowConfig.value.maxRows),
+);
 
 function blankRow(nested: boolean): Record<string, unknown> {
   const row: Record<string, unknown> = {};
@@ -80,7 +85,8 @@ function copyRow(index: number): void {
 
 function setCell(row: Record<string, unknown>, name: string, value: unknown): void {
   row[name] = value;
-  emit('update:rows', [...props.rows]);
+  // 保持行数组引用不变，避免 el-table 因 data 引用变化重置展开行
+  emit('update:rows', props.rows);
 }
 
 function nestedRowsOf(row: Record<string, unknown>): Array<Record<string, unknown>> {
@@ -90,7 +96,7 @@ function nestedRowsOf(row: Record<string, unknown>): Array<Record<string, unknow
 
 function setNestedRows(row: Record<string, unknown>, rows: Array<Record<string, unknown>>): void {
   row.nestedRows = rows;
-  emit('update:rows', [...props.rows]);
+  emit('update:rows', props.rows);
 }
 
 function rowHasValue(row: Record<string, unknown>): boolean {
@@ -118,9 +124,7 @@ watch(
 
 <template>
   <div v-if="isNestedCard" class="runtime-table-form runtime-table-form--cards" :data-testid="tableTestId">
-    <div v-if="rows.length === 0" class="runtime-subform-empty" :data-testid="`${tableTestId}-empty`">
-      暂未添加行
-    </div>
+    <div v-if="rows.length === 0" class="runtime-subform-empty" :data-testid="`${tableTestId}-empty`">暂未添加行</div>
     <div
       v-for="(row, rowIndex) in rows"
       :key="rowIndex"
@@ -177,18 +181,6 @@ watch(
 
   <div v-else class="runtime-table-form" :data-testid="tableTestId">
     <el-table :data="rows" border size="small" :data-testid="`${tableTestId}-table`">
-      <el-table-column v-if="isNestedExpand" type="expand" width="40">
-        <template #default="{ row, $index }">
-          <RuntimeRowTableNested
-            v-if="hasNested"
-            :columns="nestedColumns"
-            :rows="nestedRowsOf(row)"
-            :disabled="disabled"
-            :testid="`${tableTestId}-nested-${$index}`"
-            @update:rows="(list: Array<Record<string, unknown>>) => setNestedRows(row, list)"
-          />
-        </template>
-      </el-table-column>
       <el-table-column v-if="showRowNumber" type="index" label="#" width="50" />
       <el-table-column
         v-for="sub in columns"
@@ -208,7 +200,13 @@ watch(
       </el-table-column>
       <el-table-column label="操作" width="130">
         <template #default="{ $index }">
-          <el-button v-if="canCopy" size="small" link :data-testid="`${tableTestId}-copy-${$index}`" @click="copyRow($index)">
+          <el-button
+            v-if="canCopy"
+            size="small"
+            link
+            :data-testid="`${tableTestId}-copy-${$index}`"
+            @click="copyRow($index)"
+          >
             复制
           </el-button>
           <el-button
@@ -224,6 +222,17 @@ watch(
         </template>
       </el-table-column>
     </el-table>
+    <div v-if="isNestedExpand && hasNested" class="runtime-nested-list">
+      <div v-for="(row, rowIndex) in rows" :key="rowIndex" class="runtime-nested-item">
+        <RuntimeRowTableNested
+          :columns="nestedColumns"
+          :rows="nestedRowsOf(row)"
+          :disabled="disabled"
+          :testid="`${tableTestId}-nested-${rowIndex}`"
+          @update:rows="(list: Array<Record<string, unknown>>) => setNestedRows(row, list)"
+        />
+      </div>
+    </div>
     <div class="runtime-table-form-actions">
       <el-button size="small" :disabled="!canAdd" :data-testid="`${tableTestId}-add`" @click="addRow">添加行</el-button>
       <span v-if="isInfinite" class="runtime-table-form-tip">编辑最后一行将自动追加新行</span>
@@ -251,6 +260,18 @@ watch(
 .runtime-table-form-tip {
   font-size: 12px;
   color: var(--lc-text-muted);
+}
+
+.runtime-nested-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.runtime-nested-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .runtime-table-card {

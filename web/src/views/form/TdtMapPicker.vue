@@ -23,15 +23,11 @@ let mapInstance: TdtMapLike | null = null;
 
 const hasPoint = computed(
   () =>
-    Boolean(props.modelValue) &&
-    typeof props.modelValue?.lng === 'number' &&
-    typeof props.modelValue?.lat === 'number',
+    Boolean(props.modelValue) && typeof props.modelValue?.lng === 'number' && typeof props.modelValue?.lat === 'number',
 );
 
 const coordText = computed(() =>
-  hasPoint.value
-    ? `${Number(props.modelValue?.lng).toFixed(4)}, ${Number(props.modelValue?.lat).toFixed(4)}`
-    : '',
+  hasPoint.value ? `${Number(props.modelValue?.lng).toFixed(4)}, ${Number(props.modelValue?.lat).toFixed(4)}` : '',
 );
 
 function syncMarker(center: boolean): void {
@@ -82,10 +78,7 @@ onMounted(async () => {
       map.on('click', handler);
     }
     const initial = props.modelValue;
-    map.centerAndZoom?.(
-      new T.LngLat(initial?.lng ?? 116.397, initial?.lat ?? 39.909),
-      initial ? 12 : 5,
-    );
+    map.centerAndZoom?.(new T.LngLat(initial?.lng ?? 116.397, initial?.lat ?? 39.909), initial ? 12 : 5);
     syncMarker(false);
   } catch {
     loadError.value = '天地图加载失败，请检查 Key 与网络';

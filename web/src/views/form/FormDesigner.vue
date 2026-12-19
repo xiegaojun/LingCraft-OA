@@ -487,9 +487,7 @@ function applySubformConfigs(fields: FormField[]): FormField[] {
     if (!isNestedRowFieldType(field.type)) {
       return { ...field, subFields };
     }
-    const nestedFilled = (group?.nestedRows ?? []).filter(
-      (row) => row.label.trim() !== '' || row.name.trim() !== '',
-    );
+    const nestedFilled = (group?.nestedRows ?? []).filter((row) => row.label.trim() !== '' || row.name.trim() !== '');
     if (nestedFilled.length === 0) {
       throw new Error(`嵌套子表单「${field.label}」至少需要一个嵌套子列`);
     }
@@ -1608,7 +1606,8 @@ async function handleSave(): Promise<void> {
         <section class="designer-subform" data-testid="designer-subform-config">
           <div class="evolution-title">子表单 / 表格表单配置</div>
           <p class="evolution-tip">
-            拖入子表单或表格表单族组件并点击「同步组件列表」后配置列（标签/列名/类型/必填/选项；选项格式「显示:值」逗号分隔）；子表单内不可再嵌套子表单，嵌套表格表单可额外配置嵌套子表列（保存在每行 nestedRows）。
+            拖入子表单或表格表单族组件并点击「同步组件列表」后配置列（标签/列名/类型/必填/选项；选项格式「显示:值」逗号分隔）；子表单内不可再嵌套子表单，嵌套表格表单可额外配置嵌套子表列（保存在每行
+            nestedRows）。
           </p>
           <p v-if="subformGroups.length === 0" class="events-empty" data-testid="designer-subform-empty">
             暂未添加子表单组件。

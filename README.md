@@ -78,6 +78,31 @@ pnpm dev            # 并行启动后端 (http://127.0.0.1:7001) 与前端 (默�
 - 视图按钮配置：从按钮目录选择（工具栏 / 行操作），可本地改名/图标/显隐/排序，默认带入新增/编辑/删除/查看；新增「查看」行操作（只读打开表单标签页）；运行时按当前用户生效按钮权限码显示（标准按钮 `menu:<menuId>:<动作>`，自定义按钮定义 code），自定义按钮脚本复用视图 API 执行器；旧菜单按钮配置兼容。
 - 数据源筛选下拉、分页、勾选批量删除与 15 种运算符（between 双控件、isNull/notNull 无值、in/notIn 多选）在视图增强中整合生效。
 
+## Pro 复刻表单组件（#40）
+
+按「仅借鉴 schema/交互、不引入 Pro 闭源运行时」复刻高级表单、数据表格与弹层组件；新增依赖 `vxe-table`、`vxe-pc-ui`（`main.ts` 中 `app.use` 挂载）与 `china-area-data`（内置省市区静态数据包），`pnpm-lock.yaml` 已更新。后端字段类型白名单/列类型/校验与规范化见 `server/app/module/form/lib/schema.ts`，运行时组件在 `web/src/views/form/`。
+
+- **字段类型与存储映射**（复杂组件单列 JSON 或 VARCHAR，不建多列；不建列的辅助/容器走布局节点）：
+  - `mention`（elMention 提及输入，VARCHAR(255)；`options` 为 @ 提及候选可空，`props.prefix` 触发字符默认 `@`）。
+  - `segmented`（elSegmented 分段选择，VARCHAR(64)，选项类必填 `options`）。
+  - `autoId`（fcId 编号生成，VARCHAR(64)；`serialPrefix` 为编号前缀；运行时新增记录自动生成唯一编号并只读展示，编辑回显记录值）。
+  - `city`（fcCity 省市区选择，JSON；值为 1-3 个 6 位行政区划代码数组，如 `["110000","110100","110101"]`；运行时用内置 `china-area-data` 渲染省/市/区三级级联）。
+  - `tdtMap`（FcTdtMapPicker 天地图选点，JSON；值 `{ lng, lat, address? }`，lng -180~180 / lat -90~90）。**未配置天地图 Key 时显示禁用占位提示「未配置天地图 Key…」，不阻塞其它组件**；Key 通过环境变量 `VITE_TIANDITU_KEY` 或浏览器本地设置 `localStorage.setItem('lingcraft_tdt_key', '<key>')` 配置（环境变量优先），配置后点击地图选点、可清除选点。
+  - `dataTable`（Element Plus 表格）/ `vxeTable`（fcVxeDataTable，vxe-table + vxe-pc-ui 表格，支持树表）：JSON，值为选中行行键数组。自定 schema `tableConfig`：`{ columns: [{ field, label, width?(40-600), sortable? }], rows?: 静态数据行（标量单元格；树表可带 children 子行，最多 5 层/500 行）[], fetchUrl?: GET 接口地址（以 / 或 http(s):// 开头；/api/ 走统一认证客户端，响应兼容数组 / { list } / { rows } / { data }）, pageSize?: 0-200（0 不分页，默认 10）, selectable?: none|single|multi（默认 multi）, rowKey?: 行键字段（默认 id 或首列）, tree?: boolean }`；设计器右侧属性面板以 JSON 文本配置列（`tableColumns`）与静态数据（`tableRows`）。
+  - `dataSelect`（fcDataSelect 弹窗选择，选项来自 `options`：值键=value、显示键=label；单选 VARCHAR(64) / 多选 JSON 数组，`multiple` 可配；运行时点击打开弹窗，支持关键字搜索、单选/多选与已选文本回显、清除）。
+  - **表格表单族**（JSON 行数组；共享 `subFields` 列元数据，格式与子表单子字段一致；自定行配置 `rowConfig: { minRows?（0-100，默认 0）, maxRows?（1-200，空/0 不限）, showRowNumber?（默认 true）, copyable?（默认 false） }`）：
+    - `tableForm`：可编辑表格行、增删行、行号、最小行数；
+    - `tableFormPro`：额外支持最大行数与行复制；
+    - `nestedTableForm`（主表表格行 + 主表下方逐行内嵌嵌套子表）与 `nestedSubTableForm`（主表行卡片内直接内嵌嵌套子表）：每行额外携带 `nestedRows` 数组，按 `nestedSubFields`（嵌套列元数据，至少 1 列，仅一层嵌套）校验与存储；嵌套列在右侧「子表单 / 表格表单配置」面板配置；
+    - `infiniteTableForm`：无限行，编辑最后一行自动追加空白行，保存时去除末尾空白追加行；
+    - 服务端校验：数组与最多 200 行、最小行数（提交时校验，草稿跳过）、最大行数、逐列类型/选项/必填（错误信息含行号与列名），嵌套行同样校验。
+- **布局节点**（不建业务列、不入记录入参）：
+  - `steps`（stepForm 分步表单：`{ type:'steps', steps:[{ title, children }] }`，1-10 步；运行时显示步骤条、仅渲染当前步骤字段，「下一步」先经 el-form 校验当前步骤（失败不前进），最后一步「提交」走表单保存/提交，支持「上一步」）。
+  - `dialog` / `drawer`（fcDialog / fcDrawer 弹层容器：`{ type:'dialog'|'drawer', title, children }`，children 为布局节点（可含任意子表单字段），运行时按钮打开弹窗/抽屉编辑，字段值随主表单保存）。
+  - `value`（fcValue 展示值：`{ type:'value', label, target }`，只读实时展示目标字段当前值——选项显示文本、省市区名称、数组以「、」连接；`target` 可空，非空时须为已存在字段名）。
+- **设计器**：左侧新增「高级表单 / 数据/表格 / 弹层」分组；「分步表单」默认含两个步骤容器（`lcStep`，可配置步骤标题）；表格表单族与嵌套列在「子表单 / 表格表单配置」面板配置；JSON 导入导出支持全部新字段与布局节点往返，保存重开设计器可回显。
+- **差异清单（不纳入）**：`fcSlot`、`fcDynamicRender` 依赖宿主代码注入，未实现；Pro 复刻组件采用我方自定 schema（`tableConfig` / `rowConfig` / `nestedSubFields` / `nestedRows` / `steps` / `dialog` / `drawer` / `value`），不追求与 form-create Pro JSON 字段级兼容；fcValue 复刻为只读展示目标字段值（不嵌入任意宿主组件）；vxe 表格沿用 vxe 默认样式，未做双主题深度重皮肤。
+
 ## 已知限制
 
 - 文件存储为服务端本地磁盘（ADR-0007）：默认目录 `server/uploads`（`FILE_STORAGE_DIR` 可覆盖），需纳入备份；软删文件（含删除文件夹递归软删、更换/恢复默认头像废弃旧头像）仅更新元数据，不立即清理物理文件，当前无物理文件清理任务与回收站。

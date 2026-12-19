@@ -72,9 +72,7 @@ function toggleRow(row: FormTableRow): void {
     emit('update:modelValue', isSelected(row) ? [] : [key]);
     return;
   }
-  const next = isSelected(row)
-    ? selectedKeys.value.filter((item) => item !== key)
-    : [...selectedKeys.value, key];
+  const next = isSelected(row) ? selectedKeys.value.filter((item) => item !== key) : [...selectedKeys.value, key];
   emit('update:modelValue', next);
 }
 </script>

@@ -472,6 +472,12 @@ function updateTdtPoint(name: string, value: TdtPoint | null): void {
   props.fieldChangeHandler?.(name, value);
 }
 
+function dataSelectValue(name: string): string | string[] | undefined {
+  const value = props.values[name];
+  if (Array.isArray(value)) return value.map((item) => String(item));
+  return typeof value === 'string' ? value : undefined;
+}
+
 function updateDataSelect(name: string, value: string | string[] | null): void {
   const field = props.fields[name];
   if (value === null) {
@@ -559,9 +565,7 @@ function formatValueNode(node: FormLayoutNode): string {
   }
   if (field?.type === 'tdtMap' && typeof value === 'object' && !Array.isArray(value)) {
     const point = value as Record<string, unknown>;
-    return typeof point.lng === 'number' && typeof point.lat === 'number'
-      ? `${point.lng}, ${point.lat}`
-      : '-';
+    return typeof point.lng === 'number' && typeof point.lat === 'number' ? `${point.lng}, ${point.lat}` : '-';
   }
   if (Array.isArray(value)) {
     if (value.length === 0) return '-';
@@ -1027,7 +1031,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       <RuntimeDataSelect
         v-else-if="fields[node.name].type === 'dataSelect'"
         :field="fields[node.name]"
-        :model-value="values[node.name] as string | string[] | undefined"
+        :model-value="dataSelectValue(node.name)"
         :disabled="fieldIsDisabled(node.name)"
         :testid="`runtime-field-${node.name}`"
         @update:model-value="(value: string | string[] | null) => updateDataSelect(nodeFieldName(node), value)"
@@ -1070,7 +1074,6 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
           filterable
           :disabled="fieldIsDisabled(node.name)"
           :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
-          :data-testid="`runtime-city-${node.name}`"
           @change="fieldChangeHandler?.(node.name, $event)"
         />
       </div>
@@ -1425,12 +1428,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       >
         下一步
       </el-button>
-      <el-button
-        v-else-if="stepSubmitHandler"
-        type="primary"
-        data-testid="runtime-step-submit"
-        @click="submitSteps"
-      >
+      <el-button v-else-if="stepSubmitHandler" type="primary" data-testid="runtime-step-submit" @click="submitSteps">
         提交
       </el-button>
     </div>
@@ -1448,12 +1446,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       class="runtime-popup-dialog"
     >
       <div class="runtime-popup-body" data-testid="runtime-dialog-body">
-        <RuntimeLayoutNode
-          v-for="(child, index) in node.children"
-          :key="index"
-          :node="child"
-          v-bind="childProps"
-        />
+        <RuntimeLayoutNode v-for="(child, index) in node.children" :key="index" :node="child" v-bind="childProps" />
       </div>
     </el-dialog>
   </div>
@@ -1464,12 +1457,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
     </el-button>
     <el-drawer v-model="drawerVisible" :title="node.title || '抽屉'" size="480px" append-to-body>
       <div class="runtime-popup-body" data-testid="runtime-drawer-body">
-        <RuntimeLayoutNode
-          v-for="(child, index) in node.children"
-          :key="index"
-          :node="child"
-          v-bind="childProps"
-        />
+        <RuntimeLayoutNode v-for="(child, index) in node.children" :key="index" :node="child" v-bind="childProps" />
       </div>
     </el-drawer>
   </div>

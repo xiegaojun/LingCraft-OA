@@ -579,7 +579,10 @@ function parseRuleJsonProp(value: unknown, subject: string, fallback: unknown): 
 }
 
 /** 数据表格规则 props → 表格配置（列/静态数据/接口地址/每页条数/选择模式/行键/树表）；后端保存时再次校验 */
-function tableConfigFromRuleProps(props: Record<string, unknown>, label: string): NonNullable<FormField['tableConfig']> {
+function tableConfigFromRuleProps(
+  props: Record<string, unknown>,
+  label: string,
+): NonNullable<FormField['tableConfig']> {
   const rawColumns = parseRuleJsonProp(props.tableColumns, `字段「${label}」的列配置`, []);
   if (!Array.isArray(rawColumns)) {
     throw new Error(`字段「${label}」的列配置必须为数组`);
@@ -636,10 +639,7 @@ function tableConfigFromRuleProps(props: Record<string, unknown>, label: string)
 }
 
 /** 表格表单规则 props → 行配置（最小/最大行数、行号、行复制）；后端保存时再次校验 */
-function rowConfigFromRuleProps(
-  props: Record<string, unknown>,
-  label: string,
-): NonNullable<FormField['rowConfig']> {
+function rowConfigFromRuleProps(props: Record<string, unknown>, label: string): NonNullable<FormField['rowConfig']> {
   const readInteger = (value: unknown, subject: string): number | null => {
     if (value === undefined || value === null || value === '') return null;
     const parsed = typeof value === 'number' ? value : Number(value);

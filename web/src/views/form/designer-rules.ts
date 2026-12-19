@@ -716,7 +716,10 @@ const dataSelectDragRule = {
     };
   },
   props(_rule: unknown, { t }: { t: (name: string) => string }) {
-    return [designerStatic.makeOptionsRule(t, 'options'), { type: 'switch', field: 'multiple', title: '多选', value: false }];
+    return [
+      designerStatic.makeOptionsRule(t, 'options'),
+      { type: 'switch', field: 'multiple', title: '多选', value: false },
+    ];
   },
 };
 

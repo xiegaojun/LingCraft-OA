@@ -147,7 +147,13 @@ describe('Pro 复刻（二A）：高级字段与布局节点（Seam A）', () =>
       ],
     });
     const fieldOf = (name: string): FormFieldBody => form.fields.find((field) => field.name === name)!;
-    expect(fieldOf('remark')).toMatchObject({ type: 'mention', options: [{ label: '张三', value: 'zhangsan' }, { label: '李四', value: 'lisi' }] });
+    expect(fieldOf('remark')).toMatchObject({
+      type: 'mention',
+      options: [
+        { label: '张三', value: 'zhangsan' },
+        { label: '李四', value: 'lisi' },
+      ],
+    });
     expect(fieldOf('priority')).toMatchObject({
       type: 'segmented',
       required: true,
@@ -309,24 +315,17 @@ describe('Pro 复刻（二A）：高级字段与布局节点（Seam A）', () =>
       ['no-columns', { columns: [] }, '至少需要配置一列'],
       [
         'dup-columns',
-        { columns: [{ field: 'id', label: '编号' }, { field: 'id', label: '重复' }] },
+        {
+          columns: [
+            { field: 'id', label: '编号' },
+            { field: 'id', label: '重复' },
+          ],
+        },
         '重复',
       ],
-      [
-        'bad-row',
-        { columns: [{ field: 'id', label: '编号' }], rows: [{ id: { nested: true } }] },
-        '标量',
-      ],
-      [
-        'bad-fetch',
-        { columns: [{ field: 'id', label: '编号' }], fetchUrl: 'ftp://example.com/data' },
-        '接口地址',
-      ],
-      [
-        'bad-pageSize',
-        { columns: [{ field: 'id', label: '编号' }], pageSize: 999 },
-        '每页条数',
-      ],
+      ['bad-row', { columns: [{ field: 'id', label: '编号' }], rows: [{ id: { nested: true } }] }, '标量'],
+      ['bad-fetch', { columns: [{ field: 'id', label: '编号' }], fetchUrl: 'ftp://example.com/data' }, '接口地址'],
+      ['bad-pageSize', { columns: [{ field: 'id', label: '编号' }], pageSize: 999 }, '每页条数'],
     ];
     for (const [label, tableConfig, message] of invalidConfigs) {
       const res = await createForm({
@@ -446,36 +445,12 @@ describe('Pro 复刻（二A）：高级字段与布局节点（Seam A）', () =>
     expect(fetched).toMatchObject(payload);
 
     const badCases: Array<[string, Record<string, unknown>, string]> = [
-      [
-        'minRows',
-        { ...payload, tf_min: [{ name: '铅笔' }] },
-        '至少需要 2 行',
-      ],
-      [
-        'maxRows',
-        { ...payload, tf_pro: [{ name: 'a' }, { name: 'b' }, { name: 'c' }] },
-        '最多 2 行',
-      ],
-      [
-        'sub-option',
-        { ...payload, tf_min: [{ name: '铅笔', kind: 'z' }, { name: '橡皮' }] },
-        '不在可选项中',
-      ],
-      [
-        'sub-required',
-        { ...payload, tf_min: [{ name: '铅笔' }, { qty: 1 }] },
-        '必填',
-      ],
-      [
-        'nested-shape',
-        { ...payload, tf_nested: [{ title: '第一组', nestedRows: { item: 'x' } }] },
-        '嵌套子表',
-      ],
-      [
-        'nested-required',
-        { ...payload, tf_nested: [{ title: '第一组', nestedRows: [{ item: '' }] }] },
-        '嵌套子表',
-      ],
+      ['minRows', { ...payload, tf_min: [{ name: '铅笔' }] }, '至少需要 2 行'],
+      ['maxRows', { ...payload, tf_pro: [{ name: 'a' }, { name: 'b' }, { name: 'c' }] }, '最多 2 行'],
+      ['sub-option', { ...payload, tf_min: [{ name: '铅笔', kind: 'z' }, { name: '橡皮' }] }, '不在可选项中'],
+      ['sub-required', { ...payload, tf_min: [{ name: '铅笔' }, { qty: 1 }] }, '必填'],
+      ['nested-shape', { ...payload, tf_nested: [{ title: '第一组', nestedRows: { item: 'x' } }] }, '嵌套子表'],
+      ['nested-required', { ...payload, tf_nested: [{ title: '第一组', nestedRows: [{ item: '' }] }] }, '嵌套子表'],
     ];
     for (const [label, badPayload, message] of badCases) {
       const res = await createRecord(form.id, badPayload);
@@ -493,7 +468,14 @@ describe('Pro 复刻（二A）：高级字段与布局节点（Seam A）', () =>
         'nested-no-subfields',
         {
           name: 't2',
-          fields: [{ name: 'tf', label: '表格', type: 'nestedTableForm', subFields: [{ name: 'a', label: 'A', type: 'input' }] }],
+          fields: [
+            {
+              name: 'tf',
+              label: '表格',
+              type: 'nestedTableForm',
+              subFields: [{ name: 'a', label: 'A', type: 'input' }],
+            },
+          ],
         },
         '嵌套子表',
       ],
@@ -501,7 +483,15 @@ describe('Pro 复刻（二A）：高级字段与布局节点（Seam A）', () =>
         'bad-minRows',
         {
           name: 't3',
-          fields: [{ name: 'tf', label: '表格', type: 'tableForm', subFields: [{ name: 'a', label: 'A', type: 'input' }], rowConfig: { minRows: -1 } }],
+          fields: [
+            {
+              name: 'tf',
+              label: '表格',
+              type: 'tableForm',
+              subFields: [{ name: 'a', label: 'A', type: 'input' }],
+              rowConfig: { minRows: -1 },
+            },
+          ],
         },
         '最小行数',
       ],
@@ -509,7 +499,15 @@ describe('Pro 复刻（二A）：高级字段与布局节点（Seam A）', () =>
         'max-less-min',
         {
           name: 't4',
-          fields: [{ name: 'tf', label: '表格', type: 'tableFormPro', subFields: [{ name: 'a', label: 'A', type: 'input' }], rowConfig: { minRows: 3, maxRows: 2 } }],
+          fields: [
+            {
+              name: 'tf',
+              label: '表格',
+              type: 'tableFormPro',
+              subFields: [{ name: 'a', label: 'A', type: 'input' }],
+              rowConfig: { minRows: 3, maxRows: 2 },
+            },
+          ],
         },
         '不能小于最小行数',
       ],
@@ -592,17 +590,35 @@ describe('Pro 复刻（二A）：高级字段与布局节点（Seam A）', () =>
     const invalidPayloads: Array<[string, Record<string, unknown>, string]> = [
       [
         'segmented 无选项',
-        { name: 's1', fields: [{ name: 'seg', label: '分段', type: 'segmented' }], layout: [{ type: 'field', name: 'seg' }] },
+        {
+          name: 's1',
+          fields: [{ name: 'seg', label: '分段', type: 'segmented' }],
+          layout: [{ type: 'field', name: 'seg' }],
+        },
         '至少需要一个选项',
       ],
       [
         'value 引用不存在字段',
-        { name: 's2', fields: baseFields, layout: [{ type: 'field', name: 'title' }, { type: 'value', label: '展示', target: 'missing' }] },
+        {
+          name: 's2',
+          fields: baseFields,
+          layout: [
+            { type: 'field', name: 'title' },
+            { type: 'value', label: '展示', target: 'missing' },
+          ],
+        },
         '不存在的字段',
       ],
       [
         'steps 空步骤',
-        { name: 's3', fields: baseFields, layout: [{ type: 'field', name: 'title' }, { type: 'steps', steps: [] }] },
+        {
+          name: 's3',
+          fields: baseFields,
+          layout: [
+            { type: 'field', name: 'title' },
+            { type: 'steps', steps: [] },
+          ],
+        },
         '至少需要一个步骤',
       ],
       [
@@ -612,7 +628,14 @@ describe('Pro 复刻（二A）：高级字段与布局节点（Seam A）', () =>
       ],
       [
         'dialog 标题非法',
-        { name: 's5', fields: baseFields, layout: [{ type: 'field', name: 'title' }, { type: 'dialog', title: 123, children: [] }] },
+        {
+          name: 's5',
+          fields: baseFields,
+          layout: [
+            { type: 'field', name: 'title' },
+            { type: 'dialog', title: 123, children: [] },
+          ],
+        },
         '标题',
       ],
     ];
