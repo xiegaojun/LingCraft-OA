@@ -5,6 +5,7 @@ import { closeTestApp, createTestApp } from '../helpers/database.ts';
 import {
   flowFixtures,
   resetFlowFixtures,
+  twoStepWithReturnDefinition,
   type ButtonItemBody,
   type FlowDefinitionBody,
   type FlowDetailBody,
@@ -445,5 +446,307 @@ describe('出线按钮化：多出线人工分支、按钮配置与审批历史�
       buttonLabel: '同意并归档',
     });
     void u2;
+  });
+});
+
+describe('退回按钮化：多条退回线各自绑定按钮、默认驳回与旧流程兼容（Seam A）', () => {
+  interface ReturnSetup {
+    form: { id: number; name: string };
+    record: { id: number };
+    applicant: { id: number; token: string };
+    instance: FlowInstanceBody;
+    token1: string;
+    token2: string;
+    rejectButton: ButtonItemBody;
+    backButton: ButtonItemBody;
+    todoTask: (token: string) => Promise<{ taskId: number; nodeId: string } | undefined>;
+    detail: (token: string) => Promise<FlowDetailBody>;
+  }
+
+  async function setupReturnFlow(options: { toStartButton?: boolean; bindBack?: boolean } = {}): Promise<ReturnSetup> {
+    const buttons = await fx.flowButtons();
+    const rejectButton = buttons.find((button) => button.code === 'action:reject')!;
+    expect(rejectButton, '内置标准按钮 action:reject 应存在').toBeTruthy();
+    const backButton = await fx.createFlowButton('退回修改', `flow:back:${Date.now()}`, 'RefreshLeft');
+    const form = await fx.createForm();
+    const u1 = await fx.createUser('approver1');
+    const u2 = await fx.createUser('approver2');
+    await fx.grantMenus(u1.id, ['flow-center']);
+    await fx.grantMenus(u2.id, ['flow-center']);
+    const definition = twoStepWithReturnDefinition(u1.id, u2.id, { toApprove1: true, toStart: true });
+    // 退回线绑定按钮：approve_2 → approve_1 绑定自定义「退回修改」；approve_2 → start 绑定改名/改图标的「驳回」
+    for (const edge of definition.edges) {
+      if (edge.id === 'r_approve1') {
+        if (options.bindBack !== false) {
+          edge.button = { buttonId: backButton.id };
+        }
+      } else if (edge.id === 'r_start' && options.toStartButton !== false) {
+        edge.button = { buttonId: rejectButton.id, label: '驳回发起人', icon: 'RefreshLeft' };
+      }
+    }
+    await fx.createFlow({ name: '退回按钮流程', formId: form.id, definition });
+    const formMenu = await fx.createFormMenu(form.id);
+    const submitButton = await fx.defaultButton(formMenu.id, 'submit');
+    const applicant = await fx.createUserWithAccess('applicant', {
+      menuCodes: ['flow-center'],
+      menuIds: [formMenu.id],
+      buttonIds: [submitButton.id],
+    });
+    const record = await fx.createRecord(
+      form.id,
+      { reason: '年假', days: 3 },
+      { token: applicant.token, menuId: formMenu.id },
+    );
+    const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
+    expect(submitted.status, submitted.body.message).toBe(200);
+    const instance = submitted.body.data.instance as FlowInstanceBody;
+    const token1 = await fx.login('approver1');
+    const token2 = await fx.login('approver2');
+    const todoTask = async (token: string): Promise<{ taskId: number; nodeId: string } | undefined> => {
+      const res = await fx.flowCenterGet('/todo', token);
+      expect(res.status).toBe(200);
+      return res.body.data.list[0];
+    };
+    const detail = async (token: string): Promise<FlowDetailBody> => {
+      const res = await fx.flowCenterGet(`/instances/${instance.id}`, token);
+      expect(res.status).toBe(200);
+      return res.body.data as FlowDetailBody;
+    };
+    return { form, record, applicant, instance, token1, token2, rejectButton, backButton, todoTask, detail };
+  }
+
+  test('多条退回线各自绑定按钮：待办显示多个退回按钮，各自退回对应目标并记录按钮；非法/不匹配 400', async () => {
+    const s = await setupReturnFlow();
+    // 第一个审批节点无退回线：默认「驳回」按钮退回开始节点
+    const firstTask = await s.todoTask(s.token1);
+    const firstDetail = await s.detail(s.token1);
+    expect(firstDetail.rejectButtons).toEqual([
+      {
+        edgeId: null,
+        targetNodeId: 'start',
+        targetNodeName: '开始',
+        buttonId: s.rejectButton.id,
+        code: 'action:reject',
+        label: '驳回',
+        icon: 'CircleClose',
+        visible: true,
+      },
+    ]);
+    expect((await fx.approve(firstTask!.taskId, { token: s.token1 })).status).toBe(200);
+
+    const secondTask = await s.todoTask(s.token2);
+    expect(secondTask?.nodeId).toBe('approve_2');
+    const detailBefore = await s.detail(s.token2);
+    // 退回按钮按退回线定义顺序，各自指向对应目标，按钮名/图标可取目录与本地覆盖
+    expect(detailBefore.rejectButtons).toEqual([
+      {
+        edgeId: 'r_approve1',
+        targetNodeId: 'approve_1',
+        targetNodeName: '部门审批',
+        buttonId: s.backButton.id,
+        code: s.backButton.code,
+        label: '退回修改',
+        icon: 'RefreshLeft',
+        visible: true,
+      },
+      {
+        edgeId: 'r_start',
+        targetNodeId: 'start',
+        targetNodeName: '开始',
+        buttonId: s.rejectButton.id,
+        code: 'action:reject',
+        label: '驳回发起人',
+        icon: 'RefreshLeft',
+        visible: true,
+      },
+    ]);
+    // rejectTargets（旧接口）保持默认目标在前：上一审批节点、开始节点
+    expect(detailBefore.rejectTargets).toEqual([
+      { nodeId: 'approve_1', nodeName: '部门审批' },
+      { nodeId: 'start', nodeName: '开始' },
+    ]);
+
+    // 非法 edgeId（普通连线 / 不存在节点）→ 400，任务仍待处理
+    for (const badEdge of ['e2', 'nope']) {
+      const bad = await fx.reject(secondTask!.taskId, { token: s.token2, edgeId: badEdge });
+      expect(bad.status, `edge ${badEdge}`).toBe(400);
+      expect(bad.body.message).toContain('退回按钮');
+    }
+    // edgeId 与 targetNodeId 不一致 → 400
+    const mismatch = await fx.reject(secondTask!.taskId, {
+      token: s.token2,
+      edgeId: 'r_start',
+      targetNodeId: 'approve_1',
+    });
+    expect(mismatch.status).toBe(400);
+    expect((await s.todoTask(s.token2))?.taskId).toBe(secondTask!.taskId);
+
+    // 点击「退回修改」退回部门审批
+    const back = await fx.reject(secondTask!.taskId, { token: s.token2, edgeId: 'r_approve1', comment: '补充材料' });
+    expect(back.status, back.body.message).toBe(200);
+    expect(back.body.data.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
+    const detailAfter = await s.detail(s.applicant.token);
+    expect(detailAfter.history[1]).toMatchObject({
+      nodeId: 'approve_2',
+      action: 'reject',
+      comment: '补充材料',
+      targetNodeId: 'approve_1',
+      targetNodeName: '部门审批',
+      buttonId: s.backButton.id,
+      buttonCode: s.backButton.code,
+      buttonLabel: '退回修改',
+    });
+
+    // 部门审批重新同意 → 总监再次待办，点击「驳回发起人」退回开始节点 → 实例 rejected
+    const reTask = await s.todoTask(s.token1);
+    expect(reTask?.nodeId).toBe('approve_1');
+    expect((await fx.approve(reTask!.taskId, { token: s.token1 })).status).toBe(200);
+    const secondAgain = await s.todoTask(s.token2);
+    expect(secondAgain?.nodeId).toBe('approve_2');
+    const toStart = await fx.reject(secondAgain!.taskId, { token: s.token2, edgeId: 'r_start', comment: '重新填写' });
+    expect(toStart.status, toStart.body.message).toBe(200);
+    expect(toStart.body.data.instance).toMatchObject({ status: 'rejected', currentNodeId: null });
+    expect((await fx.getRecord(s.form.id, s.record.id, s.applicant.token)).flowStatus).toBe('rejected');
+    const finalDetail = await s.detail(s.applicant.token);
+    expect(finalDetail.history[3]).toMatchObject({
+      action: 'reject',
+      targetNodeId: 'start',
+      targetNodeName: '开始',
+      buttonId: s.rejectButton.id,
+      buttonCode: 'action:reject',
+      buttonLabel: '驳回发起人',
+    });
+    expect(finalDetail.rejectButtons).toEqual([]);
+    await fx.del(`/api/buttons/${s.backButton.id}`);
+  });
+
+  test('旧流程兼容：无按钮配置的退回线默认显示「驳回」按钮，按 targetNodeId 或 edgeId 驳回仍可用', async () => {
+    const s = await setupReturnFlow({ toStartButton: false, bindBack: false });
+    const firstTask = await s.todoTask(s.token1);
+    expect((await fx.approve(firstTask!.taskId, { token: s.token1 })).status).toBe(200);
+    const secondTask = await s.todoTask(s.token2);
+    const detailBefore = await s.detail(s.token2);
+    expect(detailBefore.rejectButtons).toEqual([
+      {
+        edgeId: 'r_approve1',
+        targetNodeId: 'approve_1',
+        targetNodeName: '部门审批',
+        buttonId: s.rejectButton.id,
+        code: 'action:reject',
+        label: '驳回',
+        icon: 'CircleClose',
+        visible: true,
+      },
+      {
+        edgeId: 'r_start',
+        targetNodeId: 'start',
+        targetNodeName: '开始',
+        buttonId: s.rejectButton.id,
+        code: 'action:reject',
+        label: '驳回',
+        icon: 'CircleClose',
+        visible: true,
+      },
+    ]);
+    // 旧 API：仅传 targetNodeId 退回开始节点仍生效，并记录默认「驳回」按钮
+    const rejected = await fx.reject(secondTask!.taskId, { token: s.token2, targetNodeId: 'start' });
+    expect(rejected.status, rejected.body.message).toBe(200);
+    expect(rejected.body.data.instance.status).toBe('rejected');
+    const detailAfter = await s.detail(s.applicant.token);
+    expect(detailAfter.history[1]).toMatchObject({
+      action: 'reject',
+      targetNodeId: 'start',
+      buttonCode: 'action:reject',
+      buttonLabel: '驳回',
+    });
+    await fx.del(`/api/buttons/${s.backButton.id}`);
+  });
+
+  test('无退回线节点：默认「驳回」按钮退回上一审批节点，省略按钮的驳回行为不回归', async () => {
+    const form = await fx.createForm();
+    const u1 = await fx.createUser('approver1');
+    const u2 = await fx.createUser('approver2');
+    await fx.grantMenus(u1.id, ['flow-center']);
+    await fx.grantMenus(u2.id, ['flow-center']);
+    const buttons = await fx.flowButtons();
+    const rejectButton = buttons.find((button) => button.code === 'action:reject')!;
+    const definition: FlowDefinitionBody = {
+      version: 1,
+      nodes: [
+        { id: 'start', type: 'start', name: '开始', x: 80, y: 160 },
+        {
+          id: 'approve_1',
+          type: 'approval',
+          name: '部门审批',
+          x: 280,
+          y: 160,
+          approver: { type: 'user', userIds: [u1.id] },
+        },
+        {
+          id: 'approve_2',
+          type: 'approval',
+          name: '总监审批',
+          x: 480,
+          y: 160,
+          approver: { type: 'user', userIds: [u2.id] },
+        },
+        { id: 'end', type: 'end', name: '结束', x: 680, y: 160 },
+      ],
+      edges: [
+        { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+        { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'approve_2' },
+        { id: 'e3', sourceNodeId: 'approve_2', targetNodeId: 'end' },
+      ],
+    };
+    await fx.createFlow({ name: '无退回线流程', formId: form.id, definition });
+    const formMenu = await fx.createFormMenu(form.id);
+    const submitButton = await fx.defaultButton(formMenu.id, 'submit');
+    const applicant = await fx.createUserWithAccess('applicant', {
+      menuCodes: ['flow-center'],
+      menuIds: [formMenu.id],
+      buttonIds: [submitButton.id],
+    });
+    const record = await fx.createRecord(
+      form.id,
+      { reason: '年假', days: 2 },
+      { token: applicant.token, menuId: formMenu.id },
+    );
+    const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
+    expect(submitted.status, submitted.body.message).toBe(200);
+    const instanceId = (submitted.body.data.instance as FlowInstanceBody).id;
+    const token1 = await fx.login('approver1');
+    const token2 = await fx.login('approver2');
+    const taskOf = async (token: string): Promise<number> => {
+      const res = await fx.flowCenterGet('/todo', token);
+      return res.body.data.list[0].taskId as number;
+    };
+    expect((await fx.approve(await taskOf(token1), { token: token1 })).status).toBe(200);
+    const task2 = await taskOf(token2);
+    const detailBefore = await fx.flowCenterGet(`/instances/${instanceId}`, token2);
+    expect(detailBefore.body.data.rejectButtons).toEqual([
+      {
+        edgeId: null,
+        targetNodeId: 'approve_1',
+        targetNodeName: '部门审批',
+        buttonId: rejectButton.id,
+        code: 'action:reject',
+        label: '驳回',
+        icon: 'CircleClose',
+        visible: true,
+      },
+    ]);
+    expect(detailBefore.body.data.rejectTargets).toEqual([{ nodeId: 'approve_1', nodeName: '部门审批' }]);
+    const rejected = await fx.reject(task2, { token: token2 });
+    expect(rejected.status, rejected.body.message).toBe(200);
+    expect(rejected.body.data.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
+    const detailAfter = await fx.flowCenterGet(`/instances/${instanceId}`, token2);
+    expect(detailAfter.body.data.history[1]).toMatchObject({
+      action: 'reject',
+      targetNodeId: 'approve_1',
+      targetNodeName: '部门审批',
+      buttonId: rejectButton.id,
+      buttonCode: 'action:reject',
+      buttonLabel: '驳回',
+    });
   });
 });
