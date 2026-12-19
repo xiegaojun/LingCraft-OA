@@ -13,6 +13,7 @@ export {
   type FlowTodoItem,
   type FlowDoneItem,
   type FlowCcItem,
+  type FlowDraftItem,
   type FlowHistoryItem,
   type FlowProgressItem,
   type FlowTaskItem,

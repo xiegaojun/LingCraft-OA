@@ -6,6 +6,7 @@ import type {
   FlowDesignerOptions,
   FlowDetail,
   FlowDoneItem,
+  FlowDraftItem,
   FlowInstanceItem,
   FlowItem,
   FlowPayload,
@@ -149,40 +150,71 @@ export async function submitApproval(
   return data.instance;
 }
 
-/** 流程中心「我的待办」 */
-export async function fetchTodoTasks(): Promise<FlowTodoItem[]> {
+/** 工作台页签查询参数：keyword 按当前页签过滤（记录标题 / 流程名称 / 节点名称） */
+export interface WorkbenchQuery {
+  keyword?: string;
+}
+
+function keywordParams(query: WorkbenchQuery): Record<string, string> | undefined {
+  const keyword = query.keyword?.trim();
+  return keyword ? { keyword } : undefined;
+}
+
+/** 工作台「我的待办」 */
+export async function fetchTodoTasks(query: WorkbenchQuery = {}): Promise<FlowTodoItem[]> {
   const data = await request<{ list: FlowTodoItem[] }>({
     url: '/flow-center/todo',
     method: 'GET',
+    params: keywordParams(query),
   });
   return data.list;
 }
 
-/** 流程中心「我的已办」 */
-export async function fetchDoneTasks(): Promise<FlowDoneItem[]> {
+/** 工作台「我的已办」 */
+export async function fetchDoneTasks(query: WorkbenchQuery = {}): Promise<FlowDoneItem[]> {
   const data = await request<{ list: FlowDoneItem[] }>({
     url: '/flow-center/done',
     method: 'GET',
+    params: keywordParams(query),
   });
   return data.list;
 }
 
-/** 流程中心「我发起的」 */
-export async function fetchStartedInstances(): Promise<FlowInstanceItem[]> {
+/** 工作台「我发起的」 */
+export async function fetchStartedInstances(query: WorkbenchQuery = {}): Promise<FlowInstanceItem[]> {
   const data = await request<{ list: FlowInstanceItem[] }>({
     url: '/flow-center/started',
     method: 'GET',
+    params: keywordParams(query),
   });
   return data.list;
 }
 
-/** 流程中心「抄送我的」 */
-export async function fetchCcRecords(): Promise<FlowCcItem[]> {
+/** 工作台「抄送我的」 */
+export async function fetchCcRecords(query: WorkbenchQuery = {}): Promise<FlowCcItem[]> {
   const data = await request<{ list: FlowCcItem[] }>({
     url: '/flow-center/cc',
     method: 'GET',
+    params: keywordParams(query),
   });
   return data.list;
+}
+
+/** 工作台「草稿」页签：本人创建、表单绑定流程且 flow_status=none 的记录（统一分页形状；keyword 按标题/表单名过滤） */
+export function fetchDrafts(query: ListQuery = {}): Promise<ListPage<FlowDraftItem>> {
+  return request<ListPage<FlowDraftItem>>({
+    url: '/flow-center/drafts',
+    method: 'GET',
+    params: query,
+  });
+}
+
+/** 删除本人草稿（软删） */
+export async function deleteDraft(formId: number, recordId: number): Promise<void> {
+  await request<null>({
+    url: `/flow-center/drafts/${formId}/${recordId}`,
+    method: 'DELETE',
+  });
 }
 
 /** 流程详情：业务记录（只读）+ 审批历史 + 进度 */

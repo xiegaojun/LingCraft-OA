@@ -559,6 +559,24 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     return res.body.data as FormRecordItemBody;
   }
 
+  /** 保存草稿（?draft=1：跳过必填校验，flow_status 保持 none） */
+  async function createDraft(
+    formId: number,
+    data: Record<string, unknown>,
+    options: { token?: string; menuId?: number } = {},
+  ): Promise<FormRecordItemBody> {
+    let req = withAuth(app.httpRequest().post(`/api/forms/${formId}/records?draft=1`), options.token ?? adminToken);
+    if (options.menuId !== undefined) req = req.set('X-Menu-Id', String(options.menuId));
+    const res = (await req.send(data)) as unknown as ApiResponseBody;
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.data as FormRecordItemBody;
+  }
+
+  /** 工作台草稿页签删除草稿（DELETE /api/flow-center/drafts/:formId/:recordId） */
+  async function deleteDraft(formId: number, recordId: number, token = adminToken): Promise<ApiResponseBody> {
+    return del(`/api/flow-center/drafts/${formId}/${recordId}`, token);
+  }
+
   async function updateRecord(
     formId: number,
     recordId: number,
@@ -707,6 +725,8 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     flowButtons,
     createFlowButton,
     createRecord,
+    createDraft,
+    deleteDraft,
     updateRecord,
     deleteRecord,
     getRecord,

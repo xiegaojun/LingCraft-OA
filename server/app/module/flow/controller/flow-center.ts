@@ -5,25 +5,30 @@ import {
   HTTPMethod,
   HTTPMethodEnum,
   HTTPParam,
+  HTTPQuery,
   Inject,
   type Context,
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import {
   FlowEngineService,
   type FlowCcItem,
   type FlowDetail,
   type FlowDoneItem,
+  type FlowDraftItem,
   type FlowInstanceItem,
   type FlowTodoItem,
 } from '../service/FlowEngineService.ts';
 
 /**
- * 流程中心接口（/api/flow-center）：
- * - 全部接口需「流程中心」内置菜单权限（flow-center，系统菜单级权限）；
+ * 工作台接口（/api/flow-center，内置菜单 code 仍为 flow-center）：
+ * - 全部接口需「工作台」内置菜单权限（flow-center，系统菜单级权限）；
  * - 审批任务的处理权限按任务处理人校验（不校验按钮权限码），非处理人 403；
- * - 流程详情仅发起人、任务处理人（含已处理）、抄送人与超管可查看。
+ * - 流程详情仅发起人、任务处理人（含已处理）、抄送人与超管可查看；
+ * - 「我的待办/我的已办/我发起的/抄送我的」支持 keyword（标题/流程名称/节点名称）过滤；
+ * - 「草稿」列出当前用户创建、所属表单绑定流程且 flow_status=none 的记录（统一分页形状），仅本人草稿可删除。
  */
 @HTTPController({ path: '/api/flow-center' })
 export class FlowCenterController {
@@ -37,32 +42,73 @@ export class FlowCenterController {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'flow-center');
   }
 
-  /** 我的待办 */
+  /** 我的待办（keyword 按记录标题/流程名称/节点名称过滤） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/todo' })
-  async todo(@HTTPContext() ctx: Context): Promise<ApiEnvelope<{ list: FlowTodoItem[] }>> {
+  async todo(
+    @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<{ list: FlowTodoItem[] }>> {
     await this.assertFlowCenter(ctx);
-    return success(await this.flowEngineService.listTodo(ctx.currentUser!));
+    return success(await this.flowEngineService.listTodo(ctx.currentUser!, keyword));
   }
 
-  /** 我的已办 */
+  /** 我的已办（keyword 按记录标题/流程名称/节点名称过滤） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/done' })
-  async done(@HTTPContext() ctx: Context): Promise<ApiEnvelope<{ list: FlowDoneItem[] }>> {
+  async done(
+    @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<{ list: FlowDoneItem[] }>> {
     await this.assertFlowCenter(ctx);
-    return success(await this.flowEngineService.listDone(ctx.currentUser!));
+    return success(await this.flowEngineService.listDone(ctx.currentUser!, keyword));
   }
 
-  /** 我发起的 */
+  /** 我发起的（keyword 按记录标题/流程名称/当前节点名称过滤） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/started' })
-  async started(@HTTPContext() ctx: Context): Promise<ApiEnvelope<{ list: FlowInstanceItem[] }>> {
+  async started(
+    @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<{ list: FlowInstanceItem[] }>> {
     await this.assertFlowCenter(ctx);
-    return success(await this.flowEngineService.listStarted(ctx.currentUser!));
+    return success(await this.flowEngineService.listStarted(ctx.currentUser!, keyword));
   }
 
-  /** 抄送我的：抄送给当前用户的抄送记录 */
+  /** 抄送我的：抄送给当前用户的抄送记录（keyword 按记录标题/流程名称/节点名称过滤） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/cc' })
-  async cc(@HTTPContext() ctx: Context): Promise<ApiEnvelope<{ list: FlowCcItem[] }>> {
+  async cc(
+    @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<{ list: FlowCcItem[] }>> {
     await this.assertFlowCenter(ctx);
-    return success(await this.flowEngineService.listCc(ctx.currentUser!));
+    return success(await this.flowEngineService.listCc(ctx.currentUser!, keyword));
+  }
+
+  /**
+   * 草稿页签：当前用户创建、所属表单绑定流程且 flow_status = none 的记录（统一分页形状）。
+   * `?page=&pageSize=&keyword=`：keyword 按记录标题/表单名过滤。
+   */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/drafts' })
+  async drafts(
+    @HTTPQuery({ name: 'page' }) page: string | undefined,
+    @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
+    @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<ListPage<FlowDraftItem>>> {
+    await this.assertFlowCenter(ctx);
+    return success(
+      await this.flowEngineService.listDrafts(ctx.currentUser!, parseListQuery({ page, pageSize, keyword })),
+    );
+  }
+
+  /** 删除本人草稿（软删；仅创建人本人且 flow_status = none 时可删） */
+  @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/drafts/:formId/:recordId' })
+  async deleteDraft(
+    @HTTPParam({ name: 'formId' }) formId: string,
+    @HTTPParam({ name: 'recordId' }) recordId: string,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<null>> {
+    await this.assertFlowCenter(ctx);
+    await this.flowEngineService.deleteDraft(formId, recordId, ctx.currentUser!);
+    return success(null);
   }
 
   /** 流程详情：业务记录（只读）+ 审批历史 + 进度 */

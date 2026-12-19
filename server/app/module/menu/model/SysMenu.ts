@@ -38,10 +38,18 @@ export const BUILTIN_MENUS: readonly BuiltinMenuSeed[] = [
   { code: 'view-design', name: '视图设计', icon: '📋', sort: 80 },
   { code: 'flow-design', name: '流程设计', icon: '🔀', sort: 90 },
   { code: 'dashboard-design', name: '看板设计', icon: '📊', sort: 100 },
-  { code: 'flow-center', name: '流程中心', icon: '📥', sort: 110 },
+  { code: 'flow-center', name: '工作台', icon: '📥', sort: 110 },
   { code: 'file-manage', name: '文件管理', icon: '📁', sort: 120 },
   { code: 'settings', name: '设置', icon: '⚙️', sort: 130 },
 ];
+
+/**
+ * 内置菜单旧默认名称（启动迁移用）：仅当库中名称仍等于旧默认名时更新为新默认名，
+ * 管理员自定义过的名称保持不变（不覆盖用户改名）。
+ */
+export const LEGACY_BUILTIN_MENU_NAMES: Readonly<Record<string, string>> = {
+  'flow-center': '流程中心',
+};
 
 /**
  * 菜单（GLOSSARY: 桌面上的一个应用图标，是用户打开功能的入口）。

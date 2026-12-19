@@ -15,7 +15,7 @@ const BUILTIN_MENU_NAMES = [
   '视图设计',
   '流程设计',
   '看板设计',
-  '流程中心',
+  '工作台',
   '文件管理',
   '设置',
 ];
@@ -96,9 +96,9 @@ describe('菜单：当前用户可见菜单（Seam A）', () => {
       expect(res.status).toBe(200);
       const names = (res.body.data as MenuItemBody[]).map((menu) => menu.name);
       expect(names).toEqual([
-        '流程中心',
+        '工作台',
         '应用管理',
-        ...BUILTIN_MENU_NAMES.filter((name) => name !== '流程中心' && name !== '应用管理'),
+        ...BUILTIN_MENU_NAMES.filter((name) => name !== '工作台' && name !== '应用管理'),
       ]);
     } finally {
       await executeSql("UPDATE sys_menu SET sort = 10 WHERE code = 'app-manage'");
