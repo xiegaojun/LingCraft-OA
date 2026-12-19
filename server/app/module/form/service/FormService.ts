@@ -5,6 +5,7 @@ import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
+import { SysButton } from '../../button/model/SysButton.ts';
 import {
   DEFAULT_TABLE_PREFIX,
   buildCreateTableSql,
@@ -92,7 +93,7 @@ export class FormService {
     const layout =
       payload.layout === undefined || payload.layout === null
         ? defaultLayout(fields)
-        : normalizeLayout(payload.layout, fields);
+        : normalizeLayout(payload.layout, fields, await this.loadButtonIds());
 
     // 默认表名依赖自增 id：先以临时唯一表名占位落库，拿到 id 后换成最终表名
     const placeholderTableName = `lc_new_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -169,10 +170,10 @@ export class FormService {
       changes.layout =
         payload.layout === undefined || payload.layout === null
           ? defaultLayout(fields)
-          : normalizeLayout(payload.layout, fields);
+          : normalizeLayout(payload.layout, fields, await this.loadButtonIds());
     } else if (fieldsChanged) {
       // 未显式提供布局时，既有布局必须仍完整引用全部字段（新增字段须同步调整布局）
-      normalizeLayout(this.readLayout(form), fields);
+      normalizeLayout(this.readLayout(form), fields, await this.loadButtonIds());
     }
 
     // 受控 DDL：先改物理表，成功后才更新元数据（失败时元数据保持原状）
@@ -245,6 +246,12 @@ export class FormService {
 
   private readLayout(form: FormDef): FormLayoutNode[] {
     return readJsonArray<FormLayoutNode>(form.layout as unknown);
+  }
+
+  /** 全局按钮目录中现有按钮定义 id 集合（布局按钮节点引用校验用） */
+  private async loadButtonIds(): Promise<Set<number>> {
+    const buttons = await SysButton.find();
+    return new Set(buttons.map((button) => Number(button.id)));
   }
 
   /** 不允许删除字段列：既有字段必须全部保留（只能隐藏/停用） */

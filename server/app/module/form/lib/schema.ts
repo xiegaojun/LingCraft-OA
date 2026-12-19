@@ -1,4 +1,5 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import { parseEventScripts } from '../../../lib/script.ts';
 import { requireObject } from '../../../lib/validation.ts';
 
 /** 表单字段类型白名单（组件 → 物理列类型），与 GLOSSARY / Spec「表单」一节一致 */
@@ -393,14 +394,43 @@ export interface FormField {
   serialPrefix?: string;
   /** 弹窗选择器：是否多选（userPicker/deptPicker 可配；rolePicker 固定为 true） */
   multiple?: boolean;
+  /** 组件事件脚本（事件名 → 用户脚本，如 change/click）；保存时仅做语法编译校验，不执行 */
+  events?: Record<string, string>;
 }
 
-/** 规范化后的布局节点（纯布局容器：分组 / 分栏 / 标签页 + 字段引用） */
+/** 按钮节点本地样式（映射 Element Plus 按钮类型） */
+export const FORM_BUTTON_STYLES = ['default', 'primary', 'success', 'warning', 'danger', 'info'] as const;
+export type FormButtonStyle = (typeof FORM_BUTTON_STYLES)[number];
+
+/** 按钮节点在表单内的位置：表单内联（布局节点原位）或表单底部动作区 */
+export const FORM_BUTTON_POSITIONS = ['formInline', 'formFooter'] as const;
+export type FormButtonPosition = (typeof FORM_BUTTON_POSITIONS)[number];
+
+/** 字段组件支持的事件脚本名 */
+export const FIELD_EVENT_NAMES = ['change', 'click'] as const;
+/** 按钮节点支持的事件脚本名 */
+export const BUTTON_EVENT_NAMES = ['click'] as const;
+
+/** 按钮业务组件布局节点（引用全局按钮目录，不建业务列） */
+export interface FormButtonLayoutNode {
+  type: 'button';
+  buttonId: number;
+  /** 本地显示名称覆盖（空串时使用按钮定义名称） */
+  label: string;
+  /** 本地图标覆盖（Element 图标名，空串时使用按钮定义图标） */
+  icon: string;
+  buttonStyle: FormButtonStyle;
+  position: FormButtonPosition;
+  events?: Record<string, string>;
+}
+
+/** 规范化后的布局节点（纯布局容器：分组 / 分栏 / 标签页 + 字段引用 + 按钮节点） */
 export type FormLayoutNode =
   | { type: 'field'; name: string }
   | { type: 'group'; title: string; children: FormLayoutNode[] }
   | { type: 'grid'; cols: number; cells: FormLayoutNode[][] }
-  | { type: 'tabs'; tabs: { label: string; children: FormLayoutNode[] }[] };
+  | { type: 'tabs'; tabs: { label: string; children: FormLayoutNode[] }[] }
+  | FormButtonLayoutNode;
 
 const NAME_MAX_LENGTH = 64;
 const OPTION_VALUE_MAX_LENGTH = 64;
@@ -544,6 +574,15 @@ function normalizeField(raw: unknown, position: number): FormField {
     field.serialPrefix = parseSerialPrefix(input.serialPrefix, label);
   } else if (isPickerFieldType(type)) {
     field.multiple = type === 'rolePicker' ? true : input.multiple === true;
+  }
+
+  const events = parseEventScripts(input.events, {
+    allowed: FIELD_EVENT_NAMES,
+    subject: `字段「${label}」`,
+    eventKindLabel: '字段事件',
+  });
+  if (events) {
+    field.events = events;
   }
 
   // 业务组件的值由后端校验/生成，不支持默认值（忽略入参）
@@ -853,13 +892,17 @@ export function requireRecordPayload(input: unknown): Record<string, unknown> {
 }
 
 /**
- * 规范化布局 schema：只接受四种节点（field/group/grid/tabs），忽略未知属性；
- * 要求每个字段被布局引用且只引用一次。
+ * 规范化布局 schema：接受 field/group/grid/tabs/button 节点，忽略未知属性；
+ * 要求每个字段被布局引用且只引用一次；按钮节点引用的按钮定义须存在于全局按钮目录（`buttonIds`）。
  */
-export function normalizeLayout(input: unknown, fields: FormField[]): FormLayoutNode[] {
+export function normalizeLayout(
+  input: unknown,
+  fields: FormField[],
+  buttonIds: ReadonlySet<number> = new Set(),
+): FormLayoutNode[] {
   const fieldNames = new Set(fields.map((field) => field.name));
   const referenced = new Set<string>();
-  const nodes = normalizeLayoutNodes(input, fieldNames, referenced, '布局');
+  const nodes = normalizeLayoutNodes(input, fieldNames, referenced, buttonIds, '布局');
   for (const field of fields) {
     if (!referenced.has(field.name)) {
       throw new ApiError(400, `布局缺少字段「${field.name}」`);
@@ -876,18 +919,20 @@ function normalizeLayoutNodes(
   input: unknown,
   fieldNames: ReadonlySet<string>,
   referenced: Set<string>,
+  buttonIds: ReadonlySet<number>,
   subject: string,
 ): FormLayoutNode[] {
   if (!Array.isArray(input)) {
     throw new ApiError(400, `${subject}格式错误，应为节点数组`);
   }
-  return input.map((raw) => normalizeLayoutNode(raw, fieldNames, referenced, subject));
+  return input.map((raw) => normalizeLayoutNode(raw, fieldNames, referenced, buttonIds, subject));
 }
 
 function normalizeLayoutNode(
   raw: unknown,
   fieldNames: ReadonlySet<string>,
   referenced: Set<string>,
+  buttonIds: ReadonlySet<number>,
   subject: string,
 ): FormLayoutNode {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -918,7 +963,7 @@ function normalizeLayoutNode(
           throw new ApiError(400, `分组标题不能超过 ${NAME_MAX_LENGTH} 个字符`);
         }
       }
-      const children = normalizeLayoutNodes(input.children ?? [], fieldNames, referenced, '分组');
+      const children = normalizeLayoutNodes(input.children ?? [], fieldNames, referenced, buttonIds, '分组');
       return { type: 'group', title, children };
     }
     case 'grid': {
@@ -929,7 +974,9 @@ function normalizeLayoutNode(
       if (!Array.isArray(input.cells) || input.cells.length !== cols) {
         throw new ApiError(400, `分栏单元格数量必须与列数（${cols}）一致`);
       }
-      const cells = input.cells.map((cell) => normalizeLayoutNodes(cell ?? [], fieldNames, referenced, '分栏'));
+      const cells = input.cells.map((cell) =>
+        normalizeLayoutNodes(cell ?? [], fieldNames, referenced, buttonIds, '分栏'),
+      );
       return { type: 'grid', cols, cells };
     }
     case 'tabs': {
@@ -948,14 +995,79 @@ function normalizeLayoutNode(
         if (label.length > NAME_MAX_LENGTH) {
           throw new ApiError(400, `标签页标签不能超过 ${NAME_MAX_LENGTH} 个字符`);
         }
-        const children = normalizeLayoutNodes(tab.children ?? [], fieldNames, referenced, '标签页');
+        const children = normalizeLayoutNodes(tab.children ?? [], fieldNames, referenced, buttonIds, '标签页');
         return { label, children };
       });
       return { type: 'tabs', tabs };
     }
+    case 'button':
+      return normalizeButtonLayoutNode(input, buttonIds);
     default:
       throw new ApiError(400, `不支持的布局节点类型「${String(type ?? '')}」`);
   }
+}
+
+/** 按钮布局节点规范化：引用存在的按钮定义，规范本地名称/图标/样式/位置与点击事件脚本 */
+function normalizeButtonLayoutNode(
+  input: Record<string, unknown>,
+  buttonIds: ReadonlySet<number>,
+): FormButtonLayoutNode {
+  const rawId = input.buttonId;
+  const buttonId =
+    typeof rawId === 'number' ? rawId : typeof rawId === 'string' && /^\d+$/.test(rawId.trim()) ? Number(rawId.trim()) : NaN;
+  if (!Number.isSafeInteger(buttonId) || buttonId <= 0) {
+    throw new ApiError(400, '按钮节点缺少有效的按钮 ID');
+  }
+  if (!buttonIds.has(buttonId)) {
+    throw new ApiError(400, `布局引用了不存在的按钮（ID：${buttonId}）`);
+  }
+
+  const label = normalizeButtonNodeText(input.label, '按钮名称');
+  const icon = normalizeButtonNodeText(input.icon, '按钮图标');
+
+  let buttonStyle: FormButtonStyle = 'default';
+  if (input.buttonStyle !== undefined && input.buttonStyle !== null && input.buttonStyle !== '') {
+    if (
+      typeof input.buttonStyle !== 'string' ||
+      !(FORM_BUTTON_STYLES as readonly string[]).includes(input.buttonStyle)
+    ) {
+      throw new ApiError(400, `不支持的按钮样式「${String(input.buttonStyle)}」`);
+    }
+    buttonStyle = input.buttonStyle as FormButtonStyle;
+  }
+
+  let position: FormButtonPosition = 'formInline';
+  if (input.position !== undefined && input.position !== null && input.position !== '') {
+    if (typeof input.position !== 'string' || !(FORM_BUTTON_POSITIONS as readonly string[]).includes(input.position)) {
+      throw new ApiError(400, `不支持的按钮位置「${String(input.position)}」`);
+    }
+    position = input.position as FormButtonPosition;
+  }
+
+  const node: FormButtonLayoutNode = { type: 'button', buttonId, label, icon, buttonStyle, position };
+  const events = parseEventScripts(input.events, {
+    allowed: BUTTON_EVENT_NAMES,
+    subject: '按钮节点',
+    eventKindLabel: '按钮事件',
+  });
+  if (events) {
+    node.events = events;
+  }
+  return node;
+}
+
+function normalizeButtonNodeText(value: unknown, fieldLabel: string): string {
+  if (value === undefined || value === null) {
+    return '';
+  }
+  if (typeof value !== 'string') {
+    throw new ApiError(400, `${fieldLabel}必须是字符串`);
+  }
+  const text = value.trim();
+  if (text.length > NAME_MAX_LENGTH) {
+    throw new ApiError(400, `${fieldLabel}不能超过 ${NAME_MAX_LENGTH} 个字符`);
+  }
+  return text;
 }
 
 /** 标识符反引号转义（表名/列名已通过白名单正则校验） */

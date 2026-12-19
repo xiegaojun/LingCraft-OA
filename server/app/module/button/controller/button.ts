@@ -53,6 +53,12 @@ export class ButtonController {
     return success(await this.buttonService.listButtons(query, menuId));
   }
 
+  /** 按钮目录（表单设计器选择按钮、运行时解析按钮定义用）：全部按钮定义（排除 v1 遗留默认按钮）；仅需登录 */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/catalog' })
+  async catalog(): Promise<ApiEnvelope<{ buttons: ButtonItem[] }>> {
+    return success({ buttons: await this.buttonService.listCatalogButtons() });
+  }
+
   /** 按钮管理候选项：全部菜单（无需应用管理权限） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/options' })
   async options(@HTTPContext() ctx: Context): Promise<ApiEnvelope<ButtonOptions>> {
