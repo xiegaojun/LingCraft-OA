@@ -9,7 +9,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - Spec：Issue #19；子票 #20–#39（20 张，`ready-for-agent`，原生 sub-issue + blocked-by 依赖；前沿见 #19 的 Tickets 表格）。
 - 术语：`GLOSSARY.md` 已更新（主部门、标签页、待办浮窗、工作台、按钮定义/配置、标准/自定义按钮、子表单、草稿、隐藏域、带出字段、文件/文件夹/文件管理、设置、主题）。
 - 决策：ADR-0006（双主题）、ADR-0007（文件本地磁盘+UUID 直链）、ADR-0008（子表单 JSON 列）、ADR-0009（按钮定义+配置两层）、ADR-0010（自定义按钮/事件执行用户 JS）；文档改动已提交（2535d99）。
-- 进度（已合并 16/20）：
+- 进度（已合并 17/20）：
 
 | 票 | 内容 | 合并提交 |
 |---|---|---|
@@ -29,6 +29,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #36 | 流程设计增强（出线按钮人工分支、退回按钮、数据源筛选、自动最大化） | 922941a |
 | #38 | 工作台（流程中心改名、草稿页签、页签内搜索与草稿编辑） | 23c8c66 |
 | #33 | 表单设计器复刻（一）（开源缺失字段、布局/辅助组件、组件与表单配置、公式/条件表达式、JSON 导入导出） | 8056bbb（+修复 fe02120） |
+| #35 | 视图设计增强（显式 JOIN、列字段全量含派生/系统字段、搜索控件映射、选择模式、视图按钮配置与查看行操作） | 见分支 `ticket/35-view-enhancements` |
 
 - 状态：进行中；下一前沿见 Spec #19。续做游标（本机）见 `F:\LingCraft-OA-wt\PROGRESS.md`。
 
@@ -111,7 +112,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - 内置 11 菜单：`content_type='builtin'` + 稳定 `code`；业务内容类型 `external | form | view | dashboard`。form/view 菜单保存时自动生成默认按钮：form → `menu:<id>:submit`；view → `menu:<id>:add|edit|delete`；dashboard 不生成默认按钮。
 - 权限：`perm` 模块 `PermissionService`；`/api/auth/me`（及登录）返回 `menuIds`/`menuCodes`/`buttonCodes`；系统管理 API 按菜单 code 做 403（user-manage / org-manage / role-manage / app-manage / button-manage / form-design / view-design / dashboard-design）；业务记录写接口（新增/更新/删除）必须携带请求头 `X-Menu-Id`：表单菜单入口（目标为该表单）需该菜单权限，视图菜单入口（视图数据源为该表单）还需对应按钮权限码 `menu:<menuId>:add|edit|delete`，入口不匹配/缺失 403；流程「提交审批」需 `X-Menu-Id` 对应 `menu:<menuId>:submit` 按钮权限（普通用户缺失 403）；个人中心接口仅需登录且只能操作本人（菜单图标仍由 `/api/menus/mine` 过滤）；admin 超管绕过。
 - 表单（#8/#9/#10）：`/api/forms` + `/api/forms/:id/records`；字段类型 `input|textarea|number|date|datetime|radio|checkbox|select|multiSelect|switch|userSelect|deptSelect|relation|serial`；受控 DDL（ADR-0002：可加列/改类型、不可删列、软删表单不 DROP 表）；`hidden` 隐藏/停用；运行时用自研 Element Plus 渲染器（与 form-create renderer 的等价偏差）；`serial_counter` 表生成流水号；`/api/form-options/{users,depts,records/:formId}`（其中 `/users` 同时返回扁平 `users` 与按部门分组的树形 `userTree`，用户选择器为树形选择）。
-- 视图（#11/#12）：`/api/views`（`view-design` 权限）+ `GET /api/views/:id/data`（分页 + 结构化筛选，白名单 + 参数化 SQL）；数据源 `single | join | api`；菜单 type=view + 目标校验 + 默认按钮；前端视图设计器/运行时；`GET /api/forms/:id` 对表单/视图菜单持有者放行。
+- 视图（#11/#12/#35）：`/api/views`（`view-design` 权限）+ `GET /api/views/:id/data`（分页 + 结构化筛选，白名单 + 参数化 SQL）；数据源 `single | join | api`；菜单 type=view + 目标校验 + 默认按钮；前端视图设计器/运行时；`GET /api/forms/:id` 对表单/视图菜单持有者放行。视图增强（#35）：`joins` 显式关联（`[{ alias, formId, leftField, rightField }]`，LEFT JOIN，非法 400；空数组回退旧关系字段自动 JOIN，别名寻址 `alias.field`/`relation.target`）；列与筛选白名单含业务组件派生显示字段（`<列名>Name/Names/Title`）与系统字段（id/createdAt/updatedAt/createdBy/updatedBy/flowStatus/flowInstanceId）；搜索控件 `input|number|select|multiSelect|date|datetime|switch|user|dept|relation` 按字段组件默认映射；`selectionMode: none|single|multi`（默认 multi）；视图 `buttons` 配置（默认 新增/编辑/删除/查看，位置 toolbar/row）与统一运行时按钮 `GET /api/views/:id/buttons?menuId=`（标准按钮有效码 `menu:<menuId>:<action>`，自定义按钮定义 code，兼容菜单按钮配置；admin 返回全部）；「查看」行操作经 `openFormTab(readOnly)` 只读打开表单子标签。
 - 流程（#13–#16，ADR-0004 自研审批引擎 + 自有 JSON DSL + LogicFlow 画布）：节点 `start | approval | cc | condition | end`；审批人 `user | role | deptLeader | initiatorSelect`；抄送人 `user | role`；多人审批方式 `multiMode: or（或签，默认）| and（会签）`（输入兼容旧别名 `any`/`all`/`users` 并规范化为规范值）；条件运算符集合与视图筛选一致（eq/ne/contains/gt/gte/lt/lte/between）；退回线 `type: 'return'`；提交/同意/驳回/转交/撤回使用原子条件更新（CAS）保证并发幂等；业务表系统列 `flow_status`（默认 `none`）/`flow_instance_id`；元数据表 `flow_def`/`flow_instance`/`flow_task`/`flow_approval_record`/`flow_route`/`flow_cc_record`。
 - 看板（#17）：`dashboard_def` + `/api/dashboards(/preview|/:id/data)`（`dashboard-design` 权限；看板菜单持有者可读 `GET /:id` 与 `/:id/data`），`echarts` + `grid-layout-plus`。
 - 角色/用户（#5/#6）：sys_role / sys_user_role / sys_role_menu / sys_role_button；被用户引用的角色不可删（400）；删菜单/按钮/角色/用户级联清理授权关系；`/api/menus/mine` 按菜单权限过滤。

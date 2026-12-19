@@ -593,8 +593,33 @@ export type ViewFilterOperator =
   | 'in'
   | 'notIn';
 
-/** 视图搜索项控件类型 */
-export type ViewControlType = 'input' | 'number' | 'select' | 'date' | 'datetime' | 'switch';
+/** 视图搜索项控件类型（缺省按表单字段组件类型映射，可手动覆盖为简单控件） */
+export type ViewControlType =
+  'input' | 'number' | 'select' | 'multiSelect' | 'date' | 'datetime' | 'switch' | 'user' | 'dept' | 'relation';
+
+/** 视图表格选择模式：无 / 单选 / 多选 */
+export type ViewSelectionMode = 'none' | 'single' | 'multi';
+
+/** 视图显式关联关系：主表字段 = 被关联表字段（LEFT JOIN），被关联表按别名寻址 alias.field */
+export interface ViewJoin {
+  alias: string;
+  formId: number;
+  leftField: string;
+  rightField: string;
+}
+
+/** 视图按钮位置：工具栏 / 行操作 */
+export type ViewButtonPosition = 'toolbar' | 'row';
+
+/** 视图按钮配置（引用全局按钮目录，可本地改名/图标/位置/显隐/排序；label/icon 空串取定义默认） */
+export interface ViewButtonConfig {
+  buttonId: number;
+  label: string;
+  icon: string;
+  position: ViewButtonPosition;
+  visible: boolean;
+  sort: number;
+}
 
 /** 视图列配置 */
 export interface ViewColumn {
@@ -635,9 +660,15 @@ export interface ViewItem {
   formId: number | null;
   formName: string | null;
   apiConfig: ViewApiConfig | null;
+  /** 显式关联关系配置（仅 join；空数组表示沿用旧的经关联表单字段自动 JOIN） */
+  joins: ViewJoin[];
+  /** 表格选择模式 */
+  selectionMode: ViewSelectionMode;
   columns: ViewColumn[];
   searchItems: ViewSearchItem[];
-  /** 组合视图（join）被关联表单字段元数据（合成名 relation.target），供运行时格式化/标签使用 */
+  /** 视图按钮配置（未配置时为默认按钮：新增/编辑/删除/查看） */
+  buttons: ViewButtonConfig[];
+  /** 组合视图（join）被关联表单字段元数据（旧：relation.target；显式关联：alias.field），供运行时格式化/标签使用 */
   joinedFields: FormField[];
   pageSize: number;
   createdAt: string | null;
@@ -650,8 +681,11 @@ export interface ViewPayload {
   sourceType: ViewSourceType;
   formId?: number | null;
   apiConfig?: ViewApiConfig | null;
+  joins?: ViewJoin[];
+  selectionMode?: ViewSelectionMode;
   columns: ViewColumn[];
   searchItems: ViewSearchItem[];
+  buttons?: ViewButtonConfig[];
   pageSize: number;
 }
 
@@ -668,7 +702,7 @@ export interface ViewOption {
   name: string;
 }
 
-/** 视图运行时自定义按钮（绑定到视图或其视图菜单的可见自定义按钮配置，后端已按当前用户按钮权限过滤） */
+/** 视图运行时按钮（视图配置 + 菜单按钮配置 + 兼容视图级配置，后端已按当前用户生效权限码过滤） */
 export interface ViewRuntimeButtonItem {
   configId: number;
   buttonId: number;
@@ -676,12 +710,18 @@ export interface ViewRuntimeButtonItem {
   label: string;
   /** 生效图标（本地覆盖优先，否则取按钮定义图标） */
   icon: string;
-  /** 按钮权限码（自定义按钮即按钮定义 code） */
+  /** 生效权限码（标准按钮 menu:<menuId>:<动作键>；自定义按钮为按钮定义 code） */
   code: string;
+  /** 按钮类型：standard 内置语义动作 / custom 执行用户脚本 */
+  type: ButtonType;
+  /** 标准按钮语义动作键（add/edit/delete/view/batchDelete 等）；自定义按钮为 null */
+  action: string | null;
   /** 按钮定义保存的用户脚本（可为空） */
   script: string | null;
   position: ButtonPosition;
   sort: number;
+  /** 配置来源：view 视图按钮配置/默认按钮；menu 菜单按钮配置 */
+  source: 'view' | 'menu';
 }
 
 /** 流程节点类型：开始 / 审批 / 抄送 / 条件分支 / 结束 */

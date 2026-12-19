@@ -73,6 +73,7 @@ defineProps<{
     :submit-menu-id="params?.submitMenuId"
     :window-menu-id="windowMenuId"
     :tab-id="tabId"
+    :read-only="params?.readOnly === true"
   />
   <ViewRuntimeView v-else-if="menu.contentType === 'view'" :menu="menu" />
   <DashboardRuntimeView v-else-if="menu.contentType === 'dashboard'" :menu="menu" />

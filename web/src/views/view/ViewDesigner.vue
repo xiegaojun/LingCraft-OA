@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
+import { fetchButtonCatalog } from '@/api/buttons';
 import { ApiError } from '@/api/http';
 import { createView, fetchViewOptions, updateView } from '@/api/views';
 import type {
+  ButtonItem,
   FormField,
   ViewApiConfig,
+  ViewButtonConfig,
+  ViewButtonPosition,
   ViewColumn,
   ViewColumnFormat,
   ViewControlType,
@@ -14,6 +18,7 @@ import type {
   ViewItem,
   ViewPayload,
   ViewSearchItem,
+  ViewSelectionMode,
   ViewSourceType,
 } from '@/types/api';
 import { FIELD_TYPE_LABELS } from '../form/form-schema';
@@ -24,17 +29,31 @@ import {
   DEFAULT_API_TIMEOUT_MS,
   FORMAT_LABELS,
   OPERATOR_LABELS,
+  SELECTION_MODE_LABELS,
   VIEW_API_METHODS,
+  VIEW_BUTTON_POSITIONS,
+  VIEW_BUTTON_POSITION_LABELS,
   VIEW_COLUMN_FORMATS,
   VIEW_CONTROL_TYPES,
   VIEW_FILTER_OPERATORS,
   VIEW_PAGE_SIZE_OPTIONS,
+  VIEW_SELECTION_MODES,
   VIEW_SOURCE_LABELS,
   VIEW_SOURCE_TYPES,
+  buildFieldGroups,
   defaultControlForField,
   isValuelessOperator,
   operatorsForFieldType,
+  tableFieldGroup,
+  type ViewFieldOptionGroup,
 } from './view-rules';
+
+interface JoinDraft {
+  alias: string;
+  formId: number | null;
+  leftField: string;
+  rightField: string;
+}
 
 /**
  * 视图设计器：配置数据源类型（单个表单 / 组合多个表单 / 自定义 API）、列、顶部搜索项与分页大小。
@@ -57,13 +76,18 @@ const saving = ref(false);
 const errorMessage = ref('');
 
 const formOptions = ref<ViewFormOption[]>([]);
+const buttonCatalog = ref<ButtonItem[]>([]);
 const viewName = ref('');
 const sourceType = ref<ViewSourceType>('single');
 const formId = ref<number | null>(null);
 const apiConfig = ref<ViewApiConfig>(emptyApiConfig());
 const pageSize = ref<number>(20);
+const selectionMode = ref<ViewSelectionMode>('multi');
+const joins = ref<JoinDraft[]>([]);
 const columns = ref<ViewColumn[]>([]);
 const searchItems = ref<ViewSearchItem[]>([]);
+const buttons = ref<ViewButtonConfig[]>([]);
+const buttonToAdd = ref<number | null>(null);
 const pendingColumnField = ref('');
 const apiColumnField = ref('');
 
@@ -87,40 +111,18 @@ const currentForm = computed<ViewFormOption | null>(
   () => formOptions.value.find((form) => form.id === formId.value) ?? null,
 );
 
-/** 组合视图可用的被关联表单字段（合成名 relation.target，标签「主字段 / 目标字段」） */
-const joinFields = computed<FormField[]>(() => {
-  if (sourceType.value !== 'join') {
-    return [];
-  }
-  const mainForm = currentForm.value;
-  if (!mainForm) {
-    return [];
-  }
-  const result: FormField[] = [];
-  for (const field of mainForm.fields) {
-    if (field.type !== 'relation' || field.hidden || !field.targetFormId) {
-      continue;
-    }
-    const targetForm = formOptions.value.find((item) => item.id === field.targetFormId);
-    if (!targetForm) {
-      continue;
-    }
-    for (const targetField of targetForm.fields) {
-      if (targetField.hidden) {
-        continue;
-      }
-      result.push({
-        ...targetField,
-        name: `${field.name}.${targetField.name}`,
-        label: `${field.label} / ${targetField.label}`,
-      });
-    }
-  }
-  return result;
-});
+/** 列字段 / 搜索项字段下拉分组：主表 + 显式关联别名（旧兼容：经关联表单字段自动 JOIN） */
+const fieldGroups = computed<ViewFieldOptionGroup[]>(() =>
+  buildFieldGroups({
+    sourceType: sourceType.value,
+    mainForm: currentForm.value,
+    joins: joins.value,
+    forms: formOptions.value,
+  }),
+);
 
-/** 当前数据源可配置的全部字段：主表单字段 + 组合视图的被关联表单字段 */
-const addressableFields = computed<FormField[]>(() => [...(currentForm.value?.fields ?? []), ...joinFields.value]);
+/** 当前数据源可配置的全部字段：主表 + 被关联表各分组的全量字段（业务字段/派生显示字段/系统字段） */
+const addressableFields = computed<FormField[]>(() => fieldGroups.value.flatMap((group) => group.fields));
 
 const fieldMap = computed<Record<string, FormField>>(() => {
   const map: Record<string, FormField> = {};
@@ -130,10 +132,123 @@ const fieldMap = computed<Record<string, FormField>>(() => {
   return map;
 });
 
-/** 可添加到列配置的字段：当前数据源中尚未作为列存在的字段 */
-const addableFields = computed(() =>
-  addressableFields.value.filter((field) => !columns.value.some((column) => column.field === field.name)),
-);
+function formOptionOf(id: number | null): ViewFormOption | null {
+  return formOptions.value.find((form) => form.id === id) ?? null;
+}
+
+/** 关联关系的连接列候选项：业务字段 + 系统字段（物理列；不含派生显示字段与子表单） */
+function joinKeyFields(fields: FormField[] | undefined): FormField[] {
+  if (!fields) {
+    return [];
+  }
+  const group = tableFieldGroup(fields);
+  return [...group.base, ...group.system];
+}
+
+function leftJoinKeyFields(): FormField[] {
+  return joinKeyFields(currentForm.value?.fields);
+}
+
+function rightJoinKeyFields(join: JoinDraft): FormField[] {
+  return joinKeyFields(formOptionOf(join.formId)?.fields);
+}
+
+function addJoin(): void {
+  const used = new Set(joins.value.map((item) => item.alias));
+  let index = joins.value.length + 1;
+  while (used.has(`join${index}`)) {
+    index += 1;
+  }
+  joins.value.push({ alias: `join${index}`, formId: null, leftField: '', rightField: '' });
+}
+
+function removeJoin(index: number): void {
+  joins.value.splice(index, 1);
+}
+
+function handleJoinFormChange(join: JoinDraft): void {
+  join.rightField = '';
+}
+
+const availableButtons = computed<ButtonItem[]>(() => {
+  const used = new Set(buttons.value.map((config) => config.buttonId));
+  return buttonCatalog.value.filter((button) => !used.has(button.id));
+});
+
+function buttonDefinitionOf(buttonId: number): ButtonItem | undefined {
+  return buttonCatalog.value.find((button) => button.id === buttonId);
+}
+
+function buttonConfigLabelOf(config: ViewButtonConfig): string {
+  return config.label || buttonDefinitionOf(config.buttonId)?.name || `按钮 #${config.buttonId}`;
+}
+
+function initButtons(catalog: ButtonItem[]): void {
+  if (props.view) {
+    buttons.value = [...props.view.buttons].sort((a, b) => a.sort - b.sort).map((config) => ({ ...config }));
+    return;
+  }
+  const defaults: ViewButtonConfig[] = [];
+  let sort = 10;
+  for (const code of ['action:add', 'action:edit', 'action:delete', 'action:view']) {
+    const def = catalog.find((button) => button.code === code);
+    if (!def) {
+      continue;
+    }
+    defaults.push({
+      buttonId: def.id,
+      label: '',
+      icon: '',
+      position: def.position === 'row' ? 'row' : 'toolbar',
+      visible: true,
+      sort,
+    });
+    sort += 10;
+  }
+  buttons.value = defaults;
+}
+
+function addButtonConfig(buttonId: number | null): void {
+  buttonToAdd.value = null;
+  if (buttonId === null || buttons.value.some((config) => config.buttonId === buttonId)) {
+    return;
+  }
+  const def = buttonDefinitionOf(buttonId);
+  buttons.value.push({
+    buttonId,
+    label: '',
+    icon: '',
+    position: def?.position === 'row' ? 'row' : 'toolbar',
+    visible: true,
+    sort: (buttons.value.length + 1) * 10,
+  });
+}
+
+function removeButtonConfig(index: number): void {
+  buttons.value.splice(index, 1);
+}
+
+function moveButtonConfig(index: number, delta: number): void {
+  const target = index + delta;
+  if (target < 0 || target >= buttons.value.length) {
+    return;
+  }
+  const list = [...buttons.value];
+  const [moved] = list.splice(index, 1);
+  list.splice(target, 0, moved);
+  buttons.value = list;
+}
+
+function buildButtonsPayload(): ViewButtonConfig[] {
+  return buttons.value.map((config, index) => ({
+    buttonId: config.buttonId,
+    label: config.label.trim(),
+    icon: config.icon.trim(),
+    position: config.position,
+    visible: config.visible,
+    sort: (index + 1) * 10,
+  }));
+}
 
 function fieldOf(name: string): FormField | undefined {
   return fieldMap.value[name];
@@ -174,12 +289,16 @@ async function load(): Promise<void> {
   loading.value = true;
   loadError.value = '';
   try {
-    formOptions.value = await fetchViewOptions();
+    const [options, catalog] = await Promise.all([fetchViewOptions(), fetchButtonCatalog()]);
+    formOptions.value = options;
+    buttonCatalog.value = catalog;
     if (props.view) {
       viewName.value = props.view.name;
       sourceType.value = props.view.sourceType ?? 'single';
       formId.value = props.view.formId;
       pageSize.value = props.view.pageSize;
+      selectionMode.value = props.view.selectionMode ?? 'multi';
+      joins.value = (props.view.joins ?? []).map((join) => ({ ...join }));
       columns.value = [...props.view.columns].sort((a, b) => a.order - b.order).map((column) => ({ ...column }));
       searchItems.value = props.view.searchItems.map((item) => ({ ...item }));
       apiConfig.value = props.view.apiConfig
@@ -195,9 +314,12 @@ async function load(): Promise<void> {
       formId.value = null;
       apiConfig.value = emptyApiConfig();
       pageSize.value = 20;
+      selectionMode.value = 'multi';
+      joins.value = [];
       columns.value = [];
       searchItems.value = [];
     }
+    initButtons(catalog);
   } catch (error) {
     loadError.value = error instanceof ApiError ? error.message : '视图配置加载失败，请稍后重试';
   } finally {
@@ -209,11 +331,12 @@ onMounted(() => {
   void load();
 });
 
-/** 切换数据源类型：重置列与搜索项（组合视图沿用已选主表单，自定义 API 清空表单） */
+/** 切换数据源类型：重置列与搜索项与关联关系（组合视图沿用已选主表单，自定义 API 清空表单） */
 function handleSourceTypeChange(): void {
   errorMessage.value = '';
   pendingColumnField.value = '';
   apiColumnField.value = '';
+  joins.value = [];
   if (sourceType.value === 'api') {
     formId.value = null;
     columns.value = [];
@@ -224,10 +347,11 @@ function handleSourceTypeChange(): void {
   searchItems.value = [];
 }
 
-/** 切换数据源表单：按新表单字段重置列与搜索项 */
+/** 切换数据源表单：按新表单字段重置列、搜索项与关联关系 */
 function handleFormChange(): void {
   columns.value = defaultColumnsFor(currentForm.value?.fields ?? []);
   searchItems.value = [];
+  joins.value = [];
   pendingColumnField.value = '';
   errorMessage.value = '';
 }
@@ -326,16 +450,14 @@ function removeSearchItem(index: number): void {
   searchItems.value.splice(index, 1);
 }
 
-/** 搜索项字段变化：运算符不在新字段类型白名单时回退为第一个可用运算符，控件回退为默认控件 */
+/** 搜索项字段变化：运算符不在新字段类型白名单时回退为第一个可用运算符，控件回退为新字段的默认组件控件 */
 function handleSearchFieldChange(item: ViewSearchItem): void {
   const field = fieldOf(item.field);
   const allowed = operatorsForFieldType(field?.type);
   if (!allowed.includes(item.operator)) {
     item.operator = allowed[0];
   }
-  if (!VIEW_CONTROL_TYPES.includes(item.control)) {
-    item.control = defaultControlForField(field);
-  }
+  item.control = defaultControlForField(field);
 }
 
 function buildColumnsPayload(): ViewColumn[] {
@@ -367,11 +489,13 @@ function buildApiConfigPayload(): ViewApiConfig {
 
 function buildPayload(): ViewPayload {
   const name = viewName.value.trim();
+  const buttonPayload = buildButtonsPayload();
   if (isApi.value) {
     return {
       name,
       sourceType: 'api',
       apiConfig: buildApiConfigPayload(),
+      selectionMode: selectionMode.value,
       columns: buildColumnsPayload(),
       searchItems: searchItems.value.map((item) => {
         const field = item.field.trim();
@@ -383,6 +507,7 @@ function buildPayload(): ViewPayload {
           param: item.param?.trim() || field,
         };
       }),
+      buttons: buttonPayload,
       pageSize: pageSize.value,
     };
   }
@@ -390,12 +515,23 @@ function buildPayload(): ViewPayload {
     name,
     sourceType: sourceType.value,
     formId: formId.value as number,
+    joins:
+      sourceType.value === 'join'
+        ? joins.value.map((join) => ({
+            alias: join.alias.trim(),
+            formId: join.formId as number,
+            leftField: join.leftField,
+            rightField: join.rightField,
+          }))
+        : [],
+    selectionMode: selectionMode.value,
     columns: buildColumnsPayload(),
     searchItems: searchItems.value.map((item) => ({
       field: item.field.trim(),
       operator: item.operator,
       control: item.control,
     })),
+    buttons: buttonPayload,
     pageSize: pageSize.value,
   };
 }
@@ -514,11 +650,90 @@ async function handleSave(): Promise<void> {
               <el-option v-for="size in VIEW_PAGE_SIZE_OPTIONS" :key="size" :label="`${size} 条/页`" :value="size" />
             </el-select>
           </el-form-item>
+          <el-form-item label="选择模式">
+            <el-select v-model="selectionMode" data-testid="view-designer-selection-mode">
+              <el-option
+                v-for="mode in VIEW_SELECTION_MODES"
+                :key="mode"
+                :label="SELECTION_MODE_LABELS[mode]"
+                :value="mode"
+              />
+            </el-select>
+          </el-form-item>
         </el-form>
         <p v-if="sourceType === 'join'" class="section-hint" data-testid="join-hint">
-          组合多个表单：以主表单为数据主体，主表单的关联表单字段会自动 LEFT JOIN
-          被关联表单；被关联表单字段只读，可在下方列配置与搜索项中添加。
+          组合多个表单：可配置显式关联关系（主表字段 = 被关联表字段，LEFT JOIN，可多条），被关联表按别名寻址（如
+          cust.customer_name）；未配置关联关系时沿用主表单关联表单字段自动 JOIN。
         </p>
+      </section>
+
+      <section v-if="sourceType === 'join'" class="designer-section" data-testid="designer-join-config">
+        <h4 class="section-title">关联关系</h4>
+        <p v-if="!currentForm" class="section-hint">请先选择主表单，选择后可配置关联关系。</p>
+        <template v-else>
+          <p v-if="joins.length === 0" class="section-hint" data-testid="join-empty-hint">
+            未配置显式关联：沿用主表单关联表单字段自动 LEFT JOIN 被关联表单（relation.target 寻址）。
+          </p>
+          <div v-for="(join, index) in joins" :key="index" class="join-row" data-testid="join-row">
+            <el-input
+              v-model="join.alias"
+              size="small"
+              placeholder="别名，如 cust"
+              maxlength="32"
+              class="join-alias-input"
+              data-testid="join-alias"
+            />
+            <el-select
+              v-model="join.formId"
+              size="small"
+              placeholder="被关联表单"
+              filterable
+              class="join-form-select"
+              data-testid="join-form"
+              @change="handleJoinFormChange(join)"
+            >
+              <el-option v-for="item in formOptions" :key="item.id" :label="item.name" :value="item.id" />
+            </el-select>
+            <el-select
+              v-model="join.leftField"
+              size="small"
+              placeholder="主表字段"
+              filterable
+              class="join-field-select"
+              data-testid="join-left-field"
+            >
+              <el-option
+                v-for="field in leftJoinKeyFields()"
+                :key="field.name"
+                :label="`${field.label}（${field.name}）`"
+                :value="field.name"
+              />
+            </el-select>
+            <span class="join-eq">=</span>
+            <el-select
+              v-model="join.rightField"
+              size="small"
+              :placeholder="join.formId ? '被关联表字段' : '请先选择被关联表单'"
+              :disabled="!join.formId"
+              filterable
+              class="join-field-select"
+              data-testid="join-right-field"
+            >
+              <el-option
+                v-for="field in rightJoinKeyFields(join)"
+                :key="field.name"
+                :label="`${field.label}（${field.name}）`"
+                :value="field.name"
+              />
+            </el-select>
+            <el-button size="small" link type="danger" data-testid="join-remove-btn" @click="removeJoin(index)">
+              移除
+            </el-button>
+          </div>
+          <div class="add-row">
+            <el-button size="small" data-testid="join-add-btn" @click="addJoin">添加关联关系</el-button>
+          </div>
+        </template>
       </section>
 
       <section v-if="isApi" class="designer-section" data-testid="designer-api-config">
@@ -712,15 +927,18 @@ async function handleSave(): Promise<void> {
               v-model="pendingColumnField"
               size="small"
               placeholder="选择要添加的字段"
+              filterable
               class="add-field-select"
               data-testid="column-add-field"
             >
-              <el-option
-                v-for="field in addableFields"
-                :key="field.name"
-                :label="`${field.label}（${field.name}）`"
-                :value="field.name"
-              />
+              <el-option-group v-for="group in fieldGroups" :key="group.key" :label="group.label">
+                <el-option
+                  v-for="field in group.fields.filter((item) => !columns.some((column) => column.field === item.name))"
+                  :key="field.name"
+                  :label="`${field.label}（${field.name}）`"
+                  :value="field.name"
+                />
+              </el-option-group>
             </el-select>
             <el-button size="small" :disabled="!pendingColumnField" data-testid="column-add-btn" @click="addColumn">
               添加列
@@ -858,15 +1076,18 @@ async function handleSave(): Promise<void> {
                 <el-select
                   v-model="row.field"
                   size="small"
+                  filterable
                   data-testid="search-item-field"
                   @change="handleSearchFieldChange(row)"
                 >
-                  <el-option
-                    v-for="field in addressableFields"
-                    :key="field.name"
-                    :label="field.label"
-                    :value="field.name"
-                  />
+                  <el-option-group v-for="group in fieldGroups" :key="group.key" :label="group.label">
+                    <el-option
+                      v-for="field in group.fields"
+                      :key="field.name"
+                      :label="`${field.label}（${field.name}）`"
+                      :value="field.name"
+                    />
+                  </el-option-group>
                 </el-select>
               </template>
             </el-table-column>
@@ -985,6 +1206,137 @@ async function handleSave(): Promise<void> {
         </el-table>
         <div class="add-row">
           <el-button size="small" data-testid="search-item-add-btn" @click="addSearchItem">添加搜索项</el-button>
+        </div>
+      </section>
+
+      <section class="designer-section" data-testid="designer-button-config">
+        <h4 class="section-title">按钮配置</h4>
+        <p class="section-hint">
+          从按钮目录选择按钮（工具栏 /
+          行操作），可本地修改显示名称、图标、显隐与排序；未配置时默认带入新增、编辑、删除、查看。
+          运行时按当前用户按钮权限显示：标准按钮执行内置动作（新增/编辑/删除/查看/批量删除），自定义按钮执行按钮脚本。
+        </p>
+        <p v-if="buttons.length === 0" class="section-hint" data-testid="view-button-empty-hint">未配置按钮</p>
+        <el-table v-else :data="buttons" size="small" border class="button-table" data-testid="designer-button-table">
+          <el-table-column label="顺序" width="104" align="center">
+            <template #default="{ $index }">
+              <div class="order-cell">
+                <el-button
+                  size="small"
+                  link
+                  :disabled="$index === 0"
+                  data-testid="view-button-move-up"
+                  @click="moveButtonConfig($index, -1)"
+                >
+                  ↑
+                </el-button>
+                <el-button
+                  size="small"
+                  link
+                  :disabled="$index === buttons.length - 1"
+                  data-testid="view-button-move-down"
+                  @click="moveButtonConfig($index, 1)"
+                >
+                  ↓
+                </el-button>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="按钮" min-width="150">
+            <template #default="{ row }">
+              <div class="field-cell">
+                <span>{{ buttonConfigLabelOf(row) }}</span>
+                <el-tag size="small" type="info" class="field-type-tag">
+                  {{ buttonDefinitionOf(row.buttonId)?.code ?? row.buttonId }}
+                </el-tag>
+                <el-tag
+                  v-if="buttonDefinitionOf(row.buttonId)?.type === 'custom'"
+                  size="small"
+                  type="warning"
+                  class="field-type-tag"
+                >
+                  自定义
+                </el-tag>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="显示名称" width="150">
+            <template #default="{ row }">
+              <el-input
+                v-model="row.label"
+                size="small"
+                :placeholder="buttonDefinitionOf(row.buttonId)?.name ?? '默认名称'"
+                maxlength="64"
+                data-testid="view-button-label"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column label="图标" width="120">
+            <template #default="{ row }">
+              <el-input
+                v-model="row.icon"
+                size="small"
+                :placeholder="buttonDefinitionOf(row.buttonId)?.icon ?? '默认图标'"
+                maxlength="64"
+                data-testid="view-button-icon"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column label="位置" width="120">
+            <template #default="{ row }">
+              <el-select v-model="row.position" size="small" data-testid="view-button-position">
+                <el-option
+                  v-for="position in VIEW_BUTTON_POSITIONS"
+                  :key="position"
+                  :label="VIEW_BUTTON_POSITION_LABELS[position as ViewButtonPosition]"
+                  :value="position"
+                />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="显示" width="70" align="center">
+            <template #default="{ row }">
+              <el-switch v-model="row.visible" size="small" data-testid="view-button-visible" />
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="70" align="center">
+            <template #default="{ $index }">
+              <el-button
+                size="small"
+                link
+                type="danger"
+                data-testid="view-button-remove-btn"
+                @click="removeButtonConfig($index)"
+              >
+                移除
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="add-row">
+          <el-select
+            v-model="buttonToAdd"
+            size="small"
+            placeholder="从按钮目录选择要添加的按钮"
+            filterable
+            class="add-field-select"
+            data-testid="view-button-add-select"
+          >
+            <el-option
+              v-for="item in availableButtons"
+              :key="item.id"
+              :label="`${item.name}（${item.code}）`"
+              :value="item.id"
+            />
+          </el-select>
+          <el-button
+            size="small"
+            :disabled="buttonToAdd === null"
+            data-testid="view-button-add-btn"
+            @click="addButtonConfig(buttonToAdd)"
+          >
+            添加按钮
+          </el-button>
         </div>
       </section>
     </template>
@@ -1125,5 +1477,34 @@ async function handleSave(): Promise<void> {
 
 .add-field-select {
   width: 240px;
+}
+
+.join-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.join-alias-input {
+  width: 110px;
+}
+
+.join-form-select {
+  width: 130px;
+}
+
+.join-field-select {
+  width: 170px;
+}
+
+.join-eq {
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}
+
+.button-table {
+  margin-top: 6px;
 }
 </style>

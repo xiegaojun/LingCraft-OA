@@ -1,6 +1,14 @@
 import { Attribute, Model } from '@eggjs/orm-decorator';
 import { Bone, DataTypes } from 'leoric';
-import type { ViewApiConfig, ViewColumn, ViewSearchItem, ViewSourceType } from '../lib/view-schema.ts';
+import type {
+  ViewApiConfig,
+  ViewButtonConfig,
+  ViewColumn,
+  ViewJoin,
+  ViewSearchItem,
+  ViewSelectionMode,
+  ViewSourceType,
+} from '../lib/view-schema.ts';
 
 /**
  * 视图定义（GLOSSARY: 视图是面向列表页的查询定义：列配置、顶部搜索项与数据源）。
@@ -34,9 +42,21 @@ export class ViewDef extends Bone {
   @Attribute(DataTypes.JSON, { allowNull: false })
   declare columns: ViewColumn[];
 
+  /** 显式关联关系（仅 sourceType = join；null/空数组表示沿用旧的经关联表单字段自动 JOIN） */
+  @Attribute(DataTypes.JSON, { allowNull: true })
+  declare joins: ViewJoin[] | null;
+
+  /** 表格选择模式：none / single / multi（缺省 multi） */
+  @Attribute(DataTypes.STRING(16), { allowNull: false })
+  declare selectionMode: ViewSelectionMode;
+
   /** 顶部搜索项（JSON 数组） */
   @Attribute(DataTypes.JSON, { allowNull: false })
   declare searchItems: ViewSearchItem[];
+
+  /** 视图按钮配置（JSON 数组；null 表示使用默认按钮：新增/编辑/删除/查看） */
+  @Attribute(DataTypes.JSON, { allowNull: true })
+  declare buttons: ViewButtonConfig[] | null;
 
   /** 分页大小（10 / 20 / 50 / 100，默认 20） */
   @Attribute(DataTypes.INTEGER, { allowNull: false })

@@ -45,6 +45,8 @@ interface RuntimeButtonBody {
   label: string;
   icon: string;
   code: string;
+  type: string;
+  action: string | null;
   script: string | null;
   position: string;
   sort: number;
@@ -372,8 +374,20 @@ describe('表单按钮布局节点与组件事件脚本（Seam A）', () => {
     const adminRes = await withAuth(app.httpRequest().get(`/api/views/${viewId}/buttons?menuId=${menuId}`));
     expect(adminRes.status).toBe(200);
     const adminButtons = (adminRes.body.data as { buttons: RuntimeButtonBody[] }).buttons;
-    expect(adminButtons.map((button) => button.code)).toEqual(['order:print', 'order:viewAction']);
-    expect(adminButtons[0]).toMatchObject({
+    // 视图默认按钮（新增/编辑/删除/查看）随统一运行时按钮列表返回；自定义按钮按排序值升序
+    expect(adminButtons.filter((button) => button.type === 'standard').map((button) => button.action)).toEqual([
+      'add',
+      'edit',
+      'delete',
+      'view',
+      'save',
+    ]);
+    expect(adminButtons.filter((button) => button.type === 'custom').map((button) => button.code)).toEqual([
+      'order:print',
+      'order:viewAction',
+    ]);
+    const printButtonItem = adminButtons.find((button) => button.code === 'order:print')!;
+    expect(printButtonItem).toMatchObject({
       configId: printConfig.id,
       buttonId: printButton.id,
       label: '打印单据',
@@ -383,7 +397,8 @@ describe('表单按钮布局节点与组件事件脚本（Seam A）', () => {
       position: 'toolbar',
       sort: 5,
     });
-    expect(adminButtons[1]).toMatchObject({
+    const viewOwnedItem = adminButtons.find((button) => button.code === 'order:viewAction')!;
+    expect(viewOwnedItem).toMatchObject({
       buttonId: viewOwned.id,
       label: '视图动作',
       code: 'order:viewAction',
@@ -440,8 +455,10 @@ describe('表单按钮布局节点与组件事件脚本（Seam A）', () => {
 
     const viewOnlyRes = await withAuth(app.httpRequest().get(`/api/views/${viewId}/buttons`));
     expect(viewOnlyRes.status).toBe(200);
-    expect((viewOnlyRes.body.data as { buttons: RuntimeButtonBody[] }).buttons.map((button) => button.code)).toEqual([
-      'order:viewAction',
-    ]);
+    expect(
+      (viewOnlyRes.body.data as { buttons: RuntimeButtonBody[] }).buttons
+        .filter((button) => button.type === 'custom')
+        .map((button) => button.code),
+    ).toEqual(['order:viewAction']);
   });
 });
