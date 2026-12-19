@@ -126,6 +126,40 @@ pnpm dev            # 并行启动后端 (http://127.0.0.1:7001) 与前端 (默�
   - `web/src/utils/mermaid-adapter.ts`：`renderMermaidSvg(source, { theme, appDark, config })`（动态加载 + strict 安全配置 + 错误摘要）；`web/src/components/charts/MermaidChart.vue` 为通用 Mermaid 渲染组件（源码/配置/主题/应用主题变化时自动重绘，非法源码错误态）。
 - **设计器与运行时**：调色板新增「图表」「Mermaid 图表」分组；右侧属性面板配置「图表标题 / 图表数据 JSON / 高度 / 显示图例 / 显示标签（折线/面积另配平滑曲线，饼图另配环形图）」与 Mermaid「图表标题 / 源码 / 配置 JSON / 主题」；JSON 导入导出支持 `chart` / `mermaid` 布局节点往返；运行时渲染为卡片（标题 + 图表）。
 
+## 展示/辅助/布局/模板组件（#42）
+
+按「Pro 复刻二C」新增展示/辅助组件、布局容器与模板（设计器可拖入、配置、保存重开、运行时渲染）。展示/辅助组件为**展示类布局节点**（不建业务列、不入记录入参）；布局容器为可嵌套子节点的布局节点（容器内字段仍按字段元数据建列/校验/保存）。后端校验见 `server/app/module/form/lib/display.ts` 及 `schema.ts` 的 `flex` / `flex2` / `cell` / `inlineForm` 容器；设计器规范化见 `web/src/views/form/display-config.ts` / `form-schema.ts`，运行时渲染见 `web/src/views/form/RuntimeDisplayNode.vue`（及 `RuntimeMarkdownNode.vue` / `RuntimeBarcodeNode.vue` / `RuntimeQrcodeNode.vue`）与 `RuntimeLayoutNode.vue`。新增依赖 `marked`、`dompurify`、`qrcode`、`jsbarcode`（`pnpm-lock.yaml` 已更新）。
+
+- **展示/辅助组件（设计器「展示组件」分组）**：`elImage` 图片沿用既有 `image` 节点（辅助组件「图片」，`src` / `alt` / `width`）。
+  - `statistic`（elStatistic 统计数值）：`{ type:'statistic', title, value(数字，绝对值≤1e15), precision(0-6 默认 0), prefix, suffix }`；运行时 `el-statistic`（千分位与小数位格式化）。
+  - `link`（elLink 链接）：`{ type:'link', content, href, linkType(default|primary|success|warning|danger|info), underline(默认 true) }`；`href` 仅允许 `http(s)://` 或站内绝对路径（`/` 开头且非 `//`），外部地址运行时 `target="_blank"` + `rel="noopener noreferrer"`。
+  - `tooltip`（elTooltip 文字提示）：`{ type:'tooltip', content(默认「提示」), text(默认「悬停查看」), placement(top|bottom|left|right), effect(dark|light) }`。
+  - `watermark`（elWatermark 水印）：`{ type:'watermark', content(默认「内部资料」), fontSize(12-120 默认 16), opacity(0.05-1 默认 0.2), rotate(-180~180 默认 -22), gap(20-400 默认 100), height(40-600 默认 120) }`；字体色取当前主题 `--lc-text`。
+  - `avatar`（elAvatar 头像）：`{ type:'avatar', src(可空), text(≤8), shape(circle|square), size(16-160 默认 48) }`；`src` 同安全图片地址（http(s) / 站内路径 / data:image base64）。
+  - `descriptions`（elDescriptions 描述列表）：`{ type:'descriptions', title, columns(1-4 默认 2), border(默认 true), items:[{ label, value }] }`（1-30 项）；设计器「描述项 JSON」配置。
+  - `paragraph`（段落）：`{ type:'paragraph', content(≤2000，保留换行), align(left|center|right) }`。
+  - `markdown`（Markdown）：`{ type:'markdown', title, content(非空 ≤20000，保留原文) }`；运行时 `marked` 解析后经 `DOMPurify` 清洗（移除 script / iframe / 事件属性 / javascript: 链接等）再渲染，防 XSS。
+  - `barcode`（barCodeBox 条形码）：`{ type:'barcode', content(≤80), format(CODE128|CODE39|EAN13 默认 CODE128), width(1-4 默认 2), height(20-200 默认 60), showText(默认 true) }`；运行时 JsBarcode 渲染 SVG，非法内容（如 EAN13 位数不足）显示错误态不崩溃。
+  - `qrcode`（qrCodeBox 二维码）：`{ type:'qrcode', content(≤1000), size(64-400 默认 160), level(L|M|Q|H 默认 M) }`；运行时 `qrcode` 生成 data URL 图片，主题切换时重新生成。
+  - `audio`（audioBox 音频）：`{ type:'audio', title, src, autoplay, loop }`；`src` 仅允许 `http(s)://` 或站内路径（文件域直链 `/api/files/...`、`/files/...` 可用），运行时 `<audio controls>`。
+  - `video`（videoBox 视频）：`{ type:'video', title, src, poster, width(120-1200 默认 480), height(60-800 默认 270), controls(默认 true), autoplay, muted, loop }`；`src` 同音频，`poster` 同安全图片地址。
+  - `iframe`（iframeBox 内嵌页面）：`{ type:'iframe', title, src, height(80-1200 默认 360), allowFullscreen }`；**`src` 仅允许 `http://` / `https://` 绝对地址**（拒绝 javascript: / data: / 相对路径 / 协议相对 //），运行时 `<iframe referrerpolicy="no-referrer" loading="lazy">`。
+  - `dropdown`（fcDropdown 下拉菜单）：`{ type:'dropdown', label(默认「下拉菜单」), trigger(click|hover), buttonStyle(default|primary|success|warning|danger|info), items:[{ label, value, disabled, events?: { click } }] }`（1-20 项）；设计器「菜单项 JSON」配置；点击菜单项可执行点击事件脚本（经表单运行时脚本执行器）。
+  - 条码/二维码扫码头使用 `--lc-code-dark` / `--lc-code-light` 双主题令牌（深浅主题均保持深码浅底，保证扫码对比度）。
+- **布局容器（设计器「组合组件」分组，可容纳子节点）**：
+  - `flex`（fcFlex 弹性布局）：`{ type:'flex', direction(row|column 默认 row), justify(start|center|end|between|around|evenly 默认 start), align(start|center|end|stretch 默认 stretch), wrap(默认 true), gap(0-64 默认 12), children }`。
+  - `flex2`（fcFlex2 等分弹性布局）：`{ type:'flex2', cols(1-6 默认 2), gap(0-64 默认 12), children }`；子节点按列数等分宽度自动换行。
+  - `cell`（fcCell 布局单元）：`{ type:'cell', span(1-24 默认 12), children }`；按 24 栅格占比分配宽度（可作为弹性容器子项或独立容器）。
+  - `inlineForm`（fcInlineForm 行内表单）：`{ type:'inlineForm', gap(0-64 默认 12), children }`；子节点同行排列自动换行。
+  - 容器内字段参与正常字段元数据、建列、校验与记录保存；嵌套字段引用不存在/重复按布局校验 400 拒绝。
+- **模板（设计器「模板」分组）**：
+  - `col3` / `col4`（三列布局 / 四列布局）：拖入生成带 3 / 4 个空列的分栏布局（归一化为 `grid`，`cols: 3|4`，空列 `cells: [[],[],[]]` 等），可继续向列内拖入字段。
+  - `table43`（4×3 表格布局）：拖入生成 4 列 × 3 行共 12 个布局单元的表格布局（归一化为 `table`，`cols: 4`，12 个 `cell` 占位单元），可继续向单元内拖入字段。
+  - `chineseAmount`（中文大写金额）：`{ type:'chineseAmount', title, source(来源字段列名，可空), amount(静态金额，绝对值≤999999999999.99，保留两位) }`；`source` 非空时须为已存在字段，运行时优先取当前记录/表单值（数值或数值字符串），否则使用静态金额；人民币大写规则见 `web/src/utils/display-format.ts`（如 1234.56 → 壹仟贰佰叁拾肆元伍角陆分、1001.05 → 壹仟零壹元零伍分、0 → 零元整、负数加「负」、有角无分补「整」）。
+  - `duration`（时长）：`{ type:'duration', title, source(可空), seconds(静态秒数，0-315360000 整数) }`；`source` 规则同中文大写金额；格式化仅输出非零单位，如 90061 → 1天1小时1分1秒、3600 → 1小时、0 → 0秒（负数加「-」）。
+- **差异清单（不纳入）**：`fcSlot`、`fcDynamicRender` 未实现（依赖宿主代码注入）；`fcFlex2` 实现为按列数等分自动换行的弹性容器、`fcCell` 为 24 栅格占比单元、`fcInlineForm` 为同行自动换行容器；`col3` / `col4` 为三/四列分栏快捷模板；`table43` 实现为 4 列 × 3 行表格布局模板；`chineseAmount` / `duration` 为静态值或按来源字段换算的展示节点（自定 schema，不与 form-create Pro JSON 字段级兼容）。
+- **安全与校验**：展示节点不入记录入参、不建业务列；前后端保存时均做结构 / 枚举 / 数值范围 / URL 白名单校验（后端为准）；Markdown 运行时经 DOMPurify 清洗；iframe 仅允许 http(s) 绝对地址。
+
 ## 已知限制
 
 - 文件存储为服务端本地磁盘（ADR-0007）：默认目录 `server/uploads`（`FILE_STORAGE_DIR` 可覆盖），需纳入备份；软删文件（含删除文件夹递归软删、更换/恢复默认头像废弃旧头像）仅更新元数据，不立即清理物理文件，当前无物理文件清理任务与回收站。
@@ -133,6 +167,8 @@ pnpm dev            # 并行启动后端 (http://127.0.0.1:7001) 与前端 (默�
 - 头像仅校验 MIME（JPG/PNG/WebP）与大小（≤2MB），未做服务端图片内容解码/尺寸限制/病毒扫描；前端圆形裁切为 CSS `object-fit: cover` 展示，不修改原图。「恢复默认头像」清空头像引用并软删旧头像文件。
 - 上传限制：multipart 单文件默认 ≤50MB、单次最多 20 个文件（`config.default.ts` 的 `multipart` 配置）；`system`/`business` 来源仅需登录即可上传（通用图片上传能力供菜单图标等复用；`purpose=menu-icon` 时仅接受单张 PNG/JPG/WebP 且 ≤2MB，否则 400），`file` 来源需 `file-manage` 权限且只能落在用户文件夹；归档文件夹只读。
 - 外链嵌入失败检测受浏览器同源策略限制：仅在目标与本站**同源**时可较可靠地识别被 `X-Frame-Options` / CSP 拒绝（不透明源错误页导致 `contentDocument` 不可访问）；**跨域**目标被拒绝嵌入时浏览器不会把原因暴露给父页面，iframe 可能既不触发 `load` 也不触发 `error`，前端只能依靠加载超时（约 10 秒）回退为在浏览器新标签页打开并提示，无法在客户端精确区分「拒绝嵌入」「网络不可达」与慢加载。跨域外链请依赖超时回退或窗口内「在新标签页打开」入口。
+
+- 内嵌页面（iframeBox）仅做 http(s) 地址协议白名单，不检测目标站点是否允许被嵌入（受浏览器同源策略限制，拒绝嵌入时 iframe 内显示站点错误页）；音频/视频仅保存直链地址，不校验资源可达性。
 
 ## 约定
 
