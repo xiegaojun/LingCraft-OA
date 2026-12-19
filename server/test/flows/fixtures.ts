@@ -2,6 +2,7 @@ import { expect } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAs } from '../helpers/auth.ts';
 import { executeSql, queryRows, resetRbacFixtures } from '../helpers/database.ts';
+import { BUILTIN_BUTTONS } from '../../app/module/button/model/SysButton.ts';
 
 /** 含流程相关表在内的全部元数据表（其余表视为业务表，用例间清理） */
 export const FLOW_METADATA_TABLES = new Set([
@@ -52,6 +53,8 @@ export interface FlowEdgeBody {
   condition?: FlowConditionBody | null;
   /** 连线类型：normal（默认，可省略）/ return（退回线） */
   type?: string;
+  /** 出线绑定的按钮配置（按钮目录 buttonId + 本地覆盖 label/icon/visible） */
+  button?: Record<string, unknown> | null;
 }
 
 export interface FlowDefinitionBody {
@@ -81,6 +84,8 @@ export interface ButtonItemBody {
   menuId: number;
   name: string;
   code: string;
+  icon?: string;
+  category?: string;
 }
 
 export interface RoleItemBody {
@@ -155,6 +160,9 @@ export interface FlowHistoryBody {
   targetNodeName: string | null;
   targetUserId: number | null;
   targetUserName: string | null;
+  buttonId: number | null;
+  buttonCode: string | null;
+  buttonLabel: string | null;
   createdAt: string | null;
 }
 
@@ -190,6 +198,28 @@ export interface FlowDetailBody {
   tasks: FlowTaskBody[];
   /** 当前节点驳回时可选的目标（默认目标在前；无退回线时仅含上一审批节点或开始节点） */
   rejectTargets: RejectTargetBody[];
+  /** 当前节点可点的审批按钮（普通出线绑定的按钮；未配置为默认「同意」） */
+  actionButtons: Array<{
+    edgeId: string;
+    targetNodeId: string;
+    targetNodeName: string;
+    buttonId: number | null;
+    code: string;
+    label: string;
+    icon: string;
+    visible: boolean;
+  }>;
+  /** 当前节点可点的退回按钮（退回线绑定的按钮；无退回线为默认「驳回」） */
+  rejectButtons: Array<{
+    edgeId: string | null;
+    targetNodeId: string;
+    targetNodeName: string;
+    buttonId: number | null;
+    code: string;
+    label: string;
+    icon: string;
+    visible: boolean;
+  }>;
 }
 
 export interface ApiResponseBody {
@@ -364,6 +394,15 @@ export function twoStepWithReturnDefinition(
 /** 清理除元数据表外的业务表及流程/表单数据（保留 13 个内置菜单与 admin） */
 export async function resetFlowFixtures(): Promise<void> {
   await resetRbacFixtures();
+  // 重置会清空 sys_button；重新种子内置标准按钮（与启动种子一致，保证流程按钮目录/默认按钮可解析）
+  await executeSql('DELETE FROM sys_button');
+  for (const builtin of BUILTIN_BUTTONS) {
+    await executeSql(
+      'INSERT INTO sys_button (menu_id, name, code, is_default, icon, category, position, visible, type, builtin, script, sort, created_at, updated_at) ' +
+        "VALUES (NULL, ?, ?, 0, ?, ?, ?, 1, 'standard', 1, NULL, ?, NOW(), NOW())",
+      [builtin.name, builtin.code, builtin.icon, builtin.category, builtin.position, builtin.sort],
+    );
+  }
   const tables = await queryRows<Record<string, string>>('SHOW TABLES');
   for (const row of tables) {
     const name = String(Object.values(row)[0]);
@@ -571,22 +610,53 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
 
   async function approve(
     taskId: number,
-    options: { token?: string; comment?: string | null } = {},
+    options: { token?: string; comment?: string | null; edgeId?: string | null } = {},
   ): Promise<ApiResponseBody> {
     const token = options.token ?? adminToken;
     const req = withAuth(app.httpRequest().post(`/api/flow-center/tasks/${taskId}/approve`), token);
-    return (await req.send({ comment: options.comment })) as unknown as ApiResponseBody;
+    const body: Record<string, unknown> = { comment: options.comment };
+    if (options.edgeId !== undefined) body.edgeId = options.edgeId;
+    return (await req.send(body)) as unknown as ApiResponseBody;
   }
 
   async function reject(
     taskId: number,
-    options: { token?: string; comment?: string | null; targetNodeId?: string | null } = {},
+    options: { token?: string; comment?: string | null; targetNodeId?: string | null; edgeId?: string | null } = {},
   ): Promise<ApiResponseBody> {
     const token = options.token ?? adminToken;
     const req = withAuth(app.httpRequest().post(`/api/flow-center/tasks/${taskId}/reject`), token);
     const body: Record<string, unknown> = { comment: options.comment };
     if (options.targetNodeId !== undefined) body.targetNodeId = options.targetNodeId;
+    if (options.edgeId !== undefined) body.edgeId = options.edgeId;
     return (await req.send(body)) as unknown as ApiResponseBody;
+  }
+
+  /** 按钮目录（流程按钮：category = flow，含内置标准按钮与自定义按钮） */
+  async function flowButtons(): Promise<ButtonItemBody[]> {
+    const res = await get('/api/buttons/catalog');
+    expect(res.status).toBe(200);
+    const buttons = (res.body.data as { buttons: ButtonItemBody[] }).buttons;
+    return buttons.filter((button) => button.category === 'flow');
+  }
+
+  /** 新增自定义流程按钮（用例结束由调用方删除） */
+  async function createFlowButton(
+    name: string,
+    code: string,
+    icon = 'Star',
+  ): Promise<ButtonItemBody> {
+    const res = await post('/api/buttons', {
+      name,
+      code,
+      icon,
+      category: 'flow',
+      position: 'flowAction',
+      visible: true,
+      type: 'custom',
+      sort: 500,
+    });
+    expect(res.status, `create flow button ${code}`).toBe(200);
+    return res.body.data as ButtonItemBody;
   }
 
   async function transfer(
@@ -638,6 +708,8 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     createFormMenu,
     defaultButton,
     createFlow,
+    flowButtons,
+    createFlowButton,
     createRecord,
     updateRecord,
     deleteRecord,

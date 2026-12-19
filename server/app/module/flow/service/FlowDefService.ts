@@ -3,6 +3,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
+import { SysButton } from '../../button/model/SysButton.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { FormService } from '../../form/service/FormService.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
@@ -55,11 +56,20 @@ export interface FlowRoleOption {
   name: string;
 }
 
-/** 流程设计器候选项（表单含字段、启用用户、角色） */
+/** 流程设计器候选项：流程按钮目录（category = flow 的按钮定义，供出线/退回线绑定按钮） */
+export interface FlowButtonOption {
+  id: number;
+  name: string;
+  code: string;
+  icon: string;
+}
+
+/** 流程设计器候选项（表单含字段、启用用户、角色、流程按钮目录） */
 export interface FlowDesignerOptions {
   forms: FlowFormOption[];
   users: FlowUserOption[];
   roles: FlowRoleOption[];
+  buttons: FlowButtonOption[];
 }
 
 /** 表单绑定的可用流程（表单运行时「提交审批」选择用；含发起人自选节点供运行时选人） */
@@ -119,6 +129,9 @@ export class FlowDefService {
   @Inject()
   private readonly SysRole: typeof SysRole;
 
+  @Inject()
+  private readonly SysButton: typeof SysButton;
+
   /**
    * 流程设计列表（统一分页形状，排除已软删，按 id 升序）：
    * `keyword` 按流程名称模糊搜索（忽略大小写与首尾空白）；`formId` 按绑定表单（数据源）筛选
@@ -167,7 +180,15 @@ export class FlowDefService {
       id: Number(role.id),
       name: role.name,
     }));
-    return { forms, users, roles };
+    const buttons = (await this.SysButton.find().order('sort', 'asc').order('id', 'asc'))
+      .filter((button) => button.category === 'flow')
+      .map((button) => ({
+        id: Number(button.id),
+        name: button.name,
+        code: button.code,
+        icon: button.icon ?? '',
+      }));
+    return { forms, users, roles, buttons };
   }
 
   /** 表单绑定的可用流程（未删除且绑定该表单，按 id 升序）；表单不存在或已软删返回 404 */
@@ -337,6 +358,7 @@ export class FlowDefService {
     const fields = this.formService.toFormItem(form).fields;
     const definition = normalizeFlowDefinition(payload.definition, fields);
     await this.assertApproversExist(definition.nodes);
+    await this.assertEdgeButtonsExist(definition);
     return { name, formId: Number(form.id), definition };
   }
 
@@ -350,6 +372,21 @@ export class FlowDefService {
       throw new ApiError(400, '绑定表单不存在');
     }
     return form;
+  }
+
+  /** 出线/退回线绑定的按钮配置校验：引用的按钮目录（sys_button）按钮须存在 */
+  private async assertEdgeButtonsExist(definition: FlowDefinition): Promise<void> {
+    const edgesWithButton = definition.edges.filter((edge) => edge.button && edge.button.buttonId !== null);
+    if (edgesWithButton.length === 0) {
+      return;
+    }
+    for (const edge of edgesWithButton) {
+      const buttonId = edge.button!.buttonId!;
+      const button = await this.SysButton.findOne({ id: buttonId });
+      if (!button) {
+        throw new ApiError(400, `连线「${edge.id}」绑定的按钮不存在：${buttonId}`);
+      }
+    }
   }
 
   /** 审批节点审批人 / 抄送节点抄送人配置校验：指定成员须存在且启用；指定角色须存在 */
