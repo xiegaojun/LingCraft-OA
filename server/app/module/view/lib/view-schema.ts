@@ -20,13 +20,45 @@ export type ViewColumnFormat = (typeof VIEW_COLUMN_FORMATS)[number];
 /** 自定义 API 数据源列的格式化方式：无 / 日期格式 / 开关 */
 export const API_COLUMN_FORMATS = ['none', 'date', 'switch'] as const;
 
-export const VIEW_CONTROL_TYPES = ['input', 'number', 'select', 'date', 'datetime', 'switch'] as const;
+/**
+ * 搜索项控件类型：文本 / 数字 / 下拉单选 / 多选 / 日期 / 日期时间 / 开关 / 用户 / 部门 / 关联表单；
+ * 缺省按字段在表单设计中的组件类型映射（见 DEFAULT_CONTROLS_BY_FIELD_TYPE），可手动覆盖为简单控件。
+ */
+export const VIEW_CONTROL_TYPES = [
+  'input',
+  'number',
+  'select',
+  'multiSelect',
+  'date',
+  'datetime',
+  'switch',
+  'user',
+  'dept',
+  'relation',
+] as const;
 export type ViewControlType = (typeof VIEW_CONTROL_TYPES)[number];
 
 /** 表格选择模式：无 / 单选 / 多选（缺省多选，兼容旧视图） */
 export const VIEW_SELECTION_MODES = ['none', 'single', 'multi'] as const;
 export type ViewSelectionMode = (typeof VIEW_SELECTION_MODES)[number];
 export const DEFAULT_VIEW_SELECTION_MODE: ViewSelectionMode = 'multi';
+
+/** 视图按钮位置：工具栏 / 行操作 */
+export const VIEW_BUTTON_POSITIONS = ['toolbar', 'row'] as const;
+export type ViewButtonPosition = (typeof VIEW_BUTTON_POSITIONS)[number];
+
+/**
+ * 视图按钮配置：引用全局按钮目录（按钮定义），可本地改名/图标/位置/显隐/排序；
+ * label / icon 为空串表示使用按钮定义默认值（与表单按钮配置一致）。
+ */
+export interface ViewButtonConfig {
+  buttonId: number;
+  label: string;
+  icon: string;
+  position: ViewButtonPosition;
+  visible: boolean;
+  sort: number;
+}
 
 /** 显式关联关系：主表字段 = 被关联表字段（LEFT JOIN），被关联表按别名寻址 `alias.field` */
 export interface ViewJoin {
@@ -163,16 +195,16 @@ const DEFAULT_CONTROLS_BY_FIELD_TYPE: Record<FormFieldType, ViewControlType> = {
   date: 'date',
   datetime: 'datetime',
   radio: 'select',
-  checkbox: 'select',
+  checkbox: 'multiSelect',
   select: 'select',
-  multiSelect: 'select',
+  multiSelect: 'multiSelect',
   switch: 'switch',
-  userSelect: 'input',
-  deptSelect: 'input',
-  userPicker: 'input',
-  deptPicker: 'input',
-  rolePicker: 'input',
-  relation: 'input',
+  userSelect: 'user',
+  deptSelect: 'dept',
+  userPicker: 'user',
+  deptPicker: 'dept',
+  rolePicker: 'multiSelect',
+  relation: 'relation',
   serial: 'input',
   hidden: 'input',
   subform: 'input',
@@ -186,7 +218,7 @@ const DEFAULT_CONTROLS_BY_FIELD_TYPE: Record<FormFieldType, ViewControlType> = {
   cascader: 'input',
   transfer: 'input',
   tree: 'input',
-  treeSelect: 'input',
+  treeSelect: 'select',
   upload: 'input',
   richText: 'input',
   signaturePad: 'input',

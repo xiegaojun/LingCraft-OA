@@ -11,6 +11,7 @@ import {
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { parseFormIdFilter, parseListQuery, type ListPage } from '../../../lib/list_query.ts';
+import { isSuperAdmin } from '../../auth/model/SysUser.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import {
   ViewService,
@@ -84,8 +85,9 @@ export class ViewController {
   }
 
   /**
-   * 视图运行时自定义按钮：绑定到该视图（ownerType=view）或当前视图菜单（menuId，ownerType=menu）的
-   * 可见自定义按钮配置；仅返回当前用户拥有按钮权限码的按钮（按排序值升序）。
+   * 视图运行时按钮：视图按钮配置（未配置时为默认 新增/编辑/删除/查看）+ 兼容的视图级配置行 +
+   * 当前视图菜单（menuId）的按钮配置（去重、自定义按钮兼容旧配置）；仅返回当前用户拥有生效权限码的按钮
+   * （标准按钮 menu:<menuId>:<动作键>、自定义按钮定义 code；内置超管拥有全部按钮）。
    * 视图设计或拥有指向该视图的视图菜单权限可读（视图运行时列表页）。
    */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id/buttons' })
@@ -96,6 +98,9 @@ export class ViewController {
   ): Promise<ApiEnvelope<{ buttons: ViewRuntimeButton[] }>> {
     await this.permissionService.assertCanViewView(ctx.currentUser!, id);
     const buttons = await this.viewService.listRuntimeButtons(id, menuId);
+    if (isSuperAdmin(ctx.currentUser!)) {
+      return success({ buttons });
+    }
     const permissions = await this.permissionService.getUserPermissions(ctx.currentUser!);
     const allowed = new Set(permissions.buttonCodes);
     return success({ buttons: buttons.filter((button) => allowed.has(button.code)) });

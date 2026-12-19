@@ -2,6 +2,7 @@ import { Attribute, Model } from '@eggjs/orm-decorator';
 import { Bone, DataTypes } from 'leoric';
 import type {
   ViewApiConfig,
+  ViewButtonConfig,
   ViewColumn,
   ViewJoin,
   ViewSearchItem,
@@ -52,6 +53,10 @@ export class ViewDef extends Bone {
   /** 顶部搜索项（JSON 数组） */
   @Attribute(DataTypes.JSON, { allowNull: false })
   declare searchItems: ViewSearchItem[];
+
+  /** 视图按钮配置（JSON 数组；null 表示使用默认按钮：新增/编辑/删除/查看） */
+  @Attribute(DataTypes.JSON, { allowNull: true })
+  declare buttons: ViewButtonConfig[] | null;
 
   /** 分页大小（10 / 20 / 50 / 100，默认 20） */
   @Attribute(DataTypes.INTEGER, { allowNull: false })

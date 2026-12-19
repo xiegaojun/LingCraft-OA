@@ -98,6 +98,13 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
       }
     }
     await executeSql('DELETE FROM sys_menu_button');
+    await executeSql('DELETE FROM sys_role_button');
+    await executeSql('DELETE FROM sys_role_menu');
+    await executeSql('DELETE FROM sys_user_role');
+    await executeSql('DELETE FROM sys_role');
+    await executeSql('DELETE FROM sys_user WHERE is_builtin = 0');
+    await executeSql('DELETE FROM sys_button WHERE builtin = 0');
+    await executeSql('DELETE FROM sys_button WHERE is_default = 1 AND menu_id IS NOT NULL');
     await executeSql('DELETE FROM sys_menu WHERE is_builtin = 0');
     await executeSql('DELETE FROM form_def');
     await executeSql('DELETE FROM view_def');
@@ -806,6 +813,658 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
           }),
         ),
       ).toEqual([ids.o2, ids.o1]);
+    });
+  });
+
+  describe('搜索项控件随表单组件映射、运算符与筛选值校验', () => {
+    test('默认控件按字段组件类型映射（含票 #33 新字段类型），可手动覆盖，非法控件 400', async () => {
+      const customerFormId = await createForm('客户', CUSTOMER_FIELDS);
+      const choices = [
+        { label: '甲', value: 'a' },
+        { label: '乙', value: 'b' },
+      ];
+      const tagOptions = [
+        { label: '红', value: 'r' },
+        { label: '蓝', value: 'b' },
+      ];
+      const formId = await createForm('控件映射表单', [
+        { name: 'text', label: '文本', type: 'input', required: true },
+        { name: 'notes', label: '备注', type: 'textarea' },
+        { name: 'price', label: '价格', type: 'number' },
+        { name: 'rate', label: '评分', type: 'rate' },
+        { name: 'scale', label: '滑块', type: 'slider' },
+        { name: 'day', label: '日期', type: 'date' },
+        { name: 'at', label: '时间点', type: 'datetime' },
+        { name: 'moment', label: '时刻', type: 'time' },
+        { name: 'enabled', label: '启用', type: 'switch' },
+        { name: 'choice', label: '单选', type: 'radio', options: choices },
+        {
+          name: 'level',
+          label: '下拉',
+          type: 'select',
+          options: [
+            { label: '重点', value: 'vip' },
+            { label: '普通', value: 'normal' },
+          ],
+        },
+        { name: 'tags', label: '多选', type: 'multiSelect', options: tagOptions },
+        { name: 'checks', label: '复选', type: 'checkbox', options: choices },
+        { name: 'owner', label: '负责人', type: 'userSelect' },
+        { name: 'dept', label: '部门', type: 'deptSelect' },
+        { name: 'rel', label: '关联', type: 'relation', targetFormId: customerFormId },
+        { name: 'code', label: '编号', type: 'serial' },
+        { name: 'color', label: '颜色', type: 'colorPicker' },
+      ]);
+      const res = await createView({
+        name: '控件映射视图',
+        formId,
+        searchItems: [
+          { field: 'text', operator: 'contains' },
+          { field: 'notes', operator: 'contains' },
+          { field: 'price', operator: 'gte' },
+          { field: 'rate', operator: 'gte' },
+          { field: 'scale', operator: 'gte' },
+          { field: 'day', operator: 'gte' },
+          { field: 'at', operator: 'gte' },
+          { field: 'moment', operator: 'in' },
+          { field: 'enabled', operator: 'eq' },
+          { field: 'choice', operator: 'eq' },
+          { field: 'level', operator: 'in' },
+          { field: 'tags', operator: 'in' },
+          { field: 'checks', operator: 'contains' },
+          { field: 'owner', operator: 'eq' },
+          { field: 'dept', operator: 'eq' },
+          { field: 'rel', operator: 'eq' },
+          { field: 'code', operator: 'contains' },
+          { field: 'color', operator: 'contains' },
+          // 手动覆盖为输入框
+          { field: 'price', operator: 'lte', control: 'input' },
+          { field: 'level', operator: 'eq', control: 'input' },
+        ],
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      const view = res.body.data as ViewBody;
+      expect(view.searchItems.map((item) => item.control)).toEqual([
+        'input',
+        'input',
+        'number',
+        'number',
+        'number',
+        'date',
+        'datetime',
+        'input',
+        'switch',
+        'select',
+        'select',
+        'multiSelect',
+        'multiSelect',
+        'user',
+        'dept',
+        'relation',
+        'input',
+        'input',
+        'input',
+        'input',
+      ]);
+
+      const invalid = await createView({
+        name: '非法控件视图',
+        formId,
+        searchItems: [{ field: 'text', operator: 'contains', control: 'slider' }],
+      });
+      expect(invalid.status).toBe(400);
+      expect(invalid.body.message).toContain('搜索项字段「文本」的控件「slider」不支持');
+      const invalidUser = await createView({
+        name: '非法控件视图2',
+        formId,
+        searchItems: [{ field: 'owner', operator: 'eq', control: 'userPicker' }],
+      });
+      expect(invalidUser.status).toBe(400);
+      expect(invalidUser.body.message).toContain('控件「userPicker」不支持');
+    });
+
+    test('筛选值按字段类型/控件语义规范化校验（布尔/日期/选项/用户/部门/关联/时间/多选），非法值 400', async () => {
+      const customerFormId = await createForm('客户', CUSTOMER_FIELDS);
+      const c1 = await createRecord(customerFormId, { customer_name: '客户甲', code: 'C1' });
+      const formId = await createForm('筛选值校验表单', [
+        { name: 'text', label: '文本', type: 'input', required: true },
+        { name: 'price', label: '价格', type: 'number' },
+        { name: 'rate', label: '评分', type: 'rate' },
+        { name: 'scale', label: '滑块', type: 'slider' },
+        { name: 'day', label: '日期', type: 'date' },
+        { name: 'at', label: '时间点', type: 'datetime' },
+        { name: 'moment', label: '时刻', type: 'time' },
+        { name: 'enabled', label: '启用', type: 'switch' },
+        {
+          name: 'choice',
+          label: '单选',
+          type: 'radio',
+          options: [
+            { label: '甲', value: 'a' },
+            { label: '乙', value: 'b' },
+          ],
+        },
+        {
+          name: 'level',
+          label: '下拉',
+          type: 'select',
+          options: [
+            { label: '重点', value: 'vip' },
+            { label: '普通', value: 'normal' },
+          ],
+        },
+        {
+          name: 'tags',
+          label: '多选',
+          type: 'multiSelect',
+          options: [
+            { label: '红', value: 'r' },
+            { label: '蓝', value: 'b' },
+          ],
+        },
+        {
+          name: 'checks',
+          label: '复选',
+          type: 'checkbox',
+          options: [
+            { label: '甲', value: 'a' },
+            { label: '乙', value: 'b' },
+          ],
+        },
+        { name: 'owner', label: '负责人', type: 'userSelect' },
+        { name: 'dept', label: '部门', type: 'deptSelect' },
+        { name: 'rel', label: '关联', type: 'relation', targetFormId: customerFormId },
+        { name: 'color', label: '颜色', type: 'colorPicker' },
+      ]);
+      const r1 = await createRecord(formId, {
+        text: 'Alpha',
+        price: 100,
+        rate: 8,
+        scale: 5,
+        day: '2026-03-15',
+        at: '2026-03-15 10:20:30',
+        moment: '09:30:00',
+        enabled: true,
+        choice: 'a',
+        level: 'vip',
+        tags: ['r'],
+        checks: ['a'],
+        owner: adminId,
+        dept: 1,
+        rel: c1,
+        color: '#ff0000',
+      });
+      const r2 = await createRecord(formId, {
+        text: 'Beta',
+        price: 200,
+        rate: 6,
+        scale: 8,
+        day: '2026-04-01',
+        at: '2026-04-01 08:00:00',
+        moment: '18:00:00',
+        enabled: false,
+        choice: 'b',
+        level: 'normal',
+        tags: ['r', 'b'],
+        checks: ['b'],
+        owner: adminId,
+        dept: 1,
+        color: '#00ff00',
+      });
+      const view = await createViewOk({
+        name: '筛选校验视图',
+        formId,
+        searchItems: [
+          { field: 'enabled', operator: 'eq' },
+          { field: 'day', operator: 'gte' },
+          { field: 'choice', operator: 'in' },
+          { field: 'level', operator: 'in' },
+          { field: 'tags', operator: 'contains' },
+          { field: 'checks', operator: 'in' },
+          { field: 'owner', operator: 'eq' },
+          { field: 'dept', operator: 'eq' },
+          { field: 'rel', operator: 'eq' },
+          { field: 'moment', operator: 'in' },
+          { field: 'color', operator: 'eq' },
+        ],
+      });
+
+      const expectIds = async (filters: unknown[], expected: number[]): Promise<void> => {
+        expect(idsOf(await queryOk(view.id, { filters })), JSON.stringify(filters)).toEqual(expected);
+      };
+      await expectIds([{ field: 'text', operator: 'contains', value: 'Alpha' }], [r1]);
+      await expectIds([{ field: 'enabled', operator: 'eq', value: true }], [r1]);
+      await expectIds([{ field: 'enabled', operator: 'eq', value: false }], [r2]);
+      await expectIds([{ field: 'day', operator: 'gte', value: '2026-04-01' }], [r2]);
+      await expectIds([{ field: 'at', operator: 'gte', value: '2026-04-01 00:00:00' }], [r2]);
+      await expectIds([{ field: 'choice', operator: 'in', value: ['a'] }], [r1]);
+      await expectIds([{ field: 'level', operator: 'in', value: ['normal'] }], [r2]);
+      await expectIds([{ field: 'tags', operator: 'contains', value: 'b' }], [r2]);
+      await expectIds([{ field: 'checks', operator: 'in', value: ['b'] }], [r2]);
+      await expectIds([{ field: 'owner', operator: 'eq', value: adminId }], [r2, r1]);
+      // 控件传数字字符串也按字段类型规范化为 ID
+      await expectIds([{ field: 'owner', operator: 'eq', value: String(adminId) }], [r2, r1]);
+      await expectIds([{ field: 'dept', operator: 'eq', value: 1 }], [r2, r1]);
+      await expectIds([{ field: 'rel', operator: 'eq', value: c1 }], [r1]);
+      await expectIds([{ field: 'moment', operator: 'in', value: ['09:30:00'] }], [r1]);
+      await expectIds([{ field: 'color', operator: 'eq', value: '#ff0000' }], [r1]);
+      await expectIds([{ field: 'price', operator: 'between', value: [50, 150] }], [r1]);
+      await expectIds([{ field: 'scale', operator: 'gt', value: 6 }], [r2]);
+      await expectIds([{ field: 'rate', operator: 'gte', value: 8 }], [r1]);
+
+      const invalidCases: Array<{ filters: unknown[]; message: string }> = [
+        { filters: [{ field: 'enabled', operator: 'eq', value: 'yes' }], message: '必须为布尔值' },
+        { filters: [{ field: 'day', operator: 'gte', value: '2026/04/01' }], message: '日期格式不正确' },
+        { filters: [{ field: 'at', operator: 'gte', value: '2026-04-01' }], message: '日期时间格式不正确' },
+        { filters: [{ field: 'choice', operator: 'in', value: ['zzz'] }], message: '值不在可选项中' },
+        { filters: [{ field: 'owner', operator: 'eq', value: 'abc' }], message: '必须是用户 ID' },
+        { filters: [{ field: 'rel', operator: 'eq', value: 0 }], message: '必须是关联记录 ID' },
+        { filters: [{ field: 'moment', operator: 'in', value: ['25:00:00'] }], message: '时间格式不正确' },
+      ];
+      for (const item of invalidCases) {
+        const bad = await dataQuery(view.id, { filters: item.filters });
+        expect(bad.status, JSON.stringify(item.filters)).toBe(400);
+        expect(bad.body.message, JSON.stringify(item.filters)).toContain(item.message);
+      }
+    });
+  });
+
+  describe('勾选模式与视图按钮配置', () => {
+    interface ButtonDefBody {
+      id: number;
+      name: string;
+      code: string;
+      icon: string;
+      position: string;
+      type: string;
+      script: string | null;
+    }
+
+    interface RuntimeButtonBody {
+      configId: number;
+      buttonId: number;
+      label: string;
+      icon: string;
+      code: string;
+      type: string;
+      action: string | null;
+      script: string | null;
+      position: string;
+      sort: number;
+      source: string;
+    }
+
+    async function catalogButtons(): Promise<Map<string, ButtonDefBody>> {
+      const res = await withAuth(app.httpRequest().get('/api/buttons?pageSize=100'));
+      expect(res.status).toBe(200);
+      const list = (res.body.data as { list: ButtonDefBody[] }).list;
+      return new Map(list.map((button) => [button.code, button]));
+    }
+
+    async function createCustomButton(payload: Record<string, unknown>): Promise<ButtonDefBody> {
+      const res = await withAuth(app.httpRequest().post('/api/buttons')).send({
+        type: 'custom',
+        category: 'view',
+        visible: true,
+        sort: 0,
+        ...payload,
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      return res.body.data as ButtonDefBody;
+    }
+
+    async function createMenu(payload: Record<string, unknown>) {
+      return withAuth(app.httpRequest().post('/api/menus')).send(payload);
+    }
+
+    async function runtimeButtons(viewId: number, menuId?: number): Promise<RuntimeButtonBody[]> {
+      const qs = menuId === undefined ? '' : `?menuId=${menuId}`;
+      const res = await withAuth(app.httpRequest().get(`/api/views/${viewId}/buttons${qs}`));
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      return (res.body.data as { buttons: RuntimeButtonBody[] }).buttons;
+    }
+
+    test('选择模式：缺省多选，可保存 none/single/multi，非法值 400', async () => {
+      const form = await createForm('模式表单', [{ name: 'title', label: '标题', type: 'input', required: true }]);
+      const defaultView = await createViewOk({ name: '默认模式视图', formId: form });
+      expect(defaultView.selectionMode).toBe('multi');
+
+      const singleView = await createViewOk({ name: '单选视图', formId: form, selectionMode: 'single' });
+      expect(singleView.selectionMode).toBe('single');
+
+      const updated = await withAuth(app.httpRequest().put(`/api/views/${singleView.id}`)).send({
+        selectionMode: 'none',
+      });
+      expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+      expect((updated.body.data as ViewBody).selectionMode).toBe('none');
+      const reloaded = await withAuth(app.httpRequest().get(`/api/views/${singleView.id}`));
+      expect((reloaded.body.data as ViewBody).selectionMode).toBe('none');
+
+      // 更新其他字段不会重置选择模式
+      const renamed = await withAuth(app.httpRequest().put(`/api/views/${singleView.id}`)).send({ name: '改名视图' });
+      expect(renamed.status).toBe(200);
+      expect((renamed.body.data as ViewBody).selectionMode).toBe('none');
+
+      const bad = await createView({ name: '坏模式视图', formId: form, selectionMode: 'checkbox' });
+      expect(bad.status).toBe(400);
+      expect(bad.body.message).toContain('选择模式不支持「checkbox」');
+      const badUpdate = await withAuth(app.httpRequest().put(`/api/views/${defaultView.id}`)).send({
+        selectionMode: 'radio',
+      });
+      expect(badUpdate.status).toBe(400);
+      expect(badUpdate.body.message).toContain('选择模式不支持「radio」');
+    });
+
+    test('视图按钮配置：默认带入新增/编辑/删除/查看，可配置本地改名/图标/位置/显隐/排序并校验非法配置', async () => {
+      const form = await createForm('按钮表单', [{ name: 'title', label: '标题', type: 'input', required: true }]);
+      const catalog = await catalogButtons();
+      const addDef = catalog.get('action:add')!;
+      const editDef = catalog.get('action:edit')!;
+      const deleteDef = catalog.get('action:delete')!;
+      const viewDef = catalog.get('action:view')!;
+      expect(addDef && editDef && deleteDef && viewDef).toBeTruthy();
+
+      // 默认按钮：新增（工具栏）/ 编辑 / 删除 / 查看（行操作）
+      const view = await createViewOk({ name: '默认按钮视图', formId: form });
+      expect(view.selectionMode).toBe('multi');
+      expect(view.buttons).toEqual([
+        { buttonId: addDef.id, label: '', icon: '', position: 'toolbar', visible: true, sort: 10 },
+        { buttonId: editDef.id, label: '', icon: '', position: 'row', visible: true, sort: 20 },
+        { buttonId: deleteDef.id, label: '', icon: '', position: 'row', visible: true, sort: 30 },
+        { buttonId: viewDef.id, label: '', icon: '', position: 'row', visible: true, sort: 40 },
+      ]);
+
+      const batchRun = await createCustomButton({
+        name: '批量处理',
+        code: 'view:batchRun',
+        position: 'toolbar',
+        icon: 'Cpu',
+        script: 'api.refresh();',
+      });
+      const rowRun = await createCustomButton({
+        name: '行处理',
+        code: 'view:rowRun',
+        position: 'row',
+        icon: 'Operation',
+        script: 'api.message("row");',
+      });
+
+      const configured = await createViewOk({
+        name: '自定义按钮视图',
+        formId: form,
+        selectionMode: 'multi',
+        buttons: [
+          { buttonId: addDef.id, label: '新建单据', icon: 'Plus', position: 'toolbar', visible: true, sort: 5 },
+          { buttonId: batchRun.id, label: '批量处理', icon: 'Cpu', position: 'toolbar', visible: true, sort: 15 },
+          { buttonId: deleteDef.id, label: '', icon: '', position: 'row', visible: false, sort: 25 },
+          { buttonId: viewDef.id, visible: true, sort: 35 },
+          { buttonId: rowRun.id, label: '行处理', icon: '', position: 'row', visible: true, sort: 45 },
+        ],
+      });
+      expect(configured.buttons).toEqual([
+        { buttonId: addDef.id, label: '新建单据', icon: 'Plus', position: 'toolbar', visible: true, sort: 5 },
+        { buttonId: batchRun.id, label: '批量处理', icon: 'Cpu', position: 'toolbar', visible: true, sort: 15 },
+        { buttonId: deleteDef.id, label: '', icon: '', position: 'row', visible: false, sort: 25 },
+        { buttonId: viewDef.id, label: '', icon: '', position: 'row', visible: true, sort: 35 },
+        { buttonId: rowRun.id, label: '行处理', icon: '', position: 'row', visible: true, sort: 45 },
+      ]);
+      // 详情与列表保持一致
+      const detail = await withAuth(app.httpRequest().get(`/api/views/${configured.id}`));
+      expect((detail.body.data as ViewBody).buttons).toEqual(configured.buttons);
+      const listed = await withAuth(app.httpRequest().get('/api/views?pageSize=100'));
+      const listedView = (listed.body.data as { list: ViewBody[] }).list.find((item) => item.id === configured.id)!;
+      expect(listedView.buttons).toEqual(configured.buttons);
+
+      // 编辑：仅提交 buttons 时整体替换；未提交 buttons 时保持不变；提交 null 恢复默认按钮
+      const replaced = await withAuth(app.httpRequest().put(`/api/views/${configured.id}`)).send({
+        buttons: [{ buttonId: editDef.id, label: '编辑订单', icon: 'Edit', position: 'row', visible: true, sort: 1 }],
+      });
+      expect(replaced.status, JSON.stringify(replaced.body)).toBe(200);
+      expect((replaced.body.data as ViewBody).buttons).toEqual([
+        { buttonId: editDef.id, label: '编辑订单', icon: 'Edit', position: 'row', visible: true, sort: 1 },
+      ]);
+      const renamed = await withAuth(app.httpRequest().put(`/api/views/${configured.id}`)).send({ name: '改名按钮视图' });
+      expect(renamed.status).toBe(200);
+      expect((renamed.body.data as ViewBody).buttons).toHaveLength(1);
+      const reset = await withAuth(app.httpRequest().put(`/api/views/${configured.id}`)).send({ buttons: null });
+      expect(reset.status).toBe(200);
+      expect((reset.body.data as ViewBody).buttons.map((item) => item.buttonId)).toEqual([
+        addDef.id,
+        editDef.id,
+        deleteDef.id,
+        viewDef.id,
+      ]);
+
+      // 非法配置 400
+      const invalidCases: Array<{ buttons: unknown; message: string }> = [
+        { buttons: 'x', message: '视图按钮配置格式错误，应为数组' },
+        { buttons: [{}], message: '视图按钮配置缺少有效的按钮 ID' },
+        { buttons: [{ buttonId: 999999 }], message: '视图按钮配置引用了不存在的按钮（ID：999999）' },
+        {
+          buttons: [{ buttonId: addDef.id }, { buttonId: addDef.id }],
+          message: `视图按钮配置「${addDef.name}」重复`,
+        },
+        {
+          buttons: [{ buttonId: addDef.id, position: 'formFooter' }],
+          message: `视图按钮配置「${addDef.name}」的位置不支持`,
+        },
+        {
+          buttons: [{ buttonId: addDef.id, label: 123 }],
+          message: `视图按钮配置「${addDef.name}」的按钮名称必须为字符串`,
+        },
+        {
+          buttons: [{ buttonId: addDef.id, label: 'x'.repeat(65) }],
+          message: `视图按钮配置「${addDef.name}」的按钮名称不能超过 64 个字符`,
+        },
+        {
+          buttons: [{ buttonId: addDef.id, icon: 1 }],
+          message: `视图按钮配置「${addDef.name}」的按钮图标必须为字符串`,
+        },
+        {
+          buttons: [{ buttonId: addDef.id, visible: 'yes' }],
+          message: `视图按钮配置「${addDef.name}」的显隐必须为布尔值`,
+        },
+        {
+          buttons: [{ buttonId: addDef.id, sort: 1.5 }],
+          message: `视图按钮配置「${addDef.name}」的排序必须为整数`,
+        },
+      ];
+      for (const item of invalidCases) {
+        const res = await createView({ name: '坏按钮视图', formId: form, buttons: item.buttons });
+        expect(res.status, JSON.stringify(item.buttons)).toBe(400);
+        expect(res.body.message, JSON.stringify(item.buttons)).toContain(item.message);
+      }
+    });
+
+    test('运行时按钮列表：视图配置（改名/图标/位置/显隐/排序）+ 菜单按钮配置旧兼容 + 标准自定义有效权限码', async () => {
+      const form = await createForm('运行时按钮表单', [{ name: 'title', label: '标题', type: 'input', required: true }]);
+      const catalog = await catalogButtons();
+      const addDef = catalog.get('action:add')!;
+      const editDef = catalog.get('action:edit')!;
+      const deleteDef = catalog.get('action:delete')!;
+      const batchRun = await createCustomButton({
+        name: '批量处理',
+        code: 'view:batchRun',
+        position: 'toolbar',
+        icon: 'Cpu',
+        script: 'api.refresh();',
+      });
+      const rowRun = await createCustomButton({
+        name: '行处理',
+        code: 'view:rowRun',
+        position: 'row',
+        icon: 'Operation',
+        script: 'api.message("row");',
+      });
+      const menuOnly = await createCustomButton({
+        name: '菜单专属',
+        code: 'view:menuOnly',
+        position: 'toolbar',
+        icon: 'Star',
+        script: 'api.message("menu");',
+      });
+      const menuHidden = await createCustomButton({
+        name: '隐藏按钮',
+        code: 'view:menuHidden',
+        position: 'toolbar',
+        script: 'api.message("hidden");',
+      });
+
+      const view = await createViewOk({
+        name: '运行时按钮视图',
+        formId: form,
+        buttons: [
+          { buttonId: batchRun.id, label: '批量执行', icon: '', position: 'toolbar', visible: true, sort: 10 },
+          { buttonId: addDef.id, label: '新建单据', icon: 'Plus', position: 'toolbar', visible: true, sort: 20 },
+          { buttonId: editDef.id, label: '', icon: '', position: 'row', visible: true, sort: 30 },
+          { buttonId: deleteDef.id, label: '', icon: '', position: 'row', visible: false, sort: 40 },
+          { buttonId: rowRun.id, label: '行处理', icon: '', position: 'row', visible: true, sort: 50 },
+        ],
+      });
+      const menuRes = await createMenu({
+        name: '按钮台账',
+        icon: '📋',
+        sort: 90,
+        contentType: 'view',
+        target: view.id,
+      });
+      expect(menuRes.status, JSON.stringify(menuRes.body)).toBe(200);
+      const menuId = (menuRes.body.data as { id: number }).id;
+      // 菜单按钮配置（旧兼容）：自定义按钮 + 隐藏按钮
+      const menuUpdate = await withAuth(app.httpRequest().put(`/api/menus/${menuId}`)).send({
+        buttonConfigs: [
+          { buttonId: menuOnly.id, label: '菜单按钮', icon: 'Star', position: 'toolbar', visible: true, sort: 60 },
+          { buttonId: menuHidden.id, label: '隐藏按钮', position: 'toolbar', visible: false, sort: 70 },
+        ],
+      });
+      expect(menuUpdate.status, JSON.stringify(menuUpdate.body)).toBe(200);
+
+      const buttons = await runtimeButtons(view.id, menuId);
+      expect(buttons.map((button) => [button.label, button.type, button.action, button.position, button.code])).toEqual([
+        ['批量执行', 'custom', null, 'toolbar', 'view:batchRun'],
+        ['新建单据', 'standard', 'add', 'toolbar', `menu:${menuId}:add`],
+        ['编辑', 'standard', 'edit', 'row', `menu:${menuId}:edit`],
+        ['行处理', 'custom', null, 'row', 'view:rowRun'],
+        ['菜单按钮', 'custom', null, 'toolbar', 'view:menuOnly'],
+      ]);
+      expect(buttons[0]).toMatchObject({ icon: 'Cpu', script: 'api.refresh();', buttonId: batchRun.id, source: 'view' });
+      expect(buttons[1]).toMatchObject({ icon: 'Plus', buttonId: addDef.id });
+      expect(buttons[4]).toMatchObject({ icon: 'Star', script: 'api.message("menu");', source: 'menu' });
+      // 隐藏按钮不返回；未配置的查看按钮不出现
+      expect(buttons.some((button) => button.code === 'view:menuHidden')).toBe(false);
+      expect(buttons.some((button) => button.action === 'view')).toBe(false);
+
+      // 旧兼容：视图未配置 buttons（默认 新增/编辑/删除/查看）+ 菜单仅配自定义按钮
+      const legacyView = await createViewOk({ name: '默认按钮兼容视图', formId: form });
+      const menuBRes = await createMenu({
+        name: '兼容台账',
+        icon: '📋',
+        sort: 91,
+        contentType: 'view',
+        target: legacyView.id,
+        buttonConfigs: [
+          { buttonId: batchRun.id, label: '菜单批量', position: 'toolbar', visible: true, sort: 10 },
+        ],
+      });
+      expect(menuBRes.status, JSON.stringify(menuBRes.body)).toBe(200);
+      const menuBId = (menuBRes.body.data as { id: number }).id;
+      const legacyButtons = await runtimeButtons(legacyView.id, menuBId);
+      expect(legacyButtons.map((button) => button.action ?? button.code)).toEqual([
+        'add',
+        'edit',
+        'delete',
+        'view',
+        'view:batchRun',
+      ]);
+      expect(legacyButtons[3]).toMatchObject({ label: '查看', position: 'row', code: `menu:${menuBId}:view` });
+
+      const badMenu = await withAuth(app.httpRequest().get(`/api/views/${view.id}/buttons?menuId=abc`));
+      expect(badMenu.status).toBe(400);
+      expect(badMenu.body.message).toContain('菜单 ID 不合法');
+    });
+
+    test('运行时按钮按当前用户权限过滤：标准按钮 menu:<menuId>:<动作>、自定义按钮 code（含不可见与无权限过滤）', async () => {
+      const { orderFormId } = await seedForms();
+      const catalog = await catalogButtons();
+      const addDef = catalog.get('action:add')!;
+      const editDef = catalog.get('action:edit')!;
+      const deleteDef = catalog.get('action:delete')!;
+      const batchRun = await createCustomButton({
+        name: '批量处理',
+        code: 'view:batchRun',
+        position: 'toolbar',
+        icon: 'Cpu',
+        script: 'api.refresh();',
+      });
+      const view = await createViewOk({
+        name: '权限按钮视图',
+        sourceType: 'join',
+        formId: orderFormId,
+        joins: [],
+        buttons: [
+          { buttonId: addDef.id, label: '新建单据', position: 'toolbar', visible: true, sort: 10 },
+          { buttonId: editDef.id, label: '编辑', position: 'row', visible: true, sort: 20 },
+          { buttonId: deleteDef.id, label: '删除', position: 'row', visible: true, sort: 30 },
+          { buttonId: batchRun.id, label: '批量执行', position: 'toolbar', visible: true, sort: 40 },
+        ],
+        columns: [{ field: 'title' }],
+      });
+      const menuRes = await createMenu({
+        name: '权限台账',
+        icon: '📋',
+        sort: 92,
+        contentType: 'view',
+        target: view.id,
+        buttonConfigs: [
+          { buttonId: addDef.id, label: '新增', visible: true, sort: 10 },
+          { buttonId: editDef.id, label: '编辑', visible: true, sort: 20 },
+          { buttonId: batchRun.id, label: '批量执行', visible: true, sort: 30 },
+        ],
+      });
+      expect(menuRes.status, JSON.stringify(menuRes.body)).toBe(200);
+      const menuId = (menuRes.body.data as { id: number }).id;
+      const configsRes = await withAuth(app.httpRequest().get(`/api/menus/${menuId}/button-configs`));
+      expect(configsRes.status).toBe(200);
+      const configs = (configsRes.body.data as { configs: Array<{ id: number; buttonCode: string }> }).configs;
+      const addConfigId = configs.find((config) => config.buttonCode === 'action:add')!.id;
+      const batchConfigId = configs.find((config) => config.buttonCode === 'view:batchRun')!.id;
+
+      // 角色：拥有菜单权限 + 仅授予「新增」与「批量处理」两个按钮配置
+      const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({
+        name: '视图新增与批量',
+        menuIds: [menuId],
+        buttonConfigIds: [addConfigId, batchConfigId],
+      });
+      expect(roleRes.status, JSON.stringify(roleRes.body)).toBe(200);
+      const roleId = (roleRes.body.data as { id: number }).id;
+      const userRes = await withAuth(app.httpRequest().post('/api/users')).send({
+        username: 'view-btn-runner',
+        name: 'view-btn-runner',
+        password: 'view-btn-runner-pass',
+        roleIds: [roleId],
+      });
+      expect(userRes.status, JSON.stringify(userRes.body)).toBe(200);
+
+      const loginRes = await app.httpRequest().post('/api/auth/login').send({
+        username: 'view-btn-runner',
+        password: 'view-btn-runner-pass',
+      });
+      expect(loginRes.status).toBe(200);
+      const userToken = loginRes.body.data.token as string;
+
+      const res = await withAuth(app.httpRequest().get(`/api/views/${view.id}/buttons?menuId=${menuId}`), userToken);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      const buttons = (res.body.data as { buttons: RuntimeButtonBody[] }).buttons;
+      expect(buttons.map((button) => [button.label, button.code])).toEqual([
+        ['新建单据', `menu:${menuId}:add`],
+        ['批量执行', 'view:batchRun'],
+      ]);
+      // 无权限的编辑/删除按钮被过滤（即使视图配置可见）
+      expect(buttons.some((button) => button.action === 'edit' || button.action === 'delete')).toBe(false);
+
+      // 用户可读取视图数据（视图菜单权限）
+      const dataRes = await withAuth(app.httpRequest().get(`/api/views/${view.id}/data`), userToken);
+      expect(dataRes.status).toBe(200);
     });
   });
 });

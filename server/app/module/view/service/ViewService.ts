@@ -15,8 +15,9 @@ import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { FormRecordService, type FormRecordPage, type RecordQueryJoin } from '../../form/service/FormRecordService.ts';
 import { FormService, type FormItem } from '../../form/service/FormService.ts';
-import { SysButton, type ButtonPosition } from '../../button/model/SysButton.ts';
+import { SysButton, type ButtonPosition, type ButtonType } from '../../button/model/SysButton.ts';
 import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
+import { standardButtonAction } from '../../perm/service/button_grants.ts';
 import { requestApiDataSource, resolveApiSearchParams } from '../lib/api-proxy.ts';
 import {
   DEFAULT_VIEW_PAGE_SIZE,
@@ -33,8 +34,11 @@ import {
   parseViewName,
   parseViewPageSize,
   parseViewSourceType,
+  VIEW_BUTTON_POSITIONS,
   VIEW_SELECTION_MODES,
   type ViewApiConfig,
+  type ViewButtonConfig,
+  type ViewButtonPosition,
   type ViewColumn,
   type ViewJoin,
   type ViewSearchItem,
@@ -56,6 +60,8 @@ export interface ViewItem {
   selectionMode: ViewSelectionMode;
   columns: ViewColumn[];
   searchItems: ViewSearchItem[];
+  /** 视图按钮配置（未配置时为默认按钮：新增/编辑/删除/查看） */
+  buttons: ViewButtonConfig[];
   /** 组合视图（join）可用的被关联表单字段元数据（旧：relation.target；显式关联：alias.field；其他数据源为空数组） */
   joinedFields: FormField[];
   pageSize: number;
@@ -84,20 +90,27 @@ export interface ViewOption {
   name: string;
 }
 
-/** 视图运行时自定义按钮（绑定到视图或其视图菜单的可见自定义按钮配置，按授权码过滤前） */
+/** 视图运行时按钮（视图配置按钮 + 菜单按钮配置 + 兼容的视图级按钮配置，按授权码过滤前） */
 export interface ViewRuntimeButton {
+  /** 配置标识（视图配置取按钮定义 id；菜单/视图级配置取配置行 id） */
   configId: number;
   buttonId: number;
   /** 生效显示名称（本地覆盖优先，否则取按钮定义名称） */
   label: string;
   /** 生效图标（本地覆盖优先，否则取按钮定义图标） */
   icon: string;
-  /** 按钮权限码（自定义按钮即按钮定义 code） */
+  /** 生效权限码（标准按钮按菜单上下文 menu:<menuId>:<action>；自定义按钮为按钮定义 code） */
   code: string;
+  /** 按钮类型：standard 内置语义动作 / custom 执行用户脚本 */
+  type: ButtonType;
+  /** 标准按钮语义动作键（add/edit/delete/view/batchDelete 等）；自定义按钮为 null */
+  action: string | null;
   /** 按钮定义保存的用户脚本（可为空） */
   script: string | null;
   position: ButtonPosition;
   sort: number;
+  /** 配置来源：view（视图按钮配置/默认按钮）/ menu（菜单按钮配置）/ viewConfig（兼容视图级配置行） */
+  source: 'view' | 'menu';
 }
 
 const RUNTIME_BUTTON_POSITIONS: readonly ButtonPosition[] = [
@@ -179,6 +192,12 @@ function readViewJoins(view: ViewDef): ViewJoin[] {
 /** 单表单数据源的可寻址字段：业务字段 + 派生显示字段（Name/Names/Title）+ 系统字段 */
 function mainAddressableFields(meta: FormItem): FormField[] {
   return [...meta.fields, ...derivedDisplayFieldSpecs(meta.fields).map((spec) => spec.field), ...systemFormFields()];
+}
+
+function viewButtonPositionOf(raw: unknown, fallback: ViewButtonPosition): ViewButtonPosition {
+  return typeof raw === 'string' && (VIEW_BUTTON_POSITIONS as readonly string[]).includes(raw)
+    ? (raw as ViewButtonPosition)
+    : fallback;
 }
 
 function readJsonObject<T>(raw: unknown): T | null {
@@ -266,6 +285,7 @@ export class ViewService {
     const name = parseViewName(payload.name);
     const sourceType = parseViewSourceType(payload.sourceType, 'single');
     const pageSize = parseViewPageSize(payload.pageSize ?? DEFAULT_VIEW_PAGE_SIZE);
+    const buttons = await this.parseViewButtons(payload.buttons);
 
     if (sourceType === 'api') {
       if (payload.formId !== undefined && payload.formId !== null && payload.formId !== '') {
@@ -287,6 +307,7 @@ export class ViewService {
         selectionMode: parseSelectionMode(payload.selectionMode),
         columns,
         searchItems,
+        buttons,
         pageSize,
         isDeleted: false,
       });
@@ -337,6 +358,7 @@ export class ViewService {
       selectionMode,
       columns,
       searchItems,
+      buttons,
       pageSize,
       isDeleted: false,
     });
@@ -365,6 +387,7 @@ export class ViewService {
       selectionMode: ViewSelectionMode;
       columns: ViewColumn[];
       searchItems: ViewSearchItem[];
+      buttons: ViewButtonConfig[] | null;
       pageSize: number;
     }> = {};
 
@@ -481,6 +504,9 @@ export class ViewService {
 
     if ('pageSize' in payload) {
       changes.pageSize = parseViewPageSize(payload.pageSize);
+    }
+    if ('buttons' in payload) {
+      changes.buttons = await this.parseViewButtons(payload.buttons);
     }
     if (Object.keys(changes).length > 0) {
       await this.ViewDef.update({ id: view.id }, changes);
@@ -684,10 +710,133 @@ export class ViewService {
     return views.filter((view) => !view.isDeleted).map((view) => ({ id: Number(view.id), name: view.name }));
   }
 
+  /** 读取已保存的视图按钮配置（未配置返回 null 表示使用默认按钮） */
+  private readViewButtons(view: ViewDef): ViewButtonConfig[] | null {
+    if (view.buttons === null || view.buttons === undefined) {
+      return null;
+    }
+    return readJsonArray<ViewButtonConfig>(view.buttons as unknown);
+  }
+
+  /** 默认视图按钮配置：按内置标准按钮目录解析 新增/编辑/删除/查看（位置取按钮定义，排序 10、20…） */
+  private async loadDefaultViewButtons(): Promise<ViewButtonConfig[]> {
+    const buttons = await SysButton.find();
+    const byCode = new Map(buttons.map((button) => [button.code, button]));
+    const defaults: ViewButtonConfig[] = [];
+    let sort = 10;
+    for (const code of ['action:add', 'action:edit', 'action:delete', 'action:view']) {
+      const button = byCode.get(code);
+      if (!button) {
+        continue;
+      }
+      defaults.push({
+        buttonId: Number(button.id),
+        label: '',
+        icon: '',
+        position: viewButtonPositionOf(button.position, 'toolbar'),
+        visible: true,
+        sort,
+      });
+      sort += 10;
+    }
+    return defaults;
+  }
+
   /**
-   * 视图运行时自定义按钮：绑定到该视图（ownerType=view）或当前视图菜单（ownerType=menu）的按钮配置中，
-   * 类型为自定义且可见的按钮（同一按钮定义去重，按排序值/配置 id 升序）。
-   * 标准按钮由视图内置行操作承担，不在此返回；调用方按当前用户按钮权限码过滤。
+   * 规范化并校验视图按钮配置：引用全局按钮目录（按钮须存在）、同一按钮不重复；
+   * 本地名称/图标为字符串（≤64）；位置仅支持工具栏/行操作（缺省取按钮定义位置）；显隐为布尔；排序为整数。
+   */
+  private async parseViewButtons(raw: unknown): Promise<ViewButtonConfig[] | null> {
+    if (raw === undefined || raw === null) {
+      return null;
+    }
+    if (!Array.isArray(raw)) {
+      throw new ApiError(400, '视图按钮配置格式错误，应为数组');
+    }
+    if (raw.length > 50) {
+      throw new ApiError(400, '视图按钮配置数量不能超过 50 个');
+    }
+    const buttons = await SysButton.find();
+    const catalog = new Map(buttons.map((button) => [Number(button.id), button]));
+    const seen = new Set<number>();
+    const result: ViewButtonConfig[] = [];
+    for (let index = 0; index < raw.length; index += 1) {
+      const item = raw[index];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new ApiError(400, `视图按钮配置第 ${index + 1} 项格式错误`);
+      }
+      const entry = item as Record<string, unknown>;
+      const rawId = entry.buttonId;
+      const buttonId =
+        typeof rawId === 'number'
+          ? rawId
+          : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
+            ? Number(rawId.trim())
+            : NaN;
+      if (!Number.isSafeInteger(buttonId) || buttonId <= 0) {
+        throw new ApiError(400, '视图按钮配置缺少有效的按钮 ID');
+      }
+      const def = catalog.get(buttonId);
+      if (!def) {
+        throw new ApiError(400, `视图按钮配置引用了不存在的按钮（ID：${buttonId}）`);
+      }
+      if (seen.has(buttonId)) {
+        throw new ApiError(400, `视图按钮配置「${def.name}」重复`);
+      }
+      seen.add(buttonId);
+      const label = this.parseViewButtonText(entry.label, def.name, '按钮名称');
+      const icon = this.parseViewButtonText(entry.icon, def.name, '按钮图标');
+      let position: ViewButtonPosition;
+      if (entry.position === undefined || entry.position === null || entry.position === '') {
+        position = viewButtonPositionOf(def.position, 'toolbar');
+      } else if (
+        typeof entry.position === 'string' &&
+        (VIEW_BUTTON_POSITIONS as readonly string[]).includes(entry.position)
+      ) {
+        position = entry.position as ViewButtonPosition;
+      } else {
+        throw new ApiError(400, `视图按钮配置「${def.name}」的位置不支持`);
+      }
+      let visible = true;
+      if (entry.visible !== undefined && entry.visible !== null) {
+        if (typeof entry.visible !== 'boolean') {
+          throw new ApiError(400, `视图按钮配置「${def.name}」的显隐必须为布尔值`);
+        }
+        visible = entry.visible;
+      }
+      let sort: number;
+      if (entry.sort === undefined || entry.sort === null) {
+        sort = (index + 1) * 10;
+      } else if (typeof entry.sort === 'number' && Number.isInteger(entry.sort)) {
+        sort = entry.sort;
+      } else {
+        throw new ApiError(400, `视图按钮配置「${def.name}」的排序必须为整数`);
+      }
+      result.push({ buttonId, label, icon, position, visible, sort });
+    }
+    return result;
+  }
+
+  private parseViewButtonText(value: unknown, buttonName: string, fieldLabel: string): string {
+    if (value === undefined || value === null) {
+      return '';
+    }
+    if (typeof value !== 'string') {
+      throw new ApiError(400, `视图按钮配置「${buttonName}」的${fieldLabel}必须为字符串`);
+    }
+    const trimmed = value.trim();
+    if (trimmed.length > 64) {
+      throw new ApiError(400, `视图按钮配置「${buttonName}」的${fieldLabel}不能超过 64 个字符`);
+    }
+    return trimmed;
+  }
+
+  /**
+   * 视图运行时按钮（统一按钮列表，调用方按当前用户按钮权限码过滤）：
+   * 1. 视图按钮配置（视图设计器保存的配置；未配置时为默认按钮 新增/编辑/删除/查看）；
+   * 2. 兼容视图级按钮配置行（sys_menu_button ownerType=view，去重）；
+   * 3. 当前视图菜单的按钮配置（sys_menu_button ownerType=menu，去重追加：旧视图自定义按钮配置兼容）；
+   * 同一按钮定义只出现一次（视图配置优先）；标准按钮有效权限码为 menu:<menuId>:<动作键>，自定义按钮为定义 code。
    */
   async listRuntimeButtons(rawViewId: unknown, rawMenuId?: unknown): Promise<ViewRuntimeButton[]> {
     const viewId = typeof rawViewId === 'number' ? rawViewId : Number(rawViewId);
@@ -701,47 +850,87 @@ export class ViewService {
         throw new ApiError(400, '菜单 ID 不合法');
       }
     }
+    const view = await this.ViewDef.findOne({ id: viewId });
+    const storedButtons = view && !view.isDeleted ? this.readViewButtons(view) : null;
+    const viewButtons = storedButtons ?? (await this.loadDefaultViewButtons());
     const allConfigs = await SysMenuButton.find();
-    const configs = allConfigs
-      .filter((config) => {
-        if (config.ownerType === 'view' && Number(config.ownerId) === viewId) {
-          return true;
-        }
-        return menuId !== null && config.ownerType === 'menu' && Number(config.ownerId) === menuId;
-      })
+    const viewConfigRows = allConfigs
+      .filter((config) => config.ownerType === 'view' && Number(config.ownerId) === viewId)
       .sort((a, b) => Number(a.sort) - Number(b.sort) || Number(a.id) - Number(b.id));
-    if (configs.length === 0) {
-      return [];
-    }
+    const menuConfigRows =
+      menuId === null
+        ? []
+        : allConfigs
+            .filter((config) => config.ownerType === 'menu' && Number(config.ownerId) === menuId)
+            .sort((a, b) => Number(a.sort) - Number(b.sort) || Number(a.id) - Number(b.id));
     const buttons = await SysButton.find();
     const buttonById = new Map(buttons.map((button) => [Number(button.id), button]));
     const items: ViewRuntimeButton[] = [];
     const seenButtonIds = new Set<number>();
-    for (const config of configs) {
-      const button = buttonById.get(Number(config.buttonId));
-      if (!button || button.type !== 'custom' || config.visible === false) {
-        continue;
+
+    const push = (config: {
+      configId: number;
+      buttonId: number;
+      label: string | null;
+      icon: string | null;
+      position: ButtonPosition | null;
+      visible: boolean;
+      sort: number;
+      source: 'view' | 'menu';
+    }): void => {
+      const def = buttonById.get(config.buttonId);
+      if (!def || config.visible === false || seenButtonIds.has(config.buttonId)) {
+        return;
       }
-      const buttonId = Number(button.id);
-      if (seenButtonIds.has(buttonId)) {
-        continue;
-      }
-      seenButtonIds.add(buttonId);
-      const fallbackPosition = RUNTIME_BUTTON_POSITIONS.includes(button.position as ButtonPosition)
-        ? (button.position as ButtonPosition)
+      seenButtonIds.add(config.buttonId);
+      const action = standardButtonAction(def);
+      const fallbackPosition = RUNTIME_BUTTON_POSITIONS.includes(def.position as ButtonPosition)
+        ? (def.position as ButtonPosition)
         : 'toolbar';
       const position = RUNTIME_BUTTON_POSITIONS.includes(config.position as ButtonPosition)
         ? (config.position as ButtonPosition)
         : fallbackPosition;
+      const code = action === null ? def.code : menuId !== null ? `menu:${menuId}:${action}` : def.code;
       items.push({
-        configId: Number(config.id),
-        buttonId,
-        label: config.label ?? button.name,
-        icon: config.icon ?? button.icon ?? '',
-        code: button.code,
-        script: button.script ?? null,
+        configId: config.configId,
+        buttonId: config.buttonId,
+        label: config.label || def.name,
+        icon: config.icon || def.icon || '',
+        code,
+        type: def.type === 'standard' ? 'standard' : 'custom',
+        action,
+        script: def.script ?? null,
         position,
+        sort: config.sort,
+        source: config.source,
+      });
+    };
+
+    viewButtons
+      .map((config, index) => ({ config, index }))
+      .sort((a, b) => a.config.sort - b.config.sort || a.index - b.index)
+      .forEach(({ config }) => {
+        push({
+          configId: config.buttonId,
+          buttonId: config.buttonId,
+          label: config.label || null,
+          icon: config.icon || null,
+          position: config.position as ButtonPosition,
+          visible: config.visible,
+          sort: config.sort,
+          source: 'view',
+        });
+      });
+    for (const config of [...viewConfigRows, ...menuConfigRows]) {
+      push({
+        configId: Number(config.id),
+        buttonId: Number(config.buttonId),
+        label: config.label ?? null,
+        icon: config.icon ?? null,
+        position: (config.position as ButtonPosition | null) ?? null,
+        visible: Boolean(config.visible),
         sort: Number(config.sort),
+        source: 'menu',
       });
     }
     return items;
@@ -1084,6 +1273,8 @@ export class ViewService {
     if (sourceType === 'api') {
       apiConfig = readJsonObject<ViewApiConfig>(view.apiConfig);
     }
+    const storedButtons = this.readViewButtons(view);
+    const buttons = storedButtons ?? (await this.loadDefaultViewButtons());
     return {
       id: Number(view.id),
       name: view.name,
@@ -1095,6 +1286,7 @@ export class ViewService {
       selectionMode: viewSelectionModeOf(view),
       columns: readJsonArray<ViewColumn>(view.columns),
       searchItems: readJsonArray<ViewSearchItem>(view.searchItems),
+      buttons,
       joinedFields,
       pageSize: Number(view.pageSize),
       createdAt: formatDateTime(view.createdAt),
