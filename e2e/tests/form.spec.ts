@@ -51,7 +51,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await designer.getByTestId('designer-form-name').fill('报销申请单');
     await designer.getByTestId('designer-table-name').fill('e2e_expense_claim');
 
-    // 调色板：原子组件 + 组合组件 + 业务组件 + Pro 复刻（高级表单 / 数据表格 / 图表 / Mermaid 图表 / 弹层）+ 辅助组件
+    // 调色板：原子组件 + 组合组件 + 业务组件 + Pro 复刻（高级表单 / 数据表格 / 图表 / Mermaid 图表 / 弹层）+ 辅助组件 + 展示组件 + 模板
     const paletteLabels = await designer.locator('._fc-l-item').allInnerTexts();
     expect(paletteLabels).toEqual([
       '单行文本',
@@ -85,6 +85,10 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '折叠面板',
       '表格布局',
       '间距',
+      '弹性布局',
+      '等分弹性布局',
+      '布局单元',
+      '行内表单',
       '用户选择',
       '部门选择',
       '用户选择器',
@@ -141,6 +145,25 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '图片',
       '普通按钮',
       '按钮组',
+      '统计数值',
+      '链接',
+      '文字提示',
+      '水印',
+      '头像',
+      '描述列表',
+      '段落',
+      'Markdown',
+      '条形码',
+      '二维码',
+      '音频',
+      '视频',
+      '内嵌页面',
+      '下拉菜单',
+      '三列布局',
+      '四列布局',
+      '4×3 表格布局',
+      '中文大写金额',
+      '时长',
     ]);
 
     // 先添加单行文本（添加后自动选中）：编辑中文标签/列名/默认值/占位提示/必填

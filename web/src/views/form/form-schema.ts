@@ -8,6 +8,8 @@ import {
   type FormButtonStyle,
   type FormField,
   type FormFieldType,
+  type FormFlexAlign,
+  type FormFlexJustify,
   type FormItem,
   type FormLayoutNode,
 } from '@/types/api';
@@ -27,6 +29,13 @@ import {
   type ChartType,
   type MermaidDiagramType,
 } from './chart-config';
+import {
+  DISPLAY_NODE_LABELS,
+  DISPLAY_NODE_NAMES,
+  detectDisplayNodeKind,
+  isDisplayNodeKind,
+  normalizeDisplayRuleNode,
+} from './display-config';
 
 export type DesignerRule = Record<string, any>;
 
@@ -334,7 +343,8 @@ export function isDisplayNodeBizType(bizType: string): boolean {
     bizType === 'button' ||
     bizType === 'approvalRecord' ||
     Object.prototype.hasOwnProperty.call(CHART_MARKER_TYPES, bizType) ||
-    Object.prototype.hasOwnProperty.call(MERMAID_MARKER_TYPES, bizType)
+    Object.prototype.hasOwnProperty.call(MERMAID_MARKER_TYPES, bizType) ||
+    isDisplayNodeKind(bizType)
   );
 }
 
@@ -344,6 +354,36 @@ const GROUP_RULE_TYPES = new Set(['elCard']);
 const GRID_RULE_TYPES = new Set(['fcRow', 'FcRow']);
 const TABS_RULE_TYPES = new Set(['elTabs']);
 const MAX_GRID_COLS = 6;
+
+const FLEX_DIRECTIONS = ['row', 'column'] as const;
+const FLEX_JUSTIFIES = ['start', 'center', 'end', 'between', 'around', 'evenly'] as const;
+const FLEX_ALIGNS = ['start', 'center', 'end', 'stretch'] as const;
+
+/** 布局容器整数配置解析（设计器 props 可能为数字或数字字符串） */
+function readLayoutInt(value: unknown, fallback: number, min: number, max: number, message: string): number {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(message);
+  }
+  return parsed;
+}
+
+function readLayoutEnum<T extends string>(value: unknown, allowed: readonly T[], fallback: T, message: string): T {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  if (typeof value !== 'string' || !(allowed as readonly string[]).includes(value)) {
+    throw new Error(message);
+  }
+  return value as T;
+}
+
+function readLayoutBool(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
 
 function textOf(value: unknown): string {
   if (typeof value === 'string') {
@@ -843,6 +883,11 @@ function normalizeRuleNode(
     return ruleToMermaidNode(node, mermaidType);
   }
 
+  const displayKind = detectDisplayNodeKind(tag, props);
+  if (displayKind) {
+    return normalizeDisplayRuleNode(displayKind, props);
+  }
+
   if (tag === 'lcStepForm' || props.lcLayout === 'steps') {
     const rawSteps = (Array.isArray(node.children) ? node.children : []).filter(
       (child: any) => child && typeof child === 'object',
@@ -883,6 +928,58 @@ function normalizeRuleNode(
     return {
       type: 'drawer',
       title: textOf(props.title) || textOf(node.title) || '抽屉',
+      children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
+    };
+  }
+
+  if (tag === 'lcFlex' || props.lcLayout === 'flex') {
+    return {
+      type: 'flex',
+      direction: readLayoutEnum<'row' | 'column'>(
+        props.direction,
+        FLEX_DIRECTIONS,
+        'row',
+        `不支持的弹性布局方向「${String(props.direction)}」`,
+      ),
+      justify: readLayoutEnum<FormFlexJustify>(
+        props.justify,
+        FLEX_JUSTIFIES,
+        'start',
+        `不支持的弹性水平对齐方式「${String(props.justify)}」`,
+      ),
+      align: readLayoutEnum<FormFlexAlign>(
+        props.align,
+        FLEX_ALIGNS,
+        'stretch',
+        `不支持的弹性垂直对齐方式「${String(props.align)}」`,
+      ),
+      wrap: readLayoutBool(props.wrap, true),
+      gap: readLayoutInt(props.gap, 12, 0, 64, '弹性布局的间距必须为 0-64 的整数'),
+      children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
+    };
+  }
+
+  if (tag === 'lcFlex2' || props.lcLayout === 'flex2') {
+    return {
+      type: 'flex2',
+      cols: readLayoutInt(props.cols, 2, 1, MAX_GRID_COLS, `等分弹性布局的列数必须为 1-${MAX_GRID_COLS} 的整数`),
+      gap: readLayoutInt(props.gap, 12, 0, 64, '等分弹性布局的间距必须为 0-64 的整数'),
+      children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
+    };
+  }
+
+  if (tag === 'lcCell' || props.lcLayout === 'cell') {
+    return {
+      type: 'cell',
+      span: readLayoutInt(props.span, 12, 1, 24, '布局单元的占比必须为 1-24 的整数'),
+      children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
+    };
+  }
+
+  if (tag === 'lcInlineForm' || props.lcLayout === 'inlineForm') {
+    return {
+      type: 'inlineForm',
+      gap: readLayoutInt(props.gap, 12, 0, 64, '行内表单的间距必须为 0-64 的整数'),
       children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
     };
   }
@@ -1646,6 +1743,51 @@ function nodeToRule(
         style: { width: '100%' },
         children: node.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
       };
+    case 'flex':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcFlex',
+        title: '弹性布局',
+        props: {
+          lcLayout: 'flex',
+          header: '弹性布局',
+          shadow: 'never',
+          direction: node.direction,
+          justify: node.justify,
+          align: node.align,
+          wrap: node.wrap,
+          gap: node.gap,
+        },
+        style: { width: '100%' },
+        children: node.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
+      };
+    case 'flex2':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcFlex2',
+        title: '等分弹性布局',
+        props: { lcLayout: 'flex2', header: '等分弹性布局', shadow: 'never', cols: node.cols, gap: node.gap },
+        style: { width: '100%' },
+        children: node.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
+      };
+    case 'cell':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcCell',
+        title: '布局单元',
+        props: { lcLayout: 'cell', header: '布局单元', shadow: 'never', span: node.span },
+        style: { width: '100%' },
+        children: node.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
+      };
+    case 'inlineForm':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcInlineForm',
+        title: '行内表单',
+        props: { lcLayout: 'inlineForm', header: '行内表单', shadow: 'never', gap: node.gap },
+        style: { width: '100%' },
+        children: node.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
+      };
     case 'text':
       return {
         type: 'div',
@@ -1800,6 +1942,328 @@ function nodeToRule(
         },
         style: { width: '100%' },
       };
+    case 'statistic': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.statistic,
+        field: `lc_statistic_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.statistic,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'statistic',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.statistic}（运行时渲染）`,
+          title: node.title,
+          value: node.value,
+          precision: node.precision,
+          prefix: node.prefix,
+          suffix: node.suffix,
+        },
+      };
+    }
+    case 'link': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.link,
+        field: `lc_link_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.link,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'link',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.link}（运行时渲染）`,
+          content: node.content,
+          href: node.href,
+          linkType: node.linkType,
+          underline: node.underline,
+        },
+      };
+    }
+    case 'tooltip': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.tooltip,
+        field: `lc_tooltip_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.tooltip,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'tooltip',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.tooltip}（运行时渲染）`,
+          content: node.content,
+          text: node.text,
+          placement: node.placement,
+          effect: node.effect,
+        },
+      };
+    }
+    case 'watermark': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.watermark,
+        field: `lc_watermark_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.watermark,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'watermark',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.watermark}（运行时渲染）`,
+          content: node.content,
+          fontSize: node.fontSize,
+          opacity: node.opacity,
+          rotate: node.rotate,
+          gap: node.gap,
+          height: node.height,
+        },
+      };
+    }
+    case 'avatar': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.avatar,
+        field: `lc_avatar_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.avatar,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'avatar',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.avatar}（运行时渲染）`,
+          src: node.src,
+          text: node.text,
+          shape: node.shape,
+          size: node.size,
+        },
+      };
+    }
+    case 'descriptions': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.descriptions,
+        field: `lc_descriptions_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.descriptions,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'descriptions',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.descriptions}（运行时渲染）`,
+          title: node.title,
+          columns: node.columns,
+          border: node.border,
+          descriptionsItems: JSON.stringify(node.items),
+        },
+      };
+    }
+    case 'paragraph': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.paragraph,
+        field: `lc_paragraph_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.paragraph,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'paragraph',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.paragraph}（运行时渲染）`,
+          content: node.content,
+          align: node.align,
+        },
+      };
+    }
+    case 'markdown': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.markdown,
+        field: `lc_markdown_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.markdown,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'markdown',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.markdown}（运行时渲染）`,
+          title: node.title,
+          content: node.content,
+        },
+      };
+    }
+    case 'barcode': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.barcode,
+        field: `lc_barcode_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.barcode,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'barcode',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.barcode}（运行时渲染）`,
+          content: node.content,
+          format: node.format,
+          width: node.width,
+          height: node.height,
+          showText: node.showText,
+        },
+      };
+    }
+    case 'qrcode': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.qrcode,
+        field: `lc_qrcode_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.qrcode,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'qrcode',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.qrcode}（运行时渲染）`,
+          content: node.content,
+          size: node.size,
+          level: node.level,
+        },
+      };
+    }
+    case 'audio': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.audio,
+        field: `lc_audio_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.audio,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'audio',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.audio}（运行时渲染）`,
+          title: node.title,
+          src: node.src,
+          autoplay: node.autoplay,
+          loop: node.loop,
+        },
+      };
+    }
+    case 'video': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.video,
+        field: `lc_video_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.video,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'video',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.video}（运行时渲染）`,
+          title: node.title,
+          src: node.src,
+          poster: node.poster,
+          width: node.width,
+          height: node.height,
+          controls: node.controls,
+          autoplay: node.autoplay,
+          muted: node.muted,
+          loop: node.loop,
+        },
+      };
+    }
+    case 'iframe': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.iframe,
+        field: `lc_iframe_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.iframe,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'iframe',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.iframe}（运行时渲染）`,
+          title: node.title,
+          src: node.src,
+          height: node.height,
+          allowFullscreen: node.allowFullscreen,
+        },
+      };
+    }
+    case 'dropdown': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.dropdown,
+        field: `lc_dropdown_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.dropdown,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'dropdown',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.dropdown}（运行时渲染）`,
+          label: node.label,
+          trigger: node.trigger,
+          buttonStyle: node.buttonStyle,
+          dropdownItems: JSON.stringify(node.items),
+        },
+      };
+    }
+    case 'chineseAmount': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.chineseAmount,
+        field: `lc_chinese_amount_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.chineseAmount,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'chineseAmount',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.chineseAmount}（运行时渲染）`,
+          title: node.title,
+          source: node.source,
+          amount: node.amount,
+        },
+      };
+    }
+    case 'duration': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.duration,
+        field: `lc_duration_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.duration,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'duration',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.duration}（运行时渲染）`,
+          title: node.title,
+          source: node.source,
+          seconds: node.seconds,
+        },
+      };
+    }
     case 'button':
       return {
         type: 'elButton',

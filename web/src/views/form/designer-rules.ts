@@ -17,6 +17,7 @@ import {
   type MermaidDiagramType,
 } from './chart-config';
 import type { DesignerRule } from './form-schema';
+import { DISPLAY_NODE_LABELS, DISPLAY_NODE_NAMES, type DisplayNodeKind } from './display-config';
 
 /**
  * @form-create/designer 定制配置：
@@ -883,6 +884,153 @@ const vxeDataTableDragRule = {
   },
 };
 
+/** 自定义拖拽规则：Pro 复刻-弹性布局容器（fcFlex：方向/水平对齐/垂直对齐/换行/间距，可容纳任意子节点） */
+const flexDragRule = {
+  menu: 'layout',
+  icon: 'icon-row',
+  label: '弹性布局',
+  name: 'lcFlex',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '弹性布局',
+      props: {
+        lcLayout: 'flex',
+        header: '弹性布局',
+        shadow: 'never',
+        direction: 'row',
+        justify: 'start',
+        align: 'stretch',
+        wrap: true,
+        gap: 12,
+      },
+      style: { width: '100%' },
+      children: [],
+    };
+  },
+  props() {
+    return [
+      {
+        type: 'select',
+        field: 'direction',
+        title: '布局方向',
+        value: 'row',
+        options: [
+          { label: '横向', value: 'row' },
+          { label: '纵向', value: 'column' },
+        ],
+      },
+      {
+        type: 'select',
+        field: 'justify',
+        title: '水平对齐',
+        value: 'start',
+        options: [
+          { label: '起始', value: 'start' },
+          { label: '居中', value: 'center' },
+          { label: '末尾', value: 'end' },
+          { label: '两端对齐', value: 'between' },
+          { label: '环绕', value: 'around' },
+          { label: '均匀', value: 'evenly' },
+        ],
+      },
+      {
+        type: 'select',
+        field: 'align',
+        title: '垂直对齐',
+        value: 'stretch',
+        options: [
+          { label: '拉伸', value: 'stretch' },
+          { label: '起始', value: 'start' },
+          { label: '居中', value: 'center' },
+          { label: '末尾', value: 'end' },
+        ],
+      },
+      { type: 'switch', field: 'wrap', title: '自动换行', value: true },
+      { type: 'inputNumber', field: 'gap', title: '间距', value: 12, props: { min: 0, max: 64, step: 4 } },
+    ];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-等分弹性布局容器（fcFlex2：按列数等分自动换行） */
+const flex2DragRule = {
+  menu: 'layout',
+  icon: 'icon-row',
+  label: '等分弹性布局',
+  name: 'lcFlex2',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '等分弹性布局',
+      props: { lcLayout: 'flex2', header: '等分弹性布局', shadow: 'never', cols: 2, gap: 12 },
+      style: { width: '100%' },
+      children: [],
+    };
+  },
+  props() {
+    return [
+      { type: 'inputNumber', field: 'cols', title: '列数', value: 2, props: { min: 1, max: 6, step: 1 } },
+      { type: 'inputNumber', field: 'gap', title: '间距', value: 12, props: { min: 0, max: 64, step: 4 } },
+    ];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-布局单元容器（fcCell：按 24 栅格占比分配宽度） */
+const cellDragRule = {
+  menu: 'layout',
+  icon: 'icon-card',
+  label: '布局单元',
+  name: 'lcCell',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '布局单元',
+      props: { lcLayout: 'cell', header: '布局单元', shadow: 'never', span: 12 },
+      style: { width: '100%' },
+      children: [],
+    };
+  },
+  props() {
+    return [
+      { type: 'inputNumber', field: 'span', title: '占比（1-24）', value: 12, props: { min: 1, max: 24, step: 1 } },
+    ];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-行内表单容器（fcInlineForm：子节点同行排列自动换行） */
+const inlineFormDragRule = {
+  menu: 'layout',
+  icon: 'icon-input',
+  label: '行内表单',
+  name: 'lcInlineForm',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '行内表单',
+      props: { lcLayout: 'inlineForm', header: '行内表单', shadow: 'never', gap: 12 },
+      style: { width: '100%' },
+      children: [],
+    };
+  },
+  props() {
+    return [{ type: 'inputNumber', field: 'gap', title: '间距', value: 12, props: { min: 0, max: 64, step: 4 } }];
+  },
+};
+
+const layoutContainerDragRules = [flexDragRule, flex2DragRule, cellDragRule, inlineFormDragRule];
+
 /** 自定义拖拽规则：Pro 复刻-ECharts 图表组件（10 种；设计器画布显示只读占位，运行时由共享适配器渲染） */
 function chartDragRule(chartType: ChartType) {
   const label = CHART_TYPE_LABELS[chartType];
@@ -1009,9 +1157,476 @@ function mermaidDragRule(diagramType: MermaidDiagramType) {
 
 const mermaidDragRules = MERMAID_DIAGRAM_TYPES.map((diagramType) => mermaidDragRule(diagramType));
 
+/** 展示/辅助类布局节点拖拽规则工厂：占位为只读输入（props.lcBizType 标记，规范化时不建业务列） */
+function displayDragRule(
+  kind: DisplayNodeKind,
+  options: { icon: string; menu?: string; defaults: Record<string, unknown>; props: () => DesignerRule[] },
+) {
+  const label = DISPLAY_NODE_LABELS[kind];
+  return {
+    menu: options.menu ?? 'display',
+    icon: options.icon,
+    label,
+    name: DISPLAY_NODE_NAMES[kind],
+    input: true,
+    rule() {
+      return {
+        type: 'input',
+        field: nextFieldName(`display${kind}`),
+        title: label,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: kind,
+          disabled: true,
+          placeholder: `${label}（运行时渲染）`,
+          ...options.defaults,
+        },
+      };
+    },
+    props: options.props,
+  };
+}
+
+const statisticDragRule = displayDragRule('statistic', {
+  icon: 'icon-number',
+  defaults: { title: '统计数值', value: 0, precision: 0, prefix: '', suffix: '' },
+  props: () => [
+    { type: 'input', field: 'title', title: '统计标题', props: { placeholder: '选填，统计项标题' } },
+    { type: 'inputNumber', field: 'value', title: '数值', value: 0, props: { step: 1 } },
+    { type: 'inputNumber', field: 'precision', title: '小数位数', value: 0, props: { min: 0, max: 6, step: 1 } },
+    { type: 'input', field: 'prefix', title: '前缀', props: { placeholder: '选填，如 ¥' } },
+    { type: 'input', field: 'suffix', title: '后缀', props: { placeholder: '选填，如 元' } },
+  ],
+});
+
+const linkDragRule = displayDragRule('link', {
+  icon: 'icon-text',
+  defaults: { content: '示例链接', href: 'https://example.com', linkType: 'default', underline: true },
+  props: () => [
+    { type: 'input', field: 'content', title: '链接文字' },
+    { type: 'input', field: 'href', title: '链接地址', props: { placeholder: 'http(s):// 或 /站内路径' } },
+    {
+      type: 'select',
+      field: 'linkType',
+      title: '链接类型',
+      value: 'default',
+      options: [
+        { label: '默认', value: 'default' },
+        { label: '主要', value: 'primary' },
+        { label: '成功', value: 'success' },
+        { label: '警告', value: 'warning' },
+        { label: '危险', value: 'danger' },
+        { label: '信息', value: 'info' },
+      ],
+    },
+    { type: 'switch', field: 'underline', title: '显示下划线', value: true },
+  ],
+});
+
+const tooltipDragRule = displayDragRule('tooltip', {
+  icon: 'icon-alert',
+  defaults: { content: '提示内容', text: '悬停查看', placement: 'top', effect: 'dark' },
+  props: () => [
+    { type: 'input', field: 'text', title: '展示文字' },
+    { type: 'input', field: 'content', title: '提示内容' },
+    {
+      type: 'select',
+      field: 'placement',
+      title: '弹出位置',
+      value: 'top',
+      options: [
+        { label: '上方', value: 'top' },
+        { label: '下方', value: 'bottom' },
+        { label: '左侧', value: 'left' },
+        { label: '右侧', value: 'right' },
+      ],
+    },
+    {
+      type: 'select',
+      field: 'effect',
+      title: '主题',
+      value: 'dark',
+      options: [
+        { label: '深色', value: 'dark' },
+        { label: '浅色', value: 'light' },
+      ],
+    },
+  ],
+});
+
+const watermarkDragRule = displayDragRule('watermark', {
+  icon: 'icon-tag',
+  defaults: { content: '内部资料', fontSize: 16, opacity: 0.2, rotate: -22, gap: 100, height: 120 },
+  props: () => [
+    { type: 'input', field: 'content', title: '水印文字' },
+    { type: 'inputNumber', field: 'fontSize', title: '字号', value: 16, props: { min: 12, max: 120, step: 1 } },
+    {
+      type: 'inputNumber',
+      field: 'opacity',
+      title: '透明度',
+      value: 0.2,
+      props: { min: 0.05, max: 1, step: 0.05 },
+    },
+    {
+      type: 'inputNumber',
+      field: 'rotate',
+      title: '旋转角度',
+      value: -22,
+      props: { min: -180, max: 180, step: 1 },
+    },
+    { type: 'inputNumber', field: 'gap', title: '间距', value: 100, props: { min: 20, max: 400, step: 10 } },
+    { type: 'inputNumber', field: 'height', title: '高度', value: 120, props: { min: 40, max: 600, step: 10 } },
+  ],
+});
+
+const avatarDragRule = displayDragRule('avatar', {
+  icon: 'icon-image',
+  defaults: { src: '', text: '张三', shape: 'circle', size: 48 },
+  props: () => [
+    { type: 'input', field: 'src', title: '图片地址', props: { placeholder: '选填，http(s):// 或 /站内路径' } },
+    { type: 'input', field: 'text', title: '头像文字', props: { placeholder: '选填，最多 8 个字符' } },
+    {
+      type: 'select',
+      field: 'shape',
+      title: '形状',
+      value: 'circle',
+      options: [
+        { label: '圆形', value: 'circle' },
+        { label: '方形', value: 'square' },
+      ],
+    },
+    { type: 'inputNumber', field: 'size', title: '尺寸', value: 48, props: { min: 16, max: 160, step: 4 } },
+  ],
+});
+
+const descriptionsDragRule = displayDragRule('descriptions', {
+  icon: 'icon-card',
+  defaults: {
+    title: '基本信息',
+    columns: 2,
+    border: true,
+    descriptionsItems: '[{"label":"姓名","value":"张三"},{"label":"部门","value":"研发部"}]',
+  },
+  props: () => [
+    { type: 'input', field: 'title', title: '列表标题', props: { placeholder: '选填' } },
+    { type: 'inputNumber', field: 'columns', title: '列数', value: 2, props: { min: 1, max: 4, step: 1 } },
+    { type: 'switch', field: 'border', title: '显示边框', value: true },
+    {
+      type: 'input',
+      field: 'descriptionsItems',
+      title: '描述项 JSON',
+      props: {
+        type: 'textarea',
+        rows: 3,
+        placeholder: '[{"label":"姓名","value":"张三"}]',
+      },
+    },
+  ],
+});
+
+const paragraphDragRule = displayDragRule('paragraph', {
+  icon: 'icon-text',
+  defaults: { content: '段落内容', align: 'left' },
+  props: () => [
+    {
+      type: 'input',
+      field: 'content',
+      title: '段落内容',
+      props: { type: 'textarea', rows: 3, placeholder: '支持换行' },
+    },
+    {
+      type: 'select',
+      field: 'align',
+      title: '对齐方式',
+      value: 'left',
+      options: [
+        { label: '左对齐', value: 'left' },
+        { label: '居中', value: 'center' },
+        { label: '右对齐', value: 'right' },
+      ],
+    },
+  ],
+});
+
+const markdownDragRule = displayDragRule('markdown', {
+  icon: 'icon-html',
+  defaults: { title: '说明', content: '# 标题\n\n正文 **加粗**' },
+  props: () => [
+    { type: 'input', field: 'title', title: 'Markdown 标题', props: { placeholder: '选填' } },
+    {
+      type: 'input',
+      field: 'content',
+      title: 'Markdown 内容',
+      props: { type: 'textarea', rows: 6, placeholder: '支持 Markdown 语法（运行时安全渲染）' },
+    },
+  ],
+});
+
+const barcodeDragRule = displayDragRule('barcode', {
+  icon: 'icon-data',
+  defaults: { content: 'LC-2026-001', format: 'CODE128', width: 2, height: 60, showText: true },
+  props: () => [
+    { type: 'input', field: 'content', title: '条码内容' },
+    {
+      type: 'select',
+      field: 'format',
+      title: '条码格式',
+      value: 'CODE128',
+      options: [
+        { label: 'CODE128', value: 'CODE128' },
+        { label: 'CODE39', value: 'CODE39' },
+        { label: 'EAN13', value: 'EAN13' },
+      ],
+    },
+    { type: 'inputNumber', field: 'width', title: '条码宽度', value: 2, props: { min: 1, max: 4, step: 1 } },
+    { type: 'inputNumber', field: 'height', title: '条码高度', value: 60, props: { min: 20, max: 200, step: 10 } },
+    { type: 'switch', field: 'showText', title: '显示条码文字', value: true },
+  ],
+});
+
+const qrcodeDragRule = displayDragRule('qrcode', {
+  icon: 'icon-data',
+  defaults: { content: 'https://example.com', size: 160, level: 'M' },
+  props: () => [
+    { type: 'input', field: 'content', title: '二维码内容', props: { type: 'textarea', rows: 2 } },
+    { type: 'inputNumber', field: 'size', title: '二维码尺寸', value: 160, props: { min: 64, max: 400, step: 8 } },
+    {
+      type: 'select',
+      field: 'level',
+      title: '纠错等级',
+      value: 'M',
+      options: [
+        { label: 'L（低）', value: 'L' },
+        { label: 'M（中）', value: 'M' },
+        { label: 'Q（较高）', value: 'Q' },
+        { label: 'H（高）', value: 'H' },
+      ],
+    },
+  ],
+});
+
+const audioDragRule = displayDragRule('audio', {
+  icon: 'icon-upload',
+  defaults: { title: '音频', src: '', autoplay: false, loop: false },
+  props: () => [
+    { type: 'input', field: 'title', title: '音频标题', props: { placeholder: '选填' } },
+    { type: 'input', field: 'src', title: '音频地址', props: { placeholder: 'http(s):// 或 /api/files/... 直链' } },
+    { type: 'switch', field: 'autoplay', title: '自动播放', value: false },
+    { type: 'switch', field: 'loop', title: '循环播放', value: false },
+  ],
+});
+
+const videoDragRule = displayDragRule('video', {
+  icon: 'icon-image',
+  defaults: {
+    title: '视频',
+    src: '',
+    poster: '',
+    width: 480,
+    height: 270,
+    controls: true,
+    autoplay: false,
+    muted: false,
+    loop: false,
+  },
+  props: () => [
+    { type: 'input', field: 'title', title: '视频标题', props: { placeholder: '选填' } },
+    { type: 'input', field: 'src', title: '视频地址', props: { placeholder: 'http(s):// 或 /api/files/... 直链' } },
+    { type: 'input', field: 'poster', title: '封面地址', props: { placeholder: '选填' } },
+    { type: 'inputNumber', field: 'width', title: '视频宽度', value: 480, props: { min: 120, max: 1200, step: 10 } },
+    { type: 'inputNumber', field: 'height', title: '视频高度', value: 270, props: { min: 60, max: 800, step: 10 } },
+    { type: 'switch', field: 'controls', title: '显示控件', value: true },
+    { type: 'switch', field: 'autoplay', title: '自动播放', value: false },
+    { type: 'switch', field: 'muted', title: '静音', value: false },
+    { type: 'switch', field: 'loop', title: '循环播放', value: false },
+  ],
+});
+
+const iframeDragRule = displayDragRule('iframe', {
+  icon: 'icon-tab',
+  defaults: { title: '内嵌页面', src: '', height: 360, allowFullscreen: false },
+  props: () => [
+    { type: 'input', field: 'title', title: '内嵌页面标题', props: { placeholder: '选填' } },
+    { type: 'input', field: 'src', title: '内嵌页面地址', props: { placeholder: '仅支持 http(s):// 地址' } },
+    { type: 'inputNumber', field: 'height', title: '内嵌高度', value: 360, props: { min: 80, max: 1200, step: 10 } },
+    { type: 'switch', field: 'allowFullscreen', title: '允许全屏', value: false },
+  ],
+});
+
+const dropdownDragRule = displayDragRule('dropdown', {
+  icon: 'icon-select',
+  defaults: {
+    label: '下拉菜单',
+    trigger: 'click',
+    buttonStyle: 'default',
+    dropdownItems: '[{"label":"选项一","value":"1"},{"label":"选项二","value":"2"}]',
+  },
+  props: () => [
+    { type: 'input', field: 'label', title: '按钮文字' },
+    {
+      type: 'select',
+      field: 'trigger',
+      title: '触发方式',
+      value: 'click',
+      options: [
+        { label: '点击', value: 'click' },
+        { label: '悬停', value: 'hover' },
+      ],
+    },
+    {
+      type: 'select',
+      field: 'buttonStyle',
+      title: '按钮样式',
+      value: 'default',
+      options: [
+        { label: '默认', value: 'default' },
+        { label: '主要', value: 'primary' },
+        { label: '成功', value: 'success' },
+        { label: '警告', value: 'warning' },
+        { label: '危险', value: 'danger' },
+        { label: '信息', value: 'info' },
+      ],
+    },
+    {
+      type: 'input',
+      field: 'dropdownItems',
+      title: '菜单项 JSON',
+      props: {
+        type: 'textarea',
+        rows: 3,
+        placeholder: '[{"label":"导出","value":"export","events":{"click":"api.message(\'导出\');"}}]',
+      },
+    },
+  ],
+});
+
+const chineseAmountDragRule = displayDragRule('chineseAmount', {
+  menu: 'template',
+  icon: 'icon-text',
+  defaults: { title: '中文大写金额', source: '', amount: 0 },
+  props: () => [
+    { type: 'input', field: 'title', title: '金额标题', props: { placeholder: '选填' } },
+    {
+      type: 'input',
+      field: 'source',
+      title: '金额来源字段',
+      props: { placeholder: '字段列名（选填，留空用静态金额）' },
+    },
+    { type: 'input', field: 'amount', title: '静态金额', props: { placeholder: '如 1234.56' } },
+  ],
+});
+
+const durationDragRule = displayDragRule('duration', {
+  menu: 'template',
+  icon: 'icon-time',
+  defaults: { title: '时长', source: '', seconds: 0 },
+  props: () => [
+    { type: 'input', field: 'title', title: '时长标题', props: { placeholder: '选填' } },
+    {
+      type: 'input',
+      field: 'source',
+      title: '时长来源字段',
+      props: { placeholder: '字段列名（选填，留空用静态秒数）' },
+    },
+    {
+      type: 'inputNumber',
+      field: 'seconds',
+      title: '静态秒数',
+      value: 0,
+      props: { min: 0, max: 315360000, step: 1 },
+    },
+  ],
+});
+
+/** 自定义拖拽规则：模板-三列/四列快捷布局（返回带空列的 fcRow，归一化为 grid 三/四栏） */
+function columnTemplateDragRule(name: string, label: string, cols: number) {
+  return {
+    menu: 'template',
+    icon: 'icon-row',
+    label,
+    name,
+    drag: true,
+    inside: false,
+    mask: false,
+    rule() {
+      return {
+        type: 'fcRow',
+        _fc_drag_tag: 'fcRow',
+        props: {},
+        children: Array.from({ length: cols }, () => ({
+          type: 'col',
+          _fc_drag_tag: 'col',
+          props: { span: Math.floor(24 / cols) },
+          children: [],
+        })),
+      };
+    },
+    props() {
+      return [];
+    },
+  };
+}
+
+const col3DragRule = columnTemplateDragRule('lcCol3', '三列布局', 3);
+const col4DragRule = columnTemplateDragRule('lcCol4', '四列布局', 4);
+
+/** 自定义拖拽规则：模板-4×3 表格布局（4 列 × 3 行共 12 个布局单元，可继续拖入字段） */
+const table43DragRule = {
+  menu: 'template',
+  icon: 'icon-table',
+  label: '4×3 表格布局',
+  name: 'lcTable43',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      _fc_drag_tag: 'lcTable43',
+      title: '表格布局',
+      props: { lcLayout: 'table', header: '4×3 表格布局', shadow: 'never', cols: 4 },
+      style: { width: '100%' },
+      children: Array.from({ length: 12 }, () => ({
+        type: 'elCard',
+        _fc_drag_tag: 'lcCell',
+        title: '单元',
+        props: { lcLayout: 'cell', header: '单元', shadow: 'never', span: 24 },
+        style: { width: '100%' },
+        children: [],
+      })),
+    };
+  },
+  props() {
+    return [];
+  },
+};
+
+const templateDragRules = [col3DragRule, col4DragRule, table43DragRule, chineseAmountDragRule, durationDragRule];
+
+const displayDragRules = [
+  statisticDragRule,
+  linkDragRule,
+  tooltipDragRule,
+  watermarkDragRule,
+  avatarDragRule,
+  descriptionsDragRule,
+  paragraphDragRule,
+  markdownDragRule,
+  barcodeDragRule,
+  qrcodeDragRule,
+  audioDragRule,
+  videoDragRule,
+  iframeDragRule,
+  dropdownDragRule,
+];
+
 designerStatic.addDragRule([
   ...chartDragRules,
   ...mermaidDragRules,
+  ...displayDragRules,
+  ...layoutContainerDragRules,
+  ...templateDragRules,
   dateTimeDragRule,
   multiSelectDragRule,
   groupDragRule,
@@ -1102,6 +1717,10 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'elCollapse', label: '折叠面板', icon: 'icon-collapse' },
       { name: 'lcTable', label: '表格布局', icon: 'icon-table' },
       { name: 'space', label: '间距', icon: 'icon-space' },
+      { name: 'lcFlex', label: '弹性布局', icon: 'icon-row' },
+      { name: 'lcFlex2', label: '等分弹性布局', icon: 'icon-row' },
+      { name: 'lcCell', label: '布局单元', icon: 'icon-card' },
+      { name: 'lcInlineForm', label: '行内表单', icon: 'icon-input' },
     ],
   },
   {
@@ -1189,6 +1808,37 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'elButtonGroup', label: '按钮组', icon: 'icon-btn-group' },
     ],
   },
+  {
+    name: 'display',
+    title: '展示组件',
+    list: [
+      { name: 'lcStatistic', label: '统计数值', icon: 'icon-number' },
+      { name: 'lcLink', label: '链接', icon: 'icon-text' },
+      { name: 'lcTooltip', label: '文字提示', icon: 'icon-alert' },
+      { name: 'lcWatermark', label: '水印', icon: 'icon-tag' },
+      { name: 'lcAvatar', label: '头像', icon: 'icon-image' },
+      { name: 'lcDescriptions', label: '描述列表', icon: 'icon-card' },
+      { name: 'lcParagraph', label: '段落', icon: 'icon-text' },
+      { name: 'lcMarkdown', label: 'Markdown', icon: 'icon-html' },
+      { name: 'lcBarcode', label: '条形码', icon: 'icon-data' },
+      { name: 'lcQrcode', label: '二维码', icon: 'icon-data' },
+      { name: 'lcAudio', label: '音频', icon: 'icon-upload' },
+      { name: 'lcVideo', label: '视频', icon: 'icon-image' },
+      { name: 'lcIframe', label: '内嵌页面', icon: 'icon-tab' },
+      { name: 'lcDropdown', label: '下拉菜单', icon: 'icon-select' },
+    ],
+  },
+  {
+    name: 'template',
+    title: '模板',
+    list: [
+      { name: 'lcCol3', label: '三列布局', icon: 'icon-row' },
+      { name: 'lcCol4', label: '四列布局', icon: 'icon-row' },
+      { name: 'lcTable43', label: '4×3 表格布局', icon: 'icon-table' },
+      { name: 'lcChineseAmount', label: '中文大写金额', icon: 'icon-text' },
+      { name: 'lcDuration', label: '时长', icon: 'icon-time' },
+    ],
+  },
 ];
 
 const zhCn = ((zhCnLocaleModule as { default?: Record<string, unknown> }).default ?? zhCnLocaleModule) as Record<
@@ -1212,6 +1862,8 @@ export const DESIGNER_LOCALE: Record<string, unknown> = {
     chart: '图表',
     mermaid: 'Mermaid 图表',
     aide: '辅助组件',
+    display: '展示组件',
+    template: '模板',
   },
   com: {
     ...zhCnCom,
@@ -1387,6 +2039,12 @@ for (const chartType of CHART_TYPES) {
 for (const diagramType of MERMAID_DIAGRAM_TYPES) {
   DESIGNER_UPDATE_DEFAULT_RULE[MERMAID_COMPONENT_NAMES[diagramType]] = (rule) => {
     rule.field = nextFieldName(`mermaid${diagramType}`);
+  };
+}
+/** 展示组件拖入时重置合法伪列名（仅设计器占位，规范化时不建业务列） */
+for (const kind of Object.keys(DISPLAY_NODE_NAMES) as DisplayNodeKind[]) {
+  DESIGNER_UPDATE_DEFAULT_RULE[DISPLAY_NODE_NAMES[kind]] = (rule) => {
+    rule.field = nextFieldName(`display${kind}`);
   };
 }
 

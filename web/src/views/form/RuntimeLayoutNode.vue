@@ -11,14 +11,20 @@ import type {
   DeptTreeNode,
   FormButtonLayoutNode,
   FormButtonStyle,
+  FormCellLayoutNode,
+  FormDisplayLayoutNode,
   FormField,
+  FormFlex2LayoutNode,
+  FormFlexLayoutNode,
   FormLayoutNode,
   FormUserOption,
   FormUserTreeNode,
   RoleOption,
 } from '@/types/api';
 import { resolveButtonDisplay } from './form-buttons';
+import { isDisplayNodeKind } from './display-config';
 import ApprovalRecordPanel from './ApprovalRecordPanel.vue';
+import RuntimeDisplayNode from './RuntimeDisplayNode.vue';
 import RuntimeChartNode from './RuntimeChartNode.vue';
 import RuntimeDataSelect from './RuntimeDataSelect.vue';
 import RuntimeMermaidNode from './RuntimeMermaidNode.vue';
@@ -106,6 +112,47 @@ function fieldIsVisible(name: string): boolean {
 /** 模板回调（箭头函数）中取当前字段节点列名：保持 TypeScript 对联合节点类型的收窄可用 */
 function nodeFieldName(node: FormLayoutNode): string {
   return node.type === 'field' ? node.name : '';
+}
+
+/** 展示/辅助类布局节点（统计数值/链接/Markdown/二维码等）统一交由 RuntimeDisplayNode 渲染 */
+function displayNode(node: FormLayoutNode): FormDisplayLayoutNode | null {
+  return isDisplayNodeKind(node.type) ? (node as FormDisplayLayoutNode) : null;
+}
+
+const FLEX_JUSTIFY_CSS: Record<string, string> = {
+  start: 'flex-start',
+  center: 'center',
+  end: 'flex-end',
+  between: 'space-between',
+  around: 'space-around',
+  evenly: 'space-evenly',
+};
+const FLEX_ALIGN_CSS: Record<string, string> = {
+  start: 'flex-start',
+  center: 'center',
+  end: 'flex-end',
+  stretch: 'stretch',
+};
+
+function flexStyle(node: FormFlexLayoutNode): Record<string, string> {
+  return {
+    display: 'flex',
+    flexDirection: node.direction,
+    justifyContent: FLEX_JUSTIFY_CSS[node.justify] ?? 'flex-start',
+    alignItems: FLEX_ALIGN_CSS[node.align] ?? 'stretch',
+    flexWrap: node.wrap ? 'wrap' : 'nowrap',
+    gap: `${node.gap}px`,
+  };
+}
+
+function flex2ItemStyle(node: FormFlex2LayoutNode): Record<string, string> {
+  const width = `calc(${100 / node.cols}% - ${(node.gap * (node.cols - 1)) / node.cols}px)`;
+  return { flex: '0 0 auto', width, maxWidth: '100%', boxSizing: 'border-box' };
+}
+
+function cellStyle(node: FormCellLayoutNode): Record<string, string> {
+  const width = `${(node.span / 24) * 100}%`;
+  return { flex: `0 0 ${width}`, width, maxWidth: '100%', boxSizing: 'border-box' };
 }
 
 function fieldIsDisabled(name: string): boolean {
@@ -1351,12 +1398,47 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 
   <RuntimeMermaidNode v-else-if="node.type === 'mermaid'" :node="node" />
 
+  <RuntimeDisplayNode
+    v-else-if="displayNode(node)"
+    :node="displayNode(node)!"
+    :values="values"
+    :script-runner="scriptRunner"
+  />
+
   <el-card v-else-if="node.type === 'group'" shadow="never" class="runtime-group" data-testid="runtime-group">
     <template #header>
       <span>{{ node.title || '分组' }}</span>
     </template>
     <RuntimeLayoutNode v-for="(child, index) in node.children" :key="index" :node="child" v-bind="childProps" />
   </el-card>
+
+  <div v-else-if="node.type === 'flex'" class="runtime-flex" :style="flexStyle(node)" data-testid="runtime-flex">
+    <RuntimeLayoutNode v-for="(child, index) in node.children" :key="index" :node="child" v-bind="childProps" />
+  </div>
+
+  <div
+    v-else-if="node.type === 'flex2'"
+    class="runtime-flex2"
+    :style="{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: `${node.gap}px` }"
+    data-testid="runtime-flex2"
+  >
+    <div v-for="(child, index) in node.children" :key="index" class="runtime-flex2-item" :style="flex2ItemStyle(node)">
+      <RuntimeLayoutNode :node="child" v-bind="childProps" />
+    </div>
+  </div>
+
+  <div v-else-if="node.type === 'cell'" class="runtime-cell" :style="cellStyle(node)" data-testid="runtime-cell">
+    <RuntimeLayoutNode v-for="(child, index) in node.children" :key="index" :node="child" v-bind="childProps" />
+  </div>
+
+  <div
+    v-else-if="node.type === 'inlineForm'"
+    class="runtime-inline-form"
+    :style="{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: `${node.gap}px` }"
+    data-testid="runtime-inline-form"
+  >
+    <RuntimeLayoutNode v-for="(child, index) in node.children" :key="index" :node="child" v-bind="childProps" />
+  </div>
 
   <el-row v-else-if="node.type === 'grid'" :gutter="16" class="runtime-grid" data-testid="runtime-grid">
     <el-col v-for="(cell, cellIndex) in node.cells" :key="cellIndex" :span="Math.max(1, Math.floor(24 / node.cols))">
@@ -1562,6 +1644,18 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 
 .runtime-grid {
   margin-bottom: 4px;
+}
+
+.runtime-flex,
+.runtime-flex2,
+.runtime-inline-form {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.runtime-flex2-item,
+.runtime-cell {
+  min-width: 0;
 }
 
 .runtime-tabs {

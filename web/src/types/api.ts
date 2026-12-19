@@ -532,6 +532,226 @@ export interface FormAuxButtonItem {
   events?: Record<string, string>;
 }
 
+export type FormFlexDirection = 'row' | 'column';
+export type FormFlexJustify = 'start' | 'center' | 'end' | 'between' | 'around' | 'evenly';
+export type FormFlexAlign = 'start' | 'center' | 'end' | 'stretch';
+
+/** 弹性布局容器（fcFlex：方向/水平对齐/垂直对齐/换行/间距，可容纳任意子节点） */
+export interface FormFlexLayoutNode {
+  type: 'flex';
+  direction: FormFlexDirection;
+  justify: FormFlexJustify;
+  align: FormFlexAlign;
+  wrap: boolean;
+  gap: number;
+  children: FormLayoutNode[];
+}
+
+/** 等分弹性布局容器（fcFlex2：按列数等分自动换行，可容纳任意子节点） */
+export interface FormFlex2LayoutNode {
+  type: 'flex2';
+  cols: number;
+  gap: number;
+  children: FormLayoutNode[];
+}
+
+/** 布局单元容器（fcCell：按 24 栅格占比分配宽度，可容纳任意子节点） */
+export interface FormCellLayoutNode {
+  type: 'cell';
+  span: number;
+  children: FormLayoutNode[];
+}
+
+/** 行内表单容器（fcInlineForm：子节点同行排列自动换行，可容纳任意子节点） */
+export interface FormInlineFormLayoutNode {
+  type: 'inlineForm';
+  gap: number;
+  children: FormLayoutNode[];
+}
+
+export type FormLinkType = 'default' | 'primary' | 'success' | 'warning' | 'danger' | 'info';
+export type FormTooltipPlacement = 'top' | 'bottom' | 'left' | 'right';
+export type FormTooltipEffect = 'dark' | 'light';
+export type FormAvatarShape = 'circle' | 'square';
+export type FormParagraphAlign = 'left' | 'center' | 'right';
+
+/** 统计数值展示节点（elStatistic：标题/数值/精度/前后缀，不建业务列） */
+export interface FormStatisticLayoutNode {
+  type: 'statistic';
+  title: string;
+  value: number;
+  precision: number;
+  prefix: string;
+  suffix: string;
+}
+
+/** 链接展示节点（elLink：文字 + 安全地址，仅允许 http(s):// 或站内路径） */
+export interface FormLinkLayoutNode {
+  type: 'link';
+  content: string;
+  href: string;
+  linkType: FormLinkType;
+  underline: boolean;
+}
+
+/** 文字提示展示节点（elTooltip：展示文字 + 悬停提示内容） */
+export interface FormTooltipLayoutNode {
+  type: 'tooltip';
+  content: string;
+  text: string;
+  placement: FormTooltipPlacement;
+  effect: FormTooltipEffect;
+}
+
+/** 水印展示节点（elWatermark：平铺水印区域） */
+export interface FormWatermarkLayoutNode {
+  type: 'watermark';
+  content: string;
+  fontSize: number;
+  opacity: number;
+  rotate: number;
+  gap: number;
+  height: number;
+}
+
+/** 头像展示节点（elAvatar：图片或文字头像） */
+export interface FormAvatarLayoutNode {
+  type: 'avatar';
+  src: string;
+  text: string;
+  shape: FormAvatarShape;
+  size: number;
+}
+
+/** 描述列表展示节点（elDescriptions：标签-内容对） */
+export interface FormDescriptionsLayoutNode {
+  type: 'descriptions';
+  title: string;
+  columns: number;
+  border: boolean;
+  items: Array<{ label: string; value: string }>;
+}
+
+/** 段落展示节点（paragraph：保留换行的多行文本） */
+export interface FormParagraphLayoutNode {
+  type: 'paragraph';
+  content: string;
+  align: FormParagraphAlign;
+}
+
+export type FormBarcodeFormat = 'CODE128' | 'CODE39' | 'EAN13';
+export type FormQrcodeLevel = 'L' | 'M' | 'Q' | 'H';
+export type FormDropdownTrigger = 'click' | 'hover';
+
+/** Markdown 展示节点（运行时经 marked + DOMPurify 安全渲染，防 XSS） */
+export interface FormMarkdownLayoutNode {
+  type: 'markdown';
+  title: string;
+  content: string;
+}
+
+/** 条形码展示节点（barCodeBox：运行时由 JsBarcode 渲染 SVG） */
+export interface FormBarcodeLayoutNode {
+  type: 'barcode';
+  content: string;
+  format: FormBarcodeFormat;
+  width: number;
+  height: number;
+  showText: boolean;
+}
+
+/** 二维码展示节点（qrCodeBox：运行时由 qrcode 生成图片） */
+export interface FormQrcodeLayoutNode {
+  type: 'qrcode';
+  content: string;
+  size: number;
+  level: FormQrcodeLevel;
+}
+
+/** 音频展示节点（audioBox：文件域直链或 http(s) 地址） */
+export interface FormAudioLayoutNode {
+  type: 'audio';
+  title: string;
+  src: string;
+  autoplay: boolean;
+  loop: boolean;
+}
+
+/** 视频展示节点（videoBox：文件域直链或 http(s) 地址） */
+export interface FormVideoLayoutNode {
+  type: 'video';
+  title: string;
+  src: string;
+  poster: string;
+  width: number;
+  height: number;
+  controls: boolean;
+  autoplay: boolean;
+  muted: boolean;
+  loop: boolean;
+}
+
+/** iframe 内嵌页面节点（iframeBox：仅允许 http(s) 地址） */
+export interface FormIframeLayoutNode {
+  type: 'iframe';
+  title: string;
+  src: string;
+  height: number;
+  allowFullscreen: boolean;
+}
+
+/** 下拉菜单项（label/value/disabled，点击可执行用户脚本） */
+export interface FormDropdownItem {
+  label: string;
+  value: string;
+  disabled: boolean;
+  events?: Record<string, string>;
+}
+
+/** 下拉菜单展示节点（fcDropdown：按钮 + 菜单项，点击菜单项可执行用户脚本） */
+export interface FormDropdownLayoutNode {
+  type: 'dropdown';
+  label: string;
+  trigger: FormDropdownTrigger;
+  buttonStyle: FormButtonStyle;
+  items: FormDropdownItem[];
+}
+
+/** 中文大写金额展示节点（chineseAmount：静态金额或按来源字段金额转人民币大写） */
+export interface FormChineseAmountLayoutNode {
+  type: 'chineseAmount';
+  title: string;
+  source: string;
+  amount: number;
+}
+
+/** 时长展示节点（duration：静态秒数或按来源字段秒数格式化） */
+export interface FormDurationLayoutNode {
+  type: 'duration';
+  title: string;
+  source: string;
+  seconds: number;
+}
+
+/** 展示类布局节点联合类型（不建业务列、不入记录入参） */
+export type FormDisplayLayoutNode =
+  | FormStatisticLayoutNode
+  | FormLinkLayoutNode
+  | FormTooltipLayoutNode
+  | FormWatermarkLayoutNode
+  | FormAvatarLayoutNode
+  | FormDescriptionsLayoutNode
+  | FormParagraphLayoutNode
+  | FormMarkdownLayoutNode
+  | FormBarcodeLayoutNode
+  | FormQrcodeLayoutNode
+  | FormAudioLayoutNode
+  | FormVideoLayoutNode
+  | FormIframeLayoutNode
+  | FormDropdownLayoutNode
+  | FormChineseAmountLayoutNode
+  | FormDurationLayoutNode;
+
 export type FormAlertType = 'success' | 'info' | 'warning' | 'error';
 export type FormTagType = 'primary' | 'success' | 'info' | 'warning' | 'danger';
 
@@ -546,6 +766,10 @@ export type FormLayoutNode =
   | { type: 'steps'; steps: Array<{ title: string; children: FormLayoutNode[] }> }
   | { type: 'dialog'; title: string; children: FormLayoutNode[] }
   | { type: 'drawer'; title: string; children: FormLayoutNode[] }
+  | FormFlexLayoutNode
+  | FormFlex2LayoutNode
+  | FormCellLayoutNode
+  | FormInlineFormLayoutNode
   | { type: 'value'; label: string; target: string }
   | { type: 'space'; size: number }
   | { type: 'text'; content: string }
@@ -560,7 +784,8 @@ export type FormLayoutNode =
   | FormButtonLayoutNode
   | FormApprovalRecordLayoutNode
   | FormChartLayoutNode
-  | FormMermaidLayoutNode;
+  | FormMermaidLayoutNode
+  | FormDisplayLayoutNode;
 
 /** 表单动作按钮配置（提交/重置按钮的显隐与文案；text 为空时使用默认文案） */
 export interface FormActionButtonSetting {

@@ -661,3 +661,57 @@ export async function clickPaletteItem(designer: Locator, label: string): Promis
   await expect(designer.locator('._fc-m').first()).toBeVisible();
   await designer.page().waitForTimeout(200);
 }
+
+/** 按精确文案点击调色板项（避免包含关系误点，如「弹窗」误点「弹窗选择」） */
+export async function clickPaletteExact(designer: Locator, label: string): Promise<void> {
+  const item = designer
+    .locator('._fc-l-item')
+    .filter({ hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) })
+    .first();
+  await expect(item).toBeVisible();
+  await item.click();
+  await expect(designer.locator('._fc-m').first()).toBeVisible();
+  await designer.page().waitForTimeout(200);
+}
+
+/** 打开表单设计器并新建表单（填写表单名称/可选表名），返回设计器容器 */
+export async function openDesignerForNewForm(page: Page, name: string, tableName?: string): Promise<Locator> {
+  await page.getByTestId('desktop-icon-form-design').dblclick();
+  const designWin = windowFor(page, 'form-design');
+  await expect(designWin).toBeVisible();
+  await designWin.getByTestId('window-maximize').click();
+  await designWin.getByTestId('form-create-btn').click();
+  const designer = designWin.getByTestId('form-designer');
+  await expect(designer).toBeVisible();
+  await designer.getByTestId('designer-form-name').fill(name);
+  if (tableName) {
+    await designer.getByTestId('designer-table-name').fill(tableName);
+  }
+  return designer;
+}
+
+/** 打开指定 id 的表单菜单并等待运行时表单渲染，返回运行时窗口（最大化） */
+export async function openRuntimeMenu(page: Page, menuId: number): Promise<Locator> {
+  await page.goto('/desktop');
+  const menuIcon = page.locator(`.desktop-icon[data-menu-id="${menuId}"]`);
+  await expect(menuIcon).toBeVisible();
+  // dispatchEvent 绕过重载后恢复的已打开窗口对桌面图标的遮挡
+  await menuIcon.dispatchEvent('dblclick');
+  const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menuId}"]`);
+  await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
+  await runtimeWin.getByTestId('window-maximize').click();
+  return runtimeWin;
+}
+
+/** 打开设置窗口（dispatchEvent 绕过最大化窗口对桌面图标的遮挡） */
+export async function openSettingsWindow(page: Page): Promise<Locator> {
+  await page.getByTestId('desktop-icon-settings').dispatchEvent('dblclick');
+  const win = windowFor(page, 'settings');
+  await expect(win).toBeVisible();
+  return win;
+}
+
+/** 全局消息提示定位（Element Plus ElMessage 挂在 body 下） */
+export function toastOf(page: Page, text: string): Locator {
+  return page.locator('.el-message').filter({ hasText: text }).last();
+}
