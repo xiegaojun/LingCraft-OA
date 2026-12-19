@@ -92,6 +92,11 @@ const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, ViewFilterOperator[]> = {
   tdtMap: [],
   dataTable: [],
   dataSelect: ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'],
+  tableForm: [],
+  tableFormPro: [],
+  nestedTableForm: [],
+  nestedSubTableForm: [],
+  infiniteTableForm: [],
 };
 
 export function operatorsForFieldType(type: FormFieldType | undefined): ViewFilterOperator[] {
@@ -208,6 +213,11 @@ const DEFAULT_CONTROLS_BY_FIELD_TYPE: Record<FormFieldType, ViewControlType> = {
   tdtMap: 'input',
   dataTable: 'input',
   dataSelect: 'select',
+  tableForm: 'input',
+  tableFormPro: 'input',
+  nestedTableForm: 'input',
+  nestedSubTableForm: 'input',
+  infiniteTableForm: 'input',
 };
 
 export function defaultControlForField(field: FormField | undefined): ViewControlType {

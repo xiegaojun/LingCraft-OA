@@ -14,8 +14,8 @@ interface FormFieldBody {
   tableConfig?: Record<string, unknown>;
   rowConfig?: Record<string, unknown>;
   multiple?: boolean;
-  subFields?: Array<{ name: string; label: string; type: string; required: boolean }>;
-  nestedSubFields?: Array<{ name: string; label: string; type: string; required: boolean }>;
+  subFields?: Array<{ name: string; label: string; type: string; required: boolean; options?: unknown }>;
+  nestedSubFields?: Array<{ name: string; label: string; type: string; required: boolean; options?: unknown }>;
 }
 
 interface FormItemBody {
@@ -333,6 +333,189 @@ describe('Pro 复刻（二A）：高级字段与布局节点（Seam A）', () =>
         name: `非法表格-${label}`,
         fields: [{ name: 'grid', label: '表格', type: 'dataTable', tableConfig }],
       });
+      expect(res.status, `${label}: ${JSON.stringify(res.body)}`).toBe(400);
+      expect(String(res.body.message), label).toContain(message);
+    }
+  });
+
+  test('表格表单族：tableForm/tableFormPro/嵌套/无限行 JSON 行存储、最小最大行数与嵌套子表校验', async () => {
+    const columns = [
+      { name: 'name', label: '名称', type: 'input', required: true },
+      { name: 'qty', label: '数量', type: 'number' },
+      {
+        name: 'kind',
+        label: '类型',
+        type: 'select',
+        options: [
+          { label: '甲类', value: 'a' },
+          { label: '乙类', value: 'b' },
+        ],
+      },
+    ];
+    const form = await createFormOk({
+      name: '表格表单族',
+      fields: [
+        {
+          name: 'tf_min',
+          label: '基础表格',
+          type: 'tableForm',
+          subFields: columns,
+          rowConfig: { minRows: 2, showRowNumber: true },
+        },
+        {
+          name: 'tf_pro',
+          label: '高级表格',
+          type: 'tableFormPro',
+          subFields: columns,
+          rowConfig: { maxRows: 2, copyable: true },
+        },
+        {
+          name: 'tf_nested',
+          label: '嵌套表格',
+          type: 'nestedTableForm',
+          subFields: [{ name: 'title', label: '分组', type: 'input' }],
+          nestedSubFields: [{ name: 'item', label: '子项', type: 'input', required: true }],
+        },
+        {
+          name: 'tf_nested_sub',
+          label: '嵌套子表',
+          type: 'nestedSubTableForm',
+          subFields: [{ name: 'note', label: '说明', type: 'input' }],
+          nestedSubFields: [{ name: 'amount', label: '金额', type: 'number' }],
+        },
+        {
+          name: 'tf_infinite',
+          label: '无限行表格',
+          type: 'infiniteTableForm',
+          subFields: [{ name: 'line', label: '行内容', type: 'input' }],
+        },
+      ],
+    });
+    const fieldOf = (name: string): FormFieldBody => form.fields.find((field) => field.name === name)!;
+    expect(fieldOf('tf_min')).toMatchObject({
+      type: 'tableForm',
+      rowConfig: { minRows: 2, maxRows: null, showRowNumber: true, copyable: false },
+    });
+    expect(fieldOf('tf_min').subFields).toEqual([
+      { name: 'name', label: '名称', type: 'input', required: true, options: [] },
+      { name: 'qty', label: '数量', type: 'number', required: false, options: [] },
+      {
+        name: 'kind',
+        label: '类型',
+        type: 'select',
+        required: false,
+        options: [
+          { label: '甲类', value: 'a' },
+          { label: '乙类', value: 'b' },
+        ],
+      },
+    ]);
+    expect(fieldOf('tf_pro')).toMatchObject({
+      type: 'tableFormPro',
+      rowConfig: { minRows: 0, maxRows: 2, showRowNumber: true, copyable: true },
+    });
+    expect(fieldOf('tf_nested')).toMatchObject({
+      type: 'nestedTableForm',
+      rowConfig: { minRows: 0, maxRows: null, showRowNumber: true, copyable: false },
+      nestedSubFields: [{ name: 'item', label: '子项', type: 'input', required: true, options: [] }],
+    });
+    expect(fieldOf('tf_nested_sub')).toMatchObject({ type: 'nestedSubTableForm' });
+    expect(fieldOf('tf_nested_sub').nestedSubFields).toEqual([
+      { name: 'amount', label: '金额', type: 'number', required: false, options: [] },
+    ]);
+    expect(fieldOf('tf_infinite')).toMatchObject({ type: 'infiniteTableForm' });
+
+    const payload = {
+      tf_min: [
+        { name: '铅笔', qty: 10, kind: 'a' },
+        { name: '橡皮', qty: 2 },
+      ],
+      tf_pro: [{ name: '钢笔', qty: 1, kind: 'b' }],
+      tf_nested: [
+        { title: '第一组', nestedRows: [{ item: '子项甲' }, { item: '子项乙' }] },
+        { title: '第二组', nestedRows: [] },
+      ],
+      tf_nested_sub: [{ note: '备注', nestedRows: [{ amount: 12.5 }] }],
+      tf_infinite: [{ line: 'L1' }, { line: 'L2' }, { line: 'L3' }],
+    };
+    const created = await createRecord(form.id, payload);
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const saved = created.body.data as RecordBody;
+    expect(saved).toMatchObject(payload);
+    const fetched = await getRecord(form.id, saved.id);
+    expect(fetched).toMatchObject(payload);
+
+    const badCases: Array<[string, Record<string, unknown>, string]> = [
+      [
+        'minRows',
+        { ...payload, tf_min: [{ name: '铅笔' }] },
+        '至少需要 2 行',
+      ],
+      [
+        'maxRows',
+        { ...payload, tf_pro: [{ name: 'a' }, { name: 'b' }, { name: 'c' }] },
+        '最多 2 行',
+      ],
+      [
+        'sub-option',
+        { ...payload, tf_min: [{ name: '铅笔', kind: 'z' }, { name: '橡皮' }] },
+        '不在可选项中',
+      ],
+      [
+        'sub-required',
+        { ...payload, tf_min: [{ name: '铅笔' }, { qty: 1 }] },
+        '必填',
+      ],
+      [
+        'nested-shape',
+        { ...payload, tf_nested: [{ title: '第一组', nestedRows: { item: 'x' } }] },
+        '嵌套子表',
+      ],
+      [
+        'nested-required',
+        { ...payload, tf_nested: [{ title: '第一组', nestedRows: [{ item: '' }] }] },
+        '嵌套子表',
+      ],
+    ];
+    for (const [label, badPayload, message] of badCases) {
+      const res = await createRecord(form.id, badPayload);
+      expect(res.status, `${label}: ${JSON.stringify(res.body)}`).toBe(400);
+      expect(String(res.body.message), label).toContain(message);
+    }
+
+    const invalidForms: Array<[string, Record<string, unknown>, string]> = [
+      [
+        'no-subfields',
+        { name: 't1', fields: [{ name: 'tf', label: '表格', type: 'tableForm' }] },
+        '至少需要一个子字段',
+      ],
+      [
+        'nested-no-subfields',
+        {
+          name: 't2',
+          fields: [{ name: 'tf', label: '表格', type: 'nestedTableForm', subFields: [{ name: 'a', label: 'A', type: 'input' }] }],
+        },
+        '嵌套子表',
+      ],
+      [
+        'bad-minRows',
+        {
+          name: 't3',
+          fields: [{ name: 'tf', label: '表格', type: 'tableForm', subFields: [{ name: 'a', label: 'A', type: 'input' }], rowConfig: { minRows: -1 } }],
+        },
+        '最小行数',
+      ],
+      [
+        'max-less-min',
+        {
+          name: 't4',
+          fields: [{ name: 'tf', label: '表格', type: 'tableFormPro', subFields: [{ name: 'a', label: 'A', type: 'input' }], rowConfig: { minRows: 3, maxRows: 2 } }],
+        },
+        '不能小于最小行数',
+      ],
+    ];
+    for (const [label, payload2, message] of invalidForms) {
+      const res = await createForm(payload2);
       expect(res.status, `${label}: ${JSON.stringify(res.body)}`).toBe(400);
       expect(String(res.body.message), label).toContain(message);
     }

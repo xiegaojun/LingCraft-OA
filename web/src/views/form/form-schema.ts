@@ -71,7 +71,24 @@ export const FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
   tdtMap: '地图选点',
   dataTable: '数据表格',
   dataSelect: '弹窗选择',
+  tableForm: '表格表单',
+  tableFormPro: '高级表格表单',
+  nestedTableForm: '嵌套表格表单',
+  nestedSubTableForm: '嵌套子表表单',
+  infiniteTableForm: '无限行表格表单',
 };
+
+/** 表格表单族字段类型（共享子字段列元数据 subFields 与 JSON 行数组存储） */
+export const ROW_TABLE_FIELD_TYPES: FormFieldType[] = [
+  'tableForm',
+  'tableFormPro',
+  'nestedTableForm',
+  'nestedSubTableForm',
+  'infiniteTableForm',
+];
+
+/** 嵌套表格表单类型（每行额外携带 nestedRows） */
+export const NESTED_ROW_TABLE_FIELD_TYPES: FormFieldType[] = ['nestedTableForm', 'nestedSubTableForm'];
 
 /** 子表单子字段可选类型（不可嵌套子表单：选项不含 subform） */
 export const SUBFORM_FIELD_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
@@ -187,10 +204,28 @@ const BUSINESS_TAG_TYPES: Record<string, FormFieldType> = {
   lcTdtMap: 'tdtMap',
   lcDataTable: 'dataTable',
   lcDataSelect: 'dataSelect',
+  lcTableForm: 'tableForm',
+  lcTableFormPro: 'tableFormPro',
+  lcNestedTableForm: 'nestedTableForm',
+  lcNestedSubTableForm: 'nestedSubTableForm',
+  lcInfiniteTableForm: 'infiniteTableForm',
 };
 
 /** Pro 复刻字段类型标记（以 props.lcBizType 识别；不含布局/弹层节点） */
-const PRO_FIELD_MARKERS = ['mention', 'segmented', 'autoId', 'city', 'tdtMap', 'dataTable', 'dataSelect'];
+const PRO_FIELD_MARKERS = [
+  'mention',
+  'segmented',
+  'autoId',
+  'city',
+  'tdtMap',
+  'dataTable',
+  'dataSelect',
+  'tableForm',
+  'tableFormPro',
+  'nestedTableForm',
+  'nestedSubTableForm',
+  'infiniteTableForm',
+];
 
 /** 以 lcBizType 标记识别为字段组件的类型（业务组件 + 隐藏域 + 子表单 + Pro 复刻字段） */
 const BUSINESS_MARKER_TYPES = new Set<string>([...BUSINESS_FIELD_TYPES, 'hidden', 'subform', ...PRO_FIELD_MARKERS]);
@@ -514,10 +549,12 @@ function ruleToField(
     field.multiple = props.multiple === true;
   } else if (type === 'dataTable') {
     field.tableConfig = tableConfigFromRuleProps(props, label);
+  } else if (ROW_TABLE_FIELD_TYPES.includes(type)) {
+    field.rowConfig = rowConfigFromRuleProps(props, label);
   }
 
-  // 业务组件的值由后端校验/生成，不支持默认值；子表单无默认值（子字段在右侧配置）
-  if (!isBusinessFieldType(type) && type !== 'subform') {
+  // 业务组件的值由后端校验/生成，不支持默认值；子表单/表格表单无默认值（子字段在右侧配置）
+  if (!isBusinessFieldType(type) && type !== 'subform' && !ROW_TABLE_FIELD_TYPES.includes(type)) {
     field.defaultValue = normalizeRuleDefaultValue(rule, field);
   }
   return field;
@@ -592,6 +629,36 @@ function tableConfigFromRuleProps(props: Record<string, unknown>, label: string)
     selectable,
     rowKey,
     tree: props.tree === true,
+  };
+}
+
+/** 表格表单规则 props → 行配置（最小/最大行数、行号、行复制）；后端保存时再次校验 */
+function rowConfigFromRuleProps(
+  props: Record<string, unknown>,
+  label: string,
+): NonNullable<FormField['rowConfig']> {
+  const readInteger = (value: unknown, subject: string): number | null => {
+    if (value === undefined || value === null || value === '') return null;
+    const parsed = typeof value === 'number' ? value : Number(value);
+    if (!Number.isInteger(parsed)) {
+      throw new Error(`字段「${label}」的${subject}必须为整数`);
+    }
+    return parsed;
+  };
+  const minRows = readInteger(props.minRows, '最小行数') ?? 0;
+  if (minRows < 0 || minRows > 100) {
+    throw new Error(`字段「${label}」的最小行数必须为 0-100 的整数`);
+  }
+  const rawMaxRows = readInteger(props.maxRows, '最大行数');
+  const maxRows = rawMaxRows !== null && rawMaxRows > 0 ? rawMaxRows : null;
+  if (maxRows !== null && maxRows < minRows) {
+    throw new Error(`字段「${label}」的最大行数不能小于最小行数`);
+  }
+  return {
+    minRows,
+    maxRows,
+    showRowNumber: props.showRowNumber !== false,
+    copyable: props.copyable === true,
   };
 }
 
@@ -1275,6 +1342,35 @@ function fieldToRule(field: FormField): DesignerRule {
           selectable: cfg.selectable,
           rowKey: cfg.rowKey,
           tree: cfg.tree,
+        },
+      };
+    }
+    case 'tableForm':
+    case 'tableFormPro':
+    case 'nestedTableForm':
+    case 'nestedSubTableForm':
+    case 'infiniteTableForm': {
+      const rowTags: Record<string, string> = {
+        tableForm: 'lcTableForm',
+        tableFormPro: 'lcTableFormPro',
+        nestedTableForm: 'lcNestedTableForm',
+        nestedSubTableForm: 'lcNestedSubTableForm',
+        infiniteTableForm: 'lcInfiniteTableForm',
+      };
+      const cfg = field.rowConfig ?? { minRows: 0, maxRows: null, showRowNumber: true, copyable: false };
+      return {
+        ...base,
+        type: 'input',
+        _fc_drag_tag: rowTags[field.type],
+        props: {
+          ...props,
+          lcBizType: field.type,
+          disabled: true,
+          placeholder: field.placeholder || '表格表单（右侧配置列）',
+          minRows: cfg.minRows,
+          maxRows: cfg.maxRows ?? 0,
+          showRowNumber: cfg.showRowNumber,
+          copyable: cfg.copyable,
         },
       };
     }

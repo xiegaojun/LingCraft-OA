@@ -136,6 +136,11 @@ function toDbParam(field: FormField, value: FieldDefaultValue): unknown {
     case 'rolePicker':
       return JSON.stringify(value);
     case 'subform':
+    case 'tableForm':
+    case 'tableFormPro':
+    case 'nestedTableForm':
+    case 'nestedSubTableForm':
+    case 'infiniteTableForm':
       return JSON.stringify(value);
     default:
       return value;
@@ -255,7 +260,12 @@ function convertRowValue(field: FormField, value: unknown): unknown {
       }
       return Array.isArray(raw) ? raw.map((item) => String(item)) : [];
     }
-    case 'subform': {
+    case 'subform':
+    case 'tableForm':
+    case 'tableFormPro':
+    case 'nestedTableForm':
+    case 'nestedSubTableForm':
+    case 'infiniteTableForm': {
       let raw: unknown = value;
       if (typeof raw === 'string') {
         try {

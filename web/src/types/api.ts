@@ -309,7 +309,12 @@ export type FormFieldType =
   | 'city'
   | 'tdtMap'
   | 'dataTable'
-  | 'dataSelect';
+  | 'dataSelect'
+  | 'tableForm'
+  | 'tableFormPro'
+  | 'nestedTableForm'
+  | 'nestedSubTableForm'
+  | 'infiniteTableForm';
 
 /** 业务组件字段类型（用户选择、部门选择、弹窗选择器、关联表单、流水号）；隐藏域/子表单不在此列 */
 export const BUSINESS_FIELD_TYPES: FormFieldType[] = [
@@ -393,6 +398,15 @@ export interface PickerCarryOver {
   target: string;
 }
 
+/** 表格表单行配置（自定 schema：最小/最大行数、行号、行复制） */
+export interface FormRowConfig {
+  minRows: number;
+  /** 最大行数（null 表示不限） */
+  maxRows: number | null;
+  showRowNumber: boolean;
+  copyable: boolean;
+}
+
 /** 表单字段元数据（后端校验并规范化后的白名单属性） */
 export interface FormField {
   name: string;
@@ -431,6 +445,10 @@ export interface FormField {
   computed?: string;
   /** 数据表格配置（仅 dataTable / vxeTable 字段携带） */
   tableConfig?: FormTableConfig;
+  /** 表格表单行配置（仅 tableForm 族字段携带） */
+  rowConfig?: FormRowConfig;
+  /** 嵌套表格表单：每行 nestedRows 的列元数据（仅 nestedTableForm / nestedSubTableForm 携带） */
+  nestedSubFields?: SubFormField[];
 }
 
 /** 按钮节点本地样式（映射 Element Plus 按钮类型） */

@@ -35,6 +35,7 @@ import { recordFlowStatusLabel } from '@/views/flow/flow-format';
 import { executeUserScript } from '@/utils/script-runner';
 import { evaluateFormula } from '@/utils/formula';
 import { isFieldDisabledByControl, isFieldHiddenByControl } from './field-control';
+import { ROW_TABLE_FIELD_TYPES } from './form-schema';
 import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
 import {
   collectFooterButtonNodes,
@@ -370,7 +371,13 @@ const CHANGE_TRIGGER_TYPES = new Set([
 const formRules = computed<Record<string, Array<Record<string, unknown>>>>(() => {
   const rules: Record<string, Array<Record<string, unknown>>> = {};
   for (const field of visibleFields.value) {
-    if (field.type === 'serial' || field.type === 'hidden' || field.type === 'subform' || field.type === 'autoId') {
+    if (
+      field.type === 'serial' ||
+      field.type === 'hidden' ||
+      field.type === 'subform' ||
+      field.type === 'autoId' ||
+      ROW_TABLE_FIELD_TYPES.includes(field.type)
+    ) {
       continue;
     }
     if (isFieldHiddenByControl(field, values as Record<string, unknown>)) continue;
@@ -528,7 +535,7 @@ function defaultToInputValue(field: FormField): unknown {
   if (field.type === 'userPicker' || field.type === 'deptPicker') {
     return field.multiple ? [] : undefined;
   }
-  if (field.type === 'subform') {
+  if (field.type === 'subform' || ROW_TABLE_FIELD_TYPES.includes(field.type)) {
     return [];
   }
   if (field.type === 'city' || field.type === 'tdtMap') {
@@ -611,12 +618,8 @@ function fillFromRecord(record: Record<string, unknown>): void {
       values[field.name] = Array.isArray(raw)
         ? raw.filter((item): item is string | number => typeof item === 'string' || typeof item === 'number')
         : [];
-    } else if (field.type === 'subform') {
-      values[field.name] = Array.isArray(raw)
-        ? raw.map((row) =>
-            row && typeof row === 'object' && !Array.isArray(row) ? { ...(row as Record<string, unknown>) } : {},
-          )
-        : [];
+    } else if (field.type === 'subform' || ROW_TABLE_FIELD_TYPES.includes(field.type)) {
+      values[field.name] = Array.isArray(raw) ? cloneTableRows(raw) : [];
     } else if (field.type === 'switch') {
       values[field.name] = raw === true;
     } else if (field.type === 'checkbox' || field.type === 'multiSelect') {
@@ -732,6 +735,25 @@ onMounted(() => {
   void load();
 });
 
+/** 表格表单行深拷贝（拷贝行对象与嵌套子表 nestedRows 数组，避免编辑污染记录回显） */
+function cloneTableRows(raw: unknown[]): Array<Record<string, unknown>> {
+  return raw.map((row) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) {
+      return {};
+    }
+    const source = row as Record<string, unknown>;
+    const copy: Record<string, unknown> = { ...source };
+    if (Array.isArray(source.nestedRows)) {
+      copy.nestedRows = source.nestedRows.map((nested) =>
+        nested && typeof nested === 'object' && !Array.isArray(nested)
+          ? { ...(nested as Record<string, unknown>) }
+          : {},
+      );
+    }
+    return copy;
+  });
+}
+
 function buildPayload(): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   for (const field of visibleFields.value) {
@@ -742,8 +764,21 @@ function buildPayload(): Record<string, unknown> {
     } else if (!isFieldVisible(field.name)) {
       // 联动隐藏字段不提交（必填校验与保存入参同步跳过）
       continue;
-    } else if (field.type === 'subform') {
-      payload[field.name] = Array.isArray(raw) ? raw.map((row) => ({ ...(row as Record<string, unknown>) })) : [];
+    } else if (field.type === 'subform' || ROW_TABLE_FIELD_TYPES.includes(field.type)) {
+      let rows = Array.isArray(raw) ? cloneTableRows(raw) : [];
+      if (field.type === 'infiniteTableForm') {
+        // 无限行表格：去掉末尾的空白追加行，仅保存有内容的行
+        const isEmptyRow = (row: Record<string, unknown>): boolean =>
+          (field.subFields ?? []).every((sub) => {
+            const value = row[sub.name];
+            if (value === undefined || value === null || value === '') return true;
+            return Array.isArray(value) && value.length === 0;
+          });
+        while (rows.length > 0 && isEmptyRow(rows[rows.length - 1])) {
+          rows = rows.slice(0, -1);
+        }
+      }
+      payload[field.name] = rows;
     } else if (field.type === 'userSelect' || field.type === 'deptSelect' || field.type === 'relation') {
       payload[field.name] = typeof raw === 'number' && raw > 0 ? raw : null;
     } else if (field.type === 'userPicker' || field.type === 'deptPicker' || field.type === 'rolePicker') {

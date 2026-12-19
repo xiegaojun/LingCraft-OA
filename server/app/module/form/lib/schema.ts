@@ -46,6 +46,11 @@ export const FIELD_TYPES = [
   'tdtMap',
   'dataTable',
   'dataSelect',
+  'tableForm',
+  'tableFormPro',
+  'nestedTableForm',
+  'nestedSubTableForm',
+  'infiniteTableForm',
 ] as const;
 
 export type FormFieldType = (typeof FIELD_TYPES)[number];
@@ -92,6 +97,11 @@ export const FIELD_COLUMN_TYPES: Record<FormFieldType, string> = {
   tdtMap: 'JSON',
   dataTable: 'JSON',
   dataSelect: 'VARCHAR(64)',
+  tableForm: 'JSON',
+  tableFormPro: 'JSON',
+  nestedTableForm: 'JSON',
+  nestedSubTableForm: 'JSON',
+  infiniteTableForm: 'JSON',
 };
 
 /** 子表单子字段类型白名单（不含子表单本身：不可嵌套，ADR-0008） */
@@ -108,6 +118,27 @@ export const SUBFORM_FIELD_TYPES = [
   'switch',
 ] as const;
 export type SubFormFieldType = (typeof SUBFORM_FIELD_TYPES)[number];
+
+/** 表格表单族字段类型（单列 JSON 行数组；共享子字段列元数据 subFields） */
+export const ROW_TABLE_FIELD_TYPES: readonly FormFieldType[] = [
+  'tableForm',
+  'tableFormPro',
+  'nestedTableForm',
+  'nestedSubTableForm',
+  'infiniteTableForm',
+];
+
+/** 嵌套表格表单类型（每行额外携带 nestedRows 数组，按 nestedSubFields 校验） */
+export const NESTED_ROW_TABLE_FIELD_TYPES: readonly FormFieldType[] = ['nestedTableForm', 'nestedSubTableForm'];
+
+/** 表格表单行配置（自定 schema：最小/最大行数、行号、行复制） */
+export interface FormRowConfig {
+  minRows: number;
+  /** 最大行数（null 表示不限） */
+  maxRows: number | null;
+  showRowNumber: boolean;
+  copyable: boolean;
+}
 
 /** 子表单子字段元数据（标签/列名/类型/必填/选项子集） */
 export interface SubFormField {
@@ -535,6 +566,10 @@ export interface FormField {
   computed?: string;
   /** 数据表格配置（仅 dataTable / vxeTable 字段携带） */
   tableConfig?: FormTableConfig;
+  /** 表格表单行配置（仅 tableForm 族字段携带） */
+  rowConfig?: FormRowConfig;
+  /** 嵌套表格表单：每行 nestedRows 的列元数据（仅 nestedTableForm / nestedSubTableForm 携带） */
+  nestedSubFields?: SubFormField[];
 }
 
 /** 字段校验规则：minLength/maxLength 针对字符串长度；pattern/custom 为正则表达式源码 */
@@ -1038,6 +1073,16 @@ function normalizeField(raw: unknown, position: number): FormField {
     field.tableConfig = normalizeTableConfig(input.tableConfig, label);
   } else if (type === 'dataSelect') {
     field.multiple = input.multiple === true;
+  } else if (ROW_TABLE_FIELD_TYPES.includes(type)) {
+    const subFields = normalizeSubFields(input.subFields, label);
+    if (NESTED_ROW_TABLE_FIELD_TYPES.includes(type) && subFields.some((sub) => sub.name === 'nestedRows')) {
+      throw new ApiError(400, `嵌套子表「${label}」的列名 nestedRows 为保留名，请更换`);
+    }
+    field.subFields = subFields;
+    field.rowConfig = normalizeRowConfig(input.rowConfig, label);
+    if (NESTED_ROW_TABLE_FIELD_TYPES.includes(type)) {
+      field.nestedSubFields = normalizeNestedSubFields(input.nestedSubFields, label);
+    }
   }
 
   const events = parseEventScripts(input.events, {
@@ -1072,10 +1117,11 @@ function normalizeField(raw: unknown, position: number): FormField {
     field.computed = assertFormulaSyntax(input.computed, `字段「${label}」公式`);
   }
 
-  // 业务组件的值由后端校验/生成，不支持默认值（忽略入参）；子表单无默认值
+  // 业务组件的值由后端校验/生成，不支持默认值（忽略入参）；子表单/表格表单无默认值
   if (
     !isBusinessFieldType(type) &&
     type !== 'subform' &&
+    !ROW_TABLE_FIELD_TYPES.includes(type) &&
     input.defaultValue !== undefined &&
     input.defaultValue !== null
   ) {
@@ -1087,6 +1133,164 @@ function normalizeField(raw: unknown, position: number): FormField {
     }
   }
   return field;
+}
+
+const MAX_ROW_TABLE_ROWS = 200;
+
+/** 表格表单行配置规范化：最小行数 0-100、最大行数 1-200（空/0 不限，且不小于最小行数）、行号与行复制开关 */
+function normalizeRowConfig(raw: unknown, fieldLabel: string): FormRowConfig {
+  const config: FormRowConfig = { minRows: 0, maxRows: null, showRowNumber: true, copyable: false };
+  if (raw === undefined || raw === null) {
+    return config;
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ApiError(400, `表格表单「${fieldLabel}」的行配置格式不正确`);
+  }
+  const input = raw as Record<string, unknown>;
+  if (input.minRows !== undefined && input.minRows !== null) {
+    if (
+      typeof input.minRows !== 'number' ||
+      !Number.isInteger(input.minRows) ||
+      input.minRows < 0 ||
+      input.minRows > 100
+    ) {
+      throw new ApiError(400, `表格表单「${fieldLabel}」的最小行数必须为 0-100 的整数`);
+    }
+    config.minRows = input.minRows;
+  }
+  if (input.maxRows !== undefined && input.maxRows !== null && input.maxRows !== '') {
+    if (
+      typeof input.maxRows !== 'number' ||
+      !Number.isInteger(input.maxRows) ||
+      input.maxRows < 1 ||
+      input.maxRows > 200
+    ) {
+      throw new ApiError(400, `表格表单「${fieldLabel}」的最大行数必须为 1-200 的整数`);
+    }
+    config.maxRows = input.maxRows;
+  }
+  if (config.maxRows !== null && config.maxRows < config.minRows) {
+    throw new ApiError(400, `表格表单「${fieldLabel}」的最大行数不能小于最小行数`);
+  }
+  if (input.showRowNumber !== undefined && input.showRowNumber !== null) {
+    if (typeof input.showRowNumber !== 'boolean') {
+      throw new ApiError(400, `表格表单「${fieldLabel}」的行号配置必须为布尔值`);
+    }
+    config.showRowNumber = input.showRowNumber;
+  }
+  if (input.copyable !== undefined && input.copyable !== null) {
+    if (typeof input.copyable !== 'boolean') {
+      throw new ApiError(400, `表格表单「${fieldLabel}」的行复制配置必须为布尔值`);
+    }
+    config.copyable = input.copyable;
+  }
+  return config;
+}
+
+/** 嵌套表格表单的嵌套列元数据：至少一个嵌套列，列规则与子表单子字段一致（仅允许一层嵌套） */
+function normalizeNestedSubFields(raw: unknown, fieldLabel: string): SubFormField[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new ApiError(400, `嵌套子表「${fieldLabel}」至少需要一个嵌套子列`);
+  }
+  return normalizeSubFields(raw, fieldLabel);
+}
+
+/** 表格表单行数组规范化：按子字段元数据逐行校验与规范化；嵌套类型同时校验每行 nestedRows */
+function normalizeRowTableRows(
+  label: string,
+  field: FormField,
+  raw: unknown,
+  options: { skipRequired?: boolean },
+): Array<Record<string, FieldDefaultValue>> {
+  if (!Array.isArray(raw)) {
+    throw new ApiError(400, `字段「${label}」必须是数组`);
+  }
+  if (raw.length > MAX_ROW_TABLE_ROWS) {
+    throw new ApiError(400, `表格表单「${label}」最多 ${MAX_ROW_TABLE_ROWS} 行`);
+  }
+  const config = field.rowConfig ?? { minRows: 0, maxRows: null, showRowNumber: true, copyable: false };
+  if (!options.skipRequired && raw.length < config.minRows) {
+    throw new ApiError(400, `表格表单「${label}」至少需要 ${config.minRows} 行`);
+  }
+  if (config.maxRows !== null && raw.length > config.maxRows) {
+    throw new ApiError(400, `表格表单「${label}」最多 ${config.maxRows} 行`);
+  }
+  const subFields = field.subFields ?? [];
+  const nestedSubFields = field.nestedSubFields;
+  const rows: Array<Record<string, FieldDefaultValue>> = [];
+  for (let rowIndex = 0; rowIndex < raw.length; rowIndex += 1) {
+    const row = raw[rowIndex];
+    if (!row || typeof row !== 'object' || Array.isArray(row)) {
+      throw new ApiError(400, `表格表单「${label}」第 ${rowIndex + 1} 行格式错误`);
+    }
+    const inputRow = row as Record<string, unknown>;
+    const normalizedRow = normalizeRowTableFields(
+      subFields,
+      inputRow,
+      `表格表单「${label}」第 ${rowIndex + 1} 行`,
+      options,
+    );
+    if (nestedSubFields) {
+      const rawNested = inputRow.nestedRows;
+      let nestedRows: Array<Record<string, FieldDefaultValue>> = [];
+      if (rawNested !== undefined && rawNested !== null) {
+        if (!Array.isArray(rawNested)) {
+          throw new ApiError(400, `嵌套子表「${label}」第 ${rowIndex + 1} 行的 nestedRows 必须为数组`);
+        }
+        if (rawNested.length > MAX_ROW_TABLE_ROWS) {
+          throw new ApiError(400, `嵌套子表「${label}」最多 ${MAX_ROW_TABLE_ROWS} 行`);
+        }
+        nestedRows = rawNested.map((nestedRow, nestedIndex) => {
+          if (!nestedRow || typeof nestedRow !== 'object' || Array.isArray(nestedRow)) {
+            throw new ApiError(400, `嵌套子表「${label}」第 ${rowIndex + 1} 行第 ${nestedIndex + 1} 行格式错误`);
+          }
+          return normalizeRowTableFields(
+            nestedSubFields,
+            nestedRow as Record<string, unknown>,
+            `嵌套子表「${label}」第 ${rowIndex + 1} 行第 ${nestedIndex + 1} 行`,
+            options,
+          );
+        });
+      }
+      normalizedRow.nestedRows = nestedRows;
+    }
+    rows.push(normalizedRow);
+  }
+  return rows;
+}
+
+/** 按列元数据逐字段规范化一行（必填校验可随草稿跳过） */
+function normalizeRowTableFields(
+  subFields: SubFormField[],
+  inputRow: Record<string, unknown>,
+  prefix: string,
+  options: { skipRequired?: boolean },
+): Record<string, FieldDefaultValue> {
+  const normalizedRow: Record<string, FieldDefaultValue> = {};
+  for (const sub of subFields) {
+    const pseudoField: FormField = {
+      name: sub.name,
+      label: sub.label,
+      type: sub.type,
+      required: sub.required,
+      defaultValue: null,
+      placeholder: '',
+      options: sub.options,
+      hidden: false,
+    };
+    let value: FieldDefaultValue;
+    try {
+      value = normalizeFieldValue(pseudoField, inputRow[sub.name], { skipRequired: options.skipRequired });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new ApiError(400, `${prefix}字段「${sub.label}」：${detail}`);
+    }
+    if (!options.skipRequired && sub.required && isFieldValueEmpty(pseudoField, value)) {
+      throw new ApiError(400, `${prefix}字段「${sub.label}」为必填项`);
+    }
+    normalizedRow[sub.name] = value;
+  }
+  return normalizedRow;
 }
 
 const MAX_SUBFIELDS = 20;
@@ -2199,6 +2403,12 @@ function normalizeBaseFieldValue(
       }
       return text;
     }
+    case 'tableForm':
+    case 'tableFormPro':
+    case 'nestedTableForm':
+    case 'nestedSubTableForm':
+    case 'infiniteTableForm':
+      return normalizeRowTableRows(label, field, raw, options);
     case 'subform': {
       // 子表单：JSON 数组，每行为 { 子列名: 值 }；按子字段元数据逐行校验与规范化（草稿跳过子字段必填校验）
       if (!Array.isArray(raw)) {

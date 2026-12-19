@@ -22,7 +22,9 @@ import ApprovalRecordPanel from './ApprovalRecordPanel.vue';
 import RuntimeDataSelect from './RuntimeDataSelect.vue';
 import RuntimeDataTable from './RuntimeDataTable.vue';
 import RuntimeSubform from './RuntimeSubform.vue';
+import RuntimeTableForm from './RuntimeTableForm.vue';
 import TdtMapPicker from './TdtMapPicker.vue';
+import { ROW_TABLE_FIELD_TYPES } from './form-schema';
 import { cityCodeName, cityOptions } from './china-area';
 import type { RuntimeFieldOptions } from './runtime-options';
 import type { TdtPoint } from './tianditu';
@@ -487,6 +489,16 @@ function tableSelected(name: string): Array<string | number> {
 function updateTableSelection(name: string, value: Array<string | number>): void {
   setFieldValue(name, value);
   props.fieldChangeHandler?.(name, value);
+}
+
+function rowTableRows(name: string): Array<Record<string, unknown>> {
+  const value = props.values[name];
+  return Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
+}
+
+function updateRowTable(name: string, rows: Array<Record<string, unknown>>): void {
+  setFieldValue(name, rows);
+  props.fieldChangeHandler?.(name, rows);
 }
 
 // ---------- 分步表单（steps）/ 弹层（dialog / drawer） ----------
@@ -982,6 +994,14 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
           pickerText(fields[node.name]) || placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)
         }}</span>
       </div>
+      <RuntimeTableForm
+        v-else-if="ROW_TABLE_FIELD_TYPES.includes(fields[node.name].type)"
+        :field="fields[node.name]"
+        :rows="rowTableRows(node.name)"
+        :disabled="fieldIsDisabled(node.name)"
+        :testid="`runtime-tableform-${node.name}`"
+        @update:rows="(rows: Array<Record<string, unknown>>) => updateRowTable(nodeFieldName(node), rows)"
+      />
       <RuntimeSubform
         v-else-if="fields[node.name].type === 'subform'"
         :field="fields[node.name]"

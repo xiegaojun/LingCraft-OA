@@ -720,6 +720,120 @@ const dataSelectDragRule = {
   },
 };
 
+function rowTableRule(type: string, label: string, prefix: string, options: { copyable?: boolean } = {}) {
+  return {
+    menu: 'advanced',
+    icon: 'icon-table',
+    label,
+    name: `lc${type.charAt(0).toUpperCase()}${type.slice(1)}`,
+    input: true,
+    rule() {
+      return {
+        type: 'input',
+        field: nextFieldName(prefix),
+        title: label,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: type,
+          disabled: true,
+          placeholder: '表格表单（右侧配置列）',
+          minRows: 0,
+          maxRows: 0,
+          showRowNumber: true,
+          copyable: options.copyable === true,
+        },
+      };
+    },
+    props() {
+      const list: DesignerRule[] = [
+        {
+          type: 'inputNumber',
+          field: 'minRows',
+          title: '最小行数',
+          value: 0,
+          props: { min: 0, max: 100, step: 1 },
+        },
+      ];
+      if (options.copyable === true) {
+        list.push(
+          {
+            type: 'inputNumber',
+            field: 'maxRows',
+            title: '最大行数（0 不限）',
+            value: 0,
+            props: { min: 0, max: 200, step: 1 },
+          },
+          { type: 'switch', field: 'copyable', title: '允许复制行', value: false },
+        );
+      }
+      list.push({ type: 'switch', field: 'showRowNumber', title: '显示行号', value: true });
+      return list;
+    },
+  };
+}
+
+/** 自定义拖拽规则：Pro 复刻-表格表单（tableForm：可编辑表格行、增删行、最小行数、行号） */
+const tableFormDragRule = rowTableRule('tableForm', '表格表单', 'tableform');
+
+/** 自定义拖拽规则：Pro 复刻-高级表格表单（tableFormPro：额外支持最大行数与行复制） */
+const tableFormProDragRule = rowTableRule('tableFormPro', '高级表格表单', 'tableformpro', { copyable: true });
+
+/** 自定义拖拽规则：Pro 复刻-嵌套表格表单（nestedTableForm：主表行内嵌嵌套子表，展开行编辑） */
+const nestedTableFormDragRule = rowTableRule('nestedTableForm', '嵌套表格表单', 'nestedtable');
+
+/** 自定义拖拽规则：Pro 复刻-嵌套子表表单（nestedSubTableForm：主表行卡片内直接内嵌嵌套子表） */
+const nestedSubTableFormDragRule = rowTableRule('nestedSubTableForm', '嵌套子表表单', 'nestedsubtable');
+
+/** 自定义拖拽规则：Pro 复刻-无限行表格表单（infiniteTableForm：编辑最后一行自动追加新行） */
+const infiniteTableFormDragRule = rowTableRule('infiniteTableForm', '无限行表格表单', 'infinitetable');
+
+/** 自定义拖拽规则：Pro 复刻-弹窗容器（fcDialog，内含子表单字段，运行时按钮打开弹窗） */
+const dialogDragRule = {
+  menu: 'popup',
+  icon: 'icon-card',
+  label: '弹窗',
+  name: 'lcDialog',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '弹窗',
+      props: { lcLayout: 'dialog', title: '弹窗', header: '弹窗', shadow: 'never' },
+      style: { width: '100%' },
+      children: [],
+    };
+  },
+  props() {
+    return [{ type: 'input', field: 'title', title: '标题' }];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-抽屉容器（fcDrawer，内含子表单字段，运行时按钮打开抽屉） */
+const drawerDragRule = {
+  menu: 'popup',
+  icon: 'icon-tab',
+  label: '抽屉',
+  name: 'lcDrawer',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '抽屉',
+      props: { lcLayout: 'drawer', title: '抽屉', header: '抽屉', shadow: 'never' },
+      style: { width: '100%' },
+      children: [],
+    };
+  },
+  props() {
+    return [{ type: 'input', field: 'title', title: '标题' }];
+  },
+};
+
 designerStatic.addDragRule([
   dateTimeDragRule,
   multiSelectDragRule,
@@ -746,6 +860,13 @@ designerStatic.addDragRule([
   stepDragRule,
   dataTableDragRule,
   dataSelectDragRule,
+  tableFormDragRule,
+  tableFormProDragRule,
+  nestedTableFormDragRule,
+  nestedSubTableFormDragRule,
+  infiniteTableFormDragRule,
+  dialogDragRule,
+  drawerDragRule,
 ]);
 
 export interface DesignerMenuItem {
@@ -833,6 +954,11 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcId', label: '编号生成', icon: 'icon-input' },
       { name: 'lcValue', label: '展示值', icon: 'icon-text' },
       { name: 'lcStepForm', label: '分步表单', icon: 'icon-tab' },
+      { name: 'lcTableForm', label: '表格表单', icon: 'icon-table' },
+      { name: 'lcTableFormPro', label: '高级表格表单', icon: 'icon-table' },
+      { name: 'lcNestedTableForm', label: '嵌套表格表单', icon: 'icon-table' },
+      { name: 'lcNestedSubTableForm', label: '嵌套子表表单', icon: 'icon-table' },
+      { name: 'lcInfiniteTableForm', label: '无限行表格表单', icon: 'icon-table' },
     ],
   },
   {
@@ -841,6 +967,14 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
     list: [
       { name: 'lcDataTable', label: '数据表格', icon: 'icon-table' },
       { name: 'lcDataSelect', label: '弹窗选择', icon: 'icon-select' },
+    ],
+  },
+  {
+    name: 'popup',
+    title: '弹层',
+    list: [
+      { name: 'lcDialog', label: '弹窗', icon: 'icon-card' },
+      { name: 'lcDrawer', label: '抽屉', icon: 'icon-tab' },
     ],
   },
   {
@@ -877,6 +1011,7 @@ export const DESIGNER_LOCALE: Record<string, unknown> = {
     business: '业务组件',
     advanced: '高级表单',
     data: '数据/表格',
+    popup: '弹层',
     aide: '辅助组件',
   },
   com: {
@@ -980,6 +1115,21 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   },
   lcDataSelect: (rule) => {
     rule.field = nextFieldName('dselect');
+  },
+  lcTableForm: (rule) => {
+    rule.field = nextFieldName('tableform');
+  },
+  lcTableFormPro: (rule) => {
+    rule.field = nextFieldName('tableformpro');
+  },
+  lcNestedTableForm: (rule) => {
+    rule.field = nextFieldName('nestedtable');
+  },
+  lcNestedSubTableForm: (rule) => {
+    rule.field = nextFieldName('nestedsubtable');
+  },
+  lcInfiniteTableForm: (rule) => {
+    rule.field = nextFieldName('infinitetable');
   },
   // 开源补齐组件：内置拖拽规则默认列名是随机串，替换为合法的 [a-z][a-z0-9_]* 列名
   password: (rule) => {

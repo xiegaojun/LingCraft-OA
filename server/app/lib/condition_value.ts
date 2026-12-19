@@ -133,6 +133,11 @@ const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, readonly FilterOperator[]> 
   city: [],
   tdtMap: [],
   dataTable: [],
+  tableForm: [],
+  tableFormPro: [],
+  nestedTableForm: [],
+  nestedSubTableForm: [],
+  infiniteTableForm: [],
 };
 
 /** 字段类型支持的运算符白名单（视图搜索项配置、数据筛选、看板、流程条件与前端规则表共用） */

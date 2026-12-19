@@ -20,7 +20,9 @@ import type {
 } from '@/types/api';
 import {
   FIELD_TYPE_LABELS,
+  NESTED_ROW_TABLE_FIELD_TYPES,
   PICKER_CARRY_SOURCE_OPTIONS,
+  ROW_TABLE_FIELD_TYPES,
   SUBFORM_FIELD_TYPE_OPTIONS,
   SUBFORM_OPTION_TYPES,
   buildDesignerRules,
@@ -381,28 +383,47 @@ interface SubFieldRow {
   optionsText: string;
 }
 
+/** 行字段组件类型（统一在「子表单 / 表格表单配置」面板配置列；子表单不可嵌套） */
+const ROW_FIELD_BIZ_TYPES = ['subform', ...ROW_TABLE_FIELD_TYPES];
+
+function isRowFieldType(type: string): boolean {
+  return ROW_FIELD_BIZ_TYPES.includes(type);
+}
+
+function isNestedRowFieldType(type: string): boolean {
+  return NESTED_ROW_TABLE_FIELD_TYPES.includes(type as FormField['type']);
+}
+
+function toSubFieldRows(subFields: SubFormField[] | undefined): SubFieldRow[] {
+  return (subFields ?? []).map((sub) => ({
+    label: sub.label,
+    name: sub.name,
+    type: sub.type,
+    required: sub.required,
+    optionsText: sub.options
+      .map((option) => (option.label === option.value ? option.value : `${option.label}:${option.value}`))
+      .join(','),
+  }));
+}
+
 interface SubformGroup {
   fieldName: string;
   label: string;
+  /** 嵌套表格表单（每行带 nestedRows） */
+  nested: boolean;
   rows: SubFieldRow[];
+  nestedRows: SubFieldRow[];
 }
 
 const subformGroups = ref<SubformGroup[]>([]);
 const initialSubfields = new Map<string, SubFieldRow[]>();
+const initialNestedSubfields = new Map<string, SubFieldRow[]>();
 for (const field of props.form?.fields ?? []) {
-  if (field.type === 'subform' && field.subFields) {
-    initialSubfields.set(
-      field.name,
-      field.subFields.map((sub) => ({
-        label: sub.label,
-        name: sub.name,
-        type: sub.type,
-        required: sub.required,
-        optionsText: sub.options
-          .map((option) => (option.label === option.value ? option.value : `${option.label}:${option.value}`))
-          .join(','),
-      })),
-    );
+  if (isRowFieldType(field.type)) {
+    initialSubfields.set(field.name, toSubFieldRows(field.subFields));
+    if (isNestedRowFieldType(field.type)) {
+      initialNestedSubfields.set(field.name, toSubFieldRows(field.nestedSubFields));
+    }
   }
 }
 
@@ -412,6 +433,10 @@ function isOptionSubType(type: string): boolean {
 
 function addSubfieldRow(group: SubformGroup): void {
   group.rows.push({ label: '', name: '', type: 'input', required: false, optionsText: '' });
+}
+
+function addNestedSubfieldRow(group: SubformGroup): void {
+  group.nestedRows.push({ label: '', name: '', type: 'input', required: false, optionsText: '' });
 }
 
 /** 解析子字段选项文本：「显示:值」或仅值，逗号（中英文）分隔 */
@@ -432,26 +457,43 @@ function parseSubOptions(text: string): Array<{ label: string; value: string }> 
   return options;
 }
 
-/** 保存前把子表单配置合并到字段元数据（子表单不可嵌套：类型选项不含子表单） */
+function buildSubFieldRows(rows: SubFieldRow[]): SubFormField[] {
+  return rows.map((row) => ({
+    name: row.name.trim(),
+    label: row.label.trim(),
+    type: row.type as SubFormField['type'],
+    required: row.required,
+    options: isOptionSubType(row.type) ? parseSubOptions(row.optionsText) : [],
+  }));
+}
+
+/** 保存前把子表单/表格表单配置合并到字段元数据（子表单不可嵌套；嵌套表格表单额外带 nestedSubFields） */
 function applySubformConfigs(fields: FormField[]): FormField[] {
   const groups = new Map(subformGroups.value.map((group) => [group.fieldName, group]));
   return fields.map((field) => {
-    if (field.type !== 'subform') {
+    if (!isRowFieldType(field.type)) {
       return field;
     }
     const group = groups.get(field.name);
     const filled = (group?.rows ?? []).filter((row) => row.label.trim() !== '' || row.name.trim() !== '');
     if (filled.length === 0) {
-      throw new Error(`子表单「${field.label}」至少需要一个子字段`);
+      throw new Error(
+        field.type === 'subform'
+          ? `子表单「${field.label}」至少需要一个子字段`
+          : `表格表单「${field.label}」至少需要一个列`,
+      );
     }
-    const subFields = filled.map((row) => ({
-      name: row.name.trim(),
-      label: row.label.trim(),
-      type: row.type as SubFormField['type'],
-      required: row.required,
-      options: isOptionSubType(row.type) ? parseSubOptions(row.optionsText) : [],
-    }));
-    return { ...field, subFields };
+    const subFields = buildSubFieldRows(filled);
+    if (!isNestedRowFieldType(field.type)) {
+      return { ...field, subFields };
+    }
+    const nestedFilled = (group?.nestedRows ?? []).filter(
+      (row) => row.label.trim() !== '' || row.name.trim() !== '',
+    );
+    if (nestedFilled.length === 0) {
+      throw new Error(`嵌套子表单「${field.label}」至少需要一个嵌套子列`);
+    }
+    return { ...field, subFields, nestedSubFields: buildSubFieldRows(nestedFilled) };
   });
 }
 
@@ -745,23 +787,26 @@ function refreshEventRows(): void {
     };
   });
   carryTargetEntries.value = entries
-    .filter(
-      (entry) =>
-        !isPickerType(entry.bizType) &&
-        entry.bizType !== 'button' &&
-        entry.bizType !== 'approvalRecord' &&
-        entry.bizType !== 'subform',
-    )
+    .filter((entry) => entry.bizType === '' || entry.bizType === 'hidden')
     .map((entry) => ({ name: entry.name, label: entry.label || entry.name }));
 
-  // 子表单：按画布上的子表单字段同步子字段配置分组（保留已编辑的子字段行）
+  // 子表单 / 表格表单：按画布上的行字段组件同步列配置分组（保留已编辑的行）
   const existingSubforms = new Map(subformGroups.value.map((group) => [group.fieldName, group]));
   subformGroups.value = entries
-    .filter((entry) => entry.bizType === 'subform')
+    .filter((entry) => isRowFieldType(entry.bizType))
     .map((entry) => {
       const prev = existingSubforms.get(entry.name);
       const rows = prev ? prev.rows : (initialSubfields.get(entry.name) ?? []).map((row) => ({ ...row }));
-      return { fieldName: entry.name, label: entry.label || entry.name, rows };
+      const nestedRows = prev
+        ? prev.nestedRows
+        : (initialNestedSubfields.get(entry.name) ?? []).map((row) => ({ ...row }));
+      return {
+        fieldName: entry.name,
+        label: entry.label || entry.name,
+        nested: isNestedRowFieldType(entry.bizType),
+        rows,
+        nestedRows,
+      };
     });
 
   // 组件配置：按画布字段同步配置行（保留已编辑内容，新建字段给空白行）
@@ -868,6 +913,7 @@ function restoreFromSchema(fields: FormField[]): void {
   componentConfigRows.value = fields.map((field) => buildConfigRow(field));
   initialCarryOver.clear();
   initialSubfields.clear();
+  initialNestedSubfields.clear();
   carryGroups.value = [];
   carryTargetEntries.value = [];
   subformGroups.value = [];
@@ -878,19 +924,11 @@ function restoreFromSchema(fields: FormField[]): void {
         field.carryOver.map((mapping) => ({ ...mapping })),
       );
     }
-    if (field.type === 'subform' && field.subFields) {
-      initialSubfields.set(
-        field.name,
-        field.subFields.map((sub) => ({
-          label: sub.label,
-          name: sub.name,
-          type: sub.type,
-          required: sub.required,
-          optionsText: sub.options
-            .map((option) => (option.label === option.value ? option.value : `${option.label}:${option.value}`))
-            .join(','),
-        })),
-      );
+    if (isRowFieldType(field.type)) {
+      initialSubfields.set(field.name, toSubFieldRows(field.subFields));
+      if (isNestedRowFieldType(field.type)) {
+        initialNestedSubfields.set(field.name, toSubFieldRows(field.nestedSubFields));
+      }
     }
   }
   evolutionRows.value = fields.map((field) => ({
@@ -1568,9 +1606,9 @@ async function handleSave(): Promise<void> {
         </section>
 
         <section class="designer-subform" data-testid="designer-subform-config">
-          <div class="evolution-title">子表单配置</div>
+          <div class="evolution-title">子表单 / 表格表单配置</div>
           <p class="evolution-tip">
-            拖入子表单组件并点击「同步组件列表」后配置子字段（标签/列名/类型/必填/选项；选项格式「显示:值」逗号分隔）；子表单内不可再嵌套子表单。
+            拖入子表单或表格表单族组件并点击「同步组件列表」后配置列（标签/列名/类型/必填/选项；选项格式「显示:值」逗号分隔）；子表单内不可再嵌套子表单，嵌套表格表单可额外配置嵌套子表列（保存在每行 nestedRows）。
           </p>
           <p v-if="subformGroups.length === 0" class="events-empty" data-testid="designer-subform-empty">
             暂未添加子表单组件。
@@ -1644,6 +1682,75 @@ async function handleSave(): Promise<void> {
             <el-button size="small" :data-testid="`sub-add-${group.fieldName}`" @click="addSubfieldRow(group)">
               添加子字段
             </el-button>
+            <div v-if="group.nested" class="subform-nested" :data-testid="`nested-sub-${group.fieldName}`">
+              <div class="evolution-field">
+                <span class="evolution-label">嵌套子表列</span>
+                <code class="evolution-name">{{ group.fieldName }}.nestedRows</code>
+              </div>
+              <div
+                v-for="(row, index) in group.nestedRows"
+                :key="index"
+                class="subform-row"
+                :data-testid="`nested-sub-row-${group.fieldName}-${index}`"
+              >
+                <el-input
+                  v-model="row.label"
+                  size="small"
+                  placeholder="嵌套列标签"
+                  :data-testid="`nested-sub-label-${group.fieldName}-${index}`"
+                />
+                <el-input
+                  v-model="row.name"
+                  size="small"
+                  placeholder="嵌套列名（小写字母开头）"
+                  :data-testid="`nested-sub-name-${group.fieldName}-${index}`"
+                />
+                <el-select
+                  v-model="row.type"
+                  size="small"
+                  class="subform-type"
+                  :data-testid="`nested-sub-type-${group.fieldName}-${index}`"
+                >
+                  <el-option
+                    v-for="option in SUBFORM_FIELD_TYPE_OPTIONS"
+                    :key="option.value"
+                    :label="option.label"
+                    :value="option.value"
+                  />
+                </el-select>
+                <div class="subform-row-tail">
+                  <el-switch
+                    v-model="row.required"
+                    size="small"
+                    active-text="必填"
+                    :data-testid="`nested-sub-required-${group.fieldName}-${index}`"
+                  />
+                  <el-button
+                    size="small"
+                    link
+                    type="danger"
+                    :data-testid="`nested-sub-remove-${group.fieldName}-${index}`"
+                    @click="group.nestedRows.splice(index, 1)"
+                  >
+                    删除
+                  </el-button>
+                </div>
+                <el-input
+                  v-if="isOptionSubType(row.type)"
+                  v-model="row.optionsText"
+                  size="small"
+                  placeholder="选项（显示:值，逗号分隔）"
+                  :data-testid="`nested-sub-options-${group.fieldName}-${index}`"
+                />
+              </div>
+              <el-button
+                size="small"
+                :data-testid="`nested-sub-add-${group.fieldName}`"
+                @click="addNestedSubfieldRow(group)"
+              >
+                添加嵌套列
+              </el-button>
+            </div>
           </div>
         </section>
 
@@ -1979,6 +2086,15 @@ async function handleSave(): Promise<void> {
 
 .designer-evolution,
 .designer-carry,
+.subform-nested {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--lc-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .designer-subform {
   margin-top: 12px;
   padding-top: 8px;

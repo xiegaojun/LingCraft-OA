@@ -229,6 +229,11 @@ const DEFAULT_CONTROLS_BY_FIELD_TYPE: Record<FormFieldType, ViewControlType> = {
   tdtMap: 'input',
   dataTable: 'input',
   dataSelect: 'select',
+  tableForm: 'input',
+  tableFormPro: 'input',
+  nestedTableForm: 'input',
+  nestedSubTableForm: 'input',
+  infiniteTableForm: 'input',
 };
 
 const NAME_MAX_LENGTH = 64;
