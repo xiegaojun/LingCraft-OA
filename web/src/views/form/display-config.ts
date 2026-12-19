@@ -1,11 +1,19 @@
 import type {
+  FormAudioLayoutNode,
   FormAvatarLayoutNode,
+  FormBarcodeLayoutNode,
   FormDescriptionsLayoutNode,
   FormDisplayLayoutNode,
+  FormDropdownItem,
+  FormDropdownLayoutNode,
+  FormIframeLayoutNode,
   FormLinkLayoutNode,
+  FormMarkdownLayoutNode,
   FormParagraphLayoutNode,
+  FormQrcodeLayoutNode,
   FormStatisticLayoutNode,
   FormTooltipLayoutNode,
+  FormVideoLayoutNode,
   FormWatermarkLayoutNode,
 } from '@/types/api';
 
@@ -14,7 +22,21 @@ import type {
  * - 设计器规则（props）→ 规范化展示节点（保存/导入/导出）；
  * - 展示节点不建业务列、不入记录入参，绘制由运行时 RuntimeDisplayNode 负责。
  */
-export type DisplayNodeKind = 'statistic' | 'link' | 'tooltip' | 'watermark' | 'avatar' | 'descriptions' | 'paragraph';
+export type DisplayNodeKind =
+  | 'statistic'
+  | 'link'
+  | 'tooltip'
+  | 'watermark'
+  | 'avatar'
+  | 'descriptions'
+  | 'paragraph'
+  | 'markdown'
+  | 'barcode'
+  | 'qrcode'
+  | 'audio'
+  | 'video'
+  | 'iframe'
+  | 'dropdown';
 
 /** 展示节点类型 → 设计器拖拽规则名（与 form-schema 的展示节点识别对齐） */
 export const DISPLAY_NODE_NAMES: Record<DisplayNodeKind, string> = {
@@ -25,6 +47,13 @@ export const DISPLAY_NODE_NAMES: Record<DisplayNodeKind, string> = {
   avatar: 'lcAvatar',
   descriptions: 'lcDescriptions',
   paragraph: 'lcParagraph',
+  markdown: 'lcMarkdown',
+  barcode: 'lcBarcode',
+  qrcode: 'lcQrcode',
+  audio: 'lcAudio',
+  video: 'lcVideo',
+  iframe: 'lcIframe',
+  dropdown: 'lcDropdown',
 };
 
 export const DISPLAY_NODE_LABELS: Record<DisplayNodeKind, string> = {
@@ -35,6 +64,13 @@ export const DISPLAY_NODE_LABELS: Record<DisplayNodeKind, string> = {
   avatar: '头像',
   descriptions: '描述列表',
   paragraph: '段落',
+  markdown: 'Markdown',
+  barcode: '条形码',
+  qrcode: '二维码',
+  audio: '音频',
+  video: '视频',
+  iframe: '内嵌页面',
+  dropdown: '下拉菜单',
 };
 
 export const DISPLAY_NODE_KINDS = Object.keys(DISPLAY_NODE_NAMES) as DisplayNodeKind[];
@@ -263,6 +299,163 @@ function normalizeParagraphProps(props: Record<string, unknown>): FormParagraphL
   return { type: 'paragraph', content: rawContent, align };
 }
 
+function normalizeMarkdownProps(props: Record<string, unknown>): FormMarkdownLayoutNode {
+  const rawContent = props.content;
+  const content = typeof rawContent === 'string' ? rawContent : '';
+  if (content.trim() === '') {
+    throw new Error('Markdown 的内容不能为空');
+  }
+  if (content.length > 20_000) {
+    throw new Error('Markdown 的内容不能超过 20000 个字符');
+  }
+  return { type: 'markdown', title: readText(props.title), content };
+}
+
+function normalizeBarcodeProps(props: Record<string, unknown>): FormBarcodeLayoutNode {
+  const content = readText(props.content);
+  if (!content) {
+    throw new Error('条形码的内容不能为空');
+  }
+  if (content.length > 80) {
+    throw new Error('条形码的内容不能超过 80 个字符');
+  }
+  const rawFormat = props.format;
+  const format = rawFormat === 'CODE39' || rawFormat === 'EAN13' || rawFormat === 'CODE128' ? rawFormat : 'CODE128';
+  return {
+    type: 'barcode',
+    content,
+    format,
+    width: readInt(props.width, 2, 1, 4, '条形码的宽度必须为 1-4 的整数'),
+    height: readInt(props.height, 60, 20, 200, '条形码的高度必须为 20-200 的整数'),
+    showText: readBool(props.showText, true),
+  };
+}
+
+function normalizeQrcodeProps(props: Record<string, unknown>): FormQrcodeLayoutNode {
+  const rawContent = props.content;
+  const content = typeof rawContent === 'string' ? rawContent : '';
+  if (content.trim() === '') {
+    throw new Error('二维码的内容不能为空');
+  }
+  if (content.length > 1000) {
+    throw new Error('二维码的内容不能超过 1000 个字符');
+  }
+  const rawLevel = props.level;
+  const level = rawLevel === 'L' || rawLevel === 'Q' || rawLevel === 'H' || rawLevel === 'M' ? rawLevel : 'M';
+  return {
+    type: 'qrcode',
+    content,
+    size: readInt(props.size, 160, 64, 400, '二维码的尺寸必须为 64-400 的整数'),
+    level,
+  };
+}
+
+function readMediaSrc(value: unknown, subject: string): string {
+  const src = readText(value);
+  if (!src || !isSafeLinkUrl(src)) {
+    throw new Error(`${subject}地址不合法，需为 http(s) 地址或站内路径`);
+  }
+  return src;
+}
+
+function normalizeAudioProps(props: Record<string, unknown>): FormAudioLayoutNode {
+  return {
+    type: 'audio',
+    title: readText(props.title),
+    src: readMediaSrc(props.src, '音频'),
+    autoplay: readBool(props.autoplay, false),
+    loop: readBool(props.loop, false),
+  };
+}
+
+function normalizeVideoProps(props: Record<string, unknown>): FormVideoLayoutNode {
+  const src = readMediaSrc(props.src, '视频');
+  const poster = readText(props.poster);
+  if (poster && !isSafeImageUrl(poster)) {
+    throw new Error('视频封面地址不合法，需为 http(s) 地址、站内路径或 data:image 数据');
+  }
+  return {
+    type: 'video',
+    title: readText(props.title),
+    src,
+    poster,
+    width: readInt(props.width, 480, 120, 1200, '视频的宽度必须为 120-1200 的整数'),
+    height: readInt(props.height, 270, 60, 800, '视频的高度必须为 60-800 的整数'),
+    controls: readBool(props.controls, true),
+    autoplay: readBool(props.autoplay, false),
+    muted: readBool(props.muted, false),
+    loop: readBool(props.loop, false),
+  };
+}
+
+function normalizeIframeProps(props: Record<string, unknown>): FormIframeLayoutNode {
+  const src = readText(props.src);
+  if (!src || src.length > URL_MAX_LENGTH || !isSafeHttpUrl(src)) {
+    throw new Error('内嵌页面地址不合法，仅支持 http(s) 地址');
+  }
+  return {
+    type: 'iframe',
+    title: readText(props.title),
+    src,
+    height: readInt(props.height, 360, 80, 1200, '内嵌页面的高度必须为 80-1200 的整数'),
+    allowFullscreen: readBool(props.allowFullscreen, false),
+  };
+}
+
+function normalizeDropdownProps(props: Record<string, unknown>): FormDropdownLayoutNode {
+  const label = readText(props.label) || '下拉菜单';
+  if (label.length > 32) {
+    throw new Error('下拉菜单的按钮文字不能超过 32 个字符');
+  }
+  const rawTrigger = props.trigger;
+  const trigger = rawTrigger === 'hover' ? 'hover' : 'click';
+  const rawStyle = props.buttonStyle;
+  const buttonStyle =
+    typeof rawStyle === 'string' && ['default', 'primary', 'success', 'warning', 'danger', 'info'].includes(rawStyle)
+      ? (rawStyle as FormDropdownLayoutNode['buttonStyle'])
+      : 'default';
+  const rawItems = parseJsonProp(props.dropdownItems, '下拉菜单的菜单项', []);
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    throw new Error('下拉菜单至少需要一个菜单项');
+  }
+  if (rawItems.length > 20) {
+    throw new Error('下拉菜单最多支持 20 个菜单项');
+  }
+  const items: FormDropdownItem[] = rawItems.map((rawItem, index) => {
+    const subject = `下拉菜单第 ${index + 1} 项`;
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+      throw new Error(`${subject}格式错误`);
+    }
+    const entry = rawItem as Record<string, unknown>;
+    const itemLabel = readText(entry.label) || '菜单项';
+    if (itemLabel.length > 32) {
+      throw new Error(`${subject}的文字不能超过 32 个字符`);
+    }
+    const value = readText(entry.value);
+    if (value.length > 64) {
+      throw new Error(`${subject}的值不能超过 64 个字符`);
+    }
+    const item: FormDropdownItem = { label: itemLabel, value, disabled: readBool(entry.disabled, false) };
+    const rawEvents = entry.events;
+    if (rawEvents && typeof rawEvents === 'object' && !Array.isArray(rawEvents)) {
+      const events: Record<string, string> = {};
+      for (const [name, script] of Object.entries(rawEvents as Record<string, unknown>)) {
+        if (name !== 'click') {
+          throw new Error(`不支持的点击事件「${name}」`);
+        }
+        if (typeof script === 'string' && script.trim() !== '') {
+          events.click = script.trim();
+        }
+      }
+      if (Object.keys(events).length > 0) {
+        item.events = events;
+      }
+    }
+    return item;
+  });
+  return { type: 'dropdown', label, trigger, buttonStyle, items };
+}
+
 /** 设计器规则 props → 规范化展示节点（保存/导入/导出时校验） */
 export function normalizeDisplayRuleNode(kind: DisplayNodeKind, props: Record<string, unknown>): FormDisplayLayoutNode {
   switch (kind) {
@@ -280,5 +473,19 @@ export function normalizeDisplayRuleNode(kind: DisplayNodeKind, props: Record<st
       return normalizeDescriptionsProps(props);
     case 'paragraph':
       return normalizeParagraphProps(props);
+    case 'markdown':
+      return normalizeMarkdownProps(props);
+    case 'barcode':
+      return normalizeBarcodeProps(props);
+    case 'qrcode':
+      return normalizeQrcodeProps(props);
+    case 'audio':
+      return normalizeAudioProps(props);
+    case 'video':
+      return normalizeVideoProps(props);
+    case 'iframe':
+      return normalizeIframeProps(props);
+    case 'dropdown':
+      return normalizeDropdownProps(props);
   }
 }

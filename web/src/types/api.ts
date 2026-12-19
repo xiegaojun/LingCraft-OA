@@ -602,6 +602,84 @@ export interface FormParagraphLayoutNode {
   align: FormParagraphAlign;
 }
 
+export type FormBarcodeFormat = 'CODE128' | 'CODE39' | 'EAN13';
+export type FormQrcodeLevel = 'L' | 'M' | 'Q' | 'H';
+export type FormDropdownTrigger = 'click' | 'hover';
+
+/** Markdown 展示节点（运行时经 marked + DOMPurify 安全渲染，防 XSS） */
+export interface FormMarkdownLayoutNode {
+  type: 'markdown';
+  title: string;
+  content: string;
+}
+
+/** 条形码展示节点（barCodeBox：运行时由 JsBarcode 渲染 SVG） */
+export interface FormBarcodeLayoutNode {
+  type: 'barcode';
+  content: string;
+  format: FormBarcodeFormat;
+  width: number;
+  height: number;
+  showText: boolean;
+}
+
+/** 二维码展示节点（qrCodeBox：运行时由 qrcode 生成图片） */
+export interface FormQrcodeLayoutNode {
+  type: 'qrcode';
+  content: string;
+  size: number;
+  level: FormQrcodeLevel;
+}
+
+/** 音频展示节点（audioBox：文件域直链或 http(s) 地址） */
+export interface FormAudioLayoutNode {
+  type: 'audio';
+  title: string;
+  src: string;
+  autoplay: boolean;
+  loop: boolean;
+}
+
+/** 视频展示节点（videoBox：文件域直链或 http(s) 地址） */
+export interface FormVideoLayoutNode {
+  type: 'video';
+  title: string;
+  src: string;
+  poster: string;
+  width: number;
+  height: number;
+  controls: boolean;
+  autoplay: boolean;
+  muted: boolean;
+  loop: boolean;
+}
+
+/** iframe 内嵌页面节点（iframeBox：仅允许 http(s) 地址） */
+export interface FormIframeLayoutNode {
+  type: 'iframe';
+  title: string;
+  src: string;
+  height: number;
+  allowFullscreen: boolean;
+}
+
+/** 下拉菜单项（label/value/disabled，点击可执行用户脚本） */
+export interface FormDropdownItem {
+  label: string;
+  value: string;
+  disabled: boolean;
+  events?: Record<string, string>;
+}
+
+/** 下拉菜单展示节点（fcDropdown：按钮 + 菜单项，点击菜单项可执行用户脚本） */
+export interface FormDropdownLayoutNode {
+  type: 'dropdown';
+  label: string;
+  trigger: FormDropdownTrigger;
+  buttonStyle: FormButtonStyle;
+  items: FormDropdownItem[];
+}
+
 /** 展示类布局节点联合类型（不建业务列、不入记录入参） */
 export type FormDisplayLayoutNode =
   | FormStatisticLayoutNode
@@ -610,7 +688,14 @@ export type FormDisplayLayoutNode =
   | FormWatermarkLayoutNode
   | FormAvatarLayoutNode
   | FormDescriptionsLayoutNode
-  | FormParagraphLayoutNode;
+  | FormParagraphLayoutNode
+  | FormMarkdownLayoutNode
+  | FormBarcodeLayoutNode
+  | FormQrcodeLayoutNode
+  | FormAudioLayoutNode
+  | FormVideoLayoutNode
+  | FormIframeLayoutNode
+  | FormDropdownLayoutNode;
 
 export type FormAlertType = 'success' | 'info' | 'warning' | 'error';
 export type FormTagType = 'primary' | 'success' | 'info' | 'warning' | 'danger';

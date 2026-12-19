@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { useSettingsStore } from '@/stores/settings';
 import { cssToken } from '@/utils/theme-tokens';
-import type { FormDisplayLayoutNode, FormWatermarkLayoutNode } from '@/types/api';
+import type { FormButtonStyle, FormDisplayLayoutNode, FormDropdownItem, FormWatermarkLayoutNode } from '@/types/api';
 import { isExternalHttpUrl } from './display-config';
+import RuntimeBarcodeNode from './RuntimeBarcodeNode.vue';
+import RuntimeMarkdownNode from './RuntimeMarkdownNode.vue';
+import RuntimeQrcodeNode from './RuntimeQrcodeNode.vue';
 
 /**
  * 表单运行时展示/辅助类布局节点渲染：统计数值/链接/文字提示/水印/头像/描述列表/段落等。
@@ -26,6 +29,17 @@ function watermarkFont(node: FormWatermarkLayoutNode): { color: string; fontSize
 
 function linkTarget(href: string): string | undefined {
   return isExternalHttpUrl(href) ? '_blank' : undefined;
+}
+
+function buttonType(style: FormButtonStyle): 'primary' | 'success' | 'warning' | 'danger' | 'info' | undefined {
+  return style === 'default' ? undefined : style;
+}
+
+function runDropdownItem(item: FormDropdownItem): void {
+  const script = item.events?.click;
+  if (script && script.trim()) {
+    void props.scriptRunner?.(script, `下拉菜单项「${item.label}」点击事件`);
+  }
 }
 </script>
 
@@ -91,6 +105,94 @@ function linkTarget(href: string): string | undefined {
   >
     {{ node.content }}
   </p>
+
+  <div v-else-if="node.type === 'markdown'" class="runtime-display-node" data-testid="runtime-markdown-box">
+    <div v-if="node.title" class="runtime-media-title">{{ node.title }}</div>
+    <RuntimeMarkdownNode :content="node.content" />
+  </div>
+
+  <RuntimeBarcodeNode
+    v-else-if="node.type === 'barcode'"
+    :content="node.content"
+    :format="node.format"
+    :width="node.width"
+    :height="node.height"
+    :show-text="node.showText"
+  />
+
+  <RuntimeQrcodeNode v-else-if="node.type === 'qrcode'" :content="node.content" :size="node.size" :level="node.level" />
+
+  <div v-else-if="node.type === 'audio'" class="runtime-display-node runtime-media" data-testid="runtime-audio">
+    <div v-if="node.title" class="runtime-media-title">{{ node.title }}</div>
+    <audio
+      :src="node.src"
+      :autoplay="node.autoplay"
+      :loop="node.loop"
+      controls
+      preload="metadata"
+      class="runtime-audio-player"
+      data-testid="runtime-audio-player"
+    />
+  </div>
+
+  <div v-else-if="node.type === 'video'" class="runtime-display-node runtime-media" data-testid="runtime-video">
+    <div v-if="node.title" class="runtime-media-title">{{ node.title }}</div>
+    <video
+      :src="node.src"
+      :poster="node.poster || undefined"
+      :width="node.width"
+      :height="node.height"
+      :controls="node.controls"
+      :autoplay="node.autoplay"
+      :muted="node.muted"
+      :loop="node.loop"
+      class="runtime-video-player"
+      data-testid="runtime-video-player"
+    />
+  </div>
+
+  <div
+    v-else-if="node.type === 'iframe'"
+    class="runtime-display-node runtime-iframe-box"
+    data-testid="runtime-iframe-box"
+  >
+    <div v-if="node.title" class="runtime-media-title">{{ node.title }}</div>
+    <iframe
+      :src="node.src"
+      :title="node.title || '内嵌页面'"
+      :allowfullscreen="node.allowFullscreen"
+      :style="{ height: `${node.height}px` }"
+      class="runtime-iframe"
+      data-testid="runtime-iframe"
+      loading="lazy"
+      referrerpolicy="no-referrer"
+    />
+  </div>
+
+  <div
+    v-else-if="node.type === 'dropdown'"
+    class="runtime-display-node runtime-dropdown"
+    data-testid="runtime-dropdown"
+  >
+    <el-dropdown :trigger="node.trigger">
+      <el-button :type="buttonType(node.buttonStyle)" data-testid="runtime-dropdown-trigger">
+        {{ node.label }}
+      </el-button>
+      <template #dropdown>
+        <el-dropdown-menu>
+          <el-dropdown-item
+            v-for="(item, index) in node.items"
+            :key="index"
+            :disabled="item.disabled"
+            :data-testid="`runtime-dropdown-item-${index}`"
+            @click="runDropdownItem(item)"
+          >
+            {{ item.label }}
+          </el-dropdown-item>
+        </el-dropdown-menu>
+      </template>
+    </el-dropdown>
+  </div>
 </template>
 
 <style scoped>
@@ -136,5 +238,52 @@ function linkTarget(href: string): string | undefined {
   line-height: 1.7;
   white-space: pre-line;
   word-break: break-word;
+}
+
+.runtime-media {
+  padding: 12px;
+  border: 1px solid var(--lc-border);
+  border-radius: 10px;
+  background: var(--lc-surface-sunken);
+}
+
+.runtime-media-title {
+  margin-bottom: 8px;
+  color: var(--lc-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.runtime-audio-player {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+}
+
+.runtime-video-player {
+  display: block;
+  max-width: 100%;
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-surface-sunken);
+}
+
+.runtime-iframe-box {
+  padding: 12px;
+  border: 1px solid var(--lc-border);
+  border-radius: 10px;
+  background: var(--lc-surface-sunken);
+}
+
+.runtime-iframe {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-surface);
+}
+
+.runtime-dropdown {
+  display: flex;
+  align-items: center;
 }
 </style>

@@ -1202,6 +1202,158 @@ const paragraphDragRule = displayDragRule('paragraph', {
   ],
 });
 
+const markdownDragRule = displayDragRule('markdown', {
+  icon: 'icon-html',
+  defaults: { title: '说明', content: '# 标题\n\n正文 **加粗**' },
+  props: () => [
+    { type: 'input', field: 'title', title: 'Markdown 标题', props: { placeholder: '选填' } },
+    {
+      type: 'input',
+      field: 'content',
+      title: 'Markdown 内容',
+      props: { type: 'textarea', rows: 6, placeholder: '支持 Markdown 语法（运行时安全渲染）' },
+    },
+  ],
+});
+
+const barcodeDragRule = displayDragRule('barcode', {
+  icon: 'icon-data',
+  defaults: { content: 'LC-2026-001', format: 'CODE128', width: 2, height: 60, showText: true },
+  props: () => [
+    { type: 'input', field: 'content', title: '条码内容' },
+    {
+      type: 'select',
+      field: 'format',
+      title: '条码格式',
+      value: 'CODE128',
+      options: [
+        { label: 'CODE128', value: 'CODE128' },
+        { label: 'CODE39', value: 'CODE39' },
+        { label: 'EAN13', value: 'EAN13' },
+      ],
+    },
+    { type: 'inputNumber', field: 'width', title: '条码宽度', value: 2, props: { min: 1, max: 4, step: 1 } },
+    { type: 'inputNumber', field: 'height', title: '条码高度', value: 60, props: { min: 20, max: 200, step: 10 } },
+    { type: 'switch', field: 'showText', title: '显示条码文字', value: true },
+  ],
+});
+
+const qrcodeDragRule = displayDragRule('qrcode', {
+  icon: 'icon-data',
+  defaults: { content: 'https://example.com', size: 160, level: 'M' },
+  props: () => [
+    { type: 'input', field: 'content', title: '二维码内容', props: { type: 'textarea', rows: 2 } },
+    { type: 'inputNumber', field: 'size', title: '二维码尺寸', value: 160, props: { min: 64, max: 400, step: 8 } },
+    {
+      type: 'select',
+      field: 'level',
+      title: '纠错等级',
+      value: 'M',
+      options: [
+        { label: 'L（低）', value: 'L' },
+        { label: 'M（中）', value: 'M' },
+        { label: 'Q（较高）', value: 'Q' },
+        { label: 'H（高）', value: 'H' },
+      ],
+    },
+  ],
+});
+
+const audioDragRule = displayDragRule('audio', {
+  icon: 'icon-upload',
+  defaults: { title: '音频', src: '', autoplay: false, loop: false },
+  props: () => [
+    { type: 'input', field: 'title', title: '音频标题', props: { placeholder: '选填' } },
+    { type: 'input', field: 'src', title: '音频地址', props: { placeholder: 'http(s):// 或 /api/files/... 直链' } },
+    { type: 'switch', field: 'autoplay', title: '自动播放', value: false },
+    { type: 'switch', field: 'loop', title: '循环播放', value: false },
+  ],
+});
+
+const videoDragRule = displayDragRule('video', {
+  icon: 'icon-image',
+  defaults: {
+    title: '视频',
+    src: '',
+    poster: '',
+    width: 480,
+    height: 270,
+    controls: true,
+    autoplay: false,
+    muted: false,
+    loop: false,
+  },
+  props: () => [
+    { type: 'input', field: 'title', title: '视频标题', props: { placeholder: '选填' } },
+    { type: 'input', field: 'src', title: '视频地址', props: { placeholder: 'http(s):// 或 /api/files/... 直链' } },
+    { type: 'input', field: 'poster', title: '封面地址', props: { placeholder: '选填' } },
+    { type: 'inputNumber', field: 'width', title: '视频宽度', value: 480, props: { min: 120, max: 1200, step: 10 } },
+    { type: 'inputNumber', field: 'height', title: '视频高度', value: 270, props: { min: 60, max: 800, step: 10 } },
+    { type: 'switch', field: 'controls', title: '显示控件', value: true },
+    { type: 'switch', field: 'autoplay', title: '自动播放', value: false },
+    { type: 'switch', field: 'muted', title: '静音', value: false },
+    { type: 'switch', field: 'loop', title: '循环播放', value: false },
+  ],
+});
+
+const iframeDragRule = displayDragRule('iframe', {
+  icon: 'icon-tab',
+  defaults: { title: '内嵌页面', src: '', height: 360, allowFullscreen: false },
+  props: () => [
+    { type: 'input', field: 'title', title: '内嵌页面标题', props: { placeholder: '选填' } },
+    { type: 'input', field: 'src', title: '内嵌页面地址', props: { placeholder: '仅支持 http(s):// 地址' } },
+    { type: 'inputNumber', field: 'height', title: '内嵌高度', value: 360, props: { min: 80, max: 1200, step: 10 } },
+    { type: 'switch', field: 'allowFullscreen', title: '允许全屏', value: false },
+  ],
+});
+
+const dropdownDragRule = displayDragRule('dropdown', {
+  icon: 'icon-select',
+  defaults: {
+    label: '下拉菜单',
+    trigger: 'click',
+    buttonStyle: 'default',
+    dropdownItems: '[{"label":"选项一","value":"1"},{"label":"选项二","value":"2"}]',
+  },
+  props: () => [
+    { type: 'input', field: 'label', title: '按钮文字' },
+    {
+      type: 'select',
+      field: 'trigger',
+      title: '触发方式',
+      value: 'click',
+      options: [
+        { label: '点击', value: 'click' },
+        { label: '悬停', value: 'hover' },
+      ],
+    },
+    {
+      type: 'select',
+      field: 'buttonStyle',
+      title: '按钮样式',
+      value: 'default',
+      options: [
+        { label: '默认', value: 'default' },
+        { label: '主要', value: 'primary' },
+        { label: '成功', value: 'success' },
+        { label: '警告', value: 'warning' },
+        { label: '危险', value: 'danger' },
+        { label: '信息', value: 'info' },
+      ],
+    },
+    {
+      type: 'input',
+      field: 'dropdownItems',
+      title: '菜单项 JSON',
+      props: {
+        type: 'textarea',
+        rows: 3,
+        placeholder: '[{"label":"导出","value":"export","events":{"click":"api.message(\'导出\');"}}]',
+      },
+    },
+  ],
+});
+
 const displayDragRules = [
   statisticDragRule,
   linkDragRule,
@@ -1210,6 +1362,13 @@ const displayDragRules = [
   avatarDragRule,
   descriptionsDragRule,
   paragraphDragRule,
+  markdownDragRule,
+  barcodeDragRule,
+  qrcodeDragRule,
+  audioDragRule,
+  videoDragRule,
+  iframeDragRule,
+  dropdownDragRule,
 ];
 
 designerStatic.addDragRule([
@@ -1404,6 +1563,13 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcAvatar', label: '头像', icon: 'icon-image' },
       { name: 'lcDescriptions', label: '描述列表', icon: 'icon-card' },
       { name: 'lcParagraph', label: '段落', icon: 'icon-text' },
+      { name: 'lcMarkdown', label: 'Markdown', icon: 'icon-html' },
+      { name: 'lcBarcode', label: '条形码', icon: 'icon-data' },
+      { name: 'lcQrcode', label: '二维码', icon: 'icon-data' },
+      { name: 'lcAudio', label: '音频', icon: 'icon-upload' },
+      { name: 'lcVideo', label: '视频', icon: 'icon-image' },
+      { name: 'lcIframe', label: '内嵌页面', icon: 'icon-tab' },
+      { name: 'lcDropdown', label: '下拉菜单', icon: 'icon-select' },
     ],
   },
 ];

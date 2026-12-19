@@ -45,6 +45,9 @@ html.dark {
   --lc-text-strong: #ffffff;
   --lc-ink: #0b0e14;
   --lc-ink-muted: rgba(11, 14, 20, 0.55);
+  /* 条码/二维码扫码头：深色主题下仍保持深码浅底，保证扫码对比度 */
+  --lc-code-dark: #0b0e14;
+  --lc-code-light: #ffffff;
   --lc-brand: var(--desktop-brand);
   --lc-signal: var(--desktop-signal);
   --lc-signal-rgb: 245, 165, 36;
@@ -161,6 +164,9 @@ html:not(.dark) {
   --lc-text-strong: #0b1220;
   --lc-ink: #0b0e14;
   --lc-ink-muted: rgba(11, 14, 20, 0.5);
+  /* 条码/二维码扫码头：浅色主题与深色主题共用深码浅底 */
+  --lc-code-dark: #0b0e14;
+  --lc-code-light: #ffffff;
   --lc-brand: var(--desktop-brand);
   --lc-signal: var(--desktop-signal);
   --lc-signal-rgb: 245, 165, 36;

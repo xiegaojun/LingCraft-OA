@@ -1,4 +1,5 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import { parseEventScripts } from '../../../lib/script.ts';
 import { normalizeBooleanField } from './chart.ts';
 
 /** 链接类型白名单（映射 Element Plus el-link type） */
@@ -16,6 +17,19 @@ export type FormAvatarShape = (typeof AVATAR_SHAPES)[number];
 
 export const PARAGRAPH_ALIGNS = ['left', 'center', 'right'] as const;
 export type FormParagraphAlign = (typeof PARAGRAPH_ALIGNS)[number];
+
+export const BARCODE_FORMATS = ['CODE128', 'CODE39', 'EAN13'] as const;
+export type FormBarcodeFormat = (typeof BARCODE_FORMATS)[number];
+
+export const QRCODE_LEVELS = ['L', 'M', 'Q', 'H'] as const;
+export type FormQrcodeLevel = (typeof QRCODE_LEVELS)[number];
+
+export const DROPDOWN_TRIGGERS = ['click', 'hover'] as const;
+export type FormDropdownTrigger = (typeof DROPDOWN_TRIGGERS)[number];
+
+const BUTTON_STYLES = ['default', 'primary', 'success', 'warning', 'danger', 'info'] as const;
+type FormButtonStyle = (typeof BUTTON_STYLES)[number];
+const DROPDOWN_ITEM_EVENT_NAMES = ['click'] as const;
 
 /** 统计数值展示节点（elStatistic：标题/数值/精度/前后缀，不建业务列） */
 export interface FormStatisticLayoutNode {
@@ -81,6 +95,80 @@ export interface FormParagraphLayoutNode {
   align: FormParagraphAlign;
 }
 
+/** Markdown 展示节点（运行时经 marked + DOMPurify 安全渲染，防 XSS） */
+export interface FormMarkdownLayoutNode {
+  type: 'markdown';
+  title: string;
+  content: string;
+}
+
+/** 条形码展示节点（barCodeBox：运行时由 JsBarcode 渲染 SVG） */
+export interface FormBarcodeLayoutNode {
+  type: 'barcode';
+  content: string;
+  format: FormBarcodeFormat;
+  width: number;
+  height: number;
+  showText: boolean;
+}
+
+/** 二维码展示节点（qrCodeBox：运行时由 qrcode 生成图片） */
+export interface FormQrcodeLayoutNode {
+  type: 'qrcode';
+  content: string;
+  size: number;
+  level: FormQrcodeLevel;
+}
+
+/** 音频展示节点（audioBox：文件域直链或 http(s) 地址） */
+export interface FormAudioLayoutNode {
+  type: 'audio';
+  title: string;
+  src: string;
+  autoplay: boolean;
+  loop: boolean;
+}
+
+/** 视频展示节点（videoBox：文件域直链或 http(s) 地址） */
+export interface FormVideoLayoutNode {
+  type: 'video';
+  title: string;
+  src: string;
+  poster: string;
+  width: number;
+  height: number;
+  controls: boolean;
+  autoplay: boolean;
+  muted: boolean;
+  loop: boolean;
+}
+
+/** iframe 内嵌页面节点（iframeBox：仅允许 http(s) 地址） */
+export interface FormIframeLayoutNode {
+  type: 'iframe';
+  title: string;
+  src: string;
+  height: number;
+  allowFullscreen: boolean;
+}
+
+/** 下拉菜单项（label/value/disabled，点击可执行用户脚本） */
+export interface FormDropdownItem {
+  label: string;
+  value: string;
+  disabled: boolean;
+  events?: Record<string, string>;
+}
+
+/** 下拉菜单展示节点（fcDropdown：按钮 + 菜单项，点击菜单项可执行用户脚本） */
+export interface FormDropdownLayoutNode {
+  type: 'dropdown';
+  label: string;
+  trigger: FormDropdownTrigger;
+  buttonStyle: FormButtonStyle;
+  items: FormDropdownItem[];
+}
+
 /** 展示类布局节点联合类型（不建业务列、不入记录入参） */
 export type FormDisplayLayoutNode =
   | FormStatisticLayoutNode
@@ -89,7 +177,14 @@ export type FormDisplayLayoutNode =
   | FormWatermarkLayoutNode
   | FormAvatarLayoutNode
   | FormDescriptionsLayoutNode
-  | FormParagraphLayoutNode;
+  | FormParagraphLayoutNode
+  | FormMarkdownLayoutNode
+  | FormBarcodeLayoutNode
+  | FormQrcodeLayoutNode
+  | FormAudioLayoutNode
+  | FormVideoLayoutNode
+  | FormIframeLayoutNode
+  | FormDropdownLayoutNode;
 
 const TITLE_MAX_LENGTH = 64;
 const HTTP_URL_RE = /^https?:\/\/[^\s]+$/;
@@ -312,6 +407,205 @@ function normalizeParagraphNode(input: Record<string, unknown>): FormParagraphLa
   };
 }
 
+const MARKDOWN_CONTENT_MAX_LENGTH = 20_000;
+
+function normalizeMarkdownNode(input: Record<string, unknown>): FormMarkdownLayoutNode {
+  const title = readNodeText(input.title, 'Markdown', '标题', TITLE_MAX_LENGTH);
+  if (input.content === undefined || input.content === null) {
+    throw new ApiError(400, 'Markdown 的内容不能为空');
+  }
+  if (typeof input.content !== 'string') {
+    throw new ApiError(400, 'Markdown 的内容必须是字符串');
+  }
+  const content = input.content;
+  if (content.trim() === '') {
+    throw new ApiError(400, 'Markdown 的内容不能为空');
+  }
+  if (content.length > MARKDOWN_CONTENT_MAX_LENGTH) {
+    throw new ApiError(400, `Markdown 的内容不能超过 ${MARKDOWN_CONTENT_MAX_LENGTH} 个字符`);
+  }
+  return { type: 'markdown', title, content };
+}
+
+function normalizeBarcodeNode(input: Record<string, unknown>): FormBarcodeLayoutNode {
+  if (input.content === undefined || input.content === null) {
+    throw new ApiError(400, '条形码的内容不能为空');
+  }
+  if (typeof input.content !== 'string') {
+    throw new ApiError(400, '条形码的内容必须是字符串');
+  }
+  const content = input.content.trim();
+  if (content === '') {
+    throw new ApiError(400, '条形码的内容不能为空');
+  }
+  if (content.length > 80) {
+    throw new ApiError(400, '条形码的内容不能超过 80 个字符');
+  }
+  let format: FormBarcodeFormat = 'CODE128';
+  if (input.format !== undefined && input.format !== null && input.format !== '') {
+    if (typeof input.format !== 'string' || !(BARCODE_FORMATS as readonly string[]).includes(input.format)) {
+      throw new ApiError(400, `不支持的条形码格式「${String(input.format)}」`);
+    }
+    format = input.format as FormBarcodeFormat;
+  }
+  return {
+    type: 'barcode',
+    content,
+    format,
+    width: readInt(input.width, 2, 1, 4, '条形码的宽度必须为 1-4 的整数'),
+    height: readInt(input.height, 60, 20, 200, '条形码的高度必须为 20-200 的整数'),
+    showText: normalizeBooleanField(input.showText, true, '条形码', '文字'),
+  };
+}
+
+function normalizeQrcodeNode(input: Record<string, unknown>): FormQrcodeLayoutNode {
+  if (input.content === undefined || input.content === null) {
+    throw new ApiError(400, '二维码的内容不能为空');
+  }
+  if (typeof input.content !== 'string') {
+    throw new ApiError(400, '二维码的内容必须是字符串');
+  }
+  const content = input.content;
+  if (content.trim() === '') {
+    throw new ApiError(400, '二维码的内容不能为空');
+  }
+  if (content.length > 1000) {
+    throw new ApiError(400, '二维码的内容不能超过 1000 个字符');
+  }
+  let level: FormQrcodeLevel = 'M';
+  if (input.level !== undefined && input.level !== null && input.level !== '') {
+    if (typeof input.level !== 'string' || !(QRCODE_LEVELS as readonly string[]).includes(input.level)) {
+      throw new ApiError(400, `不支持的二维码纠错等级「${String(input.level)}」`);
+    }
+    level = input.level as FormQrcodeLevel;
+  }
+  return {
+    type: 'qrcode',
+    content,
+    size: readInt(input.size, 160, 64, 400, '二维码的尺寸必须为 64-400 的整数'),
+    level,
+  };
+}
+
+function readMediaSrc(value: unknown, subject: string): string {
+  if (typeof value !== 'string' || !value.trim() || !isSafeLinkUrl(value.trim())) {
+    throw new ApiError(400, `${subject}地址不合法，需为 http(s) 地址或站内路径`);
+  }
+  return value.trim();
+}
+
+function normalizeAudioNode(input: Record<string, unknown>): FormAudioLayoutNode {
+  const title = readNodeText(input.title, '音频', '标题', TITLE_MAX_LENGTH);
+  return {
+    type: 'audio',
+    title,
+    src: readMediaSrc(input.src, '音频'),
+    autoplay: normalizeBooleanField(input.autoplay, false, '音频', '自动播放'),
+    loop: normalizeBooleanField(input.loop, false, '音频', '循环播放'),
+  };
+}
+
+function normalizeVideoNode(input: Record<string, unknown>): FormVideoLayoutNode {
+  const title = readNodeText(input.title, '视频', '标题', TITLE_MAX_LENGTH);
+  const src = readMediaSrc(input.src, '视频');
+  let poster = '';
+  if (input.poster !== undefined && input.poster !== null && input.poster !== '') {
+    if (typeof input.poster !== 'string') {
+      throw new ApiError(400, '视频封面地址不合法，需为 http(s) 地址、站内路径或 data:image 数据');
+    }
+    poster = input.poster.trim();
+    if (poster !== '' && !isSafeImageUrl(poster)) {
+      throw new ApiError(400, '视频封面地址不合法，需为 http(s) 地址、站内路径或 data:image 数据');
+    }
+  }
+  return {
+    type: 'video',
+    title,
+    src,
+    poster,
+    width: readInt(input.width, 480, 120, 1200, '视频的宽度必须为 120-1200 的整数'),
+    height: readInt(input.height, 270, 60, 800, '视频的高度必须为 60-800 的整数'),
+    controls: normalizeBooleanField(input.controls, true, '视频', '控件'),
+    autoplay: normalizeBooleanField(input.autoplay, false, '视频', '自动播放'),
+    muted: normalizeBooleanField(input.muted, false, '视频', '静音'),
+    loop: normalizeBooleanField(input.loop, false, '视频', '循环播放'),
+  };
+}
+
+function normalizeIframeNode(input: Record<string, unknown>): FormIframeLayoutNode {
+  const title = readNodeText(input.title, '内嵌页面', '标题', TITLE_MAX_LENGTH);
+  if (typeof input.src !== 'string' || !input.src.trim()) {
+    throw new ApiError(400, '内嵌页面地址不合法，仅支持 http(s) 地址');
+  }
+  const src = input.src.trim();
+  if (src.length > URL_MAX_LENGTH) {
+    throw new ApiError(400, `内嵌页面的地址不能超过 ${URL_MAX_LENGTH} 个字符`);
+  }
+  if (!isSafeHttpUrl(src)) {
+    throw new ApiError(400, '内嵌页面地址不合法，仅支持 http(s) 地址');
+  }
+  return {
+    type: 'iframe',
+    title,
+    src,
+    height: readInt(input.height, 360, 80, 1200, '内嵌页面的高度必须为 80-1200 的整数'),
+    allowFullscreen: normalizeBooleanField(input.allowFullscreen, false, '内嵌页面', '全屏'),
+  };
+}
+
+function normalizeDropdownNode(input: Record<string, unknown>): FormDropdownLayoutNode {
+  const rawLabel = readNodeText(input.label, '下拉菜单', '按钮文字', 32);
+  const label = rawLabel || '下拉菜单';
+  let trigger: FormDropdownTrigger = 'click';
+  if (input.trigger !== undefined && input.trigger !== null && input.trigger !== '') {
+    if (typeof input.trigger !== 'string' || !(DROPDOWN_TRIGGERS as readonly string[]).includes(input.trigger)) {
+      throw new ApiError(400, `不支持的触发方式「${String(input.trigger)}」`);
+    }
+    trigger = input.trigger as FormDropdownTrigger;
+  }
+  let buttonStyle: FormButtonStyle = 'default';
+  if (input.buttonStyle !== undefined && input.buttonStyle !== null && input.buttonStyle !== '') {
+    if (typeof input.buttonStyle !== 'string' || !(BUTTON_STYLES as readonly string[]).includes(input.buttonStyle)) {
+      throw new ApiError(400, `不支持的按钮样式「${String(input.buttonStyle)}」`);
+    }
+    buttonStyle = input.buttonStyle as FormButtonStyle;
+  }
+  const rawItems = input.items;
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    throw new ApiError(400, '下拉菜单至少需要一个菜单项');
+  }
+  if (rawItems.length > 20) {
+    throw new ApiError(400, '下拉菜单最多支持 20 个菜单项');
+  }
+  const items = rawItems.map((rawItem, index) => {
+    const subject = `下拉菜单第 ${index + 1} 项`;
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+      throw new ApiError(400, `${subject}格式错误`);
+    }
+    const entry = rawItem as Record<string, unknown>;
+    const itemLabel = readNodeText(entry.label, subject, '文字', 32) || '菜单项';
+    const value = readNodeText(entry.value, subject, '值', 64);
+    let disabled = false;
+    if (entry.disabled !== undefined && entry.disabled !== null) {
+      if (typeof entry.disabled !== 'boolean') {
+        throw new ApiError(400, `${subject}的禁用配置必须为布尔值`);
+      }
+      disabled = entry.disabled;
+    }
+    const item: FormDropdownItem = { label: itemLabel, value, disabled };
+    const events = parseEventScripts(entry.events, {
+      allowed: DROPDOWN_ITEM_EVENT_NAMES,
+      subject,
+      eventKindLabel: '点击事件',
+    });
+    if (events) {
+      item.events = events;
+    }
+    return item;
+  });
+  return { type: 'dropdown', label, trigger, buttonStyle, items };
+}
+
 /** 展示类叶子节点规范化：按节点类型分派；非展示叶子节点（布局容器/字段等）返回 null 交由调用方处理 */
 export function normalizeDisplayNode(type: string, input: Record<string, unknown>): FormDisplayLayoutNode | null {
   switch (type) {
@@ -329,6 +623,20 @@ export function normalizeDisplayNode(type: string, input: Record<string, unknown
       return normalizeDescriptionsNode(input);
     case 'paragraph':
       return normalizeParagraphNode(input);
+    case 'markdown':
+      return normalizeMarkdownNode(input);
+    case 'barcode':
+      return normalizeBarcodeNode(input);
+    case 'qrcode':
+      return normalizeQrcodeNode(input);
+    case 'audio':
+      return normalizeAudioNode(input);
+    case 'video':
+      return normalizeVideoNode(input);
+    case 'iframe':
+      return normalizeIframeNode(input);
+    case 'dropdown':
+      return normalizeDropdownNode(input);
     default:
       return null;
   }

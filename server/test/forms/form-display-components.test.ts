@@ -231,4 +231,182 @@ describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam A）',
       expect(String(res.body.message), label).toContain(message);
     }
   });
+
+  test('Markdown/二维码/条码/音视频/iframe/下拉菜单：规范化保存、重开回显、不建业务列', async () => {
+    const layout: LayoutNodeBody[] = [
+      { type: 'field', name: 'title' },
+      {
+        type: 'markdown',
+        title: '说明',
+        content: '# 标题\n\n- **加粗**\n\n<script>window.__x=1</script>',
+      },
+      { type: 'markdown', content: '纯文本' },
+      { type: 'barcode', content: 'LC-2026-001', format: 'CODE39', width: 3, height: 80, showText: false },
+      { type: 'barcode', content: '123456789012' },
+      { type: 'qrcode', content: 'https://example.com/form/1', size: 200, level: 'H' },
+      { type: 'qrcode', content: 'hello' },
+      { type: 'audio', title: '语音说明', src: '/api/files/111/content', autoplay: false, loop: true },
+      { type: 'audio', src: 'https://example.com/a.mp3' },
+      {
+        type: 'video',
+        title: '演示视频',
+        src: '/api/files/222/content',
+        poster: 'https://example.com/p.jpg',
+        width: 640,
+        height: 360,
+        controls: true,
+        autoplay: true,
+        muted: true,
+        loop: false,
+      },
+      { type: 'video', src: 'https://example.com/v.mp4' },
+      { type: 'iframe', title: '官网嵌入', src: 'https://example.com/embed', height: 420, allowFullscreen: true },
+      { type: 'iframe', src: 'https://example.com' },
+      {
+        type: 'dropdown',
+        label: '更多操作',
+        trigger: 'hover',
+        buttonStyle: 'primary',
+        items: [
+          { label: '导出', value: 'export', disabled: false, events: { click: "api.message('导出');" } },
+          { label: '归档', value: 'archive', disabled: true },
+        ],
+      },
+      { type: 'dropdown', items: [{ label: '选项一' }] },
+    ];
+
+    const form = await createFormOk({ name: '复杂展示单', tableName: 'e2e_display_media', ...base, layout });
+
+    expect(form.layout).toEqual([
+      { type: 'field', name: 'title' },
+      {
+        type: 'markdown',
+        title: '说明',
+        content: '# 标题\n\n- **加粗**\n\n<script>window.__x=1</script>',
+      },
+      { type: 'markdown', title: '', content: '纯文本' },
+      { type: 'barcode', content: 'LC-2026-001', format: 'CODE39', width: 3, height: 80, showText: false },
+      { type: 'barcode', content: '123456789012', format: 'CODE128', width: 2, height: 60, showText: true },
+      { type: 'qrcode', content: 'https://example.com/form/1', size: 200, level: 'H' },
+      { type: 'qrcode', content: 'hello', size: 160, level: 'M' },
+      { type: 'audio', title: '语音说明', src: '/api/files/111/content', autoplay: false, loop: true },
+      { type: 'audio', title: '', src: 'https://example.com/a.mp3', autoplay: false, loop: false },
+      {
+        type: 'video',
+        title: '演示视频',
+        src: '/api/files/222/content',
+        poster: 'https://example.com/p.jpg',
+        width: 640,
+        height: 360,
+        controls: true,
+        autoplay: true,
+        muted: true,
+        loop: false,
+      },
+      {
+        type: 'video',
+        title: '',
+        src: 'https://example.com/v.mp4',
+        poster: '',
+        width: 480,
+        height: 270,
+        controls: true,
+        autoplay: false,
+        muted: false,
+        loop: false,
+      },
+      { type: 'iframe', title: '官网嵌入', src: 'https://example.com/embed', height: 420, allowFullscreen: true },
+      { type: 'iframe', title: '', src: 'https://example.com', height: 360, allowFullscreen: false },
+      {
+        type: 'dropdown',
+        label: '更多操作',
+        trigger: 'hover',
+        buttonStyle: 'primary',
+        items: [
+          { label: '导出', value: 'export', disabled: false, events: { click: "api.message('导出');" } },
+          { label: '归档', value: 'archive', disabled: true },
+        ],
+      },
+      {
+        type: 'dropdown',
+        label: '下拉菜单',
+        trigger: 'click',
+        buttonStyle: 'default',
+        items: [{ label: '选项一', value: '', disabled: false }],
+      },
+    ]);
+
+    const reopened = await getForm(form.id);
+    expect(reopened.layout).toEqual(form.layout);
+    expect(reopened.fields.map((field) => field.name)).toEqual(['title']);
+
+    const columns = await queryRows<Record<string, string>>('SHOW COLUMNS FROM `e2e_display_media`');
+    const columnNames = columns.map((column) => String(column.Field));
+    expect(columnNames).toContain('title');
+    expect(columnNames.length).toBeLessThanOrEqual(10);
+
+    const created = await recordRequest('post', `/api/forms/${form.id}/records`).send({ title: '复杂展示记录' });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+  });
+
+  test('Markdown/二维码/条码/音视频/iframe/下拉菜单结构校验：非法内容与不安全 URL 均 400 拒绝', async () => {
+    const withNode = (node: Record<string, unknown>) => ({
+      name: '复杂展示校验单',
+      ...base,
+      layout: [{ type: 'field', name: 'title' }, node],
+    });
+    const badCases: Array<[string, Record<string, unknown>, string]> = [
+      ['markdown-empty', { type: 'markdown', content: '   ' }, 'Markdown 的内容不能为空'],
+      ['markdown-type', { type: 'markdown', content: 123 }, 'Markdown 的内容必须是字符串'],
+      ['markdown-length', { type: 'markdown', content: 'x'.repeat(20001) }, '不能超过 20000'],
+      ['markdown-title', { type: 'markdown', content: 'x', title: 1 }, '标题'],
+      ['barcode-empty', { type: 'barcode', content: '' }, '条形码的内容不能为空'],
+      ['barcode-format', { type: 'barcode', content: '123', format: 'EAN8' }, '不支持的条形码格式'],
+      ['barcode-width', { type: 'barcode', content: '123', width: 5 }, '宽度'],
+      ['barcode-height', { type: 'barcode', content: '123', height: 10 }, '高度'],
+      ['barcode-show-text', { type: 'barcode', content: '123', showText: 'yes' }, '文字'],
+      ['qrcode-empty', { type: 'qrcode', content: '  ' }, '二维码的内容不能为空'],
+      ['qrcode-size-low', { type: 'qrcode', content: 'x', size: 50 }, '尺寸'],
+      ['qrcode-size-high', { type: 'qrcode', content: 'x', size: 500 }, '尺寸'],
+      ['qrcode-level', { type: 'qrcode', content: 'x', level: 'X' }, '纠错等级'],
+      ['audio-src-missing', { type: 'audio' }, '音频地址不合法'],
+      ['audio-src-javascript', { type: 'audio', src: 'javascript:alert(1)' }, '音频地址不合法'],
+      ['audio-autoplay', { type: 'audio', src: '/a.mp3', autoplay: 'yes' }, '自动播放'],
+      ['audio-title', { type: 'audio', src: '/a.mp3', title: 1 }, '标题'],
+      ['video-src-missing', { type: 'video' }, '视频地址不合法'],
+      ['video-src-protocol-relative', { type: 'video', src: '//evil.example/v.mp4' }, '视频地址不合法'],
+      ['video-poster', { type: 'video', src: '/v.mp4', poster: 'javascript:alert(1)' }, '视频封面地址不合法'],
+      ['video-width', { type: 'video', src: '/v.mp4', width: 50 }, '宽度'],
+      ['video-height', { type: 'video', src: '/v.mp4', height: 20 }, '高度'],
+      ['video-controls', { type: 'video', src: '/v.mp4', controls: 'yes' }, '控件'],
+      ['iframe-javascript', { type: 'iframe', src: 'javascript:alert(1)' }, '内嵌页面地址不合法'],
+      ['iframe-data', { type: 'iframe', src: 'data:text/html,<script>1</script>' }, '内嵌页面地址不合法'],
+      ['iframe-relative', { type: 'iframe', src: '/local/page' }, '内嵌页面地址不合法'],
+      ['iframe-protocol-relative', { type: 'iframe', src: '//evil.example/x' }, '内嵌页面地址不合法'],
+      ['iframe-missing', { type: 'iframe' }, '内嵌页面地址不合法'],
+      ['iframe-height', { type: 'iframe', src: 'https://example.com', height: 50 }, '高度'],
+      ['iframe-fullscreen', { type: 'iframe', src: 'https://example.com', allowFullscreen: 'yes' }, '全屏'],
+      ['dropdown-empty', { type: 'dropdown', items: [] }, '至少需要一个菜单项'],
+      [
+        'dropdown-too-many',
+        { type: 'dropdown', items: Array.from({ length: 21 }, () => ({ label: 'a' })) },
+        '最多支持 20',
+      ],
+      ['dropdown-item', { type: 'dropdown', items: ['x'] }, '格式错误'],
+      ['dropdown-label-type', { type: 'dropdown', label: 1, items: [{ label: 'a' }] }, '文字'],
+      ['dropdown-item-label', { type: 'dropdown', items: [{ label: 1 }] }, '文字'],
+      [
+        'dropdown-event',
+        { type: 'dropdown', items: [{ label: 'a', events: { change: "api.message('x');" } }] },
+        '不支持的点击事件',
+      ],
+      ['dropdown-trigger', { type: 'dropdown', trigger: 'dblclick', items: [{ label: 'a' }] }, '触发方式'],
+      ['dropdown-style', { type: 'dropdown', buttonStyle: 'brand', items: [{ label: 'a' }] }, '按钮样式'],
+    ];
+    for (const [label, node, message] of badCases) {
+      const res = await createForm(withNode(node));
+      expect(res.status, `${label}: ${JSON.stringify(res.body)}`).toBe(400);
+      expect(String(res.body.message), label).toContain(message);
+    }
+  });
 });

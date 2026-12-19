@@ -1954,6 +1954,149 @@ function nodeToRule(
         },
       };
     }
+    case 'markdown': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.markdown,
+        field: `lc_markdown_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.markdown,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'markdown',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.markdown}（运行时渲染）`,
+          title: node.title,
+          content: node.content,
+        },
+      };
+    }
+    case 'barcode': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.barcode,
+        field: `lc_barcode_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.barcode,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'barcode',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.barcode}（运行时渲染）`,
+          content: node.content,
+          format: node.format,
+          width: node.width,
+          height: node.height,
+          showText: node.showText,
+        },
+      };
+    }
+    case 'qrcode': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.qrcode,
+        field: `lc_qrcode_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.qrcode,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'qrcode',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.qrcode}（运行时渲染）`,
+          content: node.content,
+          size: node.size,
+          level: node.level,
+        },
+      };
+    }
+    case 'audio': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.audio,
+        field: `lc_audio_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.audio,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'audio',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.audio}（运行时渲染）`,
+          title: node.title,
+          src: node.src,
+          autoplay: node.autoplay,
+          loop: node.loop,
+        },
+      };
+    }
+    case 'video': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.video,
+        field: `lc_video_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.video,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'video',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.video}（运行时渲染）`,
+          title: node.title,
+          src: node.src,
+          poster: node.poster,
+          width: node.width,
+          height: node.height,
+          controls: node.controls,
+          autoplay: node.autoplay,
+          muted: node.muted,
+          loop: node.loop,
+        },
+      };
+    }
+    case 'iframe': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.iframe,
+        field: `lc_iframe_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.iframe,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'iframe',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.iframe}（运行时渲染）`,
+          title: node.title,
+          src: node.src,
+          height: node.height,
+          allowFullscreen: node.allowFullscreen,
+        },
+      };
+    }
+    case 'dropdown': {
+      context.pseudoSeq += 1;
+      return {
+        type: 'input',
+        _fc_drag_tag: DISPLAY_NODE_NAMES.dropdown,
+        field: `lc_dropdown_${context.pseudoSeq}`,
+        title: DISPLAY_NODE_LABELS.dropdown,
+        info: '',
+        $required: false,
+        props: {
+          lcBizType: 'dropdown',
+          disabled: true,
+          placeholder: `${DISPLAY_NODE_LABELS.dropdown}（运行时渲染）`,
+          label: node.label,
+          trigger: node.trigger,
+          buttonStyle: node.buttonStyle,
+          dropdownItems: JSON.stringify(node.items),
+        },
+      };
+    }
     case 'button':
       return {
         type: 'elButton',
