@@ -621,6 +621,33 @@ export async function pickDeptDialogOptions(
   await expect(dialog).toBeHidden();
 }
 
+/** 打开流程设计窗口（需已登录 admin 或具有流程设计菜单权限的用户） */
+export async function openFlowDesignWindow(page: Page): Promise<Locator> {
+  await page.getByTestId('desktop-icon-flow-design').dblclick();
+  const win = windowFor(page, 'flow-design');
+  await expect(win).toBeVisible();
+  await expect(win.getByTestId('flow-manage-page')).toBeVisible();
+  return win;
+}
+
+/** 流程画布节点定位（按节点名称） */
+export function flowNode(canvas: Locator, name: string): Locator {
+  return canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
+}
+
+/** 在设计器中连接两个节点：mode=edge 普通连线 / return 退回线（连线创建后自动选中，可继续配置条件或按钮） */
+export async function connectFlowNodes(
+  designWin: Locator,
+  fromName: string,
+  toName: string,
+  mode: 'edge' | 'return' = 'edge',
+): Promise<void> {
+  const canvas = designWin.getByTestId('flow-canvas');
+  await designWin.getByTestId(mode === 'return' ? 'flow-palette-return-edge' : 'flow-palette-edge').click();
+  await flowNode(canvas, fromName).click();
+  await flowNode(canvas, toName).click();
+}
+
 /** 点击表单设计器左侧调色板项将其添加到画布（避免拖拽落点不稳） */
 export async function clickPaletteItem(designer: Locator, label: string): Promise<void> {
   const item = designer.locator('._fc-l-item').filter({ hasText: label }).first();

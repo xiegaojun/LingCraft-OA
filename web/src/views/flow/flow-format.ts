@@ -72,13 +72,14 @@ export function flowActionLabel(action: string): string {
   }
 }
 
-/** 审批历史动作展示文案：驳回附退回目标节点、转交附接收人 */
+/** 审批历史动作展示文案：优先展示所点按钮名称（改名后），驳回附退回目标节点、转交附接收人 */
 export function flowHistoryActionText(item: {
   action: string;
   targetNodeName?: string | null;
   targetUserName?: string | null;
+  buttonLabel?: string | null;
 }): string {
-  const base = flowActionLabel(item.action);
+  const base = item.buttonLabel || flowActionLabel(item.action);
   if (item.action === 'reject' && item.targetNodeName) {
     return `${base} → ${item.targetNodeName}`;
   }

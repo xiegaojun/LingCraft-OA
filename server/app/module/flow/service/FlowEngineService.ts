@@ -10,6 +10,7 @@ import { FormDef } from '../../form/model/FormDef.ts';
 import { FormRecordService, type FormRecordItem } from '../../form/service/FormRecordService.ts';
 import { FormService } from '../../form/service/FormService.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
+import { SysButton } from '../../button/model/SysButton.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
 import { FlowDefService } from './FlowDefService.ts';
 import {
@@ -122,6 +123,10 @@ export interface FlowHistoryItem {
   targetNodeName: string | null;
   targetUserId: number | null;
   targetUserName: string | null;
+  /** 所点审批/退回按钮（按钮目录 buttonId、权限码与名称快照；旧记录为 null） */
+  buttonId: number | null;
+  buttonCode: string | null;
+  buttonLabel: string | null;
   createdAt: string | null;
 }
 
@@ -153,7 +158,31 @@ export interface FlowProgressItem {
   multiMode: 'or' | 'and' | null;
 }
 
-/** 流程详情：实例信息 + 业务记录（只读）+ 表单字段元数据 + 进度 + 审批历史 + 任务处理状态 + 驳回目标 */
+/** 待办详情中的审批按钮（审批节点普通出线绑定的按钮；未配置为默认「同意」按钮） */
+export interface FlowActionButton {
+  edgeId: string;
+  targetNodeId: string;
+  targetNodeName: string;
+  buttonId: number | null;
+  code: string;
+  label: string;
+  icon: string;
+  visible: boolean;
+}
+
+/** 待办详情中的退回按钮（退回线绑定的按钮；无退回线时为默认「驳回」按钮，edgeId 为 null） */
+export interface FlowRejectButton {
+  edgeId: string | null;
+  targetNodeId: string;
+  targetNodeName: string;
+  buttonId: number | null;
+  code: string;
+  label: string;
+  icon: string;
+  visible: boolean;
+}
+
+/** 流程详情：实例信息 + 业务记录（只读）+ 表单字段元数据 + 进度 + 审批历史 + 任务处理状态 + 驳回目标 + 按钮组 */
 export interface FlowDetail {
   instance: FlowInstanceItem;
   record: FormRecordItem | null;
@@ -163,10 +192,26 @@ export interface FlowDetail {
   tasks: FlowTaskItem[];
   /** 实例审批中时当前节点的驳回目标（默认目标在前；无退回线时仅有上一审批节点或开始节点） */
   rejectTargets: FlowRejectTarget[];
+  /** 实例审批中时当前审批节点的审批按钮组（多条出线人工分支各绑定按钮；单出线未配置为默认「同意」） */
+  actionButtons: FlowActionButton[];
+  /** 实例审批中时当前审批节点的退回按钮组（退回线各绑定按钮；无退回线为默认「驳回」） */
+  rejectButtons: FlowRejectButton[];
 }
 
 const MAX_COMMENT_LENGTH = 500;
 const MAX_RECORD_TITLE_LENGTH = 255;
+
+/** 默认标准按钮（按钮目录缺失对应内置按钮时的兜底快照） */
+const DEFAULT_APPROVE_BUTTON = { code: 'action:approve', label: '同意', icon: 'CircleCheck' };
+const DEFAULT_REJECT_BUTTON = { code: 'action:reject', label: '驳回', icon: 'CircleClose' };
+
+interface ResolvedEdgeButton {
+  buttonId: number | null;
+  code: string;
+  label: string;
+  icon: string;
+  visible: boolean;
+}
 
 function requirePositiveInt(raw: unknown, message: string): number {
   const value = typeof raw === 'number' ? raw : Number(raw);
@@ -214,6 +259,25 @@ function parseRejectTargetId(input: unknown): string | null {
   }
   if (typeof raw !== 'string') {
     throw new ApiError(400, '驳回目标格式错误');
+  }
+  const text = raw.trim();
+  return text === '' ? null : text;
+}
+
+/** 解析审批/驳回请求中的按钮出线 edgeId：缺省 / 空串表示未指定按钮 */
+function parseActionEdgeId(input: unknown, label: string): string | null {
+  if (input === undefined || input === null) {
+    return null;
+  }
+  if (!isPlainObject(input)) {
+    throw new ApiError(400, `${label}参数格式错误`);
+  }
+  const raw = input.edgeId;
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== 'string') {
+    throw new ApiError(400, `${label}按钮参数格式错误`);
   }
   const text = raw.trim();
   return text === '' ? null : text;
@@ -316,6 +380,9 @@ export class FlowEngineService {
   @Inject()
   private readonly SysDept: typeof SysDept;
 
+  @Inject()
+  private readonly SysButton: typeof SysButton;
+
   /**
    * 提交审批：创建流程实例与首个审批节点的待办任务，记录回写 flow_status = pending 与 flow_instance_id。
    * 审批人解析（角色 / 部门负责人 / 发起人自选）与条件分支路由均在提交时完成；
@@ -403,8 +470,19 @@ export class FlowEngineService {
   async approveTask(rawTaskId: unknown, input: unknown, user: SysUser): Promise<{ instance: FlowInstanceItem }> {
     const task = await this.loadTaskForAction(rawTaskId, user);
     const taskId = Number(task.id);
+    const requestedEdgeId = parseActionEdgeId(input, '审批');
     const comment = parseCommentInput(input);
     const instance = await this.loadRunningInstanceForTask(task);
+
+    const definition = readStoredDefinition(instance.definition);
+    const node = findNode(definition, task.nodeId);
+    if (!node || node.type !== 'approval') {
+      throw new ApiError(400, '审批任务节点无效');
+    }
+    // 解析所点审批按钮对应的出线（多条普通出线为人工分支，必须指定；单出线缺省走唯一出线）
+    const catalog = await this.SysButton.find().order('sort', 'asc').order('id', 'asc');
+    const chosenEdge = this.resolveApproveEdge(definition, task.nodeId, requestedEdgeId);
+    const clickedButton = this.resolveEdgeButton(chosenEdge, catalog, DEFAULT_APPROVE_BUTTON);
 
     const now = new Date();
     // 原子认领待办：并发重复请求只有一个成功，其余按已处理 / 已取消 / 已失效拒绝
@@ -419,12 +497,13 @@ export class FlowEngineService {
       operatorId: Number(user.id),
       action: 'approve',
       comment,
+      buttonId: clickedButton.buttonId,
+      buttonCode: clickedButton.code,
+      buttonLabel: clickedButton.label,
     });
 
     // 多人审批方式：或签（or）任一同意即完成节点并取消其余待办；会签（and）全部同意才完成节点
-    const definition = readStoredDefinition(instance.definition);
-    const node = findNode(definition, task.nodeId);
-    const multiMode = node && node.type === 'approval' ? multiModeOf(node) : 'or';
+    const multiMode = multiModeOf(node);
     const instanceId = Number(instance.id);
     const nodeTasks = await this.FlowTask.find({ instanceId, nodeId: task.nodeId });
     if (multiMode === 'or') {
@@ -447,7 +526,16 @@ export class FlowEngineService {
       definition,
       task.nodeId,
       currentRecord as Record<string, unknown>,
+      chosenEdge.id,
     );
+    // 人工分支（多条普通出线）记录所走审批出线，供进度沿实际路径展示
+    const approvalOutCount = definition.edges.filter(
+      (edge) => edge.sourceNodeId === task.nodeId && !isReturnEdge(edge),
+    ).length;
+    const allRoutes =
+      approvalOutCount > 1
+        ? [{ nodeId: task.nodeId, edgeId: chosenEdge.id, targetNodeId: chosenEdge.targetNodeId }, ...routes]
+        : routes;
     // 原子推进实例（CAS：仅 running 且仍停留在该节点时获胜）：并发重复请求只有一个能推进节点，避免重复建待办 / 重复抄送
     const won = await this.advanceInstance(
       instanceId,
@@ -457,7 +545,7 @@ export class FlowEngineService {
       now,
     );
     if (won) {
-      await this.recordRoutes(instanceId, routes);
+      await this.recordRoutes(instanceId, allRoutes);
       await this.createCcRecordsForNodes(instanceId, ccNodes);
       if (next.type === 'end') {
         const form = await this.FormDef.findOne({ id: Number(instance.formId) });
@@ -481,6 +569,7 @@ export class FlowEngineService {
     const task = await this.loadTaskForAction(rawTaskId, user);
     const taskId = Number(task.id);
     const requestedTargetId = parseRejectTargetId(input);
+    const requestedEdgeId = parseActionEdgeId(input, '驳回');
     const comment = parseCommentInput(input);
     const instance = await this.loadRunningInstanceForTask(task);
 
@@ -489,10 +578,37 @@ export class FlowEngineService {
     if (!node || node.type !== 'approval') {
       throw new ApiError(400, '审批任务节点无效');
     }
-    const target = this.resolveRejectTarget(definition, node.id, requestedTargetId);
-    if (target.type !== 'start' && target.type !== 'approval') {
-      throw new ApiError(400, '驳回目标不合法：只能退回更早的审批节点或开始节点');
+    const catalog = await this.SysButton.find().order('sort', 'asc').order('id', 'asc');
+    let target: FlowNode;
+    let rejectEdge: FlowEdge | null;
+    if (requestedEdgeId !== null) {
+      // 退回按钮：必须指向本审批节点出发的退回线，退回到该退回线目标
+      const edge = definition.edges.find(
+        (item) => item.id === requestedEdgeId && item.sourceNodeId === node.id && isReturnEdge(item),
+      );
+      if (!edge) {
+        throw new ApiError(400, '退回按钮不合法：所选退回按钮不对应本节点的退回线');
+      }
+      if (requestedTargetId !== null && requestedTargetId !== edge.targetNodeId) {
+        throw new ApiError(400, '驳回目标与所选退回按钮不一致');
+      }
+      const edgeTarget = findNode(definition, edge.targetNodeId);
+      if (!edgeTarget || (edgeTarget.type !== 'start' && edgeTarget.type !== 'approval')) {
+        throw new ApiError(400, '驳回目标不合法：只能退回更早的审批节点或开始节点');
+      }
+      target = edgeTarget;
+      rejectEdge = edge;
+    } else {
+      target = this.resolveRejectTarget(definition, node.id, requestedTargetId);
+      if (target.type !== 'start' && target.type !== 'approval') {
+        throw new ApiError(400, '驳回目标不合法：只能退回更早的审批节点或开始节点');
+      }
+      rejectEdge =
+        definition.edges.find(
+          (item) => item.sourceNodeId === node.id && isReturnEdge(item) && item.targetNodeId === target.id,
+        ) ?? null;
     }
+    const clickedButton = this.resolveEdgeButton(rejectEdge, catalog, DEFAULT_REJECT_BUTTON);
 
     const now = new Date();
     // 原子认领待办：并发重复驳回只有一个成功，其余按已处理 / 已取消 / 已失效拒绝
@@ -521,6 +637,9 @@ export class FlowEngineService {
       targetNodeId: target.id,
       targetNodeName: target.name,
       targetUserId: null,
+      buttonId: clickedButton.buttonId,
+      buttonCode: clickedButton.code,
+      buttonLabel: clickedButton.label,
     });
 
     // 原子推进实例（CAS：仅 running 且仍停留在该节点时获胜）：并发请求只有一个能完成退回流转
@@ -782,6 +901,90 @@ export class FlowEngineService {
     return instance;
   }
 
+  /** 解析所点审批按钮对应的普通出线（多条出线为人工分支，必须指定；单出线缺省走唯一出线） */
+  private resolveApproveEdge(definition: FlowDefinition, nodeId: string, requestedEdgeId: string | null): FlowEdge {
+    const outgoing = definition.edges.filter((edge) => edge.sourceNodeId === nodeId && !isReturnEdge(edge));
+    if (outgoing.length === 0) {
+      throw new ApiError(400, '流程定义无效：审批节点缺少出线');
+    }
+    if (requestedEdgeId !== null) {
+      const edge = outgoing.find((item) => item.id === requestedEdgeId);
+      if (!edge) {
+        throw new ApiError(400, '审批按钮不合法：所选按钮不对应本节点的出线');
+      }
+      return edge;
+    }
+    if (outgoing.length > 1) {
+      throw new ApiError(400, '该审批节点配置了多个审批按钮，请选择要执行的按钮');
+    }
+    return outgoing[0];
+  }
+
+  /** 解析连线按钮（本地覆盖 label/icon/visible + 按钮目录 buttonId）：缺省使用标准默认按钮（同意/驳回） */
+  private resolveEdgeButton(
+    edge: FlowEdge | null,
+    catalog: SysButton[],
+    fallback: { code: string; label: string; icon: string },
+  ): ResolvedEdgeButton {
+    const config = edge?.button ?? null;
+    const catalogButton =
+      config && config.buttonId !== null
+        ? catalog.find((button) => Number(button.id) === config.buttonId)
+        : catalog.find((button) => button.code === fallback.code);
+    const label = config?.label ?? catalogButton?.name ?? fallback.label;
+    const icon = config && config.icon !== null ? config.icon : (catalogButton?.icon ?? fallback.icon);
+    return {
+      buttonId: config?.buttonId ?? (catalogButton ? Number(catalogButton.id) : null),
+      code: catalogButton?.code ?? fallback.code,
+      label,
+      icon: icon ?? '',
+      visible: config?.visible ?? true,
+    };
+  }
+
+  /** 当前审批节点可点的审批按钮组（各普通出线绑定按钮；单出线未配置为默认同意） */
+  private buildActionButtons(definition: FlowDefinition, node: FlowNode, catalog: SysButton[]): FlowActionButton[] {
+    return definition.edges
+      .filter((edge) => edge.sourceNodeId === node.id && !isReturnEdge(edge))
+      .map((edge) => {
+        const target = findNode(definition, edge.targetNodeId);
+        return {
+          edgeId: edge.id,
+          targetNodeId: edge.targetNodeId,
+          targetNodeName: target?.name ?? edge.targetNodeId,
+          ...this.resolveEdgeButton(edge, catalog, DEFAULT_APPROVE_BUTTON),
+        };
+      });
+  }
+
+  /** 当前审批节点可点的退回按钮组（退回线各绑定按钮；无退回线为默认驳回，退回默认目标） */
+  private buildRejectButtons(definition: FlowDefinition, node: FlowNode, catalog: SysButton[]): FlowRejectButton[] {
+    const returnEdges = definition.edges.filter((edge) => edge.sourceNodeId === node.id && isReturnEdge(edge));
+    if (returnEdges.length > 0) {
+      return returnEdges.map((edge) => {
+        const target = findNode(definition, edge.targetNodeId);
+        return {
+          edgeId: edge.id,
+          targetNodeId: edge.targetNodeId,
+          targetNodeName: target?.name ?? edge.targetNodeId,
+          ...this.resolveEdgeButton(edge, catalog, DEFAULT_REJECT_BUTTON),
+        };
+      });
+    }
+    const defaultTarget = this.rejectTargetsForNode(definition, node.id)[0];
+    if (!defaultTarget) {
+      return [];
+    }
+    return [
+      {
+        edgeId: null,
+        targetNodeId: defaultTarget.id,
+        targetNodeName: defaultTarget.name,
+        ...this.resolveEdgeButton(null, catalog, DEFAULT_REJECT_BUTTON),
+      },
+    ];
+  }
+
   /**
    * 节点允许的驳回目标（默认目标排最前）：
    * - 节点有退回线：可选目标为退回线指向的节点；上一审批节点在退回线内时排最前，否则取首条退回线目标；
@@ -1011,6 +1214,7 @@ export class FlowEngineService {
     const id = Number(instance.id);
     const instanceCcRecords = await this.FlowCcRecord.find({ instanceId: id });
     const definition = readStoredDefinition(instance.definition);
+    const catalog = await this.SysButton.find().order('sort', 'asc').order('id', 'asc');
 
     // 业务记录（只读；记录或表单之后被软删时返回 null / 空字段）
     let record: FormRecordItem | null;
@@ -1048,6 +1252,9 @@ export class FlowEngineService {
         targetNodeName: item.targetNodeName ?? null,
         targetUserId,
         targetUserName: targetUserId === null ? null : (userNames.get(targetUserId) ?? null),
+        buttonId: item.buttonId === null || item.buttonId === undefined ? null : Number(item.buttonId),
+        buttonCode: item.buttonCode ?? null,
+        buttonLabel: item.buttonLabel ?? null,
         createdAt: formatDateTime(item.createdAt),
       };
     });
@@ -1073,6 +1280,13 @@ export class FlowEngineService {
       nodeId: node.id,
       nodeName: node.name,
     }));
+    // 当前审批节点的审批按钮组 / 退回按钮组（仅审批中的实例有）
+    const currentNode =
+      instance.status === 'running' ? findNode(definition, instance.currentNodeId ?? null) : undefined;
+    const actionButtons =
+      currentNode && currentNode.type === 'approval' ? this.buildActionButtons(definition, currentNode, catalog) : [];
+    const rejectButtons =
+      currentNode && currentNode.type === 'approval' ? this.buildRejectButtons(definition, currentNode, catalog) : [];
     // 已被同意过的节点（rejected / withdrawn 实例进度据此展示已完成节点）
     const approvedNodeIds = new Set(records.filter((item) => item.action === 'approve').map((item) => item.nodeId));
     // 已到达过的抄送节点（抄送记录；rejected / withdrawn 实例进度据此展示已完成的抄送节点）
@@ -1093,6 +1307,8 @@ export class FlowEngineService {
       history,
       tasks,
       rejectTargets,
+      actionButtons,
+      rejectButtons,
     };
   }
 
@@ -1335,6 +1551,7 @@ export class FlowEngineService {
     definition: FlowDefinition,
     fromNodeId: string,
     recordValues: Record<string, unknown>,
+    preferredEdgeId: string | null = null,
   ): {
     next: FlowApprovalNode | FlowEndNode;
     routes: Array<{ nodeId: string; edgeId: string; targetNodeId: string }>;
@@ -1343,6 +1560,7 @@ export class FlowEngineService {
     const nodeById = new Map(definition.nodes.map((node) => [node.id, node]));
     const routes: Array<{ nodeId: string; edgeId: string; targetNodeId: string }> = [];
     const ccNodes: FlowCcNode[] = [];
+    const originId = fromNodeId;
     let currentId = fromNodeId;
     for (let step = 0; step <= definition.nodes.length; step += 1) {
       const current = nodeById.get(currentId);
@@ -1359,6 +1577,15 @@ export class FlowEngineService {
           throw new ApiError(400, `条件分支节点「${current.name}」缺少默认分支`);
         }
         routes.push({ nodeId: current.id, edgeId: edge.id, targetNodeId: edge.targetNodeId });
+      } else if (current.type === 'approval' && currentId === originId && preferredEdgeId !== null) {
+        // 人工分支：沿所点按钮绑定的出线流转
+        edge = outgoing.find((item) => item.id === preferredEdgeId);
+        if (!edge) {
+          throw new ApiError(400, '审批按钮不合法：所选按钮不对应本节点的出线');
+        }
+        if (edge.condition) {
+          throw new ApiError(400, '流程定义无效：仅条件分支节点的出线可以配置条件');
+        }
       } else {
         edge = outgoing[0];
         if (edge.condition) {
@@ -1441,7 +1668,10 @@ export class FlowEngineService {
         // 尚未求值的后续条件分支：无法确定后续路径，到该节点为止
         nextId = routeByNode.get(node.id)?.targetNodeId;
       } else {
-        nextId = definition.edges.find((edge) => edge.sourceNodeId === node.id && !isReturnEdge(edge))?.targetNodeId;
+        // 人工分支（多条普通出线）按实际所走出线记录；其余取唯一出线
+        nextId =
+          routeByNode.get(node.id)?.targetNodeId ??
+          definition.edges.find((edge) => edge.sourceNodeId === node.id && !isReturnEdge(edge))?.targetNodeId;
       }
       current = nextId ? nodeById.get(nextId) : undefined;
     }

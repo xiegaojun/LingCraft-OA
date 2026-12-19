@@ -7,6 +7,7 @@ import {
   operatorsForFieldType,
   type FilterOperator,
 } from '../../../lib/condition_value.ts';
+import { isElementIconName } from '../../../lib/element-icons.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 
 /**
@@ -93,7 +94,21 @@ export interface FlowEndNode extends FlowNodeBase {
 
 export type FlowNode = FlowStartNode | FlowApprovalNode | FlowCcNode | FlowConditionNode | FlowEndNode;
 
-/** 连线（普通连线 / 退回线；条件仅可挂在条件分支节点的普通出线上） */
+/**
+ * 出线绑定的按钮配置（按钮化分支，票 #36）：
+ * - buttonId 引用全局按钮目录（sys_button）中的按钮定义；为空时普通出线使用默认标准按钮「同意」、
+ *   退回线使用默认标准按钮「驳回」；
+ * - label / icon 为本地改名/图标覆盖（null 表示使用目录按钮名称/图标；icon 为空串表示无图标）；
+ * - visible 为本地显隐（缺省显示）；隐藏的按钮运行时不下发/不显示。
+ */
+export interface FlowEdgeButton {
+  buttonId: number | null;
+  label: string | null;
+  icon: string | null;
+  visible: boolean;
+}
+
+/** 连线（普通连线 / 退回线；条件仅可挂在条件分支节点的普通出线上；审批节点出线与退回线可绑定按钮） */
 export interface FlowEdge {
   id: string;
   sourceNodeId: string;
@@ -102,6 +117,8 @@ export interface FlowEdge {
   condition?: FlowCondition;
   /** 连线类型：缺省为普通连线（normal）；'return' 表示退回线（从审批节点指向更早节点，不参与正向流转与环路校验） */
   type?: 'return';
+  /** 出线/退回线绑定的按钮配置（仅审批节点出线与退回线可携带；缺省使用默认按钮） */
+  button?: FlowEdgeButton;
 }
 
 export interface FlowDefinition {
@@ -315,8 +332,64 @@ interface RawFlowEdge {
   targetNodeId: string;
   /** 原始条件入参（undefined / null 表示默认分支） */
   rawCondition: unknown;
+  /** 原始按钮配置入参（undefined / null 表示未配置按钮） */
+  rawButton: unknown;
   /** 连线类型：undefined / 'normal' 为普通连线，'return' 为退回线 */
   isReturn: boolean;
+}
+
+/** 规范化连线按钮配置：缺省返回 null；校验 buttonId/label/icon/visible 字段类型与图标名 */
+function normalizeEdgeButton(raw: unknown, edgeId: string): FlowEdgeButton | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (!isPlainObject(raw)) {
+    throw new ApiError(400, `连线「${edgeId}」的按钮配置格式错误`);
+  }
+  let buttonId: number | null = null;
+  const rawButtonId = raw.buttonId;
+  if (rawButtonId !== undefined && rawButtonId !== null && rawButtonId !== '') {
+    const id = typeof rawButtonId === 'number' ? rawButtonId : Number(rawButtonId);
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new ApiError(400, `连线「${edgeId}」的按钮 ID 不合法：${String(rawButtonId)}`);
+    }
+    buttonId = id;
+  }
+  let label: string | null = null;
+  const rawLabel = raw.label;
+  if (rawLabel !== undefined && rawLabel !== null) {
+    if (typeof rawLabel !== 'string') {
+      throw new ApiError(400, `连线「${edgeId}」的按钮名称格式错误`);
+    }
+    const trimmed = rawLabel.trim();
+    if (trimmed.length > MAX_NAME_LENGTH) {
+      throw new ApiError(400, `连线「${edgeId}」的按钮名称不能超过 ${MAX_NAME_LENGTH} 个字符`);
+    }
+    label = trimmed === '' ? null : trimmed;
+  }
+  let icon: string | null = null;
+  const rawIcon = raw.icon;
+  if (rawIcon !== undefined && rawIcon !== null) {
+    if (typeof rawIcon !== 'string') {
+      throw new ApiError(400, `连线「${edgeId}」的按钮图标格式错误`);
+    }
+    const trimmedIcon = rawIcon.trim();
+    if (trimmedIcon.length > MAX_NAME_LENGTH) {
+      throw new ApiError(400, `连线「${edgeId}」的按钮图标不能超过 ${MAX_NAME_LENGTH} 个字符`);
+    }
+    if (trimmedIcon !== '' && !isElementIconName(trimmedIcon)) {
+      throw new ApiError(400, `连线「${edgeId}」的按钮图标不合法：${trimmedIcon}`);
+    }
+    icon = trimmedIcon;
+  }
+  let visible = true;
+  if (raw.visible !== undefined && raw.visible !== null) {
+    if (typeof raw.visible !== 'boolean') {
+      throw new ApiError(400, `连线「${edgeId}」的按钮显隐必须是布尔值`);
+    }
+    visible = raw.visible;
+  }
+  return { buttonId, label, icon, visible };
 }
 
 function normalizeEdges(raw: unknown): RawFlowEdge[] {
@@ -355,7 +428,14 @@ function normalizeEdges(raw: unknown): RawFlowEdge[] {
       throw new ApiError(400, `存在重复连线：${pair}`);
     }
     seenPairs.add(pair);
-    edges.push({ id, sourceNodeId, targetNodeId, rawCondition: item.condition, isReturn: rawType === 'return' });
+    edges.push({
+      id,
+      sourceNodeId,
+      targetNodeId,
+      rawCondition: item.condition,
+      rawButton: item.button,
+      isReturn: rawType === 'return',
+    });
   }
   return edges;
 }
@@ -402,22 +482,44 @@ export function normalizeFlowDefinition(raw: unknown, fields?: FormField[]): Flo
       if (hasConditionInput(edge.rawCondition)) {
         throw new ApiError(400, `退回线「${edge.id}」不能配置条件`);
       }
-      return { id: edge.id, sourceNodeId: edge.sourceNodeId, targetNodeId: edge.targetNodeId, type: 'return' as const };
+      const returnButton = normalizeEdgeButton(edge.rawButton, edge.id);
+      return {
+        id: edge.id,
+        sourceNodeId: edge.sourceNodeId,
+        targetNodeId: edge.targetNodeId,
+        type: 'return' as const,
+        ...(returnButton ? { button: returnButton } : {}),
+      };
+    }
+    const button = normalizeEdgeButton(edge.rawButton, edge.id);
+    if (button && source.type !== 'approval') {
+      throw new ApiError(400, `连线「${edge.id}」仅审批节点的出线与退回线可以绑定按钮`);
     }
     if (source.type !== 'condition') {
       if (hasConditionInput(edge.rawCondition)) {
         throw new ApiError(400, `连线「${edge.id}」仅条件分支节点的出线可以配置条件`);
       }
-      return { id: edge.id, sourceNodeId: edge.sourceNodeId, targetNodeId: edge.targetNodeId };
+      return {
+        id: edge.id,
+        sourceNodeId: edge.sourceNodeId,
+        targetNodeId: edge.targetNodeId,
+        ...(button ? { button } : {}),
+      };
     }
     if (!hasConditionInput(edge.rawCondition)) {
-      return { id: edge.id, sourceNodeId: edge.sourceNodeId, targetNodeId: edge.targetNodeId };
+      return {
+        id: edge.id,
+        sourceNodeId: edge.sourceNodeId,
+        targetNodeId: edge.targetNodeId,
+        ...(button ? { button } : {}),
+      };
     }
     return {
       id: edge.id,
       sourceNodeId: edge.sourceNodeId,
       targetNodeId: edge.targetNodeId,
       condition: normalizeCondition(edge.rawCondition, edge.id, fields),
+      ...(button ? { button } : {}),
     };
   });
 
@@ -489,8 +591,17 @@ export function normalizeFlowDefinition(raw: unknown, fields?: FormField[]): Flo
     throw new ApiError(400, '开始节点必须有且仅有一条出线');
   }
   for (const node of approvals) {
-    if ((normalOutgoing.get(node.id) ?? []).length !== 1) {
-      throw new ApiError(400, `审批节点「${node.name}」必须有且仅有一条出线`);
+    const outs = normalOutgoing.get(node.id) ?? [];
+    if (outs.length === 0) {
+      throw new ApiError(400, `审批节点「${node.name}」至少需要一条出线`);
+    }
+    // 多条普通出线为人工分支（待办显示按钮组）：每条出线必须绑定按钮目录中的按钮
+    if (outs.length > 1) {
+      for (const edge of outs) {
+        if (!edge.button || edge.button.buttonId === null) {
+          throw new ApiError(400, `审批节点「${node.name}」有多条出线时必须为每条出线绑定按钮目录中的按钮`);
+        }
+      }
     }
   }
   for (const node of ccNodes) {

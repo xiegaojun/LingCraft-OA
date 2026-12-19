@@ -4,7 +4,8 @@ import { ElMessage } from 'element-plus';
 import { approveTask, fetchFlowDetail, rejectTask, transferTask } from '@/api/flows';
 import { fetchFormUserOptions } from '@/api/forms';
 import { ApiError } from '@/api/http';
-import type { FlowDetail, FormUserOption } from '@/types/api';
+import { elementIconComponent } from '@/utils/menu-icons';
+import type { FlowActionButton, FlowDetail, FlowRejectButton, FormUserOption } from '@/types/api';
 import {
   flowHistoryActionText,
   flowMultiModeLabel,
@@ -17,7 +18,8 @@ import {
 
 /**
  * 流程详情抽屉（工作台与桌面待办浮窗共用）：展示流程基本信息、审批进度、任务处理状态、
- * 业务数据（只读）与审批历史；从待办打开时可填写意见后同意、驳回（可选退回目标）或转交。
+ * 业务数据（只读）与审批历史；从待办打开时可填写意见后点击审批按钮组（按钮化分支，各沿对应出线流转）、
+ * 退回按钮组（多条退回线各自退回对应目标，未配置退回线为默认「驳回」）或转交。
  * 审批成功后关闭抽屉并通知父组件刷新待办数据。
  */
 const props = withDefaults(
@@ -54,8 +56,6 @@ const comment = ref('');
 const approving = ref(false);
 const rejecting = ref(false);
 const transferring = ref(false);
-/** 驳回目标下拉选中值（来自详情 rejectTargets，默认选中第一项即默认目标） */
-const rejectTargetId = ref('');
 /** 转交目标用户候选项（启用用户）与选中值 */
 const transferUsers = ref<FormUserOption[]>([]);
 const transferUserId = ref<number | null>(null);
@@ -66,8 +66,44 @@ const progressRows = computed(() => detail.value?.progress ?? []);
 const taskRows = computed(() => detail.value?.tasks ?? []);
 const recordFields = computed(() => detail.value?.fields ?? []);
 const recordData = computed<Record<string, unknown>>(() => (detail.value?.record ?? {}) as Record<string, unknown>);
-/** 当前节点驳回可选目标（默认目标在前） */
+/** 当前节点驳回可选目标（默认目标在前；兼容旧后端未返回按钮组时的默认「驳回」按钮） */
 const rejectTargets = computed(() => detail.value?.rejectTargets ?? []);
+/** 当前节点审批按钮组（仅显示 visible 的按钮；旧响应缺省时回退为默认「同意」按钮） */
+const actionButtons = computed<FlowActionButton[]>(() => {
+  const list = detail.value?.actionButtons;
+  if (!Array.isArray(list)) {
+    return [
+      {
+        edgeId: '',
+        targetNodeId: '',
+        targetNodeName: '',
+        buttonId: null,
+        code: 'action:approve',
+        label: '同意',
+        icon: 'CircleCheck',
+        visible: true,
+      },
+    ];
+  }
+  return list.filter((button) => button.visible);
+});
+/** 当前节点退回按钮组（退回线各自绑定按钮；无退回线为默认「驳回」按钮） */
+const rejectButtons = computed<FlowRejectButton[]>(() => {
+  const list = detail.value?.rejectButtons;
+  if (Array.isArray(list) && list.length > 0) {
+    return list.filter((button) => button.visible);
+  }
+  return rejectTargets.value.map((target) => ({
+    edgeId: null,
+    targetNodeId: target.nodeId,
+    targetNodeName: target.nodeName,
+    buttonId: null,
+    code: 'action:reject',
+    label: '驳回',
+    icon: 'CircleClose',
+    visible: true,
+  }));
+});
 /** 当前待办任务仍可处理：有任务 id、实例审批中、任务仍在待办集合中（未传集合时不额外限制） */
 const canApprove = computed(() => {
   if (activeTaskId.value === null || !detail.value) return false;
@@ -91,9 +127,6 @@ async function loadDetail(instanceId: number): Promise<void> {
   detailError.value = '';
   try {
     detail.value = await fetchFlowDetail(instanceId);
-    // 驳回目标默认选中第一项（后端保证默认目标排在最前）
-    const targets = detail.value.rejectTargets ?? [];
-    rejectTargetId.value = targets[0]?.nodeId ?? '';
   } catch (error) {
     detailError.value = error instanceof ApiError ? error.message : '流程详情加载失败，请稍后重试';
   } finally {
@@ -107,7 +140,6 @@ watch(
     if (!open || instanceId === null) return;
     activeTaskId.value = taskId;
     comment.value = '';
-    rejectTargetId.value = '';
     transferUserId.value = null;
     detailError.value = '';
     if (taskId !== null) {
@@ -118,12 +150,13 @@ watch(
   { immediate: true },
 );
 
-async function handleApprove(): Promise<void> {
+/** 点击审批按钮：沿该按钮绑定的出线流转（默认单出线按钮不传 edgeId） */
+async function handleApprove(button: FlowActionButton): Promise<void> {
   if (activeTaskId.value === null || approving.value) return;
   approving.value = true;
   detailError.value = '';
   try {
-    await approveTask(activeTaskId.value, comment.value);
+    await approveTask(activeTaskId.value, comment.value, button.edgeId || null);
     ElMessage.success('审批已同意');
     activeTaskId.value = null;
     emit('processed', 'approve');
@@ -136,15 +169,16 @@ async function handleApprove(): Promise<void> {
   }
 }
 
-/** 驳回：未选目标时退回上一审批节点（后端默认）；有退回线时退回所选更早节点或开始节点 */
-async function handleReject(): Promise<void> {
+/** 点击退回按钮：退回到该按钮对应退回线的目标节点（默认「驳回」退回默认目标） */
+async function handleReject(button: FlowRejectButton): Promise<void> {
   if (activeTaskId.value === null || rejecting.value) return;
   rejecting.value = true;
   detailError.value = '';
   try {
     await rejectTask(activeTaskId.value, {
       comment: comment.value,
-      targetNodeId: rejectTargetId.value || null,
+      targetNodeId: button.targetNodeId || null,
+      edgeId: button.edgeId ?? null,
     });
     ElMessage.success('审批已驳回');
     activeTaskId.value = null;
@@ -352,23 +386,6 @@ function onClosed(): void {
             placeholder="审批意见（可选）"
             data-testid="flow-approve-comment"
           />
-          <div v-if="rejectTargets.length > 0" class="approve-row">
-            <span class="approve-label">驳回至</span>
-            <el-select
-              v-model="rejectTargetId"
-              size="small"
-              class="approve-select"
-              placeholder="选择驳回目标"
-              data-testid="flow-reject-target-select"
-            >
-              <el-option
-                v-for="target in rejectTargets"
-                :key="target.nodeId"
-                :label="target.nodeName"
-                :value="target.nodeId"
-              />
-            </el-select>
-          </div>
           <div class="approve-row">
             <span class="approve-label">转交给</span>
             <el-select
@@ -382,26 +399,55 @@ function onClosed(): void {
               <el-option v-for="user in transferUsers" :key="user.id" :label="user.name" :value="user.id" />
             </el-select>
           </div>
-          <div class="approve-actions">
+          <div v-if="actionButtons.length > 0" class="approve-actions" data-testid="flow-action-buttons">
             <el-button
+              v-for="(button, index) in actionButtons"
+              :key="`action-${button.edgeId}-${index}`"
               type="primary"
               size="small"
               :loading="approving"
-              data-testid="flow-approve-submit"
-              @click="handleApprove"
+              :title="button.targetNodeName ? `流转至：${button.targetNodeName}` : undefined"
+              :data-testid="actionButtons.length === 1 ? 'flow-approve-submit' : 'flow-action-btn'"
+              :data-edge-id="button.edgeId"
+              @click="handleApprove(button)"
             >
-              同意
+              <el-icon v-if="button.icon" class="btn-icon">
+                <component :is="elementIconComponent(button.icon)" />
+              </el-icon>
+              <span>{{ button.label }}</span>
             </el-button>
+          </div>
+          <div v-if="rejectButtons.length > 0" class="approve-actions" data-testid="flow-reject-buttons">
             <el-button
+              v-for="(button, index) in rejectButtons"
+              :key="`reject-${button.edgeId ?? 'default'}-${index}`"
               type="danger"
               plain
               size="small"
               :loading="rejecting"
-              data-testid="flow-reject-submit"
-              @click="handleReject"
+              :title="`退回至：${button.targetNodeName}`"
+              :data-testid="rejectButtons.length === 1 ? 'flow-reject-submit' : 'flow-reject-btn'"
+              :data-edge-id="button.edgeId ?? ''"
+              :data-target-node-id="button.targetNodeId"
+              @click="handleReject(button)"
             >
-              驳回
+              <el-icon v-if="button.icon" class="btn-icon">
+                <component :is="elementIconComponent(button.icon)" />
+              </el-icon>
+              <span>{{ button.label }}</span>
+              <span v-if="button.edgeId !== null" class="btn-target">→ {{ button.targetNodeName }}</span>
             </el-button>
+            <el-button
+              plain
+              size="small"
+              :loading="transferring"
+              data-testid="flow-transfer-submit"
+              @click="handleTransfer"
+            >
+              转交
+            </el-button>
+          </div>
+          <div v-else class="approve-actions">
             <el-button
               plain
               size="small"
@@ -531,6 +577,16 @@ function onClosed(): void {
 
 .approve-select {
   flex: 1;
+}
+
+.btn-icon {
+  margin-right: 4px;
+}
+
+.btn-target {
+  margin-left: 4px;
+  font-size: 11px;
+  opacity: 0.85;
 }
 
 .approve-actions {

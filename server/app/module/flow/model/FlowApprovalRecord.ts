@@ -50,6 +50,18 @@ export class FlowApprovalRecord extends Bone {
   @Attribute(DataTypes.BIGINT, { allowNull: true })
   declare targetUserId: bigint | null;
 
+  /** 所点审批/退回按钮：按钮目录 id（默认标准按钮且无目录记录时为 null） */
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare buttonId: bigint | null;
+
+  /** 所点按钮的权限码/标识快照（如 action:approve / flow:archive） */
+  @Attribute(DataTypes.STRING(128), { allowNull: true })
+  declare buttonCode: string | null;
+
+  /** 所点按钮的名称快照（改名后的展示名称） */
+  @Attribute(DataTypes.STRING(64), { allowNull: true })
+  declare buttonLabel: string | null;
+
   @Attribute(DataTypes.DATE, { allowNull: false })
   declare createdAt: Date;
 }

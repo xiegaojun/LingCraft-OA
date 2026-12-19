@@ -144,6 +144,9 @@ export default class AppBootHook implements ILifecycleBoot {
     if (!columns.has('target_node_id')) additions.push('ADD COLUMN `target_node_id` VARCHAR(64) NULL');
     if (!columns.has('target_node_name')) additions.push('ADD COLUMN `target_node_name` VARCHAR(64) NULL');
     if (!columns.has('target_user_id')) additions.push('ADD COLUMN `target_user_id` BIGINT NULL');
+    if (!columns.has('button_id')) additions.push('ADD COLUMN `button_id` BIGINT NULL');
+    if (!columns.has('button_code')) additions.push('ADD COLUMN `button_code` VARCHAR(128) NULL');
+    if (!columns.has('button_label')) additions.push('ADD COLUMN `button_label` VARCHAR(64) NULL');
     if (columns.has('task_id') && columns.get('task_id') === 'NO')
       additions.push('MODIFY COLUMN `task_id` BIGINT NULL');
     if (additions.length > 0) {

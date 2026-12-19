@@ -11,7 +11,7 @@ import type { FlowItem, MenuItem } from '@/types/api';
 
 /**
  * 流程设计列表页：在「流程设计」内置菜单的窗口中渲染
- * （table：搜索/数据源筛选/分页/勾选批量删除/新增/编辑/删除）。新增/编辑在当前窗口打开流程设计器子标签，保存即生效。
+ * （table：搜索/数据源筛选/分页/勾选批量删除/新增/编辑/删除）。新增/编辑在当前窗口打开流程设计器子标签并自动最大化窗口，保存即生效。
  */
 const props = defineProps<{
   menu: MenuItem;
@@ -89,7 +89,7 @@ function handleReset(): void {
 }
 
 function openCreate(): void {
-  desktop.openDesignerTab(props.menu.id, 'flow-designer');
+  desktop.openDesignerTab(props.menu.id, 'flow-designer', { maximize: true });
 }
 
 function openEdit(flow: FlowItem): void {
@@ -97,6 +97,7 @@ function openEdit(flow: FlowItem): void {
     targetId: flow.id,
     name: flow.name,
     data: flow,
+    maximize: true,
   });
 }
 
@@ -177,6 +178,7 @@ function formLabel(flow: FlowItem): string {
           size="small"
           placeholder="全部数据源"
           clearable
+          filterable
           data-testid="flow-filter-source"
           @change="handleFilterChange"
         >

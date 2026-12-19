@@ -711,13 +711,14 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
       const approverDrawer = approverPage.getByTestId('flow-detail');
       await expect(approverDrawer).toBeVisible();
       await expect(approverDrawer.getByTestId('flow-approve-panel')).toBeVisible();
-      // 驳回目标下拉：退回线指向开始节点（默认选中）
-      const rejectSelect = approverDrawer.getByTestId('flow-reject-target-select');
-      await expect(rejectSelect).toBeVisible();
-      await expect(rejectSelect).toContainText('开始');
+      // 退回按钮组：退回线指向开始节点（未配置按钮时为默认「驳回」按钮）
+      const rejectButton = approverDrawer.getByTestId('flow-reject-submit');
+      await expect(rejectButton).toBeVisible();
+      await expect(rejectButton).toContainText('驳回');
+      await expect(rejectButton).toContainText('开始');
       await expect(approverDrawer.getByTestId('flow-transfer-user-select')).toBeVisible();
       await approverDrawer.getByTestId('flow-approve-comment').fill('请补充明细');
-      await approverDrawer.getByTestId('flow-reject-submit').click();
+      await rejectButton.click();
       await expect(approverDrawer).toBeHidden();
       await expect(approverCenter.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 

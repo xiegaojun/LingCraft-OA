@@ -12,6 +12,7 @@ import LogicFlow, {
   RectNodeModel,
 } from '@logicflow/core';
 import '@logicflow/core/es/style/index.css';
+import ElementIconPicker from '@/components/ElementIconPicker.vue';
 import { createFlow, fetchFlowDesignerOptions, updateFlow } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import { useSettingsStore } from '@/stores/settings';
@@ -23,9 +24,11 @@ import type {
   ConditionOperator,
   FlowCondition,
   FlowConditionRule,
+  FlowButtonOption,
   FlowDefinition,
   FlowDesignerContext,
   FlowEdge,
+  FlowEdgeButton,
   FlowFormOption,
   FlowItem,
   FlowNode,
@@ -212,14 +215,14 @@ class FlowEndModel extends CircleNodeModel {
 }
 class FlowEndView extends CircleNode {}
 
-/** 退回线样式（红色虚线）：从审批节点指向更早节点，声明驳回时允许退回的目标 */
+/** 退回线样式（红色虚线、加粗加深）：从审批节点指向更早节点，声明驳回时允许退回的目标与按钮 */
 class FlowReturnEdgeModel extends PolylineEdgeModel {
   getEdgeStyle() {
     return {
       ...super.getEdgeStyle(),
-      stroke: cssToken('--lc-flow-end-stroke'),
-      strokeDasharray: '6 4',
-      strokeWidth: 2,
+      stroke: cssToken('--lc-flow-return-stroke'),
+      strokeDasharray: '8 4',
+      strokeWidth: 3,
     };
   }
 }
@@ -257,13 +260,21 @@ interface SelectedEdgeState {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
-  /** 是否为退回线（审批节点指向更早节点；不可配置条件，驳回时可选退回目标） */
+  /** 是否为退回线（审批节点指向更早节点；不可配置条件，驳回时可退回对应目标） */
   isReturn: boolean;
   /** 出线起点是否为条件分支节点（仅条件分支节点的出线可配置条件/默认分支） */
   fromCondition: boolean;
+  /** 出线起点是否为审批节点（可绑定审批按钮；多条普通出线为人工分支） */
+  fromApproval: boolean;
   branchMode: 'default' | 'condition';
   logic: ConditionLogic;
   rules: ConditionRuleDraft[];
+  /** 按钮配置草稿：buttonId 引用按钮目录（null 使用默认按钮）；label 本地改名（空串无覆盖）；icon 为 null 跟随目录图标 */
+  buttonId: number | null;
+  buttonLabel: string;
+  buttonCustomIcon: boolean;
+  buttonIcon: string;
+  buttonVisible: boolean;
 }
 
 const name = ref(props.flow?.name ?? '');
@@ -271,6 +282,7 @@ const formId = ref<number | null>(props.flow?.formId ?? props.contextForm?.formI
 const forms = ref<FlowFormOption[]>([]);
 const users = ref<FormUserOption[]>([]);
 const roles = ref<FlowRoleOption[]>([]);
+const buttons = ref<FlowButtonOption[]>([]);
 const saving = ref(false);
 const errorMessage = ref('');
 const hint = ref('');
@@ -557,22 +569,31 @@ function selectEdge(id: string): void {
   lf.selectElementById(id);
   selectedNode.value = null;
   const source = lf.getNodeModelById(model.sourceNodeId);
+  const sourceType = source ? lfTypeToNodeType(source.type) : null;
   const isReturn = isReturnEdgeModel(model);
-  const fromCondition = !isReturn && source ? lfTypeToNodeType(source.type) === 'condition' : false;
-  const props = (model.properties ?? {}) as { condition?: FlowCondition | null };
+  const fromCondition = !isReturn && sourceType === 'condition';
+  const fromApproval = sourceType === 'approval';
+  const props = (model.properties ?? {}) as { condition?: FlowCondition | null; button?: FlowEdgeButton | null };
   const condition = fromCondition && props.condition ? props.condition : null;
+  const button = props.button ?? null;
   selectedEdge.value = {
     id,
     sourceNodeId: model.sourceNodeId,
     targetNodeId: model.targetNodeId,
     isReturn,
     fromCondition,
+    fromApproval,
     branchMode: condition ? 'condition' : 'default',
     logic: condition?.logic === 'or' ? 'or' : 'and',
     rules:
       condition && Array.isArray(condition.rules) && condition.rules.length > 0
         ? condition.rules.map(readRuleDraft)
         : [emptyRuleDraft()],
+    buttonId: button?.buttonId ?? null,
+    buttonLabel: button?.label ?? '',
+    buttonCustomIcon: button?.icon !== null && button?.icon !== undefined,
+    buttonIcon: button?.icon ?? '',
+    buttonVisible: button?.visible ?? true,
   };
 }
 
@@ -616,6 +637,34 @@ function applyEdgeCondition(): void {
   if (!lf || !edge || !edge.fromCondition) return;
   const condition = edge.branchMode === 'condition' ? buildConditionPayload(edge) : null;
   lf.setProperties(edge.id, { condition });
+}
+
+/** 由按钮配置草稿构造提交给后端的按钮配置（未选目录按钮且无本地覆盖时返回 null，表示使用默认按钮） */
+function buildEdgeButtonPayload(edge: SelectedEdgeState): FlowEdgeButton | null {
+  const label = edge.buttonLabel.trim();
+  const customized = edge.buttonId !== null || label !== '' || edge.buttonCustomIcon || !edge.buttonVisible;
+  if (!customized) return null;
+  return {
+    buttonId: edge.buttonId,
+    label: label === '' ? null : label,
+    icon: edge.buttonCustomIcon ? edge.buttonIcon : null,
+    visible: edge.buttonVisible,
+  };
+}
+
+/** 应用出线/退回线按钮配置（审批按钮 / 退回按钮）到画布连线属性 */
+function applyEdgeButton(): void {
+  const lf = lfRef.value;
+  const edge = selectedEdge.value;
+  if (!lf || !edge) return;
+  if (!edge.isReturn && !edge.fromApproval) return;
+  lf.setProperties(edge.id, { button: buildEdgeButtonPayload(edge) });
+}
+
+function onEdgeButtonIconChange(icon: string): void {
+  if (!selectedEdge.value) return;
+  selectedEdge.value.buttonIcon = icon;
+  applyEdgeButton();
 }
 
 function onRuleFieldChange(rule: ConditionRuleDraft): void {
@@ -838,7 +887,7 @@ function definitionToGraphData(definition: FlowDefinition | null | undefined) {
         type: 'flow-return',
         sourceNodeId: edge.sourceNodeId,
         targetNodeId: edge.targetNodeId,
-        properties: { edgeType: 'return' },
+        properties: { edgeType: 'return', ...(edge.button ? { button: edge.button } : {}) },
       };
     }
     return {
@@ -846,7 +895,10 @@ function definitionToGraphData(definition: FlowDefinition | null | undefined) {
       type: 'polyline',
       sourceNodeId: edge.sourceNodeId,
       targetNodeId: edge.targetNodeId,
-      properties: edge.condition ? { condition: edge.condition } : {},
+      properties: {
+        ...(edge.condition ? { condition: edge.condition } : {}),
+        ...(edge.button ? { button: edge.button } : {}),
+      },
     };
   });
   return { nodes, edges };
@@ -892,14 +944,18 @@ function collectDefinition(lf: LogicFlow): FlowDefinition {
   });
   const nodeTypeById = new Map(nodes.map((node) => [node.id, node.type]));
   const edges: FlowEdge[] = lf.graphModel.edges.map((model) => {
-    const props = (model.properties ?? {}) as { condition?: FlowCondition | null };
+    const props = (model.properties ?? {}) as { condition?: FlowCondition | null; button?: FlowEdgeButton | null };
     if (isReturnEdgeModel(model)) {
-      return {
+      const returnEdge: FlowEdge = {
         id: model.id,
         sourceNodeId: model.sourceNodeId,
         targetNodeId: model.targetNodeId,
         type: 'return' as const,
       };
+      if (props.button) {
+        returnEdge.button = props.button;
+      }
+      return returnEdge;
     }
     const edge: FlowEdge = {
       id: model.id,
@@ -909,6 +965,10 @@ function collectDefinition(lf: LogicFlow): FlowDefinition {
     if (nodeTypeById.get(model.sourceNodeId) === 'condition') {
       if (props.condition) {
         edge.condition = props.condition;
+      }
+    } else if (nodeTypeById.get(model.sourceNodeId) === 'approval') {
+      if (props.button) {
+        edge.button = props.button;
       }
     }
     return edge;
@@ -1023,6 +1083,7 @@ async function loadOptions(): Promise<void> {
     forms.value = options.forms;
     users.value = options.users;
     roles.value = options.roles;
+    buttons.value = options.buttons ?? [];
   } catch (error) {
     errorMessage.value = error instanceof ApiError ? error.message : '流程设计候选项加载失败';
   }
@@ -1132,6 +1193,7 @@ async function handleSave(): Promise<void> {
         v-model="formId"
         class="form-select"
         size="small"
+        filterable
         placeholder="绑定表单"
         data-testid="flow-form-select"
       >
@@ -1370,8 +1432,66 @@ async function handleSave(): Promise<void> {
         </template>
         <template v-else-if="selectedEdge">
           <div class="config-title">{{ selectedEdge.isReturn ? '退回线' : '连线' }}</div>
+          <template v-if="selectedEdge.isReturn || selectedEdge.fromApproval">
+            <div class="field-label">{{ selectedEdge.isReturn ? '退回按钮' : '审批按钮' }}</div>
+            <el-select
+              v-model="selectedEdge.buttonId"
+              size="small"
+              clearable
+              filterable
+              :placeholder="selectedEdge.isReturn ? '默认「驳回」按钮' : '默认「同意」按钮'"
+              data-testid="flow-edge-button-select"
+              @change="applyEdgeButton"
+            >
+              <el-option
+                v-for="button in buttons"
+                :key="button.id"
+                :label="`${button.name}（${button.code}）`"
+                :value="button.id"
+              />
+            </el-select>
+            <div class="field-label">按钮名称（本地改名，留空使用目录名称）</div>
+            <el-input
+              v-model="selectedEdge.buttonLabel"
+              size="small"
+              maxlength="64"
+              placeholder="按钮名称"
+              data-testid="flow-edge-button-label"
+              @change="applyEdgeButton"
+            />
+            <div class="field-label">按钮图标</div>
+            <el-checkbox
+              v-model="selectedEdge.buttonCustomIcon"
+              size="small"
+              data-testid="flow-edge-button-custom-icon"
+              @change="applyEdgeButton"
+            >
+              自定义图标
+            </el-checkbox>
+            <ElementIconPicker
+              v-if="selectedEdge.buttonCustomIcon"
+              :model-value="selectedEdge.buttonIcon"
+              testid-prefix="flow-edge-button"
+              @update:model-value="onEdgeButtonIconChange"
+            />
+            <p v-else class="config-empty">默认使用按钮目录中的图标。</p>
+            <div class="field-label">按钮显隐</div>
+            <el-switch
+              v-model="selectedEdge.buttonVisible"
+              size="small"
+              data-testid="flow-edge-button-visible"
+              @change="applyEdgeButton"
+            />
+            <p
+              v-if="selectedEdge.fromApproval && !selectedEdge.isReturn"
+              class="config-empty"
+              data-testid="flow-edge-button-tip"
+            >
+              审批节点有多条普通出线时，每条出线须绑定按钮目录中的按钮：待办将显示按钮组，点击哪个按钮就沿对应出线流转。
+            </p>
+          </template>
           <p v-if="selectedEdge.isReturn" class="config-empty" data-testid="flow-return-edge-tip">
-            退回线：审批人驳回时可选择退回的目标节点（只能指向更早的审批节点或开始节点）。
+            退回线：审批人驳回时点击对应退回按钮退回到其目标节点（只能指向更早的审批节点或开始节点）。
           </p>
           <template v-else-if="selectedEdge.fromCondition">
             <div class="field-label">分支类型</div>
@@ -1521,7 +1641,7 @@ async function handleSave(): Promise<void> {
               默认分支：所有条件均未命中时走此连线（每个条件分支节点必须有且仅有一条默认分支）。
             </p>
           </template>
-          <p v-else class="config-empty">已在画布中选中一条连线，可删除后重新连接。</p>
+          <p v-else-if="!selectedEdge.fromApproval" class="config-empty">已在画布中选中一条连线，可删除后重新连接。</p>
           <el-button
             size="small"
             plain

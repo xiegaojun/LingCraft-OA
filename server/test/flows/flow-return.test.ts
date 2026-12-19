@@ -441,6 +441,6 @@ describe('退回线：保存校验（Seam A）', () => {
         { id: 'n3', sourceNodeId: 'approve_2', targetNodeId: 'start', type: 'return' },
       ],
     };
-    await expectInvalid(onlyReturn, '审批节点「总监审批」必须有且仅有一条出线');
+    await expectInvalid(onlyReturn, '审批节点「总监审批」至少需要一条出线');
   });
 });

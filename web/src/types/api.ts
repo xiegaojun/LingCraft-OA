@@ -668,6 +668,14 @@ export interface FlowNode {
   recipients?: CcConfig;
 }
 
+/** 出线绑定的按钮配置：buttonId 引用按钮目录；label/icon 为本地覆盖（null 使用目录值）；visible 为本地显隐 */
+export interface FlowEdgeButton {
+  buttonId: number | null;
+  label: string | null;
+  icon: string | null;
+  visible: boolean;
+}
+
 /** 流程连线（JSON DSL；condition 仅条件分支节点的出线可携带，缺省即默认分支；type=return 为退回线） */
 export interface FlowEdge {
   id: string;
@@ -676,6 +684,8 @@ export interface FlowEdge {
   condition?: FlowCondition | null;
   /** 连线类型：缺省为普通连线；'return' 为退回线（审批节点指向更早节点，声明驳回允许退回的目标） */
   type?: 'return';
+  /** 出线/退回线绑定的按钮配置（仅审批节点出线与退回线可携带；缺省使用默认按钮） */
+  button?: FlowEdgeButton | null;
 }
 
 /** 流程定义 JSON DSL */
@@ -730,11 +740,20 @@ export interface FlowRoleOption {
   name: string;
 }
 
-/** 流程设计器候选项：表单（含字段）、启用用户与角色 */
+/** 流程按钮目录候选项（category = flow 的按钮定义） */
+export interface FlowButtonOption {
+  id: number;
+  name: string;
+  code: string;
+  icon: string;
+}
+
+/** 流程设计器候选项：表单（含字段）、启用用户、角色与流程按钮目录 */
 export interface FlowDesignerOptions {
   forms: FlowFormOption[];
   users: FormUserOption[];
   roles: FlowRoleOption[];
+  buttons: FlowButtonOption[];
 }
 
 /** 表单绑定的可用流程（表单运行时「提交审批」选择用；含发起人自选节点） */
@@ -831,6 +850,10 @@ export interface FlowHistoryItem {
   targetNodeName?: string | null;
   targetUserId?: number | null;
   targetUserName?: string | null;
+  /** 所点审批/退回按钮（按钮目录 id、权限码与名称快照） */
+  buttonId?: number | null;
+  buttonCode?: string | null;
+  buttonLabel?: string | null;
   createdAt: string | null;
 }
 
@@ -862,7 +885,30 @@ export interface FlowProgressItem {
   multiMode?: MultiMode | null;
 }
 
-/** 流程详情：实例 + 业务记录（只读）+ 字段元数据 + 进度 + 审批历史 + 任务处理状态 + 驳回目标 */
+/** 待办详情中的审批/退回按钮（普通出线或退回线绑定的按钮；未配置为默认「同意」/「驳回」） */
+export interface FlowActionButton {
+  edgeId: string;
+  targetNodeId: string;
+  targetNodeName: string;
+  buttonId: number | null;
+  code: string;
+  label: string;
+  icon: string;
+  visible: boolean;
+}
+
+export interface FlowRejectButton {
+  edgeId: string | null;
+  targetNodeId: string;
+  targetNodeName: string;
+  buttonId: number | null;
+  code: string;
+  label: string;
+  icon: string;
+  visible: boolean;
+}
+
+/** 流程详情：实例 + 业务记录（只读）+ 字段元数据 + 进度 + 审批历史 + 任务处理状态 + 驳回目标 + 按钮组 */
 export interface FlowDetail {
   instance: FlowInstanceItem;
   record: FormRecordItem | null;
@@ -872,6 +918,10 @@ export interface FlowDetail {
   tasks: FlowTaskItem[];
   /** 当前节点驳回时可选的目标（默认目标在前；无退回线时仅有上一审批节点或开始节点） */
   rejectTargets: FlowRejectTarget[];
+  /** 当前审批节点的审批按钮组（多条出线人工分支各绑定按钮；单出线为默认「同意」） */
+  actionButtons: FlowActionButton[];
+  /** 当前审批节点的退回按钮组（退回线各绑定按钮；无退回线为默认「驳回」） */
+  rejectButtons: FlowRejectButton[];
 }
 
 /** 图表组件类型：指标卡 / 柱状图 / 折线图 / 饼图 */
