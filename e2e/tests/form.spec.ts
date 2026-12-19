@@ -51,7 +51,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await designer.getByTestId('designer-form-name').fill('报销申请单');
     await designer.getByTestId('designer-table-name').fill('e2e_expense_claim');
 
-    // 调色板：原子组件 + 组合组件 + 业务组件 + Pro 复刻（高级表单 / 数据表格 / 弹层）+ 辅助组件
+    // 调色板：原子组件 + 组合组件 + 业务组件 + Pro 复刻（高级表单 / 数据表格 / 图表 / Mermaid 图表 / 弹层）+ 辅助组件
     const paletteLabels = await designer.locator('._fc-l-item').allInnerTexts();
     expect(paletteLabels).toEqual([
       '单行文本',
@@ -111,6 +111,25 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '数据表格',
       'VXE 数据表格',
       '弹窗选择',
+      '折线图',
+      '面积图',
+      '柱状图',
+      '条形图',
+      '饼图',
+      '漏斗图',
+      '仪表盘',
+      '雷达图',
+      '散点图',
+      '自定义图表',
+      '流程图',
+      '时序图',
+      '类图',
+      '状态图',
+      '象限图',
+      '思维导图',
+      '时间线图',
+      '数据包图',
+      '看板图',
       '弹窗',
       '抽屉',
       '分割线',
