@@ -57,6 +57,10 @@ const name = ref(props.form?.name ?? '');
 const tableName = ref(props.form?.tableName ?? '');
 const saving = ref(false);
 const errorMessage = ref('');
+/** 表单设置弹窗（启用草稿 / 合并保存与提交 / 绑定流程 / 按钮配置） */
+const settingsVisible = ref(false);
+const draftEnabled = ref(props.form?.draftEnabled === true);
+const mergeSaveSubmit = ref(props.form?.mergeSaveSubmit === true);
 
 const isEdit = computed(() => Boolean(props.form));
 
@@ -293,10 +297,22 @@ async function handleSave(): Promise<void> {
   try {
     let saved: FormItem;
     if (props.form) {
-      saved = await updateForm(props.form.id, { name: formName, fields, layout });
+      saved = await updateForm(props.form.id, {
+        name: formName,
+        fields,
+        layout,
+        draftEnabled: draftEnabled.value,
+        mergeSaveSubmit: mergeSaveSubmit.value,
+      });
       ElMessage.success('表单已保存');
     } else {
-      const payload: FormPayload = { name: formName, fields, layout };
+      const payload: FormPayload = {
+        name: formName,
+        fields,
+        layout,
+        draftEnabled: draftEnabled.value,
+        mergeSaveSubmit: mergeSaveSubmit.value,
+      };
       const customTableName = tableName.value.trim();
       if (customTableName) {
         payload.tableName = customTableName;
@@ -341,10 +357,43 @@ async function handleSave(): Promise<void> {
             : '拖入原子/组合/业务组件（关联表单需选目标表单，流水号可设前缀）；保存后按字段创建业务表'
         }}
       </span>
+      <el-button type="primary" size="small" data-testid="designer-settings-btn" @click="settingsVisible = true">
+        表单设置
+      </el-button>
       <el-button type="primary" size="small" :loading="saving" data-testid="designer-save" @click="handleSave">
         保存表单
       </el-button>
     </header>
+
+    <el-dialog
+      v-model="settingsVisible"
+      title="表单设置"
+      width="560px"
+      append-to-body
+      data-testid="designer-settings-dialog"
+    >
+      <div class="settings-section" data-testid="settings-switches">
+        <div class="settings-row">
+          <div class="settings-label">
+            <span>启用草稿</span>
+            <small>运行时显示「保存草稿」按钮：跳过必填校验，保存未提交审批的草稿记录</small>
+          </div>
+          <el-switch v-model="draftEnabled" data-testid="settings-draft-enabled" />
+        </div>
+        <div class="settings-row">
+          <div class="settings-label">
+            <span>合并保存与提交</span>
+            <small>运行时不显示单独「保存」按钮，只显示「提交」按钮（一步保存并发起审批）</small>
+          </div>
+          <el-switch v-model="mergeSaveSubmit" data-testid="settings-merge-save-submit" />
+        </div>
+      </div>
+      <template #footer>
+        <el-button size="small" type="primary" data-testid="settings-confirm" @click="settingsVisible = false">
+          确定
+        </el-button>
+      </template>
+    </el-dialog>
 
     <el-alert
       v-if="errorMessage"
@@ -487,6 +536,35 @@ async function handleSave(): Promise<void> {
 
 .designer-error {
   flex: none;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--lc-border);
+}
+
+.settings-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--lc-text);
+}
+
+.settings-label small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--lc-text-muted);
 }
 
 .designer-body {

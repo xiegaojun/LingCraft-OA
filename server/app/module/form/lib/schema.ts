@@ -398,6 +398,30 @@ export interface FormField {
   events?: Record<string, string>;
 }
 
+/** 表单按钮配置：引用全局按钮目录，可本地改名/图标/显隐/排序（ADR-0009 按钮定义+配置两层） */
+export interface FormButtonConfig {
+  buttonId: number;
+  /** 本地显示名称覆盖（空串时使用按钮定义名称） */
+  label: string;
+  /** 本地图标覆盖（Element 图标名，空串时使用按钮定义图标） */
+  icon: string;
+  /** 是否在表单运行时显示 */
+  visible: boolean;
+  /** 排序值（升序展示） */
+  sort: number;
+}
+
+/** 表单开关类配置解析：仅接受布尔值，未提供时返回 null（保留原值/默认值） */
+export function parseBooleanFlag(value: unknown, fieldLabel: string): boolean | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (typeof value !== 'boolean') {
+    throw new ApiError(400, `${fieldLabel}必须为布尔值`);
+  }
+  return value;
+}
+
 /** 按钮节点本地样式（映射 Element Plus 按钮类型） */
 export const FORM_BUTTON_STYLES = ['default', 'primary', 'success', 'warning', 'danger', 'info'] as const;
 export type FormButtonStyle = (typeof FORM_BUTTON_STYLES)[number];

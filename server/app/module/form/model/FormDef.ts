@@ -1,6 +1,6 @@
 import { Attribute, Model } from '@eggjs/orm-decorator';
 import { Bone, DataTypes } from 'leoric';
-import type { FormField, FormLayoutNode } from '../lib/schema.ts';
+import type { FormButtonConfig, FormField, FormLayoutNode } from '../lib/schema.ts';
 
 /**
  * 表单定义（GLOSSARY: 表单是一类业务数据的结构定义及其录入界面；一个表单拥有唯一一张业务数据表）。
@@ -27,6 +27,18 @@ export class FormDef extends Bone {
   /** 规范化布局 schema（JSON 数组） */
   @Attribute(DataTypes.JSON, { allowNull: false })
   declare layout: FormLayoutNode[];
+
+  /** 启用草稿：运行时显示「保存草稿」按钮（跳过必填校验，保存 flow_status=none 记录） */
+  @Attribute(DataTypes.BOOLEAN, { allowNull: false })
+  declare draftEnabled: boolean;
+
+  /** 合并保存与提交：运行时不显示单独「保存」按钮，提交按钮一步保存并发起审批 */
+  @Attribute(DataTypes.BOOLEAN, { allowNull: false })
+  declare mergeSaveSubmit: boolean;
+
+  /** 表单按钮配置（JSON 数组，null 表示使用默认配置：提交/保存/保存草稿） */
+  @Attribute(DataTypes.JSON, { allowNull: true })
+  declare buttons: FormButtonConfig[] | null;
 
   /** 软删除标记：删除表单仅软删元数据，不 DROP 业务表 */
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })

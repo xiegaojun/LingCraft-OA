@@ -356,6 +356,19 @@ export type FormLayoutNode =
   | { type: 'tabs'; tabs: Array<{ label: string; children: FormLayoutNode[] }> }
   | FormButtonLayoutNode;
 
+/** 表单按钮配置：引用全局按钮目录，可本地改名/图标/显隐/排序（ADR-0009 按钮定义+配置两层） */
+export interface FormButtonConfig {
+  buttonId: number;
+  /** 本地显示名称覆盖（空串时使用按钮定义名称） */
+  label: string;
+  /** 本地图标覆盖（Element 图标名，空串时使用按钮定义图标） */
+  icon: string;
+  /** 是否在表单运行时显示 */
+  visible: boolean;
+  /** 排序值（升序展示） */
+  sort: number;
+}
+
 /** 表单（GLOSSARY: 一类业务数据的结构定义及其录入界面；一个表单拥有唯一一张业务数据表） */
 export interface FormItem {
   id: number;
@@ -363,6 +376,12 @@ export interface FormItem {
   tableName: string;
   fields: FormField[];
   layout: FormLayoutNode[];
+  /** 启用草稿：运行时显示「保存草稿」按钮（跳过必填校验，保存 flow_status=none 记录） */
+  draftEnabled: boolean;
+  /** 合并保存与提交：运行时不显示单独「保存」按钮，提交按钮一步保存并发起审批 */
+  mergeSaveSubmit: boolean;
+  /** 表单按钮配置（未配置时后端返回默认配置：提交/保存/保存草稿） */
+  buttons: FormButtonConfig[];
   createdAt: string | null;
   updatedAt: string | null;
 }

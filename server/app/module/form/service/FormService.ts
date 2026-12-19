@@ -13,10 +13,12 @@ import {
   defaultLayout,
   normalizeFields,
   normalizeLayout,
+  parseBooleanFlag,
   parseFormId,
   parseFormName,
   parseTableName,
   quoteIdentifier,
+  type FormButtonConfig,
   type FormField,
   type FormLayoutNode,
 } from '../lib/schema.ts';
@@ -30,6 +32,12 @@ export interface FormItem {
   tableName: string;
   fields: FormField[];
   layout: FormLayoutNode[];
+  /** 启用草稿开关：运行时可保存 flow_status=none 的草稿（跳过必填校验） */
+  draftEnabled: boolean;
+  /** 合并保存与提交开关：运行时不显示单独保存按钮，提交按钮一步保存并发起审批 */
+  mergeSaveSubmit: boolean;
+  /** 表单按钮配置（未配置时返回默认配置：提交/保存/保存草稿） */
+  buttons: FormButtonConfig[];
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -61,7 +69,8 @@ export class FormService {
   /** 全部未软删表单（按 id 升序；供跨模块候选项与表单设计器关联目标使用） */
   async listAllForms(): Promise<FormItem[]> {
     const forms = await this.FormDef.find().order('id', 'asc');
-    return forms.filter((form) => !form.isDeleted).map((form) => this.toFormItem(form));
+    const defaultButtons = await this.loadDefaultButtons();
+    return forms.filter((form) => !form.isDeleted).map((form) => this.toFormItem(form, defaultButtons));
   }
 
   /** 表单候选项：未删除表单的 id 与名称（按 id 升序） */
@@ -73,7 +82,7 @@ export class FormService {
   /** 表单定义详情（已软删视为不存在） */
   async getForm(rawId: unknown): Promise<FormItem> {
     const form = await this.getActiveForm(rawId);
-    return this.toFormItem(form);
+    return this.toFormItem(form, await this.loadDefaultButtons());
   }
 
   /** 保存表单：校验并规范化字段元数据与布局 → 落库元数据 → 创建业务表（默认 lc_form_<id> 或手填表名） */
@@ -94,6 +103,9 @@ export class FormService {
       payload.layout === undefined || payload.layout === null
         ? defaultLayout(fields)
         : normalizeLayout(payload.layout, fields, await this.loadButtonIds());
+    const draftEnabled = parseBooleanFlag(payload.draftEnabled, '启用草稿') ?? false;
+    const mergeSaveSubmit = parseBooleanFlag(payload.mergeSaveSubmit, '合并保存与提交') ?? false;
+    const buttons = await this.parseFormButtons(payload.buttons);
 
     // 默认表名依赖自增 id：先以临时唯一表名占位落库，拿到 id 后换成最终表名
     const placeholderTableName = `lc_new_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -104,6 +116,9 @@ export class FormService {
         tableName: placeholderTableName,
         fields,
         layout,
+        draftEnabled,
+        mergeSaveSubmit,
+        buttons,
         isDeleted: false,
       });
     } catch (error) {
@@ -142,10 +157,28 @@ export class FormService {
   async updateForm(rawId: unknown, input: unknown): Promise<FormItem> {
     const form = await this.getActiveForm(rawId);
     const payload = requireObject(input);
-    const changes: { name?: string; fields?: FormField[]; layout?: FormLayoutNode[] } = {};
+    const changes: {
+      name?: string;
+      fields?: FormField[];
+      layout?: FormLayoutNode[];
+      draftEnabled?: boolean;
+      mergeSaveSubmit?: boolean;
+      buttons?: FormButtonConfig[] | null;
+    } = {};
 
     if ('name' in payload) {
       changes.name = parseFormName(payload.name);
+    }
+    const draftEnabled = parseBooleanFlag(payload.draftEnabled, '启用草稿');
+    if (draftEnabled !== null) {
+      changes.draftEnabled = draftEnabled;
+    }
+    const mergeSaveSubmit = parseBooleanFlag(payload.mergeSaveSubmit, '合并保存与提交');
+    if (mergeSaveSubmit !== null) {
+      changes.mergeSaveSubmit = mergeSaveSubmit;
+    }
+    if ('buttons' in payload) {
+      changes.buttons = await this.parseFormButtons(payload.buttons);
     }
     if ('tableName' in payload && payload.tableName !== undefined && payload.tableName !== null) {
       if (String(payload.tableName).trim() !== form.tableName) {
@@ -223,16 +256,63 @@ export class FormService {
     return form;
   }
 
-  toFormItem(form: FormDef): FormItem {
+  toFormItem(form: FormDef, defaultButtons: FormButtonConfig[] = []): FormItem {
+    const stored = this.readButtons(form);
     return {
       id: Number(form.id),
       name: form.name,
       tableName: form.tableName,
       fields: this.readFields(form),
       layout: this.readLayout(form),
+      draftEnabled: form.draftEnabled === true || Number(form.draftEnabled) === 1,
+      mergeSaveSubmit: form.mergeSaveSubmit === true || Number(form.mergeSaveSubmit) === 1,
+      buttons: stored ?? defaultButtons,
       createdAt: formatDateTime(form.createdAt),
       updatedAt: formatDateTime(form.updatedAt),
     };
+  }
+
+  private readButtons(form: FormDef): FormButtonConfig[] | null {
+    if (form.buttons === null || form.buttons === undefined) {
+      return null;
+    }
+    return readJsonArray<FormButtonConfig>(form.buttons as unknown);
+  }
+
+  /** 默认表单按钮配置：提交/保存/保存草稿（按内置标准按钮目录解析） */
+  private async loadDefaultButtons(): Promise<FormButtonConfig[]> {
+    const buttons = await SysButton.find();
+    const byCode = new Map(buttons.map((button) => [button.code, button]));
+    const defaults: FormButtonConfig[] = [];
+    let sort = 10;
+    for (const code of ['action:submit', 'action:save', 'action:saveDraft']) {
+      const button = byCode.get(code);
+      if (button) {
+        defaults.push({ buttonId: Number(button.id), label: '', icon: '', visible: true, sort });
+        sort += 10;
+      }
+    }
+    return defaults;
+  }
+
+  /** 规范化表单按钮配置（详细校验在按钮配置切片补全） */
+  private async parseFormButtons(raw: unknown): Promise<FormButtonConfig[] | null> {
+    if (raw === undefined || raw === null) {
+      return null;
+    }
+    if (!Array.isArray(raw)) {
+      throw new ApiError(400, '表单按钮配置格式错误，应为数组');
+    }
+    return raw.map((item, index) => {
+      const entry = (item ?? {}) as Record<string, unknown>;
+      return {
+        buttonId: Number(entry.buttonId),
+        label: typeof entry.label === 'string' ? entry.label.trim() : '',
+        icon: typeof entry.icon === 'string' ? entry.icon.trim() : '',
+        visible: entry.visible !== false,
+        sort: typeof entry.sort === 'number' && Number.isFinite(entry.sort) ? entry.sort : (index + 1) * 10,
+      };
+    });
   }
 
   private readFields(form: FormDef): FormField[] {

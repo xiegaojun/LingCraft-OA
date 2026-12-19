@@ -124,6 +124,10 @@ const formId = computed(() => {
 
 /** 审批期间（pending）表单字段只读：禁用输入、隐藏保存/重置与提交审批 */
 const isReadOnly = computed(() => activeFlowStatus.value === 'pending');
+/** 启用草稿：显示「保存草稿」按钮（跳过前端必填校验，后端以 draft 参数保存 flow_status=none 记录） */
+const draftEnabled = computed(() => form.value?.draftEnabled === true);
+/** 合并保存与提交：隐藏单独「保存」按钮，提交按钮一步保存并发起审批 */
+const mergeSaveSubmit = computed(() => form.value?.mergeSaveSubmit === true);
 
 /** 提交审批时携带的菜单 id（表单菜单运行时为菜单 id；非真实菜单窗口时不带） */
 const submitMenuId = computed<number | undefined>(() => (props.menu.id > 0 ? props.menu.id : undefined));
@@ -417,7 +421,7 @@ function buildPayload(): Record<string, unknown> {
  * 成功返回保存后的记录（供脚本 api.submit / api.saveDraft 返回），失败返回 undefined 并展示错误提示。
  */
 async function handleSubmit(
-  options: { validate?: boolean; draft?: boolean } = {},
+  options: { validate?: boolean; draft?: boolean; completeTab?: boolean } = {},
 ): Promise<FormRecordItem | undefined> {
   if (!form.value || !formId.value || saving.value) return undefined;
   errorMessage.value = '';
@@ -429,7 +433,11 @@ async function handleSubmit(
   saving.value = true;
   try {
     const payload = buildPayload();
-    const actionOptions = actionMenuId.value !== null ? { menuId: actionMenuId.value } : undefined;
+    const draft = options.draft === true;
+    const actionOptions =
+      actionMenuId.value !== null || draft
+        ? { menuId: actionMenuId.value ?? undefined, draft: draft || undefined }
+        : undefined;
     const saved = activeRecordId.value
       ? await updateRecord(formId.value, activeRecordId.value, payload, actionOptions)
       : await createRecord(formId.value, payload, actionOptions);
@@ -438,14 +446,15 @@ async function handleSubmit(
     activeFlowInstanceId.value = saved.flowInstanceId;
     // 以保存后的记录回填：流水号生成结果与业务组件回显名称（<列名>Name / <列名>Title）立即生效
     fillFromRecord(saved as Record<string, unknown>);
-    const draft = options.draft === true;
     savedTip.value = `${draft ? '草稿已保存' : '保存成功'}（记录 ID：${saved.id}）`;
     ElMessage.success(draft ? '草稿已保存' : '保存成功');
     // 标签上下文内联动：关闭对应子标签（根标签不关闭）并通知同窗口父列表刷新（同一表单的数据变更）
-    desktop.completeTab(tabContext.value.menuId, tabContext.value.tabId, {
-      formId: formId.value,
-      recordId: saved.id,
-    });
+    if (options.completeTab !== false) {
+      desktop.completeTab(tabContext.value.menuId, tabContext.value.tabId, {
+        formId: formId.value,
+        recordId: saved.id,
+      });
+    }
     return saved;
   } catch (error) {
     errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '保存失败，请稍后重试';
@@ -455,7 +464,7 @@ async function handleSubmit(
   }
 }
 
-/** 保存草稿：跳过前端必填校验（最终以后端校验为准） */
+/** 保存草稿：跳过前端必填校验，后端按 draft 保存（flow_status 保持 none） */
 async function handleSaveDraft(): Promise<FormRecordItem | undefined> {
   return handleSubmit({ validate: false, draft: true });
 }
@@ -524,6 +533,36 @@ async function runScript(script: string, label: string): Promise<boolean> {
   return result.ok;
 }
 
+/** 提交（提交审批）按钮显隐：有绑定流程且具备 submit 按钮权限；合并保存与提交时未保存的新记录也显示 */
+const showApprovalControls = computed(
+  () =>
+    !isReadOnly.value &&
+    boundFlows.value.length > 0 &&
+    canSubmitApproval.value &&
+    (activeRecordId.value !== null || mergeSaveSubmit.value),
+);
+
+/**
+ * 提交（提交审批）：合并保存与提交开启时先保存（含必填校验）再发起审批（一步完成）；
+ * 未开启时沿用 v1 语义：已有记录且表单绑定流程时提交审批，否则按保存处理。
+ */
+async function handleSubmitWithApproval(): Promise<void> {
+  if (mergeSaveSubmit.value) {
+    const willSubmit = boundFlows.value.length > 0 && canSubmitApproval.value;
+    const saved = await handleSubmit({ completeTab: !willSubmit });
+    if (!saved) return;
+    if (willSubmit) {
+      await handleSubmitApproval();
+    }
+    return;
+  }
+  if (activeRecordId.value !== null && boundFlows.value.length > 0 && canSubmitApproval.value) {
+    await handleSubmitApproval();
+  } else {
+    await handleSubmit();
+  }
+}
+
 /** 标准按钮内置语义（按表单运行时上下文）：保存 / 保存草稿 / 提交 / 重置 */
 async function runStandardFormAction(action: string | null, label: string): Promise<void> {
   switch (action) {
@@ -534,11 +573,7 @@ async function runStandardFormAction(action: string | null, label: string): Prom
       await handleSaveDraft();
       break;
     case 'submit':
-      if (activeRecordId.value !== null && boundFlows.value.length > 0 && canSubmitApproval.value) {
-        await handleSubmitApproval();
-      } else {
-        await handleSubmit();
-      }
+      await handleSubmitWithApproval();
       break;
     case 'reset':
       handleReset();
@@ -745,12 +780,20 @@ async function handleSubmitApproval(): Promise<void> {
               />
               <span>{{ entry.display.label }}</span>
             </el-button>
-            <el-button type="primary" :loading="saving" data-testid="runtime-submit" @click="handleSubmit()">
+            <el-button v-if="!mergeSaveSubmit" type="primary" :loading="saving" data-testid="runtime-submit" @click="handleSubmit()">
               保存
+            </el-button>
+            <el-button
+              v-if="draftEnabled"
+              :loading="saving"
+              data-testid="runtime-save-draft"
+              @click="handleSaveDraft()"
+            >
+              保存草稿
             </el-button>
             <el-button data-testid="runtime-reset" @click="handleReset">重置</el-button>
           </template>
-          <template v-if="!isReadOnly && activeRecordId !== null && boundFlows.length > 0 && canSubmitApproval">
+          <template v-if="showApprovalControls">
             <el-select
               v-if="boundFlows.length > 1"
               v-model="selectedFlowId"
@@ -780,9 +823,9 @@ async function handleSubmitApproval(): Promise<void> {
               type="warning"
               :loading="submittingApproval"
               data-testid="runtime-submit-approval"
-              @click="handleSubmitApproval"
+              @click="handleSubmitWithApproval"
             >
-              提交审批
+              {{ mergeSaveSubmit ? '提交' : '提交审批' }}
             </el-button>
           </template>
         </div>
