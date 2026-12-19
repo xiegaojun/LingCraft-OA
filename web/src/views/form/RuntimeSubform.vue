@@ -10,6 +10,10 @@ const props = defineProps<{
   rows: Array<Record<string, unknown>>;
 }>();
 
+const emit = defineEmits<{
+  (event: 'update:rows', rows: Array<Record<string, unknown>>): void;
+}>();
+
 function subFields(): SubFormField[] {
   return props.field.subFields ?? [];
 }
@@ -25,11 +29,14 @@ function addRow(): void {
       row[sub.name] = undefined;
     }
   }
-  props.rows.push(row);
+  emit('update:rows', [...props.rows, row]);
 }
 
 function removeRow(index: number): void {
-  props.rows.splice(index, 1);
+  emit(
+    'update:rows',
+    props.rows.filter((_, rowIndex) => rowIndex !== index),
+  );
 }
 </script>
 

@@ -540,6 +540,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         v-else-if="fields[node.name].type === 'subform'"
         :field="fields[node.name]"
         :rows="subformRows(node.name)"
+        @update:rows="setFieldValue(node.name, $event)"
       />
       <el-input
         v-else-if="fields[node.name].type === 'serial'"
