@@ -23,6 +23,87 @@ export const API_COLUMN_FORMATS = ['none', 'date', 'switch'] as const;
 export const VIEW_CONTROL_TYPES = ['input', 'number', 'select', 'date', 'datetime', 'switch'] as const;
 export type ViewControlType = (typeof VIEW_CONTROL_TYPES)[number];
 
+/** 表格选择模式：无 / 单选 / 多选（缺省多选，兼容旧视图） */
+export const VIEW_SELECTION_MODES = ['none', 'single', 'multi'] as const;
+export type ViewSelectionMode = (typeof VIEW_SELECTION_MODES)[number];
+export const DEFAULT_VIEW_SELECTION_MODE: ViewSelectionMode = 'multi';
+
+/** 显式关联关系：主表字段 = 被关联表字段（LEFT JOIN），被关联表按别名寻址 `alias.field` */
+export interface ViewJoin {
+  /** 被关联表别名（合法标识符，不重复） */
+  alias: string;
+  /** 被关联表单 id */
+  formId: number;
+  /** 主表字段名（连接列） */
+  leftField: string;
+  /** 被关联表字段名（连接列，与主表字段等值） */
+  rightField: string;
+}
+
+/** 关联关系别名：字母或下划线开头，可含数字与下划线，最长 32 */
+export const VIEW_JOIN_ALIAS_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
+const MAX_VIEW_JOINS = 20;
+
+/** 表格选择模式：none / single / multi，缺省 multi（兼容旧配置） */
+export function parseSelectionMode(value: unknown): ViewSelectionMode {
+  if (value === undefined || value === null || value === '') {
+    return DEFAULT_VIEW_SELECTION_MODE;
+  }
+  if (typeof value === 'string' && (VIEW_SELECTION_MODES as readonly string[]).includes(value)) {
+    return value as ViewSelectionMode;
+  }
+  throw new ApiError(400, `选择模式不支持「${String(value)}」`);
+}
+
+/**
+ * 校验并规范化显式关联关系配置（结构校验；表单/字段存在性由 ViewService 结合元数据校验）：
+ * alias 合法且不重复，formId 为正整数，leftField/rightField 非空。
+ */
+export function parseViewJoins(input: unknown): ViewJoin[] {
+  if (input === undefined || input === null) {
+    return [];
+  }
+  if (!Array.isArray(input)) {
+    throw new ApiError(400, '关联关系配置格式错误');
+  }
+  if (input.length > MAX_VIEW_JOINS) {
+    throw new ApiError(400, `关联关系数量不能超过 ${MAX_VIEW_JOINS} 个`);
+  }
+  const seen = new Set<string>();
+  const joins: ViewJoin[] = [];
+  input.forEach((raw, index) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new ApiError(400, '关联关系配置格式错误');
+    }
+    const item = raw as Record<string, unknown>;
+    const alias = typeof item.alias === 'string' ? item.alias.trim() : '';
+    if (!alias) {
+      throw new ApiError(400, `第 ${index + 1} 个关联关系的别名不能为空`);
+    }
+    if (!VIEW_JOIN_ALIAS_PATTERN.test(alias)) {
+      throw new ApiError(400, `关联关系「${alias}」的别名不合法`);
+    }
+    if (seen.has(alias)) {
+      throw new ApiError(400, `关联关系别名「${alias}」重复`);
+    }
+    seen.add(alias);
+    const formId = typeof item.formId === 'number' ? item.formId : Number(String(item.formId ?? '').trim());
+    if (!Number.isInteger(formId) || formId <= 0) {
+      throw new ApiError(400, `关联关系「${alias}」未指定被关联表单`);
+    }
+    const leftField = typeof item.leftField === 'string' ? item.leftField.trim() : '';
+    if (!leftField) {
+      throw new ApiError(400, `关联关系「${alias}」未指定主表字段`);
+    }
+    const rightField = typeof item.rightField === 'string' ? item.rightField.trim() : '';
+    if (!rightField) {
+      throw new ApiError(400, `关联关系「${alias}」未指定被关联表字段`);
+    }
+    joins.push({ alias, formId, leftField, rightField });
+  });
+  return joins;
+}
+
 export const VIEW_PAGE_SIZES = [10, 20, 50, 100] as const;
 export const DEFAULT_VIEW_PAGE_SIZE = 20;
 

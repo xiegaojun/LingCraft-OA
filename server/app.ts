@@ -112,6 +112,10 @@ export default class AppBootHook implements ILifecycleBoot {
     const additions: string[] = [];
     if (!columns.has('source_type')) additions.push("ADD COLUMN `source_type` VARCHAR(16) NOT NULL DEFAULT 'single'");
     if (!columns.has('api_config')) additions.push('ADD COLUMN `api_config` JSON NULL');
+    if (!columns.has('joins')) additions.push('ADD COLUMN `joins` JSON NULL');
+    if (!columns.has('selection_mode'))
+      additions.push("ADD COLUMN `selection_mode` VARCHAR(16) NOT NULL DEFAULT 'multi'");
+    if (!columns.has('buttons')) additions.push('ADD COLUMN `buttons` JSON NULL');
     if (columns.has('form_id') && columns.get('form_id') === 'NO')
       additions.push('MODIFY COLUMN `form_id` BIGINT NULL');
     if (additions.length > 0) {

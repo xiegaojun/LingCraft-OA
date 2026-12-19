@@ -4,6 +4,13 @@ import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import type { FormField } from '../../form/lib/schema.ts';
+import {
+  derivedDisplayFieldSpecs,
+  systemFormFields,
+  VIEW_SYSTEM_FIELDS,
+  type DerivedFieldSpec,
+  type SystemFieldDef,
+} from '../../form/lib/display-fields.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { FormRecordService, type FormRecordPage, type RecordQueryJoin } from '../../form/service/FormRecordService.ts';
@@ -13,19 +20,25 @@ import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
 import { requestApiDataSource, resolveApiSearchParams } from '../lib/api-proxy.ts';
 import {
   DEFAULT_VIEW_PAGE_SIZE,
+  DEFAULT_VIEW_SELECTION_MODE,
   defaultViewColumns,
   normalizeApiColumns,
   normalizeApiSearchItems,
   normalizeViewColumns,
   normalizeViewSearchItems,
   parseApiConfig,
+  parseSelectionMode,
   parseViewFormId,
+  parseViewJoins,
   parseViewName,
   parseViewPageSize,
   parseViewSourceType,
+  VIEW_SELECTION_MODES,
   type ViewApiConfig,
   type ViewColumn,
+  type ViewJoin,
   type ViewSearchItem,
+  type ViewSelectionMode,
   type ViewSourceType,
 } from '../lib/view-schema.ts';
 import { ViewDef } from '../model/ViewDef.ts';
@@ -37,9 +50,13 @@ export interface ViewItem {
   formId: number | null;
   formName: string | null;
   apiConfig: ViewApiConfig | null;
+  /** 显式关联关系配置（仅 join；空数组表示沿用旧的经关联表单字段自动 JOIN） */
+  joins: ViewJoin[];
+  /** 表格选择模式：none / single / multi */
+  selectionMode: ViewSelectionMode;
   columns: ViewColumn[];
   searchItems: ViewSearchItem[];
-  /** 组合视图（join）可用的被关联表单字段元数据（合成名 relation.target；其他数据源为空数组） */
+  /** 组合视图（join）可用的被关联表单字段元数据（旧：relation.target；显式关联：alias.field；其他数据源为空数组） */
   joinedFields: FormField[];
   pageSize: number;
   createdAt: string | null;
@@ -97,13 +114,30 @@ export interface JoinRelation {
   targetForm: FormItem;
 }
 
+/** 组合视图的一个被关联表分组（旧：主表单关联字段；显式关联：别名） */
+export interface ResolvedJoinGroup {
+  /** 字段寻址前缀（旧：关联字段名；显式：别名） */
+  prefix: string;
+  /** 展示标签前缀（旧：关联字段标签；显式：别名） */
+  label: string;
+  targetMeta: FormItem;
+  /** 主表连接列名（物理列） */
+  leftField: string;
+  /** 被关联表连接列名（物理列） */
+  rightField: string;
+}
+
 /** 组合视图字段解析结果 */
 export interface JoinResolution {
-  /** 可寻址字段：主表单字段 + 被关联表单未隐藏字段（合成名 `relation.target`，标签 `主字段 / 目标字段`） */
+  /** explicit：显式关联配置；legacy：经关联表单字段自动 JOIN */
+  mode: 'explicit' | 'legacy';
+  /** 可寻址字段：主表字段 + 主表派生/系统字段 + 被关联表字段（含派生/系统字段） */
   fields: FormField[];
   joinedFields: FormField[];
+  /** 被关联表分组（查询时据此生成 LEFT JOIN） */
+  groups: ResolvedJoinGroup[];
   relations: Map<string, JoinRelation>;
-  /** 字段不存在时说明具体原因（关联字段不存在/非关联字段/隐藏/目标表单已删除/被关联字段不存在/隐藏） */
+  /** 字段不存在时说明具体原因 */
   explain: (name: string) => string | null;
 }
 
@@ -125,6 +159,21 @@ function formIdOf(view: ViewDef): number | null {
     return null;
   }
   return Number(view.formId);
+}
+
+function viewSelectionModeOf(view: ViewDef): ViewSelectionMode {
+  const raw = view.selectionMode as unknown;
+  return typeof raw === 'string' && (VIEW_SELECTION_MODES as readonly string[]).includes(raw)
+    ? (raw as ViewSelectionMode)
+    : DEFAULT_VIEW_SELECTION_MODE;
+}
+
+function readViewJoins(view: ViewDef): ViewJoin[] {
+  try {
+    return parseViewJoins(readJsonArray(view.joins as unknown));
+  } catch {
+    return [];
+  }
 }
 
 function readJsonObject<T>(raw: unknown): T | null {
@@ -229,6 +278,8 @@ export class ViewService {
         sourceType,
         formId: null,
         apiConfig,
+        joins: null,
+        selectionMode: parseSelectionMode(payload.selectionMode),
         columns,
         searchItems,
         pageSize,
@@ -239,10 +290,15 @@ export class ViewService {
 
     const formId = parseViewFormId(payload.formId);
     const meta = await this.loadActiveFormMeta(formId);
+    const selectionMode = parseSelectionMode(payload.selectionMode);
+    const joinsInput = parseViewJoins(payload.joins);
+    if (sourceType !== 'join' && joinsInput.length > 0) {
+      throw new ApiError(400, '仅组合多个表单数据源支持关联关系');
+    }
     let columns: ViewColumn[];
     let searchItems: ViewSearchItem[];
     if (sourceType === 'join') {
-      const resolution = await this.resolveJoinFields(meta);
+      const resolution = await this.resolveJoinFields(meta, joinsInput);
       columns =
         payload.columns === undefined || payload.columns === null
           ? defaultViewColumns(meta.fields)
@@ -271,6 +327,8 @@ export class ViewService {
       sourceType,
       formId,
       apiConfig: null,
+      joins: sourceType === 'join' ? joinsInput : null,
+      selectionMode,
       columns,
       searchItems,
       pageSize,
@@ -288,6 +346,7 @@ export class ViewService {
     const view = await this.getActiveView(rawId);
     const currentSourceType = viewSourceTypeOf(view);
     const currentFormId = formIdOf(view);
+    const currentJoins = currentSourceType === 'join' ? readViewJoins(view) : [];
     const nextSourceType =
       'sourceType' in payload ? parseViewSourceType(payload.sourceType, 'single') : currentSourceType;
 
@@ -296,6 +355,8 @@ export class ViewService {
       sourceType: ViewSourceType;
       formId: number | null;
       apiConfig: ViewApiConfig | null;
+      joins: ViewJoin[] | null;
+      selectionMode: ViewSelectionMode;
       columns: ViewColumn[];
       searchItems: ViewSearchItem[];
       pageSize: number;
@@ -304,6 +365,24 @@ export class ViewService {
     if ('name' in payload) {
       changes.name = parseViewName(payload.name);
     }
+
+    let nextJoins: ViewJoin[] = [];
+    if (nextSourceType === 'join') {
+      if ('joins' in payload) {
+        nextJoins = parseViewJoins(payload.joins);
+      } else if (currentSourceType === 'join') {
+        nextJoins = currentJoins;
+      }
+    } else if ('joins' in payload) {
+      const parsedJoins = parseViewJoins(payload.joins);
+      if (parsedJoins.length > 0) {
+        throw new ApiError(400, '仅组合多个表单数据源支持关联关系');
+      }
+    }
+    const joinsChanged =
+      nextSourceType === 'join'
+        ? JSON.stringify(nextJoins) !== JSON.stringify(currentSourceType === 'join' ? currentJoins : [])
+        : currentJoins.length > 0;
 
     let nextFormId: number | null;
     if (nextSourceType === 'api') {
@@ -338,8 +417,14 @@ export class ViewService {
     } else if (nextSourceType === 'api' && 'apiConfig' in payload) {
       changes.apiConfig = nextApiConfig;
     }
+    if (sourceChanged || joinsChanged || 'joins' in payload) {
+      changes.joins = nextSourceType === 'join' ? nextJoins : null;
+    }
+    if ('selectionMode' in payload) {
+      changes.selectionMode = parseSelectionMode(payload.selectionMode);
+    }
 
-    const touchesConfig = 'columns' in payload || 'searchItems' in payload || sourceChanged;
+    const touchesConfig = 'columns' in payload || 'searchItems' in payload || sourceChanged || joinsChanged;
     if (nextSourceType === 'api') {
       if (touchesConfig) {
         if ('columns' in payload) {
@@ -363,7 +448,7 @@ export class ViewService {
       let columnMissing: ((displayName: string) => string | null) | undefined;
       let searchMissing: ((displayName: string) => string | null) | undefined;
       if (nextSourceType === 'join') {
-        const resolution = await this.resolveJoinFields(meta);
+        const resolution = await this.resolveJoinFields(meta, nextJoins);
         fields = resolution.fields;
         columnMissing = joinMissingMessage('列字段', resolution);
         searchMissing = joinMissingMessage('搜索项字段', resolution);
@@ -375,7 +460,7 @@ export class ViewService {
           payload.columns === undefined || payload.columns === null
             ? defaultViewColumns(meta.fields)
             : normalizeViewColumns(payload.columns, fields, columnMissing);
-      } else if (sourceChanged) {
+      } else if (sourceChanged || joinsChanged) {
         changes.columns = normalizeViewColumns(readJsonArray(view.columns), fields, columnMissing);
       }
       if ('searchItems' in payload) {
@@ -383,7 +468,7 @@ export class ViewService {
           payload.searchItems === undefined || payload.searchItems === null
             ? []
             : normalizeViewSearchItems(payload.searchItems, fields, searchMissing);
-      } else if (sourceChanged) {
+      } else if (sourceChanged || joinsChanged) {
         changes.searchItems = normalizeViewSearchItems(readJsonArray(view.searchItems), fields, searchMissing);
       }
     }
@@ -478,8 +563,10 @@ export class ViewService {
   }
 
   /**
-   * 组合多个表单（join）数据查询：主表单 LEFT JOIN 其关联表单（仅关联列/搜索项/筛选引用到的被关联字段），
-   * 被关联字段以 `relationField.targetField` 返回并可用于白名单筛选；主表软删排除、被关联记录软删带出 null。
+   * 组合多个表单（join）数据查询：
+   * - 显式关联（joins 非空）：按配置生成参数化 LEFT JOIN（主表字段 = 被关联表字段），被关联字段按 `alias.field` 返回/筛选；
+   * - 旧视图（joins 为空）：主表单 LEFT JOIN 其关联表单（经关联表单字段自动 JOIN），被关联字段以 `relationField.targetField` 寻址；
+   * 仅带出列/搜索项/筛选引用到的被关联字段（含派生/系统字段），主表软删排除、被关联记录软删带出 null。
    */
   private async queryJoinView(
     view: ViewDef,
@@ -488,11 +575,11 @@ export class ViewService {
   ): Promise<FormRecordPage> {
     const formId = Number(view.formId);
     const meta = await this.loadActiveFormMeta(formId);
-    const resolution = await this.resolveJoinFields(meta);
+    const resolution = await this.resolveJoinFields(meta, readViewJoins(view), new Map(), false);
     const columns = readJsonArray<ViewColumn>(view.columns);
     const searchItems = readJsonArray<ViewSearchItem>(view.searchItems);
 
-    const neededByRelation = new Map<string, Set<string>>();
+    const neededByPrefix = new Map<string, Set<string>>();
     const addFieldRef = (raw: unknown): void => {
       if (typeof raw !== 'string') {
         return;
@@ -501,15 +588,15 @@ export class ViewService {
       if (dot <= 0) {
         return;
       }
-      const relationName = raw.slice(0, dot);
+      const prefix = raw.slice(0, dot);
       const targetName = raw.slice(dot + 1);
-      if (!relationName || !targetName) {
+      if (!prefix || !targetName) {
         return;
       }
-      let names = neededByRelation.get(relationName);
+      let names = neededByPrefix.get(prefix);
       if (!names) {
         names = new Set<string>();
-        neededByRelation.set(relationName, names);
+        neededByPrefix.set(prefix, names);
       }
       names.add(targetName);
     };
@@ -528,15 +615,45 @@ export class ViewService {
     }
 
     const joins: RecordQueryJoin[] = [];
-    for (const [relationName, targetNames] of neededByRelation) {
-      const relation = resolution.relations.get(relationName);
-      if (!relation) {
-        // 关联字段已隐藏或目标表单已删除：不参与 JOIN，对应组合列为 null
+    for (const [prefix, keys] of neededByPrefix) {
+      const group = resolution.groups.find((item) => item.prefix === prefix);
+      if (!group) {
+        // 关联字段已隐藏 / 目标表单已删除 / 显式关联不可用：不参与 JOIN，对应组合列为 null
         continue;
       }
-      const fields = relation.targetForm.fields.filter((field) => targetNames.has(field.name) && !field.hidden);
-      if (fields.length > 0) {
-        joins.push({ relationField: relation.relationField, targetMeta: relation.targetForm, fields });
+      const targetFields: FormField[] = [];
+      const derived: DerivedFieldSpec[] = [];
+      const system: SystemFieldDef[] = [];
+      const derivedSpecs = derivedDisplayFieldSpecs(group.targetMeta.fields);
+      for (const key of keys) {
+        const targetField = group.targetMeta.fields.find((field) => field.name === key);
+        if (targetField) {
+          if (!targetField.hidden && targetField.type !== 'subform') {
+            targetFields.push(targetField);
+          }
+          continue;
+        }
+        const derivedSpec = derivedSpecs.find((spec) => spec.field.name === key);
+        if (derivedSpec) {
+          derived.push(derivedSpec);
+          continue;
+        }
+        const systemDef = VIEW_SYSTEM_FIELDS.find((def) => def.key === key);
+        if (systemDef) {
+          system.push(systemDef);
+        }
+      }
+      if (targetFields.length > 0 || derived.length > 0 || system.length > 0) {
+        joins.push({
+          prefix: group.prefix,
+          label: group.label,
+          targetMeta: group.targetMeta,
+          leftField: group.leftField,
+          rightField: group.rightField,
+          fields: targetFields,
+          derived,
+          system,
+        });
       }
     }
 
@@ -645,17 +762,31 @@ export class ViewService {
   }
 
   /**
-   * 解析主表单的关联表单字段：每个有效关联字段（未隐藏、目标表单存在且未删除）自动带出目标表单未隐藏字段，
-   * 合成寻址名为 `关联字段名.目标字段名`、标签为 `关联字段标签 / 目标字段标签`；并给出缺失字段的具体原因。
+   * 解析组合视图的被关联字段：
+   * - 显式关联（joins 非空）：按配置校验并返回别名分组（`alias.field` 寻址，含系统字段与派生显示字段）；
+   * - 旧视图（joins 为空）：经主表单关联表单字段自动带出目标表单未隐藏字段（`relation.target` 寻址）。
+   * strict=true 时非法配置抛 400（保存校验）；strict=false 时不可用分组跳过（运行时读取/查询）。
    */
   private async resolveJoinFields(
     mainMeta: FormItem,
+    rawJoins: ViewJoin[] = [],
     cache: Map<number, FormItem | null> = new Map(),
+    strict = true,
   ): Promise<JoinResolution> {
+    const mainDerived = derivedDisplayFieldSpecs(mainMeta.fields).map((spec) => spec.field);
+    const mainSystem = systemFormFields();
+    if (rawJoins.length > 0) {
+      return this.resolveExplicitJoins(mainMeta, rawJoins, cache, strict, mainDerived, mainSystem);
+    }
+
     const mainFieldMap = new Map(mainMeta.fields.map((field) => [field.name, field]));
     const relations = new Map<string, JoinRelation>();
+    const groups: ResolvedJoinGroup[] = [];
     const joinedFields: FormField[] = [];
+    const joinedExtended: FormField[] = [];
     const relationIssues = new Map<string, string>();
+    const derivedByRelation = new Map<string, Set<string>>();
+    const systemByRelation = new Map<string, Set<string>>();
 
     for (const field of mainMeta.fields) {
       if (field.type !== 'relation') {
@@ -675,6 +806,13 @@ export class ViewService {
         continue;
       }
       relations.set(field.name, { relationField: field, targetForm });
+      groups.push({
+        prefix: field.name,
+        label: field.label,
+        targetMeta: targetForm,
+        leftField: field.name,
+        rightField: 'id',
+      });
       for (const targetField of targetForm.fields) {
         if (targetField.hidden) {
           continue;
@@ -685,6 +823,27 @@ export class ViewService {
           label: `${field.label} / ${targetField.label}`,
         });
       }
+      // 旧组合视图同样允许被关联表的派生显示字段与系统字段（白名单）
+      const derivedNames = new Set<string>();
+      for (const spec of derivedDisplayFieldSpecs(targetForm.fields)) {
+        derivedNames.add(spec.field.name);
+        joinedExtended.push({
+          ...spec.field,
+          name: `${field.name}.${spec.field.name}`,
+          label: `${field.label} / ${spec.field.label}`,
+        });
+      }
+      derivedByRelation.set(field.name, derivedNames);
+      const systemNames = new Set<string>();
+      systemFormFields().forEach((synthetic, index) => {
+        systemNames.add(synthetic.name);
+        joinedExtended.push({
+          ...synthetic,
+          name: `${field.name}.${synthetic.name}`,
+          label: `${field.label} / ${VIEW_SYSTEM_FIELDS[index].label}`,
+        });
+      });
+      systemByRelation.set(field.name, systemNames);
     }
 
     const explain = (rawName: string): string | null => {
@@ -715,6 +874,9 @@ export class ViewService {
       }
       const targetField = relation.targetForm.fields.find((field) => field.name === targetName);
       if (!targetField) {
+        if (derivedByRelation.get(relationName)?.has(targetName) || systemByRelation.get(relationName)?.has(targetName)) {
+          return null;
+        }
         return `关联表单「${relation.targetForm.name}」中不存在字段「${targetName}」`;
       }
       if (targetField.hidden) {
@@ -723,7 +885,173 @@ export class ViewService {
       return null;
     };
 
-    return { fields: [...mainMeta.fields, ...joinedFields], joinedFields, relations, explain };
+    return {
+      mode: 'legacy',
+      fields: [...mainMeta.fields, ...mainDerived, ...mainSystem, ...joinedFields, ...joinedExtended],
+      joinedFields,
+      groups,
+      relations,
+      explain,
+    };
+  }
+
+  /** 显式关联解析：校验别名/被关联表单/连接字段，返回别名分组与可寻址字段（含派生/系统字段） */
+  private async resolveExplicitJoins(
+    mainMeta: FormItem,
+    joins: ViewJoin[],
+    cache: Map<number, FormItem | null>,
+    strict: boolean,
+    mainDerived: FormField[],
+    mainSystem: FormField[],
+  ): Promise<JoinResolution> {
+    const fields: FormField[] = [...mainMeta.fields, ...mainDerived, ...mainSystem];
+    const joinedFields: FormField[] = [];
+    const groups: ResolvedJoinGroup[] = [];
+    const issues = new Map<string, string>();
+    const fail = (message: string): void => {
+      if (strict) {
+        throw new ApiError(400, message);
+      }
+    };
+    /** 解析连接列（业务字段或系统列；返回物理列名与是否为子表单/隐藏等校验结果） */
+    const resolveJoinColumn = (
+      meta: FormItem,
+      rawName: string,
+    ): { column: string; field?: FormField; system?: SystemFieldDef } | null => {
+      const field = meta.fields.find((item) => item.name === rawName);
+      if (field) {
+        return { column: field.name, field };
+      }
+      const forMeta = systemFormFields();
+      const systemIndex = forMeta.findIndex((item) => item.name === rawName);
+      if (systemIndex >= 0) {
+        return { column: VIEW_SYSTEM_FIELDS[systemIndex].column, system: VIEW_SYSTEM_FIELDS[systemIndex] };
+      }
+      const byColumn = VIEW_SYSTEM_FIELDS.find((def) => def.column === rawName);
+      if (byColumn) {
+        return { column: byColumn.column, system: byColumn };
+      }
+      return null;
+    };
+    for (const join of joins) {
+      const targetMeta = await this.loadFormMetaCached(join.formId, cache);
+      if (!targetMeta) {
+        fail(`关联关系「${join.alias}」的被关联表单不存在`);
+        issues.set(join.alias, '被关联表单不存在或已删除');
+        continue;
+      }
+      const leftResolved = resolveJoinColumn(mainMeta, join.leftField);
+      if (!leftResolved) {
+        fail(`关联关系「${join.alias}」的主表字段「${join.leftField}」不存在`);
+        issues.set(join.alias, `主表字段「${join.leftField}」不存在`);
+        continue;
+      }
+      if (leftResolved.field?.type === 'subform') {
+        fail(`关联关系「${join.alias}」的主表字段「${join.leftField}」不支持子表单`);
+        issues.set(join.alias, `主表字段「${join.leftField}」不支持子表单`);
+        continue;
+      }
+      const rightResolved = resolveJoinColumn(targetMeta, join.rightField);
+      if (!rightResolved) {
+        fail(`关联关系「${join.alias}」的被关联表字段「${join.rightField}」不存在`);
+        issues.set(join.alias, `被关联表字段「${join.rightField}」不存在`);
+        continue;
+      }
+      if (rightResolved.field?.type === 'subform') {
+        fail(`关联关系「${join.alias}」的被关联表字段「${join.rightField}」不支持子表单`);
+        issues.set(join.alias, `被关联表字段「${join.rightField}」不支持子表单`);
+        continue;
+      }
+      if (rightResolved.field?.hidden) {
+        fail(`关联关系「${join.alias}」的被关联表字段「${join.rightField}」已隐藏`);
+        issues.set(join.alias, `被关联表字段「${join.rightField}」已隐藏`);
+        continue;
+      }
+      groups.push({
+        prefix: join.alias,
+        label: join.alias,
+        targetMeta,
+        leftField: leftResolved.column,
+        rightField: rightResolved.column,
+      });
+      for (const targetField of targetMeta.fields) {
+        if (targetField.hidden || targetField.type === 'subform') {
+          continue;
+        }
+        const prefixed: FormField = {
+          ...targetField,
+          name: `${join.alias}.${targetField.name}`,
+          label: `${join.alias} / ${targetField.label}`,
+        };
+        joinedFields.push(prefixed);
+        fields.push(prefixed);
+      }
+      for (const spec of derivedDisplayFieldSpecs(targetMeta.fields)) {
+        const prefixed: FormField = {
+          ...spec.field,
+          name: `${join.alias}.${spec.field.name}`,
+          label: `${join.alias} / ${spec.field.label}`,
+        };
+        joinedFields.push(prefixed);
+        fields.push(prefixed);
+      }
+      systemFormFields().forEach((synthetic, index) => {
+        const prefixed: FormField = {
+          ...synthetic,
+          name: `${join.alias}.${synthetic.name}`,
+          label: `${join.alias} / ${VIEW_SYSTEM_FIELDS[index].label}`,
+        };
+        joinedFields.push(prefixed);
+        fields.push(prefixed);
+      });
+    }
+
+    const explain = (rawName: string): string | null => {
+      const name = rawName.trim();
+      const dot = name.indexOf('.');
+      if (dot <= 0) {
+        return null;
+      }
+      const prefix = name.slice(0, dot);
+      const targetName = name.slice(dot + 1);
+      if (!targetName || targetName.includes('.')) {
+        return '字段格式不合法';
+      }
+      const issue = issues.get(prefix);
+      if (issue) {
+        return issue;
+      }
+      const group = groups.find((item) => item.prefix === prefix);
+      if (!group) {
+        return `关联关系「${prefix}」未配置`;
+      }
+      const targetField = group.targetMeta.fields.find((field) => field.name === targetName);
+      if (targetField) {
+        if (targetField.hidden) {
+          return `被关联表单「${group.targetMeta.name}」的字段「${targetField.label}」已隐藏`;
+        }
+        if (targetField.type === 'subform') {
+          return `被关联表单「${group.targetMeta.name}」的字段「${targetField.label}」不支持子表单`;
+        }
+        return null;
+      }
+      if (
+        derivedDisplayFieldSpecs(group.targetMeta.fields).some((spec) => spec.field.name === targetName) ||
+        VIEW_SYSTEM_FIELDS.some((def) => def.key === targetName)
+      ) {
+        return null;
+      }
+      return `被关联表单「${group.targetMeta.name}」中不存在字段「${targetName}」`;
+    };
+
+    return {
+      mode: 'explicit',
+      fields,
+      joinedFields,
+      groups,
+      relations: new Map(),
+      explain,
+    };
   }
 
   private async loadFormNames(): Promise<Map<number, string>> {
@@ -738,11 +1066,12 @@ export class ViewService {
   ): Promise<ViewItem> {
     const sourceType = viewSourceTypeOf(view);
     const formId = formIdOf(view);
+    const joins = sourceType === 'join' ? readViewJoins(view) : [];
     let joinedFields: FormField[] = [];
     if (sourceType === 'join' && formId !== null) {
       const meta = await this.loadFormMetaCached(formId, formCache);
       if (meta) {
-        joinedFields = (await this.resolveJoinFields(meta, formCache)).joinedFields;
+        joinedFields = (await this.resolveJoinFields(meta, joins, formCache, false)).joinedFields;
       }
     }
     let apiConfig: ViewApiConfig | null = null;
@@ -756,6 +1085,8 @@ export class ViewService {
       formId,
       formName: formId === null ? null : (formNames?.get(formId) ?? formCache.get(formId)?.name ?? null),
       apiConfig,
+      joins,
+      selectionMode: viewSelectionModeOf(view),
       columns: readJsonArray<ViewColumn>(view.columns),
       searchItems: readJsonArray<ViewSearchItem>(view.searchItems),
       joinedFields,

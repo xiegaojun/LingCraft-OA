@@ -14,6 +14,14 @@ import {
 } from '../lib/schema.ts';
 import { formatDate, formatDateTime } from '../lib/time.ts';
 import { deriveRecordTitle } from '../lib/record-title.ts';
+import {
+  businessDisplayKey,
+  derivedDisplayFieldSpecs,
+  systemFormFields,
+  VIEW_SYSTEM_FIELDS,
+  type DerivedFieldSpec,
+  type SystemFieldDef,
+} from '../lib/display-fields.ts';
 import { buildFilterClauses, normalizeRecordFilters } from '../lib/record-query.ts';
 import { FormDef } from '../model/FormDef.ts';
 import { FormService, type FormItem } from './FormService.ts';
@@ -37,18 +45,35 @@ export interface FormRecordPage {
   pageSize: number;
 }
 
-/** 组合查询（视图 join 数据源）的 LEFT JOIN 描述：主表单关联字段 → 被关联表单及其需要带出的字段 */
+/**
+ * 组合查询（视图 join 数据源）的 LEFT JOIN 描述：
+ * - 旧组合视图：经主表单关联表单字段自动 JOIN（prefix=关联字段名，leftField=关联字段，rightField='id'）；
+ * - 显式关联：主表字段 = 被关联表字段任意等值 LEFT JOIN（prefix=别名，leftField/rightField 为连接列）。
+ */
 export interface RecordQueryJoin {
-  relationField: FormField;
+  /** 记录键前缀（旧组合视图=关联字段名；显式关联=别名），带出键为 `<prefix>.<key>` */
+  prefix: string;
+  /** 展示标签前缀（旧组合视图=关联字段标签；显式关联=别名） */
+  label: string;
   targetMeta: FormItem;
+  /** 主表连接列名（物理列） */
+  leftField: string;
+  /** 被关联表连接列名（物理列） */
+  rightField: string;
+  /** 需要带出的被关联表业务字段 */
   fields: FormField[];
+  /** 需要带出的被关联表派生显示字段（`<列名>Name` / `<列名>Names` / `<列名>Title`） */
+  derived?: DerivedFieldSpec[];
+  /** 需要带出的被关联表系统字段 */
+  system?: SystemFieldDef[];
 }
 
 interface JoinedColumnBinding {
-  /** 记录响应中的合成键：`relationField.targetField` */
+  /** 记录响应中的合成键：`<prefix>.<key>` */
   recordKey: string;
   /** SELECT 中带出列的别名（避免与主表列名冲突） */
   alias: string;
+  kind: 'field' | 'system';
   field: FormField;
 }
 
@@ -208,20 +233,17 @@ function convertRowValue(field: FormField, value: unknown): unknown {
   }
 }
 
-/**
- * 业务组件显示名称在记录响应中的附加键：
- * - 用户/部门单值选择（userSelect/deptSelect）与单选弹窗选择器为 `<列名>Name`；
- * - 多选弹窗选择器（userPicker/deptPicker 多选、rolePicker）为 `<列名>Names`（名称数组，与 ID 顺序一致）；
- * - 关联表单为 `<列名>Title`。
- */
-export function businessDisplayKey(field: FormField): string {
-  if (field.type === 'relation') {
-    return `${field.name}Title`;
+function convertSystemValue(type: string, raw: unknown): unknown {
+  if (raw === null || raw === undefined) {
+    return null;
   }
-  if (field.type === 'rolePicker' || ((field.type === 'userPicker' || field.type === 'deptPicker') && field.multiple)) {
-    return `${field.name}Names`;
+  if (type === 'number') {
+    return toNullableNumber(raw);
   }
-  return `${field.name}Name`;
+  if (type === 'datetime') {
+    return formatDateTime(raw);
+  }
+  return String(raw);
 }
 
 /**
@@ -280,25 +302,87 @@ export class FormRecordService {
     for (const field of meta.fields) {
       filterColumns.set(field.name, `m.${quoteIdentifier(field.name)}`);
     }
-    (query.joins ?? []).forEach((join, joinIndex) => {
+    // 主表系统字段与业务组件派生显示字段（列/筛选白名单，筛选走参数化表达式）
+    const mainSystemFields = systemFormFields();
+    mainSystemFields.forEach((field, index) => {
+      addressableFields.push(field);
+      filterColumns.set(field.name, `m.${quoteIdentifier(VIEW_SYSTEM_FIELDS[index].column)}`);
+    });
+    for (const spec of derivedDisplayFieldSpecs(meta.fields)) {
+      addressableFields.push(spec.field);
+      filterColumns.set(spec.field.name, await this.derivedFilterExpression(spec, 'm'));
+    }
+
+    const joinInfos: Array<{
+      join: RecordQueryJoin;
+      tableAlias: string;
+      fields: FormField[];
+      fieldAliases: Map<string, string>;
+    }> = [];
+    for (const [joinIndex, join] of (query.joins ?? []).entries()) {
       const tableAlias = `j${joinIndex}`;
       joinClauses.push(
         `LEFT JOIN ${quoteIdentifier(join.targetMeta.tableName)} ${tableAlias} ` +
-          `ON ${tableAlias}.id = m.${quoteIdentifier(join.relationField.name)} AND ${tableAlias}.is_deleted = 0`,
+          `ON ${tableAlias}.${quoteIdentifier(join.rightField)} = m.${quoteIdentifier(join.leftField)} ` +
+          `AND ${tableAlias}.is_deleted = 0`,
       );
-      join.fields.forEach((targetField, fieldIndex) => {
+      // 派生显示字段依赖来源业务字段列：自动补选来源字段
+      const effectiveFields: FormField[] = [...join.fields];
+      for (const spec of join.derived ?? []) {
+        if (!effectiveFields.some((field) => field.name === spec.sourceField.name)) {
+          effectiveFields.push(spec.sourceField);
+        }
+      }
+      const fieldAliases = new Map<string, string>();
+      effectiveFields.forEach((targetField, fieldIndex) => {
         const columnAlias = `__j${joinIndex}_${fieldIndex}`;
         joinSelects.push(`${tableAlias}.${quoteIdentifier(targetField.name)} AS ${quoteIdentifier(columnAlias)}`);
-        const recordKey = `${join.relationField.name}.${targetField.name}`;
-        addressableFields.push({
-          ...targetField,
-          name: recordKey,
-          label: `${join.relationField.label} / ${targetField.label}`,
-        });
-        filterColumns.set(recordKey, `${tableAlias}.${quoteIdentifier(targetField.name)}`);
-        joinedBindings.push({ recordKey, alias: columnAlias, field: targetField });
+        const recordKey = `${join.prefix}.${targetField.name}`;
+        if (!addressableFields.some((field) => field.name === recordKey)) {
+          addressableFields.push({
+            ...targetField,
+            name: recordKey,
+            label: `${join.label} / ${targetField.label}`,
+          });
+          filterColumns.set(recordKey, `${tableAlias}.${quoteIdentifier(targetField.name)}`);
+        }
+        fieldAliases.set(targetField.name, columnAlias);
+        joinedBindings.push({ recordKey, alias: columnAlias, kind: 'field', field: targetField });
       });
-    });
+      (join.system ?? []).forEach((def, systemIndex) => {
+        const columnAlias = `__j${joinIndex}_s${systemIndex}`;
+        joinSelects.push(`${tableAlias}.${quoteIdentifier(def.column)} AS ${quoteIdentifier(columnAlias)}`);
+        const recordKey = `${join.prefix}.${def.key}`;
+        if (!addressableFields.some((field) => field.name === recordKey)) {
+          const synthetic: FormField = {
+            name: recordKey,
+            label: `${join.label} / ${def.label}`,
+            type: def.type,
+            required: false,
+            defaultValue: null,
+            placeholder: '',
+            options: [],
+            hidden: false,
+          };
+          addressableFields.push(synthetic);
+          filterColumns.set(recordKey, `${tableAlias}.${quoteIdentifier(def.column)}`);
+          joinedBindings.push({ recordKey, alias: columnAlias, kind: 'system', field: synthetic });
+        }
+      });
+      for (const spec of join.derived ?? []) {
+        const recordKey = `${join.prefix}.${spec.field.name}`;
+        if (addressableFields.some((field) => field.name === recordKey)) {
+          continue;
+        }
+        addressableFields.push({
+          ...spec.field,
+          name: recordKey,
+          label: `${join.label} / ${spec.field.label}`,
+        });
+        filterColumns.set(recordKey, await this.derivedFilterExpression(spec, tableAlias));
+      }
+      joinInfos.push({ join, tableAlias, fields: effectiveFields, fieldAliases });
+    }
 
     const filters = normalizeRecordFilters(query.filters, addressableFields, (field) => {
       const column = filterColumns.get(field.name);
@@ -328,9 +412,34 @@ export class FormRecordService {
       rows.forEach((row, index) => {
         const record = list[index];
         for (const binding of joinedBindings) {
-          record[binding.recordKey] = convertRowValue(binding.field, row[binding.alias]);
+          const raw = row[binding.alias];
+          record[binding.recordKey] =
+            binding.kind === 'system'
+              ? convertSystemValue(binding.field.type, raw)
+              : convertRowValue(binding.field, raw);
         }
       });
+    }
+    // 被关联表的派生显示字段：按被关联表业务字段批量解析显示名称后写入 `<prefix>.<派生键>`
+    for (const info of joinInfos) {
+      const derived = info.join.derived ?? [];
+      if (derived.length === 0) {
+        continue;
+      }
+      const syntheticRecords: FormRecordItem[] = rows.map((row) => {
+        const record = this.emptyRecord();
+        for (const field of info.fields) {
+          record[field.name] = convertRowValue(field, row[info.fieldAliases.get(field.name)!]);
+        }
+        return record;
+      });
+      await this.decorateBusinessDisplays(info.fields, syntheticRecords);
+      for (const spec of derived) {
+        const key = `${info.join.prefix}.${spec.field.name}`;
+        rows.forEach((_row, index) => {
+          list[index][key] = syntheticRecords[index][spec.field.name];
+        });
+      }
     }
     return { list, total, page, pageSize };
   }
@@ -553,8 +662,20 @@ export class FormRecordService {
     return record;
   }
 
+  private emptyRecord(): FormRecordItem {
+    return {
+      id: 0,
+      createdBy: null,
+      createdAt: null,
+      updatedBy: null,
+      updatedAt: null,
+      flowStatus: 'none',
+      flowInstanceId: null,
+    };
+  }
+
   /**
-   * 行 → 记录响应：在字段值之外解析业务组件显示名称：
+   * 行 → 记录响应：业务表字段值 + 系统字段，并解析业务组件显示名称：
    * - 用户选择/单选用户弹窗 `<列名>Name`：用户姓名（用户已删除则为 null）；
    * - 部门选择/单选部门弹窗 `<列名>Name`：部门名称（部门已删除则为 null）；
    * - 多选弹窗选择器 `<列名>Names`：名称数组（与 ID 顺序一致，已删除的目标跳过）；
@@ -562,16 +683,22 @@ export class FormRecordService {
    */
   private async rowsToRecords(meta: FormItem, rows: Record<string, unknown>[]): Promise<FormRecordItem[]> {
     const records = rows.map((row) => this.rowToRecord(meta, row));
-    const userFields = meta.fields.filter(
+    await this.decorateBusinessDisplays(meta.fields, records);
+    return records;
+  }
+
+  /** 为记录补充业务组件派生显示字段（主表与被关联表共用） */
+  private async decorateBusinessDisplays(fields: FormField[], records: FormRecordItem[]): Promise<void> {
+    const userFields = fields.filter(
       (field) => field.type === 'userSelect' || (field.type === 'userPicker' && !field.multiple),
     );
-    const deptFields = meta.fields.filter(
+    const deptFields = fields.filter(
       (field) => field.type === 'deptSelect' || (field.type === 'deptPicker' && !field.multiple),
     );
-    const multiUserFields = meta.fields.filter((field) => field.type === 'userPicker' && field.multiple === true);
-    const multiDeptFields = meta.fields.filter((field) => field.type === 'deptPicker' && field.multiple === true);
-    const roleFields = meta.fields.filter((field) => field.type === 'rolePicker');
-    const relationFields = meta.fields.filter((field) => field.type === 'relation');
+    const multiUserFields = fields.filter((field) => field.type === 'userPicker' && field.multiple === true);
+    const multiDeptFields = fields.filter((field) => field.type === 'deptPicker' && field.multiple === true);
+    const roleFields = fields.filter((field) => field.type === 'rolePicker');
+    const relationFields = fields.filter((field) => field.type === 'relation');
     const hasAny =
       userFields.length > 0 ||
       deptFields.length > 0 ||
@@ -580,7 +707,7 @@ export class FormRecordService {
       roleFields.length > 0 ||
       relationFields.length > 0;
     if (records.length === 0 || !hasAny) {
-      return records;
+      return;
     }
 
     const userIds = this.collectIds(records, [...userFields, ...multiUserFields]);
@@ -602,8 +729,8 @@ export class FormRecordService {
         record[businessDisplayKey(field)] = typeof id === 'number' ? (deptNames.get(id) ?? null) : null;
       }
     }
-    const assignNames = (fields: FormField[], names: Map<number, string>): void => {
-      for (const field of fields) {
+    const assignNames = (nameFields: FormField[], names: Map<number, string>): void => {
+      for (const field of nameFields) {
         for (const record of records) {
           const ids = Array.isArray(record[field.name]) ? (record[field.name] as number[]) : [];
           record[businessDisplayKey(field)] = ids
@@ -622,7 +749,71 @@ export class FormRecordService {
         record[businessDisplayKey(field)] = typeof id === 'number' ? (titles.get(id) ?? null) : null;
       }
     }
-    return records;
+  }
+
+  /**
+   * 派生显示字段的筛选 SQL 表达式（参数化占位符由 buildFilterClauses 追加，表达式本身只含已校验元数据标识符）：
+   * - `<列名>Name`（用户/部门）：相关子查询取 sys_user / sys_dept 名称；
+   * - `<列名>Names`（多选弹窗选择器）：相关子查询按 ID 顺序聚合名称（GROUP_CONCAT）；
+   * - `<列名>Title`（关联表单）：相关子查询按标题推导规则（文本优先，随后数值/日期/流水号，回退 记录 #id）。
+   */
+  private async derivedFilterExpression(spec: DerivedFieldSpec, tableAlias: string): Promise<string> {
+    const source = spec.sourceField;
+    const column = `${tableAlias}.${quoteIdentifier(source.name)}`;
+    if (source.type === 'userSelect' || (source.type === 'userPicker' && source.multiple !== true)) {
+      return `(SELECT \`u\`.\`name\` FROM \`sys_user\` \`u\` WHERE \`u\`.\`id\` = ${column})`;
+    }
+    if (source.type === 'deptSelect' || (source.type === 'deptPicker' && source.multiple !== true)) {
+      return `(SELECT \`d\`.\`name\` FROM \`sys_dept\` \`d\` WHERE \`d\`.\`id\` = ${column})`;
+    }
+    if (source.type === 'userPicker' || source.type === 'deptPicker' || source.type === 'rolePicker') {
+      const table = source.type === 'rolePicker' ? 'sys_role' : source.type === 'userPicker' ? 'sys_user' : 'sys_dept';
+      return (
+        `(SELECT GROUP_CONCAT(\`t\`.\`name\` ORDER BY \`t\`.\`id\` SEPARATOR '、') ` +
+        `FROM \`${table}\` \`t\` WHERE JSON_CONTAINS(${column}, JSON_ARRAY(\`t\`.\`id\`)))`
+      );
+    }
+    if (source.type === 'relation') {
+      return this.relationTitleFilterExpression(source, column);
+    }
+    return column;
+  }
+
+  /** 关联表单派生标题（`<列名>Title`）的筛选 SQL 表达式（按标题推导规则近似：文本 → 数值/日期/流水号 → 记录 #id） */
+  private async relationTitleFilterExpression(source: FormField, column: string): Promise<string> {
+    if (!source.targetFormId) {
+      return 'NULL';
+    }
+    const targetDef = await this.FormDef.findOne({ id: source.targetFormId });
+    if (!targetDef || targetDef.isDeleted) {
+      return 'NULL';
+    }
+    const targetMeta = this.formService.toFormItem(targetDef);
+    const t = 'tt';
+    const parts: string[] = [];
+    for (const field of targetMeta.fields) {
+      if (field.type === 'input' || field.type === 'textarea') {
+        parts.push(`NULLIF(TRIM(${t}.${quoteIdentifier(field.name)}), '')`);
+      }
+    }
+    for (const field of targetMeta.fields) {
+      const col = `${t}.${quoteIdentifier(field.name)}`;
+      if (field.type === 'number' || field.type === 'rate' || field.type === 'slider') {
+        parts.push(`CAST(CAST(${col} AS DOUBLE) AS CHAR)`);
+      } else if (field.type === 'date') {
+        parts.push(`DATE_FORMAT(${col}, '%Y-%m-%d')`);
+      } else if (field.type === 'datetime') {
+        parts.push(`DATE_FORMAT(${col}, '%Y-%m-%d %H:%i:%s')`);
+      } else if (field.type === 'serial') {
+        parts.push(`NULLIF(TRIM(${col}), '')`);
+      }
+    }
+    const fallback = `CONCAT('记录 #', ${t}.\`id\`)`;
+    const titleExpr = parts.length > 0 ? `COALESCE(${parts.join(', ')}, ${fallback})` : fallback;
+    return (
+      `(SELECT ${titleExpr} FROM ${quoteIdentifier(targetMeta.tableName)} ${t} ` +
+      `WHERE ${t}.\`id\` = ${column} AND ${t}.\`is_deleted\` = 0)`
+    );
   }
 
   private collectIds(records: FormRecordItem[], fields: FormField[]): Set<number> {
