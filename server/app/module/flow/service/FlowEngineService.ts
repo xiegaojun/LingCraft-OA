@@ -1,5 +1,6 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { paginate, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery } from '../../../lib/raw_query.ts';
 import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
@@ -110,6 +111,16 @@ export interface FlowCcItem {
   createdAt: string | null;
 }
 
+/** 工作台「草稿」条目：当前用户创建、所属表单绑定流程且 flow_status = none 的业务记录 */
+export interface FlowDraftItem {
+  recordId: number;
+  formId: number;
+  formName: string;
+  recordTitle: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
 /** 流程详情中的审批历史条目（驳回记录 targetNode*、转交记录 targetUser*） */
 export interface FlowHistoryItem {
   id: number;
@@ -200,6 +211,19 @@ export interface FlowDetail {
 
 const MAX_COMMENT_LENGTH = 500;
 const MAX_RECORD_TITLE_LENGTH = 255;
+
+/** 页签内搜索关键字规范化：去除首尾空白并转小写（空串表示不过滤） */
+function normalizeKeyword(raw: string | undefined): string {
+  return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+}
+
+/** 关键字匹配：任一文本字段（标题 / 流程名称 / 节点名称等；空值忽略）忽略大小写包含关键字 */
+function matchesKeyword(keyword: string, values: Array<string | null | undefined>): boolean {
+  if (!keyword) {
+    return true;
+  }
+  return values.some((value) => typeof value === 'string' && value.toLowerCase().includes(keyword));
+}
 
 /** 默认标准按钮（按钮目录缺失对应内置按钮时的兜底快照） */
 const DEFAULT_APPROVE_BUTTON = { code: 'action:approve', label: '同意', icon: 'CircleCheck' };
@@ -1048,8 +1072,12 @@ export class FlowEngineService {
     return this.rejectTargetsForNode(definition, current.id);
   }
 
-  /** 我的待办：当前用户待处理的审批任务（按任务 id 升序） */
-  async listTodo(user: SysUser): Promise<{ list: FlowTodoItem[] }> {
+  /**
+   * 我的待办：当前用户待处理的审批任务（按任务 id 升序）。
+   * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤。
+   */
+  async listTodo(user: SysUser, rawKeyword?: string): Promise<{ list: FlowTodoItem[] }> {
+    const keyword = normalizeKeyword(rawKeyword);
     const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) }))
       .filter((task) => task.status === 'pending')
       .sort((a, b) => Number(a.id) - Number(b.id));
@@ -1058,6 +1086,9 @@ export class FlowEngineService {
     for (const task of tasks) {
       const instance = await this.FlowInstance.findOne({ id: Number(task.instanceId) });
       if (!instance || instance.status !== 'running' || instance.currentNodeId !== task.nodeId) {
+        continue;
+      }
+      if (!matchesKeyword(keyword, [instance.recordTitle, instance.flowName, task.nodeName])) {
         continue;
       }
       list.push({
@@ -1079,8 +1110,12 @@ export class FlowEngineService {
     return { list };
   }
 
-  /** 我的已办：当前用户已处理的审批任务（同意 / 驳回 / 转交；被或签取消与待办任务不属于已办，按任务 id 倒序） */
-  async listDone(user: SysUser): Promise<{ list: FlowDoneItem[] }> {
+  /**
+   * 我的已办：当前用户已处理的审批任务（同意 / 驳回 / 转交；被或签取消与待办任务不属于已办，按任务 id 倒序）。
+   * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤。
+   */
+  async listDone(user: SysUser, rawKeyword?: string): Promise<{ list: FlowDoneItem[] }> {
+    const keyword = normalizeKeyword(rawKeyword);
     const doneStatuses: string[] = ['approved', 'rejected', 'transferred'];
     const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) }))
       .filter((task) => doneStatuses.includes(task.status))
@@ -1089,6 +1124,9 @@ export class FlowEngineService {
     for (const task of tasks) {
       const instance = await this.FlowInstance.findOne({ id: Number(task.instanceId) });
       if (!instance) {
+        continue;
+      }
+      if (!matchesKeyword(keyword, [instance.recordTitle, instance.flowName, task.nodeName])) {
         continue;
       }
       const action = task.status === 'approved' ? 'approve' : task.status === 'rejected' ? 'reject' : 'transfer';
@@ -1112,21 +1150,33 @@ export class FlowEngineService {
     return { list };
   }
 
-  /** 我发起的：当前用户发起过的全部流程实例（按实例 id 倒序） */
-  async listStarted(user: SysUser): Promise<{ list: FlowInstanceItem[] }> {
+  /**
+   * 我发起的：当前用户发起过的全部流程实例（按实例 id 倒序）。
+   * keyword 可选：按记录标题 / 流程名称 / 当前节点名称忽略大小写过滤。
+   */
+  async listStarted(user: SysUser, rawKeyword?: string): Promise<{ list: FlowInstanceItem[] }> {
+    const keyword = normalizeKeyword(rawKeyword);
     const instances = (await this.FlowInstance.find({ initiatorId: Number(user.id) })).sort(
       (a, b) => Number(b.id) - Number(a.id),
     );
     const userNames = await this.loadUserNames();
     const list: FlowInstanceItem[] = [];
     for (const instance of instances) {
-      list.push(this.instanceToItem(instance, userNames));
+      const item = this.instanceToItem(instance, userNames);
+      if (!matchesKeyword(keyword, [item.recordTitle, item.flowName, item.currentNodeName])) {
+        continue;
+      }
+      list.push(item);
     }
     return { list };
   }
 
-  /** 抄送我的：抄送给当前用户的抄送记录（按记录 id 倒序） */
-  async listCc(user: SysUser): Promise<{ list: FlowCcItem[] }> {
+  /**
+   * 抄送我的：抄送给当前用户的抄送记录（按记录 id 倒序）。
+   * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤。
+   */
+  async listCc(user: SysUser, rawKeyword?: string): Promise<{ list: FlowCcItem[] }> {
+    const keyword = normalizeKeyword(rawKeyword);
     const ccRecords = (await this.FlowCcRecord.find({ recipientId: Number(user.id) })).sort(
       (a, b) => Number(b.id) - Number(a.id),
     );
@@ -1135,6 +1185,9 @@ export class FlowEngineService {
     for (const ccRecord of ccRecords) {
       const instance = await this.FlowInstance.findOne({ id: Number(ccRecord.instanceId) });
       if (!instance) {
+        continue;
+      }
+      if (!matchesKeyword(keyword, [instance.recordTitle, instance.flowName, ccRecord.nodeName])) {
         continue;
       }
       list.push({
@@ -1155,6 +1208,107 @@ export class FlowEngineService {
       });
     }
     return { list };
+  }
+
+  /**
+   * 工作台「草稿」：当前用户创建、所属表单（未软删）已绑定至少一个未软删流程、且 flow_status = none 的业务记录。
+   * - 仅本人创建（created_by = 当前用户）；未绑定流程的表单记录不列出；
+   * - 标题按记录标题推导规则（deriveRecordTitle，与流程实例 recordTitle 一致）；
+   * - keyword 可选：按记录标题 / 表单名忽略大小写过滤；
+   * - 跨表单合并后按创建时间倒序（同时间按记录 id 倒序），按统一分页形状返回。
+   */
+  async listDrafts(user: SysUser, query: ListQuery): Promise<ListPage<FlowDraftItem>> {
+    const keyword = normalizeKeyword(query.keyword);
+    const boundFlows = (await this.FlowDef.find()).filter(
+      (flow) => !flow.isDeleted && flow.formId !== null && flow.formId !== undefined,
+    );
+    const formIds = [
+      ...new Set(boundFlows.map((flow) => Number(flow.formId)).filter((id) => Number.isInteger(id) && id > 0)),
+    ].sort((a, b) => a - b);
+    interface DraftEntry {
+      item: FlowDraftItem;
+      createdTs: number;
+    }
+    const entries: DraftEntry[] = [];
+    for (const formId of formIds) {
+      const form = await this.FormDef.findOne({ id: formId });
+      if (!form || form.isDeleted) {
+        continue;
+      }
+      const meta = this.formService.toFormItem(form);
+      const table = quoteIdentifier(meta.tableName);
+      const result = await rawQuery(
+        this.FormDef,
+        `SELECT * FROM ${table} WHERE is_deleted = 0 AND (flow_status IS NULL OR flow_status = 'none') ` +
+          'AND created_by = ? ORDER BY created_at DESC, id DESC',
+        [Number(user.id)],
+      );
+      const rows = Array.isArray(result.rows) ? result.rows : [];
+      for (const row of rows) {
+        const recordId = Number(row.id);
+        const recordTitle = deriveRecordTitle(meta.fields, row, recordId).slice(0, MAX_RECORD_TITLE_LENGTH);
+        if (!matchesKeyword(keyword, [recordTitle, form.name])) {
+          continue;
+        }
+        const createdTs = row.created_at instanceof Date ? row.created_at.getTime() : Date.parse(String(row.created_at));
+        entries.push({
+          item: {
+            recordId,
+            formId: Number(meta.id),
+            formName: form.name,
+            recordTitle,
+            createdAt: formatDateTime(row.created_at),
+            updatedAt: formatDateTime(row.updated_at),
+          },
+          createdTs: Number.isFinite(createdTs) ? createdTs : 0,
+        });
+      }
+    }
+    entries.sort((a, b) => b.createdTs - a.createdTs || b.item.recordId - a.item.recordId);
+    return paginate(
+      entries.map((entry) => entry.item),
+      query,
+    );
+  }
+
+  /**
+   * 删除本人草稿：仅记录创建人本人、且记录仍为草稿（flow_status = none，未提交审批）时可软删。
+   * 记录不存在/所属表单已删 404；非草稿（审批中/已通过等）400；非本人创建 403。
+   */
+  async deleteDraft(rawFormId: unknown, rawRecordId: unknown, user: SysUser): Promise<void> {
+    const formId = Number(rawFormId);
+    const recordId = Number(rawRecordId);
+    if (!Number.isInteger(formId) || formId <= 0) {
+      throw new ApiError(400, '表单 ID 不正确');
+    }
+    if (!Number.isInteger(recordId) || recordId <= 0) {
+      throw new ApiError(400, '记录 ID 不正确');
+    }
+    const form = await this.FormDef.findOne({ id: formId });
+    if (!form || form.isDeleted) {
+      throw new ApiError(404, '草稿不存在');
+    }
+    const meta = this.formService.toFormItem(form);
+    const table = quoteIdentifier(meta.tableName);
+    const result = await rawQuery(this.FormDef, `SELECT * FROM ${table} WHERE id = ? AND is_deleted = 0 LIMIT 1`, [
+      recordId,
+    ]);
+    const row = (Array.isArray(result.rows) ? result.rows : [])[0];
+    if (!row) {
+      throw new ApiError(404, '草稿不存在');
+    }
+    const flowStatus = row.flow_status === null || row.flow_status === undefined ? 'none' : String(row.flow_status);
+    if (flowStatus !== 'none') {
+      throw new ApiError(400, '仅草稿可删除');
+    }
+    if (Number(row.created_by) !== Number(user.id)) {
+      throw new ApiError(403, '只能删除本人的草稿');
+    }
+    await rawQuery(
+      this.FormDef,
+      `UPDATE ${table} SET is_deleted = 1, updated_by = ?, updated_at = NOW() WHERE id = ? AND is_deleted = 0`,
+      [Number(user.id), recordId],
+    );
   }
 
   /** 流程详情：业务记录只读 + 审批历史 + 进度；仅发起人、任务处理人（含已处理）、抄送人与超管可查看 */
