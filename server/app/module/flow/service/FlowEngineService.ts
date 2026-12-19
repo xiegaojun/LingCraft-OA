@@ -1250,7 +1250,8 @@ export class FlowEngineService {
         if (!matchesKeyword(keyword, [recordTitle, form.name])) {
           continue;
         }
-        const createdTs = row.created_at instanceof Date ? row.created_at.getTime() : Date.parse(String(row.created_at));
+        const createdTs =
+          row.created_at instanceof Date ? row.created_at.getTime() : Date.parse(String(row.created_at));
         entries.push({
           item: {
             recordId,

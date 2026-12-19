@@ -32,7 +32,7 @@ import SettingsView from '@/views/settings/SettingsView.vue';
  * - 视图设计（view-design）→ 视图设计列表与设计器
  * - 流程设计（flow-design）→ 流程设计列表与 LogicFlow 设计器
  * - 看板设计（dashboard-design）→ 看板设计列表与网格设计器
- * - 流程中心（flow-center）→ 我的待办 / 我的已办 / 我发起的 / 抄送我的
+ * - 工作台（flow-center）→ 我的待办 / 我的已办 / 我发起的 / 抄送我的 / 草稿（页签内搜索、草稿打开编辑）
  * - 文件管理（file-manage）→ 文件夹树、文件上传/浏览/下载/复制访问地址/重命名/移动/删除
  * - 设置（settings）→ 个人偏好（主题、桌面偏好、待办浮窗开关、快捷入口）
  * - 外链（external）→ 窗口内 iframe，失败回退新标签页
@@ -62,7 +62,7 @@ defineProps<{
   <ViewManageView v-else-if="menu.code === 'view-design'" :menu="menu" />
   <DashboardManageView v-else-if="menu.code === 'dashboard-design'" :menu="menu" />
   <FlowManageView v-else-if="menu.code === 'flow-design'" :menu="menu" />
-  <FlowCenterView v-else-if="menu.code === 'flow-center'" :menu="menu" />
+  <FlowCenterView v-else-if="menu.code === 'flow-center'" :menu="menu" :window-menu-id="windowMenuId" />
   <FileManageView v-else-if="menu.code === 'file-manage'" :menu="menu" />
   <SettingsView v-else-if="menu.code === 'settings'" :menu="menu" />
   <FormRuntimeView
@@ -70,6 +70,7 @@ defineProps<{
     :menu="menu"
     :record-id="params?.recordId"
     :permission-menu-id="params?.permissionMenuId"
+    :submit-menu-id="params?.submitMenuId"
     :window-menu-id="windowMenuId"
     :tab-id="tabId"
   />

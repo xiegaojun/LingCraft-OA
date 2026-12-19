@@ -84,7 +84,7 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
   test('草稿列表：仅本人创建、所属表单绑定流程且 flow_status=none 的记录；标题按记录标题规则推导，按创建时间倒序', async () => {
     const form = await fx.createForm('请假单');
     const unboundForm = await fx.createForm('未绑定表单');
-    const approver = await fx.createUser('approver1');
+    const approver = await fx.createUserWithAccess('approver1', { menuCodes: ['flow-center'] });
     await fx.createFlow({
       name: '请假审批',
       formId: form.id,
@@ -105,13 +105,25 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
     const noCenter = await fx.createUserWithAccess('nocenter', { menuIds: [formMenu.id] });
 
     // 全部不填必填字段也能保存草稿（草稿跳过必填校验）
-    const draft1 = await fx.createDraft(form.id, { reason: '采购草稿' }, { token: applicant.token, menuId: formMenu.id });
+    const draft1 = await fx.createDraft(
+      form.id,
+      { reason: '采购草稿' },
+      { token: applicant.token, menuId: formMenu.id },
+    );
     expect(draft1.flowStatus).toBe('none');
     const draft2 = await fx.createDraft(form.id, {}, { token: applicant.token, menuId: formMenu.id });
     // 普通保存但未提交的记录（flow_status 仍为 none）同样属于草稿
-    const saved = await fx.createRecord(form.id, { reason: '已填未提交', days: 2 }, { token: applicant.token, menuId: formMenu.id });
+    const saved = await fx.createRecord(
+      form.id,
+      { reason: '已填未提交', days: 2 },
+      { token: applicant.token, menuId: formMenu.id },
+    );
     // 他人草稿、未绑定流程表单的记录都不应出现在申请人的草稿页签
-    const otherDraft = await fx.createDraft(form.id, { reason: '他人草稿' }, { token: other.token, menuId: formMenu.id });
+    const otherDraft = await fx.createDraft(
+      form.id,
+      { reason: '他人草稿' },
+      { token: other.token, menuId: formMenu.id },
+    );
     const unboundDraft = await fx.createDraft(unboundForm.id, { reason: '未绑定草稿' });
 
     const page = await draftPage('', applicant.token);
@@ -130,7 +142,7 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
       expect(typeof item.updatedAt).toBe('string');
     }
     expect(page.list.map((item) => item.recordId)).not.toContain(otherDraft.id);
-    expect(page.list.map(draftKey)).not.toContain(draftKey(unboundDraft));
+    expect(page.list.map(draftKey)).not.toContain(draftKey({ formId: unboundForm.id, recordId: unboundDraft.id }));
 
     // 仅本人创建：他人只看到自己的草稿；admin 在未绑定流程表单中的草稿不显示
     const otherPage = await draftPage('', other.token);
@@ -156,8 +168,16 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
     const approver = await fx.createUser('approver1');
     const purchaseForm = await fx.createForm('采购单');
     const leaveForm = await fx.createForm('请假单');
-    await fx.createFlow({ name: '采购审批', formId: purchaseForm.id, definition: singleApprovalDefinition([approver.id]) });
-    await fx.createFlow({ name: '请假审批', formId: leaveForm.id, definition: singleApprovalDefinition([approver.id]) });
+    await fx.createFlow({
+      name: '采购审批',
+      formId: purchaseForm.id,
+      definition: singleApprovalDefinition([approver.id]),
+    });
+    await fx.createFlow({
+      name: '请假审批',
+      formId: leaveForm.id,
+      definition: singleApprovalDefinition([approver.id]),
+    });
 
     const p1 = await fx.createDraft(purchaseForm.id, { reason: '电脑采购' });
     const p2 = await fx.createDraft(purchaseForm.id, { reason: 'MacBook' });
@@ -227,7 +247,11 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
     });
     const noCenter = await fx.createUserWithAccess('nocenter', { menuIds: [formMenu.id] });
 
-    const draft = await fx.createDraft(form.id, { reason: '待删除草稿' }, { token: applicant.token, menuId: formMenu.id });
+    const draft = await fx.createDraft(
+      form.id,
+      { reason: '待删除草稿' },
+      { token: applicant.token, menuId: formMenu.id },
+    );
 
     // 无流程中心权限 403；非本人（其他用户与超管）403
     expect((await fx.deleteDraft(form.id, draft.id, noCenter.token)).status).toBe(403);
@@ -247,7 +271,11 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
     expect((await fx.deleteDraft(form.id, draft.id, applicant.token)).status).toBe(404);
 
     // 已提交审批（flow_status=pending）的记录不可按草稿删除
-    const record = await fx.createRecord(form.id, { reason: '审批中记录', days: 1 }, { token: applicant.token, menuId: formMenu.id });
+    const record = await fx.createRecord(
+      form.id,
+      { reason: '审批中记录', days: 1 },
+      { token: applicant.token, menuId: formMenu.id },
+    );
     const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
     expect(submitted.status).toBe(200);
     const pendingDelete = await fx.deleteDraft(form.id, record.id, applicant.token);
@@ -292,7 +320,8 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
       return res.body.data.list as any[];
     }
     const idsOf = (items: any[]): number[] => items.map((item) => item.recordId).sort((a, b) => a - b);
-    const expected = (...records: Array<{ id: number }>): number[] => records.map((item) => item.id).sort((a, b) => a - b);
+    const expected = (...records: Array<{ id: number }>): number[] =>
+      records.map((item) => item.id).sort((a, b) => a - b);
 
     // 我的待办：标题 / 流程名称 / 节点名称 / 忽略大小写 / 无匹配 / 未传关键字
     expect(idsOf(await list('/todo', '年假', approver.token))).toEqual(expected(leaveRecord));
@@ -347,7 +376,11 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
       buttonIds: [submitButton.id],
     });
 
-    const draft = await fx.createDraft(form.id, { reason: '差旅草稿', days: 2 }, { token: applicant.token, menuId: formMenu.id });
+    const draft = await fx.createDraft(
+      form.id,
+      { reason: '差旅草稿', days: 2 },
+      { token: applicant.token, menuId: formMenu.id },
+    );
     expect((await draftPage('', applicant.token)).list.map((item) => item.recordId)).toEqual([draft.id]);
     expect((await fx.flowCenterGet('/started', applicant.token)).body.data.list).toEqual([]);
 

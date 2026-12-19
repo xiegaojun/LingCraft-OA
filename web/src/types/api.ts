@@ -837,6 +837,16 @@ export interface FlowCcItem {
   createdAt: string | null;
 }
 
+/** 工作台「草稿」页签条目：当前用户创建、所属表单绑定流程且 flow_status=none 的业务记录 */
+export interface FlowDraftItem {
+  recordId: number;
+  formId: number;
+  formName: string;
+  recordTitle: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
 /** 审批历史条目（驳回记录 targetNode*，转交记录 targetUser*） */
 export interface FlowHistoryItem {
   id: number;

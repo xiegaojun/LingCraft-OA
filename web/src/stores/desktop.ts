@@ -15,6 +15,8 @@ export interface WindowParams {
   recordId?: number | null;
   /** 按钮权限校验使用的菜单 id（打开视图运行时窗口的视图菜单 id）：表单运行时写操作时作为 X-Menu-Id 请求头 */
   permissionMenuId?: number | null;
+  /** 提交审批使用的表单菜单 id（工作台草稿子标签携带：提交审批 X-Menu-Id 与 submit 按钮权限校验用） */
+  submitMenuId?: number | null;
 }
 
 /** 标签页类型：root 为窗口主页（不可关闭），其余为窗口内跳转创建的子标签 */

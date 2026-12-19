@@ -59,6 +59,8 @@ const props = defineProps<{
   recordId?: number | null;
   /** 发起操作的视图菜单 id（按钮权限校验用 X-Menu-Id）；为空时写记录不携带该请求头 */
   permissionMenuId?: number | null;
+  /** 提交审批使用的表单菜单 id（工作台草稿子标签携带）：提交审批 X-Menu-Id 与 submit 按钮权限校验用 */
+  submitMenuId?: number | null;
   /** 所属窗口的菜单 id（标签上下文内事件按窗口隔离；缺省用当前菜单 id） */
   windowMenuId?: number;
   /** 承载本页面的标签页 id（根标签不可关闭；缺省视为根标签） */
@@ -129,8 +131,17 @@ const draftEnabled = computed(() => form.value?.draftEnabled === true);
 /** 合并保存与提交：隐藏单独「保存」按钮，提交按钮一步保存并发起审批 */
 const mergeSaveSubmit = computed(() => form.value?.mergeSaveSubmit === true);
 
-/** 提交审批时携带的菜单 id（表单菜单运行时为菜单 id；非真实菜单窗口时不带） */
-const submitMenuId = computed<number | undefined>(() => (props.menu.id > 0 ? props.menu.id : undefined));
+/**
+ * 提交审批时携带的菜单 id：显式标签参数 submitMenuId（工作台草稿子标签）优先；表单菜单运行时为菜单 id；
+ * 非真实菜单窗口（如视图打开的表单子标签）不带。
+ */
+const effectiveSubmitMenuId = computed<number | undefined>(() => {
+  const explicit = props.submitMenuId;
+  if (typeof explicit === 'number' && Number.isInteger(explicit) && explicit > 0) {
+    return explicit;
+  }
+  return props.menu.id > 0 ? props.menu.id : undefined;
+});
 
 /** 写记录（新增/更新）请求头 X-Menu-Id：视图打开的表单子标签用视图菜单 id，否则用当前表单菜单 id */
 const actionMenuId = computed<number | null>(() => {
@@ -142,10 +153,16 @@ const actionMenuId = computed<number | null>(() => {
 });
 
 /**
- * 「提交审批」按钮显隐：按当前窗口菜单 id 计算按钮权限码 menu:<menuId>:submit（auth store 中 admin 始终为真）；
- * 无该按钮权限时不显示提交审批按钮（表单菜单默认生成 submit 按钮；视图打开的表单子标签无表单菜单提交上下文，非 admin 不显示）。
+ * 「提交审批」按钮显隐：按有效提交菜单 id 计算按钮权限码 menu:<menuId>:submit（auth store 中 admin 始终为真）；
+ * 无 submit 菜单上下文时仅超管可提交（后端 admin 绕过 X-Menu-Id 校验）；无该按钮权限时不显示提交审批按钮。
  */
-const canSubmitApproval = computed<boolean>(() => auth.hasButton(`menu:${props.menu.id}:submit`));
+const canSubmitApproval = computed<boolean>(() => {
+  const menuId = effectiveSubmitMenuId.value;
+  if (menuId === undefined) {
+    return auth.user?.isSuperAdmin === true;
+  }
+  return auth.hasButton(`menu:${menuId}:submit`);
+});
 
 /** 所属窗口菜单 id 与标签页 id：用于标签上下文内关闭自身并通知同窗口父列表刷新 */
 const tabContext = computed(() => ({
@@ -762,7 +779,7 @@ async function handleSubmitApproval(): Promise<void> {
   try {
     const instance = await submitApproval(formId.value, activeRecordId.value, {
       flowId,
-      menuId: submitMenuId.value ?? null,
+      menuId: effectiveSubmitMenuId.value ?? null,
       approverSelections: initiatorSelectNodes.value.length > 0 ? approverSelectionsPayload : undefined,
     });
     activeFlowStatus.value = 'pending';

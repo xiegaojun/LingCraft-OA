@@ -94,7 +94,9 @@ export class FlowCenterController {
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<FlowDraftItem>>> {
     await this.assertFlowCenter(ctx);
-    return success(await this.flowEngineService.listDrafts(ctx.currentUser!, parseListQuery({ page, pageSize, keyword })));
+    return success(
+      await this.flowEngineService.listDrafts(ctx.currentUser!, parseListQuery({ page, pageSize, keyword })),
+    );
   }
 
   /** 删除本人草稿（软删；仅创建人本人且 flow_status = none 时可删） */

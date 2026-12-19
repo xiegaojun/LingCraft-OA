@@ -529,6 +529,10 @@ export interface ApprovalFlowFixtureOptions {
   nodeName?: string;
   /** 审批节点审批人 id 列表 */
   approverIds: number[];
+  /** 表单字段（默认单个必填标题字段 title） */
+  fields?: unknown[];
+  /** 是否启用草稿（表单设置「启用草稿」，默认 false） */
+  draftEnabled?: boolean;
 }
 
 export interface ApprovalFlowFixture {
@@ -547,7 +551,8 @@ export async function createApprovalFlowFixture(
   const form = (await apiPost(request, token, '/api/forms', {
     name: options.formName,
     tableName: options.tableName,
-    fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    fields: options.fields ?? [{ name: 'title', label: '标题', type: 'input', required: true }],
+    ...(options.draftEnabled !== undefined ? { draftEnabled: options.draftEnabled } : {}),
   })) as { id: number };
   const nodeName = options.nodeName ?? '审批';
   const flow = (await apiPost(request, token, '/api/flows', {
