@@ -3,7 +3,8 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { deleteRecord, fetchForm } from '@/api/forms';
 import { ApiError } from '@/api/http';
-import { fetchView, fetchViewData } from '@/api/views';
+import { fetchView, fetchViewData, fetchViewRuntimeButtons } from '@/api/views';
+import MenuIcon from '@/components/MenuIcon.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useDesktopStore, type TabSavedDetail } from '@/stores/desktop';
 import type {
@@ -14,10 +15,13 @@ import type {
   ViewColumn,
   ViewFilter,
   ViewItem,
+  ViewRuntimeButtonItem,
   ViewSearchItem,
 } from '@/types/api';
+import { executeUserScript } from '@/utils/script-runner';
 import { formatViewCell } from './view-format';
 import { OPERATOR_LABELS, isListOperator, isValuelessOperator } from './view-rules';
+import { buildViewScriptApi, buildViewScriptCtx } from './view-script-api';
 
 /**
  * 视图运行时窗口（视图类菜单）：顶部搜索表单（按视图 searchItems 配置渲染）+ 表格（按列配置格式化）
@@ -46,6 +50,10 @@ const page = ref(1);
 const pageSize = ref(20);
 const searchValues = reactive<Record<string, any>>({});
 const appliedFilters = ref<ViewFilter[]>([]);
+/** 视图自定义按钮（绑定到视图或其视图菜单的可见自定义按钮，后端已按当前用户按钮权限过滤） */
+const runtimeButtons = ref<ViewRuntimeButtonItem[]>([]);
+/** 表格当前勾选行（视图 api.getSelectedRows 数据源） */
+const selectedRows = ref<FormRecordItem[]>([]);
 
 const viewId = computed(() => {
   const parsed = Number(props.menu.target);
@@ -216,6 +224,7 @@ async function loadData(): Promise<void> {
     total.value = result.total;
     page.value = result.page;
     pageSize.value = result.pageSize;
+    selectedRows.value = [];
   } catch (error) {
     dataError.value = error instanceof ApiError ? error.message : '数据加载失败，请稍后重试';
     records.value = [];
@@ -240,6 +249,11 @@ async function load(): Promise<void> {
     pageSize.value = loadedView.pageSize;
     appliedFilters.value = [];
     resetSearchValues();
+    try {
+      runtimeButtons.value = await fetchViewRuntimeButtons(loadedView.id, props.menu.id);
+    } catch {
+      runtimeButtons.value = [];
+    }
     await loadData();
   } catch (error) {
     loadError.value = error instanceof ApiError || error instanceof Error ? error.message : '视图加载失败，请稍后重试';
@@ -319,9 +333,50 @@ async function handleDelete(record: FormRecordItem): Promise<void> {
   }
 }
 
+/** 表格勾选变化：同步视图 api.getSelectedRows 数据源 */
+function handleSelectionChange(rows: FormRecordItem[]): void {
+  selectedRows.value = rows;
+}
+
+/** 脚本内 openForm(target, params?)：在当前视图窗口打开表单运行时子标签（带视图菜单权限上下文） */
+async function openFormFromScript(rawTarget: unknown, rawParams?: unknown): Promise<void> {
+  const targetId = typeof rawTarget === 'number' ? rawTarget : Number(String(rawTarget ?? '').trim());
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    throw new Error('openForm 需要合法的目标表单 ID');
+  }
+  const params = rawParams && typeof rawParams === 'object' ? (rawParams as Record<string, unknown>) : {};
+  const rawRecordId = params.recordId;
+  const recordId =
+    typeof rawRecordId === 'number' && Number.isInteger(rawRecordId) && rawRecordId > 0 ? rawRecordId : null;
+  const targetForm = form.value && view.value?.formId === targetId ? form.value : await fetchForm(targetId);
+  desktop.openFormTab(props.menu.id, targetId, targetForm.name, {
+    recordId,
+    permissionMenuId: props.menu.id,
+  });
+}
+
+/** 视图自定义按钮点击：执行按钮定义保存的脚本（视图 api + 只读 ctx；错误由执行器捕获提示） */
+async function handleCustomButtonClick(button: ViewRuntimeButtonItem): Promise<void> {
+  if (!auth.hasButton(button.code)) {
+    return;
+  }
+  if (!button.script || button.script.trim() === '') {
+    ElMessage.info('该按钮未配置脚本');
+    return;
+  }
+  const api = buildViewScriptApi({
+    menuId: props.menu.id,
+    user: auth.user,
+    getSelectedRows: () => selectedRows.value.map((row) => ({ ...row })),
+    refresh: () => loadData(),
+    openForm: (target, params) => openFormFromScript(target, params),
+  });
+  const ctx = buildViewScriptCtx({ menuId: props.menu.id, user: auth.user });
+  await executeUserScript(button.script, api, ctx, { label: `按钮「${button.label}」` });
+}
+
 /** 表单子标签保存成功后刷新列表（新增的记录不在当前页时回到第 1 页） */
-function onTabSaved(detail: TabSavedDetail): void {
-  if (!view.value || detail.formId !== view.value.formId) {
+function onTabSaved(detail: TabSavedDetail): void {  if (!view.value || detail.formId !== view.value.formId) {
     return;
   }
   if (
@@ -363,6 +418,23 @@ onUnmounted(() => {
         <strong class="runtime-view-name" data-testid="view-runtime-name">{{ view.name }}</strong>
         <el-button v-if="canAdd" type="primary" size="small" data-testid="view-add-btn" @click="openCreate">
           新增
+        </el-button>
+        <el-button
+          v-for="button in runtimeButtons"
+          :key="button.configId"
+          size="small"
+          class="view-custom-button"
+          :data-testid="`view-custom-button-${button.code}`"
+          :data-button-id="button.buttonId"
+          @click="handleCustomButtonClick(button)"
+        >
+          <MenuIcon
+            v-if="button.icon"
+            :icon="button.icon"
+            icon-type="element"
+            class="view-custom-button-icon"
+          />
+          <span>{{ button.label }}</span>
         </el-button>
       </header>
 
@@ -538,7 +610,9 @@ onUnmounted(() => {
         border
         :empty-text="dataLoading ? '加载中…' : '暂无数据'"
         data-testid="view-runtime-table"
+        @selection-change="handleSelectionChange"
       >
+        <el-table-column v-if="runtimeButtons.length > 0" type="selection" width="44" fixed="left" />
         <el-table-column
           v-for="column in visibleColumns"
           :key="column.field"
@@ -623,14 +697,20 @@ onUnmounted(() => {
 
 .runtime-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 10px;
 }
 
 .runtime-view-name {
+  margin-right: auto;
   font-size: 15px;
   color: var(--lc-text);
+}
+
+.view-custom-button-icon {
+  margin-right: 4px;
 }
 
 .search-form {
