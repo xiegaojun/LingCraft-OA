@@ -35,6 +35,7 @@ import { recordFlowStatusLabel } from '@/views/flow/flow-format';
 import { executeUserScript } from '@/utils/script-runner';
 import { evaluateFormula } from '@/utils/formula';
 import { isFieldDisabledByControl, isFieldHiddenByControl } from './field-control';
+import { ROW_TABLE_FIELD_TYPES } from './form-schema';
 import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
 import {
   collectFooterButtonNodes,
@@ -339,6 +340,9 @@ const CHANGE_TRIGGER_TYPES = new Set([
   'checkbox',
   'select',
   'multiSelect',
+  'segmented',
+  'dataSelect',
+  'dataTable',
   'rate',
   'slider',
   'colorPicker',
@@ -348,6 +352,8 @@ const CHANGE_TRIGGER_TYPES = new Set([
   'dateRange',
   'timeRange',
   'cascader',
+  'city',
+  'tdtMap',
   'transfer',
   'tree',
   'treeSelect',
@@ -365,7 +371,15 @@ const CHANGE_TRIGGER_TYPES = new Set([
 const formRules = computed<Record<string, Array<Record<string, unknown>>>>(() => {
   const rules: Record<string, Array<Record<string, unknown>>> = {};
   for (const field of visibleFields.value) {
-    if (field.type === 'serial' || field.type === 'hidden' || field.type === 'subform') continue;
+    if (
+      field.type === 'serial' ||
+      field.type === 'hidden' ||
+      field.type === 'subform' ||
+      field.type === 'autoId' ||
+      ROW_TABLE_FIELD_TYPES.includes(field.type)
+    ) {
+      continue;
+    }
     if (isFieldHiddenByControl(field, values as Record<string, unknown>)) continue;
     const entryRules: Array<Record<string, unknown>> = [];
     if (field.required) {
@@ -521,8 +535,23 @@ function defaultToInputValue(field: FormField): unknown {
   if (field.type === 'userPicker' || field.type === 'deptPicker') {
     return field.multiple ? [] : undefined;
   }
-  if (field.type === 'subform') {
+  if (field.type === 'subform' || ROW_TABLE_FIELD_TYPES.includes(field.type)) {
     return [];
+  }
+  if (field.type === 'city' || field.type === 'tdtMap') {
+    return undefined;
+  }
+  if (field.type === 'dataTable' || field.type === 'vxeTable') {
+    return [];
+  }
+  if (field.type === 'dataSelect') {
+    return field.multiple ? [] : undefined;
+  }
+  if (field.type === 'autoId') {
+    // fcId 编号生成：新增记录时自动生成唯一编号（前缀可选）；编辑记录回显时由记录值覆盖
+    const prefix = field.serialPrefix ? `${field.serialPrefix}-` : '';
+    const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+    return `${prefix}${Date.now().toString(36).toUpperCase()}${suffix}`.slice(0, 64);
   }
   if (field.type === 'number' || field.type === 'rate' || field.type === 'slider') {
     return typeof value === 'number' || typeof value === 'string' ? value : undefined;
@@ -574,12 +603,23 @@ function fillFromRecord(record: Record<string, unknown>): void {
       }
     } else if (field.type === 'serial') {
       values[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
-    } else if (field.type === 'subform') {
+    } else if (field.type === 'city') {
+      values[field.name] = Array.isArray(raw) && raw.length > 0 ? raw.map((item) => String(item)) : undefined;
+    } else if (field.type === 'tdtMap') {
+      values[field.name] =
+        raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : undefined;
+    } else if (field.type === 'dataSelect') {
+      if (field.multiple) {
+        values[field.name] = Array.isArray(raw) ? raw.map((item) => String(item)) : [];
+      } else {
+        values[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
+      }
+    } else if (field.type === 'dataTable' || field.type === 'vxeTable') {
       values[field.name] = Array.isArray(raw)
-        ? raw.map((row) =>
-            row && typeof row === 'object' && !Array.isArray(row) ? { ...(row as Record<string, unknown>) } : {},
-          )
+        ? raw.filter((item): item is string | number => typeof item === 'string' || typeof item === 'number')
         : [];
+    } else if (field.type === 'subform' || ROW_TABLE_FIELD_TYPES.includes(field.type)) {
+      values[field.name] = Array.isArray(raw) ? cloneTableRows(raw) : [];
     } else if (field.type === 'switch') {
       values[field.name] = raw === true;
     } else if (field.type === 'checkbox' || field.type === 'multiSelect') {
@@ -695,6 +735,25 @@ onMounted(() => {
   void load();
 });
 
+/** 表格表单行深拷贝（拷贝行对象与嵌套子表 nestedRows 数组，避免编辑污染记录回显） */
+function cloneTableRows(raw: unknown[]): Array<Record<string, unknown>> {
+  return raw.map((row) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) {
+      return {};
+    }
+    const source = row as Record<string, unknown>;
+    const copy: Record<string, unknown> = { ...source };
+    if (Array.isArray(source.nestedRows)) {
+      copy.nestedRows = source.nestedRows.map((nested) =>
+        nested && typeof nested === 'object' && !Array.isArray(nested)
+          ? { ...(nested as Record<string, unknown>) }
+          : {},
+      );
+    }
+    return copy;
+  });
+}
+
 function buildPayload(): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   for (const field of visibleFields.value) {
@@ -705,8 +764,21 @@ function buildPayload(): Record<string, unknown> {
     } else if (!isFieldVisible(field.name)) {
       // 联动隐藏字段不提交（必填校验与保存入参同步跳过）
       continue;
-    } else if (field.type === 'subform') {
-      payload[field.name] = Array.isArray(raw) ? raw.map((row) => ({ ...(row as Record<string, unknown>) })) : [];
+    } else if (field.type === 'subform' || ROW_TABLE_FIELD_TYPES.includes(field.type)) {
+      let rows = Array.isArray(raw) ? cloneTableRows(raw) : [];
+      if (field.type === 'infiniteTableForm') {
+        // 无限行表格：去掉末尾的空白追加行，仅保存有内容的行
+        const isEmptyRow = (row: Record<string, unknown>): boolean =>
+          (field.subFields ?? []).every((sub) => {
+            const value = row[sub.name];
+            if (value === undefined || value === null || value === '') return true;
+            return Array.isArray(value) && value.length === 0;
+          });
+        while (rows.length > 0 && isEmptyRow(rows[rows.length - 1])) {
+          rows = rows.slice(0, -1);
+        }
+      }
+      payload[field.name] = rows;
     } else if (field.type === 'userSelect' || field.type === 'deptSelect' || field.type === 'relation') {
       payload[field.name] = typeof raw === 'number' && raw > 0 ? raw : null;
     } else if (field.type === 'userPicker' || field.type === 'deptPicker' || field.type === 'rolePicker') {
@@ -722,6 +794,18 @@ function buildPayload(): Record<string, unknown> {
     } else if (field.type === 'upload') {
       payload[field.name] = Array.isArray(raw) ? raw.map((item) => ({ ...(item as Record<string, unknown>) })) : [];
     } else if (field.type === 'dateRange' || field.type === 'timeRange' || field.type === 'cascader') {
+      payload[field.name] = Array.isArray(raw) ? [...raw] : [];
+    } else if (field.type === 'city') {
+      payload[field.name] = Array.isArray(raw) ? [...raw] : [];
+    } else if (field.type === 'tdtMap') {
+      payload[field.name] = raw && typeof raw === 'object' ? { ...(raw as Record<string, unknown>) } : null;
+    } else if (field.type === 'dataSelect') {
+      if (field.multiple) {
+        payload[field.name] = Array.isArray(raw) ? [...raw] : [];
+      } else {
+        payload[field.name] = typeof raw === 'string' && raw !== '' ? raw : null;
+      }
+    } else if (field.type === 'dataTable' || field.type === 'vxeTable') {
       payload[field.name] = Array.isArray(raw) ? [...raw] : [];
     } else if (field.type === 'switch') {
       payload[field.name] = Boolean(raw);
@@ -786,6 +870,13 @@ async function handleSubmit(
   } finally {
     saving.value = false;
   }
+}
+
+/** 分步表单（stepForm）：下一步前校验当前步骤已挂载字段（el-form 仅校验已注册的当前步骤字段） */
+async function validateStepFields(): Promise<boolean> {
+  if (!formRef.value) return true;
+  const valid = await formRef.value.validate().catch(() => false);
+  return valid === true;
 }
 
 /** 保存草稿：跳过前端必填校验，后端按 draft 保存（flow_status 保持 none） */
@@ -1115,6 +1206,8 @@ async function handleSubmitApproval(): Promise<void> {
           :field-visible="isFieldVisible"
           :field-disabled="isFieldDisabled"
           :script-runner="runScript"
+          :validate-handler="validateStepFields"
+          :step-submit-handler="isReadOnly ? undefined : handleSubmitWithApproval"
         />
         <div class="runtime-actions">
           <template v-if="!isReadOnly">

@@ -222,6 +222,19 @@ const DEFAULT_CONTROLS_BY_FIELD_TYPE: Record<FormFieldType, ViewControlType> = {
   upload: 'input',
   richText: 'input',
   signaturePad: 'input',
+  mention: 'input',
+  segmented: 'select',
+  autoId: 'input',
+  city: 'input',
+  tdtMap: 'input',
+  dataTable: 'input',
+  vxeTable: 'input',
+  dataSelect: 'select',
+  tableForm: 'input',
+  tableFormPro: 'input',
+  nestedTableForm: 'input',
+  nestedSubTableForm: 'input',
+  infiniteTableForm: 'input',
 };
 
 const NAME_MAX_LENGTH = 64;

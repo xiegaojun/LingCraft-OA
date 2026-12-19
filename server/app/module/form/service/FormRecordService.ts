@@ -123,13 +123,25 @@ function toDbParam(field: FormField, value: FieldDefaultValue): unknown {
     case 'transfer':
     case 'tree':
     case 'upload':
+    case 'city':
+    case 'tdtMap':
       return JSON.stringify(value);
     case 'userPicker':
     case 'deptPicker':
       return field.multiple ? JSON.stringify(value) : value;
+    case 'dataSelect':
+      return field.multiple ? JSON.stringify(value) : value;
+    case 'dataTable':
+    case 'vxeTable':
+      return JSON.stringify(value);
     case 'rolePicker':
       return JSON.stringify(value);
     case 'subform':
+    case 'tableForm':
+    case 'tableFormPro':
+    case 'nestedTableForm':
+    case 'nestedSubTableForm':
+    case 'infiniteTableForm':
       return JSON.stringify(value);
     default:
       return value;
@@ -212,7 +224,50 @@ function convertRowValue(field: FormField, value: unknown): unknown {
       return parseIdArray(value);
     case 'serial':
       return String(value);
-    case 'subform': {
+    case 'city':
+    case 'tdtMap': {
+      let raw: unknown = value;
+      if (typeof raw === 'string') {
+        try {
+          raw = JSON.parse(raw) as unknown;
+        } catch {
+          return null;
+        }
+      }
+      return raw ?? null;
+    }
+    case 'dataTable':
+    case 'vxeTable': {
+      let raw: unknown = value;
+      if (typeof raw === 'string') {
+        try {
+          raw = JSON.parse(raw) as unknown;
+        } catch {
+          return [];
+        }
+      }
+      return Array.isArray(raw) ? raw : [];
+    }
+    case 'dataSelect': {
+      if (!field.multiple) {
+        return String(value);
+      }
+      let raw: unknown = value;
+      if (typeof raw === 'string') {
+        try {
+          raw = JSON.parse(raw) as unknown;
+        } catch {
+          return [];
+        }
+      }
+      return Array.isArray(raw) ? raw.map((item) => String(item)) : [];
+    }
+    case 'subform':
+    case 'tableForm':
+    case 'tableFormPro':
+    case 'nestedTableForm':
+    case 'nestedSubTableForm':
+    case 'infiniteTableForm': {
       let raw: unknown = value;
       if (typeof raw === 'string') {
         try {

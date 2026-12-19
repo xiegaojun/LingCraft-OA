@@ -85,6 +85,19 @@ const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, ViewFilterOperator[]> = {
   transfer: [],
   tree: [],
   upload: [],
+  mention: TEXT_OPERATORS,
+  segmented: ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'],
+  autoId: TEXT_OPERATORS,
+  city: [],
+  tdtMap: [],
+  dataTable: [],
+  vxeTable: [],
+  dataSelect: ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'],
+  tableForm: [],
+  tableFormPro: [],
+  nestedTableForm: [],
+  nestedSubTableForm: [],
+  infiniteTableForm: [],
 };
 
 export function operatorsForFieldType(type: FormFieldType | undefined): ViewFilterOperator[] {
@@ -194,6 +207,19 @@ const DEFAULT_CONTROLS_BY_FIELD_TYPE: Record<FormFieldType, ViewControlType> = {
   upload: 'input',
   richText: 'input',
   signaturePad: 'input',
+  mention: 'input',
+  segmented: 'select',
+  autoId: 'input',
+  city: 'input',
+  tdtMap: 'input',
+  dataTable: 'input',
+  vxeTable: 'input',
+  dataSelect: 'select',
+  tableForm: 'input',
+  tableFormPro: 'input',
+  nestedTableForm: 'input',
+  nestedSubTableForm: 'input',
+  infiniteTableForm: 'input',
 };
 
 export function defaultControlForField(field: FormField | undefined): ViewControlType {

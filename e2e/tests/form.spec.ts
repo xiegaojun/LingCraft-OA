@@ -51,7 +51,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await designer.getByTestId('designer-form-name').fill('报销申请单');
     await designer.getByTestId('designer-table-name').fill('e2e_expense_claim');
 
-    // 调色板：10 个原子组件预设 + 3 个组合组件（分组、分栏、标签页）+ 业务组件（用户选择、部门选择、三个弹窗选择器、关联表单、流水号、隐藏域、子表单、审批记录、按钮）
+    // 调色板：原子组件 + 组合组件 + 业务组件 + Pro 复刻（高级表单 / 数据表格 / 弹层）+ 辅助组件
     const paletteLabels = await designer.locator('._fc-l-item').allInnerTexts();
     expect(paletteLabels).toEqual([
       '单行文本',
@@ -96,6 +96,23 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '子表单',
       '审批记录',
       '按钮',
+      '提及输入',
+      '分段选择',
+      '省市区选择',
+      '天地图选点',
+      '编号生成',
+      '展示值',
+      '分步表单',
+      '表格表单',
+      '高级表格表单',
+      '嵌套表格表单',
+      '嵌套子表表单',
+      '无限行表格表单',
+      '数据表格',
+      'VXE 数据表格',
+      '弹窗选择',
+      '弹窗',
+      '抽屉',
       '分割线',
       '提示',
       '文字',

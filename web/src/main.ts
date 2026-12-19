@@ -4,6 +4,10 @@ import ElementPlus from 'element-plus';
 import zhCn from 'element-plus/es/locale/lang/zh-cn';
 import 'element-plus/dist/index.css';
 import 'element-plus/theme-chalk/dark/css-vars.css';
+import 'vxe-pc-ui/lib/style.css';
+import 'vxe-table/lib/style.css';
+import VxeUI from 'vxe-pc-ui';
+import VxeUITable from 'vxe-table';
 import './styles/main.css';
 import './styles/desktop.css';
 import './styles/console.css';
@@ -22,6 +26,9 @@ const pinia = createPinia();
 app.use(pinia);
 app.use(router);
 app.use(ElementPlus, { locale: zhCn });
+// vxe-table + vxe-pc-ui（fcVxeDataTable 数据表格运行时）
+app.use(VxeUI);
+app.use(VxeUITable);
 
 // 任一接口返回 401（令牌缺失/过期/无效）时：清除本地令牌并回到登录页
 setUnauthorizedHandler(() => {
