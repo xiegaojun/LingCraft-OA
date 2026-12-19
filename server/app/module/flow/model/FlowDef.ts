@@ -17,9 +17,9 @@ export class FlowDef extends Bone {
   @Attribute(DataTypes.STRING(64), { allowNull: false })
   declare name: string;
 
-  /** 绑定的表单 form_def.id（保存时必须存在且未软删） */
-  @Attribute(DataTypes.BIGINT, { allowNull: false })
-  declare formId: bigint;
+  /** 绑定的表单 form_def.id（保存时必须存在且未软删）；null 表示已从表单解绑（未归属任何表单） */
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare formId: bigint | null;
 
   /** 流程定义 JSON DSL（节点 + 连线，规范化后的白名单字段） */
   @Attribute(DataTypes.JSON, { allowNull: false })

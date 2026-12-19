@@ -283,6 +283,6 @@ describe('弹窗选择器业务组件：字段元数据/建表/校验/回显/选
     const roles = res.body.data.roles as Array<{ id: number; name: string }>;
     expect(roles.map((role) => role.name)).toEqual(['管理员', '审批员']);
     expect(roles.map((role) => role.id)).toEqual([roleA.id, roleB.id]);
-    expect(Object.keys(roles[0]).sort()).toEqual(['id', 'name']);
+    expect(Object.keys(roles[0]).sort()).toEqual(['id', 'name', 'remark']);
   });
 });

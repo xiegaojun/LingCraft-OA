@@ -25,6 +25,15 @@ import { FormService, type FormItem } from '../service/FormService.ts';
  *   （缺失 403，非法 400，admin 绕过）：表单菜单入口（目标为该表单）需该菜单的菜单权限；
  *   视图菜单入口（视图数据源为该表单）还需对应按钮权限码 menu:<menuId>:add|edit|delete；其余入口 403。
  */
+/** 草稿保存标记：`?draft=1` 或 `?draft=true` 为草稿，其余按正式保存（含必填校验）处理 */
+function parseDraftFlag(raw: string | undefined): boolean {
+  if (typeof raw !== 'string') {
+    return false;
+  }
+  const text = raw.trim().toLowerCase();
+  return text === '1' || text === 'true';
+}
+
 @HTTPController({ path: '/api/forms' })
 export class FormController {
   @Inject()
@@ -130,29 +139,39 @@ export class FormController {
     return success(await this.formRecordService.getRecord(id, recordId));
   }
 
-  /** 新增业务记录（X-Menu-Id 必填：表单菜单入口需菜单权限，视图菜单入口还需 menu:<menuId>:add 按钮权限） */
+  /**
+   * 新增业务记录（X-Menu-Id 必填：表单菜单入口需菜单权限，视图菜单入口还需 menu:<menuId>:add 按钮权限）；
+   * `?draft=1` 为草稿保存：跳过必填校验，记录 flow_status 保持 none。
+   */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/:id/records' })
   async createRecord(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
+    @HTTPQuery({ name: 'draft' }) draft?: string,
   ): Promise<ApiEnvelope<FormRecordItem>> {
     await this.assertRecordAction(ctx, id, 'add');
     const userId = Number(ctx.currentUser!.id);
-    return success(await this.formRecordService.createRecord(id, body, userId));
+    return success(await this.formRecordService.createRecord(id, body, userId, { draft: parseDraftFlag(draft) }));
   }
 
-  /** 更新业务记录（X-Menu-Id 必填：表单菜单入口需菜单权限，视图菜单入口还需 menu:<menuId>:edit 按钮权限） */
+  /**
+   * 更新业务记录（X-Menu-Id 必填：表单菜单入口需菜单权限，视图菜单入口还需 menu:<menuId>:edit 按钮权限）；
+   * `?draft=1` 为草稿保存：跳过必填校验。
+   */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id/records/:recordId' })
   async updateRecord(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPParam({ name: 'recordId' }) recordId: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
+    @HTTPQuery({ name: 'draft' }) draft?: string,
   ): Promise<ApiEnvelope<FormRecordItem>> {
     await this.assertRecordAction(ctx, id, 'edit');
     const userId = Number(ctx.currentUser!.id);
-    return success(await this.formRecordService.updateRecord(id, recordId, body, userId));
+    return success(
+      await this.formRecordService.updateRecord(id, recordId, body, userId, { draft: parseDraftFlag(draft) }),
+    );
   }
 
   /** 软删业务记录（X-Menu-Id 必填：表单菜单入口需菜单权限，视图菜单入口还需 menu:<menuId>:delete 按钮权限） */

@@ -1,12 +1,31 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { FormPayload } from '@/api/forms';
 import { createForm, fetchFormOptions, updateForm } from '@/api/forms';
+import { fetchFormFlowBindings, updateFormFlowBindings } from '@/api/flows';
 import { fetchButtonCatalog } from '@/api/buttons';
 import { ApiError } from '@/api/http';
-import type { FormField, FormFieldType, FormItem } from '@/types/api';
-import { FIELD_TYPE_LABELS, buildDesignerRules, normalizeDesignerRules, type FieldOverride } from './form-schema';
+import { useDesktopStore } from '@/stores/desktop';
+import type {
+  ButtonItem,
+  FlowBindingItem,
+  FlowDesignerContext,
+  FormButtonConfig,
+  FormField,
+  FormFieldType,
+  FormItem,
+  SubFormField,
+} from '@/types/api';
+import {
+  FIELD_TYPE_LABELS,
+  PICKER_CARRY_SOURCE_OPTIONS,
+  SUBFORM_FIELD_TYPE_OPTIONS,
+  SUBFORM_OPTION_TYPES,
+  buildDesignerRules,
+  normalizeDesignerRules,
+  type FieldOverride,
+} from './form-schema';
 import {
   DESIGNER_BASE_RULE,
   DESIGNER_LOCALE,
@@ -43,8 +62,30 @@ interface EventRow {
   click: string;
 }
 
+type PickerFieldType = 'userPicker' | 'deptPicker' | 'rolePicker';
+
+interface CarryMappingRow {
+  source: string;
+  target: string;
+}
+
+interface CarryGroup {
+  fieldName: string;
+  label: string;
+  pickerType: PickerFieldType;
+  rows: CarryMappingRow[];
+}
+
+const PICKER_TYPES: PickerFieldType[] = ['userPicker', 'deptPicker', 'rolePicker'];
+
+function isPickerType(type: string): type is PickerFieldType {
+  return (PICKER_TYPES as string[]).includes(type);
+}
+
 const props = defineProps<{
   form: FormItem | null;
+  /** 所属窗口的菜单 id（从表单设计器跳转新建流程子标签时使用） */
+  windowMenuId?: number;
 }>();
 
 const emit = defineEmits<{
@@ -57,6 +98,137 @@ const name = ref(props.form?.name ?? '');
 const tableName = ref(props.form?.tableName ?? '');
 const saving = ref(false);
 const errorMessage = ref('');
+/** 表单设置弹窗（启用草稿 / 合并保存与提交 / 绑定流程 / 按钮配置） */
+const settingsVisible = ref(false);
+const draftEnabled = ref(props.form?.draftEnabled === true);
+const mergeSaveSubmit = ref(props.form?.mergeSaveSubmit === true);
+
+// ---------- 表单设置：按钮配置（从按钮目录选择；本地改名/图标/显隐/排序；默认带入提交/保存/保存草稿） ----------
+const buttonCatalog = ref<ButtonItem[]>([]);
+const buttonConfigs = ref<FormButtonConfig[]>([]);
+const buttonToAdd = ref<number | null>(null);
+
+const DEFAULT_BUTTON_CODES = ['action:submit', 'action:save', 'action:saveDraft'];
+
+function initializeButtonConfigs(buttons: ButtonItem[]): void {
+  if (props.form) {
+    buttonConfigs.value = [...props.form.buttons].sort((a, b) => a.sort - b.sort).map((config) => ({ ...config }));
+    return;
+  }
+  const defaults: FormButtonConfig[] = [];
+  let sort = 10;
+  for (const code of DEFAULT_BUTTON_CODES) {
+    const def = buttons.find((button) => button.code === code);
+    if (def) {
+      defaults.push({ buttonId: def.id, label: '', icon: '', visible: true, sort });
+      sort += 10;
+    }
+  }
+  buttonConfigs.value = defaults;
+}
+
+const availableButtons = computed<ButtonItem[]>(() => {
+  const used = new Set(buttonConfigs.value.map((config) => config.buttonId));
+  return buttonCatalog.value.filter((button) => !used.has(button.id));
+});
+
+function buttonDefinitionOf(buttonId: number): ButtonItem | undefined {
+  return buttonCatalog.value.find((button) => button.id === buttonId);
+}
+
+function buttonConfigLabelOf(config: FormButtonConfig): string {
+  return config.label || buttonDefinitionOf(config.buttonId)?.name || `按钮 #${config.buttonId}`;
+}
+
+function addButtonConfig(buttonId: number | null): void {
+  buttonToAdd.value = null;
+  if (buttonId === null || buttonConfigs.value.some((config) => config.buttonId === buttonId)) {
+    return;
+  }
+  buttonConfigs.value.push({
+    buttonId,
+    label: '',
+    icon: '',
+    visible: true,
+    sort: (buttonConfigs.value.length + 1) * 10,
+  });
+}
+
+function removeButtonConfig(index: number): void {
+  buttonConfigs.value.splice(index, 1);
+}
+
+function moveButtonConfig(index: number, delta: number): void {
+  const target = index + delta;
+  if (target < 0 || target >= buttonConfigs.value.length) {
+    return;
+  }
+  const list = [...buttonConfigs.value];
+  [list[index], list[target]] = [list[target], list[index]];
+  buttonConfigs.value = list;
+}
+
+/** 保存时的按钮配置：排序按当前行顺序归一（10、20…） */
+function buildButtonPayload(): FormButtonConfig[] {
+  return buttonConfigs.value.map((config, index) => ({
+    buttonId: config.buttonId,
+    label: config.label.trim(),
+    icon: config.icon.trim(),
+    visible: config.visible !== false,
+    sort: (index + 1) * 10,
+  }));
+}
+
+// ---------- 表单设置：绑定流程（flow_def.formId 为流程唯一归属；勾选已有流程或跳转新建流程） ----------
+const desktop = useDesktopStore();
+const bindingFlows = ref<FlowBindingItem[]>([]);
+const bindingError = ref('');
+const bindingSaving = ref(false);
+let unsubscribeTabSaved: (() => void) | null = null;
+
+async function loadFlowBindings(): Promise<void> {
+  if (!props.form) {
+    return;
+  }
+  bindingError.value = '';
+  try {
+    bindingFlows.value = await fetchFormFlowBindings(props.form.id);
+  } catch (error) {
+    bindingFlows.value = [];
+    bindingError.value = error instanceof ApiError || error instanceof Error ? error.message : '流程列表加载失败';
+  }
+}
+
+async function toggleFlowBinding(flow: FlowBindingItem, checked: boolean): Promise<void> {
+  if (!props.form || bindingSaving.value) {
+    return;
+  }
+  const ids = new Set(bindingFlows.value.filter((item) => item.formId === props.form!.id).map((item) => item.id));
+  if (checked) {
+    ids.add(flow.id);
+  } else {
+    ids.delete(flow.id);
+  }
+  bindingSaving.value = true;
+  bindingError.value = '';
+  try {
+    bindingFlows.value = await updateFormFlowBindings(props.form.id, [...ids]);
+  } catch (error) {
+    bindingError.value = error instanceof ApiError || error instanceof Error ? error.message : '绑定流程保存失败';
+  } finally {
+    bindingSaving.value = false;
+  }
+}
+
+/** 跳转新建流程：以当前表单为上下文打开流程设计器子标签（formId 预置，保存即自动绑定本表单） */
+function openCreateFlow(): void {
+  if (!props.form || !props.windowMenuId) {
+    return;
+  }
+  const context: FlowDesignerContext = { formId: props.form.id, formName: props.form.name };
+  settingsVisible.value = false;
+  desktop.openDesignerTab(props.windowMenuId, 'flow-designer', { data: context });
+}
 
 const isEdit = computed(() => Boolean(props.form));
 
@@ -111,14 +283,34 @@ onMounted(async () => {
       .then((result) => setRelationFormOptions(result.forms))
       .catch(() => setRelationFormOptions([])),
     fetchButtonCatalog()
-      .then((buttons) => setButtonCatalogOptions(buttons))
-      .catch(() => setButtonCatalogOptions([])),
+      .then((buttons) => {
+        setButtonCatalogOptions(buttons);
+        buttonCatalog.value = buttons;
+        initializeButtonConfigs(buttons);
+      })
+      .catch(() => {
+        setButtonCatalogOptions([]);
+        buttonCatalog.value = [];
+      }),
   ]);
+  if (props.form && props.windowMenuId) {
+    // 新建流程子标签保存后刷新绑定流程列表
+    unsubscribeTabSaved = desktop.onTabSaved(props.windowMenuId, (detail) => {
+      if (detail.kind === 'flow-designer') {
+        void loadFlowBindings();
+      }
+    });
+  }
+  void loadFlowBindings();
   if (!props.form) return;
   await nextTick();
   designerRef.value?.setRule?.(buildDesignerRules(props.form));
   await nextTick();
   refreshEventRows();
+});
+
+onUnmounted(() => {
+  unsubscribeTabSaved?.();
 });
 
 /** 组件事件最小配置入口（完整组件配置面板由后续票扩展）：按设计器当前字段组件列表同步事件行 */
@@ -130,6 +322,111 @@ const eventRows = ref<EventRow[]>(
     click: field.events?.click ?? '',
   })),
 );
+
+/** 带出字段配置：按弹窗选择器字段分组的「源字段 → 目标字段」映射行 */
+const carryGroups = ref<CarryGroup[]>([]);
+const carryTargetEntries = ref<Array<{ name: string; label: string }>>([]);
+const initialCarryOver = new Map<string, CarryMappingRow[]>();
+for (const field of props.form?.fields ?? []) {
+  if (field.carryOver && field.carryOver.length > 0) {
+    initialCarryOver.set(
+      field.name,
+      field.carryOver.map((mapping) => ({ ...mapping })),
+    );
+  }
+}
+
+function carrySourceOptions(type: PickerFieldType): Array<{ value: string; label: string }> {
+  return PICKER_CARRY_SOURCE_OPTIONS[type];
+}
+
+function addCarryRow(group: CarryGroup): void {
+  group.rows.push({ source: PICKER_CARRY_SOURCE_OPTIONS[group.pickerType][0].value, target: '' });
+}
+
+// ---------- 子表单配置（子字段：标签/列名/类型/必填/选项；不可嵌套子表单） ----------
+
+interface SubFieldRow {
+  label: string;
+  name: string;
+  type: string;
+  required: boolean;
+  optionsText: string;
+}
+
+interface SubformGroup {
+  fieldName: string;
+  label: string;
+  rows: SubFieldRow[];
+}
+
+const subformGroups = ref<SubformGroup[]>([]);
+const initialSubfields = new Map<string, SubFieldRow[]>();
+for (const field of props.form?.fields ?? []) {
+  if (field.type === 'subform' && field.subFields) {
+    initialSubfields.set(
+      field.name,
+      field.subFields.map((sub) => ({
+        label: sub.label,
+        name: sub.name,
+        type: sub.type,
+        required: sub.required,
+        optionsText: sub.options
+          .map((option) => (option.label === option.value ? option.value : `${option.label}:${option.value}`))
+          .join(','),
+      })),
+    );
+  }
+}
+
+function isOptionSubType(type: string): boolean {
+  return SUBFORM_OPTION_TYPES.includes(type);
+}
+
+function addSubfieldRow(group: SubformGroup): void {
+  group.rows.push({ label: '', name: '', type: 'input', required: false, optionsText: '' });
+}
+
+/** 解析子字段选项文本：「显示:值」或仅值，逗号（中英文）分隔 */
+function parseSubOptions(text: string): Array<{ label: string; value: string }> {
+  const options: Array<{ label: string; value: string }> = [];
+  for (const raw of text.split(/[,，]/)) {
+    const item = raw.trim();
+    if (!item) {
+      continue;
+    }
+    const colonIndex = item.search(/[:：]/);
+    const label = colonIndex >= 0 ? item.slice(0, colonIndex).trim() : item;
+    const value = colonIndex >= 0 ? item.slice(colonIndex + 1).trim() : item;
+    if (label && value) {
+      options.push({ label, value });
+    }
+  }
+  return options;
+}
+
+/** 保存前把子表单配置合并到字段元数据（子表单不可嵌套：类型选项不含子表单） */
+function applySubformConfigs(fields: FormField[]): FormField[] {
+  const groups = new Map(subformGroups.value.map((group) => [group.fieldName, group]));
+  return fields.map((field) => {
+    if (field.type !== 'subform') {
+      return field;
+    }
+    const group = groups.get(field.name);
+    const filled = (group?.rows ?? []).filter((row) => row.label.trim() !== '' || row.name.trim() !== '');
+    if (filled.length === 0) {
+      throw new Error(`子表单「${field.label}」至少需要一个子字段`);
+    }
+    const subFields = filled.map((row) => ({
+      name: row.name.trim(),
+      label: row.label.trim(),
+      type: row.type as SubFormField['type'],
+      required: row.required,
+      options: isOptionSubType(row.type) ? parseSubOptions(row.optionsText) : [],
+    }));
+    return { ...field, subFields };
+  });
+}
 
 function ruleTitleText(value: unknown): string {
   if (typeof value === 'string') {
@@ -144,7 +441,7 @@ function ruleTitleText(value: unknown): string {
   return '';
 }
 
-function collectFieldEntries(input: unknown, out: Array<{ name: string; label: string }>): void {
+function collectFieldEntries(input: unknown, out: Array<{ name: string; label: string; bizType: string }>): void {
   if (Array.isArray(input)) {
     for (const item of input) {
       collectFieldEntries(item, out);
@@ -156,18 +453,19 @@ function collectFieldEntries(input: unknown, out: Array<{ name: string; label: s
   }
   const rule = input as Record<string, unknown>;
   const ruleProps = (rule.props ?? {}) as Record<string, unknown>;
-  const isButton = rule._fc_drag_tag === 'lcButton' || ruleProps.lcBizType === 'button';
-  if (!isButton && typeof rule.field === 'string' && rule.field.trim()) {
+  const bizType = typeof ruleProps.lcBizType === 'string' ? ruleProps.lcBizType : '';
+  const isNonField = bizType === 'button' || bizType === 'approvalRecord';
+  if (!isNonField && typeof rule.field === 'string' && rule.field.trim()) {
     const name = rule.field.trim();
     const label = ruleTitleText(rule.title) || ruleTitleText(ruleProps.label) || name;
-    out.push({ name, label });
+    out.push({ name, label, bizType });
   }
   if (rule.children) {
     collectFieldEntries(rule.children, out);
   }
 }
 
-/** 从设计器当前规则同步字段组件列表（保留已填写的变更/点击事件脚本） */
+/** 从设计器当前规则同步字段组件列表（保留已填写的变更/点击事件脚本与带出字段映射） */
 function refreshEventRows(): void {
   let rules: unknown;
   try {
@@ -178,7 +476,7 @@ function refreshEventRows(): void {
   if (!rules) {
     return;
   }
-  const entries: Array<{ name: string; label: string }> = [];
+  const entries: Array<{ name: string; label: string; bizType: string }> = [];
   collectFieldEntries(rules, entries);
   const existing = new Map(eventRows.value.map((row) => [row.name, row]));
   const seen = new Set<string>();
@@ -197,6 +495,61 @@ function refreshEventRows(): void {
     });
   }
   eventRows.value = rows;
+
+  // 带出字段：弹窗选择器字段的源字段→目标字段映射行（目标候选为隐藏域与普通字段）
+  const existingGroups = new Map(carryGroups.value.map((group) => [group.fieldName, group]));
+  const pickerEntries = entries.filter((entry) => isPickerType(entry.bizType));
+  carryGroups.value = pickerEntries.map((entry) => {
+    const prev = existingGroups.get(entry.name);
+    const rowsOfGroup = prev ? prev.rows : (initialCarryOver.get(entry.name) ?? []).map((row) => ({ ...row }));
+    return {
+      fieldName: entry.name,
+      label: entry.label || entry.name,
+      pickerType: entry.bizType as PickerFieldType,
+      rows: rowsOfGroup,
+    };
+  });
+  carryTargetEntries.value = entries
+    .filter(
+      (entry) =>
+        !isPickerType(entry.bizType) &&
+        entry.bizType !== 'button' &&
+        entry.bizType !== 'approvalRecord' &&
+        entry.bizType !== 'subform',
+    )
+    .map((entry) => ({ name: entry.name, label: entry.label || entry.name }));
+
+  // 子表单：按画布上的子表单字段同步子字段配置分组（保留已编辑的子字段行）
+  const existingSubforms = new Map(subformGroups.value.map((group) => [group.fieldName, group]));
+  subformGroups.value = entries
+    .filter((entry) => entry.bizType === 'subform')
+    .map((entry) => {
+      const prev = existingSubforms.get(entry.name);
+      const rows = prev ? prev.rows : (initialSubfields.get(entry.name) ?? []).map((row) => ({ ...row }));
+      return { fieldName: entry.name, label: entry.label || entry.name, rows };
+    });
+}
+
+/** 保存前把带出字段映射合并到弹窗选择器字段元数据（无效/未选目标的空行忽略） */
+function applyCarryOverToFields(fields: FormField[]): FormField[] {
+  const rowsByField = new Map(carryGroups.value.map((group) => [group.fieldName, group.rows]));
+  return fields.map((field) => {
+    if (!isPickerType(field.type)) {
+      return field;
+    }
+    const rows = rowsByField.get(field.name);
+    if (!rows) {
+      return field;
+    }
+    const cleaned = rows
+      .filter((row) => row.source !== '' && row.target !== '')
+      .map((row) => ({ source: row.source, target: row.target }));
+    if (cleaned.length === 0) {
+      const { carryOver: _removed, ...rest } = field;
+      return rest;
+    }
+    return { ...field, carryOver: cleaned };
+  });
 }
 
 /** 保存前把事件面板中的脚本合并到字段元数据（空白事件不发送；语法由后端编译校验） */
@@ -267,6 +620,8 @@ async function handleSave(): Promise<void> {
     errorMessage.value = '请输入表单名称';
     return;
   }
+  // 先同步画布字段列表（组件事件 / 带出字段配置依赖最新字段集合）
+  refreshEventRows();
   let rules: unknown;
   try {
     rules = designerRef.value?.getRule?.();
@@ -278,7 +633,7 @@ async function handleSave(): Promise<void> {
   let layout;
   try {
     const schema = normalizeDesignerRules(rules, buildOverrides());
-    fields = applyEventsToFields(schema.fields);
+    fields = applySubformConfigs(applyCarryOverToFields(applyEventsToFields(schema.fields)));
     layout = schema.layout;
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '表单设计数据不合法';
@@ -293,10 +648,24 @@ async function handleSave(): Promise<void> {
   try {
     let saved: FormItem;
     if (props.form) {
-      saved = await updateForm(props.form.id, { name: formName, fields, layout });
+      saved = await updateForm(props.form.id, {
+        name: formName,
+        fields,
+        layout,
+        draftEnabled: draftEnabled.value,
+        mergeSaveSubmit: mergeSaveSubmit.value,
+        buttons: buildButtonPayload(),
+      });
       ElMessage.success('表单已保存');
     } else {
-      const payload: FormPayload = { name: formName, fields, layout };
+      const payload: FormPayload = {
+        name: formName,
+        fields,
+        layout,
+        draftEnabled: draftEnabled.value,
+        mergeSaveSubmit: mergeSaveSubmit.value,
+        buttons: buildButtonPayload(),
+      };
       const customTableName = tableName.value.trim();
       if (customTableName) {
         payload.tableName = customTableName;
@@ -341,10 +710,166 @@ async function handleSave(): Promise<void> {
             : '拖入原子/组合/业务组件（关联表单需选目标表单，流水号可设前缀）；保存后按字段创建业务表'
         }}
       </span>
+      <el-button type="primary" size="small" data-testid="designer-settings-btn" @click="settingsVisible = true">
+        表单设置
+      </el-button>
       <el-button type="primary" size="small" :loading="saving" data-testid="designer-save" @click="handleSave">
         保存表单
       </el-button>
     </header>
+
+    <el-dialog
+      v-model="settingsVisible"
+      title="表单设置"
+      width="560px"
+      append-to-body
+      data-testid="designer-settings-dialog"
+    >
+      <div class="settings-section" data-testid="settings-switches">
+        <div class="settings-row">
+          <div class="settings-label">
+            <span>启用草稿</span>
+            <small>运行时显示「保存草稿」按钮：跳过必填校验，保存未提交审批的草稿记录</small>
+          </div>
+          <el-switch v-model="draftEnabled" data-testid="settings-draft-enabled" />
+        </div>
+        <div class="settings-row">
+          <div class="settings-label">
+            <span>合并保存与提交</span>
+            <small>运行时不显示单独「保存」按钮，只显示「提交」按钮（一步保存并发起审批）</small>
+          </div>
+          <el-switch v-model="mergeSaveSubmit" data-testid="settings-merge-save-submit" />
+        </div>
+      </div>
+
+      <div class="settings-section settings-buttons" data-testid="settings-buttons">
+        <div class="settings-subtitle">按钮配置</div>
+        <p class="settings-hint">
+          从按钮目录选择按钮，可本地改名/图标/显隐/排序；默认带入提交/保存/保存草稿。标准按钮走内置语义，自定义按钮执行其
+          JS 脚本。
+        </p>
+        <p v-if="buttonConfigs.length === 0" class="settings-hint" data-testid="settings-buttons-empty">
+          未配置按钮，运行时使用默认按钮行为。
+        </p>
+        <div
+          v-for="(config, index) in buttonConfigs"
+          :key="config.buttonId"
+          class="settings-button-row"
+          :data-testid="`settings-button-row-${config.buttonId}`"
+        >
+          <div class="settings-button-head">
+            <span class="settings-button-name">{{ buttonConfigLabelOf(config) }}</span>
+            <div class="settings-button-actions">
+              <el-button
+                size="small"
+                link
+                :disabled="index === 0"
+                :data-testid="`settings-button-up-${config.buttonId}`"
+                @click="moveButtonConfig(index, -1)"
+              >
+                上移
+              </el-button>
+              <el-button
+                size="small"
+                link
+                :disabled="index === buttonConfigs.length - 1"
+                :data-testid="`settings-button-down-${config.buttonId}`"
+                @click="moveButtonConfig(index, 1)"
+              >
+                下移
+              </el-button>
+              <el-button
+                size="small"
+                link
+                type="danger"
+                :data-testid="`settings-button-remove-${config.buttonId}`"
+                @click="removeButtonConfig(index)"
+              >
+                移除
+              </el-button>
+            </div>
+          </div>
+          <div class="settings-button-fields">
+            <el-input
+              v-model="config.label"
+              size="small"
+              placeholder="本地名称（留空用按钮目录名称）"
+              :data-testid="`settings-button-label-${config.buttonId}`"
+            />
+            <el-input
+              v-model="config.icon"
+              size="small"
+              placeholder="本地图标（Element 图标名）"
+              :data-testid="`settings-button-icon-${config.buttonId}`"
+            />
+            <el-switch
+              v-model="config.visible"
+              size="small"
+              active-text="显示"
+              :data-testid="`settings-button-visible-${config.buttonId}`"
+            />
+          </div>
+        </div>
+        <div class="settings-actions">
+          <el-select
+            v-model="buttonToAdd"
+            size="small"
+            class="settings-button-add"
+            placeholder="从按钮目录添加按钮"
+            data-testid="settings-button-add"
+            @change="addButtonConfig"
+          >
+            <el-option
+              v-for="button in availableButtons"
+              :key="button.id"
+              :label="`${button.name}（${button.code}）`"
+              :value="button.id"
+            />
+          </el-select>
+        </div>
+      </div>
+
+      <div class="settings-section settings-flows" data-testid="settings-flows">
+        <div class="settings-subtitle">绑定流程</div>
+        <p class="settings-hint">
+          展示并绑定本表单的流程：勾选已有流程（流程归属唯一表单，勾选其它表单的流程会改绑到本表单），取消勾选即解绑；也可新建流程并自动带入本表单。
+        </p>
+        <p v-if="!props.form" class="settings-hint" data-testid="settings-flows-disabled">
+          保存表单后可绑定流程与新建流程。
+        </p>
+        <template v-else>
+          <p v-if="bindingError" class="settings-error" data-testid="settings-flows-error">{{ bindingError }}</p>
+          <p v-if="bindingFlows.length === 0" class="settings-hint" data-testid="settings-flows-empty">
+            暂无已有流程，可点击「新建流程」创建并绑定。
+          </p>
+          <div
+            v-for="flow in bindingFlows"
+            :key="flow.id"
+            class="settings-flow-row"
+            :data-testid="`settings-flow-option-${flow.id}`"
+          >
+            <el-checkbox
+              :model-value="flow.formId === props.form.id"
+              :disabled="bindingSaving"
+              @change="toggleFlowBinding(flow, Boolean($event))"
+            >
+              {{ flow.name }}
+            </el-checkbox>
+            <span v-if="flow.formId !== null && flow.formId !== props.form.id" class="settings-flow-owner">
+              当前归属：{{ flow.formName || `#${flow.formId}` }}
+            </span>
+          </div>
+          <div class="settings-actions">
+            <el-button size="small" data-testid="settings-create-flow" @click="openCreateFlow">新建流程</el-button>
+          </div>
+        </template>
+      </div>
+      <template #footer>
+        <el-button size="small" type="primary" data-testid="settings-confirm" @click="settingsVisible = false">
+          确定
+        </el-button>
+      </template>
+    </el-dialog>
 
     <el-alert
       v-if="errorMessage"
@@ -405,6 +930,154 @@ async function handleSave(): Promise<void> {
               placeholder="点击事件（click）脚本，可使用 api 与 ctx"
               :data-testid="`designer-event-click-${row.name}`"
             />
+          </div>
+        </section>
+
+        <section class="designer-subform" data-testid="designer-subform-config">
+          <div class="evolution-title">子表单配置</div>
+          <p class="evolution-tip">
+            拖入子表单组件并点击「同步组件列表」后配置子字段（标签/列名/类型/必填/选项；选项格式「显示:值」逗号分隔）；子表单内不可再嵌套子表单。
+          </p>
+          <p v-if="subformGroups.length === 0" class="events-empty" data-testid="designer-subform-empty">
+            暂未添加子表单组件。
+          </p>
+          <div
+            v-for="group in subformGroups"
+            :key="group.fieldName"
+            class="evolution-row"
+            :data-testid="`subform-group-${group.fieldName}`"
+          >
+            <div class="evolution-field">
+              <span class="evolution-label">{{ group.label }}</span>
+              <code class="evolution-name">{{ group.fieldName }}</code>
+            </div>
+            <div
+              v-for="(row, index) in group.rows"
+              :key="index"
+              class="subform-row"
+              :data-testid="`subform-row-${group.fieldName}-${index}`"
+            >
+              <el-input
+                v-model="row.label"
+                size="small"
+                placeholder="子字段标签"
+                :data-testid="`sub-label-${group.fieldName}-${index}`"
+              />
+              <el-input
+                v-model="row.name"
+                size="small"
+                placeholder="子列名（小写字母开头）"
+                :data-testid="`sub-name-${group.fieldName}-${index}`"
+              />
+              <el-select
+                v-model="row.type"
+                size="small"
+                class="subform-type"
+                :data-testid="`sub-type-${group.fieldName}-${index}`"
+              >
+                <el-option
+                  v-for="option in SUBFORM_FIELD_TYPE_OPTIONS"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+              <div class="subform-row-tail">
+                <el-switch
+                  v-model="row.required"
+                  size="small"
+                  active-text="必填"
+                  :data-testid="`sub-required-${group.fieldName}-${index}`"
+                />
+                <el-button
+                  size="small"
+                  link
+                  type="danger"
+                  :data-testid="`sub-remove-${group.fieldName}-${index}`"
+                  @click="group.rows.splice(index, 1)"
+                >
+                  删除
+                </el-button>
+              </div>
+              <el-input
+                v-if="isOptionSubType(row.type)"
+                v-model="row.optionsText"
+                size="small"
+                placeholder="选项（显示:值，逗号分隔）"
+                :data-testid="`sub-options-${group.fieldName}-${index}`"
+              />
+            </div>
+            <el-button size="small" :data-testid="`sub-add-${group.fieldName}`" @click="addSubfieldRow(group)">
+              添加子字段
+            </el-button>
+          </div>
+        </section>
+
+        <section class="designer-carry" data-testid="designer-carry-over">
+          <div class="evolution-title">带出字段</div>
+          <p class="evolution-tip">
+            弹窗选择器选中后把所选数据的其它字段写入目标字段（隐藏域或普通字段；多选以英文逗号分隔）。点击「同步组件列表」读取最新字段。
+          </p>
+          <p v-if="carryGroups.length === 0" class="events-empty" data-testid="designer-carry-empty">
+            拖入弹窗选择器后点击「同步组件列表」，可配置「源字段 → 目标字段」映射行。
+          </p>
+          <div
+            v-for="group in carryGroups"
+            :key="group.fieldName"
+            class="evolution-row"
+            :data-testid="`carry-group-${group.fieldName}`"
+          >
+            <div class="evolution-field">
+              <span class="evolution-label">{{ group.label }}</span>
+              <code class="evolution-name">{{ group.fieldName }}</code>
+            </div>
+            <div
+              v-for="(row, index) in group.rows"
+              :key="index"
+              class="carry-row"
+              :data-testid="`carry-row-${group.fieldName}-${index}`"
+            >
+              <el-select
+                v-model="row.source"
+                size="small"
+                class="carry-select"
+                :data-testid="`carry-source-${group.fieldName}-${index}`"
+              >
+                <el-option
+                  v-for="option in carrySourceOptions(group.pickerType)"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+              <span class="carry-arrow">→</span>
+              <el-select
+                v-model="row.target"
+                size="small"
+                class="carry-select"
+                placeholder="目标字段"
+                :data-testid="`carry-target-${group.fieldName}-${index}`"
+              >
+                <el-option
+                  v-for="option in carryTargetEntries"
+                  :key="option.name"
+                  :label="`${option.label}（${option.name}）`"
+                  :value="option.name"
+                />
+              </el-select>
+              <el-button
+                size="small"
+                link
+                type="danger"
+                :data-testid="`carry-remove-${group.fieldName}-${index}`"
+                @click="group.rows.splice(index, 1)"
+              >
+                删除
+              </el-button>
+            </div>
+            <el-button size="small" :data-testid="`carry-add-${group.fieldName}`" @click="addCarryRow(group)">
+              添加带出字段
+            </el-button>
           </div>
         </section>
 
@@ -489,6 +1162,115 @@ async function handleSave(): Promise<void> {
   flex: none;
 }
 
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--lc-border);
+}
+
+.settings-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--lc-text);
+}
+
+.settings-label small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--lc-text-muted);
+}
+
+.settings-flows,
+.settings-buttons {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--lc-border);
+}
+
+.settings-button-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--lc-border);
+}
+
+.settings-button-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-button-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--lc-text-2);
+}
+
+.settings-button-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.settings-button-fields {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-button-add {
+  width: 240px;
+}
+
+.settings-subtitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lc-text);
+}
+
+.settings-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--lc-text-muted);
+}
+
+.settings-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--lc-danger);
+}
+
+.settings-flow-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-flow-owner {
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}
+
+.settings-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .designer-body {
   flex: 1;
   min-height: 0;
@@ -532,10 +1314,47 @@ async function handleSave(): Promise<void> {
   color: var(--lc-text-muted);
 }
 
-.designer-evolution {
+.designer-evolution,
+.designer-carry,
+.designer-subform {
   margin-top: 12px;
   padding-top: 8px;
   border-top: 1px solid var(--lc-border);
+}
+
+.subform-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0 4px;
+  border-top: 1px dashed var(--lc-border);
+}
+
+.subform-type {
+  width: 100%;
+}
+
+.subform-row-tail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.carry-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.carry-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.carry-arrow {
+  flex: none;
+  font-size: 12px;
+  color: var(--lc-text-muted);
 }
 
 .evolution-title {

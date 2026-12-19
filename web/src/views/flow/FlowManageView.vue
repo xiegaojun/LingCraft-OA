@@ -152,7 +152,8 @@ async function handleBatchDelete(): Promise<void> {
 }
 
 function formLabel(flow: FlowItem): string {
-  return flow.formName || `#${flow.formId}`;
+  if (flow.formName) return flow.formName;
+  return flow.formId === null ? '未绑定' : `#${flow.formId}`;
 }
 </script>
 

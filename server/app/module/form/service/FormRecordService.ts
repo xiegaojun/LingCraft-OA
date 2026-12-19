@@ -97,6 +97,8 @@ function toDbParam(field: FormField, value: FieldDefaultValue): unknown {
       return field.multiple ? JSON.stringify(value) : value;
     case 'rolePicker':
       return JSON.stringify(value);
+    case 'subform':
+      return JSON.stringify(value);
     default:
       return value;
   }
@@ -170,6 +172,22 @@ function convertRowValue(field: FormField, value: unknown): unknown {
       return parseIdArray(value);
     case 'serial':
       return String(value);
+    case 'subform': {
+      let raw: unknown = value;
+      if (typeof raw === 'string') {
+        try {
+          raw = JSON.parse(raw) as unknown;
+        } catch {
+          return [];
+        }
+      }
+      if (!Array.isArray(raw)) {
+        return [];
+      }
+      return raw.map((row) =>
+        row && typeof row === 'object' && !Array.isArray(row) ? { ...(row as Record<string, unknown>) } : {},
+      );
+    }
     default:
       return String(value);
   }
@@ -312,8 +330,16 @@ export class FormRecordService {
     return record;
   }
 
-  /** 新增业务记录：按字段元数据校验/默认值填充，写入 created_by/at 与 updated_by/at（来自 JWT 用户） */
-  async createRecord(rawFormId: unknown, input: unknown, userId: number): Promise<FormRecordItem> {
+  /**
+   * 新增业务记录：按字段元数据校验/默认值填充，写入 created_by/at 与 updated_by/at（来自 JWT 用户）。
+   * options.draft 为 true 时为草稿保存：跳过必填校验，记录 flow_status 保持 none。
+   */
+  async createRecord(
+    rawFormId: unknown,
+    input: unknown,
+    userId: number,
+    options: { draft?: boolean } = {},
+  ): Promise<FormRecordItem> {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
     const payload = requireRecordPayload(input);
@@ -331,8 +357,10 @@ export class FormRecordService {
         continue;
       }
       const raw = payload[field.name];
-      const value = normalizeFieldValue(field, raw === undefined ? field.defaultValue : raw);
-      if (field.required && isFieldValueEmpty(field, value)) {
+      const value = normalizeFieldValue(field, raw === undefined ? field.defaultValue : raw, {
+        skipRequired: options.draft === true,
+      });
+      if (!options.draft && field.required && isFieldValueEmpty(field, value)) {
         throw new ApiError(400, `字段「${field.label}」为必填项`);
       }
       fieldValues.push(value);
@@ -377,12 +405,13 @@ export class FormRecordService {
     return this.getRecord(Number(meta.id), insertId);
   }
 
-  /** 更新业务记录（部分字段更新）：校验必填与类型，维护 updated_by/at */
+  /** 更新业务记录（部分字段更新）：校验必填与类型，维护 updated_by/at；草稿保存（options.draft）跳过必填校验 */
   async updateRecord(
     rawFormId: unknown,
     rawRecordId: unknown,
     input: unknown,
     userId: number,
+    options: { draft?: boolean } = {},
   ): Promise<FormRecordItem> {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
@@ -408,10 +437,17 @@ export class FormRecordService {
         continue;
       }
       if (!(field.name in payload) || payload[field.name] === undefined) {
+        // 部分字段更新：未提交的必填字段按库中现值校验（草稿保存跳过），避免草稿记录绕过必填后正式保存
+        if (!options.draft && field.required) {
+          const existingValue = convertRowValue(field, existingRow[field.name]);
+          if (isFieldValueEmpty(field, existingValue)) {
+            throw new ApiError(400, `字段「${field.label}」为必填项`);
+          }
+        }
         continue;
       }
-      const value = normalizeFieldValue(field, payload[field.name]);
-      if (field.required && isFieldValueEmpty(field, value)) {
+      const value = normalizeFieldValue(field, payload[field.name], { skipRequired: options.draft === true });
+      if (!options.draft && field.required && isFieldValueEmpty(field, value)) {
         throw new ApiError(400, `字段「${field.label}」为必填项`);
       }
       nextValues[index] = value;

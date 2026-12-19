@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { DashboardItem, FlowItem, FormItem, ViewItem } from '@/types/api';
+import type { DashboardItem, FlowDesignerContext, FlowItem, FormItem, ViewItem } from '@/types/api';
 import { useDesktopStore, type WindowTab } from '@/stores/desktop';
 import FormDesigner from '@/views/form/FormDesigner.vue';
 import ViewDesigner from '@/views/view/ViewDesigner.vue';
@@ -23,7 +23,17 @@ const desktop = useDesktopStore();
 const editingForm = computed<FormItem | null>(() => (props.tab.data as FormItem | null) ?? null);
 const editingView = computed<ViewItem | null>(() => (props.tab.data as ViewItem | null) ?? null);
 const editingDashboard = computed<DashboardItem | null>(() => (props.tab.data as DashboardItem | null) ?? null);
-const editingFlow = computed<FlowItem | null>(() => (props.tab.data as FlowItem | null) ?? null);
+const flowTabData = computed<FlowItem | FlowDesignerContext | null>(
+  () => (props.tab.data as FlowItem | FlowDesignerContext | null) ?? null,
+);
+const editingFlow = computed<FlowItem | null>(() => {
+  const data = flowTabData.value;
+  return data && 'definition' in data ? data : null;
+});
+const flowContext = computed<FlowDesignerContext | null>(() => {
+  const data = flowTabData.value;
+  return data && !('definition' in data) ? data : null;
+});
 
 function onSaved(): void {
   desktop.completeTab(props.winMenuId, props.tab.id);
@@ -46,6 +56,7 @@ function onCancel(): void {
     v-else-if="tab.kind === 'form-designer'"
     :key="tab.id"
     :form="editingForm"
+    :window-menu-id="winMenuId"
     @saved="onSaved"
     @cancel="onCancel"
   />
@@ -67,6 +78,7 @@ function onCancel(): void {
     v-else-if="tab.kind === 'flow-designer'"
     :key="tab.id"
     :flow="editingFlow"
+    :context-form="flowContext"
     @saved="onSaved"
     @cancel="onCancel"
   />

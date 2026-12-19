@@ -21,6 +21,8 @@ export const FIELD_TYPES = [
   'rolePicker',
   'relation',
   'serial',
+  'hidden',
+  'subform',
 ] as const;
 
 export type FormFieldType = (typeof FIELD_TYPES)[number];
@@ -44,7 +46,33 @@ export const FIELD_COLUMN_TYPES: Record<FormFieldType, string> = {
   rolePicker: 'JSON',
   relation: 'BIGINT',
   serial: 'VARCHAR(64)',
+  hidden: 'VARCHAR(255)',
+  subform: 'JSON',
 };
+
+/** 子表单子字段类型白名单（不含子表单本身：不可嵌套，ADR-0008） */
+export const SUBFORM_FIELD_TYPES = [
+  'input',
+  'textarea',
+  'number',
+  'date',
+  'datetime',
+  'radio',
+  'checkbox',
+  'select',
+  'multiSelect',
+  'switch',
+] as const;
+export type SubFormFieldType = (typeof SUBFORM_FIELD_TYPES)[number];
+
+/** 子表单子字段元数据（标签/列名/类型/必填/选项子集） */
+export interface SubFormField {
+  name: string;
+  label: string;
+  type: SubFormFieldType;
+  required: boolean;
+  options: FieldOption[];
+}
 
 /** 选项类字段（单选、多选、下拉单选、下拉多选） */
 export const OPTION_FIELD_TYPES: readonly FormFieldType[] = ['radio', 'checkbox', 'select', 'multiSelect'];
@@ -69,6 +97,34 @@ export function isBusinessFieldType(type: FormFieldType): boolean {
 
 export function isPickerFieldType(type: FormFieldType): boolean {
   return PICKER_FIELD_TYPES.includes(type);
+}
+
+/** 弹窗选择器「带出字段」可用的源字段白名单（按选择器类型区分；不含密码等敏感字段） */
+export const PICKER_CARRY_SOURCES: Record<'userPicker' | 'deptPicker' | 'rolePicker', readonly string[]> = {
+  userPicker: ['name', 'username', 'phone', 'email', 'dept', 'roles', 'status'],
+  deptPicker: ['name', 'parent', 'leader', 'sort'],
+  rolePicker: ['name', 'remark'],
+};
+
+/** 可作为带出目标字段的字段类型（隐藏域或任意普通字段；不含业务组件/子表单/流水号） */
+export const CARRY_TARGET_TYPES: readonly FormFieldType[] = [
+  'input',
+  'textarea',
+  'number',
+  'date',
+  'datetime',
+  'radio',
+  'checkbox',
+  'select',
+  'multiSelect',
+  'switch',
+  'hidden',
+];
+
+/** 弹窗选择器带出字段映射：选中后把 source 指代的数据写入当前表单 target 字段 */
+export interface PickerCarryOver {
+  source: string;
+  target: string;
 }
 
 /** 字段对应物理列类型：单选弹窗选择器 BIGINT，多选（含 rolePicker）JSON，其余按字段类型映射 */
@@ -375,7 +431,8 @@ export interface FieldOption {
   value: string;
 }
 
-export type FieldDefaultValue = string | number | boolean | string[] | number[] | null;
+export type FieldDefaultValue =
+  string | number | boolean | string[] | number[] | Array<Record<string, FieldDefaultValue>> | null;
 
 /** 规范化后的字段元数据（前端设计器 JSON 仅作为来源，后端只存储并接受这些属性） */
 export interface FormField {
@@ -394,8 +451,36 @@ export interface FormField {
   serialPrefix?: string;
   /** 弹窗选择器：是否多选（userPicker/deptPicker 可配；rolePicker 固定为 true） */
   multiple?: boolean;
+  /** 弹窗选择器：带出字段映射（源字段 → 目标字段，目标存在性/类型由 FormService 结合全量字段校验） */
+  carryOver?: PickerCarryOver[];
+  /** 子表单：嵌套子字段元数据（整列保存为 JSON 数组；不可嵌套子表单） */
+  subFields?: SubFormField[];
   /** 组件事件脚本（事件名 → 用户脚本，如 change/click）；保存时仅做语法编译校验，不执行 */
   events?: Record<string, string>;
+}
+
+/** 表单按钮配置：引用全局按钮目录，可本地改名/图标/显隐/排序（ADR-0009 按钮定义+配置两层） */
+export interface FormButtonConfig {
+  buttonId: number;
+  /** 本地显示名称覆盖（空串时使用按钮定义名称） */
+  label: string;
+  /** 本地图标覆盖（Element 图标名，空串时使用按钮定义图标） */
+  icon: string;
+  /** 是否在表单运行时显示 */
+  visible: boolean;
+  /** 排序值（升序展示） */
+  sort: number;
+}
+
+/** 表单开关类配置解析：仅接受布尔值，未提供时返回 null（保留原值/默认值） */
+export function parseBooleanFlag(value: unknown, fieldLabel: string): boolean | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (typeof value !== 'boolean') {
+    throw new ApiError(400, `${fieldLabel}必须为布尔值`);
+  }
+  return value;
 }
 
 /** 按钮节点本地样式（映射 Element Plus 按钮类型） */
@@ -424,13 +509,21 @@ export interface FormButtonLayoutNode {
   events?: Record<string, string>;
 }
 
-/** 规范化后的布局节点（纯布局容器：分组 / 分栏 / 标签页 + 字段引用 + 按钮节点） */
+/** 审批记录业务组件布局节点（只读：按当前记录展示流程进度与审批历史，不建业务列、不参与保存入参） */
+export interface FormApprovalRecordLayoutNode {
+  type: 'approvalRecord';
+  /** 组件标题（默认「审批记录」） */
+  title: string;
+}
+
+/** 规范化后的布局节点（纯布局容器：分组 / 分栏 / 标签页 + 字段引用 + 按钮节点 + 审批记录组件） */
 export type FormLayoutNode =
   | { type: 'field'; name: string }
   | { type: 'group'; title: string; children: FormLayoutNode[] }
   | { type: 'grid'; cols: number; cells: FormLayoutNode[][] }
   | { type: 'tabs'; tabs: { label: string; children: FormLayoutNode[] }[] }
-  | FormButtonLayoutNode;
+  | FormButtonLayoutNode
+  | FormApprovalRecordLayoutNode;
 
 const NAME_MAX_LENGTH = 64;
 const OPTION_VALUE_MAX_LENGTH = 64;
@@ -542,7 +635,8 @@ function normalizeField(raw: unknown, position: number): FormField {
   }
   const type = typeRaw as FormFieldType;
 
-  const required = input.required === true;
+  // 隐藏域不渲染、不参与必填校验（即使入参标记必填也忽略）
+  const required = type === 'hidden' ? false : input.required === true;
 
   let placeholder = '';
   if (input.placeholder !== undefined && input.placeholder !== null) {
@@ -574,6 +668,12 @@ function normalizeField(raw: unknown, position: number): FormField {
     field.serialPrefix = parseSerialPrefix(input.serialPrefix, label);
   } else if (isPickerFieldType(type)) {
     field.multiple = type === 'rolePicker' ? true : input.multiple === true;
+    const carryOver = parseCarryOver(input.carryOver, type as 'userPicker' | 'deptPicker' | 'rolePicker', label);
+    if (carryOver.length > 0) {
+      field.carryOver = carryOver;
+    }
+  } else if (type === 'subform') {
+    field.subFields = normalizeSubFields(input.subFields, label);
   }
 
   const events = parseEventScripts(input.events, {
@@ -585,8 +685,13 @@ function normalizeField(raw: unknown, position: number): FormField {
     field.events = events;
   }
 
-  // 业务组件的值由后端校验/生成，不支持默认值（忽略入参）
-  if (!isBusinessFieldType(type) && input.defaultValue !== undefined && input.defaultValue !== null) {
+  // 业务组件的值由后端校验/生成，不支持默认值（忽略入参）；子表单无默认值
+  if (
+    !isBusinessFieldType(type) &&
+    type !== 'subform' &&
+    input.defaultValue !== undefined &&
+    input.defaultValue !== null
+  ) {
     const defaultValue = normalizeFieldValue(field, input.defaultValue);
     if (!isFieldValueEmpty(field, defaultValue)) {
       field.defaultValue = defaultValue;
@@ -595,6 +700,88 @@ function normalizeField(raw: unknown, position: number): FormField {
     }
   }
   return field;
+}
+
+const MAX_SUBFIELDS = 20;
+
+/** 子表单子字段元数据规范化与校验：至少 1 个、列名唯一且合法、类型白名单（不可嵌套子表单）、选项类须配置选项 */
+function normalizeSubFields(raw: unknown, fieldLabel: string): SubFormField[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new ApiError(400, `子表单「${fieldLabel}」至少需要一个子字段`);
+  }
+  if (raw.length > MAX_SUBFIELDS) {
+    throw new ApiError(400, `子表单「${fieldLabel}」的子字段数量不能超过 ${MAX_SUBFIELDS} 个`);
+  }
+  const subFields: SubFormField[] = [];
+  const seen = new Set<string>();
+  for (let index = 0; index < raw.length; index += 1) {
+    const item = raw[index];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new ApiError(400, `子表单「${fieldLabel}」第 ${index + 1} 个子字段配置格式错误`);
+    }
+    const entry = item as Record<string, unknown>;
+    const subLabelRaw = entry.label;
+    if (typeof subLabelRaw !== 'string' || !subLabelRaw.trim()) {
+      throw new ApiError(400, `子表单「${fieldLabel}」第 ${index + 1} 个子字段缺少中文标签`);
+    }
+    const subLabel = subLabelRaw.trim();
+    if (subLabel.length > NAME_MAX_LENGTH) {
+      throw new ApiError(400, `子表单「${fieldLabel}」的子字段标签「${subLabel}」不能超过 ${NAME_MAX_LENGTH} 个字符`);
+    }
+    const nameRaw = entry.name;
+    if (typeof nameRaw !== 'string' || !nameRaw.trim()) {
+      throw new ApiError(400, `子表单「${fieldLabel}」的子字段「${subLabel}」缺少列名`);
+    }
+    const name = nameRaw.trim();
+    validateIdentifier(name, '列名');
+    if (seen.has(name)) {
+      throw new ApiError(400, `子表单「${fieldLabel}」的子列名「${name}」重复`);
+    }
+    seen.add(name);
+    const typeRaw = entry.type;
+    if (typeof typeRaw !== 'string' || !(SUBFORM_FIELD_TYPES as readonly string[]).includes(typeRaw)) {
+      throw new ApiError(400, `子表单「${fieldLabel}」的子字段「${subLabel}」不支持的类型「${String(typeRaw ?? '')}」`);
+    }
+    const type = typeRaw as SubFormFieldType;
+    const options = normalizeOptions(type, `${fieldLabel}.${subLabel}`, entry.options);
+    subFields.push({ name, label: subLabel, type, required: entry.required === true, options });
+  }
+  return subFields;
+}
+
+/** 弹窗选择器带出字段映射规范化：源字段须在对应选择器白名单内，目标列名非空（存在性/类型由 FormService 校验） */
+function parseCarryOver(
+  raw: unknown,
+  type: 'userPicker' | 'deptPicker' | 'rolePicker',
+  label: string,
+): PickerCarryOver[] {
+  if (raw === undefined || raw === null) {
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    throw new ApiError(400, `字段「${label}」的带出字段配置格式错误，应为数组`);
+  }
+  const allowedSources = PICKER_CARRY_SOURCES[type];
+  const mapping: PickerCarryOver[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new ApiError(400, `字段「${label}」的带出字段配置格式错误`);
+    }
+    const entry = item as Record<string, unknown>;
+    const source = typeof entry.source === 'string' ? entry.source.trim() : '';
+    const target = typeof entry.target === 'string' ? entry.target.trim() : '';
+    if (!source || !allowedSources.includes(source)) {
+      throw new ApiError(400, `字段「${label}」的带出源字段「${source}」不在允许范围`);
+    }
+    if (!target) {
+      throw new ApiError(400, `字段「${label}」的带出目标字段不能为空`);
+    }
+    if (mapping.some((row) => row.source === source)) {
+      throw new ApiError(400, `字段「${label}」的带出源字段「${source}」重复`);
+    }
+    mapping.push({ source, target });
+  }
+  return mapping;
 }
 
 /** 关联表单目标表单 id：必须是正整数 id（存在性由 FormService 结合元数据校验） */
@@ -628,8 +815,8 @@ function parseSerialPrefix(value: unknown, label: string): string {
   return prefix;
 }
 
-function normalizeOptions(type: FormFieldType, label: string, raw: unknown): FieldOption[] {
-  if (!OPTION_FIELD_TYPES.includes(type)) {
+function normalizeOptions(type: FormFieldType | SubFormFieldType, label: string, raw: unknown): FieldOption[] {
+  if (!(OPTION_FIELD_TYPES as readonly string[]).includes(type)) {
     return [];
   }
   if (!Array.isArray(raw) || raw.length === 0) {
@@ -703,7 +890,11 @@ function isValidCalendarDate(year: number, month: number, day: number): boolean 
  * 空串与 undefined/null 归一为 null；空数组原样返回（是否为空由必填校验判断）。
  * 返回 null 表示「未填写」。
  */
-export function normalizeFieldValue(field: FormField, raw: unknown): FieldDefaultValue {
+export function normalizeFieldValue(
+  field: FormField,
+  raw: unknown,
+  options: { skipRequired?: boolean } = {},
+): FieldDefaultValue {
   if (raw === undefined || raw === null) {
     return null;
   }
@@ -829,6 +1020,63 @@ export function normalizeFieldValue(field: FormField, raw: unknown): FieldDefaul
     case 'serial':
       // 流水号由后端在新增记录时生成，不接受客户端输入
       return null;
+    case 'hidden': {
+      // 隐藏域：不渲染，参与保存/回显（存字符串，数字/布尔转字符串）
+      if (typeof raw === 'string') {
+        if (raw === '') {
+          return null;
+        }
+        if (raw.length > TEXT_MAX_LENGTH) {
+          throw new ApiError(400, `字段「${label}」长度不能超过 ${TEXT_MAX_LENGTH} 个字符`);
+        }
+        return raw;
+      }
+      if (typeof raw === 'number' || typeof raw === 'boolean') {
+        return String(raw);
+      }
+      throw new ApiError(400, `字段「${label}」必须是字符串`);
+    }
+    case 'subform': {
+      // 子表单：JSON 数组，每行为 { 子列名: 值 }；按子字段元数据逐行校验与规范化（草稿跳过子字段必填校验）
+      if (!Array.isArray(raw)) {
+        throw new ApiError(400, `字段「${label}」必须是数组`);
+      }
+      const subFields = field.subFields ?? [];
+      const rows: Array<Record<string, FieldDefaultValue>> = [];
+      for (let rowIndex = 0; rowIndex < raw.length; rowIndex += 1) {
+        const row = raw[rowIndex];
+        if (!row || typeof row !== 'object' || Array.isArray(row)) {
+          throw new ApiError(400, `子表单「${label}」第 ${rowIndex + 1} 行格式错误`);
+        }
+        const inputRow = row as Record<string, unknown>;
+        const normalizedRow: Record<string, FieldDefaultValue> = {};
+        for (const sub of subFields) {
+          const pseudoField: FormField = {
+            name: sub.name,
+            label: sub.label,
+            type: sub.type,
+            required: sub.required,
+            defaultValue: null,
+            placeholder: '',
+            options: sub.options,
+            hidden: false,
+          };
+          let value: FieldDefaultValue;
+          try {
+            value = normalizeFieldValue(pseudoField, inputRow[sub.name], { skipRequired: options.skipRequired });
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            throw new ApiError(400, `子表单「${label}」第 ${rowIndex + 1} 行字段「${sub.label}」：${detail}`);
+          }
+          if (!options.skipRequired && sub.required && isFieldValueEmpty(pseudoField, value)) {
+            throw new ApiError(400, `子表单「${label}」第 ${rowIndex + 1} 行字段「${sub.label}」为必填项`);
+          }
+          normalizedRow[sub.name] = value;
+        }
+        rows.push(normalizedRow);
+      }
+      return rows;
+    }
     default:
       throw new ApiError(400, `不支持的字段类型「${String(field.type)}」`);
   }
@@ -1002,6 +1250,22 @@ function normalizeLayoutNode(
     }
     case 'button':
       return normalizeButtonLayoutNode(input, buttonIds);
+    case 'approvalRecord': {
+      let title = '审批记录';
+      if (input.title !== undefined && input.title !== null) {
+        if (typeof input.title !== 'string') {
+          throw new ApiError(400, '审批记录标题必须是字符串');
+        }
+        const trimmed = input.title.trim();
+        if (trimmed.length > NAME_MAX_LENGTH) {
+          throw new ApiError(400, `审批记录标题不能超过 ${NAME_MAX_LENGTH} 个字符`);
+        }
+        if (trimmed !== '') {
+          title = trimmed;
+        }
+      }
+      return { type: 'approvalRecord', title };
+    }
     default:
       throw new ApiError(400, `不支持的布局节点类型「${String(type ?? '')}」`);
   }

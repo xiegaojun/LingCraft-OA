@@ -40,6 +40,8 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.ensureLegacyMenuColumns(realm);
     await this.ensureLegacyButtonColumns(realm);
     await this.ensureLegacyRoleButtonColumns(realm);
+    await this.ensureLegacyFormColumns(realm);
+    await this.ensureLegacyFlowDefColumns(realm);
     await realm.sync();
 
     await this.seedAdminUser();
@@ -147,6 +149,58 @@ export default class AppBootHook implements ILifecycleBoot {
     if (additions.length > 0) {
       await realm.query(`ALTER TABLE \`flow_approval_record\` ${additions.join(', ')}`);
       this.app.logger.info('[bootstrap] migrated flow_approval_record columns: %s', additions.join(', '));
+    }
+  }
+
+  /**
+   * 旧开发库的 form_def 由 #8 创建（无草稿/合并保存提交开关与按钮配置列），
+   * realm.sync 不会改动已存在的表；这里幂等补齐 #32 新增列。
+   */
+  private async ensureLegacyFormColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
+    const result = (await realm.query(
+      `SELECT COLUMN_NAME AS column_name
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'form_def'`,
+    )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+    const rows = Array.isArray(result) ? result : (result?.rows ?? []);
+    if (rows.length === 0) {
+      // 空库：form_def 尚不存在，稍后由 realm.sync 按模型完整建表
+      return;
+    }
+    const existing = new Set(rows.map((row) => String(Object.values(row)[0]).toLowerCase()));
+    const additions: string[] = [];
+    if (!existing.has('draft_enabled')) additions.push('ADD COLUMN `draft_enabled` TINYINT(1) NOT NULL DEFAULT 0');
+    if (!existing.has('merge_save_submit'))
+      additions.push('ADD COLUMN `merge_save_submit` TINYINT(1) NOT NULL DEFAULT 0');
+    if (!existing.has('buttons')) additions.push('ADD COLUMN `buttons` JSON NULL');
+    if (additions.length > 0) {
+      await realm.query(`ALTER TABLE \`form_def\` ${additions.join(', ')}`);
+      this.app.logger.info('[bootstrap] added missing form_def column(s): %s', additions.join(', '));
+    }
+  }
+
+  /**
+   * 旧开发库的 flow_def.form_id 非空（#13 建表）；#32 允许表单设置解绑流程（form_id 置空表示未归属任何表单），
+   * 这里幂等放开该列可空。
+   */
+  private async ensureLegacyFlowDefColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
+    const result = (await realm.query(
+      `SELECT COLUMN_NAME AS column_name, IS_NULLABLE AS is_nullable
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'flow_def'`,
+    )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+    const rows = Array.isArray(result) ? result : (result?.rows ?? []);
+    if (rows.length === 0) {
+      // 空库：flow_def 尚不存在，稍后由 realm.sync 按模型完整建表
+      return;
+    }
+    const formIdColumn = rows.find(
+      (row) => String(row.column_name ?? Object.values(row)[0]).toLowerCase() === 'form_id',
+    );
+    const nullable = String(formIdColumn?.is_nullable ?? Object.values(formIdColumn ?? {})[1] ?? '').toUpperCase();
+    if (formIdColumn && nullable === 'NO') {
+      await realm.query('ALTER TABLE `flow_def` MODIFY COLUMN `form_id` BIGINT NULL');
+      this.app.logger.info('[bootstrap] migrated flow_def.form_id to nullable');
     }
   }
 

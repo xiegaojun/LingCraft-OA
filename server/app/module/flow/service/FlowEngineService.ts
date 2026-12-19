@@ -978,9 +978,39 @@ export class FlowEngineService {
         throw new ApiError(403, '无权查看该流程实例');
       }
     }
-
-    const definition = readStoredDefinition(instance.definition);
     const userNames = await this.loadUserNames();
+    return this.buildFlowDetail(instance, userNames);
+  }
+
+  /**
+   * 按业务记录读取流程进度与审批历史（审批记录业务组件用）：仅需登录（与表单记录读接口权限一致，
+   * 不要求 flow-center 菜单权限）；按记录 flow_instance_id 定位实例，缺失时回退该记录最新实例；无实例返回 null。
+   */
+  async getRecordFlowDetail(rawFormId: unknown, rawRecordId: unknown): Promise<FlowDetail | null> {
+    const form = await this.formService.getActiveForm(rawFormId);
+    const record = await this.formRecordService.getRecord(rawFormId, rawRecordId);
+    let instance: FlowInstance | null = null;
+    if (record.flowInstanceId !== null) {
+      instance = await this.FlowInstance.findOne({ id: record.flowInstanceId });
+    }
+    if (!instance) {
+      const candidates = (await this.FlowInstance.find({ formId: Number(form.id), recordId: record.id })).sort(
+        (a, b) => Number(b.id) - Number(a.id),
+      );
+      instance = candidates[0] ?? null;
+    }
+    if (!instance) {
+      return null;
+    }
+    const userNames = await this.loadUserNames();
+    return this.buildFlowDetail(instance, userNames);
+  }
+
+  /** 组装流程详情（实例 + 业务记录只读 + 字段元数据 + 进度 + 审批历史 + 任务状态 + 驳回目标） */
+  private async buildFlowDetail(instance: FlowInstance, userNames: Map<number, string>): Promise<FlowDetail> {
+    const id = Number(instance.id);
+    const instanceCcRecords = await this.FlowCcRecord.find({ instanceId: id });
+    const definition = readStoredDefinition(instance.definition);
 
     // 业务记录（只读；记录或表单之后被软删时返回 null / 空字段）
     let record: FormRecordItem | null;
@@ -1086,7 +1116,7 @@ export class FlowEngineService {
       return flow;
     }
     const boundFlows = (await this.FlowDef.find().order('id', 'asc')).filter(
-      (flow) => !flow.isDeleted && Number(flow.formId) === formId,
+      (flow) => !flow.isDeleted && flow.formId !== null && flow.formId !== undefined && Number(flow.formId) === formId,
     );
     if (boundFlows.length === 0) {
       throw new ApiError(400, '该表单未绑定流程，无法提交审批');

@@ -1,0 +1,173 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import type { MockApplication } from '@eggjs/mock';
+import { loginAsAdmin } from '../helpers/auth.ts';
+import { closeTestApp, createTestApp, queryRows, resetOrgFixtures } from '../helpers/database.ts';
+
+interface FormItemBody {
+  id: number;
+  name: string;
+  draftEnabled: boolean;
+  mergeSaveSubmit: boolean;
+  fields: Array<{ name: string; label: string; type: string; required: boolean }>;
+}
+
+interface RecordBody {
+  id: number;
+  flowStatus: string;
+  flowInstanceId: number | null;
+  [field: string]: unknown;
+}
+
+const METADATA_TABLES = new Set([
+  'sys_user',
+  'sys_dept',
+  'sys_menu',
+  'sys_button',
+  'sys_menu_button',
+  'sys_user_dept',
+  'sys_dept_leader',
+  'sys_role',
+  'sys_user_role',
+  'sys_role_menu',
+  'sys_role_button',
+  'form_def',
+  'view_def',
+  'dashboard_def',
+]);
+
+async function dropBusinessTables(): Promise<void> {
+  const tables = await queryRows<Record<string, string>>('SHOW TABLES');
+  for (const row of tables) {
+    const name = String(Object.values(row)[0]);
+    if (!METADATA_TABLES.has(name)) {
+      await queryRows(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
+    }
+  }
+}
+
+describe('草稿与合并保存提交配置（Seam A）', () => {
+  let app: MockApplication;
+  let adminToken: string;
+
+  beforeAll(async () => {
+    app = await createTestApp();
+    adminToken = (await loginAsAdmin(app)).token;
+  });
+
+  afterAll(async () => {
+    await closeTestApp(app);
+  });
+
+  beforeEach(async () => {
+    await dropBusinessTables();
+    await resetOrgFixtures();
+    await queryRows('DELETE FROM form_def');
+  });
+
+  function withAuth<T extends { set(field: string, value: string): T }>(request: T): T {
+    return request.set('Authorization', `Bearer ${adminToken}`);
+  }
+
+  async function createForm(payload: Record<string, unknown>): Promise<FormItemBody> {
+    const res = await withAuth(app.httpRequest().post('/api/forms')).send(payload);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.data as FormItemBody;
+  }
+
+  const baseFields = [
+    { name: 'title', label: '标题', type: 'input', required: true },
+    { name: 'note', label: '备注', type: 'textarea' },
+  ];
+
+  test('表单设置默认关闭：新建/更新可开启启用草稿与合并保存与提交，未传时保留原值', async () => {
+    const created = await createForm({ name: '草稿开关单', fields: baseFields });
+    expect(created.draftEnabled).toBe(false);
+    expect(created.mergeSaveSubmit).toBe(false);
+
+    const enabled = await withAuth(app.httpRequest().put(`/api/forms/${created.id}`)).send({
+      draftEnabled: true,
+      mergeSaveSubmit: true,
+    });
+    expect(enabled.status, JSON.stringify(enabled.body)).toBe(200);
+    expect(enabled.body.data).toMatchObject({ draftEnabled: true, mergeSaveSubmit: true });
+
+    // 仅更新名称时其它开关保持原值
+    const renamed = await withAuth(app.httpRequest().put(`/api/forms/${created.id}`)).send({ name: '草稿开关单改' });
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    expect(renamed.body.data).toMatchObject({ name: '草稿开关单改', draftEnabled: true, mergeSaveSubmit: true });
+
+    const detail = await withAuth(app.httpRequest().get(`/api/forms/${created.id}`));
+    expect(detail.body.data).toMatchObject({ draftEnabled: true, mergeSaveSubmit: true });
+  });
+
+  test('开关入参校验：非布尔值返回 400，创建时直接开启生效', async () => {
+    const bad = await withAuth(app.httpRequest().post('/api/forms')).send({
+      name: '非法开关单',
+      fields: baseFields,
+      draftEnabled: 'yes',
+    });
+    expect(bad.status).toBe(400);
+
+    const created = await createForm({
+      name: '直接开启单',
+      fields: baseFields,
+      draftEnabled: true,
+      mergeSaveSubmit: true,
+    });
+    expect(created).toMatchObject({ draftEnabled: true, mergeSaveSubmit: true });
+
+    const badUpdate = await withAuth(app.httpRequest().put(`/api/forms/${created.id}`)).send({ mergeSaveSubmit: 1 });
+    expect(badUpdate.status).toBe(400);
+  });
+
+  test('保存草稿跳过必填校验：draft 参数保存 flowStatus=none 记录并可再次回填继续编辑与提交', async () => {
+    const form = await createForm({ name: '草稿保存单', fields: baseFields, draftEnabled: true });
+
+    // 非草稿保存缺少必填 → 400
+    const strict = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({ note: '未填标题' });
+    expect(strict.status).toBe(400);
+    expect(String(strict.body.message)).toContain('标题');
+
+    // 草稿保存：跳过必填校验，flow_status = none
+    const draftRes = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records?draft=1`)).send({
+      note: '草稿备注',
+    });
+    expect(draftRes.status, JSON.stringify(draftRes.body)).toBe(200);
+    const draft = draftRes.body.data as RecordBody;
+    expect(draft).toMatchObject({ flowStatus: 'none', flowInstanceId: null, title: null, note: '草稿备注' });
+
+    // 再次读取可回填继续编辑
+    const loaded = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records/${draft.id}`));
+    expect(loaded.status).toBe(200);
+    expect(loaded.body.data).toMatchObject({ title: null, note: '草稿备注', flowStatus: 'none' });
+
+    // 草稿更新同样跳过必填校验
+    const draftUpdate = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${draft.id}?draft=1`)).send(
+      { title: '', note: '草稿备注2' },
+    );
+    expect(draftUpdate.status, JSON.stringify(draftUpdate.body)).toBe(200);
+    expect(draftUpdate.body.data).toMatchObject({ title: null, note: '草稿备注2', flowStatus: 'none' });
+
+    // 正式保存仍需必填校验
+    const stillMissing = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${draft.id}`)).send({
+      note: '正式提交备注',
+    });
+    expect(stillMissing.status).toBe(400);
+
+    // 补齐必填后正式保存成功，记录仍为非审批状态
+    const submitted = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${draft.id}`)).send({
+      title: '补齐标题',
+      note: '正式提交备注',
+    });
+    expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
+    expect(submitted.body.data).toMatchObject({
+      title: '补齐标题',
+      note: '正式提交备注',
+      flowStatus: 'none',
+    });
+
+    // draft=0 / 非法值按非草稿处理（仍做必填校验）
+    const invalidDraft = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records?draft=0`)).send({});
+    expect(invalidDraft.status).toBe(400);
+  });
+});

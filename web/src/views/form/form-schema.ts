@@ -48,7 +48,67 @@ export const FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
   rolePicker: '角色选择器',
   relation: '关联表单',
   serial: '流水号',
+  hidden: '隐藏域',
+  subform: '子表单',
 };
+
+/** 子表单子字段可选类型（不可嵌套子表单：选项不含 subform） */
+export const SUBFORM_FIELD_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'input', label: '单行文本' },
+  { value: 'textarea', label: '多行文本' },
+  { value: 'number', label: '数字' },
+  { value: 'date', label: '日期' },
+  { value: 'datetime', label: '日期时间' },
+  { value: 'radio', label: '单选' },
+  { value: 'checkbox', label: '多选' },
+  { value: 'select', label: '下拉单选' },
+  { value: 'multiSelect', label: '下拉多选' },
+  { value: 'switch', label: '开关' },
+];
+
+/** 子表单选项类子字段类型（需要配置选项） */
+export const SUBFORM_OPTION_TYPES: readonly string[] = ['radio', 'checkbox', 'select', 'multiSelect'];
+
+/** 弹窗选择器带出源字段候选项（与后端 PICKER_CARRY_SOURCES 白名单一致） */
+export const PICKER_CARRY_SOURCE_OPTIONS: Record<
+  'userPicker' | 'deptPicker' | 'rolePicker',
+  Array<{ value: string; label: string }>
+> = {
+  userPicker: [
+    { value: 'name', label: '姓名' },
+    { value: 'username', label: '账号' },
+    { value: 'phone', label: '手机' },
+    { value: 'email', label: '邮箱' },
+    { value: 'dept', label: '所属部门' },
+    { value: 'roles', label: '角色' },
+    { value: 'status', label: '状态' },
+  ],
+  deptPicker: [
+    { value: 'name', label: '名称' },
+    { value: 'parent', label: '上级' },
+    { value: 'leader', label: '负责人' },
+    { value: 'sort', label: '排序' },
+  ],
+  rolePicker: [
+    { value: 'name', label: '名称' },
+    { value: 'remark', label: '备注' },
+  ],
+};
+
+/** 带出目标字段可选的字段类型（隐藏域或任意普通字段；不含业务组件/子表单/流水号） */
+export const CARRY_TARGET_FIELD_TYPES: FormFieldType[] = [
+  'input',
+  'textarea',
+  'number',
+  'date',
+  'datetime',
+  'radio',
+  'checkbox',
+  'select',
+  'multiSelect',
+  'switch',
+  'hidden',
+];
 
 export const OPTION_FIELD_TYPES: FormFieldType[] = ['radio', 'checkbox', 'select', 'multiSelect'];
 
@@ -72,7 +132,12 @@ const BUSINESS_TAG_TYPES: Record<string, FormFieldType> = {
   lcRolePicker: 'rolePicker',
   lcRelation: 'relation',
   lcSerial: 'serial',
+  lcHidden: 'hidden',
+  lcSubform: 'subform',
 };
+
+/** 以 lcBizType 标记识别为字段组件的类型（业务组件 + 隐藏域 + 子表单） */
+const BUSINESS_MARKER_TYPES = new Set<string>([...BUSINESS_FIELD_TYPES, 'hidden', 'subform']);
 
 function detectBusinessType(node: DesignerRule, tag: string): FormFieldType | null {
   if (BUSINESS_TAG_TYPES[tag]) {
@@ -80,7 +145,7 @@ function detectBusinessType(node: DesignerRule, tag: string): FormFieldType | nu
   }
   const props = (node.props ?? {}) as Record<string, unknown>;
   const marker = props.lcBizType;
-  if (typeof marker === 'string' && (BUSINESS_FIELD_TYPES as string[]).includes(marker)) {
+  if (typeof marker === 'string' && BUSINESS_MARKER_TYPES.has(marker)) {
     return marker as FormFieldType;
   }
   return null;
@@ -309,8 +374,8 @@ function ruleToField(
     field.multiple = true;
   }
 
-  // 业务组件的值由后端校验/生成，不支持默认值
-  if (!isBusinessFieldType(type)) {
+  // 业务组件的值由后端校验/生成，不支持默认值；子表单无默认值（子字段在右侧配置）
+  if (!isBusinessFieldType(type) && type !== 'subform') {
     field.defaultValue = normalizeRuleDefaultValue(rule, field);
   }
   return field;
@@ -339,6 +404,10 @@ function normalizeRuleNode(
   const props = (node.props ?? {}) as Record<string, unknown>;
   if (tag === 'lcButton' || props.lcBizType === 'button') {
     return ruleToButtonNode(node);
+  }
+
+  if (tag === 'lcApprovalRecord' || props.lcBizType === 'approvalRecord') {
+    return ruleToApprovalRecordNode(node);
   }
 
   if (GROUP_RULE_TYPES.has(type) || tag === 'lcGroup') {
@@ -391,6 +460,14 @@ function normalizeRuleNode(
   }
 
   throw new Error(`不支持的组件类型「${type || tag || '未知'}」`);
+}
+
+/** 审批记录业务组件规则 → 规范化布局节点：只读不建列，标题缺省「审批记录」 */
+function ruleToApprovalRecordNode(rule: DesignerRule) {
+  const props = (rule.props ?? {}) as Record<string, unknown>;
+  const rawTitle = typeof props.title === 'string' ? props.title.trim() : textOf(rule.title);
+  const title = rawTitle && rawTitle !== '审批记录' ? rawTitle : rawTitle || '审批记录';
+  return { type: 'approvalRecord' as const, title };
 }
 
 /** 按钮业务组件规则 → 规范化按钮布局节点：必须已从按钮目录选择按钮，本地样式/位置白名单校验 */
@@ -593,6 +670,20 @@ function fieldToRule(field: FormField): DesignerRule {
         _fc_drag_tag: 'lcSerial',
         props: { lcBizType: 'serial', serialPrefix: field.serialPrefix ?? '', disabled: true },
       };
+    case 'hidden':
+      return {
+        ...base,
+        type: 'input',
+        _fc_drag_tag: 'lcHidden',
+        props: { ...props, lcBizType: 'hidden' },
+      };
+    case 'subform':
+      return {
+        ...base,
+        type: 'input',
+        _fc_drag_tag: 'lcSubform',
+        props: { ...props, lcBizType: 'subform', disabled: true, placeholder: '子表单（运行时以列表展示，可增删行）' },
+      };
     default:
       return { ...base, type: 'input', _fc_drag_tag: 'input', props };
   }
@@ -637,6 +728,19 @@ function nodeToRule(node: FormLayoutNode, fieldMap: Map<string, FormField>): Des
           props: { label: tab.label },
           children: tab.children.map((child) => nodeToRule(child, fieldMap)).filter(Boolean),
         })),
+      };
+    case 'approvalRecord':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcApprovalRecord',
+        title: node.title || '审批记录',
+        props: {
+          lcBizType: 'approvalRecord',
+          title: node.title || '审批记录',
+          header: node.title || '审批记录',
+          shadow: 'never',
+        },
+        style: { width: '100%' },
       };
     case 'button':
       return {

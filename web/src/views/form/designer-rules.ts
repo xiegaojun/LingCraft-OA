@@ -311,6 +311,71 @@ const relationDragRule = {
   },
 };
 
+/** 自定义拖拽规则：业务组件-隐藏域（不渲染，可设默认值，参与保存/回显；常作为带出字段目标） */
+const hiddenDragRule = {
+  menu: 'business',
+  icon: 'icon-input',
+  label: '隐藏域',
+  name: 'lcHidden',
+  input: true,
+  rule() {
+    return {
+      type: 'input',
+      field: nextFieldName('hidden'),
+      title: '隐藏域',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'hidden' },
+    };
+  },
+  props() {
+    return [{ type: 'input', field: 'placeholder', title: '占位提示' }];
+  },
+};
+
+/** 自定义拖拽规则：业务组件-子表单（ADR-0008 单列 JSON 数组；子字段在右侧「子表单配置」面板配置） */
+const subformDragRule = {
+  menu: 'business',
+  icon: 'icon-row',
+  label: '子表单',
+  name: 'lcSubform',
+  input: true,
+  rule() {
+    return {
+      type: 'input',
+      field: nextFieldName('subform'),
+      title: '子表单',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'subform', disabled: true, placeholder: '子表单（右侧配置子字段）' },
+    };
+  },
+  props() {
+    return [];
+  },
+};
+
+/** 自定义拖拽规则：业务组件-审批记录（只读，按当前记录展示流程进度与审批历史；右侧可配置标题） */
+const approvalRecordDragRule = {
+  menu: 'business',
+  icon: 'icon-card',
+  label: '审批记录',
+  name: 'lcApprovalRecord',
+  drag: true,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '审批记录',
+      info: '',
+      props: { lcBizType: 'approvalRecord', title: '审批记录', header: '审批记录', shadow: 'never' },
+      style: { width: '100%' },
+    };
+  },
+  props() {
+    return [{ type: 'input', field: 'title', title: '标题', props: { placeholder: '默认：审批记录' } }];
+  },
+};
+
 /** 自定义拖拽规则：业务组件-流水号（后端新增记录时生成，右侧可配置前缀） */
 const serialDragRule = {
   menu: 'business',
@@ -344,6 +409,9 @@ designerStatic.addDragRule([
   rolePickerDragRule,
   relationDragRule,
   serialDragRule,
+  hiddenDragRule,
+  subformDragRule,
+  approvalRecordDragRule,
   buttonDragRule,
 ]);
 
@@ -397,6 +465,9 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcRolePicker', label: '角色选择器', icon: 'icon-select' },
       { name: 'lcRelation', label: '关联表单', icon: 'icon-select' },
       { name: 'lcSerial', label: '流水号', icon: 'icon-input' },
+      { name: 'lcHidden', label: '隐藏域', icon: 'icon-input' },
+      { name: 'lcSubform', label: '子表单', icon: 'icon-row' },
+      { name: 'lcApprovalRecord', label: '审批记录', icon: 'icon-card' },
       { name: 'lcButton', label: '按钮', icon: 'icon-btn' },
     ],
   },
@@ -485,6 +556,12 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   },
   lcSerial: (rule) => {
     rule.field = nextFieldName('serial');
+  },
+  lcHidden: (rule) => {
+    rule.field = nextFieldName('hidden');
+  },
+  lcSubform: (rule) => {
+    rule.field = nextFieldName('subform');
   },
 };
 

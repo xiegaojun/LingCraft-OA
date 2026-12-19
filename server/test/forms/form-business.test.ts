@@ -765,7 +765,9 @@ describe('表单业务组件：设计器元数据与建表（Seam A）', () => {
       expect(names).not.toContain('停用乙');
       const adminEntry = users.find((user) => user.name === '超级管理员');
       expect(adminEntry).toBeTruthy();
-      expect(Object.keys(adminEntry!).sort()).toEqual(['id', 'name']);
+      expect(Object.keys(adminEntry!).sort()).toEqual(
+        ['deptId', 'deptName', 'email', 'id', 'name', 'phone', 'roleIds', 'roleNames', 'status', 'username'].sort(),
+      );
 
       // 树形候选项 userTree：部门分组节点（disabled 不可选）+ 启用用户叶子（isUser）；停用用户不出现
       interface UserTreeNodeBody {

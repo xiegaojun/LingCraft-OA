@@ -193,6 +193,8 @@ export interface RoleItem {
 export interface RoleOption {
   id: number;
   name: string;
+  /** 角色备注（带出字段「备注」源；无备注为 null） */
+  remark?: string | null;
 }
 
 /** 角色授权树：按钮配置节点（菜单下的按钮配置，含本地名称/类型/有效权限码） */
@@ -284,9 +286,11 @@ export type FormFieldType =
   | 'deptPicker'
   | 'rolePicker'
   | 'relation'
-  | 'serial';
+  | 'serial'
+  | 'hidden'
+  | 'subform';
 
-/** 业务组件字段类型（用户选择、部门选择、弹窗选择器、关联表单、流水号） */
+/** 业务组件字段类型（用户选择、部门选择、弹窗选择器、关联表单、流水号）；隐藏域/子表单不在此列 */
 export const BUSINESS_FIELD_TYPES: FormFieldType[] = [
   'userSelect',
   'deptSelect',
@@ -306,7 +310,33 @@ export interface FieldOption {
   value: string;
 }
 
-export type FieldDefaultValue = string | number | boolean | string[] | number[] | null;
+export type FieldDefaultValue = string | number | boolean | string[] | number[] | Array<Record<string, unknown>> | null;
+
+/** 子表单子字段元数据（标签/列名/类型/必填/选项子集；不含子表单本身，不可嵌套） */
+export interface SubFormField {
+  name: string;
+  label: string;
+  type: Exclude<
+    FormFieldType,
+    | 'userSelect'
+    | 'deptSelect'
+    | 'userPicker'
+    | 'deptPicker'
+    | 'rolePicker'
+    | 'relation'
+    | 'serial'
+    | 'hidden'
+    | 'subform'
+  >;
+  required: boolean;
+  options: FieldOption[];
+}
+
+/** 弹窗选择器带出字段映射：选中后把 source 指代的数据写入当前表单 target 字段（多选写为英文逗号分隔字符串） */
+export interface PickerCarryOver {
+  source: string;
+  target: string;
+}
 
 /** 表单字段元数据（后端校验并规范化后的白名单属性） */
 export interface FormField {
@@ -325,6 +355,10 @@ export interface FormField {
   serialPrefix?: string;
   /** 弹窗选择器：是否多选（userPicker/deptPicker 可配；rolePicker 固定 true） */
   multiple?: boolean;
+  /** 弹窗选择器：带出字段映射（源字段 → 目标字段） */
+  carryOver?: PickerCarryOver[];
+  /** 子表单：嵌套子字段元数据（整列保存为 JSON 数组；不可嵌套子表单） */
+  subFields?: SubFormField[];
   /** 组件事件脚本（事件名 → 用户脚本，如 change/click）；保存时仅做语法编译校验，不执行 */
   events?: Record<string, string>;
 }
@@ -348,13 +382,34 @@ export interface FormButtonLayoutNode {
   events?: Record<string, string>;
 }
 
-/** 表单布局节点：字段引用或纯布局容器（分组 / 分栏 / 标签页）+ 按钮业务组件节点 */
+/** 审批记录业务组件布局节点（只读：按当前记录展示流程进度与审批历史，不建业务列、不参与保存入参） */
+export interface FormApprovalRecordLayoutNode {
+  type: 'approvalRecord';
+  /** 组件标题（默认「审批记录」） */
+  title: string;
+}
+
+/** 表单布局节点：字段引用或纯布局容器（分组 / 分栏 / 标签页）+ 按钮业务组件节点 + 审批记录组件节点 */
 export type FormLayoutNode =
   | { type: 'field'; name: string }
   | { type: 'group'; title: string; children: FormLayoutNode[] }
   | { type: 'grid'; cols: number; cells: FormLayoutNode[][] }
   | { type: 'tabs'; tabs: Array<{ label: string; children: FormLayoutNode[] }> }
-  | FormButtonLayoutNode;
+  | FormButtonLayoutNode
+  | FormApprovalRecordLayoutNode;
+
+/** 表单按钮配置：引用全局按钮目录，可本地改名/图标/显隐/排序（ADR-0009 按钮定义+配置两层） */
+export interface FormButtonConfig {
+  buttonId: number;
+  /** 本地显示名称覆盖（空串时使用按钮定义名称） */
+  label: string;
+  /** 本地图标覆盖（Element 图标名，空串时使用按钮定义图标） */
+  icon: string;
+  /** 是否在表单运行时显示 */
+  visible: boolean;
+  /** 排序值（升序展示） */
+  sort: number;
+}
 
 /** 表单（GLOSSARY: 一类业务数据的结构定义及其录入界面；一个表单拥有唯一一张业务数据表） */
 export interface FormItem {
@@ -363,6 +418,12 @@ export interface FormItem {
   tableName: string;
   fields: FormField[];
   layout: FormLayoutNode[];
+  /** 启用草稿：运行时显示「保存草稿」按钮（跳过必填校验，保存 flow_status=none 记录） */
+  draftEnabled: boolean;
+  /** 合并保存与提交：运行时不显示单独「保存」按钮，提交按钮一步保存并发起审批 */
+  mergeSaveSubmit: boolean;
+  /** 表单按钮配置（未配置时后端返回默认配置：提交/保存/保存草稿） */
+  buttons: FormButtonConfig[];
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -386,10 +447,18 @@ export interface FormRecordPage {
   pageSize: number;
 }
 
-/** 业务组件「用户选择」候选项：仅启用用户 */
+/** 业务组件「用户选择」候选项：启用用户（含带出字段所需的账号/手机/邮箱/所属部门/角色/状态） */
 export interface FormUserOption {
   id: number;
   name: string;
+  username: string;
+  phone: string | null;
+  email: string | null;
+  deptId: number | null;
+  deptName: string | null;
+  roleIds: number[];
+  roleNames: string[];
+  status: string;
 }
 
 /**
@@ -616,15 +685,29 @@ export interface FlowDefinition {
   edges: FlowEdge[];
 }
 
-/** 流程（绑定到表单的审批流程定义） */
+/** 流程（绑定到表单的审批流程定义；formId 为唯一归属，null 表示已从表单解绑） */
 export interface FlowItem {
   id: number;
   name: string;
-  formId: number;
+  formId: number | null;
   formName: string | null;
   definition: FlowDefinition;
   createdAt: string | null;
   updatedAt: string | null;
+}
+
+/** 表单设置「绑定流程」候选项：全部未删除流程及当前归属表单 */
+export interface FlowBindingItem {
+  id: number;
+  name: string;
+  formId: number | null;
+  formName: string | null;
+}
+
+/** 从表单上下文进入流程设计器时带入的表单信息（预置 formId，不再自行选表单） */
+export interface FlowDesignerContext {
+  formId: number;
+  formName: string;
 }
 
 /** 流程保存入参 */

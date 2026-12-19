@@ -7,10 +7,18 @@ import { quoteIdentifier } from '../lib/schema.ts';
 import { FormDef } from '../model/FormDef.ts';
 import { FormService } from './FormService.ts';
 
-/** 用户选择候选项：仅启用用户（id + 姓名） */
+/** 用户选择候选项：仅启用用户（id + 姓名 + 带出字段可用信息：账号/手机/邮箱/所属部门/角色/状态；不含密码） */
 export interface FormUserOption {
   id: number;
   name: string;
+  username: string;
+  phone: string | null;
+  email: string | null;
+  deptId: number | null;
+  deptName: string | null;
+  roleIds: number[];
+  roleNames: string[];
+  status: string;
 }
 
 /**
@@ -32,10 +40,11 @@ export interface FormRelationRecordOption {
   title: string;
 }
 
-/** 角色弹窗选择器候选项：角色 id + 名称 */
+/** 角色弹窗选择器候选项：角色 id + 名称 + 备注（带出字段可用；不含密码类信息） */
 export interface FormRoleOption {
   id: number;
   name: string;
+  remark: string | null;
 }
 
 const RELATION_OPTIONS_LIMIT = 100;
@@ -59,10 +68,49 @@ export class FormOptionService {
   @Inject()
   private readonly FormDef: typeof FormDef;
 
-  /** 启用用户候选项（按 id 升序） */
+  /** 启用用户候选项（按 id 升序；含带出字段所需的账号/手机/邮箱/所属部门/角色/状态，不含密码） */
   async listEnabledUsers(): Promise<FormUserOption[]> {
-    const users = await this.SysUser.find().order('id', 'asc');
-    return users.filter((user) => user.status === 'enabled').map((user) => ({ id: Number(user.id), name: user.name }));
+    const users = (await this.SysUser.find().order('id', 'asc')).filter((user) => user.status === 'enabled');
+    if (users.length === 0) {
+      return [];
+    }
+    const deptRows = this.resultRows(await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_dept` ORDER BY id ASC'));
+    const deptNames = new Map(deptRows.map((row) => [Number(row.id), String(row.name)]));
+    const roleRows = this.resultRows(await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_role` ORDER BY id ASC'));
+    const roleNames = new Map(roleRows.map((row) => [Number(row.id), String(row.name)]));
+    const bindingRows = this.resultRows(await rawQuery(this.FormDef, 'SELECT user_id, role_id FROM `sys_user_role`'));
+    const rolesByUser = new Map<number, number[]>();
+    for (const row of bindingRows) {
+      const userId = Number(row.user_id);
+      const roleId = Number(row.role_id);
+      if (!Number.isInteger(userId) || !Number.isInteger(roleId)) {
+        continue;
+      }
+      rolesByUser.set(userId, [...(rolesByUser.get(userId) ?? []), roleId]);
+    }
+    return users.map((user) => {
+      const id = Number(user.id);
+      const deptId = user.deptId === null || user.deptId === undefined ? null : Number(user.deptId);
+      const roleIds = [...new Set(rolesByUser.get(id) ?? [])].sort((a, b) => a - b);
+      return {
+        id,
+        name: user.name,
+        username: user.username,
+        phone: user.phone ?? null,
+        email: user.email ?? null,
+        deptId,
+        deptName: deptId === null ? null : (deptNames.get(deptId) ?? null),
+        roleIds,
+        roleNames: roleIds
+          .map((roleId) => roleNames.get(roleId))
+          .filter((name): name is string => typeof name === 'string'),
+        status: user.status,
+      };
+    });
+  }
+
+  private resultRows(result: { rows?: Record<string, unknown>[] }): Record<string, unknown>[] {
+    return Array.isArray(result.rows) ? result.rows : [];
   }
 
   /**
@@ -121,11 +169,14 @@ export class FormOptionService {
     return this.deptService.getDeptTree();
   }
 
-  /** 角色候选项（角色弹窗选择器使用；按 id 升序） */
+  /** 角色候选项（角色弹窗选择器使用；含备注供带出字段；按 id 升序） */
   async listRoles(): Promise<FormRoleOption[]> {
-    const result = await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_role` ORDER BY id ASC');
-    const rows = Array.isArray(result.rows) ? result.rows : [];
-    return rows.map((row) => ({ id: Number(row.id), name: String(row.name) }));
+    const result = await rawQuery(this.FormDef, 'SELECT id, name, remark FROM `sys_role` ORDER BY id ASC');
+    return this.resultRows(result).map((row) => ({
+      id: Number(row.id),
+      name: String(row.name),
+      remark: row.remark === null || row.remark === undefined ? null : String(row.remark),
+    }));
   }
 
   /** 关联表单可选记录：目标表单未软删，按 id 倒序最多 100 条，标题按 deriveRecordTitle 推导 */

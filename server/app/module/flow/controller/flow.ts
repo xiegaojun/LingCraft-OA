@@ -17,10 +17,11 @@ import { PermissionService } from '../../perm/service/PermissionService.ts';
 import {
   FlowDefService,
   type BoundFlowOption,
+  type FlowBindingItem,
   type FlowDesignerOptions,
   type FlowItem,
 } from '../service/FlowDefService.ts';
-import { FlowEngineService, type FlowInstanceItem } from '../service/FlowEngineService.ts';
+import { FlowEngineService, type FlowDetail, type FlowInstanceItem } from '../service/FlowEngineService.ts';
 
 /**
  * 流程定义与提交审批接口（/api/flows）：
@@ -90,6 +91,36 @@ export class FlowController {
       await this.permissionService.assertMenuButtonPermission(user, header, 'submit');
     }
     return success(await this.flowEngineService.submitFlow(body, user));
+  }
+
+  /** 表单设置「绑定流程」候选项：全部未删除流程及归属（需表单设计菜单权限） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/bindings' })
+  async bindings(
+    @HTTPQuery({ name: 'formId' }) formId: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<{ flows: FlowBindingItem[] }>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
+    return success({ flows: await this.flowDefService.listFlowsForBinding(formId) });
+  }
+
+  /** 保存表单绑定的流程（勾选已有流程 / 解绑；flow_def.formId 为唯一归属；需表单设计菜单权限） */
+  @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/bindings' })
+  async saveBindings(
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<{ flows: FlowBindingItem[] }>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
+    const payload = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+    return success({ flows: await this.flowDefService.setFormBoundFlows(payload?.formId, payload) });
+  }
+
+  /** 按业务记录读取流程进度与审批历史（审批记录业务组件用；仅需登录，无实例返回 detail: null） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/records/:formId/:recordId/detail' })
+  async recordFlowDetail(
+    @HTTPParam({ name: 'formId' }) formId: string,
+    @HTTPParam({ name: 'recordId' }) recordId: string,
+  ): Promise<ApiEnvelope<{ detail: FlowDetail | null }>> {
+    return success({ detail: await this.flowEngineService.getRecordFlowDetail(formId, recordId) });
   }
 
   /** 流程定义详情 */

@@ -3,6 +3,7 @@ import type {
   DeptTreeNode,
   FieldDefaultValue,
   FieldOption,
+  FormButtonConfig,
   FormField,
   FormFieldType,
   FormItem,
@@ -22,6 +23,12 @@ export interface FormPayload {
   tableName?: string | null;
   fields: FormField[];
   layout: FormLayoutNode[];
+  /** 启用草稿开关 */
+  draftEnabled?: boolean;
+  /** 合并保存与提交开关 */
+  mergeSaveSubmit?: boolean;
+  /** 表单按钮配置 */
+  buttons?: FormButtonConfig[];
 }
 
 /** 表单设计列表（统一分页形状，排除已软删）；keyword 按名称/表名搜索 */
@@ -107,13 +114,19 @@ export function fetchRecord(formId: number, recordId: number): Promise<FormRecor
 /**
  * 业务记录写操作选项：menuId 作为 X-Menu-Id 请求头提交（表单菜单窗口用表单菜单 id，视图菜单窗口用视图菜单 id）；
  * 写接口必填该请求头：表单菜单入口需菜单权限，视图菜单入口还需对应按钮权限码 menu:<menuId>:add|edit|delete。
+ * draft 为 true 时按草稿保存（`?draft=1`）：跳过必填校验，记录 flow_status 保持 none。
  */
 export interface RecordActionOptions {
   menuId?: number;
+  draft?: boolean;
 }
 
 function recordActionHeaders(options?: RecordActionOptions): Record<string, string> | undefined {
   return options?.menuId ? { 'X-Menu-Id': String(options.menuId) } : undefined;
+}
+
+function recordActionParams(options?: RecordActionOptions): Record<string, string> | undefined {
+  return options?.draft ? { draft: '1' } : undefined;
 }
 
 /** 新增业务记录 */
@@ -126,6 +139,7 @@ export function createRecord(
     url: `/forms/${formId}/records`,
     method: 'POST',
     data,
+    params: recordActionParams(options),
     headers: recordActionHeaders(options),
   });
 }
@@ -141,6 +155,7 @@ export function updateRecord(
     url: `/forms/${formId}/records/${recordId}`,
     method: 'PUT',
     data,
+    params: recordActionParams(options),
     headers: recordActionHeaders(options),
   });
 }
@@ -183,9 +198,9 @@ export async function fetchFormDeptOptions(): Promise<DeptTreeNode[]> {
   return data.depts;
 }
 
-/** 业务组件「角色弹窗选择器」候选项：角色列表（仅需登录） */
-export async function fetchFormRoleOptions(): Promise<Array<{ id: number; name: string }>> {
-  const data = await request<{ roles: Array<{ id: number; name: string }> }>({
+/** 业务组件「角色弹窗选择器」候选项：角色列表（含备注供带出字段；仅需登录） */
+export async function fetchFormRoleOptions(): Promise<Array<{ id: number; name: string; remark: string | null }>> {
+  const data = await request<{ roles: Array<{ id: number; name: string; remark: string | null }> }>({
     url: '/form-options/roles',
     method: 'GET',
   });

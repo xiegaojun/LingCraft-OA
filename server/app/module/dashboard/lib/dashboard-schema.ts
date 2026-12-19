@@ -209,6 +209,9 @@ export function parseChartDimension(value: unknown, type: DashboardChartType, fi
   if (field.type === 'checkbox' || field.type === 'multiSelect') {
     throw new ApiError(400, `字段「${field.label}」不支持作为维度`);
   }
+  if (field.type === 'subform') {
+    throw new ApiError(400, `字段「${field.label}」不支持作为维度`);
+  }
   return name;
 }
 

@@ -12,9 +12,13 @@ import type {
   FormButtonStyle,
   FormField,
   FormLayoutNode,
+  FormUserOption,
   FormUserTreeNode,
+  RoleOption,
 } from '@/types/api';
 import { resolveButtonDisplay } from './form-buttons';
+import ApprovalRecordPanel from './ApprovalRecordPanel.vue';
+import RuntimeSubform from './RuntimeSubform.vue';
 import type { RuntimeFieldOptions } from './runtime-options';
 
 /**
@@ -46,6 +50,10 @@ const props = defineProps<{
   /** 字段值变更/点击回调（表单运行时触发组件事件脚本） */
   fieldChangeHandler?: (name: string, value: unknown) => void;
   fieldClickHandler?: (name: string) => void;
+  /** 审批记录组件上下文：当前表单/记录/流程实例（只读展示流程进度与审批历史） */
+  formId?: number | null;
+  recordId?: number | null;
+  flowInstanceId?: number | null;
 }>();
 
 const auth = useAuthStore();
@@ -203,10 +211,124 @@ function setFieldValue(name: string, value: unknown): void {
   target[name] = value;
 }
 
+/** 子表单行数组（运行时会 resetValues/fillFromRecord 初始化为响应式数组；兜底返回空数组） */
+function subformRows(name: string): Array<Record<string, unknown>> {
+  const value = props.values[name];
+  return Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
+}
+
 /** 写入业务组件回显名称（displays 为运行时表单的响应式对象） */
 function setFieldDisplay(name: string, value: string | null): void {
   const target = props.displays as Record<string, string | null>;
   target[name] = value;
+}
+
+/** 带出字段：弹窗选择器选中后把源字段数据写入目标字段（多选写为英文逗号分隔字符串；目标字段响应式更新） */
+function findByDept(nodes: DeptTreeNode[], id: number): DeptTreeNode | null {
+  for (const node of nodes) {
+    if (node.id === id) {
+      return node;
+    }
+    const found = findByDept(node.children ?? [], id);
+    if (found) {
+      return found;
+    }
+  }
+  return null;
+}
+
+function userCarryValue(user: FormUserOption, source: string): string {
+  switch (source) {
+    case 'name':
+      return user.name ?? '';
+    case 'username':
+      return user.username ?? '';
+    case 'phone':
+      return user.phone ?? '';
+    case 'email':
+      return user.email ?? '';
+    case 'dept':
+      return user.deptName ?? '';
+    case 'roles':
+      return (user.roleNames ?? []).join(',');
+    case 'status':
+      return user.status === 'enabled' ? '启用' : user.status === 'disabled' ? '停用' : (user.status ?? '');
+    default:
+      return '';
+  }
+}
+
+function deptCarryValue(node: DeptTreeNode, source: string): string {
+  switch (source) {
+    case 'name':
+      return node.name ?? '';
+    case 'parent': {
+      const parent =
+        node.parentId === null || node.parentId === undefined ? null : findByDept(props.options.depts, node.parentId);
+      return parent ? parent.name : '';
+    }
+    case 'leader':
+      return (node.leaderNames ?? []).join(',');
+    case 'sort':
+      return String(node.sort ?? '');
+    default:
+      return '';
+  }
+}
+
+function roleCarryValue(role: RoleOption, source: string): string {
+  if (source === 'name') {
+    return role.name ?? '';
+  }
+  if (source === 'remark') {
+    return role.remark ?? '';
+  }
+  return '';
+}
+
+function carryValueOf(field: FormField, id: number, source: string): string {
+  if (field.type === 'userPicker') {
+    const user = props.options.users.find((item) => item.id === id);
+    return user ? userCarryValue(user, source) : '';
+  }
+  if (field.type === 'deptPicker') {
+    const node = findByDept(props.options.depts, id);
+    return node ? deptCarryValue(node, source) : '';
+  }
+  const role = props.options.roles.find((item) => item.id === id);
+  return role ? roleCarryValue(role, source) : '';
+}
+
+/** 按目标字段类型写入带出值（字符串/逗号分隔选项/数字/布尔） */
+function coerceCarryValue(field: FormField, text: string): unknown {
+  if (field.type === 'checkbox' || field.type === 'multiSelect') {
+    return text === '' ? [] : text.split(',').filter((item) => item !== '');
+  }
+  if (field.type === 'number') {
+    return text === '' ? undefined : Number(text);
+  }
+  if (field.type === 'switch') {
+    return text === 'true' || text === '1';
+  }
+  return text;
+}
+
+function applyCarryOver(field: FormField, ids: number[]): void {
+  const mappings = field.carryOver;
+  if (!mappings || mappings.length === 0) {
+    return;
+  }
+  for (const mapping of mappings) {
+    const targetField = props.fields[mapping.target];
+    if (!targetField) {
+      continue;
+    }
+    const text = ids
+      .map((id) => carryValueOf(field, id, mapping.source))
+      .filter((value) => value !== '')
+      .join(',');
+    setFieldValue(mapping.target, coerceCarryValue(targetField, text));
+  }
 }
 
 function handlePickerConfirm(ids: number[]): void {
@@ -217,16 +339,19 @@ function handlePickerConfirm(ids: number[]): void {
   if (pickerMultiple(field)) {
     setFieldValue(field.name, [...ids]);
     setFieldDisplay(field.name, ids.length > 0 ? ids.map((id) => pickerOptionName(field, id)).join('、') : null);
+    applyCarryOver(field, ids);
     props.fieldChangeHandler?.(field.name, [...ids]);
   } else {
     const id = ids[0];
     if (typeof id === 'number' && id > 0) {
       setFieldValue(field.name, id);
       setFieldDisplay(field.name, pickerOptionName(field, id));
+      applyCarryOver(field, [id]);
       props.fieldChangeHandler?.(field.name, id);
     } else {
       setFieldValue(field.name, undefined);
       setFieldDisplay(field.name, null);
+      applyCarryOver(field, []);
       props.fieldChangeHandler?.(field.name, undefined);
     }
   }
@@ -243,7 +368,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 <template>
   <template v-if="node.type === 'field'">
     <el-form-item
-      v-if="fields[node.name]"
+      v-if="fields[node.name] && fields[node.name].type !== 'hidden'"
       :label="fields[node.name].label"
       :prop="node.name"
       :data-testid="`runtime-item-${node.name}`"
@@ -411,6 +536,12 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
           pickerText(fields[node.name]) || placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)
         }}</span>
       </div>
+      <RuntimeSubform
+        v-else-if="fields[node.name].type === 'subform'"
+        :field="fields[node.name]"
+        :rows="subformRows(node.name)"
+        @update:rows="setFieldValue(node.name, $event)"
+      />
       <el-input
         v-else-if="fields[node.name].type === 'serial'"
         :model-value="serialText(node.name)"
@@ -440,6 +571,14 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
     </el-button>
   </template>
 
+  <ApprovalRecordPanel
+    v-else-if="node.type === 'approvalRecord'"
+    :form-id="formId ?? null"
+    :record-id="recordId ?? null"
+    :flow-instance-id="flowInstanceId ?? null"
+    :title="node.title"
+  />
+
   <el-card v-else-if="node.type === 'group'" shadow="never" class="runtime-group" data-testid="runtime-group">
     <template #header>
       <span>{{ node.title || '分组' }}</span>
@@ -457,6 +596,9 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       :button-click-handler="buttonClickHandler"
       :field-change-handler="fieldChangeHandler"
       :field-click-handler="fieldClickHandler"
+      :form-id="formId"
+      :record-id="recordId"
+      :flow-instance-id="flowInstanceId"
     />
   </el-card>
 
@@ -475,6 +617,9 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :button-click-handler="buttonClickHandler"
         :field-change-handler="fieldChangeHandler"
         :field-click-handler="fieldClickHandler"
+        :form-id="formId"
+        :record-id="recordId"
+        :flow-instance-id="flowInstanceId"
       />
     </el-col>
   </el-row>
@@ -494,6 +639,9 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :button-click-handler="buttonClickHandler"
         :field-change-handler="fieldChangeHandler"
         :field-click-handler="fieldClickHandler"
+        :form-id="formId"
+        :record-id="recordId"
+        :flow-instance-id="flowInstanceId"
       />
     </el-tab-pane>
   </el-tabs>

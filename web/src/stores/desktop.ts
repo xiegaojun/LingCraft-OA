@@ -618,7 +618,7 @@ export const useDesktopStore = defineStore('desktop', () => {
   function openDesignerTab(
     menuId: number,
     kind: DesignerTabKind,
-    options: { targetId?: number | null; name?: string; data?: unknown } = {},
+    options: { targetId?: number | null; name?: string; data?: unknown; maximize?: boolean } = {},
   ): void {
     const win = windows.value.find((item) => item.menuId === menuId);
     if (!win) return;
@@ -631,6 +631,13 @@ export const useDesktopStore = defineStore('desktop', () => {
       targetId,
       data: options.data ?? null,
     });
+    // 进入新建/编辑设计器时自动最大化窗口（已最大化时保持，不切换还原）
+    if (options.maximize) {
+      win.maximized = true;
+      win.minimized = false;
+      bringToFront(win);
+      persist();
+    }
   }
 
   /** 订阅窗口标签上下文内的保存完成事件（返回取消订阅函数） */

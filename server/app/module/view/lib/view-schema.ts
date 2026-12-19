@@ -93,6 +93,8 @@ const DEFAULT_CONTROLS_BY_FIELD_TYPE: Record<FormFieldType, ViewControlType> = {
   rolePicker: 'input',
   relation: 'input',
   serial: 'input',
+  hidden: 'input',
+  subform: 'input',
 };
 
 const NAME_MAX_LENGTH = 64;
@@ -163,17 +165,20 @@ export function parseViewPageSize(value: unknown): number {
 
 /** 默认列配置：表单未隐藏字段按字段顺序全部显示，列标题取字段标签，格式化为「无」 */
 export function defaultViewColumns(fields: FormField[]): ViewColumn[] {
-  return fields
-    .filter((field) => !field.hidden)
-    .map((field, index) => ({
-      field: field.name,
-      title: field.label,
-      visible: true,
-      order: index,
-      width: null,
-      format: 'none' as const,
-      dateFormat: null,
-    }));
+  return (
+    fields
+      // 子表单（ADR-0008）不参与视图列
+      .filter((field) => !field.hidden && field.type !== 'subform')
+      .map((field, index) => ({
+        field: field.name,
+        title: field.label,
+        visible: true,
+        order: index,
+        width: null,
+        format: 'none' as const,
+        dateFormat: null,
+      }))
+  );
 }
 
 function parseColumnFormat(
@@ -285,6 +290,9 @@ export function normalizeViewColumns(
     const field = fieldName ? fieldMap.get(fieldName) : undefined;
     if (!field) {
       throw new ApiError(400, missingMessage?.(displayName) ?? `列字段「${displayName}」不存在`);
+    }
+    if (field.type === 'subform') {
+      throw new ApiError(400, `列字段「${displayName}」不支持子表单`);
     }
     if (seen.has(fieldName)) {
       throw new ApiError(400, `列字段「${fieldName}」重复`);

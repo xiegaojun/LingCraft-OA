@@ -7,16 +7,19 @@ import { rawQuery } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import {
+  CARRY_TARGET_TYPES,
   DEFAULT_TABLE_PREFIX,
   buildCreateTableSql,
   columnTypeForField,
   defaultLayout,
   normalizeFields,
   normalizeLayout,
+  parseBooleanFlag,
   parseFormId,
   parseFormName,
   parseTableName,
   quoteIdentifier,
+  type FormButtonConfig,
   type FormField,
   type FormLayoutNode,
 } from '../lib/schema.ts';
@@ -30,6 +33,12 @@ export interface FormItem {
   tableName: string;
   fields: FormField[];
   layout: FormLayoutNode[];
+  /** 启用草稿开关：运行时可保存 flow_status=none 的草稿（跳过必填校验） */
+  draftEnabled: boolean;
+  /** 合并保存与提交开关：运行时不显示单独保存按钮，提交按钮一步保存并发起审批 */
+  mergeSaveSubmit: boolean;
+  /** 表单按钮配置（未配置时返回默认配置：提交/保存/保存草稿） */
+  buttons: FormButtonConfig[];
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -61,7 +70,8 @@ export class FormService {
   /** 全部未软删表单（按 id 升序；供跨模块候选项与表单设计器关联目标使用） */
   async listAllForms(): Promise<FormItem[]> {
     const forms = await this.FormDef.find().order('id', 'asc');
-    return forms.filter((form) => !form.isDeleted).map((form) => this.toFormItem(form));
+    const defaultButtons = await this.loadDefaultButtons();
+    return forms.filter((form) => !form.isDeleted).map((form) => this.toFormItem(form, defaultButtons));
   }
 
   /** 表单候选项：未删除表单的 id 与名称（按 id 升序） */
@@ -73,7 +83,7 @@ export class FormService {
   /** 表单定义详情（已软删视为不存在） */
   async getForm(rawId: unknown): Promise<FormItem> {
     const form = await this.getActiveForm(rawId);
-    return this.toFormItem(form);
+    return this.toFormItem(form, await this.loadDefaultButtons());
   }
 
   /** 保存表单：校验并规范化字段元数据与布局 → 落库元数据 → 创建业务表（默认 lc_form_<id> 或手填表名） */
@@ -89,11 +99,15 @@ export class FormService {
 
     const fields = normalizeFields(payload.fields);
     await this.assertRelationTargets(fields);
+    this.assertCarryOverTargets(fields);
     await this.ensureSerialCounter(fields);
     const layout =
       payload.layout === undefined || payload.layout === null
         ? defaultLayout(fields)
         : normalizeLayout(payload.layout, fields, await this.loadButtonIds());
+    const draftEnabled = parseBooleanFlag(payload.draftEnabled, '启用草稿') ?? false;
+    const mergeSaveSubmit = parseBooleanFlag(payload.mergeSaveSubmit, '合并保存与提交') ?? false;
+    const buttons = await this.parseFormButtons(payload.buttons);
 
     // 默认表名依赖自增 id：先以临时唯一表名占位落库，拿到 id 后换成最终表名
     const placeholderTableName = `lc_new_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -104,6 +118,9 @@ export class FormService {
         tableName: placeholderTableName,
         fields,
         layout,
+        draftEnabled,
+        mergeSaveSubmit,
+        buttons,
         isDeleted: false,
       });
     } catch (error) {
@@ -142,10 +159,28 @@ export class FormService {
   async updateForm(rawId: unknown, input: unknown): Promise<FormItem> {
     const form = await this.getActiveForm(rawId);
     const payload = requireObject(input);
-    const changes: { name?: string; fields?: FormField[]; layout?: FormLayoutNode[] } = {};
+    const changes: {
+      name?: string;
+      fields?: FormField[];
+      layout?: FormLayoutNode[];
+      draftEnabled?: boolean;
+      mergeSaveSubmit?: boolean;
+      buttons?: FormButtonConfig[] | null;
+    } = {};
 
     if ('name' in payload) {
       changes.name = parseFormName(payload.name);
+    }
+    const draftEnabled = parseBooleanFlag(payload.draftEnabled, '启用草稿');
+    if (draftEnabled !== null) {
+      changes.draftEnabled = draftEnabled;
+    }
+    const mergeSaveSubmit = parseBooleanFlag(payload.mergeSaveSubmit, '合并保存与提交');
+    if (mergeSaveSubmit !== null) {
+      changes.mergeSaveSubmit = mergeSaveSubmit;
+    }
+    if ('buttons' in payload) {
+      changes.buttons = await this.parseFormButtons(payload.buttons);
     }
     if ('tableName' in payload && payload.tableName !== undefined && payload.tableName !== null) {
       if (String(payload.tableName).trim() !== form.tableName) {
@@ -160,6 +195,7 @@ export class FormService {
       const normalized = normalizeFields(payload.fields);
       this.assertNoFieldRemoved(existingFields, normalized);
       await this.assertRelationTargets(normalized);
+      this.assertCarryOverTargets(normalized);
       await this.ensureSerialCounter(normalized);
       fields = normalized;
       fieldsChanged = true;
@@ -223,16 +259,121 @@ export class FormService {
     return form;
   }
 
-  toFormItem(form: FormDef): FormItem {
+  toFormItem(form: FormDef, defaultButtons: FormButtonConfig[] = []): FormItem {
+    const stored = this.readButtons(form);
     return {
       id: Number(form.id),
       name: form.name,
       tableName: form.tableName,
       fields: this.readFields(form),
       layout: this.readLayout(form),
+      draftEnabled: form.draftEnabled === true || Number(form.draftEnabled) === 1,
+      mergeSaveSubmit: form.mergeSaveSubmit === true || Number(form.mergeSaveSubmit) === 1,
+      buttons: stored ?? defaultButtons,
       createdAt: formatDateTime(form.createdAt),
       updatedAt: formatDateTime(form.updatedAt),
     };
+  }
+
+  private readButtons(form: FormDef): FormButtonConfig[] | null {
+    if (form.buttons === null || form.buttons === undefined) {
+      return null;
+    }
+    return readJsonArray<FormButtonConfig>(form.buttons as unknown);
+  }
+
+  /** 默认表单按钮配置：提交/保存/保存草稿（按内置标准按钮目录解析） */
+  private async loadDefaultButtons(): Promise<FormButtonConfig[]> {
+    const buttons = await SysButton.find();
+    const byCode = new Map(buttons.map((button) => [button.code, button]));
+    const defaults: FormButtonConfig[] = [];
+    let sort = 10;
+    for (const code of ['action:submit', 'action:save', 'action:saveDraft']) {
+      const button = byCode.get(code);
+      if (button) {
+        defaults.push({ buttonId: Number(button.id), label: '', icon: '', visible: true, sort });
+        sort += 10;
+      }
+    }
+    return defaults;
+  }
+
+  /**
+   * 规范化并校验表单按钮配置：引用全局按钮目录（按钮须存在）、同一按钮不重复；
+   * 本地名称/图标为字符串（≤64）；显隐为布尔；排序为整数（缺省按顺序 10、20…）。
+   */
+  private async parseFormButtons(raw: unknown): Promise<FormButtonConfig[] | null> {
+    if (raw === undefined || raw === null) {
+      return null;
+    }
+    if (!Array.isArray(raw)) {
+      throw new ApiError(400, '表单按钮配置格式错误，应为数组');
+    }
+    if (raw.length > 50) {
+      throw new ApiError(400, '表单按钮配置数量不能超过 50 个');
+    }
+    const buttons = await SysButton.find();
+    const catalog = new Map(buttons.map((button) => [Number(button.id), button]));
+    const seen = new Set<number>();
+    const result: FormButtonConfig[] = [];
+    for (let index = 0; index < raw.length; index += 1) {
+      const item = raw[index];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new ApiError(400, `表单按钮配置第 ${index + 1} 项格式错误`);
+      }
+      const entry = item as Record<string, unknown>;
+      const rawId = entry.buttonId;
+      const buttonId =
+        typeof rawId === 'number'
+          ? rawId
+          : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
+            ? Number(rawId.trim())
+            : NaN;
+      if (!Number.isSafeInteger(buttonId) || buttonId <= 0) {
+        throw new ApiError(400, '表单按钮配置缺少有效的按钮 ID');
+      }
+      const def = catalog.get(buttonId);
+      if (!def) {
+        throw new ApiError(400, `表单按钮配置引用了不存在的按钮（ID：${buttonId}）`);
+      }
+      if (seen.has(buttonId)) {
+        throw new ApiError(400, `表单按钮配置「${def.name}」重复`);
+      }
+      seen.add(buttonId);
+      const label = this.parseButtonConfigText(entry.label, def.name, '按钮名称');
+      const icon = this.parseButtonConfigText(entry.icon, def.name, '按钮图标');
+      let visible = true;
+      if (entry.visible !== undefined && entry.visible !== null) {
+        if (typeof entry.visible !== 'boolean') {
+          throw new ApiError(400, `表单按钮配置「${def.name}」的显隐必须为布尔值`);
+        }
+        visible = entry.visible;
+      }
+      let sort: number;
+      if (entry.sort === undefined || entry.sort === null) {
+        sort = (index + 1) * 10;
+      } else if (typeof entry.sort === 'number' && Number.isInteger(entry.sort)) {
+        sort = entry.sort;
+      } else {
+        throw new ApiError(400, `表单按钮配置「${def.name}」的排序必须为整数`);
+      }
+      result.push({ buttonId, label, icon, visible, sort });
+    }
+    return result;
+  }
+
+  private parseButtonConfigText(value: unknown, buttonName: string, fieldLabel: string): string {
+    if (value === undefined || value === null) {
+      return '';
+    }
+    if (typeof value !== 'string') {
+      throw new ApiError(400, `表单按钮配置「${buttonName}」的${fieldLabel}必须是字符串`);
+    }
+    const text = value.trim();
+    if (text.length > 64) {
+      throw new ApiError(400, `表单按钮配置「${buttonName}」的${fieldLabel}不能超过 64 个字符`);
+    }
+    return text;
   }
 
   private readFields(form: FormDef): FormField[] {
@@ -274,6 +415,35 @@ export class FormService {
       const target = targetId ? await this.FormDef.findOne({ id: targetId }) : null;
       if (!target || target.isDeleted) {
         throw new ApiError(400, `关联表单字段「${field.label}」的目标表单不存在`);
+      }
+    }
+  }
+
+  /**
+   * 带出字段映射校验：目标字段须存在且为普通字段或隐藏域（非自身/非业务组件/非子表单），同一选择器内目标不重复。
+   */
+  private assertCarryOverTargets(fields: FormField[]): void {
+    const byName = new Map(fields.map((field) => [field.name, field]));
+    for (const field of fields) {
+      if (!field.carryOver || field.carryOver.length === 0) {
+        continue;
+      }
+      const seenTargets = new Set<string>();
+      for (const mapping of field.carryOver) {
+        const target = byName.get(mapping.target);
+        if (!target) {
+          throw new ApiError(400, `字段「${field.label}」的带出目标字段「${mapping.target}」不存在`);
+        }
+        if (target.name === field.name) {
+          throw new ApiError(400, `字段「${field.label}」的带出目标字段不能是自身`);
+        }
+        if (!CARRY_TARGET_TYPES.includes(target.type)) {
+          throw new ApiError(400, `字段「${field.label}」的带出目标字段「${target.label}」不支持作为带出目标`);
+        }
+        if (seenTargets.has(target.name)) {
+          throw new ApiError(400, `字段「${field.label}」的带出目标字段「${target.label}」重复`);
+        }
+        seenTargets.add(target.name);
       }
     }
   }
