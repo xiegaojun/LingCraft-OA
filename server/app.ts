@@ -7,6 +7,7 @@ import {
   SysUser,
 } from './app/module/auth/model/SysUser.ts';
 import { DEFAULT_DEPT_NAME, SysDept } from './app/module/dept/model/SysDept.ts';
+import { SysDeptLeader } from './app/module/dept/model/SysDeptLeader.ts';
 import { SysUserDept } from './app/module/dept/model/SysUserDept.ts';
 import { BUILTIN_MENUS, SysMenu } from './app/module/menu/model/SysMenu.ts';
 import { BUILTIN_BUTTONS, MENU_DEFAULT_BUTTON_ACTIONS, SysButton } from './app/module/button/model/SysButton.ts';
@@ -44,6 +45,7 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.seedAdminUser();
     await this.seedDefaultDept();
     await this.migrateLegacyUserDepts();
+    await this.migrateLegacyDeptLeaders();
     await this.seedBuiltinMenus();
     await this.seedBuiltinButtons();
     await this.seedLegacyMenuButtonConfigs();
@@ -340,6 +342,31 @@ export default class AppBootHook implements ILifecycleBoot {
     }
     if (count > 0) {
       this.app.logger.info('[bootstrap] migrated %d legacy user department relation(s)', count);
+    }
+  }
+
+  /**
+   * 幂等迁移旧数据 sys_dept.leader_id → 部门-负责人关系（sys_dept_leader）：
+   * 对尚无任何负责人关系记录且 leader_id 非空的部门插入一行；重复启动不重复插入。
+   */
+  private async migrateLegacyDeptLeaders(): Promise<void> {
+    const depts = await SysDept.find();
+    const links = await SysDeptLeader.find();
+    const migrated = new Set<number>();
+    for (const link of links) {
+      migrated.add(Number(link.deptId));
+    }
+    let count = 0;
+    for (const dept of depts) {
+      const deptId = Number(dept.id);
+      if (migrated.has(deptId) || dept.leaderId === null || dept.leaderId === undefined) {
+        continue;
+      }
+      await SysDeptLeader.create({ deptId, userId: Number(dept.leaderId) });
+      count += 1;
+    }
+    if (count > 0) {
+      this.app.logger.info('[bootstrap] migrated %d legacy department leader relation(s)', count);
     }
   }
 

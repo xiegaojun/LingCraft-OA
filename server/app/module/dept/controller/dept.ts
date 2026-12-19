@@ -50,7 +50,7 @@ export class DeptController {
     return success(await this.deptService.createDept(body));
   }
 
-  /** 编辑部门（含调整上级、排序、设置负责人） */
+  /** 编辑部门（含调整上级、排序、设置负责人/多负责人） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
   async update(
     @HTTPParam({ name: 'id' }) id: string,
@@ -59,6 +59,17 @@ export class DeptController {
   ): Promise<ApiEnvelope<DeptItem>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'org-manage');
     return success(await this.deptService.updateDept(id, body));
+  }
+
+  /** 拖拽移动部门：调整上级（成为其子部门并排末尾）或同级排序（更新 sort），禁止移入自身或下级 */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/:id/move' })
+  async move(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<DeptItem>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'org-manage');
+    return success(await this.deptService.moveDept(id, body));
   }
 
   /** 删除部门（存在子部门或用户时拒绝） */

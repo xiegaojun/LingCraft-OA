@@ -32,6 +32,10 @@ describe('启动引导：旧库 sys_user.dept_id 幂等迁移为用户-部门关
     await executeSql('ALTER TABLE sys_user DROP COLUMN id_card, DROP COLUMN last_seen_at');
     const rootRowsAfter = await queryRows<{ id: number }>('SELECT id FROM sys_dept WHERE name = ? LIMIT 1', ['总部']);
     expect(Number(rootRowsAfter[0].id)).toBe(rootDeptId);
+    // 模拟旧库部门负责人：仅有 sys_dept.leader_id，无 sys_dept_leader 关系
+    const adminRows = await queryRows<{ id: number }>('SELECT id FROM sys_user WHERE username = ? LIMIT 1', ['admin']);
+    const adminId = Number(adminRows[0].id);
+    await executeSql('UPDATE sys_dept SET leader_id = ? WHERE id = ?', [adminId, rootDeptId]);
     await executeSql(
       `INSERT INTO sys_user (username, name, dept_id, password_hash, status, is_builtin, created_at, updated_at)
        SELECT 'legacy', '旧用户', ?, password_hash, 'enabled', 0, NOW(), NOW() FROM sys_user WHERE username = 'admin'`,
@@ -68,6 +72,15 @@ describe('启动引导：旧库 sys_user.dept_id 幂等迁移为用户-部门关
       );
       const columnNames = columns.map((column) => column.column_name.toLowerCase());
       expect(columnNames).toEqual(expect.arrayContaining(['id_card', 'last_seen_at']));
+
+      // 旧库 sys_dept.leader_id 迁移为部门-负责人关系（幂等）
+      const leaders = await queryRows<{ dept_id: number; user_id: number }>(
+        'SELECT dept_id, user_id FROM sys_dept_leader ORDER BY id ASC',
+      );
+      expect(leaders.map((row) => ({ deptId: Number(row.dept_id), userId: Number(row.user_id) }))).toEqual([
+        { deptId: rootDeptId, userId: adminId },
+      ]);
+      expect(adminId).toBeGreaterThan(0);
     } finally {
       await closeTestApp(secondApp);
     }
@@ -77,6 +90,8 @@ describe('启动引导：旧库 sys_user.dept_id 幂等迁移为用户-部门关
     try {
       const [{ total }] = await queryRows<{ total: number }>('SELECT COUNT(*) AS total FROM sys_user_dept');
       expect(Number(total)).toBe(2);
+      const [{ leaderTotal }] = await queryRows<{ leaderTotal: number }>('SELECT COUNT(*) AS leaderTotal FROM sys_dept_leader');
+      expect(Number(leaderTotal)).toBe(1);
     } finally {
       await closeTestApp(thirdApp);
     }

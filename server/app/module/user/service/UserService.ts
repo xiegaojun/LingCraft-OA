@@ -336,8 +336,13 @@ export class UserService {
     const userId = Number(user.id);
     await this.SysUserRole.remove({ userId }, true);
     await this.SysUserDept.remove({ userId }, true);
+    const ledDepts = await this.SysDept.find({ leaderId: userId });
     await this.SysDeptLeader.remove({ userId }, true);
-    await this.SysDept.update({ leaderId: userId }, { leaderId: null });
+    for (const dept of ledDepts) {
+      const remaining = await this.SysDeptLeader.find({ deptId: Number(dept.id) });
+      const nextLeaderId = remaining.length > 0 ? Math.min(...remaining.map((row) => Number(row.userId))) : null;
+      await this.SysDept.update({ id: dept.id }, { leaderId: nextLeaderId });
+    }
     await user.remove(true);
   }
 
