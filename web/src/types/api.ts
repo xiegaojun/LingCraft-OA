@@ -287,9 +287,10 @@ export type FormFieldType =
   | 'rolePicker'
   | 'relation'
   | 'serial'
-  | 'hidden';
+  | 'hidden'
+  | 'subform';
 
-/** 业务组件字段类型（用户选择、部门选择、弹窗选择器、关联表单、流水号）；隐藏域不在此列（支持默认值） */
+/** 业务组件字段类型（用户选择、部门选择、弹窗选择器、关联表单、流水号）；隐藏域/子表单不在此列 */
 export const BUSINESS_FIELD_TYPES: FormFieldType[] = [
   'userSelect',
   'deptSelect',
@@ -309,7 +310,23 @@ export interface FieldOption {
   value: string;
 }
 
-export type FieldDefaultValue = string | number | boolean | string[] | number[] | null;
+export type FieldDefaultValue =
+  | string
+  | number
+  | boolean
+  | string[]
+  | number[]
+  | Array<Record<string, unknown>>
+  | null;
+
+/** 子表单子字段元数据（标签/列名/类型/必填/选项子集；不含子表单本身，不可嵌套） */
+export interface SubFormField {
+  name: string;
+  label: string;
+  type: Exclude<FormFieldType, 'userSelect' | 'deptSelect' | 'userPicker' | 'deptPicker' | 'rolePicker' | 'relation' | 'serial' | 'hidden' | 'subform'>;
+  required: boolean;
+  options: FieldOption[];
+}
 
 /** 弹窗选择器带出字段映射：选中后把 source 指代的数据写入当前表单 target 字段（多选写为英文逗号分隔字符串） */
 export interface PickerCarryOver {
@@ -336,6 +353,8 @@ export interface FormField {
   multiple?: boolean;
   /** 弹窗选择器：带出字段映射（源字段 → 目标字段） */
   carryOver?: PickerCarryOver[];
+  /** 子表单：嵌套子字段元数据（整列保存为 JSON 数组；不可嵌套子表单） */
+  subFields?: SubFormField[];
   /** 组件事件脚本（事件名 → 用户脚本，如 change/click）；保存时仅做语法编译校验，不执行 */
   events?: Record<string, string>;
 }

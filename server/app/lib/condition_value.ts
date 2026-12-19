@@ -99,6 +99,8 @@ const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, readonly FilterOperator[]> 
   rolePicker: SCALAR_REF_OPERATORS,
   relation: SCALAR_REF_OPERATORS,
   hidden: TEXT_OPERATORS,
+  // 子表单（ADR-0008 单列 JSON 数组）不参与视图筛选/看板筛选/流程条件：无可用运算符
+  subform: [],
   checkbox: MULTI_OPERATORS,
   multiSelect: MULTI_OPERATORS,
   switch: SWITCH_OPERATORS,

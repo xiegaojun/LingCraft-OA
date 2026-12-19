@@ -49,7 +49,25 @@ export const FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
   relation: '关联表单',
   serial: '流水号',
   hidden: '隐藏域',
+  subform: '子表单',
 };
+
+/** 子表单子字段可选类型（不可嵌套子表单：选项不含 subform） */
+export const SUBFORM_FIELD_TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'input', label: '单行文本' },
+  { value: 'textarea', label: '多行文本' },
+  { value: 'number', label: '数字' },
+  { value: 'date', label: '日期' },
+  { value: 'datetime', label: '日期时间' },
+  { value: 'radio', label: '单选' },
+  { value: 'checkbox', label: '多选' },
+  { value: 'select', label: '下拉单选' },
+  { value: 'multiSelect', label: '下拉多选' },
+  { value: 'switch', label: '开关' },
+];
+
+/** 子表单选项类子字段类型（需要配置选项） */
+export const SUBFORM_OPTION_TYPES: readonly string[] = ['radio', 'checkbox', 'select', 'multiSelect'];
 
 /** 弹窗选择器带出源字段候选项（与后端 PICKER_CARRY_SOURCES 白名单一致） */
 export const PICKER_CARRY_SOURCE_OPTIONS: Record<
@@ -115,10 +133,11 @@ const BUSINESS_TAG_TYPES: Record<string, FormFieldType> = {
   lcRelation: 'relation',
   lcSerial: 'serial',
   lcHidden: 'hidden',
+  lcSubform: 'subform',
 };
 
-/** 以 lcBizType 标记识别为字段组件的类型（业务组件 + 隐藏域） */
-const BUSINESS_MARKER_TYPES = new Set<string>([...BUSINESS_FIELD_TYPES, 'hidden']);
+/** 以 lcBizType 标记识别为字段组件的类型（业务组件 + 隐藏域 + 子表单） */
+const BUSINESS_MARKER_TYPES = new Set<string>([...BUSINESS_FIELD_TYPES, 'hidden', 'subform']);
 
 function detectBusinessType(node: DesignerRule, tag: string): FormFieldType | null {
   if (BUSINESS_TAG_TYPES[tag]) {
@@ -355,8 +374,8 @@ function ruleToField(
     field.multiple = true;
   }
 
-  // 业务组件的值由后端校验/生成，不支持默认值
-  if (!isBusinessFieldType(type)) {
+  // 业务组件的值由后端校验/生成，不支持默认值；子表单无默认值（子字段在右侧配置）
+  if (!isBusinessFieldType(type) && type !== 'subform') {
     field.defaultValue = normalizeRuleDefaultValue(rule, field);
   }
   return field;
@@ -657,6 +676,13 @@ function fieldToRule(field: FormField): DesignerRule {
         type: 'input',
         _fc_drag_tag: 'lcHidden',
         props: { ...props, lcBizType: 'hidden' },
+      };
+    case 'subform':
+      return {
+        ...base,
+        type: 'input',
+        _fc_drag_tag: 'lcSubform',
+        props: { ...props, lcBizType: 'subform', disabled: true, placeholder: '子表单（运行时以列表展示，可增删行）' },
       };
     default:
       return { ...base, type: 'input', _fc_drag_tag: 'input', props };

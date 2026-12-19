@@ -68,6 +68,7 @@ const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, ViewFilterOperator[]> = {
   checkbox: ['contains', 'notContains', 'in', 'notIn', 'isNull', 'notNull'],
   multiSelect: ['contains', 'notContains', 'in', 'notIn', 'isNull', 'notNull'],
   hidden: TEXT_OPERATORS,
+  subform: [],
 };
 
 export function operatorsForFieldType(type: FormFieldType | undefined): ViewFilterOperator[] {
@@ -147,6 +148,7 @@ const DEFAULT_CONTROLS_BY_FIELD_TYPE: Record<FormFieldType, ViewControlType> = {
   relation: 'input',
   serial: 'input',
   hidden: 'input',
+  subform: 'input',
 };
 
 export function defaultControlForField(field: FormField | undefined): ViewControlType {

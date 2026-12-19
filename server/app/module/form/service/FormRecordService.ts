@@ -97,6 +97,8 @@ function toDbParam(field: FormField, value: FieldDefaultValue): unknown {
       return field.multiple ? JSON.stringify(value) : value;
     case 'rolePicker':
       return JSON.stringify(value);
+    case 'subform':
+      return JSON.stringify(value);
     default:
       return value;
   }
@@ -170,6 +172,22 @@ function convertRowValue(field: FormField, value: unknown): unknown {
       return parseIdArray(value);
     case 'serial':
       return String(value);
+    case 'subform': {
+      let raw: unknown = value;
+      if (typeof raw === 'string') {
+        try {
+          raw = JSON.parse(raw) as unknown;
+        } catch {
+          return [];
+        }
+      }
+      if (!Array.isArray(raw)) {
+        return [];
+      }
+      return raw.map((row) =>
+        row && typeof row === 'object' && !Array.isArray(row) ? { ...(row as Record<string, unknown>) } : {},
+      );
+    }
     default:
       return String(value);
   }
@@ -339,7 +357,9 @@ export class FormRecordService {
         continue;
       }
       const raw = payload[field.name];
-      const value = normalizeFieldValue(field, raw === undefined ? field.defaultValue : raw);
+      const value = normalizeFieldValue(field, raw === undefined ? field.defaultValue : raw, {
+        skipRequired: options.draft === true,
+      });
       if (!options.draft && field.required && isFieldValueEmpty(field, value)) {
         throw new ApiError(400, `字段「${field.label}」为必填项`);
       }
@@ -426,7 +446,7 @@ export class FormRecordService {
         }
         continue;
       }
-      const value = normalizeFieldValue(field, payload[field.name]);
+      const value = normalizeFieldValue(field, payload[field.name], { skipRequired: options.draft === true });
       if (!options.draft && field.required && isFieldValueEmpty(field, value)) {
         throw new ApiError(400, `字段「${field.label}」为必填项`);
       }

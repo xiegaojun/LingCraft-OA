@@ -8,6 +8,7 @@ import {
   cleanupTestData,
   clickPaletteItem,
   createApprovalFlowFixture,
+  fillControl,
   fillRight,
   loginAsAdmin,
   pickFrom,
@@ -564,5 +565,171 @@ test.describe('表单设计增强（#32）：审批记录业务组件（Seam B�
     const history = restoredWin.getByTestId('approval-record-history');
     await expect(history).toContainText('同意');
     await expect(history).toContainText('同意通过');
+  });
+});
+
+interface SavedSubformField {
+  name: string;
+  type: string;
+  subFields?: Array<{
+    name: string;
+    label: string;
+    type: string;
+    required: boolean;
+    options: Array<{ label: string; value: string }>;
+  }>;
+}
+
+test.describe('表单设计增强（#32）：子表单业务组件（Seam B）', () => {
+  test('设计器配置子字段（不可嵌套）→ 运行时增删行与逐行校验 → 保存为 JSON 数组并回显编辑', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    await loginAsAdmin(page);
+
+    // ---------- 1. 设计器：标题 + 子表单（3 个子字段：品名必填 / 数量数字 / 类型单选） ----------
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const designWin = windowFor(page, 'form-design');
+    await expect(designWin).toBeVisible();
+    await designWin.getByTestId('form-create-btn').click();
+    const designer = designWin.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+    await designer.getByTestId('designer-form-name').fill('子表单测试单');
+    await designer.getByTestId('designer-table-name').fill('e2e_enh_subform');
+    await clickPaletteItem(designer, '单行文本');
+    await fillRight(designer, '字段 ID', 'title');
+    await fillRight(designer, '字段名称', '标题');
+    const paletteLabels = await designer.locator('._fc-l-item').allInnerTexts();
+    expect(paletteLabels).toContain('子表单');
+    await clickPaletteItem(designer, '子表单');
+    await fillRight(designer, '字段 ID', 'items');
+    await fillRight(designer, '字段名称', '采购明细');
+
+    await designer.getByTestId('designer-events-sync').click();
+    await designer.getByTestId('sub-add-items').click();
+    await page.getByTestId('sub-label-items-0').fill('品名');
+    await page.getByTestId('sub-name-items-0').fill('item_name');
+    await page.getByTestId('sub-required-items-0').locator('.el-switch__core').click();
+
+    await designer.getByTestId('sub-add-items').click();
+    await page.getByTestId('sub-label-items-1').fill('数量');
+    await page.getByTestId('sub-name-items-1').fill('qty');
+    // 子字段类型不含「子表单」（不可嵌套）
+    await page.getByTestId('sub-type-items-1').click();
+    const dropdownItems = page.locator('.el-select-dropdown:visible .el-select-dropdown__item');
+    await expect(dropdownItems.first()).toBeVisible();
+    await expect(dropdownItems.filter({ hasText: '子表单' })).toHaveCount(0);
+    await dropdownItems.filter({ hasText: /^数字$/ }).first().click();
+
+    await designer.getByTestId('sub-add-items').click();
+    await page.getByTestId('sub-label-items-2').fill('类型');
+    await page.getByTestId('sub-name-items-2').fill('kind');
+    await page.getByTestId('sub-type-items-2').scrollIntoViewIfNeeded();
+    await pickFrom(page, page.getByTestId('sub-type-items-2'), /^单选$/);
+    await expect(page.getByTestId('sub-options-items-2')).toBeVisible();
+    await page.getByTestId('sub-options-items-2').fill('甲类:a,乙类:b');
+
+    await designer.getByTestId('designer-save').click();
+    await expect(designWin.getByTestId('form-table')).toBeVisible();
+
+    const forms = await apiGetList<{ id: number; name: string; fields: SavedSubformField[] }>(request, token, '/api/forms');
+    const savedForm = forms.find((form) => form.name === '子表单测试单');
+    expect(savedForm).toBeTruthy();
+    const itemsField = savedForm!.fields.find((field) => field.name === 'items')!;
+    expect(itemsField.type).toBe('subform');
+    expect(itemsField.subFields).toEqual([
+      { name: 'item_name', label: '品名', type: 'input', required: true, options: [] },
+      { name: 'qty', label: '数量', type: 'number', required: false, options: [] },
+      {
+        name: 'kind',
+        label: '类型',
+        type: 'radio',
+        required: false,
+        options: [
+          { label: '甲类', value: 'a' },
+          { label: '乙类', value: 'b' },
+        ],
+      },
+    ]);
+
+    // ---------- 2. 运行时：增删行、逐行校验、保存 ----------
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '子表单测试',
+      icon: '📝',
+      sort: 245,
+      contentType: 'form',
+      target: String(savedForm!.id),
+    })) as { id: number };
+    await designWin.getByTestId('window-close').click();
+    await expect(page.getByTestId('window')).toHaveCount(0);
+    await page.goto('/desktop');
+    const menuIcon = page.locator(`.desktop-icon[data-menu-id="${menu.id}"]`);
+    await expect(menuIcon).toBeVisible();
+    await menuIcon.dblclick();
+    const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
+    await runtimeWin.getByTestId('window-maximize').click();
+    await runtimeWin.getByTestId('runtime-field-title').fill('采购单甲');
+
+    await expect(runtimeWin.getByTestId('runtime-subform-empty-items')).toBeVisible();
+    await runtimeWin.getByTestId('runtime-subform-add-items').click();
+    await runtimeWin.getByTestId('runtime-subform-items-0-item_name').fill('铅笔');
+    await fillControl(runtimeWin.getByTestId('runtime-subform-items-0-qty'), '10');
+    await runtimeWin
+      .getByTestId('runtime-subform-items-0-kind')
+      .locator('.el-radio')
+      .filter({ hasText: '甲类' })
+      .click();
+
+    // 第二行缺少必填品名 → 保存被后端逐行校验拦截
+    await runtimeWin.getByTestId('runtime-subform-add-items').click();
+    await fillControl(runtimeWin.getByTestId('runtime-subform-items-1-qty'), '2');
+    await runtimeWin.getByTestId('runtime-submit').click();
+    await expect(runtimeWin.getByTestId('runtime-form-error')).toContainText('第 2 行');
+    await expect(runtimeWin.getByTestId('runtime-form-error')).toContainText('品名');
+
+    // 补齐第二行；添加第三行后删除（验证删行）
+    await runtimeWin.getByTestId('runtime-subform-items-1-item_name').fill('橡皮');
+    await runtimeWin.getByTestId('runtime-subform-add-items').click();
+    await expect(runtimeWin.getByTestId('runtime-subform-row-items-2')).toBeVisible();
+    await runtimeWin.getByTestId('runtime-subform-remove-items-2').click();
+    await expect(runtimeWin.getByTestId('runtime-subform-row-items-2')).toHaveCount(0);
+
+    await runtimeWin.getByTestId('runtime-submit').click();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+    const recordId = Number(/(\d+)/.exec(await runtimeWin.getByTestId('runtime-record-id').innerText())![1]);
+    const record = (await apiGet(
+      request,
+      token,
+      `/api/forms/${savedForm!.id}/records/${recordId}`,
+    )) as RecordBody & { items?: unknown };
+    expect(record.title).toBe('采购单甲');
+    expect(record.items).toEqual([
+      { item_name: '铅笔', qty: 10, kind: 'a' },
+      { item_name: '橡皮', qty: 2, kind: null },
+    ]);
+
+    // ---------- 3. 重新打开回显并追加行保存 ----------
+    await page.goto(`/desktop?recordId=${recordId}`);
+    const restoredWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(restoredWin.getByTestId('runtime-mode')).toHaveText('编辑记录');
+    await expect(restoredWin.getByTestId('runtime-subform-items-0-item_name')).toHaveValue('铅笔');
+    await expect(restoredWin.getByTestId('runtime-subform-items-1-item_name')).toHaveValue('橡皮');
+    await restoredWin.getByTestId('runtime-subform-add-items').click();
+    await restoredWin.getByTestId('runtime-subform-items-2-item_name').fill('钢笔');
+    await restoredWin.getByTestId('runtime-submit').click();
+    await expect(restoredWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+    const savedAgain = (await apiGet(
+      request,
+      token,
+      `/api/forms/${savedForm!.id}/records/${recordId}`,
+    )) as RecordBody & { items?: unknown };
+    expect(savedAgain.items).toEqual([
+      { item_name: '铅笔', qty: 10, kind: 'a' },
+      { item_name: '橡皮', qty: 2, kind: null },
+      { item_name: '钢笔', qty: null, kind: null },
+    ]);
   });
 });

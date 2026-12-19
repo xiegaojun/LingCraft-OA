@@ -333,6 +333,28 @@ const hiddenDragRule = {
   },
 };
 
+/** 自定义拖拽规则：业务组件-子表单（ADR-0008 单列 JSON 数组；子字段在右侧「子表单配置」面板配置） */
+const subformDragRule = {
+  menu: 'business',
+  icon: 'icon-row',
+  label: '子表单',
+  name: 'lcSubform',
+  input: true,
+  rule() {
+    return {
+      type: 'input',
+      field: nextFieldName('subform'),
+      title: '子表单',
+      info: '',
+      $required: false,
+      props: { lcBizType: 'subform', disabled: true, placeholder: '子表单（右侧配置子字段）' },
+    };
+  },
+  props() {
+    return [];
+  },
+};
+
 /** 自定义拖拽规则：业务组件-审批记录（只读，按当前记录展示流程进度与审批历史；右侧可配置标题） */
 const approvalRecordDragRule = {
   menu: 'business',
@@ -388,6 +410,7 @@ designerStatic.addDragRule([
   relationDragRule,
   serialDragRule,
   hiddenDragRule,
+  subformDragRule,
   approvalRecordDragRule,
   buttonDragRule,
 ]);
@@ -443,6 +466,7 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcRelation', label: '关联表单', icon: 'icon-select' },
       { name: 'lcSerial', label: '流水号', icon: 'icon-input' },
       { name: 'lcHidden', label: '隐藏域', icon: 'icon-input' },
+      { name: 'lcSubform', label: '子表单', icon: 'icon-row' },
       { name: 'lcApprovalRecord', label: '审批记录', icon: 'icon-card' },
       { name: 'lcButton', label: '按钮', icon: 'icon-btn' },
     ],
@@ -535,6 +559,9 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   },
   lcHidden: (rule) => {
     rule.field = nextFieldName('hidden');
+  },
+  lcSubform: (rule) => {
+    rule.field = nextFieldName('subform');
   },
 };
 

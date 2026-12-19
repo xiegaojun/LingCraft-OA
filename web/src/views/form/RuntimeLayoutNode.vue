@@ -18,6 +18,7 @@ import type {
 } from '@/types/api';
 import { resolveButtonDisplay } from './form-buttons';
 import ApprovalRecordPanel from './ApprovalRecordPanel.vue';
+import RuntimeSubform from './RuntimeSubform.vue';
 import type { RuntimeFieldOptions } from './runtime-options';
 
 /**
@@ -208,6 +209,12 @@ function pickerOptionName(field: FormField, id: number): string {
 function setFieldValue(name: string, value: unknown): void {
   const target = props.values as Record<string, unknown>;
   target[name] = value;
+}
+
+/** 子表单行数组（运行时会 resetValues/fillFromRecord 初始化为响应式数组；兜底返回空数组） */
+function subformRows(name: string): Array<Record<string, unknown>> {
+  const value = props.values[name];
+  return Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
 }
 
 /** 写入业务组件回显名称（displays 为运行时表单的响应式对象） */
@@ -529,6 +536,11 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
           pickerText(fields[node.name]) || placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)
         }}</span>
       </div>
+      <RuntimeSubform
+        v-else-if="fields[node.name].type === 'subform'"
+        :field="fields[node.name]"
+        :rows="subformRows(node.name)"
+      />
       <el-input
         v-else-if="fields[node.name].type === 'serial'"
         :model-value="serialText(node.name)"

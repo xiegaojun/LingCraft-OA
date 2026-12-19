@@ -7,10 +7,12 @@ import { fetchFormFlowBindings, updateFormFlowBindings } from '@/api/flows';
 import { fetchButtonCatalog } from '@/api/buttons';
 import { ApiError } from '@/api/http';
 import { useDesktopStore } from '@/stores/desktop';
-import type { FlowBindingItem, FlowDesignerContext, FormField, FormFieldType, FormItem } from '@/types/api';
+import type { FlowBindingItem, FlowDesignerContext, FormField, FormFieldType, FormItem, SubFormField } from '@/types/api';
 import {
   FIELD_TYPE_LABELS,
   PICKER_CARRY_SOURCE_OPTIONS,
+  SUBFORM_FIELD_TYPE_OPTIONS,
+  SUBFORM_OPTION_TYPES,
   buildDesignerRules,
   normalizeDesignerRules,
   type FieldOverride,
@@ -252,6 +254,90 @@ function addCarryRow(group: CarryGroup): void {
   group.rows.push({ source: PICKER_CARRY_SOURCE_OPTIONS[group.pickerType][0].value, target: '' });
 }
 
+// ---------- 子表单配置（子字段：标签/列名/类型/必填/选项；不可嵌套子表单） ----------
+
+interface SubFieldRow {
+  label: string;
+  name: string;
+  type: string;
+  required: boolean;
+  optionsText: string;
+}
+
+interface SubformGroup {
+  fieldName: string;
+  label: string;
+  rows: SubFieldRow[];
+}
+
+const subformGroups = ref<SubformGroup[]>([]);
+const initialSubfields = new Map<string, SubFieldRow[]>();
+for (const field of props.form?.fields ?? []) {
+  if (field.type === 'subform' && field.subFields) {
+    initialSubfields.set(
+      field.name,
+      field.subFields.map((sub) => ({
+        label: sub.label,
+        name: sub.name,
+        type: sub.type,
+        required: sub.required,
+        optionsText: sub.options
+          .map((option) => (option.label === option.value ? option.value : `${option.label}:${option.value}`))
+          .join(','),
+      })),
+    );
+  }
+}
+
+function isOptionSubType(type: string): boolean {
+  return SUBFORM_OPTION_TYPES.includes(type);
+}
+
+function addSubfieldRow(group: SubformGroup): void {
+  group.rows.push({ label: '', name: '', type: 'input', required: false, optionsText: '' });
+}
+
+/** 解析子字段选项文本：「显示:值」或仅值，逗号（中英文）分隔 */
+function parseSubOptions(text: string): Array<{ label: string; value: string }> {
+  const options: Array<{ label: string; value: string }> = [];
+  for (const raw of text.split(/[,，]/)) {
+    const item = raw.trim();
+    if (!item) {
+      continue;
+    }
+    const colonIndex = item.search(/[:：]/);
+    const label = colonIndex >= 0 ? item.slice(0, colonIndex).trim() : item;
+    const value = colonIndex >= 0 ? item.slice(colonIndex + 1).trim() : item;
+    if (label && value) {
+      options.push({ label, value });
+    }
+  }
+  return options;
+}
+
+/** 保存前把子表单配置合并到字段元数据（子表单不可嵌套：类型选项不含子表单） */
+function applySubformConfigs(fields: FormField[]): FormField[] {
+  const groups = new Map(subformGroups.value.map((group) => [group.fieldName, group]));
+  return fields.map((field) => {
+    if (field.type !== 'subform') {
+      return field;
+    }
+    const group = groups.get(field.name);
+    const filled = (group?.rows ?? []).filter((row) => row.label.trim() !== '' || row.name.trim() !== '');
+    if (filled.length === 0) {
+      throw new Error(`子表单「${field.label}」至少需要一个子字段`);
+    }
+    const subFields = filled.map((row) => ({
+      name: row.name.trim(),
+      label: row.label.trim(),
+      type: row.type as SubFormField['type'],
+      required: row.required,
+      options: isOptionSubType(row.type) ? parseSubOptions(row.optionsText) : [],
+    }));
+    return { ...field, subFields };
+  });
+}
+
 function ruleTitleText(value: unknown): string {
   if (typeof value === 'string') {
     return value.trim();
@@ -342,6 +428,16 @@ function refreshEventRows(): void {
         entry.bizType !== 'subform',
     )
     .map((entry) => ({ name: entry.name, label: entry.label || entry.name }));
+
+  // 子表单：按画布上的子表单字段同步子字段配置分组（保留已编辑的子字段行）
+  const existingSubforms = new Map(subformGroups.value.map((group) => [group.fieldName, group]));
+  subformGroups.value = entries
+    .filter((entry) => entry.bizType === 'subform')
+    .map((entry) => {
+      const prev = existingSubforms.get(entry.name);
+      const rows = prev ? prev.rows : (initialSubfields.get(entry.name) ?? []).map((row) => ({ ...row }));
+      return { fieldName: entry.name, label: entry.label || entry.name, rows };
+    });
 }
 
 /** 保存前把带出字段映射合并到弹窗选择器字段元数据（无效/未选目标的空行忽略） */
@@ -447,7 +543,7 @@ async function handleSave(): Promise<void> {
   let layout;
   try {
     const schema = normalizeDesignerRules(rules, buildOverrides());
-    fields = applyCarryOverToFields(applyEventsToFields(schema.fields));
+    fields = applySubformConfigs(applyCarryOverToFields(applyEventsToFields(schema.fields)));
     layout = schema.layout;
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '表单设计数据不合法';
@@ -655,6 +751,86 @@ async function handleSave(): Promise<void> {
               placeholder="点击事件（click）脚本，可使用 api 与 ctx"
               :data-testid="`designer-event-click-${row.name}`"
             />
+          </div>
+        </section>
+
+        <section class="designer-subform" data-testid="designer-subform-config">
+          <div class="evolution-title">子表单配置</div>
+          <p class="evolution-tip">
+            拖入子表单组件并点击「同步组件列表」后配置子字段（标签/列名/类型/必填/选项；选项格式「显示:值」逗号分隔）；子表单内不可再嵌套子表单。
+          </p>
+          <p v-if="subformGroups.length === 0" class="events-empty" data-testid="designer-subform-empty">
+            暂未添加子表单组件。
+          </p>
+          <div
+            v-for="group in subformGroups"
+            :key="group.fieldName"
+            class="evolution-row"
+            :data-testid="`subform-group-${group.fieldName}`"
+          >
+            <div class="evolution-field">
+              <span class="evolution-label">{{ group.label }}</span>
+              <code class="evolution-name">{{ group.fieldName }}</code>
+            </div>
+            <div
+              v-for="(row, index) in group.rows"
+              :key="index"
+              class="subform-row"
+              :data-testid="`subform-row-${group.fieldName}-${index}`"
+            >
+              <el-input
+                v-model="row.label"
+                size="small"
+                placeholder="子字段标签"
+                :data-testid="`sub-label-${group.fieldName}-${index}`"
+              />
+              <el-input
+                v-model="row.name"
+                size="small"
+                placeholder="子列名（小写字母开头）"
+                :data-testid="`sub-name-${group.fieldName}-${index}`"
+              />
+              <el-select
+                v-model="row.type"
+                size="small"
+                class="subform-type"
+                :data-testid="`sub-type-${group.fieldName}-${index}`"
+              >
+                <el-option
+                  v-for="option in SUBFORM_FIELD_TYPE_OPTIONS"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+              <div class="subform-row-tail">
+                <el-switch
+                  v-model="row.required"
+                  size="small"
+                  active-text="必填"
+                  :data-testid="`sub-required-${group.fieldName}-${index}`"
+                />
+                <el-button
+                  size="small"
+                  link
+                  type="danger"
+                  :data-testid="`sub-remove-${group.fieldName}-${index}`"
+                  @click="group.rows.splice(index, 1)"
+                >
+                  删除
+                </el-button>
+              </div>
+              <el-input
+                v-if="isOptionSubType(row.type)"
+                v-model="row.optionsText"
+                size="small"
+                placeholder="选项（显示:值，逗号分隔）"
+                :data-testid="`sub-options-${group.fieldName}-${index}`"
+              />
+            </div>
+            <el-button size="small" :data-testid="`sub-add-${group.fieldName}`" @click="addSubfieldRow(group)">
+              添加子字段
+            </el-button>
           </div>
         </section>
 
@@ -922,10 +1098,29 @@ async function handleSave(): Promise<void> {
 }
 
 .designer-evolution,
-.designer-carry {
+.designer-carry,
+.designer-subform {
   margin-top: 12px;
   padding-top: 8px;
   border-top: 1px solid var(--lc-border);
+}
+
+.subform-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0 4px;
+  border-top: 1px dashed var(--lc-border);
+}
+
+.subform-type {
+  width: 100%;
+}
+
+.subform-row-tail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .carry-row {

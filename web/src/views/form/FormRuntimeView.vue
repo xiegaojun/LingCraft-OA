@@ -188,7 +188,7 @@ const fieldMap = computed<Record<string, FormField>>(() => {
 const formRules = computed<Record<string, Array<Record<string, unknown>>>>(() => {
   const rules: Record<string, Array<Record<string, unknown>>> = {};
   for (const field of visibleFields.value) {
-    if (!field.required || field.type === 'serial' || field.type === 'hidden') continue;
+    if (!field.required || field.type === 'serial' || field.type === 'hidden' || field.type === 'subform') continue;
     const optionLike = [
       'radio',
       'checkbox',
@@ -243,6 +243,9 @@ function defaultToInputValue(field: FormField): unknown {
   if (field.type === 'userPicker' || field.type === 'deptPicker') {
     return field.multiple ? [] : undefined;
   }
+  if (field.type === 'subform') {
+    return [];
+  }
   if (field.type === 'number') {
     return typeof value === 'number' ? value : undefined;
   }
@@ -292,6 +295,10 @@ function fillFromRecord(record: Record<string, unknown>): void {
       }
     } else if (field.type === 'serial') {
       values[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
+    } else if (field.type === 'subform') {
+      values[field.name] = Array.isArray(raw)
+        ? raw.map((row) => (row && typeof row === 'object' && !Array.isArray(row) ? { ...(row as Record<string, unknown>) } : {}))
+        : [];
     } else if (field.type === 'switch') {
       values[field.name] = raw === true;
     } else if (field.type === 'checkbox' || field.type === 'multiSelect') {
@@ -393,6 +400,8 @@ function buildPayload(): Record<string, unknown> {
     if (field.type === 'serial') {
       // 流水号由后端生成/维护，不随提交发送
       continue;
+    } else if (field.type === 'subform') {
+      payload[field.name] = Array.isArray(raw) ? raw.map((row) => ({ ...(row as Record<string, unknown>) })) : [];
     } else if (field.type === 'userSelect' || field.type === 'deptSelect' || field.type === 'relation') {
       payload[field.name] = typeof raw === 'number' && raw > 0 ? raw : null;
     } else if (field.type === 'userPicker' || field.type === 'deptPicker' || field.type === 'rolePicker') {
