@@ -9,7 +9,7 @@ import {
 import { DEFAULT_DEPT_NAME, SysDept } from './app/module/dept/model/SysDept.ts';
 import { SysDeptLeader } from './app/module/dept/model/SysDeptLeader.ts';
 import { SysUserDept } from './app/module/dept/model/SysUserDept.ts';
-import { BUILTIN_MENUS, SysMenu } from './app/module/menu/model/SysMenu.ts';
+import { BUILTIN_MENUS, LEGACY_BUILTIN_MENU_NAMES, SysMenu } from './app/module/menu/model/SysMenu.ts';
 import { BUILTIN_BUTTONS, MENU_DEFAULT_BUTTON_ACTIONS, SysButton } from './app/module/button/model/SysButton.ts';
 import { SysMenuButton } from './app/module/button/model/SysMenuButton.ts';
 import { migrateLegacyRoleButtonGrants } from './app/module/perm/service/button_grants.ts';
@@ -21,7 +21,8 @@ import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/m
  * 2. 自动创建缺失的元数据表（Leoric realm.sync，仅创建不存在的表）；
  * 3. 空库（sys_user 无任何记录）时种子内置超级管理员 admin/123456（bcryptjs 哈希），重复启动不重复种子；
  * 4. 空库（sys_dept 无任何记录）时种子默认部门「总部」；admin 未分配部门时归属「总部」；
- * 5. 按内置 code 幂等补齐 13 个内置菜单：缺失才创建，已存在的不覆盖（保留管理员对名称/图标/排序的修改），
+ * 5. 按内置 code 幂等补齐 13 个内置菜单：缺失才创建；仅当名称仍为旧默认名时执行改名迁移（如「流程中心」→「工作台」），
+ *    管理员自定义的名称/图标/排序不覆盖，
  *    重复启动不重复种子。
  */
 export default class AppBootHook implements ILifecycleBoot {
@@ -528,12 +529,26 @@ export default class AppBootHook implements ILifecycleBoot {
     }
   }
 
+  /**
+   * 按 code 幂等补齐内置菜单：缺失才创建；
+   * 改名迁移（#38）：内置菜单名称仍为旧默认名时更新为新默认名（如 flow-center「流程中心」→「工作台」），
+   * 管理员自定义过的名称（非旧默认名）保持不变。
+   */
   private async seedBuiltinMenus(): Promise<void> {
     const existing = await SysMenu.find();
-    const existingCodes = new Set(existing.map((menu) => menu.code).filter((code): code is string => Boolean(code)));
+    const existingByCode = new Map(
+      existing.filter((menu) => menu.code).map((menu) => [menu.code as string, menu] as const),
+    );
     let seeded = 0;
+    let renamed = 0;
     for (const builtin of BUILTIN_MENUS) {
-      if (existingCodes.has(builtin.code)) {
+      const current = existingByCode.get(builtin.code);
+      if (current) {
+        const legacyName = LEGACY_BUILTIN_MENU_NAMES[builtin.code];
+        if (legacyName !== undefined && current.name === legacyName && current.name !== builtin.name) {
+          await SysMenu.update({ id: current.id }, { name: builtin.name });
+          renamed += 1;
+        }
         continue;
       }
       await SysMenu.create({
@@ -550,6 +565,9 @@ export default class AppBootHook implements ILifecycleBoot {
     }
     if (seeded > 0) {
       this.app.logger.info('[bootstrap] seeded %d built-in menu(s)', seeded);
+    }
+    if (renamed > 0) {
+      this.app.logger.info('[bootstrap] renamed %d built-in menu(s)', renamed);
     }
   }
 }
