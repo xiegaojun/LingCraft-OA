@@ -133,6 +133,7 @@ const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, readonly FilterOperator[]> 
   city: [],
   tdtMap: [],
   dataTable: [],
+  vxeTable: [],
   tableForm: [],
   tableFormPro: [],
   nestedTableForm: [],

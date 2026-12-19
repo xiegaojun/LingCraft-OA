@@ -541,7 +541,7 @@ function defaultToInputValue(field: FormField): unknown {
   if (field.type === 'city' || field.type === 'tdtMap') {
     return undefined;
   }
-  if (field.type === 'dataTable') {
+  if (field.type === 'dataTable' || field.type === 'vxeTable') {
     return [];
   }
   if (field.type === 'dataSelect') {
@@ -614,7 +614,7 @@ function fillFromRecord(record: Record<string, unknown>): void {
       } else {
         values[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
       }
-    } else if (field.type === 'dataTable') {
+    } else if (field.type === 'dataTable' || field.type === 'vxeTable') {
       values[field.name] = Array.isArray(raw)
         ? raw.filter((item): item is string | number => typeof item === 'string' || typeof item === 'number')
         : [];
@@ -805,7 +805,7 @@ function buildPayload(): Record<string, unknown> {
       } else {
         payload[field.name] = typeof raw === 'string' && raw !== '' ? raw : null;
       }
-    } else if (field.type === 'dataTable') {
+    } else if (field.type === 'dataTable' || field.type === 'vxeTable') {
       payload[field.name] = Array.isArray(raw) ? [...raw] : [];
     } else if (field.type === 'switch') {
       payload[field.name] = Boolean(raw);

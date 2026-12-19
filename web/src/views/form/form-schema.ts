@@ -70,6 +70,7 @@ export const FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
   city: '省市区选择',
   tdtMap: '地图选点',
   dataTable: '数据表格',
+  vxeTable: 'VXE 数据表格',
   dataSelect: '弹窗选择',
   tableForm: '表格表单',
   tableFormPro: '高级表格表单',
@@ -203,6 +204,7 @@ const BUSINESS_TAG_TYPES: Record<string, FormFieldType> = {
   lcCity: 'city',
   lcTdtMap: 'tdtMap',
   lcDataTable: 'dataTable',
+  lcVxeDataTable: 'vxeTable',
   lcDataSelect: 'dataSelect',
   lcTableForm: 'tableForm',
   lcTableFormPro: 'tableFormPro',
@@ -219,6 +221,7 @@ const PRO_FIELD_MARKERS = [
   'city',
   'tdtMap',
   'dataTable',
+  'vxeTable',
   'dataSelect',
   'tableForm',
   'tableFormPro',
@@ -547,7 +550,7 @@ function ruleToField(
     field.serialPrefix = prefix;
   } else if (type === 'dataSelect') {
     field.multiple = props.multiple === true;
-  } else if (type === 'dataTable') {
+  } else if (type === 'dataTable' || type === 'vxeTable') {
     field.tableConfig = tableConfigFromRuleProps(props, label);
   } else if (ROW_TABLE_FIELD_TYPES.includes(type)) {
     field.rowConfig = rowConfigFromRuleProps(props, label);
@@ -1316,7 +1319,8 @@ function fieldToRule(field: FormField): DesignerRule {
         props: { ...props, lcBizType: 'dataSelect', multiple: field.multiple === true },
         options: field.options,
       };
-    case 'dataTable': {
+    case 'dataTable':
+    case 'vxeTable': {
       const cfg = field.tableConfig ?? {
         columns: [],
         rows: [],
@@ -1326,15 +1330,16 @@ function fieldToRule(field: FormField): DesignerRule {
         rowKey: 'id',
         tree: false,
       };
+      const isVxe = field.type === 'vxeTable';
       return {
         ...base,
         type: 'input',
-        _fc_drag_tag: 'lcDataTable',
+        _fc_drag_tag: isVxe ? 'lcVxeDataTable' : 'lcDataTable',
         props: {
           ...props,
-          lcBizType: 'dataTable',
+          lcBizType: field.type,
           disabled: true,
-          placeholder: field.placeholder || '数据表格',
+          placeholder: field.placeholder || (isVxe ? 'VXE 数据表格' : '数据表格'),
           tableColumns: JSON.stringify(cfg.columns),
           tableRows: JSON.stringify(cfg.rows),
           fetchUrl: cfg.fetchUrl,

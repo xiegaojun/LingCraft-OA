@@ -309,6 +309,7 @@ export type FormFieldType =
   | 'city'
   | 'tdtMap'
   | 'dataTable'
+  | 'vxeTable'
   | 'dataSelect'
   | 'tableForm'
   | 'tableFormPro'

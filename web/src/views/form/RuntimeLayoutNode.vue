@@ -23,6 +23,7 @@ import RuntimeDataSelect from './RuntimeDataSelect.vue';
 import RuntimeDataTable from './RuntimeDataTable.vue';
 import RuntimeSubform from './RuntimeSubform.vue';
 import RuntimeTableForm from './RuntimeTableForm.vue';
+import RuntimeVxeTable from './RuntimeVxeTable.vue';
 import TdtMapPicker from './TdtMapPicker.vue';
 import { ROW_TABLE_FIELD_TYPES } from './form-schema';
 import { cityCodeName, cityOptions } from './china-area';
@@ -1041,6 +1042,19 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
           :model-value="tableSelected(node.name)"
           :disabled="fieldIsDisabled(node.name)"
           :testid="`runtime-table-${node.name}`"
+          @update:model-value="(value: Array<string | number>) => updateTableSelection(nodeFieldName(node), value)"
+        />
+      </div>
+      <div
+        v-else-if="fields[node.name].type === 'vxeTable'"
+        class="runtime-control-wrap"
+        :data-testid="`runtime-field-${node.name}`"
+      >
+        <RuntimeVxeTable
+          :field="fields[node.name]"
+          :model-value="tableSelected(node.name)"
+          :disabled="fieldIsDisabled(node.name)"
+          :testid="`runtime-vxetable-${node.name}`"
           @update:model-value="(value: Array<string | number>) => updateTableSelection(nodeFieldName(node), value)"
         />
       </div>

@@ -228,6 +228,7 @@ const DEFAULT_CONTROLS_BY_FIELD_TYPE: Record<FormFieldType, ViewControlType> = {
   city: 'input',
   tdtMap: 'input',
   dataTable: 'input',
+  vxeTable: 'input',
   dataSelect: 'select',
   tableForm: 'input',
   tableFormPro: 'input',

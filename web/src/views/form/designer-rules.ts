@@ -834,6 +834,39 @@ const drawerDragRule = {
   },
 };
 
+/** 自定义拖拽规则：Pro 复刻-VXE 数据表格（fcVxeDataTable，vxe-table 实现：列/数据/接口/分页/选择/排序/树表） */
+const vxeDataTableDragRule = {
+  menu: 'data',
+  icon: 'icon-table',
+  label: 'VXE 数据表格',
+  name: 'lcVxeDataTable',
+  input: true,
+  rule() {
+    return {
+      type: 'input',
+      field: nextFieldName('vxetable'),
+      title: 'VXE 数据表格',
+      info: '',
+      $required: false,
+      props: {
+        lcBizType: 'vxeTable',
+        disabled: true,
+        placeholder: 'VXE 数据表格',
+        tableColumns: '[{"field":"id","label":"编号"},{"field":"name","label":"名称"}]',
+        tableRows: '[]',
+        fetchUrl: '',
+        pageSize: 10,
+        selectable: 'multi',
+        rowKey: 'id',
+        tree: false,
+      },
+    };
+  },
+  props() {
+    return dataTableDragRule.props();
+  },
+};
+
 designerStatic.addDragRule([
   dateTimeDragRule,
   multiSelectDragRule,
@@ -859,6 +892,7 @@ designerStatic.addDragRule([
   stepFormDragRule,
   stepDragRule,
   dataTableDragRule,
+  vxeDataTableDragRule,
   dataSelectDragRule,
   tableFormDragRule,
   tableFormProDragRule,
@@ -966,6 +1000,7 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
     title: '数据/表格',
     list: [
       { name: 'lcDataTable', label: '数据表格', icon: 'icon-table' },
+      { name: 'lcVxeDataTable', label: 'VXE 数据表格', icon: 'icon-table' },
       { name: 'lcDataSelect', label: '弹窗选择', icon: 'icon-select' },
     ],
   },
@@ -1112,6 +1147,9 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   },
   lcDataTable: (rule) => {
     rule.field = nextFieldName('table');
+  },
+  lcVxeDataTable: (rule) => {
+    rule.field = nextFieldName('vxetable');
   },
   lcDataSelect: (rule) => {
     rule.field = nextFieldName('dselect');

@@ -521,6 +521,72 @@ describe('Pro 复刻（二A）：高级字段与布局节点（Seam A）', () =>
     }
   });
 
+  test('fcVxeDataTable（vxeTable）：表格配置规范化、树表行与选中键存储校验', async () => {
+    const form = await createFormOk({
+      name: 'VXE 表格单',
+      fields: [
+        {
+          name: 'vx_grid',
+          label: 'VXE 表格',
+          type: 'vxeTable',
+          tableConfig: {
+            columns: [
+              { field: 'id', label: '编号' },
+              { field: 'name', label: '名称', sortable: true },
+            ],
+            rows: [
+              { id: 1, name: '根节点', children: [{ id: 2, name: '子节点' }] },
+              { id: 3, name: '另一根' },
+            ],
+            pageSize: 5,
+            selectable: 'multi',
+            tree: true,
+          },
+        },
+        { name: 'title', label: '标题', type: 'input' },
+      ],
+    });
+    const grid = form.fields.find((field) => field.name === 'vx_grid')!;
+    expect(grid.type).toBe('vxeTable');
+    expect(grid.tableConfig).toMatchObject({
+      columns: [
+        { field: 'id', label: '编号', width: null, sortable: false },
+        { field: 'name', label: '名称', width: null, sortable: true },
+      ],
+      rows: [
+        { id: 1, name: '根节点', children: [{ id: 2, name: '子节点' }] },
+        { id: 3, name: '另一根' },
+      ],
+      pageSize: 5,
+      selectable: 'multi',
+      rowKey: 'id',
+      tree: true,
+      fetchUrl: '',
+    });
+
+    const created = await createRecord(form.id, { vx_grid: [1, 3], title: '表格' });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const saved = created.body.data as RecordBody;
+    expect(saved).toMatchObject({ vx_grid: [1, 3] });
+    const fetched = await getRecord(form.id, saved.id);
+    expect(fetched).toMatchObject({ vx_grid: [1, 3] });
+
+    for (const [label, value, message] of [
+      ['not-array', '1', '必须是数组'],
+      ['bad-item', [{ id: 1 }], '选中键'],
+    ] as Array<[string, unknown, string]>) {
+      const res = await createRecord(form.id, { vx_grid: value, title: 'x' });
+      expect(res.status, `${label}: ${JSON.stringify(res.body)}`).toBe(400);
+      expect(String(res.body.message), label).toContain(message);
+    }
+    const badForm = await createForm({
+      name: '非法 VXE 表格',
+      fields: [{ name: 'vx', label: 'VXE', type: 'vxeTable', tableConfig: { columns: [] } }],
+    });
+    expect(badForm.status).toBe(400);
+    expect(String(badForm.body.message)).toContain('至少需要配置一列');
+  });
+
   test('高级字段配置非法与布局节点校验：选项缺失/展示节点引用不存在字段/分步与弹层节点结构', async () => {
     const baseFields = [{ name: 'title', label: '标题', type: 'input' }];
     const invalidPayloads: Array<[string, Record<string, unknown>, string]> = [

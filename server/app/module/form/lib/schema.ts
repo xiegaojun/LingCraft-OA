@@ -45,6 +45,7 @@ export const FIELD_TYPES = [
   'city',
   'tdtMap',
   'dataTable',
+  'vxeTable',
   'dataSelect',
   'tableForm',
   'tableFormPro',
@@ -96,6 +97,7 @@ export const FIELD_COLUMN_TYPES: Record<FormFieldType, string> = {
   city: 'JSON',
   tdtMap: 'JSON',
   dataTable: 'JSON',
+  vxeTable: 'JSON',
   dataSelect: 'VARCHAR(64)',
   tableForm: 'JSON',
   tableFormPro: 'JSON',
@@ -1069,7 +1071,7 @@ function normalizeField(raw: unknown, position: number): FormField {
     }
   } else if (type === 'subform') {
     field.subFields = normalizeSubFields(input.subFields, label);
-  } else if (type === 'dataTable') {
+  } else if (type === 'dataTable' || type === 'vxeTable') {
     field.tableConfig = normalizeTableConfig(input.tableConfig, label);
   } else if (type === 'dataSelect') {
     field.multiple = input.multiple === true;
@@ -2141,7 +2143,8 @@ function normalizeBaseFieldValue(
       }
       return raw;
     }
-    case 'dataTable': {
+    case 'dataTable':
+    case 'vxeTable': {
       if (!Array.isArray(raw)) {
         throw new ApiError(400, `字段「${label}」必须是数组`);
       }

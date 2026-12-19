@@ -132,6 +132,7 @@ function toDbParam(field: FormField, value: FieldDefaultValue): unknown {
     case 'dataSelect':
       return field.multiple ? JSON.stringify(value) : value;
     case 'dataTable':
+    case 'vxeTable':
       return JSON.stringify(value);
     case 'rolePicker':
       return JSON.stringify(value);
@@ -235,7 +236,8 @@ function convertRowValue(field: FormField, value: unknown): unknown {
       }
       return raw ?? null;
     }
-    case 'dataTable': {
+    case 'dataTable':
+    case 'vxeTable': {
       let raw: unknown = value;
       if (typeof raw === 'string') {
         try {
