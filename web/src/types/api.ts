@@ -532,6 +532,43 @@ export interface FormAuxButtonItem {
   events?: Record<string, string>;
 }
 
+export type FormFlexDirection = 'row' | 'column';
+export type FormFlexJustify = 'start' | 'center' | 'end' | 'between' | 'around' | 'evenly';
+export type FormFlexAlign = 'start' | 'center' | 'end' | 'stretch';
+
+/** 弹性布局容器（fcFlex：方向/水平对齐/垂直对齐/换行/间距，可容纳任意子节点） */
+export interface FormFlexLayoutNode {
+  type: 'flex';
+  direction: FormFlexDirection;
+  justify: FormFlexJustify;
+  align: FormFlexAlign;
+  wrap: boolean;
+  gap: number;
+  children: FormLayoutNode[];
+}
+
+/** 等分弹性布局容器（fcFlex2：按列数等分自动换行，可容纳任意子节点） */
+export interface FormFlex2LayoutNode {
+  type: 'flex2';
+  cols: number;
+  gap: number;
+  children: FormLayoutNode[];
+}
+
+/** 布局单元容器（fcCell：按 24 栅格占比分配宽度，可容纳任意子节点） */
+export interface FormCellLayoutNode {
+  type: 'cell';
+  span: number;
+  children: FormLayoutNode[];
+}
+
+/** 行内表单容器（fcInlineForm：子节点同行排列自动换行，可容纳任意子节点） */
+export interface FormInlineFormLayoutNode {
+  type: 'inlineForm';
+  gap: number;
+  children: FormLayoutNode[];
+}
+
 export type FormLinkType = 'default' | 'primary' | 'success' | 'warning' | 'danger' | 'info';
 export type FormTooltipPlacement = 'top' | 'bottom' | 'left' | 'right';
 export type FormTooltipEffect = 'dark' | 'light';
@@ -711,6 +748,10 @@ export type FormLayoutNode =
   | { type: 'steps'; steps: Array<{ title: string; children: FormLayoutNode[] }> }
   | { type: 'dialog'; title: string; children: FormLayoutNode[] }
   | { type: 'drawer'; title: string; children: FormLayoutNode[] }
+  | FormFlexLayoutNode
+  | FormFlex2LayoutNode
+  | FormCellLayoutNode
+  | FormInlineFormLayoutNode
   | { type: 'value'; label: string; target: string }
   | { type: 'space'; size: number }
   | { type: 'text'; content: string }

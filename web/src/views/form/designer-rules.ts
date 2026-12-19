@@ -884,6 +884,153 @@ const vxeDataTableDragRule = {
   },
 };
 
+/** 自定义拖拽规则：Pro 复刻-弹性布局容器（fcFlex：方向/水平对齐/垂直对齐/换行/间距，可容纳任意子节点） */
+const flexDragRule = {
+  menu: 'layout',
+  icon: 'icon-row',
+  label: '弹性布局',
+  name: 'lcFlex',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '弹性布局',
+      props: {
+        lcLayout: 'flex',
+        header: '弹性布局',
+        shadow: 'never',
+        direction: 'row',
+        justify: 'start',
+        align: 'stretch',
+        wrap: true,
+        gap: 12,
+      },
+      style: { width: '100%' },
+      children: [],
+    };
+  },
+  props() {
+    return [
+      {
+        type: 'select',
+        field: 'direction',
+        title: '布局方向',
+        value: 'row',
+        options: [
+          { label: '横向', value: 'row' },
+          { label: '纵向', value: 'column' },
+        ],
+      },
+      {
+        type: 'select',
+        field: 'justify',
+        title: '水平对齐',
+        value: 'start',
+        options: [
+          { label: '起始', value: 'start' },
+          { label: '居中', value: 'center' },
+          { label: '末尾', value: 'end' },
+          { label: '两端对齐', value: 'between' },
+          { label: '环绕', value: 'around' },
+          { label: '均匀', value: 'evenly' },
+        ],
+      },
+      {
+        type: 'select',
+        field: 'align',
+        title: '垂直对齐',
+        value: 'stretch',
+        options: [
+          { label: '拉伸', value: 'stretch' },
+          { label: '起始', value: 'start' },
+          { label: '居中', value: 'center' },
+          { label: '末尾', value: 'end' },
+        ],
+      },
+      { type: 'switch', field: 'wrap', title: '自动换行', value: true },
+      { type: 'inputNumber', field: 'gap', title: '间距', value: 12, props: { min: 0, max: 64, step: 4 } },
+    ];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-等分弹性布局容器（fcFlex2：按列数等分自动换行） */
+const flex2DragRule = {
+  menu: 'layout',
+  icon: 'icon-row',
+  label: '等分弹性布局',
+  name: 'lcFlex2',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '等分弹性布局',
+      props: { lcLayout: 'flex2', header: '等分弹性布局', shadow: 'never', cols: 2, gap: 12 },
+      style: { width: '100%' },
+      children: [],
+    };
+  },
+  props() {
+    return [
+      { type: 'inputNumber', field: 'cols', title: '列数', value: 2, props: { min: 1, max: 6, step: 1 } },
+      { type: 'inputNumber', field: 'gap', title: '间距', value: 12, props: { min: 0, max: 64, step: 4 } },
+    ];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-布局单元容器（fcCell：按 24 栅格占比分配宽度） */
+const cellDragRule = {
+  menu: 'layout',
+  icon: 'icon-card',
+  label: '布局单元',
+  name: 'lcCell',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '布局单元',
+      props: { lcLayout: 'cell', header: '布局单元', shadow: 'never', span: 12 },
+      style: { width: '100%' },
+      children: [],
+    };
+  },
+  props() {
+    return [
+      { type: 'inputNumber', field: 'span', title: '占比（1-24）', value: 12, props: { min: 1, max: 24, step: 1 } },
+    ];
+  },
+};
+
+/** 自定义拖拽规则：Pro 复刻-行内表单容器（fcInlineForm：子节点同行排列自动换行） */
+const inlineFormDragRule = {
+  menu: 'layout',
+  icon: 'icon-input',
+  label: '行内表单',
+  name: 'lcInlineForm',
+  drag: true,
+  inside: false,
+  mask: false,
+  rule() {
+    return {
+      type: 'elCard',
+      title: '行内表单',
+      props: { lcLayout: 'inlineForm', header: '行内表单', shadow: 'never', gap: 12 },
+      style: { width: '100%' },
+      children: [],
+    };
+  },
+  props() {
+    return [{ type: 'inputNumber', field: 'gap', title: '间距', value: 12, props: { min: 0, max: 64, step: 4 } }];
+  },
+};
+
+const layoutContainerDragRules = [flexDragRule, flex2DragRule, cellDragRule, inlineFormDragRule];
+
 /** 自定义拖拽规则：Pro 复刻-ECharts 图表组件（10 种；设计器画布显示只读占位，运行时由共享适配器渲染） */
 function chartDragRule(chartType: ChartType) {
   const label = CHART_TYPE_LABELS[chartType];
@@ -1375,6 +1522,7 @@ designerStatic.addDragRule([
   ...chartDragRules,
   ...mermaidDragRules,
   ...displayDragRules,
+  ...layoutContainerDragRules,
   dateTimeDragRule,
   multiSelectDragRule,
   groupDragRule,
@@ -1465,6 +1613,10 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'elCollapse', label: '折叠面板', icon: 'icon-collapse' },
       { name: 'lcTable', label: '表格布局', icon: 'icon-table' },
       { name: 'space', label: '间距', icon: 'icon-space' },
+      { name: 'lcFlex', label: '弹性布局', icon: 'icon-row' },
+      { name: 'lcFlex2', label: '等分弹性布局', icon: 'icon-row' },
+      { name: 'lcCell', label: '布局单元', icon: 'icon-card' },
+      { name: 'lcInlineForm', label: '行内表单', icon: 'icon-input' },
     ],
   },
   {

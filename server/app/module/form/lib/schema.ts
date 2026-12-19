@@ -2,7 +2,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { parseEventScripts } from '../../../lib/script.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { assertFormulaSyntax } from './formula.ts';
-import { normalizeChartNode, type FormChartLayoutNode } from './chart.ts';
+import { normalizeChartNode, normalizeBooleanField, type FormChartLayoutNode } from './chart.ts';
 import { normalizeMermaidNode, type FormMermaidLayoutNode } from './mermaid.ts';
 import { normalizeDisplayNode, type FormDisplayLayoutNode } from './display.ts';
 import type { FilterOperator } from '../../../lib/condition_value.ts';
@@ -898,6 +898,14 @@ export type FormAlertType = (typeof ALERT_TYPES)[number];
 export const TAG_TYPES = ['primary', 'success', 'info', 'warning', 'danger'] as const;
 export type FormTagType = (typeof TAG_TYPES)[number];
 
+/** 布局容器枚举白名单（fcFlex/fcFlex2/fcCell/fcInlineForm） */
+export const FLEX_DIRECTIONS = ['row', 'column'] as const;
+export type FormFlexDirection = (typeof FLEX_DIRECTIONS)[number];
+export const FLEX_JUSTIFIES = ['start', 'center', 'end', 'between', 'around', 'evenly'] as const;
+export type FormFlexJustify = (typeof FLEX_JUSTIFIES)[number];
+export const FLEX_ALIGNS = ['start', 'center', 'end', 'stretch'] as const;
+export type FormFlexAlign = (typeof FLEX_ALIGNS)[number];
+
 /** 规范化后的布局节点（纯布局容器 + 字段引用 + 业务组件 + 布局容器/辅助展示节点，辅助节点不建业务列） */
 export type FormLayoutNode =
   | { type: 'field'; name: string }
@@ -909,6 +917,18 @@ export type FormLayoutNode =
   | { type: 'steps'; steps: { title: string; children: FormLayoutNode[] }[] }
   | { type: 'dialog'; title: string; children: FormLayoutNode[] }
   | { type: 'drawer'; title: string; children: FormLayoutNode[] }
+  | {
+      type: 'flex';
+      direction: FormFlexDirection;
+      justify: FormFlexJustify;
+      align: FormFlexAlign;
+      wrap: boolean;
+      gap: number;
+      children: FormLayoutNode[];
+    }
+  | { type: 'flex2'; cols: number; gap: number; children: FormLayoutNode[] }
+  | { type: 'cell'; span: number; children: FormLayoutNode[] }
+  | { type: 'inlineForm'; gap: number; children: FormLayoutNode[] }
   | { type: 'value'; label: string; target: string }
   | { type: 'space'; size: number }
   | { type: 'text'; content: string }
@@ -2859,6 +2879,49 @@ function normalizeLayoutNode(
       }
       return { type: 'approvalRecord', title };
     }
+    case 'flex': {
+      let direction: FormFlexDirection = 'row';
+      if (input.direction !== undefined && input.direction !== null && input.direction !== '') {
+        if (typeof input.direction !== 'string' || !(FLEX_DIRECTIONS as readonly string[]).includes(input.direction)) {
+          throw new ApiError(400, `不支持的弹性布局方向「${String(input.direction)}」`);
+        }
+        direction = input.direction as FormFlexDirection;
+      }
+      let justify: FormFlexJustify = 'start';
+      if (input.justify !== undefined && input.justify !== null && input.justify !== '') {
+        if (typeof input.justify !== 'string' || !(FLEX_JUSTIFIES as readonly string[]).includes(input.justify)) {
+          throw new ApiError(400, `不支持的弹性水平对齐方式「${String(input.justify)}」`);
+        }
+        justify = input.justify as FormFlexJustify;
+      }
+      let align: FormFlexAlign = 'stretch';
+      if (input.align !== undefined && input.align !== null && input.align !== '') {
+        if (typeof input.align !== 'string' || !(FLEX_ALIGNS as readonly string[]).includes(input.align)) {
+          throw new ApiError(400, `不支持的弹性垂直对齐方式「${String(input.align)}」`);
+        }
+        align = input.align as FormFlexAlign;
+      }
+      const wrap = normalizeBooleanField(input.wrap, true, '弹性布局', '换行');
+      const gap = readLayoutInt(input.gap, 12, 0, 64, '弹性布局的间距必须为 0-64 的整数');
+      const children = normalizeLayoutNodes(input.children ?? [], fieldNames, referenced, buttonIds, '弹性布局');
+      return { type: 'flex', direction, justify, align, wrap, gap, children };
+    }
+    case 'flex2': {
+      const cols = readLayoutInt(input.cols, 2, 1, MAX_GRID_COLS, `等分弹性布局的列数必须为 1-${MAX_GRID_COLS} 的整数`);
+      const gap = readLayoutInt(input.gap, 12, 0, 64, '等分弹性布局的间距必须为 0-64 的整数');
+      const children = normalizeLayoutNodes(input.children ?? [], fieldNames, referenced, buttonIds, '等分弹性布局');
+      return { type: 'flex2', cols, gap, children };
+    }
+    case 'cell': {
+      const span = readLayoutInt(input.span, 12, 1, 24, '布局单元的占比必须为 1-24 的整数');
+      const children = normalizeLayoutNodes(input.children ?? [], fieldNames, referenced, buttonIds, '布局单元');
+      return { type: 'cell', span, children };
+    }
+    case 'inlineForm': {
+      const gap = readLayoutInt(input.gap, 12, 0, 64, '行内表单的间距必须为 0-64 的整数');
+      const children = normalizeLayoutNodes(input.children ?? [], fieldNames, referenced, buttonIds, '行内表单');
+      return { type: 'inlineForm', gap, children };
+    }
     default: {
       const displayNode = normalizeDisplayNode(typeof type === 'string' ? type : '', input);
       if (displayNode) {
@@ -2932,6 +2995,17 @@ function normalizeNodeText(value: unknown, label: string, maxLength: number): st
   }
   if (value.length > maxLength) {
     throw new ApiError(400, `${label}不能超过 ${maxLength} 个字符`);
+  }
+  return value;
+}
+
+/** 布局容器整数配置解析：未提供取默认值；非整数/越界 400 */
+function readLayoutInt(value: unknown, fallback: number, min: number, max: number, message: string): number {
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    throw new ApiError(400, message);
   }
   return value;
 }

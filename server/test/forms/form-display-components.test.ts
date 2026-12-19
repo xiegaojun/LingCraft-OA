@@ -409,4 +409,124 @@ describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam A）',
       expect(String(res.body.message), label).toContain(message);
     }
   });
+
+  test('布局容器（flex/flex2/cell/inlineForm）：嵌套字段规范化保存、重开回显、默认值补齐与不建业务列', async () => {
+    const fields = [
+      { name: 'title', label: '标题', type: 'input' },
+      { name: 'amount', label: '金额', type: 'number' },
+      { name: 'remark', label: '备注', type: 'input' },
+      { name: 'dept', label: '部门', type: 'input' },
+      { name: 'code', label: '编号', type: 'input' },
+    ];
+    const layout: LayoutNodeBody[] = [
+      { type: 'field', name: 'title' },
+      {
+        type: 'flex',
+        direction: 'column',
+        justify: 'between',
+        align: 'center',
+        wrap: false,
+        gap: 16,
+        children: [
+          { type: 'field', name: 'amount' },
+          { type: 'cell', span: 12, children: [{ type: 'paragraph', content: '弹性单元' }] },
+        ],
+      },
+      { type: 'flex2', cols: 3, gap: 8, children: [{ type: 'field', name: 'remark' }] },
+      { type: 'cell', span: 8, children: [{ type: 'field', name: 'dept' }] },
+      {
+        type: 'inlineForm',
+        gap: 10,
+        children: [
+          { type: 'field', name: 'code' },
+          { type: 'link', href: '/help', content: '帮助' },
+        ],
+      },
+      { type: 'flex', children: [] },
+      { type: 'flex2', children: [] },
+      { type: 'cell', children: [] },
+      { type: 'inlineForm', children: [] },
+    ];
+
+    const form = await createFormOk({ name: '布局容器单', tableName: 'e2e_display_layout', fields, layout });
+
+    expect(form.layout).toEqual([
+      { type: 'field', name: 'title' },
+      {
+        type: 'flex',
+        direction: 'column',
+        justify: 'between',
+        align: 'center',
+        wrap: false,
+        gap: 16,
+        children: [
+          { type: 'field', name: 'amount' },
+          { type: 'cell', span: 12, children: [{ type: 'paragraph', content: '弹性单元', align: 'left' }] },
+        ],
+      },
+      { type: 'flex2', cols: 3, gap: 8, children: [{ type: 'field', name: 'remark' }] },
+      { type: 'cell', span: 8, children: [{ type: 'field', name: 'dept' }] },
+      {
+        type: 'inlineForm',
+        gap: 10,
+        children: [
+          { type: 'field', name: 'code' },
+          { type: 'link', content: '帮助', href: '/help', linkType: 'default', underline: true },
+        ],
+      },
+      { type: 'flex', direction: 'row', justify: 'start', align: 'stretch', wrap: true, gap: 12, children: [] },
+      { type: 'flex2', cols: 2, gap: 12, children: [] },
+      { type: 'cell', span: 12, children: [] },
+      { type: 'inlineForm', gap: 12, children: [] },
+    ]);
+
+    const reopened = await getForm(form.id);
+    expect(reopened.layout).toEqual(form.layout);
+    expect(reopened.fields.map((field) => field.name)).toEqual(['title', 'amount', 'remark', 'dept', 'code']);
+
+    const columns = await queryRows<Record<string, string>>('SHOW COLUMNS FROM `e2e_display_layout`');
+    const columnNames = columns.map((column) => String(column.Field));
+    expect(columnNames).toEqual(expect.arrayContaining(['title', 'amount', 'remark', 'dept', 'code']));
+    expect(columnNames.length).toBeLessThanOrEqual(14);
+
+    const created = await recordRequest('post', `/api/forms/${form.id}/records`).send({
+      title: '容器记录',
+      amount: 12.5,
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+  });
+
+  test('布局容器结构校验：非法方向/对齐/列数/占比/间距与嵌套字段引用均 400 拒绝', async () => {
+    const fields = [
+      { name: 'title', label: '标题', type: 'input' },
+      { name: 'amount', label: '金额', type: 'number' },
+    ];
+    const withNode = (node: Record<string, unknown>) => ({
+      name: '布局校验单',
+      fields,
+      layout: [{ type: 'field', name: 'title' }, node],
+    });
+    const badCases: Array<[string, Record<string, unknown>, string]> = [
+      ['flex-direction', { type: 'flex', direction: 'diagonal', children: [] }, '不支持的弹性布局方向'],
+      ['flex-justify', { type: 'flex', justify: 'space-between', children: [] }, '水平对齐方式'],
+      ['flex-align', { type: 'flex', align: 'baseline', children: [] }, '垂直对齐方式'],
+      ['flex-wrap', { type: 'flex', wrap: 'yes', children: [] }, '换行'],
+      ['flex-gap', { type: 'flex', gap: 70, children: [] }, '间距'],
+      ['flex2-cols-low', { type: 'flex2', cols: 0, children: [] }, '列数'],
+      ['flex2-cols-high', { type: 'flex2', cols: 7, children: [] }, '列数'],
+      ['flex2-gap', { type: 'flex2', gap: 70, children: [] }, '间距'],
+      ['cell-span-low', { type: 'cell', span: 0, children: [] }, '占比'],
+      ['cell-span-high', { type: 'cell', span: 25, children: [] }, '占比'],
+      ['cell-span-int', { type: 'cell', span: 1.5, children: [] }, '占比'],
+      ['inline-gap', { type: 'inlineForm', gap: 100, children: [] }, '间距'],
+      ['flex-missing-field', { type: 'flex', children: [{ type: 'field', name: 'missing' }] }, '不存在的字段'],
+      ['flex-duplicate-field', { type: 'flex', children: [{ type: 'field', name: 'title' }] }, '重复出现'],
+      ['flex2-children', { type: 'flex2', children: 'x' }, '格式错误'],
+    ];
+    for (const [label, node, message] of badCases) {
+      const res = await createForm(withNode(node));
+      expect(res.status, `${label}: ${JSON.stringify(res.body)}`).toBe(400);
+      expect(String(res.body.message), label).toContain(message);
+    }
+  });
 });

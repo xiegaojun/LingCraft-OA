@@ -8,6 +8,8 @@ import {
   type FormButtonStyle,
   type FormField,
   type FormFieldType,
+  type FormFlexAlign,
+  type FormFlexJustify,
   type FormItem,
   type FormLayoutNode,
 } from '@/types/api';
@@ -352,6 +354,36 @@ const GROUP_RULE_TYPES = new Set(['elCard']);
 const GRID_RULE_TYPES = new Set(['fcRow', 'FcRow']);
 const TABS_RULE_TYPES = new Set(['elTabs']);
 const MAX_GRID_COLS = 6;
+
+const FLEX_DIRECTIONS = ['row', 'column'] as const;
+const FLEX_JUSTIFIES = ['start', 'center', 'end', 'between', 'around', 'evenly'] as const;
+const FLEX_ALIGNS = ['start', 'center', 'end', 'stretch'] as const;
+
+/** 布局容器整数配置解析（设计器 props 可能为数字或数字字符串） */
+function readLayoutInt(value: unknown, fallback: number, min: number, max: number, message: string): number {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(message);
+  }
+  return parsed;
+}
+
+function readLayoutEnum<T extends string>(value: unknown, allowed: readonly T[], fallback: T, message: string): T {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  if (typeof value !== 'string' || !(allowed as readonly string[]).includes(value)) {
+    throw new Error(message);
+  }
+  return value as T;
+}
+
+function readLayoutBool(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
 
 function textOf(value: unknown): string {
   if (typeof value === 'string') {
@@ -896,6 +928,58 @@ function normalizeRuleNode(
     return {
       type: 'drawer',
       title: textOf(props.title) || textOf(node.title) || '抽屉',
+      children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
+    };
+  }
+
+  if (tag === 'lcFlex' || props.lcLayout === 'flex') {
+    return {
+      type: 'flex',
+      direction: readLayoutEnum<'row' | 'column'>(
+        props.direction,
+        FLEX_DIRECTIONS,
+        'row',
+        `不支持的弹性布局方向「${String(props.direction)}」`,
+      ),
+      justify: readLayoutEnum<FormFlexJustify>(
+        props.justify,
+        FLEX_JUSTIFIES,
+        'start',
+        `不支持的弹性水平对齐方式「${String(props.justify)}」`,
+      ),
+      align: readLayoutEnum<FormFlexAlign>(
+        props.align,
+        FLEX_ALIGNS,
+        'stretch',
+        `不支持的弹性垂直对齐方式「${String(props.align)}」`,
+      ),
+      wrap: readLayoutBool(props.wrap, true),
+      gap: readLayoutInt(props.gap, 12, 0, 64, '弹性布局的间距必须为 0-64 的整数'),
+      children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
+    };
+  }
+
+  if (tag === 'lcFlex2' || props.lcLayout === 'flex2') {
+    return {
+      type: 'flex2',
+      cols: readLayoutInt(props.cols, 2, 1, MAX_GRID_COLS, `等分弹性布局的列数必须为 1-${MAX_GRID_COLS} 的整数`),
+      gap: readLayoutInt(props.gap, 12, 0, 64, '等分弹性布局的间距必须为 0-64 的整数'),
+      children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
+    };
+  }
+
+  if (tag === 'lcCell' || props.lcLayout === 'cell') {
+    return {
+      type: 'cell',
+      span: readLayoutInt(props.span, 12, 1, 24, '布局单元的占比必须为 1-24 的整数'),
+      children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
+    };
+  }
+
+  if (tag === 'lcInlineForm' || props.lcLayout === 'inlineForm') {
+    return {
+      type: 'inlineForm',
+      gap: readLayoutInt(props.gap, 12, 0, 64, '行内表单的间距必须为 0-64 的整数'),
       children: normalizeRuleNodes(node.children, fields, usedNames, overrides),
     };
   }
@@ -1656,6 +1740,51 @@ function nodeToRule(
         _fc_drag_tag: 'lcDrawer',
         title: node.title || '抽屉',
         props: { lcLayout: 'drawer', title: node.title, header: `抽屉：${node.title || '抽屉'}`, shadow: 'never' },
+        style: { width: '100%' },
+        children: node.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
+      };
+    case 'flex':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcFlex',
+        title: '弹性布局',
+        props: {
+          lcLayout: 'flex',
+          header: '弹性布局',
+          shadow: 'never',
+          direction: node.direction,
+          justify: node.justify,
+          align: node.align,
+          wrap: node.wrap,
+          gap: node.gap,
+        },
+        style: { width: '100%' },
+        children: node.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
+      };
+    case 'flex2':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcFlex2',
+        title: '等分弹性布局',
+        props: { lcLayout: 'flex2', header: '等分弹性布局', shadow: 'never', cols: node.cols, gap: node.gap },
+        style: { width: '100%' },
+        children: node.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
+      };
+    case 'cell':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcCell',
+        title: '布局单元',
+        props: { lcLayout: 'cell', header: '布局单元', shadow: 'never', span: node.span },
+        style: { width: '100%' },
+        children: node.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
+      };
+    case 'inlineForm':
+      return {
+        type: 'elCard',
+        _fc_drag_tag: 'lcInlineForm',
+        title: '行内表单',
+        props: { lcLayout: 'inlineForm', header: '行内表单', shadow: 'never', gap: node.gap },
         style: { width: '100%' },
         children: node.children.map((child) => nodeToRule(child, fieldMap, context)).filter(Boolean),
       };

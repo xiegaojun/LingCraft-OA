@@ -94,6 +94,8 @@ export function collectFooterButtonNodes(nodes: FormLayoutNode[]): FormButtonLay
         node.cells.forEach((cell) => walk(cell));
       } else if (node.type === 'tabs') {
         node.tabs.forEach((tab) => walk(tab.children));
+      } else if (node.type === 'flex' || node.type === 'flex2' || node.type === 'cell' || node.type === 'inlineForm') {
+        walk(node.children);
       }
     }
   };
