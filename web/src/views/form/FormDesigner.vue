@@ -7,7 +7,16 @@ import { fetchFormFlowBindings, updateFormFlowBindings } from '@/api/flows';
 import { fetchButtonCatalog } from '@/api/buttons';
 import { ApiError } from '@/api/http';
 import { useDesktopStore } from '@/stores/desktop';
-import type { FlowBindingItem, FlowDesignerContext, FormField, FormFieldType, FormItem, SubFormField } from '@/types/api';
+import type {
+  ButtonItem,
+  FlowBindingItem,
+  FlowDesignerContext,
+  FormButtonConfig,
+  FormField,
+  FormFieldType,
+  FormItem,
+  SubFormField,
+} from '@/types/api';
 import {
   FIELD_TYPE_LABELS,
   PICKER_CARRY_SOURCE_OPTIONS,
@@ -93,6 +102,84 @@ const errorMessage = ref('');
 const settingsVisible = ref(false);
 const draftEnabled = ref(props.form?.draftEnabled === true);
 const mergeSaveSubmit = ref(props.form?.mergeSaveSubmit === true);
+
+// ---------- 表单设置：按钮配置（从按钮目录选择；本地改名/图标/显隐/排序；默认带入提交/保存/保存草稿） ----------
+const buttonCatalog = ref<ButtonItem[]>([]);
+const buttonConfigs = ref<FormButtonConfig[]>([]);
+const buttonToAdd = ref<number | null>(null);
+
+const DEFAULT_BUTTON_CODES = ['action:submit', 'action:save', 'action:saveDraft'];
+
+function initializeButtonConfigs(buttons: ButtonItem[]): void {
+  if (props.form) {
+    buttonConfigs.value = [...props.form.buttons]
+      .sort((a, b) => a.sort - b.sort)
+      .map((config) => ({ ...config }));
+    return;
+  }
+  const defaults: FormButtonConfig[] = [];
+  let sort = 10;
+  for (const code of DEFAULT_BUTTON_CODES) {
+    const def = buttons.find((button) => button.code === code);
+    if (def) {
+      defaults.push({ buttonId: def.id, label: '', icon: '', visible: true, sort });
+      sort += 10;
+    }
+  }
+  buttonConfigs.value = defaults;
+}
+
+const availableButtons = computed<ButtonItem[]>(() => {
+  const used = new Set(buttonConfigs.value.map((config) => config.buttonId));
+  return buttonCatalog.value.filter((button) => !used.has(button.id));
+});
+
+function buttonDefinitionOf(buttonId: number): ButtonItem | undefined {
+  return buttonCatalog.value.find((button) => button.id === buttonId);
+}
+
+function buttonConfigLabelOf(config: FormButtonConfig): string {
+  return config.label || buttonDefinitionOf(config.buttonId)?.name || `按钮 #${config.buttonId}`;
+}
+
+function addButtonConfig(buttonId: number | null): void {
+  buttonToAdd.value = null;
+  if (buttonId === null || buttonConfigs.value.some((config) => config.buttonId === buttonId)) {
+    return;
+  }
+  buttonConfigs.value.push({
+    buttonId,
+    label: '',
+    icon: '',
+    visible: true,
+    sort: (buttonConfigs.value.length + 1) * 10,
+  });
+}
+
+function removeButtonConfig(index: number): void {
+  buttonConfigs.value.splice(index, 1);
+}
+
+function moveButtonConfig(index: number, delta: number): void {
+  const target = index + delta;
+  if (target < 0 || target >= buttonConfigs.value.length) {
+    return;
+  }
+  const list = [...buttonConfigs.value];
+  [list[index], list[target]] = [list[target], list[index]];
+  buttonConfigs.value = list;
+}
+
+/** 保存时的按钮配置：排序按当前行顺序归一（10、20…） */
+function buildButtonPayload(): FormButtonConfig[] {
+  return buttonConfigs.value.map((config, index) => ({
+    buttonId: config.buttonId,
+    label: config.label.trim(),
+    icon: config.icon.trim(),
+    visible: config.visible !== false,
+    sort: (index + 1) * 10,
+  }));
+}
 
 // ---------- 表单设置：绑定流程（flow_def.formId 为流程唯一归属；勾选已有流程或跳转新建流程） ----------
 const desktop = useDesktopStore();
@@ -200,8 +287,15 @@ onMounted(async () => {
       .then((result) => setRelationFormOptions(result.forms))
       .catch(() => setRelationFormOptions([])),
     fetchButtonCatalog()
-      .then((buttons) => setButtonCatalogOptions(buttons))
-      .catch(() => setButtonCatalogOptions([])),
+      .then((buttons) => {
+        setButtonCatalogOptions(buttons);
+        buttonCatalog.value = buttons;
+        initializeButtonConfigs(buttons);
+      })
+      .catch(() => {
+        setButtonCatalogOptions([]);
+        buttonCatalog.value = [];
+      }),
   ]);
   if (props.form && props.windowMenuId) {
     // 新建流程子标签保存后刷新绑定流程列表
@@ -564,6 +658,7 @@ async function handleSave(): Promise<void> {
         layout,
         draftEnabled: draftEnabled.value,
         mergeSaveSubmit: mergeSaveSubmit.value,
+        buttons: buildButtonPayload(),
       });
       ElMessage.success('表单已保存');
     } else {
@@ -573,6 +668,7 @@ async function handleSave(): Promise<void> {
         layout,
         draftEnabled: draftEnabled.value,
         mergeSaveSubmit: mergeSaveSubmit.value,
+        buttons: buildButtonPayload(),
       };
       const customTableName = tableName.value.trim();
       if (customTableName) {
@@ -647,6 +743,92 @@ async function handleSave(): Promise<void> {
             <small>运行时不显示单独「保存」按钮，只显示「提交」按钮（一步保存并发起审批）</small>
           </div>
           <el-switch v-model="mergeSaveSubmit" data-testid="settings-merge-save-submit" />
+        </div>
+      </div>
+
+      <div class="settings-section settings-buttons" data-testid="settings-buttons">
+        <div class="settings-subtitle">按钮配置</div>
+        <p class="settings-hint">
+          从按钮目录选择按钮，可本地改名/图标/显隐/排序；默认带入提交/保存/保存草稿。标准按钮走内置语义，自定义按钮执行其 JS 脚本。
+        </p>
+        <p v-if="buttonConfigs.length === 0" class="settings-hint" data-testid="settings-buttons-empty">
+          未配置按钮，运行时使用默认按钮行为。
+        </p>
+        <div
+          v-for="(config, index) in buttonConfigs"
+          :key="config.buttonId"
+          class="settings-button-row"
+          :data-testid="`settings-button-row-${config.buttonId}`"
+        >
+          <div class="settings-button-head">
+            <span class="settings-button-name">{{ buttonConfigLabelOf(config) }}</span>
+            <div class="settings-button-actions">
+              <el-button
+                size="small"
+                link
+                :disabled="index === 0"
+                :data-testid="`settings-button-up-${config.buttonId}`"
+                @click="moveButtonConfig(index, -1)"
+              >
+                上移
+              </el-button>
+              <el-button
+                size="small"
+                link
+                :disabled="index === buttonConfigs.length - 1"
+                :data-testid="`settings-button-down-${config.buttonId}`"
+                @click="moveButtonConfig(index, 1)"
+              >
+                下移
+              </el-button>
+              <el-button
+                size="small"
+                link
+                type="danger"
+                :data-testid="`settings-button-remove-${config.buttonId}`"
+                @click="removeButtonConfig(index)"
+              >
+                移除
+              </el-button>
+            </div>
+          </div>
+          <div class="settings-button-fields">
+            <el-input
+              v-model="config.label"
+              size="small"
+              placeholder="本地名称（留空用按钮目录名称）"
+              :data-testid="`settings-button-label-${config.buttonId}`"
+            />
+            <el-input
+              v-model="config.icon"
+              size="small"
+              placeholder="本地图标（Element 图标名）"
+              :data-testid="`settings-button-icon-${config.buttonId}`"
+            />
+            <el-switch
+              v-model="config.visible"
+              size="small"
+              active-text="显示"
+              :data-testid="`settings-button-visible-${config.buttonId}`"
+            />
+          </div>
+        </div>
+        <div class="settings-actions">
+          <el-select
+            v-model="buttonToAdd"
+            size="small"
+            class="settings-button-add"
+            placeholder="从按钮目录添加按钮"
+            data-testid="settings-button-add"
+            @change="addButtonConfig"
+          >
+            <el-option
+              v-for="button in availableButtons"
+              :key="button.id"
+              :label="`${button.name}（${button.code}）`"
+              :value="button.id"
+            />
+          </el-select>
         </div>
       </div>
 
@@ -1012,10 +1194,48 @@ async function handleSave(): Promise<void> {
   color: var(--lc-text-muted);
 }
 
-.settings-flows {
+.settings-flows,
+.settings-buttons {
   margin-top: 12px;
   padding-top: 10px;
   border-top: 1px solid var(--lc-border);
+}
+
+.settings-button-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--lc-border);
+}
+
+.settings-button-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-button-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--lc-text-2);
+}
+
+.settings-button-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.settings-button-fields {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-button-add {
+  width: 240px;
 }
 
 .settings-subtitle {

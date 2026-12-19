@@ -173,6 +173,111 @@ function elButtonType(style: FormButtonStyle): 'primary' | 'success' | 'warning'
   return style === 'default' ? undefined : style;
 }
 
+interface RuntimeActionEntry {
+  key: string;
+  action: string | null;
+  testId: string;
+  label: string;
+  icon: string;
+  style: FormButtonStyle;
+  custom: boolean;
+  buttonId: number;
+  script: string | null;
+}
+
+/**
+ * 表单按钮配置 → 运行时动作按钮（按配置排序；过滤定义/本地隐藏、按权限、草稿与合并保存提交开关协调）：
+ * 标准按钮走内置语义（save/saveDraft/submit），自定义按钮按定义权限码显示并执行其 JS 脚本；
+ * 合并保存与提交开启时隐藏单独保存按钮；启用草稿开启时才显示保存草稿。
+ */
+const actionEntries = computed<RuntimeActionEntry[]>(() => {
+  const formValue = form.value;
+  if (!formValue) return [];
+  const configs = [...(formValue.buttons ?? [])].sort((a, b) => a.sort - b.sort);
+  const entries: RuntimeActionEntry[] = [];
+  for (const config of configs) {
+    const def = buttonCatalog.value[config.buttonId];
+    if (!def || def.visible === false || config.visible === false) continue;
+    const icon = config.icon || def.icon || '';
+    if (def.type === 'custom') {
+      if (!auth.hasButton(def.code)) continue;
+      entries.push({
+        key: `custom:${def.id}`,
+        action: null,
+        testId: `runtime-action-button-${def.id}`,
+        label: config.label || def.name,
+        icon,
+        style: 'default',
+        custom: true,
+        buttonId: def.id,
+        script: def.script ?? null,
+      });
+      continue;
+    }
+    const action = standardButtonActionOf(def);
+    if (action === 'save') {
+      if (mergeSaveSubmit.value) continue;
+      entries.push({
+        key: 'save',
+        action,
+        testId: 'runtime-submit',
+        label: config.label || def.name,
+        icon,
+        style: 'primary',
+        custom: false,
+        buttonId: def.id,
+        script: null,
+      });
+    } else if (action === 'saveDraft') {
+      if (!draftEnabled.value) continue;
+      entries.push({
+        key: 'saveDraft',
+        action,
+        testId: 'runtime-save-draft',
+        label: config.label || def.name,
+        icon,
+        style: 'default',
+        custom: false,
+        buttonId: def.id,
+        script: null,
+      });
+    } else if (action === 'submit') {
+      if (!showApprovalControls.value) continue;
+      entries.push({
+        key: 'submit',
+        action,
+        testId: 'runtime-submit-approval',
+        label: config.label || (mergeSaveSubmit.value ? def.name : '提交审批'),
+        icon,
+        style: 'warning',
+        custom: false,
+        buttonId: def.id,
+        script: null,
+      });
+    }
+  }
+  return entries;
+});
+
+const actionEntriesBeforeSubmit = computed(() => actionEntries.value.filter((entry) => entry.action !== 'submit'));
+const submitActionEntry = computed(() => actionEntries.value.find((entry) => entry.action === 'submit') ?? null);
+
+async function handleActionEntryClick(entry: RuntimeActionEntry): Promise<void> {
+  if (entry.custom) {
+    if (entry.script && entry.script.trim()) {
+      await runScript(entry.script, `按钮「${entry.label}」`);
+    }
+    return;
+  }
+  if (entry.action === 'save') {
+    await handleSubmit();
+  } else if (entry.action === 'saveDraft') {
+    await handleSaveDraft();
+  } else if (entry.action === 'submit') {
+    await handleSubmitWithApproval();
+  }
+}
+
 /** 可见字段（排除隐藏/停用字段）：运行时不显示、不接受输入；历史数据仍保留在后端 */
 const visibleFields = computed<FormField[]>(() => (form.value?.fields ?? []).filter((field) => !field.hidden));
 
@@ -792,18 +897,18 @@ async function handleSubmitApproval(): Promise<void> {
               />
               <span>{{ entry.display.label }}</span>
             </el-button>
-            <el-button v-if="!mergeSaveSubmit" type="primary" :loading="saving" data-testid="runtime-submit" @click="handleSubmit()">
-              保存
-            </el-button>
             <el-button
-              v-if="draftEnabled"
-              :loading="saving"
-              data-testid="runtime-save-draft"
-              @click="handleSaveDraft()"
+              v-for="entry in actionEntriesBeforeSubmit"
+              :key="entry.key"
+              :type="elButtonType(entry.style)"
+              :loading="entry.action === 'save' || entry.action === 'saveDraft' ? saving : undefined"
+              :data-testid="entry.testId"
+              :data-button-id="entry.buttonId"
+              @click="handleActionEntryClick(entry)"
             >
-              保存草稿
+              <MenuIcon v-if="entry.icon" :icon="entry.icon" icon-type="element" class="runtime-button-icon" />
+              <span>{{ entry.label }}</span>
             </el-button>
-            <el-button data-testid="runtime-reset" @click="handleReset">重置</el-button>
           </template>
           <template v-if="showApprovalControls">
             <el-select
@@ -832,12 +937,20 @@ async function handleSubmitApproval(): Promise<void> {
               </el-select>
             </template>
             <el-button
-              type="warning"
+              v-if="submitActionEntry"
+              :type="elButtonType(submitActionEntry.style)"
               :loading="submittingApproval"
-              data-testid="runtime-submit-approval"
-              @click="handleSubmitWithApproval"
+              :data-testid="submitActionEntry.testId"
+              :data-button-id="submitActionEntry.buttonId"
+              @click="handleActionEntryClick(submitActionEntry)"
             >
-              {{ mergeSaveSubmit ? '提交' : '提交审批' }}
+              <MenuIcon
+                v-if="submitActionEntry.icon"
+                :icon="submitActionEntry.icon"
+                icon-type="element"
+                class="runtime-button-icon"
+              />
+              <span>{{ submitActionEntry.label }}</span>
             </el-button>
           </template>
         </div>

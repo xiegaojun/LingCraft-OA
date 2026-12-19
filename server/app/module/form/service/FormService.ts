@@ -298,7 +298,10 @@ export class FormService {
     return defaults;
   }
 
-  /** 规范化表单按钮配置（详细校验在按钮配置切片补全） */
+  /**
+   * 规范化并校验表单按钮配置：引用全局按钮目录（按钮须存在）、同一按钮不重复；
+   * 本地名称/图标为字符串（≤64）；显隐为布尔；排序为整数（缺省按顺序 10、20…）。
+   */
   private async parseFormButtons(raw: unknown): Promise<FormButtonConfig[] | null> {
     if (raw === undefined || raw === null) {
       return null;
@@ -306,16 +309,71 @@ export class FormService {
     if (!Array.isArray(raw)) {
       throw new ApiError(400, '表单按钮配置格式错误，应为数组');
     }
-    return raw.map((item, index) => {
-      const entry = (item ?? {}) as Record<string, unknown>;
-      return {
-        buttonId: Number(entry.buttonId),
-        label: typeof entry.label === 'string' ? entry.label.trim() : '',
-        icon: typeof entry.icon === 'string' ? entry.icon.trim() : '',
-        visible: entry.visible !== false,
-        sort: typeof entry.sort === 'number' && Number.isFinite(entry.sort) ? entry.sort : (index + 1) * 10,
-      };
-    });
+    if (raw.length > 50) {
+      throw new ApiError(400, '表单按钮配置数量不能超过 50 个');
+    }
+    const buttons = await SysButton.find();
+    const catalog = new Map(buttons.map((button) => [Number(button.id), button]));
+    const seen = new Set<number>();
+    const result: FormButtonConfig[] = [];
+    for (let index = 0; index < raw.length; index += 1) {
+      const item = raw[index];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new ApiError(400, `表单按钮配置第 ${index + 1} 项格式错误`);
+      }
+      const entry = item as Record<string, unknown>;
+      const rawId = entry.buttonId;
+      const buttonId =
+        typeof rawId === 'number'
+          ? rawId
+          : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
+            ? Number(rawId.trim())
+            : NaN;
+      if (!Number.isSafeInteger(buttonId) || buttonId <= 0) {
+        throw new ApiError(400, '表单按钮配置缺少有效的按钮 ID');
+      }
+      const def = catalog.get(buttonId);
+      if (!def) {
+        throw new ApiError(400, `表单按钮配置引用了不存在的按钮（ID：${buttonId}）`);
+      }
+      if (seen.has(buttonId)) {
+        throw new ApiError(400, `表单按钮配置「${def.name}」重复`);
+      }
+      seen.add(buttonId);
+      const label = this.parseButtonConfigText(entry.label, def.name, '按钮名称');
+      const icon = this.parseButtonConfigText(entry.icon, def.name, '按钮图标');
+      let visible = true;
+      if (entry.visible !== undefined && entry.visible !== null) {
+        if (typeof entry.visible !== 'boolean') {
+          throw new ApiError(400, `表单按钮配置「${def.name}」的显隐必须为布尔值`);
+        }
+        visible = entry.visible;
+      }
+      let sort: number;
+      if (entry.sort === undefined || entry.sort === null) {
+        sort = (index + 1) * 10;
+      } else if (typeof entry.sort === 'number' && Number.isInteger(entry.sort)) {
+        sort = entry.sort;
+      } else {
+        throw new ApiError(400, `表单按钮配置「${def.name}」的排序必须为整数`);
+      }
+      result.push({ buttonId, label, icon, visible, sort });
+    }
+    return result;
+  }
+
+  private parseButtonConfigText(value: unknown, buttonName: string, fieldLabel: string): string {
+    if (value === undefined || value === null) {
+      return '';
+    }
+    if (typeof value !== 'string') {
+      throw new ApiError(400, `表单按钮配置「${buttonName}」的${fieldLabel}必须是字符串`);
+    }
+    const text = value.trim();
+    if (text.length > 64) {
+      throw new ApiError(400, `表单按钮配置「${buttonName}」的${fieldLabel}不能超过 64 个字符`);
+    }
+    return text;
   }
 
   private readFields(form: FormDef): FormField[] {

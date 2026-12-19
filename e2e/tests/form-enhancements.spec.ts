@@ -733,3 +733,123 @@ test.describe('表单设计增强（#32）：子表单业务组件（Seam B）',
     ]);
   });
 });
+
+interface ButtonCatalogBody {
+  id: number;
+  name: string;
+  code: string;
+  type: string;
+}
+
+test.describe('表单设计增强（#32）：表单按钮配置（Seam B）', () => {
+  test('默认带入提交/保存/保存草稿 → 本地改名/显隐/从目录添加自定义按钮 → 运行时按配置显示并执行脚本', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const custom = (await apiPost(request, token, '/api/buttons', {
+      name: '打印自定义',
+      code: 'enh:print',
+      icon: 'Printer',
+      category: 'form',
+      position: 'formFooter',
+      visible: true,
+      type: 'custom',
+      script: "api.setValue('title', '自定义按钮已执行'); api.message('自定义按钮触发');",
+      sort: 40,
+    })) as { id: number; name: string };
+    const catalog = await apiGetList<ButtonCatalogBody>(request, token, '/api/buttons');
+    const idOf = (code: string): number => catalog.find((button) => button.code === code)!.id;
+    const submitId = idOf('action:submit');
+    const saveId = idOf('action:save');
+    const saveDraftId = idOf('action:saveDraft');
+
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const designWin = windowFor(page, 'form-design');
+    await expect(designWin).toBeVisible();
+    await designWin.getByTestId('form-create-btn').click();
+    const designer = designWin.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+    await designer.getByTestId('designer-form-name').fill('按钮配置测试单');
+    await designer.getByTestId('designer-table-name').fill('e2e_enh_buttons');
+    await clickPaletteItem(designer, '单行文本');
+    await fillRight(designer, '字段 ID', 'title');
+    await fillRight(designer, '字段名称', '标题');
+
+    // 表单设置：默认带入提交/保存/保存草稿；启用草稿并隐藏保存草稿；改名保存；添加自定义按钮
+    await designer.getByTestId('designer-settings-btn').click();
+    const dialog = page.getByTestId('designer-settings-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(page.getByTestId(`settings-button-row-${submitId}`)).toBeVisible();
+    await expect(page.getByTestId(`settings-button-row-${saveId}`)).toBeVisible();
+    await expect(page.getByTestId(`settings-button-row-${saveDraftId}`)).toBeVisible();
+    await page.getByTestId('settings-button-label-' + saveId).fill('保存单据');
+    await page.getByTestId('settings-draft-enabled').click();
+    await page.getByTestId(`settings-button-visible-${saveDraftId}`).locator('.el-switch__core').click();
+    await pickFrom(page, page.getByTestId('settings-button-add'), /enh:print/);
+    await expect(page.getByTestId(`settings-button-row-${custom.id}`)).toBeVisible();
+    await page.getByTestId(`settings-button-label-${custom.id}`).fill('执行自定义');
+    await page.getByTestId(`settings-button-icon-${custom.id}`).fill('Printer');
+    await page.getByTestId('settings-confirm').click();
+    await expect(dialog).toBeHidden();
+
+    await designer.getByTestId('designer-save').click();
+    await expect(designWin.getByTestId('form-table')).toBeVisible();
+    const forms = await apiGetList<{
+      id: number;
+      name: string;
+      draftEnabled: boolean;
+      buttons: Array<{ buttonId: number; label: string; icon: string; visible: boolean; sort: number }>;
+    }>(request, token, '/api/forms');
+    const savedForm = forms.find((form) => form.name === '按钮配置测试单');
+    expect(savedForm).toBeTruthy();
+    expect(savedForm!.draftEnabled).toBe(true);
+    expect(savedForm!.buttons).toEqual([
+      { buttonId: submitId, label: '', icon: '', visible: true, sort: 10 },
+      { buttonId: saveId, label: '保存单据', icon: '', visible: true, sort: 20 },
+      { buttonId: saveDraftId, label: '', icon: '', visible: false, sort: 30 },
+      { buttonId: custom.id, label: '执行自定义', icon: 'Printer', visible: true, sort: 40 },
+    ]);
+
+    // 运行时：按配置显示（保存改名、隐藏的保存草稿不显示、自定义按钮执行脚本）
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '按钮配置测试',
+      icon: '📝',
+      sort: 246,
+      contentType: 'form',
+      target: String(savedForm!.id),
+    })) as { id: number };
+    await designWin.getByTestId('window-close').click();
+    await expect(page.getByTestId('window')).toHaveCount(0);
+    await page.goto('/desktop');
+    const menuIcon = page.locator(`.desktop-icon[data-menu-id="${menu.id}"]`);
+    await expect(menuIcon).toBeVisible();
+    await menuIcon.dblclick();
+    const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
+    await runtimeWin.getByTestId('window-maximize').click();
+
+    const saveButton = runtimeWin.getByTestId('runtime-submit');
+    await expect(saveButton).toContainText('保存单据');
+    await expect(runtimeWin.getByTestId('runtime-save-draft')).toHaveCount(0);
+    const customButton = runtimeWin.getByTestId(`runtime-action-button-${custom.id}`);
+    await expect(customButton).toBeVisible();
+    await expect(customButton).toContainText('执行自定义');
+
+    await customButton.click();
+    await expect(page.locator('.el-message').filter({ hasText: '自定义按钮触发' })).toBeVisible();
+    await expect(runtimeWin.getByTestId('runtime-field-title')).toHaveValue('自定义按钮已执行');
+
+    await saveButton.click();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+    const recordId = Number(/(\d+)/.exec(await runtimeWin.getByTestId('runtime-record-id').innerText())![1]);
+    const record = (await apiGet(
+      request,
+      token,
+      `/api/forms/${savedForm!.id}/records/${recordId}`,
+    )) as RecordBody;
+    expect(record.title).toBe('自定义按钮已执行');
+  });
+});
