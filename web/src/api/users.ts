@@ -9,7 +9,13 @@ export interface CreateUserPayload {
   password: string;
   phone?: string | null;
   email?: string | null;
+  idCard?: string | null;
+  /** v1 兼容：单部门（等同 deptIds=[deptId]、primaryDeptId=deptId） */
   deptId?: number | null;
+  /** 所属部门 id 集合（可多选） */
+  deptIds?: number[];
+  /** 主部门 id（须在 deptIds 中，可为 null） */
+  primaryDeptId?: number | null;
   roleIds?: number[];
 }
 
@@ -18,7 +24,10 @@ export interface UpdateUserPayload {
   name?: string;
   phone?: string | null;
   email?: string | null;
+  idCard?: string | null;
   deptId?: number | null;
+  deptIds?: number[];
+  primaryDeptId?: number | null;
   status?: UserStatus;
   roleIds?: number[];
 }

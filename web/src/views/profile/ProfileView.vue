@@ -35,7 +35,22 @@ const passwordSaving = ref(false);
 const displayName = computed(() => profile.value?.name ?? '');
 const avatarInitials = computed(() => avatarInitial(displayName.value));
 const avatarBackground = computed(() => avatarColor(displayName.value));
-const deptLabel = computed(() => profile.value?.deptName ?? '未分配部门');
+/** 所属部门（主部门在前）：展示全部所属部门，主部门标注「主部门」；未分配时显示「未分配部门」 */
+const deptLabel = computed(() => {
+  const info = profile.value;
+  if (!info) {
+    return '未分配部门';
+  }
+  const names = info.deptNames ?? (info.deptName ? [info.deptName] : []);
+  if (names.length === 0) {
+    return '未分配部门';
+  }
+  const primaryId = info.primaryDeptId ?? info.deptId ?? null;
+  const ids = info.deptIds ?? [];
+  return names
+    .map((name, index) => (primaryId !== null && ids[index] === primaryId ? `${name}（主部门）` : name))
+    .join('、');
+});
 const hasAvatar = computed(() => Boolean(profile.value?.avatarUrl));
 
 const ALLOWED_AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];

@@ -5,7 +5,10 @@ export interface DeptPayload {
   name: string;
   parentId: number | null;
   sort: number;
-  leaderId: number | null;
+  /** v1 兼容：单负责人 */
+  leaderId?: number | null;
+  /** 负责人 id 集合（可多名） */
+  leaderIds?: number[];
 }
 
 /** 部门树（根部门数组，子部门按排序值升序） */
@@ -38,6 +41,18 @@ export function updateDept(id: number, payload: Partial<DeptPayload>): Promise<D
   return request<DeptItem>({
     url: `/depts/${id}`,
     method: 'PUT',
+    data: payload,
+  });
+}
+
+/** 拖拽移动部门：parentId 为目标上级（null 为顶级），position 为同级位置（0 起，缺省排末尾） */
+export function moveDept(
+  id: number,
+  payload: { parentId: number | null; position?: number | null },
+): Promise<DeptItem> {
+  return request<DeptItem>({
+    url: `/depts/${id}/move`,
+    method: 'POST',
     data: payload,
   });
 }

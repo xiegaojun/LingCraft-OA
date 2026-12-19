@@ -39,6 +39,9 @@ export const FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
   switch: '开关',
   userSelect: '用户选择',
   deptSelect: '部门选择',
+  userPicker: '用户选择器',
+  deptPicker: '部门选择器',
+  rolePicker: '角色选择器',
   relation: '关联表单',
   serial: '流水号',
 };
@@ -60,6 +63,9 @@ const ATOMIC_RULE_TYPES = new Set([
 const BUSINESS_TAG_TYPES: Record<string, FormFieldType> = {
   lcUserSelect: 'userSelect',
   lcDeptSelect: 'deptSelect',
+  lcUserPicker: 'userPicker',
+  lcDeptPicker: 'deptPicker',
+  lcRolePicker: 'rolePicker',
   lcRelation: 'relation',
   lcSerial: 'serial',
 };
@@ -293,6 +299,10 @@ function ruleToField(
       throw new Error(`字段「${label}」的流水号前缀不能超过 ${SERIAL_PREFIX_MAX_LENGTH} 个字符`);
     }
     field.serialPrefix = prefix;
+  } else if (type === 'userPicker' || type === 'deptPicker') {
+    field.multiple = props.multiple === true;
+  } else if (type === 'rolePicker') {
+    field.multiple = true;
   }
 
   // 业务组件的值由后端校验/生成，不支持默认值
@@ -500,6 +510,27 @@ function fieldToRule(field: FormField): DesignerRule {
         type: 'select',
         _fc_drag_tag: 'lcDeptSelect',
         props: { ...props, lcBizType: 'deptSelect' },
+      };
+    case 'userPicker':
+      return {
+        ...base,
+        type: 'select',
+        _fc_drag_tag: 'lcUserPicker',
+        props: { ...props, lcBizType: 'userPicker', multiple: field.multiple === true },
+      };
+    case 'deptPicker':
+      return {
+        ...base,
+        type: 'select',
+        _fc_drag_tag: 'lcDeptPicker',
+        props: { ...props, lcBizType: 'deptPicker', multiple: field.multiple === true },
+      };
+    case 'rolePicker':
+      return {
+        ...base,
+        type: 'select',
+        _fc_drag_tag: 'lcRolePicker',
+        props: { ...props, lcBizType: 'rolePicker', multiple: true },
       };
     case 'relation':
       return {

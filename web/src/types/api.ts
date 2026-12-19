@@ -125,9 +125,15 @@ export interface DeptItem {
   name: string;
   parentId: number | null;
   sort: number;
+  /** 首位负责人 id（兼容旧字段） */
   leaderId: number | null;
+  /** 首位负责人姓名（兼容旧字段） */
   leaderName: string | null;
-  /** 直属该部门的用户数（不含子部门） */
+  /** 负责人 id 集合（可多名，升序） */
+  leaderIds: number[];
+  /** 负责人姓名集合（与 leaderIds 顺序一致） */
+  leaderNames: string[];
+  /** 直属该部门的用户数（不含子部门；按用户-部门关系统计） */
   userCount: number;
 }
 
@@ -136,15 +142,29 @@ export interface DeptTreeNode extends DeptItem {
   children: DeptTreeNode[];
 }
 
-/** 用户（GLOSSARY: 系统账号，归属唯一主部门；内置账号 admin 是超级管理员） */
+/** 用户（GLOSSARY: 系统账号，归属一个或多个部门、至多一个主部门；内置账号 admin 是超级管理员） */
 export interface UserItem {
   id: number;
   username: string;
   name: string;
   phone: string | null;
   email: string | null;
+  /** 身份证号（18 位国标格式，选填） */
+  idCard: string | null;
+  /** 是否在线：最近 15 分钟内有认证请求 */
+  online: boolean;
+  /** 最近一次认证请求时间（ISO 字符串） */
+  lastSeenAt: string | null;
+  /** 主部门 id（兼容旧字段） */
   deptId: number | null;
+  /** 主部门名称（兼容旧字段） */
   deptName: string | null;
+  /** 所属部门 id 集合（主部门在前，其余按 id 升序） */
+  deptIds: number[];
+  /** 主部门 id（至多一个） */
+  primaryDeptId: number | null;
+  /** 所属部门名称集合（与 deptIds 顺序一致） */
+  deptNames: string[];
   status: UserStatus;
   isBuiltin: boolean;
   isSuperAdmin: boolean;
@@ -260,11 +280,22 @@ export type FormFieldType =
   | 'switch'
   | 'userSelect'
   | 'deptSelect'
+  | 'userPicker'
+  | 'deptPicker'
+  | 'rolePicker'
   | 'relation'
   | 'serial';
 
-/** 业务组件字段类型（用户选择、部门选择、关联表单、流水号） */
-export const BUSINESS_FIELD_TYPES: FormFieldType[] = ['userSelect', 'deptSelect', 'relation', 'serial'];
+/** 业务组件字段类型（用户选择、部门选择、弹窗选择器、关联表单、流水号） */
+export const BUSINESS_FIELD_TYPES: FormFieldType[] = [
+  'userSelect',
+  'deptSelect',
+  'userPicker',
+  'deptPicker',
+  'rolePicker',
+  'relation',
+  'serial',
+];
 
 export function isBusinessFieldType(type: FormFieldType): boolean {
   return BUSINESS_FIELD_TYPES.includes(type);
@@ -275,7 +306,7 @@ export interface FieldOption {
   value: string;
 }
 
-export type FieldDefaultValue = string | number | boolean | string[] | null;
+export type FieldDefaultValue = string | number | boolean | string[] | number[] | null;
 
 /** 表单字段元数据（后端校验并规范化后的白名单属性） */
 export interface FormField {
@@ -292,6 +323,8 @@ export interface FormField {
   targetFormId?: number;
   /** 流水号：前缀（仅 serial 字段存在，可为空串） */
   serialPrefix?: string;
+  /** 弹窗选择器：是否多选（userPicker/deptPicker 可配；rolePicker 固定 true） */
+  multiple?: boolean;
 }
 
 /** 表单布局节点：字段引用或纯布局容器（分组 / 分栏 / 标签页） */
@@ -813,6 +846,12 @@ export interface ProfileInfo {
   email: string | null;
   deptId: number | null;
   deptName: string | null;
+  /** 所属部门 id 集合（主部门在前） */
+  deptIds: number[];
+  /** 主部门 id */
+  primaryDeptId: number | null;
+  /** 所属部门名称集合（与 deptIds 顺序一致，主部门在前） */
+  deptNames: string[];
   isSuperAdmin: boolean;
   /** 头像免登录直链（/files/<uuid>）；未设置头像时为 null（默认首字母头像） */
   avatarUrl: string | null;

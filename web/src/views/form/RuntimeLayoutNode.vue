@@ -100,6 +100,8 @@ function deptTree(fieldName: string): DeptTreeNode[] {
     sort: 0,
     leaderId: null,
     leaderName: null,
+    leaderIds: [],
+    leaderNames: [],
     userCount: 0,
     children: [],
   };
