@@ -14,9 +14,9 @@ import {
   windowFor,
 } from '../helpers';
 
-/** 表单设计增强（#32）用例后清理：菜单 → 流程 → 软删表单 */
+/** 表单设计增强（#32）用例后清理：用户 → 菜单 → 流程 → 软删表单 */
 test.afterEach(async ({ request }) => {
-  await cleanupTestData(request, { menus: true, flows: true, forms: true });
+  await cleanupTestData(request, { users: true, menus: true, flows: true, forms: true });
 });
 
 interface FormBody {
@@ -177,5 +177,117 @@ test.describe('表单设计增强（#32）：草稿与合并保存提交（Seam 
     expect(records.total).toBe(1);
     expect(records.list[0]).toMatchObject({ title: '合并提交记录', flowStatus: 'pending' });
     expect(records.list[0].flowInstanceId).toBeGreaterThan(0);
+  });
+});
+
+interface FlowBindingBody {
+  id: number;
+  name: string;
+  formId: number | null;
+  formName: string | null;
+}
+
+test.describe('表单设计增强（#32）：表单设置绑定流程（Seam B）', () => {
+  test('表单设置新建流程由表单上下文带入（预置 formId 不再选表单）→ 保存自动绑定 → 取消勾选解绑', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '绑定流程表单',
+      tableName: 'e2e_enh_flowbind',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    })) as { id: number; name: string };
+    const approver = (await apiPost(request, token, '/api/users', {
+      username: 'enh_approver',
+      name: '审批人甲',
+      password: 'enh_approver-pass',
+      roleIds: [],
+    })) as { id: number; name: string };
+    const approverOptionId = approver.id;
+
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const designWin = windowFor(page, 'form-design');
+    await expect(designWin).toBeVisible();
+    // 列表中点击「编辑」进入设计器
+    const formRow = designWin.getByTestId('form-table').locator('.el-table__body tbody tr').filter({ hasText: '绑定流程表单' });
+    await expect(formRow).toHaveCount(1);
+    await formRow.getByTestId('form-edit-btn').click();
+    const designer = designWin.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+
+    // 表单设置：绑定流程初始为空
+    await designer.getByTestId('designer-settings-btn').click();
+    const dialog = page.getByTestId('designer-settings-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId('settings-flows-empty')).toBeVisible();
+
+    // 新建流程：同窗口打开流程设计器子标签，表单上下文带入（预置绑定表单，不再自行选表单）
+    await dialog.getByTestId('settings-create-flow').click();
+    await expect(dialog).toBeHidden();
+    const flowTab = designWin.getByTestId('window-tab').filter({ hasText: '新建流程' });
+    await expect(flowTab).toHaveAttribute('data-tab-kind', 'flow-designer');
+    const flowDesigner = designWin.getByTestId('flow-designer');
+    await expect(flowDesigner).toBeVisible();
+    await expect(flowDesigner.getByTestId('flow-form-context')).toHaveValue('绑定表单：绑定流程表单');
+    await expect(flowDesigner.getByTestId('flow-form-select')).toHaveCount(0);
+    await flowDesigner.getByTestId('flow-name-input').fill('绑定流程测试');
+
+    // 画布：开始 → 审批（指定成员 审批人甲）→ 结束
+    const canvas = flowDesigner.getByTestId('flow-canvas');
+    const nodeNamed = (name: string) => canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
+    await flowDesigner.getByTestId('flow-palette-start').click();
+    await flowDesigner.getByTestId('flow-palette-approval').click();
+    await expect(flowDesigner.getByTestId('flow-approver-select')).toBeVisible();
+    await flowDesigner.getByTestId('flow-approver-select').click();
+    await page.locator('.el-select-dropdown__item:visible', { hasText: '审批人甲' }).first().click();
+    await page.keyboard.press('Escape');
+    await flowDesigner.getByTestId('flow-palette-end').click();
+    await flowDesigner.getByTestId('flow-palette-edge').click();
+    await nodeNamed('开始').click();
+    await nodeNamed('审批').click();
+    await flowDesigner.getByTestId('flow-palette-edge').click();
+    await nodeNamed('审批').click();
+    await nodeNamed('结束').click();
+    await flowDesigner.getByTestId('flow-save-btn').click();
+    await expect(flowDesigner).toHaveCount(0);
+
+    // 保存后流程自动绑定到本表单（formId 由上下文带入）
+    const flows = await apiGetList<FlowBindingBody>(request, token, '/api/flows');
+    const savedFlow = flows.find((flow) => flow.name === '绑定流程测试');
+    expect(savedFlow).toBeTruthy();
+    expect(savedFlow!.formId).toBe(form.id);
+    expect(savedFlow!.formName).toBe('绑定流程表单');
+    const bound = (await apiGet(request, token, `/api/flows/bound?formId=${form.id}`)) as {
+      flows: Array<{ id: number }>;
+    };
+    expect(bound.flows.map((flow) => flow.id)).toEqual([savedFlow!.id]);
+
+    // 表单设置中自动回显已勾选
+    await designer.getByTestId('designer-settings-btn').click();
+    await expect(dialog).toBeVisible();
+    const option = dialog.getByTestId(`settings-flow-option-${savedFlow!.id}`);
+    const optionCheckbox = option.locator('.el-checkbox').first();
+    await expect(option).toBeVisible();
+    await expect(option).toContainText('绑定流程测试');
+    await expect(optionCheckbox).toHaveClass(/is-checked/);
+
+    // 取消勾选 → 解绑（flow_def.formId 置空），运行时不再绑定流程
+    await optionCheckbox.click();
+    await expect
+      .poll(async () => {
+        const list = await apiGetList<FlowBindingBody>(request, token, '/api/flows');
+        const found = list.find((flow) => flow.id === savedFlow!.id);
+        return found ? found.formId : 'missing';
+      })
+      .toBeNull();
+    const boundAfter = (await apiGet(request, token, `/api/flows/bound?formId=${form.id}`)) as {
+      flows: Array<{ id: number }>;
+    };
+    expect(boundAfter.flows).toEqual([]);
+    await expect(optionCheckbox).not.toHaveClass(/is-checked/);
+    expect(approverOptionId).toBeGreaterThan(0);
   });
 });

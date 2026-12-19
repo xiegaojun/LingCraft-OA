@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { FormPayload } from '@/api/forms';
 import { createForm, fetchFormOptions, updateForm } from '@/api/forms';
+import { fetchFormFlowBindings, updateFormFlowBindings } from '@/api/flows';
 import { fetchButtonCatalog } from '@/api/buttons';
 import { ApiError } from '@/api/http';
-import type { FormField, FormFieldType, FormItem } from '@/types/api';
+import { useDesktopStore } from '@/stores/desktop';
+import type { FlowBindingItem, FlowDesignerContext, FormField, FormFieldType, FormItem } from '@/types/api';
 import { FIELD_TYPE_LABELS, buildDesignerRules, normalizeDesignerRules, type FieldOverride } from './form-schema';
 import {
   DESIGNER_BASE_RULE,
@@ -45,6 +47,8 @@ interface EventRow {
 
 const props = defineProps<{
   form: FormItem | null;
+  /** 所属窗口的菜单 id（从表单设计器跳转新建流程子标签时使用） */
+  windowMenuId?: number;
 }>();
 
 const emit = defineEmits<{
@@ -61,6 +65,59 @@ const errorMessage = ref('');
 const settingsVisible = ref(false);
 const draftEnabled = ref(props.form?.draftEnabled === true);
 const mergeSaveSubmit = ref(props.form?.mergeSaveSubmit === true);
+
+// ---------- 表单设置：绑定流程（flow_def.formId 为流程唯一归属；勾选已有流程或跳转新建流程） ----------
+const desktop = useDesktopStore();
+const bindingFlows = ref<FlowBindingItem[]>([]);
+const bindingError = ref('');
+const bindingSaving = ref(false);
+let unsubscribeTabSaved: (() => void) | null = null;
+
+async function loadFlowBindings(): Promise<void> {
+  if (!props.form) {
+    return;
+  }
+  bindingError.value = '';
+  try {
+    bindingFlows.value = await fetchFormFlowBindings(props.form.id);
+  } catch (error) {
+    bindingFlows.value = [];
+    bindingError.value = error instanceof ApiError || error instanceof Error ? error.message : '流程列表加载失败';
+  }
+}
+
+async function toggleFlowBinding(flow: FlowBindingItem, checked: boolean): Promise<void> {
+  if (!props.form || bindingSaving.value) {
+    return;
+  }
+  const ids = new Set(
+    bindingFlows.value.filter((item) => item.formId === props.form!.id).map((item) => item.id),
+  );
+  if (checked) {
+    ids.add(flow.id);
+  } else {
+    ids.delete(flow.id);
+  }
+  bindingSaving.value = true;
+  bindingError.value = '';
+  try {
+    bindingFlows.value = await updateFormFlowBindings(props.form.id, [...ids]);
+  } catch (error) {
+    bindingError.value = error instanceof ApiError || error instanceof Error ? error.message : '绑定流程保存失败';
+  } finally {
+    bindingSaving.value = false;
+  }
+}
+
+/** 跳转新建流程：以当前表单为上下文打开流程设计器子标签（formId 预置，保存即自动绑定本表单） */
+function openCreateFlow(): void {
+  if (!props.form || !props.windowMenuId) {
+    return;
+  }
+  const context: FlowDesignerContext = { formId: props.form.id, formName: props.form.name };
+  settingsVisible.value = false;
+  desktop.openDesignerTab(props.windowMenuId, 'flow-designer', { data: context });
+}
 
 const isEdit = computed(() => Boolean(props.form));
 
@@ -118,11 +175,24 @@ onMounted(async () => {
       .then((buttons) => setButtonCatalogOptions(buttons))
       .catch(() => setButtonCatalogOptions([])),
   ]);
+  if (props.form && props.windowMenuId) {
+    // 新建流程子标签保存后刷新绑定流程列表
+    unsubscribeTabSaved = desktop.onTabSaved(props.windowMenuId, (detail) => {
+      if (detail.kind === 'flow-designer') {
+        void loadFlowBindings();
+      }
+    });
+  }
+  void loadFlowBindings();
   if (!props.form) return;
   await nextTick();
   designerRef.value?.setRule?.(buildDesignerRules(props.form));
   await nextTick();
   refreshEventRows();
+});
+
+onUnmounted(() => {
+  unsubscribeTabSaved?.();
 });
 
 /** 组件事件最小配置入口（完整组件配置面板由后续票扩展）：按设计器当前字段组件列表同步事件行 */
@@ -388,6 +458,42 @@ async function handleSave(): Promise<void> {
           <el-switch v-model="mergeSaveSubmit" data-testid="settings-merge-save-submit" />
         </div>
       </div>
+
+      <div class="settings-section settings-flows" data-testid="settings-flows">
+        <div class="settings-subtitle">绑定流程</div>
+        <p class="settings-hint">
+          展示并绑定本表单的流程：勾选已有流程（流程归属唯一表单，勾选其它表单的流程会改绑到本表单），取消勾选即解绑；也可新建流程并自动带入本表单。
+        </p>
+        <p v-if="!props.form" class="settings-hint" data-testid="settings-flows-disabled">
+          保存表单后可绑定流程与新建流程。
+        </p>
+        <template v-else>
+          <p v-if="bindingError" class="settings-error" data-testid="settings-flows-error">{{ bindingError }}</p>
+          <p v-if="bindingFlows.length === 0" class="settings-hint" data-testid="settings-flows-empty">
+            暂无已有流程，可点击「新建流程」创建并绑定。
+          </p>
+          <div
+            v-for="flow in bindingFlows"
+            :key="flow.id"
+            class="settings-flow-row"
+            :data-testid="`settings-flow-option-${flow.id}`"
+          >
+            <el-checkbox
+              :model-value="flow.formId === props.form.id"
+              :disabled="bindingSaving"
+              @change="toggleFlowBinding(flow, Boolean($event))"
+            >
+              {{ flow.name }}
+            </el-checkbox>
+            <span v-if="flow.formId !== null && flow.formId !== props.form.id" class="settings-flow-owner">
+              当前归属：{{ flow.formName || `#${flow.formId}` }}
+            </span>
+          </div>
+          <div class="settings-actions">
+            <el-button size="small" data-testid="settings-create-flow" @click="openCreateFlow">新建流程</el-button>
+          </div>
+        </template>
+      </div>
       <template #footer>
         <el-button size="small" type="primary" data-testid="settings-confirm" @click="settingsVisible = false">
           确定
@@ -565,6 +671,48 @@ async function handleSave(): Promise<void> {
   font-size: 12px;
   line-height: 1.5;
   color: var(--lc-text-muted);
+}
+
+.settings-flows {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--lc-border);
+}
+
+.settings-subtitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lc-text);
+}
+
+.settings-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--lc-text-muted);
+}
+
+.settings-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--lc-danger);
+}
+
+.settings-flow-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-flow-owner {
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}
+
+.settings-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .designer-body {

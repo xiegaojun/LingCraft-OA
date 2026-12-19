@@ -24,6 +24,7 @@ import type {
   FlowCondition,
   FlowConditionRule,
   FlowDefinition,
+  FlowDesignerContext,
   FlowEdge,
   FlowFormOption,
   FlowItem,
@@ -51,6 +52,8 @@ import { isListOperator, isValuelessOperator } from '../view/view-rules';
  */
 const props = defineProps<{
   flow: FlowItem | null;
+  /** 表单上下文（从表单设计器「新建流程」进入）：预置绑定表单且不自行选表单 */
+  contextForm?: FlowDesignerContext | null;
 }>();
 
 const emit = defineEmits<{
@@ -264,7 +267,7 @@ interface SelectedEdgeState {
 }
 
 const name = ref(props.flow?.name ?? '');
-const formId = ref<number | null>(props.flow?.formId ?? null);
+const formId = ref<number | null>(props.flow?.formId ?? props.contextForm?.formId ?? null);
 const forms = ref<FlowFormOption[]>([]);
 const users = ref<FormUserOption[]>([]);
 const roles = ref<FlowRoleOption[]>([]);
@@ -1085,7 +1088,7 @@ async function handleSave(): Promise<void> {
   errorMessage.value = '';
   const payload: FlowPayload = {
     name: name.value.trim(),
-    formId: formId.value,
+    formId: props.contextForm ? props.contextForm.formId : formId.value,
     definition: collectDefinition(lf),
   };
   saving.value = true;
@@ -1116,7 +1119,16 @@ async function handleSave(): Promise<void> {
         maxlength="64"
         data-testid="flow-name-input"
       />
+      <el-input
+        v-if="contextForm"
+        class="form-select"
+        size="small"
+        :model-value="`绑定表单：${contextForm.formName}`"
+        disabled
+        data-testid="flow-form-context"
+      />
       <el-select
+        v-else
         v-model="formId"
         class="form-select"
         size="small"

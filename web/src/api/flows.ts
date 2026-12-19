@@ -1,6 +1,7 @@
 import { request } from './http';
 import type {
   BoundFlowOption,
+  FlowBindingItem,
   FlowCcItem,
   FlowDesignerOptions,
   FlowDetail,
@@ -12,6 +13,26 @@ import type {
   ListPage,
   ListQuery,
 } from '@/types/api';
+
+/** 表单设置「绑定流程」候选项：全部未删除流程及归属（需表单设计菜单权限） */
+export async function fetchFormFlowBindings(formId: number): Promise<FlowBindingItem[]> {
+  const data = await request<{ flows: FlowBindingItem[] }>({
+    url: '/flows/bindings',
+    method: 'GET',
+    params: { formId },
+  });
+  return data.flows;
+}
+
+/** 保存表单绑定的流程（勾选已有流程 / 解绑；flow_def.formId 为唯一归属） */
+export async function updateFormFlowBindings(formId: number, flowIds: number[]): Promise<FlowBindingItem[]> {
+  const data = await request<{ flows: FlowBindingItem[] }>({
+    url: '/flows/bindings',
+    method: 'PUT',
+    data: { formId, flowIds },
+  });
+  return data.flows;
+}
 
 export interface FlowQuery extends ListQuery {
   /** 数据源（绑定表单）筛选 */

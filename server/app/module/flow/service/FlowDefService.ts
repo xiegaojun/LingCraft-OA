@@ -20,11 +20,20 @@ import { FlowDef } from '../model/FlowDef.ts';
 export interface FlowItem {
   id: number;
   name: string;
-  formId: number;
+  /** 归属表单 id（formId 为流程的唯一归属）；null 表示已从表单解绑 */
+  formId: number | null;
   formName: string | null;
   definition: FlowDefinition;
   createdAt: string | null;
   updatedAt: string | null;
+}
+
+/** 表单绑定流程候选项（表单设置中勾选绑定已有流程用） */
+export interface FlowBindingItem {
+  id: number;
+  name: string;
+  formId: number | null;
+  formName: string | null;
 }
 
 /** 流程设计器候选项：未删除表单（含字段元数据，供条件分支配置） */
@@ -173,12 +182,66 @@ export class FlowDefService {
     }
     const flows = await this.FlowDef.find().order('id', 'asc');
     return flows
-      .filter((flow) => !flow.isDeleted && Number(flow.formId) === Number(form.id))
+      .filter((flow) => !flow.isDeleted && flow.formId !== null && flow.formId !== undefined && Number(flow.formId) === Number(form.id))
       .map((flow) => ({
         id: Number(flow.id),
         name: flow.name,
         initiatorSelectNodes: this.initiatorSelectNodesOf(this.definitionOf(flow)),
       }));
+  }
+
+  /** 表单设置「绑定流程」候选项：全部未删除流程及当前归属表单（按 id 升序）；表单不存在或已软删返回 404 */
+  async listFlowsForBinding(rawFormId: unknown): Promise<FlowBindingItem[]> {
+    await this.formService.getActiveForm(rawFormId);
+    const flows = await this.FlowDef.find().order('id', 'asc');
+    const formNames = await this.loadFormNames();
+    return flows.filter((flow) => !flow.isDeleted).map((flow) => this.toBindingItem(flow, formNames));
+  }
+
+  /**
+   * 保存表单绑定的流程（勾选已有流程 / 解绑）：flow_def.formId 为流程唯一归属。
+   * flowIds 中的流程归属本表单（原本归属其它表单的流程改绑到本表单）；原本归属本表单但未勾选的流程解绑（formId 置空）。
+   */
+  async setFormBoundFlows(rawFormId: unknown, input: unknown): Promise<FlowBindingItem[]> {
+    const form = await this.formService.getActiveForm(rawFormId);
+    if (!isPlainObject(input)) {
+      throw new ApiError(400, '绑定流程参数格式错误');
+    }
+    const rawIds = (input as Record<string, unknown>).flowIds;
+    if (!Array.isArray(rawIds)) {
+      throw new ApiError(400, 'flowIds 必须为流程 ID 数组');
+    }
+    const ids: number[] = [];
+    for (const item of rawIds) {
+      const id = typeof item === 'number' ? item : NaN;
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new ApiError(400, '流程 ID 不合法');
+      }
+      if (!ids.includes(id)) {
+        ids.push(id);
+      }
+    }
+    const flows = await this.FlowDef.find().order('id', 'asc');
+    const activeFlows = flows.filter((flow) => !flow.isDeleted);
+    const activeIds = new Set(activeFlows.map((flow) => Number(flow.id)));
+    for (const id of ids) {
+      if (!activeIds.has(id)) {
+        throw new ApiError(400, `流程不存在（ID：${id}）`);
+      }
+    }
+    const formId = Number(form.id);
+    const boundIds = new Set(ids);
+    for (const flow of activeFlows) {
+      const currentFormId = flow.formId === null || flow.formId === undefined ? null : Number(flow.formId);
+      if (boundIds.has(Number(flow.id))) {
+        if (currentFormId !== formId) {
+          await this.FlowDef.update({ id: flow.id }, { formId });
+        }
+      } else if (currentFormId === formId) {
+        await this.FlowDef.update({ id: flow.id }, { formId: null });
+      }
+    }
+    return this.listFlowsForBinding(formId);
   }
 
   /** 流程定义中「发起人自选」审批节点列表（按定义中的节点顺序） */
@@ -329,15 +392,20 @@ export class FlowDefService {
   }
 
   private toFlowItem(flow: FlowDef, formNames: Map<number, string>): FlowItem {
-    const formId = Number(flow.formId);
+    const formId = flow.formId === null || flow.formId === undefined ? null : Number(flow.formId);
     return {
       id: Number(flow.id),
       name: flow.name,
       formId,
-      formName: formNames.get(formId) ?? null,
+      formName: formId === null ? null : (formNames.get(formId) ?? null),
       definition: this.definitionOf(flow),
       createdAt: formatDateTime(flow.createdAt),
       updatedAt: formatDateTime(flow.updatedAt),
     };
+  }
+
+  private toBindingItem(flow: FlowDef, formNames: Map<number, string>): FlowBindingItem {
+    const item = this.toFlowItem(flow, formNames);
+    return { id: item.id, name: item.name, formId: item.formId, formName: item.formName };
   }
 }

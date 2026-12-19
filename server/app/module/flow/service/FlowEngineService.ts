@@ -1086,7 +1086,7 @@ export class FlowEngineService {
       return flow;
     }
     const boundFlows = (await this.FlowDef.find().order('id', 'asc')).filter(
-      (flow) => !flow.isDeleted && Number(flow.formId) === formId,
+      (flow) => !flow.isDeleted && flow.formId !== null && flow.formId !== undefined && Number(flow.formId) === formId,
     );
     if (boundFlows.length === 0) {
       throw new ApiError(400, '该表单未绑定流程，无法提交审批');

@@ -635,15 +635,29 @@ export interface FlowDefinition {
   edges: FlowEdge[];
 }
 
-/** 流程（绑定到表单的审批流程定义） */
+/** 流程（绑定到表单的审批流程定义；formId 为唯一归属，null 表示已从表单解绑） */
 export interface FlowItem {
   id: number;
   name: string;
-  formId: number;
+  formId: number | null;
   formName: string | null;
   definition: FlowDefinition;
   createdAt: string | null;
   updatedAt: string | null;
+}
+
+/** 表单设置「绑定流程」候选项：全部未删除流程及当前归属表单 */
+export interface FlowBindingItem {
+  id: number;
+  name: string;
+  formId: number | null;
+  formName: string | null;
+}
+
+/** 从表单上下文进入流程设计器时带入的表单信息（预置 formId，不再自行选表单） */
+export interface FlowDesignerContext {
+  formId: number;
+  formName: string;
 }
 
 /** 流程保存入参 */
