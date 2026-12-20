@@ -10,6 +10,7 @@ import {
   loginAsAdmin,
   pickSelectOption,
   rightItem,
+  runtimeFormItem,
   windowFor,
 } from '../helpers';
 
@@ -349,9 +350,9 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await expect(runtimeWin.getByTestId('runtime-mode')).toHaveText('新增记录');
     // 派生布局：分组、分栏、标签页容器与各字段控件均已渲染
     await expect(runtimeWin.getByTestId('runtime-group')).toBeVisible();
-    await expect(runtimeWin.getByTestId('runtime-grid')).toBeVisible();
+    await expect(runtimeWin.getByTestId('runtime-grid')).toBeAttached();
     await expect(runtimeWin.getByTestId('runtime-tabs')).toBeVisible();
-    await expect(runtimeWin.getByTestId('runtime-item-title')).toBeVisible();
+    await expect(runtimeFormItem(runtimeWin, 'title')).toBeVisible();
     await expect(runtimeWin.locator('.el-form-item').filter({ hasText: '评分' }).first()).toBeVisible();
 
     // 默认值回填：新建录入时标题带出字段默认值
@@ -360,7 +361,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     // 必填校验：清空标题直接保存被前端拦截并给出提示（不产生记录）
     await runtimeWin.getByTestId('runtime-field-title').fill('');
     await runtimeWin.getByTestId('runtime-submit').click();
-    await expect(runtimeWin.getByTestId('runtime-item-title').locator('.el-form-item__error')).toContainText(
+    await expect(runtimeFormItem(runtimeWin, 'title').locator('.el-form-item__error')).toContainText(
       '请输入报销标题',
     );
     await expect(runtimeWin.getByTestId('runtime-save-success')).toHaveCount(0);
@@ -644,10 +645,10 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
     await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
     await runtimeWin.getByTestId('window-maximize').click();
-    await expect(runtimeWin.getByTestId('runtime-item-title')).toBeVisible();
-    await expect(runtimeWin.getByTestId('runtime-item-extra_note')).toBeVisible();
-    await expect(runtimeWin.getByTestId('runtime-item-amount')).toBeVisible();
-    await expect(runtimeWin.getByTestId('runtime-item-note')).toHaveCount(0);
+    await expect(runtimeFormItem(runtimeWin, 'title')).toBeVisible();
+    await expect(runtimeFormItem(runtimeWin, 'extra_note')).toBeVisible();
+    await expect(runtimeFormItem(runtimeWin, 'amount')).toBeVisible();
+    await expect(runtimeFormItem(runtimeWin, 'note')).toHaveCount(0);
     await expect(runtimeWin.getByTestId('form-runtime-form')).not.toContainText('备注');
 
     // 录入保存：新字段可写入；隐藏字段不随提交写入（新记录该列为空），不阻塞保存

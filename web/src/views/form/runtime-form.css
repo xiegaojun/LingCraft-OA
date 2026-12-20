@@ -1,0 +1,101 @@
+/* 表单运行时（@form-create/element-ui 渲染 + LingCraft 自定义组件适配）布局容器与节点样式（#59） */
+
+.runtime-flex,
+.runtime-flex2,
+.runtime-inline-form {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.runtime-flex2 > * {
+  flex: 0 0 calc((100% - (var(--lc-cols, 2) - 1) * var(--lc-gap, 12px)) / var(--lc-cols, 2));
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.runtime-cell {
+  min-width: 0;
+}
+
+.runtime-group {
+  margin-bottom: 14px;
+  border-radius: 10px;
+}
+
+.runtime-value-node {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--lc-text);
+}
+
+.runtime-value-label {
+  color: var(--lc-text-muted);
+}
+
+.runtime-value-content {
+  font-weight: 500;
+}
+
+.runtime-steps {
+  width: 100%;
+  margin-bottom: 14px;
+}
+
+.runtime-steps-header {
+  margin-bottom: 14px;
+}
+
+.runtime-steps-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.runtime-steps-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.runtime-dialog-node,
+.runtime-drawer-node {
+  margin-bottom: 12px;
+}
+
+.runtime-popup-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.runtime-title {
+  margin: 12px 0;
+  color: var(--lc-text);
+}
+
+.runtime-layout-button {
+  margin-bottom: 10px;
+}
+
+.runtime-button-icon {
+  margin-right: 4px;
+}
+
+.runtime-control-wrap {
+  width: 100%;
+}
+
+.runtime-control-wrap > .el-cascader {
+  width: 100%;
+}
+
+.lc-runtime-field .el-select,
+.lc-runtime-field .el-tree-select {
+  width: 100%;
+}
+
+.el-form-item.fc-none {
+  display: none;
+}

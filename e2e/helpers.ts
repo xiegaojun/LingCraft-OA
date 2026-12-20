@@ -780,3 +780,8 @@ export async function openSettingsWindow(page: Page): Promise<Locator> {
 export function toastOf(page: Page, text: string): Locator {
   return page.locator('.el-message').filter({ hasText: text }).last();
 }
+
+/** 运行时表单项定位（form-create 渲染的 el-form-item，包含指定字段的控件） */
+export function runtimeFormItem(runtimeWin: Locator, field: string): Locator {
+  return runtimeWin.locator(`.el-form-item:has([data-testid="runtime-field-${field}"])`);
+}
