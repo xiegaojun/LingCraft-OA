@@ -231,9 +231,11 @@ describe('看板增强（#37）：新图表类型、数据卡片、自定义图�
     });
     // 面积图带筛选（15 运算符共享）：仅待处理 → 1 组
     expect(
-      await previewOk(dataChart('area', 'due_date', ['sum', 'amount'], {
-        filters: [{ field: 'status', operator: 'in', value: ['todo'] }],
-      })),
+      await previewOk(
+        dataChart('area', 'due_date', ['sum', 'amount'], {
+          filters: [{ field: 'status', operator: 'in', value: ['todo'] }],
+        }),
+      ),
     ).toEqual({
       chartId: 'preview',
       type: 'area',
@@ -246,9 +248,7 @@ describe('看板增强（#37）：新图表类型、数据卡片、自定义图�
     });
 
     // 仪表盘：单值（无维度）+ 筛选 + min/max 配置
-    expect(
-      await previewOk(dataChart('gauge', null, ['sum', 'amount'], { gauge: { min: 100, max: 1000 } })),
-    ).toEqual({
+    expect(await previewOk(dataChart('gauge', null, ['sum', 'amount'], { gauge: { min: 100, max: 1000 } }))).toEqual({
       chartId: 'preview',
       type: 'gauge',
       value: 1100,
@@ -286,9 +286,7 @@ describe('看板增强（#37）：新图表类型、数据卡片、自定义图�
 
     // 散点图：维度分组为点，y = metric，x = xMetric（同一筛选与维度下二次聚合合并）
     expect(
-      await previewOk(
-        dataChart('scatter', 'status', ['sum', 'amount'], { xMetric: { agg: 'sum', field: 'qty' } }),
-      ),
+      await previewOk(dataChart('scatter', 'status', ['sum', 'amount'], { xMetric: { agg: 'sum', field: 'qty' } })),
     ).toEqual({
       chartId: 'preview',
       type: 'scatter',
@@ -316,9 +314,7 @@ describe('看板增强（#37）：新图表类型、数据卡片、自定义图�
       ],
     });
     // 散点图：count 指标无需字段
-    expect(
-      await previewOk(dataChart('scatter', 'status', ['count'], { xMetric: { agg: 'count' } })),
-    ).toEqual({
+    expect(await previewOk(dataChart('scatter', 'status', ['count'], { xMetric: { agg: 'count' } }))).toEqual({
       chartId: 'preview',
       type: 'scatter',
       value: null,
@@ -872,7 +868,14 @@ describe('看板增强（#37）：新图表类型、数据卡片、自定义图�
     const defaults = await createDashboard({
       name: '默认配置看板',
       charts: [
-        { id: 'g', type: 'gauge', formId, dimension: null, metric: { agg: 'count' }, layout: { x: 0, y: 0, w: 4, h: 3 } },
+        {
+          id: 'g',
+          type: 'gauge',
+          formId,
+          dimension: null,
+          metric: { agg: 'count' },
+          layout: { x: 0, y: 0, w: 4, h: 3 },
+        },
         {
           id: 'r',
           type: 'radar',

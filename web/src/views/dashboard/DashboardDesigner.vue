@@ -872,7 +872,8 @@ async function handleSave(): Promise<void> {
                   </p>
                 </el-form-item>
                 <p class="panel-hint">
-                  Mermaid 图表按源码实时渲染（securityLevel: strict）；主题「跟随主题」随深/浅色主题切换；非法源码在卡片中显示错误态不崩溃。
+                  Mermaid 图表按源码实时渲染（securityLevel:
+                  strict）；主题「跟随主题」随深/浅色主题切换；非法源码在卡片中显示错误态不崩溃。
                 </p>
               </template>
 
@@ -1037,7 +1038,10 @@ async function handleSave(): Promise<void> {
 
                 <!-- 聚合图表（指标卡/柱状/折线/饼/面积/横向条形/漏斗/仪表盘/雷达/散点） -->
                 <template v-else>
-                  <el-form-item :label="dimensionLabel(selectedChart)" :required="requiresDimension(selectedChart.type)">
+                  <el-form-item
+                    :label="dimensionLabel(selectedChart)"
+                    :required="requiresDimension(selectedChart.type)"
+                  >
                     <el-select
                       :model-value="selectedChart.dimension ?? ''"
                       class="panel-control"
@@ -1046,7 +1050,11 @@ async function handleSave(): Promise<void> {
                       data-testid="chart-config-dimension"
                       @update:model-value="(value: string) => onDimensionChange(value)"
                     >
-                      <el-option v-if="selectedChart.type === 'metric' || selectedChart.type === 'gauge'" label="无维度（单值）" value="" />
+                      <el-option
+                        v-if="selectedChart.type === 'metric' || selectedChart.type === 'gauge'"
+                        label="无维度（单值）"
+                        value=""
+                      />
                       <el-option
                         v-for="field in dimensionOptions()"
                         :key="field.name"
@@ -1070,7 +1078,9 @@ async function handleSave(): Promise<void> {
                       :model-value="selectedChart.metric?.field ?? ''"
                       class="panel-control"
                       :disabled="(selectedChart.metric?.agg ?? 'count') === 'count'"
-                      :placeholder="(selectedChart.metric?.agg ?? 'count') === 'count' ? '计数无需字段' : '请选择数值字段'"
+                      :placeholder="
+                        (selectedChart.metric?.agg ?? 'count') === 'count' ? '计数无需字段' : '请选择数值字段'
+                      "
                       data-testid="chart-config-metric-field"
                       @update:model-value="(value: string) => onMetricFieldChange(value)"
                     >
@@ -1098,7 +1108,9 @@ async function handleSave(): Promise<void> {
                         :model-value="selectedChart.xMetric?.field ?? ''"
                         class="panel-control"
                         :disabled="(selectedChart.xMetric?.agg ?? 'count') === 'count'"
-                        :placeholder="(selectedChart.xMetric?.agg ?? 'count') === 'count' ? '计数无需字段' : '请选择数值字段'"
+                        :placeholder="
+                          (selectedChart.xMetric?.agg ?? 'count') === 'count' ? '计数无需字段' : '请选择数值字段'
+                        "
                         data-testid="chart-config-x-field"
                         @update:model-value="(value: string) => onXFieldChange(value)"
                       >
@@ -1159,7 +1171,9 @@ async function handleSave(): Promise<void> {
                         v-if="selectedChart.type !== 'gauge'"
                         :model-value="currentStyle.showLegend"
                         data-testid="chart-style-show-legend"
-                        @update:model-value="(value: boolean | string | number) => onStyleChange('showLegend', Boolean(value))"
+                        @update:model-value="
+                          (value: boolean | string | number) => onStyleChange('showLegend', Boolean(value))
+                        "
                       >
                         显示图例
                       </el-checkbox>
@@ -1167,7 +1181,9 @@ async function handleSave(): Promise<void> {
                         v-if="selectedChart.type !== 'gauge'"
                         :model-value="currentStyle.showLabel"
                         data-testid="chart-style-show-label"
-                        @update:model-value="(value: boolean | string | number) => onStyleChange('showLabel', Boolean(value))"
+                        @update:model-value="
+                          (value: boolean | string | number) => onStyleChange('showLabel', Boolean(value))
+                        "
                       >
                         显示数值标签
                       </el-checkbox>
@@ -1175,7 +1191,9 @@ async function handleSave(): Promise<void> {
                         v-if="selectedChart.type === 'line' || selectedChart.type === 'area'"
                         :model-value="currentStyle.smooth"
                         data-testid="chart-style-smooth"
-                        @update:model-value="(value: boolean | string | number) => onStyleChange('smooth', Boolean(value))"
+                        @update:model-value="
+                          (value: boolean | string | number) => onStyleChange('smooth', Boolean(value))
+                        "
                       >
                         平滑曲线
                       </el-checkbox>
@@ -1183,7 +1201,9 @@ async function handleSave(): Promise<void> {
                         v-if="selectedChart.type === 'pie'"
                         :model-value="currentStyle.doughnut"
                         data-testid="chart-style-doughnut"
-                        @update:model-value="(value: boolean | string | number) => onStyleChange('doughnut', Boolean(value))"
+                        @update:model-value="
+                          (value: boolean | string | number) => onStyleChange('doughnut', Boolean(value))
+                        "
                       >
                         环形图
                       </el-checkbox>

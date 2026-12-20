@@ -85,8 +85,22 @@ export function summarizeMermaidError(error: unknown): string {
   return text.length > 200 ? `${text.slice(0, 200)}…` : text;
 }
 
-/** 渲染 Mermaid 源码为 SVG 字符串（非法源码抛出错误，不向页面注入错误 SVG） */
-export async function renderMermaidSvg(
+let renderChain: Promise<void> = Promise.resolve();
+
+/**
+ * 渲染 Mermaid 源码为 SVG 字符串（非法源码抛出错误，不向页面注入错误 SVG）。
+ * mermaid.initialize / render 共享全局实例与配置，这里串行排队执行，避免同页多张 Mermaid 图表并发渲染互相干扰。
+ */
+export function renderMermaidSvg(source: string, options: MermaidRenderOptions = {}): Promise<MermaidRenderResult> {
+  const task = renderChain.then(() => renderMermaidSvgInternal(source, options));
+  renderChain = task.then(
+    () => undefined,
+    () => undefined,
+  );
+  return task;
+}
+
+async function renderMermaidSvgInternal(
   source: string,
   options: MermaidRenderOptions = {},
 ): Promise<MermaidRenderResult> {

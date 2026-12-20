@@ -702,7 +702,11 @@ export function parseMermaidConfig(value: unknown): DashboardMermaidConfig {
 }
 
 /** 卡片/自定义/Mermaid 不接受顶层聚合字段（维度/指标/筛选）；静态图表也不接受数据源表单 */
-function rejectTopLevelAggregation(item: Record<string, unknown>, type: DashboardChartType, rejectFormId: boolean): void {
+function rejectTopLevelAggregation(
+  item: Record<string, unknown>,
+  type: DashboardChartType,
+  rejectFormId: boolean,
+): void {
   const label = DASHBOARD_CHART_TYPE_LABELS[type];
   if (rejectFormId && item.formId !== undefined && item.formId !== null && item.formId !== '') {
     throw new ApiError(400, `「${label}」不支持数据源表单`);
