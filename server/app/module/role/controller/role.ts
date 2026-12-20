@@ -28,7 +28,8 @@ export interface RoleGrantOptions {
 
 /**
  * 角色管理接口（/api 前缀，统一响应 { code, message, data }）。
- * 需登录且拥有「角色管理」菜单权限（role-manage）；内置超管 admin 绕过。
+ * 读接口需「角色管理」菜单权限（role-manage）；写接口另需对应固定按钮权限（add / edit / delete）；
+ * 内置超管 admin 绕过。
  */
 @HTTPController({ path: '/api/roles' })
 export class RoleController {
@@ -78,36 +79,36 @@ export class RoleController {
     return success(await this.roleService.getRole(id));
   }
 
-  /** 新增角色（可同时保存菜单权限与按钮权限） */
+  /** 新增角色（可同时保存菜单权限与按钮权限；需角色管理新增按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '' })
   async create(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<RoleItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'role-manage', 'add');
     return success(await this.roleService.createRole(body));
   }
 
-  /** 编辑角色（名称/备注，整体替换菜单权限与按钮权限集合） */
+  /** 编辑角色（名称/备注，整体替换菜单权限与按钮权限集合；需角色管理编辑按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
   async update(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<RoleItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'role-manage', 'edit');
     return success(await this.roleService.updateRole(id, body));
   }
 
-  /** 批量删除角色（整批原子：任一不可删则整批失败并返回具体原因；被用户引用的角色不可删除） */
+  /** 批量删除角色（整批原子；需角色管理删除按钮权限；被用户引用的角色不可删除） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
   async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'role-manage', 'delete');
     await this.roleService.batchDeleteRoles(body);
     return success(null);
   }
 
-  /** 删除角色（被用户引用时拒绝；否则清理菜单/按钮授权后删除） */
+  /** 删除角色（需角色管理删除按钮权限；被用户引用时拒绝；否则清理菜单/按钮授权后删除） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'role-manage', 'delete');
     await this.roleService.deleteRole(id);
     return success(null);
   }

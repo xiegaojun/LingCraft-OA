@@ -25,8 +25,9 @@ import {
 /**
  * 文件接口（/api 前缀，统一响应 { code, message, data }）。
  * - `POST /api/files/upload`：multipart 上传（仅需登录），系统/业务来源自动按日期归档；
- *   file 来源（文件管理内上传）需要「文件管理」菜单权限并指定用户文件夹。
- * - 其余文件管理接口（文件夹树/增删改移、文件列表/重命名/移动/软删/下载）均需要「文件管理」（file-manage）菜单权限。
+ *   file 来源（文件管理内上传）需要「文件管理」菜单权限与上传按钮权限（upload）并指定用户文件夹。
+ * - 文件管理读接口（文件夹树/列表/下载）需要「文件管理」（file-manage）菜单权限；
+ *   写接口另需对应固定按钮权限：新建文件夹 createFolder、重命名 rename、移动 move、删除 delete。
  */
 @HTTPController({ path: '/api/files' })
 export class FilesController {
@@ -52,7 +53,7 @@ export class FilesController {
     }
     if (source === 'file') {
       try {
-        await this.permissionService.assertMenuCode(user, 'file-manage');
+        await this.permissionService.assertBuiltinAppButtonPermission(user, 'file-manage', 'upload');
       } catch (error) {
         await ctx.cleanupRequestFiles();
         throw error;
@@ -87,39 +88,39 @@ export class FilesController {
     return success(await this.fileService.listFolderTree());
   }
 
-  /** 新建用户文件夹 */
+  /** 新建用户文件夹（需新建文件夹按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/folders' })
   async createFolder(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<FolderItem>> {
-    await this.assertAccess(ctx);
+    await this.assertButton(ctx, 'createFolder');
     return success(await this.fileService.createFolder(body));
   }
 
-  /** 重命名用户文件夹（归档文件夹只读） */
+  /** 重命名用户文件夹（归档文件夹只读；需重命名按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/folders/:id' })
   async renameFolder(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<FolderItem>> {
-    await this.assertAccess(ctx);
+    await this.assertButton(ctx, 'rename');
     return success(await this.fileService.renameFolder(id, body));
   }
 
-  /** 移动用户文件夹 */
+  /** 移动用户文件夹（需移动按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/folders/:id/move' })
   async moveFolder(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<FolderItem>> {
-    await this.assertAccess(ctx);
+    await this.assertButton(ctx, 'move');
     return success(await this.fileService.moveFolder(id, body));
   }
 
-  /** 删除用户文件夹（递归删除子文件夹并软删其中文件；归档文件夹只读） */
+  /** 删除用户文件夹（需删除按钮权限；递归删除子文件夹并软删其中文件；归档文件夹只读） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/folders/:id' })
   async deleteFolder(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.assertAccess(ctx);
+    await this.assertButton(ctx, 'delete');
     await this.fileService.deleteFolder(id);
     return success(null);
   }
@@ -137,32 +138,32 @@ export class FilesController {
     return success(await this.fileService.listFiles(parseListQuery({ page, pageSize, keyword }), folderId));
   }
 
-  /** 重命名文件 */
+  /** 重命名文件（需重命名按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
   async renameFile(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<FileItem>> {
-    await this.assertAccess(ctx);
+    await this.assertButton(ctx, 'rename');
     return success(await this.fileService.renameFile(id, body));
   }
 
-  /** 移动文件到用户文件夹 */
+  /** 移动文件到用户文件夹（需移动按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/:id/move' })
   async moveFile(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<FileItem>> {
-    await this.assertAccess(ctx);
+    await this.assertButton(ctx, 'move');
     return success(await this.fileService.moveFile(id, body));
   }
 
-  /** 软删文件（直链与列表随即失效） */
+  /** 软删文件（直链与列表随即失效；需删除按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async deleteFile(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.assertAccess(ctx);
+    await this.assertButton(ctx, 'delete');
     await this.fileService.deleteFile(id);
     return success(null);
   }
@@ -180,5 +181,13 @@ export class FilesController {
 
   private async assertAccess(ctx: Context): Promise<void> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'file-manage');
+  }
+
+  /** 文件管理写操作：按内置应用固定按钮权限码校验（同时要求菜单权限） */
+  private async assertButton(
+    ctx: Context,
+    action: 'upload' | 'createFolder' | 'rename' | 'move' | 'delete',
+  ): Promise<void> {
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'file-manage', action);
   }
 }

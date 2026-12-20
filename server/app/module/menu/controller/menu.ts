@@ -27,8 +27,9 @@ export interface MenuOptions {
 
 /**
  * 菜单接口（/api 前缀，统一响应 { code, message, data }）。
- * - 除 `/api/menus/mine`（仅需登录，按当前用户菜单权限过滤）外，
- *   均需登录且拥有「应用管理」菜单权限（app-manage）；内置超管 admin 绕过。
+ * - `/api/menus/mine` 仅需登录，按当前用户菜单权限过滤；
+ * - 其余读接口需「应用管理」菜单权限（app-manage）；
+ * - 写接口（新建/编辑/删除）另需对应固定按钮权限 menu:<menuId>:add|edit|delete；内置超管 admin 绕过。
  */
 @HTTPController({ path: '/api/menus' })
 export class MenuController {
@@ -99,36 +100,36 @@ export class MenuController {
     return success({ configs: await this.menuService.listMenuButtonConfigs(id) });
   }
 
-  /** 新建菜单（支持外链、表单、视图与看板内容类型） */
+  /** 新建菜单（支持外链、表单、视图与看板内容类型；需应用管理新增按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '' })
   async create(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<MenuItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'app-manage', 'add');
     return success(await this.menuService.createMenu(body));
   }
 
-  /** 编辑菜单 */
+  /** 编辑菜单（需应用管理编辑按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
   async update(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<MenuItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'app-manage', 'edit');
     return success(await this.menuService.updateMenu(id, body));
   }
 
-  /** 批量删除菜单（整批原子：任一不可删则整批失败并返回具体原因；内置菜单不可删除） */
+  /** 批量删除菜单（整批原子；需应用管理删除按钮权限；内置菜单不可删除） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
   async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'app-manage', 'delete');
     await this.menuService.batchDeleteMenus(body);
     return success(null);
   }
 
-  /** 删除菜单（内置菜单不可删除；同时清理其按钮与角色授权关系） */
+  /** 删除菜单（需应用管理删除按钮权限；内置菜单不可删除；同时清理其按钮与角色授权关系） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'app-manage', 'delete');
     await this.menuService.deleteMenu(id);
     return success(null);
   }

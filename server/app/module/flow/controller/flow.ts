@@ -25,7 +25,9 @@ import { FlowEngineService, type FlowDetail, type FlowInstanceItem } from '../se
 
 /**
  * 流程定义与提交审批接口（/api/flows）：
- * - 流程定义 CRUD 与设计器候选项需「流程设计」菜单权限（flow-design）；
+ * - 流程定义 CRUD 与设计器候选项需「流程设计」菜单权限（flow-design），写接口另需固定按钮权限
+ *   （add / edit / delete）；
+ * - 表单设置「绑定流程」读写需「表单设计」菜单权限（form-design），保存另需编辑按钮权限（edit）；
  * - `GET /api/flows/bound?formId=` 仅需登录：表单运行时「提交审批」读取表单绑定的流程列表；
  * - `POST /api/flows/submit` 提交审批：请求头 X-Menu-Id 指定发起入口的表单菜单，校验按钮权限
  *   menu:<menuId>:submit（无权限 403，admin 绕过）。
@@ -103,13 +105,13 @@ export class FlowController {
     return success({ flows: await this.flowDefService.listFlowsForBinding(formId) });
   }
 
-  /** 保存表单绑定的流程（勾选已有流程 / 解绑；flow_def.formId 为唯一归属；需表单设计菜单权限） */
+  /** 保存表单绑定的流程（勾选已有流程 / 解绑；需表单设计编辑按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/bindings' })
   async saveBindings(
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<{ flows: FlowBindingItem[] }>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'form-design', 'edit');
     const payload = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
     return success({ flows: await this.flowDefService.setFormBoundFlows(payload?.formId, payload) });
   }
@@ -130,36 +132,36 @@ export class FlowController {
     return success(await this.flowDefService.getFlow(id));
   }
 
-  /** 新建流程 */
+  /** 新建流程（需流程设计新增按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '' })
   async create(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<FlowItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'flow-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'flow-design', 'add');
     return success(await this.flowDefService.createFlow(body));
   }
 
-  /** 编辑流程 */
+  /** 编辑流程（需流程设计编辑按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
   async update(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<FlowItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'flow-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'flow-design', 'edit');
     return success(await this.flowDefService.updateFlow(id, body));
   }
 
-  /** 批量删除流程（整批原子：任一不可删则整批失败并返回具体原因；软删） */
+  /** 批量删除流程（整批原子；需流程设计删除按钮权限；软删） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
   async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'flow-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'flow-design', 'delete');
     await this.flowDefService.batchDeleteFlows(body);
     return success(null);
   }
 
-  /** 删除流程（软删） */
+  /** 删除流程（软删；需流程设计删除按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'flow-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'flow-design', 'delete');
     await this.flowDefService.deleteFlow(id);
     return success(null);
   }

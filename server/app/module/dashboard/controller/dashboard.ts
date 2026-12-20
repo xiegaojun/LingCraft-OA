@@ -22,7 +22,8 @@ import {
 
 /**
  * 看板接口（/api 前缀，统一响应 { code, message, data }）：
- * - 看板定义 CRUD、设计器候选项与图表预览需「看板设计」菜单权限（dashboard-design）；
+ * - 看板定义 CRUD、设计器候选项与图表预览需「看板设计」菜单权限（dashboard-design），
+ *   写接口另需固定按钮权限（add / edit / delete）；
  * - 看板定义详情与聚合数据额外允许拥有指向该看板的看板类菜单权限的用户读取（看板运行时渲染）。
  */
 @HTTPController({ path: '/api/dashboards' })
@@ -85,36 +86,36 @@ export class DashboardController {
     return success(await this.dashboardService.queryDashboardData(id));
   }
 
-  /** 新建看板 */
+  /** 新建看板（需看板设计新增按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '' })
   async create(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<DashboardItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'dashboard-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'dashboard-design', 'add');
     return success(await this.dashboardService.createDashboard(body));
   }
 
-  /** 编辑看板 */
+  /** 编辑看板（需看板设计编辑按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
   async update(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<DashboardItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'dashboard-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'dashboard-design', 'edit');
     return success(await this.dashboardService.updateDashboard(id, body));
   }
 
-  /** 批量删除看板（整批原子：任一不可删则整批失败并返回具体原因；软删） */
+  /** 批量删除看板（整批原子；需看板设计删除按钮权限；软删） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
   async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'dashboard-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'dashboard-design', 'delete');
     await this.dashboardService.batchDeleteDashboards(body);
     return success(null);
   }
 
-  /** 删除看板（软删） */
+  /** 删除看板（软删；需看板设计删除按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'dashboard-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'dashboard-design', 'delete');
     await this.dashboardService.deleteDashboard(id);
     return success(null);
   }

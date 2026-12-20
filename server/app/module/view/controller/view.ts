@@ -23,7 +23,8 @@ import {
 
 /**
  * 视图接口（/api 前缀，统一响应 { code, message, data }）：
- * - 视图定义 CRUD 与设计器候选项需「视图设计」菜单权限（view-design）；
+ * - 视图定义 CRUD 与设计器候选项需「视图设计」菜单权限（view-design），写接口另需固定按钮权限
+ *   （add / edit / delete）；
  * - 视图定义详情额外允许拥有指向该视图的视图类菜单权限的用户读取（视图运行时按定义渲染）。
  */
 @HTTPController({ path: '/api/views' })
@@ -106,36 +107,36 @@ export class ViewController {
     return success({ buttons: buttons.filter((button) => allowed.has(button.code)) });
   }
 
-  /** 新建视图 */
+  /** 新建视图（需视图设计新增按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '' })
   async create(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<ViewItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'view-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'view-design', 'add');
     return success(await this.viewService.createView(body));
   }
 
-  /** 编辑视图 */
+  /** 编辑视图（需视图设计编辑按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
   async update(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ViewItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'view-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'view-design', 'edit');
     return success(await this.viewService.updateView(id, body));
   }
 
-  /** 批量删除视图（整批原子：任一不可删则整批失败并返回具体原因；软删） */
+  /** 批量删除视图（整批原子；需视图设计删除按钮权限；软删） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
   async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'view-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'view-design', 'delete');
     await this.viewService.batchDeleteViews(body);
     return success(null);
   }
 
-  /** 删除视图（软删） */
+  /** 删除视图（软删；需视图设计删除按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'view-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'view-design', 'delete');
     await this.viewService.deleteView(id);
     return success(null);
   }
