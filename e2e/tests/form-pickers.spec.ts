@@ -5,6 +5,7 @@ import {
   apiGetList,
   apiPost,
   cleanupTestData,
+  clickDesignerToolbar,
   clickPaletteItem,
   fillRight,
   loginAsAdmin,
@@ -103,7 +104,7 @@ test.describe('弹窗选择器业务组件：设计器配置 → 运行时弹窗
     }
 
     // 保存 → 后端校验并建表
-    await designer.getByTestId('designer-save').click();
+    await clickDesignerToolbar(designer, '保存');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
     const forms = await apiGetList<{ id: number; name: string; tableName: string; fields: SavedField[] }>(
       request,

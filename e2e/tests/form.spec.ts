@@ -5,6 +5,7 @@ import {
   apiGetList,
   apiPost,
   cleanupTestData,
+  fillControl,
   fillRight,
   loginAsAdmin,
   pickSelectOption,
@@ -21,15 +22,34 @@ test.afterEach(async ({ request }) => {
 
 /**
  * 在设计器左侧调色板点击组件添加到画布末尾（设计器 clickMenu 会把组件追加到顶层并自动选中，右侧即显示该组件配置）。
- * 说明：鼠标拖拽的落点取决于画布可视区域高度——桌面壳改为底部任务栏后窗口变高，画布充满后拖到画布底部空白区
- * 时 @form-create/designer 不会稳定追加到末尾（可能插入中间或落入已有容器内），故用点击添加保证每次追加到顶层末尾。
+ * 说明：鼠标拖拽的落点取决于画布可视区域高度——窗口变高后拖到画布空白区时 @form-create/designer 不会稳定追加到末尾，
+ * 故用点击添加保证每次追加到顶层末尾；按菜单项名称精确匹配，避免「按钮」误命中「普通按钮/按钮组」。
  */
 async function clickPaletteItem(designer: Locator, label: string): Promise<void> {
-  const item = designer.locator('._fc-l-item').filter({ hasText: label }).first();
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const item = designer
+    .locator('._fc-l-item')
+    .filter({ hasText: new RegExp(`^${escaped}$`) })
+    .first();
   await expect(item).toBeVisible();
   await item.click();
   await expect(designer.locator('._fc-m').first()).toBeVisible();
   await designer.page().waitForTimeout(200);
+}
+
+/** 原生工具栏按钮（保存 / 预览 / 清空） */
+function toolbarButton(designer: Locator, label: string): Locator {
+  return designer.locator('._fc-m-tools').getByRole('button', { name: label, exact: false }).first();
+}
+
+/** 切换右侧面板到「表单配置」页签（原生基础 option + LingCraft 表单级配置） */
+async function openFormConfigTab(designer: Locator): Promise<void> {
+  await designer.locator('._fc-r-tab').filter({ hasText: '表单配置' }).click();
+}
+
+/** 点击原生工具栏保存 */
+async function clickSave(designer: Locator): Promise<void> {
+  await toolbarButton(designer, '保存').click();
 }
 
 test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', () => {
@@ -39,7 +59,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
   }) => {
     await loginAsAdmin(page);
 
-    // ---------- 1. 表单设计器：添加全部原子组件与组合组件，并编辑字段属性 ----------
+    // ---------- 1. 表单设计器：官方原生界面 + LingCraft 组件栏，添加组件并编辑字段属性 ----------
     await page.getByTestId('desktop-icon-form-design').dblclick();
     const designWin = windowFor(page, 'form-design');
     await expect(designWin).toBeVisible();
@@ -51,25 +71,24 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await designer.getByTestId('designer-form-name').fill('报销申请单');
     await designer.getByTestId('designer-table-name').fill('e2e_expense_claim');
 
-    // 调色板：原子组件 + 组合组件 + 业务组件 + Pro 复刻（高级表单 / 数据表格 / 图表 / Mermaid 图表 / 弹层）+ 辅助组件 + 展示组件 + 模板
+    // 调色板：官方原生 40 项（基础/子表单/辅助/布局）+ LingCraft 业务/高级/数据/布局扩展/图表/Mermaid/弹层/展示/模板
     const paletteLabels = await designer.locator('._fc-l-item').allInnerTexts();
     expect(paletteLabels).toEqual([
       '单行文本',
       '多行文本',
       '密码框',
       '数字',
-      '评分',
-      '滑块',
-      '颜色选择',
-      '日期',
-      '日期时间',
-      '时间',
-      '日期区间',
-      '时间区间',
       '单选',
       '多选',
       '下拉单选',
-      '下拉多选',
+      '开关',
+      '评分',
+      '时间',
+      '时间区间',
+      '滑块',
+      '日期',
+      '日期区间',
+      '颜色选择',
       '级联选择',
       '上传',
       '穿梭框',
@@ -77,18 +96,24 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '树选择',
       '富文本',
       '手写签名',
-      '开关',
+      '子表单',
       '分组',
+      '表格表单',
+      '提示',
+      '普通按钮',
+      '按钮组',
+      '文字',
+      '标题',
+      'HTML',
+      '分割线',
+      '标签',
+      '图片',
       '分栏',
+      '表格布局',
       '标签页',
+      '间距',
       '卡片',
       '折叠面板',
-      '表格布局',
-      '间距',
-      '弹性布局',
-      '等分弹性布局',
-      '布局单元',
-      '行内表单',
       '用户选择',
       '部门选择',
       '用户选择器',
@@ -97,7 +122,6 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '关联表单',
       '流水号',
       '隐藏域',
-      '子表单',
       '审批记录',
       '按钮',
       '提及输入',
@@ -107,14 +131,16 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '编号生成',
       '展示值',
       '分步表单',
-      '表格表单',
-      '高级表格表单',
       '嵌套表格表单',
       '嵌套子表表单',
       '无限行表格表单',
       '数据表格',
       'VXE 数据表格',
       '弹窗选择',
+      '弹性布局',
+      '等分弹性布局',
+      '布局单元',
+      '行内表单',
       '折线图',
       '面积图',
       '柱状图',
@@ -136,15 +162,6 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '看板图',
       '弹窗',
       '抽屉',
-      '分割线',
-      '提示',
-      '文字',
-      '标题',
-      'HTML',
-      '标签',
-      '图片',
-      '普通按钮',
-      '按钮组',
       '统计数值',
       '链接',
       '文字提示',
@@ -159,9 +176,6 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '视频',
       '内嵌页面',
       '下拉菜单',
-      '三列布局',
-      '四列布局',
-      '4×3 表格布局',
       '中文大写金额',
       '时长',
     ]);
@@ -174,10 +188,15 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await fillRight(designer, '输入框占位文本', '请输入报销标题');
     await rightItem(designer, '是否必填').locator('.el-switch').click();
 
-    // 再添加其余原子组件与 3 种组合组件（分组、标签页、分栏）
-    for (const label of ['多行文本', '数字', '日期', '日期时间', '单选', '多选', '下拉单选', '下拉多选', '开关']) {
+    // 再添加其余原生组件与 LingCraft 业务组件（流水号配置前缀）
+    for (const label of ['多行文本', '数字', '日期', '单选', '多选', '下拉单选', '开关', '评分']) {
       await clickPaletteItem(designer, label);
     }
+    await clickPaletteItem(designer, '用户选择');
+    await clickPaletteItem(designer, '流水号');
+    await fillRight(designer, '流水号前缀', 'SQ');
+
+    // 3 种官方布局容器（分组 subForm / 标签页 elTabs / 分栏 fcRow）
     for (const label of ['分组', '标签页', '分栏']) {
       await clickPaletteItem(designer, label);
     }
@@ -187,33 +206,40 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '多行文本',
       '数字',
       '日期',
-      '日期时间',
       '单选',
       '多选',
       '下拉单选',
-      '下拉多选',
       '开关',
+      '评分',
+      '用户选择',
+      '流水号',
       '分组',
       '选项卡',
     ]) {
       expect(canvasText).toContain(text);
     }
 
-    // 保存 → 后端校验并创建业务表（自定义表名）→ 回到列表
-    await designer.getByTestId('designer-save').click();
+    // 右侧「表单配置」页签：原生表单配置 + LingCraft 区块（启用草稿开关）
+    await openFormConfigTab(designer);
+    await expect(designer.getByTestId('lc-form-config')).toBeVisible();
+    await designer.getByTestId('settings-draft-enabled').click();
+
+    // 保存 → 后端按 rule 派生字段/建表 → 回到列表
+    await clickSave(designer);
     await expect(designWin.getByTestId('form-table')).toBeVisible();
     const formRows = designWin.getByTestId('form-table').locator('.el-table__body tbody tr');
     const savedRow = formRows.filter({ hasText: '报销申请单' });
     await expect(savedRow).toHaveCount(1);
     await expect(savedRow).toContainText('e2e_expense_claim');
-    await expect(savedRow).toContainText('10');
+    await expect(savedRow).toContainText('11');
 
-    // 校验后端已建表并写入规范化字段元数据（业务表存在性由记录写入在下方验证）
+    // 校验后端已建表并写入由 rule 派生的字段元数据（业务表存在性由记录写入在下方验证）
     const token = await adminToken(request);
     const forms = await apiGetList<{
       id: number;
       name: string;
       tableName: string;
+      draftEnabled: boolean;
       fields: Array<{
         name: string;
         label: string;
@@ -221,14 +247,17 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
         required: boolean;
         defaultValue: unknown;
         placeholder: string;
+        serialPrefix?: string;
         options: unknown[];
       }>;
       layout: Array<{ type: string }>;
+      rule: Array<{ type: string; field?: string; props?: Record<string, unknown> }>;
     }>(request, token, '/api/forms');
     const savedForm = forms.find((form) => form.name === '报销申请单');
     expect(savedForm).toBeTruthy();
     expect(savedForm!.tableName).toBe('e2e_expense_claim');
-    expect(savedForm!.fields).toHaveLength(10);
+    expect(savedForm!.draftEnabled).toBe(true);
+    expect(savedForm!.fields).toHaveLength(11);
     expect(savedForm!.fields.find((field) => field.name === 'title')).toMatchObject({
       label: '报销标题',
       type: 'input',
@@ -236,21 +265,27 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       defaultValue: '默认报销',
       placeholder: '请输入报销标题',
     });
+    expect(savedForm!.fields.find((field) => field.type === 'serial')).toMatchObject({
+      serialPrefix: 'SQ',
+    });
     expect(savedForm!.fields.map((field) => field.type).sort()).toEqual(
       [
         'checkbox',
         'date',
-        'datetime',
         'input',
-        'multiSelect',
         'number',
         'radio',
+        'rate',
         'select',
+        'serial',
         'switch',
         'textarea',
+        'userSelect',
       ].sort(),
     );
     expect(savedForm!.layout.map((node) => node.type)).toEqual(expect.arrayContaining(['group', 'grid', 'tabs']));
+    expect(savedForm!.rule.some((node) => node.type === 'lcUserSelect')).toBe(true);
+    expect(savedForm!.rule.some((node) => node.type === 'lcSerial')).toBe(true);
     await designWin.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);
 
@@ -312,12 +347,12 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await runtimeWin.getByTestId('window-maximize').click();
     await expect(runtimeWin.getByTestId('runtime-form-name')).toHaveText('报销申请单');
     await expect(runtimeWin.getByTestId('runtime-mode')).toHaveText('新增记录');
-    // 规范化布局：分组、分栏、标签页容器与各字段控件均已渲染
+    // 派生布局：分组、分栏、标签页容器与各字段控件均已渲染
     await expect(runtimeWin.getByTestId('runtime-group')).toBeVisible();
     await expect(runtimeWin.getByTestId('runtime-grid')).toBeVisible();
     await expect(runtimeWin.getByTestId('runtime-tabs')).toBeVisible();
     await expect(runtimeWin.getByTestId('runtime-item-title')).toBeVisible();
-    await expect(runtimeWin.locator('.el-form-item').filter({ hasText: '下拉多选' })).toBeVisible();
+    await expect(runtimeWin.locator('.el-form-item').filter({ hasText: '评分' }).first()).toBeVisible();
 
     // 默认值回填：新建录入时标题带出字段默认值
     await expect(runtimeWin.getByTestId('runtime-field-title')).toHaveValue('默认报销');
@@ -337,8 +372,8 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await numberItem.locator('input').press('Tab');
     const radioItem = runtimeWin.locator('.el-form-item').filter({ hasText: '单选' }).first();
     await radioItem.getByText('选项01').click();
-    const multiSelectItem = runtimeWin.locator('.el-form-item').filter({ hasText: '下拉多选' }).first();
-    await multiSelectItem.locator('.el-select').click();
+    const selectItem = runtimeWin.locator('.el-form-item').filter({ hasText: '下拉单选' }).first();
+    await selectItem.locator('.el-select').click();
     await page.locator('.el-select-dropdown__item:visible', { hasText: '选项02' }).first().click();
     await page.keyboard.press('Escape');
     await runtimeWin.getByTestId('runtime-submit').click();
@@ -410,11 +445,11 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     });
   });
 
-  test('表单设计列表：table 展示、搜索、编辑（回填设计器）与删除（仅软删，不删除业务表）', async ({
+  test('表单设计列表：table 展示、搜索、编辑（旧表单 rule 回填设计器）与删除（仅软删，不删除业务表）', async ({
     page,
     request,
   }) => {
-    // 夹具：通过 API 准备两个表单
+    // 夹具：通过 API 准备两个旧格式表单（fields/layout，服务端自动转换为 rule）
     const token = await adminToken(request);
     const formA = (await apiPost(request, token, '/api/forms', {
       name: '列表测试甲',
@@ -452,7 +487,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await win.getByTestId('form-reset-btn').click();
     await expect(rows).toHaveCount(2);
 
-    // 编辑：打开设计器并回填已保存字段，修改表单名称后保存
+    // 编辑：打开原生设计器并回填旧表单转换后的 rule（标题/金额），修改表单名称后保存
     await rows.filter({ hasText: '列表测试甲' }).getByTestId('form-edit-btn').click();
     const designer = win.getByTestId('form-designer');
     await expect(designer).toBeVisible();
@@ -461,10 +496,21 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await expect(designer.locator('._fc-m')).toContainText('标题');
     await expect(designer.locator('._fc-m')).toContainText('金额');
     await designer.getByTestId('designer-form-name').fill('列表测试甲改');
-    await designer.getByTestId('designer-save').click();
+    await clickSave(designer);
     await expect(win.getByTestId('form-table')).toBeVisible();
     await expect(rows).toHaveCount(2);
     await expect(rows.filter({ hasText: '列表测试甲改' })).toContainText('e2e_list_form_a');
+
+    // 旧表单编辑保存后字段与布局语义不变（列名/类型/必填保持）
+    const edited = (await apiGet(request, token, `/api/forms/${formA.id}`)) as {
+      fields: Array<{ name: string; type: string; required: boolean }>;
+      rule: Array<{ type: string }>;
+    };
+    expect(edited.fields.map((field) => `${field.name}:${field.type}:${field.required}`)).toEqual([
+      'title:input:true',
+      'amount:number:false',
+    ]);
+    expect(edited.rule.map((node) => node.type)).toEqual(['input', 'inputNumber']);
 
     // 删除（软删）：列表移除；后端表单定义 404，但物理业务表仍在（重复表名被拒）
     await rows.filter({ hasText: '列表测试甲改' }).getByTestId('form-delete-btn').click();
@@ -489,7 +535,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     expect(await page.evaluate((key) => Boolean(localStorage.getItem(key)), API_TOKEN_KEY)).toBe(true);
   });
 
-  test('编辑已保存表单：新增字段、改类型（风险确认）与隐藏停用，运行时显示新字段且不显示隐藏字段', async ({
+  test('编辑已保存表单：表单配置字段演进（改类型风险确认/隐藏停用）与新增字段，运行时显示新字段且不显示隐藏字段', async ({
     page,
     request,
   }) => {
@@ -519,7 +565,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
 
     await loginAsAdmin(page);
 
-    // ---------- 1. 表单设计：编辑已保存表单（字段演进面板） ----------
+    // ---------- 1. 表单设计：编辑已保存表单（右侧「表单配置」页签的字段演进区块） ----------
     await page.getByTestId('desktop-icon-form-design').dblclick();
     const designWin = windowFor(page, 'form-design');
     await expect(designWin.getByTestId('form-manage-page')).toBeVisible();
@@ -532,6 +578,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await row.getByTestId('form-edit-btn').click();
     const designer = designWin.getByTestId('form-designer');
     await expect(designer).toBeVisible();
+    await openFormConfigTab(designer);
     const evolution = designer.getByTestId('designer-evolution');
     await expect(evolution).toBeVisible();
     await expect(evolution.getByTestId('evolution-row-title')).toContainText('标题');
@@ -544,13 +591,13 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await evolution.getByTestId('evolution-hidden-note').click();
     await expect(evolution.getByTestId('evolution-hidden-note')).toHaveClass(/is-checked/);
 
-    // 新增字段：添加单行文本并设置列名/中文标签
+    // 新增字段：拖入单行文本并设置列名/中文标签
     await clickPaletteItem(designer, '单行文本');
     await fillRight(designer, '字段 ID', 'extra_note');
     await fillRight(designer, '字段名称', '补充说明');
 
     // 保存 → 弹出修改字段类型风险确认
-    await designer.getByTestId('designer-save').click();
+    await clickSave(designer);
     const confirmBox = page.locator('.el-message-box');
     await expect(confirmBox).toBeVisible();
     await expect(confirmBox).toContainText('修改字段类型');
@@ -625,5 +672,137 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       unknown
     >;
     expect(oldRecordFinal.note).toBe('旧备注');
+  });
+
+  test('原生设计器：LingCraft 扩展（隐藏/公式/带出）与表单配置保存回显、预览、清空与撤销重做', async ({
+    page,
+    request,
+  }) => {
+    await loginAsAdmin(page);
+    const token = await adminToken(request);
+
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const designWin = windowFor(page, 'form-design');
+    await expect(designWin).toBeVisible();
+    await designWin.getByTestId('window-maximize').click();
+    await designWin.getByTestId('form-create-btn').click();
+    const designer = designWin.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+    await designer.getByTestId('designer-form-name').fill('原生设计器测试单');
+    await designer.getByTestId('designer-table-name').fill('e2e_native_designer');
+
+    // 普通字段：配置字段 ID/名称 + LingCraft 扩展（计算公式）
+    await clickPaletteItem(designer, '单行文本');
+    await fillRight(designer, '字段 ID', 'title');
+    await fillRight(designer, '字段名称', '标题');
+    const ext = designer.getByTestId('lc-component-ext');
+    await expect(ext).toBeVisible();
+    await fillControl(ext.getByTestId('lc-ext-computed'), 'ROUND(1)');
+    await designer.page().waitForTimeout(150);
+
+    // 非法配置校验提示：按钮业务组件未选择按钮时保存被后端拒绝并显示错误信息
+    await clickPaletteItem(designer, '按钮');
+    await clickSave(designer);
+    await expect(designer.getByTestId('designer-error')).toContainText('按钮组件');
+    const buttonSelect = rightItem(designer, '选择按钮').locator('.el-select').first();
+    await buttonSelect.click();
+    await page.locator('.el-select-dropdown__item:visible').first().click();
+    await page.keyboard.press('Escape');
+    await designer.page().waitForTimeout(150);
+
+    // 业务组件：用户选择器（多选 + 带出字段映射 name → title）
+    await clickPaletteItem(designer, '用户选择器');
+    await fillRight(designer, '字段 ID', 'users');
+    await fillRight(designer, '字段名称', '选择用户');
+    await rightItem(designer, '多选').locator('.el-switch').click();
+    await designer.getByTestId('lc-ext-carry-add').click();
+    const carryRow = designer.getByTestId('lc-ext-carry-row-0');
+    await expect(carryRow).toBeVisible();
+    const carryTarget = carryRow.getByPlaceholder('目标字段列名');
+    await carryTarget.fill('title');
+    await carryTarget.press('Tab');
+
+    // 表单配置页签：原生标签位置 + LingCraft 启用草稿/合并保存与提交
+    await openFormConfigTab(designer);
+    await rightItem(designer, '标签的位置').locator('.el-radio', { hasText: '左对齐' }).click();
+    await designer.getByTestId('settings-draft-enabled').click();
+    await designer.getByTestId('settings-merge-save-submit').click();
+
+    // 原生预览：弹窗渲染当前规则
+    await toolbarButton(designer, '预览').click();
+    const previewDialog = page.locator('._fd-preview-dialog');
+    await expect(previewDialog).toBeVisible();
+    await expect(previewDialog).toContainText('标题');
+    await expect(previewDialog).toContainText('选择用户');
+    await previewDialog.locator('.el-dialog__headerbtn').click();
+    await expect(previewDialog).toBeHidden();
+
+    // 保存 → 回到列表
+    await clickSave(designer);
+    await expect(designWin.getByTestId('form-table')).toBeVisible();
+    const forms = await apiGetList<{
+      id: number;
+      name: string;
+      tableName: string;
+      draftEnabled: boolean;
+      mergeSaveSubmit: boolean;
+      option: { form?: Record<string, unknown> };
+      settings: { labelPosition: string };
+      fields: Array<Record<string, unknown>>;
+      rule: Array<{ type: string; field?: string; props?: Record<string, unknown> }>;
+    }>(request, token, '/api/forms');
+    const savedForm = forms.find((form) => form.name === '原生设计器测试单');
+    expect(savedForm).toBeTruthy();
+    expect(savedForm!.tableName).toBe('e2e_native_designer');
+    expect(savedForm!.draftEnabled).toBe(true);
+    expect(savedForm!.mergeSaveSubmit).toBe(true);
+    expect(savedForm!.option.form).toMatchObject({ labelPosition: 'left' });
+    expect(savedForm!.settings.labelPosition).toBe('left');
+    expect(savedForm!.fields.find((field) => field.name === 'title')).toMatchObject({
+      label: '标题',
+      type: 'input',
+      computed: 'ROUND(1)',
+    });
+    expect(savedForm!.fields.find((field) => field.name === 'users')).toMatchObject({
+      label: '选择用户',
+      type: 'userPicker',
+      multiple: true,
+      carryOver: [{ source: 'name', target: 'title' }],
+    });
+    const titleRule = savedForm!.rule.find((node) => node.field === 'title');
+    const usersRule = savedForm!.rule.find((node) => node.field === 'users');
+    expect(titleRule?.props).toMatchObject({ lcComputed: 'ROUND(1)' });
+    expect(usersRule?.type).toBe('lcUserPicker');
+    expect(usersRule?.props).toMatchObject({
+      multiple: true,
+      carryOver: [{ source: 'name', target: 'title' }],
+    });
+
+    // 重新打开：rule/option 回填原生设计器，LingCraft 扩展面板回显
+    const row = designWin
+      .getByTestId('form-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '原生设计器测试单' });
+    await row.getByTestId('form-edit-btn').click();
+    const reopened = designWin.getByTestId('form-designer');
+    await expect(reopened).toBeVisible();
+    await expect(reopened.locator('._fc-m')).toContainText('标题');
+    await expect(reopened.locator('._fc-m')).toContainText('选择用户');
+    // 通过左侧「大纲」选中组件，右侧 LingCraft 扩展面板回显带出字段映射
+    await reopened.locator('._fc-l-tab').filter({ hasText: '大纲' }).click();
+    await reopened.locator('._fc-tree-node').filter({ hasText: '选择用户' }).first().click();
+    const reopenedExt = reopened.getByTestId('lc-component-ext');
+    await expect(reopenedExt).toBeVisible();
+    const carryInputs = reopened.getByTestId('lc-ext-carry-row-0').getByPlaceholder('目标字段列名');
+    await expect(carryInputs).toHaveValue('title');
+
+    // 新增一个组件后清空再撤销：清空可恢复
+    await reopened.locator('._fc-l-tab').filter({ hasText: '组件' }).first().click();
+    await clickPaletteItem(reopened, '数字');
+    await toolbarButton(reopened, '清空').click();
+    await page.locator('.el-popconfirm').getByRole('button', { name: '清空' }).click();
+    await expect(reopened.locator('._fc-m')).not.toContainText('选择用户');
+    await reopened.locator('._fc-m-tools .icon-pre-step').click();
+    await expect(reopened.locator('._fc-m')).toContainText('选择用户');
   });
 });

@@ -5,6 +5,7 @@ import {
   apiGetList,
   apiPost,
   cleanupTestData,
+  clickDesignerToolbar,
   fillRight,
   loginAsAdmin,
   rightItem,
@@ -116,7 +117,7 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
     }
 
     // 保存 → 后端校验并建表
-    await designer.getByTestId('designer-save').click();
+    await clickDesignerToolbar(designer, '保存');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
     const savedRow = designWin
       .getByTestId('form-table')
@@ -282,7 +283,7 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
     await expect(designer2.locator('._fc-m')).toContainText('所属部门');
     await expect(designer2.locator('._fc-m')).toContainText('关联客户');
     await expect(designer2.locator('._fc-m')).toContainText('单据编号');
-    await designer2.getByTestId('designer-save').click();
+    await clickDesignerToolbar(designer2, '保存');
     await expect(designWin2.getByTestId('form-table')).toBeVisible();
     const afterEdit = (await apiGet(request, token, `/api/forms/${savedForm!.id}`)) as { fields: SavedField[] };
     expect(afterEdit.fields.map((field) => `${field.name}:${field.type}`)).toEqual([

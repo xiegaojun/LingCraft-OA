@@ -4,6 +4,7 @@ import {
   apiGetList,
   apiPost,
   cleanupTestData,
+  clickDesignerToolbar,
   clickPaletteExact,
   fillRight,
   loginAsAdmin,
@@ -89,7 +90,7 @@ test.describe('Pro 复刻（二B）：图表组件（ECharts 10 种与 Mermaid 9
     await clickPaletteExact(designer, '饼图');
     await fillRight(designer, '图表标题', '占比饼图');
 
-    await designer.getByTestId('designer-save').click();
+    await clickDesignerToolbar(designer, '保存');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
 
     const forms = await apiGetList<SavedForm>(request, token, '/api/forms');
@@ -195,7 +196,7 @@ test.describe('Pro 复刻（二B）：图表组件（ECharts 10 种与 Mermaid 9
     await clickPaletteExact(designer, '时序图');
     await fillRight(designer, '图表标题', '交互时序');
 
-    await designer.getByTestId('designer-save').click();
+    await clickDesignerToolbar(designer, '保存');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
 
     const forms = await apiGetList<SavedForm>(request, token, '/api/forms');
