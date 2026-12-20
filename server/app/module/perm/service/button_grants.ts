@@ -154,6 +154,8 @@ async function resolveLegacyButtonDescriptors(
 ): Promise<{ rows: ButtonGrantDescriptor[]; byButtonId: Map<number, ButtonGrantDescriptor[]> }> {
   const buttons = await SysButton.find();
   const configs = await SysMenuButton.find();
+  const menus = await SysMenu.find();
+  const builtinMenuIds = new Set(menus.filter((menu) => menu.isBuiltin).map((menu) => Number(menu.id)));
   const buttonById = new Map(buttons.map((button) => [Number(button.id), button]));
   for (const id of rawButtonIds) {
     if (!buttonById.has(id)) {
@@ -177,7 +179,13 @@ async function resolveLegacyButtonDescriptors(
   };
   for (const id of rawButtonIds) {
     const def = buttonById.get(id)!;
-    const existing = configs.filter((config) => config.ownerType !== 'flow' && Number(config.buttonId) === id);
+    // 内置应用的固定按钮配置不参与 v1 buttonIds 的隐式映射（避免一个标准按钮定义授权到全部内置应用）
+    const existing = configs.filter(
+      (config) =>
+        config.ownerType !== 'flow' &&
+        Number(config.buttonId) === id &&
+        !(config.ownerType === 'menu' && builtinMenuIds.has(Number(config.ownerId))),
+    );
     if (existing.length > 0) {
       for (const config of existing) {
         addDescriptor(id, { buttonId: Number(config.buttonId), configId: Number(config.id) });
