@@ -1,4 +1,5 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import { isPlainObject } from '../../../lib/validation.ts';
 import { assertSafeJsonValue } from '../../form/lib/chart.ts';
 import { MERMAID_DIAGRAM_TYPES, MERMAID_THEMES } from '../../form/lib/mermaid.ts';
 import {
@@ -497,10 +498,6 @@ export function formatDimensionLabel(field: FormField, raw: unknown): string {
     default:
       return String(raw);
   }
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** 图表样式配置：可选；缺省返回 undefined（旧图表不写入 style 字段），提供时按布尔白名单严格校验并补齐默认值 */

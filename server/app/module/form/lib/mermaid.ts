@@ -1,4 +1,5 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import { isPlainObject } from '../../../lib/validation.ts';
 import { assertSafeJsonValue } from './chart.ts';
 
 /** Mermaid 图表类型白名单（9 种，与 web/src/utils/mermaid-adapter.ts 保持一致） */
@@ -35,10 +36,6 @@ export interface FormMermaidLayoutNode {
 const MERMAID_TITLE_MAX_LENGTH = 64;
 const MERMAID_CONTENT_MAX_LENGTH = 20_000;
 const MERMAID_CONFIG_MAX_SIZE = 4000;
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 /** Mermaid 布局节点规范化：diagramType 白名单、内容非空且保真、config 安全 JSON、主题白名单 */
 export function normalizeMermaidNode(input: Record<string, unknown>): FormMermaidLayoutNode {

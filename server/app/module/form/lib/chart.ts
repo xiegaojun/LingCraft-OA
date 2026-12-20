@@ -1,4 +1,5 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import { isPlainObject } from '../../../lib/validation.ts';
 
 /** 表单图表组件类型白名单（ECharts 10 种，与 web/src/utils/chart-options.ts 保持一致） */
 export const CHART_TYPES = [
@@ -46,10 +47,6 @@ const CHART_MAX_SCATTER_POINTS = 500;
 const CHART_MAX_CUSTOM_OPTION_SIZE = 20_000;
 const CHART_MAX_JSON_DEPTH = 6;
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 /** 递归校验自定义 JSON（只允许普通对象/数组/标量，限制层级与禁用原型污染键） */
 export function assertSafeJsonValue(value: unknown, subject: string, depth = 0): void {
