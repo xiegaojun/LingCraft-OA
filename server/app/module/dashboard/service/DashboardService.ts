@@ -14,16 +14,16 @@ import {
   buildAggregateQuery,
   formatDimensionLabel,
   normalizeAggregateValue,
-  parseChartDimension,
-  parseChartFilters,
+  parseChartConfigByType,
   parseChartFormId,
   parseChartId,
   parseChartLayout,
-  parseChartMetric,
   parseChartTitle,
   parseChartType,
   parseDashboardName,
+  type DashboardCardConfig,
   type DashboardChart,
+  type DashboardChartMetric,
   type DashboardChartType,
 } from '../lib/dashboard-schema.ts';
 import { DashboardDef } from '../model/DashboardDef.ts';
@@ -36,17 +36,30 @@ export interface DashboardItem {
   updatedAt: string | null;
 }
 
+/** 分组行：label 为规范化维度标签，value 为指标值；散点图额外带 x（第二指标 X 值） */
 export interface DashboardChartRow {
   label: string;
   value: number | null;
+  x?: number | null;
 }
 
-/** 单个图表的聚合结果：无维度（指标卡）时 value 为单值、rows 为空；有维度时 value 为 null、rows 为分组行 */
+/** 数据卡片单个指标的计算结果（无维度时 value 为单值、rows 为空；有维度时 value 为 null、rows 为分组行） */
+export interface DashboardCardMetricData {
+  label: string;
+  value: number | null;
+  rows: DashboardChartRow[];
+}
+
+/**
+ * 单个图表的聚合结果：无维度（指标卡/仪表盘）时 value 为单值、rows 为空；有维度时 value 为 null、rows 为分组行；
+ * 数据卡片额外带 card.metrics（最多 4 个指标的独立结果）；静态图表（custom/mermaid）返回空结果。
+ */
 export interface DashboardChartData {
   chartId: string;
   type: DashboardChartType;
   value: number | null;
   rows: DashboardChartRow[];
+  card?: { metrics: DashboardCardMetricData[] };
 }
 
 export interface DashboardDataResult {
@@ -240,15 +253,19 @@ export class DashboardService {
       const type = parseChartType(item.type);
       const title = parseChartTitle(item.title);
       const layout = parseChartLayout(item.layout, index);
-      const formId = parseChartFormId(item.formId);
-      const meta = await this.loadActiveFormMeta(formId, metaCache);
-      if (!meta) {
-        throw new ApiError(400, '图表数据源表单不存在');
+      const isStatic = type === 'custom' || type === 'mermaid';
+      let formId: number | null = null;
+      let fields: FormField[] | null = null;
+      if (!isStatic) {
+        formId = parseChartFormId(item.formId);
+        const meta = await this.loadActiveFormMeta(formId, metaCache);
+        if (!meta) {
+          throw new ApiError(400, '图表数据源表单不存在');
+        }
+        fields = meta.fields;
       }
-      const dimension = parseChartDimension(item.dimension, type, meta.fields);
-      const metric = parseChartMetric(item.metric, meta.fields);
-      const filters = parseChartFilters(item.filters, meta.fields);
-      charts.push({ id, type, title, layout, formId, dimension, metric, filters });
+      const config = parseChartConfigByType(item, type, fields);
+      charts.push({ id, type, title, layout, formId, ...config });
     }
     return charts;
   }
@@ -258,39 +275,84 @@ export class DashboardService {
     chart: DashboardChart,
     metaCache: Map<number, FormMeta | null>,
   ): Promise<DashboardChartData> {
+    const type = parseChartType(chart.type);
+    const raw = chart as unknown as Record<string, unknown>;
+    if (type === 'custom' || type === 'mermaid') {
+      // 静态图表：重新校验源码/option 配置后返回空结果（不依赖表单聚合）
+      parseChartConfigByType(raw, type, null);
+      return { chartId: chart.id, type, value: null, rows: [] };
+    }
     const meta = await this.loadActiveFormMeta(Number(chart.formId), metaCache);
     if (!meta) {
       throw new ApiError(400, '图表数据源表单不存在');
     }
-    const type = parseChartType(chart.type);
-    const dimension = parseChartDimension(chart.dimension, type, meta.fields);
-    const metric = parseChartMetric(chart.metric, meta.fields);
-    const filters = parseChartFilters(chart.filters, meta.fields);
-
+    const config = parseChartConfigByType(raw, type, meta.fields);
     const visibleFields = meta.fields.filter((field) => !field.hidden);
-    const dimensionField = dimension ? (visibleFields.find((field) => field.name === dimension) ?? null) : null;
-    const normalizedFilters = normalizeRecordFilters(filters, visibleFields);
-    const query = buildAggregateQuery(meta.tableName, dimensionField, metric, normalizedFilters);
-    const result = await this.query(query.sql, query.params);
-    const rows = Array.isArray(result.rows) ? result.rows : [];
+    const fieldsByName = new Map(visibleFields.map((field) => [field.name, field]));
+    const dimensionField = config.dimension ? (fieldsByName.get(config.dimension) ?? null) : null;
+    const normalizeFilters = (filters: DashboardChart['filters']) => normalizeRecordFilters(filters, visibleFields);
+    const queryRows = async (
+      metric: DashboardChartMetric,
+      dimField: FormField | null,
+      filters: DashboardChart['filters'],
+    ) => {
+      const query = buildAggregateQuery(meta.tableName, dimField, metric, normalizeFilters(filters));
+      const result = await this.query(query.sql, query.params);
+      return Array.isArray(result.rows) ? result.rows : [];
+    };
+    const groupedRows = (dimField: FormField, rows: Array<Record<string, unknown>>): DashboardChartRow[] =>
+      rows.map((row) => ({
+        label: formatDimensionLabel(dimField, row.dimension),
+        value: normalizeAggregateValue(row.value),
+      }));
+
+    if (type === 'card') {
+      const cardConfig = config.card as DashboardCardConfig;
+      const metrics: DashboardCardMetricData[] = [];
+      for (const entry of cardConfig.metrics) {
+        const dimField = entry.dimension ? (fieldsByName.get(entry.dimension) ?? null) : null;
+        const rows = await queryRows(entry, dimField, entry.filters);
+        if (!dimField) {
+          metrics.push({ label: entry.label, value: normalizeAggregateValue(rows[0]?.value), rows: [] });
+        } else {
+          metrics.push({ label: entry.label, value: null, rows: groupedRows(dimField, rows) });
+        }
+      }
+      return { chartId: chart.id, type, value: null, rows: [], card: { metrics } };
+    }
+
+    if (type === 'gauge') {
+      const rows = await queryRows(config.metric as DashboardChartMetric, null, config.filters);
+      return { chartId: chart.id, type, value: normalizeAggregateValue(rows[0]?.value), rows: [] };
+    }
 
     if (!dimensionField) {
+      const rows = await queryRows(config.metric as DashboardChartMetric, null, config.filters);
+      return { chartId: chart.id, type, value: normalizeAggregateValue(rows[0]?.value), rows: [] };
+    }
+
+    if (type === 'scatter') {
+      // 散点图：同一维度/筛选下分别聚合 Y（metric）与 X（xMetric），按维度原始值合并为点
+      const yRows = await queryRows(config.metric as DashboardChartMetric, dimensionField, config.filters);
+      const xRows = await queryRows(config.xMetric as DashboardChartMetric, dimensionField, config.filters);
+      const xByDimension = new Map<string, unknown>();
+      for (const row of xRows) {
+        xByDimension.set(String(row.dimension), row.value);
+      }
       return {
         chartId: chart.id,
         type,
-        value: normalizeAggregateValue(rows[0]?.value),
-        rows: [],
+        value: null,
+        rows: yRows.map((row) => ({
+          label: formatDimensionLabel(dimensionField, row.dimension),
+          value: normalizeAggregateValue(row.value),
+          x: normalizeAggregateValue(xByDimension.get(String(row.dimension))),
+        })),
       };
     }
-    return {
-      chartId: chart.id,
-      type,
-      value: null,
-      rows: rows.map((row) => ({
-        label: formatDimensionLabel(dimensionField, row.dimension),
-        value: normalizeAggregateValue(row.value),
-      })),
-    };
+
+    const rows = await queryRows(config.metric as DashboardChartMetric, dimensionField, config.filters);
+    return { chartId: chart.id, type, value: null, rows: groupedRows(dimensionField, rows) };
   }
 
   /** 读取未删除表单元数据（带缓存；不存在/已删除返回 null）；保存与查询时都重新读取最新元数据 */

@@ -383,7 +383,7 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
       { payload: { name: '看板', charts: 'oops' }, message: '图表配置格式错误' },
       { payload: { name: '看板', charts: ['oops'] }, message: '图表配置格式错误' },
       { payload: { name: '看板', charts: [{ formId: form.id, metric: { agg: 'count' } }] }, message: '请选择图表类型' },
-      { payload: { name: '看板', charts: [{ ...baseChart, type: 'radar' }] }, message: '不支持的图表类型「radar」' },
+      { payload: { name: '看板', charts: [{ ...baseChart, type: 'heatmap' }] }, message: '不支持的图表类型「heatmap」' },
       {
         payload: { name: '看板', charts: [{ ...baseChart, title: 'x'.repeat(65) }] },
         message: '图表标题不能超过 64 个字符',
