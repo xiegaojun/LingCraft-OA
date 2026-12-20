@@ -76,23 +76,25 @@ describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、
     return `menu:${menuIdByCode[menuCode]}:${action}`;
   }
 
-  function expectMissingButton(
-    res: { status: number; body: { code: number; message: string; data: unknown } },
-    menuCode: string,
-    action: string,
-  ): void {
+  function expectMissingButton(res: { status: number; body?: unknown }, menuCode: string, action: string): void {
+    const body = res.body as { code: number; message: string; data: unknown };
     expect(res.status).toBe(403);
-    expect(res.body.code).toBe(403);
-    expect(res.body.data).toBeNull();
-    expect(res.body.message).toBe(`无权限执行该操作（缺少按钮权限「${buttonCode(menuCode, action)}」）`);
+    expect(body.code).toBe(403);
+    expect(body.data).toBeNull();
+    expect(body.message).toBe(`无权限执行该操作（缺少按钮权限「${buttonCode(menuCode, action)}」）`);
   }
 
   /** 夹具：创建角色（菜单权限 + 指定内置应用固定按钮）并创建用户，返回其令牌 */
-  async function userWithGrants(prefix: string, grants: Record<string, string[]>): Promise<{ token: string; userId: number; roleId: number }> {
+  async function userWithGrants(
+    prefix: string,
+    grants: Record<string, string[]>,
+  ): Promise<{ token: string; userId: number; roleId: number }> {
     sequence += 1;
     const username = `${prefix}-${sequence}`;
     const menuCodes = Object.keys(grants);
-    const configIds = menuCodes.flatMap((menuCode) => grants[menuCode].map((action) => fixedConfigId(menuCode, action)));
+    const configIds = menuCodes.flatMap((menuCode) =>
+      grants[menuCode].map((action) => fixedConfigId(menuCode, action)),
+    );
     const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({
       name: `${username}-role`,
       menuIds: menuCodes.map((menuCode) => menuIdByCode[menuCode]),
@@ -161,7 +163,11 @@ describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、
       'app-manage',
       'edit',
     );
-    expectMissingButton(await withAuth(app.httpRequest().delete(`/api/menus/${menuId}`), adder.token), 'app-manage', 'delete');
+    expectMissingButton(
+      await withAuth(app.httpRequest().delete(`/api/menus/${menuId}`), adder.token),
+      'app-manage',
+      'delete',
+    );
     expectMissingButton(
       await withAuth(app.httpRequest().post('/api/menus/batch-delete'), adder.token).send({ ids: [menuId] }),
       'app-manage',
@@ -172,7 +178,9 @@ describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、
     const created2 = await createMenu(full.token, '外链乙');
     expect(created2.status).toBe(200);
     const menu2Id = (created2.body.data as MenuItemBody).id;
-    const updated = await withAuth(app.httpRequest().put(`/api/menus/${menu2Id}`), full.token).send({ name: '外链乙改' });
+    const updated = await withAuth(app.httpRequest().put(`/api/menus/${menu2Id}`), full.token).send({
+      name: '外链乙改',
+    });
     expect(updated.status).toBe(200);
     expect(updated.body.data).toMatchObject({ name: '外链乙改' });
     const removed = await withAuth(app.httpRequest().delete(`/api/menus/${menu2Id}`), full.token);
@@ -217,7 +225,11 @@ describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、
       'user-manage',
       'resetPassword',
     );
-    expectMissingButton(await withAuth(app.httpRequest().delete(`/api/users/${createdId}`), adder.token), 'user-manage', 'delete');
+    expectMissingButton(
+      await withAuth(app.httpRequest().delete(`/api/users/${createdId}`), adder.token),
+      'user-manage',
+      'delete',
+    );
     expectMissingButton(
       await withAuth(app.httpRequest().post('/api/users/batch-delete'), adder.token).send({ ids: [createdId] }),
       'user-manage',
@@ -297,7 +309,11 @@ describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、
       'org-manage',
       'edit',
     );
-    expectMissingButton(await withAuth(app.httpRequest().delete(`/api/depts/${deptId}`), adder.token), 'org-manage', 'delete');
+    expectMissingButton(
+      await withAuth(app.httpRequest().delete(`/api/depts/${deptId}`), adder.token),
+      'org-manage',
+      'delete',
+    );
 
     const full = await userWithGrants('org-full', { 'org-manage': ['add', 'edit', 'delete'] });
     const created2 = await withAuth(app.httpRequest().post('/api/depts'), full.token).send({ name: '完整部' });
@@ -306,7 +322,8 @@ describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、
       (await withAuth(app.httpRequest().put(`/api/depts/${dept2Id}`), full.token).send({ name: '完整部改' })).status,
     ).toBe(200);
     expect(
-      (await withAuth(app.httpRequest().post(`/api/depts/${dept2Id}/move`), full.token).send({ parentId: null })).status,
+      (await withAuth(app.httpRequest().post(`/api/depts/${dept2Id}/move`), full.token).send({ parentId: null }))
+        .status,
     ).toBe(200);
     expect((await withAuth(app.httpRequest().delete(`/api/depts/${dept2Id}`), full.token)).status).toBe(200);
 
@@ -320,7 +337,10 @@ describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、
     const adder = await userWithGrants('role-adder', { 'role-manage': ['add'] });
     expect((await withAuth(app.httpRequest().get('/api/roles?pageSize=100'), adder.token)).status).toBe(200);
     expect((await withAuth(app.httpRequest().get('/api/roles/grant-options'), adder.token)).status).toBe(200);
-    const created = await withAuth(app.httpRequest().post('/api/roles'), adder.token).send({ name: '子角色', menuIds: [] });
+    const created = await withAuth(app.httpRequest().post('/api/roles'), adder.token).send({
+      name: '子角色',
+      menuIds: [],
+    });
     expect(created.status).toBe(200);
     const createdId = created.body.data.id as number;
     expectMissingButton(
@@ -328,7 +348,11 @@ describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、
       'role-manage',
       'edit',
     );
-    expectMissingButton(await withAuth(app.httpRequest().delete(`/api/roles/${createdId}`), adder.token), 'role-manage', 'delete');
+    expectMissingButton(
+      await withAuth(app.httpRequest().delete(`/api/roles/${createdId}`), adder.token),
+      'role-manage',
+      'delete',
+    );
     expectMissingButton(
       await withAuth(app.httpRequest().post('/api/roles/batch-delete'), adder.token).send({ ids: [createdId] }),
       'role-manage',
@@ -382,7 +406,10 @@ describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、
         code: 'view-design',
         label: '视图',
         create: (token) =>
-          withAuth(app.httpRequest().post('/api/views'), token).send({ name: `权限视图-${sequence}`, formId: sharedFormId }),
+          withAuth(app.httpRequest().post('/api/views'), token).send({
+            name: `权限视图-${sequence}`,
+            formId: sharedFormId,
+          }),
         update: (token, id) =>
           withAuth(app.httpRequest().put(`/api/views/${id}`), token).send({ name: `视图改名-${sequence}` }),
         remove: (token, id) => withAuth(app.httpRequest().delete(`/api/views/${id}`), token),
@@ -521,9 +548,11 @@ describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、
         .status,
     ).toBe(200);
     expect(
-      (await withAuth(app.httpRequest().post(`/api/files/folders/${folderAId}/move`), full.token).send({
-        parentId: folderBId,
-      })).status,
+      (
+        await withAuth(app.httpRequest().post(`/api/files/folders/${folderAId}/move`), full.token).send({
+          parentId: folderBId,
+        })
+      ).status,
     ).toBe(200);
     const uploadedByFull = await uploadFile(full.token, { source: 'file', folderId: String(adminFolderId) });
     expect(uploadedByFull.status).toBe(200);

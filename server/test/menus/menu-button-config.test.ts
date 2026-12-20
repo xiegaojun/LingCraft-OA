@@ -455,7 +455,9 @@ describe('菜单按钮配置：默认按钮、配置持久化、级联清理与�
     });
     expect(configured.status).toBe(200);
     const builtinMenus = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'));
-    const settingsNow = (builtinMenus.body.data as { list: MenuItemBody[] }).list.find((menu) => menu.code === 'settings')!;
+    const settingsNow = (builtinMenus.body.data as { list: MenuItemBody[] }).list.find(
+      (menu) => menu.code === 'settings',
+    )!;
     expect(settingsNow.name).toBe('设置');
     const settingsConfigs = await listMenuConfigs(settingsMenu.id);
     expect(settingsConfigs.map((config) => config.buttonCode)).toEqual(['action:add', 'action:view']);

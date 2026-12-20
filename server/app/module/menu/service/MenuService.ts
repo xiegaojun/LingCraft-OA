@@ -4,9 +4,9 @@ import { isElementIconName } from '../../../lib/element-icons.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import {
-  BUILTIN_BUTTONS,
   buildButtonItem,
   MENU_DEFAULT_BUTTON_ACTIONS,
+  STANDARD_BUTTONS,
   SysButton,
   type ButtonItem,
   type ButtonPosition,
@@ -620,7 +620,7 @@ export class MenuService {
       return;
     }
     // v1 兼容：保留 menu:<menuId>:<action> 按钮（权限码与既有角色授权不变），并标记为内置标准按钮
-    const seed = BUILTIN_BUTTONS.find((button) => button.action === action);
+    const seed = STANDARD_BUTTONS.find((button) => button.action === action);
     await SysButton.create({
       menuId,
       name,

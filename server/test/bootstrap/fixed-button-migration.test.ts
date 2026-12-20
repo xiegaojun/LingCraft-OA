@@ -39,10 +39,10 @@ describe('启动引导：内置应用固定按钮同步、升级迁移与不可�
   test('旧库升级自动授予全部固定按钮、清理非固定配置，重复启动幂等且不覆盖保存后的收窄授权', async () => {
     await resetTestDatabase();
 
-    let appManageId = 0;
-    let userMenuId = 0;
-    let roleAId = 0;
-    let roleBId = 0;
+    let appManageId!: number;
+    let userMenuId!: number;
+    let roleAId!: number;
+    let roleBId!: number;
 
     // 第一次启动（当前版本）：建表并创建两个角色，随后把库还原为升级前的按钮状态
     const firstApp = await bootTestApp();
@@ -104,11 +104,11 @@ describe('启动引导：内置应用固定按钮同步、升级迁移与不可�
     );
 
     // 第二次启动：同步固定按钮配置并为已有菜单授权的角色自动授予该应用全部固定按钮
-    let appManageConfigIds: number[] = [];
-    let userManageConfigIds: number[] = [];
-    let extra2ConfigId = 0;
-    let configCountBefore = 0;
-    let grantCountBefore = 0;
+    let appManageConfigIds!: number[];
+    let userManageConfigIds!: number[];
+    let extra2ConfigId!: number;
+    let configCountBefore!: number;
+    let grantCountBefore!: number;
     const secondApp = await bootTestApp();
     try {
       const { token } = await loginAsAdmin(secondApp);
@@ -228,9 +228,10 @@ describe('启动引导：内置应用固定按钮同步、升级迁移与不可�
       expect(addConfigRows[0]).toMatchObject({ label: null, icon: null, position: null, sort: 10 });
       expect(Number(addConfigRows[0].visible)).toBe(1);
 
-      const extra2After = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu_button WHERE id = ?', [
-        extra2ConfigId,
-      ]);
+      const extra2After = await queryRows<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM sys_menu_button WHERE id = ?',
+        [extra2ConfigId],
+      );
       expect(Number(extra2After[0].count)).toBe(0);
       const extra2Grants = await queryRows<{ count: number }>(
         'SELECT COUNT(*) AS count FROM sys_role_button WHERE config_id = ?',

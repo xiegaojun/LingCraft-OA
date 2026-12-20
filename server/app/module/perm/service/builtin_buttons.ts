@@ -30,9 +30,7 @@ export async function syncBuiltinAppButtonConfigs(): Promise<BuiltinAppButtonSyn
     grantedGrants: 0,
   };
   const menus = await SysMenu.find();
-  const menuByCode = new Map(
-    menus.filter((menu) => menu.code).map((menu) => [menu.code as string, menu] as const),
-  );
+  const menuByCode = new Map(menus.filter((menu) => menu.code).map((menu) => [menu.code as string, menu] as const));
   const buttons = await SysButton.find();
   // 固定按钮定义：标准按钮 `action:<动作键>`，内置应用独有按钮 `app:<动作键>`（同动作键优先标准按钮）
   const defByAction = new Map<string, SysButton>();
@@ -59,9 +57,7 @@ export async function syncBuiltinAppButtonConfigs(): Promise<BuiltinAppButtonSyn
       continue;
     }
     const menuId = Number(menu.id);
-    const menuConfigs = allConfigs.filter(
-      (config) => config.ownerType === 'menu' && Number(config.ownerId) === menuId,
-    );
+    const menuConfigs = allConfigs.filter((config) => config.ownerType === 'menu' && Number(config.ownerId) === menuId);
     const fixedButtonIds = new Set<number>();
     let createdAny = false;
     for (const [index, fixed] of app.buttons.entries()) {
@@ -119,9 +115,7 @@ export async function syncBuiltinAppButtonConfigs(): Promise<BuiltinAppButtonSyn
     if (createdAny) {
       const fixedConfigs = menuConfigs.filter((config) => fixedButtonIds.has(Number(config.buttonId)));
       const roleIds = [
-        ...new Set(
-          roleMenuLinks.filter((link) => Number(link.menuId) === menuId).map((link) => Number(link.roleId)),
-        ),
+        ...new Set(roleMenuLinks.filter((link) => Number(link.menuId) === menuId).map((link) => Number(link.roleId))),
       ].sort((a, b) => a - b);
       for (const roleId of roleIds) {
         for (const config of fixedConfigs) {

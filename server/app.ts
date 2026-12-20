@@ -10,7 +10,7 @@ import { DEFAULT_DEPT_NAME, SysDept } from './app/module/dept/model/SysDept.ts';
 import { SysDeptLeader } from './app/module/dept/model/SysDeptLeader.ts';
 import { SysUserDept } from './app/module/dept/model/SysUserDept.ts';
 import { BUILTIN_MENUS, LEGACY_BUILTIN_MENU_NAMES, SysMenu } from './app/module/menu/model/SysMenu.ts';
-import { BUILTIN_BUTTONS, MENU_DEFAULT_BUTTON_ACTIONS, SysButton } from './app/module/button/model/SysButton.ts';
+import { STANDARD_BUTTONS, MENU_DEFAULT_BUTTON_ACTIONS, SysButton } from './app/module/button/model/SysButton.ts';
 import { SysMenuButton } from './app/module/button/model/SysMenuButton.ts';
 import { BUILTIN_APP_ONLY_BUTTON_DEFS } from './app/module/perm/lib/fixed_buttons.ts';
 import { syncBuiltinAppButtonConfigs } from './app/module/perm/service/builtin_buttons.ts';
@@ -25,7 +25,9 @@ import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/m
  * 4. 空库（sys_dept 无任何记录）时种子默认部门「总部」；admin 未分配部门时归属「总部」；
  * 5. 按内置 code 幂等补齐 13 个内置菜单：缺失才创建；仅当名称仍为旧默认名时执行改名迁移（如「流程中心」→「工作台」），
  *    管理员自定义的名称/图标/排序不覆盖，
- *    重复启动不重复种子。
+ *    重复启动不重复种子；
+ * 6. 启动幂等同步内置应用固定按钮（ADR-0011）为菜单按钮配置（不可增删改）；首次同步时为已拥有该应用
+ *    菜单权限的角色自动授予全部固定按钮（升级不缩小权限），重复启动不重复授予。
  */
 export default class AppBootHook implements ILifecycleBoot {
   private readonly app: Application;
@@ -475,7 +477,7 @@ export default class AppBootHook implements ILifecycleBoot {
     const existing = await SysButton.find();
     const existingCodes = new Set(existing.map((button) => button.code));
     const seeds = [
-      ...BUILTIN_BUTTONS.map((button) => ({ ...button })),
+      ...STANDARD_BUTTONS.map((button) => ({ ...button })),
       ...BUILTIN_APP_ONLY_BUTTON_DEFS.map((button) => ({ ...button })),
     ];
     let seeded = 0;

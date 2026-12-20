@@ -70,8 +70,11 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     rootDeptId = treeRes.body.data[0].id as number;
     const grantRes = await withAuth(app.httpRequest().get('/api/roles/grant-options'));
     expect(grantRes.status).toBe(200);
-    const grantTree = (grantRes.body.data as { tree: Array<{ code: string | null; children: Array<{ code: string; configId: number }> }> })
-      .tree;
+    const grantTree = (
+      grantRes.body.data as {
+        tree: Array<{ code: string | null; children: Array<{ code: string; configId: number }> }>;
+      }
+    ).tree;
     const profileNode = grantTree.find((node) => node.code === 'profile')!;
     const configId = (action: string): number =>
       profileNode.children.find((child) => child.code === `menu:${profileMenuId}:${action}`)!.configId;

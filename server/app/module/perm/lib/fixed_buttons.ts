@@ -1,5 +1,5 @@
 import {
-  BUILTIN_BUTTONS,
+  STANDARD_BUTTONS,
   type ButtonCategory,
   type ButtonPosition,
   type SysButton,
@@ -160,7 +160,7 @@ export const BUILTIN_APP_BUTTONS: readonly BuiltinAppFixedButtonCatalog[] = [
   },
 ];
 
-const STANDARD_ACTIONS = new Set(BUILTIN_BUTTONS.map((button) => button.action));
+const STANDARD_ACTIONS = new Set(STANDARD_BUTTONS.map((button) => button.action));
 
 /** 内置应用固定按钮的按钮定义（独有于 16 个标准按钮之外的动作）：code `app:<动作键>`，启动种子到 sys_button */
 export interface BuiltinAppButtonDef {
@@ -199,7 +199,9 @@ export const BUILTIN_APP_ONLY_BUTTON_DEFS: readonly BuiltinAppButtonDef[] = (() 
 })();
 
 /** 内置应用固定按钮目录（按菜单 code 查找）；非固定按钮应用（设置/工作台/按钮管理/业务菜单）返回 null */
-export function getBuiltinAppFixedButtons(menuCode: string | null | undefined): readonly BuiltinAppFixedButton[] | null {
+export function getBuiltinAppFixedButtons(
+  menuCode: string | null | undefined,
+): readonly BuiltinAppFixedButton[] | null {
   if (!menuCode) {
     return null;
   }
