@@ -3,7 +3,7 @@ import { Bone, DataTypes } from 'leoric';
 
 /**
  * 菜单内容类型：
- * - builtin：系统内置模块（13 个内置菜单，窗口由前端内置模块渲染）
+ * - builtin：系统内置模块（内置菜单，窗口由前端内置模块渲染）
  * - external / form / view / dashboard：管理员创建的业务菜单（外链 / 表单 / 视图 / 看板）
  */
 export type MenuContentType = 'builtin' | 'external' | 'form' | 'view' | 'dashboard';
@@ -24,15 +24,15 @@ export interface BuiltinMenuSeed {
 }
 
 /**
- * 13 个内置菜单（GLOSSARY: 菜单是桌面上的一个应用图标；内置菜单不可删除）。
+ * 12 个内置菜单（GLOSSARY: 菜单是桌面上的一个应用图标；内置菜单不可删除）。
  * sort 按 10 递增，方便后续在任意两个内置菜单之间插入自定义菜单。
+ * v3 起移除「按钮管理」（button-manage）内置应用。
  */
 export const BUILTIN_MENUS: readonly BuiltinMenuSeed[] = [
   { code: 'app-manage', name: '应用管理', icon: '🧩', sort: 10 },
   { code: 'user-manage', name: '用户管理', icon: '👤', sort: 20 },
   { code: 'org-manage', name: '组织架构', icon: '🏢', sort: 30 },
   { code: 'role-manage', name: '角色管理', icon: '🛡️', sort: 40 },
-  { code: 'button-manage', name: '按钮管理', icon: '🔘', sort: 50 },
   { code: 'profile', name: '个人中心', icon: '😊', sort: 60 },
   { code: 'form-design', name: '表单设计', icon: '📝', sort: 70 },
   { code: 'view-design', name: '视图设计', icon: '📋', sort: 80 },
@@ -50,6 +50,9 @@ export const BUILTIN_MENUS: readonly BuiltinMenuSeed[] = [
 export const LEGACY_BUILTIN_MENU_NAMES: Readonly<Record<string, string>> = {
   'flow-center': '流程中心',
 };
+
+/** v3 起移除的内置菜单 code（启动清理旧库残留的菜单及其按钮配置/按钮/角色授权数据） */
+export const REMOVED_BUILTIN_MENU_CODES: readonly string[] = ['button-manage'];
 
 /**
  * 菜单（GLOSSARY: 桌面上的一个应用图标，是用户打开功能的入口）。

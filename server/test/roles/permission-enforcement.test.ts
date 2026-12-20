@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { MockApplication } from '@eggjs/mock';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, executeSql, queryRows, resetRbacFixtures } from '../helpers/database.ts';
+import { insertLegacyButton } from '../helpers/legacy_buttons.ts';
 
 interface MenuItemBody {
   id: number;
@@ -207,11 +208,6 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
       { method: 'delete', url: '/api/menus/1' },
       { method: 'post', url: '/api/menus/batch-delete', body: { ids: [1] } },
       { method: 'get', url: '/api/buttons' },
-      { method: 'get', url: '/api/buttons/options' },
-      { method: 'post', url: '/api/buttons', body: { menuId: 1, name: 'x', code: 'x:y' } },
-      { method: 'put', url: '/api/buttons/1', body: { name: 'x' } },
-      { method: 'delete', url: '/api/buttons/1' },
-      { method: 'post', url: '/api/buttons/batch-delete', body: { ids: [1] } },
       { method: 'get', url: '/api/forms' },
       { method: 'get', url: `/api/forms/${formId}` },
       { method: 'post', url: '/api/forms', body: FORM_PAYLOAD },
@@ -308,7 +304,6 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     const orgAdmin = await userWithMenu('org-admin', 'org-manage');
     const roleAdmin = await userWithMenu('role-admin', 'role-manage');
     const appAdmin = await userWithMenu('app-admin', 'app-manage');
-    const buttonAdmin = await userWithMenu('button-admin', 'button-manage');
     const formAdmin = await userWithMenu('form-admin', 'form-design');
 
     // 用户管理（user-manage）
@@ -371,7 +366,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     // 应用管理（app-manage）
     const listMenus = await withAuth(app.httpRequest().get('/api/menus'), appAdmin.token);
     expect(listMenus.status).toBe(200);
-    expect((listMenus.body.data as { list: MenuItemBody[] }).list.length).toBe(13);
+    expect((listMenus.body.data as { list: MenuItemBody[] }).list.length).toBe(12);
     const menuRes = await withAuth(app.httpRequest().post('/api/menus'), appAdmin.token).send({
       name: '外链菜单',
       icon: '🔗',
@@ -387,30 +382,11 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     expect(updateMenu.status).toBe(200);
     const removeMenu = await withAuth(app.httpRequest().delete(`/api/menus/${menuId}`), appAdmin.token);
     expect(removeMenu.status).toBe(200);
-    for (const url of ['/api/users', '/api/roles', '/api/buttons', '/api/forms']) {
+    // 应用管理读权限可只读查询旧按钮目录列表（v3 移除按钮管理应用后归入应用管理）
+    const legacyButtons = await withAuth(app.httpRequest().get('/api/buttons'), appAdmin.token);
+    expect(legacyButtons.status).toBe(200);
+    for (const url of ['/api/users', '/api/roles', '/api/forms']) {
       const denied = await withAuth(app.httpRequest().get(url), appAdmin.token);
-      expect(denied.status, url).toBe(403);
-    }
-
-    // 按钮管理（button-manage）
-    const orderMenu = await createExternalMenu('订单管理');
-    const listButtons = await withAuth(app.httpRequest().get('/api/buttons'), buttonAdmin.token);
-    expect(listButtons.status).toBe(200);
-    const buttonRes = await withAuth(app.httpRequest().post('/api/buttons'), buttonAdmin.token).send({
-      menuId: orderMenu.id,
-      name: '导出',
-      code: 'order:export',
-    });
-    expect(buttonRes.status).toBe(200);
-    const buttonId = buttonRes.body.data.id as number;
-    const updateButton = await withAuth(app.httpRequest().put(`/api/buttons/${buttonId}`), buttonAdmin.token).send({
-      name: '导出 Excel',
-    });
-    expect(updateButton.status).toBe(200);
-    const removeButton = await withAuth(app.httpRequest().delete(`/api/buttons/${buttonId}`), buttonAdmin.token);
-    expect(removeButton.status).toBe(200);
-    for (const url of ['/api/users', '/api/roles', '/api/menus', '/api/depts/tree', '/api/forms']) {
-      const denied = await withAuth(app.httpRequest().get(url), buttonAdmin.token);
       expect(denied.status, url).toBe(403);
     }
 
@@ -496,28 +472,28 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     expect(recordNoHeader.status).toBe(403);
   });
 
-  test('授权候选项接口：角色/用户/组织/按钮/菜单各自的 options 需对应菜单权限并返回所需数据', async () => {
+  test('授权候选项接口：角色/用户/组织/菜单各自的 options 需对应菜单权限并返回所需数据', async () => {
     const orderMenu = await createExternalMenu('订单管理');
-    const buttonRes = await withAuth(app.httpRequest().post('/api/buttons')).send({
+    const buttonId = await insertLegacyButton({
       menuId: orderMenu.id,
       name: '导出',
       code: 'order:export',
+      type: 'custom',
+      category: 'menu',
+      position: 'toolbar',
     });
-    expect(buttonRes.status).toBe(200);
-    const buttonId = buttonRes.body.data.id as number;
     const role = await createRole('客服角色', { menuIds: [menuIdByCode['profile']], buttonIds: [buttonId] });
 
     const roleAdmin = await userWithMenu('role-admin', 'role-manage');
     const userAdmin = await userWithMenu('user-admin', 'user-manage');
     const orgAdmin = await userWithMenu('org-admin', 'org-manage');
     const appAdmin = await userWithMenu('app-admin', 'app-manage');
-    const buttonAdmin = await userWithMenu('button-admin', 'button-manage');
 
     // 角色管理授权候选项：全部菜单 + 旧按钮目录（16 个标准按钮定义 + 1 个自定义按钮；内置应用固定按钮在授权树中）
     const grantOptions = await withAuth(app.httpRequest().get('/api/roles/grant-options'), roleAdmin.token);
     expect(grantOptions.status).toBe(200);
     expect(grantOptions.body.data.menus.map((menu: MenuItemBody) => menu.name)).toContain('订单管理');
-    expect(grantOptions.body.data.menus).toHaveLength(14);
+    expect(grantOptions.body.data.menus).toHaveLength(13);
     expect(grantOptions.body.data.buttons).toHaveLength(17);
     expect(grantOptions.body.data.buttons).toContainEqual(
       expect.objectContaining({
@@ -544,12 +520,6 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     expect(optionUsers.find((user) => user.username === 'admin')).toMatchObject({ id: adminId, name: '超级管理员' });
     expect(optionUsers.some((user) => user.username === 'org-admin')).toBe(true);
 
-    // 按钮管理候选项：全部菜单
-    const buttonOptions = await withAuth(app.httpRequest().get('/api/buttons/options'), buttonAdmin.token);
-    expect(buttonOptions.status).toBe(200);
-    expect(buttonOptions.body.data.menus).toHaveLength(14);
-    expect(buttonOptions.body.data.menus.map((menu: MenuItemBody) => menu.name)).toContain('订单管理');
-
     // 应用管理候选项：表单列表（供新建表单类菜单选择目标表单）
     const menuOptions = await withAuth(app.httpRequest().get('/api/menus/options'), appAdmin.token);
     expect(menuOptions.status).toBe(200);
@@ -573,7 +543,6 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
       '/api/menus',
       '/api/menus/options',
       '/api/buttons',
-      '/api/buttons/options',
       '/api/forms',
       `/api/forms/${formId}`,
     ];
@@ -597,6 +566,6 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     }
     const me = await withAuth(app.httpRequest().get('/api/auth/me'));
     expect(me.body.data).toMatchObject({ isSuperAdmin: true });
-    expect((me.body.data.menuCodes as string[]).length).toBe(13);
+    expect((me.body.data.menuCodes as string[]).length).toBe(12);
   });
 });

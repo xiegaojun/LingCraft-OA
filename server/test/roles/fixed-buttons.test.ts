@@ -140,7 +140,7 @@ describe('固定按钮权限底座：内置应用固定按钮目录同步、角�
     return child!.configId;
   }
 
-  test('启动同步内置应用固定按钮为菜单按钮配置：grant-options 权限树按应用展示固定按钮（设置/工作台/按钮管理无按钮）', () => {
+  test('启动同步内置应用固定按钮为菜单按钮配置：grant-options 权限树按应用展示固定按钮（设置/工作台无按钮；无按钮管理应用）', () => {
     for (const [menuCode, expectedButtons] of Object.entries(EXPECTED_FIXED_BUTTONS)) {
       const node = treeByCode[menuCode];
       expect(node, menuCode).toBeTruthy();
@@ -166,10 +166,11 @@ describe('固定按钮权限底座：内置应用固定按钮目录同步、角�
       }
     }
 
-    // 设置与工作台不需要按钮权限；旧按钮管理应用本票保留且无固定按钮
-    for (const menuCode of ['settings', 'flow-center', 'button-manage']) {
+    // 设置与工作台不需要按钮权限；v3 已移除按钮管理应用（不在权限树中）
+    for (const menuCode of ['settings', 'flow-center']) {
       expect(treeByCode[menuCode].children, menuCode).toEqual([]);
     }
+    expect(treeByCode['button-manage']).toBeUndefined();
   });
 
   test('角色保存复用现有按钮授权：授予内置固定按钮后 /api/auth/me 返回对应权限码，保存收窄后立即按按钮码生效', async () => {
@@ -213,29 +214,43 @@ describe('固定按钮权限底座：内置应用固定按钮目录同步、角�
     expect((meAfter.body.data as MeBody).buttonCodes).toEqual([`menu:${userMenuId}:edit`]);
   });
 
-  test('内置应用固定按钮不可增删改：旧菜单按钮配置接口拒绝修改内置应用按钮配置，仅改名不受影响', async () => {
+  test('内置应用固定按钮不可增删改：菜单保存忽略 buttonConfigs 不改写内置应用固定配置，仅改名/改图标/排序生效', async () => {
     const appManageId = menuIdByCode['app-manage'];
-    const before = treeByCode['app-manage'].children.map((child) => child.configId);
-    const addConfig = fixedConfigId('app-manage', 'add');
-    const editConfig = fixedConfigId('app-manage', 'edit');
-    const rejected = await withAuth(app.httpRequest().put(`/api/menus/${appManageId}`)).send({
-      buttonConfigs: [{ buttonId: treeByCode['app-manage'].children[0].buttonId, label: '改新增' }],
+    const before = treeByCode['app-manage'].children.map((child) => ({
+      configId: child.configId,
+      code: child.code,
+      label: child.label,
+      buttonId: child.buttonId,
+    }));
+    const fetchAppManageButtons = async (): Promise<Array<{ configId: number; code: string; label: string }>> => {
+      const res = await withAuth(app.httpRequest().get('/api/roles/grant-options'));
+      expect(res.status).toBe(200);
+      const tree = (res.body.data as { tree: GrantMenuNode[] }).tree;
+      const node = tree.find((item) => item.code === 'app-manage')!;
+      return node.children.map((child) => ({ configId: child.configId, code: child.code, label: child.label }));
+    };
+
+    // 旧客户端提交 buttonConfigs 试图改写/清空固定按钮：保存被忽略，固定按钮配置保持不变
+    const ignored = await withAuth(app.httpRequest().put(`/api/menus/${appManageId}`)).send({
+      buttonConfigs: [{ buttonId: before[0].buttonId, label: '改新增' }],
     });
-    expect(rejected.status).toBe(400);
-    expect(rejected.body).toMatchObject({ code: 400, message: '内置应用固定按钮不可修改', data: null });
+    expect(ignored.status).toBe(200);
     const cleared = await withAuth(app.httpRequest().put(`/api/menus/${appManageId}`)).send({ buttonConfigs: [] });
-    expect(cleared.status).toBe(400);
-    expect(cleared.body.message).toBe('内置应用固定按钮不可修改');
+    expect(cleared.status).toBe(200);
+    expect(await fetchAppManageButtons()).toEqual(
+      before.map((item) => ({ configId: item.configId, code: item.code, label: item.label })),
+    );
+
+    // 菜单按钮配置查询接口已移除
+    const configsRes = await withAuth(app.httpRequest().get(`/api/menus/${appManageId}/button-configs`));
+    expect(configsRes.status).toBe(404);
 
     const renamed = await withAuth(app.httpRequest().put(`/api/menus/${appManageId}`)).send({ name: '应用管理（改）' });
     expect(renamed.status).toBe(200);
-    const configsRes = await withAuth(app.httpRequest().get(`/api/menus/${appManageId}/button-configs`));
-    expect(configsRes.status).toBe(200);
-    const configs = (configsRes.body.data as { configs: Array<{ id: number; label: string; visible: boolean }> })
-      .configs;
-    expect(configs.map((config) => config.id)).toEqual(before);
-    expect(configs.find((config) => config.id === addConfig)).toMatchObject({ label: '新增', visible: true });
-    expect(configs.find((config) => config.id === editConfig)).toMatchObject({ label: '编辑', visible: true });
+    expect((renamed.body.data as MenuItemBody).name).toBe('应用管理（改）');
+    expect(await fetchAppManageButtons()).toEqual(
+      before.map((item) => ({ configId: item.configId, code: item.code, label: item.label })),
+    );
     // 还原名称，避免影响同文件后续用例
     await withAuth(app.httpRequest().put(`/api/menus/${appManageId}`)).send({ name: '应用管理' });
   });

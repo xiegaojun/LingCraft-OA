@@ -103,7 +103,6 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
     const legacyIdByCode = new Map(legacyBefore.map((row) => [row.code, Number(row.id)]));
 
     // 第二次启动：幂等补列 + 保留 v1 按钮 + 种子内置标准按钮
-    let renamedBuiltinId = 0;
     const secondApp = await bootTestApp();
     try {
       const columns = await queryRows<{ column_name: string; is_nullable: string }>(
@@ -191,56 +190,46 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
       });
       expect(menuButtons[1]).toMatchObject({ isDefault: false, builtin: false, type: 'custom', script: null });
 
-      // 旧库菜单默认按钮迁移为按钮配置：表单菜单 提交/保存/保存草稿（保留 v1 默认按钮名称），视图菜单 新增/编辑/删除/查看
-      const formConfigsRes = await secondApp.httpRequest().get(`/api/menus/${formMenuId}/button-configs`).set(auth);
-      expect(formConfigsRes.status).toBe(200);
-      const formConfigs = (formConfigsRes.body.data as { configs: Array<Record<string, unknown>> }).configs;
-      expect(formConfigs.map((config) => config.buttonCode)).toEqual([
-        'action:submit',
-        'action:save',
-        'action:saveDraft',
-      ]);
-      expect(formConfigs.map((config) => config.label)).toEqual(['提交审批', '保存', '保存草稿']);
-      const viewConfigsRes = await secondApp.httpRequest().get(`/api/menus/${viewMenuId}/button-configs`).set(auth);
-      expect(viewConfigsRes.status).toBe(200);
-      const viewConfigs = (viewConfigsRes.body.data as { configs: Array<Record<string, unknown>> }).configs;
-      expect(viewConfigs.map((config) => config.buttonCode)).toEqual([
+      // 旧库菜单默认按钮迁移为旧按钮配置（v3 起菜单按钮配置不再有管理/查询接口，直接观察持久化数据）：
+      // 表单菜单 提交/保存/保存草稿（保留 v1 默认按钮名称），视图菜单 新增/编辑/删除/查看
+      const migratedConfigs = async (menuId: number): Promise<string[]> => {
+        const rows = await queryRows<{ code: string; label: string | null }>(
+          `SELECT b.code AS code, c.label AS label
+           FROM sys_menu_button c JOIN sys_button b ON b.id = c.button_id
+           WHERE c.owner_type = 'menu' AND c.owner_id = ? ORDER BY c.sort, c.id`,
+          [menuId],
+        );
+        return rows.map((row) => row.code);
+      };
+      expect(await migratedConfigs(formMenuId)).toEqual(['action:submit', 'action:save', 'action:saveDraft']);
+      const formConfigLabels = await queryRows<{ label: string }>(
+        `SELECT COALESCE(c.label, b.name) AS label FROM sys_menu_button c JOIN sys_button b ON b.id = c.button_id
+         WHERE c.owner_type = 'menu' AND c.owner_id = ? ORDER BY c.sort, c.id`,
+        [formMenuId],
+      );
+      expect(formConfigLabels.map((row) => row.label)).toEqual(['提交审批', '保存', '保存草稿']);
+      expect(await migratedConfigs(viewMenuId)).toEqual([
         'action:add',
         'action:edit',
         'action:delete',
         'action:view',
       ]);
 
-      // 内置按钮不可删除（v1 默认按钮保留「内置按钮「名称」不可删除」提示）
+      // 按钮管理写接口已随按钮管理应用移除；旧 v1 默认按钮数据仍保留在旧按钮目录中
       const legacyDelete = await secondApp
         .httpRequest()
         .delete(`/api/buttons/${legacyIdByCode.get(`menu:${formMenuId}:submit`)}`)
         .set(auth);
-      expect(legacyDelete.status).toBe(400);
-      expect(legacyDelete.body.message).toBe('内置按钮「提交审批」不可删除');
-
-      // 管理员修改内置按钮名称/图标/是否显示/位置后，重复启动不被覆盖
-      const addBuiltin = rows.find((row) => row.code === 'action:add')!;
-      renamedBuiltinId = Number(addBuiltin.id);
-      const updateRes = await secondApp
-        .httpRequest()
-        .put(`/api/buttons/${renamedBuiltinId}`)
-        .set(auth)
-        .send({ name: '新增（改）', icon: 'FolderAdd', visible: false, position: 'formInline' });
-      expect(updateRes.status).toBe(200);
-      expect(updateRes.body.data).toMatchObject({
-        name: '新增（改）',
-        icon: 'FolderAdd',
-        visible: false,
-        position: 'formInline',
-        type: 'standard',
-        builtin: true,
-      });
+      expect(legacyDelete.status).toBe(404);
+      const legacyRowAfter = await queryRows<{ id: number }>('SELECT id FROM sys_button WHERE code = ?', [
+        `menu:${formMenuId}:submit`,
+      ]);
+      expect(Number(legacyRowAfter[0].id)).toBe(legacyIdByCode.get(`menu:${formMenuId}:submit`));
     } finally {
       await closeTestApp(secondApp);
     }
 
-    // 第三次启动：不重复种子、不覆盖管理员对内置按钮的修改、v1 按钮仍在
+    // 第三次启动：不重复种子、不重复迁移、v1 按钮与授权数据仍在
     const thirdApp: MockApplication = await bootTestApp();
     try {
       const rows = await queryRows<ButtonRow>(
@@ -249,9 +238,6 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
       expect(rows.filter((row) => row.code.startsWith('action:'))).toHaveLength(16);
       expect(rows.filter((row) => row.code.startsWith('app:'))).toHaveLength(11);
       expect(rows).toHaveLength(32);
-      const renamed = rows.find((row) => Number(row.id) === renamedBuiltinId)!;
-      expect(renamed).toMatchObject({ name: '新增（改）', icon: 'FolderAdd', position: 'formInline' });
-      expect(Number(renamed.visible)).toBe(0);
       for (const [, code] of legacyRows) {
         expect(
           rows.find((row) => row.code === code),
@@ -259,19 +245,25 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
         ).toBeTruthy();
       }
 
-      // 按钮配置迁移幂等：业务菜单默认配置 7 条 + 内置应用固定按钮配置 34 条（重复启动不重复生成）
+      // 旧按钮配置迁移幂等：业务菜单默认配置 7 条 + 内置应用固定按钮配置 34 条（重复启动不重复生成）
       const totalConfigs = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu_button');
       expect(Number(totalConfigs[0].count)).toBe(7 + 34);
-      const { token } = await loginAsAdmin(thirdApp);
-      const auth = { Authorization: `Bearer ${token}` };
-      const formConfigsRes = await thirdApp.httpRequest().get(`/api/menus/${formMenuId}/button-configs`).set(auth);
-      expect(formConfigsRes.status).toBe(200);
-      const formConfigs = (formConfigsRes.body.data as { configs: Array<Record<string, unknown>> }).configs;
-      expect(formConfigs).toHaveLength(3);
-      expect(formConfigs.map((config) => config.label)).toEqual(['提交审批', '保存', '保存草稿']);
-      const viewConfigsRes = await thirdApp.httpRequest().get(`/api/menus/${viewMenuId}/button-configs`).set(auth);
-      expect(viewConfigsRes.status).toBe(200);
-      expect((viewConfigsRes.body.data as { configs: unknown[] }).configs).toHaveLength(4);
+      const formConfigCount = await queryRows<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM sys_menu_button WHERE owner_type = 'menu' AND owner_id = ?`,
+        [formMenuId],
+      );
+      expect(Number(formConfigCount[0].count)).toBe(3);
+      const formConfigLabels = await queryRows<{ label: string }>(
+        `SELECT COALESCE(c.label, b.name) AS label FROM sys_menu_button c JOIN sys_button b ON b.id = c.button_id
+         WHERE c.owner_type = 'menu' AND c.owner_id = ? ORDER BY c.sort, c.id`,
+        [formMenuId],
+      );
+      expect(formConfigLabels.map((row) => row.label)).toEqual(['提交审批', '保存', '保存草稿']);
+      const viewConfigCount = await queryRows<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM sys_menu_button WHERE owner_type = 'menu' AND owner_id = ?`,
+        [viewMenuId],
+      );
+      expect(Number(viewConfigCount[0].count)).toBe(4);
     } finally {
       await closeTestApp(thirdApp);
     }

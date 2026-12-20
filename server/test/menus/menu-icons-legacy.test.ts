@@ -44,7 +44,7 @@ describe('启动引导：旧库 sys_menu 幂等补齐图标类型列（Seam A）
       expect(String(columns[0].column_default)).toBe('text');
 
       const menus = await queryRows<MenuRow>('SELECT id, name, icon, icon_type FROM sys_menu ORDER BY sort ASC');
-      expect(menus).toHaveLength(13);
+      expect(menus).toHaveLength(12);
       for (const menu of menus) {
         expect(menu.icon_type).toBe('text');
       }

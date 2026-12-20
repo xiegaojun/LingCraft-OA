@@ -31,7 +31,7 @@ interface RecordBody {
 
 /**
  * 内置应用固定按钮后端校验（票 #47）：无对应按钮权限的非管理员调用内置应用写接口返回 403（缺少按钮权限码），
- * admin 不受限；设置与工作台维持仅菜单级；旧按钮管理应用本票保留且保持菜单级。
+ * admin 不受限；设置与工作台维持仅菜单级；v3 移除按钮管理应用，旧按钮目录只读兼容。
  */
 describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、设置/工作台仅菜单级（Seam A）', () => {
   let app: MockApplication;
@@ -622,7 +622,7 @@ describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、
     await withAuth(app.httpRequest().put('/api/profile')).send({ phone: null });
   });
 
-  test('设置与工作台维持仅菜单级（无按钮校验）；旧按钮管理应用保持菜单级可用', async () => {
+  test('设置与工作台维持仅菜单级（无按钮校验）；按钮管理应用已移除、旧按钮目录只读兼容', async () => {
     const settingsUser = await userWithGrants('settings-only', { settings: [] });
     expect((await withAuth(app.httpRequest().get('/api/settings'), settingsUser.token)).status).toBe(200);
     expect(
@@ -638,14 +638,15 @@ describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、
     const workbenchMe = await withAuth(app.httpRequest().get('/api/auth/me'), workbench.token);
     expect((workbenchMe.body.data as { buttonCodes: string[] }).buttonCodes).toEqual([]);
 
-    // 旧按钮管理应用（#48 移除前保留）仍仅需菜单权限，不校验固定按钮码
-    const buttonAdmin = await userWithGrants('button-admin', { 'button-manage': [] });
-    expect((await withAuth(app.httpRequest().get('/api/buttons?pageSize=100'), buttonAdmin.token)).status).toBe(200);
-    const created = await withAuth(app.httpRequest().post('/api/buttons'), buttonAdmin.token).send({
+    // v3 移除按钮管理应用：不再存在 button-manage 菜单；旧按钮目录只读列表归入应用管理读权限，写接口已移除
+    expect(menuIdByCode['button-manage']).toBeUndefined();
+    expect((await withAuth(app.httpRequest().get('/api/buttons?pageSize=100'), settingsUser.token)).status).toBe(403);
+    expect((await withAuth(app.httpRequest().get('/api/buttons/catalog'), settingsUser.token)).status).toBe(200);
+    const created = await withAuth(app.httpRequest().post('/api/buttons'), settingsUser.token).send({
       type: 'custom',
       name: '旧目录按钮',
       code: 'legacy-compat:action',
     });
-    expect(created.status).toBe(200);
+    expect(created.status).toBe(404);
   });
 });

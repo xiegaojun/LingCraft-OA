@@ -2,20 +2,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, resetRbacFixtures } from '../helpers/database.ts';
+import { insertLegacyButton } from '../helpers/legacy_buttons.ts';
 
 interface MenuItemBody {
   id: number;
   name: string;
   code: string | null;
   isBuiltin: boolean;
-}
-
-interface ButtonItemBody {
-  id: number;
-  menuId: number;
-  menuName: string;
-  name: string;
-  code: string;
 }
 
 interface RoleItemBody {
@@ -73,10 +66,16 @@ describe('角色管理：角色 CRUD 与菜单/按钮授权（Seam A）', () => 
     return res.body.data as MenuItemBody;
   }
 
-  async function createButton(menuId: number, name: string, code: string): Promise<ButtonItemBody> {
-    const res = await withAuth(app.httpRequest().post('/api/buttons')).send({ menuId, name, code });
-    expect(res.status).toBe(200);
-    return res.body.data as ButtonItemBody;
+  async function createButton(menuId: number, name: string, code: string): Promise<{ id: number }> {
+    const id = await insertLegacyButton({
+      menuId,
+      name,
+      code,
+      type: 'custom',
+      category: 'menu',
+      position: 'toolbar',
+    });
+    return { id };
   }
 
   async function createRole(payload: Record<string, unknown>) {
@@ -285,7 +284,7 @@ describe('角色管理：角色 CRUD 与菜单/按钮授权（Seam A）', () => 
     expect(recreated.status).toBe(200);
   });
 
-  test('级联清理：删除菜单后角色上的菜单授权与该菜单按钮授权同时移除；删除按钮后对应按钮授权移除', async () => {
+  test('级联清理：删除菜单后角色上的菜单授权与该菜单按钮授权同时移除，其余菜单授权不受影响', async () => {
     const orderMenu = await createExternalMenu('订单管理');
     const exportBtn = await createButton(orderMenu.id, '导出', 'order:export');
     const printBtn = await createButton(orderMenu.id, '打印', 'order:print');
@@ -300,12 +299,7 @@ describe('角色管理：角色 CRUD 与菜单/按钮授权（Seam A）', () => 
     expect(created.menuIds).toEqual([userMenuId, orderMenu.id].sort((a, b) => a - b));
     expect(created.buttonIds).toEqual([exportBtn.id, printBtn.id].sort((a, b) => a - b));
 
-    // 删除单个按钮：仅该按钮授权被清理
-    const removeBtn = await withAuth(app.httpRequest().delete(`/api/buttons/${printBtn.id}`));
-    expect(removeBtn.status).toBe(200);
-    expect((await getRole(created.id)).buttonIds).toEqual([exportBtn.id]);
-
-    // 删除菜单：菜单授权与剩余按钮授权一并清理，其余授权不受影响
+    // 删除菜单：菜单授权与该菜单的按钮授权一并清理，其余菜单授权不受影响
     const removeMenu = await withAuth(app.httpRequest().delete(`/api/menus/${orderMenu.id}`));
     expect(removeMenu.status).toBe(200);
     const afterMenuDelete = await getRole(created.id);

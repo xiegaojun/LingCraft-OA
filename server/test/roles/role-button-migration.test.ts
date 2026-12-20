@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
 import { bootTestApp, closeTestApp, executeSql, queryRows, resetTestDatabase } from '../helpers/database.ts';
+import { insertLegacyButton } from '../helpers/legacy_buttons.ts';
 
 interface RoleItemBody {
   id: number;
@@ -62,13 +63,14 @@ describe('启动引导：旧库 sys_role_button 补列与角色按钮授权映�
       const legacyButtons = (legacyButtonsRes.body.data as { list: Array<{ id: number; code: string }> }).list;
       ids.legacyAddId = legacyButtons.find((button) => button.code === `menu:${ids.viewMenuId}:add`)!.id;
 
-      const customRes = await firstApp.httpRequest().post('/api/buttons').set(auth).send({
+      ids.legacyCustomId = await insertLegacyButton({
         menuId: ids.formMenuId,
         name: '旧导出',
         code: 'legacy:export',
+        type: 'custom',
+        category: 'menu',
+        position: 'toolbar',
       });
-      expect(customRes.status).toBe(200);
-      ids.legacyCustomId = customRes.body.data.id as number;
 
       const roleRes = await firstApp
         .httpRequest()
@@ -129,9 +131,9 @@ describe('启动引导：旧库 sys_role_button 补列与角色按钮授权映�
         expect(link.config_id).not.toBeNull();
         expect(Number(link.role_id)).toBe(ids.roleId);
       }
-      // v1 自定义菜单按钮补齐了一条菜单按钮配置（原配置数 + 1）
+      // 启动迁移为旧表单/视图菜单补齐默认按钮配置（表单 3 + 视图 4），并为 v1 自定义菜单按钮补齐一条菜单按钮配置
       const configsAfter = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu_button');
-      expect(Number(configsAfter[0].count)).toBe(Number(configsBefore[0].count) + 1);
+      expect(Number(configsAfter[0].count)).toBe(Number(configsBefore[0].count) + 3 + 4 + 1);
 
       const { token: adminToken } = await loginAsAdmin(secondApp);
       const roleDetail = await secondApp

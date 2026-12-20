@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { MockApplication } from '@eggjs/mock';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, executeSql, queryRows } from '../helpers/database.ts';
+import { insertLegacyButton, insertLegacyButtonConfig } from '../helpers/legacy_buttons.ts';
 
 interface FieldBody {
   name: string;
@@ -117,16 +118,44 @@ describe('表单按钮布局节点与组件事件脚本（Seam A）', () => {
   }
 
   async function createCustomButton(payload: Record<string, unknown>): Promise<ButtonItemBody> {
-    const res = await withAuth(app.httpRequest().post('/api/buttons')).send({
+    const input = {
       type: 'custom',
       category: 'form',
       position: 'formInline',
       icon: 'Printer',
       visible: true,
       ...payload,
+    } as {
+      name: string;
+      code: string;
+      type?: string;
+      category?: 'form' | 'view' | 'flow' | 'menu';
+      position?: 'toolbar' | 'row' | 'formFooter' | 'formInline' | 'flowAction';
+      icon?: string;
+      visible?: boolean;
+      script?: string | null;
+      sort?: number;
+    };
+    const id = await insertLegacyButton({
+      menuId: null,
+      name: input.name,
+      code: input.code,
+      type: input.type === 'standard' ? 'standard' : 'custom',
+      category: input.category ?? 'form',
+      position: input.position ?? 'formInline',
+      icon: input.icon ?? '',
+      visible: input.visible !== false,
+      script: input.script ?? null,
+      sort: input.sort ?? 0,
     });
-    expect(res.status).toBe(200);
-    return res.body.data as ButtonItemBody;
+    return {
+      id,
+      name: input.name,
+      code: input.code,
+      type: input.type ?? 'custom',
+      builtin: false,
+      script: input.script ?? null,
+    };
   }
 
   async function createForm(payload: Record<string, unknown>) {
@@ -347,18 +376,36 @@ describe('表单按钮布局节点与组件事件脚本（Seam A）', () => {
       sort: 700,
       contentType: 'view',
       target: viewId,
-      buttonConfigs: [
-        { buttonId: printButton.id, label: '打印单据', icon: 'Printer', position: 'toolbar', visible: true, sort: 5 },
-        { buttonId: hiddenButton.id, label: '隐藏动作', visible: false, sort: 6 },
-        { buttonId: builtinSaveId, visible: true, sort: 7 },
-      ],
     });
     expect(menuRes.status).toBe(200);
     const menuId = (menuRes.body.data as { id: number }).id;
-    const configsRes = await withAuth(app.httpRequest().get(`/api/menus/${menuId}/button-configs`));
-    expect(configsRes.status).toBe(200);
-    const configs = (configsRes.body.data as { configs: Array<{ id: number; buttonId: number }> }).configs;
-    const printConfig = configs.find((config) => config.buttonId === printButton.id)!;
+    // 旧菜单按钮配置（历史数据只读兼容）：打印/隐藏动作/保存
+    const printConfigId = await insertLegacyButtonConfig({
+      ownerType: 'menu',
+      ownerId: menuId,
+      buttonId: printButton.id,
+      label: '打印单据',
+      icon: 'Printer',
+      position: 'toolbar',
+      visible: true,
+      sort: 5,
+    });
+    await insertLegacyButtonConfig({
+      ownerType: 'menu',
+      ownerId: menuId,
+      buttonId: hiddenButton.id,
+      label: '隐藏动作',
+      visible: false,
+      sort: 6,
+    });
+    await insertLegacyButtonConfig({
+      ownerType: 'menu',
+      ownerId: menuId,
+      buttonId: builtinSaveId,
+      visible: true,
+      sort: 7,
+    });
+    const printConfig = { id: printConfigId, buttonId: printButton.id };
 
     const viewOwned = await createCustomButton({
       name: '视图动作',

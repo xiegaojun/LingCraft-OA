@@ -2,6 +2,7 @@ import { expect } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAs } from '../helpers/auth.ts';
 import { executeSql, queryRows, resetRbacFixtures } from '../helpers/database.ts';
+import { insertLegacyButton } from '../helpers/legacy_buttons.ts';
 
 /** 含流程相关表在内的全部元数据表（其余表视为业务表，用例间清理） */
 export const FLOW_METADATA_TABLES = new Set([
@@ -647,9 +648,10 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     return buttons.filter((button) => button.category === 'flow');
   }
 
-  /** 新增自定义流程按钮（用例结束由调用方删除） */
+  /** 新增旧目录自定义流程按钮（v3 起按钮目录无新增接口，旧数据兼容直接写库；用例结束由调用方清理） */
   async function createFlowButton(name: string, code: string, icon = 'Star'): Promise<ButtonItemBody> {
-    const res = await post('/api/buttons', {
+    const id = await insertLegacyButton({
+      menuId: null,
       name,
       code,
       icon,
@@ -659,8 +661,13 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
       type: 'custom',
       sort: 500,
     });
-    expect(res.status, `create flow button ${code}`).toBe(200);
-    return res.body.data as ButtonItemBody;
+    return { id, menuId: null as unknown as number, name, code, icon, category: 'flow' };
+  }
+
+  /** 清理测试创建的旧目录按钮（按钮管理写接口已移除，直接删除夹具行） */
+  async function removeLegacyButton(id: number): Promise<void> {
+    await executeSql('DELETE FROM sys_menu_button WHERE button_id = ?', [id]);
+    await executeSql('DELETE FROM sys_button WHERE id = ? AND builtin = 0', [id]);
   }
 
   async function transfer(
@@ -714,6 +721,7 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     createFlow,
     flowButtons,
     createFlowButton,
+    removeLegacyButton,
     createRecord,
     createDraft,
     deleteDraft,

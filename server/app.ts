@@ -9,9 +9,16 @@ import {
 import { DEFAULT_DEPT_NAME, SysDept } from './app/module/dept/model/SysDept.ts';
 import { SysDeptLeader } from './app/module/dept/model/SysDeptLeader.ts';
 import { SysUserDept } from './app/module/dept/model/SysUserDept.ts';
-import { BUILTIN_MENUS, LEGACY_BUILTIN_MENU_NAMES, SysMenu } from './app/module/menu/model/SysMenu.ts';
+import {
+  BUILTIN_MENUS,
+  LEGACY_BUILTIN_MENU_NAMES,
+  REMOVED_BUILTIN_MENU_CODES,
+  SysMenu,
+} from './app/module/menu/model/SysMenu.ts';
 import { STANDARD_BUTTONS, MENU_DEFAULT_BUTTON_ACTIONS, SysButton } from './app/module/button/model/SysButton.ts';
 import { SysMenuButton } from './app/module/button/model/SysMenuButton.ts';
+import { SysRoleButton } from './app/module/role/model/SysRoleButton.ts';
+import { SysRoleMenu } from './app/module/role/model/SysRoleMenu.ts';
 import { BUILTIN_APP_ONLY_BUTTON_DEFS } from './app/module/perm/lib/fixed_buttons.ts';
 import { syncBuiltinAppButtonConfigs } from './app/module/perm/service/builtin_buttons.ts';
 import { migrateLegacyRoleButtonGrants } from './app/module/perm/service/button_grants.ts';
@@ -23,10 +30,12 @@ import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/m
  * 2. 自动创建缺失的元数据表（Leoric realm.sync，仅创建不存在的表）；
  * 3. 空库（sys_user 无任何记录）时种子内置超级管理员 admin/123456（bcryptjs 哈希），重复启动不重复种子；
  * 4. 空库（sys_dept 无任何记录）时种子默认部门「总部」；admin 未分配部门时归属「总部」；
- * 5. 按内置 code 幂等补齐 13 个内置菜单：缺失才创建；仅当名称仍为旧默认名时执行改名迁移（如「流程中心」→「工作台」），
+ * 5. 按内置 code 幂等补齐 12 个内置菜单：缺失才创建；仅当名称仍为旧默认名时执行改名迁移（如「流程中心」→「工作台」），
  *    管理员自定义的名称/图标/排序不覆盖，
  *    重复启动不重复种子；
- * 6. 启动幂等同步内置应用固定按钮（ADR-0011）为菜单按钮配置（不可增删改）；首次同步时为已拥有该应用
+ * 6. 启动幂等清理已移除的内置菜单（v3 移除「按钮管理」button-manage）：清理旧库残留的菜单及其菜单按钮配置、
+ *    v1 按钮与角色授权关系；
+ * 7. 启动幂等同步内置应用固定按钮（ADR-0011）为菜单按钮配置（不可增删改）；首次同步时为已拥有该应用
  *    菜单权限的角色自动授予全部固定按钮（升级不缩小权限），重复启动不重复授予。
  */
 export default class AppBootHook implements ILifecycleBoot {
@@ -54,6 +63,7 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.migrateLegacyUserDepts();
     await this.migrateLegacyDeptLeaders();
     await this.seedBuiltinMenus();
+    await this.cleanupRemovedBuiltinMenus();
     await this.seedBuiltinButtons();
     await this.seedLegacyMenuButtonConfigs();
     const fixedButtonSync = await syncBuiltinAppButtonConfigs();
@@ -601,6 +611,46 @@ export default class AppBootHook implements ILifecycleBoot {
     }
     if (renamed > 0) {
       this.app.logger.info('[bootstrap] renamed %d built-in menu(s)', renamed);
+    }
+  }
+
+  /**
+   * 幂等清理已移除的内置菜单（v3 移除「按钮管理」）：
+   * 清理旧库残留的菜单行，以及其菜单按钮配置、v1 菜单内按钮与角色对这些菜单/配置/按钮的授权关系；
+   * 全局标准按钮定义与其它菜单数据不受影响。
+   */
+  private async cleanupRemovedBuiltinMenus(): Promise<void> {
+    let removed = 0;
+    for (const code of REMOVED_BUILTIN_MENU_CODES) {
+      const menu = await SysMenu.findOne({ code });
+      if (!menu) {
+        continue;
+      }
+      const menuId = Number(menu.id);
+      const menuConfigs = await SysMenuButton.find({ ownerType: 'menu', ownerId: menuId });
+      const menuButtons = await SysButton.find({ menuId });
+      const removedConfigIds = new Set<number>(menuConfigs.map((config) => Number(config.id)));
+      for (const button of menuButtons) {
+        const buttonConfigs = await SysMenuButton.find({ buttonId: Number(button.id) });
+        for (const config of buttonConfigs) {
+          removedConfigIds.add(Number(config.id));
+        }
+        await SysRoleButton.remove({ buttonId: Number(button.id) }, true);
+      }
+      for (const configId of removedConfigIds) {
+        await SysRoleButton.remove({ configId }, true);
+      }
+      await SysMenuButton.remove({ ownerType: 'menu', ownerId: menuId }, true);
+      await SysRoleMenu.remove({ menuId }, true);
+      for (const button of menuButtons) {
+        await SysMenuButton.remove({ buttonId: Number(button.id) }, true);
+      }
+      await SysButton.remove({ menuId }, true);
+      await menu.remove(true);
+      removed += 1;
+    }
+    if (removed > 0) {
+      this.app.logger.info('[bootstrap] removed %d retired built-in menu(s)', removed);
     }
   }
 }
