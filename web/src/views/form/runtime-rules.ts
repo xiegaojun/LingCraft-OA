@@ -495,21 +495,29 @@ function processNode(raw: FormRuleNode, state: WalkState): FormRuleNode | null {
       });
       node.children = stepRules.filter((item): item is FormRuleNode => item !== null);
     } else {
-      node.children = walkRules(children, state);
+      node.children = walkChildren(children, state);
     }
   }
 
   return node;
 }
 
-function walkRules(rules: FormRuleNode[], state: WalkState): FormRuleNode[] {
-  const out: FormRuleNode[] = [];
-  for (const raw of rules) {
+function walkChildren(children: unknown[], state: WalkState): unknown[] {
+  const out: unknown[] = [];
+  for (const raw of children) {
+    if (typeof raw === 'string' || typeof raw === 'number') {
+      out.push(raw);
+      continue;
+    }
     if (!isRecord(raw)) continue;
-    const processed = processNode(raw, state);
+    const processed = processNode(raw as FormRuleNode, state);
     if (processed) out.push(processed);
   }
   return out;
+}
+
+function walkRules(rules: FormRuleNode[], state: WalkState): FormRuleNode[] {
+  return walkChildren(rules as unknown[], state).filter(isRecord) as FormRuleNode[];
 }
 
 /** 将服务端 rule JSON 转换为运行时渲染规则（不修改入参） */

@@ -21,6 +21,7 @@ import {
   makeModelAdapter,
   makePopupAdapter,
 } from './runtime-nodes';
+import RuntimeCascaderField from './RuntimeCascaderField.vue';
 import RuntimeFcTableNode from './RuntimeFcTableNode.vue';
 import RuntimeRichTextField from './RuntimeRichTextField.vue';
 import RuntimeSignatureField from './RuntimeSignatureField.vue';
@@ -57,6 +58,8 @@ export function registerRuntimeFormComponents(): void {
   formCreateStatic.component('SignaturePad', RuntimeSignatureField);
   formCreateStatic.component('FcTitle', RuntimeTitleNode);
   formCreateStatic.component('FcTable', RuntimeFcTableNode);
+  // 原生级联选择薄包装（ElCascader 不透传 data-testid/事件）
+  formCreateStatic.component('cascader', RuntimeCascaderField);
 
   // 子表单（group）与表格表单族（tableForm/lcNestedTableForm/lcNestedSubTableForm/lcInfiniteTableForm）
   formCreateStatic.component('group', makeModelAdapter('group', RuntimeSubform, 'subform'));

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useAttrs } from 'vue';
+import { computed, useAttrs, useSlots } from 'vue';
 
 /**
  * 表格布局节点（fcTable，规则 type=fcTable）：按 props.rule（row/col/layout）渲染带 colspan/rowspan 的网格，
@@ -42,7 +42,18 @@ const props = withDefaults(
 );
 
 const attrs = useAttrs();
+const slots = useSlots();
 const testId = computed(() => (typeof attrs['data-testid'] === 'string' ? attrs['data-testid'] : 'runtime-table'));
+/** 规则契约旧转换/服务端派生使用 1 基槽位（1:1），设计器原生预览使用 0 基槽位（0:0）：按实际槽位键自动识别 */
+const slotBase = computed<0 | 1>(() => {
+  const keys = Object.keys(slots);
+  if (keys.some((key) => key.startsWith('0:'))) return 0;
+  return keys.some((key) => /^\d+:\d+$/.test(key)) ? 1 : 0;
+});
+function slotName(rowIndex: number, colIndex: number): string {
+  const base = slotBase.value;
+  return `${rowIndex + base}:${colIndex + base}`;
+}
 const normalizedRule = computed<Required<TableRule>>(() => {
   const raw = props.rule ?? {};
   const row = Number(raw.row) > 0 ? Number(raw.row) : 1;
@@ -129,7 +140,7 @@ const tableStyle = computed<Record<string, string>>(() => {
                 valign="top"
                 :style="tableStyle"
               >
-                <slot :name="`${rowIndex}:${colIndex}`"></slot>
+                <slot :name="slotName(rowIndex, colIndex)"></slot>
                 <template v-for="extra in cell.slot" :key="extra">
                   <slot :name="extra"></slot>
                 </template>
