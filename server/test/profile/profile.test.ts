@@ -46,6 +46,7 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
   let profileMenuId: number;
   let userManageMenuId: number;
   let rootDeptId: number;
+  let profileButtons: { saveProfile: number; changePassword: number };
 
   beforeAll(async () => {
     app = await createTestApp();
@@ -67,6 +68,14 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     const treeRes = await withAuth(app.httpRequest().get('/api/depts/tree'));
     expect(treeRes.status).toBe(200);
     rootDeptId = treeRes.body.data[0].id as number;
+    const grantRes = await withAuth(app.httpRequest().get('/api/roles/grant-options'));
+    expect(grantRes.status).toBe(200);
+    const grantTree = (grantRes.body.data as { tree: Array<{ code: string | null; children: Array<{ code: string; configId: number }> }> })
+      .tree;
+    const profileNode = grantTree.find((node) => node.code === 'profile')!;
+    const configId = (action: string): number =>
+      profileNode.children.find((child) => child.code === `menu:${profileMenuId}:${action}`)!.configId;
+    profileButtons = { saveProfile: configId('saveProfile'), changePassword: configId('changePassword') };
   });
 
   function withAuth<T extends { set(field: string, value: string): T }>(request: T, token = adminToken): T {
@@ -114,10 +123,14 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     return app.httpRequest().post('/api/auth/login').send({ username, password });
   }
 
-  /** 夹具：研发部 + 仅拥有「个人中心」菜单权限的角色 + 用户 alice（含手机/邮箱/部门） */
+  /** 夹具：研发部 + 仅拥有「个人中心」菜单权限及固定按钮权限的角色 + 用户 alice（含手机/邮箱/部门） */
   async function seedAlice() {
     const deptId = await createDept('研发部');
-    const role = await createRole({ name: '普通员工', menuIds: [profileMenuId] });
+    const role = await createRole({
+      name: '普通员工',
+      menuIds: [profileMenuId],
+      buttonConfigIds: [profileButtons.saveProfile, profileButtons.changePassword],
+    });
     const user = await createUser({
       username: 'alice',
       name: '爱丽丝',
@@ -174,8 +187,8 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     expect(JSON.stringify(adminRes.body.data)).not.toContain('$2');
   });
 
-  test('个人中心菜单图标受菜单权限控制，但接口仅需登录且只能操作本人；未登录返回 401', async () => {
-    // 仅有「用户管理」菜单权限的用户：桌面看不到个人中心，但个人中心接口仅需登录即可读取本人资料
+  test('个人中心菜单图标受菜单权限控制，接口仅需登录且只能操作本人；写接口需固定按钮权限；未登录返回 401', async () => {
+    // 仅有「用户管理」菜单权限的用户：桌面看不到个人中心，读接口仅需登录；写接口缺固定按钮权限 403
     const role = await createRole({ name: '用户管理员', menuIds: [userManageMenuId] });
     await createUser({ username: 'bob', name: '鲍勃', password: 'bob-pass-1', roleIds: [role.id] });
     const bobToken = (await loginAs(app, 'bob', 'bob-pass-1')).token;
@@ -186,17 +199,32 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     const bobProfile = await getProfile(bobToken);
     expect(bobProfile.status).toBe(200);
     expect(bobProfile.body.data).toMatchObject({ username: 'bob', name: '鲍勃', isSuperAdmin: false });
+    const deniedProfile = await updateProfile(bobToken, { name: '鲍勃本人修改' });
+    expect(deniedProfile.status).toBe(403);
+    expect(deniedProfile.body.message).toContain(`menu:${profileMenuId}:saveProfile`);
+    const deniedPassword = await changePassword(bobToken, { oldPassword: 'bob-pass-1', newPassword: 'bob-pass-2' });
+    expect(deniedPassword.status).toBe(403);
+    expect(deniedPassword.body.message).toContain(`menu:${profileMenuId}:changePassword`);
+
+    // 授予个人中心固定按钮（无需个人中心菜单权限）：仅能操作本人
+    const granted = await withAuth(app.httpRequest().put(`/api/roles/${role.id}`)).send({
+      buttonConfigIds: [profileButtons.saveProfile, profileButtons.changePassword],
+    });
+    expect(granted.status).toBe(200);
     expect((await updateProfile(bobToken, { name: '鲍勃本人修改' })).status).toBe(200);
     expect((await changePassword(bobToken, { oldPassword: 'bob-pass-1', newPassword: 'bob-pass-2' })).status).toBe(200);
     await loginAs(app, 'bob', 'bob-pass-2');
 
-    // 未分配任何角色的普通用户：桌面无图标，接口同样仅需登录可用（只能操作本人）
+    // 未分配任何角色的普通用户：桌面无图标，读接口仅需登录；写接口无按钮权限 403
     await createUser({ username: 'carol', name: '卡罗尔', password: 'carol-pass-1' });
     const carolToken = (await loginAs(app, 'carol', 'carol-pass-1')).token;
     expect(await fetchMine(carolToken)).toEqual([]);
     const carolProfile = await getProfile(carolToken);
     expect(carolProfile.status).toBe(200);
     expect(carolProfile.body.data).toMatchObject({ username: 'carol', name: '卡罗尔' });
+    const carolUpdate = await updateProfile(carolToken, { name: '卡罗尔自改' });
+    expect(carolUpdate.status).toBe(403);
+    expect(carolUpdate.body.message).toContain(`menu:${profileMenuId}:saveProfile`);
 
     // 未登录访问个人中心接口返回 401
     const anon = await app.httpRequest().get('/api/profile');
@@ -303,10 +331,16 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
       email: 'alice@example.com',
     });
 
-    // 个人中心接口仅需登录（菜单权限只控制桌面图标）：无个人中心菜单权限的用户也可修改本人资料，但改不到他人
+    // 个人中心写接口按保存资料按钮校验：无按钮权限 403；授予后仅能修改本人（改不到他人）
     const role = await createRole({ name: '用户管理员', menuIds: [userManageMenuId] });
     await createUser({ username: 'bob', name: '鲍勃', password: 'bob-pass-1', roleIds: [role.id] });
     const bobToken = (await loginAs(app, 'bob', 'bob-pass-1')).token;
+    const deniedSelfUpdate = await updateProfile(bobToken, { name: '鲍勃改自己', id: 1, userId: 1 });
+    expect(deniedSelfUpdate.status).toBe(403);
+    expect(deniedSelfUpdate.body.message).toContain(`menu:${profileMenuId}:saveProfile`);
+    await withAuth(app.httpRequest().put(`/api/roles/${role.id}`)).send({
+      buttonConfigIds: [profileButtons.saveProfile],
+    });
     const selfUpdate = await updateProfile(bobToken, { name: '鲍勃改自己', id: 1, userId: 1 });
     expect(selfUpdate.status).toBe(200);
     expect(selfUpdate.body.data).toMatchObject({ username: 'bob', name: '鲍勃改自己' });
@@ -467,10 +501,21 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
     expect(byPath.status).toBe(404);
     await loginAs(app, 'bob', 'bob-pass-1');
 
-    // 个人中心接口仅需登录：无个人中心菜单权限的用户也可修改本人密码（不能改他人）
+    // 个人中心改密按修改密码按钮校验：无按钮权限 403；授予后仅能修改本人密码（不能改他人）
     const noPermRole = await createRole({ name: '用户管理员', menuIds: [userManageMenuId] });
     await createUser({ username: 'carol', name: '卡罗尔', password: 'carol-pass-1', roleIds: [noPermRole.id] });
     const carolToken = (await loginAs(app, 'carol', 'carol-pass-1')).token;
+    const deniedSelfChange = await changePassword(carolToken, {
+      oldPassword: 'carol-pass-1',
+      newPassword: 'carol-pass-2',
+      id: bob.id,
+      userId: bob.id,
+    });
+    expect(deniedSelfChange.status).toBe(403);
+    expect(deniedSelfChange.body.message).toContain(`menu:${profileMenuId}:changePassword`);
+    await withAuth(app.httpRequest().put(`/api/roles/${noPermRole.id}`)).send({
+      buttonConfigIds: [profileButtons.changePassword],
+    });
     const selfChange = await changePassword(carolToken, {
       oldPassword: 'carol-pass-1',
       newPassword: 'carol-pass-2',
