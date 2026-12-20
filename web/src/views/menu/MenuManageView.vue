@@ -6,8 +6,6 @@ import {
   batchDeleteMenus,
   createMenu,
   deleteMenu,
-  fetchMenuButtonCatalog,
-  fetchMenuButtonConfigs,
   fetchMenuOptions,
   fetchMenus,
   updateMenu,
@@ -18,27 +16,23 @@ import ListSelectionBar from '@/components/ListSelectionBar.vue';
 import ElementIconPicker from '@/components/ElementIconPicker.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
 import { usePagedList } from '@/composables/usePagedList';
+import { useAuthStore } from '@/stores/auth';
 import { useDesktopStore } from '@/stores/desktop';
-import { buttonCategoryLabel, buttonPositionLabel } from '@/utils/button';
 import { MENU_ICON_IMAGE_MAX_BYTES, MENU_ICON_IMAGE_TYPES, normalizeMenuIconType } from '@/utils/menu-icons';
 import { menuContentTypeLabel } from '@/utils/menu';
-import type {
-  ButtonItem,
-  DashboardOption,
-  FormOption,
-  MenuButtonConfigInput,
-  MenuContentType,
-  MenuIconType,
-  MenuItem,
-  ViewOption,
-} from '@/types/api';
+import type { DashboardOption, FormOption, MenuContentType, MenuIconType, MenuItem, ViewOption } from '@/types/api';
 
-/** 应用管理（菜单管理）页面：在「应用管理」内置菜单的窗口中渲染 */
-defineProps<{
+/** 应用管理（菜单管理）页面：在「应用管理」内置菜单的窗口中渲染；操作按钮按应用管理固定按钮权限显隐 */
+const props = defineProps<{
   menu: MenuItem;
 }>();
 
 const desktop = useDesktopStore();
+const auth = useAuthStore();
+
+const canAdd = computed(() => auth.hasMenuButton(props.menu.id, 'add'));
+const canEdit = computed(() => auth.hasMenuButton(props.menu.id, 'edit'));
+const canDelete = computed(() => auth.hasMenuButton(props.menu.id, 'delete'));
 
 const forms = ref<FormOption[]>([]);
 const views = ref<ViewOption[]>([]);
@@ -121,7 +115,6 @@ const form = reactive<{
   formId: number | null;
   viewId: number | null;
   dashboardId: number | null;
-  buttonConfigs: MenuButtonConfigInput[] | null;
 }>({
   name: '',
   icon: '',
@@ -132,34 +125,6 @@ const form = reactive<{
   formId: null,
   viewId: null,
   dashboardId: null,
-  buttonConfigs: null,
-});
-
-/** 按钮配置是否被本次编辑修改过（未修改时不随菜单保存提交，避免覆盖服务端配置） */
-const configsDirty = ref(false);
-
-/** 按钮目录候选项（按钮配置弹窗多选数据源） */
-const buttonCatalog = ref<ButtonItem[]>([]);
-const catalogLoading = ref(false);
-const configDialogVisible = ref(false);
-const configSelectedIds = ref<number[]>([]);
-const configKeyword = ref('');
-
-const filteredConfigCatalog = computed(() => {
-  const keyword = configKeyword.value.trim().toLowerCase();
-  if (!keyword) {
-    return buttonCatalog.value;
-  }
-  return buttonCatalog.value.filter(
-    (button) => button.name.toLowerCase().includes(keyword) || button.code.toLowerCase().includes(keyword),
-  );
-});
-
-const buttonConfigSummary = computed(() => {
-  if (form.buttonConfigs === null) {
-    return '使用默认按钮';
-  }
-  return `已选 ${form.buttonConfigs.length} 个按钮`;
 });
 
 const isBuiltinEditing = computed(() => dialogMode.value === 'edit' && Boolean(editing.value?.isBuiltin));
@@ -183,13 +148,11 @@ function openCreate(): void {
   form.formId = null;
   form.viewId = null;
   form.dashboardId = null;
-  form.buttonConfigs = null;
-  configsDirty.value = false;
   void loadForms();
   dialogVisible.value = true;
 }
 
-async function openEdit(menu: MenuItem): Promise<void> {
+function openEdit(menu: MenuItem): void {
   dialogMode.value = 'edit';
   editing.value = menu;
   formError.value = '';
@@ -208,119 +171,8 @@ async function openEdit(menu: MenuItem): Promise<void> {
   form.viewId = Number.isInteger(parsedViewId) && parsedViewId > 0 ? parsedViewId : null;
   const parsedDashboardId = menu.contentType === 'dashboard' && menu.target ? Number(menu.target) : NaN;
   form.dashboardId = Number.isInteger(parsedDashboardId) && parsedDashboardId > 0 ? parsedDashboardId : null;
-  form.buttonConfigs = null;
-  configsDirty.value = false;
-  try {
-    const { configs } = await fetchMenuButtonConfigs(menu.id);
-    form.buttonConfigs = configs.map((config) => ({
-      buttonId: config.buttonId,
-      label: config.label,
-      icon: config.icon,
-      position: config.position,
-      visible: config.visible,
-      sort: config.sort,
-    }));
-  } catch {
-    // 按钮配置加载失败不阻断菜单编辑；未修改时不提交按钮配置
-    form.buttonConfigs = null;
-  }
   void loadForms();
   dialogVisible.value = true;
-}
-
-/** 切换内容类型时重置新建菜单的按钮配置（确认配置弹窗后按新内容类型重新带入默认按钮） */
-function handleContentTypeChange(): void {
-  if (dialogMode.value === 'create') {
-    form.buttonConfigs = null;
-    configsDirty.value = false;
-  }
-}
-
-// ---------- 按钮配置弹窗（从按钮目录多选/取消） ----------
-
-async function ensureButtonCatalog(): Promise<void> {
-  if (buttonCatalog.value.length > 0) {
-    return;
-  }
-  catalogLoading.value = true;
-  try {
-    const { buttons } = await fetchMenuButtonCatalog();
-    buttonCatalog.value = buttons;
-  } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '按钮目录加载失败，请稍后重试');
-    throw error;
-  } finally {
-    catalogLoading.value = false;
-  }
-}
-
-/** 内容类型对应的默认按钮权限码（新建菜单未显式配置时在弹窗中预选） */
-function defaultButtonCodesForType(contentType: MenuContentType): string[] {
-  if (contentType === 'form') {
-    return ['action:submit', 'action:save', 'action:saveDraft'];
-  }
-  if (contentType === 'view') {
-    return ['action:add', 'action:edit', 'action:delete', 'action:view'];
-  }
-  return [];
-}
-
-async function openButtonConfigDialog(): Promise<void> {
-  try {
-    await ensureButtonCatalog();
-  } catch {
-    return;
-  }
-  configKeyword.value = '';
-  if (form.buttonConfigs !== null) {
-    configSelectedIds.value = form.buttonConfigs.map((config) => config.buttonId);
-  } else {
-    const ids: number[] = [];
-    for (const code of defaultButtonCodesForType(form.contentType)) {
-      const button = buttonCatalog.value.find((item) => item.code === code);
-      if (button) {
-        ids.push(button.id);
-      }
-    }
-    configSelectedIds.value = ids;
-  }
-  configDialogVisible.value = true;
-}
-
-function isConfigSelected(buttonId: number): boolean {
-  return configSelectedIds.value.includes(buttonId);
-}
-
-function toggleConfigButton(buttonId: number, checked: boolean): void {
-  if (checked) {
-    if (!configSelectedIds.value.includes(buttonId)) {
-      configSelectedIds.value = [...configSelectedIds.value, buttonId];
-    }
-  } else {
-    configSelectedIds.value = configSelectedIds.value.filter((id) => id !== buttonId);
-  }
-}
-
-function handleConfigCheckChange(buttonId: number, value: boolean | string | number): void {
-  toggleConfigButton(buttonId, Boolean(value));
-}
-
-/** 确认按钮配置：按选择顺序生成配置入参（保留已选按钮的本地覆盖，新增按钮使用目录默认值） */
-function confirmButtonConfig(): void {
-  const existingByButtonId = new Map((form.buttonConfigs ?? []).map((config) => [config.buttonId, config]));
-  form.buttonConfigs = configSelectedIds.value.map((buttonId, index) => {
-    const previous = existingByButtonId.get(buttonId);
-    return {
-      buttonId,
-      label: previous?.label ?? null,
-      icon: previous?.icon ?? null,
-      position: previous?.position ?? null,
-      visible: previous?.visible ?? true,
-      sort: (index + 1) * 10,
-    };
-  });
-  configsDirty.value = true;
-  configDialogVisible.value = false;
 }
 
 /** 切换图标类型时清空已选图标（不同类型取值不通用：emoji / 图标名 / 图片地址） */
@@ -390,12 +242,6 @@ async function handleSubmit(): Promise<void> {
         : form.contentType === 'dashboard'
           ? String(form.dashboardId)
           : form.target.trim();
-  const buttonConfigsPayload =
-    dialogMode.value === 'create'
-      ? (form.buttonConfigs ?? undefined)
-      : configsDirty.value
-        ? (form.buttonConfigs ?? [])
-        : undefined;
   saving.value = true;
   try {
     if (dialogMode.value === 'create') {
@@ -406,19 +252,12 @@ async function handleSubmit(): Promise<void> {
         sort,
         contentType: form.contentType,
         target,
-        ...(buttonConfigsPayload !== undefined ? { buttonConfigs: buttonConfigsPayload } : {}),
       });
       ElMessage.success('菜单已创建');
     } else if (editing.value) {
       if (editing.value.isBuiltin) {
-        // 内置菜单只允许修改名称/图标/排序，并可配置按钮（含清空）
-        await updateMenu(editing.value.id, {
-          name,
-          icon,
-          iconType,
-          sort,
-          ...(buttonConfigsPayload !== undefined ? { buttonConfigs: buttonConfigsPayload } : {}),
-        });
+        // 内置菜单只允许修改名称/图标/排序
+        await updateMenu(editing.value.id, { name, icon, iconType, sort });
       } else {
         await updateMenu(editing.value.id, {
           name,
@@ -427,7 +266,6 @@ async function handleSubmit(): Promise<void> {
           sort,
           contentType: form.contentType,
           target,
-          ...(buttonConfigsPayload !== undefined ? { buttonConfigs: buttonConfigsPayload } : {}),
         });
       }
       ElMessage.success('菜单已保存');
@@ -448,7 +286,7 @@ async function handleDelete(menu: MenuItem): Promise<void> {
     return;
   }
   try {
-    await ElMessageBox.confirm(`确定删除菜单「${menu.name}」吗？删除后其按钮也将一并清理。`, '删除菜单', {
+    await ElMessageBox.confirm(`确定删除菜单「${menu.name}」吗？删除后其旧按钮数据也将一并清理。`, '删除菜单', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',
@@ -473,7 +311,7 @@ async function handleBatchDelete(): Promise<void> {
   }
   try {
     await ElMessageBox.confirm(
-      `确定删除选中的 ${ids.length} 个菜单吗？删除后其按钮与角色授权也将一并清理。`,
+      `确定删除选中的 ${ids.length} 个菜单吗？删除后其旧按钮与角色授权也将一并清理。`,
       '批量删除菜单',
       {
         type: 'warning',
@@ -514,6 +352,7 @@ async function handleBatchDelete(): Promise<void> {
       </div>
       <div class="manage-toolbar-right">
         <el-button
+          v-if="canDelete"
           type="danger"
           size="small"
           :disabled="selectedCount === 0"
@@ -522,7 +361,9 @@ async function handleBatchDelete(): Promise<void> {
         >
           批量删除
         </el-button>
-        <el-button type="primary" size="small" data-testid="menu-create-btn" @click="openCreate">新增菜单</el-button>
+        <el-button v-if="canAdd" type="primary" size="small" data-testid="menu-create-btn" @click="openCreate">
+          新增菜单
+        </el-button>
       </div>
     </header>
 
@@ -543,7 +384,7 @@ async function handleBatchDelete(): Promise<void> {
         data-testid="menu-table"
         @selection-change="handleSelectionChange"
       >
-        <el-table-column type="selection" width="44" :selectable="isMenuSelectable" />
+        <el-table-column v-if="canDelete" type="selection" width="44" :selectable="isMenuSelectable" />
         <el-table-column label="图标" width="64" align="center">
           <template #default="{ row }">
             <span class="menu-icon-cell"><MenuIcon :icon="row.icon" :icon-type="row.iconType" /></span>
@@ -583,13 +424,21 @@ async function handleBatchDelete(): Promise<void> {
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="140" align="center" fixed="right">
+        <el-table-column v-if="canEdit || canDelete" label="操作" width="140" align="center" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
-              <el-button size="small" link type="primary" data-testid="menu-edit-btn" @click="openEdit(row)">
+              <el-button
+                v-if="canEdit"
+                size="small"
+                link
+                type="primary"
+                data-testid="menu-edit-btn"
+                @click="openEdit(row)"
+              >
                 编辑
               </el-button>
               <el-button
+                v-if="canDelete"
                 size="small"
                 link
                 type="danger"
@@ -606,7 +455,7 @@ async function handleBatchDelete(): Promise<void> {
       </el-table>
 
       <footer class="list-footer">
-        <ListSelectionBar :count="selectedCount" testid="menu" @clear="clearSelection" />
+        <ListSelectionBar v-if="canDelete" :count="selectedCount" testid="menu" @clear="clearSelection" />
         <ListPagination
           :page="page"
           :page-size="pageSize"
@@ -646,8 +495,8 @@ async function handleBatchDelete(): Promise<void> {
             <el-radio-button value="image">上传图片</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="图标" required>
-          <div class="icon-editor" data-testid="menu-form-icon-editor">
+        <el-form-item label="图标" required class="menu-icon-form-item">
+          <div class="menu-icon-editor" data-testid="menu-form-icon-editor">
             <el-input
               v-if="form.iconType === 'text'"
               v-model="form.icon"
@@ -656,9 +505,9 @@ async function handleBatchDelete(): Promise<void> {
               data-testid="menu-form-icon"
             />
             <ElementIconPicker v-else-if="form.iconType === 'element'" v-model="form.icon" />
-            <div v-else class="icon-upload-row">
+            <div v-else class="menu-icon-upload-row">
               <el-upload
-                class="icon-upload"
+                class="menu-icon-upload"
                 :show-file-list="false"
                 :http-request="handleIconUpload"
                 accept="image/png,image/jpeg,image/webp"
@@ -667,13 +516,13 @@ async function handleBatchDelete(): Promise<void> {
                   {{ form.icon ? '更换图片' : '上传图片' }}
                 </el-button>
               </el-upload>
-              <span class="icon-upload-hint">PNG/JPG/WebP，不超过 2MB</span>
+              <span class="menu-icon-upload-hint">PNG/JPG/WebP，不超过 2MB</span>
             </div>
-            <div class="icon-preview-row">
-              <span class="icon-preview-label">预览</span>
-              <span class="icon-preview-box" data-testid="menu-form-icon-preview">
+            <div class="menu-icon-preview-row">
+              <span class="menu-icon-preview-label">预览</span>
+              <span class="menu-icon-preview-box" data-testid="menu-form-icon-preview">
                 <MenuIcon v-if="form.icon" :icon="form.icon" :icon-type="form.iconType" />
-                <span v-else class="icon-preview-empty">未选择图标</span>
+                <span v-else class="menu-icon-preview-empty">未选择图标</span>
               </span>
             </div>
           </div>
@@ -690,13 +539,7 @@ async function handleBatchDelete(): Promise<void> {
         </el-form-item>
         <el-form-item label="内容类型" required>
           <el-tag v-if="isBuiltinEditing" type="info">内置（不可修改）</el-tag>
-          <el-select
-            v-else
-            v-model="form.contentType"
-            class="dialog-select"
-            data-testid="menu-form-content-type"
-            @change="handleContentTypeChange"
-          >
+          <el-select v-else v-model="form.contentType" class="dialog-select" data-testid="menu-form-content-type">
             <el-option label="外链" value="external" />
             <el-option label="表单" value="form" />
             <el-option label="视图" value="view" />
@@ -749,96 +592,27 @@ async function handleBatchDelete(): Promise<void> {
             data-testid="menu-form-target"
           />
         </el-form-item>
-        <el-form-item label="按钮配置">
-          <div class="button-config-trigger">
-            <el-button size="small" data-testid="menu-form-button-config-btn" @click="openButtonConfigDialog">
-              配置按钮
-            </el-button>
-            <span class="button-config-summary" data-testid="menu-form-button-config-summary">{{
-              buttonConfigSummary
-            }}</span>
-          </div>
-        </el-form-item>
         <p v-if="!isBuiltinEditing && form.contentType === 'form'" class="dialog-hint">
-          表单菜单在窗口内打开该表单的录入页；保存后将自动生成默认按钮并带入按钮配置「提交」「保存」「保存草稿」（v1
-          兼容权限码 menu:&lt;菜单ID&gt;:submit）。
+          表单菜单在窗口内打开该表单的录入页；保存后保留 v1
+          兼容默认按钮（menu:&lt;菜单ID&gt;:submit），菜单自身不再配置按钮。
         </p>
         <p v-else-if="!isBuiltinEditing && form.contentType === 'view'" class="dialog-hint">
-          视图菜单在窗口内打开该视图的列表页（顶部搜索、表格分页、行操作）；保存后将自动生成默认按钮并带入按钮配置「新增」「编辑」「删除」「查看」（v1
-          兼容权限码 menu:&lt;菜单ID&gt;:add / edit / delete）。
+          视图菜单在窗口内打开该视图的列表页（顶部搜索、表格分页、行操作）；保存后保留 v1
+          兼容默认按钮（menu:&lt;菜单ID&gt;:add / edit / delete），菜单自身不再配置按钮。
         </p>
         <p v-else-if="!isBuiltinEditing && form.contentType === 'dashboard'" class="dialog-hint">
-          看板菜单在窗口内打开该看板的只读看板窗口（按保存的布局渲染全部图表并拉取统计数据）；看板菜单默认不带入按钮配置。
+          看板菜单在窗口内打开该看板的只读看板窗口（按保存的布局渲染全部图表并拉取统计数据）；菜单自身不再配置按钮。
         </p>
         <p v-else-if="!isBuiltinEditing" class="dialog-hint">
           目标地址须为 http(s) URL。外链在窗口内嵌入打开；目标站点拒绝嵌入或加载失败时回退到浏览器新标签页并提示。
         </p>
-        <p v-else class="dialog-hint">
-          内置菜单不可修改内容类型与目标，仅可修改名称、图标与排序；可配置按钮（可为空）。
-        </p>
+        <p v-else class="dialog-hint">内置菜单不可修改内容类型与目标，仅可修改名称、图标与排序。</p>
       </el-form>
       <template #footer>
         <el-button data-testid="menu-form-cancel" @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" data-testid="menu-form-submit" @click="handleSubmit"
           >保存</el-button
         >
-      </template>
-    </el-dialog>
-
-    <el-dialog
-      v-model="configDialogVisible"
-      title="按钮配置"
-      width="600px"
-      :close-on-click-modal="false"
-      append-to-body
-      destroy-on-close
-    >
-      <div class="button-config-dialog" data-testid="menu-button-config-dialog">
-        <div class="button-config-toolbar">
-          <el-input
-            v-model="configKeyword"
-            class="button-config-search"
-            size="small"
-            placeholder="搜索按钮名称/权限码"
-            clearable
-            data-testid="menu-button-config-search"
-          />
-          <span class="button-config-selected" data-testid="menu-button-config-count">
-            已选 {{ configSelectedIds.length }} 个按钮
-          </span>
-        </div>
-        <div v-loading="catalogLoading" class="button-config-list">
-          <div
-            v-for="button in filteredConfigCatalog"
-            :key="button.id"
-            class="button-config-option"
-            :data-testid="`menu-button-config-option-${button.code}`"
-          >
-            <el-checkbox
-              :model-value="isConfigSelected(button.id)"
-              @change="handleConfigCheckChange(button.id, $event)"
-            />
-            <span class="button-config-option-icon">
-              <MenuIcon v-if="button.icon" :icon="button.icon" icon-type="element" />
-              <span v-else>—</span>
-            </span>
-            <span class="button-config-option-name">{{ button.name }}</span>
-            <code class="permission-code">{{ button.code }}</code>
-            <span class="button-config-option-meta">
-              {{ buttonCategoryLabel(button.category) }} · {{ buttonPositionLabel(button.position) }}
-            </span>
-            <el-tag size="small" :type="button.builtin ? 'info' : 'success'">
-              {{ button.builtin ? '内置' : '自定义' }}
-            </el-tag>
-          </div>
-          <div v-if="filteredConfigCatalog.length === 0" class="button-config-empty">未找到匹配的按钮</div>
-        </div>
-      </div>
-      <template #footer>
-        <el-button data-testid="menu-button-config-cancel" @click="configDialogVisible = false">取消</el-button>
-        <el-button type="primary" data-testid="menu-button-config-confirm" @click="confirmButtonConfig">
-          确定
-        </el-button>
       </template>
     </el-dialog>
   </div>
@@ -857,36 +631,42 @@ async function handleBatchDelete(): Promise<void> {
   line-height: 1;
 }
 
-.icon-editor {
+.menu-icon-form-item :deep(.el-form-item__label) {
+  white-space: nowrap;
+}
+
+.menu-icon-editor {
   display: flex;
   flex-direction: column;
   gap: 8px;
   width: 100%;
 }
 
-.icon-upload-row {
+.menu-icon-upload-row {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: nowrap;
 }
 
-.icon-upload-hint {
+.menu-icon-upload-hint {
   font-size: 12px;
   color: var(--lc-text-3);
+  white-space: nowrap;
 }
 
-.icon-preview-row {
+.menu-icon-preview-row {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.icon-preview-label {
+.menu-icon-preview-label {
   font-size: 12px;
   color: var(--lc-text-3);
 }
 
-.icon-preview-box {
+.menu-icon-preview-box {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -900,7 +680,7 @@ async function handleBatchDelete(): Promise<void> {
   line-height: 1;
 }
 
-.icon-preview-empty {
+.menu-icon-preview-empty {
   font-size: 12px;
   color: var(--lc-text-faint);
 }
@@ -922,104 +702,5 @@ async function handleBatchDelete(): Promise<void> {
 .menu-origin-custom {
   font-size: 12px;
   color: var(--lc-success);
-}
-
-.button-config-trigger {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.button-config-summary {
-  font-size: 12px;
-  color: var(--lc-text-3);
-}
-
-.button-config-dialog {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.button-config-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.button-config-search {
-  width: 240px;
-}
-
-.button-config-selected {
-  font-size: 12px;
-  color: var(--lc-text-3);
-}
-
-.button-config-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 360px;
-  min-height: 120px;
-  overflow-y: auto;
-  padding: 4px;
-  border: 1px solid var(--lc-border);
-  border-radius: var(--lc-radius);
-  background: var(--lc-surface-sunken);
-}
-
-.button-config-option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
-  border-radius: var(--lc-radius-sm);
-}
-
-.button-config-option:hover {
-  background: var(--lc-surface-raised);
-}
-
-.button-config-option-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  font-size: 16px;
-  color: var(--lc-text-2);
-}
-
-.button-config-option-name {
-  min-width: 72px;
-  font-size: 13px;
-  color: var(--lc-text);
-}
-
-.button-config-option-meta {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--lc-text-3);
-}
-
-.permission-code {
-  font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 12px;
-  color: var(--lc-text);
-  background: var(--lc-surface-raised);
-  border: 1px solid var(--lc-border);
-  padding: 1px 6px;
-  border-radius: var(--lc-radius-sm);
-}
-
-.button-config-empty {
-  padding: 24px 0;
-  text-align: center;
-  font-size: 12px;
-  color: var(--lc-text-faint);
 }
 </style>

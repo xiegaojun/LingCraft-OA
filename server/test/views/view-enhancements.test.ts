@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, executeSql, queryRows } from '../helpers/database.ts';
+import { insertLegacyButton, insertLegacyButtonConfig } from '../helpers/legacy_buttons.ts';
 
 interface RecordPageBody {
   list: Array<Record<string, unknown> & { id: number }>;
@@ -1108,15 +1109,44 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
     }
 
     async function createCustomButton(payload: Record<string, unknown>): Promise<ButtonDefBody> {
-      const res = await withAuth(app.httpRequest().post('/api/buttons')).send({
+      const input = {
         type: 'custom',
         category: 'view',
         visible: true,
         sort: 0,
         ...payload,
+      } as {
+        name: string;
+        code: string;
+        icon?: string;
+        category?: 'form' | 'view' | 'flow' | 'menu';
+        position?: 'toolbar' | 'row' | 'formFooter' | 'formInline' | 'flowAction';
+        visible?: boolean;
+        type?: string;
+        script?: string | null;
+        sort?: number;
+      };
+      const id = await insertLegacyButton({
+        menuId: null,
+        name: input.name,
+        code: input.code,
+        icon: input.icon ?? '',
+        category: input.category ?? 'view',
+        position: input.position ?? 'toolbar',
+        visible: input.visible !== false,
+        type: input.type === 'standard' ? 'standard' : 'custom',
+        script: input.script ?? null,
+        sort: input.sort ?? 0,
       });
-      expect(res.status, JSON.stringify(res.body)).toBe(200);
-      return res.body.data as ButtonDefBody;
+      return {
+        id,
+        name: input.name,
+        code: input.code,
+        icon: input.icon ?? '',
+        position: input.position ?? 'toolbar',
+        type: input.type ?? 'custom',
+        script: input.script ?? null,
+      };
     }
 
     async function createMenu(payload: Record<string, unknown>) {
@@ -1340,14 +1370,26 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
       });
       expect(menuRes.status, JSON.stringify(menuRes.body)).toBe(200);
       const menuId = (menuRes.body.data as { id: number }).id;
-      // 菜单按钮配置（旧兼容）：自定义按钮 + 隐藏按钮
-      const menuUpdate = await withAuth(app.httpRequest().put(`/api/menus/${menuId}`)).send({
-        buttonConfigs: [
-          { buttonId: menuOnly.id, label: '菜单按钮', icon: 'Star', position: 'toolbar', visible: true, sort: 60 },
-          { buttonId: menuHidden.id, label: '隐藏按钮', position: 'toolbar', visible: false, sort: 70 },
-        ],
+      // 旧菜单按钮配置（历史数据只读兼容）：自定义按钮 + 隐藏按钮
+      await insertLegacyButtonConfig({
+        ownerType: 'menu',
+        ownerId: menuId,
+        buttonId: menuOnly.id,
+        label: '菜单按钮',
+        icon: 'Star',
+        position: 'toolbar',
+        visible: true,
+        sort: 60,
       });
-      expect(menuUpdate.status, JSON.stringify(menuUpdate.body)).toBe(200);
+      await insertLegacyButtonConfig({
+        ownerType: 'menu',
+        ownerId: menuId,
+        buttonId: menuHidden.id,
+        label: '隐藏按钮',
+        position: 'toolbar',
+        visible: false,
+        sort: 70,
+      });
 
       const buttons = await runtimeButtons(view.id, menuId);
       expect(buttons.map((button) => [button.label, button.type, button.action, button.position, button.code])).toEqual(
@@ -1379,10 +1421,18 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
         sort: 91,
         contentType: 'view',
         target: legacyView.id,
-        buttonConfigs: [{ buttonId: batchRun.id, label: '菜单批量', position: 'toolbar', visible: true, sort: 10 }],
       });
       expect(menuBRes.status, JSON.stringify(menuBRes.body)).toBe(200);
       const menuBId = (menuBRes.body.data as { id: number }).id;
+      await insertLegacyButtonConfig({
+        ownerType: 'menu',
+        ownerId: menuBId,
+        buttonId: batchRun.id,
+        label: '菜单批量',
+        position: 'toolbar',
+        visible: true,
+        sort: 10,
+      });
       const legacyButtons = await runtimeButtons(legacyView.id, menuBId);
       expect(legacyButtons.map((button) => button.action ?? button.code)).toEqual([
         'add',
@@ -1430,19 +1480,34 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
         sort: 92,
         contentType: 'view',
         target: view.id,
-        buttonConfigs: [
-          { buttonId: addDef.id, label: '新增', visible: true, sort: 10 },
-          { buttonId: editDef.id, label: '编辑', visible: true, sort: 20 },
-          { buttonId: batchRun.id, label: '批量执行', visible: true, sort: 30 },
-        ],
       });
       expect(menuRes.status, JSON.stringify(menuRes.body)).toBe(200);
       const menuId = (menuRes.body.data as { id: number }).id;
-      const configsRes = await withAuth(app.httpRequest().get(`/api/menus/${menuId}/button-configs`));
-      expect(configsRes.status).toBe(200);
-      const configs = (configsRes.body.data as { configs: Array<{ id: number; buttonCode: string }> }).configs;
-      const addConfigId = configs.find((config) => config.buttonCode === 'action:add')!.id;
-      const batchConfigId = configs.find((config) => config.buttonCode === 'view:batchRun')!.id;
+      // 旧菜单按钮配置（历史数据只读兼容）：新增/编辑/批量执行
+      const addConfigId = await insertLegacyButtonConfig({
+        ownerType: 'menu',
+        ownerId: menuId,
+        buttonId: addDef.id,
+        label: '新增',
+        visible: true,
+        sort: 10,
+      });
+      await insertLegacyButtonConfig({
+        ownerType: 'menu',
+        ownerId: menuId,
+        buttonId: editDef.id,
+        label: '编辑',
+        visible: true,
+        sort: 20,
+      });
+      const batchConfigId = await insertLegacyButtonConfig({
+        ownerType: 'menu',
+        ownerId: menuId,
+        buttonId: batchRun.id,
+        label: '批量执行',
+        visible: true,
+        sort: 30,
+      });
 
       // 角色：拥有菜单权限 + 仅授予「新增」与「批量处理」两个按钮配置
       const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({

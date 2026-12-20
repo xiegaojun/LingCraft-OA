@@ -270,7 +270,7 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     expect(approverTodo.list.some((item) => item.recordTitle === '补全标题')).toBe(true);
   });
 
-  test('非管理员仅凭视图菜单保存的草稿：工作台打开可继续保存草稿并提交审批（菜单上下文由后端解析）', async ({
+  test('非管理员仅凭表单菜单保存的草稿：工作台打开可继续保存草稿并提交审批（菜单上下文由后端解析）', async ({
     page,
     request,
   }) => {
@@ -296,64 +296,46 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
         { name: 'note', label: '备注', type: 'input' },
       ],
     });
-    // 视图 + 视图菜单（按钮配置：新增/编辑/提交）；申请人只被授予视图菜单（没有该表单的表单菜单）
-    const view = (await apiPost(request, token, '/api/views', {
-      name: '视图草稿视图',
-      formId: fixture.formId,
-    })) as { id: number };
-    const catalog = (await apiGet(request, token, '/api/buttons/catalog')) as {
-      buttons: Array<{ id: number; code: string }>;
-    };
-    const builtinId = (code: string): number => catalog.buttons.find((button) => button.code === code)!.id;
-    const viewMenu = (await apiPost(request, token, '/api/menus', {
+    // 表单菜单 + v1 兼容默认提交按钮（menu:<menuId>:submit）；申请人只被授予该表单菜单（没有视图菜单）
+    const formMenu = (await apiPost(request, token, '/api/menus', {
       name: '视图草稿菜单',
       icon: '📋',
       sort: 245,
-      contentType: 'view',
-      target: view.id,
-      buttonConfigs: [
-        { buttonId: builtinId('action:add'), visible: true, sort: 1 },
-        { buttonId: builtinId('action:edit'), visible: true, sort: 2 },
-        { buttonId: builtinId('action:submit'), visible: true, sort: 3 },
-      ],
+      contentType: 'form',
+      target: fixture.formId,
     })) as { id: number };
-    const menuConfigs = (await apiGet(request, token, `/api/menus/${viewMenu.id}/button-configs`)) as {
-      configs: Array<{ id: number; buttonId: number }>;
+    const menuButtons = (await apiGet(request, token, `/api/buttons?menuId=${formMenu.id}&pageSize=100`)) as {
+      list: Array<{ id: number; code: string }>;
     };
-    const configIdOf = (code: string): number =>
-      menuConfigs.configs.find((config) => config.buttonId === builtinId(code))!.id;
+    const submitButton = menuButtons.list.find((button) => button.code === `menu:${formMenu.id}:submit`)!;
+    expect(submitButton).toBeTruthy();
     const applicant = await createUserWithPermissions(request, token, {
       username: 'wb_view_applicant',
       name: '视图草稿申请人',
       password: 'wb_view_applicant-pass',
       roleName: 'wb-view-applicant-role',
-      menuIds: [viewMenu.id, flowCenterMenuId],
-      buttonConfigIds: [configIdOf('action:add'), configIdOf('action:edit'), configIdOf('action:submit')],
+      menuIds: [formMenu.id, flowCenterMenuId],
+      buttonIds: [submitButton.id],
     });
     const applicantToken = await loginToken(request, applicant.username, applicant.password);
 
-    // ---------- 1. 申请人：经视图菜单「新增」打开表单子标签保存草稿（X-Menu-Id 为视图菜单 id） ----------
+    // ---------- 1. 申请人：经表单菜单保存草稿（X-Menu-Id 为表单菜单 id） ----------
     await loginAs(page, applicant.username, applicant.password);
-    await page.locator(`[data-testid="desktop-icon-menu-${viewMenu.id}"]`).dblclick();
-    const viewWin = windowFor(page, `menu-${viewMenu.id}`);
-    await expect(viewWin.getByTestId('view-runtime-view')).toBeVisible();
-    await viewWin.getByTestId('view-add-btn').click();
-    await expect(viewWin.getByTestId('window-tab')).toHaveCount(1);
-    await expect(viewWin.getByTestId('form-runtime-view')).toBeVisible();
-    await viewWin.getByTestId('runtime-field-note').fill('视图草稿备注');
-    await viewWin.getByTestId('runtime-save-draft').click();
-    // 保存成功后子标签自动关闭并刷新视图列表
-    await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
-    await expect(viewWin.getByTestId('view-runtime-table')).toContainText('视图草稿备注');
+    await page.locator(`[data-testid="desktop-icon-menu-${formMenu.id}"]`).dblclick();
+    const formWin = windowFor(page, `menu-${formMenu.id}`);
+    await expect(formWin.getByTestId('form-runtime-view')).toBeVisible();
+    await formWin.getByTestId('runtime-field-note').fill('视图草稿备注');
+    await formWin.getByTestId('runtime-save-draft').click();
+    await expect(formWin.getByTestId('runtime-save-success')).toContainText('草稿已保存');
     const applicantDraftPage = await draftPageOf(request, applicantToken);
     expect(applicantDraftPage.list).toHaveLength(1);
     const recordId = applicantDraftPage.list[0].recordId;
     const savedDraft = (await apiGet(request, token, `/api/forms/${fixture.formId}/records/${recordId}`)) as RecordBody;
     expect(savedDraft).toMatchObject({ flowStatus: 'none', title: null, note: '视图草稿备注' });
-    await viewWin.getByTestId('window-close').click();
+    await formWin.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);
 
-    // ---------- 2. 工作台草稿页签：打开编辑并继续保存草稿（靠后端解析的视图菜单上下文，不再 403） ----------
+    // ---------- 2. 工作台草稿页签：打开编辑并继续保存草稿（靠后端解析的表单菜单上下文，不再 403） ----------
     const win = await openWorkbench(page);
     await win.getByTestId('flow-tab-drafts').click();
     await expect(win.getByTestId('flow-tab-drafts')).toContainText('草稿（1）');
@@ -378,7 +360,7 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     )) as RecordBody;
     expect(updatedDraft).toMatchObject({ flowStatus: 'none', title: '视图草稿标题', note: '视图草稿备注' });
 
-    // ---------- 3. 再打开并提交审批：视图菜单具备 submit 按钮权限 → 提交成功并进入「我发起的」 ----------
+    // ---------- 3. 再打开并提交审批：表单菜单具备 submit 按钮权限 → 提交成功并进入「我发起的」 ----------
     await draftsTable.getByTestId('flow-draft-edit-btn').click();
     await expect(win.getByTestId('form-runtime-view')).toBeVisible();
     await expect(win.getByTestId('runtime-field-title')).toHaveValue('视图草稿标题');

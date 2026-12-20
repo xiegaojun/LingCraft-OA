@@ -254,7 +254,7 @@ describe('菜单图标三来源：字段校验、存读与图片上传约束（S
   test('内置菜单默认图标类型为 text', async () => {
     const menus = await listMenus();
     const builtins = menus.filter((menu) => menu.isBuiltin);
-    expect(builtins).toHaveLength(13);
+    expect(builtins).toHaveLength(12);
     for (const builtin of builtins) {
       expect(builtin.iconType).toBe('text');
     }

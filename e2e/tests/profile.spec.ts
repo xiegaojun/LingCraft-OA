@@ -31,6 +31,14 @@ test.describe('个人中心（Seam B 冒烟）', () => {
     };
     const profileMenu = menus.list.find((menu) => menu.code === 'profile');
     expect(profileMenu).toBeTruthy();
+    // 个人中心固定按钮（保存资料/修改密码）：按角色权限树读取按钮配置 id 并授予
+    const grantOptions = (await apiGet(request, token, '/api/roles/grant-options')) as {
+      tree: Array<{ code: string | null; children: Array<{ configId: number }> }>;
+    };
+    const profileButtonConfigIds = (grantOptions.tree.find((node) => node.code === 'profile')?.children ?? []).map(
+      (child) => child.configId,
+    );
+    expect(profileButtonConfigIds.length).toBe(2);
 
     const deptTree = (await apiGet(request, token, '/api/depts/tree')) as Array<{ id: number; name: string }>;
     const rootDept = deptTree[0];
@@ -43,6 +51,7 @@ test.describe('个人中心（Seam B 冒烟）', () => {
     const role = (await apiPost(request, token, '/api/roles', {
       name: '个人中心体验角色',
       menuIds: [profileMenu!.id],
+      buttonConfigIds: profileButtonConfigIds,
     })) as { id: number };
     const roleId = role.id;
 

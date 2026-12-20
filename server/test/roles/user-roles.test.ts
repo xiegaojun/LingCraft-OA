@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { MockApplication } from '@eggjs/mock';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, resetRbacFixtures } from '../helpers/database.ts';
+import { insertLegacyButton } from '../helpers/legacy_buttons.ts';
 
 interface MenuItemBody {
   id: number;
@@ -9,13 +10,6 @@ interface MenuItemBody {
   code: string | null;
   sort: number;
   isBuiltin: boolean;
-}
-
-interface ButtonItemBody {
-  id: number;
-  menuId: number;
-  name: string;
-  code: string;
 }
 
 interface RoleItemBody {
@@ -50,7 +44,6 @@ const ALL_BUILTIN_CODES = [
   'user-manage',
   'org-manage',
   'role-manage',
-  'button-manage',
   'profile',
   'form-design',
   'view-design',
@@ -101,10 +94,16 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
     return res.body.data as MenuItemBody;
   }
 
-  async function createButton(menuId: number, name: string, code: string): Promise<ButtonItemBody> {
-    const res = await withAuth(app.httpRequest().post('/api/buttons')).send({ menuId, name, code });
-    expect(res.status).toBe(200);
-    return res.body.data as ButtonItemBody;
+  async function createButton(menuId: number, name: string, code: string): Promise<{ id: number }> {
+    const id = await insertLegacyButton({
+      menuId,
+      name,
+      code,
+      type: 'custom',
+      category: 'menu',
+      position: 'toolbar',
+    });
+    return { id };
   }
 
   async function createRole(payload: Record<string, unknown>): Promise<RoleItemBody> {
@@ -143,12 +142,12 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
 
     const catalogRole = await createRole({
       name: '目录管理员',
-      menuIds: [menuIdByCode['user-manage'], menuIdByCode['button-manage']],
+      menuIds: [menuIdByCode['user-manage'], menuIdByCode['file-manage']],
       buttonIds: [exportBtn.id, approveBtn.id],
     });
     const orgRole = await createRole({
       name: '组织管理员',
-      menuIds: [menuIdByCode['org-manage'], menuIdByCode['button-manage']],
+      menuIds: [menuIdByCode['org-manage'], menuIdByCode['file-manage']],
       buttonIds: [printBtn.id],
     });
 
@@ -169,24 +168,24 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
     // 登录响应与 /api/auth/me 均返回权限并集
     const login = await loginAs(app, 'bob', 'bob-pass-123');
     const loginPermissions = login.body.data.user as unknown as MeBody;
-    const expectedMenuIds = [menuIdByCode['user-manage'], menuIdByCode['org-manage'], menuIdByCode['button-manage']];
+    const expectedMenuIds = [menuIdByCode['user-manage'], menuIdByCode['org-manage'], menuIdByCode['file-manage']];
     const me = await fetchMe(login.token);
     expect(me).toMatchObject({
       username: 'bob',
       isSuperAdmin: false,
       menuIds: expectedMenuIds,
-      menuCodes: ['user-manage', 'org-manage', 'button-manage'],
+      menuCodes: ['user-manage', 'org-manage', 'file-manage'],
       buttonCodes: ['order:export', 'order:print', 'order:approve'],
     });
     expect(loginPermissions).toMatchObject({
       menuIds: expectedMenuIds,
-      menuCodes: ['user-manage', 'org-manage', 'button-manage'],
+      menuCodes: ['user-manage', 'org-manage', 'file-manage'],
       buttonCodes: ['order:export', 'order:print', 'order:approve'],
     });
 
     // 桌面可见菜单只包含有菜单权限的菜单，保持菜单排序值顺序
     const mine = await fetchMine(login.token);
-    expect(mine.map((menu) => menu.code)).toEqual(['user-manage', 'org-manage', 'button-manage']);
+    expect(mine.map((menu) => menu.code)).toEqual(['user-manage', 'org-manage', 'file-manage']);
     expect(mine.map((menu) => menu.id)).toEqual(expectedMenuIds);
 
     // 角色被用户引用时不可删除并给出明确提示
@@ -205,11 +204,11 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
 
     const meAfterUpdate = await fetchMe(login.token);
     expect(meAfterUpdate).toMatchObject({
-      menuIds: [menuIdByCode['org-manage'], menuIdByCode['button-manage']],
-      menuCodes: ['org-manage', 'button-manage'],
+      menuIds: [menuIdByCode['org-manage'], menuIdByCode['file-manage']],
+      menuCodes: ['org-manage', 'file-manage'],
       buttonCodes: ['order:print'],
     });
-    expect((await fetchMine(login.token)).map((menu) => menu.code)).toEqual(['org-manage', 'button-manage']);
+    expect((await fetchMine(login.token)).map((menu) => menu.code)).toEqual(['org-manage', 'file-manage']);
 
     // 取消全部角色后不可删除的角色可被删除，该用户不再可见任何菜单且无按钮权限码
     const clearedRes = await updateUser(created.id, { roleIds: [] });
@@ -356,6 +355,6 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
 
     // 即使创建了没有任何角色的普通用户，admin 也不受影响
     await createUser({ username: 'frank', name: '弗兰克', password: 'frank-pass-1' });
-    expect((await fetchMine(adminToken)).length).toBe(14);
+    expect((await fetchMine(adminToken)).length).toBe(13);
   });
 });

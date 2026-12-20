@@ -3,13 +3,19 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { createDept, deleteDept, fetchDeptOptions, fetchDeptTree, moveDept, updateDept } from '@/api/depts';
 import { ApiError } from '@/api/http';
+import { useAuthStore } from '@/stores/auth';
 import UserPickerDialog from '@/components/pickers/UserPickerDialog.vue';
 import type { DeptTreeNode, DeptUserOption, MenuItem } from '@/types/api';
 
-/** 组织架构页面：在「组织架构」内置菜单的窗口中渲染，维护多级部门树（多负责人、拖拽调整上级/排序） */
-defineProps<{
+/** 组织架构页面：在「组织架构」内置菜单的窗口中渲染，维护多级部门树（多负责人、拖拽调整上级/排序）；操作按钮按固定按钮权限显隐 */
+const props = defineProps<{
   menu: MenuItem;
 }>();
+
+const auth = useAuthStore();
+const canAdd = computed(() => auth.hasMenuButton(props.menu.id, 'add'));
+const canEdit = computed(() => auth.hasMenuButton(props.menu.id, 'edit'));
+const canDelete = computed(() => auth.hasMenuButton(props.menu.id, 'delete'));
 
 interface FlatDept {
   node: DeptTreeNode;
@@ -287,7 +293,9 @@ async function handleNodeDrop(draggingNode: TreeNodeLike, dropNode: TreeNodeLike
     <header class="manage-toolbar">
       <span class="manage-summary" data-testid="org-summary">共 {{ flatDepts.length }} 个部门</span>
       <span class="org-drag-tip">拖拽到部门上调整上级（排末尾），拖到间隙调整同级排序</span>
-      <el-button type="primary" size="small" data-testid="org-create-btn" @click="openCreate(0)">新增部门</el-button>
+      <el-button v-if="canAdd" type="primary" size="small" data-testid="org-create-btn" @click="openCreate(0)">
+        新增部门
+      </el-button>
     </header>
 
     <div v-if="loadError" class="manage-error" data-testid="org-load-error">
@@ -317,13 +325,34 @@ async function handleNodeDrop(draggingNode: TreeNodeLike, dropNode: TreeNodeLike
             </span>
             <span class="dept-node-meta dept-node-users">用户：{{ data.userCount }}</span>
             <span class="dept-node-actions">
-              <el-button size="small" link type="primary" data-testid="org-node-add" @click.stop="openCreate(data.id)">
+              <el-button
+                v-if="canAdd"
+                size="small"
+                link
+                type="primary"
+                data-testid="org-node-add"
+                @click.stop="openCreate(data.id)"
+              >
                 新增子部门
               </el-button>
-              <el-button size="small" link type="primary" data-testid="org-node-edit" @click.stop="openEdit(data)">
+              <el-button
+                v-if="canEdit"
+                size="small"
+                link
+                type="primary"
+                data-testid="org-node-edit"
+                @click.stop="openEdit(data)"
+              >
                 编辑
               </el-button>
-              <el-button size="small" link type="danger" data-testid="org-node-delete" @click.stop="handleDelete(data)">
+              <el-button
+                v-if="canDelete"
+                size="small"
+                link
+                type="danger"
+                data-testid="org-node-delete"
+                @click.stop="handleDelete(data)"
+              >
                 删除
               </el-button>
             </span>

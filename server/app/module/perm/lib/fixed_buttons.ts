@@ -52,7 +52,7 @@ export interface BuiltinAppFixedButtonCatalog {
 /**
  * 内置应用固定按钮目录（ADR-0011 / Issue #47）：
  * - 应用管理、用户管理、组织架构、角色管理、表单/视图/流程/看板设计、文件管理、回收站、个人中心各有固定按钮；
- * - 设置与工作台无按钮（工作台按钮由流程连线决定）；旧「按钮管理」应用本票保留且无固定按钮；
+ * - 设置与工作台无按钮（工作台按钮由流程连线决定）；
  * - 回收站菜单由 #55 创建，目录先登记（菜单缺失时同步跳过）。
  */
 export const BUILTIN_APP_BUTTONS: readonly BuiltinAppFixedButtonCatalog[] = [
@@ -198,7 +198,7 @@ export const BUILTIN_APP_ONLY_BUTTON_DEFS: readonly BuiltinAppButtonDef[] = (() 
   return defs;
 })();
 
-/** 内置应用固定按钮目录（按菜单 code 查找）；非固定按钮应用（设置/工作台/按钮管理/业务菜单）返回 null */
+/** 内置应用固定按钮目录（按菜单 code 查找）；非固定按钮应用（设置/工作台/业务菜单）返回 null */
 export function getBuiltinAppFixedButtons(
   menuCode: string | null | undefined,
 ): readonly BuiltinAppFixedButton[] | null {

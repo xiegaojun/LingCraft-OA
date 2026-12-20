@@ -31,3 +31,8 @@ export function buttonPositionLabel(value: ButtonPosition): string {
 export function buttonTypeLabel(value: ButtonType): string {
   return BUTTON_TYPE_OPTIONS.find((option) => option.value === value)?.label ?? value;
 }
+
+/** 按钮在某菜单上下文中的有效权限码 `menu:<menuId>:<动作键>`（与服务端 menuButtonCode 一致；权限码拼装统一入口） */
+export function menuButtonCode(menuId: number, action: string): string {
+  return `menu:${menuId}:${action}`;
+}

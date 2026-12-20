@@ -251,7 +251,7 @@ describe('出线按钮化：多出线人工分支、按钮配置与审批历史�
     expect(withInvalidVisible.status).toBe(400);
 
     // 清理自定义按钮，避免影响其它用例
-    await fx.del(`/api/buttons/${archiveButton.id}`);
+    await fx.removeLegacyButton(archiveButton.id);
   });
 
   test('多条出线人工分支：待办详情显示按钮组，点击按钮沿对应出线流转并记录审批历史按钮', async () => {
@@ -341,7 +341,7 @@ describe('出线按钮化：多出线人工分支、按钮配置与审批历史�
       buttonLabel: '同意',
     });
 
-    await fx.del(`/api/buttons/${s.archiveButton.id}`);
+    await fx.removeLegacyButton(s.archiveButton.id);
   });
 
   test('点击另一出线按钮直接归档到结束：实例通过并记录自定义按钮标识与名称', async () => {
@@ -359,7 +359,7 @@ describe('出线按钮化：多出线人工分支、按钮配置与审批历史�
       buttonLabel: '直接归档',
     });
     expect((await fx.getRecord(s.form.id, s.record.id, s.applicant.token)).flowStatus).toBe('approved');
-    await fx.del(`/api/buttons/${s.archiveButton.id}`);
+    await fx.removeLegacyButton(s.archiveButton.id);
   });
 
   test('单出线旧流程兼容：默认显示「同意」按钮、不带 edgeId 可同意；单出线可改名/图标并记录历史', async () => {
@@ -652,7 +652,7 @@ describe('退回按钮化：多条退回线各自绑定按钮、默认驳回与�
       buttonLabel: '驳回发起人',
     });
     expect(finalDetail.rejectButtons).toEqual([]);
-    await fx.del(`/api/buttons/${s.backButton.id}`);
+    await fx.removeLegacyButton(s.backButton.id);
   });
 
   test('旧流程兼容：无按钮配置的退回线默认显示「驳回」按钮，按 targetNodeId 或 edgeId 驳回仍可用', async () => {
@@ -694,7 +694,7 @@ describe('退回按钮化：多条退回线各自绑定按钮、默认驳回与�
       buttonCode: 'action:reject',
       buttonLabel: '驳回',
     });
-    await fx.del(`/api/buttons/${s.backButton.id}`);
+    await fx.removeLegacyButton(s.backButton.id);
   });
 
   test('无退回线节点：默认「驳回」按钮退回上一审批节点，省略按钮的驳回行为不回归', async () => {

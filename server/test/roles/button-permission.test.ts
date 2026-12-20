@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { MockApplication } from '@eggjs/mock';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, executeSql, queryRows } from '../helpers/database.ts';
+import { insertLegacyButton, insertLegacyButtonConfig } from '../helpers/legacy_buttons.ts';
 import { singleApprovalDefinition } from '../flows/fixtures.ts';
 
 interface MenuItemBody {
@@ -168,23 +169,64 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
     return res.body.data as MenuItemBody;
   }
 
+  /** 旧按钮配置（sys_menu_button ownerType=menu）持久化数据（v3 已移除菜单按钮配置接口） */
   async function listMenuConfigs(menuId: number): Promise<MenuButtonConfigBody[]> {
-    const res = await withAuth(app.httpRequest().get(`/api/menus/${menuId}/button-configs`));
-    expect(res.status).toBe(200);
-    return (res.body.data as { configs: MenuButtonConfigBody[] }).configs;
+    return queryRows<MenuButtonConfigBody>(
+      `SELECT c.id AS id, c.button_id AS buttonId, b.code AS buttonCode, COALESCE(c.label, b.name) AS label,
+              c.owner_type AS ownerType
+       FROM sys_menu_button c JOIN sys_button b ON b.id = c.button_id
+       WHERE c.owner_type = 'menu' AND c.owner_id = ? ORDER BY c.sort, c.id`,
+      [menuId],
+    );
+  }
+
+  /** 夹具：为菜单写入旧按钮配置（覆盖标准按钮动作定义），返回配置 id */
+  async function seedMenuConfig(menuId: number, actionCode: string, label: string, sort: number): Promise<number> {
+    const def = builtinsByCode.get(actionCode);
+    if (!def) throw new Error(`missing standard button ${actionCode}`);
+    return insertLegacyButtonConfig({ ownerType: 'menu', ownerId: menuId, buttonId: def.id, label, sort });
   }
 
   async function createCustomButton(payload: Record<string, unknown>): Promise<ButtonItemBody> {
-    const res = await withAuth(app.httpRequest().post('/api/buttons')).send({
+    const input = {
       type: 'custom',
       category: 'view',
       position: 'toolbar',
       icon: 'Printer',
       visible: true,
       ...payload,
+    } as {
+      name: string;
+      code: string;
+      menuId?: number | null;
+      type?: string;
+      category?: 'form' | 'view' | 'flow' | 'menu';
+      position?: 'toolbar' | 'row' | 'formFooter' | 'formInline' | 'flowAction';
+      icon?: string;
+      visible?: boolean;
+      script?: string | null;
+      sort?: number;
+    };
+    const id = await insertLegacyButton({
+      menuId: input.menuId ?? null,
+      name: input.name,
+      code: input.code,
+      type: input.type === 'standard' ? 'standard' : 'custom',
+      category: input.category ?? 'view',
+      position: input.position ?? 'toolbar',
+      icon: input.icon ?? '',
+      visible: input.visible !== false,
+      script: input.script ?? null,
+      sort: input.sort ?? 0,
     });
-    expect(res.status).toBe(200);
-    return res.body.data as ButtonItemBody;
+    return {
+      id,
+      menuId: input.menuId ?? null,
+      name: input.name,
+      code: input.code,
+      type: input.type ?? 'custom',
+      builtin: false,
+    };
   }
 
   async function createRole(payload: Record<string, unknown>) {
@@ -219,11 +261,14 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
       contentType: 'view',
       target: view.id,
     });
-    const configs = await listMenuConfigs(viewMenu.id);
-    const addConfig = configs.find((config) => config.buttonCode === 'action:add')!;
-    const editConfig = configs.find((config) => config.buttonCode === 'action:edit')!;
     const addDefId = builtinsByCode.get('action:add')!.id;
     const editDefId = builtinsByCode.get('action:edit')!.id;
+    // 旧菜单按钮配置（历史数据只读兼容）：新增/编辑
+    const addConfigId = await seedMenuConfig(viewMenu.id, 'action:add', '新增', 10);
+    const editConfigId = await seedMenuConfig(viewMenu.id, 'action:edit', '编辑', 20);
+    const configs = await listMenuConfigs(viewMenu.id);
+    const addConfig = configs.find((config) => config.id === addConfigId)!;
+    const editConfig = configs.find((config) => config.id === editConfigId)!;
 
     const createdRes = await createRole({
       name: '视图新增员',
@@ -299,16 +344,22 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
       target: view.id,
     });
     const custom = await createCustomButton({ name: '打印', code: 'order:print' });
-    // 两个菜单都引用同一个自定义按钮定义（各自菜单按钮配置）
-    await withAuth(app.httpRequest().put(`/api/menus/${menuA.id}`)).send({
-      buttonConfigs: [
-        { buttonId: builtinsByCode.get('action:add')!.id, label: '新增单据' },
-        { buttonId: custom.id, label: '打印单据' },
-      ],
+    // 两个菜单都引用同一个自定义按钮定义（各自旧菜单按钮配置）
+    await insertLegacyButtonConfig({
+      ownerType: 'menu',
+      ownerId: menuA.id,
+      buttonId: builtinsByCode.get('action:add')!.id,
+      label: '新增单据',
+      sort: 10,
     });
-    await withAuth(app.httpRequest().put(`/api/menus/${menuB.id}`)).send({
-      buttonConfigs: [{ buttonId: custom.id }],
+    await insertLegacyButtonConfig({
+      ownerType: 'menu',
+      ownerId: menuA.id,
+      buttonId: custom.id,
+      label: '打印单据',
+      sort: 20,
     });
+    await insertLegacyButtonConfig({ ownerType: 'menu', ownerId: menuB.id, buttonId: custom.id, sort: 10 });
     const configsA = await listMenuConfigs(menuA.id);
     const configsB = await listMenuConfigs(menuB.id);
     const addConfigA = configsA.find((config) => config.buttonCode === 'action:add')!;
@@ -378,11 +429,19 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
       target: form.id,
     });
     const custom = await createCustomButton({ name: '打印', code: 'order:print' });
-    await withAuth(app.httpRequest().put(`/api/menus/${menuA.id}`)).send({
-      buttonConfigs: [
-        { buttonId: builtinsByCode.get('action:add')!.id, label: '新增单据' },
-        { buttonId: custom.id, label: '打印单据' },
-      ],
+    await insertLegacyButtonConfig({
+      ownerType: 'menu',
+      ownerId: menuA.id,
+      buttonId: builtinsByCode.get('action:add')!.id,
+      label: '新增单据',
+      sort: 10,
+    });
+    await insertLegacyButtonConfig({
+      ownerType: 'menu',
+      ownerId: menuA.id,
+      buttonId: custom.id,
+      label: '打印单据',
+      sort: 20,
     });
     // 目标视图定义上配置的按钮：聚合到所有指向该视图的菜单
     await executeSql(
@@ -493,10 +552,13 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
       contentType: 'view',
       target: view.id,
     });
-    const viewConfigs = await listMenuConfigs(viewMenu.id);
-    const addConfig = viewConfigs.find((config) => config.buttonCode === 'action:add')!;
-    const editConfig = viewConfigs.find((config) => config.buttonCode === 'action:edit')!;
-    const deleteConfig = viewConfigs.find((config) => config.buttonCode === 'action:delete')!;
+    // 旧菜单按钮配置（历史数据只读兼容）：新增/编辑/删除
+    const addConfigId = await seedMenuConfig(viewMenu.id, 'action:add', '新增', 10);
+    const editConfigId = await seedMenuConfig(viewMenu.id, 'action:edit', '编辑', 20);
+    const deleteConfigId = await seedMenuConfig(viewMenu.id, 'action:delete', '删除', 30);
+    const addConfig = { id: addConfigId };
+    const editConfig = { id: editConfigId };
+    const deleteConfig = { id: deleteConfigId };
 
     const runRole = async (username: string, configIds: number[]): Promise<string> => {
       const roleRes = await createRole({
@@ -574,8 +636,8 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
       contentType: 'form',
       target: form.id,
     });
-    const formConfigs = await listMenuConfigs(formMenu.id);
-    const submitConfig = formConfigs.find((config) => config.buttonCode === 'action:submit')!;
+    const submitConfigId = await seedMenuConfig(formMenu.id, 'action:submit', '提交审批', 10);
+    const submitConfig = { id: submitConfigId };
     const applicantRole = await createRole({
       name: '申请人角色',
       menuIds: [formMenu.id],

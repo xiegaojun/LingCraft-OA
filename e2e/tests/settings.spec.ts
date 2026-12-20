@@ -103,7 +103,7 @@ test.describe('设置：主题、桌面偏好与待办浮窗（Seam B）', () =>
     await expect(page.getByTestId('desktop')).toHaveAttribute('data-sort-mode', 'name');
     await expect(win.getByTestId('settings-sort-by')).toHaveAttribute('data-value', 'name');
     await expect.poll(async () => (await fetchSettings(page)).desktopPrefs.sortBy).toBe('name');
-    await expect(page.getByTestId('desktop-icon-label').first()).toHaveText('按钮管理');
+    await expect(page.getByTestId('desktop-icon-label').first()).toHaveText('表单设计');
 
     await pickSelectOption(page, 'settings-view-mode', '列表');
     await expect(page.getByTestId('desktop-icons')).toHaveAttribute('data-view-mode', 'list');

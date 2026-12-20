@@ -25,10 +25,10 @@ const SELECT_MENUS = 'SELECT id, name, code, sort, is_builtin FROM sys_menu ORDE
  * 独立测试文件（独立进程）：同进程内不重复清库，仅模拟「关闭后再启动一次」。
  */
 describe('启动引导：重复启动不重复种子（Seam A）', () => {
-  test('空库第一次启动种子 admin 与 13 个内置菜单；第二次启动不重复种子且已有数据保持不变', async () => {
+  test('空库第一次启动种子 admin 与 12 个内置菜单；第二次启动不重复种子且已有数据保持不变', async () => {
     await resetTestDatabase();
 
-    // 第一次启动：空库 → 建表并种子 admin/123456 与 13 个内置菜单
+    // 第一次启动：空库 → 建表并种子 admin/123456 与 12 个内置菜单
     const firstApp = await bootTestApp();
     let adminAfterFirstBoot: AdminRow;
     let menusAfterFirstBoot: MenuRow[];
@@ -38,7 +38,7 @@ describe('启动引导：重复启动不重复种子（Seam A）', () => {
       adminAfterFirstBoot = admins[0];
 
       menusAfterFirstBoot = await queryRows<MenuRow>(SELECT_MENUS);
-      expect(menusAfterFirstBoot).toHaveLength(13);
+      expect(menusAfterFirstBoot).toHaveLength(12);
     } finally {
       await closeTestApp(firstApp);
     }
@@ -62,7 +62,7 @@ describe('启动引导：重复启动不重复种子（Seam A）', () => {
       const menusAfterSecondBoot = await queryRows<MenuRow>(
         'SELECT id, name, code, sort, is_builtin FROM sys_menu ORDER BY id ASC',
       );
-      expect(menusAfterSecondBoot).toHaveLength(13);
+      expect(menusAfterSecondBoot).toHaveLength(12);
       const expectedById = [...menusAfterFirstBoot].sort((a, b) => Number(a.id) - Number(b.id));
       expect(menusAfterSecondBoot.map((menu) => Number(menu.id))).toEqual(expectedById.map((menu) => Number(menu.id)));
       const renamed = menusAfterSecondBoot.find((menu) => menu.code === 'app-manage');

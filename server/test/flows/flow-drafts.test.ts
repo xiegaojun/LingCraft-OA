@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp, executeSql } from '../helpers/database.ts';
+import { closeTestApp, createTestApp, executeSql, queryRows } from '../helpers/database.ts';
+import { insertLegacyButtonConfig } from '../helpers/legacy_buttons.ts';
 import {
   flowFixtures,
   resetFlowFixtures,
@@ -440,22 +441,42 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
         sort,
         contentType: 'view',
         target: viewId,
-        buttonConfigs: [
-          { buttonId: builtinId('action:add'), visible: true, sort: 1 },
-          { buttonId: builtinId('action:edit'), visible: true, sort: 2 },
-          { buttonId: builtinId('action:submit'), visible: true, sort: 3 },
-        ],
       });
       expect(res.status, JSON.stringify(res.body)).toBe(200);
-      return (res.body.data as { id: number }).id;
+      const menuId = (res.body.data as { id: number }).id;
+      // 旧菜单按钮配置（历史数据只读兼容）：新增/编辑/提交
+      await insertLegacyButtonConfig({
+        ownerType: 'menu',
+        ownerId: menuId,
+        buttonId: builtinId('action:add'),
+        visible: true,
+        sort: 1,
+      });
+      await insertLegacyButtonConfig({
+        ownerType: 'menu',
+        ownerId: menuId,
+        buttonId: builtinId('action:edit'),
+        visible: true,
+        sort: 2,
+      });
+      await insertLegacyButtonConfig({
+        ownerType: 'menu',
+        ownerId: menuId,
+        buttonId: builtinId('action:submit'),
+        visible: true,
+        sort: 3,
+      });
+      return menuId;
     };
     // 视图菜单 B 排序更靠前但指向其它表单，解析时不应误选
     const viewMenuA = await createViewMenu('草稿视图菜单A', (viewA.body.data as { id: number }).id, 220);
     const viewMenuB = await createViewMenu('草稿视图菜单B', (viewB.body.data as { id: number }).id, 210);
     const configsOf = async (menuId: number): Promise<Array<{ id: number; buttonId: number }>> => {
-      const res = await fx.get(`/api/menus/${menuId}/button-configs`);
-      expect(res.status).toBe(200);
-      return (res.body.data as { configs: Array<{ id: number; buttonId: number }> }).configs;
+      return queryRows<{ id: number; buttonId: number }>(
+        `SELECT id, button_id AS buttonId FROM sys_menu_button
+         WHERE owner_type = 'menu' AND owner_id = ? ORDER BY sort, id`,
+        [menuId],
+      );
     };
     const configIdOf = (configs: Array<{ id: number; buttonId: number }>, code: string): number => {
       const config = configs.find((item) => item.buttonId === builtinId(code));

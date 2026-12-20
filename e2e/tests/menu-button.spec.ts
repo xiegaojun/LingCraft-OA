@@ -1,14 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import {
-  adminToken,
-  apiPost,
-  cleanupTestData,
-  loginAsAdmin,
-  openWindowByIcon,
-  pickSelectOption,
-  selectElementIcon,
-  submitFormDialog,
-} from '../helpers';
+import { adminToken, apiPost, cleanupTestData, loginAsAdmin, openWindowByIcon } from '../helpers';
 
 const WEB_PORT = process.env.E2E_WEB_PORT || '4273';
 const WEB_ORIGIN = `http://127.0.0.1:${WEB_PORT}`;
@@ -31,13 +22,13 @@ test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { buttons: true, menus: true });
 });
 
-test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
+test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
   test('应用管理：table 列出内置菜单并可搜索；内置菜单不可删除但可修改名称/图标', async ({ page }) => {
     await loginAsAdmin(page);
     const win = await openAppManageWindow(page);
 
     const rows = menuRows(win);
-    await expect(rows).toHaveCount(13);
+    await expect(rows).toHaveCount(12);
     await expect(rows.first()).toContainText('应用管理');
     await expect(rows.first()).toContainText('内置');
 
@@ -47,7 +38,9 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('用户管理');
     await win.getByTestId('menu-reset-btn').click();
-    await expect(rows).toHaveCount(13);
+    await expect(rows).toHaveCount(12);
+    // 按钮管理内置应用已移除：菜单列表不再出现按钮管理
+    await expect(rows.filter({ hasText: '按钮管理' })).toHaveCount(0);
 
     // 勾选列：内置菜单禁用勾选并提示；批量删除按钮在未勾选时禁用
     const builtinUserRow = rows.filter({ hasText: '用户管理' });
@@ -152,7 +145,7 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
 
     // 桌面出现新图标（默认按排序值：应用管理 10 → 外链测试 15 → 用户管理 20）
     const labels = page.getByTestId('desktop-icon-label');
-    await expect(labels).toHaveCount(14);
+    await expect(labels).toHaveCount(13);
     await expect(labels.nth(0)).toHaveText('应用管理');
     await expect(labels.nth(1)).toHaveText('外链测试');
     await expect(labels.nth(2)).toHaveText('用户管理');
@@ -208,9 +201,9 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
     const deleteWin = await openAppManageWindow(page);
     await menuRows(deleteWin).filter({ hasText: '外链测试' }).getByTestId('menu-delete-btn').click();
     await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
-    await expect(menuRows(deleteWin)).toHaveCount(13);
+    await expect(menuRows(deleteWin)).toHaveCount(12);
     await expect(menuRows(deleteWin).filter({ hasText: '外链测试' })).toHaveCount(0);
-    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(13);
+    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(12);
     await expect(page.locator('.desktop-icon').filter({ hasText: '外链测试' })).toHaveCount(0);
   });
 
@@ -234,7 +227,7 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
     await loginAsAdmin(page);
     const win = await openAppManageWindow(page);
     const rows = menuRows(win);
-    await expect(rows).toHaveCount(15);
+    await expect(rows).toHaveCount(14);
 
     const rowA = rows.filter({ hasText: '批量外链A' });
     const rowB = rows.filter({ hasText: '批量外链B' });
@@ -254,161 +247,10 @@ test.describe('菜单管理与按钮管理（Seam B 冒烟）', () => {
     await rowB.locator('.el-checkbox').first().click();
     await win.getByTestId('menu-batch-delete-btn').click();
     await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
-    await expect(rows).toHaveCount(13);
+    await expect(rows).toHaveCount(12);
     await expect(rows.filter({ hasText: '批量外链A' })).toHaveCount(0);
     await expect(win.getByTestId('menu-selected-count')).toHaveText('已选 0 项');
-    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(13);
-
-    await win.getByTestId('window-close').click();
-    await expect(page.getByTestId('window')).toHaveCount(0);
-  });
-
-  test('按钮管理：内置标准按钮列表、搜索、新增/编辑/删除自定义按钮与校验、内置保护', async ({ page }) => {
-    await loginAsAdmin(page);
-    const win = await openWindowByIcon(page, 'button-manage');
-    await expect(win.getByTestId('button-manage-page')).toBeVisible();
-
-    const rows = win.getByTestId('button-table').locator('.el-table__body tbody tr');
-    // 启动种子 16 个内置标准按钮
-    await expect(rows).toHaveCount(16);
-
-    // 内置标记与新字段展示；内置按钮禁用勾选与删除
-    const addRow = rows.filter({ hasText: 'action:add' });
-    await expect(addRow).toHaveCount(1);
-    await expect(addRow).toContainText('新增');
-    await expect(addRow).toContainText('视图');
-    await expect(addRow).toContainText('顶部工具栏');
-    await expect(addRow).toContainText('标准');
-    await expect(addRow).toContainText('显示');
-    await expect(addRow.getByTestId('button-icon-cell').locator('[data-testid="menu-icon"]')).toHaveAttribute(
-      'data-icon-name',
-      'Plus',
-    );
-    await expect(addRow.locator('.button-origin-builtin')).toHaveText('内置');
-    await expect(addRow.locator('.button-origin-builtin')).toHaveAttribute(
-      'title',
-      '内置按钮不可删除，不可勾选批量删除',
-    );
-    await expect(addRow.locator('.el-checkbox').first()).toHaveClass(/is-disabled/);
-    await expect(addRow.getByTestId('button-delete-btn')).toBeDisabled();
-    await expect(win.getByTestId('button-selected-count')).toHaveText('已选 0 项');
-    await expect(win.getByTestId('button-batch-delete-btn')).toBeDisabled();
-    await expect(win.getByTestId('button-pagination')).toBeVisible();
-
-    // 按名称/权限码搜索；重置恢复全部
-    await win.getByTestId('button-search-input').fill('导入');
-    await win.getByTestId('button-search-btn').click();
-    await expect(rows).toHaveCount(2);
-    await expect(rows.nth(0)).toContainText('导入');
-    await expect(rows.nth(1)).toContainText('导入模板');
-    await win.getByTestId('button-search-input').fill('action:approve');
-    await win.getByTestId('button-search-btn').click();
-    await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText('同意');
-    await win.getByTestId('button-reset-btn').click();
-    await expect(rows).toHaveCount(16);
-
-    // 新增自定义按钮：名称/权限码/所属/位置/图标/是否显示/类型/脚本完整表单
-    await win.getByTestId('button-create-btn').click();
-    await expect(page.getByTestId('button-form')).toBeVisible();
-    await page.getByTestId('button-form-name').fill('打印');
-    await page.getByTestId('button-form-code').fill('order:print');
-    await pickSelectOption(page, 'button-form-category', '表单');
-    await pickSelectOption(page, 'button-form-position', '行操作');
-    await selectElementIcon(page, 'button-form', 'Printer');
-    await page.getByTestId('button-form-script').fill('api.print(ctx);');
-    await page.getByTestId('button-form-visible').click();
-    await submitFormDialog(page, 'button-form');
-    await expect(rows).toHaveCount(17);
-    const createdRow = rows.filter({ hasText: 'order:print' });
-    await expect(createdRow).toContainText('打印');
-    await expect(createdRow).toContainText('表单');
-    await expect(createdRow).toContainText('行操作');
-    await expect(createdRow).toContainText('自定义');
-    await expect(createdRow).toContainText('隐藏');
-    await expect(createdRow.locator('.button-origin-custom')).toHaveText('自定义');
-    await expect(createdRow.getByTestId('button-icon-cell').locator('[data-testid="menu-icon"]')).toHaveAttribute(
-      'data-icon-name',
-      'Printer',
-    );
-    await expect(createdRow.locator('.el-checkbox').first()).not.toHaveClass(/is-disabled/);
-
-    // 权限码唯一/格式与自定义脚本语法校验：错误在对话框内明确提示且不关闭
-    await win.getByTestId('button-create-btn').click();
-    await page.getByTestId('button-form-name').fill('重复权限码');
-    await page.getByTestId('button-form-code').fill('order:print');
-    await page.getByTestId('button-form-submit').click();
-    await expect(page.getByTestId('button-form-error')).toContainText('权限码「order:print」已存在');
-    await expect(page.getByTestId('button-form')).toBeVisible();
-    await page.getByTestId('button-form-code').fill('badcode');
-    await page.getByTestId('button-form-submit').click();
-    await expect(page.getByTestId('button-form-error')).toContainText('权限码格式应为 <模块>:<动作>');
-    await page.getByTestId('button-form-code').fill('order:badscript');
-    await page.getByTestId('button-form-script').fill('function (');
-    await page.getByTestId('button-form-submit').click();
-    await expect(page.getByTestId('button-form-error')).toContainText('自定义按钮脚本语法错误');
-    await page.getByTestId('button-form-cancel').click();
-    await expect(page.getByTestId('button-form')).toBeHidden();
-    await expect(rows).toHaveCount(17);
-
-    // 编辑自定义按钮：改名称/权限码/位置/图标/是否显示
-    await createdRow.getByTestId('button-edit-btn').click();
-    await expect(page.getByTestId('button-form')).toBeVisible();
-    await expect(page.getByTestId('button-form-code')).toHaveValue('order:print');
-    await expect(page.getByTestId('button-form-script')).toHaveValue('api.print(ctx);');
-    await page.getByTestId('button-form-name').fill('打印单据');
-    await page.getByTestId('button-form-code').fill('order:print2');
-    await pickSelectOption(page, 'button-form-position', '顶部工具栏');
-    await selectElementIcon(page, 'button-form', 'Tickets');
-    await page.getByTestId('button-form-visible').click();
-    await submitFormDialog(page, 'button-form');
-    const editedRow = rows.filter({ hasText: 'order:print2' });
-    await expect(editedRow).toContainText('打印单据');
-    await expect(editedRow).toContainText('顶部工具栏');
-    await expect(editedRow).toContainText('显示');
-    await expect(editedRow.getByTestId('button-icon-cell').locator('[data-testid="menu-icon"]')).toHaveAttribute(
-      'data-icon-name',
-      'Tickets',
-    );
-
-    // 编辑内置标准按钮：仅可改名/图标/是否显示/位置，不可改动作语义
-    await rows.filter({ hasText: 'action:view' }).getByTestId('button-edit-btn').click();
-    await expect(page.getByTestId('button-form')).toBeVisible();
-    await expect(page.getByTestId('button-form-code')).toBeDisabled();
-    await expect(page.getByTestId('button-form-builtin-hint')).toBeVisible();
-    await expect(page.getByTestId('button-form-script')).toHaveCount(0);
-    await page.getByTestId('button-form-name').fill('查看副本');
-    await selectElementIcon(page, 'button-form', 'FolderAdd');
-    await pickSelectOption(page, 'button-form-position', '表单内联');
-    await page.getByTestId('button-form-visible').click();
-    await submitFormDialog(page, 'button-form');
-    const builtinRow = rows.filter({ hasText: 'action:view' });
-    await expect(builtinRow).toContainText('查看副本');
-    await expect(builtinRow).toContainText('表单内联');
-    await expect(builtinRow).toContainText('隐藏');
-    await expect(builtinRow.getByTestId('button-icon-cell').locator('[data-testid="menu-icon"]')).toHaveAttribute(
-      'data-icon-name',
-      'FolderAdd',
-    );
-    await expect(builtinRow.locator('.button-origin-builtin')).toHaveText('内置');
-
-    // 还原内置按钮，避免影响其它用例
-    await builtinRow.getByTestId('button-edit-btn').click();
-    await expect(page.getByTestId('button-form')).toBeVisible();
-    await page.getByTestId('button-form-name').fill('查看');
-    await selectElementIcon(page, 'button-form', 'View');
-    await pickSelectOption(page, 'button-form-position', '行操作');
-    await page.getByTestId('button-form-visible').click();
-    await submitFormDialog(page, 'button-form');
-    await expect(builtinRow).toContainText('查看');
-    await expect(builtinRow).toContainText('显示');
-    await expect(builtinRow).not.toContainText('查看副本');
-
-    // 删除自定义按钮
-    await rows.filter({ hasText: 'order:print2' }).getByTestId('button-delete-btn').click();
-    await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
-    await expect(rows).toHaveCount(16);
-    await expect(rows.filter({ hasText: 'order:print2' })).toHaveCount(0);
+    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(12);
 
     await win.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);

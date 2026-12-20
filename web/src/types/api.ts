@@ -89,34 +89,7 @@ export interface ButtonItem {
   sort: number;
 }
 
-/** 菜单按钮配置项（API 返回项）：label/icon/position 为生效值（本地覆盖优先，否则取按钮定义） */
-export interface MenuButtonConfigItem {
-  id: number;
-  ownerType: 'menu' | 'form' | 'view' | 'flow';
-  ownerId: number;
-  buttonId: number;
-  buttonName: string;
-  buttonCode: string;
-  buttonIcon: string;
-  buttonType: ButtonType;
-  buttonBuiltin: boolean;
-  label: string;
-  icon: string;
-  position: ButtonPosition;
-  visible: boolean;
-  sort: number;
-}
-
-/** 菜单按钮配置保存入参（随菜单新建/编辑提交，或由按钮配置弹窗组装） */
-export interface MenuButtonConfigInput {
-  buttonId: number;
-  label?: string | null;
-  icon?: string | null;
-  position?: ButtonPosition | null;
-  visible?: boolean;
-  sort?: number;
-}
-
+/** 菜单按钮配置项与保存入参已随菜单按钮配置概念移除（v3）；旧按钮目录仅保留 ButtonItem 只读定义 */
 export type UserStatus = 'enabled' | 'disabled';
 
 /** 部门（GLOSSARY: 组织架构树中的一个节点） */

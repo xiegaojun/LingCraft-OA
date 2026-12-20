@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, dropBusinessTables, queryRows, resetOrgFixtures } from '../helpers/database.ts';
+import { insertLegacyButton } from '../helpers/legacy_buttons.ts';
 
 interface FormButtonConfigBody {
   buttonId: number;
@@ -97,7 +98,7 @@ describe('表单按钮配置（Seam A）', () => {
   });
 
   test('保存/更新/重置表单按钮配置：本地改名/图标/显隐/排序，省略保留，null 恢复默认', async () => {
-    const customRes = await withAuth(app.httpRequest().post('/api/buttons')).send({
+    const customId = await insertLegacyButton({
       name: '打印',
       code: 'order:print',
       icon: 'Printer',
@@ -108,8 +109,6 @@ describe('表单按钮配置（Seam A）', () => {
       script: 'api.message("打印");',
       sort: 25,
     });
-    expect(customRes.status, JSON.stringify(customRes.body)).toBe(200);
-    const customId = Number(customRes.body.data.id as number);
     const saveId = catalogId('action:save');
     const submitId = catalogId('action:submit');
 

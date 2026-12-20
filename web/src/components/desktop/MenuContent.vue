@@ -4,7 +4,6 @@ import type { WindowParams } from '@/stores/desktop';
 import PlaceholderView from './PlaceholderView.vue';
 import ExternalLinkView from './ExternalLinkView.vue';
 import MenuManageView from '@/views/menu/MenuManageView.vue';
-import ButtonManageView from '@/views/button/ButtonManageView.vue';
 import OrgManageView from '@/views/org/OrgManageView.vue';
 import RoleManageView from '@/views/role/RoleManageView.vue';
 import UserManageView from '@/views/user/UserManageView.vue';
@@ -25,8 +24,7 @@ import SettingsView from '@/views/settings/SettingsView.vue';
  * - 应用管理（app-manage）→ 菜单管理页面
  * - 用户管理（user-manage）→ 用户管理页面
  * - 组织架构（org-manage）→ 组织架构（部门树）页面
- * - 角色管理（role-manage）→ 角色管理页面
- * - 按钮管理（button-manage）→ 按钮管理页面
+ * - 角色管理（role-manage）→ 角色管理页面（窗口内子标签编辑角色）
  * - 个人中心（profile）→ 个人中心页面（头像/账号/部门展示、修改本人资料与密码）
  * - 表单设计（form-design）→ 表单设计列表与设计器
  * - 视图设计（view-design）→ 视图设计列表与设计器
@@ -56,7 +54,6 @@ defineProps<{
   <UserManageView v-else-if="menu.code === 'user-manage'" :menu="menu" />
   <OrgManageView v-else-if="menu.code === 'org-manage'" :menu="menu" />
   <RoleManageView v-else-if="menu.code === 'role-manage'" :menu="menu" />
-  <ButtonManageView v-else-if="menu.code === 'button-manage'" :menu="menu" />
   <ProfileView v-else-if="menu.code === 'profile'" :menu="menu" />
   <FormManageView v-else-if="menu.code === 'form-design'" :menu="menu" />
   <ViewManageView v-else-if="menu.code === 'view-design'" :menu="menu" />
