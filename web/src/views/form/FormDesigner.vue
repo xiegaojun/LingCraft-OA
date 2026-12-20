@@ -494,6 +494,10 @@ function sanitizeRuleNode(raw: unknown): FormRuleNode | undefined {
   const out: FormRuleNode = {};
   for (const [key, value] of Object.entries(node)) {
     if (!RULE_KEYS.has(key) || value === undefined || value === null) continue;
+    if (key === '$required') {
+      if (value === true) out.$required = true;
+      continue;
+    }
     if (key === 'props' && value && typeof value === 'object' && !Array.isArray(value)) {
       const props = sanitizeRuleProps(value as Record<string, unknown>);
       if (Object.keys(props).length > 0) out.props = props;
