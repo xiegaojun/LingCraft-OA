@@ -13,3 +13,8 @@
 
 - 新增主题令牌必须同时提供深/浅两套值；硬编码色值仍视为违规。
 - JS 调色板（ECharts、LogicFlow）需按当前主题取色并在切换时重绘。
+
+## 实现备注（v2 落地）
+
+- `web/src/styles/desktop.css` 在 `html.dark` 与 `html:not(.dark)` 下各提供一套 `--desktop-*` / `--lc-*`；`console.css` 提供两套 `--el-*` 映射；画布调色板经 `web/src/utils/theme-tokens.ts` 的 `cssToken()` 读取并在主题切换时重绘；Mermaid 图表 `theme: 'auto'` 跟随应用主题（深色 `dark` / 浅色 `default`）。
+- 例外：`vxe-table`（`fcVxeDataTable`）沿用 vxe 默认样式，未做双主题深度重皮肤（已知取舍，见 `docs/agents/form-create-parity.md`）。

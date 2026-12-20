@@ -4,12 +4,12 @@ LingCraft-OA v1 的 `/implement-spec` 收尾交接（更新于 2026-12-18）。
 Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已全部实现、合并进集成分支并关闭**。
 集成分支：`feat/lingcraft-oa-v1`（已推送 origin）。`main` 仍是 Initial commit，收尾时再合（`/pr` 或合入 `main`）。
 
-## v2 实施（/implement-spec #19，进行中）
+## v2 实施（/implement-spec #19，已完成）
 
-- Spec：Issue #19；子票 #20–#39（20 张，`ready-for-agent`，原生 sub-issue + blocked-by 依赖；前沿见 #19 的 Tickets 表格）。
-- 术语：`GLOSSARY.md` 已更新（主部门、标签页、待办浮窗、工作台、按钮定义/配置、标准/自定义按钮、子表单、草稿、隐藏域、带出字段、文件/文件夹/文件管理、设置、主题）。
-- 决策：ADR-0006（双主题）、ADR-0007（文件本地磁盘+UUID 直链）、ADR-0008（子表单 JSON 列）、ADR-0009（按钮定义+配置两层）、ADR-0010（自定义按钮/事件执行用户 JS）；文档改动已提交（2535d99）。
-- 进度（已合并 19/20；原始 20 张中仅剩 #39；#34 拆分为 #40/#41/#42：三张拆分票均已合并，#34 伞票待编排者关闭）：
+- Spec：Issue #19；子票 #20–#39（20 张）已全部实现并合并入集成分支（#39 为文档收尾票，随本票合并；票关闭由编排者处理）。#34 拆分的 #40/#41/#42 均已合并并关闭，#34 伞票已关闭（2026-12-19）。
+- 术语：`GLOSSARY.md` 已更新（主部门、标签页、待办浮窗、工作台、按钮定义/配置、标准/自定义按钮、子表单、表格表单、弹窗选择器、审批记录组件、数据卡片、指标卡、草稿、隐藏域、带出字段、文件/文件夹/文件管理、设置、主题、用户脚本）。
+- 决策：ADR-0006（双主题）、ADR-0007（文件本地磁盘+UUID 直链）、ADR-0008（子表单 JSON 列）、ADR-0009（按钮定义+配置两层）、ADR-0010（自定义按钮/事件执行用户 JS）；文档改动已提交（2535d99）。#39 复核 ADR-0006–0010 与最终实现一致，并在 0006/0007/0008/0009/0010 补充实现备注。
+- 进度（20/20 已完成；#34 拆分为 #40/#41/#42：三张拆分票与 #34 伞票均已合并/关闭）：
 
 | 票 | 内容 | 合并提交 |
 |---|---|---|
@@ -34,8 +34,15 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #41 | Pro 复刻（二B）：ECharts 10 种与 Mermaid 9 种图表组件 + 共享渲染适配器（拆分自 #34） | aef971f |
 | #42 | Pro 复刻（二C）：展示/辅助/布局/模板组件（拆分自 #34） | d1f9c48 |
 | #37 | 看板设计增强（新 ECharts 图表、数据卡片、Mermaid 9 种、自动最大化） | ec6bdc9 |
+| #39 | Form-Create 复刻差异清单与 v2 文档收尾（README / CODING_STANDARDS / GLOSSARY / implementation-status / ADR 复核） | 本票文档提交（待合并入 `feat/lingcraft-oa-v1`） |
 
-- 状态：进行中；下一前沿见 Spec #19。续做游标（本机）见 `F:\LingCraft-OA-wt\PROGRESS.md`。
+- 状态：已完成（v2 全部 20 张子票与 #34 拆分票 #40–#42 均已合并；#39 收尾文档完成）。Form-Create 复刻逐项清单见 `docs/agents/form-create-parity.md`；后续维护/增强请从新 issue 出发。
+
+### v2 已知取舍与遗留风险（汇总）
+
+- **Form-Create 复刻**：开源 40 项（已复刻 37 / 部分 3 / 未纳入 0）+ Pro 新增 63 项（已复刻 31 / 部分 28 / 未纳入 4）= 103 项（已复刻 68 / 部分 31 / 未纳入 4），逐项状态与偏差见 `docs/agents/form-create-parity.md`。
+- **主要取舍**：表格表单族采用我方自定 schema（`subFields`/`rowConfig`/`nestedSubFields`/`nestedRows`）；表单内 ECharts 为静态 JSON 数据源（看板侧为表单聚合）；`lcTable` 为简单网格不支持 `colspan`/`rowspan`；`richText` 简化 contenteditable 编辑；`custom` 规则仅正则；`fcDataSelect` 基于字段 `options`；`vxeTable` 未深度双主题；`fcSlot`/`fcJson`/`fcDynamicRender`/`elFormItem` 未纳入；Pro 整站能力（表单列表/模块/权限/主题体系、可视化事件流、数据源/变量系统等）不整体照搬。
+- **遗留风险**：`FcTdtMapPicker` 有 Key 选点路径已实现但未纳入自动化实测（E2E 仅覆盖无 Key 禁用占位）；文件软删不清理物理文件、无回收站，`FILE_STORAGE_DIR`（默认 `server/uploads`）需纳入备份；外链跨域嵌入失败只能超时回退（见 README「已知限制」）；用户脚本按 ADR-0010 视为可信配置者，脚本以当前登录用户权限执行。
 
 ## 已完成（全部 17 张票已合并进集成分支并关闭）
 
@@ -106,21 +113,25 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 ## 环境与命令
 
 - **Node 22.19+**（Egg 4 要求 `>=22.18`，package.json engines）；若默认 node 是旧版：`export PATH="<node22安装路径>:$PATH"`（旧机为 `/d/nvm/v22.19.0`）或 `nvm use 22.x`。换终端不保留 export。
-- pnpm；**MySQL**（默认 127.0.0.1:3306 root/123456，env `MYSQL_HOST/PORT/USER/PASSWORD/DATABASE` 可覆盖）；开发库 `LingCraft-OA`（utf8mb4，须存在；空库启动自动建表 + 种子 admin/123456、部门「总部」、11 个内置菜单）；测试库 `LingCraft-OA-test`（测试自动建/清，勿动其他库）。
+- pnpm；**MySQL**（默认 127.0.0.1:3306 root/123456，env `MYSQL_HOST/PORT/USER/PASSWORD/DATABASE` 可覆盖）；开发库 `LingCraft-OA`（utf8mb4，须存在；空库启动自动建表 + 种子 admin/123456、部门「总部」、13 个内置菜单）；测试库 `LingCraft-OA-test`（测试自动建/清，勿动其他库）。
+- 可选配置：`VITE_TIANDITU_KEY`（或浏览器 `localStorage.lingcraft_tdt_key`）为 `FcTdtMapPicker` 提供天地图 Key；未配置时该组件显示禁用占位，不阻塞其它组件与测试。
 - **Chrome** + `PLAYWRIGHT_CHANNEL=chrome`（Playwright 自带 Chromium 未安装/下载不通）；E2E 端口 7101/4273，dev 端口 7001/5173（被占用时 Vite 自动递增）；访问用 `127.0.0.1`（`localhost` 的 IPv6 可能被占）。
 - `gh` CLI 用于读/关 issue；github.com 直连不通时走代理 `http://127.0.0.1:7890`（`git -c http.proxy=http://127.0.0.1:7890 push`；`gh` 加 `HTTPS_PROXY`）；`api.github.com` 可直连。
 - 常用命令：`pnpm install`；`pnpm dev`（admin/123456）；`pnpm test:server`（Seam A：Vitest + 真实 MySQL 测试库）；`PLAYWRIGHT_CHANNEL=chrome pnpm test:e2e`（Seam B）；`pnpm typecheck`；`pnpm build`；`pnpm reset:test-db`。
 
 ## 已落地约定（后续维护会用到）
 
-- 内置 11 菜单：`content_type='builtin'` + 稳定 `code`；业务内容类型 `external | form | view | dashboard`。form/view 菜单保存时自动生成默认按钮：form → `menu:<id>:submit`；view → `menu:<id>:add|edit|delete`；dashboard 不生成默认按钮。
-- 权限：`perm` 模块 `PermissionService`；`/api/auth/me`（及登录）返回 `menuIds`/`menuCodes`/`buttonCodes`；系统管理 API 按菜单 code 做 403（user-manage / org-manage / role-manage / app-manage / button-manage / form-design / view-design / dashboard-design）；业务记录写接口（新增/更新/删除）必须携带请求头 `X-Menu-Id`：表单菜单入口（目标为该表单）需该菜单权限，视图菜单入口（视图数据源为该表单）还需对应按钮权限码 `menu:<menuId>:add|edit|delete`，入口不匹配/缺失 403；流程「提交审批」需 `X-Menu-Id` 对应 `menu:<menuId>:submit` 按钮权限（普通用户缺失 403）；个人中心接口仅需登录且只能操作本人（菜单图标仍由 `/api/menus/mine` 过滤）；admin 超管绕过。
-- 表单（#8/#9/#10）：`/api/forms` + `/api/forms/:id/records`；字段类型 `input|textarea|number|date|datetime|radio|checkbox|select|multiSelect|switch|userSelect|deptSelect|relation|serial`；受控 DDL（ADR-0002：可加列/改类型、不可删列、软删表单不 DROP 表）；`hidden` 隐藏/停用；运行时用自研 Element Plus 渲染器（与 form-create renderer 的等价偏差）；`serial_counter` 表生成流水号；`/api/form-options/{users,depts,records/:formId}`（其中 `/users` 同时返回扁平 `users` 与按部门分组的树形 `userTree`，用户选择器为树形选择）。
+- 内置 13 菜单（`app-manage`、`user-manage`、`org-manage`、`role-manage`、`button-manage`、`profile`、`form-design`、`view-design`、`flow-design`、`dashboard-design`、`flow-center`（工作台，原流程中心，启动仅迁移旧默认名）、`file-manage`、`settings`）：`content_type='builtin'` + 稳定 `code`，不可删除；业务内容类型 `external | form | view | dashboard`。form/view 菜单保存时自动生成默认 v1 按钮：form → `menu:<id>:submit`；view → `menu:<id>:add|edit|delete`；dashboard 不生成默认按钮；菜单按钮配置默认带入：视图菜单「新增/编辑/删除/查看」、表单菜单「提交/保存/保存草稿」。
+- 权限：`perm` 模块 `PermissionService`；`/api/auth/me`（及登录）返回 `menuIds`/`menuCodes`/`buttonCodes`（按钮权限码并集按两层按钮模型生成：标准按钮 `menu:<menuId>:<动作键>`、自定义按钮定义 `<模块>:<动作>`，兼容 v1 遗留 `menu:<menuId>:<action>`）；系统管理 API 按菜单 code 做 403（user-manage / org-manage / role-manage / app-manage / button-manage / form-design / view-design / dashboard-design / file-manage）；业务记录写接口（新增/更新/删除）必须携带请求头 `X-Menu-Id`：表单菜单入口（目标为该表单）需该菜单权限，视图菜单入口（视图数据源为该表单）还需对应按钮权限码 `menu:<menuId>:add|edit|delete`，入口不匹配/缺失 403；流程「提交审批」需 `X-Menu-Id` 对应 `menu:<menuId>:submit` 按钮权限（普通用户缺失 403）；个人中心接口仅需登录且只能操作本人（菜单图标仍由 `/api/menus/mine` 过滤）；admin 超管绕过。
+- 表单（#8/#9/#10，v2 #32/#33/#40/#41/#42）：`/api/forms` + `/api/forms/:id/records`；字段类型白名单见 `server/app/module/form/lib/schema.ts` 的 `FIELD_TYPES`（v1 基础 + v2 `password`/`rate`/`slider`/`colorPicker`/`time`/`dateRange`/`timeRange`/`cascader`/`transfer`/`tree`/`treeSelect`/`upload`/`richText`/`signaturePad`/`hidden`/`subform`/`mention`/`segmented`/`autoId`/`city`/`tdtMap`/`dataTable`/`vxeTable`/`dataSelect`/`tableForm`/`tableFormPro`/`nestedTableForm`/`nestedSubTableForm`/`infiniteTableForm`）；布局节点含 `field/group/grid/tabs/button` 及 v2 `collapse/table/space/steps/dialog/drawer/value/flex/flex2/cell/inlineForm/chart/mermaid/approvalRecord` 与辅助/展示节点（详见 README 与 `docs/agents/form-create-parity.md`）；受控 DDL（ADR-0002：可加列/改类型、不可删列、软删表单不 DROP 表）；`hidden` 隐藏/停用；运行时用自研 Element Plus 渲染器（与 form-create renderer 的等价偏差）；`serial_counter` 表生成流水号；`/api/form-options/{users,depts,roles,records/:formId}`（其中 `/users` 同时返回扁平 `users` 与按部门分组的树形 `userTree`）；v2 增加草稿/合并提交/流程绑定/子表单/隐藏域带出/审批记录/按钮配置（#32）、校验/样式/props/联动/公式/事件与表单配置、JSON 导入导出（#33）、用户脚本执行器/动作 API（#30）、Pro 组件与图表/展示节点（#40–#42）。
 - 视图（#11/#12/#35）：`/api/views`（`view-design` 权限）+ `GET /api/views/:id/data`（分页 + 结构化筛选，白名单 + 参数化 SQL）；数据源 `single | join | api`；菜单 type=view + 目标校验 + 默认按钮；前端视图设计器/运行时；`GET /api/forms/:id` 对表单/视图菜单持有者放行。视图增强（#35）：`joins` 显式关联（`[{ alias, formId, leftField, rightField }]`，LEFT JOIN，非法 400；空数组回退旧关系字段自动 JOIN，别名寻址 `alias.field`/`relation.target`）；列与筛选白名单含业务组件派生显示字段（`<列名>Name/Names/Title`）与系统字段（id/createdAt/updatedAt/createdBy/updatedBy/flowStatus/flowInstanceId）；搜索控件 `input|number|select|multiSelect|date|datetime|switch|user|dept|relation` 按字段组件默认映射；`selectionMode: none|single|multi`（默认 multi）；视图 `buttons` 配置（默认 新增/编辑/删除/查看，位置 toolbar/row）与统一运行时按钮 `GET /api/views/:id/buttons?menuId=`（标准按钮有效码 `menu:<menuId>:<action>`，自定义按钮定义 code，兼容菜单按钮配置；admin 返回全部）；「查看」行操作经 `openFormTab(readOnly)` 只读打开表单子标签。
-- 流程（#13–#16，ADR-0004 自研审批引擎 + 自有 JSON DSL + LogicFlow 画布）：节点 `start | approval | cc | condition | end`；审批人 `user | role | deptLeader | initiatorSelect`；抄送人 `user | role`；多人审批方式 `multiMode: or（或签，默认）| and（会签）`（输入兼容旧别名 `any`/`all`/`users` 并规范化为规范值）；条件运算符集合与视图筛选一致（eq/ne/contains/gt/gte/lt/lte/between）；退回线 `type: 'return'`；提交/同意/驳回/转交/撤回使用原子条件更新（CAS）保证并发幂等；业务表系统列 `flow_status`（默认 `none`）/`flow_instance_id`；元数据表 `flow_def`/`flow_instance`/`flow_task`/`flow_approval_record`/`flow_route`/`flow_cc_record`。
-- 看板（#17）：`dashboard_def` + `/api/dashboards(/preview|/:id/data)`（`dashboard-design` 权限；看板菜单持有者可读 `GET /:id` 与 `/:id/data`），`echarts` + `grid-layout-plus`。
+- 流程（#13–#16 + #31/#36，ADR-0004 自研审批引擎 + 自有 JSON DSL + LogicFlow 画布）：节点 `start | approval | cc | condition | end`；审批人 `user | role | deptLeader | initiatorSelect`；抄送人 `user | role`；多人审批方式 `multiMode: or（或签，默认）| and（会签）`（输入兼容旧别名 `any`/`all`/`users` 并规范化为规范值）；条件运算符与视图/看板/组件联动共用 `server/app/lib/condition_value.ts` 的 15 种统一语义与字段类型白名单；退回线 `type: 'return'`；审批节点出线与退回线可绑定按钮目录中的按钮形成人工分支（#36，`edges[].button`，多出线必须绑定按钮，单出线默认「同意」/退回默认「驳回」）；提交/同意/驳回/转交/撤回使用原子条件更新（CAS）保证并发幂等；业务表系统列 `flow_status`（默认 `none`）/`flow_instance_id`；元数据表 `flow_def`/`flow_instance`/`flow_task`/`flow_approval_record`/`flow_route`/`flow_cc_record`。
+- 看板（#17 + #37）：`dashboard_def` + `/api/dashboards(/preview|/:id/data)`（`dashboard-design` 权限；看板菜单持有者可读 `GET /:id` 与 `/:id/data`），`echarts` + `grid-layout-plus`；#37 扩展为 13 种图表（`metric/bar/line/pie/area/stripe/funnel/gauge/radar/scatter/custom/card/mermaid`），数据卡片支持 1-4 个独立指标、可选趋势与环比，图表样式 `style: { showLegend, showLabel, smooth, doughnut }`，复用表单侧共享图表/Mermaid 适配器。
 - 角色/用户（#5/#6）：sys_role / sys_user_role / sys_role_menu / sys_role_button；被用户引用的角色不可删（400）；删菜单/按钮/角色/用户级联清理授权关系；`/api/menus/mine` 按菜单权限过滤。
-- 视觉主题「玄岩 · 哑光控制台」（#18）：令牌见 `web/src/styles/desktop.css`（`--desktop-*` 与 `--lc-*`）与 `web/src/styles/console.css`；不使用 `backdrop-filter`/玻璃效果。
+- 按钮与脚本（#28/#29/#30，ADR-0009/0010）：`sys_button` 全局目录（标准/自定义、内置 16 个标准按钮种子）+ `sys_menu_button` 按钮配置（`ownerType = menu|form|view|flow`）；角色授权点为「菜单下的按钮配置」；自定义按钮/组件事件/表单事件脚本在前端以 `AsyncFunction('api','ctx', code)` 执行，后端仅语法编译校验。
+- 文件与设置（#23/#21/#24，ADR-0007）：`sys_file`/`sys_file_folder` + 本地磁盘 UUID 存储，`/files/<uuid>` 免登录直链（软删即 404），`POST /api/files/upload`（`source=system|business|file`）；`sys_user_setting` 存用户偏好（`GET/PUT /api/settings`：`theme`、`desktopPrefs`、`todoWidgetEnabled`），前端 localStorage 缓存避免闪烁；待办浮窗复用 `GET /api/flow-center/todo`，需 `flow-center` 菜单权限且设置开启。
+- 窗口与标签页（#22）：新窗口默认 1000×600，宽高/最大化/已打开窗口集合按用户持久化 localStorage（`lingcraft_oa_desktop_<userId>`），x/y 仅会话级 sessionStorage；窗口内容区标签栏（根标签 + 可关闭子标签，保存/提交成功后子标签自动关闭并刷新父列表）。
+- 视觉主题「玄岩 · 哑光控制台」+ 双主题（#18/#21，ADR-0006）：`web/src/styles/desktop.css` 的 `html.dark`/`html:not(.dark)` 各一套 `--desktop-*` 与 `--lc-*` 令牌，`console.css` 两套 `--el-*` 映射；画布 JS 调色板经 `theme-tokens.ts` 的 `cssToken()` 读取并随主题切换重绘；不使用 `backdrop-filter`/玻璃效果；`vxeTable` 沿用默认样式未深度重皮肤（已知取舍）。
 
 ## 已知坑/注意
 
@@ -131,6 +142,9 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - 改版后 `form.spec.ts` 的设计器调色板用点击添加（`clickPaletteItem`）而非鼠标拖拽（任务栏改版后窗口变高、拖拽落点不稳）；`form-business.spec.ts` 仍用自带拖拽 helper；运行时用户/部门选择均为 `el-tree-select`（E2E 点击 `.el-tree-node__content`，切换两个树形弹层前先等待前一个弹层收起）。
 - 若本机有 `pnpm dev` 在跑（7001/5173），测试仍用 7101/4273 与测试库，互不影响；合并/清理前留意不要杀掉用户进程。
 - 外链嵌入的跨域检测限制见 README「已知限制」。
+- v2 前端依赖（`vxe-table`/`vxe-pc-ui`、`china-area-data`、`mermaid`、`marked`、`dompurify`、`qrcode`、`jsbarcode`）已写入 `web/package.json` 与 `pnpm-lock.yaml`；改依赖后需重新 `pnpm install --frozen-lockfile`。
+- 设计器调色板/E2E：`form.spec.ts` 的调色板断言已随新分组更新；Pro/图表/展示组件 E2E 见 `e2e/tests/form-pro-components.spec.ts`、`form-charts.spec.ts`、`form-display-components.spec.ts`；`FcTdtMapPicker` 仅 E2E 覆盖无 Key 占位（有 Key 路径未实测）。
+- 文档（`*.md`）被 `.prettierignore` 排除，`pnpm format:check` 不检查 Markdown；改文档时以代码为准，并保持 README/差异清单/implementation-status 同步。
 
 ## 在新电脑继续
 
@@ -141,4 +155,4 @@ pnpm install
 pnpm dev   # 127.0.0.1:5173（被占用会递增），admin / 123456
 ```
 
-v1 全部票（#2–#18）已完成并关闭；后续维护/增强请从新 issue 出发。
+v1 全部票（#2–#18）与 v2 全部票（#20–#39，含 #34 拆分票 #40–#42）均已完成；后续维护/增强请从新 issue 出发。

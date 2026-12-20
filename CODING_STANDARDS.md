@@ -15,6 +15,16 @@
 - 用户偏好（主题、桌面偏好、待办浮窗开关）以服务端 `/api/settings` 为准，统一经 `stores/settings.ts` 读写并写 localStorage 缓存（键 `lingcraft_oa_settings`）；启动前由 `index.html` 内联脚本按缓存主题应用 `html.dark`/`html.light` 避免闪烁，内联脚本的键名与主题判定须与 store 保持同步；桌面图标排序/显示方式不要再写回 localStorage。
 - 全站主题与共享页面骨架集中在 `web/src/styles/console.css`；页面不要重复造已有骨架/覆盖样式。
 
+## v2 约定
+
+- **双主题令牌（ADR-0006）**：`--lc-*` / `--desktop-*` 在 `html.dark` 与 `html:not(.dark)` 下各一套，新增令牌必须同时给深浅两套；页面、组件与脚本禁止硬编码色值。画布 JS 调色板（ECharts、Mermaid、LogicFlow）只经 `web/src/utils/theme-tokens.ts` 的 `cssToken()` 读取 `--lc-chart-*` / `--lc-flow-*` 等令牌，并在主题切换时重绘；Mermaid 统一走共享适配器（`theme: 'auto'` 跟随应用主题）。
+- **按钮定义/配置与权限码（ADR-0009）**：全局目录 `sys_button`（权限码全系统唯一，自定义按钮格式 `<模块>:<动作>`）与各处配置 `sys_menu_button`（`ownerType = menu | form | view | flow`）分离；标准按钮有效权限码 `menu:<menuId>:<动作键>`（如 `add/edit/delete/view/save/saveDraft/submit`），自定义按钮为按钮定义 code，兼容 v1 `menu:<menuId>:<action>`；前端按 `/api/auth/me` 的 `buttonCodes` 显隐，后端校验只走 `PermissionService` 共享入口（`assertMenuButtonPermission` / `assertRecordActionPermission`），不得手写权限码比较或另造按钮清单。
+- **文件域与 UUID 直链（ADR-0007）**：表单上传、头像、菜单图标、文件管理均经 `POST /api/files/upload` 进入文件域（`source = system | business | file`），响应 `url` 为免登录直链 `/files/<uuid>`；不把文件内容入库、不另建上传目录；引用文件须校验存在且未软删；软删仅改元数据（物理文件暂不清理）；前端复制完整地址时用当前 `location.origin` 拼接；文件管理 API（除 `system`/`business` 上传）需 `file-manage` 权限。
+- **子表单/表格表单 JSON 列（ADR-0008）**：`subform` 与表格表单族（`tableForm`/`tableFormPro`/`nestedTableForm`/`nestedSubTableForm`/`infiniteTableForm`）单字段存一列 JSON 行数组，服务端按 `subFields`（嵌套 `nestedSubFields`，仅一层）逐行校验；子表单不可嵌套；`server/app/lib/condition_value.ts` 对子表单/表格表单返回空运算符，不参与视图筛选/JOIN、看板维度/指标/筛选与流程条件。
+- **用户脚本执行器（ADR-0010）**：前端统一 `AsyncFunction('api', 'ctx', code)` 执行（支持 async/await）；后端只保存并经 `server/app/lib/script.ts` 的 `parseEventScripts` 做语法编译校验（错误 400），永不执行用户脚本；运行错误必须捕获并提示、不阻塞页面；`api`/`ctx` 为脚本唯一稳定上下文（见 README）；脚本配置入口仅对拥有表单/视图/按钮设计权限的管理员开放，界面必须提示「脚本在用户浏览器执行」。
+- **共享图表/Mermaid 与安全渲染**：图表统一复用 `web/src/utils/chart-adapter.ts`（`readChartPalette()`、`useEChartRenderer()`）与 `chart-options.ts`（`buildChartOption()`、`isChartDataEmpty()`），不各自初始化 ECharts；Mermaid 只经 `mermaid-adapter.ts` / `MermaidChart.vue` 渲染，固定 `securityLevel: 'strict'`、`suppressErrorRendering: true`，`config` 不得覆盖安全级别/主题，非法源码显示错误态；Markdown 用 `marked` + `DOMPurify`；HTML 节点必须清洗 script/事件属性/`javascript:`；`iframe` 仅允许 http/https 绝对地址，外链走协议白名单。
+- **统一列表分页/批量删除与条件运算符**：管理列表统一 `{ list, total, page, pageSize }`（`pageSize` 仅 10/20/50/100，默认 20）与 `keyword`；批量删除走 `POST /api/<resource>/batch-delete`，整批原子（先全量校验再删除，失败不部分删除）。视图筛选/搜索项、看板筛选、流程条件与组件联动共用 `server/app/lib/condition_value.ts` 的 15 种运算符与 `operatorsForFieldType` 字段类型白名单；新模块不得复制运算符表，前端规则表保持与服务端一致。
+
 ## 测试
 
 - **只在约定的两个 seam 写测试**：Seam A（`server/test/**`：Vitest + 真实 MySQL 测试库的 HTTP API 集成测试，经 `app.httpRequest()` 调 `/api/*`）、Seam B（`e2e/tests/**`：Playwright 驱动真实后端与前端构建产物）。不要 mock 数据库或内部模块，不要为私有函数写单测；断言走公开接口与真实数据。
