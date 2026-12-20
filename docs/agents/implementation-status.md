@@ -46,7 +46,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 ## v2 /code-review 修复与接受项
 
-`/code-review`（2026-12-20）后对 v2 的修复提交（均在 `feat/lingcraft-oa-v1`，分支 `review/v2-fixes`）：
+`/code-review`（2026-12-20）后对 v2 的修复提交（分支 `review/v2-fixes`，合并提交 `fefa554` 已入 `feat/lingcraft-oa-v1`）：
 
 | 提交 | 内容 |
 |---|---|
@@ -58,7 +58,9 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | 72e5d49 | B2 服务端测试 `dropBusinessTables` 提取到 `server/test/helpers/database.ts`，9 个 v2 表单测试改为 import |
 | 5202057 | B3 `isPlainObject` 统一由 `server/app/lib/validation.ts` 导出，chart.ts / mermaid.ts / dashboard-schema.ts（及 flow-schema.ts）复用；前端 `chart-config.ts` 保留本地副本不新增第三份 |
 | cb1cd11 | B4 权限码/原始查询共享 helper：`button_grants.ts` 导出 `menuButtonCode`/`effectiveButtonCode(menuId\|null)`（ViewService、流程草稿解析复用；前端 `form-buttons.ts` 同名 helper 替换 FormRuntimeView 与 action-menu-context 手拼）；`raw_query.ts` 导出 `rawQueryRows` 替换 `FormOptionService.resultRows`（及 listDrafts） |
-| 本文档提交 | C 文档同步：README（文本类运算符超集措辞、`time` 运算符、`openForm`/`openView` 参数语义、草稿菜单上下文、`submitButton` 语义、标准保存/草稿按钮不按 save 权限过滤、DOMPurify 清洗）、GLOSSARY（看板 _Avoid_ 仪表盘 与图表类型 gauge「仪表盘」歧义说明）、CODING_STANDARDS（共享 helper 与安全渲染口径） |
+| 7ad38e4 | C 文档同步：README（文本类运算符超集措辞、`time` 运算符、`openForm`/`openView` 参数语义、草稿菜单上下文、`submitButton` 语义、标准保存/草稿按钮不按 save 权限过滤、DOMPurify 清洗）、GLOSSARY（看板 _Avoid_ 仪表盘 与图表类型 gauge「仪表盘」歧义说明）、CODING_STANDARDS（共享 helper 与安全渲染口径） |
+| 6d2c92f | E2E 跨表单 openForm 用例清理创建的用户与角色残留（保持测试库基线） |
+| fefa554 | 合并 `review/v2-fixes` 入 `feat/lingcraft-oa-v1`（合并校验：typecheck / lint / build / format:check、Seam A 全部受影响 area、Seam B 100 项通过） |
 
 接受为已知取舍 / 技术债（评审提出、本次不改）：
 
