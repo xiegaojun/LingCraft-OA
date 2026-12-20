@@ -24,14 +24,19 @@ export function standardButtonAction(button: Pick<SysButton, 'type' | 'code'>): 
   return match ? match[1] : null;
 }
 
+/** 标准按钮在某菜单上下文中的有效权限码 `menu:<menuId>:<动作键>`（全系统统一拼装入口） */
+export function menuButtonCode(menuId: number, action: string): string {
+  return `menu:${menuId}:${action}`;
+}
+
 /**
  * 按钮配置在某菜单上下文中的有效权限码：
- * - 标准按钮：沿用 `menu:<menuId>:<动作键>`；
+ * - 标准按钮：沿用 `menu:<menuId>:<动作键>`；无菜单上下文（menuId 为 null，如无菜单参数的视图按钮）退回按钮定义 code；
  * - 自定义按钮：按钮定义上的 `<模块>:<动作>`（与菜单无关，授予任一引用它的菜单配置即获得）。
  */
-export function effectiveButtonCode(button: Pick<SysButton, 'type' | 'code'>, menuId: number): string {
+export function effectiveButtonCode(button: Pick<SysButton, 'type' | 'code'>, menuId: number | null): string {
   const action = standardButtonAction(button);
-  return action === null ? button.code : `menu:${menuId}:${action}`;
+  return action === null || menuId === null ? button.code : menuButtonCode(menuId, action);
 }
 
 /**

@@ -39,6 +39,7 @@ import { ROW_TABLE_FIELD_TYPES } from './form-schema';
 import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
 import {
   collectFooterButtonNodes,
+  menuButtonCode,
   resolveButtonDisplay,
   standardButtonActionOf,
   type RuntimeButtonDisplay,
@@ -187,7 +188,7 @@ const canSubmitApproval = computed<boolean>(() => {
   if (menuId === undefined) {
     return auth.user?.isSuperAdmin === true;
   }
-  return auth.hasButton(`menu:${menuId}:submit`);
+  return auth.hasButton(menuButtonCode(menuId, 'submit'));
 });
 
 /** 所属窗口菜单 id 与标签页 id：用于标签上下文内关闭自身并通知同窗口父列表刷新 */

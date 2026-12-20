@@ -1,7 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { paginate, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
-import { rawQuery } from '../../../lib/raw_query.ts';
+import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import { deriveRecordTitle } from '../../form/lib/record-title.ts';
@@ -14,6 +14,7 @@ import { SysRole } from '../../role/model/SysRole.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
+import { menuButtonCode } from '../../perm/service/button_grants.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { ViewDef } from '../../view/model/ViewDef.ts';
 import { FlowDefService } from './FlowDefService.ts';
@@ -1260,7 +1261,7 @@ export class FlowEngineService {
           'AND created_by = ? ORDER BY created_at DESC, id DESC',
         [Number(user.id)],
       );
-      const rows = Array.isArray(result.rows) ? result.rows : [];
+      const rows = rawQueryRows(result);
       if (rows.length === 0) {
         continue;
       }
@@ -1354,10 +1355,10 @@ export class FlowEngineService {
         if (viewFormId !== formId) {
           continue;
         }
-        if (permissionMenuId === null && hasButton(`menu:${menuId}:edit`)) {
+        if (permissionMenuId === null && hasButton(menuButtonCode(menuId, 'edit'))) {
           permissionMenuId = menuId;
         }
-        if (submitMenuId === null && hasButton(`menu:${menuId}:submit`)) {
+        if (submitMenuId === null && hasButton(menuButtonCode(menuId, 'submit'))) {
           submitMenuId = menuId;
         }
       }

@@ -1,5 +1,6 @@
 import { fetchView } from '@/api/views';
 import type { MenuItem, ViewItem } from '@/types/api';
+import { menuButtonCode } from './form-buttons';
 
 /** 表单记录写操作入口菜单上下文解析参数（脚本 api.openForm 跨表单打开场景共用） */
 export interface ActionMenuContextOptions {
@@ -64,7 +65,7 @@ export async function resolveActionMenuId(options: ActionMenuContextOptions): Pr
     if (!Number.isInteger(viewId) || viewId <= 0) {
       return false;
     }
-    if (!options.hasButton(`menu:${menu.id}:${requiredAction}`)) {
+    if (!options.hasButton(menuButtonCode(menu.id, requiredAction))) {
       return false;
     }
     return (await viewFormIdOf(viewId)) === options.targetFormId;

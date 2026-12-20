@@ -17,7 +17,7 @@ import { FormRecordService, type FormRecordPage, type RecordQueryJoin } from '..
 import { FormService, type FormItem } from '../../form/service/FormService.ts';
 import { SysButton, type ButtonPosition, type ButtonType } from '../../button/model/SysButton.ts';
 import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
-import { standardButtonAction } from '../../perm/service/button_grants.ts';
+import { effectiveButtonCode, standardButtonAction } from '../../perm/service/button_grants.ts';
 import { requestApiDataSource, resolveApiSearchParams } from '../lib/api-proxy.ts';
 import {
   DEFAULT_VIEW_PAGE_SIZE,
@@ -891,7 +891,7 @@ export class ViewService {
       const position = RUNTIME_BUTTON_POSITIONS.includes(config.position as ButtonPosition)
         ? (config.position as ButtonPosition)
         : fallbackPosition;
-      const code = action === null ? def.code : menuId !== null ? `menu:${menuId}:${action}` : def.code;
+      const code = effectiveButtonCode(def, menuId);
       items.push({
         configId: config.configId,
         buttonId: config.buttonId,

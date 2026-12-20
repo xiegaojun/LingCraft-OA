@@ -31,6 +31,11 @@ export function standardButtonActionOf(button: Pick<ButtonItem, 'type' | 'code'>
   return match ? match[1] : null;
 }
 
+/** 标准按钮在某菜单上下文中的有效权限码 `menu:<menuId>:<动作键>`（与服务端 effectiveButtonCode 一致） */
+export function menuButtonCode(menuId: number, action: string): string {
+  return `menu:${menuId}:${action}`;
+}
+
 /**
  * 按钮在当前菜单上下文中的有效权限码：
  * - 标准按钮：`menu:<menuId>:<动作键>`；
@@ -38,7 +43,7 @@ export function standardButtonActionOf(button: Pick<ButtonItem, 'type' | 'code'>
  */
 export function effectiveButtonCode(button: Pick<ButtonItem, 'type' | 'code'>, menuId: number): string {
   const action = standardButtonActionOf(button);
-  return action === null ? button.code : `menu:${menuId}:${action}`;
+  return action === null ? button.code : menuButtonCode(menuId, action);
 }
 
 export interface RuntimeButtonDisplay {
