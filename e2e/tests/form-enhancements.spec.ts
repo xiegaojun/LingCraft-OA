@@ -335,26 +335,37 @@ test.describe('表单设计增强（#32）：隐藏域与带出字段（Seam B�
     await fillRight(designer, '字段 ID', 'hidden_value');
     await fillRight(designer, '字段名称', '隐藏值');
     await fillRight(designer, '默认值', '默认隐藏');
+    // 组件页签 LingCraft 扩展：带出字段映射（负责人 姓名→隐藏值、手机→标题）
     await clickPaletteItem(designer, '用户选择器');
     await fillRight(designer, '字段 ID', 'owner');
     await fillRight(designer, '字段名称', '负责人');
+    await designer.getByTestId('lc-ext-carry-add').click();
+    const ownerRow0 = designer.getByTestId('lc-ext-carry-row-0');
+    await ownerRow0.getByPlaceholder('目标字段列名').fill('hidden_value');
+    await ownerRow0.getByPlaceholder('目标字段列名').press('Tab');
+    await designer.getByTestId('lc-ext-carry-add').click();
+    const ownerRow1 = designer.getByTestId('lc-ext-carry-row-1');
+    await ownerRow1.locator('.el-select').click();
+    await page
+      .locator('.el-select-dropdown__item:visible', { hasText: /^手机$/ })
+      .first()
+      .click();
+    await page.keyboard.press('Escape');
+    await ownerRow1.getByPlaceholder('目标字段列名').fill('title');
+    await ownerRow1.getByPlaceholder('目标字段列名').press('Tab');
+
+    // 成员（多选）：姓名 → 标题（多选逗号分隔）
     await clickPaletteItem(designer, '用户选择器');
     await fillRight(designer, '字段 ID', 'members');
     await fillRight(designer, '字段名称', '成员');
     await rightItem(designer, '多选').locator('.el-switch').click();
     await page.waitForTimeout(150);
+    await designer.getByTestId('lc-ext-carry-add').click();
+    const memberRow0 = designer.getByTestId('lc-ext-carry-row-0');
+    await memberRow0.getByPlaceholder('目标字段列名').fill('title');
+    await memberRow0.getByPlaceholder('目标字段列名').press('Tab');
 
-    // 同步组件列表后配置带出字段映射：负责人 姓名→隐藏值、手机→标题；成员 姓名→标题（多选逗号分隔）
-    await designer.getByTestId('designer-events-sync').click();
-    await designer.getByTestId('carry-add-owner').click();
-    await pickFrom(page, page.getByTestId('carry-target-owner-0'), /hidden_value/);
-    await designer.getByTestId('carry-add-owner').click();
-    await pickFrom(page, page.getByTestId('carry-source-owner-1'), '手机');
-    await pickFrom(page, page.getByTestId('carry-target-owner-1'), /title/);
-    await designer.getByTestId('carry-add-members').click();
-    await pickFrom(page, page.getByTestId('carry-target-members-0'), /title/);
-
-    await designer.getByTestId('designer-save').click();
+    await clickDesignerToolbar(designer, '保存');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
 
     const forms = await apiGetList<SavedEnhanceForm>(request, token, '/api/forms');

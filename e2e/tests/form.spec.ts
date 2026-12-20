@@ -693,8 +693,12 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
 
     // 普通字段：配置字段 ID/名称 + LingCraft 扩展（计算公式）
     await clickPaletteItem(designer, '单行文本');
-    await fillRight(designer, '字段 ID', 'title');
     await fillRight(designer, '字段名称', '标题');
+    // 非法配置校验提示：列名不合法时保存被后端拒绝并显示错误信息
+    await fillRight(designer, '字段 ID', '1bad');
+    await clickSave(designer);
+    await expect(designer.getByTestId('designer-error')).toContainText('列名');
+    await fillRight(designer, '字段 ID', 'title');
     const ext = designer.getByTestId('lc-component-ext');
     await expect(ext).toBeVisible();
     await fillControl(ext.getByTestId('lc-ext-computed'), 'ROUND(1)');
