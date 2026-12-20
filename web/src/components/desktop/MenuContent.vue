@@ -37,7 +37,7 @@ import SettingsView from '@/views/settings/SettingsView.vue';
  * - 设置（settings）→ 个人偏好（主题、桌面偏好、待办浮窗开关、快捷入口）
  * - 外链（external）→ 窗口内 iframe，失败回退新标签页
  * - 表单（form）→ 表单运行时页面（根标签：新增录入，路由或窗口参数带 recordId 时为编辑；表单子标签：params 带 recordId / permissionMenuId）
- * - 视图（view）→ 视图运行时列表页（顶部搜索、表格分页、行操作）
+ * - 视图（view）→ 视图运行时列表页（顶部搜索、表格分页、行操作；窗口参数带 recordId 时加载后直接打开该记录的编辑/只读子标签）
  * - 看板（dashboard）→ 看板运行时窗口（按保存的布局渲染全部图表并拉取聚合数据）
  * - 未识别的内置菜单 → 占位页面
  */
@@ -75,7 +75,12 @@ defineProps<{
     :tab-id="tabId"
     :read-only="params?.readOnly === true"
   />
-  <ViewRuntimeView v-else-if="menu.contentType === 'view'" :menu="menu" />
+  <ViewRuntimeView
+    v-else-if="menu.contentType === 'view'"
+    :menu="menu"
+    :record-id="params?.recordId"
+    :read-only="params?.readOnly === true"
+  />
   <DashboardRuntimeView v-else-if="menu.contentType === 'dashboard'" :menu="menu" />
   <ExternalLinkView v-else-if="menu.contentType === 'external'" :menu="menu" />
   <PlaceholderView v-else :menu="menu" />

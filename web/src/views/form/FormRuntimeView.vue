@@ -44,6 +44,7 @@ import {
   type RuntimeButtonDisplay,
 } from './form-buttons';
 import { buildFormScriptApi, buildFormScriptCtx } from './form-script-api';
+import { resolveActionMenuId } from './action-menu-context';
 import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-options';
 
 /**
@@ -890,7 +891,12 @@ function handleReset(): void {
   void runFormEvent('onReset');
 }
 
-/** 脚本内 openForm(target, params?)：在当前窗口内打开表单子标签（目标可为表单 id；params.recordId 为编辑记录） */
+/**
+ * 脚本内 openForm(target, params?)：在当前窗口内打开表单子标签（目标可为表单 id；params.recordId 为编辑记录）。
+ * 写记录入口菜单（permissionMenuId）按目标表单解析：优先 params.permissionMenuId，其次沿用当前入口菜单（同表单且具备写权限），
+ * 再按当前用户菜单找指向目标表单的表单菜单或具备 add/edit 按钮权限的视图菜单，都没有传 null 由服务端按权限自然拒绝
+ * （不再把当前菜单 id 错当目标表单的入口菜单）。
+ */
 async function openFormFromScript(rawTarget: unknown, rawParams?: unknown): Promise<void> {
   const targetId = typeof rawTarget === 'number' ? rawTarget : Number(String(rawTarget ?? '').trim());
   if (!Number.isInteger(targetId) || targetId <= 0) {
@@ -901,14 +907,26 @@ async function openFormFromScript(rawTarget: unknown, rawParams?: unknown): Prom
   const recordId =
     typeof rawRecordId === 'number' && Number.isInteger(rawRecordId) && rawRecordId > 0 ? rawRecordId : null;
   const targetForm = form.value && form.value.id === targetId ? form.value : await fetchForm(targetId);
+  const permissionMenuId = await resolveActionMenuId({
+    menus: desktop.menus,
+    targetFormId: targetId,
+    editing: recordId !== null,
+    explicitPermissionMenuId: params.permissionMenuId,
+    currentMenuId: actionMenuId.value,
+    hasButton: (code) => auth.hasButton(code),
+  });
   desktop.openFormTab(renderMenuId.value, targetId, targetForm.name, {
     recordId,
-    permissionMenuId: actionMenuId.value,
+    permissionMenuId,
   });
 }
 
-/** 脚本内 openView(target)：按视图对应的桌面菜单打开视图窗口（当前用户可见菜单内查找） */
-function openViewFromScript(rawTarget: unknown): void {
+/**
+ * 脚本内 openView(target, params?)：按视图对应的桌面菜单打开视图窗口（当前用户可见菜单内查找）。
+ * params 与 openForm 一致按窗口参数传递：`recordId`（打开视图并直接进入该记录的编辑子标签）、
+ * `readOnly`（为 true 时只读查看该记录；仅在 recordId 存在时生效）；其余参数忽略。
+ */
+function openViewFromScript(rawTarget: unknown, rawParams?: unknown): void {
   const targetViewId = typeof rawTarget === 'number' ? rawTarget : Number(String(rawTarget ?? '').trim());
   if (!Number.isInteger(targetViewId) || targetViewId <= 0) {
     throw new Error('openView 需要合法的目标视图 ID');
@@ -917,7 +935,15 @@ function openViewFromScript(rawTarget: unknown): void {
   if (!menu) {
     throw new Error(`未找到目标视图（ID：${targetViewId}）对应的桌面菜单`);
   }
-  desktop.openMenu(menu.id);
+  const params = rawParams && typeof rawParams === 'object' ? (rawParams as Record<string, unknown>) : {};
+  const rawRecordId = params.recordId;
+  const recordId =
+    typeof rawRecordId === 'number' && Number.isInteger(rawRecordId) && rawRecordId > 0 ? rawRecordId : null;
+  if (recordId === null) {
+    desktop.openMenu(menu.id);
+    return;
+  }
+  desktop.openMenu(menu.id, { recordId, readOnly: params.readOnly === true });
 }
 
 /** 执行用户脚本（按钮脚本 / 组件事件脚本共用同一执行器与表单 api、只读 ctx） */
@@ -938,7 +964,7 @@ async function runScript(script: string, label: string): Promise<boolean> {
     saveDraft: () => handleSaveDraft(),
     reset: () => handleReset(),
     openForm: (target, params) => openFormFromScript(target, params),
-    openView: (target) => openViewFromScript(target),
+    openView: (target, params) => openViewFromScript(target, params),
   });
   const ctx = buildFormScriptCtx({
     menuId: renderMenuId.value,

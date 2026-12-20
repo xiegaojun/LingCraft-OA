@@ -6,8 +6,11 @@ import {
   apiPost,
   cleanupTestData,
   clickPaletteItem,
+  createUserWithPermissions,
   fillRight,
+  loginAs,
   loginAsAdmin,
+  menuIdByCode,
   rightItem,
   windowFor,
 } from '../helpers';
@@ -285,5 +288,251 @@ test.describe('表单脚本执行器：按钮业务组件、组件事件与自�
     await runtimeWin.getByTestId('runtime-field-title').fill('变更触发');
     await runtimeWin.getByTestId('runtime-field-title').press('Tab');
     await expect(runtimeWin.getByTestId('runtime-field-note')).toHaveValue('变更事件:变更触发');
+  });
+
+  test('脚本 api.openForm(target) 跨表单：入口菜单按目标表单解析（有目标表单菜单可保存，无可用菜单 403）', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(150_000);
+    const { token } = await adminSession(request);
+    // 目标表单 B（用户可访问其表单菜单）与目标表单 C（用户没有任何可用菜单）
+    const targetForm = (await apiPost(request, token, '/api/forms', {
+      name: '跨表单目标单',
+      tableName: 'e2e_cross_target',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    })) as { id: number };
+    const hiddenForm = (await apiPost(request, token, '/api/forms', {
+      name: '跨表单无菜单单',
+      tableName: 'e2e_cross_hidden',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    })) as { id: number };
+    const targetMenu = (await apiPost(request, token, '/api/menus', {
+      name: '目标单菜单',
+      icon: '🎯',
+      sort: 251,
+      contentType: 'form',
+      target: String(targetForm.id),
+    })) as { id: number };
+    // 宿主表单 A：自定义按钮脚本调用 api.openForm(目标表单 id)
+    const openTargetButton = (await apiPost(request, token, '/api/buttons', {
+      name: '打开目标单',
+      code: 'cross:openTarget',
+      type: 'custom',
+      category: 'form',
+      position: 'formInline',
+      icon: 'Plus',
+      visible: true,
+      sort: 71,
+      script: `api.openForm(${targetForm.id});`,
+    })) as { id: number };
+    const openHiddenButton = (await apiPost(request, token, '/api/buttons', {
+      name: '打开无菜单单',
+      code: 'cross:openHidden',
+      type: 'custom',
+      category: 'form',
+      position: 'formInline',
+      icon: 'Plus',
+      visible: true,
+      sort: 72,
+      script: `api.openForm(${hiddenForm.id});`,
+    })) as { id: number };
+    const hostForm = (await apiPost(request, token, '/api/forms', {
+      name: '跨表单宿主单',
+      tableName: 'e2e_cross_host',
+      fields: [{ name: 'title', label: '标题', type: 'input' }],
+      layout: [
+        { type: 'field', name: 'title' },
+        {
+          type: 'button',
+          buttonId: openTargetButton.id,
+          label: '打开目标单',
+          buttonStyle: 'default',
+          position: 'formInline',
+        },
+        {
+          type: 'button',
+          buttonId: openHiddenButton.id,
+          label: '打开无菜单单',
+          buttonStyle: 'default',
+          position: 'formInline',
+        },
+      ],
+    })) as { id: number };
+    const hostMenu = (await apiPost(request, token, '/api/menus', {
+      name: '宿主单菜单',
+      icon: '🧩',
+      sort: 250,
+      contentType: 'form',
+      target: String(hostForm.id),
+      buttonConfigs: [
+        { buttonId: openTargetButton.id, visible: true, sort: 1 },
+        { buttonId: openHiddenButton.id, visible: true, sort: 2 },
+      ],
+    })) as { id: number };
+    const hostConfigs = (await apiGet(request, token, `/api/menus/${hostMenu.id}/button-configs`)) as {
+      configs: Array<{ id: number; buttonId: number }>;
+    };
+    // form-design 菜单仅用于读取目标表单定义（不构成写记录入口菜单）
+    const formDesignMenuId = await menuIdByCode(request, token, 'form-design');
+    const member = await createUserWithPermissions(request, token, {
+      username: 'cross_member',
+      name: '跨表单成员',
+      password: 'cross_member-pass',
+      roleName: 'cross-member-role',
+      menuIds: [hostMenu.id, targetMenu.id, formDesignMenuId],
+      buttonConfigIds: hostConfigs.configs.map((config) => config.id),
+    });
+
+    await loginAs(page, member.username, member.password);
+    await page.locator(`[data-testid="desktop-icon-menu-${hostMenu.id}"]`).dblclick();
+    const hostWin = windowFor(page, `menu-${hostMenu.id}`);
+    await expect(hostWin.getByTestId('form-runtime-view')).toBeVisible();
+    await expect(hostWin.getByTestId('runtime-form-name')).toHaveText('跨表单宿主单');
+
+    // 1) 目标表单有该用户可访问的表单菜单：入口菜单解析为目标表单菜单，非管理员保存成功
+    await hostWin.getByTestId('runtime-button-cross:openTarget').click();
+    await expect(hostWin.getByTestId('window-tab')).toHaveCount(1);
+    const targetPanel = hostWin.locator('.app-window-tab-panel:visible');
+    await expect(targetPanel.getByTestId('runtime-form-name')).toHaveText('跨表单目标单');
+    await expect(targetPanel.getByTestId('runtime-mode')).toHaveText('新增记录');
+    await targetPanel.getByTestId('runtime-field-title').fill('跨表单保存');
+    await targetPanel.getByTestId('runtime-submit').click();
+    // 保存成功后子标签自动关闭回到宿主表单
+    await expect(hostWin.getByTestId('window-tab')).toHaveCount(0);
+    await expect(hostWin.locator('.app-window-tab-panel:visible').getByTestId('runtime-form-name')).toHaveText(
+      '跨表单宿主单',
+    );
+    const targetRecords = (await apiGet(request, token, `/api/forms/${targetForm.id}/records`)) as {
+      list: Array<{ title: string }>;
+      total: number;
+    };
+    expect(targetRecords.total).toBe(1);
+    expect(targetRecords.list[0].title).toBe('跨表单保存');
+
+    // 2) 目标表单没有任何该用户可用的入口菜单（仅能读表单定义）：permissionMenuId 传 null，保存由服务端按权限拒绝（403）
+    await hostWin.getByTestId('runtime-button-cross:openHidden').click();
+    await expect(hostWin.getByTestId('window-tab')).toHaveCount(1);
+    const hiddenPanel = hostWin.locator('.app-window-tab-panel:visible');
+    await expect(hiddenPanel.getByTestId('runtime-form-name')).toHaveText('跨表单无菜单单');
+    await hiddenPanel.getByTestId('runtime-field-title').fill('无权限保存');
+    await hiddenPanel.getByTestId('runtime-submit').click();
+    await expect(hiddenPanel.getByTestId('runtime-form-error')).toContainText('无权限执行该操作');
+    const hiddenRecords = (await apiGet(request, token, `/api/forms/${hiddenForm.id}/records`)) as { total: number };
+    expect(hiddenRecords.total).toBe(0);
+  });
+
+  test('脚本 api.openView(target, params)：按窗口参数打开视图并直接进入指定记录的编辑/只读查看', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(150_000);
+    const { token } = await adminSession(request);
+    const targetForm = (await apiPost(request, token, '/api/forms', {
+      name: '视图跳转目标单',
+      tableName: 'e2e_openview_target',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    })) as { id: number };
+    const record = (await apiPost(request, token, `/api/forms/${targetForm.id}/records`, {
+      title: '待编辑记录',
+    })) as { id: number };
+    const view = (await apiPost(request, token, '/api/views', {
+      name: '视图跳转台账',
+      formId: targetForm.id,
+    })) as { id: number };
+    const viewMenu = (await apiPost(request, token, '/api/menus', {
+      name: '视图跳转菜单',
+      icon: '📋',
+      sort: 253,
+      contentType: 'view',
+      target: view.id,
+    })) as { id: number };
+    const openEditButton = (await apiPost(request, token, '/api/buttons', {
+      name: '打开记录编辑',
+      code: 'openview:edit',
+      type: 'custom',
+      category: 'form',
+      position: 'formInline',
+      icon: 'Edit',
+      visible: true,
+      sort: 81,
+      script: `api.openView(${view.id}, { recordId: ${record.id} });`,
+    })) as { id: number };
+    const openReadButton = (await apiPost(request, token, '/api/buttons', {
+      name: '打开记录查看',
+      code: 'openview:read',
+      type: 'custom',
+      category: 'form',
+      position: 'formInline',
+      icon: 'View',
+      visible: true,
+      sort: 82,
+      script: `api.openView(${view.id}, { recordId: ${record.id}, readOnly: true });`,
+    })) as { id: number };
+    const hostForm = (await apiPost(request, token, '/api/forms', {
+      name: '视图跳转宿主单',
+      tableName: 'e2e_openview_host',
+      fields: [{ name: 'title', label: '标题', type: 'input' }],
+      layout: [
+        { type: 'field', name: 'title' },
+        {
+          type: 'button',
+          buttonId: openEditButton.id,
+          label: '打开记录编辑',
+          buttonStyle: 'default',
+          position: 'formInline',
+        },
+        {
+          type: 'button',
+          buttonId: openReadButton.id,
+          label: '打开记录查看',
+          buttonStyle: 'default',
+          position: 'formInline',
+        },
+      ],
+    })) as { id: number };
+    const hostMenu = (await apiPost(request, token, '/api/menus', {
+      name: '视图跳转宿主菜单',
+      icon: '🧩',
+      sort: 252,
+      contentType: 'form',
+      target: String(hostForm.id),
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+    await page.locator(`.desktop-icon[data-menu-id="${hostMenu.id}"]`).dblclick();
+    const hostWin = page.locator(`[data-testid="window"][data-menu-id="${hostMenu.id}"]`);
+    await expect(hostWin.getByTestId('form-runtime-view')).toBeVisible();
+
+    // 1) recordId：打开目标视图窗口并直接进入该记录的编辑子标签（回填并可保存）
+    await hostWin.getByTestId('runtime-button-openview:edit').click();
+    const viewWin = page.locator(`[data-testid="window"][data-menu-id="${viewMenu.id}"]`);
+    await expect(viewWin.getByTestId('view-runtime-view')).toBeVisible();
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(1);
+    await expect(viewWin.getByTestId('window-tab')).toHaveAttribute('data-tab-kind', 'form');
+    const editPanel = viewWin.locator('.app-window-tab-panel:visible');
+    await expect(editPanel.getByTestId('runtime-mode')).toHaveText('编辑记录');
+    await expect(editPanel.getByTestId('runtime-record-id')).toContainText(`记录 ID：${record.id}`);
+    await expect(editPanel.getByTestId('runtime-field-title')).toHaveValue('待编辑记录');
+    await editPanel.getByTestId('runtime-field-title').fill('已编辑记录');
+    await editPanel.getByTestId('runtime-submit').click();
+    // 保存成功后子标签自动关闭（回到视图列表）
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
+    const updated = (await apiGet(request, token, `/api/forms/${targetForm.id}/records/${record.id}`)) as {
+      title: string;
+    };
+    expect(updated.title).toBe('已编辑记录');
+    await viewWin.getByTestId('window-close').click();
+    await expect(viewWin).toHaveCount(0);
+
+    // 2) recordId + readOnly：只读查看该记录（隐藏保存/提交按钮，字段禁用）
+    await hostWin.getByTestId('runtime-button-openview:read').click();
+    await expect(viewWin.getByTestId('view-runtime-view')).toBeVisible();
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(1);
+    const readPanel = viewWin.locator('.app-window-tab-panel:visible');
+    await expect(readPanel.getByTestId('runtime-mode')).toHaveText('查看记录');
+    await expect(readPanel.getByTestId('runtime-field-title')).toHaveValue('已编辑记录');
+    await expect(readPanel.getByTestId('runtime-field-title')).toBeDisabled();
+    await expect(readPanel.getByTestId('runtime-submit')).toHaveCount(0);
   });
 });

@@ -29,6 +29,7 @@ import type {
   ViewSelectionMode,
 } from '@/types/api';
 import { executeUserScript } from '@/utils/script-runner';
+import { resolveActionMenuId } from '@/views/form/action-menu-context';
 import { formatViewCell } from './view-format';
 import { OPERATOR_LABELS, isListOperator, isValuelessOperator } from './view-rules';
 import { buildViewScriptApi, buildViewScriptCtx } from './view-script-api';
@@ -44,6 +45,10 @@ import { buildViewScriptApi, buildViewScriptCtx } from './view-script-api';
  */
 const props = defineProps<{
   menu: MenuItem;
+  /** 窗口参数指定的记录 id（脚本 api.openView(viewId, { recordId })）：加载后直接打开该记录的编辑子标签 */
+  recordId?: number | null;
+  /** 窗口参数 readOnly（配合 recordId）：只读查看该记录 */
+  readOnly?: boolean;
 }>();
 
 const auth = useAuthStore();
@@ -72,6 +77,8 @@ const tableRef = ref<{ clearSelection?: () => void } | null>(null);
 const userTree = ref<FormUserTreeNode[]>([]);
 const deptTree = ref<DeptTreeNode[]>([]);
 const relationSearchOptions = reactive<Record<string, FormRelationRecordOption[]>>({});
+/** 脚本窗口参数 recordId 只自动打开一次记录子标签（避免重复加载时反复弹标签） */
+let autoOpenedRecord = false;
 
 const viewId = computed(() => {
   const parsed = Number(props.menu.target);
@@ -351,6 +358,23 @@ async function load(): Promise<void> {
       runtimeButtons.value = [];
     }
     await loadData();
+    // 脚本 api.openView(viewId, { recordId, readOnly? }) 窗口参数：加载完成后直接打开目标记录的编辑/只读子标签
+    const targetRecordId = props.recordId;
+    if (
+      !autoOpenedRecord &&
+      view.value?.formId !== null &&
+      view.value?.formId !== undefined &&
+      typeof targetRecordId === 'number' &&
+      Number.isInteger(targetRecordId) &&
+      targetRecordId > 0
+    ) {
+      autoOpenedRecord = true;
+      desktop.openFormTab(props.menu.id, view.value.formId, form.value?.name ?? view.value.formName ?? '', {
+        recordId: targetRecordId,
+        permissionMenuId: props.menu.id,
+        readOnly: props.readOnly === true,
+      });
+    }
   } catch (error) {
     loadError.value = error instanceof ApiError || error instanceof Error ? error.message : '视图加载失败，请稍后重试';
   } finally {
@@ -497,7 +521,7 @@ function clearSelection(): void {
   tableRef.value?.clearSelection?.();
 }
 
-/** 脚本内 openForm(target, params?)：在当前视图窗口打开表单运行时子标签（带视图菜单权限上下文） */
+/** 脚本内 openForm(target, params?)：在当前视图窗口打开表单运行时子标签（入口菜单按目标表单解析，不把当前视图菜单错配给其它表单） */
 async function openFormFromScript(rawTarget: unknown, rawParams?: unknown): Promise<void> {
   const targetId = typeof rawTarget === 'number' ? rawTarget : Number(String(rawTarget ?? '').trim());
   if (!Number.isInteger(targetId) || targetId <= 0) {
@@ -508,9 +532,17 @@ async function openFormFromScript(rawTarget: unknown, rawParams?: unknown): Prom
   const recordId =
     typeof rawRecordId === 'number' && Number.isInteger(rawRecordId) && rawRecordId > 0 ? rawRecordId : null;
   const targetForm = form.value && view.value?.formId === targetId ? form.value : await fetchForm(targetId);
+  const permissionMenuId = await resolveActionMenuId({
+    menus: desktop.menus,
+    targetFormId: targetId,
+    editing: recordId !== null,
+    explicitPermissionMenuId: params.permissionMenuId,
+    currentMenuId: props.menu.id,
+    hasButton: (code) => auth.hasButton(code),
+  });
   desktop.openFormTab(props.menu.id, targetId, targetForm.name, {
     recordId,
-    permissionMenuId: props.menu.id,
+    permissionMenuId,
   });
 }
 
