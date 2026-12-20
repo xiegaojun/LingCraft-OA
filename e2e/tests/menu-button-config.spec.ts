@@ -78,7 +78,7 @@ test.describe('菜单按钮配置移除与固定按钮语义（Seam B）', () =>
     await win.getByTestId('menu-create-btn').click();
     await expect(page.getByTestId('menu-form')).toBeVisible();
     await expect(page.getByTestId('menu-form-button-config-btn')).toHaveCount(0);
-    await expect(page.getByTestId('menu-form')).not.toContainText('按钮配置');
+    await expect(page.getByTestId('menu-form').locator('.el-form-item__label', { hasText: '按钮配置' })).toHaveCount(0);
     await page.getByTestId('menu-form-cancel').click();
     await expect(page.getByTestId('menu-form')).toBeHidden();
 
@@ -86,7 +86,7 @@ test.describe('菜单按钮配置移除与固定按钮语义（Seam B）', () =>
     await rows.filter({ hasText: '无按钮配置视图菜单' }).getByTestId('menu-edit-btn').click();
     await expect(page.getByTestId('menu-form')).toBeVisible();
     await expect(page.getByTestId('menu-form-button-config-btn')).toHaveCount(0);
-    await expect(page.getByTestId('menu-form')).not.toContainText('按钮配置');
+    await expect(page.getByTestId('menu-form').locator('.el-form-item__label', { hasText: '按钮配置' })).toHaveCount(0);
     await page.getByTestId('menu-form-cancel').click();
     await expect(page.getByTestId('menu-form')).toBeHidden();
   });

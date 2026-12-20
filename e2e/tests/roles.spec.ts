@@ -41,7 +41,7 @@ test.describe('角色管理与权限生效（Seam B 冒烟）', () => {
     const profileMenuId = await menuIdByCode(request, apiToken, 'profile');
     await loginAsAdmin(page);
 
-    // ---------- 角色管理：新增角色并只勾选「用户管理」菜单权限 ----------
+    // ---------- 角色管理：新增角色并勾选「用户管理」菜单（连带其固定按钮） ----------
     const roleWin = await openWindowByIcon(page, 'role-manage');
     await expect(roleWin.getByTestId('role-manage-page')).toBeVisible();
     await expect(roleRows(roleWin)).toHaveCount(0);
@@ -62,7 +62,8 @@ test.describe('角色管理与权限生效（Seam B 冒烟）', () => {
     await expect(roleRow).toHaveCount(1);
     await expect(roleRow).toContainText('仅能维护用户');
     await expect(roleRow.getByTestId('role-menu-count')).toHaveText('1 个菜单');
-    await expect(roleRow.getByTestId('role-button-count')).toHaveText('0 个按钮');
+    // 勾选内置应用菜单节点会连带勾选其下全部固定按钮（用户管理 5 个：新增/编辑/删除/重置密码/启用停用）
+    await expect(roleRow.getByTestId('role-button-count')).toHaveText('5 个按钮');
     await expect(roleRow.getByTestId('role-user-count')).toHaveText('0');
 
     // 名称唯一：重复创建在对话框内明确报错
