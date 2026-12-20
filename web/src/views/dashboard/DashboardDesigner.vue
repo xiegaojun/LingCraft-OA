@@ -5,34 +5,48 @@ import { GridItem, GridLayout } from 'grid-layout-plus';
 import { createDashboard, fetchDashboardOptions, previewDashboardChart, updateDashboard } from '@/api/dashboards';
 import { ApiError } from '@/api/http';
 import type {
+  DashboardCardConfig,
+  DashboardCardMetric,
   DashboardChart,
   DashboardChartData,
+  DashboardChartStyle,
   DashboardChartType,
   DashboardFormOption,
   DashboardItem,
+  DashboardMermaidDiagramType,
+  DashboardMermaidTheme,
   DashboardMetricAgg,
   FormField,
   ViewFilter,
-  ViewFilterOperator,
 } from '@/types/api';
-import { OPTION_FIELD_TYPES } from '../form/form-schema';
-import { OPERATOR_LABELS, isListOperator, isValuelessOperator, operatorsForFieldType } from '../view/view-rules';
 import DashboardChartView from './DashboardChart.vue';
+import DashboardFilterEditor from './DashboardFilterEditor.vue';
 import {
   CHART_TYPES,
   CHART_TYPE_LABELS,
+  DASHBOARD_CARD_MAX_METRICS,
   DASHBOARD_GRID_COLS,
+  DEFAULT_CHART_STYLE,
+  DEFAULT_CUSTOM_OPTION,
+  DEFAULT_MERMAID_SOURCES,
+  MERMAID_DIAGRAM_OPTIONS,
+  MERMAID_THEME_OPTIONS,
   METRIC_AGGS,
   METRIC_AGG_LABELS,
   chartDisplayTitle,
   dimensionFields,
   filterableFields,
+  isStaticChartType,
   numericFields,
+  requiresDimension,
+  supportsStyle,
 } from './dashboard-rules';
 
 /**
- * 看板设计器：基于 grid-layout-plus 的 12 列网格画布，添加并拖拽/调整图表卡片（指标卡/柱状图/折线图/饼图）；
- * 每个图表配置数据源（绑定的表单、维度字段、指标 count/sum/avg/max/min + 字段、可选结构化筛选条件）并可预览数据；
+ * 看板设计器：基于 grid-layout-plus 的 12 列网格画布，添加并拖拽/调整图表卡片
+ * （聚合类 metric/bar/line/pie/area/stripe/funnel/gauge/radar/scatter、数据卡片 card、自定义图表 custom、Mermaid 图表 mermaid）；
+ * 每个聚合图表配置数据源（表单、维度、指标、第二指标、筛选、样式/范围）并可预览数据；
+ * 数据卡片同一表单下配置最多 4 个指标（各自聚合/可选维度/筛选）；自定义图表与 Mermaid 按源码/配置实时渲染。
  * 保存后重新打开恢复布局与配置。
  */
 const props = defineProps<{
@@ -58,12 +72,67 @@ interface PreviewState {
   data: DashboardChartData | null;
 }
 
+function cloneValue<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
 function cloneCharts(source: DashboardChart[]): DashboardChart[] {
-  return JSON.parse(JSON.stringify(source)) as DashboardChart[];
+  return cloneValue(source);
 }
 
 function toLayoutItem(chart: DashboardChart): LayoutItem {
   return { i: chart.id, x: chart.layout.x, y: chart.layout.y, w: chart.layout.w, h: chart.layout.h };
+}
+
+function emptyCardMetric(): DashboardCardMetric {
+  return { label: '', agg: 'count', field: null, dimension: null, filters: [] };
+}
+
+function emptyCardConfig(): DashboardCardConfig {
+  return { description: '', icon: '', unit: '', metrics: [emptyCardMetric()] };
+}
+
+/** 按图表类型创建默认配置（新增卡片时调用） */
+function createChart(type: DashboardChartType, id: string, y: number): DashboardChart {
+  const staticType = isStaticChartType(type);
+  const compact = type === 'metric' || type === 'card';
+  const chart: DashboardChart = {
+    id,
+    type,
+    title: '',
+    layout: { x: 0, y, w: compact ? 4 : 6, h: compact ? 3 : 4 },
+    formId: staticType ? null : (formOptions.value[0]?.id ?? 0),
+    dimension: null,
+    metric: type === 'card' || staticType ? null : { agg: 'count', field: null },
+    filters: [],
+  };
+  if (supportsStyle(type)) {
+    chart.style = { ...DEFAULT_CHART_STYLE };
+  }
+  if (type === 'gauge') {
+    chart.gauge = { min: 0, max: 100 };
+  }
+  if (type === 'radar') {
+    chart.radar = { max: null };
+  }
+  if (type === 'scatter') {
+    chart.xMetric = { agg: 'count', field: null };
+  }
+  if (type === 'card') {
+    chart.card = emptyCardConfig();
+  }
+  if (type === 'custom') {
+    chart.custom = { option: cloneValue(DEFAULT_CUSTOM_OPTION) };
+  }
+  if (type === 'mermaid') {
+    chart.mermaid = {
+      diagramType: 'flowDiagram',
+      source: DEFAULT_MERMAID_SOURCES.flowDiagram,
+      theme: 'auto',
+      config: {},
+    };
+  }
+  return chart;
 }
 
 const name = ref(props.dashboard?.name ?? '');
@@ -76,10 +145,16 @@ const saving = ref(false);
 const errorMessage = ref('');
 const selectedId = ref<string | null>(charts.value[0]?.id ?? null);
 const previews = reactive<Record<string, PreviewState>>({});
+const customDrafts = reactive<Record<string, string>>({});
+const customErrors = reactive<Record<string, string>>({});
+const mermaidDrafts = reactive<Record<string, string>>({});
+const mermaidErrors = reactive<Record<string, string>>({});
 
 const selectedChart = computed<DashboardChart | null>(
   () => charts.value.find((chart) => chart.id === selectedId.value) ?? null,
 );
+
+const currentStyle = computed<DashboardChartStyle>(() => selectedChart.value?.style ?? DEFAULT_CHART_STYLE);
 
 function syncChartsFromLayout(items: LayoutItem[]): void {
   for (const item of items) {
@@ -135,16 +210,7 @@ function nextChartId(): string {
 
 function addChart(type: DashboardChartType): void {
   const y = charts.value.reduce((max, chart) => Math.max(max, chart.layout.y + chart.layout.h), 0);
-  const chart: DashboardChart = {
-    id: nextChartId(),
-    type,
-    title: '',
-    layout: { x: 0, y, w: type === 'metric' ? 4 : 6, h: type === 'metric' ? 3 : 4 },
-    formId: formOptions.value[0]?.id ?? 0,
-    dimension: null,
-    metric: { agg: 'count', field: null },
-    filters: [],
-  };
+  const chart = createChart(type, nextChartId(), y);
   charts.value.push(chart);
   layout.value = [...layout.value, toLayoutItem(chart)];
   selectedId.value = chart.id;
@@ -158,6 +224,10 @@ function removeChart(id: string): void {
   charts.value = charts.value.filter((chart) => chart.id !== id);
   layout.value = layout.value.filter((item) => item.i !== id);
   delete previews[id];
+  delete customDrafts[id];
+  delete customErrors[id];
+  delete mermaidDrafts[id];
+  delete mermaidErrors[id];
   if (selectedId.value === id) {
     selectedId.value = charts.value[0]?.id ?? null;
   }
@@ -206,6 +276,33 @@ function touchPreview(chart: DashboardChart): void {
   clearPreview(chart.id);
 }
 
+function markPreviewDirty(): void {
+  const chart = selectedChart.value;
+  if (chart) {
+    touchPreview(chart);
+  }
+}
+
+function dimensionLabel(chart: DashboardChart): string {
+  if (chart.type === 'gauge') {
+    return '维度字段（仪表盘仅单值）';
+  }
+  if (chart.type === 'metric') {
+    return '维度字段（可选）';
+  }
+  return '维度字段';
+}
+
+function dimensionPlaceholder(chart: DashboardChart): string {
+  if (chart.type === 'metric') {
+    return '无维度（返回单值）';
+  }
+  if (chart.type === 'gauge') {
+    return '无维度（单值）';
+  }
+  return '请选择维度字段';
+}
+
 function onTitleInput(value: string): void {
   const chart = selectedChart.value;
   if (!chart) {
@@ -221,8 +318,20 @@ function onFormChange(formId: number): void {
   }
   chart.formId = formId;
   chart.dimension = null;
-  chart.metric = { agg: 'count', field: null };
   chart.filters = [];
+  if (chart.type === 'card') {
+    chart.card = {
+      description: chart.card?.description ?? '',
+      icon: chart.card?.icon ?? '',
+      unit: chart.card?.unit ?? '',
+      metrics: [emptyCardMetric()],
+    };
+  } else {
+    chart.metric = { agg: 'count', field: null };
+    if (chart.type === 'scatter') {
+      chart.xMetric = { agg: 'count', field: null };
+    }
+  }
   touchPreview(chart);
 }
 
@@ -255,133 +364,258 @@ function onMetricFieldChange(field: string): void {
   if (!chart) {
     return;
   }
-  chart.metric = { agg: chart.metric.agg, field: field === '' ? null : field };
+  chart.metric = { agg: chart.metric?.agg ?? 'count', field: field === '' ? null : field };
   touchPreview(chart);
 }
 
-// ---------- 筛选条件编辑 ----------
-
-function addFilter(): void {
+function onXAggChange(agg: DashboardMetricAgg): void {
   const chart = selectedChart.value;
   if (!chart) {
     return;
   }
-  const field = filterFields()[0];
-  const operator = field ? operatorsForFieldType(field.type)[0] : 'eq';
-  const value = isValuelessOperator(operator)
-    ? null
-    : isListOperator(operator)
-      ? []
-      : operator === 'between'
-        ? ['', '']
-        : field?.type === 'switch'
-          ? false
-          : '';
-  chart.filters.push({ field: field?.name ?? '', operator, value });
+  chart.xMetric = { agg, field: null };
+  if (agg !== 'count') {
+    const numeric = metricFieldOptions();
+    if (numeric.length > 0) {
+      chart.xMetric.field = numeric[0].name;
+    }
+  }
   touchPreview(chart);
 }
 
-function removeFilter(index: number): void {
+function onXFieldChange(field: string): void {
   const chart = selectedChart.value;
   if (!chart) {
     return;
   }
-  chart.filters.splice(index, 1);
+  chart.xMetric = { agg: chart.xMetric?.agg ?? 'count', field: field === '' ? null : field };
   touchPreview(chart);
 }
 
-function filterFieldOf(filter: ViewFilter): FormField | undefined {
-  return fieldsOf().find((field) => field.name === filter.field);
+function onGaugeInput(key: 'min' | 'max', raw: string): void {
+  const chart = selectedChart.value;
+  if (!chart) {
+    return;
+  }
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    return;
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) {
+    return;
+  }
+  const current = chart.gauge ?? { min: 0, max: 100 };
+  chart.gauge = { ...current, [key]: num };
+  touchPreview(chart);
 }
 
-function filterOperators(filter: ViewFilter): ViewFilterOperator[] {
-  return operatorsForFieldType(filterFieldOf(filter)?.type);
+function onRadarMaxInput(raw: string): void {
+  const chart = selectedChart.value;
+  if (!chart) {
+    return;
+  }
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    chart.radar = { max: null };
+    touchPreview(chart);
+    return;
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) {
+    return;
+  }
+  chart.radar = { max: num };
+  touchPreview(chart);
 }
 
-function resetFilterValue(filter: ViewFilter): unknown {
-  if (isValuelessOperator(filter.operator)) {
-    return null;
+function onStyleChange(key: keyof DashboardChartStyle, value: boolean): void {
+  const chart = selectedChart.value;
+  if (!chart) {
+    return;
   }
-  if (isListOperator(filter.operator)) {
-    return [];
-  }
-  if (filter.operator === 'between') {
-    return ['', ''];
-  }
-  const field = filterFieldOf(filter);
-  return field?.type === 'switch' ? false : '';
+  chart.style = { ...(chart.style ?? DEFAULT_CHART_STYLE), [key]: value };
+  touchPreview(chart);
 }
 
-function onFilterFieldChange(filter: ViewFilter, fieldName: string): void {
-  filter.field = fieldName;
-  const field = filterFieldOf(filter);
-  const operators = operatorsForFieldType(field?.type);
-  if (!operators.includes(filter.operator)) {
-    filter.operator = operators[0] ?? 'eq';
+function onChartFiltersChange(value: ViewFilter[]): void {
+  const chart = selectedChart.value;
+  if (!chart) {
+    return;
   }
-  filter.value = resetFilterValue(filter);
-  if (selectedChart.value) {
-    touchPreview(selectedChart.value);
-  }
+  chart.filters = value;
 }
 
-function onFilterOperatorChange(filter: ViewFilter, operator: ViewFilterOperator): void {
-  filter.operator = operator;
-  filter.value = resetFilterValue(filter);
-  if (selectedChart.value) {
-    touchPreview(selectedChart.value);
-  }
+// ---------- 数据卡片 ----------
+
+function cardMetricsOf(chart: DashboardChart): DashboardCardMetric[] {
+  return chart.card?.metrics ?? [];
 }
 
-function filterScalarText(filter: ViewFilter): string {
-  if (Array.isArray(filter.value)) {
-    return '';
+function ensureCard(chart: DashboardChart): DashboardCardConfig {
+  if (!chart.card) {
+    chart.card = emptyCardConfig();
   }
-  return filter.value === null || filter.value === undefined ? '' : String(filter.value);
+  return chart.card;
 }
 
-function onFilterScalarInput(filter: ViewFilter, raw: string): void {
-  const field = filterFieldOf(filter);
-  filter.value = field?.type === 'switch' ? raw === 'true' : raw;
-  if (selectedChart.value) {
-    touchPreview(selectedChart.value);
+function onCardFieldChange(field: 'description' | 'icon' | 'unit', value: string): void {
+  const chart = selectedChart.value;
+  if (!chart) {
+    return;
   }
+  const card = ensureCard(chart);
+  card[field] = value;
 }
 
-function filterBetweenText(filter: ViewFilter, index: 0 | 1): string {
-  if (!Array.isArray(filter.value)) {
-    return '';
+function addCardMetric(): void {
+  const chart = selectedChart.value;
+  if (!chart) {
+    return;
   }
-  const item = (filter.value as unknown[])[index];
-  return item === null || item === undefined ? '' : String(item);
+  const card = ensureCard(chart);
+  if (card.metrics.length >= DASHBOARD_CARD_MAX_METRICS) {
+    return;
+  }
+  card.metrics.push(emptyCardMetric());
+  touchPreview(chart);
 }
 
-function onFilterBetweenInput(filter: ViewFilter, index: 0 | 1, raw: string): void {
-  const current = Array.isArray(filter.value) ? [...(filter.value as unknown[])] : ['', ''];
-  current[index] = raw;
-  filter.value = current;
-  if (selectedChart.value) {
-    touchPreview(selectedChart.value);
+function removeCardMetric(index: number): void {
+  const chart = selectedChart.value;
+  if (!chart) {
+    return;
   }
+  const card = ensureCard(chart);
+  if (card.metrics.length <= 1) {
+    return;
+  }
+  card.metrics.splice(index, 1);
+  touchPreview(chart);
 }
 
-function isOptionField(filter: ViewFilter): boolean {
-  const type = filterFieldOf(filter)?.type;
-  return type !== undefined && OPTION_FIELD_TYPES.includes(type);
+function onCardMetricLabelChange(metric: DashboardCardMetric, value: string): void {
+  metric.label = value;
+  markPreviewDirty();
 }
 
-function filterListValues(filter: ViewFilter): string[] {
-  if (!Array.isArray(filter.value)) {
-    return [];
-  }
-  return (filter.value as unknown[]).map((item) => (item === null || item === undefined ? '' : String(item)));
+function onCardMetricDimensionChange(metric: DashboardCardMetric, value: string): void {
+  metric.dimension = value === '' ? null : value;
+  markPreviewDirty();
 }
 
-function onFilterListInput(filter: ViewFilter, values: string[]): void {
-  filter.value = values;
-  if (selectedChart.value) {
-    touchPreview(selectedChart.value);
+function onCardMetricAggChange(metric: DashboardCardMetric, agg: DashboardMetricAgg): void {
+  metric.agg = agg;
+  metric.field = null;
+  if (agg !== 'count') {
+    const numeric = metricFieldOptions();
+    if (numeric.length > 0) {
+      metric.field = numeric[0].name;
+    }
   }
+  markPreviewDirty();
+}
+
+function onCardMetricFieldChange(metric: DashboardCardMetric, field: string): void {
+  metric.field = field === '' ? null : field;
+  markPreviewDirty();
+}
+
+function onCardMetricFiltersChange(metric: DashboardCardMetric, filters: ViewFilter[]): void {
+  metric.filters = filters;
+}
+
+// ---------- 自定义图表 / Mermaid ----------
+
+function customDraftOf(chart: DashboardChart): string {
+  if (customDrafts[chart.id] === undefined) {
+    customDrafts[chart.id] = JSON.stringify(chart.custom?.option ?? {}, null, 2);
+  }
+  return customDrafts[chart.id];
+}
+
+function onCustomOptionInput(raw: string): void {
+  const chart = selectedChart.value;
+  if (!chart) {
+    return;
+  }
+  customDrafts[chart.id] = raw;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    customErrors[chart.id] = 'JSON 解析失败，请检查语法';
+    return;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    customErrors[chart.id] = '自定义图表 option 必须是 JSON 对象';
+    return;
+  }
+  customErrors[chart.id] = '';
+  chart.custom = { option: parsed as Record<string, unknown> };
+  touchPreview(chart);
+}
+
+function mermaidConfigDraftOf(chart: DashboardChart): string {
+  if (mermaidDrafts[chart.id] === undefined) {
+    const config = chart.mermaid?.config ?? {};
+    mermaidDrafts[chart.id] = Object.keys(config).length > 0 ? JSON.stringify(config, null, 2) : '';
+  }
+  return mermaidDrafts[chart.id];
+}
+
+function onMermaidDiagramChange(value: DashboardMermaidDiagramType): void {
+  const chart = selectedChart.value;
+  if (!chart?.mermaid) {
+    return;
+  }
+  const previous = chart.mermaid.diagramType;
+  const source = chart.mermaid.source;
+  const nextSource =
+    !source.trim() || source === DEFAULT_MERMAID_SOURCES[previous] ? DEFAULT_MERMAID_SOURCES[value] : source;
+  chart.mermaid = { ...chart.mermaid, diagramType: value, source: nextSource };
+}
+
+function onMermaidThemeChange(value: DashboardMermaidTheme): void {
+  const chart = selectedChart.value;
+  if (!chart?.mermaid) {
+    return;
+  }
+  chart.mermaid = { ...chart.mermaid, theme: value };
+}
+
+function onMermaidSourceInput(value: string): void {
+  const chart = selectedChart.value;
+  if (!chart?.mermaid) {
+    return;
+  }
+  chart.mermaid = { ...chart.mermaid, source: value };
+}
+
+function onMermaidConfigInput(raw: string): void {
+  const chart = selectedChart.value;
+  if (!chart?.mermaid) {
+    return;
+  }
+  mermaidDrafts[chart.id] = raw;
+  if (raw.trim() === '') {
+    mermaidErrors[chart.id] = '';
+    chart.mermaid = { ...chart.mermaid, config: {} };
+    return;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    mermaidErrors[chart.id] = 'JSON 解析失败，请检查语法';
+    return;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    mermaidErrors[chart.id] = 'Mermaid 配置必须是 JSON 对象';
+    return;
+  }
+  mermaidErrors[chart.id] = '';
+  chart.mermaid = { ...chart.mermaid, config: parsed as Record<string, unknown> };
 }
 
 // ---------- 预览 ----------
@@ -397,14 +631,21 @@ async function runPreview(): Promise<void> {
   try {
     const data = await previewDashboardChart({
       type: chart.type,
-      formId: chart.formId > 0 ? chart.formId : null,
+      formId: chart.formId,
       dimension: chart.dimension,
-      metric: { agg: chart.metric.agg, field: chart.metric.field },
+      metric: chart.metric ? { agg: chart.metric.agg, field: chart.metric.field } : null,
       filters: chart.filters.map((filter) => ({
         field: filter.field,
         operator: filter.operator,
         value: filter.value,
       })),
+      ...(chart.style ? { style: cloneValue(chart.style) } : {}),
+      ...(chart.gauge ? { gauge: cloneValue(chart.gauge) } : {}),
+      ...(chart.radar ? { radar: cloneValue(chart.radar) } : {}),
+      ...(chart.xMetric ? { xMetric: cloneValue(chart.xMetric) } : {}),
+      ...(chart.card ? { card: cloneValue(chart.card) } : {}),
+      ...(chart.custom ? { custom: cloneValue(chart.custom) } : {}),
+      ...(chart.mermaid ? { mermaid: cloneValue(chart.mermaid) } : {}),
     });
     state.data = data;
   } catch (error) {
@@ -492,13 +733,13 @@ async function handleSave(): Promise<void> {
         >
           {{ CHART_TYPE_LABELS[type] }}
         </el-button>
-        <span class="palette-hint">拖拽卡片标题栏移动、拖拽右下角调整大小；点击卡片配置数据源与筛选条件</span>
+        <span class="palette-hint">拖拽卡片标题栏移动、拖拽右下角调整大小；点击卡片配置参数</span>
       </div>
 
       <div class="designer-body">
         <div class="designer-canvas" data-testid="dashboard-canvas">
           <div v-if="charts.length === 0" class="canvas-empty" data-testid="dashboard-canvas-empty">
-            暂无图表，点击上方「添加图表」创建指标卡、柱状图、折线图或饼图
+            暂无图表，点击上方「添加图表」创建指标卡、数据卡片、图表或 Mermaid 图表
           </div>
           <GridLayout
             v-model:layout="layout"
@@ -560,7 +801,7 @@ async function handleSave(): Promise<void> {
 
         <aside class="designer-panel" data-testid="chart-config-panel">
           <template v-if="selectedChart">
-            <h3 class="panel-title">图表配置</h3>
+            <h3 class="panel-title">图表配置 · {{ CHART_TYPE_LABELS[selectedChart.type] }}</h3>
             <el-form label-position="top" size="small" @submit.prevent>
               <el-form-item label="图表标题">
                 <el-input
@@ -571,229 +812,402 @@ async function handleSave(): Promise<void> {
                   @update:model-value="onTitleInput"
                 />
               </el-form-item>
-              <el-form-item label="数据源表单" required>
-                <el-select
-                  :model-value="selectedChart.formId > 0 ? selectedChart.formId : null"
-                  class="panel-control"
-                  placeholder="请选择数据源表单"
-                  filterable
-                  data-testid="chart-config-form"
-                  @update:model-value="(value: number) => onFormChange(value)"
-                >
-                  <el-option v-for="form in formOptions" :key="form.id" :label="form.name" :value="form.id" />
-                </el-select>
-                <p v-if="formOptions.length === 0" class="panel-hint">暂无可用表单，请先在「表单设计」中创建表单。</p>
-              </el-form-item>
-              <el-form-item
-                :label="selectedChart.type === 'metric' ? '维度字段（可选）' : '维度字段'"
-                :required="selectedChart.type !== 'metric'"
-              >
-                <el-select
-                  :model-value="selectedChart.dimension ?? ''"
-                  class="panel-control"
-                  :placeholder="selectedChart.type === 'metric' ? '无维度（返回单值）' : '请选择维度字段'"
-                  data-testid="chart-config-dimension"
-                  @update:model-value="(value: string) => onDimensionChange(value)"
-                >
-                  <el-option v-if="selectedChart.type === 'metric'" label="无维度（单值）" value="" />
-                  <el-option
-                    v-for="field in dimensionOptions()"
-                    :key="field.name"
-                    :label="`${field.label}（${field.name}）`"
-                    :value="field.name"
-                  />
-                </el-select>
-              </el-form-item>
-              <el-form-item label="指标统计方式" required>
-                <el-select
-                  :model-value="selectedChart.metric.agg"
-                  class="panel-control"
-                  data-testid="chart-config-agg"
-                  @update:model-value="(value: DashboardMetricAgg) => onAggChange(value)"
-                >
-                  <el-option v-for="agg in METRIC_AGGS" :key="agg" :label="METRIC_AGG_LABELS[agg]" :value="agg" />
-                </el-select>
-              </el-form-item>
-              <el-form-item label="指标字段" :required="selectedChart.metric.agg !== 'count'">
-                <el-select
-                  :model-value="selectedChart.metric.field ?? ''"
-                  class="panel-control"
-                  :disabled="selectedChart.metric.agg === 'count'"
-                  :placeholder="selectedChart.metric.agg === 'count' ? '计数无需字段' : '请选择数值字段'"
-                  data-testid="chart-config-metric-field"
-                  @update:model-value="(value: string) => onMetricFieldChange(value)"
-                >
-                  <el-option
-                    v-for="field in metricFieldOptions()"
-                    :key="field.name"
-                    :label="`${field.label}（${field.name}）`"
-                    :value="field.name"
-                  />
-                </el-select>
-              </el-form-item>
 
-              <div class="panel-section-head">
-                <span class="panel-section-title">筛选条件（多条件 AND）</span>
-                <el-button
-                  size="small"
-                  link
-                  type="primary"
-                  :disabled="filterFields().length === 0"
-                  data-testid="chart-filter-add"
-                  @click="addFilter"
-                >
-                  添加筛选
-                </el-button>
-              </div>
-              <p v-if="selectedChart.filters.length === 0" class="panel-hint">
-                未设置筛选条件，统计该表单全部未删除记录。
-              </p>
-              <div
-                v-for="(filter, index) in selectedChart.filters"
-                :key="index"
-                class="filter-row"
-                data-testid="chart-filter-row"
-              >
-                <div class="filter-row-head">
-                  <span class="filter-row-index">条件 {{ index + 1 }}</span>
-                  <el-button
-                    size="small"
-                    link
-                    type="danger"
-                    data-testid="chart-filter-remove"
-                    @click="removeFilter(index)"
-                  >
-                    移除
-                  </el-button>
-                </div>
-                <el-select
-                  :model-value="filter.field"
-                  size="small"
-                  class="panel-control"
-                  placeholder="筛选字段"
-                  data-testid="chart-filter-field"
-                  @update:model-value="(value: string) => onFilterFieldChange(filter, value)"
-                >
-                  <el-option
-                    v-for="field in filterFields()"
-                    :key="field.name"
-                    :label="`${field.label}（${field.name}）`"
-                    :value="field.name"
-                  />
-                </el-select>
-                <el-select
-                  :model-value="filter.operator"
-                  size="small"
-                  class="panel-control"
-                  data-testid="chart-filter-operator"
-                  @update:model-value="(value: ViewFilterOperator) => onFilterOperatorChange(filter, value)"
-                >
-                  <el-option
-                    v-for="operator in filterOperators(filter)"
-                    :key="operator"
-                    :label="OPERATOR_LABELS[operator]"
-                    :value="operator"
-                  />
-                </el-select>
-                <span
-                  v-if="isValuelessOperator(filter.operator)"
-                  class="filter-no-value"
-                  data-testid="chart-filter-no-value"
-                >
-                  无需填写
-                </span>
-                <template v-else-if="isListOperator(filter.operator)">
+              <!-- Mermaid 图表：源码/种类/主题/初始化配置 -->
+              <template v-if="selectedChart.type === 'mermaid'">
+                <el-form-item label="图表种类" required>
                   <el-select
-                    :model-value="filterListValues(filter)"
-                    multiple
-                    filterable
-                    :allow-create="!isOptionField(filter)"
-                    default-first-option
-                    size="small"
+                    :model-value="selectedChart.mermaid?.diagramType ?? 'flowDiagram'"
                     class="panel-control"
-                    placeholder="选择或输入后回车添加"
-                    data-testid="chart-filter-value-list"
-                    @update:model-value="(value: string[]) => onFilterListInput(filter, value)"
+                    data-testid="chart-config-mermaid-diagram"
+                    @update:model-value="(value: DashboardMermaidDiagramType) => onMermaidDiagramChange(value)"
                   >
                     <el-option
-                      v-for="option in filterFieldOf(filter)?.options ?? []"
-                      :key="option.value"
-                      :label="option.label"
-                      :value="option.value"
+                      v-for="item in MERMAID_DIAGRAM_OPTIONS"
+                      :key="item.value"
+                      :label="item.label"
+                      :value="item.value"
                     />
                   </el-select>
-                </template>
-                <template v-else-if="filter.operator === 'between'">
-                  <div class="filter-between">
-                    <el-input
-                      :model-value="filterBetweenText(filter, 0)"
-                      size="small"
-                      placeholder="起始值"
-                      data-testid="chart-filter-value-start"
-                      @update:model-value="(value: string) => onFilterBetweenInput(filter, 0, value)"
+                </el-form-item>
+                <el-form-item label="主题">
+                  <el-select
+                    :model-value="selectedChart.mermaid?.theme ?? 'auto'"
+                    class="panel-control"
+                    data-testid="chart-config-mermaid-theme"
+                    @update:model-value="(value: DashboardMermaidTheme) => onMermaidThemeChange(value)"
+                  >
+                    <el-option
+                      v-for="item in MERMAID_THEME_OPTIONS"
+                      :key="item.value"
+                      :label="item.label"
+                      :value="item.value"
                     />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="Mermaid 源码" required>
+                  <el-input
+                    type="textarea"
+                    :rows="8"
+                    :model-value="selectedChart.mermaid?.source ?? ''"
+                    data-testid="chart-config-mermaid-source"
+                    @update:model-value="(value: string) => onMermaidSourceInput(value)"
+                  />
+                </el-form-item>
+                <el-form-item label="初始化配置（JSON，可选）">
+                  <el-input
+                    type="textarea"
+                    :rows="3"
+                    :model-value="mermaidConfigDraftOf(selectedChart)"
+                    placeholder='如：{ "fontFamily": "monospace" }'
+                    data-testid="chart-config-mermaid-config"
+                    @update:model-value="(value: string) => onMermaidConfigInput(value)"
+                  />
+                  <p
+                    v-if="mermaidErrors[selectedChart.id]"
+                    class="panel-error"
+                    data-testid="chart-config-mermaid-config-error"
+                  >
+                    {{ mermaidErrors[selectedChart.id] }}
+                  </p>
+                </el-form-item>
+                <p class="panel-hint">
+                  Mermaid 图表按源码实时渲染（securityLevel: strict）；主题「跟随主题」随深/浅色主题切换；非法源码在卡片中显示错误态不崩溃。
+                </p>
+              </template>
+
+              <!-- 自定义图表：原始 ECharts option -->
+              <template v-else-if="selectedChart.type === 'custom'">
+                <el-form-item label="ECharts option（JSON）" required>
+                  <el-input
+                    type="textarea"
+                    :rows="12"
+                    :model-value="customDraftOf(selectedChart)"
+                    data-testid="chart-config-custom-option"
+                    @update:model-value="(value: string) => onCustomOptionInput(value)"
+                  />
+                  <p v-if="customErrors[selectedChart.id]" class="panel-error" data-testid="chart-config-custom-error">
+                    {{ customErrors[selectedChart.id] }}
+                  </p>
+                </el-form-item>
+                <p class="panel-hint">
+                  自定义图表直接按 option 渲染（JSON 对象，≤20KB）；未指定 color 时自动使用当前主题图表调色板。
+                </p>
+              </template>
+
+              <!-- 聚合图表与数据卡片 -->
+              <template v-else>
+                <el-form-item label="数据源表单" required>
+                  <el-select
+                    :model-value="selectedChart.formId && selectedChart.formId > 0 ? selectedChart.formId : null"
+                    class="panel-control"
+                    placeholder="请选择数据源表单"
+                    filterable
+                    data-testid="chart-config-form"
+                    @update:model-value="(value: number) => onFormChange(value)"
+                  >
+                    <el-option v-for="form in formOptions" :key="form.id" :label="form.name" :value="form.id" />
+                  </el-select>
+                  <p v-if="formOptions.length === 0" class="panel-hint">暂无可用表单，请先在「表单设计」中创建表单。</p>
+                </el-form-item>
+
+                <!-- 数据卡片：说明/图标/单位 + 最多 4 个指标 -->
+                <template v-if="selectedChart.type === 'card'">
+                  <el-form-item label="卡片说明">
                     <el-input
-                      :model-value="filterBetweenText(filter, 1)"
+                      :model-value="selectedChart.card?.description ?? ''"
+                      maxlength="200"
+                      placeholder="如：本月订单概览"
+                      data-testid="chart-config-card-description"
+                      @update:model-value="(value: string) => onCardFieldChange('description', value)"
+                    />
+                  </el-form-item>
+                  <el-form-item label="图标（文字/emoji）">
+                    <el-input
+                      :model-value="selectedChart.card?.icon ?? ''"
+                      maxlength="64"
+                      placeholder="如：📊"
+                      data-testid="chart-config-card-icon"
+                      @update:model-value="(value: string) => onCardFieldChange('icon', value)"
+                    />
+                  </el-form-item>
+                  <el-form-item label="单位">
+                    <el-input
+                      :model-value="selectedChart.card?.unit ?? ''"
+                      maxlength="16"
+                      placeholder="如：元"
+                      data-testid="chart-config-card-unit"
+                      @update:model-value="(value: string) => onCardFieldChange('unit', value)"
+                    />
+                  </el-form-item>
+                  <div class="panel-section-head">
+                    <span class="panel-section-title">数据指标（最多 {{ DASHBOARD_CARD_MAX_METRICS }} 个）</span>
+                    <el-button
                       size="small"
-                      placeholder="结束值"
-                      data-testid="chart-filter-value-end"
-                      @update:model-value="(value: string) => onFilterBetweenInput(filter, 1, value)"
+                      link
+                      type="primary"
+                      :disabled="cardMetricsOf(selectedChart).length >= DASHBOARD_CARD_MAX_METRICS"
+                      data-testid="card-metric-add"
+                      @click="addCardMetric"
+                    >
+                      添加指标
+                    </el-button>
+                  </div>
+                  <div
+                    v-for="(metric, metricIndex) in cardMetricsOf(selectedChart)"
+                    :key="metricIndex"
+                    class="card-metric-item"
+                    data-testid="card-metric-item"
+                  >
+                    <div class="card-metric-head">
+                      <span class="filter-row-index">指标 {{ metricIndex + 1 }}</span>
+                      <el-button
+                        size="small"
+                        link
+                        type="danger"
+                        :disabled="cardMetricsOf(selectedChart).length <= 1"
+                        data-testid="card-metric-remove"
+                        @click="removeCardMetric(metricIndex)"
+                      >
+                        移除
+                      </el-button>
+                    </div>
+                    <el-form-item label="指标名称">
+                      <el-input
+                        :model-value="metric.label"
+                        maxlength="32"
+                        placeholder="如：总金额"
+                        data-testid="card-metric-label"
+                        @update:model-value="(value: string) => onCardMetricLabelChange(metric, value)"
+                      />
+                    </el-form-item>
+                    <el-form-item label="维度字段（可选，用于趋势/对比）">
+                      <el-select
+                        :model-value="metric.dimension ?? ''"
+                        class="panel-control"
+                        placeholder="无维度（返回单值）"
+                        data-testid="card-metric-dimension"
+                        @update:model-value="(value: string) => onCardMetricDimensionChange(metric, value)"
+                      >
+                        <el-option label="无维度（单值）" value="" />
+                        <el-option
+                          v-for="field in dimensionOptions()"
+                          :key="field.name"
+                          :label="`${field.label}（${field.name}）`"
+                          :value="field.name"
+                        />
+                      </el-select>
+                    </el-form-item>
+                    <el-form-item label="指标统计方式" required>
+                      <el-select
+                        :model-value="metric.agg"
+                        class="panel-control"
+                        data-testid="card-metric-agg"
+                        @update:model-value="(value: DashboardMetricAgg) => onCardMetricAggChange(metric, value)"
+                      >
+                        <el-option v-for="agg in METRIC_AGGS" :key="agg" :label="METRIC_AGG_LABELS[agg]" :value="agg" />
+                      </el-select>
+                    </el-form-item>
+                    <el-form-item label="指标字段" :required="metric.agg !== 'count'">
+                      <el-select
+                        :model-value="metric.field ?? ''"
+                        class="panel-control"
+                        :disabled="metric.agg === 'count'"
+                        :placeholder="metric.agg === 'count' ? '计数无需字段' : '请选择数值字段'"
+                        data-testid="card-metric-field"
+                        @update:model-value="(value: string) => onCardMetricFieldChange(metric, value)"
+                      >
+                        <el-option
+                          v-for="field in metricFieldOptions()"
+                          :key="field.name"
+                          :label="`${field.label}（${field.name}）`"
+                          :value="field.name"
+                        />
+                      </el-select>
+                    </el-form-item>
+                    <DashboardFilterEditor
+                      :model-value="metric.filters"
+                      :fields="filterFields()"
+                      testid-prefix="card-filter"
+                      @update:model-value="(value: ViewFilter[]) => onCardMetricFiltersChange(metric, value)"
+                      @change="markPreviewDirty"
                     />
                   </div>
                 </template>
-                <el-select
-                  v-else-if="filterFieldOf(filter)?.type === 'switch'"
-                  :model-value="filter.value === true ? 'true' : 'false'"
-                  size="small"
-                  class="panel-control"
-                  data-testid="chart-filter-value"
-                  @update:model-value="(value: string) => onFilterScalarInput(filter, value)"
-                >
-                  <el-option label="是" value="true" />
-                  <el-option label="否" value="false" />
-                </el-select>
-                <el-select
-                  v-else-if="isOptionField(filter)"
-                  :model-value="filterScalarText(filter)"
-                  size="small"
-                  class="panel-control"
-                  placeholder="选择筛选值"
-                  data-testid="chart-filter-value"
-                  @update:model-value="(value: string) => onFilterScalarInput(filter, value)"
-                >
-                  <el-option
-                    v-for="option in filterFieldOf(filter)?.options ?? []"
-                    :key="option.value"
-                    :label="option.label"
-                    :value="option.value"
-                  />
-                </el-select>
-                <el-input
-                  v-else
-                  :model-value="filterScalarText(filter)"
-                  size="small"
-                  placeholder="筛选值"
-                  data-testid="chart-filter-value"
-                  @update:model-value="(value: string) => onFilterScalarInput(filter, value)"
-                />
-              </div>
 
-              <div class="panel-actions">
-                <el-button
-                  size="small"
-                  type="primary"
-                  plain
-                  :loading="previews[selectedChart.id]?.loading ?? false"
-                  data-testid="chart-config-preview"
-                  @click="runPreview"
-                >
-                  预览数据
-                </el-button>
-              </div>
-              <p v-if="previews[selectedChart.id]?.error" class="panel-error" data-testid="chart-preview-error">
-                {{ previews[selectedChart.id]?.error }}
-              </p>
-              <p v-else class="panel-hint">预览结果展示在左侧画布卡片中（未保存前仅本地预览）。</p>
+                <!-- 聚合图表（指标卡/柱状/折线/饼/面积/横向条形/漏斗/仪表盘/雷达/散点） -->
+                <template v-else>
+                  <el-form-item :label="dimensionLabel(selectedChart)" :required="requiresDimension(selectedChart.type)">
+                    <el-select
+                      :model-value="selectedChart.dimension ?? ''"
+                      class="panel-control"
+                      :disabled="selectedChart.type === 'gauge'"
+                      :placeholder="dimensionPlaceholder(selectedChart)"
+                      data-testid="chart-config-dimension"
+                      @update:model-value="(value: string) => onDimensionChange(value)"
+                    >
+                      <el-option v-if="selectedChart.type === 'metric' || selectedChart.type === 'gauge'" label="无维度（单值）" value="" />
+                      <el-option
+                        v-for="field in dimensionOptions()"
+                        :key="field.name"
+                        :label="`${field.label}（${field.name}）`"
+                        :value="field.name"
+                      />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="指标统计方式" required>
+                    <el-select
+                      :model-value="selectedChart.metric?.agg ?? 'count'"
+                      class="panel-control"
+                      data-testid="chart-config-agg"
+                      @update:model-value="(value: DashboardMetricAgg) => onAggChange(value)"
+                    >
+                      <el-option v-for="agg in METRIC_AGGS" :key="agg" :label="METRIC_AGG_LABELS[agg]" :value="agg" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="指标字段" :required="(selectedChart.metric?.agg ?? 'count') !== 'count'">
+                    <el-select
+                      :model-value="selectedChart.metric?.field ?? ''"
+                      class="panel-control"
+                      :disabled="(selectedChart.metric?.agg ?? 'count') === 'count'"
+                      :placeholder="(selectedChart.metric?.agg ?? 'count') === 'count' ? '计数无需字段' : '请选择数值字段'"
+                      data-testid="chart-config-metric-field"
+                      @update:model-value="(value: string) => onMetricFieldChange(value)"
+                    >
+                      <el-option
+                        v-for="field in metricFieldOptions()"
+                        :key="field.name"
+                        :label="`${field.label}（${field.name}）`"
+                        :value="field.name"
+                      />
+                    </el-select>
+                  </el-form-item>
+                  <template v-if="selectedChart.type === 'scatter'">
+                    <el-form-item label="X 轴指标统计方式" required>
+                      <el-select
+                        :model-value="selectedChart.xMetric?.agg ?? 'count'"
+                        class="panel-control"
+                        data-testid="chart-config-x-agg"
+                        @update:model-value="(value: DashboardMetricAgg) => onXAggChange(value)"
+                      >
+                        <el-option v-for="agg in METRIC_AGGS" :key="agg" :label="METRIC_AGG_LABELS[agg]" :value="agg" />
+                      </el-select>
+                    </el-form-item>
+                    <el-form-item label="X 轴指标字段" :required="(selectedChart.xMetric?.agg ?? 'count') !== 'count'">
+                      <el-select
+                        :model-value="selectedChart.xMetric?.field ?? ''"
+                        class="panel-control"
+                        :disabled="(selectedChart.xMetric?.agg ?? 'count') === 'count'"
+                        :placeholder="(selectedChart.xMetric?.agg ?? 'count') === 'count' ? '计数无需字段' : '请选择数值字段'"
+                        data-testid="chart-config-x-field"
+                        @update:model-value="(value: string) => onXFieldChange(value)"
+                      >
+                        <el-option
+                          v-for="field in metricFieldOptions()"
+                          :key="field.name"
+                          :label="`${field.label}（${field.name}）`"
+                          :value="field.name"
+                        />
+                      </el-select>
+                    </el-form-item>
+                  </template>
+                  <div v-if="selectedChart.type === 'gauge'" class="gauge-range">
+                    <el-form-item label="最小值">
+                      <el-input
+                        :model-value="String(selectedChart.gauge?.min ?? 0)"
+                        type="number"
+                        data-testid="chart-config-gauge-min"
+                        @update:model-value="(value: string) => onGaugeInput('min', value)"
+                      />
+                    </el-form-item>
+                    <el-form-item label="最大值">
+                      <el-input
+                        :model-value="String(selectedChart.gauge?.max ?? 100)"
+                        type="number"
+                        data-testid="chart-config-gauge-max"
+                        @update:model-value="(value: string) => onGaugeInput('max', value)"
+                      />
+                    </el-form-item>
+                  </div>
+                  <el-form-item v-if="selectedChart.type === 'radar'" label="指标上限（留空自适应）">
+                    <el-input
+                      :model-value="
+                        selectedChart.radar?.max === null || selectedChart.radar?.max === undefined
+                          ? ''
+                          : String(selectedChart.radar.max)
+                      "
+                      type="number"
+                      placeholder="留空按数据最大值"
+                      data-testid="chart-config-radar-max"
+                      @update:model-value="(value: string) => onRadarMaxInput(value)"
+                    />
+                  </el-form-item>
+
+                  <DashboardFilterEditor
+                    :model-value="selectedChart.filters"
+                    :fields="filterFields()"
+                    @update:model-value="onChartFiltersChange"
+                    @change="markPreviewDirty"
+                  />
+
+                  <template v-if="supportsStyle(selectedChart.type)">
+                    <div class="panel-section-head">
+                      <span class="panel-section-title">样式配置</span>
+                    </div>
+                    <div class="style-grid">
+                      <el-checkbox
+                        v-if="selectedChart.type !== 'gauge'"
+                        :model-value="currentStyle.showLegend"
+                        data-testid="chart-style-show-legend"
+                        @update:model-value="(value: boolean | string | number) => onStyleChange('showLegend', Boolean(value))"
+                      >
+                        显示图例
+                      </el-checkbox>
+                      <el-checkbox
+                        v-if="selectedChart.type !== 'gauge'"
+                        :model-value="currentStyle.showLabel"
+                        data-testid="chart-style-show-label"
+                        @update:model-value="(value: boolean | string | number) => onStyleChange('showLabel', Boolean(value))"
+                      >
+                        显示数值标签
+                      </el-checkbox>
+                      <el-checkbox
+                        v-if="selectedChart.type === 'line' || selectedChart.type === 'area'"
+                        :model-value="currentStyle.smooth"
+                        data-testid="chart-style-smooth"
+                        @update:model-value="(value: boolean | string | number) => onStyleChange('smooth', Boolean(value))"
+                      >
+                        平滑曲线
+                      </el-checkbox>
+                      <el-checkbox
+                        v-if="selectedChart.type === 'pie'"
+                        :model-value="currentStyle.doughnut"
+                        data-testid="chart-style-doughnut"
+                        @update:model-value="(value: boolean | string | number) => onStyleChange('doughnut', Boolean(value))"
+                      >
+                        环形图
+                      </el-checkbox>
+                    </div>
+                  </template>
+                </template>
+
+                <div class="panel-actions">
+                  <el-button
+                    size="small"
+                    type="primary"
+                    plain
+                    :loading="previews[selectedChart.id]?.loading ?? false"
+                    data-testid="chart-config-preview"
+                    @click="runPreview"
+                  >
+                    预览数据
+                  </el-button>
+                </div>
+                <p v-if="previews[selectedChart.id]?.error" class="panel-error" data-testid="chart-preview-error">
+                  {{ previews[selectedChart.id]?.error }}
+                </p>
+                <p v-else class="panel-hint">预览结果展示在左侧画布卡片中（未保存前仅本地预览）。</p>
+              </template>
             </el-form>
           </template>
           <p v-else class="panel-hint" data-testid="chart-config-empty">点击画布中的图表卡片以配置数据源与筛选条件。</p>
@@ -1001,10 +1415,10 @@ async function handleSave(): Promise<void> {
   color: var(--lc-text-3);
 }
 
-.filter-row {
+.card-metric-item {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   padding: 8px;
   margin-bottom: 8px;
   border: 1px solid var(--lc-border);
@@ -1012,20 +1426,29 @@ async function handleSave(): Promise<void> {
   background: var(--lc-surface-sunken);
 }
 
-.filter-row-head {
+.card-metric-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-}
-
-.filter-row-index {
+  margin-bottom: 2px;
   font-size: 12px;
   color: var(--lc-text-muted);
 }
 
-.filter-between {
+.gauge-range {
   display: flex;
-  gap: 6px;
+  gap: 8px;
+}
+
+.gauge-range :deep(.el-form-item) {
+  flex: 1;
+  min-width: 0;
+}
+
+.style-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .panel-actions {

@@ -320,8 +320,11 @@ export function buildChartOption(spec: ChartSpec, palette: ChartPalette): ChartO
     case 'gauge': {
       const rawValue = data.value;
       const value = typeof rawValue === 'number' && Number.isFinite(rawValue) ? rawValue : 0;
+      const rawMin = data.min;
+      const min = typeof rawMin === 'number' && Number.isFinite(rawMin) ? rawMin : 0;
       const rawMax = data.max;
-      const max = typeof rawMax === 'number' && Number.isFinite(rawMax) && rawMax > 0 ? rawMax : 100;
+      const parsedMax = typeof rawMax === 'number' && Number.isFinite(rawMax) && rawMax > 0 ? rawMax : 100;
+      const max = parsedMax > min ? parsedMax : min + 1;
       const name = toText(data.name);
       return {
         color: palette.colors,
@@ -329,7 +332,7 @@ export function buildChartOption(spec: ChartSpec, palette: ChartPalette): ChartO
         series: [
           {
             type: 'gauge',
-            min: 0,
+            min,
             max,
             progress: { show: true, width: 12 },
             axisLine: { lineStyle: { width: 12 } },

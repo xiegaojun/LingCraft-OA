@@ -53,7 +53,7 @@ onUnmounted(() => {
 });
 
 function openCreate(): void {
-  desktop.openDesignerTab(props.menu.id, 'dashboard-designer');
+  desktop.openDesignerTab(props.menu.id, 'dashboard-designer', { maximize: true });
 }
 
 function openEdit(dashboard: DashboardItem): void {
@@ -61,6 +61,7 @@ function openEdit(dashboard: DashboardItem): void {
     targetId: dashboard.id,
     name: dashboard.name,
     data: dashboard,
+    maximize: true,
   });
 }
 
