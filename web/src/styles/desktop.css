@@ -86,6 +86,8 @@ html.dark {
   --lc-autofill-caret: var(--lc-text);
   /* 品牌侧反白文字（登录页品牌侧）/ 点缀色 / 头像 */
   --lc-on-brand: #ffffff;
+  /* 品牌填充块上的前景色（logo/头像/登录按钮/任务栏品牌标） */
+  --lc-brand-ink: #0b0e14;
   --lc-violet: #a78bfa;
   --lc-orange: #fb923c;
   --lc-indigo: #818cf8;
@@ -136,34 +138,34 @@ html.dark {
   --lc-flow-anchor-fill: #10141b;
 }
 
-/* ---------- 浅色主题语义令牌（与深色共用同一组 --lc-* 名称，实体哑光、crisp 1px 描边） ---------- */
+/* ---------- 浅色主题语义令牌「暖石纸白 · 经典哑光」（与深色共用同一组 --lc-* 名称，实体哑光、crisp 1px 描边） ---------- */
 html:not(.dark) {
   color-scheme: light;
-  --desktop-bg: #eef1f5;
-  --desktop-surface: #ffffff;
-  --desktop-surface-raised: #f8fafc;
-  --desktop-border: #cbd5e1;
-  --desktop-border-strong: #94a3b8;
-  --desktop-brand: #22d3ee;
+  --desktop-bg: #ece6d9;
+  --desktop-surface: #faf7f0;
+  --desktop-surface-raised: #f3eee2;
+  --desktop-border: #d3c9b6;
+  --desktop-border-strong: #a79b84;
+  --desktop-brand: #0e7490;
   --desktop-signal: #f5a524;
-  --desktop-text: #0f172a;
-  --desktop-muted: #64748b;
+  --desktop-text: #2a251c;
+  --desktop-muted: #7d7462;
 
   --lc-bg: var(--desktop-bg);
   --lc-surface: var(--desktop-surface);
   --lc-surface-raised: var(--desktop-surface-raised);
-  --lc-surface-sunken: #e9eef4;
-  --lc-surface-bar: #f1f5f9;
+  --lc-surface-sunken: #e4ddcd;
+  --lc-surface-bar: #f3eee2;
   --lc-border: var(--desktop-border);
   --lc-border-strong: var(--desktop-border-strong);
   --lc-text: var(--desktop-text);
-  --lc-text-2: #1e293b;
-  --lc-text-3: #475569;
+  --lc-text-2: #4c4538;
+  --lc-text-3: #665d4d;
   --lc-text-muted: var(--desktop-muted);
-  --lc-text-faint: #7c8798;
-  --lc-text-strong: #0b1220;
-  --lc-ink: #0b0e14;
-  --lc-ink-muted: rgba(11, 14, 20, 0.5);
+  --lc-text-faint: #9d9380;
+  --lc-text-strong: #1f1a12;
+  --lc-ink: #1c1914;
+  --lc-ink-muted: rgba(28, 25, 20, 0.55);
   /* 条码/二维码扫码头：浅色主题与深色主题共用深码浅底 */
   --lc-code-dark: #0b0e14;
   --lc-code-light: #ffffff;
@@ -172,38 +174,39 @@ html:not(.dark) {
   --lc-signal-rgb: 245, 165, 36;
   --lc-signal-soft: rgba(245, 165, 36, 0.18);
   --lc-signal-ring: rgba(245, 165, 36, 0.28);
-  --lc-success: #059669;
+  --lc-success: #1f7a4d;
   --lc-warning: #f5a524;
-  --lc-danger: #dc2626;
-  --lc-danger-strong: #b91c1c;
-  --lc-danger-fill: #ef4444;
+  --lc-danger: #b4382e;
+  --lc-danger-strong: #8f2a22;
+  --lc-danger-fill: #b4382e;
   --lc-on-danger: #ffffff;
-  --lc-info: #64748b;
-  --lc-danger-bg: #fef2f2;
-  --lc-danger-border: #fecaca;
-  --lc-danger-text: #b91c1c;
-  --lc-success-soft: rgba(5, 150, 105, 0.12);
-  --lc-success-border: rgba(5, 150, 105, 0.35);
-  --lc-success-text: #047857;
-  --lc-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
-  --lc-shadow-pop: 0 18px 44px rgba(15, 23, 42, 0.18);
-  --lc-shadow-window: 0 24px 60px rgba(15, 23, 42, 0.22);
-  --lc-shadow-sub: 0 14px 34px rgba(15, 23, 42, 0.16);
-  --lc-shadow-brand: 0 4px 12px rgba(8, 145, 178, 0.25);
-  --lc-shadow-avatar: inset 0 -2px 0 rgba(15, 23, 42, 0.16), 0 4px 10px rgba(15, 23, 42, 0.2);
-  --lc-hover-overlay: rgba(15, 23, 42, 0.06);
+  --lc-info: #7d7462;
+  --lc-danger-bg: #f5e1dd;
+  --lc-danger-border: #e0b8b1;
+  --lc-danger-text: #9a2f26;
+  --lc-success-soft: rgba(31, 122, 77, 0.12);
+  --lc-success-border: rgba(31, 122, 77, 0.35);
+  --lc-success-text: #1a6a42;
+  --lc-shadow-sm: 0 1px 2px rgba(42, 37, 28, 0.08);
+  --lc-shadow-pop: 0 18px 44px rgba(42, 37, 28, 0.18);
+  --lc-shadow-window: 0 24px 60px rgba(42, 37, 28, 0.22);
+  --lc-shadow-sub: 0 14px 34px rgba(42, 37, 28, 0.16);
+  --lc-shadow-brand: 0 4px 12px rgba(14, 116, 144, 0.25);
+  --lc-shadow-avatar: inset 0 -2px 0 rgba(42, 37, 28, 0.16), 0 4px 10px rgba(42, 37, 28, 0.2);
+  --lc-hover-overlay: rgba(42, 37, 28, 0.06);
   /* 待办浮窗表面：色值 alpha 半透明（无 backdrop-filter 模糊） */
-  --lc-widget-bg: rgba(255, 255, 255, 0.86);
-  --lc-contour: #cbd5e1;
-  --lc-loading-mask: rgba(241, 245, 249, 0.72);
-  --lc-table-fixed-left: inset 10px 0 10px -10px rgba(15, 23, 42, 0.12);
-  --lc-table-fixed-right: inset -10px 0 10px -10px rgba(15, 23, 42, 0.12);
+  --lc-widget-bg: rgba(250, 247, 240, 0.88);
+  --lc-contour: #d8cebb;
+  --lc-loading-mask: rgba(236, 230, 217, 0.72);
+  --lc-table-fixed-left: inset 10px 0 10px -10px rgba(42, 37, 28, 0.12);
+  --lc-table-fixed-right: inset -10px 0 10px -10px rgba(42, 37, 28, 0.12);
   --lc-autofill-bg: var(--lc-surface);
   --lc-autofill-text: var(--lc-text);
   --lc-autofill-caret: var(--lc-text);
-  --lc-on-brand: #0f172a;
-  --lc-violet: #8b5cf6;
-  --lc-orange: #ea580c;
+  --lc-on-brand: #1c1914;
+  --lc-brand-ink: #ffffff;
+  --lc-violet: #7c3aed;
+  --lc-orange: #b45309;
   --lc-indigo: #4f46e5;
   --lc-avatar-text: #ffffff;
   --lc-avatar-1: #b45309;
@@ -215,39 +218,39 @@ html:not(.dark) {
   --lc-avatar-7: #0369a1;
   --lc-avatar-8: #a21caf;
   --lc-chart-1: #d97706;
-  --lc-chart-2: #059669;
+  --lc-chart-2: #3f7d5a;
   --lc-chart-3: #7c3aed;
-  --lc-chart-4: #dc2626;
-  --lc-chart-5: #ea580c;
+  --lc-chart-4: #b4382e;
+  --lc-chart-5: #c2410c;
   --lc-chart-6: #4f46e5;
   --lc-chart-7: #ca8a04;
-  --lc-chart-8: #c026d3;
-  --lc-chart-text: #475569;
-  --lc-chart-text-strong: #1e293b;
-  --lc-chart-grid: #e2e8f0;
-  --lc-chart-axis: #cbd5e1;
-  --lc-chart-tooltip-bg: #ffffff;
-  --lc-chart-tooltip-border: #cbd5e1;
-  --lc-chart-tooltip-text: #0f172a;
-  --lc-flow-start-fill: #ecfdf5;
-  --lc-flow-start-stroke: #059669;
-  --lc-flow-start-text: #047857;
-  --lc-flow-approval-fill: #fffbeb;
-  --lc-flow-approval-stroke: #d97706;
-  --lc-flow-approval-text: #b45309;
-  --lc-flow-cc-fill: #f5f3ff;
+  --lc-chart-8: #a21caf;
+  --lc-chart-text: #665d4d;
+  --lc-chart-text-strong: #3a342a;
+  --lc-chart-grid: #e7e0d0;
+  --lc-chart-axis: #d3c9b6;
+  --lc-chart-tooltip-bg: #faf7f0;
+  --lc-chart-tooltip-border: #d3c9b6;
+  --lc-chart-tooltip-text: #2a251c;
+  --lc-flow-start-fill: #e1eee4;
+  --lc-flow-start-stroke: #1f7a4d;
+  --lc-flow-start-text: #1a6a42;
+  --lc-flow-approval-fill: #f8ecd2;
+  --lc-flow-approval-stroke: #c9860f;
+  --lc-flow-approval-text: #8a5a06;
+  --lc-flow-cc-fill: #efe8fb;
   --lc-flow-cc-stroke: #7c3aed;
   --lc-flow-cc-text: #6d28d9;
-  --lc-flow-condition-fill: #eef2ff;
+  --lc-flow-condition-fill: #e9ecfb;
   --lc-flow-condition-stroke: #4f46e5;
   --lc-flow-condition-text: #3730a3;
-  --lc-flow-end-fill: #fef2f2;
-  --lc-flow-end-stroke: #dc2626;
-  --lc-flow-return-stroke: #b91c1c;
-  --lc-flow-end-text: #b91c1c;
-  --lc-flow-grid: #cbd5e1;
-  --lc-flow-edge: #64748b;
-  --lc-flow-anchor-fill: #ffffff;
+  --lc-flow-end-fill: #f5e1dd;
+  --lc-flow-end-stroke: #b4382e;
+  --lc-flow-return-stroke: #8f2a22;
+  --lc-flow-end-text: #9a2f26;
+  --lc-flow-grid: #d3c9b6;
+  --lc-flow-edge: #7d7462;
+  --lc-flow-anchor-fill: #faf7f0;
 }
 
 .desktop-shell {
@@ -450,6 +453,35 @@ html:not(.dark) {
 
 .desktop-icon-glyph.tile-5 {
   background: var(--lc-indigo);
+}
+
+/* 浅色主题磁贴：暖纸风格深色磁贴 + 反白字（不引入青蓝系；保持 tile-0..5 的顺序语义） */
+html:not(.dark) .desktop-icon-glyph {
+  color: #fbf8ef;
+}
+
+html:not(.dark) .desktop-icon-glyph.tile-0 {
+  background: #b45309;
+}
+
+html:not(.dark) .desktop-icon-glyph.tile-1 {
+  background: #3f7d5a;
+}
+
+html:not(.dark) .desktop-icon-glyph.tile-2 {
+  background: #7c3aed;
+}
+
+html:not(.dark) .desktop-icon-glyph.tile-3 {
+  background: #9d4b3c;
+}
+
+html:not(.dark) .desktop-icon-glyph.tile-4 {
+  background: #4f5d75;
+}
+
+html:not(.dark) .desktop-icon-glyph.tile-5 {
+  background: #8a6d1f;
 }
 
 .desktop-icon-label {
@@ -896,7 +928,7 @@ html:not(.dark) {
   height: 30px;
   border-radius: 9px;
   background: var(--desktop-brand);
-  color: var(--lc-ink);
+  color: var(--lc-brand-ink);
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.5px;
@@ -1127,7 +1159,7 @@ html:not(.dark) {
   height: 28px;
   border-radius: 8px;
   background: var(--desktop-brand);
-  color: var(--lc-ink);
+  color: var(--lc-brand-ink);
   font-size: 12px;
   font-weight: 800;
 }

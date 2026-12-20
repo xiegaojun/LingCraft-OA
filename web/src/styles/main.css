@@ -67,7 +67,7 @@ body,
   height: 52px;
   border-radius: 13px;
   background: var(--lc-brand);
-  color: var(--lc-ink);
+  color: var(--lc-brand-ink);
   font-size: 19px;
   font-weight: 800;
   letter-spacing: 0.5px;
@@ -294,7 +294,7 @@ input:autofill:focus {
   border-radius: 10px;
   font-size: 15px;
   font-weight: 800;
-  color: var(--lc-ink);
+  color: var(--lc-brand-ink);
   background: var(--lc-brand);
   transition:
     filter 0.14s ease,
@@ -304,7 +304,7 @@ input:autofill:focus {
 .login-submit.el-button:hover {
   filter: brightness(1.06);
   transform: translateY(-1px);
-  color: var(--lc-ink);
+  color: var(--lc-brand-ink);
 }
 
 .login-hint {

@@ -19,3 +19,5 @@
 - 元数据表 `sys_file` / `sys_file_folder`；物理文件以随机 UUID 命名存于 `FILE_STORAGE_DIR`（默认 `server/uploads`）；直链路由为 `GET /files/:key`（不经 `/api` 鉴权中间件，未知/非法/已软删返回 404）。
 - 来源：表单 `upload` 组件与业务上传 `source=business`（归档「业务文件/YYYY/MM/DD」）；头像与菜单图标 `source=system`（归档「系统文件/YYYY/MM/DD」，菜单图标 `purpose=menu-icon` 限 PNG/JPG/WebP ≤2MB）；文件管理上传 `source=file`，需 `file-manage` 且只能落入用户自建文件夹（归档文件夹只读）。
 - 软删仅更新元数据，不清理物理文件，无回收站与物理清理任务（见 README「已知限制」）。
+
+**v3 备注（2026-12-20）**：新增内置应用「回收站」——`sys_file` 增加 `deleted_by`/`deleted_at` 记录删除人与删除时间（历史软删以 `updated_by`/`updated_at` 回填），回收站按删除人隔离展示当前账号删除的文件与表单业务记录；彻底删除文件时删除 `sys_file` 行并删除磁盘物理文件（业务记录彻底删除为物理 DELETE 业务表行）。原「无回收站与物理清理任务」的表述由 v3 取代。

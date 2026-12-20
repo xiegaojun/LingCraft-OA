@@ -15,3 +15,5 @@
 ## 实现备注（#29 落地）
 
 角色按钮授权点为「菜单下的按钮配置」（`sys_role_button.config_id` 指向 `sys_menu_button`）；标准按钮有效权限码为 `menu:<menuId>:<动作键>`（如 `add`/`edit`/`delete`/`view`/`import`/`export`/`importTemplate`/`save`/`saveDraft`/`submit` 等），自定义按钮为按钮定义上的 `<模块>:<动作>`；v1 遗留 `menu:<menuId>:<action>` 保持兼容。运行时按 `/api/auth/me` 的 `buttonCodes` 控制显示并校验；流程按钮配置（`ownerType = flow`）面向任务处理人，不参与角色按钮授权。
+
+**v3 备注（2026-12-20）**：本 ADR 被 ADR-0011 取代——移除按钮管理应用与全局按钮目录，内置应用改为固定按钮权限，自定义按钮内联到设计器并随宿主保存；`menu:<menuId>:<动作键>` 权限码格式继续沿用。

@@ -16,3 +16,5 @@
 
 - 前端统一以 `AsyncFunction('api', 'ctx', code)` 执行（语法与 `new Function` 一致并支持 async/await）；后端以同一签名仅做语法编译校验（`server/app/lib/script.ts` 的 `parseEventScripts`），保存错误返回 400，运行错误由前端捕获提示。
 - 适用范围：自定义按钮（按钮定义 `script` 与按钮节点 `events.click`）、组件事件（`change`/`click`）、表单事件（`onSubmit`/`onReset`）、辅助按钮/下拉菜单项点击事件与视图自定义按钮；`api`/`ctx` 上下文见 README「用户脚本执行器与按钮业务组件/组件事件」。
+
+**v3 备注（2026-12-20）**：随 ADR-0011/0012，自定义按钮改为在设计器内联定义并随宿主保存；配置入口改为设计器内的「事件配置」弹窗（form-create-designer 风格事件列表 + 代码编辑器），按钮只支持 `click` 事件，代码写作 `function onClick($inject)`，`$inject` 注入 `{ api, ctx }`。执行仍在用户浏览器端、保存仅做语法校验的口径不变。

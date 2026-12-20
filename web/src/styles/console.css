@@ -139,14 +139,14 @@ html:not(.dark) {
   --el-color-primary-light-9: #fef5e6;
   --el-color-primary-dark-2: #d98c1c;
 
-  --el-color-success: #059669;
-  --el-color-success-rgb: 5, 150, 105;
-  --el-color-success-light-3: #4cbb98;
-  --el-color-success-light-5: #82d2b4;
-  --el-color-success-light-7: #b7e7d2;
-  --el-color-success-light-8: #d1efe2;
-  --el-color-success-light-9: #e6f5ed;
-  --el-color-success-dark-2: #047857;
+  --el-color-success: #1f7a4d;
+  --el-color-success-rgb: 31, 122, 77;
+  --el-color-success-light-3: #5aa07f;
+  --el-color-success-light-5: #8bbda2;
+  --el-color-success-light-7: #bcd9c8;
+  --el-color-success-light-8: #d2e5da;
+  --el-color-success-light-9: #e8f2ec;
+  --el-color-success-dark-2: #18633e;
 
   --el-color-warning: #f5a524;
   --el-color-warning-rgb: 245, 165, 36;
@@ -157,65 +157,65 @@ html:not(.dark) {
   --el-color-warning-light-9: #fef5e6;
   --el-color-warning-dark-2: #d98c1c;
 
-  --el-color-danger: #dc2626;
-  --el-color-danger-rgb: 220, 38, 38;
-  --el-color-danger-light-3: #e66060;
-  --el-color-danger-light-5: #ee8a8a;
-  --el-color-danger-light-7: #f5b3b3;
-  --el-color-danger-light-8: #f9c8c8;
-  --el-color-danger-light-9: #fce9e9;
-  --el-color-danger-dark-2: #b91c1c;
+  --el-color-danger: #b4382e;
+  --el-color-danger-rgb: 180, 56, 46;
+  --el-color-danger-light-3: #c96c65;
+  --el-color-danger-light-5: #d9928c;
+  --el-color-danger-light-7: #e8b8b3;
+  --el-color-danger-light-8: #f0cdca;
+  --el-color-danger-light-9: #f5e1dd;
+  --el-color-danger-dark-2: #8f2a22;
 
-  --el-color-error: #dc2626;
-  --el-color-error-rgb: 220, 38, 38;
-  --el-color-error-light-3: #e66060;
-  --el-color-error-light-5: #ee8a8a;
-  --el-color-error-light-7: #f5b3b3;
-  --el-color-error-light-8: #f9c8c8;
-  --el-color-error-light-9: #fce9e9;
-  --el-color-error-dark-2: #b91c1c;
+  --el-color-error: #b4382e;
+  --el-color-error-rgb: 180, 56, 46;
+  --el-color-error-light-3: #c96c65;
+  --el-color-error-light-5: #d9928c;
+  --el-color-error-light-7: #e8b8b3;
+  --el-color-error-light-8: #f0cdca;
+  --el-color-error-light-9: #f5e1dd;
+  --el-color-error-dark-2: #8f2a22;
 
-  --el-color-info: #64748b;
-  --el-color-info-rgb: 100, 116, 139;
-  --el-color-info-light-3: #929eae;
-  --el-color-info-light-5: #b1b9c4;
-  --el-color-info-light-7: #d1d5db;
-  --el-color-info-light-8: #e0e3e8;
-  --el-color-info-light-9: #f0f2f4;
-  --el-color-info-dark-2: #475569;
+  --el-color-info: #7d7462;
+  --el-color-info-rgb: 125, 116, 98;
+  --el-color-info-light-3: #a39c8f;
+  --el-color-info-light-5: #bdb7ac;
+  --el-color-info-light-7: #d7d3cb;
+  --el-color-info-light-8: #e3e0da;
+  --el-color-info-light-9: #efede9;
+  --el-color-info-dark-2: #665d4d;
 
-  --el-bg-color-page: #eef1f5;
-  --el-bg-color: #ffffff;
-  --el-bg-color-overlay: #ffffff;
+  --el-bg-color-page: #ece6d9;
+  --el-bg-color: #faf7f0;
+  --el-bg-color-overlay: #faf7f0;
 
-  --el-text-color-primary: #0f172a;
-  --el-text-color-regular: #1e293b;
-  --el-text-color-secondary: #475569;
-  --el-text-color-placeholder: #94a3b8;
-  --el-text-color-disabled: #94a3b8;
+  --el-text-color-primary: #2a251c;
+  --el-text-color-regular: #4c4538;
+  --el-text-color-secondary: #665d4d;
+  --el-text-color-placeholder: #9d9380;
+  --el-text-color-disabled: #9d9380;
 
-  --el-border-color-darker: #94a3b8;
-  --el-border-color-dark: #cbd5e1;
-  --el-border-color: #cbd5e1;
-  --el-border-color-light: #d7dee7;
-  --el-border-color-lighter: #e2e8f0;
-  --el-border-color-extra-light: #edf1f5;
+  --el-border-color-darker: #a79b84;
+  --el-border-color-dark: #c2b7a2;
+  --el-border-color: #d3c9b6;
+  --el-border-color-light: #ddd4c3;
+  --el-border-color-lighter: #e7e0d0;
+  --el-border-color-extra-light: #efe9dc;
 
-  --el-fill-color-darker: #d7dee7;
-  --el-fill-color-dark: #e2e8f0;
-  --el-fill-color: #e9eef4;
-  --el-fill-color-light: #f1f4f8;
-  --el-fill-color-lighter: #f5f7fa;
-  --el-fill-color-extra-light: #fafbfc;
-  --el-fill-color-blank: #ffffff;
+  --el-fill-color-darker: #d9d0be;
+  --el-fill-color-dark: #e4ddcd;
+  --el-fill-color: #e9e3d6;
+  --el-fill-color-light: #f0ebe0;
+  --el-fill-color-lighter: #f5f1e8;
+  --el-fill-color-extra-light: #f9f6ef;
+  --el-fill-color-blank: #faf7f0;
 
-  --el-disabled-bg-color: #f1f5f9;
-  --el-disabled-border-color: #d7dee7;
-  --el-disabled-text-color: #94a3b8;
+  --el-disabled-bg-color: #f0ebe0;
+  --el-disabled-border-color: #ddd4c3;
+  --el-disabled-text-color: #9d9380;
 
-  --el-mask-color: rgba(15, 23, 42, 0.45);
-  --el-mask-color-extra-light: rgba(15, 23, 42, 0.15);
-  --el-overlay-color-lighter: rgba(15, 23, 42, 0.4);
+  --el-mask-color: rgba(42, 37, 28, 0.45);
+  --el-mask-color-extra-light: rgba(42, 37, 28, 0.15);
+  --el-overlay-color-lighter: rgba(42, 37, 28, 0.4);
 
   --el-box-shadow: var(--lc-shadow-pop);
   --el-box-shadow-light: var(--lc-shadow-sub);
