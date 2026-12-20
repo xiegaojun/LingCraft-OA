@@ -449,7 +449,7 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
 
   async function createRole(
     name: string,
-    payload: { menuIds?: number[]; buttonIds?: number[] } = {},
+    payload: { menuIds?: number[]; buttonIds?: number[]; buttonConfigIds?: number[] } = {},
   ): Promise<RoleItemBody> {
     const res = await post('/api/roles', { name, ...payload });
     expect(res.status, `create role ${name}`).toBe(200);
