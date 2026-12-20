@@ -56,6 +56,38 @@ export async function queryRows<T = Record<string, unknown>>(sql: string, params
   }
 }
 
+/** 测试库元数据表集合（各表单/流程测试按需扩展）：其余表视为表单业务表，用例间清理 */
+export const DEFAULT_METADATA_TABLES: ReadonlySet<string> = new Set([
+  'sys_user',
+  'sys_dept',
+  'sys_menu',
+  'sys_button',
+  'sys_menu_button',
+  'sys_user_dept',
+  'sys_dept_leader',
+  'sys_role',
+  'sys_user_role',
+  'sys_role_menu',
+  'sys_role_button',
+  'form_def',
+  'view_def',
+  'dashboard_def',
+]);
+
+/**
+ * 清理业务表：DROP 测试库中不在 metadataTables 内的全部表（保留元数据表与种子数据）。
+ * 表单用例 beforeEach 共用（各用例传入自己的 METADATA_TABLES 集合，如含 serial_counter）。
+ */
+export async function dropBusinessTables(metadataTables: ReadonlySet<string> = DEFAULT_METADATA_TABLES): Promise<void> {
+  const tables = await queryRows<Record<string, string>>('SHOW TABLES');
+  for (const row of tables) {
+    const name = String(Object.values(row)[0]);
+    if (!metadataTables.has(name)) {
+      await executeSql(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
+    }
+  }
+}
+
 /** 直接执行写语句（仅用于夹具准备/清理） */
 export async function executeSql(sql: string, params: unknown[] = []): Promise<void> {
   assertTestDatabase(TEST_DB_NAME);
