@@ -1,14 +1,18 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import { adminToken, apiGetList, cleanupFileData, loginAsAdmin, openWindowByIcon, pickSelectOption } from '../helpers';
+import { expect, test, type Locator } from '@playwright/test';
+import {
+  adminToken,
+  apiGetList,
+  cleanupFileData,
+  loginAsAdmin,
+  openWindowByIcon,
+  pickSelectOption,
+  toastOf,
+} from '../helpers';
 
 /** 用例后清理文件测试数据（软删全部文件并删除全部用户文件夹，归档根保留） */
 test.afterEach(async ({ request }) => {
   await cleanupFileData(request);
 });
-
-function toast(page: Page, text: string) {
-  return page.locator('.el-message').filter({ hasText: text }).last();
-}
 
 function folderNode(win: Locator, name: string) {
   return win.locator(`[data-testid="file-folder-node"][data-folder-name="${name}"]`);
@@ -37,7 +41,7 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await win.getByTestId('file-new-folder-btn').click();
     await page.getByTestId('file-folder-name-input').fill('项目资料');
     await page.getByTestId('file-folder-submit').click();
-    await expect(toast(page, '文件夹已创建')).toBeVisible();
+    await expect(toastOf(page, '文件夹已创建')).toBeVisible();
     await expect(folderNode(win, '项目资料')).toBeVisible();
     await expect(win.getByTestId('file-breadcrumb')).toContainText('项目资料');
     await expect(win.getByTestId('file-upload-btn')).toBeEnabled();
@@ -47,7 +51,7 @@ test.describe('文件管理（Seam B 冒烟）', () => {
       { name: '计划.txt', mimeType: 'text/plain', buffer: Buffer.from('plan-content') },
       { name: '预算.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2') },
     ]);
-    await expect(toast(page, '已上传 2 个文件')).toBeVisible();
+    await expect(toastOf(page, '已上传 2 个文件')).toBeVisible();
     const planRow = win.locator('.el-table__row', { hasText: '计划.txt' });
     const budgetRow = win.locator('.el-table__row', { hasText: '预算.csv' });
     await expect(planRow).toBeVisible();
@@ -61,7 +65,7 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     // 复制访问地址：剪贴板得到完整地址（origin + /files/<uuid>），免登录直链可直接访问
     const origin = new URL(page.url()).origin;
     await planRow.getByTestId('file-copy-btn').click();
-    await expect(toast(page, '访问地址已复制')).toBeVisible();
+    await expect(toastOf(page, '访问地址已复制')).toBeVisible();
     const copiedUrl = await page.evaluate(() => navigator.clipboard.readText());
     expect(copiedUrl.startsWith(`${origin}/files/`)).toBeTruthy();
     const key = copiedUrl.slice(`${origin}/files/`.length);
@@ -80,7 +84,7 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await planRow.getByTestId('file-rename-btn').click();
     await page.getByTestId('file-rename-input').fill('计划2026.txt');
     await page.getByTestId('file-rename-submit').click();
-    await expect(toast(page, '文件已重命名')).toBeVisible();
+    await expect(toastOf(page, '文件已重命名')).toBeVisible();
     await expect(win.locator('.el-table__row', { hasText: '计划2026.txt' })).toBeVisible();
 
     // 关键词搜索/重置（当前文件夹内）
@@ -95,14 +99,14 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await win.getByTestId('file-new-folder-btn').click();
     await page.getByTestId('file-folder-name-input').fill('目标夹');
     await page.getByTestId('file-folder-submit').click();
-    await expect(toast(page, '文件夹已创建')).toBeVisible();
+    await expect(toastOf(page, '文件夹已创建')).toBeVisible();
     await expect(folderNode(win, '目标夹')).toBeVisible();
     await folderNode(win, '项目资料').click();
     await expect(win.locator('.el-table__row')).toHaveCount(2);
     await win.locator('.el-table__row', { hasText: '预算.csv' }).getByTestId('file-move-btn').click();
     await pickSelectOption(page, 'file-move-select', '目标夹');
     await page.getByTestId('file-move-submit').click();
-    await expect(toast(page, '文件已移动')).toBeVisible();
+    await expect(toastOf(page, '文件已移动')).toBeVisible();
     await expect(win.locator('.el-table__row')).toHaveCount(1);
 
     // 目标夹中可见 预算.csv；记录直链后删除文件：列表移除且直链立即 404
@@ -110,13 +114,13 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     const movedRow = win.locator('.el-table__row', { hasText: '预算.csv' });
     await expect(movedRow).toBeVisible();
     await movedRow.getByTestId('file-copy-btn').click();
-    await expect(toast(page, '访问地址已复制')).toBeVisible();
+    await expect(toastOf(page, '访问地址已复制')).toBeVisible();
     const budgetUrl = await page.evaluate(() => navigator.clipboard.readText());
     expect(budgetUrl.startsWith(`${origin}/files/`)).toBeTruthy();
     expect((await request.get(budgetUrl)).status()).toBe(200);
     await movedRow.getByTestId('file-delete-btn').click();
     await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
-    await expect(toast(page, '文件已删除')).toBeVisible();
+    await expect(toastOf(page, '文件已删除')).toBeVisible();
     await expect(win.locator('.el-table__row')).toHaveCount(0);
     expect((await request.get(budgetUrl)).status()).toBe(404);
   });
@@ -142,7 +146,7 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await win
       .getByTestId('file-upload-input')
       .setInputFiles([{ name: 'child.txt', mimeType: 'text/plain', buffer: Buffer.from('nested') }]);
-    await expect(toast(page, '已上传 1 个文件')).toBeVisible();
+    await expect(toastOf(page, '已上传 1 个文件')).toBeVisible();
     const token = await adminToken(request);
     const listed = await apiGetList<{ id: number; name: string; url: string }>(
       request,
@@ -157,7 +161,7 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await win.getByTestId('file-folder-rename-btn').click();
     await page.getByTestId('file-folder-name-input').fill('子夹2');
     await page.getByTestId('file-folder-submit').click();
-    await expect(toast(page, '文件夹已重命名')).toBeVisible();
+    await expect(toastOf(page, '文件夹已重命名')).toBeVisible();
     await expect(folderNode(win, '子夹2')).toBeVisible();
     await expect(folderNode(win, '子夹')).toHaveCount(0);
 
@@ -165,12 +169,12 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await win.getByTestId('file-folder-move-btn').click();
     await pickSelectOption(page, 'file-folder-move-select', '根目录');
     await page.getByTestId('file-folder-move-submit').click();
-    await expect(toast(page, '文件夹已移动')).toBeVisible();
+    await expect(toastOf(page, '文件夹已移动')).toBeVisible();
     await expect(win.getByTestId('file-breadcrumb')).toHaveText(/^\s*子夹2\s*$/);
     await win.getByTestId('file-folder-move-btn').click();
     await pickSelectOption(page, 'file-folder-move-select', '父夹');
     await page.getByTestId('file-folder-move-submit').click();
-    await expect(toast(page, '文件夹已移动')).toBeVisible();
+    await expect(toastOf(page, '文件夹已移动')).toBeVisible();
     await expect(win.getByTestId('file-breadcrumb')).toContainText('父夹');
     await expect(win.getByTestId('file-breadcrumb')).toContainText('子夹2');
 
@@ -178,7 +182,7 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await folderNode(win, '父夹').click();
     await win.getByTestId('file-folder-delete-btn').click();
     await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
-    await expect(toast(page, '文件夹已删除')).toBeVisible();
+    await expect(toastOf(page, '文件夹已删除')).toBeVisible();
     await expect(folderNode(win, '父夹')).toHaveCount(0);
     await expect(folderNode(win, '子夹2')).toHaveCount(0);
     expect((await request.get(childUrl)).status()).toBe(404);

@@ -8,21 +8,20 @@ import {
   clickPaletteItem,
   createUserWithPermissions,
   fillRight,
+  flattenLayout,
   loginAs,
   loginAsAdmin,
   menuIdByCode,
   rightItem,
+  toastOf,
   windowFor,
+  type LayoutNode,
 } from '../helpers';
 
 /** 表单脚本/按钮业务组件用例后清理：自定义按钮 → 菜单 → 视图 → 表单软删 */
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { buttons: true, menus: true, views: true, forms: true });
 });
-
-function toastOf(page: Page, text: string): Locator {
-  return page.locator('.el-message').filter({ hasText: text }).last();
-}
 
 /** 表单设计器右侧选择类配置项：点击下拉并选择匹配选项 */
 async function pickRightOption(page: Page, designer: Locator, label: string, optionText: string): Promise<void> {
@@ -33,37 +32,6 @@ async function pickRightOption(page: Page, designer: Locator, label: string, opt
   await page.waitForTimeout(200);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(120);
-}
-
-interface LayoutNode {
-  type: string;
-  name?: string;
-  buttonId?: number;
-  label?: string;
-  icon?: string;
-  buttonStyle?: string;
-  position?: string;
-  events?: Record<string, string>;
-  children?: LayoutNode[];
-  cells?: LayoutNode[][];
-  tabs?: Array<{ label: string; children: LayoutNode[] }>;
-}
-
-function flattenLayout(nodes: LayoutNode[]): LayoutNode[] {
-  const result: LayoutNode[] = [];
-  for (const node of nodes) {
-    result.push(node);
-    for (const child of node.children ?? []) {
-      result.push(...flattenLayout([child]));
-    }
-    for (const cell of node.cells ?? []) {
-      result.push(...flattenLayout(cell));
-    }
-    for (const tab of node.tabs ?? []) {
-      result.push(...flattenLayout(tab.children));
-    }
-  }
-  return result;
 }
 
 test.describe('表单脚本执行器：按钮业务组件、组件事件与自定义按钮动作 API（Seam B）', () => {

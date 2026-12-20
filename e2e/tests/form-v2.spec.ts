@@ -5,10 +5,12 @@ import {
   apiGetList,
   apiPost,
   cleanupTestData,
+  clickPaletteExact,
   fillControl,
   fillRight,
   loginAsAdmin,
   pickSelectOption,
+  toastOf,
   windowFor,
 } from '../helpers';
 
@@ -16,22 +18,6 @@ import {
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { menus: true, forms: true });
 });
-
-function toastOf(page: Page, text: string): Locator {
-  return page.locator('.el-message').filter({ hasText: text }).last();
-}
-
-/** 设计器调色板按精确文案点击添加（避免「时间」误点「日期时间」等包含关系） */
-async function clickPaletteExact(designer: Locator, label: string): Promise<void> {
-  const item = designer
-    .locator('._fc-l-item')
-    .filter({ hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) })
-    .first();
-  await expect(item).toBeVisible();
-  await item.click();
-  await expect(designer.locator('._fc-m').first()).toBeVisible();
-  await designer.page().waitForTimeout(200);
-}
 
 async function addField(
   page: Page,
@@ -648,8 +634,7 @@ test.describe('表单设计器复刻（一）：开源组件补齐、组件/表�
     })) as { id: number };
     // 模拟历史记录/接口写入的恶意 HTML 值（`<svg/onload>` 与 `<img/src=x/onerror>` 绕过旧的 `\son\w+` 正则）
     const record = (await apiPost(request, token, `/api/forms/${created.id}/records`, {
-      content:
-        '<em>富文本内容</em><svg/onload="window.__lcXssRichSvg=1"><img/src=x/onerror="window.__lcXssRichImg=1">',
+      content: '<em>富文本内容</em><svg/onload="window.__lcXssRichSvg=1"><img/src=x/onerror="window.__lcXssRichImg=1">',
     })) as { id: number };
 
     await loginAsAdmin(page);
@@ -674,12 +659,9 @@ test.describe('表单设计器复刻（一）：开源组件补齐、组件/表�
     await page.waitForTimeout(300);
     const xssExecuted = await page.evaluate(() => {
       const flags = window as unknown as Record<string, unknown>;
-      return [
-        flags.__lcXssHtmlSvg,
-        flags.__lcXssHtmlImg,
-        flags.__lcXssRichSvg,
-        flags.__lcXssRichImg,
-      ].some((value) => value !== undefined);
+      return [flags.__lcXssHtmlSvg, flags.__lcXssHtmlImg, flags.__lcXssRichSvg, flags.__lcXssRichImg].some(
+        (value) => value !== undefined,
+      );
     });
     expect(xssExecuted).toBe(false);
   });

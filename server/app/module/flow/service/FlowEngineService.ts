@@ -1316,10 +1316,7 @@ export class FlowEngineService {
     const formMenus = accessibleMenus.filter((menu) => menu.contentType === 'form');
     const viewMenus = accessibleMenus.filter(
       (menu) =>
-        menu.contentType === 'view' &&
-        menu.target !== null &&
-        menu.target !== undefined &&
-        Number(menu.target) > 0,
+        menu.contentType === 'view' && menu.target !== null && menu.target !== undefined && Number(menu.target) > 0,
     );
     const viewFormIds = new Map<number, number | null>();
     const viewFormIdOf = async (viewId: number): Promise<number | null> => {
@@ -1339,8 +1336,7 @@ export class FlowEngineService {
         return cached;
       }
       const formMenu = formMenus.find(
-        (menu) =>
-          menu.target !== null && menu.target !== undefined && Number(menu.target) === formId,
+        (menu) => menu.target !== null && menu.target !== undefined && Number(menu.target) === formId,
       );
       if (formMenu) {
         const resolved = { permissionMenuId: Number(formMenu.id), submitMenuId: Number(formMenu.id) };

@@ -1,60 +1,25 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import { adminSession, apiGetList, apiPost, cleanupTestData, fillRight, loginAsAdmin, windowFor } from '../helpers';
+import { expect, test, type Page } from '@playwright/test';
+import {
+  adminSession,
+  apiGetList,
+  apiPost,
+  cleanupTestData,
+  clickPaletteExact,
+  fillRight,
+  loginAsAdmin,
+  openDesignerForNewForm,
+  openRuntimeMenu,
+  openSettingsWindow,
+  windowFor,
+} from '../helpers';
 
 /** 图表组件用例后清理测试数据：删除非内置菜单（级联清理按钮）与软删全部表单 */
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { menus: true, forms: true });
 });
 
-/** 按精确文案点击调色板项（避免包含关系误点） */
-async function clickPaletteExact(designer: Locator, label: string): Promise<void> {
-  const item = designer
-    .locator('._fc-l-item')
-    .filter({ hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) })
-    .first();
-  await expect(item).toBeVisible();
-  await item.click();
-  await expect(designer.locator('._fc-m').first()).toBeVisible();
-  await designer.page().waitForTimeout(200);
-}
-
-async function openDesignerForNewForm(page: Page, name: string, tableName?: string): Promise<Locator> {
-  await page.getByTestId('desktop-icon-form-design').dblclick();
-  const designWin = windowFor(page, 'form-design');
-  await expect(designWin).toBeVisible();
-  await designWin.getByTestId('window-maximize').click();
-  await designWin.getByTestId('form-create-btn').click();
-  const designer = designWin.getByTestId('form-designer');
-  await expect(designer).toBeVisible();
-  await designer.getByTestId('designer-form-name').fill(name);
-  if (tableName) {
-    await designer.getByTestId('designer-table-name').fill(tableName);
-  }
-  return designer;
-}
-
-async function openRuntimeMenu(page: Page, menuId: number): Promise<Locator> {
-  await page.goto('/desktop');
-  const menuIcon = page.locator(`.desktop-icon[data-menu-id="${menuId}"]`);
-  await expect(menuIcon).toBeVisible();
-  // dispatchEvent 绕过重载后恢复的已打开窗口对桌面图标的遮挡
-  await menuIcon.dispatchEvent('dblclick');
-  const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menuId}"]`);
-  await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
-  await runtimeWin.getByTestId('window-maximize').click();
-  return runtimeWin;
-}
-
 function hasHtmlClass(page: Page, className: string): Promise<boolean> {
   return page.evaluate((cls) => document.documentElement.classList.contains(cls), className);
-}
-
-/** 打开设置窗口（dispatchEvent 绕过最大化窗口对桌面图标的遮挡） */
-async function openSettingsWindow(page: Page): Promise<Locator> {
-  await page.getByTestId('desktop-icon-settings').dispatchEvent('dblclick');
-  const win = windowFor(page, 'settings');
-  await expect(win).toBeVisible();
-  return win;
 }
 
 interface SavedForm {

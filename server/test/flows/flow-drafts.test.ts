@@ -425,7 +425,9 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
     expect(viewA.status, JSON.stringify(viewA.body)).toBe(200);
     const viewB = await fx.post('/api/views', { name: '草稿视图B', formId: formB.id });
     expect(viewB.status, JSON.stringify(viewB.body)).toBe(200);
-    const catalog = (await fx.get('/api/buttons/catalog')).body.data as { buttons: Array<{ id: number; code: string }> };
+    const catalog = (await fx.get('/api/buttons/catalog')).body.data as {
+      buttons: Array<{ id: number; code: string }>;
+    };
     const builtinId = (code: string): number => {
       const button = catalog.buttons.find((item) => item.code === code);
       if (!button) throw new Error(`builtin button not found: ${code}`);

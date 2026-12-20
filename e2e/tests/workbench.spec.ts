@@ -348,11 +348,7 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     const applicantDraftPage = await draftPageOf(request, applicantToken);
     expect(applicantDraftPage.list).toHaveLength(1);
     const recordId = applicantDraftPage.list[0].recordId;
-    const savedDraft = (await apiGet(
-      request,
-      token,
-      `/api/forms/${fixture.formId}/records/${recordId}`,
-    )) as RecordBody;
+    const savedDraft = (await apiGet(request, token, `/api/forms/${fixture.formId}/records/${recordId}`)) as RecordBody;
     expect(savedDraft).toMatchObject({ flowStatus: 'none', title: null, note: '视图草稿备注' });
     await viewWin.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import {
   adminSession,
   apiGetList,
@@ -6,8 +6,10 @@ import {
   cleanupTestData,
   fillControl,
   loginAsAdmin,
+  orderFields,
   pickFrom,
   pickSelectOption,
+  toastOf,
 } from '../helpers';
 
 test.afterEach(async ({ request }) => {
@@ -24,35 +26,6 @@ const AGENT_FIELDS = [
   { name: 'agent_name', label: '代理名称', type: 'input', required: true },
   { name: 'code', label: '代理编码', type: 'input' },
 ];
-
-function orderFields(customerFormId: number) {
-  return [
-    { name: 'title', label: '标题', type: 'input', required: true },
-    { name: 'amount', label: '金额', type: 'number' },
-    {
-      name: 'status',
-      label: '状态',
-      type: 'select',
-      options: [
-        { label: '待处理', value: 'todo' },
-        { label: '已完成', value: 'done' },
-      ],
-    },
-    { name: 'customer', label: '客户', type: 'relation', targetFormId: customerFormId },
-    { name: 'agent_code', label: '代理编码', type: 'input' },
-    { name: 'buyer', label: '采购员', type: 'userSelect' },
-    {
-      name: 'tags',
-      label: '标签',
-      type: 'multiSelect',
-      options: [
-        { label: '红', value: 'r' },
-        { label: '蓝', value: 'b' },
-      ],
-    },
-    { name: 'due_date', label: '截止日期', type: 'date' },
-  ];
-}
 
 interface CatalogButton {
   id: number;
@@ -84,10 +57,6 @@ interface ViewBody {
   }>;
 }
 
-function toastOf(page: Page, text: string) {
-  return page.locator('.el-message').filter({ hasText: text }).last();
-}
-
 test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜索控件/选择模式/按钮配置与运行时', () => {
   test('设计器：显式关联、列字段全量分组、搜索项控件映射与覆盖、选择模式、按钮配置回显与保存', async ({
     page,
@@ -108,7 +77,7 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
     await apiPost(request, token, '/api/forms', {
       name: '增强订单',
       tableName: 'e2e_ve_order',
-      fields: orderFields(customer.id),
+      fields: orderFields(customer.id, { withEnhancedFields: true }),
     });
     const customButton = (await apiPost(request, token, '/api/buttons', {
       name: '批量汇总',
@@ -307,7 +276,7 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
     const order = (await apiPost(request, token, '/api/forms', {
       name: '运行时订单',
       tableName: 'e2e_ve_rt_order',
-      fields: orderFields(customer.id),
+      fields: orderFields(customer.id, { withEnhancedFields: true }),
     })) as { id: number };
     const titles = ['运行甲', '运行乙', '运行丙', '运行丁', '运行戊'];
     for (let index = 0; index < titles.length; index += 1) {

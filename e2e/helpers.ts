@@ -202,30 +202,96 @@ export async function fillRight(designer: Locator, label: string, value: string)
   await designer.page().waitForTimeout(120);
 }
 
+/** 表单布局节点（JSON 快照断言用）：递归遍历 children / cells / tabs 容器 */
+export interface LayoutNode {
+  type: string;
+  name?: string;
+  buttonId?: number;
+  label?: string;
+  icon?: string;
+  buttonStyle?: string;
+  position?: string;
+  events?: Record<string, string>;
+  children?: LayoutNode[];
+  cells?: Array<LayoutNode | LayoutNode[] | null>;
+  tabs?: Array<{ label: string; children: LayoutNode[] }>;
+  [key: string]: unknown;
+}
+
+/** 递归展平表单布局节点（容器子节点任意层级，便于断言节点存在性与配置） */
+export function flattenLayout(nodes: LayoutNode[]): LayoutNode[] {
+  const result: LayoutNode[] = [];
+  for (const node of nodes) {
+    result.push(node);
+    for (const child of node.children ?? []) {
+      result.push(...flattenLayout([child]));
+    }
+    for (const cell of node.cells ?? []) {
+      if (Array.isArray(cell)) {
+        result.push(...flattenLayout(cell as LayoutNode[]));
+      } else if (cell && typeof cell === 'object') {
+        result.push(...flattenLayout([cell as LayoutNode]));
+      }
+    }
+    for (const tab of node.tabs ?? []) {
+      result.push(...flattenLayout(tab.children));
+    }
+  }
+  return result;
+}
+
+/** 订单表单字段夹具选项 */
+export interface OrderFieldsOptions {
+  /** 追加 状态 / 是否完成 / 截止日期 字段（单表单视图筛选与分页用例需要） */
+  withStatusFields?: boolean;
+  /** 视图增强组合关联用例：状态 + 客户 + 代理编码 / 采购员 / 标签 / 截止日期（含派生显示字段断言所需业务组件） */
+  withEnhancedFields?: boolean;
+}
+
 /**
- * 订单表单字段夹具（视图 / 组合视图用例共用）：标题、金额、客户（关联目标表单）；
- * withStatusFields 为 true 时在客户前追加 状态 / 是否完成 / 截止日期（单表单视图筛选与分页用例需要）。
+ * 订单表单字段夹具（视图 / 组合视图 / 视图增强用例共用）：标题、金额、客户（关联目标表单）；
+ * 第二参数可传 boolean（等同于 `{ withStatusFields: boolean }`）或选项对象。
  */
-export function orderFields(targetFormId: number, withStatusFields = false) {
+export function orderFields(targetFormId: number, options: boolean | OrderFieldsOptions = false) {
+  const { withStatusFields = false, withEnhancedFields = false } =
+    typeof options === 'boolean' ? { withStatusFields: options } : options;
+  const statusField = {
+    name: 'status',
+    label: '状态',
+    type: 'select',
+    options: [
+      { label: '待处理', value: 'todo' },
+      { label: '已完成', value: 'done' },
+    ],
+  };
   return [
     { name: 'title', label: '标题', type: 'input', required: true },
     { name: 'amount', label: '金额', type: 'number' },
-    ...(withStatusFields
+    ...(withStatusFields && !withEnhancedFields
       ? [
-          {
-            name: 'status',
-            label: '状态',
-            type: 'select',
-            options: [
-              { label: '待处理', value: 'todo' },
-              { label: '已完成', value: 'done' },
-            ],
-          },
+          statusField,
           { name: 'done', label: '是否完成', type: 'switch' },
           { name: 'due_date', label: '截止日期', type: 'date' },
         ]
       : []),
+    ...(withEnhancedFields ? [statusField] : []),
     { name: 'customer', label: '客户', type: 'relation', targetFormId },
+    ...(withEnhancedFields
+      ? [
+          { name: 'agent_code', label: '代理编码', type: 'input' },
+          { name: 'buyer', label: '采购员', type: 'userSelect' },
+          {
+            name: 'tags',
+            label: '标签',
+            type: 'multiSelect',
+            options: [
+              { label: '红', value: 'r' },
+              { label: '蓝', value: 'b' },
+            ],
+          },
+          { name: 'due_date', label: '截止日期', type: 'date' },
+        ]
+      : []),
   ];
 }
 
