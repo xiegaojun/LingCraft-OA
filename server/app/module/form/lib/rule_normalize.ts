@@ -809,15 +809,14 @@ function normalizeNode(raw: unknown, ctx: NodeContext, subject: string): FormRul
   if (!ALL_CANONICAL_TYPES.has(type)) {
     throw new ApiError(400, `不支持的组件类型「${type || '未知'}」`);
   }
-  if (ctx.subFieldContext && !SUBFIELD_RULE_TYPES.has(type)) {
-    throw new ApiError(400, `子表单/表格表单列内不支持组件类型「${type}」`);
-  }
-
   if ((type === 'group' || type === 'tableForm') && ctx.subFieldContext) {
     throw new ApiError(
       400,
       `${ctx.subFieldContext === 'subform' ? '子表单' : '表格表单列'}内不可嵌套「${type === 'group' ? '子表单' : '表格表单'}」`,
     );
+  }
+  if (ctx.subFieldContext && !SUBFIELD_RULE_TYPES.has(type)) {
+    throw new ApiError(400, `子表单/表格表单列内不支持组件类型「${type}」`);
   }
 
   // 顶层键白名单校验（先检查将忽略的旧私有键？此处严格拒绝未知键）

@@ -70,7 +70,9 @@ export function fnxToLegacyScript(value: string | string[]): string {
       return unwrapped;
     }
     const body = item.startsWith(FNX_PREFIX) ? item.slice(FNX_PREFIX.length) : item;
-    return `{\nconst $inject = { api, ctx };\n${body}\n}`;
+    // 旧运行时以 AsyncFunction('api', 'ctx', code) 执行：通过内层 async 函数提供 $inject，
+    // 同时词法访问外层 api/ctx（旧脚本变量）且允许 $inject.api / $inject.ctx 写法与顶层 await。
+    return `(async function($inject){\n${body}\n}).call(this, { api, ctx });`;
   });
   return parts.length === 1 ? parts[0] : parts.map((part) => `{\n${part}\n}`).join('\n');
 }
