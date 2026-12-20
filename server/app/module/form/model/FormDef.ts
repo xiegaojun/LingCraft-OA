@@ -1,5 +1,6 @@
 import { Attribute, Model } from '@eggjs/orm-decorator';
 import { Bone, DataTypes } from 'leoric';
+import type { FormRuleBundle } from '../lib/rule.ts';
 import type { FormButtonConfig, FormField, FormLayoutNode, FormSettings } from '../lib/schema.ts';
 
 /**
@@ -24,9 +25,15 @@ export class FormDef extends Bone {
   @Attribute(DataTypes.JSON, { allowNull: false })
   declare fields: FormField[];
 
-  /** 规范化布局 schema（JSON 数组） */
+  /** 规范化布局 schema（JSON 数组）：由 rule 派生并保留的兼容读模型 */
   @Attribute(DataTypes.JSON, { allowNull: false })
   declare layout: FormLayoutNode[];
+
+  /**
+   * form-create rule JSON 契约（存储 { rule, option }；null 表示历史旧表单，读取时由 fields/layout 自动转换）
+   */
+  @Attribute(DataTypes.JSON, { allowNull: true })
+  declare rule: FormRuleBundle | null;
 
   /** 启用草稿：运行时显示「保存草稿」按钮（跳过必填校验，保存 flow_status=none 记录） */
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })

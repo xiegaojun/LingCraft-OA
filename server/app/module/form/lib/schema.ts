@@ -577,10 +577,34 @@ export interface FormField {
   nestedSubFields?: SubFormField[];
 }
 
-/** 字段校验规则：minLength/maxLength 针对字符串长度；pattern/custom 为正则表达式源码 */
+/** 字段校验规则类型：v2 minLength/maxLength/pattern/custom + rule validate 白名单扩展（记录写入复用同一规则） */
+export type FieldRuleType =
+  | 'minLength'
+  | 'maxLength'
+  | 'pattern'
+  | 'custom'
+  | 'len'
+  | 'min'
+  | 'max'
+  | 'email'
+  | 'url'
+  | 'ip'
+  | 'phone'
+  | 'uppercase'
+  | 'lowercase'
+  | 'positive'
+  | 'negative'
+  | 'integer'
+  | 'number'
+  | 'float'
+  | 'array'
+  | 'string'
+  | 'whitespace';
+
+/** 字段校验规则：minLength/maxLength 针对字符串长度；pattern/custom 为正则表达式源码；扩展类型同 rule validate 语义 */
 export interface FieldRule {
-  type: 'minLength' | 'maxLength' | 'pattern' | 'custom';
-  value: number | string;
+  type: FieldRuleType;
+  value: number | string | boolean;
   message?: string;
 }
 
@@ -1511,6 +1535,23 @@ function normalizeTableRow(
   return row;
 }
 
+const BOOLEAN_FIELD_RULE_TYPES = new Set<FieldRuleType>([
+  'email',
+  'url',
+  'ip',
+  'phone',
+  'uppercase',
+  'lowercase',
+  'positive',
+  'negative',
+  'integer',
+  'number',
+  'float',
+  'array',
+  'string',
+  'whitespace',
+]);
+
 /** 校验规则规范化：长度为正整数，正则规则校验可编译（仅编译，不执行）；message 可选 */
 function normalizeFieldRules(raw: unknown, label: string): FieldRule[] {
   if (raw === undefined || raw === null) {
@@ -1523,13 +1564,23 @@ function normalizeFieldRules(raw: unknown, label: string): FieldRule[] {
     throw new ApiError(400, `字段「${label}」的校验规则不能超过 ${MAX_FIELD_RULES} 条`);
   }
   const rules: FieldRule[] = [];
+  const allowedTypes = new Set<string>([
+    'minLength',
+    'maxLength',
+    'pattern',
+    'custom',
+    'len',
+    'min',
+    'max',
+    ...BOOLEAN_FIELD_RULE_TYPES,
+  ]);
   for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       throw new ApiError(400, `字段「${label}」的校验规则格式不正确`);
     }
     const entry = item as Record<string, unknown>;
     const type = entry.type;
-    if (type !== 'minLength' && type !== 'maxLength' && type !== 'pattern' && type !== 'custom') {
+    if (typeof type !== 'string' || !allowedTypes.has(type)) {
       throw new ApiError(400, `字段「${label}」不支持的校验规则类型「${String(type ?? '')}」`);
     }
     let message = '';
@@ -1542,13 +1593,14 @@ function normalizeFieldRules(raw: unknown, label: string): FieldRule[] {
         throw new ApiError(400, `字段「${label}」的校验规则提示不能超过 100 个字符`);
       }
     }
+    const ruleType = type as FieldRuleType;
     if (type === 'minLength' || type === 'maxLength') {
       const value = entry.value;
       if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 65535) {
         throw new ApiError(400, `字段「${label}」的长度校验必须为 1-65535 的整数`);
       }
-      rules.push(message ? { type, value, message } : { type, value });
-    } else {
+      rules.push(message ? { type: ruleType, value, message } : { type: ruleType, value });
+    } else if (type === 'pattern' || type === 'custom') {
       const pattern = typeof entry.value === 'string' ? entry.value : '';
       if (!pattern) {
         throw new ApiError(400, `字段「${label}」的正则校验不能为空`);
@@ -1561,31 +1613,135 @@ function normalizeFieldRules(raw: unknown, label: string): FieldRule[] {
       } catch {
         throw new ApiError(400, `字段「${label}」的正则表达式不合法`);
       }
-      rules.push(message ? { type, value: pattern, message } : { type, value: pattern });
+      rules.push(message ? { type: ruleType, value: pattern, message } : { type: ruleType, value: pattern });
+    } else if (type === 'len') {
+      const value = entry.value;
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 65535) {
+        throw new ApiError(400, `字段「${label}」的长度校验必须为 0-65535 的整数`);
+      }
+      rules.push(message ? { type: ruleType, value, message } : { type: ruleType, value });
+    } else if (type === 'min' || type === 'max') {
+      const value = entry.value;
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throw new ApiError(400, `字段「${label}」的${type === 'min' ? '最小' : '最大'}值校验必须为数字`);
+      }
+      rules.push(message ? { type: ruleType, value, message } : { type: ruleType, value });
+    } else {
+      if (entry.value !== true) {
+        throw new ApiError(400, `字段「${label}」的校验规则「${type}」配置不正确`);
+      }
+      rules.push(message ? { type: ruleType, value: true, message } : { type: ruleType, value: true });
     }
   }
   return rules;
 }
 
-/** 校验字段值是否满足规则（仅对字符串值生效；失败抛出 400） */
+const RULE_EMAIL_RE =
+  /^(([^<>()[\]\\.,;:\s@"]+(\.[^<>()[\]\\.,;:\s@"]+)*)|(".+"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/;
+const RULE_URL_RE =
+  /^(?!mailto:)(?:(?:http|https|ftp):\/\/)(?:\S+(?::\S*)?@)?(?:(?:(?:[1-9]\d?|1\d\d|2[01]\d|22[0-3])(?:\.(?:1?\d{1,2}|2[0-4]\d|25[0-5])){2}(?:\.(?:[1-9]\d?|1\d\d|2[0-4]\d|25[0-4]))|(?:(?:[a-z\u00a1-\uffff0-9]+-?)*[a-z\u00a1-\uffff0-9]+)(?:\.(?:[a-z\u00a1-\uffff0-9]+-?)*[a-z\u00a1-\uffff0-9]+)*(?:\.(?:[a-z\u00a1-\uffff]{2,})))|localhost)(?::\d{2,5})?(?:(\/|\?|#)[^\s]*)?$/i;
+const RULE_IP_RE = /^(2(5[0-5]{1}|[0-4]\d{1})|[0-1]?\d{1,2})(\.(2(5[0-5]{1}|[0-4]\d{1})|[0-1]?\d{1,2})){3}$/;
+const RULE_PHONE_RE = /^(?:(?:\+|00)86)?1[3-9]\d{9}$/;
+
+/** 校验字段值是否满足规则（失败抛出 400；v2 长度/正则规则沿用仅字符串值口径，扩展类型按 rule validate 语义执行） */
 function assertFieldRules(field: FormField, value: unknown): void {
   const rules = field.rules;
-  if (!rules || rules.length === 0 || typeof value !== 'string') {
+  if (!rules || rules.length === 0 || value === null || value === undefined) {
     return;
   }
   for (const rule of rules) {
-    let passed: boolean;
-    const message = rule.message || `字段「${field.label}」不满足校验规则`;
-    if (rule.type === 'minLength') {
-      passed = value.length >= (rule.value as number);
-    } else if (rule.type === 'maxLength') {
-      passed = value.length <= (rule.value as number);
-    } else {
-      passed = new RegExp(rule.value as string).test(value);
+    const passed = evaluateFieldRule(rule, value);
+    if (passed === null) {
+      continue;
     }
     if (!passed) {
-      throw new ApiError(400, message);
+      throw new ApiError(400, rule.message || `字段「${field.label}」不满足校验规则`);
     }
+  }
+}
+
+function evaluateFieldRule(rule: FieldRule, value: unknown): boolean | null {
+  const ruleValue = rule.value;
+  switch (rule.type) {
+    case 'minLength':
+      if (typeof value !== 'string') {
+        return null;
+      }
+      return value.length >= (ruleValue as number);
+    case 'maxLength':
+      if (typeof value !== 'string') {
+        return null;
+      }
+      return value.length <= (ruleValue as number);
+    case 'pattern':
+    case 'custom':
+      if (typeof value !== 'string') {
+        return null;
+      }
+      return new RegExp(ruleValue as string).test(value);
+    case 'len':
+      if (typeof value !== 'string' && !Array.isArray(value)) {
+        return null;
+      }
+      return value.length === (ruleValue as number);
+    case 'min':
+    case 'max': {
+      if (typeof value !== 'string' && typeof value !== 'number') {
+        return null;
+      }
+      const numeric = Number(value);
+      if (Number.isNaN(numeric)) {
+        return false;
+      }
+      return rule.type === 'min' ? numeric >= (ruleValue as number) : numeric <= (ruleValue as number);
+    }
+    case 'email':
+    case 'url':
+    case 'ip':
+    case 'phone':
+    case 'uppercase':
+    case 'lowercase':
+    case 'whitespace': {
+      if (typeof value !== 'string') {
+        return null;
+      }
+      if (ruleValue === false) {
+        return true;
+      }
+      if (rule.type === 'email') return RULE_EMAIL_RE.test(value);
+      if (rule.type === 'url') return RULE_URL_RE.test(value);
+      if (rule.type === 'ip') return RULE_IP_RE.test(value);
+      if (rule.type === 'phone') return RULE_PHONE_RE.test(value);
+      if (rule.type === 'uppercase') return /^[A-Z]*$/.test(value);
+      if (rule.type === 'lowercase') return /^[a-z]*$/.test(value);
+      return value.trim() !== '';
+    }
+    case 'positive':
+    case 'negative':
+    case 'integer':
+    case 'number':
+    case 'float': {
+      if (typeof value !== 'string' && typeof value !== 'number') {
+        return null;
+      }
+      if (typeof value === 'string' && value.trim() === '') {
+        return null;
+      }
+      const numeric = Number(value);
+      if (!Number.isFinite(numeric)) {
+        return false;
+      }
+      if (rule.type === 'positive') return numeric > 0;
+      if (rule.type === 'negative') return numeric < 0;
+      if (rule.type === 'integer') return Number.isInteger(numeric);
+      return true;
+    }
+    case 'array':
+      return Array.isArray(value);
+    case 'string':
+      return typeof value === 'string';
+    default:
+      return null;
   }
 }
 

@@ -790,13 +790,31 @@ export interface FormButtonConfig {
   sort: number;
 }
 
+/** 表单 form-create rule JSON 节点（规范化后的白名单结构） */
+export type FormRuleNode = Record<string, unknown>;
+
+/** 表单级 form-create option 配置（安全 JSON） */
+export type FormRuleOption = Record<string, unknown>;
+
+/** 表单 rule 契约包裹：rule 数组 + option（兼容仅 rule 数组） */
+export interface FormRuleBundle {
+  rule: FormRuleNode[];
+  option?: FormRuleOption;
+}
+
 /** 表单（GLOSSARY: 一类业务数据的结构定义及其录入界面；一个表单拥有唯一一张业务数据表） */
 export interface FormItem {
   id: number;
   name: string;
   tableName: string;
+  /** 由 rule 派生的规范化字段元数据读模型（兼容既有视图/流程/运行时） */
   fields: FormField[];
+  /** 由 rule 派生的规范化布局读模型 */
   layout: FormLayoutNode[];
+  /** 规范化 form-create rule JSON（新契约；旧表单读取时自动转换） */
+  rule: FormRuleNode[];
+  /** 表单级 form-create option 配置（默认 {}） */
+  option: FormRuleOption;
   /** 启用草稿：运行时显示「保存草稿」按钮（跳过必填校验，保存 flow_status=none 记录） */
   draftEnabled: boolean;
   /** 合并保存与提交：运行时不显示单独「保存」按钮，提交按钮一步保存并发起审批 */

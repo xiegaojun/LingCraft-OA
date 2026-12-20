@@ -4,7 +4,7 @@ import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
 import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery } from '../../../lib/raw_query.ts';
-import { requireObject } from '../../../lib/validation.ts';
+import { isPlainObject, requireObject } from '../../../lib/validation.ts';
 import { normalizeValueByOperator, operatorsForFieldType } from '../../../lib/condition_value.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import {
@@ -27,6 +27,15 @@ import {
   type FormLayoutNode,
   type FormSettings,
 } from '../lib/schema.ts';
+import {
+  convertSchemaToRule,
+  deriveSchemaFromRule,
+  normalizeFormOption,
+  normalizeRuleBundle,
+  type FormRuleBundle,
+  type FormRuleNode,
+  type FormRuleOption,
+} from '../lib/rule.ts';
 import { formatDateTime } from '../lib/time.ts';
 import { FormDef } from '../model/FormDef.ts';
 import { SerialService } from './SerialService.ts';
@@ -37,6 +46,10 @@ export interface FormItem {
   tableName: string;
   fields: FormField[];
   layout: FormLayoutNode[];
+  /** 规范化 form-create rule JSON（新契约，旧表单读取时自动转换） */
+  rule: FormRuleNode[];
+  /** 表单级 form-create option（安全 JSON 配置，默认 {}） */
+  option: FormRuleOption;
   /** 启用草稿开关：运行时可保存 flow_status=none 的草稿（跳过必填校验） */
   draftEnabled: boolean;
   /** 合并保存与提交开关：运行时不显示单独保存按钮，提交按钮一步保存并发起审批 */
@@ -92,7 +105,10 @@ export class FormService {
     return this.toFormItem(form, await this.loadDefaultButtons());
   }
 
-  /** 保存表单：校验并规范化字段元数据与布局 → 落库元数据 → 创建业务表（默认 lc_form_<id> 或手填表名） */
+  /**
+   * 保存表单：校验并规范化字段元数据与布局（或规范化 rule JSON 并派生字段/布局）→ 落库元数据 → 创建业务表
+   * （默认 lc_form_<id> 或手填表名）。传入 rule 时以 rule 为准；仅传 fields/layout 时兼容旧保存路径并派生 rule。
+   */
   async createForm(input: unknown): Promise<FormItem> {
     const payload = requireObject(input);
     const name = parseFormName(payload.name);
@@ -103,15 +119,28 @@ export class FormService {
       await this.ensureTableNameAvailable(customTableName);
     }
 
-    const fields = normalizeFields(payload.fields);
+    const buttonIds = await this.loadButtonIds();
+    let fields: FormField[];
+    let layout: FormLayoutNode[];
+    let ruleBundle: FormRuleBundle;
+    if (payload.rule !== undefined) {
+      const normalized = normalizeRuleBundle(payload.rule, payload.option);
+      const derived = deriveSchemaFromRule(normalized.rule, buttonIds);
+      fields = derived.fields;
+      layout = derived.layout;
+      ruleBundle = { rule: normalized.rule, option: normalized.option };
+    } else {
+      fields = normalizeFields(payload.fields);
+      layout =
+        payload.layout === undefined || payload.layout === null
+          ? defaultLayout(fields)
+          : normalizeLayout(payload.layout, fields, buttonIds);
+      ruleBundle = { rule: convertSchemaToRule(fields, layout), option: normalizeFormOption(payload.option) };
+    }
     await this.assertRelationTargets(fields);
     this.assertCarryOverTargets(fields);
     this.assertFieldControls(fields);
     await this.ensureSerialCounter(fields);
-    const layout =
-      payload.layout === undefined || payload.layout === null
-        ? defaultLayout(fields)
-        : normalizeLayout(payload.layout, fields, await this.loadButtonIds());
     const draftEnabled = parseBooleanFlag(payload.draftEnabled, '启用草稿') ?? false;
     const mergeSaveSubmit = parseBooleanFlag(payload.mergeSaveSubmit, '合并保存与提交') ?? false;
     const buttons = await this.parseFormButtons(payload.buttons);
@@ -126,6 +155,7 @@ export class FormService {
         tableName: placeholderTableName,
         fields,
         layout,
+        rule: ruleBundle,
         draftEnabled,
         mergeSaveSubmit,
         buttons,
@@ -172,6 +202,7 @@ export class FormService {
       name?: string;
       fields?: FormField[];
       layout?: FormLayoutNode[];
+      rule?: FormRuleBundle;
       draftEnabled?: boolean;
       mergeSaveSubmit?: boolean;
       buttons?: FormButtonConfig[] | null;
@@ -202,28 +233,64 @@ export class FormService {
     }
 
     const existingFields = this.readFields(form);
+    const existingLayout = this.readLayout(form);
+    const existingBundle = this.readRuleBundle(form);
+    const optionInput = 'option' in payload ? payload.option : undefined;
     let fields = existingFields;
+    let layout = existingLayout;
     let fieldsChanged = false;
-    if ('fields' in payload) {
-      const normalized = normalizeFields(payload.fields);
-      this.assertNoFieldRemoved(existingFields, normalized);
-      await this.assertRelationTargets(normalized);
-      this.assertCarryOverTargets(normalized);
-      this.assertFieldControls(normalized);
-      await this.ensureSerialCounter(normalized);
-      fields = normalized;
-      fieldsChanged = true;
-      changes.fields = normalized;
-    }
+    let layoutChanged = false;
 
-    if ('layout' in payload) {
-      changes.layout =
-        payload.layout === undefined || payload.layout === null
-          ? defaultLayout(fields)
-          : normalizeLayout(payload.layout, fields, await this.loadButtonIds());
-    } else if (fieldsChanged) {
-      // 未显式提供布局时，既有布局必须仍完整引用全部字段（新增字段须同步调整布局）
-      normalizeLayout(this.readLayout(form), fields, await this.loadButtonIds());
+    if ('rule' in payload && payload.rule !== undefined) {
+      // rule 为准：规范化 rule → 派生字段/布局 → 受控演进校验（不删列、可加列/改类型/隐藏）
+      const buttonIds = await this.loadButtonIds();
+      const normalized = normalizeRuleBundle(payload.rule, payload.option);
+      const derived = deriveSchemaFromRule(normalized.rule, buttonIds);
+      const nextFields = derived.fields;
+      const nextLayout = derived.layout;
+      this.assertNoFieldRemoved(existingFields, nextFields);
+      await this.assertRelationTargets(nextFields);
+      this.assertCarryOverTargets(nextFields);
+      this.assertFieldControls(nextFields);
+      await this.ensureSerialCounter(nextFields);
+      fields = nextFields;
+      fieldsChanged = true;
+      changes.fields = nextFields;
+      changes.layout = nextLayout;
+      const option = normalized.optionProvided ? normalized.option : (existingBundle?.option ?? {});
+      changes.rule = { rule: normalized.rule, option };
+    } else {
+      if ('fields' in payload) {
+        const normalized = normalizeFields(payload.fields);
+        this.assertNoFieldRemoved(existingFields, normalized);
+        await this.assertRelationTargets(normalized);
+        this.assertCarryOverTargets(normalized);
+        this.assertFieldControls(normalized);
+        await this.ensureSerialCounter(normalized);
+        fields = normalized;
+        fieldsChanged = true;
+        changes.fields = normalized;
+      }
+
+      if ('layout' in payload) {
+        layout =
+          payload.layout === undefined || payload.layout === null
+            ? defaultLayout(fields)
+            : normalizeLayout(payload.layout, fields, await this.loadButtonIds());
+        layoutChanged = true;
+        changes.layout = layout;
+      } else if (fieldsChanged) {
+        // 未显式提供布局时，既有布局必须仍完整引用全部字段（新增字段须同步调整布局）
+        normalizeLayout(existingLayout, fields, await this.loadButtonIds());
+      }
+
+      if (fieldsChanged || layoutChanged) {
+        const option = optionInput !== undefined ? normalizeFormOption(optionInput) : (existingBundle?.option ?? {});
+        changes.rule = { rule: convertSchemaToRule(fields, layout), option };
+      } else if (optionInput !== undefined) {
+        const currentRule = existingBundle?.rule ?? convertSchemaToRule(existingFields, existingLayout);
+        changes.rule = { rule: currentRule, option: normalizeFormOption(optionInput) };
+      }
     }
 
     // 受控 DDL：先改物理表，成功后才更新元数据（失败时元数据保持原状）
@@ -275,12 +342,17 @@ export class FormService {
 
   toFormItem(form: FormDef, defaultButtons: FormButtonConfig[] = []): FormItem {
     const stored = this.readButtons(form);
+    const fields = this.readFields(form);
+    const layout = this.readLayout(form);
+    const bundle = this.readRuleBundle(form) ?? { rule: convertSchemaToRule(fields, layout), option: {} };
     return {
       id: Number(form.id),
       name: form.name,
       tableName: form.tableName,
-      fields: this.readFields(form),
-      layout: this.readLayout(form),
+      fields,
+      layout,
+      rule: bundle.rule,
+      option: bundle.option,
       draftEnabled: form.draftEnabled === true || Number(form.draftEnabled) === 1,
       mergeSaveSubmit: form.mergeSaveSubmit === true || Number(form.mergeSaveSubmit) === 1,
       buttons: stored ?? defaultButtons,
@@ -288,6 +360,23 @@ export class FormService {
       createdAt: formatDateTime(form.createdAt),
       updatedAt: formatDateTime(form.updatedAt),
     };
+  }
+
+  /** 读取存储的 { rule, option } 契约；历史旧表单（rule 为 null/损坏）返回 null 由读取侧自动转换 */
+  private readRuleBundle(form: FormDef): FormRuleBundle | null {
+    let raw = form.rule as unknown;
+    if (typeof raw === 'string') {
+      try {
+        raw = JSON.parse(raw) as unknown;
+      } catch {
+        return null;
+      }
+    }
+    if (!isPlainObject(raw) || !Array.isArray(raw.rule)) {
+      return null;
+    }
+    const option = isPlainObject(raw.option) ? (raw.option as FormRuleOption) : {};
+    return { rule: raw.rule as FormRuleNode[], option };
   }
 
   private readButtons(form: FormDef): FormButtonConfig[] | null {
