@@ -11,6 +11,9 @@ import type {
   FormRecordItem,
   FormRecordPage,
   FormRelationRecordOption,
+  FormRuleBundle,
+  FormRuleNode,
+  FormRuleOption,
   FormSettings,
   FormUserOption,
   FormUserTreeNode,
@@ -18,12 +21,19 @@ import type {
   ListQuery,
 } from '@/types/api';
 
-/** 表单定义保存入参（字段与布局为规范化后的元数据；未知属性会被后端忽略） */
+/**
+ * 表单定义保存入参：新格式以 `rule`（可附带 form-create option）为准，服务端派生 fields/layout；
+ * 旧设计器保存路径仍可只传规范化后的 `fields` + `layout`（兼容 expand，服务端自动转换为 rule）。
+ */
 export interface FormPayload {
   name: string;
   tableName?: string | null;
-  fields: FormField[];
-  layout: FormLayoutNode[];
+  fields?: FormField[];
+  layout?: FormLayoutNode[];
+  /** form-create rule JSON：规则数组或 { rule, option }（以 rule 为准） */
+  rule?: FormRuleNode[] | FormRuleBundle;
+  /** 表单级 form-create option 配置（与 rule 数组同时使用） */
+  option?: FormRuleOption;
   /** 启用草稿开关 */
   draftEnabled?: boolean;
   /** 合并保存与提交开关 */
@@ -232,4 +242,4 @@ export function uploadFormFieldFile(file: File): Promise<Array<{ id: number; nam
   }).then((items) => items.map((item) => ({ id: item.id, name: item.name, url: item.url })));
 }
 
-export type { FieldDefaultValue, FieldOption, FormField, FormFieldType, FormLayoutNode };
+export type { FieldDefaultValue, FieldOption, FormField, FormFieldType, FormLayoutNode, FormRuleNode };

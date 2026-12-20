@@ -1159,8 +1159,6 @@ function normalizePropsByType(
     if (out.inactiveValue !== undefined && out.inactiveValue !== null && out.inactiveValue !== false) {
       throw new ApiError(400, `${subject}的开关仅支持布尔值`);
     }
-    delete out.activeValue;
-    delete out.inactiveValue;
   }
   if (type === 'elTreeSelect' && out.multiple === true) {
     throw new ApiError(400, `${subject}的树选择仅支持单选`);

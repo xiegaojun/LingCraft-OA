@@ -202,7 +202,7 @@ function optionsOfSub(sub: SubFormField): Array<{ label: string; value: string }
 function tableFormColumns(field: FormField): Array<Record<string, unknown>> {
   return (field.subFields ?? []).map((sub) => ({
     label: sub.label,
-    required: sub.required === true,
+    ...(sub.required ? { required: true } : {}),
     rule: [subFieldToRule(sub)],
   }));
 }
@@ -336,6 +336,8 @@ function fieldToRule(field: FormField): FormRuleNode {
     case 'switch':
       base.type = 'switch';
       base._fc_drag_tag = 'switch';
+      props.activeValue = true;
+      props.inactiveValue = false;
       break;
     case 'userSelect':
       base.type = 'lcUserSelect';
@@ -491,23 +493,26 @@ function nodeToRule(
   switch (node.type) {
     case 'field':
       return fieldNodeToRule(node, fieldMap, fieldRules);
-    case 'group':
-      return {
+    case 'group': {
+      const rule: FormRuleNode = {
         type: 'subForm',
         _fc_drag_tag: 'subForm',
-        title: node.title,
         props: {
           rule: node.children
             .map((child) => nodeToRule(child, fieldMap, fieldRules))
             .filter((rule): rule is FormRuleNode => Boolean(rule)),
         },
       };
+      if (node.title) {
+        rule.title = node.title;
+      }
+      return rule;
+    }
     case 'grid': {
       const span = Math.max(1, Math.floor(24 / node.cols));
       return {
         type: 'fcRow',
         _fc_drag_tag: 'fcRow',
-        props: {},
         children: node.cells.map((cell) => ({
           type: 'col',
           _fc_drag_tag: 'col',
@@ -522,7 +527,6 @@ function nodeToRule(
       return {
         type: 'elTabs',
         _fc_drag_tag: 'elTabs',
-        props: {},
         children: node.tabs.map((tab) => ({
           type: 'elTabPane',
           _fc_drag_tag: 'elTabPane',
@@ -536,7 +540,6 @@ function nodeToRule(
       return {
         type: 'elCollapse',
         _fc_drag_tag: 'elCollapse',
-        props: {},
         children: node.items.map((item) => ({
           type: 'elCollapseItem',
           _fc_drag_tag: 'elCollapseItem',
@@ -570,7 +573,6 @@ function nodeToRule(
       return {
         type: 'lcStepForm',
         _fc_drag_tag: 'lcStepForm',
-        props: {},
         children: node.steps.map((step) => ({
           type: 'lcStep',
           _fc_drag_tag: 'lcStep',
@@ -586,7 +588,6 @@ function nodeToRule(
         type: 'lcDialog',
         _fc_drag_tag: 'lcDialog',
         title: node.title || '弹窗',
-        props: {},
         children: node.children
           .map((child) => nodeToRule(child, fieldMap, fieldRules))
           .filter((rule): rule is FormRuleNode => Boolean(rule)),
@@ -596,7 +597,6 @@ function nodeToRule(
         type: 'lcDrawer',
         _fc_drag_tag: 'lcDrawer',
         title: node.title || '抽屉',
-        props: {},
         children: node.children
           .map((child) => nodeToRule(child, fieldMap, fieldRules))
           .filter((rule): rule is FormRuleNode => Boolean(rule)),
@@ -648,16 +648,13 @@ function nodeToRule(
         type: 'div',
         _fc_drag_tag: 'space',
         native: true,
-        props: {},
         style: { height: `${node.size}px` },
-        children: [],
       };
     case 'text':
       return {
         type: 'div',
         _fc_drag_tag: 'text',
         native: true,
-        props: {},
         children: [node.content],
       };
     case 'title':
@@ -670,7 +667,6 @@ function nodeToRule(
       return {
         type: 'elDivider',
         _fc_drag_tag: 'elDivider',
-        props: {},
         children: node.content ? [node.content] : [],
       };
     case 'alert':
@@ -711,7 +707,7 @@ function nodeToRule(
       return {
         type: 'elButton',
         _fc_drag_tag: 'elButton',
-        props: node.buttonStyle === 'default' ? {} : { type: node.buttonStyle },
+        ...(node.buttonStyle === 'default' ? {} : { props: { type: node.buttonStyle } }),
         ...(node.events?.click
           ? {
               on: {
@@ -727,11 +723,10 @@ function nodeToRule(
       return {
         type: 'elButtonGroup',
         _fc_drag_tag: 'elButtonGroup',
-        props: {},
         children: node.buttons.map((button) => ({
           type: 'elButton',
           _fc_drag_tag: 'elButton',
-          props: button.buttonStyle === 'default' ? {} : { type: button.buttonStyle },
+          ...(button.buttonStyle === 'default' ? {} : { props: { type: button.buttonStyle } }),
           ...(button.events?.click
             ? {
                 on: {

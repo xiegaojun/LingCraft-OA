@@ -880,9 +880,9 @@ function unescapeRegExp(value: string): string {
   return value.replace(/\\([.*+?^${}()|[\]\\])/g, '$1');
 }
 
-const CONTROL_HANDLE_PREFIX = '/*lc-control*/';
+const CONTROL_HANDLE_PREFIX = '/*lc-control:';
 const CONTROL_HANDLE_PATTERN =
-  /^\/\*lc-control\*\/(show|disable):(and|or):const \$c=JSON\.parse\(atob\("([A-Za-z0-9+/=]+)"\)\);([\s\S]*)$/;
+  /^\/\*lc-control:(show|disable):(and|or)\*\/const \$c=JSON\.parse\(atob\("([A-Za-z0-9+/=]+)"\)\);([\s\S]*)$/;
 
 /**
  * 生成 v2 联动条件组的原生 $FNX handle：条件 JSON 以 base64 嵌入函数体（可确定还原，便于旧表单往返）；
@@ -892,7 +892,7 @@ export function buildControlHandle(kind: 'show' | 'disable', logic: 'and' | 'or'
   const encoded = Buffer.from(JSON.stringify(conditions), 'utf8').toString('base64');
   const groupMatcher = logic === 'and' ? '$c.every($m)' : '$c.some($m)';
   const body = [
-    `${CONTROL_HANDLE_PREFIX}${kind}:${logic}:const $c=JSON.parse(atob("${encoded}"));`,
+    `${CONTROL_HANDLE_PREFIX}${kind}:${logic}*/const $c=JSON.parse(atob("${encoded}"));`,
     'const $form=(arguments[1]&&arguments[1].form)||{};',
     'const $eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b)||String(a)===String(b);',
     'const $m=(x)=>{const v=$form[x.field],y=x.value;',
