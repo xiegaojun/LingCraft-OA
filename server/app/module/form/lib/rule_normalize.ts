@@ -15,7 +15,6 @@ import {
   MAX_PROP_VALUE_LENGTH,
   MAX_RULES,
   MAX_RULE_DEPTH,
-  MAX_RULE_OPTION_JSON_DEPTH,
   MAX_RULE_TITLE_LENGTH,
   MERMAID_DIAGRAM_RULES,
   MERMAID_RULE_TYPES,
@@ -2328,7 +2327,7 @@ function validateTypeSpecificRule(
       return;
     }
     const ruleChildren = rawChildren;
-    let label = joinTextChildren(ruleChildren).trim() || textOf(props.label) || textOf(rule.title) || '按钮';
+    const label = joinTextChildren(ruleChildren).trim() || textOf(props.label) || textOf(rule.title) || '按钮';
     if (label.length > MAX_RULE_TITLE_LENGTH) {
       throw new ApiError(400, `按钮名称不能超过 ${MAX_RULE_TITLE_LENGTH} 个字符`);
     }

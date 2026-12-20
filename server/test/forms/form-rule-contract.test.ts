@@ -948,7 +948,7 @@ describe('表单 rule 契约：保存/读取/派生字段与列（Seam A）', ()
     expect(form.fields.find((field) => field.name === 'total')!.computed).toBe('ROUND(amount * 1.1, 2)');
     expect(form.fields.find((field) => field.name === 'legacy_note')!.hidden).toBe(true);
     const titleRule = findRule(form.rule, 'title')!;
-    expect(String(titleRule.on?.change)).toContain('$FNX:');
+    expect(String((titleRule.on as Record<string, unknown> | undefined)?.change)).toContain('$FNX:');
     const titleEvents = form.fields.find((field) => field.name === 'title')!.events as Record<string, string>;
     expect(titleEvents.change).toContain('$inject.api.message("标题已变更")');
     expect(titleEvents.change).toContain('api, ctx');

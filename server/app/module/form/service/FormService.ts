@@ -4,8 +4,7 @@ import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
 import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery } from '../../../lib/raw_query.ts';
-import { requireObject } from '../../../lib/validation.ts';
-import { isPlainObject } from '../../../lib/validation.ts';
+import { isPlainObject, requireObject } from '../../../lib/validation.ts';
 import { normalizeValueByOperator, operatorsForFieldType } from '../../../lib/condition_value.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import {
@@ -255,9 +254,7 @@ export class FormService {
       this.assertFieldControls(nextFields);
       await this.ensureSerialCounter(nextFields);
       fields = nextFields;
-      layout = nextLayout;
       fieldsChanged = true;
-      layoutChanged = true;
       changes.fields = nextFields;
       changes.layout = nextLayout;
       const option = normalized.optionProvided ? normalized.option : (existingBundle?.option ?? {});
