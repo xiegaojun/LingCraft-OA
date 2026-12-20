@@ -693,15 +693,21 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
 
     // 普通字段：配置字段 ID/名称 + LingCraft 扩展（计算公式）
     await clickPaletteItem(designer, '单行文本');
-    await fillRight(designer, '字段名称', '标题');
-    // 非法配置校验提示：列名不合法时保存被后端拒绝并显示错误信息
-    await fillRight(designer, '字段 ID', '1bad');
-    await clickSave(designer);
-    await expect(designer.getByTestId('designer-error')).toContainText('列名');
     await fillRight(designer, '字段 ID', 'title');
+    await fillRight(designer, '字段名称', '标题');
     const ext = designer.getByTestId('lc-component-ext');
     await expect(ext).toBeVisible();
     await fillControl(ext.getByTestId('lc-ext-computed'), 'ROUND(1)');
+    await designer.page().waitForTimeout(150);
+
+    // 非法配置校验提示：按钮业务组件未选择按钮时保存被后端拒绝并显示错误信息
+    await clickPaletteItem(designer, '按钮');
+    await clickSave(designer);
+    await expect(designer.getByTestId('designer-error')).toContainText('按钮组件');
+    const buttonSelect = rightItem(designer, '选择按钮').locator('.el-select').first();
+    await buttonSelect.click();
+    await page.locator('.el-select-dropdown__item:visible').first().click();
+    await page.keyboard.press('Escape');
     await designer.page().waitForTimeout(150);
 
     // 业务组件：用户选择器（多选 + 带出字段映射 name → title）
