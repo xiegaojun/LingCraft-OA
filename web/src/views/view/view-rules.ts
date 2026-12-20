@@ -77,7 +77,7 @@ const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, ViewFilterOperator[]> = {
   signaturePad: TEXT_OPERATORS,
   rate: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'isNull', 'notNull'],
   slider: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'isNull', 'notNull'],
-  time: ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'],
+  time: ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'isNull', 'notNull'],
   treeSelect: ['eq', 'ne', 'in', 'notIn', 'isNull', 'notNull'],
   dateRange: [],
   timeRange: [],
