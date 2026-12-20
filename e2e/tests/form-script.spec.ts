@@ -18,9 +18,9 @@ import {
   type LayoutNode,
 } from '../helpers';
 
-/** 表单脚本/按钮业务组件用例后清理：自定义按钮 → 菜单 → 视图 → 表单软删 */
+/** 表单脚本/按钮业务组件用例后清理：用户与角色（跨表单 openForm 用例）→ 自定义按钮 → 菜单 → 视图 → 表单软删 */
 test.afterEach(async ({ request }) => {
-  await cleanupTestData(request, { buttons: true, menus: true, views: true, forms: true });
+  await cleanupTestData(request, { users: true, roles: true, buttons: true, menus: true, views: true, forms: true });
 });
 
 /** 表单设计器右侧选择类配置项：点击下拉并选择匹配选项 */
