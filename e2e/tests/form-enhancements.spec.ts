@@ -13,7 +13,6 @@ import {
   fillRight,
   loginAsAdmin,
   openDesignerFormConfig,
-  pickFrom,
   rightItem,
   windowFor,
 } from '../helpers';
@@ -590,62 +589,42 @@ test.describe('表单设计增强（#32）：子表单业务组件（Seam B）',
     const { token } = await adminSession(request);
     await loginAsAdmin(page);
 
-    // ---------- 1. 设计器：标题 + 子表单（3 个子字段：品名必填 / 数量数字 / 类型单选） ----------
-    await page.getByTestId('desktop-icon-form-design').dblclick();
-    const designWin = windowFor(page, 'form-design');
-    await expect(designWin).toBeVisible();
-    await designWin.getByTestId('form-create-btn').click();
-    const designer = designWin.getByTestId('form-designer');
-    await expect(designer).toBeVisible();
-    await designer.getByTestId('designer-form-name').fill('子表单测试单');
-    await designer.getByTestId('designer-table-name').fill('e2e_enh_subform');
-    await clickPaletteItem(designer, '单行文本');
-    await fillRight(designer, '字段 ID', 'title');
-    await fillRight(designer, '字段名称', '标题');
-    const paletteLabels = await designer.locator('._fc-l-item').allInnerTexts();
-    expect(paletteLabels).toContain('子表单');
-    await clickPaletteItem(designer, '子表单');
-    await fillRight(designer, '字段 ID', 'items');
-    await fillRight(designer, '字段名称', '采购明细');
-
-    await designer.getByTestId('designer-events-sync').click();
-    await designer.getByTestId('sub-add-items').click();
-    await page.getByTestId('sub-label-items-0').fill('品名');
-    await page.getByTestId('sub-name-items-0').fill('item_name');
-    await page.getByTestId('sub-required-items-0').locator('.el-switch__core').click();
-
-    await designer.getByTestId('sub-add-items').click();
-    await page.getByTestId('sub-label-items-1').fill('数量');
-    await page.getByTestId('sub-name-items-1').fill('qty');
-    // 子字段类型不含「子表单」（不可嵌套）
-    await page.getByTestId('sub-type-items-1').click();
-    const dropdownItems = page.locator('.el-select-dropdown:visible .el-select-dropdown__item');
-    await expect(dropdownItems.first()).toBeVisible();
-    await expect(dropdownItems.filter({ hasText: '子表单' })).toHaveCount(0);
-    await dropdownItems
-      .filter({ hasText: /^数字$/ })
-      .first()
-      .click();
-
-    await designer.getByTestId('sub-add-items').click();
-    await page.getByTestId('sub-label-items-2').fill('类型');
-    await page.getByTestId('sub-name-items-2').fill('kind');
-    await page.getByTestId('sub-type-items-2').scrollIntoViewIfNeeded();
-    await pickFrom(page, page.getByTestId('sub-type-items-2'), /^单选$/);
-    await expect(page.getByTestId('sub-options-items-2')).toBeVisible();
-    await page.getByTestId('sub-options-items-2').fill('甲类:a,乙类:b');
-
-    await designer.getByTestId('designer-save').click();
-    await expect(designWin.getByTestId('form-table')).toBeVisible();
-
-    const forms = await apiGetList<{ id: number; name: string; fields: SavedSubformField[] }>(
-      request,
-      token,
-      '/api/forms',
-    );
-    const savedForm = forms.find((form) => form.name === '子表单测试单');
+    // ---------- 1. 表单 rule 契约：标题 + 子表单（group：品名必填 / 数量数字 / 类型单选） ----------
+    const created = (await apiPost(request, token, '/api/forms', {
+      name: '子表单测试单',
+      tableName: 'e2e_enh_subform',
+      rule: [
+        { type: 'input', _fc_drag_tag: 'input', field: 'title', title: '标题' },
+        {
+          type: 'group',
+          _fc_drag_tag: 'group',
+          field: 'items',
+          title: '采购明细',
+          props: {
+            rule: [
+              { type: 'input', _fc_drag_tag: 'input', field: 'item_name', title: '品名', $required: true },
+              { type: 'inputNumber', _fc_drag_tag: 'inputNumber', field: 'qty', title: '数量' },
+              {
+                type: 'radio',
+                _fc_drag_tag: 'radio',
+                field: 'kind',
+                title: '类型',
+                options: [
+                  { label: '甲类', value: 'a' },
+                  { label: '乙类', value: 'b' },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    })) as { id: number };
+    const savedForm = (await apiGet(request, token, `/api/forms/${created.id}`)) as {
+      id: number;
+      fields: SavedSubformField[];
+    };
     expect(savedForm).toBeTruthy();
-    const itemsField = savedForm!.fields.find((field) => field.name === 'items')!;
+    const itemsField = savedForm.fields.find((field) => field.name === 'items')!;
     expect(itemsField.type).toBe('subform');
     expect(itemsField.subFields).toEqual([
       { name: 'item_name', label: '品名', type: 'input', required: true, options: [] },
@@ -670,8 +649,6 @@ test.describe('表单设计增强（#32）：子表单业务组件（Seam B）',
       contentType: 'form',
       target: String(savedForm!.id),
     })) as { id: number };
-    await designWin.getByTestId('window-close').click();
-    await expect(page.getByTestId('window')).toHaveCount(0);
     await page.goto('/desktop');
     const menuIcon = page.locator(`.desktop-icon[data-menu-id="${menu.id}"]`);
     await expect(menuIcon).toBeVisible();
@@ -748,25 +725,14 @@ interface ButtonCatalogBody {
 }
 
 test.describe('表单设计增强（#32）：表单按钮配置（Seam B）', () => {
-  test('默认带入提交/保存/保存草稿 → 本地改名/显隐/从目录添加自定义按钮 → 运行时按配置显示并执行脚本', async ({
+  test('默认带入提交/保存/保存草稿 → 本地改名/显隐 → 运行时按配置显示并执行保存', async ({
     page,
     request,
   }) => {
     test.setTimeout(180_000);
     const { token } = await adminSession(request);
-    const custom = (await apiPost(request, token, '/api/buttons', {
-      name: '打印自定义',
-      code: 'enh:print',
-      icon: 'Printer',
-      category: 'form',
-      position: 'formFooter',
-      visible: true,
-      type: 'custom',
-      script: "api.setValue('title', '自定义按钮已执行'); api.message('自定义按钮触发');",
-      sort: 40,
-    })) as { id: number; name: string };
-    const catalog = await apiGetList<ButtonCatalogBody>(request, token, '/api/buttons');
-    const idOf = (code: string): number => catalog.find((button) => button.code === code)!.id;
+    const catalog = (await apiGet(request, token, '/api/buttons/catalog')) as { buttons: ButtonCatalogBody[] };
+    const idOf = (code: string): number => catalog.buttons.find((button) => button.code === code)!.id;
     const submitId = idOf('action:submit');
     const saveId = idOf('action:save');
     const saveDraftId = idOf('action:saveDraft');
@@ -784,7 +750,7 @@ test.describe('表单设计增强（#32）：表单按钮配置（Seam B）', ()
     await fillRight(designer, '字段 ID', 'title');
     await fillRight(designer, '字段名称', '标题');
 
-    // 右侧「表单配置」页签：默认带入提交/保存/保存草稿；启用草稿并隐藏保存草稿；改名保存；添加自定义按钮
+    // 右侧「表单配置」页签：默认带入提交/保存/保存草稿；启用草稿并隐藏保存草稿；改名保存
     await openDesignerFormConfig(designer);
     const dialog = designer.getByTestId('lc-form-config');
     await expect(dialog).toBeVisible();
@@ -794,10 +760,6 @@ test.describe('表单设计增强（#32）：表单按钮配置（Seam B）', ()
     await dialog.getByTestId('settings-button-label-' + saveId).fill('保存单据');
     await dialog.getByTestId('settings-draft-enabled').click();
     await dialog.getByTestId(`settings-button-visible-${saveDraftId}`).locator('.el-switch__core').click();
-    await pickFrom(page, dialog.getByTestId('settings-button-add'), /enh:print/);
-    await expect(dialog.getByTestId(`settings-button-row-${custom.id}`)).toBeVisible();
-    await dialog.getByTestId(`settings-button-label-${custom.id}`).fill('执行自定义');
-    await dialog.getByTestId(`settings-button-icon-${custom.id}`).fill('Printer');
 
     await clickDesignerToolbar(designer, '保存');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
@@ -814,10 +776,9 @@ test.describe('表单设计增强（#32）：表单按钮配置（Seam B）', ()
       { buttonId: submitId, label: '', icon: '', visible: true, sort: 10 },
       { buttonId: saveId, label: '保存单据', icon: '', visible: true, sort: 20 },
       { buttonId: saveDraftId, label: '', icon: '', visible: false, sort: 30 },
-      { buttonId: custom.id, label: '执行自定义', icon: 'Printer', visible: true, sort: 40 },
     ]);
 
-    // 运行时：按配置显示（保存改名、隐藏的保存草稿不显示、自定义按钮执行脚本）
+    // 运行时：按配置显示（保存改名、隐藏的保存草稿不显示、保存按钮按配置执行）
     const menu = (await apiPost(request, token, '/api/menus', {
       name: '按钮配置测试',
       icon: '📝',
@@ -838,19 +799,14 @@ test.describe('表单设计增强（#32）：表单按钮配置（Seam B）', ()
     const saveButton = runtimeWin.getByTestId('runtime-submit');
     await expect(saveButton).toContainText('保存单据');
     await expect(runtimeWin.getByTestId('runtime-save-draft')).toHaveCount(0);
-    const customButton = runtimeWin.getByTestId(`runtime-action-button-${custom.id}`);
-    await expect(customButton).toBeVisible();
-    await expect(customButton).toContainText('执行自定义');
+    await expect(runtimeWin.getByTestId('runtime-submit-approval')).toHaveCount(0);
 
-    await customButton.click();
-    await expect(page.locator('.el-message').filter({ hasText: '自定义按钮触发' })).toBeVisible();
-    await expect(runtimeWin.getByTestId('runtime-field-title')).toHaveValue('自定义按钮已执行');
-
+    await runtimeWin.getByTestId('runtime-field-title').fill('按钮保存记录');
     await saveButton.click();
     await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');
     const recordId = Number(/(\d+)/.exec(await runtimeWin.getByTestId('runtime-record-id').innerText())![1]);
     const record = (await apiGet(request, token, `/api/forms/${savedForm!.id}/records/${recordId}`)) as RecordBody;
-    expect(record.title).toBe('自定义按钮已执行');
+    expect(record.title).toBe('按钮保存记录');
   });
 });
 

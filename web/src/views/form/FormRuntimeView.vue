@@ -1009,6 +1009,13 @@ async function runScript(script: string, label: string, extra: RuntimeScriptExtr
   if (script.trim().startsWith('$FNX:')) {
     return executeFnXScript(script, api, scriptCtx, label, extra);
   }
+  // 旧派生读模型脚本（fnxToLegacyScript）：(async function($inject){ ... }).call(this, { api, ctx });
+  const legacyFnX = /^\(async function\(\$inject\)\{\n([\s\S]*)\n\}\)\.call\(this, \{ api, ctx \}\);?$/.exec(
+    script.trim(),
+  );
+  if (legacyFnX) {
+    return executeFnXScript(`$FNX:${legacyFnX[1]}`, api, scriptCtx, label, extra);
+  }
   const result = await executeUserScript(script, api, scriptCtx, { label });
   return result.ok;
 }
