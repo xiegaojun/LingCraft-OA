@@ -298,7 +298,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
 
     // 桌面出现新菜单图标（排序值 15，位于应用管理 10 与用户管理 20 之间）
     const labels = page.getByTestId('desktop-icon-label');
-    await expect(labels).toHaveCount(14);
+    await expect(labels).toHaveCount(13);
     await expect(labels.nth(1)).toHaveText('报销申请');
 
     // ---------- 3. 双击表单菜单：打开表单运行时窗口并录入保存 ----------

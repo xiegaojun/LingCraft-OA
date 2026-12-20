@@ -301,7 +301,7 @@ export interface CleanupOptions {
   users?: boolean;
   /** 删除全部角色 */
   roles?: boolean;
-  /** 删除全部按钮 */
+  /** 兼容旧参数：v3 起按钮目录只读，不再清理按钮 */
   buttons?: boolean;
   /** 删除非内置菜单（级联清理按钮） */
   menus?: boolean;
@@ -346,18 +346,7 @@ export async function cleanupTestData(request: APIRequestContext, options: Clean
       // ignore
     }
   }
-  if (options.buttons) {
-    try {
-      // 内置标准按钮不可删除（跳过），只清理自定义按钮
-      for (const button of await apiGetAllPages<{ id: number; builtin: boolean }>(request, token, '/api/buttons')) {
-        if (!button.builtin) {
-          await request.delete(`/api/buttons/${button.id}`, { headers });
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
+  // v3 移除按钮管理写接口：旧按钮目录只读兼容，按钮数据不再经 API 清理（options.buttons 保留兼容）
   if (options.menus) {
     try {
       for (const menu of await apiGetAllPages<{ id: number; isBuiltin: boolean }>(request, token, '/api/menus')) {
