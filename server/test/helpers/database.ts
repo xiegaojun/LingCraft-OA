@@ -154,8 +154,8 @@ export async function deleteNonBuiltinUsers(): Promise<void> {
 }
 
 /**
- * 清理 RBAC 夹具：清空角色、角色-菜单/按钮授权、用户-角色关联，并删除非内置用户、
- * 全部按钮与非内置菜单；保留 13 个内置菜单与 admin。
+ * 清理 RBAC 夹具：清空角色、角色-菜单/按钮授权、用户-角色关联，并删除非内置用户、非内置按钮与非内置菜单；
+ * 保留 13 个内置菜单、admin、内置按钮定义（标准按钮 + 内置应用固定按钮定义）及其内置菜单固定按钮配置。
  */
 export async function resetRbacFixtures(): Promise<void> {
   await executeSql('DELETE FROM sys_user_role');
@@ -163,8 +163,11 @@ export async function resetRbacFixtures(): Promise<void> {
   await executeSql('DELETE FROM sys_role_button');
   await executeSql('DELETE FROM sys_role');
   await executeSql('DELETE FROM sys_user WHERE is_builtin = 0');
-  await executeSql('DELETE FROM sys_menu_button');
-  await executeSql('DELETE FROM sys_button');
+  await executeSql(
+    `DELETE FROM sys_menu_button
+     WHERE NOT (owner_type = 'menu' AND owner_id IN (SELECT id FROM sys_menu WHERE is_builtin = 1))`,
+  );
+  await executeSql('DELETE FROM sys_button WHERE NOT (builtin = 1 AND menu_id IS NULL)');
   await executeSql('DELETE FROM sys_menu WHERE is_builtin = 0');
 }
 
