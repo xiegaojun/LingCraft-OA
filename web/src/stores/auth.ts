@@ -4,6 +4,7 @@ import * as authApi from '@/api/auth';
 import { TOKEN_STORAGE_KEY } from '@/api/http';
 import { useSettingsStore } from '@/stores/settings';
 import { useTodoWidgetStore } from '@/stores/todoWidget';
+import { menuButtonCode } from '@/utils/button';
 import type { UserInfo } from '@/types/api';
 
 export const useAuthStore = defineStore('auth', () => {
@@ -57,6 +58,11 @@ export const useAuthStore = defineStore('auth', () => {
     return user.value.isSuperAdmin || user.value.buttonCodes.includes(code);
   }
 
+  /** 是否拥有某内置应用固定按钮权限（按菜单 id 与动作键拼装 `menu:<menuId>:<动作键>`；admin 始终为真） */
+  function hasMenuButton(menuId: number, action: string): boolean {
+    return hasButton(menuButtonCode(menuId, action));
+  }
+
   /** 是否拥有某内置菜单（按稳定 code）的菜单权限（内置超管 admin 始终为真） */
   function hasMenuCode(code: string): boolean {
     if (!user.value) {
@@ -80,6 +86,7 @@ export const useAuthStore = defineStore('auth', () => {
     user,
     isAuthenticated,
     hasButton,
+    hasMenuButton,
     hasMenuCode,
     login,
     loadCurrentUser,

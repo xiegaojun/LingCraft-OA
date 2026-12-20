@@ -21,11 +21,11 @@ export interface WindowParams {
   readOnly?: boolean | null;
 }
 
-/** 标签页类型：root 为窗口主页（不可关闭），其余为窗口内跳转创建的子标签 */
+/** 标签页类型：root 为窗口主页（不可关闭），其余为窗口内跳转创建的子标签（表单运行时/设计器/角色编辑等） */
 export type WindowTabKind =
-  'root' | 'form' | 'form-designer' | 'view-designer' | 'dashboard-designer' | 'flow-designer';
+  'root' | 'form' | 'form-designer' | 'view-designer' | 'dashboard-designer' | 'flow-designer' | 'role-editor';
 
-/** 设计器类子标签类型 */
+/** 设计器类子标签类型（含角色编辑子标签） */
 export type DesignerTabKind = Exclude<WindowTabKind, 'root' | 'form'>;
 
 /** 窗口内标签页（不持久化）：根标签=窗口主页，子标签携带上下文（recordId、permissionMenuId、目标表单/编辑对象等） */
@@ -132,6 +132,7 @@ const DESIGNER_TAB_LABELS: Record<DesignerTabKind, string> = {
   'view-designer': '视图',
   'dashboard-designer': '看板',
   'flow-designer': '流程',
+  'role-editor': '角色',
 };
 
 const CONTENT_TYPE_ORDER: Record<MenuContentType, number> = {

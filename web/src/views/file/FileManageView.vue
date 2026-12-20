@@ -17,6 +17,7 @@ import {
 import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
 import { usePagedList } from '@/composables/usePagedList';
+import { useAuthStore } from '@/stores/auth';
 import type { FileFolderNode, FileItem, MenuItem } from '@/types/api';
 
 /**
@@ -24,9 +25,16 @@ import type { FileFolderNode, FileItem, MenuItem } from '@/types/api';
  * 左侧文件夹树（系统/业务按日期归档的只读根 + 用户自建文件夹）、右侧面包屑 + 工具栏（上传多选/新建文件夹）+ 文件列表。
  * 文件免登录直链为 /files/<uuid>；「复制访问地址」拼接当前页面 origin；归档文件夹只读（不可改名/移动/删除/上传）。
  */
-defineProps<{
+const props = defineProps<{
   menu: MenuItem;
 }>();
+
+const auth = useAuthStore();
+const canUploadPerm = computed(() => auth.hasMenuButton(props.menu.id, 'upload'));
+const canCreateFolder = computed(() => auth.hasMenuButton(props.menu.id, 'createFolder'));
+const canRename = computed(() => auth.hasMenuButton(props.menu.id, 'rename'));
+const canMove = computed(() => auth.hasMenuButton(props.menu.id, 'move'));
+const canDelete = computed(() => auth.hasMenuButton(props.menu.id, 'delete'));
 
 const SOURCE_LABELS: Record<string, string> = {
   system: '系统',
@@ -515,7 +523,14 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
       <aside class="file-sidebar">
         <div class="file-sidebar-head">
           <span class="file-sidebar-title">文件夹</span>
-          <el-button size="small" text type="primary" data-testid="file-new-folder-btn" @click="openCreateFolder">
+          <el-button
+            v-if="canCreateFolder"
+            size="small"
+            text
+            type="primary"
+            data-testid="file-new-folder-btn"
+            @click="openCreateFolder"
+          >
             新建文件夹
           </el-button>
         </div>
@@ -547,9 +562,25 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
           </el-tree>
         </div>
         <div v-if="selectedIsUserFolder" class="file-folder-actions">
-          <el-button size="small" data-testid="file-folder-rename-btn" @click="openRenameFolder">重命名</el-button>
-          <el-button size="small" data-testid="file-folder-move-btn" @click="openMoveFolder">移动</el-button>
-          <el-button size="small" type="danger" plain data-testid="file-folder-delete-btn" @click="handleDeleteFolder">
+          <el-button
+            v-if="canRename"
+            size="small"
+            data-testid="file-folder-rename-btn"
+            @click="openRenameFolder"
+          >
+            重命名
+          </el-button>
+          <el-button v-if="canMove" size="small" data-testid="file-folder-move-btn" @click="openMoveFolder">
+            移动
+          </el-button>
+          <el-button
+            v-if="canDelete"
+            size="small"
+            type="danger"
+            plain
+            data-testid="file-folder-delete-btn"
+            @click="handleDeleteFolder"
+          >
             删除
           </el-button>
         </div>
@@ -597,6 +628,7 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
               @change="handleUploadChange"
             />
             <el-button
+              v-if="canUploadPerm"
               type="primary"
               size="small"
               :loading="uploading"
@@ -669,6 +701,7 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
                     下载
                   </el-button>
                   <el-button
+                    v-if="canRename"
                     size="small"
                     link
                     type="primary"
@@ -677,10 +710,18 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
                   >
                     重命名
                   </el-button>
-                  <el-button size="small" link type="primary" data-testid="file-move-btn" @click="openMoveFile(row)">
+                  <el-button
+                    v-if="canMove"
+                    size="small"
+                    link
+                    type="primary"
+                    data-testid="file-move-btn"
+                    @click="openMoveFile(row)"
+                  >
                     移动
                   </el-button>
                   <el-button
+                    v-if="canDelete"
                     size="small"
                     link
                     type="danger"

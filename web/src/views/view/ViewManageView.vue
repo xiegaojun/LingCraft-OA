@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { batchDeleteViews, deleteView, fetchViewOptions, fetchViews } from '@/api/views';
 import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
 import { usePagedList } from '@/composables/usePagedList';
+import { useAuthStore } from '@/stores/auth';
 import { useDesktopStore } from '@/stores/desktop';
 import type { MenuItem, ViewFormOption, ViewItem } from '@/types/api';
 
@@ -15,6 +16,11 @@ const props = defineProps<{
 }>();
 
 const desktop = useDesktopStore();
+const auth = useAuthStore();
+
+const canAdd = computed(() => auth.hasMenuButton(props.menu.id, 'add'));
+const canEdit = computed(() => auth.hasMenuButton(props.menu.id, 'edit'));
+const canDelete = computed(() => auth.hasMenuButton(props.menu.id, 'delete'));
 /** 数据源（目标表单）筛选：'' 表示全部 */
 const filterFormId = ref<number | ''>('');
 const formOptions = ref<ViewFormOption[]>([]);
@@ -194,6 +200,7 @@ function sourceLabel(view: ViewItem): string {
       </div>
       <div class="manage-toolbar-right">
         <el-button
+          v-if="canDelete"
           type="danger"
           size="small"
           :disabled="selectedCount === 0"
@@ -202,7 +209,9 @@ function sourceLabel(view: ViewItem): string {
         >
           批量删除
         </el-button>
-        <el-button type="primary" size="small" data-testid="view-create-btn" @click="openCreate"> 新增视图 </el-button>
+        <el-button v-if="canAdd" type="primary" size="small" data-testid="view-create-btn" @click="openCreate">
+          新增视图
+        </el-button>
       </div>
     </header>
 
@@ -223,7 +232,7 @@ function sourceLabel(view: ViewItem): string {
         data-testid="view-table"
         @selection-change="handleSelectionChange"
       >
-        <el-table-column type="selection" width="44" />
+        <el-table-column v-if="canDelete" type="selection" width="44" />
         <el-table-column prop="id" label="ID" width="64" align="center" />
         <el-table-column prop="name" label="视图名称" min-width="140" show-overflow-tooltip />
         <el-table-column label="数据源" min-width="140" show-overflow-tooltip>
@@ -241,13 +250,27 @@ function sourceLabel(view: ViewItem): string {
           <template #default="{ row }">{{ row.pageSize }}</template>
         </el-table-column>
         <el-table-column prop="updatedAt" label="更新时间" width="158" show-overflow-tooltip />
-        <el-table-column label="操作" width="130" align="center" fixed="right">
+        <el-table-column v-if="canEdit || canDelete" label="操作" width="130" align="center" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
-              <el-button size="small" link type="primary" data-testid="view-edit-btn" @click="openEdit(row)">
+              <el-button
+                v-if="canEdit"
+                size="small"
+                link
+                type="primary"
+                data-testid="view-edit-btn"
+                @click="openEdit(row)"
+              >
                 编辑
               </el-button>
-              <el-button size="small" link type="danger" data-testid="view-delete-btn" @click="handleDelete(row)">
+              <el-button
+                v-if="canDelete"
+                size="small"
+                link
+                type="danger"
+                data-testid="view-delete-btn"
+                @click="handleDelete(row)"
+              >
                 删除
               </el-button>
             </div>
@@ -256,7 +279,7 @@ function sourceLabel(view: ViewItem): string {
       </el-table>
 
       <footer class="list-footer">
-        <ListSelectionBar :count="selectedCount" testid="view" @clear="clearSelection" />
+        <ListSelectionBar v-if="canDelete" :count="selectedCount" testid="view" @clear="clearSelection" />
         <ListPagination
           :page="page"
           :page-size="pageSize"

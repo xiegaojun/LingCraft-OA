@@ -16,14 +16,22 @@ import RolePickerDialog from '@/components/pickers/RolePickerDialog.vue';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
 import { usePagedList } from '@/composables/usePagedList';
+import { useAuthStore } from '@/stores/auth';
 import type { DeptTreeNode, MenuItem, RoleOption, UserItem } from '@/types/api';
 import { isValidIdCard } from '@/utils/idcard';
 import { nameToPinyin } from '@/utils/pinyin';
 
-/** 用户管理页面：在「用户管理」内置菜单的窗口中渲染 */
-defineProps<{
+/** 用户管理页面：在「用户管理」内置菜单的窗口中渲染；操作按钮按用户管理固定按钮权限显隐 */
+const props = defineProps<{
   menu: MenuItem;
 }>();
+
+const auth = useAuthStore();
+const canAdd = computed(() => auth.hasMenuButton(props.menu.id, 'add'));
+const canEdit = computed(() => auth.hasMenuButton(props.menu.id, 'edit'));
+const canToggleStatus = computed(() => auth.hasMenuButton(props.menu.id, 'toggleStatus'));
+const canResetPassword = computed(() => auth.hasMenuButton(props.menu.id, 'resetPassword'));
+const canDelete = computed(() => auth.hasMenuButton(props.menu.id, 'delete'));
 
 const deptTree = ref<DeptTreeNode[]>([]);
 const roleOptions = ref<RoleOption[]>([]);
@@ -379,6 +387,7 @@ async function handleBatchDelete(): Promise<void> {
       </div>
       <div class="manage-toolbar-right">
         <el-button
+          v-if="canDelete"
           type="danger"
           size="small"
           :disabled="selectedCount === 0"
@@ -387,7 +396,9 @@ async function handleBatchDelete(): Promise<void> {
         >
           批量删除
         </el-button>
-        <el-button type="primary" size="small" data-testid="user-create-btn" @click="openCreate">新增用户</el-button>
+        <el-button v-if="canAdd" type="primary" size="small" data-testid="user-create-btn" @click="openCreate">
+          新增用户
+        </el-button>
       </div>
     </header>
 
@@ -408,7 +419,7 @@ async function handleBatchDelete(): Promise<void> {
         data-testid="user-table"
         @selection-change="handleSelectionChange"
       >
-        <el-table-column type="selection" width="44" :selectable="isUserSelectable" />
+        <el-table-column v-if="canDelete" type="selection" width="44" :selectable="isUserSelectable" />
         <el-table-column prop="name" label="姓名" min-width="96" show-overflow-tooltip />
         <el-table-column label="账号" min-width="112" show-overflow-tooltip>
           <template #default="{ row }">
@@ -475,13 +486,27 @@ async function handleBatchDelete(): Promise<void> {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="220" align="center" fixed="right">
+        <el-table-column
+          v-if="canEdit || canToggleStatus || canResetPassword || canDelete"
+          label="操作"
+          width="220"
+          align="center"
+          fixed="right"
+        >
           <template #default="{ row }">
             <div class="row-actions">
-              <el-button size="small" link type="primary" data-testid="user-edit-btn" @click="openEdit(row)">
+              <el-button
+                v-if="canEdit"
+                size="small"
+                link
+                type="primary"
+                data-testid="user-edit-btn"
+                @click="openEdit(row)"
+              >
                 编辑
               </el-button>
               <el-button
+                v-if="canToggleStatus"
                 size="small"
                 link
                 :type="row.status === 'enabled' ? 'warning' : 'success'"
@@ -493,6 +518,7 @@ async function handleBatchDelete(): Promise<void> {
                 {{ row.status === 'enabled' ? '停用' : '启用' }}
               </el-button>
               <el-button
+                v-if="canResetPassword"
                 size="small"
                 link
                 type="primary"
@@ -502,6 +528,7 @@ async function handleBatchDelete(): Promise<void> {
                 重置密码
               </el-button>
               <el-button
+                v-if="canDelete"
                 size="small"
                 link
                 type="danger"
@@ -518,7 +545,7 @@ async function handleBatchDelete(): Promise<void> {
       </el-table>
 
       <footer class="list-footer">
-        <ListSelectionBar :count="selectedCount" testid="user" @clear="clearSelection" />
+        <ListSelectionBar v-if="canDelete" :count="selectedCount" testid="user" @clear="clearSelection" />
         <ListPagination
           :page="page"
           :page-size="pageSize"

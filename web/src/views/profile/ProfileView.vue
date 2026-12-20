@@ -14,11 +14,13 @@ import type { MenuItem, ProfileInfo } from '@/types/api';
  * 可编辑本人姓名/手机/邮箱并保存；修改密码需提供正确原密码，成功后旧密码失效。
  * 所有操作仅作用于当前登录用户本人。
  */
-defineProps<{
+const props = defineProps<{
   menu: MenuItem;
 }>();
 
 const auth = useAuthStore();
+const canSaveProfile = computed(() => auth.hasMenuButton(props.menu.id, 'saveProfile'));
+const canChangePassword = computed(() => auth.hasMenuButton(props.menu.id, 'changePassword'));
 
 const profile = ref<ProfileInfo | null>(null);
 const loading = ref(true);
@@ -311,6 +313,7 @@ async function handleChangePassword(): Promise<void> {
             </el-form-item>
             <div class="profile-actions">
               <el-button
+                v-if="canSaveProfile"
                 type="primary"
                 size="small"
                 :loading="profileSaving"
@@ -364,6 +367,7 @@ async function handleChangePassword(): Promise<void> {
             </el-form-item>
             <div class="profile-actions">
               <el-button
+                v-if="canChangePassword"
                 type="primary"
                 size="small"
                 :loading="passwordSaving"

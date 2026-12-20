@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue';
+import { computed, onMounted, onUnmounted } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { batchDeleteForms, deleteForm, fetchForms } from '@/api/forms';
 import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
 import { usePagedList } from '@/composables/usePagedList';
+import { useAuthStore } from '@/stores/auth';
 import { useDesktopStore } from '@/stores/desktop';
 import type { FormItem, MenuItem } from '@/types/api';
 
@@ -18,6 +19,11 @@ const props = defineProps<{
 }>();
 
 const desktop = useDesktopStore();
+const auth = useAuthStore();
+
+const canAdd = computed(() => auth.hasMenuButton(props.menu.id, 'add'));
+const canEdit = computed(() => auth.hasMenuButton(props.menu.id, 'edit'));
+const canDelete = computed(() => auth.hasMenuButton(props.menu.id, 'delete'));
 
 const {
   items: forms,
@@ -138,6 +144,7 @@ async function handleBatchDelete(): Promise<void> {
       </div>
       <div class="manage-toolbar-right">
         <el-button
+          v-if="canDelete"
           type="danger"
           size="small"
           :disabled="selectedCount === 0"
@@ -146,7 +153,9 @@ async function handleBatchDelete(): Promise<void> {
         >
           批量删除
         </el-button>
-        <el-button type="primary" size="small" data-testid="form-create-btn" @click="openCreate"> 新增表单 </el-button>
+        <el-button v-if="canAdd" type="primary" size="small" data-testid="form-create-btn" @click="openCreate">
+          新增表单
+        </el-button>
       </div>
     </header>
 
@@ -167,7 +176,7 @@ async function handleBatchDelete(): Promise<void> {
         data-testid="form-table"
         @selection-change="handleSelectionChange"
       >
-        <el-table-column type="selection" width="44" />
+        <el-table-column v-if="canDelete" type="selection" width="44" />
         <el-table-column prop="id" label="ID" width="64" align="center" />
         <el-table-column prop="name" label="表单名称" min-width="140" show-overflow-tooltip />
         <el-table-column label="业务表名" min-width="150" show-overflow-tooltip>
@@ -179,13 +188,27 @@ async function handleBatchDelete(): Promise<void> {
           <template #default="{ row }">{{ row.fields.length }}</template>
         </el-table-column>
         <el-table-column prop="updatedAt" label="更新时间" width="158" show-overflow-tooltip />
-        <el-table-column label="操作" width="130" align="center" fixed="right">
+        <el-table-column v-if="canEdit || canDelete" label="操作" width="130" align="center" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
-              <el-button size="small" link type="primary" data-testid="form-edit-btn" @click="openEdit(row)">
+              <el-button
+                v-if="canEdit"
+                size="small"
+                link
+                type="primary"
+                data-testid="form-edit-btn"
+                @click="openEdit(row)"
+              >
                 编辑
               </el-button>
-              <el-button size="small" link type="danger" data-testid="form-delete-btn" @click="handleDelete(row)">
+              <el-button
+                v-if="canDelete"
+                size="small"
+                link
+                type="danger"
+                data-testid="form-delete-btn"
+                @click="handleDelete(row)"
+              >
                 删除
               </el-button>
             </div>
@@ -194,7 +217,7 @@ async function handleBatchDelete(): Promise<void> {
       </el-table>
 
       <footer class="list-footer">
-        <ListSelectionBar :count="selectedCount" testid="form" @clear="clearSelection" />
+        <ListSelectionBar v-if="canDelete" :count="selectedCount" testid="form" @clear="clearSelection" />
         <ListPagination
           :page="page"
           :page-size="pageSize"

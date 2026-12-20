@@ -5,6 +5,9 @@ import type {
   FormButtonStyle,
   FormLayoutNode,
 } from '@/types/api';
+import { menuButtonCode } from '@/utils/button';
+
+export { menuButtonCode };
 
 /** 按钮节点本地样式选项（映射 Element Plus 按钮类型） */
 export const FORM_BUTTON_STYLE_OPTIONS: ReadonlyArray<{ value: FormButtonStyle; label: string }> = [
@@ -22,18 +25,13 @@ export const FORM_BUTTON_POSITION_OPTIONS: ReadonlyArray<{ value: FormButtonPosi
   { value: 'formFooter', label: '表单底部' },
 ];
 
-/** 标准按钮动作键：内置目录 `action:<action>` 或 v1 遗留 `menu:<menuId>:<action>`；其它返回 null */
+/** 标准按钮动作键：内置目录 `action:<action>`、内置应用固定按钮 `app:<action>` 或 v1 遗留 `menu:<menuId>:<action>`；其它返回 null */
 export function standardButtonActionOf(button: Pick<ButtonItem, 'type' | 'code'>): string | null {
   if (button.type !== 'standard') {
     return null;
   }
-  const match = /^(?:action|menu:\d+):([A-Za-z0-9_-]+)$/.exec(button.code);
+  const match = /^(?:action|app|menu:\d+):([A-Za-z0-9_-]+)$/.exec(button.code);
   return match ? match[1] : null;
-}
-
-/** 标准按钮在某菜单上下文中的有效权限码 `menu:<menuId>:<动作键>`（与服务端 effectiveButtonCode 一致） */
-export function menuButtonCode(menuId: number, action: string): string {
-  return `menu:${menuId}:${action}`;
 }
 
 /**

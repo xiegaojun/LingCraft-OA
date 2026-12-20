@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { batchDeleteFlows, deleteFlow, fetchFlowDesignerOptions, fetchFlows } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
 import { usePagedList } from '@/composables/usePagedList';
+import { useAuthStore } from '@/stores/auth';
 import { useDesktopStore } from '@/stores/desktop';
 import type { FlowItem, MenuItem } from '@/types/api';
 
@@ -18,6 +19,11 @@ const props = defineProps<{
 }>();
 
 const desktop = useDesktopStore();
+const auth = useAuthStore();
+
+const canAdd = computed(() => auth.hasMenuButton(props.menu.id, 'add'));
+const canEdit = computed(() => auth.hasMenuButton(props.menu.id, 'edit'));
+const canDelete = computed(() => auth.hasMenuButton(props.menu.id, 'delete'));
 /** 数据源（绑定表单）筛选：'' 表示全部 */
 const filterFormId = ref<number | ''>('');
 const formOptions = ref<Array<{ id: number; name: string }>>([]);
@@ -190,6 +196,7 @@ function formLabel(flow: FlowItem): string {
       </div>
       <div class="manage-toolbar-right">
         <el-button
+          v-if="canDelete"
           type="danger"
           size="small"
           :disabled="selectedCount === 0"
@@ -198,7 +205,9 @@ function formLabel(flow: FlowItem): string {
         >
           批量删除
         </el-button>
-        <el-button type="primary" size="small" data-testid="flow-create-btn" @click="openCreate"> 新增流程 </el-button>
+        <el-button v-if="canAdd" type="primary" size="small" data-testid="flow-create-btn" @click="openCreate">
+          新增流程
+        </el-button>
       </div>
     </header>
 
@@ -219,7 +228,7 @@ function formLabel(flow: FlowItem): string {
         data-testid="flow-table"
         @selection-change="handleSelectionChange"
       >
-        <el-table-column type="selection" width="44" />
+        <el-table-column v-if="canDelete" type="selection" width="44" />
         <el-table-column prop="id" label="ID" width="64" align="center" />
         <el-table-column prop="name" label="流程名称" min-width="140" show-overflow-tooltip />
         <el-table-column label="绑定表单" min-width="140" show-overflow-tooltip>
@@ -236,13 +245,27 @@ function formLabel(flow: FlowItem): string {
           </template>
         </el-table-column>
         <el-table-column prop="updatedAt" label="更新时间" width="158" show-overflow-tooltip />
-        <el-table-column label="操作" width="130" align="center" fixed="right">
+        <el-table-column v-if="canEdit || canDelete" label="操作" width="130" align="center" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
-              <el-button size="small" link type="primary" data-testid="flow-edit-btn" @click="openEdit(row)">
+              <el-button
+                v-if="canEdit"
+                size="small"
+                link
+                type="primary"
+                data-testid="flow-edit-btn"
+                @click="openEdit(row)"
+              >
                 编辑
               </el-button>
-              <el-button size="small" link type="danger" data-testid="flow-delete-btn" @click="handleDelete(row)">
+              <el-button
+                v-if="canDelete"
+                size="small"
+                link
+                type="danger"
+                data-testid="flow-delete-btn"
+                @click="handleDelete(row)"
+              >
                 删除
               </el-button>
             </div>
@@ -251,7 +274,7 @@ function formLabel(flow: FlowItem): string {
       </el-table>
 
       <footer class="list-footer">
-        <ListSelectionBar :count="selectedCount" testid="flow" @clear="clearSelection" />
+        <ListSelectionBar v-if="canDelete" :count="selectedCount" testid="flow" @clear="clearSelection" />
         <ListPagination
           :page="page"
           :page-size="pageSize"
