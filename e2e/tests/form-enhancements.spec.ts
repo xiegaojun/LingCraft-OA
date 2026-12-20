@@ -6,11 +6,13 @@ import {
   apiPost,
   apiPut,
   cleanupTestData,
+  clickDesignerToolbar,
   clickPaletteItem,
   createApprovalFlowFixture,
   fillControl,
   fillRight,
   loginAsAdmin,
+  openDesignerFormConfig,
   pickFrom,
   rightItem,
   windowFor,
@@ -60,14 +62,13 @@ test.describe('表单设计增强（#32）：草稿与合并保存提交（Seam 
     await fillRight(designer, '字段 ID', 'note');
     await fillRight(designer, '字段名称', '备注');
 
-    await designer.getByTestId('designer-settings-btn').click();
-    const settingsDialog = page.getByTestId('designer-settings-dialog');
-    await expect(settingsDialog).toBeVisible();
-    await settingsDialog.getByTestId('settings-draft-enabled').click();
-    await settingsDialog.getByTestId('settings-confirm').click();
-    await expect(settingsDialog).toBeHidden();
+    // 右侧「表单配置」页签内嵌 LingCraft 区块：启用草稿
+    await openDesignerFormConfig(designer);
+    const formConfig = designer.getByTestId('lc-form-config');
+    await expect(formConfig).toBeVisible();
+    await formConfig.getByTestId('settings-draft-enabled').click();
 
-    await designer.getByTestId('designer-save').click();
+    await clickDesignerToolbar(designer, '保存');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
 
     const forms = await apiGetList<FormBody>(request, token, '/api/forms');
@@ -215,15 +216,15 @@ test.describe('表单设计增强（#32）：表单设置绑定流程（Seam B�
     const designer = designWin.getByTestId('form-designer');
     await expect(designer).toBeVisible();
 
-    // 表单设置：绑定流程初始为空
-    await designer.getByTestId('designer-settings-btn').click();
-    const dialog = page.getByTestId('designer-settings-dialog');
+    // 右侧「表单配置」页签：绑定流程初始为空
+    await openDesignerFormConfig(designer);
+    const dialog = designer.getByTestId('lc-form-config');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByTestId('settings-flows-empty')).toBeVisible();
 
     // 新建流程：同窗口打开流程设计器子标签，表单上下文带入（预置绑定表单，不再自行选表单）
     await dialog.getByTestId('settings-create-flow').click();
-    await expect(dialog).toBeHidden();
+    await expect(designer).toBeHidden();
     const flowTab = designWin.getByTestId('window-tab').filter({ hasText: '新建流程' });
     await expect(flowTab).toHaveAttribute('data-tab-kind', 'flow-designer');
     const flowDesigner = designWin.getByTestId('flow-designer');
@@ -262,8 +263,8 @@ test.describe('表单设计增强（#32）：表单设置绑定流程（Seam B�
     };
     expect(bound.flows.map((flow) => flow.id)).toEqual([savedFlow!.id]);
 
-    // 表单设置中自动回显已勾选
-    await designer.getByTestId('designer-settings-btn').click();
+    // 表单配置中自动回显已勾选
+    await openDesignerFormConfig(designer);
     await expect(dialog).toBeVisible();
     const option = dialog.getByTestId(`settings-flow-option-${savedFlow!.id}`);
     const optionCheckbox = option.locator('.el-checkbox').first();
@@ -460,7 +461,7 @@ test.describe('表单设计增强（#32）：审批记录业务组件（Seam B�
     expect(paletteLabels).toContain('审批记录');
     await clickPaletteItem(designer, '审批记录');
     await fillRight(designer, '标题', '我的审批记录');
-    await designer.getByTestId('designer-save').click();
+    await clickDesignerToolbar(designer, '保存');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
 
     const forms = await apiGetList<{
@@ -772,24 +773,22 @@ test.describe('表单设计增强（#32）：表单按钮配置（Seam B）', ()
     await fillRight(designer, '字段 ID', 'title');
     await fillRight(designer, '字段名称', '标题');
 
-    // 表单设置：默认带入提交/保存/保存草稿；启用草稿并隐藏保存草稿；改名保存；添加自定义按钮
-    await designer.getByTestId('designer-settings-btn').click();
-    const dialog = page.getByTestId('designer-settings-dialog');
+    // 右侧「表单配置」页签：默认带入提交/保存/保存草稿；启用草稿并隐藏保存草稿；改名保存；添加自定义按钮
+    await openDesignerFormConfig(designer);
+    const dialog = designer.getByTestId('lc-form-config');
     await expect(dialog).toBeVisible();
-    await expect(page.getByTestId(`settings-button-row-${submitId}`)).toBeVisible();
-    await expect(page.getByTestId(`settings-button-row-${saveId}`)).toBeVisible();
-    await expect(page.getByTestId(`settings-button-row-${saveDraftId}`)).toBeVisible();
-    await page.getByTestId('settings-button-label-' + saveId).fill('保存单据');
-    await page.getByTestId('settings-draft-enabled').click();
-    await page.getByTestId(`settings-button-visible-${saveDraftId}`).locator('.el-switch__core').click();
-    await pickFrom(page, page.getByTestId('settings-button-add'), /enh:print/);
-    await expect(page.getByTestId(`settings-button-row-${custom.id}`)).toBeVisible();
-    await page.getByTestId(`settings-button-label-${custom.id}`).fill('执行自定义');
-    await page.getByTestId(`settings-button-icon-${custom.id}`).fill('Printer');
-    await page.getByTestId('settings-confirm').click();
-    await expect(dialog).toBeHidden();
+    await expect(dialog.getByTestId(`settings-button-row-${submitId}`)).toBeVisible();
+    await expect(dialog.getByTestId(`settings-button-row-${saveId}`)).toBeVisible();
+    await expect(dialog.getByTestId(`settings-button-row-${saveDraftId}`)).toBeVisible();
+    await dialog.getByTestId('settings-button-label-' + saveId).fill('保存单据');
+    await dialog.getByTestId('settings-draft-enabled').click();
+    await dialog.getByTestId(`settings-button-visible-${saveDraftId}`).locator('.el-switch__core').click();
+    await pickFrom(page, dialog.getByTestId('settings-button-add'), /enh:print/);
+    await expect(dialog.getByTestId(`settings-button-row-${custom.id}`)).toBeVisible();
+    await dialog.getByTestId(`settings-button-label-${custom.id}`).fill('执行自定义');
+    await dialog.getByTestId(`settings-button-icon-${custom.id}`).fill('Printer');
 
-    await designer.getByTestId('designer-save').click();
+    await clickDesignerToolbar(designer, '保存');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
     const forms = await apiGetList<{
       id: number;

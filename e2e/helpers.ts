@@ -729,6 +729,16 @@ export async function clickPaletteExact(designer: Locator, label: string): Promi
   await designer.page().waitForTimeout(200);
 }
 
+/** 切换原生表单设计器右侧面板到「表单配置」页签（原生基础 option + LingCraft 表单级配置） */
+export async function openDesignerFormConfig(designer: Locator): Promise<void> {
+  await designer.locator('._fc-r-tab').filter({ hasText: '表单配置' }).click();
+}
+
+/** 点击原生表单设计器工具栏按钮（保存 / 预览 / 清空） */
+export async function clickDesignerToolbar(designer: Locator, label: string): Promise<void> {
+  await designer.locator('._fc-m-tools').getByRole('button', { name: label, exact: false }).first().click();
+}
+
 /** 打开表单设计器并新建表单（填写表单名称/可选表名），返回设计器容器 */
 export async function openDesignerForNewForm(page: Page, name: string, tableName?: string): Promise<Locator> {
   await page.getByTestId('desktop-icon-form-design').dblclick();
