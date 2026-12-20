@@ -13,3 +13,9 @@
 - 直链靠不可枚举的 UUID key 保护，不经过登录鉴权；删除后按元数据拒绝访问。
 - 磁盘目录需纳入备份；软删时不立即清理物理文件。
 - 表单的图片/文件上传组件、头像与菜单图标上传复用同一文件域。
+
+## 实现备注
+
+- 元数据表 `sys_file` / `sys_file_folder`；物理文件以随机 UUID 命名存于 `FILE_STORAGE_DIR`（默认 `server/uploads`）；直链路由为 `GET /files/:key`（不经 `/api` 鉴权中间件，未知/非法/已软删返回 404）。
+- 来源：表单 `upload` 组件与业务上传 `source=business`（归档「业务文件/YYYY/MM/DD」）；头像与菜单图标 `source=system`（归档「系统文件/YYYY/MM/DD」，菜单图标 `purpose=menu-icon` 限 PNG/JPG/WebP ≤2MB）；文件管理上传 `source=file`，需 `file-manage` 且只能落入用户自建文件夹（归档文件夹只读）。
+- 软删仅更新元数据，不清理物理文件，无回收站与物理清理任务（见 README「已知限制」）。

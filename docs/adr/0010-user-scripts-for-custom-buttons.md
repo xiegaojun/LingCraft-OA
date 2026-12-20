@@ -11,3 +11,8 @@
 
 - 拥有表单/视图/按钮设计权限的配置者被视为可信，脚本安全由配置者负责。
 - 脚本运行错误会被捕获并提示，不阻塞表单其它功能；保存前做语法检查。
+
+## 实现备注（#30/#33 落地）
+
+- 前端统一以 `AsyncFunction('api', 'ctx', code)` 执行（语法与 `new Function` 一致并支持 async/await）；后端以同一签名仅做语法编译校验（`server/app/lib/script.ts` 的 `parseEventScripts`），保存错误返回 400，运行错误由前端捕获提示。
+- 适用范围：自定义按钮（按钮定义 `script` 与按钮节点 `events.click`）、组件事件（`change`/`click`）、表单事件（`onSubmit`/`onReset`）、辅助按钮/下拉菜单项点击事件与视图自定义按钮；`api`/`ctx` 上下文见 README「用户脚本执行器与按钮业务组件/组件事件」。

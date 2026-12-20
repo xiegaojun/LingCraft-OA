@@ -11,3 +11,8 @@
 
 - 子表单字段是单个 JSON 列，后端按子字段元数据逐行校验；不可作为视图列/筛选、看板维度或流程条件。
 - 子表单内不再嵌套子表单。
+
+## 实现备注
+
+- 子字段类型白名单：`input | textarea | number | date | datetime | radio | checkbox | select | multiSelect | switch`；`condition_value.ts` 对 `subform` 返回空运算符白名单，确保其不进入视图筛选/看板/流程条件。
+- Pro 复刻的表格表单族（`tableForm`/`tableFormPro`/`nestedTableForm`/`nestedSubTableForm`/`infiniteTableForm`，自定 schema）同样以单列 JSON 行数组存储并复用子字段列元数据（嵌套 `nestedSubFields` 仅一层），运算符白名单同样为空。
