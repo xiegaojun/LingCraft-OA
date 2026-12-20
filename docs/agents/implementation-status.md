@@ -34,7 +34,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #41 | Pro 复刻（二B）：ECharts 10 种与 Mermaid 9 种图表组件 + 共享渲染适配器（拆分自 #34） | aef971f |
 | #42 | Pro 复刻（二C）：展示/辅助/布局/模板组件（拆分自 #34） | d1f9c48 |
 | #37 | 看板设计增强（新 ECharts 图表、数据卡片、Mermaid 9 种、自动最大化） | ec6bdc9 |
-| #39 | Form-Create 复刻差异清单与 v2 文档收尾（README / CODING_STANDARDS / GLOSSARY / implementation-status / ADR 复核） | 本票文档提交（待合并入 `feat/lingcraft-oa-v1`） |
+| #39 | Form-Create 复刻差异清单与 v2 文档收尾（README / CODING_STANDARDS / GLOSSARY / implementation-status / ADR 复核） | 2ba3cee（合并 `ticket/39-parity-docs`） |
 
 - 状态：已完成（v2 全部 20 张子票与 #34 拆分票 #40–#42 均已合并；#39 收尾文档完成）。Form-Create 复刻逐项清单见 `docs/agents/form-create-parity.md`；后续维护/增强请从新 issue 出发。
 
