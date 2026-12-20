@@ -8,7 +8,8 @@ import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { SysRoleMenu } from '../../role/model/SysRoleMenu.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
 import { ViewDef } from '../../view/model/ViewDef.ts';
-import { computeEffectiveButtonCodes } from './button_grants.ts';
+import type { BuiltinAppButtonAction, BuiltinAppMenuCode } from '../lib/fixed_buttons.ts';
+import { computeEffectiveButtonCodes, menuButtonCode } from './button_grants.ts';
 
 /** 用户权限：可访问菜单 id 集合、可访问内置菜单 code 集合与按钮权限码集合（所有角色权限的并集） */
 export interface UserPermissions {
@@ -41,10 +42,12 @@ export class PermissionService {
     const menus = await SysMenu.find().order('sort', 'asc').order('id', 'asc');
     const buttons = await SysButton.find().order('id', 'asc');
     if (isSuperAdmin(user)) {
+      const configs = await SysMenuButton.find();
+      const effectiveCodes = computeEffectiveButtonCodes(configs, [], buttons, menus);
       return {
         menuIds: menus.map((menu) => Number(menu.id)),
         menuCodes: menus.map((menu) => menu.code).filter((code): code is string => Boolean(code)),
-        buttonCodes: buttons.map((button) => button.code),
+        buttonCodes: [...new Set([...buttons.map((button) => button.code), ...effectiveCodes])],
       };
     }
 
@@ -123,6 +126,35 @@ export class PermissionService {
     }
     const menu = await SysMenu.findOne({ code: menuCode });
     throw new ApiError(403, `无权限访问「${menu?.name ?? menuCode}」`);
+  }
+
+  /**
+   * 校验内置应用固定按钮权限（admin 绕过）：用户须拥有该内置应用菜单权限（默认 requireMenu=true，
+   * 缺失 403「无权限访问「…」」）与对应固定按钮权限码 `menu:<menuId>:<动作键>`（缺失 403 缺少按钮权限）。
+   * 「个人中心」等仅按按钮码校验的接口可传 requireMenu=false（保持既有仅需登录的自助语义）。
+   */
+  async assertBuiltinAppButtonPermission(
+    user: SysUser,
+    menuCode: BuiltinAppMenuCode,
+    action: BuiltinAppButtonAction,
+    options: { requireMenu?: boolean } = {},
+  ): Promise<void> {
+    if (isSuperAdmin(user)) {
+      return;
+    }
+    const menu = await SysMenu.findOne({ code: menuCode });
+    if (!menu) {
+      throw new ApiError(403, '无权限执行该操作');
+    }
+    const menuId = Number(menu.id);
+    const permissions = await this.getUserPermissions(user);
+    if (options.requireMenu !== false && !permissions.menuIds.includes(menuId)) {
+      throw new ApiError(403, `无权限访问「${menu.name}」`);
+    }
+    const code = menuButtonCode(menuId, action);
+    if (!permissions.buttonCodes.includes(code)) {
+      throw new ApiError(403, `无权限执行该操作（缺少按钮权限「${code}」）`);
+    }
   }
 
   /**
@@ -244,7 +276,7 @@ export class PermissionService {
     }
     const permissions = await this.getUserPermissions(user);
     const menu = await this.resolveAccessibleMenu(rawMenuId, permissions);
-    const code = `menu:${Number(menu.id)}:${action}`;
+    const code = menuButtonCode(Number(menu.id), action);
     if (!permissions.buttonCodes.includes(code)) {
       throw new ApiError(403, `无权限执行该操作（缺少按钮权限「${code}」）`);
     }
@@ -279,7 +311,7 @@ export class PermissionService {
     if (menu.contentType === 'view' && menuTarget !== null && menuTarget > 0) {
       const view = await ViewDef.findOne({ id: menuTarget });
       if (view && !view.isDeleted && Number.isInteger(formId) && Number(view.formId) === formId) {
-        const code = `menu:${Number(menu.id)}:${action}`;
+        const code = menuButtonCode(Number(menu.id), action);
         if (!permissions.buttonCodes.includes(code)) {
           throw new ApiError(403, `无权限执行该操作（缺少按钮权限「${code}」）`);
         }

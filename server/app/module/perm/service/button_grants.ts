@@ -13,14 +13,14 @@ export interface ButtonGrantDescriptor {
 }
 
 /**
- * 标准按钮的动作键：内置目录 `action:<action>` 或 v1 遗留默认按钮 `menu:<menuId>:<action>`；
- * 非标准按钮或无法识别格式返回 null。
+ * 标准按钮的动作键：内置标准按钮 `action:<action>`、内置应用固定按钮 `app:<action>`
+ * 或 v1 遗留默认按钮 `menu:<menuId>:<action>`；非标准按钮或无法识别格式返回 null。
  */
 export function standardButtonAction(button: Pick<SysButton, 'type' | 'code'>): string | null {
   if (button.type !== 'standard') {
     return null;
   }
-  const match = /^(?:action|menu:\d+):([A-Za-z0-9_-]+)$/.exec(button.code);
+  const match = /^(?:action|app|menu:\d+):([A-Za-z0-9_-]+)$/.exec(button.code);
   return match ? match[1] : null;
 }
 

@@ -16,6 +16,7 @@ import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
 import { DashboardDef } from '../../dashboard/model/DashboardDef.ts';
 import { FileService } from '../../file/service/FileService.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
+import { isBuiltinAppOnlyButtonDef } from '../../perm/lib/fixed_buttons.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { SysRoleMenu } from '../../role/model/SysRoleMenu.ts';
@@ -327,7 +328,7 @@ export class MenuService {
     const menus = await this.SysMenu.find();
     const menuNames = new Map(menus.map((menu) => [Number(menu.id), menu.name]));
     return buttons
-      .filter((button) => !(button.isDefault && button.menuId !== null))
+      .filter((button) => !(button.isDefault && button.menuId !== null) && !isBuiltinAppOnlyButtonDef(button))
       .map((button) =>
         buildButtonItem(button, button.menuId === null ? '' : (menuNames.get(Number(button.menuId)) ?? '')),
       );

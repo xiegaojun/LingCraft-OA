@@ -12,6 +12,8 @@ import { SysUserDept } from './app/module/dept/model/SysUserDept.ts';
 import { BUILTIN_MENUS, LEGACY_BUILTIN_MENU_NAMES, SysMenu } from './app/module/menu/model/SysMenu.ts';
 import { BUILTIN_BUTTONS, MENU_DEFAULT_BUTTON_ACTIONS, SysButton } from './app/module/button/model/SysButton.ts';
 import { SysMenuButton } from './app/module/button/model/SysMenuButton.ts';
+import { BUILTIN_APP_ONLY_BUTTON_DEFS } from './app/module/perm/lib/fixed_buttons.ts';
+import { syncBuiltinAppButtonConfigs } from './app/module/perm/service/builtin_buttons.ts';
 import { migrateLegacyRoleButtonGrants } from './app/module/perm/service/button_grants.ts';
 import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/module/file/model/SysFileFolder.ts';
 
@@ -52,6 +54,15 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.seedBuiltinMenus();
     await this.seedBuiltinButtons();
     await this.seedLegacyMenuButtonConfigs();
+    const fixedButtonSync = await syncBuiltinAppButtonConfigs();
+    if (fixedButtonSync.createdConfigs > 0 || fixedButtonSync.normalizedConfigs > 0 || fixedButtonSync.removedConfigs > 0) {
+      this.app.logger.info(
+        '[bootstrap] synced builtin app fixed buttons: created=%d normalized=%d removed=%d',
+        fixedButtonSync.createdConfigs,
+        fixedButtonSync.normalizedConfigs,
+        fixedButtonSync.removedConfigs,
+      );
+    }
     const migratedRoleButtons = await migrateLegacyRoleButtonGrants();
     if (migratedRoleButtons > 0) {
       this.app.logger.info('[bootstrap] migrated %d legacy role button grant(s)', migratedRoleButtons);
@@ -448,12 +459,21 @@ export default class AppBootHook implements ILifecycleBoot {
     await ensure('business', BUSINESS_ROOT_FOLDER, 20);
   }
 
-  /** 幂等种子内置标准按钮（ADR-0009）：按 code 补齐缺失项，已存在的不覆盖（保留改名/图标/显示/位置） */
+  /**
+   * 幂等种子内置按钮定义：
+   * - 16 个标准按钮常量（code `action:<动作键>`，ADR-0011 代码常量，不再作为可管理目录实体）；
+   * - 内置应用固定按钮独有的按钮定义（code `app:<动作键>`，供内置应用固定按钮配置引用）。
+   * 按 code 补齐缺失项，已存在的不覆盖。
+   */
   private async seedBuiltinButtons(): Promise<void> {
     const existing = await SysButton.find();
     const existingCodes = new Set(existing.map((button) => button.code));
+    const seeds = [
+      ...BUILTIN_BUTTONS.map((button) => ({ ...button })),
+      ...BUILTIN_APP_ONLY_BUTTON_DEFS.map((button) => ({ ...button })),
+    ];
     let seeded = 0;
-    for (const builtin of BUILTIN_BUTTONS) {
+    for (const builtin of seeds) {
       if (existingCodes.has(builtin.code)) {
         continue;
       }
