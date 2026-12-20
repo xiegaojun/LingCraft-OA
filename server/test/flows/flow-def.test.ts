@@ -169,7 +169,19 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       if (!menu) throw new Error(`builtin menu not found: ${code}`);
       return menu.id;
     });
-    const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({ name: `${username}-role`, menuIds });
+    // 授予内置菜单的全部固定按钮（admin 从角色权限树读取配置）
+    const grantRes = await withAuth(app.httpRequest().get('/api/roles/grant-options'));
+    expect(grantRes.status).toBe(200);
+    const tree = (grantRes.body.data as { tree: Array<{ code: string | null; children: Array<{ configId: number }> }> })
+      .tree;
+    const buttonConfigIds = menuCodes.flatMap((code) =>
+      (tree.find((node) => node.code === code)?.children ?? []).map((child) => child.configId),
+    );
+    const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({
+      name: `${username}-role`,
+      menuIds,
+      buttonConfigIds,
+    });
     expect(roleRes.status).toBe(200);
     const role = roleRes.body.data as RoleItemBody;
     await createUser(username, [role.id]);

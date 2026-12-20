@@ -19,8 +19,8 @@ import { FormService, type FormItem } from '../service/FormService.ts';
 
 /**
  * 表单接口（/api 前缀，统一响应 { code, message, data }）：
- * - 表单定义 CRUD（保存即建表）需「表单设计」菜单权限（form-design）；
- *   表单定义详情额外允许拥有指向该表单的表单类菜单权限（或数据源为该表单的视图类菜单权限）的用户读取；
+ * - 表单定义 CRUD（保存即建表）需「表单设计」菜单权限（form-design），写接口另需固定按钮权限
+ *   （add / edit / delete）；表单定义详情额外允许拥有指向该表单的表单类菜单权限（或数据源为该表单的视图类菜单权限）的用户读取；
  * - 业务记录读接口（分页/详情）仅需登录；写接口（新增/更新/软删）必须携带 X-Menu-Id 指定操作入口菜单
  *   （缺失 403，非法 400，admin 绕过）：表单菜单入口（目标为该表单）需该菜单的菜单权限；
  *   视图菜单入口（视图数据源为该表单）还需对应按钮权限码 menu:<menuId>:add|edit|delete；其余入口 403。
@@ -86,36 +86,36 @@ export class FormController {
     return success(await this.formService.getForm(id));
   }
 
-  /** 新增表单：校验并规范化字段元数据 → 落库 → 创建业务表 */
+  /** 新增表单（需表单设计新增按钮权限）：校验并规范化字段元数据 → 落库 → 创建业务表 */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '' })
   async create(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<FormItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'form-design', 'add');
     return success(await this.formService.createForm(body));
   }
 
-  /** 编辑表单（名称/布局/字段属性） */
+  /** 编辑表单（名称/布局/字段属性；需表单设计编辑按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
   async update(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<FormItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'form-design', 'edit');
     return success(await this.formService.updateForm(id, body));
   }
 
-  /** 批量删除表单（整批原子软删：任一不存在则整批失败并返回具体原因；不 DROP 业务表） */
+  /** 批量删除表单（整批原子软删；需表单设计删除按钮权限；不 DROP 业务表） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
   async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'form-design', 'delete');
     await this.formService.batchDeleteForms(body);
     return success(null);
   }
 
-  /** 删除表单（仅软删元数据，不删除物理业务表） */
+  /** 删除表单（仅软删元数据，不删除物理业务表；需表单设计删除按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'form-design', 'delete');
     await this.formService.deleteForm(id);
     return success(null);
   }

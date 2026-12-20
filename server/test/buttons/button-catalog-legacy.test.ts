@@ -144,7 +144,7 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
       const legacyAdd = rows.find((row) => row.code === `menu:${viewMenuId}:add`)!;
       expect(legacyAdd).toMatchObject({ icon: 'Plus', category: 'view', position: 'toolbar' });
 
-      // 内置标准按钮种子（16 个）
+      // 内置标准按钮种子（16 个）+ 内置应用固定按钮独有定义（11 个，code app:<动作键>）
       const seeded = rows.filter((row) => row.code.startsWith('action:'));
       expect(seeded).toHaveLength(16);
       for (const button of seeded) {
@@ -153,6 +153,26 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
         expect(Number(button.is_default)).toBe(0);
         expect(button.icon).toBeTruthy();
         expect(Number(button.visible)).toBe(1);
+      }
+      const appFixedDefs = rows.filter((row) => row.code.startsWith('app:'));
+      expect(appFixedDefs.map((row) => row.code).sort()).toEqual(
+        [
+          'app:changePassword',
+          'app:createFolder',
+          'app:move',
+          'app:purge',
+          'app:rename',
+          'app:resetPassword',
+          'app:restore',
+          'app:saveProfile',
+          'app:toggleStatus',
+          'app:upload',
+          'app:user',
+        ].sort(),
+      );
+      for (const button of appFixedDefs) {
+        expect(button.type).toBe('standard');
+        expect(Number(button.builtin)).toBe(1);
       }
 
       // API 兼容：按 menuId 仍可查到 v1 默认按钮（含兼容字段）
@@ -227,7 +247,8 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
         'SELECT id, name, code, icon, visible, position, type, builtin FROM sys_button ORDER BY id',
       );
       expect(rows.filter((row) => row.code.startsWith('action:'))).toHaveLength(16);
-      expect(rows).toHaveLength(21);
+      expect(rows.filter((row) => row.code.startsWith('app:'))).toHaveLength(11);
+      expect(rows).toHaveLength(32);
       const renamed = rows.find((row) => Number(row.id) === renamedBuiltinId)!;
       expect(renamed).toMatchObject({ name: '新增（改）', icon: 'FolderAdd', position: 'formInline' });
       expect(Number(renamed.visible)).toBe(0);
@@ -238,9 +259,9 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
         ).toBeTruthy();
       }
 
-      // 按钮配置迁移幂等：重复启动不重复生成默认配置
+      // 按钮配置迁移幂等：业务菜单默认配置 7 条 + 内置应用固定按钮配置 34 条（重复启动不重复生成）
       const totalConfigs = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu_button');
-      expect(Number(totalConfigs[0].count)).toBe(7);
+      expect(Number(totalConfigs[0].count)).toBe(7 + 34);
       const { token } = await loginAsAdmin(thirdApp);
       const auth = { Authorization: `Bearer ${token}` };
       const formConfigsRes = await thirdApp.httpRequest().get(`/api/menus/${formMenuId}/button-configs`).set(auth);

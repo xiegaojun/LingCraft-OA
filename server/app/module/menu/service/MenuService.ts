@@ -4,9 +4,9 @@ import { isElementIconName } from '../../../lib/element-icons.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import {
-  BUILTIN_BUTTONS,
   buildButtonItem,
   MENU_DEFAULT_BUTTON_ACTIONS,
+  STANDARD_BUTTONS,
   SysButton,
   type ButtonItem,
   type ButtonPosition,
@@ -16,6 +16,7 @@ import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
 import { DashboardDef } from '../../dashboard/model/DashboardDef.ts';
 import { FileService } from '../../file/service/FileService.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
+import { hasBuiltinAppFixedButtons, isBuiltinAppOnlyButtonDef } from '../../perm/lib/fixed_buttons.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { SysRoleMenu } from '../../role/model/SysRoleMenu.ts';
@@ -327,7 +328,7 @@ export class MenuService {
     const menus = await this.SysMenu.find();
     const menuNames = new Map(menus.map((menu) => [Number(menu.id), menu.name]));
     return buttons
-      .filter((button) => !(button.isDefault && button.menuId !== null))
+      .filter((button) => !(button.isDefault && button.menuId !== null) && !isBuiltinAppOnlyButtonDef(button))
       .map((button) =>
         buildButtonItem(button, button.menuId === null ? '' : (menuNames.get(Number(button.menuId)) ?? '')),
       );
@@ -394,6 +395,9 @@ export class MenuService {
     }
     const payload = requireObject(input);
     const hasButtonConfigs = 'buttonConfigs' in payload;
+    if (hasButtonConfigs && menu.isBuiltin && hasBuiltinAppFixedButtons(menu.code)) {
+      throw new ApiError(400, '内置应用固定按钮不可修改');
+    }
     const explicitConfigs = hasButtonConfigs ? await this.resolveMenuButtonConfigs(payload.buttonConfigs) : null;
     const changes: {
       name?: string;
@@ -616,7 +620,7 @@ export class MenuService {
       return;
     }
     // v1 兼容：保留 menu:<menuId>:<action> 按钮（权限码与既有角色授权不变），并标记为内置标准按钮
-    const seed = BUILTIN_BUTTONS.find((button) => button.action === action);
+    const seed = STANDARD_BUTTONS.find((button) => button.action === action);
     await SysButton.create({
       menuId,
       name,

@@ -329,7 +329,7 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
     expect(deleteRole.status).toBe(200);
   });
 
-  test('admin 不受角色限制：/api/auth/me 返回全部菜单与全部按钮权限码，/api/menus/mine 返回全部菜单', async () => {
+  test('admin 不受角色限制：/api/auth/me 返回全部菜单与全部按钮权限码（含内置固定按钮），/api/menus/mine 返回全部菜单', async () => {
     const orderMenu = await createExternalMenu('订单管理');
     await createButton(orderMenu.id, '导出', 'order:export');
     await createButton(orderMenu.id, '打印', 'order:print');
@@ -338,7 +338,17 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
     expect(me.isSuperAdmin).toBe(true);
     expect(me.menuIds).toEqual([...menuIdByCodeSorted, orderMenu.id]);
     expect(me.menuCodes).toEqual(ALL_BUILTIN_CODES);
-    expect(me.buttonCodes).toEqual(['order:export', 'order:print']);
+    expect(me.buttonCodes).toEqual(
+      expect.arrayContaining([
+        'order:export',
+        'order:print',
+        `menu:${menuIdByCode['app-manage']}:add`,
+        `menu:${menuIdByCode['user-manage']}:resetPassword`,
+        `menu:${menuIdByCode['org-manage']}:user`,
+        `menu:${menuIdByCode['file-manage']}:upload`,
+        `menu:${menuIdByCode['profile']}:changePassword`,
+      ]),
+    );
 
     const mine = await fetchMine(adminToken);
     expect(mine.map((menu) => menu.code)).toEqual([...ALL_BUILTIN_CODES, null]);

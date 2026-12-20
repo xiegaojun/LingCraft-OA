@@ -13,14 +13,14 @@ export interface ButtonGrantDescriptor {
 }
 
 /**
- * 标准按钮的动作键：内置目录 `action:<action>` 或 v1 遗留默认按钮 `menu:<menuId>:<action>`；
- * 非标准按钮或无法识别格式返回 null。
+ * 标准按钮的动作键：内置标准按钮 `action:<action>`、内置应用固定按钮 `app:<action>`
+ * 或 v1 遗留默认按钮 `menu:<menuId>:<action>`；非标准按钮或无法识别格式返回 null。
  */
 export function standardButtonAction(button: Pick<SysButton, 'type' | 'code'>): string | null {
   if (button.type !== 'standard') {
     return null;
   }
-  const match = /^(?:action|menu:\d+):([A-Za-z0-9_-]+)$/.exec(button.code);
+  const match = /^(?:action|app|menu:\d+):([A-Za-z0-9_-]+)$/.exec(button.code);
   return match ? match[1] : null;
 }
 
@@ -154,6 +154,8 @@ async function resolveLegacyButtonDescriptors(
 ): Promise<{ rows: ButtonGrantDescriptor[]; byButtonId: Map<number, ButtonGrantDescriptor[]> }> {
   const buttons = await SysButton.find();
   const configs = await SysMenuButton.find();
+  const menus = await SysMenu.find();
+  const builtinMenuIds = new Set(menus.filter((menu) => menu.isBuiltin).map((menu) => Number(menu.id)));
   const buttonById = new Map(buttons.map((button) => [Number(button.id), button]));
   for (const id of rawButtonIds) {
     if (!buttonById.has(id)) {
@@ -177,7 +179,13 @@ async function resolveLegacyButtonDescriptors(
   };
   for (const id of rawButtonIds) {
     const def = buttonById.get(id)!;
-    const existing = configs.filter((config) => config.ownerType !== 'flow' && Number(config.buttonId) === id);
+    // 内置应用的固定按钮配置不参与 v1 buttonIds 的隐式映射（避免一个标准按钮定义授权到全部内置应用）
+    const existing = configs.filter(
+      (config) =>
+        config.ownerType !== 'flow' &&
+        Number(config.buttonId) === id &&
+        !(config.ownerType === 'menu' && builtinMenuIds.has(Number(config.ownerId))),
+    );
     if (existing.length > 0) {
       for (const config of existing) {
         addDescriptor(id, { buttonId: Number(config.buttonId), configId: Number(config.id) });

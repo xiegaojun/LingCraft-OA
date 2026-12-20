@@ -10,10 +10,10 @@ export type ButtonPosition = 'toolbar' | 'row' | 'formFooter' | 'formInline' | '
 /** 按钮类型：标准（系统预置语义动作）/ 自定义（执行配置的 JS 脚本） */
 export type ButtonType = 'standard' | 'custom';
 
-export interface BuiltinButtonSeed {
+export interface StandardButtonDef {
   /** 语义动作键（add/edit/submit…），用于映射 v1 默认按钮与权限码 */
   action: string;
-  /** 目录权限码（全系统唯一） */
+  /** 目录权限码（全系统唯一，`action:<动作键>`） */
   code: string;
   name: string;
   icon: string;
@@ -23,10 +23,10 @@ export interface BuiltinButtonSeed {
 }
 
 /**
- * 内置标准按钮种子（ADR-0009）：新增/编辑/删除/查看/导入/导出/导入模板/保存/保存草稿/提交/同意/驳回/转交/撤回/重新提交/批量删除。
- * 启动时按 code 幂等补齐；不可删除，仅可改名/图标/是否显示/位置。
+ * 标准按钮常量（ADR-0011：新增/编辑/删除/查看/导入/导出/导入模板/保存/保存草稿/提交/同意/驳回/转交/撤回/重新提交/批量删除）。
+ * v3 起标准按钮为代码定义，不再作为可管理目录实体；兼容期仍按 code 幂等种子到 sys_button 供旧按钮目录/业务菜单默认按钮复用。
  */
-export const BUILTIN_BUTTONS: readonly BuiltinButtonSeed[] = [
+export const STANDARD_BUTTONS: readonly StandardButtonDef[] = [
   { action: 'add', code: 'action:add', name: '新增', icon: 'Plus', category: 'view', position: 'toolbar', sort: 10 },
   { action: 'edit', code: 'action:edit', name: '编辑', icon: 'Edit', category: 'view', position: 'row', sort: 20 },
   {

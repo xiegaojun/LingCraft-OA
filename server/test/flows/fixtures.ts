@@ -2,7 +2,6 @@ import { expect } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAs } from '../helpers/auth.ts';
 import { executeSql, queryRows, resetRbacFixtures } from '../helpers/database.ts';
-import { BUILTIN_BUTTONS } from '../../app/module/button/model/SysButton.ts';
 
 /** 含流程相关表在内的全部元数据表（其余表视为业务表，用例间清理） */
 export const FLOW_METADATA_TABLES = new Set([
@@ -391,18 +390,9 @@ export function twoStepWithReturnDefinition(
   return definition;
 }
 
-/** 清理除元数据表外的业务表及流程/表单数据（保留 13 个内置菜单与 admin） */
+/** 清理除元数据表外的业务表及流程/表单数据（保留 13 个内置菜单、admin 与内置按钮定义/固定配置） */
 export async function resetFlowFixtures(): Promise<void> {
   await resetRbacFixtures();
-  // 重置会清空 sys_button；重新种子内置标准按钮（与启动种子一致，保证流程按钮目录/默认按钮可解析）
-  await executeSql('DELETE FROM sys_button');
-  for (const builtin of BUILTIN_BUTTONS) {
-    await executeSql(
-      'INSERT INTO sys_button (menu_id, name, code, is_default, icon, category, position, visible, type, builtin, script, sort, created_at, updated_at) ' +
-        "VALUES (NULL, ?, ?, 0, ?, ?, ?, 1, 'standard', 1, NULL, ?, NOW(), NOW())",
-      [builtin.name, builtin.code, builtin.icon, builtin.category, builtin.position, builtin.sort],
-    );
-  }
   const tables = await queryRows<Record<string, string>>('SHOW TABLES');
   for (const row of tables) {
     const name = String(Object.values(row)[0]);

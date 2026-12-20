@@ -19,7 +19,9 @@ export interface DeptOptions {
 
 /**
  * 组织架构（部门）接口（/api 前缀，统一响应 { code, message, data }）。
- * 需登录且拥有「组织架构」菜单权限（org-manage）；内置超管 admin 绕过。
+ * 需登录且拥有「组织架构」菜单权限（org-manage）；写接口另需对应固定按钮权限
+ * （add / edit / delete）；（「用户」按钮供组织架构用户弹窗按权限显隐/后续接口校验）；
+ * 内置超管 admin 绕过。
  */
 @HTTPController({ path: '/api/depts' })
 export class DeptController {
@@ -43,39 +45,39 @@ export class DeptController {
     return success({ users: await this.deptService.listUserOptions() });
   }
 
-  /** 新增部门 */
+  /** 新增部门（需组织架构新增按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '' })
   async create(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<DeptItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'org-manage');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'org-manage', 'add');
     return success(await this.deptService.createDept(body));
   }
 
-  /** 编辑部门（含调整上级、排序、设置负责人/多负责人） */
+  /** 编辑部门（含调整上级、排序、设置负责人/多负责人；需组织架构编辑按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
   async update(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<DeptItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'org-manage');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'org-manage', 'edit');
     return success(await this.deptService.updateDept(id, body));
   }
 
-  /** 拖拽移动部门：调整上级（成为其子部门并排末尾）或同级排序（更新 sort），禁止移入自身或下级 */
+  /** 拖拽移动部门（需组织架构编辑按钮权限）：调整上级（成为其子部门并排末尾）或同级排序（更新 sort），禁止移入自身或下级 */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/:id/move' })
   async move(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPBody() body: unknown,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<DeptItem>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'org-manage');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'org-manage', 'edit');
     return success(await this.deptService.moveDept(id, body));
   }
 
-  /** 删除部门（存在子部门或用户时拒绝） */
+  /** 删除部门（需组织架构删除按钮权限；存在子部门或用户时拒绝） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
-    await this.permissionService.assertMenuCode(ctx.currentUser!, 'org-manage');
+    await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'org-manage', 'delete');
     await this.deptService.deleteDept(id);
     return success(null);
   }

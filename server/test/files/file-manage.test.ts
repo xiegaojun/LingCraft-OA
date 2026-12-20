@@ -84,6 +84,15 @@ describe('文件管理：权限、文件夹树/CRUD/只读归档、文件列表/
     return res.body.data.id as number;
   }
 
+  /** 内置应用固定按钮配置 id（角色权限树） */
+  async function fixedButtonConfigIds(menuCode: string): Promise<number[]> {
+    const res = await withAuth(app.httpRequest().get('/api/roles/grant-options'));
+    expect(res.status).toBe(200);
+    const tree = (res.body.data as { tree: Array<{ code: string | null; children: Array<{ configId: number }> }> })
+      .tree;
+    return (tree.find((node) => node.code === menuCode)?.children ?? []).map((child) => child.configId);
+  }
+
   async function createUser(username: string, roleIds: number[]): Promise<number> {
     const res = await withAuth(app.httpRequest().post('/api/users')).send({
       username,
@@ -96,8 +105,13 @@ describe('文件管理：权限、文件夹树/CRUD/只读归档、文件列表/
   }
 
   async function createFileManager(): Promise<{ token: string; userId: number }> {
-    const roleId = await createRoleWithMenus('文件管理员', [fileManageMenuId]);
-    const userId = await createUser('fileadmin', [roleId]);
+    const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({
+      name: '文件管理员',
+      menuIds: [fileManageMenuId],
+      buttonConfigIds: await fixedButtonConfigIds('file-manage'),
+    });
+    expect(roleRes.status).toBe(200);
+    const userId = await createUser('fileadmin', [roleRes.body.data.id as number]);
     const login = await loginAs(app, 'fileadmin', 'bob-pass-1');
     return { token: login.token, userId };
   }

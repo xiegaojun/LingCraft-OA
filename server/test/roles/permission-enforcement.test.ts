@@ -146,7 +146,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     return res.body.data as UserItemBody;
   }
 
-  /** 夹具：创建普通用户并授予仅包含给定菜单 id 的角色，返回其令牌 */
+  /** 夹具：创建普通用户并授予仅包含给定菜单 id 的角色（不授予任何按钮权限），返回其令牌 */
   async function userWithMenuIds(username: string, menuIds: number[]): Promise<{ token: string; userId: number }> {
     const role = await createRole(`${username}-role`, { menuIds });
     const user = await createUser(username, { roleIds: [role.id] });
@@ -154,8 +154,24 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     return { token: login.token, userId: user.id };
   }
 
+  /** 固定按钮夹具：从角色权限树读取某内置应用的固定按钮配置 id */
+  async function fixedButtonConfigIds(menuCode: string): Promise<number[]> {
+    const res = await withAuth(app.httpRequest().get('/api/roles/grant-options'));
+    expect(res.status).toBe(200);
+    const tree = (res.body.data as { tree: Array<{ code: string | null; children: Array<{ configId: number }> }> })
+      .tree;
+    return (tree.find((node) => node.code === menuCode)?.children ?? []).map((child) => child.configId);
+  }
+
+  /** 夹具：创建普通用户并授予给定内置菜单权限及其全部固定按钮权限，返回其令牌 */
   async function userWithMenu(username: string, menuCode: string): Promise<{ token: string; userId: number }> {
-    return userWithMenuIds(username, [menuIdByCode[menuCode]]);
+    const role = await createRole(`${username}-role`, {
+      menuIds: [menuIdByCode[menuCode]],
+      buttonConfigIds: await fixedButtonConfigIds(menuCode),
+    });
+    const user = await createUser(username, { roleIds: [role.id] });
+    const login = await loginAs(app, username, `${username}-pass`);
+    return { token: login.token, userId: user.id };
   }
 
   test('缺少系统菜单权限的普通用户调用各系统管理 API 均返回 403；登录即可的接口与表单记录运行时 API 仍可用', async () => {
@@ -497,17 +513,19 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     const appAdmin = await userWithMenu('app-admin', 'app-manage');
     const buttonAdmin = await userWithMenu('button-admin', 'button-manage');
 
-    // 角色管理授权候选项：全部菜单 + 全部按钮（静态路径 /grant-options 不被 /:id 吞掉）
+    // 角色管理授权候选项：全部菜单 + 旧按钮目录（16 个标准按钮定义 + 1 个自定义按钮；内置应用固定按钮在授权树中）
     const grantOptions = await withAuth(app.httpRequest().get('/api/roles/grant-options'), roleAdmin.token);
     expect(grantOptions.status).toBe(200);
     expect(grantOptions.body.data.menus.map((menu: MenuItemBody) => menu.name)).toContain('订单管理');
     expect(grantOptions.body.data.menus).toHaveLength(14);
-    expect(grantOptions.body.data.buttons).toHaveLength(1);
-    expect(grantOptions.body.data.buttons[0]).toMatchObject({
-      menuId: orderMenu.id,
-      name: '导出',
-      code: 'order:export',
-    });
+    expect(grantOptions.body.data.buttons).toHaveLength(17);
+    expect(grantOptions.body.data.buttons).toContainEqual(
+      expect.objectContaining({
+        menuId: orderMenu.id,
+        name: '导出',
+        code: 'order:export',
+      }),
+    );
 
     // 用户管理候选项：部门树 + 角色列表
     const userOptions = await withAuth(app.httpRequest().get('/api/users/options'), userAdmin.token);

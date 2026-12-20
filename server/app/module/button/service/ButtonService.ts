@@ -5,6 +5,7 @@ import { isElementIconName } from '../../../lib/element-icons.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { assertScriptSyntax } from '../../../lib/script.ts';
 import { requireObject } from '../../../lib/validation.ts';
+import { isBuiltinAppOnlyButtonDef } from '../../perm/lib/fixed_buttons.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import {
@@ -187,9 +188,11 @@ export class ButtonService {
     }
     const menus = await this.SysMenu.find();
     const menuNames = new Map(menus.map((menu) => [Number(menu.id), menu.name]));
-    return buttons.map((button) =>
-      this.toButtonItem(button, button.menuId === null ? '' : (menuNames.get(Number(button.menuId)) ?? '')),
-    );
+    return buttons
+      .filter((button) => !isBuiltinAppOnlyButtonDef(button))
+      .map((button) =>
+        this.toButtonItem(button, button.menuId === null ? '' : (menuNames.get(Number(button.menuId)) ?? '')),
+      );
   }
 
   /**
@@ -201,7 +204,7 @@ export class ButtonService {
     const menus = await this.SysMenu.find();
     const menuNames = new Map(menus.map((menu) => [Number(menu.id), menu.name]));
     return buttons
-      .filter((button) => !(button.isDefault && button.menuId !== null))
+      .filter((button) => !(button.isDefault && button.menuId !== null) && !isBuiltinAppOnlyButtonDef(button))
       .map((button) =>
         this.toButtonItem(button, button.menuId === null ? '' : (menuNames.get(Number(button.menuId)) ?? '')),
       );

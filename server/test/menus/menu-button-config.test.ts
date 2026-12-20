@@ -98,7 +98,10 @@ describe('菜单按钮配置：默认按钮、配置持久化、级联清理与�
     await executeSql('DELETE FROM sys_role_menu');
     await executeSql('DELETE FROM sys_role');
     await executeSql('DELETE FROM sys_user WHERE is_builtin = 0');
-    await executeSql('DELETE FROM sys_menu_button');
+    // 保留内置菜单的固定按钮配置（内置应用固定按钮），清理由测试创建的业务菜单配置
+    await executeSql(
+      `DELETE FROM sys_menu_button WHERE NOT (owner_type = 'menu' AND owner_id IN (SELECT id FROM sys_menu WHERE is_builtin = 1))`,
+    );
     await executeSql('DELETE FROM sys_button WHERE builtin = 0');
     await executeSql('DELETE FROM sys_menu WHERE is_builtin = 0');
     await executeSql('DELETE FROM form_def');
@@ -387,7 +390,7 @@ describe('菜单按钮配置：默认按钮、配置持久化、级联清理与�
     expect((menus.body.data as { list: MenuItemBody[] }).list.some((item) => item.name === '坏配置菜单')).toBe(false);
   });
 
-  test('新建菜单可显式传入按钮配置（含空数组）；内置菜单可配置且可清空', async () => {
+  test('新建菜单可显式传入按钮配置（含空数组）；无固定按钮的内置菜单可配置且可清空，带固定按钮的内置应用拒绝修改', async () => {
     const exportButton = builtin('action:export');
     const addButton = builtin('action:add');
     const viewButton = builtin('action:view');
@@ -420,12 +423,31 @@ describe('菜单按钮配置：默认按钮、配置持久化、级联清理与�
     expect(emptyViewRes.status).toBe(200);
     expect(await listMenuConfigs(emptyViewRes.body.data.id as number)).toEqual([]);
 
-    // 内置菜单：初始为空，可配置（多选来自目录），仅改名称不清空，可清空为空
+    // 固定的内置应用（应用管理有固定按钮 新增/编辑/删除）：按钮配置不可增删改
     const menus = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'));
-    const appManage = (menus.body.data as { list: MenuItemBody[] }).list.find((menu) => menu.code === 'app-manage')!;
-    expect(await listMenuConfigs(appManage.id)).toEqual([]);
+    const menuList = (menus.body.data as { list: MenuItemBody[] }).list;
+    const appManage = menuList.find((menu) => menu.code === 'app-manage')!;
+    expect((await listMenuConfigs(appManage.id)).map((config) => config.buttonCode)).toEqual([
+      'action:add',
+      'action:edit',
+      'action:delete',
+    ]);
+    const fixedRejected = await updateMenu(appManage.id, {
+      buttonConfigs: [{ buttonId: addButton.id, label: '新增应用' }],
+    });
+    expect(fixedRejected.status).toBe(400);
+    expect(fixedRejected.body.message).toBe('内置应用固定按钮不可修改');
+    expect((await listMenuConfigs(appManage.id)).map((config) => config.buttonCode)).toEqual([
+      'action:add',
+      'action:edit',
+      'action:delete',
+    ]);
 
-    const configured = await updateMenu(appManage.id, {
+    // 无固定按钮的内置菜单（设置）沿用旧菜单按钮配置行为：初始为空，可配置，仅改名称不清空，可清空为空
+    const settingsMenu = menuList.find((menu) => menu.code === 'settings')!;
+    expect(await listMenuConfigs(settingsMenu.id)).toEqual([]);
+
+    const configured = await updateMenu(settingsMenu.id, {
       buttonConfigs: [
         { buttonId: addButton.id, label: '新增应用' },
         { buttonId: viewButton.id, visible: true },
@@ -433,27 +455,27 @@ describe('菜单按钮配置：默认按钮、配置持久化、级联清理与�
     });
     expect(configured.status).toBe(200);
     const builtinMenus = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'));
-    const appManageNow = (builtinMenus.body.data as { list: MenuItemBody[] }).list.find(
-      (menu) => menu.code === 'app-manage',
+    const settingsNow = (builtinMenus.body.data as { list: MenuItemBody[] }).list.find(
+      (menu) => menu.code === 'settings',
     )!;
-    expect(appManageNow.name).toBe('应用管理');
-    const appManageConfigs = await listMenuConfigs(appManage.id);
-    expect(appManageConfigs.map((config) => config.buttonCode)).toEqual(['action:add', 'action:view']);
-    expect(appManageConfigs[0]).toMatchObject({ label: '新增应用', icon: 'Plus', position: 'toolbar' });
-    expect(appManageConfigs[1]).toMatchObject({ label: '查看', icon: 'View', position: 'row' });
+    expect(settingsNow.name).toBe('设置');
+    const settingsConfigs = await listMenuConfigs(settingsMenu.id);
+    expect(settingsConfigs.map((config) => config.buttonCode)).toEqual(['action:add', 'action:view']);
+    expect(settingsConfigs[0]).toMatchObject({ label: '新增应用', icon: 'Plus', position: 'toolbar' });
+    expect(settingsConfigs[1]).toMatchObject({ label: '查看', icon: 'View', position: 'row' });
 
     // 仅改名称：配置保持
-    const renamed = await updateMenu(appManage.id, { name: '应用管理' });
+    const renamed = await updateMenu(settingsMenu.id, { name: '设置' });
     expect(renamed.status).toBe(200);
-    expect((await listMenuConfigs(appManage.id)).map((config) => config.buttonCode)).toEqual([
+    expect((await listMenuConfigs(settingsMenu.id)).map((config) => config.buttonCode)).toEqual([
       'action:add',
       'action:view',
     ]);
 
-    // 清空配置
-    const cleared = await updateMenu(appManage.id, { buttonConfigs: [] });
+    // 清空配置（无固定按钮的内置菜单仍可清空）
+    const cleared = await updateMenu(settingsMenu.id, { buttonConfigs: [] });
     expect(cleared.status).toBe(200);
-    expect(await listMenuConfigs(appManage.id)).toEqual([]);
+    expect(await listMenuConfigs(settingsMenu.id)).toEqual([]);
   });
 
   test('删除菜单级联清理按钮配置、v1 菜单按钮与角色授权（不删除全局内置按钮）', async () => {
