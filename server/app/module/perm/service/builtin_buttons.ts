@@ -46,6 +46,13 @@ export async function syncBuiltinAppButtonConfigs(): Promise<BuiltinAppButtonSyn
     }
   }
   const allConfigs = await SysMenuButton.find();
+  const roleMenuLinks = await SysRoleMenu.find();
+  const roleButtonLinks = await SysRoleButton.find();
+  const existingGrantKeys = new Set(
+    roleButtonLinks
+      .filter((link) => link.configId !== null && link.configId !== undefined)
+      .map((link) => `${Number(link.roleId)}:${Number(link.configId)}`),
+  );
   for (const app of BUILTIN_APP_BUTTONS) {
     const menu = menuByCode.get(app.menuCode);
     if (!menu) {
@@ -56,6 +63,7 @@ export async function syncBuiltinAppButtonConfigs(): Promise<BuiltinAppButtonSyn
       (config) => config.ownerType === 'menu' && Number(config.ownerId) === menuId,
     );
     const fixedButtonIds = new Set<number>();
+    let createdAny = false;
     for (const [index, fixed] of app.buttons.entries()) {
       const def = defByAction.get(fixed.action);
       if (!def) {
@@ -93,6 +101,7 @@ export async function syncBuiltinAppButtonConfigs(): Promise<BuiltinAppButtonSyn
       });
       menuConfigs.push(created);
       allConfigs.push(created);
+      createdAny = true;
       result.createdConfigs += 1;
     }
     // 清理该内置应用菜单上多出的配置（不可增删改）：连带清理角色对这些配置的授权
@@ -105,6 +114,27 @@ export async function syncBuiltinAppButtonConfigs(): Promise<BuiltinAppButtonSyn
         allConfigs.splice(index, 1);
       }
       result.removedConfigs += 1;
+    }
+    // 升级迁移：固定按钮配置首次同步生成时，已拥有该应用菜单权限的角色自动获得该应用全部固定按钮
+    if (createdAny) {
+      const fixedConfigs = menuConfigs.filter((config) => fixedButtonIds.has(Number(config.buttonId)));
+      const roleIds = [
+        ...new Set(
+          roleMenuLinks.filter((link) => Number(link.menuId) === menuId).map((link) => Number(link.roleId)),
+        ),
+      ].sort((a, b) => a - b);
+      for (const roleId of roleIds) {
+        for (const config of fixedConfigs) {
+          const configId = Number(config.id);
+          const key = `${roleId}:${configId}`;
+          if (existingGrantKeys.has(key)) {
+            continue;
+          }
+          existingGrantKeys.add(key);
+          await SysRoleButton.create({ roleId, buttonId: Number(config.buttonId), configId });
+          result.grantedGrants += 1;
+        }
+      }
     }
   }
   return result;

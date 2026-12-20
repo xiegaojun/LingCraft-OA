@@ -207,6 +207,12 @@ export function getBuiltinAppFixedButtons(menuCode: string | null | undefined): 
   return app ? app.buttons : null;
 }
 
+/** 该内置菜单是否拥有代码定义的固定按钮（不可增删改） */
+export function hasBuiltinAppFixedButtons(menuCode: string | null | undefined): boolean {
+  const buttons = getBuiltinAppFixedButtons(menuCode);
+  return buttons !== null && buttons.length > 0;
+}
+
 /** 是否为内置应用固定按钮的独有按钮定义（`app:<动作键>`，不出现在旧按钮目录/菜单按钮候选接口中） */
 export function isBuiltinAppOnlyButtonDef(button: Pick<SysButton, 'type' | 'code'>): boolean {
   return button.type === 'standard' && /^app:[A-Za-z0-9_-]+$/.test(button.code);

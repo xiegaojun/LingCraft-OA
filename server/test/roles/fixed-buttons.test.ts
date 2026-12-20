@@ -213,6 +213,33 @@ describe('固定按钮权限底座：内置应用固定按钮目录同步、角�
     expect((meAfter.body.data as MeBody).buttonCodes).toEqual([`menu:${userMenuId}:edit`]);
   });
 
+  test('内置应用固定按钮不可增删改：旧菜单按钮配置接口拒绝修改内置应用按钮配置，仅改名不受影响', async () => {
+    const appManageId = menuIdByCode['app-manage'];
+    const before = treeByCode['app-manage'].children.map((child) => child.configId);
+    const addConfig = fixedConfigId('app-manage', 'add');
+    const editConfig = fixedConfigId('app-manage', 'edit');
+    const rejected = await withAuth(app.httpRequest().put(`/api/menus/${appManageId}`)).send({
+      buttonConfigs: [{ buttonId: treeByCode['app-manage'].children[0].buttonId, label: '改新增' }],
+    });
+    expect(rejected.status).toBe(400);
+    expect(rejected.body).toMatchObject({ code: 400, message: '内置应用固定按钮不可修改', data: null });
+    const cleared = await withAuth(app.httpRequest().put(`/api/menus/${appManageId}`)).send({ buttonConfigs: [] });
+    expect(cleared.status).toBe(400);
+    expect(cleared.body.message).toBe('内置应用固定按钮不可修改');
+
+    const renamed = await withAuth(app.httpRequest().put(`/api/menus/${appManageId}`)).send({ name: '应用管理（改）' });
+    expect(renamed.status).toBe(200);
+    const configsRes = await withAuth(app.httpRequest().get(`/api/menus/${appManageId}/button-configs`));
+    expect(configsRes.status).toBe(200);
+    const configs = (configsRes.body.data as { configs: Array<{ id: number; label: string; visible: boolean }> })
+      .configs;
+    expect(configs.map((config) => config.id)).toEqual(before);
+    expect(configs.find((config) => config.id === addConfig)).toMatchObject({ label: '新增', visible: true });
+    expect(configs.find((config) => config.id === editConfig)).toMatchObject({ label: '编辑', visible: true });
+    // 还原名称，避免影响同文件后续用例
+    await withAuth(app.httpRequest().put(`/api/menus/${appManageId}`)).send({ name: '应用管理' });
+  });
+
   test('admin 绕过：/api/auth/me 的 buttonCodes 包含全部内置固定按钮权限码', async () => {
     const meRes = await withAuth(app.httpRequest().get('/api/auth/me'));
     expect(meRes.status).toBe(200);

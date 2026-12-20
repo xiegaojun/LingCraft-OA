@@ -55,12 +55,18 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.seedBuiltinButtons();
     await this.seedLegacyMenuButtonConfigs();
     const fixedButtonSync = await syncBuiltinAppButtonConfigs();
-    if (fixedButtonSync.createdConfigs > 0 || fixedButtonSync.normalizedConfigs > 0 || fixedButtonSync.removedConfigs > 0) {
+    if (
+      fixedButtonSync.createdConfigs > 0 ||
+      fixedButtonSync.normalizedConfigs > 0 ||
+      fixedButtonSync.removedConfigs > 0 ||
+      fixedButtonSync.grantedGrants > 0
+    ) {
       this.app.logger.info(
-        '[bootstrap] synced builtin app fixed buttons: created=%d normalized=%d removed=%d',
+        '[bootstrap] synced builtin app fixed buttons: created=%d normalized=%d removed=%d granted=%d',
         fixedButtonSync.createdConfigs,
         fixedButtonSync.normalizedConfigs,
         fixedButtonSync.removedConfigs,
+        fixedButtonSync.grantedGrants,
       );
     }
     const migratedRoleButtons = await migrateLegacyRoleButtonGrants();
