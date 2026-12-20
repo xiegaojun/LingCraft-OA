@@ -115,8 +115,8 @@ describe('按钮管理应用移除：内置菜单与接口收缩、旧按钮目�
 
     // 旧数据未被删除
     const after = await withAuth(app.httpRequest().get(`/api/buttons?menuId=${legacyMenuId}&pageSize=100`));
-    expect(
-      (after.body.data as { list: Array<{ id: number }> }).list.some((button) => button.id === legacyId),
-    ).toBe(true);
+    expect((after.body.data as { list: Array<{ id: number }> }).list.some((button) => button.id === legacyId)).toBe(
+      true,
+    );
   });
 });

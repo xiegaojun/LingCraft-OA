@@ -36,10 +36,9 @@ export async function insertLegacyButton(input: LegacyButtonInput): Promise<numb
       input.sort ?? 0,
     ],
   );
-  const rows = await queryRows<{ id: number }>(
-    'SELECT id FROM sys_button WHERE code = ? ORDER BY id DESC LIMIT 1',
-    [input.code],
-  );
+  const rows = await queryRows<{ id: number }>('SELECT id FROM sys_button WHERE code = ? ORDER BY id DESC LIMIT 1', [
+    input.code,
+  ]);
   return Number(rows[0].id);
 }
 

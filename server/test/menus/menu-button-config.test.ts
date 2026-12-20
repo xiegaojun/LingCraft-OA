@@ -180,16 +180,14 @@ describe('菜单按钮配置移除：菜单保存不生成/清空按钮配置、
       app.httpRequest().get(`/api/buttons?menuId=${(formRes.body.data as MenuItemBody).id}&pageSize=100`),
     );
     expect(formMenuButtonRes.status).toBe(200);
-    expect(
-      (formMenuButtonRes.body.data as { list: ButtonItemBody[] }).list.map((button) => button.code),
-    ).toEqual([`menu:${(formRes.body.data as MenuItemBody).id}:submit`]);
+    expect((formMenuButtonRes.body.data as { list: ButtonItemBody[] }).list.map((button) => button.code)).toEqual([
+      `menu:${(formRes.body.data as MenuItemBody).id}:submit`,
+    ]);
     const viewMenuButtonRes = await withAuth(
       app.httpRequest().get(`/api/buttons?menuId=${(viewRes.body.data as MenuItemBody).id}&pageSize=100`),
     );
     expect(viewMenuButtonRes.status).toBe(200);
-    expect(
-      (viewMenuButtonRes.body.data as { list: ButtonItemBody[] }).list.map((button) => button.code),
-    ).toEqual([
+    expect((viewMenuButtonRes.body.data as { list: ButtonItemBody[] }).list.map((button) => button.code)).toEqual([
       `menu:${(viewRes.body.data as MenuItemBody).id}:add`,
       `menu:${(viewRes.body.data as MenuItemBody).id}:edit`,
       `menu:${(viewRes.body.data as MenuItemBody).id}:delete`,

@@ -562,12 +562,7 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
           </el-tree>
         </div>
         <div v-if="selectedIsUserFolder" class="file-folder-actions">
-          <el-button
-            v-if="canRename"
-            size="small"
-            data-testid="file-folder-rename-btn"
-            @click="openRenameFolder"
-          >
+          <el-button v-if="canRename" size="small" data-testid="file-folder-rename-btn" @click="openRenameFolder">
             重命名
           </el-button>
           <el-button v-if="canMove" size="small" data-testid="file-folder-move-btn" @click="openMoveFolder">

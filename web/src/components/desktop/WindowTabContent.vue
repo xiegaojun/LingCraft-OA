@@ -1,13 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type {
-  DashboardItem,
-  FlowDesignerContext,
-  FlowItem,
-  FormItem,
-  RoleItem,
-  ViewItem,
-} from '@/types/api';
+import type { DashboardItem, FlowDesignerContext, FlowItem, FormItem, RoleItem, ViewItem } from '@/types/api';
 import { useDesktopStore, type WindowTab } from '@/stores/desktop';
 import FormDesigner from '@/views/form/FormDesigner.vue';
 import ViewDesigner from '@/views/view/ViewDesigner.vue';

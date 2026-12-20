@@ -1,11 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import {
-  adminToken,
-  apiPost,
-  cleanupTestData,
-  loginAsAdmin,
-  openWindowByIcon,
-} from '../helpers';
+import { adminToken, apiPost, cleanupTestData, loginAsAdmin, openWindowByIcon } from '../helpers';
 
 const WEB_PORT = process.env.E2E_WEB_PORT || '4273';
 const WEB_ORIGIN = `http://127.0.0.1:${WEB_PORT}`;

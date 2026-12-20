@@ -20,14 +20,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useDesktopStore } from '@/stores/desktop';
 import { MENU_ICON_IMAGE_MAX_BYTES, MENU_ICON_IMAGE_TYPES, normalizeMenuIconType } from '@/utils/menu-icons';
 import { menuContentTypeLabel } from '@/utils/menu';
-import type {
-  DashboardOption,
-  FormOption,
-  MenuContentType,
-  MenuIconType,
-  MenuItem,
-  ViewOption,
-} from '@/types/api';
+import type { DashboardOption, FormOption, MenuContentType, MenuIconType, MenuItem, ViewOption } from '@/types/api';
 
 /** 应用管理（菜单管理）页面：在「应用管理」内置菜单的窗口中渲染；操作按钮按应用管理固定按钮权限显隐 */
 const props = defineProps<{
@@ -546,12 +539,7 @@ async function handleBatchDelete(): Promise<void> {
         </el-form-item>
         <el-form-item label="内容类型" required>
           <el-tag v-if="isBuiltinEditing" type="info">内置（不可修改）</el-tag>
-          <el-select
-            v-else
-            v-model="form.contentType"
-            class="dialog-select"
-            data-testid="menu-form-content-type"
-          >
+          <el-select v-else v-model="form.contentType" class="dialog-select" data-testid="menu-form-content-type">
             <el-option label="外链" value="external" />
             <el-option label="表单" value="form" />
             <el-option label="视图" value="view" />
@@ -605,11 +593,12 @@ async function handleBatchDelete(): Promise<void> {
           />
         </el-form-item>
         <p v-if="!isBuiltinEditing && form.contentType === 'form'" class="dialog-hint">
-          表单菜单在窗口内打开该表单的录入页；保存后保留 v1 兼容默认按钮（menu:&lt;菜单ID&gt;:submit），菜单自身不再配置按钮。
+          表单菜单在窗口内打开该表单的录入页；保存后保留 v1
+          兼容默认按钮（menu:&lt;菜单ID&gt;:submit），菜单自身不再配置按钮。
         </p>
         <p v-else-if="!isBuiltinEditing && form.contentType === 'view'" class="dialog-hint">
-          视图菜单在窗口内打开该视图的列表页（顶部搜索、表格分页、行操作）；保存后保留 v1 兼容默认按钮（menu:&lt;菜单ID&gt;:add
-          / edit / delete），菜单自身不再配置按钮。
+          视图菜单在窗口内打开该视图的列表页（顶部搜索、表格分页、行操作）；保存后保留 v1
+          兼容默认按钮（menu:&lt;菜单ID&gt;:add / edit / delete），菜单自身不再配置按钮。
         </p>
         <p v-else-if="!isBuiltinEditing && form.contentType === 'dashboard'" class="dialog-hint">
           看板菜单在窗口内打开该看板的只读看板窗口（按保存的布局渲染全部图表并拉取统计数据）；菜单自身不再配置按钮。

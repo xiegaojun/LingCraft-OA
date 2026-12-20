@@ -1,12 +1,4 @@
-import {
-  HTTPContext,
-  HTTPController,
-  HTTPMethod,
-  HTTPMethodEnum,
-  HTTPQuery,
-  Inject,
-  type Context,
-} from 'egg';
+import { HTTPContext, HTTPController, HTTPMethod, HTTPMethodEnum, HTTPQuery, Inject, type Context } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';

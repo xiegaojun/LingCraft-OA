@@ -7,7 +7,6 @@ import {
   loginAsAdmin,
   menuIdByCode,
   openWindowByIcon,
-  roleGrantMenuTestId,
 } from '../helpers';
 
 test.afterEach(async ({ request }) => {
@@ -22,7 +21,10 @@ interface MenuNode {
 }
 
 test.describe('菜单按钮配置移除与固定按钮语义（Seam B）', () => {
-  test('应用管理无按钮配置区块；菜单保存不生成菜单按钮配置；菜单按钮配置与按钮管理接口已移除', async ({ page, request }) => {
+  test('应用管理无按钮配置区块；菜单保存不生成菜单按钮配置；菜单按钮配置与按钮管理接口已移除', async ({
+    page,
+    request,
+  }) => {
     test.setTimeout(90_000);
     const { token } = await adminSession(request);
     const form = (await apiPost(request, token, '/api/forms', {

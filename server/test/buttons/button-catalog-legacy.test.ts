@@ -208,12 +208,7 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
         [formMenuId],
       );
       expect(formConfigLabels.map((row) => row.label)).toEqual(['提交审批', '保存', '保存草稿']);
-      expect(await migratedConfigs(viewMenuId)).toEqual([
-        'action:add',
-        'action:edit',
-        'action:delete',
-        'action:view',
-      ]);
+      expect(await migratedConfigs(viewMenuId)).toEqual(['action:add', 'action:edit', 'action:delete', 'action:view']);
 
       // 按钮管理写接口已随按钮管理应用移除；旧 v1 默认按钮数据仍保留在旧按钮目录中
       const legacyDelete = await secondApp

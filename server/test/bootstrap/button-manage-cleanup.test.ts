@@ -10,10 +10,7 @@ describe('启动引导：移除按钮管理应用（button-manage 菜单与授�
   test('旧库残留的 button-manage 菜单、按钮配置、v1 按钮与角色授权在启动时清理，重复启动幂等', async () => {
     await resetTestDatabase();
 
-    let buttonManageId = 0;
-    let roleId = 0;
-    let legacyButtonId = 0;
-    let legacyConfigId = 0;
+    let roleId: number;
 
     // 第一次启动：建表并种子内置菜单/按钮
     const firstApp = await bootTestApp();
@@ -37,7 +34,7 @@ describe('启动引导：移除按钮管理应用（button-manage 菜单与授�
        VALUES ('按钮管理', '🔘', 'text', 50, 'builtin', NULL, 'button-manage', 1, NOW(), NOW())`,
     );
     const menuRows = await queryRows<{ id: number }>("SELECT id FROM sys_menu WHERE code = 'button-manage'");
-    buttonManageId = Number(menuRows[0].id);
+    const buttonManageId = Number(menuRows[0].id);
     const standardAdd = await queryRows<{ id: number }>("SELECT id FROM sys_button WHERE code = 'action:add'");
     await executeSql(
       `INSERT INTO sys_menu_button (owner_type, owner_id, button_id, label, icon, position, visible, sort, created_at, updated_at)
@@ -48,7 +45,7 @@ describe('启动引导：移除按钮管理应用（button-manage 菜单与授�
       "SELECT id FROM sys_menu_button WHERE owner_type = 'menu' AND owner_id = ?",
       [buttonManageId],
     );
-    legacyConfigId = Number(configRows[0].id);
+    const legacyConfigId = Number(configRows[0].id);
     await executeSql(
       `INSERT INTO sys_button (menu_id, name, code, is_default, icon, category, position, visible, type, builtin, script, sort, created_at, updated_at)
        VALUES (?, '旧按钮导出', ?, 0, '', 'menu', 'toolbar', 1, 'custom', 0, NULL, 0, NOW(), NOW())`,
@@ -58,7 +55,7 @@ describe('启动引导：移除按钮管理应用（button-manage 菜单与授�
       'SELECT id FROM sys_button WHERE menu_id = ? ORDER BY id DESC LIMIT 1',
       [buttonManageId],
     );
-    legacyButtonId = Number(buttonRows[0].id);
+    const legacyButtonId = Number(buttonRows[0].id);
     await executeSql(
       'INSERT INTO sys_role_menu (role_id, menu_id, created_at, updated_at) VALUES (?, ?, NOW(), NOW())',
       [roleId, buttonManageId],
@@ -74,7 +71,10 @@ describe('启动引导：移除按钮管理应用（button-manage 菜单与授�
       expect(await queryRows("SELECT id FROM sys_menu WHERE code = 'button-manage'")).toEqual([]);
       expect(await queryRows('SELECT id FROM sys_menu WHERE id = ?', [buttonManageId])).toEqual([]);
       expect(
-        await queryRows('SELECT id FROM sys_menu_button WHERE owner_type = ? AND owner_id = ?', ['menu', buttonManageId]),
+        await queryRows('SELECT id FROM sys_menu_button WHERE owner_type = ? AND owner_id = ?', [
+          'menu',
+          buttonManageId,
+        ]),
       ).toEqual([]);
       expect(await queryRows('SELECT id FROM sys_button WHERE menu_id = ?', [buttonManageId])).toEqual([]);
       expect(await queryRows('SELECT id FROM sys_role_menu WHERE menu_id = ?', [buttonManageId])).toEqual([]);
@@ -85,7 +85,9 @@ describe('启动引导：移除按钮管理应用（button-manage 菜单与授�
         ]),
       ).toEqual([]);
       // 其余内置菜单与内置应用固定按钮配置不受影响
-      const builtinMenus = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu WHERE is_builtin = 1');
+      const builtinMenus = await queryRows<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM sys_menu WHERE is_builtin = 1',
+      );
       expect(Number(builtinMenus[0].count)).toBe(12);
       const fixedConfigs = await queryRows<{ count: number }>(
         `SELECT COUNT(*) AS count FROM sys_menu_button WHERE owner_type = 'menu' AND owner_id IN (SELECT id FROM sys_menu WHERE is_builtin = 1)`,
