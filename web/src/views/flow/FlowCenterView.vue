@@ -223,17 +223,14 @@ function handleResubmit(instance: FlowInstanceItem): void {
 
 /**
  * 打开草稿继续编辑：在本窗口内打开表单子标签（携带 recordId 回填草稿）；
- * 若当前用户有该表单的表单菜单，同时携带写记录入口与提交审批菜单 id（X-Menu-Id / submit 按钮权限校验）。
+ * 写记录入口与提交审批菜单 id 由后端按当前用户可用菜单解析（优先表单菜单，其次有对应按钮权限的视图菜单），
+ * 随子标签携带（X-Menu-Id / submit 按钮权限校验）；无可用菜单时为 null，由后端按权限自然拒绝。
  */
 function openDraft(draft: FlowDraftItem): void {
-  const formMenu = desktopStore.menus.find(
-    (menu) => menu.contentType === 'form' && Number(menu.target) === draft.formId,
-  );
-  const formMenuId = formMenu ? formMenu.id : null;
   desktopStore.openFormTab(props.menu.id, draft.formId, draft.formName, {
     recordId: draft.recordId,
-    permissionMenuId: formMenuId,
-    submitMenuId: formMenuId,
+    permissionMenuId: draft.permissionMenuId,
+    submitMenuId: draft.submitMenuId,
   });
 }
 

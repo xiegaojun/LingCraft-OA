@@ -1293,6 +1293,9 @@ export interface FlowDraftItem {
   recordTitle: string;
   createdAt: string | null;
   updatedAt: string | null;
+  /** 继续保存/提交审批可用的入口菜单 id（后端按当前用户可用菜单与按钮权限解析；无则为 null） */
+  permissionMenuId: number | null;
+  submitMenuId: number | null;
 }
 
 /** 审批历史条目（驳回记录 targetNode*，转交记录 targetUser*） */

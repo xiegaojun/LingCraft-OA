@@ -44,6 +44,37 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - **主要取舍**：表格表单族采用我方自定 schema（`subFields`/`rowConfig`/`nestedSubFields`/`nestedRows`）；表单内 ECharts 为静态 JSON 数据源（看板侧为表单聚合）；`lcTable` 为简单网格不支持 `colspan`/`rowspan`；`richText` 简化 contenteditable 编辑；`custom` 规则仅正则；`fcDataSelect` 基于字段 `options`；`vxeTable` 未深度双主题；`fcSlot`/`fcJson`/`fcDynamicRender`/`elFormItem` 未纳入；Pro 整站能力（表单列表/模块/权限/主题体系、可视化事件流、数据源/变量系统等）不整体照搬。
 - **遗留风险**：`FcTdtMapPicker` 有 Key 选点路径已实现但未纳入自动化实测（E2E 仅覆盖无 Key 禁用占位）；文件软删不清理物理文件、无回收站，`FILE_STORAGE_DIR`（默认 `server/uploads`）需纳入备份；外链跨域嵌入失败只能超时回退（见 README「已知限制」）；用户脚本按 ADR-0010 视为可信配置者，脚本以当前登录用户权限执行。
 
+## v2 /code-review 修复与接受项
+
+`/code-review`（2026-12-20）后对 v2 的修复提交（均在 `feat/lingcraft-oa-v1`，分支 `review/v2-fixes`）：
+
+| 提交 | 内容 |
+|---|---|
+| ff6a1e6 | A1 富文本/HTML 节点清洗改用 DOMPurify（移除可被 `<svg/onload>`、`<img/src=x/onerror>` 绕过的正则 `safeHtml`）；Seam B 断言恶意 payload 不执行且不残留事件属性 |
+| 27ebe6b | A2 `time` 字段运算符白名单对齐票 #31：服务端 `condition_value.ts` 与前端 `view-rules.ts` 均归入数字/日期类（eq/ne/gt/gte/lt/lte/between/isNull/notNull），Seam A 视图筛选用例覆盖 |
+| bf280ba | A3/A4 脚本动作 API：`openView(target, params?)` 传递 `recordId`/`readOnly` 窗口参数（视图加载后直接打开记录编辑/只读子标签）；`openForm(target, params?)` 入口菜单按目标表单解析（`web/src/views/form/action-menu-context.ts`：显式 `permissionMenuId` → 当前入口（同表单且具备写权限）→ 表单菜单 → 具备 add/edit 按钮权限的视图菜单 → null 由服务端拒绝；表单/视图运行时脚本共用）；Seam B 覆盖跨表单有/无菜单与 openView 编辑/只读 |
+| ee1d58e | A5 工作台草稿菜单上下文：`GET /api/flow-center/drafts` 返回 `permissionMenuId`（优先表单菜单，其次 `menu:<menuId>:edit` 的视图菜单）与 `submitMenuId`（优先表单菜单，其次 `menu:<menuId>:submit` 的视图菜单），无则 null 不绕过校验；`FlowCenterView` 打开草稿随标签参数传递；Seam A（flow-drafts）+ Seam B（workbench：非管理员仅视图菜单保存草稿→继续保存→提交审批） |
+| ee9c00c | B1 E2E 共享辅助去重：form-charts / form-pro-components / form-v2 / view-enhancements / form-script / view-script / file / form-display-components 统一从 `e2e/helpers.ts` import（`clickPaletteExact`、`openDesignerForNewForm`、`openRuntimeMenu`、`openSettingsWindow`、`toastOf`、`flattenLayout`/`LayoutNode`、`orderFields` 新增 `withEnhancedFields` 选项）；`profile.spec.ts` 改用 `adminSession`/`apiGet`/`apiPost` |
+| 72e5d49 | B2 服务端测试 `dropBusinessTables` 提取到 `server/test/helpers/database.ts`，9 个 v2 表单测试改为 import |
+| 5202057 | B3 `isPlainObject` 统一由 `server/app/lib/validation.ts` 导出，chart.ts / mermaid.ts / dashboard-schema.ts（及 flow-schema.ts）复用；前端 `chart-config.ts` 保留本地副本不新增第三份 |
+| cb1cd11 | B4 权限码/原始查询共享 helper：`button_grants.ts` 导出 `menuButtonCode`/`effectiveButtonCode(menuId\|null)`（ViewService、流程草稿解析复用；前端 `form-buttons.ts` 同名 helper 替换 FormRuntimeView 与 action-menu-context 手拼）；`raw_query.ts` 导出 `rawQueryRows` 替换 `FormOptionService.resultRows`（及 listDrafts） |
+| 本文档提交 | C 文档同步：README（文本类运算符超集措辞、`time` 运算符、`openForm`/`openView` 参数语义、草稿菜单上下文、`submitButton` 语义、标准保存/草稿按钮不按 save 权限过滤、DOMPurify 清洗）、GLOSSARY（看板 _Avoid_ 仪表盘 与图表类型 gauge「仪表盘」歧义说明）、CODING_STANDARDS（共享 helper 与安全渲染口径） |
+
+接受为已知取舍 / 技术债（评审提出、本次不改）：
+
+- **前后端镜像校验重复**：图表/展示节点/公式等前后端校验约 900 行镜像实现，与公式 tokenizer 双份（前端 `utils/formula.ts` 与服务端公式校验各一份），存在漂移风险；后续可抽取共享 schema/tokenizer 包统一。
+- **`resultRows` 旧副本**：`FormOptionService` 已改用 `rawQueryRows`；个别 service 内仍有内联 `Array.isArray(result.rows) ? result.rows : []` 旧写法（历史遗留，改动相关代码时顺带替换）。
+- **术语歧义**：GLOSSARY 看板 _Avoid_「仪表盘」与图表类型「仪表盘」（`gauge`）同名，已在 GLOSSARY 注明后者仅指图表组件类型。
+- **Form-Create 复刻**：Pro 新增 63 项中 31 项为部分复刻（详见 `docs/agents/form-create-parity.md`）。
+- **图表表单组件数据源**：表单内 ECharts 图表为静态 JSON 数据源（看板侧才是表单聚合）。
+- **数据卡片趋势**：趋势取最新值/sparkline/环比，不保存历史快照。
+- **标准保存/草稿按钮权限**：不按 `menu:<menuId>:save|saveDraft` 权限码过滤（兼容 v1 非管理员保存；写记录仍校验入口菜单/按钮权限），README 已说明。
+- **文本类运算符**：保留 v1 文本比较运算符（gt/gte/lt/lte/between）且新配置同样可用，为旧配置超集（README 已更新措辞，避免「仅旧配置」误导）。
+- **旧桌面偏好**：旧 localStorage 桌面偏好不迁移，回退默认值。
+- **`submitButton` 语义**：`visible=false` 隐藏标准「保存」按钮，`text` 覆盖保存按钮文案并在开启合并保存与提交时作为提交按钮文案（README 已说明）。
+- **审批记录接口**：`GET /api/flows/records/:formId/:recordId/detail` 仅需登录（与表单记录运行时读取规则一致，不额外校验菜单/按钮权限）。
+- **Mermaid 源码**：服务端不解析语法，仅保存与安全 JSON 校验，非法源码由前端显示错误态。
+
 ## 已完成（全部 17 张票已合并进集成分支并关闭）
 
 | 票 | 内容 | 合并提交 |

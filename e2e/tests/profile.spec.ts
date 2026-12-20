@@ -1,5 +1,14 @@
 import { expect, test } from '@playwright/test';
-import { cleanupFileData, cleanupTestData, loginAs, loginAsAdmin, windowFor } from '../helpers';
+import {
+  adminSession,
+  apiGet,
+  apiPost,
+  cleanupFileData,
+  cleanupTestData,
+  loginAs,
+  loginAsAdmin,
+  windowFor,
+} from '../helpers';
 
 /**
  * 个人中心用例后清理测试数据：删除非内置用户、全部角色与测试期间创建的部门（非「总部」），
@@ -16,47 +25,36 @@ test.describe('个人中心（Seam B 冒烟）', () => {
     request,
   }) => {
     // 准备夹具（全部走 API，不改动 admin 自身资料）：仅拥有「个人中心」菜单权限的角色 + 归属「研发部」的用户
-    const adminLogin = await request.post('/api/auth/login', { data: { username: 'admin', password: '123456' } });
-    expect(adminLogin.ok()).toBeTruthy();
-    const adminHeaders = { Authorization: `Bearer ${(await adminLogin.json()).data.token as string}` };
-
-    const menusRes = await request.get('/api/menus?pageSize=100', { headers: adminHeaders });
-    expect(menusRes.ok()).toBeTruthy();
-    const profileMenu = (
-      (await menusRes.json()).data as { list: Array<{ id: number; code: string | null }> }
-    ).list.find((menu) => menu.code === 'profile');
+    const { token } = await adminSession(request);
+    const menus = (await apiGet(request, token, '/api/menus?pageSize=100')) as {
+      list: Array<{ id: number; code: string | null }>;
+    };
+    const profileMenu = menus.list.find((menu) => menu.code === 'profile');
     expect(profileMenu).toBeTruthy();
 
-    const treeRes = await request.get('/api/depts/tree', { headers: adminHeaders });
-    const rootDept = (await treeRes.json()).data[0] as { id: number; name: string };
+    const deptTree = (await apiGet(request, token, '/api/depts/tree')) as Array<{ id: number; name: string }>;
+    const rootDept = deptTree[0];
     expect(rootDept.name).toBe('总部');
-    const deptRes = await request.post('/api/depts', {
-      headers: adminHeaders,
-      data: { name: '研发部', parentId: rootDept.id },
-    });
-    expect(deptRes.ok()).toBeTruthy();
-    const deptId = (await deptRes.json()).data.id as number;
+    const dept = (await apiPost(request, token, '/api/depts', { name: '研发部', parentId: rootDept.id })) as {
+      id: number;
+    };
+    const deptId = dept.id;
 
-    const roleRes = await request.post('/api/roles', {
-      headers: adminHeaders,
-      data: { name: '个人中心体验角色', menuIds: [profileMenu!.id] },
-    });
-    expect(roleRes.ok()).toBeTruthy();
-    const roleId = (await roleRes.json()).data.id as number;
+    const role = (await apiPost(request, token, '/api/roles', {
+      name: '个人中心体验角色',
+      menuIds: [profileMenu!.id],
+    })) as { id: number };
+    const roleId = role.id;
 
-    const userRes = await request.post('/api/users', {
-      headers: adminHeaders,
-      data: {
-        username: 'profileuser',
-        name: '张三',
-        password: 'profile-pass-1',
-        phone: '13800000001',
-        email: 'zhangsan@example.com',
-        deptId,
-        roleIds: [roleId],
-      },
+    await apiPost(request, token, '/api/users', {
+      username: 'profileuser',
+      name: '张三',
+      password: 'profile-pass-1',
+      phone: '13800000001',
+      email: 'zhangsan@example.com',
+      deptId,
+      roleIds: [roleId],
     });
-    expect(userRes.ok()).toBeTruthy();
 
     // 该用户登录：桌面仅见有菜单权限的「个人中心」图标
     await loginAs(page, 'profileuser', 'profile-pass-1');

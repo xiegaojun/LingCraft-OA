@@ -7,11 +7,13 @@ import {
   cleanupTestData,
   clickPaletteExact,
   fillRight,
+  flattenLayout,
   loginAsAdmin,
   openDesignerForNewForm,
   openRuntimeMenu,
   toastOf,
   windowFor,
+  type LayoutNode,
 } from '../helpers';
 
 /** 展示/布局/模板组件用例后清理测试数据：删除非内置菜单（级联清理按钮）与软删全部表单 */
@@ -19,39 +21,11 @@ test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { menus: true, forms: true });
 });
 
-interface LayoutNode {
-  type: string;
-  children?: LayoutNode[];
-  cells?: Array<LayoutNode | LayoutNode[]>;
-  [key: string]: unknown;
-}
-
 interface SavedForm {
   id: number;
   name: string;
   fields: Array<{ name: string }>;
   layout: LayoutNode[];
-}
-
-/** 递归展平布局节点（容器子节点任意层级，便于断言存在性） */
-function flattenLayout(nodes: LayoutNode[]): LayoutNode[] {
-  const result: LayoutNode[] = [];
-  for (const node of nodes) {
-    result.push(node);
-    if (Array.isArray(node.children)) {
-      result.push(...flattenLayout(node.children));
-    }
-    if (Array.isArray(node.cells)) {
-      for (const cell of node.cells) {
-        if (Array.isArray(cell)) {
-          result.push(...flattenLayout(cell));
-        } else if (cell && typeof cell === 'object') {
-          result.push(...flattenLayout([cell]));
-        }
-      }
-    }
-  }
-  return result;
 }
 
 async function fillNumber(trigger: Locator, value: string): Promise<void> {

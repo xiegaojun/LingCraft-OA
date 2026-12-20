@@ -455,7 +455,7 @@ export const useDesktopStore = defineStore('desktop', () => {
 
   /**
    * 打开或聚焦窗口（openMenu 使用）：
-   * 同一 menuId 单实例：已存在则取消最小化，params 存在时更新参数（recordId / permissionMenuId 变化时重置回根标签并递增刷新序号以重新挂载内容）并置顶；
+   * 同一 menuId 单实例：已存在则取消最小化，params 存在时更新参数（recordId / permissionMenuId / readOnly 变化时重置回根标签并递增刷新序号以重新挂载内容）并置顶；
    * 否则按已记忆的宽高/最大化状态（无则默认 1000×600，超出视口夹紧）创建新窗口并置顶：位置优先沿用当前页面会话位置，否则居中 + 层叠偏移。
    * params 为 undefined 时不记录参数。
    */
@@ -467,7 +467,8 @@ export const useDesktopStore = defineStore('desktop', () => {
         const previous = existing.params ?? {};
         const changed =
           (previous.recordId ?? null) !== (params.recordId ?? null) ||
-          (previous.permissionMenuId ?? null) !== (params.permissionMenuId ?? null);
+          (previous.permissionMenuId ?? null) !== (params.permissionMenuId ?? null) ||
+          (previous.readOnly ?? null) !== (params.readOnly ?? null);
         existing.params = { ...params };
         if (changed) {
           existing.tabs = [createRootTab(existing.menuId)];

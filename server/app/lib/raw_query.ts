@@ -22,3 +22,8 @@ export async function rawQuery(realm: RawQueryable, sql: string, params: unknown
   const result = (await realm.query(sql, params as Literal[], options)) as RawQueryResult | null;
   return result ?? {};
 }
+
+/** 取原始查询结果行（rows 缺失或非数组时返回空数组） */
+export function rawQueryRows(result: RawQueryResult): Record<string, unknown>[] {
+  return Array.isArray(result.rows) ? result.rows : [];
+}

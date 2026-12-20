@@ -118,7 +118,7 @@ const OPERATORS_BY_FIELD_TYPE: Record<FormFieldType, readonly FilterOperator[]> 
   signaturePad: TEXT_OPERATORS,
   rate: NUMBER_DATE_OPERATORS,
   slider: NUMBER_DATE_OPERATORS,
-  time: SCALAR_REF_OPERATORS,
+  time: NUMBER_DATE_OPERATORS,
   treeSelect: SCALAR_REF_OPERATORS,
   dateRange: [],
   timeRange: [],

@@ -270,6 +270,131 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     expect(approverTodo.list.some((item) => item.recordTitle === '补全标题')).toBe(true);
   });
 
+  test('非管理员仅凭视图菜单保存的草稿：工作台打开可继续保存草稿并提交审批（菜单上下文由后端解析）', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(150_000);
+    const { token } = await adminSession(request);
+    const flowCenterMenuId = await menuIdByCode(request, token, 'flow-center');
+    const approver = await createUserWithPermissions(request, token, {
+      username: 'wb_view_approver',
+      name: '视图草稿审批人',
+      password: 'wb_view_approver-pass',
+      roleName: 'wb-view-approver-role',
+      menuIds: [flowCenterMenuId],
+    });
+    const fixture = await createApprovalFlowFixture(request, token, {
+      formName: '视图草稿单',
+      tableName: 'e2e_wb_view_draft',
+      flowName: '视图草稿审批',
+      nodeName: '主管审批',
+      approverIds: [approver.id],
+      draftEnabled: true,
+      fields: [
+        { name: 'title', label: '标题', type: 'input', required: true },
+        { name: 'note', label: '备注', type: 'input' },
+      ],
+    });
+    // 视图 + 视图菜单（按钮配置：新增/编辑/提交）；申请人只被授予视图菜单（没有该表单的表单菜单）
+    const view = (await apiPost(request, token, '/api/views', {
+      name: '视图草稿视图',
+      formId: fixture.formId,
+    })) as { id: number };
+    const catalog = (await apiGet(request, token, '/api/buttons/catalog')) as {
+      buttons: Array<{ id: number; code: string }>;
+    };
+    const builtinId = (code: string): number => catalog.buttons.find((button) => button.code === code)!.id;
+    const viewMenu = (await apiPost(request, token, '/api/menus', {
+      name: '视图草稿菜单',
+      icon: '📋',
+      sort: 245,
+      contentType: 'view',
+      target: view.id,
+      buttonConfigs: [
+        { buttonId: builtinId('action:add'), visible: true, sort: 1 },
+        { buttonId: builtinId('action:edit'), visible: true, sort: 2 },
+        { buttonId: builtinId('action:submit'), visible: true, sort: 3 },
+      ],
+    })) as { id: number };
+    const menuConfigs = (await apiGet(request, token, `/api/menus/${viewMenu.id}/button-configs`)) as {
+      configs: Array<{ id: number; buttonId: number }>;
+    };
+    const configIdOf = (code: string): number =>
+      menuConfigs.configs.find((config) => config.buttonId === builtinId(code))!.id;
+    const applicant = await createUserWithPermissions(request, token, {
+      username: 'wb_view_applicant',
+      name: '视图草稿申请人',
+      password: 'wb_view_applicant-pass',
+      roleName: 'wb-view-applicant-role',
+      menuIds: [viewMenu.id, flowCenterMenuId],
+      buttonConfigIds: [configIdOf('action:add'), configIdOf('action:edit'), configIdOf('action:submit')],
+    });
+    const applicantToken = await loginToken(request, applicant.username, applicant.password);
+
+    // ---------- 1. 申请人：经视图菜单「新增」打开表单子标签保存草稿（X-Menu-Id 为视图菜单 id） ----------
+    await loginAs(page, applicant.username, applicant.password);
+    await page.locator(`[data-testid="desktop-icon-menu-${viewMenu.id}"]`).dblclick();
+    const viewWin = windowFor(page, `menu-${viewMenu.id}`);
+    await expect(viewWin.getByTestId('view-runtime-view')).toBeVisible();
+    await viewWin.getByTestId('view-add-btn').click();
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(1);
+    await expect(viewWin.getByTestId('form-runtime-view')).toBeVisible();
+    await viewWin.getByTestId('runtime-field-note').fill('视图草稿备注');
+    await viewWin.getByTestId('runtime-save-draft').click();
+    // 保存成功后子标签自动关闭并刷新视图列表
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
+    await expect(viewWin.getByTestId('view-runtime-table')).toContainText('视图草稿备注');
+    const applicantDraftPage = await draftPageOf(request, applicantToken);
+    expect(applicantDraftPage.list).toHaveLength(1);
+    const recordId = applicantDraftPage.list[0].recordId;
+    const savedDraft = (await apiGet(request, token, `/api/forms/${fixture.formId}/records/${recordId}`)) as RecordBody;
+    expect(savedDraft).toMatchObject({ flowStatus: 'none', title: null, note: '视图草稿备注' });
+    await viewWin.getByTestId('window-close').click();
+    await expect(page.getByTestId('window')).toHaveCount(0);
+
+    // ---------- 2. 工作台草稿页签：打开编辑并继续保存草稿（靠后端解析的视图菜单上下文，不再 403） ----------
+    const win = await openWorkbench(page);
+    await win.getByTestId('flow-tab-drafts').click();
+    await expect(win.getByTestId('flow-tab-drafts')).toContainText('草稿（1）');
+    const draftsTable = win.getByTestId('flow-drafts-table');
+    await expect(draftsTable).toContainText('视图草稿备注');
+    await expect(draftsTable).toContainText('视图草稿单');
+    await draftsTable.getByTestId('flow-draft-edit-btn').click();
+    const centerFormTab = win.getByTestId('window-tab');
+    await expect(centerFormTab).toHaveCount(1);
+    await expect(centerFormTab).toHaveAttribute('data-tab-kind', 'form');
+    await expect(win.getByTestId('form-runtime-view')).toBeVisible();
+    await expect(win.getByTestId('runtime-mode')).toHaveText('编辑记录');
+    await expect(win.getByTestId('runtime-field-note')).toHaveValue('视图草稿备注');
+    await win.getByTestId('runtime-field-title').fill('视图草稿标题');
+    await win.getByTestId('runtime-save-draft').click();
+    await expect(win.getByTestId('window-tab')).toHaveCount(0);
+    await expect(draftsTable).toContainText('视图草稿标题');
+    const updatedDraft = (await apiGet(
+      request,
+      token,
+      `/api/forms/${fixture.formId}/records/${recordId}`,
+    )) as RecordBody;
+    expect(updatedDraft).toMatchObject({ flowStatus: 'none', title: '视图草稿标题', note: '视图草稿备注' });
+
+    // ---------- 3. 再打开并提交审批：视图菜单具备 submit 按钮权限 → 提交成功并进入「我发起的」 ----------
+    await draftsTable.getByTestId('flow-draft-edit-btn').click();
+    await expect(win.getByTestId('form-runtime-view')).toBeVisible();
+    await expect(win.getByTestId('runtime-field-title')).toHaveValue('视图草稿标题');
+    await expect(win.getByTestId('runtime-submit-approval')).toBeVisible();
+    await win.getByTestId('runtime-submit-approval').click();
+    await expect(win.getByTestId('window-tab')).toHaveCount(0);
+    await expect(win.getByTestId('flow-tab-drafts')).toContainText('草稿（0）');
+    await expect(draftsTable).toContainText('暂无草稿');
+    expect(await draftPageOf(request, applicantToken)).toMatchObject({ list: [], total: 0 });
+    const started = (await apiGet(request, applicantToken, '/api/flow-center/started')) as {
+      list: Array<{ recordId: number; recordTitle: string; status: string }>;
+    };
+    expect(started.list).toHaveLength(1);
+    expect(started.list[0]).toMatchObject({ recordId, recordTitle: '视图草稿标题', status: 'running' });
+  });
+
   test('草稿页签删除：确认后删除本人草稿并从列表与记录接口消失', async ({ page, request }) => {
     const { token, adminId } = await adminSession(request);
     const fixture = await createApprovalFlowFixture(request, token, {

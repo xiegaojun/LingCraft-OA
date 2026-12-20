@@ -867,7 +867,7 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
           { field: 'scale', operator: 'gte' },
           { field: 'day', operator: 'gte' },
           { field: 'at', operator: 'gte' },
-          { field: 'moment', operator: 'in' },
+          { field: 'moment', operator: 'between' },
           { field: 'enabled', operator: 'eq' },
           { field: 'choice', operator: 'eq' },
           { field: 'level', operator: 'in' },
@@ -1025,7 +1025,7 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
           { field: 'owner', operator: 'eq' },
           { field: 'dept', operator: 'eq' },
           { field: 'rel', operator: 'eq' },
-          { field: 'moment', operator: 'in' },
+          { field: 'moment', operator: 'between' },
           { field: 'color', operator: 'eq' },
         ],
       });
@@ -1047,7 +1047,10 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
       await expectIds([{ field: 'owner', operator: 'eq', value: String(adminId) }], [r2, r1]);
       await expectIds([{ field: 'dept', operator: 'eq', value: 1 }], [r2, r1]);
       await expectIds([{ field: 'rel', operator: 'eq', value: c1 }], [r1]);
-      await expectIds([{ field: 'moment', operator: 'in', value: ['09:30:00'] }], [r1]);
+      // time 归入数字/日期类运算符：gt/gte/lt/lte/between 按时间字符串比较
+      await expectIds([{ field: 'moment', operator: 'gte', value: '12:00:00' }], [r2]);
+      await expectIds([{ field: 'moment', operator: 'lt', value: '12:00:00' }], [r1]);
+      await expectIds([{ field: 'moment', operator: 'between', value: ['08:00:00', '10:00:00'] }], [r1]);
       await expectIds([{ field: 'color', operator: 'eq', value: '#ff0000' }], [r1]);
       await expectIds([{ field: 'price', operator: 'between', value: [50, 150] }], [r1]);
       await expectIds([{ field: 'scale', operator: 'gt', value: 6 }], [r2]);
@@ -1060,7 +1063,9 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
         { filters: [{ field: 'choice', operator: 'in', value: ['zzz'] }], message: '值不在可选项中' },
         { filters: [{ field: 'owner', operator: 'eq', value: 'abc' }], message: '必须是用户 ID' },
         { filters: [{ field: 'rel', operator: 'eq', value: 0 }], message: '必须是关联记录 ID' },
-        { filters: [{ field: 'moment', operator: 'in', value: ['25:00:00'] }], message: '时间格式不正确' },
+        // time 不支持标量引用类运算符 in/notIn；非法时间值仍 400
+        { filters: [{ field: 'moment', operator: 'in', value: ['09:30:00'] }], message: '不支持运算符「in」' },
+        { filters: [{ field: 'moment', operator: 'gte', value: '25:00:00' }], message: '时间格式不正确' },
       ];
       for (const item of invalidCases) {
         const bad = await dataQuery(view.id, { filters: item.filters });

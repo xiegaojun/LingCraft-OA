@@ -5,10 +5,12 @@ import {
   apiGetList,
   apiPost,
   cleanupTestData,
+  clickPaletteExact,
   fillControl,
   fillRight,
   loginAsAdmin,
   pickSelectOption,
+  toastOf,
   windowFor,
 } from '../helpers';
 
@@ -16,22 +18,6 @@ import {
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { menus: true, forms: true });
 });
-
-function toastOf(page: Page, text: string): Locator {
-  return page.locator('.el-message').filter({ hasText: text }).last();
-}
-
-/** 设计器调色板按精确文案点击添加（避免「时间」误点「日期时间」等包含关系） */
-async function clickPaletteExact(designer: Locator, label: string): Promise<void> {
-  const item = designer
-    .locator('._fc-l-item')
-    .filter({ hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) })
-    .first();
-  await expect(item).toBeVisible();
-  await item.click();
-  await expect(designer.locator('._fc-m').first()).toBeVisible();
-  await designer.page().waitForTimeout(200);
-}
 
 async function addField(
   page: Page,
@@ -611,5 +597,72 @@ test.describe('表单设计器复刻（一）：开源组件补齐、组件/表�
       skills: ['fe'],
       members: ['u1'],
     });
+  });
+
+  test('富文本与 HTML 节点经 DOMPurify 清洗：svg/onload、img/onerror 等绕过正则的 payload 不执行（Seam B）', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const { token } = await adminSession(request);
+    const created = (await apiPost(request, token, '/api/forms', {
+      name: 'v2安全渲染单',
+      fields: [{ name: 'content', label: '富文本', type: 'richText' }],
+      layout: [
+        { type: 'field', name: 'content' },
+        {
+          type: 'html',
+          content:
+            '<b class="lc-html-safe">安全HTML</b><svg/onload="window.__lcXssHtmlSvg=1"><img/src=x/onerror="window.__lcXssHtmlImg=1">',
+        },
+      ],
+      settings: {
+        labelPosition: 'right',
+        labelWidth: '100px',
+        size: 'default',
+        hideRequiredAsterisk: false,
+        submitButton: { visible: true, text: '' },
+        resetButton: { visible: false, text: '' },
+      },
+    })) as { id: number };
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: 'v2安全运行',
+      icon: '🛡',
+      sort: 18,
+      contentType: 'form',
+      target: String(created.id),
+    })) as { id: number };
+    // 模拟历史记录/接口写入的恶意 HTML 值（`<svg/onload>` 与 `<img/src=x/onerror>` 绕过旧的 `\son\w+` 正则）
+    const record = (await apiPost(request, token, `/api/forms/${created.id}/records`, {
+      content: '<em>富文本内容</em><svg/onload="window.__lcXssRichSvg=1"><img/src=x/onerror="window.__lcXssRichImg=1">',
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+    await page.goto('/desktop');
+    await page.locator(`.desktop-icon[data-menu-id="${menu.id}"]`).dblclick();
+    const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
+
+    // 编辑回显：富文本与 HTML 节点均经 DOMPurify 清洗
+    await page.goto(`/desktop?recordId=${record.id}`);
+    await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
+    await runtimeWin.getByTestId('window-maximize').click();
+    await expect(runtimeWin.getByTestId('runtime-mode')).toHaveText('编辑记录');
+
+    const htmlNode = runtimeWin.getByTestId('runtime-html');
+    await expect(htmlNode).toContainText('安全HTML');
+    await expect(htmlNode.locator('[onload], [onerror]')).toHaveCount(0);
+    const richTextEl = runtimeWin.getByTestId('runtime-richtext-content');
+    await expect(richTextEl).toContainText('富文本内容');
+    await expect(richTextEl.locator('[onload], [onerror]')).toHaveCount(0);
+
+    await page.waitForTimeout(300);
+    const xssExecuted = await page.evaluate(() => {
+      const flags = window as unknown as Record<string, unknown>;
+      return [flags.__lcXssHtmlSvg, flags.__lcXssHtmlImg, flags.__lcXssRichSvg, flags.__lcXssRichImg].some(
+        (value) => value !== undefined,
+      );
+    });
+    expect(xssExecuted).toBe(false);
   });
 });

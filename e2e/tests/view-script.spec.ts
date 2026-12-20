@@ -1,13 +1,9 @@
-import { expect, test, type Page } from '@playwright/test';
-import { adminSession, apiPost, cleanupTestData, loginAsAdmin } from '../helpers';
+import { expect, test } from '@playwright/test';
+import { adminSession, apiPost, cleanupTestData, loginAsAdmin, toastOf } from '../helpers';
 
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { buttons: true, menus: true, views: true, forms: true });
 });
-
-function toastOf(page: Page, text: string) {
-  return page.locator('.el-message').filter({ hasText: text }).last();
-}
 
 test.describe('视图自定义按钮：视图 api 执行器（Seam B）', () => {
   test('目录自定义按钮配置到视图菜单 → 运行时读取勾选行/调用 API/提示/刷新，并支持 openForm 打开表单标签', async ({

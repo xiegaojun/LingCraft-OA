@@ -1,12 +1,15 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import {
   adminSession,
   apiGet,
   apiGetList,
   apiPost,
   cleanupTestData,
+  clickPaletteExact,
   fillRight,
   loginAsAdmin,
+  openDesignerForNewForm,
+  openRuntimeMenu,
   windowFor,
 } from '../helpers';
 
@@ -14,44 +17,6 @@ import {
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { menus: true, forms: true });
 });
-
-/** 按精确文案点击调色板项（避免「弹窗」误点「弹窗选择」、「数据表格」与其他包含关系） */
-async function clickPaletteExact(designer: Locator, label: string): Promise<void> {
-  const item = designer
-    .locator('._fc-l-item')
-    .filter({ hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) })
-    .first();
-  await expect(item).toBeVisible();
-  await item.click();
-  await expect(designer.locator('._fc-m').first()).toBeVisible();
-  await designer.page().waitForTimeout(200);
-}
-
-async function openDesignerForNewForm(page: Page, name: string, tableName?: string): Promise<Locator> {
-  await page.getByTestId('desktop-icon-form-design').dblclick();
-  const designWin = windowFor(page, 'form-design');
-  await expect(designWin).toBeVisible();
-  await designWin.getByTestId('window-maximize').click();
-  await designWin.getByTestId('form-create-btn').click();
-  const designer = designWin.getByTestId('form-designer');
-  await expect(designer).toBeVisible();
-  await designer.getByTestId('designer-form-name').fill(name);
-  if (tableName) {
-    await designer.getByTestId('designer-table-name').fill(tableName);
-  }
-  return designer;
-}
-
-async function openRuntimeMenu(page: Page, menuId: number): Promise<Locator> {
-  await page.goto('/desktop');
-  const menuIcon = page.locator(`.desktop-icon[data-menu-id="${menuId}"]`);
-  await expect(menuIcon).toBeVisible();
-  await menuIcon.dblclick();
-  const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menuId}"]`);
-  await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
-  await runtimeWin.getByTestId('window-maximize').click();
-  return runtimeWin;
-}
 
 test.describe('Pro 复刻（二A）：高级表单、数据表格与弹层组件（Seam B）', () => {
   test('设计器调色板/拖入配置/JSON 导入表格表单族 → 保存重开回显 → 运行时表格/弹窗选择/分步/弹层', async ({

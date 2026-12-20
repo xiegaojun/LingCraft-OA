@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp, queryRows, resetOrgFixtures } from '../helpers/database.ts';
+import { closeTestApp, createTestApp, dropBusinessTables, queryRows, resetOrgFixtures } from '../helpers/database.ts';
 
 interface FieldBody {
   name: string;
@@ -40,16 +40,6 @@ const METADATA_TABLES = new Set([
   'dashboard_def',
 ]);
 
-async function dropBusinessTables(): Promise<void> {
-  const tables = await queryRows<Record<string, string>>('SHOW TABLES');
-  for (const row of tables) {
-    const name = String(Object.values(row)[0]);
-    if (!METADATA_TABLES.has(name)) {
-      await queryRows(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
-    }
-  }
-}
-
 describe('弹窗选择器业务组件：字段元数据/建表/校验/回显/选项（Seam A）', () => {
   let app: MockApplication;
   let adminToken: string;
@@ -71,7 +61,7 @@ describe('弹窗选择器业务组件：字段元数据/建表/校验/回显/选
   });
 
   beforeEach(async () => {
-    await dropBusinessTables();
+    await dropBusinessTables(METADATA_TABLES);
     await resetOrgFixtures();
     await queryRows('DELETE FROM form_def');
     await queryRows('DELETE FROM sys_role');

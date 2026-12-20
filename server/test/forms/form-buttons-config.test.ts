@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp, queryRows, resetOrgFixtures } from '../helpers/database.ts';
+import { closeTestApp, createTestApp, dropBusinessTables, queryRows, resetOrgFixtures } from '../helpers/database.ts';
 
 interface FormButtonConfigBody {
   buttonId: number;
@@ -41,16 +41,6 @@ const METADATA_TABLES = new Set([
   'dashboard_def',
 ]);
 
-async function dropBusinessTables(): Promise<void> {
-  const tables = await queryRows<Record<string, string>>('SHOW TABLES');
-  for (const row of tables) {
-    const name = String(Object.values(row)[0]);
-    if (!METADATA_TABLES.has(name)) {
-      await queryRows(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
-    }
-  }
-}
-
 const FIELDS = [
   { name: 'title', label: '标题', type: 'input', required: true },
   { name: 'note', label: '备注', type: 'textarea' },
@@ -74,7 +64,7 @@ describe('表单按钮配置（Seam A）', () => {
   });
 
   beforeEach(async () => {
-    await dropBusinessTables();
+    await dropBusinessTables(METADATA_TABLES);
     await resetOrgFixtures();
     await queryRows('DELETE FROM form_def');
   });

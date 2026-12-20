@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp } from '../helpers/database.ts';
+import { closeTestApp, createTestApp, executeSql } from '../helpers/database.ts';
 import {
   flowFixtures,
   resetFlowFixtures,
@@ -17,6 +17,8 @@ interface DraftItemBody {
   recordTitle: string;
   createdAt: string;
   updatedAt: string;
+  permissionMenuId: number | null;
+  submitMenuId: number | null;
 }
 
 interface DraftPageBody {
@@ -133,6 +135,9 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
       formId: form.id,
       formName: '请假单',
       recordTitle: '采购草稿',
+      // 有表单菜单时：写记录与提交审批的入口菜单上下文均为该表单菜单
+      permissionMenuId: formMenu.id,
+      submitMenuId: formMenu.id,
     });
     // 没有任何可作标题的字段值时回退为「记录 #<记录id>」
     expect(page.list.find((item) => item.recordId === draft2.id)?.recordTitle).toBe(`记录 #${draft2.id}`);
@@ -405,5 +410,161 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
       status: 'running',
       currentNodeName: '部门审批',
     });
+  });
+
+  test('草稿菜单上下文：优先表单菜单；无表单菜单时按指向该表单的视图菜单及其按钮权限解析，无可用菜单为 null', async () => {
+    const approver = await fx.createUser('approver1');
+    const formA = await fx.createForm('视图草稿单A');
+    const formB = await fx.createForm('视图草稿单B');
+    await fx.createFlow({
+      name: '视图草稿审批',
+      formId: formA.id,
+      definition: singleApprovalDefinition([approver.id]),
+    });
+    const viewA = await fx.post('/api/views', { name: '草稿视图A', formId: formA.id });
+    expect(viewA.status, JSON.stringify(viewA.body)).toBe(200);
+    const viewB = await fx.post('/api/views', { name: '草稿视图B', formId: formB.id });
+    expect(viewB.status, JSON.stringify(viewB.body)).toBe(200);
+    const catalog = (await fx.get('/api/buttons/catalog')).body.data as {
+      buttons: Array<{ id: number; code: string }>;
+    };
+    const builtinId = (code: string): number => {
+      const button = catalog.buttons.find((item) => item.code === code);
+      if (!button) throw new Error(`builtin button not found: ${code}`);
+      return button.id;
+    };
+    const createViewMenu = async (name: string, viewId: number, sort: number): Promise<number> => {
+      const res = await fx.post('/api/menus', {
+        name,
+        icon: '📋',
+        sort,
+        contentType: 'view',
+        target: viewId,
+        buttonConfigs: [
+          { buttonId: builtinId('action:add'), visible: true, sort: 1 },
+          { buttonId: builtinId('action:edit'), visible: true, sort: 2 },
+          { buttonId: builtinId('action:submit'), visible: true, sort: 3 },
+        ],
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      return (res.body.data as { id: number }).id;
+    };
+    // 视图菜单 B 排序更靠前但指向其它表单，解析时不应误选
+    const viewMenuA = await createViewMenu('草稿视图菜单A', (viewA.body.data as { id: number }).id, 220);
+    const viewMenuB = await createViewMenu('草稿视图菜单B', (viewB.body.data as { id: number }).id, 210);
+    const configsOf = async (menuId: number): Promise<Array<{ id: number; buttonId: number }>> => {
+      const res = await fx.get(`/api/menus/${menuId}/button-configs`);
+      expect(res.status).toBe(200);
+      return (res.body.data as { configs: Array<{ id: number; buttonId: number }> }).configs;
+    };
+    const configIdOf = (configs: Array<{ id: number; buttonId: number }>, code: string): number => {
+      const config = configs.find((item) => item.buttonId === builtinId(code));
+      if (!config) throw new Error(`menu button config not found: ${code}`);
+      return config.id;
+    };
+    const menus = (await fx.get('/api/menus?pageSize=100')).body.data.list as Array<{
+      id: number;
+      code: string | null;
+    }>;
+    const flowCenterMenuId = menus.find((menu) => menu.code === 'flow-center')!.id;
+    const configsA = await configsOf(viewMenuA);
+    const configsB = await configsOf(viewMenuB);
+
+    // 1) 仅视图菜单 + 新增/编辑/提交按钮权限：返回指向草稿表单的视图菜单；续写草稿与提交审批均成功
+    const role = await fx.createRole('view-draft-role', {
+      menuIds: [flowCenterMenuId, viewMenuA, viewMenuB],
+      buttonConfigIds: [
+        configIdOf(configsA, 'action:add'),
+        configIdOf(configsA, 'action:edit'),
+        configIdOf(configsA, 'action:submit'),
+        configIdOf(configsB, 'action:edit'),
+        configIdOf(configsB, 'action:submit'),
+      ],
+    });
+    await fx.createUser('viewdraft', [role.id]);
+    const applicantToken = await fx.login('viewdraft');
+    const draft = await fx.createDraft(
+      formA.id,
+      { reason: '视图入口草稿' },
+      { token: applicantToken, menuId: viewMenuA },
+    );
+    const page = await draftPage('', applicantToken);
+    expect(page.list).toHaveLength(1);
+    expect(page.list[0]).toMatchObject({
+      formId: formA.id,
+      recordId: draft.id,
+      permissionMenuId: viewMenuA,
+      submitMenuId: viewMenuA,
+    });
+    const updated = await fx.updateRecord(
+      formA.id,
+      draft.id,
+      { reason: '视图入口草稿续写' },
+      { token: applicantToken, menuId: page.list[0].permissionMenuId! },
+    );
+    expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+    const submitted = await fx.submit(formA.id, draft.id, {
+      token: applicantToken,
+      menuId: page.list[0].submitMenuId!,
+    });
+    expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
+    expect((await draftPage('', applicantToken)).list).toEqual([]);
+
+    // 2) 视图菜单仅授予新增/编辑（无 submit 按钮权限）：permissionMenuId 为视图菜单，submitMenuId 为 null
+    const editOnlyRole = await fx.createRole('view-edit-role', {
+      menuIds: [flowCenterMenuId, viewMenuA],
+      buttonConfigIds: [configIdOf(configsA, 'action:add'), configIdOf(configsA, 'action:edit')],
+    });
+    await fx.createUser('vieweditor', [editOnlyRole.id]);
+    const editorToken = await fx.login('vieweditor');
+    const editDraft = await fx.createDraft(
+      formA.id,
+      { reason: '仅编辑草稿' },
+      { token: editorToken, menuId: viewMenuA },
+    );
+    const editorPage = await draftPage('', editorToken);
+    expect(editorPage.list).toHaveLength(1);
+    expect(editorPage.list[0]).toMatchObject({
+      recordId: editDraft.id,
+      permissionMenuId: viewMenuA,
+      submitMenuId: null,
+    });
+    const editorSave = await fx.updateRecord(
+      formA.id,
+      editDraft.id,
+      { reason: '仅编辑草稿续写' },
+      { token: editorToken, menuId: editorPage.list[0].permissionMenuId! },
+    );
+    expect(editorSave.status, JSON.stringify(editorSave.body)).toBe(200);
+    // 无 submit 按钮权限时提交被拒 403（不绕过服务端校验）
+    const editorSubmit = await fx.submit(formA.id, editDraft.id, { token: editorToken, menuId: viewMenuA });
+    expect(editorSubmit.status).toBe(403);
+
+    // 3) 用户没有任何指向该表单的可用菜单：两字段均为 null（历史草稿仍可见，保存/提交按权限自然拒绝 403）
+    const noMenuRole = await fx.createRole('view-nomenu-role', { menuIds: [flowCenterMenuId] });
+    const noMenuUser = await fx.createUser('viewnomenu', [noMenuRole.id]);
+    const noMenuToken = await fx.login('viewnomenu');
+    const formDetail = (await fx.get(`/api/forms/${formA.id}`)).body.data as { tableName: string };
+    await executeSql(
+      `INSERT INTO \`${formDetail.tableName}\` (reason, created_by, created_at, updated_at, is_deleted) ` +
+        "VALUES ('无菜单草稿', ?, NOW(), NOW(), 0)",
+      [noMenuUser.id],
+    );
+    const noMenuPage = await draftPage('', noMenuToken);
+    expect(noMenuPage.list).toHaveLength(1);
+    expect(noMenuPage.list[0]).toMatchObject({
+      recordTitle: '无菜单草稿',
+      permissionMenuId: null,
+      submitMenuId: null,
+    });
+    const noMenuSave = await fx.updateRecord(
+      formA.id,
+      noMenuPage.list[0].recordId,
+      { reason: '无权保存' },
+      { token: noMenuToken },
+    );
+    expect(noMenuSave.status).toBe(403);
+    const noMenuSubmit = await fx.submit(formA.id, noMenuPage.list[0].recordId, { token: noMenuToken });
+    expect(noMenuSubmit.status).toBe(403);
   });
 });

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp, queryRows, resetOrgFixtures } from '../helpers/database.ts';
+import { closeTestApp, createTestApp, dropBusinessTables, queryRows, resetOrgFixtures } from '../helpers/database.ts';
 
 interface LayoutNodeBody {
   type: string;
@@ -34,16 +34,6 @@ const METADATA_TABLES = new Set([
   'serial_counter',
 ]);
 
-async function dropBusinessTables(): Promise<void> {
-  const tables = await queryRows<Record<string, string>>('SHOW TABLES');
-  for (const row of tables) {
-    const name = String(Object.values(row)[0]);
-    if (!METADATA_TABLES.has(name)) {
-      await queryRows(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
-    }
-  }
-}
-
 describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam A）', () => {
   let app: MockApplication;
   let adminToken: string;
@@ -58,7 +48,7 @@ describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam A）',
   });
 
   beforeEach(async () => {
-    await dropBusinessTables();
+    await dropBusinessTables(METADATA_TABLES);
     await resetOrgFixtures();
     await queryRows('DELETE FROM form_def');
     await queryRows('DELETE FROM view_def');

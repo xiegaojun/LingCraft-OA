@@ -1,7 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { paginate, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
-import { rawQuery } from '../../../lib/raw_query.ts';
+import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import { deriveRecordTitle } from '../../form/lib/record-title.ts';
@@ -13,6 +13,10 @@ import { FormService } from '../../form/service/FormService.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
+import { SysMenu } from '../../menu/model/SysMenu.ts';
+import { menuButtonCode } from '../../perm/service/button_grants.ts';
+import { PermissionService } from '../../perm/service/PermissionService.ts';
+import { ViewDef } from '../../view/model/ViewDef.ts';
 import { FlowDefService } from './FlowDefService.ts';
 import {
   approverUserIdsOf,
@@ -119,6 +123,10 @@ export interface FlowDraftItem {
   recordTitle: string;
   createdAt: string | null;
   updatedAt: string | null;
+  /** 继续保存草稿可用的入口菜单 id（写记录 X-Menu-Id）：优先用户可访问的表单菜单，其次具备编辑按钮权限的视图菜单 */
+  permissionMenuId: number | null;
+  /** 提交审批可用的入口菜单 id（submit 按钮权限校验）：优先用户可访问的表单菜单，其次具备 submit 按钮权限的视图菜单 */
+  submitMenuId: number | null;
 }
 
 /** 流程详情中的审批历史条目（驳回记录 targetNode*、转交记录 targetUser*） */
@@ -406,6 +414,15 @@ export class FlowEngineService {
 
   @Inject()
   private readonly SysButton: typeof SysButton;
+
+  @Inject()
+  private readonly SysMenu: typeof SysMenu;
+
+  @Inject()
+  private readonly ViewDef: typeof ViewDef;
+
+  @Inject()
+  private readonly permissionService: PermissionService;
 
   /**
    * 提交审批：创建流程实例与首个审批节点的待办任务，记录回写 flow_status = pending 与 flow_instance_id。
@@ -1219,6 +1236,7 @@ export class FlowEngineService {
    */
   async listDrafts(user: SysUser, query: ListQuery): Promise<ListPage<FlowDraftItem>> {
     const keyword = normalizeKeyword(query.keyword);
+    const menuContext = await this.createDraftMenuContextResolver(user);
     const boundFlows = (await this.FlowDef.find()).filter(
       (flow) => !flow.isDeleted && flow.formId !== null && flow.formId !== undefined,
     );
@@ -1243,7 +1261,11 @@ export class FlowEngineService {
           'AND created_by = ? ORDER BY created_at DESC, id DESC',
         [Number(user.id)],
       );
-      const rows = Array.isArray(result.rows) ? result.rows : [];
+      const rows = rawQueryRows(result);
+      if (rows.length === 0) {
+        continue;
+      }
+      const { permissionMenuId, submitMenuId } = await menuContext(formId);
       for (const row of rows) {
         const recordId = Number(row.id);
         const recordTitle = deriveRecordTitle(meta.fields, row, recordId).slice(0, MAX_RECORD_TITLE_LENGTH);
@@ -1260,6 +1282,8 @@ export class FlowEngineService {
             recordTitle,
             createdAt: formatDateTime(row.created_at),
             updatedAt: formatDateTime(row.updated_at),
+            permissionMenuId,
+            submitMenuId,
           },
           createdTs: Number.isFinite(createdTs) ? createdTs : 0,
         });
@@ -1270,6 +1294,78 @@ export class FlowEngineService {
       entries.map((entry) => entry.item),
       query,
     );
+  }
+
+  /**
+   * 草稿页签的菜单上下文解析器（按表单 id 缓存结果）：非管理员仅凭视图菜单保存的草稿，
+   * 打开继续编辑/提交时需要可用的入口菜单——优先用户可访问且指向该表单的表单菜单（写记录仅需菜单权限，
+   * 提交审批按其 submit 默认按钮配置与授权）；否则找指向该表单（数据源为该表单的未软删视图）的视图菜单：
+   * 写记录入口须具备按钮权限 menu:<menuId>:edit（编辑草稿），提交审批入口须具备 menu:<menuId>:submit；
+   * 找不到可用菜单时返回 null，由保存/提交接口按权限自然拒绝（不绕过服务端校验）。
+   * 超管 admin 视为拥有全部菜单与按钮权限（与服务端权限绕过规则一致）。
+   */
+  private async createDraftMenuContextResolver(
+    user: SysUser,
+  ): Promise<(formId: number) => Promise<{ permissionMenuId: number | null; submitMenuId: number | null }>> {
+    const isAdmin = isSuperAdmin(user);
+    const permissions = isAdmin ? null : await this.permissionService.getUserPermissions(user);
+    const grantedMenuIds = permissions ? new Set(permissions.menuIds) : null;
+    const grantedButtonCodes = permissions ? new Set(permissions.buttonCodes) : null;
+    const hasButton = (code: string): boolean => grantedButtonCodes === null || grantedButtonCodes.has(code);
+    const allMenus = await this.SysMenu.find().order('sort', 'asc').order('id', 'asc');
+    const accessibleMenus = allMenus.filter((menu) => grantedMenuIds === null || grantedMenuIds.has(Number(menu.id)));
+    const formMenus = accessibleMenus.filter((menu) => menu.contentType === 'form');
+    const viewMenus = accessibleMenus.filter(
+      (menu) =>
+        menu.contentType === 'view' && menu.target !== null && menu.target !== undefined && Number(menu.target) > 0,
+    );
+    const viewFormIds = new Map<number, number | null>();
+    const viewFormIdOf = async (viewId: number): Promise<number | null> => {
+      if (viewFormIds.has(viewId)) {
+        return viewFormIds.get(viewId) ?? null;
+      }
+      const view = await this.ViewDef.findOne({ id: viewId });
+      const formId =
+        view && !view.isDeleted && view.formId !== null && view.formId !== undefined ? Number(view.formId) : null;
+      viewFormIds.set(viewId, formId);
+      return formId;
+    };
+    const cache = new Map<number, { permissionMenuId: number | null; submitMenuId: number | null }>();
+    return async (formId: number) => {
+      const cached = cache.get(formId);
+      if (cached) {
+        return cached;
+      }
+      const formMenu = formMenus.find(
+        (menu) => menu.target !== null && menu.target !== undefined && Number(menu.target) === formId,
+      );
+      if (formMenu) {
+        const resolved = { permissionMenuId: Number(formMenu.id), submitMenuId: Number(formMenu.id) };
+        cache.set(formId, resolved);
+        return resolved;
+      }
+      let permissionMenuId: number | null = null;
+      let submitMenuId: number | null = null;
+      for (const menu of viewMenus) {
+        if (permissionMenuId !== null && submitMenuId !== null) {
+          break;
+        }
+        const menuId = Number(menu.id);
+        const viewFormId = await viewFormIdOf(Number(menu.target));
+        if (viewFormId !== formId) {
+          continue;
+        }
+        if (permissionMenuId === null && hasButton(menuButtonCode(menuId, 'edit'))) {
+          permissionMenuId = menuId;
+        }
+        if (submitMenuId === null && hasButton(menuButtonCode(menuId, 'submit'))) {
+          submitMenuId = menuId;
+        }
+      }
+      const resolved = { permissionMenuId, submitMenuId };
+      cache.set(formId, resolved);
+      return resolved;
+    };
   }
 
   /**

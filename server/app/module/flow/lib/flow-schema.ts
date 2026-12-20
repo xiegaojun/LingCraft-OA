@@ -1,4 +1,5 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import { isPlainObject } from '../../../lib/validation.ts';
 import {
   isFilterOperator,
   isListOperator,
@@ -129,10 +130,6 @@ export interface FlowDefinition {
 
 const MAX_NAME_LENGTH = 64;
 const MAX_NODE_ID_LENGTH = 64;
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function parseNodeIdText(raw: unknown, label: string): string {
   if (typeof raw !== 'string' || raw.trim() === '') {

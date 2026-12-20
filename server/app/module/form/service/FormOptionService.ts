@@ -1,5 +1,5 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
-import { rawQuery } from '../../../lib/raw_query.ts';
+import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { DeptService, type DeptTreeNode } from '../../dept/service/DeptService.ts';
 import { deriveRecordTitle } from '../lib/record-title.ts';
@@ -74,11 +74,11 @@ export class FormOptionService {
     if (users.length === 0) {
       return [];
     }
-    const deptRows = this.resultRows(await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_dept` ORDER BY id ASC'));
+    const deptRows = rawQueryRows(await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_dept` ORDER BY id ASC'));
     const deptNames = new Map(deptRows.map((row) => [Number(row.id), String(row.name)]));
-    const roleRows = this.resultRows(await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_role` ORDER BY id ASC'));
+    const roleRows = rawQueryRows(await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_role` ORDER BY id ASC'));
     const roleNames = new Map(roleRows.map((row) => [Number(row.id), String(row.name)]));
-    const bindingRows = this.resultRows(await rawQuery(this.FormDef, 'SELECT user_id, role_id FROM `sys_user_role`'));
+    const bindingRows = rawQueryRows(await rawQuery(this.FormDef, 'SELECT user_id, role_id FROM `sys_user_role`'));
     const rolesByUser = new Map<number, number[]>();
     for (const row of bindingRows) {
       const userId = Number(row.user_id);
@@ -107,10 +107,6 @@ export class FormOptionService {
         status: user.status,
       };
     });
-  }
-
-  private resultRows(result: { rows?: Record<string, unknown>[] }): Record<string, unknown>[] {
-    return Array.isArray(result.rows) ? result.rows : [];
   }
 
   /**
@@ -172,7 +168,7 @@ export class FormOptionService {
   /** 角色候选项（角色弹窗选择器使用；含备注供带出字段；按 id 升序） */
   async listRoles(): Promise<FormRoleOption[]> {
     const result = await rawQuery(this.FormDef, 'SELECT id, name, remark FROM `sys_role` ORDER BY id ASC');
-    return this.resultRows(result).map((row) => ({
+    return rawQueryRows(result).map((row) => ({
       id: Number(row.id),
       name: String(row.name),
       remark: row.remark === null || row.remark === undefined ? null : String(row.remark),
@@ -187,7 +183,7 @@ export class FormOptionService {
       this.FormDef,
       `SELECT * FROM ${quoteIdentifier(meta.tableName)} WHERE is_deleted = 0 ORDER BY id DESC LIMIT ${RELATION_OPTIONS_LIMIT}`,
     );
-    const rows = Array.isArray(result.rows) ? result.rows : [];
+    const rows = rawQueryRows(result);
     return rows.map((row) => {
       const id = Number(row.id);
       return { id, title: deriveRecordTitle(meta.fields, row, id) };
