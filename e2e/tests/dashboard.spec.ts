@@ -394,4 +394,599 @@ test.describe('看板设计器与看板运行时（Seam B 冒烟）', () => {
     expect(reopenedBox).not.toBeNull();
     expect(Math.abs(reopenedBox!.height - resized!.height)).toBeLessThanOrEqual(6);
   });
+
+  test('看板增强：新建/编辑自动最大化，数据卡片多指标与面积/横向条形/漏斗/仪表盘/雷达/散点/自定义/Mermaid 配置预览并保存回显，列表搜索与重置', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    // 夹具：增强订单表单 + 3 条记录（总数 3；金额合计 600；状态：已完成 1 条/待处理 2 条且待处理金额 400；日期 2 组）
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '增强订单',
+      tableName: 'e2e_dashboard_pro',
+      fields: [
+        { name: 'title', label: '标题', type: 'input', required: true },
+        { name: 'amount', label: '金额', type: 'number' },
+        { name: 'qty', label: '数量', type: 'number' },
+        {
+          name: 'status',
+          label: '状态',
+          type: 'select',
+          options: [
+            { label: '待处理', value: 'todo' },
+            { label: '已完成', value: 'done' },
+          ],
+        },
+        { name: 'due_date', label: '截止日期', type: 'date' },
+      ],
+    })) as { id: number };
+    await apiPost(request, token, `/api/forms/${form.id}/records`, {
+      title: '单甲',
+      amount: 100,
+      qty: 1,
+      status: 'todo',
+      due_date: '2026-01-10',
+    });
+    await apiPost(request, token, `/api/forms/${form.id}/records`, {
+      title: '单乙',
+      amount: 200,
+      qty: 2,
+      status: 'done',
+      due_date: '2026-01-10',
+    });
+    await apiPost(request, token, `/api/forms/${form.id}/records`, {
+      title: '单丙',
+      amount: 300,
+      qty: 3,
+      status: 'todo',
+      due_date: '2026-02-15',
+    });
+
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-dashboard-design').dblclick();
+    const designWin = windowFor(page, 'dashboard-design');
+    await expect(designWin).toBeVisible();
+    await expect(designWin.getByTestId('dashboard-manage-page')).toBeVisible();
+    // 不手动点最大化：从列表点击「新增看板」进入设计器时窗口自动最大化
+    await expect(designWin).toHaveAttribute('data-maximized', 'false');
+    await designWin.getByTestId('dashboard-create-btn').click();
+    await expect(designWin).toHaveAttribute('data-maximized', 'true');
+    const designer = designWin.getByTestId('dashboard-designer');
+    await expect(designer).toBeVisible();
+    await designer.getByTestId('dashboard-designer-name').fill('增强看板');
+
+    // 数据卡片：说明/图标/单位 + 3 个指标（计数；求和金额；按状态分组趋势）
+    await designer.getByTestId('dashboard-add-card').click();
+    const cardCard = designer.locator('[data-testid="dashboard-chart-card"][data-chart-type="card"]');
+    await expect(cardCard).toHaveCount(1);
+    await fillControl(designer.getByTestId('chart-config-title'), '订单数据卡片');
+    await pickSelectOption(page, 'chart-config-form', '增强订单');
+    await fillControl(designer.getByTestId('chart-config-card-description'), '订单概览说明');
+    await fillControl(designer.getByTestId('chart-config-card-icon'), '📊');
+    await fillControl(designer.getByTestId('chart-config-card-unit'), '元');
+    await fillControl(designer.getByTestId('card-metric-label').nth(0), '订单总数');
+    await designer.getByTestId('card-metric-add').click();
+    await fillControl(designer.getByTestId('card-metric-label').nth(1), '总金额');
+    await pickFrom(page, designer.getByTestId('card-metric-agg').nth(1), '求和');
+    await pickFrom(page, designer.getByTestId('card-metric-field').nth(1), '金额（amount）');
+    await designer.getByTestId('card-metric-add').click();
+    await fillControl(designer.getByTestId('card-metric-label').nth(2), '状态趋势');
+    await pickFrom(page, designer.getByTestId('card-metric-dimension').nth(2), '状态（status）');
+    await designer.getByTestId('chart-config-preview').click();
+    await expect(cardCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(cardCard.locator('.dash-chart')).toHaveAttribute('data-series-count', '3');
+    await expect(cardCard.getByTestId('dashboard-card-metric')).toHaveCount(3);
+    await expect(cardCard.getByTestId('dashboard-card-metric-value').nth(0)).toHaveText('3');
+    await expect(cardCard.getByTestId('dashboard-card-metric-value').nth(1)).toHaveText('600');
+    await expect(cardCard.getByTestId('dashboard-card-metric-value').nth(2)).toHaveText('2');
+    await expect(cardCard.getByTestId('dashboard-card-metric-unit').first()).toHaveText('元');
+    await expect(cardCard.getByTestId('dashboard-card-icon')).toHaveText('📊');
+    await expect(cardCard.getByTestId('dashboard-card-description')).toHaveText('订单概览说明');
+    await expect(cardCard.getByTestId('dashboard-card-trend')).toHaveCount(1);
+    await expect(cardCard.getByTestId('dashboard-card-sparkline')).toHaveCount(1);
+
+    // 面积图：日期维度 + 计数 + 勾选「显示数值标签」→ 2 组
+    await designer.getByTestId('dashboard-add-area').click();
+    const areaCard = designer.locator('[data-testid="dashboard-chart-card"][data-chart-type="area"]');
+    await expect(areaCard).toHaveCount(1);
+    await fillControl(designer.getByTestId('chart-config-title'), '每日订单');
+    await pickSelectOption(page, 'chart-config-dimension', '截止日期（due_date）');
+    await designer.getByTestId('chart-style-show-label').click();
+    await designer.getByTestId('chart-config-preview').click();
+    await expect(areaCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(areaCard.locator('.dash-chart')).toHaveAttribute('data-series-count', '2');
+    await expect(areaCard.locator('canvas')).toHaveCount(1);
+
+    // 横向条形图：状态维度 + 求和金额 → 2 组
+    await designer.getByTestId('dashboard-add-stripe').click();
+    const stripeCard = designer.locator('[data-testid="dashboard-chart-card"][data-chart-type="stripe"]');
+    await expect(stripeCard).toHaveCount(1);
+    await fillControl(designer.getByTestId('chart-config-title'), '状态金额条形');
+    await pickSelectOption(page, 'chart-config-dimension', '状态（status）');
+    await pickSelectOption(page, 'chart-config-agg', '求和');
+    await pickSelectOption(page, 'chart-config-metric-field', '金额（amount）');
+    await designer.getByTestId('chart-config-preview').click();
+    await expect(stripeCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(stripeCard.locator('.dash-chart')).toHaveAttribute('data-series-count', '2');
+    await expect(stripeCard.locator('canvas')).toHaveCount(1);
+
+    // 漏斗图：状态维度 + 计数 → 2 组
+    await designer.getByTestId('dashboard-add-funnel').click();
+    const funnelCard = designer.locator('[data-testid="dashboard-chart-card"][data-chart-type="funnel"]');
+    await expect(funnelCard).toHaveCount(1);
+    await fillControl(designer.getByTestId('chart-config-title'), '状态漏斗');
+    await pickSelectOption(page, 'chart-config-dimension', '状态（status）');
+    await designer.getByTestId('chart-config-preview').click();
+    await expect(funnelCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(funnelCard.locator('.dash-chart')).toHaveAttribute('data-series-count', '2');
+    await expect(funnelCard.locator('canvas')).toHaveCount(1);
+
+    // 仪表盘：单值（求和金额）+ 最大值 1000
+    await designer.getByTestId('dashboard-add-gauge').click();
+    const gaugeCard = designer.locator('[data-testid="dashboard-chart-card"][data-chart-type="gauge"]');
+    await expect(gaugeCard).toHaveCount(1);
+    await fillControl(designer.getByTestId('chart-config-title'), '总金额仪表');
+    await pickSelectOption(page, 'chart-config-agg', '求和');
+    await pickSelectOption(page, 'chart-config-metric-field', '金额（amount）');
+    await fillControl(designer.getByTestId('chart-config-gauge-max'), '1000');
+    await designer.getByTestId('chart-config-preview').click();
+    await expect(gaugeCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(gaugeCard.locator('.dash-chart')).toHaveAttribute('data-series-count', '1');
+    await expect(gaugeCard.locator('canvas')).toHaveCount(1);
+
+    // 雷达图：状态维度 + 计数 + 上限 10
+    await designer.getByTestId('dashboard-add-radar').click();
+    const radarCard = designer.locator('[data-testid="dashboard-chart-card"][data-chart-type="radar"]');
+    await expect(radarCard).toHaveCount(1);
+    await fillControl(designer.getByTestId('chart-config-title'), '状态雷达');
+    await pickSelectOption(page, 'chart-config-dimension', '状态（status）');
+    await fillControl(designer.getByTestId('chart-config-radar-max'), '10');
+    await designer.getByTestId('chart-config-preview').click();
+    await expect(radarCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(radarCard.locator('.dash-chart')).toHaveAttribute('data-series-count', '2');
+    await expect(radarCard.locator('canvas')).toHaveCount(1);
+
+    // 散点图：状态维度 + Y 求和金额 + X 求和数量 → 2 个点
+    await designer.getByTestId('dashboard-add-scatter').click();
+    const scatterCard = designer.locator('[data-testid="dashboard-chart-card"][data-chart-type="scatter"]');
+    await expect(scatterCard).toHaveCount(1);
+    await fillControl(designer.getByTestId('chart-config-title'), '金额数量散点');
+    await pickSelectOption(page, 'chart-config-dimension', '状态（status）');
+    await pickSelectOption(page, 'chart-config-agg', '求和');
+    await pickSelectOption(page, 'chart-config-metric-field', '金额（amount）');
+    await pickFrom(page, designer.getByTestId('chart-config-x-agg'), '求和');
+    await pickFrom(page, designer.getByTestId('chart-config-x-field'), '数量（qty）');
+    await designer.getByTestId('chart-config-preview').click();
+    await expect(scatterCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(scatterCard.locator('.dash-chart')).toHaveAttribute('data-series-count', '2');
+    await expect(scatterCard.locator('canvas')).toHaveCount(1);
+
+    // 自定义图表：默认 option 实时渲染；非法 JSON 显示错误提示，修正后按新 option 渲染
+    await designer.getByTestId('dashboard-add-custom').click();
+    const customCard = designer.locator('[data-testid="dashboard-chart-card"][data-chart-type="custom"]');
+    await expect(customCard).toHaveCount(1);
+    await fillControl(designer.getByTestId('chart-config-title'), '自定义折线');
+    await expect(customCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(customCard.locator('canvas')).toHaveCount(1);
+    await fillControl(designer.getByTestId('chart-config-custom-option'), '{oops');
+    await expect(designer.getByTestId('chart-config-custom-error')).toBeVisible();
+    await fillControl(
+      designer.getByTestId('chart-config-custom-option'),
+      '{"xAxis":{"type":"category","data":["X","Y"]},"yAxis":{"type":"value"},"series":[{"type":"line","data":[1,4]}]}',
+    );
+    await expect(designer.getByTestId('chart-config-custom-error')).toHaveCount(0);
+    await expect(customCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(customCard.locator('canvas')).toHaveCount(1);
+
+    // Mermaid：默认流程图渲染；切换时序图 + 自定义源码渲染；非法源码显示错误态不崩溃，修正后恢复
+    await designer.getByTestId('dashboard-add-mermaid').click();
+    const mermaidCard = designer.locator('[data-testid="dashboard-chart-card"][data-chart-type="mermaid"]');
+    await expect(mermaidCard).toHaveCount(1);
+    await fillControl(designer.getByTestId('chart-config-title'), '时序图');
+    await expect(mermaidCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(mermaidCard.getByTestId('mermaid-svg')).toBeVisible({ timeout: 15_000 });
+    await pickSelectOption(page, 'chart-config-mermaid-diagram', '时序图');
+    await fillControl(designer.getByTestId('chart-config-mermaid-source'), 'sequenceDiagram\n  A->>B: 看板时序测试');
+    await expect(mermaidCard.locator('.mermaid-chart')).toHaveAttribute('data-mermaid-state', 'ready');
+    await expect(mermaidCard.getByTestId('mermaid-svg')).toContainText('看板时序测试');
+    await fillControl(designer.getByTestId('chart-config-mermaid-source'), '这不是合法的 Mermaid 源码');
+    await expect(mermaidCard.locator('.mermaid-chart')).toHaveAttribute('data-mermaid-state', 'error');
+    await expect(mermaidCard.getByTestId('mermaid-error')).toBeVisible();
+    await expect(designer).toBeVisible();
+    await expect(mermaidCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await fillControl(designer.getByTestId('chart-config-mermaid-source'), 'sequenceDiagram\n  A->>B: 恢复渲染');
+    await expect(mermaidCard.locator('.mermaid-chart')).toHaveAttribute('data-mermaid-state', 'ready');
+    await expect(mermaidCard.getByTestId('mermaid-svg')).toBeVisible();
+
+    // 保存 → 回到列表，名称/图表标题回显
+    await designer.getByTestId('dashboard-designer-save').click();
+    await expect(designWin.getByTestId('dashboard-designer')).toHaveCount(0);
+    const dashboardRow = designWin
+      .getByTestId('dashboard-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '增强看板' });
+    await expect(dashboardRow).toHaveCount(1);
+    await expect(dashboardRow).toContainText('订单数据卡片');
+    await expect(dashboardRow).toContainText('每日订单');
+
+    // API 校验保存结果：9 类新增图表配置、样式/范围/第二指标/卡片指标/自定义 option/Mermaid 配置
+    interface SavedChart {
+      id: string;
+      type: string;
+      title: string;
+      layout: { x: number; y: number; w: number; h: number };
+      formId: number | null;
+      dimension: string | null;
+      metric: { agg: string; field: string | null } | null;
+      filters: Array<{ field: string; operator: string; value: unknown }>;
+      style?: Record<string, boolean>;
+      gauge?: { min: number; max: number };
+      radar?: { max: number | null };
+      xMetric?: { agg: string; field: string | null };
+      card?: {
+        description: string;
+        icon: string;
+        unit: string;
+        metrics: Array<{
+          label: string;
+          agg: string;
+          field: string | null;
+          dimension: string | null;
+          filters: Array<{ field: string; operator: string; value: unknown }>;
+        }>;
+      };
+      custom?: { option: { series: Array<{ type: string; data: number[] }> } };
+      mermaid?: { diagramType: string; source: string; theme: string; config: Record<string, unknown> };
+    }
+    const savedList = await apiGetList<{ id: number; name: string; charts: SavedChart[] }>(
+      request,
+      token,
+      '/api/dashboards',
+    );
+    const saved = savedList.find((item) => item.name === '增强看板')!;
+    expect(saved.charts.map((chart) => chart.type)).toEqual([
+      'card',
+      'area',
+      'stripe',
+      'funnel',
+      'gauge',
+      'radar',
+      'scatter',
+      'custom',
+      'mermaid',
+    ]);
+    const savedCard = saved.charts[0];
+    expect(savedCard).toMatchObject({
+      title: '订单数据卡片',
+      formId: form.id,
+      dimension: null,
+      metric: null,
+      filters: [],
+    });
+    expect(savedCard.card?.description).toBe('订单概览说明');
+    expect(savedCard.card?.icon).toBe('📊');
+    expect(savedCard.card?.unit).toBe('元');
+    expect(savedCard.card?.metrics).toEqual([
+      { label: '订单总数', agg: 'count', field: null, dimension: null, filters: [] },
+      { label: '总金额', agg: 'sum', field: 'amount', dimension: null, filters: [] },
+      { label: '状态趋势', agg: 'count', field: null, dimension: 'status', filters: [] },
+    ]);
+    expect(saved.charts[1]).toMatchObject({
+      title: '每日订单',
+      dimension: 'due_date',
+      metric: { agg: 'count', field: null },
+      style: { showLegend: true, showLabel: true, smooth: true, doughnut: true },
+    });
+    expect(saved.charts[2]).toMatchObject({
+      title: '状态金额条形',
+      dimension: 'status',
+      metric: { agg: 'sum', field: 'amount' },
+    });
+    expect(saved.charts[3]).toMatchObject({
+      title: '状态漏斗',
+      dimension: 'status',
+      metric: { agg: 'count', field: null },
+    });
+    expect(saved.charts[4]).toMatchObject({
+      title: '总金额仪表',
+      dimension: null,
+      metric: { agg: 'sum', field: 'amount' },
+      gauge: { min: 0, max: 1000 },
+    });
+    expect(saved.charts[5]).toMatchObject({
+      title: '状态雷达',
+      dimension: 'status',
+      metric: { agg: 'count', field: null },
+      radar: { max: 10 },
+    });
+    expect(saved.charts[6]).toMatchObject({
+      title: '金额数量散点',
+      dimension: 'status',
+      metric: { agg: 'sum', field: 'amount' },
+      xMetric: { agg: 'sum', field: 'qty' },
+    });
+    expect(saved.charts[7]).toMatchObject({ title: '自定义折线', formId: null, dimension: null, metric: null });
+    expect(saved.charts[7].custom?.option.series[0]).toMatchObject({ type: 'line', data: [1, 4] });
+    expect(saved.charts[8]).toMatchObject({ title: '时序图', formId: null, dimension: null, metric: null });
+    expect(saved.charts[8].mermaid).toMatchObject({
+      diagramType: 'sequenceDiagram',
+      source: 'sequenceDiagram\n  A->>B: 恢复渲染',
+      theme: 'auto',
+      config: {},
+    });
+
+    // 编辑：窗口保持最大化，恢复 9 个卡片与配置（数据卡片 / Mermaid 源码）
+    await dashboardRow.getByTestId('dashboard-edit-btn').click();
+    await expect(designWin.getByTestId('dashboard-designer')).toBeVisible();
+    await expect(designWin).toHaveAttribute('data-maximized', 'true');
+    await expect(designWin.getByTestId('dashboard-designer-name')).toHaveValue('增强看板');
+    await expect(designWin.getByTestId('dashboard-chart-card')).toHaveCount(9);
+    await designWin.locator('[data-testid="dashboard-chart-card"][data-chart-type="card"]').click();
+    await expect(designWin.getByTestId('chart-config-card-description')).toHaveValue('订单概览说明');
+    await expect(designWin.getByTestId('card-metric-item')).toHaveCount(3);
+    await expect(designWin.getByTestId('card-metric-label').nth(1)).toHaveValue('总金额');
+    await designWin.locator('[data-testid="dashboard-chart-card"][data-chart-type="mermaid"]').click();
+    await expect(designWin.getByTestId('chart-config-mermaid-source')).toHaveValue(
+      'sequenceDiagram\n  A->>B: 恢复渲染',
+    );
+    await designWin.getByTestId('dashboard-designer-cancel').click();
+    await expect(designWin.getByTestId('dashboard-table')).toBeVisible();
+
+    // 列表搜索/重置可用
+    const listRow = designWin.getByTestId('dashboard-table').locator('.el-table__body tbody tr');
+    await fillControl(designWin.getByTestId('dashboard-search-input'), '增强');
+    await designWin.getByTestId('dashboard-search-btn').click();
+    await expect(listRow.filter({ hasText: '增强看板' })).toHaveCount(1);
+    await expect(listRow).toHaveCount(1);
+    await fillControl(designWin.getByTestId('dashboard-search-input'), '不存在的看板zzz');
+    await designWin.getByTestId('dashboard-search-btn').click();
+    await expect(listRow).toHaveCount(0);
+    await designWin.getByTestId('dashboard-reset-btn').click();
+    await expect(listRow.filter({ hasText: '增强看板' })).toHaveCount(1);
+  });
+
+  test('看板运行时：新图表/数据卡片/Mermaid 9 种与非法源码错误态渲染（Seam B）', async ({ page, request }) => {
+    test.setTimeout(150_000);
+    // 夹具：表单 + 3 条记录（同上一用例手算期望）
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '增强运行时订单',
+      tableName: 'e2e_dashboard_pro_runtime',
+      fields: [
+        { name: 'title', label: '标题', type: 'input', required: true },
+        { name: 'amount', label: '金额', type: 'number' },
+        { name: 'qty', label: '数量', type: 'number' },
+        {
+          name: 'status',
+          label: '状态',
+          type: 'select',
+          options: [
+            { label: '待处理', value: 'todo' },
+            { label: '已完成', value: 'done' },
+          ],
+        },
+        { name: 'due_date', label: '截止日期', type: 'date' },
+      ],
+    })) as { id: number };
+    await apiPost(request, token, `/api/forms/${form.id}/records`, {
+      title: '单甲',
+      amount: 100,
+      qty: 1,
+      status: 'todo',
+      due_date: '2026-01-10',
+    });
+    await apiPost(request, token, `/api/forms/${form.id}/records`, {
+      title: '单乙',
+      amount: 200,
+      qty: 2,
+      status: 'done',
+      due_date: '2026-01-10',
+    });
+    await apiPost(request, token, `/api/forms/${form.id}/records`, {
+      title: '单丙',
+      amount: 300,
+      qty: 3,
+      status: 'todo',
+      due_date: '2026-02-15',
+    });
+
+    const mermaidSources: Array<{ diagramType: string; source: string }> = [
+      { diagramType: 'flowDiagram', source: 'flowchart TD\n  A[开始] --> B[结束]' },
+      {
+        diagramType: 'sequenceDiagram',
+        source: 'sequenceDiagram\n  participant U as 用户\n  participant S as 系统\n  U->>S: 提交申请',
+      },
+      { diagramType: 'classDiagram', source: 'classDiagram\n  class 表单 {\n    +String name\n  }' },
+      { diagramType: 'stateDiagram', source: 'stateDiagram-v2\n  [*] --> 草稿\n  草稿 --> [*]' },
+      {
+        diagramType: 'quadrantDiagram',
+        source:
+          'quadrantChart\n  title 任务优先级\n  x-axis 低影响 --> 高影响\n  y-axis 低成本 --> 高成本\n  quadrant-1 立即做\n  任务A: [0.8, 0.7]',
+      },
+      { diagramType: 'mindmapDiagram', source: 'mindmap\n  root((项目计划))\n    需求分析\n    方案设计' },
+      { diagramType: 'timelineDiagram', source: 'timeline\n  title 项目里程碑\n  2024 : 立项\n  2025 : 上线' },
+      { diagramType: 'packetDiagram', source: 'packet-beta\n  0-15: "源端口"\n  16-31: "目的端口"' },
+      {
+        diagramType: 'kanbanDiagram',
+        source: 'kanban\n  todo[待办]\n    task1[需求评审]\n  doing[进行中]\n    task2[接口开发]',
+      },
+    ];
+    const customOption = {
+      tooltip: {},
+      xAxis: { type: 'category', data: ['A', 'B'] },
+      yAxis: { type: 'value' },
+      series: [{ type: 'bar', data: [2, 4] }],
+    };
+    const charts: Array<Record<string, unknown>> = [
+      {
+        id: 'area-1',
+        type: 'area',
+        title: '每日订单',
+        layout: { x: 0, y: 0, w: 6, h: 4 },
+        formId: form.id,
+        dimension: 'due_date',
+        metric: { agg: 'count' },
+      },
+      {
+        id: 'stripe-1',
+        type: 'stripe',
+        title: '状态金额',
+        layout: { x: 6, y: 0, w: 6, h: 4 },
+        formId: form.id,
+        dimension: 'status',
+        metric: { agg: 'sum', field: 'amount' },
+      },
+      {
+        id: 'funnel-1',
+        type: 'funnel',
+        title: '状态漏斗',
+        layout: { x: 0, y: 4, w: 6, h: 4 },
+        formId: form.id,
+        dimension: 'status',
+        metric: { agg: 'count' },
+      },
+      {
+        id: 'gauge-1',
+        type: 'gauge',
+        title: '总金额仪表',
+        layout: { x: 6, y: 4, w: 6, h: 4 },
+        formId: form.id,
+        dimension: null,
+        metric: { agg: 'sum', field: 'amount' },
+        gauge: { min: 0, max: 1000 },
+      },
+      {
+        id: 'radar-1',
+        type: 'radar',
+        title: '状态雷达',
+        layout: { x: 0, y: 8, w: 6, h: 4 },
+        formId: form.id,
+        dimension: 'status',
+        metric: { agg: 'count' },
+        radar: { max: 10 },
+      },
+      {
+        id: 'scatter-1',
+        type: 'scatter',
+        title: '金额数量散点',
+        layout: { x: 6, y: 8, w: 6, h: 4 },
+        formId: form.id,
+        dimension: 'status',
+        metric: { agg: 'sum', field: 'amount' },
+        xMetric: { agg: 'sum', field: 'qty' },
+      },
+      {
+        id: 'custom-1',
+        type: 'custom',
+        title: '自定义图',
+        layout: { x: 0, y: 12, w: 4, h: 4 },
+        custom: { option: customOption },
+      },
+      {
+        id: 'card-1',
+        type: 'card',
+        title: '订单卡片',
+        layout: { x: 4, y: 12, w: 8, h: 4 },
+        formId: form.id,
+        card: {
+          description: '卡片说明',
+          icon: '📊',
+          unit: '元',
+          metrics: [
+            { label: '订单总数', agg: 'count' },
+            { label: '总金额', agg: 'sum', field: 'amount' },
+            {
+              label: '待处理金额',
+              agg: 'sum',
+              field: 'amount',
+              filters: [{ field: 'status', operator: 'eq', value: 'todo' }],
+            },
+            { label: '状态趋势', agg: 'count', dimension: 'status' },
+          ],
+        },
+      },
+      ...mermaidSources.map((entry, index) => ({
+        id: `mermaid-${entry.diagramType}`,
+        type: 'mermaid',
+        title: `Mermaid ${index + 1}`,
+        layout: { x: (index % 3) * 4, y: 16 + Math.floor(index / 3) * 4, w: 4, h: 4 },
+        mermaid: { diagramType: entry.diagramType, source: entry.source, theme: 'auto', config: {} },
+      })),
+      {
+        id: 'mermaid-bad',
+        type: 'mermaid',
+        title: '非法源码',
+        layout: { x: 0, y: 28, w: 6, h: 4 },
+        mermaid: {
+          diagramType: 'flowDiagram',
+          source: '这不是合法的 Mermaid 源码',
+          theme: 'auto',
+          config: {},
+        },
+      },
+    ];
+    const dashboard = (await apiPost(request, token, '/api/dashboards', {
+      name: 'E2E 运行时增强看板',
+      charts,
+    })) as { id: number };
+    await apiPost(request, token, '/api/menus', {
+      name: 'E2E 增强菜单',
+      icon: '📊',
+      sort: 500,
+      contentType: 'dashboard',
+      target: dashboard.id,
+    });
+
+    await loginAsAdmin(page);
+    const dashboardIcon = page.locator('.desktop-icon').filter({ hasText: 'E2E 增强菜单' });
+    await expect(dashboardIcon).toBeVisible();
+    await dashboardIcon.dblclick();
+    const dashWin = page.locator('[data-testid="window"]').filter({ hasText: 'E2E 增强菜单' });
+    await expect(dashWin).toBeVisible();
+    await dashWin.getByTestId('window-maximize').click();
+    await expect(dashWin.getByTestId('dashboard-runtime')).toBeVisible();
+    await expect(dashWin.getByTestId('dashboard-chart-card')).toHaveCount(charts.length);
+
+    const runtimeCard = (type: string) =>
+      dashWin.locator(`[data-testid="dashboard-chart-card"][data-chart-type="${type}"]`);
+
+    // ECharts 新图表：面积/横向条形/漏斗/雷达/散点各 2 组，仪表盘单值，自定义图表直接渲染
+    for (const type of ['area', 'stripe', 'funnel', 'radar', 'scatter']) {
+      const card = runtimeCard(type);
+      await expect(card.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+      await expect(card.locator('.dash-chart')).toHaveAttribute('data-series-count', '2');
+      await expect(card.locator('canvas')).toHaveCount(1);
+    }
+    const runtimeGauge = runtimeCard('gauge');
+    await expect(runtimeGauge.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(runtimeGauge.locator('.dash-chart')).toHaveAttribute('data-series-count', '1');
+    await expect(runtimeGauge.locator('canvas')).toHaveCount(1);
+    const runtimeCustom = runtimeCard('custom');
+    await expect(runtimeCustom.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(runtimeCustom.locator('canvas')).toHaveCount(1);
+
+    // 数据卡片：4 个指标各自聚合/筛选/维度（总数 3、总金额 600、待处理金额 400、状态趋势最新一组 2）
+    const runtimeCardEl = runtimeCard('card');
+    await expect(runtimeCardEl.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(runtimeCardEl.locator('.dash-chart')).toHaveAttribute('data-series-count', '4');
+    await expect(runtimeCardEl.getByTestId('dashboard-card-metric')).toHaveCount(4);
+    const metricValues = runtimeCardEl.getByTestId('dashboard-card-metric-value');
+    await expect(metricValues.nth(0)).toHaveText('3');
+    await expect(metricValues.nth(1)).toHaveText('600');
+    await expect(metricValues.nth(2)).toHaveText('400');
+    await expect(metricValues.nth(3)).toHaveText('2');
+    await expect(runtimeCardEl.getByTestId('dashboard-card-metric-unit').first()).toHaveText('元');
+    await expect(runtimeCardEl.getByTestId('dashboard-card-icon')).toHaveText('📊');
+    await expect(runtimeCardEl.getByTestId('dashboard-card-description')).toHaveText('卡片说明');
+    await expect(runtimeCardEl.getByTestId('dashboard-card-trend')).toHaveCount(1);
+    await expect(runtimeCardEl.getByTestId('dashboard-card-sparkline')).toHaveCount(1);
+
+    // Mermaid：9 种有效源码均渲染出 SVG，非法源码显示错误态，整页不崩
+    await expect(runtimeCard('mermaid')).toHaveCount(10);
+    await expect(dashWin.locator('[data-testid="mermaid-svg"]')).toHaveCount(9, { timeout: 30_000 });
+    await expect(dashWin.locator('[data-testid="mermaid-error"]')).toHaveCount(1, { timeout: 30_000 });
+    await expect(dashWin.locator('[data-testid="mermaid-error"]')).toContainText('Mermaid 渲染失败');
+    await expect(dashWin.locator('[data-testid="dashboard-chart-error"]')).toHaveCount(0);
+  });
 });

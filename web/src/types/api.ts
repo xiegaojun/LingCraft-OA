@@ -1382,8 +1382,24 @@ export interface FlowDetail {
   rejectButtons: FlowRejectButton[];
 }
 
-/** 图表组件类型：指标卡 / 柱状图 / 折线图 / 饼图 */
-export type DashboardChartType = 'metric' | 'bar' | 'line' | 'pie';
+/**
+ * 图表组件类型（#37 扩展）：聚合类 metric/bar/line/pie/area/stripe/funnel/gauge/radar/scatter、
+ * 数据卡片 card、静态类 custom（原始 ECharts option）/ mermaid（Mermaid 源码）。
+ */
+export type DashboardChartType =
+  | 'metric'
+  | 'bar'
+  | 'line'
+  | 'pie'
+  | 'area'
+  | 'stripe'
+  | 'funnel'
+  | 'gauge'
+  | 'radar'
+  | 'scatter'
+  | 'custom'
+  | 'card'
+  | 'mermaid';
 
 /** 图表指标聚合方式：计数 / 求和 / 平均值 / 最大值 / 最小值 */
 export type DashboardMetricAgg = 'count' | 'sum' | 'avg' | 'max' | 'min';
@@ -1402,18 +1418,89 @@ export interface DashboardChartMetric {
   field: string | null;
 }
 
-/** 图表数据源配置（数据源为单个表单） */
+/** 图表样式配置（ECharts 数据驱动图表可选） */
+export interface DashboardChartStyle {
+  showLegend: boolean;
+  showLabel: boolean;
+  smooth: boolean;
+  doughnut: boolean;
+}
+
+/** 仪表盘范围（仅 gauge；max 必须大于 min） */
+export interface DashboardGaugeConfig {
+  min: number;
+  max: number;
+}
+
+/** 雷达图上限（仅 radar；max 为 null 时按数据自适应） */
+export interface DashboardRadarConfig {
+  max: number | null;
+}
+
+/** 数据卡片单个指标：独立聚合 + 可选分组维度（趋势/对比） + 筛选 */
+export interface DashboardCardMetric {
+  label: string;
+  agg: DashboardMetricAgg;
+  field: string | null;
+  dimension: string | null;
+  filters: ViewFilter[];
+}
+
+/** 数据卡片配置：说明/图标/单位 + 1-4 个指标（同一数据源表单） */
+export interface DashboardCardConfig {
+  description: string;
+  icon: string;
+  unit: string;
+  metrics: DashboardCardMetric[];
+}
+
+/** 自定义图表配置：原始 ECharts option（JSON 对象） */
+export interface DashboardCustomConfig {
+  option: Record<string, unknown>;
+}
+
+/** Mermaid 图表种类（9 种，与共享适配器一致） */
+export type DashboardMermaidDiagramType =
+  | 'flowDiagram'
+  | 'sequenceDiagram'
+  | 'classDiagram'
+  | 'stateDiagram'
+  | 'quadrantDiagram'
+  | 'mindmapDiagram'
+  | 'timelineDiagram'
+  | 'packetDiagram'
+  | 'kanbanDiagram';
+
+export type DashboardMermaidTheme = 'auto' | 'default' | 'dark' | 'forest' | 'neutral' | 'base';
+
+/** Mermaid 图表配置：种类 + 源码 + 主题 + 初始化配置（安全关键键由服务端剔除） */
+export interface DashboardMermaidConfig {
+  diagramType: DashboardMermaidDiagramType;
+  source: string;
+  theme: DashboardMermaidTheme;
+  config: Record<string, unknown>;
+}
+
+/** 图表配置（数据源为单个表单；静态图表 formId/dimension/metric 为 null） */
 export interface DashboardChart {
   id: string;
   type: DashboardChartType;
   title: string;
   layout: DashboardChartLayout;
-  formId: number;
-  /** 维度字段（group by）；指标卡可为 null，其余图表必填 */
+  formId: number | null;
+  /** 维度字段（group by）；指标卡/仪表盘/卡片/静态图表为 null，其余聚合图表必填 */
   dimension: string | null;
-  metric: DashboardChartMetric;
+  metric: DashboardChartMetric | null;
   /** 结构化筛选条件（多条件 AND，运算符与视图筛选一致） */
   filters: ViewFilter[];
+  style?: DashboardChartStyle;
+  gauge?: DashboardGaugeConfig;
+  radar?: DashboardRadarConfig;
+  /** 散点图 X 轴第二指标（仅 scatter） */
+  xMetric?: DashboardChartMetric;
+  card?: DashboardCardConfig;
+  custom?: DashboardCustomConfig;
+  mermaid?: DashboardMermaidConfig;
 }
 
 /** 看板（GLOSSARY: 由图表组件组成的只读统计展示，由独立的看板设计模块维护） */
@@ -1431,21 +1518,46 @@ export interface DashboardPayload {
   charts: DashboardChart[];
 }
 
-/** 图表预览入参（单个图表的数据源配置） */
+/** 图表预览入参（单个图表的数据源配置 + 类型专属配置） */
 export interface DashboardChartPreviewPayload {
   type: DashboardChartType;
   formId: number | null;
   dimension: string | null;
-  metric: DashboardChartMetric;
+  metric: DashboardChartMetric | null;
   filters: ViewFilter[];
+  style?: DashboardChartStyle;
+  gauge?: DashboardGaugeConfig;
+  radar?: DashboardRadarConfig;
+  xMetric?: DashboardChartMetric;
+  card?: DashboardCardConfig;
+  custom?: DashboardCustomConfig;
+  mermaid?: DashboardMermaidConfig;
 }
 
-/** 单个图表的聚合结果：无维度（指标卡）时 value 为单值、rows 为空；有维度时 value 为 null、rows 为分组行 */
+/** 图表分组行：散点图额外带 x（第二指标 X 值） */
+export interface DashboardChartRow {
+  label: string;
+  value: number | null;
+  x?: number | null;
+}
+
+/** 数据卡片单个指标的计算结果 */
+export interface DashboardCardMetricData {
+  label: string;
+  value: number | null;
+  rows: DashboardChartRow[];
+}
+
+/**
+ * 单个图表的聚合结果：无维度（指标卡/仪表盘）时 value 为单值、rows 为空；有维度时 value 为 null、rows 为分组行；
+ * 数据卡片额外带 card.metrics；静态图表（custom/mermaid）返回空结果。
+ */
 export interface DashboardChartData {
   chartId: string;
   type: DashboardChartType;
   value: number | null;
-  rows: Array<{ label: string; value: number | null }>;
+  rows: DashboardChartRow[];
+  card?: { metrics: DashboardCardMetricData[] };
 }
 
 /** 看板聚合数据：按图表顺序返回 */

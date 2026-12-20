@@ -1,4 +1,6 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import { assertSafeJsonValue } from '../../form/lib/chart.ts';
+import { MERMAID_DIAGRAM_TYPES, MERMAID_THEMES } from '../../form/lib/mermaid.ts';
 import {
   buildFilterClauses,
   normalizeRecordFilters,
@@ -10,12 +12,29 @@ import { formatDate, formatDateTime } from '../../form/lib/time.ts';
 
 /**
  * 看板配置（GLOSSARY: 看板由图表组件组成的只读统计展示）。
- * 图表组件类型：指标卡（metric）、柱状图（bar）、折线图（line）、饼图（pie）。
- * 每个图表的数据源绑定一个表单 + 1 个维度字段（group by；指标卡可无）+ 1 个指标（count/sum/avg/max/min + 字段）
- * + 可选结构化筛选条件（与视图筛选共用运算符白名单，多条件 AND）。
- * 维度/指标/筛选字段一律按表单字段元数据白名单校验；聚合查询生成参数化 SQL（标识符加反引号、值走占位符）。
+ * 图表组件类型（#37 扩展，与 Form-Create Pro ECharts 10 种对齐并补充数据卡片与 Mermaid）：
+ * - 聚合类（绑定表单 + 维度 + 指标 + 筛选）：metric 指标卡、bar 柱状图、line 折线图、pie 饼图、
+ *   area 面积图、stripe 横向条形图、funnel 漏斗图、gauge 仪表盘（单值，无维度）、radar 雷达图、
+ *   scatter 散点图（维度 + metric 为 Y + xMetric 为 X）；
+ * - card 数据卡片：同一表单下最多 4 个指标，每个指标可独立配置聚合/可选维度/筛选；
+ * - 静态类（不依赖表单聚合）：custom 自定义 ECharts option、mermaid Mermaid 源码（9 种图表种类）。
+ * 维度/指标/筛选/第二指标字段一律按表单字段元数据白名单校验；聚合查询生成参数化 SQL（标识符加反引号、值走占位符）。
  */
-export const DASHBOARD_CHART_TYPES = ['metric', 'bar', 'line', 'pie'] as const;
+export const DASHBOARD_CHART_TYPES = [
+  'metric',
+  'bar',
+  'line',
+  'pie',
+  'area',
+  'stripe',
+  'funnel',
+  'gauge',
+  'radar',
+  'scatter',
+  'custom',
+  'card',
+  'mermaid',
+] as const;
 export type DashboardChartType = (typeof DASHBOARD_CHART_TYPES)[number];
 
 export const DASHBOARD_CHART_TYPE_LABELS: Record<DashboardChartType, string> = {
@@ -23,7 +42,31 @@ export const DASHBOARD_CHART_TYPE_LABELS: Record<DashboardChartType, string> = {
   bar: '柱状图',
   line: '折线图',
   pie: '饼图',
+  area: '面积图',
+  stripe: '横向条形图',
+  funnel: '漏斗图',
+  gauge: '仪表盘',
+  radar: '雷达图',
+  scatter: '散点图',
+  custom: '自定义图表',
+  card: '数据卡片',
+  mermaid: 'Mermaid 图表',
 };
+
+/** 不依赖表单聚合的静态图表类型（源码/配置直接渲染） */
+export const DASHBOARD_STATIC_CHART_TYPES = ['custom', 'mermaid'] as const;
+/** 支持样式配置（图例/数值标签/平滑/环形）的 ECharts 数据驱动图表类型 */
+export const DASHBOARD_STYLED_CHART_TYPES = [
+  'bar',
+  'line',
+  'pie',
+  'area',
+  'stripe',
+  'funnel',
+  'gauge',
+  'radar',
+  'scatter',
+] as const;
 
 export const DASHBOARD_METRIC_AGGS = ['count', 'sum', 'avg', 'max', 'min'] as const;
 export type DashboardMetricAgg = (typeof DASHBOARD_METRIC_AGGS)[number];
@@ -51,6 +94,25 @@ const CHART_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 const DEFAULT_LAYOUT = { w: 6, h: 4 };
 
+/** 数据卡片最多指标数 / 文案长度上限（与前端设计器一致） */
+export const DASHBOARD_CARD_MAX_METRICS = 4;
+const CARD_DESCRIPTION_MAX_LENGTH = 200;
+const CARD_ICON_MAX_LENGTH = 64;
+const CARD_UNIT_MAX_LENGTH = 16;
+const CARD_METRIC_LABEL_MAX_LENGTH = 32;
+const CUSTOM_OPTION_MAX_SIZE = 20_000;
+const MERMAID_SOURCE_MAX_LENGTH = 20_000;
+const MERMAID_CONFIG_MAX_SIZE = 4000;
+const MERMAID_FORBIDDEN_CONFIG_KEYS = new Set(['securityLevel', 'startOnLoad', 'suppressErrorRendering', 'theme']);
+
+export const DASHBOARD_STYLE_DEFAULTS: DashboardChartStyle = {
+  showLegend: true,
+  showLabel: false,
+  smooth: true,
+  doughnut: true,
+};
+export const DASHBOARD_GAUGE_DEFAULTS: DashboardGaugeConfig = { min: 0, max: 100 };
+
 export interface DashboardChartLayout {
   x: number;
   y: number;
@@ -70,16 +132,81 @@ export interface DashboardChartFilter {
   value: unknown;
 }
 
+/** 图表样式配置（ECharts 数据驱动图表可选；缺省值见 DASHBOARD_STYLE_DEFAULTS） */
+export interface DashboardChartStyle {
+  showLegend: boolean;
+  showLabel: boolean;
+  smooth: boolean;
+  doughnut: boolean;
+}
+
+/** 仪表盘范围（单值图表；max 必须大于 min） */
+export interface DashboardGaugeConfig {
+  min: number;
+  max: number;
+}
+
+/** 雷达图指标上限（max 为 null 时由前端按数据最大值自适应） */
+export interface DashboardRadarConfig {
+  max: number | null;
+}
+
+/** 数据卡片单个指标配置：独立聚合/可选维度（分组返回 rows 用于趋势/对比）/筛选 */
+export interface DashboardCardMetric {
+  label: string;
+  agg: DashboardMetricAgg;
+  field: string | null;
+  dimension: string | null;
+  filters: DashboardChartFilter[];
+}
+
+/** 数据卡片配置：说明/图标/单位 + 1-4 个指标（同一数据源表单） */
+export interface DashboardCardConfig {
+  description: string;
+  icon: string;
+  unit: string;
+  metrics: DashboardCardMetric[];
+}
+
+/** 自定义图表配置：原始 ECharts option（JSON 对象） */
+export interface DashboardCustomConfig {
+  option: Record<string, unknown>;
+}
+
+/** Mermaid 图表配置：9 种图表种类 + 源码 + 主题 + 初始化配置（安全关键键剔除） */
+export interface DashboardMermaidConfig {
+  diagramType: string;
+  source: string;
+  theme: string;
+  config: Record<string, unknown>;
+}
+
 export interface DashboardChart {
   id: string;
   type: DashboardChartType;
   title: string;
   layout: DashboardChartLayout;
-  formId: number;
-  /** 维度字段（group by）；指标卡可为 null，其余图表必填 */
+  /** 数据源表单 id；静态图表（custom / mermaid）为 null */
+  formId: number | null;
+  /** 维度字段（group by）；指标卡/仪表盘/卡片/静态图表为 null，其余数据驱动图表必填 */
   dimension: string | null;
-  metric: DashboardChartMetric;
+  /** 指标；卡片/静态图表为 null */
+  metric: DashboardChartMetric | null;
   filters: DashboardChartFilter[];
+  /** 样式配置（仅 ECharts 数据驱动图表且入参提供时持久化） */
+  style?: DashboardChartStyle;
+  /** 仪表盘范围（仅 gauge） */
+  gauge?: DashboardGaugeConfig;
+  /** 雷达图上限（仅 radar） */
+  radar?: DashboardRadarConfig;
+  /** 散点图 X 轴第二指标（仅 scatter） */
+  xMetric?: DashboardChartMetric;
+  /** 数据卡片配置（仅 card） */
+  card?: DashboardCardConfig;
+  /** 自定义图表配置（仅 custom） */
+  custom?: DashboardCustomConfig;
+  /** Mermaid 图表配置（仅 mermaid） */
+  mermaid?: DashboardMermaidConfig;
 }
 
 export function parseDashboardName(value: unknown): string {
@@ -370,4 +497,302 @@ export function formatDimensionLabel(field: FormField, raw: unknown): string {
     default:
       return String(raw);
   }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** 图表样式配置：可选；缺省返回 undefined（旧图表不写入 style 字段），提供时按布尔白名单严格校验并补齐默认值 */
+export function parseChartStyle(value: unknown): DashboardChartStyle | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!isPlainObject(value)) {
+    throw new ApiError(400, '图表样式配置错误');
+  }
+  const style: DashboardChartStyle = { ...DASHBOARD_STYLE_DEFAULTS };
+  for (const key of ['showLegend', 'showLabel', 'smooth', 'doughnut'] as const) {
+    const raw = value[key];
+    if (raw === undefined || raw === null) {
+      continue;
+    }
+    if (typeof raw !== 'boolean') {
+      throw new ApiError(400, `图表样式项「${key}」必须是布尔值`);
+    }
+    style[key] = raw;
+  }
+  return style;
+}
+
+function parseGaugeBound(raw: unknown, fallback: number, message: string): number {
+  if (raw === undefined || raw === null) {
+    return fallback;
+  }
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    throw new ApiError(400, message);
+  }
+  return raw;
+}
+
+/** 仪表盘范围配置：缺省 { min: 0, max: 100 }；min/max 必须为有限数字且 max > min */
+export function parseGaugeConfig(value: unknown): DashboardGaugeConfig {
+  if (value === undefined || value === null) {
+    return { ...DASHBOARD_GAUGE_DEFAULTS };
+  }
+  if (!isPlainObject(value)) {
+    throw new ApiError(400, '仪表盘配置错误');
+  }
+  const min = parseGaugeBound(value.min, DASHBOARD_GAUGE_DEFAULTS.min, '仪表盘最小值必须是数字');
+  const max = parseGaugeBound(value.max, DASHBOARD_GAUGE_DEFAULTS.max, '仪表盘最大值必须是数字');
+  if (max <= min) {
+    throw new ApiError(400, '仪表盘最大值必须大于最小值');
+  }
+  return { min, max };
+}
+
+/** 雷达图配置：max 可选（null 为前端自适应），提供时须为正数 */
+export function parseRadarConfig(value: unknown): DashboardRadarConfig {
+  if (value === undefined || value === null) {
+    return { max: null };
+  }
+  if (!isPlainObject(value)) {
+    throw new ApiError(400, '雷达图配置错误');
+  }
+  const raw = value.max;
+  if (raw === undefined || raw === null) {
+    return { max: null };
+  }
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
+    throw new ApiError(400, '雷达图最大值必须是正数');
+  }
+  return { max: raw };
+}
+
+function parseCardText(raw: unknown, label: string, maxLength: number): string {
+  if (raw === undefined || raw === null) {
+    return '';
+  }
+  if (typeof raw !== 'string') {
+    throw new ApiError(400, `${label}必须是字符串`);
+  }
+  const text = raw.trim();
+  if (text.length > maxLength) {
+    throw new ApiError(400, `${label}不能超过 ${maxLength} 个字符`);
+  }
+  return text;
+}
+
+/**
+ * 数据卡片配置：description/icon/unit 可选（去首尾空白，长度上限）；
+ * metrics 1-4 项，每项 label 可选、agg/field 与看板指标同规则、dimension 可选（空为单值，非空按维度分组）、filters 与看板筛选同规则。
+ */
+export function parseCardConfig(value: unknown, fields: FormField[]): DashboardCardConfig {
+  if (!isPlainObject(value)) {
+    throw new ApiError(400, '请配置数据卡片指标');
+  }
+  const rawMetrics = value.metrics;
+  if (rawMetrics === undefined || rawMetrics === null) {
+    throw new ApiError(400, '请配置数据卡片指标');
+  }
+  if (!Array.isArray(rawMetrics)) {
+    throw new ApiError(400, '数据卡片指标格式错误');
+  }
+  if (rawMetrics.length === 0) {
+    throw new ApiError(400, '请配置数据卡片指标');
+  }
+  if (rawMetrics.length > DASHBOARD_CARD_MAX_METRICS) {
+    throw new ApiError(400, `数据卡片最多配置 ${DASHBOARD_CARD_MAX_METRICS} 个指标`);
+  }
+  const description = parseCardText(value.description, '卡片说明', CARD_DESCRIPTION_MAX_LENGTH);
+  const icon = parseCardText(value.icon, '卡片图标', CARD_ICON_MAX_LENGTH);
+  const unit = parseCardText(value.unit, '卡片单位', CARD_UNIT_MAX_LENGTH);
+  const metrics: DashboardCardMetric[] = rawMetrics.map((raw) => {
+    if (!isPlainObject(raw)) {
+      throw new ApiError(400, '数据卡片指标格式错误');
+    }
+    const label = parseCardText(raw.label, '指标名称', CARD_METRIC_LABEL_MAX_LENGTH);
+    const metric = parseChartMetric(raw, fields);
+    const dimensionRaw = typeof raw.dimension === 'string' ? raw.dimension.trim() : '';
+    const dimension = dimensionRaw ? parseChartDimension(raw.dimension, 'bar', fields) : null;
+    const filters = parseChartFilters(raw.filters, fields);
+    return { label, agg: metric.agg, field: metric.field, dimension, filters };
+  });
+  return { description, icon, unit, metrics };
+}
+
+/** 自定义图表配置：option 必须为非空 JSON 对象（安全 JSON 校验 + 20KB 上限） */
+export function parseCustomConfig(value: unknown): DashboardCustomConfig {
+  if (!isPlainObject(value)) {
+    throw new ApiError(400, '请配置自定义图表 option');
+  }
+  const option = value.option;
+  if (option === undefined || option === null) {
+    throw new ApiError(400, '请配置自定义图表 option');
+  }
+  if (!isPlainObject(option)) {
+    throw new ApiError(400, '自定义图表 option 必须是 JSON 对象');
+  }
+  if (Object.keys(option).length === 0) {
+    throw new ApiError(400, '自定义图表 option 不能为空');
+  }
+  assertSafeJsonValue(option, '自定义图表');
+  const serialized = JSON.stringify(option);
+  if (serialized.length > CUSTOM_OPTION_MAX_SIZE) {
+    throw new ApiError(400, `自定义图表 option 不能超过 ${CUSTOM_OPTION_MAX_SIZE} 个字符`);
+  }
+  return { option: JSON.parse(serialized) as Record<string, unknown> };
+}
+
+/**
+ * Mermaid 图表配置：9 种图表种类白名单 + 源码（非空、去首尾空白、≤20000 字符）+ 主题白名单（缺省 auto）
+ * + 初始化配置（JSON 对象、≤4000 字符，安全关键键 securityLevel/startOnLoad/suppressErrorRendering/theme 剔除）。
+ * 源码语法错误由前端渲染器显示错误态，不在服务端解析。
+ */
+export function parseMermaidConfig(value: unknown): DashboardMermaidConfig {
+  if (!isPlainObject(value)) {
+    throw new ApiError(400, '请配置 Mermaid 图表');
+  }
+  const rawType = value.diagramType;
+  if (rawType === undefined || rawType === null || rawType === '') {
+    throw new ApiError(400, '请选择 Mermaid 图表类型');
+  }
+  if (typeof rawType !== 'string' || !(MERMAID_DIAGRAM_TYPES as readonly string[]).includes(rawType)) {
+    throw new ApiError(400, `不支持的 Mermaid 图表类型「${String(rawType)}」`);
+  }
+  if (value.source === undefined || value.source === null) {
+    throw new ApiError(400, 'Mermaid 图表的源码不能为空');
+  }
+  if (typeof value.source !== 'string') {
+    throw new ApiError(400, 'Mermaid 图表的源码必须为字符串');
+  }
+  const source = value.source.trim();
+  if (!source) {
+    throw new ApiError(400, 'Mermaid 图表的源码不能为空');
+  }
+  if (source.length > MERMAID_SOURCE_MAX_LENGTH) {
+    throw new ApiError(400, `Mermaid 图表的源码不能超过 ${MERMAID_SOURCE_MAX_LENGTH} 个字符`);
+  }
+  let config: Record<string, unknown> = {};
+  if (value.config !== undefined && value.config !== null) {
+    if (!isPlainObject(value.config)) {
+      throw new ApiError(400, 'Mermaid 图表的配置必须为 JSON 对象');
+    }
+    assertSafeJsonValue(value.config, 'Mermaid 图表');
+    const serialized = JSON.stringify(value.config);
+    if (serialized.length > MERMAID_CONFIG_MAX_SIZE) {
+      throw new ApiError(400, `Mermaid 图表的配置不能超过 ${MERMAID_CONFIG_MAX_SIZE} 个字符`);
+    }
+    const parsed = JSON.parse(serialized) as Record<string, unknown>;
+    for (const key of Object.keys(parsed)) {
+      if (MERMAID_FORBIDDEN_CONFIG_KEYS.has(key)) {
+        delete parsed[key];
+      }
+    }
+    config = parsed;
+  }
+  let theme = 'auto';
+  if (value.theme !== undefined && value.theme !== null && value.theme !== '') {
+    if (typeof value.theme !== 'string' || !(MERMAID_THEMES as readonly string[]).includes(value.theme)) {
+      throw new ApiError(400, `不支持的 Mermaid 主题「${String(value.theme)}」`);
+    }
+    theme = value.theme;
+  }
+  return { diagramType: rawType, source, theme, config };
+}
+
+/** 卡片/自定义/Mermaid 不接受顶层聚合字段（维度/指标/筛选）；静态图表也不接受数据源表单 */
+function rejectTopLevelAggregation(
+  item: Record<string, unknown>,
+  type: DashboardChartType,
+  rejectFormId: boolean,
+): void {
+  const label = DASHBOARD_CHART_TYPE_LABELS[type];
+  if (rejectFormId && item.formId !== undefined && item.formId !== null && item.formId !== '') {
+    throw new ApiError(400, `「${label}」不支持数据源表单`);
+  }
+  const dimension = item.dimension;
+  const hasDimension =
+    typeof dimension === 'string' ? dimension.trim() !== '' : dimension !== undefined && dimension !== null;
+  if (hasDimension) {
+    throw new ApiError(400, `「${label}」不支持维度字段`);
+  }
+  if (item.metric !== undefined && item.metric !== null) {
+    throw new ApiError(400, `「${label}」不支持指标配置`);
+  }
+  const filters = item.filters;
+  if (filters !== undefined && filters !== null && (!Array.isArray(filters) || filters.length > 0)) {
+    throw new ApiError(400, `「${label}」不支持筛选条件`);
+  }
+}
+
+export type ParsedChartDataConfig = Omit<DashboardChart, 'id' | 'type' | 'title' | 'layout' | 'formId'>;
+
+/**
+ * 按图表类型校验并规范化聚合/样式/专属配置（保存、预览与查询三处共用同一白名单）。
+ * fields 为数据源表单字段元数据；静态图表（custom / mermaid）传 null。
+ */
+export function parseChartConfigByType(
+  item: Record<string, unknown>,
+  type: DashboardChartType,
+  fields: FormField[] | null,
+): ParsedChartDataConfig {
+  if (type === 'custom') {
+    rejectTopLevelAggregation(item, type, true);
+    return { dimension: null, metric: null, filters: [], custom: parseCustomConfig(item.custom) };
+  }
+  if (type === 'mermaid') {
+    rejectTopLevelAggregation(item, type, true);
+    return { dimension: null, metric: null, filters: [], mermaid: parseMermaidConfig(item.mermaid) };
+  }
+  if (!fields) {
+    throw new ApiError(400, '图表数据源表单不存在');
+  }
+  if (type === 'card') {
+    rejectTopLevelAggregation(item, type, false);
+    return {
+      dimension: null,
+      metric: null,
+      filters: [],
+      card: parseCardConfig(item.card, fields),
+    };
+  }
+  if (type === 'gauge') {
+    const dimensionRaw = item.dimension;
+    if (typeof dimensionRaw === 'string' && dimensionRaw.trim() !== '') {
+      throw new ApiError(400, '「仪表盘」不支持维度字段');
+    }
+    const metric = parseChartMetric(item.metric, fields);
+    const filters = parseChartFilters(item.filters, fields);
+    const style = parseChartStyle(item.style);
+    const gauge = parseGaugeConfig(item.gauge);
+    return {
+      dimension: null,
+      metric,
+      filters,
+      gauge,
+      ...(style ? { style } : {}),
+    };
+  }
+  const dimension = parseChartDimension(item.dimension, type, fields);
+  const metric = parseChartMetric(item.metric, fields);
+  const filters = parseChartFilters(item.filters, fields);
+  const base: ParsedChartDataConfig = { dimension, metric, filters };
+  if (type === 'metric') {
+    return base;
+  }
+  const style = parseChartStyle(item.style);
+  if (style) {
+    base.style = style;
+  }
+  if (type === 'radar') {
+    base.radar = parseRadarConfig(item.radar);
+  }
+  if (type === 'scatter') {
+    if (item.xMetric === undefined || item.xMetric === null) {
+      throw new ApiError(400, '「散点图」需要配置第二个指标');
+    }
+    base.xMetric = parseChartMetric(item.xMetric, fields);
+  }
+  return base;
 }

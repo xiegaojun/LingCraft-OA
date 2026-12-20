@@ -120,7 +120,7 @@ export function useEChartRenderer(canvasRef: Ref<HTMLElement | null>, options: E
     render();
   }
 
-  watch(() => (options.watchSources ? options.watchSources() : []), renderAfterTick);
+  watch(() => (options.watchSources ? options.watchSources() : []), renderAfterTick, { deep: true });
 
   // 主题切换：等待 html 主题类更新后按新主题令牌重绘图表
   watch(() => settings.theme, renderAfterTick);
