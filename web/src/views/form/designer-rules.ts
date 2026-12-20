@@ -1,3 +1,4 @@
+import { defineComponent, h, resolveComponent } from 'vue';
 import FcDesigner from '@form-create/designer';
 // 官方 zh-cn 语言包（UMD/CJS 入口，无类型声明），在其基础上覆盖组件菜单显示名称
 // @ts-expect-error 语言包入口无类型声明
@@ -20,13 +21,11 @@ import type { DesignerRule } from './form-schema';
 import { DISPLAY_NODE_LABELS, DISPLAY_NODE_NAMES, type DisplayNodeKind } from './display-config';
 
 /**
- * @form-create/designer 定制配置：
- * - 左侧菜单仅暴露 Spec 约定的 9 类原子组件（含日期时间、下拉多选独立入口）、3 类组合组件（分组、分栏、标签页）
- *   与 4 类业务组件（用户选择、部门选择、关联表单、流水号）；
- * - 自定义拖拽规则：日期时间（datePicker + type=datetime）、下拉多选（select + multiple）、分组（elCard 纯布局容器）、
- *   业务组件（以 select/input 承载预览，props.lcBizType 标记业务类型，关联表单可配置目标表单、流水号可配置前缀）；
- * - 新拖入组件默认生成合法列名（小写字母开头，仅小写字母/数字/下划线）；
- * - 右侧基础配置追加「默认值」输入（映射到规则 value）。
+ * @form-create/designer 定制配置（#58 原生设计器重做）：
+ * - 左侧组件栏 = 官方原生 40 项（基础/子表单/辅助/布局组件） + LingCraft 业务/高级/数据/布局/图表/Mermaid/弹层/展示/模板组件；
+ * - 自定义组件按 T13 契约输出规范 type（lcUserSelect、lcFlex、lcLineChart 等）与合规 props；
+ * - 右侧组件页签 = 原生 属性/校验/样式/事件/联动/自定义属性 + LingCraft 扩展面板；
+ * - 右侧表单页签 = 原生 option 配置 + 内嵌 LingCraft 表单级配置（见 FormConfigPanel）。
  */
 
 let fieldSeq = 0;
@@ -41,157 +40,108 @@ interface DesignerStaticApi {
   addDragRule: (rule: unknown | unknown[]) => void;
   makeOptionsRule: (t: (name: string) => string, to?: string, label?: string, value?: string) => DesignerRule;
   makeTreeOptions: (pre: string, config: { label: string; value: string }, level?: number) => DesignerRule[];
+  makeTreeOptionsRule: (
+    t: (name: string) => string,
+    to: string,
+    label?: string,
+    value?: string,
+    children?: string,
+  ) => DesignerRule;
 }
 
 const designerStatic = FcDesigner as unknown as DesignerStaticApi;
 
-function defaultOptions(): DesignerRule[] {
-  return designerStatic.makeTreeOptions('选项', { label: 'label', value: 'value' }, 1);
+/** 默认扁平选项（与既有表单运行时 E2E/默认值保持一致的 选项01/02/03） */
+function defaultOptions(): Array<{ label: string; value: string }> {
+  return [
+    { label: '选项01', value: '1' },
+    { label: '选项02', value: '2' },
+    { label: '选项03', value: '3' },
+  ];
 }
 
-/** 自定义拖拽规则：日期时间（Element Plus datePicker，type=datetime） */
-const dateTimeDragRule = {
-  menu: 'atomic',
-  icon: 'icon-date',
-  label: '日期时间',
-  name: 'lcDateTime',
-  input: true,
-  event: ['change'],
-  rule() {
-    return {
-      type: 'datePicker',
-      field: nextFieldName('datetime'),
-      title: '日期时间',
-      info: '',
-      $required: false,
-      props: { type: 'datetime', format: 'YYYY-MM-DD HH:mm:ss', valueFormat: 'YYYY-MM-DD HH:mm:ss' },
-    };
-  },
-  props() {
-    return [
-      { type: 'input', field: 'placeholder', title: '占位提示' },
-      { type: 'switch', field: 'clearable', title: '可清空', value: true },
-    ];
-  },
-};
+function cloneOptions(): Array<{ label: string; value: string }> {
+  return defaultOptions().map((option) => ({ ...option }));
+}
 
-/** 自定义拖拽规则：下拉多选（Element Plus select，multiple=true） */
-const multiSelectDragRule = {
-  menu: 'atomic',
-  icon: 'icon-select',
-  label: '下拉多选',
-  name: 'lcMultiSelect',
-  input: true,
-  event: ['change'],
-  rule() {
-    return {
-      type: 'select',
-      field: nextFieldName('multiselect'),
-      title: '下拉多选',
-      info: '',
-      $required: false,
-      props: { multiple: true },
-      options: defaultOptions(),
-    };
-  },
-  props(_rule: unknown, { t }: { t: (name: string) => string }) {
-    return [designerStatic.makeOptionsRule(t, 'options'), { type: 'input', field: 'placeholder', title: '占位提示' }];
-  },
-};
-
-/** 自定义拖拽规则：表格布局（容器，每个子组件占一个单元格，按右侧列数在运行时渲染为表格） */
-const tableDragRule = {
-  menu: 'layout',
-  icon: 'icon-table',
-  label: '表格布局',
-  name: 'lcTable',
-  drag: true,
-  inside: false,
-  mask: false,
-  rule() {
-    return {
-      type: 'elCard',
-      title: '表格布局',
-      props: { lcLayout: 'table', header: '表格布局', shadow: 'never', cols: 2 },
-      style: { width: '100%' },
-      children: [],
-    };
-  },
-  props() {
-    return [
-      {
-        type: 'inputNumber',
-        field: 'cols',
-        title: '列数',
-        props: { min: 1, max: 6, step: 1 },
-      },
-    ];
-  },
-};
-
-/** 自定义拖拽规则：分组（elCard 纯布局容器，接受任意子组件） */
-const groupDragRule = {
-  menu: 'layout',
-  icon: 'icon-card',
-  label: '分组',
-  name: 'lcGroup',
-  drag: true,
-  inside: false,
-  mask: false,
-  rule() {
-    return {
-      type: 'elCard',
-      title: '分组',
-      props: { header: '分组', shadow: 'never' },
-      style: { width: '100%' },
-      children: [],
-    };
-  },
-  props() {
-    return [{ type: 'input', field: 'header', title: '分组标题' }];
-  },
-};
-
-/** 关联表单字段「目标表单」下拉候选项（由 FormDesigner 在挂载时加载当前未删除表单后注入） */
+/** 关联表单字段「目标表单」下拉候选项（FormDesigner 挂载时加载） */
 let relationFormOptions: Array<{ label: string; value: number }> = [];
 
 export function setRelationFormOptions(forms: Array<{ id: number; name: string }>): void {
   relationFormOptions = forms.map((form) => ({ label: form.name, value: form.id }));
 }
 
-/** 按钮业务组件「选择按钮」下拉候选项（由 FormDesigner 在挂载时加载全局按钮目录后注入） */
+/** 按钮业务组件「选择按钮」下拉候选项（FormDesigner 挂载时加载全局按钮目录） */
 let buttonCatalogOptions: Array<{ label: string; value: number }> = [];
 
 export function setButtonCatalogOptions(buttons: Array<{ id: number; name: string; code: string }>): void {
   buttonCatalogOptions = buttons.map((button) => ({ label: `${button.name}（${button.code}）`, value: button.id }));
 }
 
-/** 自定义拖拽规则：业务组件-按钮（引用全局按钮目录，不建业务列；右侧可配置本地名称/图标/样式/位置与点击事件脚本） */
-const buttonDragRule = {
+/** 规范字段组件工厂：按契约输出 type/field/title/props/options */
+function fieldRule(
+  type: string,
+  title: string,
+  field: string,
+  props: Record<string, unknown> = {},
+  extra: Partial<DesignerRule> = {},
+): DesignerRule {
+  return {
+    type,
+    _fc_drag_tag: type,
+    field,
+    title,
+    info: '',
+    $required: false,
+    props,
+    ...extra,
+  };
+}
+
+/** 规范非字段组件工厂：不输出 field/$required/value */
+function nodeRule(type: string, props: Record<string, unknown> = {}, extra: Partial<DesignerRule> = {}): DesignerRule {
+  return {
+    type,
+    _fc_drag_tag: type,
+    props,
+    ...extra,
+  };
+}
+
+function placeholderProps(title?: string): DesignerRule[] {
+  return [{ type: 'input', field: 'placeholder', title: '占位提示', props: title ? { placeholder: title } : {} }];
+}
+
+// ---------------- 业务组件（10） ----------------
+
+const lcButtonDragRule = {
   menu: 'business',
   icon: 'icon-btn',
   label: '按钮',
   name: 'lcButton',
   drag: true,
+  inside: false,
+  mask: false,
+  event: ['click'],
+  validate: false,
   rule() {
-    return {
-      type: 'elButton',
-      title: '按钮',
-      info: '',
-      props: {
-        lcBizType: 'button',
-        buttonId: null,
-        label: '',
-        icon: '',
-        buttonStyle: 'default',
-        position: 'formInline',
-        lcClickScript: '',
-      },
-    };
+    return nodeRule('lcButton', {
+      buttonId: null,
+      label: '',
+      icon: '',
+      buttonStyle: 'default',
+      position: 'formInline',
+    });
   },
   props() {
     return [
-      { type: 'select', field: 'buttonId', title: '选择按钮', options: [...buttonCatalogOptions] },
+      {
+        type: 'select',
+        field: 'buttonId',
+        title: '选择按钮',
+        options: [...buttonCatalogOptions],
+        props: { placeholder: '从按钮目录选择按钮' },
+      },
       { type: 'input', field: 'label', title: '按钮名称', props: { placeholder: '留空使用按钮目录中的名称' } },
       { type: 'input', field: 'icon', title: '按钮图标', props: { placeholder: 'Element 图标名，留空使用按钮图标' } },
       {
@@ -206,243 +156,122 @@ const buttonDragRule = {
         title: '按钮位置',
         options: FORM_BUTTON_POSITION_OPTIONS.map((option) => ({ label: option.label, value: option.value })),
       },
-      {
-        type: 'input',
-        field: 'lcClickScript',
-        title: '点击事件脚本',
-        props: { type: 'textarea', rows: 2, placeholder: '点击时执行的脚本（可使用 api 与 ctx）' },
-      },
     ];
   },
 };
 
-/** 自定义拖拽规则：业务组件-用户选择（选择启用用户，存用户 ID） */
-const userSelectDragRule = {
-  menu: 'business',
-  icon: 'icon-select',
-  label: '用户选择',
-  name: 'lcUserSelect',
-  input: true,
-  rule() {
-    return {
-      type: 'select',
-      field: nextFieldName('user'),
-      title: '用户选择',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'userSelect' },
-      options: [],
-    };
-  },
-  props() {
-    return [];
-  },
-};
-
-/** 自定义拖拽规则：业务组件-部门选择（部门树选择，存部门 ID） */
-const deptSelectDragRule = {
-  menu: 'business',
-  icon: 'icon-select',
-  label: '部门选择',
-  name: 'lcDeptSelect',
-  input: true,
-  rule() {
-    return {
-      type: 'select',
-      field: nextFieldName('dept'),
-      title: '部门选择',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'deptSelect' },
-      options: [],
-    };
-  },
-  props() {
-    return [];
-  },
-};
-
-/** 自定义拖拽规则：业务组件-用户弹窗选择器（弹窗用户列表，可配单选/多选；存用户 ID 或 ID 数组） */
-const userPickerDragRule = {
-  menu: 'business',
-  icon: 'icon-select',
-  label: '用户选择器',
-  name: 'lcUserPicker',
-  input: true,
-  rule() {
-    return {
-      type: 'select',
-      field: nextFieldName('users'),
-      title: '用户选择器',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'userPicker', multiple: false },
-      options: [],
-    };
-  },
-  props() {
-    return [{ type: 'switch', field: 'multiple', title: '多选', value: false }];
-  },
-};
-
-/** 自定义拖拽规则：业务组件-部门弹窗选择器（弹窗部门树，可配单选/多选；存部门 ID 或 ID 数组） */
-const deptPickerDragRule = {
-  menu: 'business',
-  icon: 'icon-select',
-  label: '部门选择器',
-  name: 'lcDeptPicker',
-  input: true,
-  rule() {
-    return {
-      type: 'select',
-      field: nextFieldName('depts'),
-      title: '部门选择器',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'deptPicker', multiple: false },
-      options: [],
-    };
-  },
-  props() {
-    return [{ type: 'switch', field: 'multiple', title: '多选', value: false }];
-  },
-};
-
-/** 自定义拖拽规则：业务组件-角色弹窗选择器（弹窗角色列表，固定多选；存角色 ID 数组） */
-const rolePickerDragRule = {
-  menu: 'business',
-  icon: 'icon-select',
-  label: '角色选择器',
-  name: 'lcRolePicker',
-  input: true,
-  rule() {
-    return {
-      type: 'select',
-      field: nextFieldName('roles'),
-      title: '角色选择器',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'rolePicker', multiple: true },
-      options: [],
-    };
-  },
-  props() {
-    return [];
-  },
-};
-
-/** 自定义拖拽规则：业务组件-关联表单（选择目标表单的一条记录，存记录 ID；右侧可配置目标表单） */
-const relationDragRule = {
-  menu: 'business',
-  icon: 'icon-select',
-  label: '关联表单',
-  name: 'lcRelation',
-  input: true,
-  rule() {
-    return {
-      type: 'select',
-      field: nextFieldName('relation'),
-      title: '关联表单',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'relation', targetFormId: null },
-      options: [],
-    };
-  },
-  props() {
-    // 每次渲染时读取最新的表单候选项（设计器挂载后异步加载）
-    return [{ type: 'select', field: 'targetFormId', title: '目标表单', options: [...relationFormOptions] }];
-  },
-};
-
-/** 自定义拖拽规则：业务组件-隐藏域（不渲染，可设默认值，参与保存/回显；常作为带出字段目标） */
-const hiddenDragRule = {
-  menu: 'business',
-  icon: 'icon-input',
-  label: '隐藏域',
-  name: 'lcHidden',
-  input: true,
-  rule() {
-    return {
-      type: 'input',
-      field: nextFieldName('hidden'),
-      title: '隐藏域',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'hidden' },
-    };
-  },
-  props() {
-    return [{ type: 'input', field: 'placeholder', title: '占位提示' }];
-  },
-};
-
-/** 自定义拖拽规则：业务组件-子表单（ADR-0008 单列 JSON 数组；子字段在右侧「子表单配置」面板配置） */
-const subformDragRule = {
-  menu: 'business',
-  icon: 'icon-row',
-  label: '子表单',
-  name: 'lcSubform',
-  input: true,
-  rule() {
-    return {
-      type: 'input',
-      field: nextFieldName('subform'),
-      title: '子表单',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'subform', disabled: true, placeholder: '子表单（右侧配置子字段）' },
-    };
-  },
-  props() {
-    return [];
-  },
-};
-
-/** 自定义拖拽规则：业务组件-审批记录（只读，按当前记录展示流程进度与审批历史；右侧可配置标题） */
 const approvalRecordDragRule = {
   menu: 'business',
   icon: 'icon-card',
   label: '审批记录',
   name: 'lcApprovalRecord',
   drag: true,
+  inside: false,
+  mask: false,
   rule() {
-    return {
-      type: 'elCard',
-      title: '审批记录',
-      info: '',
-      props: { lcBizType: 'approvalRecord', title: '审批记录', header: '审批记录', shadow: 'never' },
-      style: { width: '100%' },
-    };
+    return nodeRule('lcApprovalRecord', { title: '审批记录' });
   },
   props() {
     return [{ type: 'input', field: 'title', title: '标题', props: { placeholder: '默认：审批记录' } }];
   },
 };
 
-/** 自定义拖拽规则：业务组件-流水号（后端新增记录时生成，右侧可配置前缀） */
-const serialDragRule = {
-  menu: 'business',
-  icon: 'icon-input',
-  label: '流水号',
-  name: 'lcSerial',
-  input: true,
-  rule() {
-    return {
-      type: 'input',
-      field: nextFieldName('serial'),
-      title: '流水号',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'serial', serialPrefix: '', disabled: true, placeholder: '保存后自动生成' },
-    };
-  },
-  props() {
-    return [{ type: 'input', field: 'serialPrefix', title: '流水号前缀', props: { placeholder: '选填，如 SQ' } }];
-  },
-};
+function businessSelectRule(
+  name: string,
+  label: string,
+  prefix: string,
+  propsFactory: () => Record<string, unknown>,
+  propsPanel: () => DesignerRule[],
+  event?: string[],
+) {
+  return {
+    menu: 'business',
+    icon: 'icon-select',
+    label,
+    name,
+    input: true,
+    ...(event ? { event } : {}),
+    rule() {
+      return fieldRule(name, label, nextFieldName(prefix), propsFactory());
+    },
+    props: propsPanel,
+  };
+}
 
-/** 自定义拖拽规则：Pro 复刻-提及输入（elMention，@ 触发候选项，存文本） */
+const userSelectDragRule = businessSelectRule(
+  'lcUserSelect',
+  '用户选择',
+  'user',
+  () => ({}),
+  () => placeholderProps(),
+);
+
+const deptSelectDragRule = businessSelectRule(
+  'lcDeptSelect',
+  '部门选择',
+  'dept',
+  () => ({}),
+  () => placeholderProps(),
+);
+
+const userPickerDragRule = businessSelectRule(
+  'lcUserPicker',
+  '用户选择器',
+  'users',
+  () => ({ multiple: false }),
+  () => [{ type: 'switch', field: 'multiple', title: '多选', value: false }],
+);
+
+const deptPickerDragRule = businessSelectRule(
+  'lcDeptPicker',
+  '部门选择器',
+  'depts',
+  () => ({ multiple: false }),
+  () => [{ type: 'switch', field: 'multiple', title: '多选', value: false }],
+);
+
+const rolePickerDragRule = businessSelectRule(
+  'lcRolePicker',
+  '角色选择器',
+  'roles',
+  () => ({ multiple: true }),
+  () => [],
+);
+
+const relationDragRule = businessSelectRule(
+  'lcRelation',
+  '关联表单',
+  'relation',
+  () => ({ targetFormId: null }),
+  () => [
+    {
+      type: 'select',
+      field: 'targetFormId',
+      title: '目标表单',
+      options: [...relationFormOptions],
+      props: { placeholder: '选择要关联的表单' },
+    },
+  ],
+);
+
+const serialDragRule = businessSelectRule(
+  'lcSerial',
+  '流水号',
+  'serial',
+  () => ({ serialPrefix: '' }),
+  () => [{ type: 'input', field: 'serialPrefix', title: '流水号前缀', props: { placeholder: '选填，如 SQ' } }],
+);
+
+const hiddenDragRule = businessSelectRule(
+  'lcHidden',
+  '隐藏域',
+  'hidden',
+  () => ({}),
+  () => placeholderProps(),
+);
+
+// ---------------- 高级表单（10） ----------------
+
 const mentionDragRule = {
   menu: 'advanced',
   icon: 'icon-input',
@@ -451,26 +280,17 @@ const mentionDragRule = {
   input: true,
   event: ['change'],
   rule() {
-    return {
-      type: 'input',
-      field: nextFieldName('mention'),
-      title: '提及输入',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'mention', prefix: '@' },
-      options: [],
-    };
+    return fieldRule('lcMention', '提及输入', nextFieldName('mention'), { prefix: '@' }, { options: cloneOptions() });
   },
   props(_rule: unknown, { t }: { t: (name: string) => string }) {
     return [
       designerStatic.makeOptionsRule(t, 'options'),
-      { type: 'input', field: 'placeholder', title: '占位提示' },
+      ...placeholderProps(),
       { type: 'input', field: 'prefix', title: '触发字符', value: '@' },
     ];
   },
 };
 
-/** 自定义拖拽规则：Pro 复刻-分段选择（elSegmented，选项类单选，存选项值） */
 const segmentedDragRule = {
   menu: 'advanced',
   icon: 'icon-radio',
@@ -479,101 +299,47 @@ const segmentedDragRule = {
   input: true,
   event: ['change'],
   rule() {
-    return {
-      type: 'select',
-      field: nextFieldName('segmented'),
-      title: '分段选择',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'segmented' },
-      options: defaultOptions(),
-    };
+    return fieldRule('lcSegmented', '分段选择', nextFieldName('segmented'), {}, { options: cloneOptions() });
   },
   props(_rule: unknown, { t }: { t: (name: string) => string }) {
-    return [designerStatic.makeOptionsRule(t, 'options'), { type: 'input', field: 'placeholder', title: '占位提示' }];
+    return [designerStatic.makeOptionsRule(t, 'options'), ...placeholderProps()];
   },
 };
 
-/** 自定义拖拽规则：Pro 复刻-省市区选择（fcCity，内置省市区静态数据包，值为行政区划代码数组） */
-const cityDragRule = {
-  menu: 'advanced',
-  icon: 'icon-cascader',
-  label: '省市区选择',
-  name: 'lcCity',
-  input: true,
-  rule() {
-    return {
-      type: 'input',
-      field: nextFieldName('city'),
-      title: '省市区选择',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'city', disabled: true, placeholder: '请选择省 / 市 / 区' },
-    };
-  },
-  props() {
-    return [{ type: 'input', field: 'placeholder', title: '占位提示' }];
-  },
-};
+const cityDragRule = businessSelectRule(
+  'lcCity',
+  '省市区选择',
+  'city',
+  () => ({ placeholder: '请选择省 / 市 / 区' }),
+  () => placeholderProps(),
+);
 
-/** 自定义拖拽规则：Pro 复刻-天地图选点（FcTdtMapPicker，需配置天地图 Key，值为 { lng, lat }） */
-const tdtMapDragRule = {
-  menu: 'advanced',
-  icon: 'icon-cascader',
-  label: '天地图选点',
-  name: 'lcTdtMap',
-  input: true,
-  rule() {
-    return {
-      type: 'input',
-      field: nextFieldName('location'),
-      title: '天地图选点',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'tdtMap', disabled: true, placeholder: '点击地图选点' },
-    };
-  },
-  props() {
-    return [{ type: 'input', field: 'placeholder', title: '占位提示' }];
-  },
-};
+const tdtMapDragRule = businessSelectRule(
+  'lcTdtMap',
+  '天地图选点',
+  'location',
+  () => ({ placeholder: '点击地图选点' }),
+  () => placeholderProps(),
+);
 
-/** 自定义拖拽规则：Pro 复刻-编号生成（fcId，新增记录时自动生成编号，只读展示） */
-const idDragRule = {
-  menu: 'advanced',
-  icon: 'icon-input',
-  label: '编号生成',
-  name: 'lcId',
-  input: true,
-  rule() {
-    return {
-      type: 'input',
-      field: nextFieldName('autoid'),
-      title: '编号生成',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'autoId', prefix: '', disabled: true, placeholder: '新增时自动生成编号' },
-    };
-  },
-  props() {
-    return [{ type: 'input', field: 'prefix', title: '编号前缀', props: { placeholder: '选填，如 NO' } }];
-  },
-};
+const idDragRule = businessSelectRule(
+  'lcId',
+  '编号生成',
+  'autoid',
+  () => ({ serialPrefix: '' }),
+  () => [{ type: 'input', field: 'serialPrefix', title: '编号前缀', props: { placeholder: '选填，如 NO' } }],
+);
 
-/** 自定义拖拽规则：Pro 复刻-展示值（fcValue，只读展示目标字段的值，不建业务列） */
 const valueDragRule = {
   menu: 'advanced',
   icon: 'icon-text',
   label: '展示值',
   name: 'lcValue',
+  drag: true,
+  inside: false,
+  mask: false,
   rule() {
-    return {
-      type: 'elTag',
-      title: '',
-      native: true,
-      props: { lcBizType: 'value', label: '展示值', target: '' },
-      children: ['展示值'],
-    };
+    return nodeRule('lcValue', { label: '展示值', target: '' });
   },
   props() {
     return [
@@ -583,184 +349,62 @@ const valueDragRule = {
   },
 };
 
-/** 自定义拖拽规则：Pro 复刻-步骤容器（仅放置在分步表单内，每个步骤可容纳任意字段） */
-function stepRule(title: string) {
-  return {
-    type: 'elCard',
-    _fc_drag_tag: 'lcStep',
-    title,
-    props: { lcLayout: 'step', title, header: title, shadow: 'never' },
-    style: { width: '100%' },
-    children: [],
-  };
-}
-
 const stepDragRule = {
-  menu: 'advanced',
-  icon: 'icon-card',
   label: '步骤',
   name: 'lcStep',
   drag: true,
   inside: true,
+  dragBtn: false,
   mask: false,
+  validate: false,
   rule() {
-    return stepRule('步骤');
+    return nodeRule('lcStep', { title: '步骤' }, { title: '步骤', children: [] });
   },
   props() {
     return [{ type: 'input', field: 'title', title: '步骤标题' }];
   },
 };
 
-/** 自定义拖拽规则：Pro 复刻-分步表单（stepForm，自带 steps 步骤容器；运行时上一步/下一步/提交与分步校验） */
 const stepFormDragRule = {
   menu: 'advanced',
   icon: 'icon-tab',
   label: '分步表单',
   name: 'lcStepForm',
-  drag: true,
-  inside: false,
   mask: false,
+  children: 'lcStep',
+  childrenLen: 2,
+  validate: false,
   rule() {
-    return {
-      type: 'elCard',
-      title: '分步表单',
-      props: { lcLayout: 'steps', header: '分步表单', shadow: 'never' },
-      style: { width: '100%' },
-      children: [stepRule('步骤1'), stepRule('步骤2')],
-    };
+    return nodeRule('lcStepForm', {}, { style: { width: '100%' }, children: [] });
   },
   props() {
     return [];
   },
 };
 
-/** 自定义拖拽规则：Pro 复刻-数据表格（dataTable，Element Plus 表格：列/数据/接口/分页/选择/排序） */
-const dataTableDragRule = {
-  menu: 'data',
-  icon: 'icon-table',
-  label: '数据表格',
-  name: 'lcDataTable',
-  input: true,
-  rule() {
-    return {
-      type: 'input',
-      field: nextFieldName('table'),
-      title: '数据表格',
-      info: '',
-      $required: false,
-      props: {
-        lcBizType: 'dataTable',
-        disabled: true,
-        placeholder: '数据表格',
-        tableColumns: '[{"field":"id","label":"编号"},{"field":"name","label":"名称"}]',
-        tableRows: '[]',
-        fetchUrl: '',
-        pageSize: 10,
-        selectable: 'multi',
-        rowKey: 'id',
-        tree: false,
-      },
-    };
-  },
-  props() {
-    return [
-      {
-        type: 'input',
-        field: 'tableColumns',
-        title: '列配置 JSON',
-        props: {
-          type: 'textarea',
-          rows: 3,
-          placeholder: '[{"field":"id","label":"编号","width":80,"sortable":true}]',
-        },
-      },
-      {
-        type: 'input',
-        field: 'tableRows',
-        title: '静态数据 JSON',
-        props: { type: 'textarea', rows: 3, placeholder: '[{"id":1,"name":"示例"}]' },
-      },
-      {
-        type: 'input',
-        field: 'fetchUrl',
-        title: '接口地址',
-        props: { placeholder: '选填，GET 接口（以 / 或 http(s):// 开头）' },
-      },
-      {
-        type: 'inputNumber',
-        field: 'pageSize',
-        title: '每页条数',
-        value: 10,
-        props: { min: 0, max: 200, step: 1 },
-      },
-      {
-        type: 'select',
-        field: 'selectable',
-        title: '选择模式',
-        value: 'multi',
-        options: [
-          { label: '无', value: 'none' },
-          { label: '单选', value: 'single' },
-          { label: '多选', value: 'multi' },
-        ],
-      },
-      { type: 'input', field: 'rowKey', title: '行键字段', value: 'id' },
-      { type: 'switch', field: 'tree', title: '树表', value: false },
-    ];
-  },
-};
+function defaultSubField(): Record<string, unknown> {
+  return { name: 'name', label: '名称', type: 'input', required: false, options: [] };
+}
 
-/** 自定义拖拽规则：Pro 复刻-弹窗选择（fcDataSelect，弹窗列表 + 搜索 + 多选，值为选项值/选项值数组） */
-const dataSelectDragRule = {
-  menu: 'data',
-  icon: 'icon-select',
-  label: '弹窗选择',
-  name: 'lcDataSelect',
-  input: true,
-  event: ['change'],
-  rule() {
-    return {
-      type: 'select',
-      field: nextFieldName('dselect'),
-      title: '弹窗选择',
-      info: '',
-      $required: false,
-      props: { lcBizType: 'dataSelect', multiple: false },
-      options: defaultOptions(),
-    };
-  },
-  props(_rule: unknown, { t }: { t: (name: string) => string }) {
-    return [
-      designerStatic.makeOptionsRule(t, 'options'),
-      { type: 'switch', field: 'multiple', title: '多选', value: false },
-    ];
-  },
-};
-
-function rowTableRule(type: string, label: string, prefix: string, options: { copyable?: boolean } = {}) {
+function nestedTableRule(name: string, label: string, prefix: string, nested: boolean) {
   return {
     menu: 'advanced',
     icon: 'icon-table',
     label,
-    name: `lc${type.charAt(0).toUpperCase()}${type.slice(1)}`,
+    name,
     input: true,
     rule() {
-      return {
-        type: 'input',
-        field: nextFieldName(prefix),
-        title: label,
-        info: '',
-        $required: false,
-        props: {
-          lcBizType: type,
-          disabled: true,
-          placeholder: '表格表单（右侧配置列）',
-          minRows: 0,
-          maxRows: 0,
-          showRowNumber: true,
-          copyable: options.copyable === true,
-        },
+      const props: Record<string, unknown> = {
+        subFields: [defaultSubField()],
+        minRows: 0,
+        maxRows: 0,
+        showRowNumber: true,
+        copyable: false,
       };
+      if (nested) {
+        props.nestedSubFields = [defaultSubField()];
+      }
+      return fieldRule(name, label, nextFieldName(prefix), props);
     },
     props() {
       const list: DesignerRule[] = [
@@ -771,145 +415,138 @@ function rowTableRule(type: string, label: string, prefix: string, options: { co
           value: 0,
           props: { min: 0, max: 100, step: 1 },
         },
+        {
+          type: 'inputNumber',
+          field: 'maxRows',
+          title: '最大行数（0 不限）',
+          value: 0,
+          props: { min: 0, max: 200, step: 1 },
+        },
+        { type: 'switch', field: 'showRowNumber', title: '显示行号', value: true },
+        { type: 'switch', field: 'copyable', title: '允许复制行', value: false },
       ];
-      if (options.copyable === true) {
-        list.push(
-          {
-            type: 'inputNumber',
-            field: 'maxRows',
-            title: '最大行数（0 不限）',
-            value: 0,
-            props: { min: 0, max: 200, step: 1 },
-          },
-          { type: 'switch', field: 'copyable', title: '允许复制行', value: false },
-        );
-      }
-      list.push({ type: 'switch', field: 'showRowNumber', title: '显示行号', value: true });
       return list;
     },
   };
 }
 
-/** 自定义拖拽规则：Pro 复刻-表格表单（tableForm：可编辑表格行、增删行、最小行数、行号） */
-const tableFormDragRule = rowTableRule('tableForm', '表格表单', 'tableform');
+const nestedTableFormDragRule = nestedTableRule('lcNestedTableForm', '嵌套表格表单', 'nestedtable', true);
+const nestedSubTableFormDragRule = nestedTableRule('lcNestedSubTableForm', '嵌套子表表单', 'nestedsubtable', true);
+const infiniteTableFormDragRule = nestedTableRule('lcInfiniteTableForm', '无限行表格表单', 'infinitetable', false);
 
-/** 自定义拖拽规则：Pro 复刻-高级表格表单（tableFormPro：额外支持最大行数与行复制） */
-const tableFormProDragRule = rowTableRule('tableFormPro', '高级表格表单', 'tableformpro', { copyable: true });
+// ---------------- 数据/表格（3） ----------------
 
-/** 自定义拖拽规则：Pro 复刻-嵌套表格表单（nestedTableForm：主表行内嵌嵌套子表，展开行编辑） */
-const nestedTableFormDragRule = rowTableRule('nestedTableForm', '嵌套表格表单', 'nestedtable');
+function dataTableProps(): Record<string, unknown> {
+  return {
+    tableColumns: '[{"field":"id","label":"编号"},{"field":"name","label":"名称"}]',
+    tableRows: '[]',
+    fetchUrl: '',
+    pageSize: 10,
+    selectable: 'multi',
+    rowKey: 'id',
+    tree: false,
+  };
+}
 
-/** 自定义拖拽规则：Pro 复刻-嵌套子表表单（nestedSubTableForm：主表行卡片内直接内嵌嵌套子表） */
-const nestedSubTableFormDragRule = rowTableRule('nestedSubTableForm', '嵌套子表表单', 'nestedsubtable');
-
-/** 自定义拖拽规则：Pro 复刻-无限行表格表单（infiniteTableForm：编辑最后一行自动追加新行） */
-const infiniteTableFormDragRule = rowTableRule('infiniteTableForm', '无限行表格表单', 'infinitetable');
-
-/** 自定义拖拽规则：Pro 复刻-弹窗容器（fcDialog，内含子表单字段，运行时按钮打开弹窗） */
-const dialogDragRule = {
-  menu: 'popup',
-  icon: 'icon-card',
-  label: '弹窗',
-  name: 'lcDialog',
-  drag: true,
-  inside: false,
-  mask: false,
-  rule() {
-    return {
-      type: 'elCard',
-      title: '弹窗',
-      props: { lcLayout: 'dialog', title: '弹窗', header: '弹窗', shadow: 'never' },
-      style: { width: '100%' },
-      children: [],
-    };
-  },
-  props() {
-    return [{ type: 'input', field: 'title', title: '标题' }];
-  },
-};
-
-/** 自定义拖拽规则：Pro 复刻-抽屉容器（fcDrawer，内含子表单字段，运行时按钮打开抽屉） */
-const drawerDragRule = {
-  menu: 'popup',
-  icon: 'icon-tab',
-  label: '抽屉',
-  name: 'lcDrawer',
-  drag: true,
-  inside: false,
-  mask: false,
-  rule() {
-    return {
-      type: 'elCard',
-      title: '抽屉',
-      props: { lcLayout: 'drawer', title: '抽屉', header: '抽屉', shadow: 'never' },
-      style: { width: '100%' },
-      children: [],
-    };
-  },
-  props() {
-    return [{ type: 'input', field: 'title', title: '标题' }];
-  },
-};
-
-/** 自定义拖拽规则：Pro 复刻-VXE 数据表格（fcVxeDataTable，vxe-table 实现：列/数据/接口/分页/选择/排序/树表） */
-const vxeDataTableDragRule = {
-  menu: 'data',
-  icon: 'icon-table',
-  label: 'VXE 数据表格',
-  name: 'lcVxeDataTable',
-  input: true,
-  rule() {
-    return {
+function dataTablePanel(): DesignerRule[] {
+  return [
+    {
       type: 'input',
-      field: nextFieldName('vxetable'),
-      title: 'VXE 数据表格',
-      info: '',
-      $required: false,
+      field: 'tableColumns',
+      title: '列配置 JSON',
       props: {
-        lcBizType: 'vxeTable',
-        disabled: true,
-        placeholder: 'VXE 数据表格',
-        tableColumns: '[{"field":"id","label":"编号"},{"field":"name","label":"名称"}]',
-        tableRows: '[]',
-        fetchUrl: '',
-        pageSize: 10,
-        selectable: 'multi',
-        rowKey: 'id',
-        tree: false,
+        type: 'textarea',
+        rows: 3,
+        placeholder: '[{"field":"id","label":"编号","width":80,"sortable":true}]',
       },
-    };
+    },
+    {
+      type: 'input',
+      field: 'tableRows',
+      title: '静态数据 JSON',
+      props: { type: 'textarea', rows: 3, placeholder: '[{"id":1,"name":"示例"}]' },
+    },
+    {
+      type: 'input',
+      field: 'fetchUrl',
+      title: '接口地址',
+      props: { placeholder: '选填，GET 接口（以 / 或 http(s):// 开头）' },
+    },
+    {
+      type: 'inputNumber',
+      field: 'pageSize',
+      title: '每页条数',
+      value: 10,
+      props: { min: 0, max: 200, step: 1 },
+    },
+    {
+      type: 'select',
+      field: 'selectable',
+      title: '选择模式',
+      value: 'multi',
+      options: [
+        { label: '无', value: 'none' },
+        { label: '单选', value: 'single' },
+        { label: '多选', value: 'multi' },
+      ],
+    },
+    { type: 'input', field: 'rowKey', title: '行键字段', value: 'id' },
+    { type: 'switch', field: 'tree', title: '树表', value: false },
+  ];
+}
+
+const dataTableDragRule = businessSelectRule('lcDataTable', '数据表格', 'table', dataTableProps, dataTablePanel);
+const vxeDataTableDragRule = businessSelectRule(
+  'lcVxeDataTable',
+  'VXE 数据表格',
+  'vxetable',
+  dataTableProps,
+  dataTablePanel,
+);
+
+const dataSelectDragRule = {
+  menu: 'data',
+  icon: 'icon-select',
+  label: '弹窗选择',
+  name: 'lcDataSelect',
+  input: true,
+  event: ['change'],
+  rule() {
+    return fieldRule(
+      'lcDataSelect',
+      '弹窗选择',
+      nextFieldName('dselect'),
+      { multiple: false },
+      {
+        options: cloneOptions(),
+      },
+    );
   },
-  props() {
-    return dataTableDragRule.props();
+  props(_rule: unknown, { t }: { t: (name: string) => string }) {
+    return [
+      designerStatic.makeOptionsRule(t, 'options'),
+      { type: 'switch', field: 'multiple', title: '多选', value: false },
+    ];
   },
 };
 
-/** 自定义拖拽规则：Pro 复刻-弹性布局容器（fcFlex：方向/水平对齐/垂直对齐/换行/间距，可容纳任意子节点） */
+// ---------------- 布局扩展（4 个可拖入容器 + lcStep） ----------------
+
 const flexDragRule = {
-  menu: 'layout',
+  menu: 'lcLayout',
   icon: 'icon-row',
   label: '弹性布局',
   name: 'lcFlex',
   drag: true,
   inside: false,
   mask: false,
+  validate: false,
   rule() {
-    return {
-      type: 'elCard',
-      title: '弹性布局',
-      props: {
-        lcLayout: 'flex',
-        header: '弹性布局',
-        shadow: 'never',
-        direction: 'row',
-        justify: 'start',
-        align: 'stretch',
-        wrap: true,
-        gap: 12,
-      },
-      style: { width: '100%' },
-      children: [],
-    };
+    return nodeRule(
+      'lcFlex',
+      { direction: 'row', justify: 'start', align: 'stretch', wrap: true, gap: 12 },
+      { style: { width: '100%' }, children: [] },
+    );
   },
   props() {
     return [
@@ -955,23 +592,17 @@ const flexDragRule = {
   },
 };
 
-/** 自定义拖拽规则：Pro 复刻-等分弹性布局容器（fcFlex2：按列数等分自动换行） */
 const flex2DragRule = {
-  menu: 'layout',
+  menu: 'lcLayout',
   icon: 'icon-row',
   label: '等分弹性布局',
   name: 'lcFlex2',
   drag: true,
   inside: false,
   mask: false,
+  validate: false,
   rule() {
-    return {
-      type: 'elCard',
-      title: '等分弹性布局',
-      props: { lcLayout: 'flex2', header: '等分弹性布局', shadow: 'never', cols: 2, gap: 12 },
-      style: { width: '100%' },
-      children: [],
-    };
+    return nodeRule('lcFlex2', { cols: 2, gap: 12 }, { style: { width: '100%' }, children: [] });
   },
   props() {
     return [
@@ -981,23 +612,17 @@ const flex2DragRule = {
   },
 };
 
-/** 自定义拖拽规则：Pro 复刻-布局单元容器（fcCell：按 24 栅格占比分配宽度） */
 const cellDragRule = {
-  menu: 'layout',
+  menu: 'lcLayout',
   icon: 'icon-card',
   label: '布局单元',
   name: 'lcCell',
   drag: true,
   inside: false,
   mask: false,
+  validate: false,
   rule() {
-    return {
-      type: 'elCard',
-      title: '布局单元',
-      props: { lcLayout: 'cell', header: '布局单元', shadow: 'never', span: 12 },
-      style: { width: '100%' },
-      children: [],
-    };
+    return nodeRule('lcCell', { span: 12 }, { style: { width: '100%' }, children: [] });
   },
   props() {
     return [
@@ -1006,61 +631,86 @@ const cellDragRule = {
   },
 };
 
-/** 自定义拖拽规则：Pro 复刻-行内表单容器（fcInlineForm：子节点同行排列自动换行） */
 const inlineFormDragRule = {
-  menu: 'layout',
+  menu: 'lcLayout',
   icon: 'icon-input',
   label: '行内表单',
   name: 'lcInlineForm',
   drag: true,
   inside: false,
   mask: false,
+  validate: false,
   rule() {
-    return {
-      type: 'elCard',
-      title: '行内表单',
-      props: { lcLayout: 'inlineForm', header: '行内表单', shadow: 'never', gap: 12 },
-      style: { width: '100%' },
-      children: [],
-    };
+    return nodeRule('lcInlineForm', { gap: 12 }, { style: { width: '100%' }, children: [] });
   },
   props() {
     return [{ type: 'inputNumber', field: 'gap', title: '间距', value: 12, props: { min: 0, max: 64, step: 4 } }];
   },
 };
 
-const layoutContainerDragRules = [flexDragRule, flex2DragRule, cellDragRule, inlineFormDragRule];
+const layoutContainerDragRules = [flexDragRule, flex2DragRule, cellDragRule, inlineFormDragRule, stepFormDragRule];
 
-/** 自定义拖拽规则：Pro 复刻-ECharts 图表组件（10 种；设计器画布显示只读占位，运行时由共享适配器渲染） */
+// ---------------- 弹层（2） ----------------
+
+const dialogDragRule = {
+  menu: 'popup',
+  icon: 'icon-card',
+  label: '弹窗',
+  name: 'lcDialog',
+  drag: true,
+  inside: false,
+  mask: false,
+  validate: false,
+  rule() {
+    return nodeRule('lcDialog', { title: '弹窗' }, { title: '弹窗', style: { width: '100%' }, children: [] });
+  },
+  props() {
+    return [{ type: 'input', field: 'title', title: '标题' }];
+  },
+};
+
+const drawerDragRule = {
+  menu: 'popup',
+  icon: 'icon-tab',
+  label: '抽屉',
+  name: 'lcDrawer',
+  drag: true,
+  inside: false,
+  mask: false,
+  validate: false,
+  rule() {
+    return nodeRule('lcDrawer', { title: '抽屉' }, { title: '抽屉', style: { width: '100%' }, children: [] });
+  },
+  props() {
+    return [{ type: 'input', field: 'title', title: '标题' }];
+  },
+};
+
+// ---------------- 图表（10）与 Mermaid（9） ----------------
+
 function chartDragRule(chartType: ChartType) {
   const label = CHART_TYPE_LABELS[chartType];
+  const name = CHART_COMPONENT_NAMES[chartType];
   const isLine = chartType === 'line' || chartType === 'area';
   return {
     menu: 'chart',
     icon: 'icon-data',
     label,
-    name: CHART_COMPONENT_NAMES[chartType],
-    input: true,
+    name,
+    drag: true,
+    inside: false,
+    mask: false,
+    validate: false,
     rule() {
-      return {
-        type: 'input',
-        field: nextFieldName(`chart${chartType}`),
+      return nodeRule(name, {
         title: label,
-        info: '',
-        $required: false,
-        props: {
-          lcBizType: `${chartType}Chart`,
-          disabled: true,
-          placeholder: `${label}（运行时渲染）`,
-          title: label,
-          height: CHART_DEFAULT_HEIGHT,
-          showLegend: true,
-          showLabel: false,
-          smooth: true,
-          doughnut: false,
-          chartData: DEFAULT_CHART_DATA[chartType],
-        },
-      };
+        height: CHART_DEFAULT_HEIGHT,
+        showLegend: true,
+        showLabel: false,
+        smooth: true,
+        doughnut: false,
+        chartData: DEFAULT_CHART_DATA[chartType],
+      });
     },
     props() {
       const list: DesignerRule[] = [
@@ -1069,7 +719,7 @@ function chartDragRule(chartType: ChartType) {
           type: 'input',
           field: 'chartData',
           title: '图表数据 JSON',
-          props: { type: 'textarea', rows: 4, placeholder: '按图表类型配置静态数据 JSON（见 README 图表组件）' },
+          props: { type: 'textarea', rows: 4, placeholder: '按图表类型配置静态数据 JSON' },
         },
         {
           type: 'inputNumber',
@@ -1094,32 +744,25 @@ function chartDragRule(chartType: ChartType) {
 
 const chartDragRules = CHART_TYPES.map((chartType) => chartDragRule(chartType));
 
-/** 自定义拖拽规则：Pro 复刻-Mermaid 图表组件（9 种；设计器画布显示只读占位，运行时由共享 MermaidChart 安全渲染） */
 function mermaidDragRule(diagramType: MermaidDiagramType) {
   const label = MERMAID_DIAGRAM_LABELS[diagramType];
+  const name = MERMAID_COMPONENT_NAMES[diagramType];
   return {
     menu: 'mermaid',
     icon: 'icon-tab',
     label,
-    name: MERMAID_COMPONENT_NAMES[diagramType],
-    input: true,
+    name,
+    drag: true,
+    inside: false,
+    mask: false,
+    validate: false,
     rule() {
-      return {
-        type: 'input',
-        field: nextFieldName(`mermaid${diagramType}`),
+      return nodeRule(name, {
         title: label,
-        info: '',
-        $required: false,
-        props: {
-          lcBizType: diagramType,
-          disabled: true,
-          placeholder: `${label}（运行时渲染）`,
-          title: label,
-          content: DEFAULT_MERMAID_SOURCE[diagramType],
-          mermaidConfig: '{}',
-          theme: 'auto',
-        },
-      };
+        content: DEFAULT_MERMAID_SOURCE[diagramType],
+        mermaidConfig: '{}',
+        theme: 'auto',
+      });
     },
     props() {
       return [
@@ -1157,32 +800,25 @@ function mermaidDragRule(diagramType: MermaidDiagramType) {
 
 const mermaidDragRules = MERMAID_DIAGRAM_TYPES.map((diagramType) => mermaidDragRule(diagramType));
 
-/** 展示/辅助类布局节点拖拽规则工厂：占位为只读输入（props.lcBizType 标记，规范化时不建业务列） */
+// ---------------- 展示组件（14）与模板（2） ----------------
+
 function displayDragRule(
   kind: DisplayNodeKind,
   options: { icon: string; menu?: string; defaults: Record<string, unknown>; props: () => DesignerRule[] },
 ) {
   const label = DISPLAY_NODE_LABELS[kind];
+  const name = DISPLAY_NODE_NAMES[kind];
   return {
     menu: options.menu ?? 'display',
     icon: options.icon,
     label,
-    name: DISPLAY_NODE_NAMES[kind],
-    input: true,
+    name,
+    drag: true,
+    inside: false,
+    mask: false,
+    validate: false,
     rule() {
-      return {
-        type: 'input',
-        field: nextFieldName(`display${kind}`),
-        title: label,
-        info: '',
-        $required: false,
-        props: {
-          lcBizType: kind,
-          disabled: true,
-          placeholder: `${label}（运行时渲染）`,
-          ...options.defaults,
-        },
-      };
+      return nodeRule(name, { ...options.defaults });
     },
     props: options.props,
   };
@@ -1316,11 +952,7 @@ const descriptionsDragRule = displayDragRule('descriptions', {
       type: 'input',
       field: 'descriptionsItems',
       title: '描述项 JSON',
-      props: {
-        type: 'textarea',
-        rows: 3,
-        placeholder: '[{"label":"姓名","value":"张三"}]',
-      },
+      props: { type: 'textarea', rows: 3, placeholder: '[{"label":"姓名","value":"张三"}]' },
     },
   ],
 });
@@ -1539,71 +1171,6 @@ const durationDragRule = displayDragRule('duration', {
   ],
 });
 
-/** 自定义拖拽规则：模板-三列/四列快捷布局（返回带空列的 fcRow，归一化为 grid 三/四栏） */
-function columnTemplateDragRule(name: string, label: string, cols: number) {
-  return {
-    menu: 'template',
-    icon: 'icon-row',
-    label,
-    name,
-    drag: true,
-    inside: false,
-    mask: false,
-    rule() {
-      return {
-        type: 'fcRow',
-        _fc_drag_tag: 'fcRow',
-        props: {},
-        children: Array.from({ length: cols }, () => ({
-          type: 'col',
-          _fc_drag_tag: 'col',
-          props: { span: Math.floor(24 / cols) },
-          children: [],
-        })),
-      };
-    },
-    props() {
-      return [];
-    },
-  };
-}
-
-const col3DragRule = columnTemplateDragRule('lcCol3', '三列布局', 3);
-const col4DragRule = columnTemplateDragRule('lcCol4', '四列布局', 4);
-
-/** 自定义拖拽规则：模板-4×3 表格布局（4 列 × 3 行共 12 个布局单元，可继续拖入字段） */
-const table43DragRule = {
-  menu: 'template',
-  icon: 'icon-table',
-  label: '4×3 表格布局',
-  name: 'lcTable43',
-  drag: true,
-  inside: false,
-  mask: false,
-  rule() {
-    return {
-      type: 'elCard',
-      _fc_drag_tag: 'lcTable43',
-      title: '表格布局',
-      props: { lcLayout: 'table', header: '4×3 表格布局', shadow: 'never', cols: 4 },
-      style: { width: '100%' },
-      children: Array.from({ length: 12 }, () => ({
-        type: 'elCard',
-        _fc_drag_tag: 'lcCell',
-        title: '单元',
-        props: { lcLayout: 'cell', header: '单元', shadow: 'never', span: 24 },
-        style: { width: '100%' },
-        children: [],
-      })),
-    };
-  },
-  props() {
-    return [];
-  },
-};
-
-const templateDragRules = [col3DragRule, col4DragRule, table43DragRule, chineseAmountDragRule, durationDragRule];
-
 const displayDragRules = [
   statisticDragRule,
   linkDragRule,
@@ -1620,6 +1187,149 @@ const displayDragRules = [
   iframeDragRule,
   dropdownDragRule,
 ];
+const templateDragRules = [chineseAmountDragRule, durationDragRule];
+
+// ---------------- 原生组件规则修正/覆盖（表格表单隐藏列、标签页默认面板） ----------------
+
+interface TableFormColumnRaw {
+  label?: string;
+  align?: string;
+  required?: boolean;
+  hidden?: boolean;
+  style?: { width?: string; color?: string };
+  rule?: unknown[];
+}
+
+/** 覆盖官方 tableForm：修复原生 parseRule 丢失列 hidden（读取 props.hidden）与空 style 的问题，契约仍为 type=tableForm + props.columns */
+const tableFormDragRule = {
+  menu: 'subform',
+  icon: 'icon-table-form',
+  label: '表格表单',
+  name: 'tableForm',
+  mask: false,
+  input: true,
+  subForm: 'array',
+  sqlType: 'array',
+  event: ['change', 'add', 'delete'],
+  children: 'tableFormColumn',
+  loadRule(rule: DesignerRule) {
+    if (!rule.props) rule.props = {};
+    const columns = Array.isArray(rule.props.columns) ? (rule.props.columns as TableFormColumnRaw[]) : [];
+    rule.children = columns.map((column) => {
+      const style = column.style && typeof column.style === 'object' ? column.style : {};
+      return {
+        type: 'tableFormColumn',
+        _fc_drag_tag: 'tableFormColumn',
+        props: {
+          label: column.label ?? '',
+          align: column.align ?? '',
+          required: column.required === true,
+          hidden: column.hidden === true,
+          width: style.width ?? '',
+          color: style.color ?? '',
+        },
+        children: Array.isArray(column.rule) ? column.rule : [],
+      };
+    });
+    delete rule.props.columns;
+  },
+  parseRule(rule: DesignerRule & { children?: unknown[] }) {
+    const children = Array.isArray(rule.children) ? rule.children : [];
+    const topProps = (rule.props ?? {}) as Record<string, unknown>;
+    topProps.columns = children.map((child) => {
+      const column = child as { props?: Record<string, unknown>; children?: unknown[] };
+      const cp = column.props ?? {};
+      const result: Record<string, unknown> = {
+        label: typeof cp.label === 'string' ? cp.label : '',
+        required: cp.required === true,
+        hidden: cp.hidden === true,
+        align: typeof cp.align === 'string' ? cp.align : '',
+        rule: Array.isArray(column.children) ? column.children : [],
+      };
+      const style: Record<string, string> = {};
+      if (typeof cp.width === 'string' && cp.width !== '') style.width = cp.width;
+      if (typeof cp.color === 'string' && cp.color !== '') style.color = cp.color;
+      if (Object.keys(style).length > 0) result.style = style;
+      return result;
+    });
+    rule.props = topProps;
+    rule.children = [];
+  },
+  rule() {
+    return fieldRule('tableForm', '表格表单', nextFieldName('tableform'), {}, { children: [] });
+  },
+  props() {
+    return [
+      { type: 'switch', field: 'disabled', title: '禁用' },
+      { type: 'switch', field: 'addable', title: '允许新增', value: true },
+      { type: 'switch', field: 'deletable', title: '允许删除', value: true },
+      { type: 'switch', field: 'showIndex', title: '显示序号', value: true },
+      { type: 'switch', field: 'filterEmptyColumn', title: '过滤空列', value: false },
+      { type: 'inputNumber', field: 'min', title: '最小行数', props: { min: 0 } },
+      { type: 'inputNumber', field: 'max', title: '最大行数', props: { min: 0 } },
+    ];
+  },
+};
+
+/** 覆盖官方 elTabs：新拖入默认创建一个选项卡面板（原生 40 项之一，标签页必须包含 elTabPane） */
+const elTabsDragRule = {
+  menu: 'layout',
+  icon: 'icon-tab',
+  label: '标签页',
+  name: 'elTabs',
+  mask: false,
+  event: ['tabClick', 'tabChange', 'tabRemove', 'tabAdd', 'edit'],
+  children: 'elTabPane',
+  childrenLen: 1,
+  rule() {
+    return { type: 'elTabs', props: {}, style: { width: '100%' }, children: [] };
+  },
+  props() {
+    return [
+      {
+        type: 'select',
+        field: 'type',
+        title: '样式',
+        options: [
+          { label: '默认', value: '' },
+          { label: 'card', value: 'card' },
+          { label: 'border-card', value: 'border-card' },
+        ],
+      },
+      { type: 'switch', field: 'closable', title: '可关闭' },
+      {
+        type: 'select',
+        field: 'tabPosition',
+        title: '标签位置',
+        value: 'top',
+        options: [
+          { label: '顶部', value: 'top' },
+          { label: '右侧', value: 'right' },
+          { label: '左侧', value: 'left' },
+          { label: '底部', value: 'bottom' },
+        ],
+      },
+      { type: 'switch', field: 'stretch', title: '标签等宽' },
+    ];
+  },
+};
+
+/** 覆盖官方 elCollapse：新拖入默认创建一个折叠面板项 */
+const elCollapseDragRule = {
+  menu: 'layout',
+  icon: 'icon-collapse',
+  label: '折叠面板',
+  name: 'elCollapse',
+  mask: false,
+  children: 'elCollapseItem',
+  childrenLen: 1,
+  rule() {
+    return { type: 'elCollapse', props: {}, style: { width: '100%' }, children: [] };
+  },
+  props() {
+    return [{ type: 'switch', field: 'accordion', title: '手风琴模式' }];
+  },
+};
 
 designerStatic.addDragRule([
   ...chartDragRules,
@@ -1627,10 +1337,8 @@ designerStatic.addDragRule([
   ...displayDragRules,
   ...layoutContainerDragRules,
   ...templateDragRules,
-  dateTimeDragRule,
-  multiSelectDragRule,
-  groupDragRule,
-  tableDragRule,
+  lcButtonDragRule,
+  approvalRecordDragRule,
   userSelectDragRule,
   deptSelectDragRule,
   userPickerDragRule,
@@ -1639,28 +1347,146 @@ designerStatic.addDragRule([
   relationDragRule,
   serialDragRule,
   hiddenDragRule,
-  subformDragRule,
-  approvalRecordDragRule,
-  buttonDragRule,
   mentionDragRule,
   segmentedDragRule,
   cityDragRule,
   tdtMapDragRule,
   idDragRule,
   valueDragRule,
-  stepFormDragRule,
   stepDragRule,
   dataTableDragRule,
   vxeDataTableDragRule,
   dataSelectDragRule,
-  tableFormDragRule,
-  tableFormProDragRule,
   nestedTableFormDragRule,
   nestedSubTableFormDragRule,
   infiniteTableFormDragRule,
   dialogDragRule,
   drawerDragRule,
+  tableFormDragRule,
+  elTabsDragRule,
+  elCollapseDragRule,
 ]);
+
+// ---------------- 自定义组件画布/预览占位组件 ----------------
+
+/** 画布与原生预览共用的自定义组件占位渲染（容器渲染子插槽，字段/展示节点渲染只读占位） */
+function makePlaceholder(type: string, label: string, container: boolean, isField: boolean) {
+  return defineComponent({
+    name: `LcDesigner_${type}`,
+    inheritAttrs: false,
+    setup(_props, { attrs, slots }) {
+      return () => {
+        const data = attrs as Record<string, unknown>;
+        const titleText =
+          (typeof data.title === 'string' && data.title.trim()) ||
+          (typeof data.label === 'string' && data.label.trim()) ||
+          label;
+        if (container) {
+          return h('div', { class: 'lc-fc-custom lc-fc-container', 'data-lc-type': type }, [
+            h('div', { class: 'lc-fc-custom-head' }, titleText),
+            h('div', { class: 'lc-fc-custom-body' }, slots.default ? (slots.default() as never[]) : []),
+          ]);
+        }
+        if (isField) {
+          const placeholder =
+            (typeof data.placeholder === 'string' && data.placeholder) ||
+            (type === 'lcRelation'
+              ? '关联表单'
+              : type === 'lcSerial' || type === 'lcId'
+                ? '自动生成'
+                : type === 'lcHidden'
+                  ? ''
+                  : `请选择${titleText}`);
+          if (type === 'lcHidden') {
+            return h('span', { class: 'lc-fc-custom-hint' }, '隐藏域（不直接展示）');
+          }
+          if (type === 'lcButton' || type === 'lcApprovalRecord' || type === 'lcValue') {
+            return h('span', { class: 'lc-fc-custom-hint' }, titleText);
+          }
+          return h('input', {
+            class: 'lc-fc-custom-input',
+            disabled: true,
+            placeholder,
+            value: '',
+          });
+        }
+        if (type === 'lcButton') {
+          const elButton = resolveComponent('el-button');
+          return h(elButton as never, { size: 'small', disabled: true }, () => titleText);
+        }
+        return h('div', { class: 'lc-fc-custom lc-fc-placeholder', 'data-lc-type': type }, [
+          h('span', { class: 'lc-fc-custom-badge' }, label),
+          h('span', { class: 'lc-fc-custom-text' }, titleText),
+        ]);
+      };
+    },
+  });
+}
+
+const CUSTOM_FIELD_LABELS: Record<string, string> = {
+  lcUserSelect: '用户选择',
+  lcDeptSelect: '部门选择',
+  lcUserPicker: '用户选择器',
+  lcDeptPicker: '部门选择器',
+  lcRolePicker: '角色选择器',
+  lcRelation: '关联表单',
+  lcSerial: '流水号',
+  lcHidden: '隐藏域',
+  lcMention: '提及输入',
+  lcSegmented: '分段选择',
+  lcCity: '省市区选择',
+  lcTdtMap: '天地图选点',
+  lcId: '编号生成',
+  lcDataTable: '数据表格',
+  lcVxeDataTable: 'VXE 数据表格',
+  lcDataSelect: '弹窗选择',
+  lcNestedTableForm: '嵌套表格表单',
+  lcNestedSubTableForm: '嵌套子表表单',
+  lcInfiniteTableForm: '无限行表格表单',
+};
+
+const CUSTOM_CONTAINER_LABELS: Record<string, string> = {
+  lcFlex: '弹性布局',
+  lcFlex2: '等分弹性布局',
+  lcCell: '布局单元',
+  lcInlineForm: '行内表单',
+  lcDialog: '弹窗',
+  lcDrawer: '抽屉',
+  lcStepForm: '分步表单',
+  lcStep: '步骤',
+};
+
+const CUSTOM_NODE_LABELS: Record<string, string> = {
+  lcButton: '按钮',
+  lcValue: '展示值',
+  lcApprovalRecord: '审批记录',
+  ...Object.fromEntries(
+    CHART_TYPES.map((chartType) => [CHART_COMPONENT_NAMES[chartType], CHART_TYPE_LABELS[chartType]]),
+  ),
+  ...Object.fromEntries(
+    MERMAID_DIAGRAM_TYPES.map((diagramType) => [
+      MERMAID_COMPONENT_NAMES[diagramType],
+      MERMAID_DIAGRAM_LABELS[diagramType],
+    ]),
+  ),
+  ...Object.fromEntries(
+    (Object.keys(DISPLAY_NODE_NAMES) as DisplayNodeKind[]).map((kind) => [
+      DISPLAY_NODE_NAMES[kind],
+      DISPLAY_NODE_LABELS[kind],
+    ]),
+  ),
+};
+
+for (const [type, label] of Object.entries(CUSTOM_FIELD_LABELS)) {
+  FcDesigner.component(type, makePlaceholder(type, label, false, true));
+}
+for (const [type, label] of Object.entries(CUSTOM_CONTAINER_LABELS)) {
+  FcDesigner.component(type, makePlaceholder(type, label, true, false));
+}
+for (const [type, label] of Object.entries(CUSTOM_NODE_LABELS)) {
+  FcDesigner.component(type, makePlaceholder(type, label, false, false));
+}
+// ---------------- 左侧菜单（官方 40 + LingCraft 64） ----------------
 
 export interface DesignerMenuItem {
   name: string;
@@ -1674,28 +1500,26 @@ export interface DesignerMenuGroup {
   list: DesignerMenuItem[];
 }
 
-/** 设计器左侧菜单：原子组件、组合组件（布局容器）、业务组件与辅助组件 */
 export const DESIGNER_MENU: DesignerMenuGroup[] = [
   {
-    name: 'atomic',
-    title: '原子组件',
+    name: 'main',
+    title: '基础组件',
     list: [
       { name: 'input', label: '单行文本', icon: 'icon-input' },
       { name: 'textarea', label: '多行文本', icon: 'icon-textarea' },
       { name: 'password', label: '密码框', icon: 'icon-password' },
       { name: 'inputNumber', label: '数字', icon: 'icon-number' },
-      { name: 'rate', label: '评分', icon: 'icon-rate' },
-      { name: 'slider', label: '滑块', icon: 'icon-slider' },
-      { name: 'colorPicker', label: '颜色选择', icon: 'icon-color' },
-      { name: 'datePicker', label: '日期', icon: 'icon-date' },
-      { name: 'lcDateTime', label: '日期时间', icon: 'icon-date' },
-      { name: 'timePicker', label: '时间', icon: 'icon-time' },
-      { name: 'dateRange', label: '日期区间', icon: 'icon-date-range' },
-      { name: 'timeRange', label: '时间区间', icon: 'icon-time-range' },
       { name: 'radio', label: '单选', icon: 'icon-radio' },
       { name: 'checkbox', label: '多选', icon: 'icon-checkbox' },
       { name: 'select', label: '下拉单选', icon: 'icon-select' },
-      { name: 'lcMultiSelect', label: '下拉多选', icon: 'icon-select' },
+      { name: 'switch', label: '开关', icon: 'icon-switch' },
+      { name: 'rate', label: '评分', icon: 'icon-rate' },
+      { name: 'timePicker', label: '时间', icon: 'icon-time' },
+      { name: 'timeRange', label: '时间区间', icon: 'icon-time-range' },
+      { name: 'slider', label: '滑块', icon: 'icon-slider' },
+      { name: 'datePicker', label: '日期', icon: 'icon-date' },
+      { name: 'dateRange', label: '日期区间', icon: 'icon-date-range' },
+      { name: 'colorPicker', label: '颜色选择', icon: 'icon-color' },
       { name: 'cascader', label: '级联选择', icon: 'icon-cascader' },
       { name: 'upload', label: '上传', icon: 'icon-upload' },
       { name: 'elTransfer', label: '穿梭框', icon: 'icon-transfer' },
@@ -1703,24 +1527,42 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'elTreeSelect', label: '树选择', icon: 'icon-tree' },
       { name: 'fcEditor', label: '富文本', icon: 'icon-editor' },
       { name: 'signaturePad', label: '手写签名', icon: 'icon-sign' },
-      { name: 'switch', label: '开关', icon: 'icon-switch' },
+    ],
+  },
+  {
+    name: 'subform',
+    title: '子表单组件',
+    list: [
+      { name: 'group', label: '子表单', icon: 'icon-subform' },
+      { name: 'subForm', label: '分组', icon: 'icon-row' },
+      { name: 'tableForm', label: '表格表单', icon: 'icon-table-form' },
+    ],
+  },
+  {
+    name: 'aide',
+    title: '辅助组件',
+    list: [
+      { name: 'elAlert', label: '提示', icon: 'icon-alert' },
+      { name: 'elButton', label: '普通按钮', icon: 'icon-btn' },
+      { name: 'elButtonGroup', label: '按钮组', icon: 'icon-btn-group' },
+      { name: 'text', label: '文字', icon: 'icon-text' },
+      { name: 'fcTitle', label: '标题', icon: 'icon-title' },
+      { name: 'html', label: 'HTML', icon: 'icon-html' },
+      { name: 'elDivider', label: '分割线', icon: 'icon-divider' },
+      { name: 'elTag', label: '标签', icon: 'icon-tag' },
+      { name: 'elImage', label: '图片', icon: 'icon-image' },
     ],
   },
   {
     name: 'layout',
-    title: '组合组件',
+    title: '布局组件',
     list: [
-      { name: 'lcGroup', label: '分组', icon: 'icon-card' },
       { name: 'fcRow', label: '分栏', icon: 'icon-row' },
+      { name: 'fcTable', label: '表格布局', icon: 'icon-table' },
       { name: 'elTabs', label: '标签页', icon: 'icon-tab' },
+      { name: 'space', label: '间距', icon: 'icon-space' },
       { name: 'elCard', label: '卡片', icon: 'icon-card' },
       { name: 'elCollapse', label: '折叠面板', icon: 'icon-collapse' },
-      { name: 'lcTable', label: '表格布局', icon: 'icon-table' },
-      { name: 'space', label: '间距', icon: 'icon-space' },
-      { name: 'lcFlex', label: '弹性布局', icon: 'icon-row' },
-      { name: 'lcFlex2', label: '等分弹性布局', icon: 'icon-row' },
-      { name: 'lcCell', label: '布局单元', icon: 'icon-card' },
-      { name: 'lcInlineForm', label: '行内表单', icon: 'icon-input' },
     ],
   },
   {
@@ -1735,7 +1577,6 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcRelation', label: '关联表单', icon: 'icon-select' },
       { name: 'lcSerial', label: '流水号', icon: 'icon-input' },
       { name: 'lcHidden', label: '隐藏域', icon: 'icon-input' },
-      { name: 'lcSubform', label: '子表单', icon: 'icon-row' },
       { name: 'lcApprovalRecord', label: '审批记录', icon: 'icon-card' },
       { name: 'lcButton', label: '按钮', icon: 'icon-btn' },
     ],
@@ -1751,8 +1592,6 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcId', label: '编号生成', icon: 'icon-input' },
       { name: 'lcValue', label: '展示值', icon: 'icon-text' },
       { name: 'lcStepForm', label: '分步表单', icon: 'icon-tab' },
-      { name: 'lcTableForm', label: '表格表单', icon: 'icon-table' },
-      { name: 'lcTableFormPro', label: '高级表格表单', icon: 'icon-table' },
       { name: 'lcNestedTableForm', label: '嵌套表格表单', icon: 'icon-table' },
       { name: 'lcNestedSubTableForm', label: '嵌套子表表单', icon: 'icon-table' },
       { name: 'lcInfiniteTableForm', label: '无限行表格表单', icon: 'icon-table' },
@@ -1765,6 +1604,16 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcDataTable', label: '数据表格', icon: 'icon-table' },
       { name: 'lcVxeDataTable', label: 'VXE 数据表格', icon: 'icon-table' },
       { name: 'lcDataSelect', label: '弹窗选择', icon: 'icon-select' },
+    ],
+  },
+  {
+    name: 'lcLayout',
+    title: '布局扩展',
+    list: [
+      { name: 'lcFlex', label: '弹性布局', icon: 'icon-row' },
+      { name: 'lcFlex2', label: '等分弹性布局', icon: 'icon-row' },
+      { name: 'lcCell', label: '布局单元', icon: 'icon-card' },
+      { name: 'lcInlineForm', label: '行内表单', icon: 'icon-input' },
     ],
   },
   {
@@ -1794,21 +1643,6 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
     ],
   },
   {
-    name: 'aide',
-    title: '辅助组件',
-    list: [
-      { name: 'elDivider', label: '分割线', icon: 'icon-divider' },
-      { name: 'elAlert', label: '提示', icon: 'icon-alert' },
-      { name: 'text', label: '文字', icon: 'icon-text' },
-      { name: 'fcTitle', label: '标题', icon: 'icon-title' },
-      { name: 'html', label: 'HTML', icon: 'icon-html' },
-      { name: 'elTag', label: '标签', icon: 'icon-tag' },
-      { name: 'elImage', label: '图片', icon: 'icon-image' },
-      { name: 'elButton', label: '普通按钮', icon: 'icon-btn' },
-      { name: 'elButtonGroup', label: '按钮组', icon: 'icon-btn-group' },
-    ],
-  },
-  {
     name: 'display',
     title: '展示组件',
     list: [
@@ -1832,14 +1666,13 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
     name: 'template',
     title: '模板',
     list: [
-      { name: 'lcCol3', label: '三列布局', icon: 'icon-row' },
-      { name: 'lcCol4', label: '四列布局', icon: 'icon-row' },
-      { name: 'lcTable43', label: '4×3 表格布局', icon: 'icon-table' },
       { name: 'lcChineseAmount', label: '中文大写金额', icon: 'icon-text' },
       { name: 'lcDuration', label: '时长', icon: 'icon-time' },
     ],
   },
 ];
+
+// ---------------- 语言包覆盖（保持 GLOSSARY 组件命名） ----------------
 
 const zhCn = ((zhCnLocaleModule as { default?: Record<string, unknown> }).default ?? zhCnLocaleModule) as Record<
   string,
@@ -1848,20 +1681,21 @@ const zhCn = ((zhCnLocaleModule as { default?: Record<string, unknown> }).defaul
 const zhCnCom = (zhCn.com ?? {}) as Record<string, Record<string, unknown>>;
 const zhCnMenu = (zhCn.menu ?? {}) as Record<string, unknown>;
 
-/** 在官方 zh-cn 语言包基础上覆盖组件菜单名称，使调色板文案与 GLOSSARY 一致 */
 export const DESIGNER_LOCALE: Record<string, unknown> = {
   ...zhCn,
   menu: {
     ...zhCnMenu,
-    atomic: '原子组件',
-    layout: '组合组件',
+    main: '基础组件',
+    subform: '子表单组件',
+    aide: '辅助组件',
+    layout: '布局组件',
     business: '业务组件',
     advanced: '高级表单',
     data: '数据/表格',
-    popup: '弹层',
+    lcLayout: '布局扩展',
     chart: '图表',
     mermaid: 'Mermaid 图表',
-    aide: '辅助组件',
+    popup: '弹层',
     display: '展示组件',
     template: '模板',
   },
@@ -1877,17 +1711,26 @@ export const DESIGNER_LOCALE: Record<string, unknown> = {
     switch: { ...zhCnCom.switch, name: '开关' },
     fcRow: { ...(zhCnCom.fcRow ?? {}), name: '分栏' },
     elTabs: { ...(zhCnCom.elTabs ?? {}), name: '标签页' },
-    password: { ...(zhCnCom.password ?? {}), name: '密码框' },
-    colorPicker: { ...(zhCnCom.colorPicker ?? {}), name: '颜色选择' },
-    cascader: { ...(zhCnCom.cascader ?? {}), name: '级联选择' },
-    elTreeSelect: { ...(zhCnCom.elTreeSelect ?? {}), name: '树选择' },
-    fcEditor: { ...(zhCnCom.fcEditor ?? {}), name: '富文本' },
-    elCard: { ...(zhCnCom.elCard ?? {}), name: '卡片' },
-    elButton: { ...(zhCnCom.elButton ?? {}), name: '普通按钮' },
+    password: { ...zhCnCom.password, name: '密码框' },
+    colorPicker: { ...zhCnCom.colorPicker, name: '颜色选择' },
+    cascader: { ...zhCnCom.cascader, name: '级联选择' },
+    elTreeSelect: { ...zhCnCom.elTreeSelect, name: '树选择' },
+    fcEditor: { ...zhCnCom.fcEditor, name: '富文本' },
+    elCard: { ...zhCnCom.elCard, name: '卡片' },
+    elButton: { ...zhCnCom.elButton, name: '普通按钮' },
   },
 };
 
-/** 新拖入组件的默认列名生成规则（按拖拽规则名） */
+// ---------------- 拖入默认值修正（合法列名 + 契约兼容默认 props） ----------------
+
+function ensureProps(rule: DesignerRule): Record<string, unknown> {
+  if (!rule.props || typeof rule.props !== 'object') {
+    rule.props = {};
+  }
+  return rule.props as Record<string, unknown>;
+}
+
+/** 新拖入组件的默认列名与默认 props（按拖拽规则名） */
 export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) => void> = {
   input: (rule) => {
     rule.field = nextFieldName('text');
@@ -1895,99 +1738,63 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   textarea: (rule) => {
     rule.field = nextFieldName('textarea');
   },
+  password: (rule) => {
+    rule.field = nextFieldName('password');
+  },
   inputNumber: (rule) => {
     rule.field = nextFieldName('number');
   },
   datePicker: (rule) => {
     rule.field = nextFieldName('date');
+    const props = ensureProps(rule);
+    props.type = 'date';
+    props.format = 'YYYY-MM-DD';
+    props.valueFormat = 'YYYY-MM-DD';
   },
-  lcDateTime: (rule) => {
-    rule.field = nextFieldName('datetime');
+  dateRange: (rule) => {
+    rule.field = nextFieldName('daterange');
+    const props = ensureProps(rule);
+    props.type = 'daterange';
+    props.format = 'YYYY-MM-DD';
+    props.valueFormat = 'YYYY-MM-DD';
+  },
+  fcTitle: (rule) => {
+    const props = ensureProps(rule);
+    if (typeof props.title !== 'string' || props.title.trim() === '') props.title = '标题';
+    if (typeof props.size !== 'number' || !Number.isInteger(props.size) || props.size < 2 || props.size > 5) {
+      props.size = 3;
+    }
+  },
+  timePicker: (rule) => {
+    rule.field = nextFieldName('time');
+    const props = ensureProps(rule);
+    props.format = 'HH:mm:ss';
+    props.valueFormat = 'HH:mm:ss';
+  },
+  timeRange: (rule) => {
+    rule.field = nextFieldName('timerange');
+    const props = ensureProps(rule);
+    props.isRange = true;
+    props.format = 'HH:mm:ss';
+    props.valueFormat = 'HH:mm:ss';
   },
   radio: (rule) => {
     rule.field = nextFieldName('radio');
+    rule.options = cloneOptions();
   },
   checkbox: (rule) => {
     rule.field = nextFieldName('checkbox');
+    rule.options = cloneOptions();
   },
   select: (rule) => {
     rule.field = nextFieldName('select');
-  },
-  lcMultiSelect: (rule) => {
-    rule.field = nextFieldName('multiselect');
+    rule.options = cloneOptions();
   },
   switch: (rule) => {
     rule.field = nextFieldName('switch');
-  },
-  lcUserSelect: (rule) => {
-    rule.field = nextFieldName('user');
-  },
-  lcDeptSelect: (rule) => {
-    rule.field = nextFieldName('dept');
-  },
-  lcUserPicker: (rule) => {
-    rule.field = nextFieldName('users');
-  },
-  lcDeptPicker: (rule) => {
-    rule.field = nextFieldName('depts');
-  },
-  lcRolePicker: (rule) => {
-    rule.field = nextFieldName('roles');
-  },
-  lcRelation: (rule) => {
-    rule.field = nextFieldName('relation');
-  },
-  lcSerial: (rule) => {
-    rule.field = nextFieldName('serial');
-  },
-  lcHidden: (rule) => {
-    rule.field = nextFieldName('hidden');
-  },
-  lcSubform: (rule) => {
-    rule.field = nextFieldName('subform');
-  },
-  lcMention: (rule) => {
-    rule.field = nextFieldName('mention');
-  },
-  lcSegmented: (rule) => {
-    rule.field = nextFieldName('segmented');
-  },
-  lcCity: (rule) => {
-    rule.field = nextFieldName('city');
-  },
-  lcTdtMap: (rule) => {
-    rule.field = nextFieldName('location');
-  },
-  lcId: (rule) => {
-    rule.field = nextFieldName('autoid');
-  },
-  lcDataTable: (rule) => {
-    rule.field = nextFieldName('table');
-  },
-  lcVxeDataTable: (rule) => {
-    rule.field = nextFieldName('vxetable');
-  },
-  lcDataSelect: (rule) => {
-    rule.field = nextFieldName('dselect');
-  },
-  lcTableForm: (rule) => {
-    rule.field = nextFieldName('tableform');
-  },
-  lcTableFormPro: (rule) => {
-    rule.field = nextFieldName('tableformpro');
-  },
-  lcNestedTableForm: (rule) => {
-    rule.field = nextFieldName('nestedtable');
-  },
-  lcNestedSubTableForm: (rule) => {
-    rule.field = nextFieldName('nestedsubtable');
-  },
-  lcInfiniteTableForm: (rule) => {
-    rule.field = nextFieldName('infinitetable');
-  },
-  // 开源补齐组件：内置拖拽规则默认列名是随机串，替换为合法的 [a-z][a-z0-9_]* 列名
-  password: (rule) => {
-    rule.field = nextFieldName('password');
+    const props = ensureProps(rule);
+    props.activeValue = true;
+    props.inactiveValue = false;
   },
   rate: (rule) => {
     rule.field = nextFieldName('rate');
@@ -1998,29 +1805,40 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   colorPicker: (rule) => {
     rule.field = nextFieldName('color');
   },
-  timePicker: (rule) => {
-    rule.field = nextFieldName('time');
-  },
-  timeRange: (rule) => {
-    rule.field = nextFieldName('timerange');
-  },
-  dateRange: (rule) => {
-    rule.field = nextFieldName('daterange');
-  },
   cascader: (rule) => {
     rule.field = nextFieldName('cascader');
   },
   upload: (rule) => {
     rule.field = nextFieldName('upload');
+    const props = ensureProps(rule);
+    props.action = '/api/files/upload';
+    props.multiple = true;
+    delete props.onSuccess;
+    delete props.beforeUpload;
+    delete props.beforeRemove;
   },
   elTransfer: (rule) => {
     rule.field = nextFieldName('transfer');
   },
   tree: (rule) => {
     rule.field = nextFieldName('tree');
+    const props = ensureProps(rule);
+    props.nodeKey = 'value';
+    props.props = { label: 'label' };
+    props.data = [
+      { value: '1', label: '选项1' },
+      { value: '2', label: '选项2' },
+    ];
   },
   elTreeSelect: (rule) => {
     rule.field = nextFieldName('treeselect');
+    const props = ensureProps(rule);
+    props.nodeKey = 'value';
+    props.props = { label: 'label' };
+    props.data = [
+      { value: '1', label: '选项1' },
+      { value: '2', label: '选项2' },
+    ];
   },
   fcEditor: (rule) => {
     rule.field = nextFieldName('richtext');
@@ -2028,25 +1846,182 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   signaturePad: (rule) => {
     rule.field = nextFieldName('signature');
   },
+  // 官方子表单/表格表单
+  group: (rule) => {
+    rule.field = nextFieldName('subform');
+  },
+  tableForm: (rule) => {
+    rule.field = nextFieldName('tableform');
+  },
+  subForm: (rule) => {
+    rule.title = '分组';
+  },
 };
 
-/** 图表/Mermaid 组件拖入时重置合法伪列名（仅设计器占位，规范化时不建业务列） */
-for (const chartType of CHART_TYPES) {
-  DESIGNER_UPDATE_DEFAULT_RULE[CHART_COMPONENT_NAMES[chartType]] = (rule) => {
-    rule.field = nextFieldName(`chart${chartType}`);
+for (const [name, prefix] of Object.entries({
+  lcUserSelect: 'user',
+  lcDeptSelect: 'dept',
+  lcUserPicker: 'users',
+  lcDeptPicker: 'depts',
+  lcRolePicker: 'roles',
+  lcRelation: 'relation',
+  lcSerial: 'serial',
+  lcHidden: 'hidden',
+  lcMention: 'mention',
+  lcSegmented: 'segmented',
+  lcCity: 'city',
+  lcTdtMap: 'location',
+  lcId: 'autoid',
+  lcDataTable: 'table',
+  lcVxeDataTable: 'vxetable',
+  lcDataSelect: 'dselect',
+  lcNestedTableForm: 'nestedtable',
+  lcNestedSubTableForm: 'nestedsubtable',
+  lcInfiniteTableForm: 'infinitetable',
+})) {
+  DESIGNER_UPDATE_DEFAULT_RULE[name] = (rule) => {
+    rule.field = nextFieldName(prefix);
   };
 }
-for (const diagramType of MERMAID_DIAGRAM_TYPES) {
-  DESIGNER_UPDATE_DEFAULT_RULE[MERMAID_COMPONENT_NAMES[diagramType]] = (rule) => {
-    rule.field = nextFieldName(`mermaid${diagramType}`);
-  };
-}
-/** 展示组件拖入时重置合法伪列名（仅设计器占位，规范化时不建业务列） */
-for (const kind of Object.keys(DISPLAY_NODE_NAMES) as DisplayNodeKind[]) {
-  DESIGNER_UPDATE_DEFAULT_RULE[DISPLAY_NODE_NAMES[kind]] = (rule) => {
-    rule.field = nextFieldName(`display${kind}`);
-  };
-}
+
+// ---------------- 右侧配置面板收敛/补强 ----------------
+
+/** 隐藏与契约冲突或由契约固定的原生属性（字段名对应官方属性面板字段） */
+export const DESIGNER_HIDDEN_ITEM_CONFIG: Record<string, string[]> = {
+  input: ['type'],
+  slider: ['range'],
+  switch: ['activeValue', 'inactiveValue'],
+  select: ['remote', 'allowCreate', 'remoteMethod'],
+  upload: ['action', 'onSuccess', 'beforeUpload', 'beforeRemove'],
+  tableForm: ['beforeRemove'],
+  group: ['onBeforeRemove'],
+  elButton: ['nativeType'],
+};
+
+/** 树/穿梭/树选择使用契约要求的 label/value（key）键，避免编辑器生成非法节点键 */
+export const DESIGNER_COMPONENT_RULE: Record<
+  string,
+  (rule: DesignerRule, ctx: { t: (name: string) => string }) => DesignerRule[]
+> = {
+  datePicker: () => [
+    { type: 'switch', field: 'readonly', title: '只读' },
+    { type: 'switch', field: 'disabled', title: '禁用' },
+    {
+      type: 'select',
+      field: 'type',
+      title: '类型',
+      options: [
+        { label: '日 date', value: 'date' },
+        { label: '日期时间 datetime', value: 'datetime' },
+        { label: '日期区间 daterange', value: 'daterange' },
+        { label: '日期时间区间 datetimerange', value: 'datetimerange' },
+      ],
+    },
+    { type: 'switch', field: 'clearable', title: '可清空', value: true },
+    { type: 'switch', field: 'editable', title: '可输入', value: true },
+    { type: 'input', field: 'placeholder', title: '占位提示' },
+    { type: 'input', field: 'startPlaceholder', title: '开始时间占位提示' },
+    { type: 'input', field: 'endPlaceholder', title: '结束时间占位提示' },
+    { type: 'input', field: 'format', title: '显示格式' },
+    {
+      type: 'select',
+      field: 'align',
+      title: '对齐方式',
+      options: [
+        { label: 'left', value: 'left' },
+        { label: 'center', value: 'center' },
+        { label: 'right', value: 'right' },
+      ],
+    },
+    { type: 'input', field: 'rangeSeparator', title: '区间分隔符' },
+    { type: 'switch', field: 'unlinkPanels', title: '解除面板联动' },
+  ],
+  dateRange: () => [
+    { type: 'switch', field: 'readonly', title: '只读' },
+    { type: 'switch', field: 'disabled', title: '禁用' },
+    {
+      type: 'select',
+      field: 'type',
+      title: '类型',
+      options: [
+        { label: '日期区间 daterange', value: 'daterange' },
+        { label: '日期时间区间 datetimerange', value: 'datetimerange' },
+      ],
+    },
+    { type: 'switch', field: 'clearable', title: '可清空', value: true },
+    { type: 'switch', field: 'editable', title: '可输入', value: true },
+    { type: 'input', field: 'startPlaceholder', title: '开始时间占位提示' },
+    { type: 'input', field: 'endPlaceholder', title: '结束时间占位提示' },
+    { type: 'input', field: 'format', title: '显示格式' },
+    {
+      type: 'select',
+      field: 'align',
+      title: '对齐方式',
+      options: [
+        { label: 'left', value: 'left' },
+        { label: 'center', value: 'center' },
+        { label: 'right', value: 'right' },
+      ],
+    },
+    { type: 'input', field: 'rangeSeparator', title: '区间分隔符' },
+    { type: 'switch', field: 'unlinkPanels', title: '解除面板联动' },
+  ],
+  fcTitle: () => [
+    { type: 'input', field: 'title', title: '标题内容' },
+    {
+      type: 'select',
+      field: 'size',
+      title: '标题级别',
+      value: 3,
+      options: [
+        { label: 'H2', value: 2 },
+        { label: 'H3', value: 3 },
+        { label: 'H4', value: 4 },
+        { label: 'H5', value: 5 },
+      ],
+    },
+    {
+      type: 'select',
+      field: 'align',
+      title: '对齐方式',
+      options: [
+        { label: 'left', value: 'left' },
+        { label: 'center', value: 'center' },
+        { label: 'right', value: 'right' },
+      ],
+    },
+  ],
+  tree: (_rule, { t }) => [
+    designerStatic.makeTreeOptionsRule(t, 'props.data', 'label', 'value'),
+    ...placeholderProps(),
+    { type: 'switch', field: 'disabled', title: '禁用' },
+    { type: 'switch', field: 'checkStrictly', title: '父子不关联' },
+  ],
+  elTreeSelect: (_rule, { t }) => [
+    designerStatic.makeTreeOptionsRule(t, 'props.data', 'label', 'value'),
+    ...placeholderProps(),
+    { type: 'switch', field: 'disabled', title: '禁用' },
+    { type: 'switch', field: 'clearable', title: '可清空' },
+  ],
+  elTransfer: (_rule, { t }) => [
+    designerStatic.makeTreeOptionsRule(t, 'props.data', 'label', 'key'),
+    { type: 'switch', field: 'filterable', title: '可搜索' },
+    { type: 'input', field: 'filterPlaceholder', title: '搜索占位提示' },
+  ],
+  default: () => [{ type: 'lcComponentExt' }],
+};
+
+/** 拖放容器白名单：按服务端结构契约限制可进入的组件 */
+export const DESIGNER_ALLOW_DRAG: Record<string, string[]> = {
+  group: ['input', 'textarea', 'inputNumber', 'datePicker', 'radio', 'checkbox', 'select', 'switch'],
+  tableForm: ['tableFormColumn'],
+  tableFormColumn: ['input', 'textarea', 'inputNumber', 'datePicker', 'radio', 'checkbox', 'select', 'switch'],
+  fcRow: ['col'],
+  elTabs: ['elTabPane'],
+  elCollapse: ['elCollapseItem'],
+  elButtonGroup: ['elButton'],
+  lcStepForm: ['lcStep'],
+};
 
 /** 设计器右侧「基础配置」追加的默认值输入（formCreateValue 映射到 rule.value） */
 export const DESIGNER_BASE_RULE = {
