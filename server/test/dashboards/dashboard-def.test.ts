@@ -155,6 +155,15 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
     return res.body.data as RoleItemBody;
   }
 
+  /** 内置应用固定按钮配置 id（角色权限树） */
+  async function fixedButtonConfigIds(menuCode: string): Promise<number[]> {
+    const res = await withAuth(app.httpRequest().get('/api/roles/grant-options'));
+    expect(res.status).toBe(200);
+    const tree = (res.body.data as { tree: Array<{ code: string | null; children: Array<{ configId: number }> }> })
+      .tree;
+    return (tree.find((node) => node.code === menuCode)?.children ?? []).map((child) => child.configId);
+  }
+
   async function createUser(username: string, roleIds: number[]): Promise<void> {
     const res = await withAuth(app.httpRequest().post('/api/users')).send({
       username,
@@ -687,9 +696,12 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
       expect(res.body.message).toContain('无权限访问');
     }
 
-    // 拥有 dashboard-design：看板 CRUD 与设计器候选项可用，但跨模块（表单/菜单/角色）仍 403
+    // 拥有 dashboard-design 菜单及其固定按钮：看板 CRUD 与设计器候选项可用，但跨模块（表单/菜单/角色）仍 403
     const dashboardDesignId = await menuIdByCode('dashboard-design');
-    const designerRole = await createRole('dashboard-designer-role', { menuIds: [dashboardDesignId] });
+    const designerRole = await createRole('dashboard-designer-role', {
+      menuIds: [dashboardDesignId],
+      buttonConfigIds: await fixedButtonConfigIds('dashboard-design'),
+    });
     await createUser('dashboard-designer', [designerRole.id]);
     const designerToken = (await loginAs(app, 'dashboard-designer', 'dashboard-designer-pass')).token;
 
