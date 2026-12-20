@@ -87,6 +87,7 @@ interface FormCreateApi {
   getValue: (field: string) => unknown;
   setValue: (fieldOrData: string | Record<string, unknown>, value?: unknown) => void;
   coverValue: (data: Record<string, unknown>) => void;
+  refresh: () => void;
   validate: () => Promise<unknown>;
 }
 
@@ -391,6 +392,7 @@ function setRuntimeValue(field: string, value: unknown): void {
   const api = fapi.value;
   if (api) {
     api.setValue(field, value);
+    api.refresh();
   } else {
     formData.value = { ...formData.value, [field]: value };
   }
@@ -463,6 +465,7 @@ function recomputeComputedFields(scopeSource?: Record<string, unknown>): void {
       const api = fapi.value;
       if (api) {
         api.setValue(updates);
+        api.refresh();
       } else {
         formData.value = { ...formData.value, ...updates };
       }
@@ -553,6 +556,7 @@ function applyValuesToEngine(next: Record<string, unknown>): void {
   const api = fapi.value;
   if (api) {
     api.coverValue(next);
+    api.refresh();
   }
   formData.value = { ...next };
 }
@@ -687,6 +691,7 @@ async function load(): Promise<void> {
     }
     const loadedForm = await fetchForm(formId.value);
     form.value = loadedForm;
+    rebuildRuntimeRule(loadedForm);
     resetValues();
     activeFlowStatus.value = 'none';
     activeFlowInstanceId.value = null;
@@ -1029,18 +1034,21 @@ async function runFormEvent(name: 'onSubmit' | 'onReset'): Promise<void> {
   }
 }
 
-/** 运行时规则（服务端 rule JSON 预处理后的 form-create rule；字段元数据用于必填/样式/默认值/可见性） */
-const runtimeRule = computed<FormRuleNode[]>(() => {
-  const loaded = form.value;
-  if (!loaded) return [];
-  return buildRuntimeRules({
+/**
+ * 运行时规则（服务端 rule JSON 预处理后的 form-create rule；字段元数据用于必填/样式/默认值/可见性）。
+ * 使用 ref 保存（Vue 深度响应式包装），使 form-create 内部 watcher（值/联动/校验）随 rule.value 变化触发。
+ */
+const runtimeRule = ref<FormRuleNode[]>([]);
+
+function rebuildRuntimeRule(loaded: FormItem): void {
+  runtimeRule.value = buildRuntimeRules({
     rule: loaded.rule ?? [],
     fields: loaded.fields ?? [],
     bridge: {
       runScript: (script: string, label: string, extra?: RuntimeScriptExtra) => runScript(script, label, extra),
     },
   });
-});
+}
 
 /** 运行时 option（form-create 表单配置：标签位置/宽度/尺寸/必填星号/校验提示；隐藏原生提交/重置按钮） */
 const runtimeOption = computed<Record<string, unknown>>(() =>

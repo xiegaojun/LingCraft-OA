@@ -9,6 +9,7 @@ import {
   fillRight,
   loginAsAdmin,
   rightItem,
+  runtimeFormItem,
   windowFor,
 } from '../helpers';
 
@@ -174,10 +175,10 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
     await expect(runtimeWin.getByTestId('runtime-mode')).toHaveText('新增记录');
 
     // 四类业务组件控件均已渲染；流水号只读且提示保存后自动生成
-    await expect(runtimeWin.getByTestId('runtime-item-applicant')).toBeVisible();
-    await expect(runtimeWin.getByTestId('runtime-item-dept')).toBeVisible();
-    await expect(runtimeWin.getByTestId('runtime-item-related')).toBeVisible();
-    await expect(runtimeWin.getByTestId('runtime-item-serial_no')).toBeVisible();
+    await expect(runtimeFormItem(runtimeWin, 'applicant')).toBeVisible();
+    await expect(runtimeFormItem(runtimeWin, 'dept')).toBeVisible();
+    await expect(runtimeFormItem(runtimeWin, 'related')).toBeVisible();
+    await expect(runtimeFormItem(runtimeWin, 'serial_no')).toBeVisible();
     const serialInput = runtimeWin.getByTestId('runtime-field-serial_no');
     await expect(serialInput).toBeDisabled();
     await expect(serialInput).toHaveAttribute('placeholder', '保存后自动生成');
@@ -187,17 +188,17 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
     await runtimeWin.getByTestId('runtime-field-applicant').click();
     // 用户选择为树形选择（按部门分组）：点击用户叶子节点
     await page.locator('.el-tree-node__content:visible', { hasText: '超级管理员' }).first().click();
-    await expect(runtimeWin.getByTestId('runtime-item-applicant')).toContainText('超级管理员');
+    await expect(runtimeFormItem(runtimeWin, 'applicant')).toContainText('超级管理员');
     // 等待用户选择弹层收起（部门选择同为树形选择，避免两个弹层的树节点同时可见）
     await expect(page.locator('.el-select__popper:visible')).toHaveCount(0);
 
     await runtimeWin.getByTestId('runtime-field-dept').click();
     await page.locator('.el-select__popper:visible .el-tree-node__content', { hasText: '总部' }).first().click();
-    await expect(runtimeWin.getByTestId('runtime-item-dept')).toContainText('总部');
+    await expect(runtimeFormItem(runtimeWin, 'dept')).toContainText('总部');
 
     await runtimeWin.getByTestId('runtime-field-related').click();
     await page.locator('.el-select-dropdown__item:visible', { hasText: '客户甲' }).first().click();
-    await expect(runtimeWin.getByTestId('runtime-item-related')).toContainText('客户甲');
+    await expect(runtimeFormItem(runtimeWin, 'related')).toContainText('客户甲');
 
     // 保存 → 成功；流水号由后端生成并回填（SQ + 8 位日期 + 0001）
     await runtimeWin.getByTestId('runtime-submit').click();
@@ -240,9 +241,9 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
     await expect(restoredWin.getByTestId('runtime-mode')).toHaveText('编辑记录');
     await expect(restoredWin.getByTestId('runtime-record-id')).toContainText(`记录 ID：${recordId}`);
     await expect(restoredWin.getByTestId('runtime-field-title')).toHaveValue('业务单据一');
-    await expect(restoredWin.getByTestId('runtime-item-applicant')).toContainText('超级管理员');
-    await expect(restoredWin.getByTestId('runtime-item-dept')).toContainText('总部');
-    await expect(restoredWin.getByTestId('runtime-item-related')).toContainText('客户甲');
+    await expect(runtimeFormItem(restoredWin, 'applicant')).toContainText('超级管理员');
+    await expect(runtimeFormItem(restoredWin, 'dept')).toContainText('总部');
+    await expect(runtimeFormItem(restoredWin, 'related')).toContainText('客户甲');
     await expect(restoredWin.getByTestId('runtime-field-serial_no')).toHaveValue(serialValue);
 
     await restoredWin.getByTestId('runtime-field-title').fill('业务单据一改');
