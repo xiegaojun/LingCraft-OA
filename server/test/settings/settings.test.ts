@@ -3,9 +3,19 @@ import type { MockApplication } from '@eggjs/mock';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, deleteNonBuiltinUsers, executeSql } from '../helpers/database.ts';
 
+interface DesktopGroupBody {
+  id: string;
+  name: string;
+  icon: string;
+  iconType: string;
+  sort: number;
+  menuIds: number[];
+}
+
 interface DesktopPrefsBody {
   sortBy: string;
   viewMode: string;
+  groups: DesktopGroupBody[];
 }
 
 interface SettingsBody {
@@ -24,11 +34,25 @@ interface MenuItemBody {
 
 const DEFAULT_SETTINGS: SettingsBody = {
   theme: 'dark',
-  desktopPrefs: { sortBy: 'default', viewMode: 'large' },
+  desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [] },
   todoWidgetEnabled: true,
 };
 
 const BOB_PASSWORD = 'bob-pass-1';
+const IMAGE_URL = '/files/0b8c9f1e-1234-4abc-8def-0123456789ab';
+
+/** 合法桌面分组夹具（默认文字图标、空应用列表；可覆盖任意字段） */
+function group(overrides: Partial<DesktopGroupBody> = {}): DesktopGroupBody {
+  return {
+    id: 'group-tools',
+    name: '常用工具',
+    icon: '🧰',
+    iconType: 'text',
+    sort: 10,
+    menuIds: [],
+    ...overrides,
+  };
+}
 
 describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () => {
   let app: MockApplication;
@@ -94,7 +118,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(first.status).toBe(200);
     expect(first.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'small' },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [] },
       todoWidgetEnabled: false,
     });
 
@@ -102,7 +126,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(read.status).toBe(200);
     expect(read.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'small' },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [] },
       todoWidgetEnabled: false,
     });
 
@@ -111,7 +135,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(second.status).toBe(200);
     expect(second.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'name', viewMode: 'small' },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [] },
       todoWidgetEnabled: false,
     });
 
@@ -120,7 +144,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(third.status).toBe(200);
     expect(third.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'small' },
+      desktopPrefs: { sortBy: 'type', viewMode: 'small', groups: [] },
       todoWidgetEnabled: false,
     });
 
@@ -129,16 +153,187 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(fourth.status).toBe(200);
     expect(fourth.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'small' },
+      desktopPrefs: { sortBy: 'type', viewMode: 'small', groups: [] },
       todoWidgetEnabled: false,
     });
 
     const finalRead = await getSettings(adminToken);
     expect(finalRead.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'small' },
+      desktopPrefs: { sortBy: 'type', viewMode: 'small', groups: [] },
       todoWidgetEnabled: false,
     });
+  });
+
+  test('PUT /api/settings 保存桌面分组（名称/图标类型/图标/排序/应用列表）并持久化，部分更新保留分组', async () => {
+    const groups = [
+      group({ id: 'group-tools', name: '  常用工具  ', icon: '🧰', iconType: 'text', sort: 10, menuIds: [1, 2] }),
+      group({ id: 'group-admin', name: '系统管理', icon: 'Setting', iconType: 'element', sort: 20, menuIds: [3] }),
+      group({ id: 'group-empty', name: '空分组', icon: IMAGE_URL, iconType: 'image', sort: 30, menuIds: [] }),
+    ];
+    const saved = await putSettings({ desktopPrefs: { groups } }, adminToken);
+    expect(saved.status).toBe(200);
+    expect(saved.body.data).toEqual({
+      theme: 'dark',
+      desktopPrefs: {
+        sortBy: 'default',
+        viewMode: 'large',
+        groups: [
+          group({ id: 'group-tools', name: '常用工具', icon: '🧰', iconType: 'text', sort: 10, menuIds: [1, 2] }),
+          group({ id: 'group-admin', name: '系统管理', icon: 'Setting', iconType: 'element', sort: 20, menuIds: [3] }),
+          group({ id: 'group-empty', name: '空分组', icon: IMAGE_URL, iconType: 'image', sort: 30, menuIds: [] }),
+        ],
+      },
+      todoWidgetEnabled: true,
+    });
+
+    const read = await getSettings(adminToken);
+    expect(read.body.data).toEqual(saved.body.data);
+
+    // 部分更新其他偏好：分组保持不变
+    const partial = await putSettings({ desktopPrefs: { sortBy: 'name' }, theme: 'light' }, adminToken);
+    expect(partial.status).toBe(200);
+    expect(partial.body.data).toEqual({
+      theme: 'light',
+      desktopPrefs: {
+        sortBy: 'name',
+        viewMode: 'large',
+        groups: saved.body.data.desktopPrefs.groups,
+      },
+      todoWidgetEnabled: true,
+    });
+
+    // 再次提交 groups：整体替换分组列表
+    const replaced = await putSettings(
+      { desktopPrefs: { groups: [group({ id: 'group-only', name: '仅此一组', menuIds: [2] })] } },
+      adminToken,
+    );
+    expect(replaced.status).toBe(200);
+    expect(replaced.body.data.desktopPrefs).toEqual({
+      sortBy: 'name',
+      viewMode: 'large',
+      groups: [group({ id: 'group-only', name: '仅此一组', menuIds: [2] })],
+    });
+
+    // 空数组清空分组
+    const cleared = await putSettings({ desktopPrefs: { groups: [] } }, adminToken);
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.data.desktopPrefs.groups).toEqual([]);
+  });
+
+  test('PUT /api/settings 桌面分组结构校验：非法分组返回 400 且不修改已保存偏好', async () => {
+    const saved = await putSettings(
+      {
+        theme: 'light',
+        desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [group({ id: 'group-keep', menuIds: [7] })] },
+        todoWidgetEnabled: false,
+      },
+      adminToken,
+    );
+    expect(saved.status).toBe(200);
+
+    const invalidCases: Array<{ payload: unknown; message: string }> = [
+      { payload: { desktopPrefs: { groups: '常用工具' } }, message: '桌面分组必须是数组' },
+      { payload: { desktopPrefs: { groups: {} } }, message: '桌面分组必须是数组' },
+      { payload: { desktopPrefs: { groups: [null] } }, message: '桌面分组格式错误' },
+      { payload: { desktopPrefs: { groups: ['group'] } }, message: '桌面分组格式错误' },
+      { payload: { desktopPrefs: { groups: [{ name: '无标识', icon: '📁' }] } }, message: '分组标识不能为空' },
+      { payload: { desktopPrefs: { groups: [group({ id: 123 as unknown as string })] } }, message: '分组标识不能为空' },
+      {
+        payload: { desktopPrefs: { groups: [group({ id: 'x'.repeat(65) })] } },
+        message: '分组标识不能超过 64 个字符',
+      },
+      {
+        payload: { desktopPrefs: { groups: [group({ id: 'dup' }), group({ id: 'dup', name: '重复标识' })] } },
+        message: '分组标识不能重复',
+      },
+      { payload: { desktopPrefs: { groups: [group({ name: '' })] } }, message: '请输入分组名称' },
+      { payload: { desktopPrefs: { groups: [group({ name: '   ' })] } }, message: '请输入分组名称' },
+      {
+        payload: { desktopPrefs: { groups: [group({ name: '名'.repeat(65) })] } },
+        message: '分组名称不能超过 64 个字符',
+      },
+      {
+        payload: { desktopPrefs: { groups: [group({ iconType: 'svg' as unknown as string })] } },
+        message: '不支持的图标类型',
+      },
+      { payload: { desktopPrefs: { groups: [group({ icon: '' })] } }, message: '请输入分组图标' },
+      {
+        payload: { desktopPrefs: { groups: [group({ icon: '图'.repeat(65) })] } },
+        message: '分组图标不能超过 64 个字符',
+      },
+      {
+        payload: { desktopPrefs: { groups: [group({ iconType: 'element', icon: 'NotARealIcon' })] } },
+        message: '不存在的 Element 图标：NotARealIcon',
+      },
+      {
+        payload: { desktopPrefs: { groups: [group({ iconType: 'image', icon: 'https://example.com/a.png' })] } },
+        message: '分组图片图标须为文件域图片地址',
+      },
+      {
+        payload: { desktopPrefs: { groups: [group({ iconType: 'image', icon: '/files/not-a-uuid' })] } },
+        message: '分组图片图标须为文件域图片地址',
+      },
+      {
+        payload: { desktopPrefs: { groups: [group({ sort: '10' as unknown as number })] } },
+        message: '分组排序必须是整数',
+      },
+      { payload: { desktopPrefs: { groups: [group({ sort: 1.5 })] } }, message: '分组排序必须是整数' },
+      {
+        payload: { desktopPrefs: { groups: [group({ menuIds: '1,2' as unknown as number[] })] } },
+        message: '分组应用列表格式错误',
+      },
+      {
+        payload: { desktopPrefs: { groups: [group({ menuIds: [1, '2' as unknown as number] })] } },
+        message: '分组应用列表格式错误',
+      },
+      { payload: { desktopPrefs: { groups: [group({ menuIds: [0] })] } }, message: '分组应用列表格式错误' },
+      { payload: { desktopPrefs: { groups: [group({ menuIds: [-1] })] } }, message: '分组应用列表格式错误' },
+      { payload: { desktopPrefs: { groups: [group({ menuIds: [1.5] })] } }, message: '分组应用列表格式错误' },
+      { payload: { desktopPrefs: { groups: [group({ menuIds: [5, 5] })] } }, message: '分组内的应用不能重复' },
+      {
+        payload: {
+          desktopPrefs: {
+            groups: [group({ id: 'g1', menuIds: [5] }), group({ id: 'g2', name: '另一组', menuIds: [5] })],
+          },
+        },
+        message: '同一应用只能属于一个分组',
+      },
+    ];
+    for (const { payload, message } of invalidCases) {
+      const res = await putSettings(payload, adminToken);
+      expect(res.status, JSON.stringify(payload)).toBe(400);
+      expect(res.body.code, JSON.stringify(payload)).toBe(400);
+      expect(res.body.message, JSON.stringify(payload)).toBe(message);
+      expect(res.body.data, JSON.stringify(payload)).toBeNull();
+    }
+
+    const read = await getSettings(adminToken);
+    expect(read.body.data).toEqual(saved.body.data);
+  });
+
+  test('数据库中的非法桌面分组数据读取时回退为空数组', async () => {
+    const admin = await loginAsAdmin(app);
+    const adminId = admin.body.data.user.id;
+    await executeSql(
+      `INSERT INTO sys_user_setting (user_id, theme, desktop_sort_by, desktop_view_mode, todo_widget_enabled, desktop_groups, created_at, updated_at)
+       VALUES (?, 'dark', 'default', 'large', 1, ?, NOW(), NOW())`,
+      [adminId, JSON.stringify({ not: 'an array' })],
+    );
+    const badShape = await getSettings(admin.token);
+    expect(badShape.status).toBe(200);
+    expect(badShape.body.data).toEqual(DEFAULT_SETTINGS);
+
+    await executeSql('UPDATE sys_user_setting SET desktop_groups = ? WHERE user_id = ?', [
+      JSON.stringify([
+        { id: '', name: '非法分组', icon: '📁', iconType: 'text', sort: 0, menuIds: [] },
+        group({ id: 'ok' }),
+      ]),
+      adminId,
+    ]);
+    const mixed = await getSettings(admin.token);
+    expect(mixed.status).toBe(200);
+    expect(mixed.body.data.desktopPrefs.groups).toEqual([group({ id: 'ok' })]);
   });
 
   test('PUT /api/settings 非法值返回 400 且不修改已保存偏好', async () => {
@@ -172,7 +367,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     const read = await getSettings(adminToken);
     expect(read.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'small' },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [] },
       todoWidgetEnabled: true,
     });
   });
@@ -190,7 +385,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(read.status).toBe(200);
     expect(read.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'name', viewMode: 'large' },
+      desktopPrefs: { sortBy: 'name', viewMode: 'large', groups: [] },
       todoWidgetEnabled: true,
     });
 
@@ -230,7 +425,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(bobPut.status).toBe(200);
     expect(bobPut.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'large' },
+      desktopPrefs: { sortBy: 'type', viewMode: 'large', groups: [] },
       todoWidgetEnabled: false,
     });
 
@@ -238,7 +433,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     const adminGet = await getSettings(adminToken);
     expect(adminGet.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'small' },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [] },
       todoWidgetEnabled: false,
     });
 
@@ -246,7 +441,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     const bobRead = await getSettings(bobToken);
     expect(bobRead.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'large' },
+      desktopPrefs: { sortBy: 'type', viewMode: 'large', groups: [] },
       todoWidgetEnabled: false,
     });
 
@@ -255,13 +450,13 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     const bobPutAgain = await putSettings({ theme: 'light', todoWidgetEnabled: true }, bobToken);
     expect(bobPutAgain.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'type', viewMode: 'large' },
+      desktopPrefs: { sortBy: 'type', viewMode: 'large', groups: [] },
       todoWidgetEnabled: true,
     });
     const adminFinal = await getSettings(adminToken);
     expect(adminFinal.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'small' },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [] },
       todoWidgetEnabled: false,
     });
   });

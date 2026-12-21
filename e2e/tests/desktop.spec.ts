@@ -2,21 +2,31 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   adminSession,
   adminToken,
+  apiGet,
+  apiGetList,
   apiPost,
   apiPut,
+  cleanupFileData,
   cleanupTestData,
+  createUserWithPermissions,
   dragWindowBy,
+  fillControl,
+  loginAs,
   loginAsAdmin,
+  loginToken,
+  menuIdByCode,
+  selectElementIcon,
   windowFor,
 } from '../helpers';
 
 /** 用例后清理非内置菜单与表单（刷新/标签滚动用例会通过 API 创建临时数据），并恢复 admin 默认偏好（偏好存于服务端） */
 test.afterEach(async ({ request }) => {
-  await cleanupTestData(request, { menus: true, forms: true });
+  await cleanupTestData(request, { users: true, roles: true, menus: true, forms: true });
+  await cleanupFileData(request);
   const token = await adminToken(request);
   await apiPut(request, token, '/api/settings', {
     theme: 'dark',
-    desktopPrefs: { sortBy: 'default', viewMode: 'large' },
+    desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [] },
     todoWidgetEnabled: true,
   });
 });
@@ -774,5 +784,465 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await page.getByRole('option').click();
     await expect(windowFor(page, 'user-manage')).toBeVisible();
     await expect(search).toHaveValue('');
+  });
+});
+
+/** 桌面分组：常用工具排序值 15（插在应用管理 10 与用户管理 20 之间） */
+const GROUP_DEFAULT_ORDER = [
+  '应用管理',
+  '常用工具',
+  '用户管理',
+  '组织架构',
+  '角色管理',
+  '个人中心',
+  '表单设计',
+  '视图设计',
+  '流程设计',
+  '看板设计',
+  '工作台',
+  '文件管理',
+  '设置',
+];
+
+/** 按名称（中文拼音）排序：常用工具（c）位于表单设计（b）与个人中心（g）之间 */
+const GROUP_NAME_SORTED_ORDER = [
+  '表单设计',
+  '常用工具',
+  '个人中心',
+  '工作台',
+  '角色管理',
+  '看板设计',
+  '流程设计',
+  '设置',
+  '视图设计',
+  '文件管理',
+  '应用管理',
+  '用户管理',
+  '组织架构',
+];
+
+function groupIcon(page: Page, name: string): Locator {
+  return page.locator('.desktop-icon[data-group-id]').filter({ hasText: name });
+}
+
+interface StoredGroup {
+  id: string;
+  name?: string;
+  icon?: string;
+  iconType?: string;
+  sort?: number;
+  menuIds: number[];
+}
+
+interface SettingsGroupsBody {
+  desktopPrefs: { groups: StoredGroup[] };
+}
+
+/** 读取 admin 当前保存的桌面分组（服务端用户设置） */
+async function storedGroups(request: Parameters<typeof adminToken>[0]): Promise<StoredGroup[]> {
+  const token = await adminToken(request);
+  const settings = (await apiGet(request, token, '/api/settings')) as SettingsGroupsBody;
+  return settings.desktopPrefs.groups;
+}
+
+/** 1x1 透明 PNG（分组图片图标上传夹具） */
+const GROUP_ICON_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+/** 鼠标拖拽到指定屏幕坐标（HTML5 拖放：拖出分组面板到桌面空白区域） */
+async function dragToPoint(page: Page, source: Locator, x: number, y: number): Promise<void> {
+  const box = await source.boundingBox();
+  if (!box) {
+    throw new Error('drag source has no bounding box');
+  }
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 12 });
+  await page.mouse.up();
+}
+
+test.describe('桌面分组（Seam B）', () => {
+  test('桌面右键新增分组：分组图标进入桌面网格并参与默认/名称/类型排序，刷新与重新登录后仍保留', async ({
+    page,
+    request,
+  }) => {
+    await loginAsAdmin(page);
+
+    // 桌面右键菜单含「新增分组」：弹窗填写名称/图标类型（文字）/图标/排序
+    await rightClickBlankDesktop(page);
+    await expect(page.getByTestId('desktop-context-menu')).toContainText('新增分组');
+    await page.getByTestId('ctx-add-group').click();
+    await expect(page.getByTestId('group-form')).toBeVisible();
+    await expect(page.getByTestId('group-form-icon-type').locator('.el-radio-button.is-active')).toHaveText('文字');
+    await page.getByTestId('group-form-name').fill('常用工具');
+    await page.getByTestId('group-form-icon').fill('🧰');
+    await fillControl(page.getByTestId('group-form-sort'), '15');
+    await page.getByTestId('group-form-submit').click();
+    await expect(page.getByTestId('group-form')).toBeHidden();
+
+    // 分组图标出现在桌面网格（空分组允许存在），图标按类型渲染
+    const group = groupIcon(page, '常用工具');
+    await expect(group).toBeVisible();
+    await expect(group).toHaveAttribute('data-group-id', /.+/);
+    await expect(group.getByTestId('menu-icon')).toHaveAttribute('data-icon-type', 'text');
+    await expect(group.getByTestId('menu-icon')).toHaveText('🧰');
+    // 默认排序按排序值 15 与菜单一起排列
+    await expect(iconLabels(page)).toHaveText(GROUP_DEFAULT_ORDER);
+
+    // 持久化到服务端用户设置 desktopPrefs.groups（空分组 menuIds 为空）
+    const token = await adminToken(request);
+    const saved = (await apiGet(request, token, '/api/settings')) as {
+      desktopPrefs: { groups: Array<Record<string, unknown>> };
+    };
+    expect(saved.desktopPrefs.groups).toEqual([
+      { id: expect.any(String), name: '常用工具', icon: '🧰', iconType: 'text', sort: 15, menuIds: [] },
+    ]);
+
+    // 名称排序：分组与菜单一起按名称排列
+    await rightClickBlankDesktop(page);
+    await page.getByTestId('ctx-sort').hover();
+    await page.getByTestId('ctx-sort-name').click();
+    await expect(iconLabels(page)).toHaveText(GROUP_NAME_SORTED_ORDER);
+
+    // 类型排序：分组与内置菜单同属容器类，按排序值一起排列
+    await rightClickBlankDesktop(page);
+    await page.getByTestId('ctx-sort').hover();
+    await page.getByTestId('ctx-sort-type').click();
+    await expect(iconLabels(page)).toHaveText(GROUP_DEFAULT_ORDER);
+
+    // 刷新页面：分组仍保留
+    await page.reload();
+    await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
+    await expect(groupIcon(page, '常用工具')).toBeVisible();
+    await expect(iconLabels(page)).toHaveText(GROUP_DEFAULT_ORDER);
+
+    // 模拟另一台设备（清空本地缓存重新登录）：分组来自服务端设置仍保留
+    await page.evaluate(() => localStorage.clear());
+    await page.goto('/login');
+    await page.getByTestId('login-username').fill('admin');
+    await page.getByTestId('login-password').fill('123456');
+    await page.getByTestId('login-submit').click();
+    await expect(page).toHaveURL(/\/desktop$/);
+    await expect(groupIcon(page, '常用工具')).toBeVisible();
+    await expect(iconLabels(page)).toHaveText(GROUP_DEFAULT_ORDER);
+  });
+
+  test('拖应用入组与分组面板：桌面顶层隐藏、面板内双击打开应用、拖到另一分组即移动（单归属）', async ({
+    page,
+    request,
+  }) => {
+    const token = await adminToken(request);
+    const userManageId = await menuIdByCode(request, token, 'user-manage');
+    await apiPut(request, token, '/api/settings', {
+      desktopPrefs: {
+        groups: [
+          { id: 'g-office', name: '办公', icon: '🗂️', iconType: 'text', sort: 15, menuIds: [] },
+          { id: 'g-admin', name: '管理', icon: '⚙️', iconType: 'text', sort: 25, menuIds: [] },
+        ],
+      },
+    });
+    await loginAsAdmin(page);
+
+    // 把桌面应用图标拖到分组图标上：移入该分组并从桌面顶层消失
+    await page.getByTestId('desktop-icon-user-manage').dragTo(page.getByTestId('desktop-group-g-office'));
+    await expect(page.getByTestId('desktop-icon-user-manage')).toHaveCount(0);
+    await expect
+      .poll(async () => (await storedGroups(request)).map((item) => item.menuIds))
+      .toEqual([[userManageId], []]);
+
+    // 双击分组图标打开分组面板：显示组内应用
+    await page.getByTestId('desktop-group-g-office').dblclick();
+    const panel = page.getByTestId('desktop-group-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel).toHaveAttribute('data-group-id', 'g-office');
+    await expect(panel.getByTestId('desktop-group-panel-title')).toHaveText('办公');
+    await expect(panel.getByTestId('group-panel-icon-user-manage')).toBeVisible();
+    await expect(panel.getByTestId('desktop-group-panel-empty')).toHaveCount(0);
+
+    // 面板内双击打开应用：打开用户管理窗口，面板关闭
+    await panel.getByTestId('group-panel-icon-user-manage').dblclick();
+    const userWindow = windowFor(page, 'user-manage');
+    await expect(userWindow).toBeVisible();
+    await expect(userWindow.getByTestId('user-manage-page')).toBeVisible();
+    await expect(panel).toBeHidden();
+    await userWindow.getByTestId('window-close').click();
+    await expect(userWindow).toHaveCount(0);
+
+    // 再次打开面板：把应用拖到另一分组图标上即移动（原分组清空、新分组拥有该应用，同一应用只属于一个分组）
+    await page.getByTestId('desktop-group-g-office').dblclick();
+    await expect(panel).toBeVisible();
+    await panel.getByTestId('group-panel-icon-user-manage').dragTo(page.getByTestId('desktop-group-g-admin'));
+    await expect
+      .poll(async () => (await storedGroups(request)).map((item) => item.menuIds))
+      .toEqual([[], [userManageId]]);
+    await expect(panel.getByTestId('group-panel-icon-user-manage')).toHaveCount(0);
+    await expect(panel.getByTestId('desktop-group-panel-empty')).toBeVisible();
+
+    // 关闭面板：应用仍不在桌面顶层（已属于管理分组）
+    await panel.getByTestId('desktop-group-panel-close').click();
+    await expect(panel).toBeHidden();
+    await expect(page.getByTestId('desktop-icon-user-manage')).toHaveCount(0);
+
+    // 打开管理分组面板：应用已在新分组中
+    await page.getByTestId('desktop-group-g-admin').dblclick();
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId('group-panel-icon-user-manage')).toBeVisible();
+  });
+
+  test('分组面板移出应用：拖出到桌面空白或右键「移出分组」后回到桌面顶层', async ({ page, request }) => {
+    const token = await adminToken(request);
+    const userManageId = await menuIdByCode(request, token, 'user-manage');
+    const roleManageId = await menuIdByCode(request, token, 'role-manage');
+    await apiPut(request, token, '/api/settings', {
+      desktopPrefs: {
+        groups: [
+          {
+            id: 'g-office',
+            name: '办公',
+            icon: '🗂️',
+            iconType: 'text',
+            sort: 15,
+            menuIds: [userManageId, roleManageId],
+          },
+        ],
+      },
+    });
+    await loginAsAdmin(page);
+    await expect(page.getByTestId('desktop-icon-user-manage')).toHaveCount(0);
+    await expect(page.getByTestId('desktop-icon-role-manage')).toHaveCount(0);
+
+    // 双击分组图标打开面板：显示组内两个应用
+    await page.getByTestId('desktop-group-g-office').dblclick();
+    const panel = page.getByTestId('desktop-group-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId('group-panel-icon-user-manage')).toBeVisible();
+    await expect(panel.getByTestId('group-panel-icon-role-manage')).toBeVisible();
+
+    // 右键组内应用 →「移出分组」：应用回到桌面顶层
+    await panel.getByTestId('group-panel-icon-role-manage').click({ button: 'right' });
+    await expect(page.getByTestId('group-panel-context-menu')).toBeVisible();
+    await expect(page.getByTestId('group-panel-remove')).toContainText('移出分组');
+    await page.getByTestId('group-panel-remove').click();
+    await expect(page.getByTestId('group-panel-context-menu')).toBeHidden();
+    await expect(page.getByTestId('desktop-icon-role-manage')).toBeVisible();
+    await expect(panel.getByTestId('group-panel-icon-role-manage')).toHaveCount(0);
+    await expect.poll(async () => (await storedGroups(request))[0].menuIds).toEqual([userManageId]);
+
+    // 把面板内的应用拖出到桌面空白区域：回到桌面顶层
+    const desktopBox = await page.getByTestId('desktop').boundingBox();
+    expect(desktopBox).not.toBeNull();
+    await dragToPoint(
+      page,
+      panel.getByTestId('group-panel-icon-user-manage'),
+      desktopBox!.x + desktopBox!.width - 260,
+      desktopBox!.y + desktopBox!.height - 200,
+    );
+    await expect(page.getByTestId('desktop-icon-user-manage')).toBeVisible();
+    await expect(panel.getByTestId('group-panel-icon-user-manage')).toHaveCount(0);
+    await expect(panel.getByTestId('desktop-group-panel-empty')).toBeVisible();
+    await expect.poll(async () => (await storedGroups(request))[0].menuIds).toEqual([]);
+
+    // 关闭面板：两个应用均在桌面顶层（菜单本身未被删除）
+    await panel.getByTestId('desktop-group-panel-close').click();
+    await expect(panel).toBeHidden();
+    await expect(page.getByTestId('desktop-icon-role-manage')).toBeVisible();
+    await expect(page.getByTestId('desktop-icon-user-manage')).toBeVisible();
+  });
+
+  test('无权限菜单在分组中自动隐藏：面板只显示当前用户可见的菜单，服务端分组数据不变', async ({ page, request }) => {
+    const token = await adminToken(request);
+    const settingsId = await menuIdByCode(request, token, 'settings');
+    const userManageId = await menuIdByCode(request, token, 'user-manage');
+    const user = await createUserWithPermissions(request, token, {
+      username: 'e2e_group_user',
+      name: '分组受限用户',
+      password: 'e2e-group-pass-1',
+      roleName: 'E2E 分组角色',
+      menuIds: [settingsId],
+    });
+    const userToken = await loginToken(request, user.username, user.password);
+    await apiPut(request, userToken, '/api/settings', {
+      desktopPrefs: {
+        groups: [
+          {
+            id: 'g-mixed',
+            name: '混合分组',
+            icon: '🔒',
+            iconType: 'text',
+            sort: 15,
+            menuIds: [userManageId, settingsId],
+          },
+        ],
+      },
+    });
+
+    await loginAs(page, user.username, user.password);
+    // 桌面只有分组图标（设置已归入分组；无权限的应用管理不显示）
+    await expect(page.getByTestId('desktop-group-g-mixed')).toBeVisible();
+    await expect(page.getByTestId('desktop-icon-app-manage')).toHaveCount(0);
+    await expect(page.getByTestId('desktop-icon-settings')).toHaveCount(0);
+
+    // 面板只显示有权限的设置应用，无权限的用户管理自动隐藏
+    await page.getByTestId('desktop-group-g-mixed').dblclick();
+    const panel = page.getByTestId('desktop-group-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId('group-panel-icon-settings')).toBeVisible();
+    await expect(panel.getByTestId('group-panel-icon-user-manage')).toHaveCount(0);
+
+    // 面板内可打开有权限的应用
+    await panel.getByTestId('group-panel-icon-settings').dblclick();
+    await expect(windowFor(page, 'settings')).toBeVisible();
+
+    // 服务端分组数据保持不变（仅按当前用户权限隐藏无权限菜单）
+    const stored = (await apiGet(request, userToken, '/api/settings')) as SettingsGroupsBody;
+    expect(stored.desktopPrefs.groups[0].menuIds).toEqual([userManageId, settingsId]);
+  });
+
+  test('分组右键管理：打开/编辑（名称、图标类型、图标、排序）与删除（应用回桌面、菜单不变）；图片图标分组无底色、不支持嵌套', async ({
+    page,
+    request,
+  }) => {
+    const token = await adminToken(request);
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: 'E2E 分组菜单',
+      icon: '🧪',
+      sort: 150,
+      contentType: 'external',
+      target: 'https://example.com/',
+    })) as { id: number };
+    await apiPut(request, token, '/api/settings', {
+      desktopPrefs: {
+        groups: [
+          { id: 'g-manage', name: '待整理', icon: '🗂️', iconType: 'text', sort: 15, menuIds: [menu.id] },
+          { id: 'g-other', name: '另一组', icon: '📦', iconType: 'text', sort: 25, menuIds: [] },
+        ],
+      },
+    });
+    await loginAsAdmin(page);
+    const group = page.getByTestId('desktop-group-g-manage');
+    await expect(group).toBeVisible();
+    // 已归入分组的应用不在桌面顶层显示
+    await expect(page.getByTestId(`desktop-icon-menu-${menu.id}`)).toHaveCount(0);
+
+    // 右键分组图标：打开 / 编辑 / 删除；分组图标不可拖动（不支持嵌套）
+    await group.click({ button: 'right' });
+    const groupMenu = page.getByTestId('desktop-group-context-menu');
+    await expect(groupMenu).toBeVisible();
+    await expect(groupMenu).toContainText('打开');
+    await expect(groupMenu).toContainText('编辑');
+    await expect(groupMenu).toContainText('删除');
+    await expect(group).not.toHaveAttribute('draggable', 'true');
+    const beforeNesting = await storedGroups(request);
+    await group.dragTo(page.getByTestId('desktop-group-g-other'));
+    expect(await storedGroups(request)).toEqual(beforeNesting);
+    await expect(groupMenu).toBeHidden();
+
+    // 右键「打开」：显示分组面板与组内应用
+    await group.click({ button: 'right' });
+    await page.getByTestId('group-ctx-open').click();
+    const panel = page.getByTestId('desktop-group-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId(`group-panel-icon-menu-${menu.id}`)).toBeVisible();
+    await panel.getByTestId('desktop-group-panel-close').click();
+    await expect(panel).toBeHidden();
+
+    // 右键「编辑」：回显名称/图标类型/图标/排序，改为 Element 图标并调整名称与排序
+    await group.click({ button: 'right' });
+    await page.getByTestId('group-ctx-edit').click();
+    await expect(page.getByTestId('group-form')).toBeVisible();
+    await expect(page.getByTestId('group-form-name')).toHaveValue('待整理');
+    await expect(page.getByTestId('group-form-icon-type').locator('.el-radio-button.is-active')).toHaveText('文字');
+    await expect(page.getByTestId('group-form-icon')).toHaveValue('🗂️');
+    await expect(page.getByTestId('group-form-sort').locator('input')).toHaveValue('15');
+    await page.getByTestId('group-form-name').fill('已整理');
+    await page.getByTestId('group-form-icon-type').getByText('Element 图标', { exact: true }).click();
+    await selectElementIcon(page, 'group-form', 'Setting');
+    await fillControl(page.getByTestId('group-form-sort'), '5');
+    await page.getByTestId('group-form-submit').click();
+    await expect(page.getByTestId('group-form')).toBeHidden();
+
+    // 编辑后：分组图标按 Element 图标渲染，名称/排序生效并参与桌面排序（组内应用保持不变）
+    const edited = page.getByTestId('desktop-group-g-manage');
+    await expect(edited.getByTestId('desktop-icon-label')).toHaveText('已整理');
+    await expect(edited.getByTestId('menu-icon')).toHaveAttribute('data-icon-type', 'element');
+    await expect(edited.getByTestId('menu-icon')).toHaveAttribute('data-icon-name', 'Setting');
+    await expect(iconLabels(page)).toHaveText([
+      '已整理',
+      '应用管理',
+      '用户管理',
+      '另一组',
+      '组织架构',
+      '角色管理',
+      '个人中心',
+      '表单设计',
+      '视图设计',
+      '流程设计',
+      '看板设计',
+      '工作台',
+      '文件管理',
+      '设置',
+    ]);
+    let groups = await storedGroups(request);
+    expect(groups.find((item) => item.id === 'g-manage')).toEqual({
+      id: 'g-manage',
+      name: '已整理',
+      icon: 'Setting',
+      iconType: 'element',
+      sort: 5,
+      menuIds: [menu.id],
+    });
+
+    // 再次编辑：切换为上传图片图标，上传 PNG 后保存；分组图片图标无磁贴底色（大图标尺寸 48px / 圆角 11px）
+    await edited.click({ button: 'right' });
+    await page.getByTestId('group-ctx-edit').click();
+    await expect(page.getByTestId('group-form')).toBeVisible();
+    await page.getByTestId('group-form-icon-type').getByText('上传图片', { exact: true }).click();
+    const fileInput = page.getByTestId('group-form-icon-editor').locator('input[type="file"]');
+    await fileInput.setInputFiles({ name: 'group-icon.png', mimeType: 'image/png', buffer: GROUP_ICON_PNG });
+    const preview = page.getByTestId('group-form-icon-preview').getByTestId('menu-icon');
+    await expect(preview).toHaveAttribute('data-icon-type', 'image');
+    await expect(preview).toHaveAttribute('src', /^\/files\/[0-9a-f-]{36}$/);
+    const imageSrc = await preview.getAttribute('src');
+    await page.getByTestId('group-form-submit').click();
+    await expect(page.getByTestId('group-form')).toBeHidden();
+
+    const imageGroup = page.getByTestId('desktop-group-g-manage');
+    const imageIcon = imageGroup.getByTestId('menu-icon');
+    await expect(imageIcon).toHaveAttribute('data-icon-type', 'image');
+    await expect(imageIcon).toHaveAttribute('src', imageSrc!);
+    await expect.poll(async () => imageIcon.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    const glyphMetrics = await imageGroup.locator('.desktop-icon-glyph').evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        background: style.backgroundColor,
+        width: style.width,
+        height: style.height,
+        radius: style.borderRadius,
+      };
+    });
+    expect(glyphMetrics).toEqual({
+      background: 'rgba(0, 0, 0, 0)',
+      width: '48px',
+      height: '48px',
+      radius: '11px',
+    });
+
+    // 右键「删除」并确认：只删分组，组内应用回到桌面顶层，菜单与权限不变
+    await imageGroup.click({ button: 'right' });
+    await page.getByTestId('group-ctx-delete').click();
+    const confirmBox = page.locator('.el-message-box');
+    await expect(confirmBox).toBeVisible();
+    await expect(confirmBox).toContainText('已整理');
+    await expect(confirmBox).toContainText('应用将回到桌面');
+    await confirmBox.getByRole('button', { name: '删除' }).click();
+    await expect(confirmBox).toBeHidden();
+    await expect(page.getByTestId('desktop-group-g-manage')).toHaveCount(0);
+    await expect(page.getByTestId(`desktop-icon-menu-${menu.id}`)).toBeVisible();
+    groups = await storedGroups(request);
+    expect(groups.map((item) => item.id)).toEqual(['g-other']);
+    const menus = await apiGetList<{ id: number }>(request, token, '/api/menus');
+    expect(menus.some((item) => item.id === menu.id)).toBe(true);
   });
 });

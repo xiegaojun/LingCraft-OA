@@ -1,16 +1,22 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { ApiError } from '@/api/http';
 import { useAuthStore } from '@/stores/auth';
 import { menuKey, useDesktopStore } from '@/stores/desktop';
 import { useSettingsStore } from '@/stores/settings';
 import AppWindow from '@/components/desktop/AppWindow.vue';
 import DesktopTaskbar from '@/components/desktop/DesktopTaskbar.vue';
 import DesktopContextMenu from '@/components/desktop/DesktopContextMenu.vue';
+import DesktopGroupContextMenu from '@/components/desktop/DesktopGroupContextMenu.vue';
+import DesktopGroupDialog from '@/components/desktop/DesktopGroupDialog.vue';
+import DesktopGroupPanel from '@/components/desktop/DesktopGroupPanel.vue';
 import TodoWidget from '@/components/desktop/TodoWidget.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
+import { hasMenuDrag, readDraggedMenuId, writeDraggedMenuId } from '@/utils/desktop-dnd';
 import { normalizeMenuIconType } from '@/utils/menu-icons';
-import type { MenuItem } from '@/types/api';
+import type { DesktopGroup, MenuIconType, MenuItem } from '@/types/api';
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -20,10 +26,24 @@ const settings = useSettingsStore();
 const loading = ref(true);
 const loadError = ref('');
 const contextMenu = ref<{ x: number; y: number } | null>(null);
+/** 分组图标右键菜单（位置与目标分组） */
+const groupContextMenu = ref<{ x: number; y: number; group: DesktopGroup } | null>(null);
+const groupDialogVisible = ref(false);
+const editingGroup = ref<DesktopGroup | null>(null);
+/** 当前打开的分组面板分组 id（null 表示未打开） */
+const panelGroupId = ref<string | null>(null);
+/** 拖拽应用悬停中的分组图标 id（拖放高亮） */
+const dropTargetGroupId = ref<string | null>(null);
 
 const openMenuIds = computed(() => new Set(desktop.windows.map((win) => win.menuId)));
 /** 待办浮窗：仅当用户拥有工作台（flow-center）菜单权限且设置中开启待办浮窗时显示 */
 const showTodoWidget = computed(() => auth.hasMenuCode('flow-center') && settings.todoWidgetEnabled);
+/** 当前打开的分组面板对应的分组（分组被删除时自动关闭面板） */
+const panelGroup = computed<DesktopGroup | null>(
+  () => desktop.groups.find((group) => group.id === panelGroupId.value) ?? null,
+);
+/** 分组面板内可见应用（按当前用户菜单权限过滤） */
+const panelMenus = computed<MenuItem[]>(() => (panelGroup.value ? desktop.groupMenus(panelGroup.value) : []));
 
 async function loadDesktop(task: () => Promise<void>, fallbackMessage: string): Promise<void> {
   loading.value = true;
@@ -59,17 +79,36 @@ onBeforeUnmount(() => {
 });
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') contextMenu.value = null;
+  if (event.key === 'Escape') {
+    contextMenu.value = null;
+    groupContextMenu.value = null;
+    dropTargetGroupId.value = null;
+  }
 }
 
 function closeContextMenu(): void {
   contextMenu.value = null;
 }
 
+function onDesktopPointerDown(event: PointerEvent): void {
+  closeContextMenu();
+  const target = event.target as HTMLElement | null;
+  if (!target?.closest('.desktop-group-context-menu')) {
+    groupContextMenu.value = null;
+  }
+  // 点击分组面板或分组图标以外区域时关闭分组面板（分组图标的双击用于打开面板）
+  if (target?.closest('.desktop-group-panel, .desktop-group-icon')) return;
+  panelGroupId.value = null;
+}
+
 function onDesktopContextMenu(event: MouseEvent): void {
   const target = event.target as HTMLElement | null;
-  // 仅桌面空白处（图标、窗口、任务栏、搜索面板、待办浮窗、右键菜单以外）弹出桌面右键菜单
-  if (target?.closest('.app-window, .desktop-context-menu, .desktop-taskbar, .desktop-search-panel, .todo-widget')) {
+  // 仅桌面空白处（图标、窗口、任务栏、搜索面板、待办浮窗、分组面板、右键菜单以外）弹出桌面右键菜单
+  if (
+    target?.closest(
+      '.app-window, .desktop-context-menu, .desktop-taskbar, .desktop-search-panel, .todo-widget, .desktop-group-panel, .desktop-group-context-menu',
+    )
+  ) {
     return;
   }
   event.preventDefault();
@@ -80,9 +119,141 @@ function onIconOpen(menuId: number): void {
   desktop.openMenu(menuId);
 }
 
+/** 打开新增分组弹窗 */
+function openAddGroup(): void {
+  editingGroup.value = null;
+  groupDialogVisible.value = true;
+}
+
+/** 打开编辑分组弹窗 */
+function openEditGroup(group: DesktopGroup): void {
+  editingGroup.value = group;
+  groupDialogVisible.value = true;
+}
+
+/** 右键分组图标：打开分组右键菜单（打开 / 编辑 / 删除） */
+function openGroupContextMenu(event: MouseEvent, group: DesktopGroup): void {
+  contextMenu.value = null;
+  groupContextMenu.value = { x: event.clientX, y: event.clientY, group };
+}
+
+/** 分组右键「打开」：显示分组面板 */
+function onGroupMenuOpen(): void {
+  const group = groupContextMenu.value?.group;
+  groupContextMenu.value = null;
+  if (group) openGroupPanel(group);
+}
+
+/** 分组右键「编辑」：打开编辑弹窗 */
+function onGroupMenuEdit(): void {
+  const group = groupContextMenu.value?.group;
+  groupContextMenu.value = null;
+  if (group) openEditGroup(group);
+}
+
+/** 分组右键「删除」：确认后只删分组，应用自动回到桌面（不删菜单、不改权限） */
+async function onGroupMenuDelete(): Promise<void> {
+  const group = groupContextMenu.value?.group;
+  groupContextMenu.value = null;
+  if (!group) return;
+  try {
+    await ElMessageBox.confirm(`确定删除分组「${group.name}」吗？应用将回到桌面，菜单与权限不变。`, '删除分组', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    });
+  } catch {
+    return;
+  }
+  try {
+    await desktop.removeGroup(group.id);
+    ElMessage.success('分组已删除');
+  } catch (error) {
+    ElMessage.error(error instanceof ApiError ? error.message : '删除分组失败，请稍后重试');
+  }
+}
+
+/** 打开分组面板（双击分组图标或右键「打开」） */
+function openGroupPanel(group: DesktopGroup): void {
+  contextMenu.value = null;
+  panelGroupId.value = group.id;
+}
+
+function closeGroupPanel(): void {
+  panelGroupId.value = null;
+}
+
+/** 分组面板内双击应用：打开应用窗口并收起面板 */
+function onPanelOpen(menuId: number): void {
+  panelGroupId.value = null;
+  desktop.openMenu(menuId);
+}
+
+/** 分组操作（移入/移出/移动分组）失败提示；乐观更新由 settings store 负责回滚 */
+async function runGroupAction(action: Promise<void>, fallbackMessage: string): Promise<void> {
+  try {
+    await action;
+  } catch (error) {
+    ElMessage.error(error instanceof ApiError ? error.message : fallbackMessage);
+  }
+}
+
+/** 分组面板内右键「移出分组」：应用回到桌面顶层 */
+function onPanelRemove(menuId: number): void {
+  const groupId = panelGroupId.value ?? undefined;
+  void runGroupAction(desktop.removeMenuFromGroup(menuId, groupId), '移出分组失败，请稍后重试');
+}
+
+/** 开始拖拽应用图标（桌面顶层或分组面板内）：仅携带菜单 id，分组图标不可拖动（不支持嵌套） */
+function onMenuDragStart(event: DragEvent, menu: MenuItem): void {
+  writeDraggedMenuId(event, menu.id);
+}
+
+/** 拖拽应用悬停在分组图标上：允许放置并高亮 */
+function onGroupDragOver(event: DragEvent, group: DesktopGroup): void {
+  if (!hasMenuDrag(event)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  dropTargetGroupId.value = group.id;
+}
+
+function onGroupDragLeave(event: DragEvent, group: DesktopGroup): void {
+  const current = event.currentTarget as HTMLElement | null;
+  const related = event.relatedTarget as Node | null;
+  if (current && related && current.contains(related)) return;
+  if (dropTargetGroupId.value === group.id) dropTargetGroupId.value = null;
+}
+
+/** 应用拖到分组图标上：移入该分组（已属于其他分组时即移动，单归属） */
+function onGroupDrop(event: DragEvent, group: DesktopGroup): void {
+  if (!hasMenuDrag(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  dropTargetGroupId.value = null;
+  const menuId = readDraggedMenuId(event);
+  if (menuId === null) return;
+  void runGroupAction(desktop.moveMenuToGroup(menuId, group.id), '移入分组失败，请稍后重试');
+}
+
+function onDesktopDragOver(event: DragEvent): void {
+  if (!hasMenuDrag(event)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+}
+
+/** 应用拖到桌面空白处：从所在分组移出回到桌面顶层（顶层应用本身不属于分组时无变化） */
+function onDesktopDrop(event: DragEvent): void {
+  if (!hasMenuDrag(event)) return;
+  event.preventDefault();
+  dropTargetGroupId.value = null;
+  const menuId = readDraggedMenuId(event);
+  if (menuId === null) return;
+  void runGroupAction(desktop.removeMenuFromGroup(menuId), '移出分组失败，请稍后重试');
+}
+
 /** 桌面图标磁贴：图片图标不叠加色块底色（直接显示图片），文字与 Element 图标按序使用 tile-0..5 */
-function glyphTileClass(menu: MenuItem, index: number): string {
-  return normalizeMenuIconType(menu.iconType) === 'image' ? 'is-image' : `tile-${index % 6}`;
+function glyphTileClass(item: { iconType: MenuIconType }, index: number): string {
+  return normalizeMenuIconType(item.iconType) === 'image' ? 'is-image' : `tile-${index % 6}`;
 }
 
 async function handleLogout(): Promise<void> {
@@ -97,8 +268,10 @@ async function handleLogout(): Promise<void> {
     data-testid="desktop"
     :data-sort-mode="desktop.sortMode"
     :data-view-mode="desktop.viewMode"
-    @pointerdown="closeContextMenu"
+    @pointerdown="onDesktopPointerDown"
     @contextmenu="onDesktopContextMenu"
+    @dragover="onDesktopDragOver"
+    @drop="onDesktopDrop"
   >
     <div class="desktop-wallpaper" aria-hidden="true">
       <svg class="wallpaper-contour" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
@@ -126,27 +299,52 @@ async function handleLogout(): Promise<void> {
         data-testid="desktop-icons"
         :data-view-mode="desktop.viewMode"
       >
-        <button
-          v-for="(menu, index) in desktop.sortedMenus"
-          :key="menu.id"
-          type="button"
-          class="desktop-icon"
-          :class="{ 'has-window': openMenuIds.has(menu.id) }"
-          :style="{ '--i': index }"
-          :data-testid="`desktop-icon-${menuKey(menu)}`"
-          :data-menu-code="menuKey(menu)"
-          :data-menu-id="menu.id"
-          :title="menu.name"
-          @dblclick="onIconOpen(menu.id)"
-          @keydown.enter.prevent="onIconOpen(menu.id)"
-        >
-          <span class="desktop-icon-glyph" :class="glyphTileClass(menu, index)" aria-hidden="true">
-            <MenuIcon :icon="menu.icon" :icon-type="menu.iconType" />
-          </span>
-          <span class="desktop-icon-label" data-testid="desktop-icon-label">{{ menu.name }}</span>
-          <span class="desktop-icon-dot" aria-hidden="true" />
-        </button>
-        <span v-if="!loading && !desktop.sortedMenus.length" class="desktop-empty">暂无可见菜单</span>
+        <template v-for="(item, index) in desktop.desktopItems" :key="item.key">
+          <button
+            v-if="item.kind === 'menu'"
+            type="button"
+            class="desktop-icon"
+            :class="{ 'has-window': openMenuIds.has(item.menu.id) }"
+            :style="{ '--i': index }"
+            :data-testid="`desktop-icon-${menuKey(item.menu)}`"
+            :data-menu-code="menuKey(item.menu)"
+            :data-menu-id="item.menu.id"
+            :title="item.menu.name"
+            draggable="true"
+            @dragstart="onMenuDragStart($event, item.menu)"
+            @dblclick="onIconOpen(item.menu.id)"
+            @keydown.enter.prevent="onIconOpen(item.menu.id)"
+          >
+            <span class="desktop-icon-glyph" :class="glyphTileClass(item.menu, index)" aria-hidden="true">
+              <MenuIcon :icon="item.menu.icon" :icon-type="item.menu.iconType" />
+            </span>
+            <span class="desktop-icon-label" data-testid="desktop-icon-label">{{ item.menu.name }}</span>
+            <span class="desktop-icon-dot" aria-hidden="true" />
+          </button>
+          <button
+            v-else
+            type="button"
+            class="desktop-icon desktop-group-icon"
+            :class="{ 'is-drop-target': dropTargetGroupId === item.group.id }"
+            :style="{ '--i': index }"
+            :data-testid="`desktop-group-${item.group.id}`"
+            :data-group-id="item.group.id"
+            :title="item.group.name"
+            @dragover="onGroupDragOver($event, item.group)"
+            @dragleave="onGroupDragLeave($event, item.group)"
+            @drop="onGroupDrop($event, item.group)"
+            @dblclick="openGroupPanel(item.group)"
+            @keydown.enter.prevent="openGroupPanel(item.group)"
+            @contextmenu.prevent.stop="openGroupContextMenu($event, item.group)"
+          >
+            <span class="desktop-icon-glyph" :class="glyphTileClass(item.group, index)" aria-hidden="true">
+              <MenuIcon :icon="item.group.icon" :icon-type="item.group.iconType" />
+            </span>
+            <span class="desktop-icon-label" data-testid="desktop-icon-label">{{ item.group.name }}</span>
+            <span class="desktop-group-count" aria-hidden="true">{{ desktop.groupMenus(item.group).length }}</span>
+          </button>
+        </template>
+        <span v-if="!loading && !desktop.desktopItems.length" class="desktop-empty">暂无可见菜单</span>
       </div>
       <div
         v-if="loading"
@@ -179,6 +377,27 @@ async function handleLogout(): Promise<void> {
       :y="contextMenu.y"
       @close="closeContextMenu"
       @refresh="refreshDesktop"
+      @add-group="openAddGroup"
     />
+
+    <DesktopGroupContextMenu
+      v-if="groupContextMenu"
+      :x="groupContextMenu.x"
+      :y="groupContextMenu.y"
+      @open="onGroupMenuOpen"
+      @edit="onGroupMenuEdit"
+      @remove="onGroupMenuDelete"
+    />
+
+    <DesktopGroupPanel
+      v-if="panelGroup"
+      :group="panelGroup"
+      :menus="panelMenus"
+      @close="closeGroupPanel"
+      @open="onPanelOpen"
+      @remove="onPanelRemove"
+    />
+
+    <DesktopGroupDialog v-model="groupDialogVisible" :group="editingGroup" />
   </div>
 </template>

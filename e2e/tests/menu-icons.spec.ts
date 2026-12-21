@@ -52,7 +52,7 @@ test.afterEach(async ({ request }) => {
   const token = await adminToken(request);
   await apiPut(request, token, '/api/settings', {
     theme: 'dark',
-    desktopPrefs: { sortBy: 'default', viewMode: 'large' },
+    desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [] },
     todoWidgetEnabled: true,
   });
 });

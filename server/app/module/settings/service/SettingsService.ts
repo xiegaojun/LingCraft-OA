@@ -1,6 +1,8 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
-import { requireObject } from '../../../lib/validation.ts';
+import { isElementIconName } from '../../../lib/element-icons.ts';
+import { readJsonArray } from '../../../lib/json.ts';
+import { isPlainObject, requireObject } from '../../../lib/validation.ts';
 import type { SysUser } from '../../auth/model/SysUser.ts';
 import { SysUserSetting } from '../model/SysUserSetting.ts';
 
@@ -10,11 +12,27 @@ export type ThemeMode = 'dark' | 'light';
 export type DesktopSortBy = 'default' | 'name' | 'type';
 /** 桌面图标显示方式：large（大图标）/ small（小图标）；旧偏好 list 读取时回退大图标 */
 export type DesktopViewMode = 'large' | 'small';
+/** 图标来源类型：text=文字/emoji；element=Element Plus 图标名；image=文件域图片直链 */
+export type DesktopIconType = 'text' | 'element' | 'image';
 
-/** 桌面偏好（桌面图标排序与显示方式） */
+/**
+ * 桌面分组（GLOSSARY: 桌面分组）：用户个人的桌面收纳分组，只影响本人桌面，不改变菜单与权限。
+ * 字段：标识（id）、名称、图标类型、图标、排序、所属应用（菜单 id 列表，按组内顺序；一个应用只属于一个分组）。
+ */
+export interface DesktopGroup {
+  id: string;
+  name: string;
+  icon: string;
+  iconType: DesktopIconType;
+  sort: number;
+  menuIds: number[];
+}
+
+/** 桌面偏好（桌面图标排序与显示方式、个人分组） */
 export interface DesktopPrefs {
   sortBy: DesktopSortBy;
   viewMode: DesktopViewMode;
+  groups: DesktopGroup[];
 }
 
 /** 用户偏好设置（未设置过的字段返回默认值） */
@@ -25,17 +43,24 @@ export interface UserSettings {
 }
 
 export const DEFAULT_THEME: ThemeMode = 'dark';
-export const DEFAULT_DESKTOP_PREFS: Readonly<DesktopPrefs> = { sortBy: 'default', viewMode: 'large' };
+export const DEFAULT_DESKTOP_PREFS: Readonly<DesktopPrefs> = { sortBy: 'default', viewMode: 'large', groups: [] };
 export const DEFAULT_TODO_WIDGET_ENABLED = true;
 
 const THEME_MODES: readonly ThemeMode[] = ['dark', 'light'];
 const DESKTOP_SORT_MODES: readonly DesktopSortBy[] = ['default', 'name', 'type'];
 const DESKTOP_VIEW_MODES: readonly DesktopViewMode[] = ['large', 'small'];
+const DESKTOP_ICON_TYPES: readonly DesktopIconType[] = ['text', 'element', 'image'];
+const GROUP_ID_MAX_LENGTH = 64;
+const GROUP_NAME_MAX_LENGTH = 64;
+const GROUP_ICON_MAX_LENGTH = 64;
+const GROUP_SORT_MIN = -2147483648;
+const GROUP_SORT_MAX = 2147483647;
+const GROUP_IMAGE_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function defaultSettings(): UserSettings {
   return {
     theme: DEFAULT_THEME,
-    desktopPrefs: { ...DEFAULT_DESKTOP_PREFS },
+    desktopPrefs: { ...DEFAULT_DESKTOP_PREFS, groups: [] },
     todoWidgetEnabled: DEFAULT_TODO_WIDGET_ENABLED,
   };
 }
@@ -68,6 +93,128 @@ function parseTodoWidgetEnabled(value: unknown): boolean {
   throw new ApiError(400, '待办浮窗开关必须是布尔值');
 }
 
+function parseGroupId(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new ApiError(400, '分组标识不能为空');
+  }
+  const id = value.trim();
+  if (id.length > GROUP_ID_MAX_LENGTH) {
+    throw new ApiError(400, `分组标识不能超过 ${GROUP_ID_MAX_LENGTH} 个字符`);
+  }
+  return id;
+}
+
+function parseGroupName(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new ApiError(400, '请输入分组名称');
+  }
+  const name = value.trim();
+  if (name.length > GROUP_NAME_MAX_LENGTH) {
+    throw new ApiError(400, `分组名称不能超过 ${GROUP_NAME_MAX_LENGTH} 个字符`);
+  }
+  return name;
+}
+
+function parseGroupIconType(value: unknown): DesktopIconType {
+  if (typeof value === 'string' && (DESKTOP_ICON_TYPES as readonly string[]).includes(value)) {
+    return value as DesktopIconType;
+  }
+  throw new ApiError(400, '不支持的图标类型');
+}
+
+/** 按图标类型校验分组图标：text=文字/emoji；element=Element Plus 图标名；image=文件域图片直链 /files/<uuid> */
+function parseGroupIcon(iconType: DesktopIconType, value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new ApiError(400, '请输入分组图标');
+  }
+  const icon = value.trim();
+  if (iconType === 'element') {
+    if (!isElementIconName(icon)) {
+      throw new ApiError(400, `不存在的 Element 图标：${icon}`);
+    }
+    return icon;
+  }
+  if (iconType === 'image') {
+    const key = icon.startsWith('/files/') ? icon.slice('/files/'.length) : '';
+    if (!key || !GROUP_IMAGE_UUID_PATTERN.test(key)) {
+      throw new ApiError(400, '分组图片图标须为文件域图片地址');
+    }
+    return `/files/${key}`;
+  }
+  if (icon.length > GROUP_ICON_MAX_LENGTH) {
+    throw new ApiError(400, `分组图标不能超过 ${GROUP_ICON_MAX_LENGTH} 个字符`);
+  }
+  return icon;
+}
+
+function parseGroupSort(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < GROUP_SORT_MIN || value > GROUP_SORT_MAX) {
+    throw new ApiError(400, '分组排序必须是整数');
+  }
+  return value;
+}
+
+function parseGroupMenuIds(value: unknown): number[] {
+  if (!Array.isArray(value)) {
+    throw new ApiError(400, '分组应用列表格式错误');
+  }
+  const menuIds: number[] = [];
+  for (const item of value) {
+    if (typeof item !== 'number' || !Number.isInteger(item) || item <= 0) {
+      throw new ApiError(400, '分组应用列表格式错误');
+    }
+    if (menuIds.includes(item)) {
+      throw new ApiError(400, '分组内的应用不能重复');
+    }
+    menuIds.push(item);
+  }
+  return menuIds;
+}
+
+/** 解析单个分组结构（不做跨组校验） */
+function parseGroup(value: unknown): DesktopGroup {
+  if (!isPlainObject(value)) {
+    throw new ApiError(400, '桌面分组格式错误');
+  }
+  const id = parseGroupId(value.id);
+  const name = parseGroupName(value.name);
+  const iconType = parseGroupIconType(value.iconType);
+  const icon = parseGroupIcon(iconType, value.icon);
+  const sort = parseGroupSort(value.sort);
+  const menuIds = parseGroupMenuIds(value.menuIds);
+  return { id, name, icon, iconType, sort, menuIds };
+}
+
+/**
+ * 解析并校验桌面分组列表：
+ * - 必须为数组；每项需含 id/name/iconType/icon/sort/menuIds；
+ * - 分组标识在用户设置内唯一；同一应用（菜单 id）只能属于一个分组（组内不重复、跨组不重复）；
+ * - 分组只收纳菜单 id，不接受嵌套分组（多余字段忽略）。
+ */
+function parseGroups(value: unknown): DesktopGroup[] {
+  if (!Array.isArray(value)) {
+    throw new ApiError(400, '桌面分组必须是数组');
+  }
+  const groups: DesktopGroup[] = [];
+  const groupIds = new Set<string>();
+  const claimedMenuIds = new Set<number>();
+  for (const item of value) {
+    const group = parseGroup(item);
+    if (groupIds.has(group.id)) {
+      throw new ApiError(400, '分组标识不能重复');
+    }
+    for (const menuId of group.menuIds) {
+      if (claimedMenuIds.has(menuId)) {
+        throw new ApiError(400, '同一应用只能属于一个分组');
+      }
+    }
+    groupIds.add(group.id);
+    for (const menuId of group.menuIds) claimedMenuIds.add(menuId);
+    groups.push(group);
+  }
+  return groups;
+}
+
 /**
  * 用户偏好设置（GLOSSARY: 设置）：只读写当前登录用户本人的偏好。
  * - GET：未设置过的用户返回默认值（深色主题、默认排序/大图标、待办浮窗开启）；
@@ -86,7 +233,7 @@ export class SettingsService {
   }
 
   /**
-   * 更新当前登录用户的偏好设置（部分更新）：theme / desktopPrefs（sortBy、viewMode 可只传其一）/
+   * 更新当前登录用户的偏好设置（部分更新）：theme / desktopPrefs（sortBy、viewMode、groups 可只传其一）/
    * todoWidgetEnabled 均做合法值校验，非法值返回 400 且不修改已保存偏好。请求体中的他人标识字段忽略。
    */
   async updateSettings(user: SysUser, input: unknown): Promise<UserSettings> {
@@ -94,7 +241,11 @@ export class SettingsService {
     const current = await this.getSettings(user);
     const next: UserSettings = {
       theme: current.theme,
-      desktopPrefs: { ...current.desktopPrefs },
+      desktopPrefs: {
+        sortBy: current.desktopPrefs.sortBy,
+        viewMode: current.desktopPrefs.viewMode,
+        groups: current.desktopPrefs.groups.map((group) => ({ ...group, menuIds: [...group.menuIds] })),
+      },
       todoWidgetEnabled: current.todoWidgetEnabled,
     };
     if ('theme' in payload) {
@@ -107,6 +258,9 @@ export class SettingsService {
       }
       if ('viewMode' in prefs) {
         next.desktopPrefs.viewMode = parseViewMode(prefs.viewMode);
+      }
+      if ('groups' in prefs) {
+        next.desktopPrefs.groups = parseGroups(prefs.groups);
       }
     }
     if ('todoWidgetEnabled' in payload) {
@@ -121,6 +275,7 @@ export class SettingsService {
       theme: settings.theme,
       desktopSortBy: settings.desktopPrefs.sortBy,
       desktopViewMode: settings.desktopPrefs.viewMode,
+      desktopGroups: settings.desktopPrefs.groups,
       todoWidgetEnabled: settings.todoWidgetEnabled,
     };
     const existing = await this.SysUserSetting.findOne({ userId });
@@ -129,6 +284,27 @@ export class SettingsService {
     } else {
       await this.SysUserSetting.create({ userId, ...values });
     }
+  }
+
+  /** 容错读取数据库中的桌面分组：跳过非法分组，标识重复的后者丢弃，跨组冲突的菜单 id 从后者移除 */
+  private normalizeStoredGroups(raw: unknown): DesktopGroup[] {
+    const groups: DesktopGroup[] = [];
+    const groupIds = new Set<string>();
+    const claimedMenuIds = new Set<number>();
+    for (const item of readJsonArray<unknown>(raw)) {
+      let group: DesktopGroup;
+      try {
+        group = parseGroup(item);
+      } catch {
+        continue;
+      }
+      if (groupIds.has(group.id)) continue;
+      const menuIds = group.menuIds.filter((menuId) => !claimedMenuIds.has(menuId));
+      groupIds.add(group.id);
+      for (const menuId of menuIds) claimedMenuIds.add(menuId);
+      groups.push({ ...group, menuIds });
+    }
+    return groups;
   }
 
   private toUserSettings(row: SysUserSetting): UserSettings {
@@ -141,7 +317,7 @@ export class SettingsService {
       : DEFAULT_DESKTOP_PREFS.viewMode;
     return {
       theme,
-      desktopPrefs: { sortBy, viewMode },
+      desktopPrefs: { sortBy, viewMode, groups: this.normalizeStoredGroups(row.desktopGroups) },
       todoWidgetEnabled: Boolean(row.todoWidgetEnabled),
     };
   }

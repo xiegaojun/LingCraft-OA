@@ -1,13 +1,53 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { fetchMyMenus } from '@/api/menus';
-import { useSettingsStore } from '@/stores/settings';
-import type { DesktopSortBy, DesktopViewMode, MenuContentType, MenuItem } from '@/types/api';
+import { cloneDesktopGroup, useSettingsStore } from '@/stores/settings';
+import type {
+  DesktopGroup,
+  DesktopSortBy,
+  DesktopViewMode,
+  MenuContentType,
+  MenuIconType,
+  MenuItem,
+} from '@/types/api';
 
 /** 图标排序方式：默认按菜单排序值、按名称、按内容类型（存于服务端用户设置的 desktopPrefs.sortBy） */
 export type SortMode = DesktopSortBy;
 /** 图标显示方式：大图标 / 小图标（存于服务端用户设置的 desktopPrefs.viewMode；旧值 list 回退大图标） */
 export type ViewMode = DesktopViewMode;
+
+/** 桌面网格菜单项（未归入任何分组的可见菜单） */
+export interface DesktopMenuItem {
+  kind: 'menu';
+  key: string;
+  name: string;
+  sort: number;
+  /** 类型排序权重（与菜单内容类型一致：内置 0 / 外链 1 / 表单 2 / 视图 3 / 看板 4） */
+  typeOrder: number;
+  menu: MenuItem;
+}
+
+/** 桌面网格分组项（与菜单一起参与默认/名称/类型排序；分组不嵌套） */
+export interface DesktopGroupItem {
+  kind: 'group';
+  key: string;
+  name: string;
+  sort: number;
+  /** 类型排序权重：分组为容器类，与内置菜单同组（0） */
+  typeOrder: number;
+  group: DesktopGroup;
+}
+
+/** 桌面网格项：顶层菜单图标或桌面分组图标 */
+export type DesktopItem = DesktopMenuItem | DesktopGroupItem;
+
+/** 新增/编辑桌面分组的入参 */
+export interface DesktopGroupInput {
+  name: string;
+  icon: string;
+  iconType: MenuIconType;
+  sort: number;
+}
 
 /** 窗口参数：由视图运行时等入口打开主表单运行时窗口时携带（不持久化） */
 export interface WindowParams {
@@ -204,6 +244,8 @@ export const useDesktopStore = defineStore('desktop', () => {
   /** 桌面偏好统一存于服务端用户设置（经 settings store 读写与本地缓存）；桌面图标直接使用 */
   const sortMode = computed<SortMode>(() => settings.desktopPrefs.sortBy);
   const viewMode = computed<ViewMode>(() => settings.desktopPrefs.viewMode);
+  /** 当前用户的桌面个人分组（存于 desktopPrefs.groups） */
+  const groups = computed<DesktopGroup[]>(() => settings.desktopPrefs.groups);
   const currentUserId = ref<number | null>(null);
   let zCounter = 0;
   let tabCounter = 0;
@@ -278,6 +320,134 @@ export const useDesktopStore = defineStore('desktop', () => {
     }
     return list;
   });
+
+  /** 已归入任一分组的菜单 id 集合（这些菜单不在桌面顶层显示，只在所属分组面板中显示） */
+  const groupedMenuIds = computed<Set<number>>(() => {
+    const ids = new Set<number>();
+    for (const group of groups.value) {
+      for (const menuId of group.menuIds) ids.add(menuId);
+    }
+    return ids;
+  });
+
+  /**
+   * 桌面网格项：顶层可见菜单（排除已归入分组的菜单）+ 桌面分组图标。
+   * 排序：默认按排序值升序（同值菜单在前、分组在后，按 id 稳定排序）；
+   * 名称排序按名称（中文拼音）；类型排序按内容类型权重（分组与内置菜单同组为 0）。
+   */
+  const desktopItems = computed<DesktopItem[]>(() => {
+    const items: DesktopItem[] = [];
+    for (const menu of menus.value) {
+      if (groupedMenuIds.value.has(menu.id)) continue;
+      items.push({
+        kind: 'menu',
+        key: `menu:${menu.id}`,
+        name: menu.name,
+        sort: menu.sort,
+        typeOrder: CONTENT_TYPE_ORDER[menu.contentType] ?? 99,
+        menu,
+      });
+    }
+    for (const group of groups.value) {
+      items.push({ kind: 'group', key: `group:${group.id}`, name: group.name, sort: group.sort, typeOrder: 0, group });
+    }
+    const byDefault = (a: DesktopItem, b: DesktopItem): number => {
+      if (a.sort !== b.sort) return a.sort - b.sort;
+      if (a.kind !== b.kind) return a.kind === 'menu' ? -1 : 1;
+      if (a.kind === 'menu' && b.kind === 'menu') return a.menu.id - b.menu.id;
+      return a.key.localeCompare(b.key);
+    };
+    if (sortMode.value === 'name') {
+      items.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN') || byDefault(a, b));
+    } else if (sortMode.value === 'type') {
+      items.sort((a, b) => a.typeOrder - b.typeOrder || byDefault(a, b));
+    } else {
+      items.sort(byDefault);
+    }
+    return items;
+  });
+
+  /** 分组内可见应用（按组内 menuIds 顺序；用户无权限的菜单 / 已删除菜单自动不显示） */
+  function groupMenus(group: DesktopGroup): MenuItem[] {
+    const result: MenuItem[] = [];
+    for (const menuId of group.menuIds) {
+      const menu = menuById(menuId);
+      if (menu) result.push(menu);
+    }
+    return result;
+  }
+
+  function nextGroupId(): string {
+    return `group-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  /** 持久化分组列表到服务端用户设置（乐观更新，失败回滚并抛出） */
+  async function saveGroups(next: DesktopGroup[]): Promise<void> {
+    await settings.updateDesktopPrefs({ groups: next.map(cloneDesktopGroup) });
+  }
+
+  /** 新增桌面分组（空分组允许存在）：生成唯一标识并保存 */
+  async function addGroup(input: DesktopGroupInput): Promise<DesktopGroup> {
+    const group: DesktopGroup = {
+      id: nextGroupId(),
+      name: input.name.trim(),
+      icon: input.icon.trim(),
+      iconType: input.iconType,
+      sort: input.sort,
+      menuIds: [],
+    };
+    await saveGroups([...groups.value, group]);
+    return group;
+  }
+
+  /** 编辑桌面分组（名称/图标类型/图标/排序；组内应用保持不变） */
+  async function updateGroup(id: string, input: DesktopGroupInput): Promise<void> {
+    if (!groups.value.some((group) => group.id === id)) return;
+    await saveGroups(
+      groups.value.map((group) =>
+        group.id === id
+          ? {
+              ...cloneDesktopGroup(group),
+              name: input.name.trim(),
+              icon: input.icon.trim(),
+              iconType: input.iconType,
+              sort: input.sort,
+            }
+          : group,
+      ),
+    );
+  }
+
+  /** 删除桌面分组：只删分组，组内应用自动回到桌面顶层（不删除菜单与权限） */
+  async function removeGroup(id: string): Promise<void> {
+    if (!groups.value.some((group) => group.id === id)) return;
+    await saveGroups(groups.value.filter((group) => group.id !== id));
+  }
+
+  /** 把应用移入分组：单归属（先从其他分组移除，再追加到目标分组末尾） */
+  async function moveMenuToGroup(menuId: number, groupId: string): Promise<void> {
+    if (!menuById(menuId) || !groups.value.some((group) => group.id === groupId)) return;
+    const next = groups.value.map((group) => ({
+      ...cloneDesktopGroup(group),
+      menuIds: group.menuIds.filter((id) => id !== menuId),
+    }));
+    const target = next.find((group) => group.id === groupId);
+    if (target) target.menuIds.push(menuId);
+    const unchanged = next.every((group, index) => group.menuIds.join(',') === groups.value[index].menuIds.join(','));
+    if (unchanged) return;
+    await saveGroups(next);
+  }
+
+  /** 把应用移出分组（回到桌面顶层）；groupId 省略时从所有分组移除 */
+  async function removeMenuFromGroup(menuId: number, groupId?: string): Promise<void> {
+    const next = groups.value.map((group) => ({
+      ...cloneDesktopGroup(group),
+      menuIds: group.menuIds.filter((id) => (groupId && group.id !== groupId ? true : id !== menuId)),
+    }));
+    const unchanged = next.every((group, index) => group.menuIds.join(',') === groups.value[index].menuIds.join(','));
+    if (unchanged) return;
+    await saveGroups(next);
+  }
 
   /** 当前处于焦点（z-index 最高且未最小化）的窗口对应的菜单 id */
   const activeMenuId = computed<number | null>(() => {
@@ -713,8 +883,17 @@ export const useDesktopStore = defineStore('desktop', () => {
     windows,
     sortMode,
     viewMode,
+    groups,
+    groupedMenuIds,
     currentUserId,
     sortedMenus,
+    desktopItems,
+    groupMenus,
+    addGroup,
+    updateGroup,
+    removeGroup,
+    moveMenuToGroup,
+    removeMenuFromGroup,
     activeMenuId,
     openWindows,
     menuById,

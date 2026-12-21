@@ -57,6 +57,7 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.ensureLegacyRoleButtonColumns(realm);
     await this.ensureLegacyFormColumns(realm);
     await this.ensureLegacyFlowDefColumns(realm);
+    await this.ensureLegacySettingsColumns(realm);
     await realm.sync();
 
     await this.seedAdminUser();
@@ -249,6 +250,28 @@ export default class AppBootHook implements ILifecycleBoot {
     if (formIdColumn && nullable === 'NO') {
       await realm.query('ALTER TABLE `flow_def` MODIFY COLUMN `form_id` BIGINT NULL');
       this.app.logger.info('[bootstrap] migrated flow_def.form_id to nullable');
+    }
+  }
+
+  /**
+   * 旧开发库的 sys_user_setting 由 #21 创建（无桌面分组列），realm.sync 不会改动已存在的表；
+   * 这里幂等补齐 #46 新增的桌面分组 JSON 列（旧数据读取时回退为空分组列表）。
+   */
+  private async ensureLegacySettingsColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
+    const result = (await realm.query(
+      `SELECT COLUMN_NAME AS column_name
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_user_setting'`,
+    )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+    const rows = Array.isArray(result) ? result : (result?.rows ?? []);
+    if (rows.length === 0) {
+      // 空库：sys_user_setting 尚不存在，稍后由 realm.sync 按模型完整建表
+      return;
+    }
+    const existing = new Set(rows.map((row) => String(Object.values(row)[0]).toLowerCase()));
+    if (!existing.has('desktop_groups')) {
+      await realm.query('ALTER TABLE `sys_user_setting` ADD COLUMN `desktop_groups` JSON NULL');
+      this.app.logger.info('[bootstrap] added missing sys_user_setting column: desktop_groups');
     }
   }
 
