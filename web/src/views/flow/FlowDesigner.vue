@@ -1,16 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { ElMessage } from 'element-plus';
-import LogicFlow, {
-  CircleNode,
-  CircleNodeModel,
-  DiamondNode,
-  DiamondNodeModel,
-  PolylineEdge,
-  PolylineEdgeModel,
-  RectNode,
-  RectNodeModel,
-} from '@logicflow/core';
+import LogicFlow, { CircleNode, CircleNodeModel, RectNode, RectNodeModel } from '@logicflow/core';
 import '@logicflow/core/es/style/index.css';
 import ElementIconPicker from '@/components/ElementIconPicker.vue';
 import { createFlow, fetchFlowDesignerOptions, updateFlow } from '@/api/flows';
@@ -20,11 +11,6 @@ import { cssToken } from '@/utils/theme-tokens';
 import type {
   ApproverConfig,
   CcConfig,
-  ConditionLogic,
-  ConditionOperator,
-  FlowCondition,
-  FlowConditionRule,
-  FlowButtonOption,
   FlowDefinition,
   FlowDesignerContext,
   FlowEdge,
@@ -35,23 +21,20 @@ import type {
   FlowNodeType,
   FlowPayload,
   FlowRoleOption,
-  FormField,
   FormUserOption,
   MultiMode,
 } from '@/types/api';
-import { CONDITION_OPERATOR_LABELS, conditionOperatorsForField } from './flow-format';
-import { isListOperator, isValuelessOperator } from '../view/view-rules';
 
 /**
- * 流程设计器：基于 LogicFlow 画布（ADR-0004）。
- * - 左侧调色板：可点击或拖入画布添加「开始 / 审批 / 抄送 / 条件分支 / 结束」节点，以及「连线」工具（依次点击起点、终点节点连线）；
- *   也可直接从节点锚点拖拽连线；
- * - 右侧属性面板：
- *   - 审批节点：节点名称、审批人类型（指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选）、
- *     多人审批方式（会签 all / 或签 any）；
- *   - 抄送节点：节点名称、抄送人（指定成员 / 指定角色）；
- *   - 条件分支节点的出线：分支类型（条件分支 / 默认分支）、条件逻辑（AND / OR）与条件规则（字段 + 运算符 + 值）；
- * - 保存时提交流程名称、绑定表单与规范化 JSON DSL，由后端做结构校验（含条件字段/运算符与默认分支校验）。
+ * 流程设计器（ADR-0013 流程 DSL v3）：基于 LogicFlow 画布（ADR-0004）。
+ * - 左侧调色板仅提供「开始 / 审批 / 结束」三类节点（开始 1 个连出点、结束 1 个连入点）与「连线」工具
+ *   （依次点击起点、终点节点连线，也可从节点锚点拖拽连线）；连线统一为普通单向箭头，取消退回线与边类型；
+ * - 审批节点每条出线即一个审批按钮：画布线上显示按钮名称；选中/点击连线在右侧面板编辑
+ *   按钮名称（必填、节点内唯一）、按钮图标（可选）与抄送（成员/角色，可空）；
+ * - 审批节点属性：节点名称、审批人类型（指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选）、多人审批方式（或签 / 会签）；
+ * - 保存前做本地校验（按钮重名、缺失出线、不可达结束、自环等）并在设计器顶部提示；
+ *   通过后提交流程名称、绑定表单与 v3 JSON DSL；
+ * - 旧流程定义（非 v3 DSL）打开时提示需按新模型重新设计，画布不载入旧定义。
  */
 const props = defineProps<{
   flow: FlowItem | null;
@@ -71,20 +54,17 @@ type ApproverType = ApproverConfig['type'];
 const NODE_TYPE_TO_LF: Record<FlowNodeType, string> = {
   start: 'flow-start',
   approval: 'flow-approval',
-  cc: 'flow-cc',
-  condition: 'flow-condition',
   end: 'flow-end',
 };
 
 const DEFAULT_NODE_NAME: Record<FlowNodeType, string> = {
   start: '开始',
   approval: '审批',
-  cc: '抄送',
-  condition: '条件分支',
   end: '结束',
 };
 
 const DRAG_MIME = 'application/x-lingcraft-flow-node';
+const MAX_NAME_LENGTH = 64;
 
 /** 节点外层 <g> 上的稳定定位属性（供样式与自动化测试定位画布节点；随节点文本/类型渲染） */
 function outerNodeAttributes(type: FlowNodeType, text: unknown): Record<string, string> {
@@ -97,13 +77,54 @@ function outerNodeAttributes(type: FlowNodeType, text: unknown): Record<string, 
   return { 'data-testid': 'flow-node', 'data-node-type': type, 'data-node-name': value };
 }
 
+interface GraphEdgeLike {
+  id: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+}
+
+interface GraphLike {
+  edges: GraphEdgeLike[];
+}
+
+/** 是否已存在相同起止的连线（exceptEdgeId 用于调整已有连线时排除自身） */
+function isDuplicateEdge(graph: GraphLike, sourceId: string, targetId: string, exceptEdgeId?: string): boolean {
+  return graph.edges.some(
+    (edge) => edge.sourceNodeId === sourceId && edge.targetNodeId === targetId && edge.id !== exceptEdgeId,
+  );
+}
+
 /**
  * 开始节点样式（圆形、哑光控制台：深绿底 + 翠绿描边）。
  * 画布节点/连线配色为 LogicFlow JS 调色板：在样式计算时读取 --lc-flow-* 语义令牌（随深/浅主题切换重绘）。
+ * 开始节点仅 1 个连出点（右锚点）；指向开始节点的连线表示退回发起人。
  */
 class FlowStartModel extends CircleNodeModel {
   setAttributes(): void {
     this.r = 26;
+  }
+  getDefaultAnchor() {
+    return [{ x: this.x + this.r, y: this.y, id: `${this.id}_out` }];
+  }
+  getConnectedSourceRules() {
+    const graph = this.graphModel as unknown as GraphLike;
+    this.sourceRules = [
+      {
+        message: '连线不能连接节点自身',
+        validate: (source, target) => !source || !target || source.id !== target.id,
+      },
+      {
+        message: '已存在相同连线',
+        validate: (source, target, _sourceAnchor, _targetAnchor, edgeId) =>
+          !source || !target || !isDuplicateEdge(graph, source.id, target.id, edgeId),
+      },
+      {
+        message: '开始节点只能有一条出线',
+        validate: (source, _target, _sourceAnchor, _targetAnchor, edgeId) =>
+          !source || graph.edges.every((edge) => edge.sourceNodeId !== source.id || edge.id === edgeId),
+      },
+    ];
+    return this.sourceRules;
   }
   getOuterGAttributes() {
     return { className: '', ...outerNodeAttributes('start', this.text) };
@@ -122,12 +143,27 @@ class FlowStartModel extends CircleNodeModel {
 }
 class FlowStartView extends CircleNode {}
 
-/** 审批节点样式（圆角矩形、琥珀描边） */
+/** 审批节点样式（圆角矩形、琥珀描边）：每条出线绑定一个审批按钮 */
 class FlowApprovalModel extends RectNodeModel {
   setAttributes(): void {
     this.width = 120;
     this.height = 46;
     this.radius = 8;
+  }
+  getConnectedSourceRules() {
+    const graph = this.graphModel as unknown as GraphLike;
+    this.sourceRules = [
+      {
+        message: '连线不能连接节点自身',
+        validate: (source, target) => !source || !target || source.id !== target.id,
+      },
+      {
+        message: '已存在相同连线',
+        validate: (source, target, _sourceAnchor, _targetAnchor, edgeId) =>
+          !source || !target || !isDuplicateEdge(graph, source.id, target.id, edgeId),
+      },
+    ];
+    return this.sourceRules;
   }
   getOuterGAttributes() {
     return { className: '', ...outerNodeAttributes('approval', this.text) };
@@ -146,57 +182,17 @@ class FlowApprovalModel extends RectNodeModel {
 }
 class FlowApprovalView extends RectNode {}
 
-/** 抄送节点样式（胶囊形、紫罗兰描边） */
-class FlowCcModel extends RectNodeModel {
-  setAttributes(): void {
-    this.width = 120;
-    this.height = 46;
-    this.radius = 23;
-  }
-  getOuterGAttributes() {
-    return { className: '', ...outerNodeAttributes('cc', this.text) };
-  }
-  getNodeStyle() {
-    return {
-      ...super.getNodeStyle(),
-      fill: cssToken('--lc-flow-cc-fill'),
-      stroke: cssToken('--lc-flow-cc-stroke'),
-      strokeWidth: 2,
-    };
-  }
-  getTextStyle() {
-    return { ...super.getTextStyle(), color: cssToken('--lc-flow-cc-text'), fontSize: 13 };
-  }
-}
-class FlowCcView extends RectNode {}
-
-/** 条件分支节点样式（菱形、靛蓝描边） */
-class FlowConditionModel extends DiamondNodeModel {
-  setAttributes(): void {
-    this.rx = 62;
-    this.ry = 36;
-  }
-  getOuterGAttributes() {
-    return { className: '', ...outerNodeAttributes('condition', this.text) };
-  }
-  getNodeStyle() {
-    return {
-      ...super.getNodeStyle(),
-      fill: cssToken('--lc-flow-condition-fill'),
-      stroke: cssToken('--lc-flow-condition-stroke'),
-      strokeWidth: 2,
-    };
-  }
-  getTextStyle() {
-    return { ...super.getTextStyle(), color: cssToken('--lc-flow-condition-text'), fontSize: 12 };
-  }
-}
-class FlowConditionView extends DiamondNode {}
-
-/** 结束节点样式（圆形、红色描边） */
+/** 结束节点样式（圆形、红色描边）：仅 1 个连入点（左锚点，允许多条连线汇入），不能有出线 */
 class FlowEndModel extends CircleNodeModel {
   setAttributes(): void {
     this.r = 26;
+  }
+  getDefaultAnchor() {
+    return [{ x: this.x - this.r, y: this.y, id: `${this.id}_in` }];
+  }
+  getConnectedSourceRules() {
+    this.sourceRules = [{ message: '结束节点不能有出线', validate: () => false }];
+    return this.sourceRules;
   }
   getOuterGAttributes() {
     return { className: '', ...outerNodeAttributes('end', this.text) };
@@ -215,25 +211,6 @@ class FlowEndModel extends CircleNodeModel {
 }
 class FlowEndView extends CircleNode {}
 
-/** 退回线样式（红色虚线、加粗加深）：从审批节点指向更早节点，声明驳回时允许退回的目标与按钮 */
-class FlowReturnEdgeModel extends PolylineEdgeModel {
-  getEdgeStyle() {
-    return {
-      ...super.getEdgeStyle(),
-      stroke: cssToken('--lc-flow-return-stroke'),
-      strokeDasharray: '8 4',
-      strokeWidth: 3,
-    };
-  }
-}
-class FlowReturnEdgeView extends PolylineEdge {}
-
-/** 判断画布连线是否为退回线（自定义边类型或 properties.edgeType = 'return'） */
-function isReturnEdgeModel(model: { type?: string; properties?: unknown }): boolean {
-  const props = (model.properties ?? {}) as { edgeType?: unknown };
-  return props.edgeType === 'return' || model.type === 'flow-return';
-}
-
 interface SelectedNodeState {
   id: string;
   type: FlowNodeType;
@@ -242,39 +219,21 @@ interface SelectedNodeState {
   approverUserIds: number[];
   approverRoleIds: number[];
   multiMode: MultiMode;
-  /** 抄送节点：抄送人类型（指定成员 user / 指定角色 role）与选中项 */
-  recipientType: 'user' | 'role';
-  recipientUserIds: number[];
-  recipientRoleIds: number[];
-}
-
-/** 条件规则编辑草稿：between 用 value（起）+ valueEnd（止）；in/notIn 用 value（字符串数组）；isNull/notNull 无值；其余用 value（字符串或开关布尔值） */
-interface ConditionRuleDraft {
-  field: string;
-  operator: ConditionOperator | '';
-  value: string | boolean | string[] | undefined;
-  valueEnd: string | undefined;
 }
 
 interface SelectedEdgeState {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
-  /** 是否为退回线（审批节点指向更早节点；不可配置条件，驳回时可退回对应目标） */
-  isReturn: boolean;
-  /** 出线起点是否为条件分支节点（仅条件分支节点的出线可配置条件/默认分支） */
-  fromCondition: boolean;
-  /** 出线起点是否为审批节点（可绑定审批按钮；多条普通出线为人工分支） */
+  /** 出线起点是否为审批节点（审批出线即审批按钮：按钮名称必填、节点内唯一） */
   fromApproval: boolean;
-  branchMode: 'default' | 'condition';
-  logic: ConditionLogic;
-  rules: ConditionRuleDraft[];
-  /** 按钮配置草稿：buttonId 引用按钮目录（null 使用默认按钮）；label 本地改名（空串无覆盖）；icon 为 null 跟随目录图标 */
-  buttonId: number | null;
-  buttonLabel: string;
-  buttonCustomIcon: boolean;
+  /** 审批按钮名称草稿（必填）与图标（可选 Element 图标名，空串表示无图标） */
+  buttonName: string;
   buttonIcon: string;
-  buttonVisible: boolean;
+  /** 连线抄送草稿（可空）：指定成员 / 指定角色与选中项 */
+  ccType: 'user' | 'role';
+  ccUserIds: number[];
+  ccRoleIds: number[];
 }
 
 const name = ref(props.flow?.name ?? '');
@@ -282,7 +241,6 @@ const formId = ref<number | null>(props.flow?.formId ?? props.contextForm?.formI
 const forms = ref<FlowFormOption[]>([]);
 const users = ref<FormUserOption[]>([]);
 const roles = ref<FlowRoleOption[]>([]);
-const buttons = ref<FlowButtonOption[]>([]);
 const saving = ref(false);
 const errorMessage = ref('');
 const hint = ref('');
@@ -293,46 +251,22 @@ const selectedNode = ref<SelectedNodeState | null>(null);
 const selectedEdge = ref<SelectedEdgeState | null>(null);
 const nodeNameDraft = ref('');
 const edgeMode = ref(false);
-const returnEdgeMode = ref(false);
 const edgeSourceId = ref<string | null>(null);
 
 let resizeObserver: ResizeObserver | null = null;
 
-/** 绑定表单的字段元数据（条件分支字段/运算符候选项） */
-const currentFields = computed<FormField[]>(() => forms.value.find((form) => form.id === formId.value)?.fields ?? []);
-
-function fieldOf(fieldName: string): FormField | undefined {
-  return currentFields.value.find((field) => field.name === fieldName);
-}
-
-function operatorOptionsOf(fieldName: string): ConditionOperator[] {
-  return conditionOperatorsForField(fieldOf(fieldName));
-}
-
-/** 选项类字段（radio/select，及多选的 contains/notContains/in/notIn）用下拉选择条件值 */
-function isOptionValueField(field: FormField | undefined, operator: ConditionOperator | ''): boolean {
-  if (!field) return false;
-  if (field.type === 'radio' || field.type === 'select') return true;
-  if (field.type === 'checkbox' || field.type === 'multiSelect') {
-    return operator === 'contains' || operator === 'notContains' || operator === 'in' || operator === 'notIn';
-  }
-  return false;
-}
-
-/** 无值运算符：isNull / notNull（条件值无需填写） */
-function isValuelessConditionOperator(operator: ConditionOperator | ''): boolean {
-  return operator !== '' && isValuelessOperator(operator);
-}
-
-/** 集合值运算符：in / notIn（多选控件，提交为数组） */
-function isMultiValueConditionOperator(operator: ConditionOperator | ''): boolean {
-  return operator !== '' && isListOperator(operator);
-}
+/** 旧流程定义重设计提示（非旧定义为空串） */
+const legacyMessage = computed(() => {
+  const flow = props.flow;
+  if (!flow || !flow.legacy) return '';
+  return (
+    flow.legacyMessage ||
+    '流程定义已升级：不再支持抄送节点、条件分支节点与退回线，请按新模型重新设计流程（节点仅保留开始/审批/结束，连线即审批按钮）'
+  );
+});
 
 function lfTypeToNodeType(type: string): FlowNodeType {
   if (type === 'flow-start') return 'start';
-  if (type === 'flow-cc') return 'cc';
-  if (type === 'flow-condition') return 'condition';
   if (type === 'flow-end') return 'end';
   return 'approval';
 }
@@ -377,7 +311,11 @@ function readApproverState(
   };
 }
 
-function buildApproverPayload(node: SelectedNodeState): ApproverConfig {
+function buildApproverPayload(node: {
+  approverType: ApproverType;
+  approverUserIds: number[];
+  approverRoleIds: number[];
+}): ApproverConfig {
   if (node.approverType === 'user') {
     return { type: 'user', userIds: dedupeIds(node.approverUserIds) };
   }
@@ -387,91 +325,29 @@ function buildApproverPayload(node: SelectedNodeState): ApproverConfig {
   return { type: node.approverType };
 }
 
-/** 读取抄送节点抄送人配置（指定成员 / 指定角色） */
-function readCcState(rawRecipients: unknown): {
-  recipientType: 'user' | 'role';
-  recipientUserIds: number[];
-  recipientRoleIds: number[];
+/** 读取连线抄送配置（指定成员 / 指定角色；可空） */
+function readCcState(raw: unknown): {
+  ccType: 'user' | 'role';
+  ccUserIds: number[];
+  ccRoleIds: number[];
 } {
   const config =
-    rawRecipients && typeof rawRecipients === 'object'
-      ? (rawRecipients as { type?: unknown; userIds?: unknown; roleIds?: unknown })
-      : null;
+    raw && typeof raw === 'object' ? (raw as { type?: unknown; userIds?: unknown; roleIds?: unknown }) : null;
   return {
-    recipientType: config?.type === 'role' ? 'role' : 'user',
-    recipientUserIds: toPositiveIds(config?.userIds),
-    recipientRoleIds: toPositiveIds(config?.roleIds),
+    ccType: config?.type === 'role' ? 'role' : 'user',
+    ccUserIds: toPositiveIds(config?.userIds),
+    ccRoleIds: toPositiveIds(config?.roleIds),
   };
 }
 
-function buildCcPayload(node: SelectedNodeState): CcConfig {
-  if (node.recipientType === 'role') {
-    return { type: 'role', roleIds: dedupeIds(node.recipientRoleIds) };
+/** 由抄送草稿构造提交给后端的连线抄送配置（未选任何成员/角色返回 null，表示不抄送） */
+function buildCcPayload(edge: SelectedEdgeState): CcConfig | null {
+  if (edge.ccType === 'role') {
+    const roleIds = dedupeIds(edge.ccRoleIds);
+    return roleIds.length > 0 ? { type: 'role', roleIds } : null;
   }
-  return { type: 'user', userIds: dedupeIds(node.recipientUserIds) };
-}
-
-function emptyRuleDraft(): ConditionRuleDraft {
-  return { field: '', operator: '', value: undefined, valueEnd: undefined };
-}
-
-function readRuleDraft(rule: FlowConditionRule): ConditionRuleDraft {
-  if (rule.operator === 'between' && Array.isArray(rule.value)) {
-    return {
-      field: rule.field,
-      operator: 'between',
-      value: rule.value[0] === undefined || rule.value[0] === null ? '' : String(rule.value[0]),
-      valueEnd: rule.value[1] === undefined || rule.value[1] === null ? '' : String(rule.value[1]),
-    };
-  }
-  if (isListOperator(rule.operator)) {
-    return {
-      field: rule.field,
-      operator: rule.operator,
-      value: Array.isArray(rule.value)
-        ? rule.value.map((item) => (item === undefined || item === null ? '' : String(item)))
-        : [],
-      valueEnd: undefined,
-    };
-  }
-  if (isValuelessOperator(rule.operator)) {
-    return { field: rule.field, operator: rule.operator, value: undefined, valueEnd: undefined };
-  }
-  const rawValue = rule.value;
-  if (typeof rawValue === 'boolean') {
-    return { field: rule.field, operator: rule.operator, value: rawValue, valueEnd: undefined };
-  }
-  return {
-    field: rule.field,
-    operator: rule.operator,
-    value: rawValue === undefined || rawValue === null ? '' : String(rawValue),
-    valueEnd: undefined,
-  };
-}
-
-/** 由连线条件草稿构造提交给后端的结构化条件（值原样提交，由后端按字段类型规范化校验） */
-function buildConditionPayload(edge: SelectedEdgeState): FlowCondition {
-  const rules = edge.rules.map((rule) => {
-    if (isValuelessConditionOperator(rule.operator)) {
-      return { field: rule.field, operator: rule.operator, value: null };
-    }
-    if (isMultiValueConditionOperator(rule.operator)) {
-      return { field: rule.field, operator: rule.operator, value: Array.isArray(rule.value) ? rule.value : [] };
-    }
-    if (rule.operator === 'between') {
-      return {
-        field: rule.field,
-        operator: 'between',
-        value: [rule.value === undefined ? null : rule.value, rule.valueEnd === undefined ? null : rule.valueEnd],
-      };
-    }
-    return {
-      field: rule.field,
-      operator: rule.operator,
-      value: rule.value === undefined ? null : rule.value,
-    };
-  });
-  return { logic: edge.logic, rules: rules as FlowCondition['rules'] };
+  const userIds = dedupeIds(edge.ccUserIds);
+  return userIds.length > 0 ? { type: 'user', userIds } : null;
 }
 
 function readNodeText(raw: unknown): string {
@@ -515,11 +391,7 @@ function addNode(type: FlowNodeType, position?: { x: number; y: number }): void 
   const pos = position ?? nextNodePosition();
   const nodeName = nextNodeName(type);
   const properties =
-    type === 'approval'
-      ? { approver: { type: 'user', userIds: [] as number[] }, multiMode: 'or' }
-      : type === 'cc'
-        ? { recipients: { type: 'user', userIds: [] as number[] } }
-        : {};
+    type === 'approval' ? { approver: { type: 'user', userIds: [] as number[] }, multiMode: 'or' } : {};
   const model = lf.addNode({
     type: NODE_TYPE_TO_LF[type],
     x: pos.x,
@@ -547,15 +419,13 @@ function selectNode(id: string): void {
   lf.clearSelectElements();
   lf.selectElementById(id);
   selectedEdge.value = null;
-  const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown; recipients?: unknown };
+  const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown };
   const approverState = readApproverState(props.approver, props.multiMode);
-  const ccState = readCcState(props.recipients);
   selectedNode.value = {
     id,
     type,
     name: readNodeText(model.text),
     ...approverState,
-    ...ccState,
   };
   nodeNameDraft.value = selectedNode.value.name;
 }
@@ -569,31 +439,18 @@ function selectEdge(id: string): void {
   lf.selectElementById(id);
   selectedNode.value = null;
   const source = lf.getNodeModelById(model.sourceNodeId);
-  const sourceType = source ? lfTypeToNodeType(source.type) : null;
-  const isReturn = isReturnEdgeModel(model);
-  const fromCondition = !isReturn && sourceType === 'condition';
-  const fromApproval = sourceType === 'approval';
-  const props = (model.properties ?? {}) as { condition?: FlowCondition | null; button?: FlowEdgeButton | null };
-  const condition = fromCondition && props.condition ? props.condition : null;
+  const fromApproval = source ? lfTypeToNodeType(source.type) === 'approval' : false;
+  const props = (model.properties ?? {}) as { button?: FlowEdgeButton | null; cc?: CcConfig | null };
   const button = props.button ?? null;
+  const ccState = readCcState(props.cc);
   selectedEdge.value = {
     id,
     sourceNodeId: model.sourceNodeId,
     targetNodeId: model.targetNodeId,
-    isReturn,
-    fromCondition,
     fromApproval,
-    branchMode: condition ? 'condition' : 'default',
-    logic: condition?.logic === 'or' ? 'or' : 'and',
-    rules:
-      condition && Array.isArray(condition.rules) && condition.rules.length > 0
-        ? condition.rules.map(readRuleDraft)
-        : [emptyRuleDraft()],
-    buttonId: button?.buttonId ?? null,
-    buttonLabel: button?.label ?? '',
-    buttonCustomIcon: button?.icon !== null && button?.icon !== undefined,
+    buttonName: button?.name ?? readNodeText(model.text),
     buttonIcon: button?.icon ?? '',
-    buttonVisible: button?.visible ?? true,
+    ...ccState,
   };
 }
 
@@ -620,45 +477,15 @@ function applyApproverConfig(): void {
   });
 }
 
-/** 应用抄送节点配置（抄送人类型与选中项）到画布节点属性 */
-function applyCcConfig(): void {
-  const lf = lfRef.value;
-  const current = selectedNode.value;
-  if (!lf || !current || current.type !== 'cc') return;
-  current.recipientUserIds = dedupeIds(current.recipientUserIds);
-  current.recipientRoleIds = dedupeIds(current.recipientRoleIds);
-  lf.setProperties(current.id, { recipients: buildCcPayload(current) });
-}
-
-/** 应用条件分支出线配置（默认分支 / 结构化条件）到画布连线属性 */
-function applyEdgeCondition(): void {
-  const lf = lfRef.value;
-  const edge = selectedEdge.value;
-  if (!lf || !edge || !edge.fromCondition) return;
-  const condition = edge.branchMode === 'condition' ? buildConditionPayload(edge) : null;
-  lf.setProperties(edge.id, { condition });
-}
-
-/** 由按钮配置草稿构造提交给后端的按钮配置（未选目录按钮且无本地覆盖时返回 null，表示使用默认按钮） */
-function buildEdgeButtonPayload(edge: SelectedEdgeState): FlowEdgeButton | null {
-  const label = edge.buttonLabel.trim();
-  const customized = edge.buttonId !== null || label !== '' || edge.buttonCustomIcon || !edge.buttonVisible;
-  if (!customized) return null;
-  return {
-    buttonId: edge.buttonId,
-    label: label === '' ? null : label,
-    icon: edge.buttonCustomIcon ? edge.buttonIcon : null,
-    visible: edge.buttonVisible,
-  };
-}
-
-/** 应用出线/退回线按钮配置（审批按钮 / 退回按钮）到画布连线属性 */
+/** 应用审批按钮配置（名称必填、图标可选）到画布连线属性与线上按钮名称 */
 function applyEdgeButton(): void {
   const lf = lfRef.value;
   const edge = selectedEdge.value;
-  if (!lf || !edge) return;
-  if (!edge.isReturn && !edge.fromApproval) return;
-  lf.setProperties(edge.id, { button: buildEdgeButtonPayload(edge) });
+  if (!lf || !edge || !edge.fromApproval) return;
+  const buttonName = edge.buttonName.trim();
+  const icon = edge.buttonIcon.trim();
+  lf.setProperties(edge.id, { button: { name: buttonName, icon: icon === '' ? null : icon } });
+  lf.updateText(edge.id, buttonName);
 }
 
 function onEdgeButtonIconChange(icon: string): void {
@@ -667,43 +494,18 @@ function onEdgeButtonIconChange(icon: string): void {
   applyEdgeButton();
 }
 
-function onRuleFieldChange(rule: ConditionRuleDraft): void {
-  const operators = operatorOptionsOf(rule.field);
-  if (!rule.operator || !operators.includes(rule.operator as ConditionOperator)) {
-    rule.operator = operators[0] ?? '';
-  }
-  rule.value = isMultiValueConditionOperator(rule.operator) ? [] : undefined;
-  rule.valueEnd = undefined;
-  applyEdgeCondition();
-}
-
-function onRuleOperatorChange(rule: ConditionRuleDraft): void {
-  rule.valueEnd = undefined;
-  if (rule.operator === 'between') {
-    rule.value = undefined;
-  } else if (isMultiValueConditionOperator(rule.operator)) {
-    rule.value = Array.isArray(rule.value) ? rule.value : [];
-  } else if (isValuelessConditionOperator(rule.operator)) {
-    rule.value = undefined;
-  } else if (typeof rule.value === 'boolean' || Array.isArray(rule.value)) {
-    rule.value = undefined;
-  }
-  applyEdgeCondition();
-}
-
-function addRule(): void {
+function clearEdgeButtonIcon(): void {
   if (!selectedEdge.value) return;
-  selectedEdge.value.rules.push(emptyRuleDraft());
-  applyEdgeCondition();
+  selectedEdge.value.buttonIcon = '';
+  applyEdgeButton();
 }
 
-function removeRule(index: number): void {
-  if (!selectedEdge.value) return;
-  selectedEdge.value.rules.splice(index, 1);
-  if (selectedEdge.value.rules.length === 0) {
-    selectedEdge.value.rules.push(emptyRuleDraft());
-  }
-  applyEdgeCondition();
+/** 应用连线抄送配置（可空）到画布连线属性 */
+function applyEdgeCc(): void {
+  const lf = lfRef.value;
+  const edge = selectedEdge.value;
+  if (!lf || !edge) return;
+  lf.setProperties(edge.id, { cc: buildCcPayload(edge) });
 }
 
 function deleteSelected(): void {
@@ -721,94 +523,31 @@ function deleteSelected(): void {
 
 function toggleEdgeMode(): void {
   edgeMode.value = !edgeMode.value;
-  returnEdgeMode.value = false;
   edgeSourceId.value = null;
   clearSelection();
   hint.value = edgeMode.value ? '连线模式：依次点击起点节点与终点节点' : '';
 }
 
-/** 退回线模式：先点击审批节点（起点），再点击更早的节点（审批节点或开始节点） */
-function toggleReturnEdgeMode(): void {
-  returnEdgeMode.value = !returnEdgeMode.value;
-  edgeMode.value = false;
-  edgeSourceId.value = null;
-  clearSelection();
-  hint.value = returnEdgeMode.value ? '退回线模式：先点击审批节点（起点），再点击更早的节点（终点）' : '';
-}
-
-/** 画布普通连线中 target 是否可沿普通连线正向到达 source（用于前端提示「更早节点」；保存以后端校验为准） */
-function canReachForward(lf: LogicFlow, fromNodeId: string, toNodeId: string): boolean {
-  const visited = new Set<string>([fromNodeId]);
-  const queue: string[] = [fromNodeId];
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
-    if (currentId === toNodeId) return true;
-    for (const edge of lf.graphModel.edges) {
-      if (edge.sourceNodeId !== currentId || isReturnEdgeModel(edge)) continue;
-      if (!visited.has(edge.targetNodeId)) {
-        visited.add(edge.targetNodeId);
-        queue.push(edge.targetNodeId);
-      }
-    }
-  }
-  return false;
-}
-
-function handleReturnPick(nodeId: string): void {
-  const lf = lfRef.value;
-  if (!lf) return;
-  const clicked = lf.getNodeModelById(nodeId);
-  if (!clicked) return;
-  if (edgeSourceId.value === null) {
-    if (lfTypeToNodeType(clicked.type) !== 'approval') {
-      hint.value = '退回线只能从审批节点出发，请点击审批节点';
-      return;
-    }
-    edgeSourceId.value = nodeId;
-    lf.clearSelectElements();
-    lf.selectElementById(nodeId);
-    hint.value = '退回线模式：请点击更早的目标节点（审批节点或开始节点）';
-    return;
-  }
-  if (edgeSourceId.value === nodeId) {
-    hint.value = '退回线不能连接节点自身，请点击另一个节点';
-    return;
-  }
-  const sourceNodeId = edgeSourceId.value;
-  const targetNodeId = nodeId;
-  const targetType = lfTypeToNodeType(clicked.type);
-  if (targetType !== 'start' && targetType !== 'approval') {
-    hint.value = '退回线目标只能是更早的审批节点或开始节点';
-    return;
-  }
-  if (!canReachForward(lf, targetNodeId, sourceNodeId)) {
-    hint.value = '退回线目标必须是更早的节点（沿连线在审批节点之前的节点）';
-    return;
-  }
-  const duplicated = lf.graphModel.edges.some(
-    (edge) => edge.sourceNodeId === sourceNodeId && edge.targetNodeId === targetNodeId,
-  );
-  if (duplicated) {
-    hint.value = '已存在相同连线，请选择其它节点';
-    return;
-  }
-  lf.clearSelectElements();
-  const created = lf.addEdge({
-    type: 'flow-return',
-    sourceNodeId,
-    targetNodeId,
-    properties: { edgeType: 'return' },
-  });
-  returnEdgeMode.value = false;
-  edgeSourceId.value = null;
-  hint.value = '';
-  selectEdge(created.id);
+/** 当前画布是否已存在从 sourceId 连出的出线 */
+function hasOutgoingEdge(lf: LogicFlow, sourceId: string): boolean {
+  return lf.graphModel.edges.some((edge) => edge.sourceNodeId === sourceId);
 }
 
 function handleEdgePick(nodeId: string): void {
   const lf = lfRef.value;
   if (!lf) return;
+  const clicked = lf.getNodeModelById(nodeId);
+  if (!clicked) return;
   if (edgeSourceId.value === null) {
+    const type = lfTypeToNodeType(clicked.type);
+    if (type === 'end') {
+      hint.value = '结束节点不能有出线，请点击其它节点作为起点';
+      return;
+    }
+    if (type === 'start' && hasOutgoingEdge(lf, nodeId)) {
+      hint.value = '开始节点只能有一条出线，请点击其它节点作为起点';
+      return;
+    }
     edgeSourceId.value = nodeId;
     lf.clearSelectElements();
     lf.selectElementById(nodeId);
@@ -821,10 +560,17 @@ function handleEdgePick(nodeId: string): void {
   }
   const sourceNodeId = edgeSourceId.value;
   const targetNodeId = nodeId;
-  const duplicated = lf.graphModel.edges.some(
-    (edge) => edge.sourceNodeId === sourceNodeId && edge.targetNodeId === targetNodeId,
-  );
-  if (duplicated) {
+  const sourceModel = lf.getNodeModelById(sourceNodeId);
+  const sourceType = sourceModel ? lfTypeToNodeType(sourceModel.type) : null;
+  if (sourceType === 'end') {
+    hint.value = '结束节点不能有出线，请选择其它起点节点';
+    return;
+  }
+  if (sourceType === 'start' && hasOutgoingEdge(lf, sourceNodeId)) {
+    hint.value = '开始节点只能有一条出线';
+    return;
+  }
+  if (isDuplicateEdge(lf.graphModel as unknown as GraphLike, sourceNodeId, targetNodeId)) {
     hint.value = '已存在相同连线，请选择其它节点';
     return;
   }
@@ -833,7 +579,7 @@ function handleEdgePick(nodeId: string): void {
   edgeMode.value = false;
   edgeSourceId.value = null;
   hint.value = '';
-  // 新建连线自动选中：条件分支节点的出线可直接在右侧配置条件 / 默认分支
+  // 新建连线自动选中：右侧面板直接编辑审批按钮（名称/图标）与抄送
   selectEdge(created.id);
 }
 
@@ -846,65 +592,51 @@ function onDragStart(event: DragEvent, type: FlowNodeType): void {
 function onDrop(event: DragEvent): void {
   const lf = lfRef.value;
   const rawType = event.dataTransfer?.getData(DRAG_MIME);
-  if (
-    !lf ||
-    (rawType !== 'start' && rawType !== 'approval' && rawType !== 'cc' && rawType !== 'condition' && rawType !== 'end')
-  )
-    return;
+  if (!lf || (rawType !== 'start' && rawType !== 'approval' && rawType !== 'end')) return;
   event.preventDefault();
   const point = lf.getPointByClient({ x: event.clientX, y: event.clientY }).canvasOverlayPosition;
   addNode(rawType, { x: Math.round(point.x), y: Math.round(point.y) });
 }
 
-/** 把流程定义（或空）转为 LogicFlow 初始图数据；坐标缺失（0,0）时按顺序自动排开 */
+/** 把 v3 流程定义（或空）转为 LogicFlow 初始图数据；坐标缺失（0,0）时按顺序自动排开 */
 function definitionToGraphData(definition: FlowDefinition | null | undefined) {
   const autoPosition = (index: number) => ({ x: 80 + index * 140, y: 150 });
-  const nodes = (definition?.nodes ?? []).map((node, index) => {
-    const fallback = autoPosition(index);
-    const useAuto = !node.x && !node.y;
-    const properties =
-      node.type === 'approval'
-        ? {
-            approver: node.approver ?? { type: 'user', userIds: [] },
-            multiMode: node.multiMode ?? 'or',
-          }
-        : node.type === 'cc'
-          ? { recipients: node.recipients ?? { type: 'user', userIds: [] } }
+  const nodes = (definition?.nodes ?? [])
+    .filter((node) => node.type === 'start' || node.type === 'approval' || node.type === 'end')
+    .map((node, index) => {
+      const fallback = autoPosition(index);
+      const useAuto = !node.x && !node.y;
+      const properties =
+        node.type === 'approval'
+          ? {
+              approver: node.approver ?? { type: 'user', userIds: [] },
+              multiMode: node.multiMode ?? 'or',
+            }
           : {};
-    return {
-      id: node.id,
-      type: NODE_TYPE_TO_LF[node.type],
-      x: useAuto ? fallback.x : node.x,
-      y: useAuto ? fallback.y : node.y,
-      text: node.name,
-      properties,
-    };
-  });
-  const edges = (definition?.edges ?? []).map((edge) => {
-    if (edge.type === 'return') {
       return {
-        id: edge.id,
-        type: 'flow-return',
-        sourceNodeId: edge.sourceNodeId,
-        targetNodeId: edge.targetNodeId,
-        properties: { edgeType: 'return', ...(edge.button ? { button: edge.button } : {}) },
+        id: node.id,
+        type: NODE_TYPE_TO_LF[node.type],
+        x: useAuto ? fallback.x : node.x,
+        y: useAuto ? fallback.y : node.y,
+        text: node.name,
+        properties,
       };
-    }
-    return {
-      id: edge.id,
-      type: 'polyline',
-      sourceNodeId: edge.sourceNodeId,
-      targetNodeId: edge.targetNodeId,
-      properties: {
-        ...(edge.condition ? { condition: edge.condition } : {}),
-        ...(edge.button ? { button: edge.button } : {}),
-      },
-    };
-  });
+    });
+  const edges = (definition?.edges ?? []).map((edge) => ({
+    id: edge.id,
+    type: 'polyline',
+    sourceNodeId: edge.sourceNodeId,
+    targetNodeId: edge.targetNodeId,
+    text: edge.button?.name ?? '',
+    properties: {
+      ...(edge.button ? { button: { name: edge.button.name, icon: edge.button.icon ?? null } } : {}),
+      ...(edge.cc ? { cc: edge.cc } : {}),
+    },
+  }));
   return { nodes, edges };
 }
 
-/** 从画布读取当前流程定义（规范化白名单字段；审批人配置为可辨识联合类型；条件仅挂在条件分支出线上） */
+/** 从画布读取当前 v3 流程定义（规范化白名单字段；审批出线必带按钮配置；连线可带抄送） */
 function collectDefinition(lf: LogicFlow): FlowDefinition {
   const nodes: FlowNode[] = lf.graphModel.nodes.map((model) => {
     const type = lfTypeToNodeType(model.type);
@@ -918,62 +650,112 @@ function collectDefinition(lf: LogicFlow): FlowDefinition {
     if (type === 'approval') {
       const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown };
       const state = readApproverState(props.approver, props.multiMode);
-      const stateNode: SelectedNodeState = {
-        id: model.id,
-        type,
-        name: node.name,
-        ...state,
-        ...readCcState(null),
-      };
-      node.approver = buildApproverPayload(stateNode);
+      node.approver = buildApproverPayload(state);
       node.multiMode = state.multiMode;
-    }
-    if (type === 'cc') {
-      const props = (model.properties ?? {}) as { recipients?: unknown };
-      const state = readCcState(props.recipients);
-      const stateNode: SelectedNodeState = {
-        id: model.id,
-        type,
-        name: node.name,
-        ...readApproverState(null, null),
-        ...state,
-      };
-      node.recipients = buildCcPayload(stateNode);
     }
     return node;
   });
   const nodeTypeById = new Map(nodes.map((node) => [node.id, node.type]));
   const edges: FlowEdge[] = lf.graphModel.edges.map((model) => {
-    const props = (model.properties ?? {}) as { condition?: FlowCondition | null; button?: FlowEdgeButton | null };
-    if (isReturnEdgeModel(model)) {
-      const returnEdge: FlowEdge = {
-        id: model.id,
-        sourceNodeId: model.sourceNodeId,
-        targetNodeId: model.targetNodeId,
-        type: 'return' as const,
-      };
-      if (props.button) {
-        returnEdge.button = props.button;
-      }
-      return returnEdge;
-    }
+    const props = (model.properties ?? {}) as { button?: FlowEdgeButton | null; cc?: CcConfig | null };
     const edge: FlowEdge = {
       id: model.id,
       sourceNodeId: model.sourceNodeId,
       targetNodeId: model.targetNodeId,
     };
-    if (nodeTypeById.get(model.sourceNodeId) === 'condition') {
-      if (props.condition) {
-        edge.condition = props.condition;
-      }
-    } else if (nodeTypeById.get(model.sourceNodeId) === 'approval') {
-      if (props.button) {
-        edge.button = props.button;
-      }
+    if (nodeTypeById.get(model.sourceNodeId) === 'approval') {
+      const rawName = typeof props.button?.name === 'string' ? props.button.name.trim() : '';
+      const buttonName = rawName || readNodeText(model.text).trim();
+      const rawIcon = typeof props.button?.icon === 'string' ? props.button.icon.trim() : '';
+      edge.button = { name: buttonName, icon: rawIcon === '' ? null : rawIcon };
+    }
+    if (props.cc) {
+      edge.cc = props.cc;
     }
     return edge;
   });
-  return { version: 1, nodes, edges };
+  return { version: 3, nodes, edges };
+}
+
+/**
+ * 设计器保存前本地校验（与后端 v3 规则一致，命中即提示）：
+ * 开始/结束各 1 个、至少 1 个审批节点；开始节点有且仅有一条出线；结束节点无出线且至少一条入线；
+ * 每个审批节点至少一条出线、每条出线必须配置审批按钮名称且节点内唯一；禁止自环/重复连线；
+ * 全部节点从开始节点可达且每个节点都能到达结束节点（允许成环）。
+ */
+function validateFlow(definition: FlowDefinition, flowName: string, targetFormId: number | null): string | null {
+  if (!flowName) return '请输入流程名称';
+  if (targetFormId === null) return '请选择绑定表单';
+  const { nodes, edges } = definition;
+  const starts = nodes.filter((node) => node.type === 'start');
+  if (starts.length !== 1) return `流程必须有且仅有一个开始节点（当前 ${starts.length} 个）`;
+  const ends = nodes.filter((node) => node.type === 'end');
+  if (ends.length !== 1) return `流程必须有且仅有一个结束节点（当前 ${ends.length} 个）`;
+  const approvals = nodes.filter((node) => node.type === 'approval');
+  if (approvals.length === 0) return '流程至少需要一个审批节点';
+  const start = starts[0];
+  const end = ends[0];
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const seenPairs = new Set<string>();
+  for (const edge of edges) {
+    if (!nodeById.has(edge.sourceNodeId) || !nodeById.has(edge.targetNodeId)) {
+      return `连线「${edge.id}」的起止节点不存在`;
+    }
+    if (edge.sourceNodeId === edge.targetNodeId) return `连线不能连接节点自身：${edge.sourceNodeId}`;
+    const pair = `${edge.sourceNodeId} → ${edge.targetNodeId}`;
+    if (seenPairs.has(pair)) return `存在重复连线：${pair}`;
+    seenPairs.add(pair);
+  }
+  const outgoing = (nodeId: string) => edges.filter((edge) => edge.sourceNodeId === nodeId);
+  const incoming = (nodeId: string) => edges.filter((edge) => edge.targetNodeId === nodeId);
+  if (outgoing(start.id).length !== 1) return '开始节点必须有且仅有一条出线';
+  if (outgoing(end.id).length > 0) return '结束节点不能有出线';
+  for (const node of approvals) {
+    const outs = outgoing(node.id);
+    if (outs.length === 0) return `审批节点「${node.name}」至少需要一条出线`;
+    const names = new Set<string>();
+    for (const edge of outs) {
+      const buttonName = (edge.button?.name ?? '').trim();
+      if (!buttonName) return `审批节点「${node.name}」的出线「${edge.id}」必须配置审批按钮名称`;
+      if (buttonName.length > MAX_NAME_LENGTH) return `连线「${edge.id}」的按钮名称不能超过 ${MAX_NAME_LENGTH} 个字符`;
+      if (names.has(buttonName)) return `审批节点「${node.name}」的出线按钮名称重复：${buttonName}`;
+      names.add(buttonName);
+    }
+  }
+  if (incoming(end.id).length === 0) return '结束节点至少需要一条入线';
+  // 可达性：全部节点必须从开始节点沿出线可达
+  const reachable = new Set<string>([start.id]);
+  const queue: string[] = [start.id];
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    for (const edge of outgoing(currentId)) {
+      if (!reachable.has(edge.targetNodeId)) {
+        reachable.add(edge.targetNodeId);
+        queue.push(edge.targetNodeId);
+      }
+    }
+  }
+  const unreachable = nodes.filter((node) => !reachable.has(node.id));
+  if (unreachable.length > 0) {
+    return `存在从开始节点不可达的节点：${unreachable.map((node) => node.name).join('、')}`;
+  }
+  // 每条路径须能到达结束节点：每个节点沿出线都能到达结束节点（允许成环）
+  const canReachEnd = new Set<string>([end.id]);
+  const reverseQueue: string[] = [end.id];
+  while (reverseQueue.length > 0) {
+    const currentId = reverseQueue.shift()!;
+    for (const edge of incoming(currentId)) {
+      if (!canReachEnd.has(edge.sourceNodeId)) {
+        canReachEnd.add(edge.sourceNodeId);
+        reverseQueue.push(edge.sourceNodeId);
+      }
+    }
+  }
+  const stuck = nodes.filter((node) => !canReachEnd.has(node.id));
+  if (stuck.length > 0) {
+    return `存在无法到达结束节点的节点：${stuck.map((node) => node.name).join('、')}`;
+  }
+  return null;
 }
 
 /** 流程画布网格配色：读取当前主题的 --lc-flow-grid 令牌 */
@@ -1007,7 +789,7 @@ function readFlowTheme() {
     edgeText: {
       color: cssToken('--lc-text-2'),
       fontSize: 12,
-      textWidth: 100,
+      textWidth: 120,
       overflowMode: 'default',
       background: { fill: cssToken('--lc-surface') },
     },
@@ -1034,15 +816,8 @@ function initCanvas(): void {
   lf.setTheme(readFlowTheme() as unknown as Parameters<typeof lf.setTheme>[0]);
   lf.register({ type: 'flow-start', view: FlowStartView, model: FlowStartModel });
   lf.register({ type: 'flow-approval', view: FlowApprovalView, model: FlowApprovalModel });
-  lf.register({ type: 'flow-cc', view: FlowCcView, model: FlowCcModel });
-  lf.register({ type: 'flow-condition', view: FlowConditionView, model: FlowConditionModel });
   lf.register({ type: 'flow-end', view: FlowEndView, model: FlowEndModel });
-  lf.register({ type: 'flow-return', view: FlowReturnEdgeView, model: FlowReturnEdgeModel });
   lf.on('node:click', (args: { data: { id: string } }) => {
-    if (returnEdgeMode.value) {
-      handleReturnPick(args.data.id);
-      return;
-    }
     if (edgeMode.value) {
       handleEdgePick(args.data.id);
       return;
@@ -1054,12 +829,6 @@ function initCanvas(): void {
     selectEdge(args.data.id);
   });
   lf.on('blank:click', () => {
-    if (returnEdgeMode.value) {
-      edgeSourceId.value = null;
-      hint.value = '退回线模式：请点击审批节点（起点）';
-      lf.clearSelectElements();
-      return;
-    }
     if (edgeMode.value) {
       edgeSourceId.value = null;
       hint.value = '连线模式：请点击起点节点';
@@ -1070,7 +839,9 @@ function initCanvas(): void {
   });
   lfRef.value = lf;
   // 必须先 render 挂载画布（空图也要 render 一次），之后 addNode/addEdge 才会响应式渲染
-  const graphData = definitionToGraphData(props.flow?.definition ?? null);
+  // 旧流程定义不载入画布（提示按新模型重新设计）
+  const graphData =
+    props.flow && props.flow.legacy ? { nodes: [], edges: [] } : definitionToGraphData(props.flow?.definition ?? null);
   lf.render(graphData);
   if (graphData.nodes.length > 0) {
     lf.fitView(30, 30);
@@ -1083,7 +854,6 @@ async function loadOptions(): Promise<void> {
     forms.value = options.forms;
     users.value = options.users;
     roles.value = options.roles;
-    buttons.value = options.buttons ?? [];
   } catch (error) {
     errorMessage.value = error instanceof ApiError ? error.message : '流程设计候选项加载失败';
   }
@@ -1147,10 +917,18 @@ async function handleSave(): Promise<void> {
   const lf = lfRef.value;
   if (!lf || saving.value) return;
   errorMessage.value = '';
+  const targetFormId = props.contextForm ? props.contextForm.formId : formId.value;
+  const definition = collectDefinition(lf);
+  // 先做本地校验（重名、缺失出线、不可达结束、自环等命中即在设计器顶部提示，不发起请求）
+  const validationError = validateFlow(definition, name.value.trim(), targetFormId);
+  if (validationError) {
+    errorMessage.value = validationError;
+    return;
+  }
   const payload: FlowPayload = {
     name: name.value.trim(),
-    formId: props.contextForm ? props.contextForm.formId : formId.value,
-    definition: collectDefinition(lf),
+    formId: targetFormId,
+    definition,
   };
   saving.value = true;
   try {
@@ -1208,6 +986,17 @@ async function handleSave(): Promise<void> {
     </header>
 
     <el-alert
+      v-if="legacyMessage"
+      type="warning"
+      show-icon
+      :closable="false"
+      class="designer-alert"
+      :title="legacyMessage"
+      description="旧定义未载入画布：请按新模型重新绘制（仅开始 / 审批 / 结束节点，审批出线即审批按钮），保存后按新模型生效。"
+      data-testid="flow-legacy-alert"
+    />
+
+    <el-alert
       v-if="errorMessage"
       :title="errorMessage"
       type="error"
@@ -1242,26 +1031,6 @@ async function handleSave(): Promise<void> {
         </button>
         <button
           type="button"
-          class="palette-item palette-cc"
-          draggable="true"
-          data-testid="flow-palette-cc"
-          @dragstart="onDragStart($event, 'cc')"
-          @click="addNode('cc')"
-        >
-          抄送
-        </button>
-        <button
-          type="button"
-          class="palette-item palette-condition"
-          draggable="true"
-          data-testid="flow-palette-condition"
-          @dragstart="onDragStart($event, 'condition')"
-          @click="addNode('condition')"
-        >
-          条件分支
-        </button>
-        <button
-          type="button"
           class="palette-item palette-end"
           draggable="true"
           data-testid="flow-palette-end"
@@ -1279,15 +1048,6 @@ async function handleSave(): Promise<void> {
           @click="toggleEdgeMode"
         >
           {{ edgeMode ? '连线中…' : '连线' }}
-        </button>
-        <button
-          type="button"
-          class="palette-item palette-return"
-          :class="{ 'palette-active': returnEdgeMode }"
-          data-testid="flow-palette-return-edge"
-          @click="toggleReturnEdgeMode"
-        >
-          {{ returnEdgeMode ? '退回线中…' : '退回线' }}
         </button>
         <el-button
           size="small"
@@ -1374,50 +1134,13 @@ async function handleSave(): Promise<void> {
               <el-radio-button value="or" data-testid="flow-multimode-or">或签</el-radio-button>
               <el-radio-button value="and" data-testid="flow-multimode-and">会签</el-radio-button>
             </el-radio-group>
+            <p class="config-empty">审批节点每条出线即一个审批按钮：在画布上选中出线可编辑按钮名称、图标与抄送。</p>
           </template>
-          <template v-else-if="selectedNode.type === 'cc'">
-            <div class="field-label">抄送人类型</div>
-            <el-select
-              v-model="selectedNode.recipientType"
-              size="small"
-              data-testid="flow-cc-type-select"
-              @change="applyCcConfig"
-            >
-              <el-option label="指定成员" value="user" />
-              <el-option label="指定角色" value="role" />
-            </el-select>
-            <template v-if="selectedNode.recipientType === 'user'">
-              <div class="field-label">指定成员（抄送人）</div>
-              <el-select
-                v-model="selectedNode.recipientUserIds"
-                size="small"
-                multiple
-                filterable
-                placeholder="选择抄送人"
-                data-testid="flow-cc-user-select"
-                @change="applyCcConfig"
-              >
-                <el-option v-for="user in users" :key="user.id" :label="user.name" :value="user.id" />
-              </el-select>
-            </template>
-            <template v-else>
-              <div class="field-label">指定角色（该角色下启用用户）</div>
-              <el-select
-                v-model="selectedNode.recipientRoleIds"
-                size="small"
-                multiple
-                filterable
-                placeholder="选择角色"
-                data-testid="flow-cc-role-select"
-                @change="applyCcConfig"
-              >
-                <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
-              </el-select>
-            </template>
-            <p class="config-empty">流程到达抄送节点时为抄送人生成抄送记录并自动继续流转（不阻塞审批）。</p>
-          </template>
-          <p v-else-if="selectedNode.type === 'condition'" class="config-empty">
-            条件分支节点：请选中其出线（连线）配置结构化条件与默认分支。
+          <p v-else-if="selectedNode.type === 'start'" class="config-empty">
+            开始节点有且仅有一条出线（1 个连出点）：提交审批后沿该出线进入首个审批节点。
+          </p>
+          <p v-else class="config-empty">
+            结束节点仅有一个连入点（可接受多条出线汇入，到达即审批通过）；结束节点不能有出线。
           </p>
           <el-button
             size="small"
@@ -1431,217 +1154,75 @@ async function handleSave(): Promise<void> {
           </el-button>
         </template>
         <template v-else-if="selectedEdge">
-          <div class="config-title">{{ selectedEdge.isReturn ? '退回线' : '连线' }}</div>
-          <template v-if="selectedEdge.isReturn || selectedEdge.fromApproval">
-            <div class="field-label">{{ selectedEdge.isReturn ? '退回按钮' : '审批按钮' }}</div>
-            <el-select
-              v-model="selectedEdge.buttonId"
-              size="small"
-              clearable
-              filterable
-              :placeholder="selectedEdge.isReturn ? '默认「驳回」按钮' : '默认「同意」按钮'"
-              data-testid="flow-edge-button-select"
-              @change="applyEdgeButton"
-            >
-              <el-option
-                v-for="button in buttons"
-                :key="button.id"
-                :label="`${button.name}（${button.code}）`"
-                :value="button.id"
-              />
-            </el-select>
-            <div class="field-label">按钮名称（本地改名，留空使用目录名称）</div>
+          <div class="config-title">{{ selectedEdge.fromApproval ? '审批出线（审批按钮）' : '连线' }}</div>
+          <template v-if="selectedEdge.fromApproval">
+            <div class="field-label">按钮名称（必填，节点内唯一）</div>
             <el-input
-              v-model="selectedEdge.buttonLabel"
+              v-model="selectedEdge.buttonName"
               size="small"
               maxlength="64"
-              placeholder="按钮名称"
-              data-testid="flow-edge-button-label"
+              placeholder="如：同意 / 退回修改"
+              data-testid="flow-edge-button-name"
+              @input="applyEdgeButton"
               @change="applyEdgeButton"
             />
-            <div class="field-label">按钮图标</div>
-            <el-checkbox
-              v-model="selectedEdge.buttonCustomIcon"
-              size="small"
-              data-testid="flow-edge-button-custom-icon"
-              @change="applyEdgeButton"
-            >
-              自定义图标
-            </el-checkbox>
-            <ElementIconPicker
-              v-if="selectedEdge.buttonCustomIcon"
-              :model-value="selectedEdge.buttonIcon"
-              testid-prefix="flow-edge-button"
-              @update:model-value="onEdgeButtonIconChange"
-            />
-            <p v-else class="config-empty">默认使用按钮目录中的图标。</p>
-            <div class="field-label">按钮显隐</div>
-            <el-switch
-              v-model="selectedEdge.buttonVisible"
-              size="small"
-              data-testid="flow-edge-button-visible"
-              @change="applyEdgeButton"
-            />
-            <p
-              v-if="selectedEdge.fromApproval && !selectedEdge.isReturn"
-              class="config-empty"
-              data-testid="flow-edge-button-tip"
-            >
-              审批节点有多条普通出线时，每条出线须绑定按钮目录中的按钮：待办将显示按钮组，点击哪个按钮就沿对应出线流转。
-            </p>
-          </template>
-          <p v-if="selectedEdge.isReturn" class="config-empty" data-testid="flow-return-edge-tip">
-            退回线：审批人驳回时点击对应退回按钮退回到其目标节点（只能指向更早的审批节点或开始节点）。
-          </p>
-          <template v-else-if="selectedEdge.fromCondition">
-            <div class="field-label">分支类型</div>
-            <el-radio-group
-              v-model="selectedEdge.branchMode"
-              size="small"
-              class="multimode-group"
-              data-testid="flow-edge-branch-mode"
-              @change="applyEdgeCondition"
-            >
-              <el-radio-button value="condition" data-testid="flow-edge-branch-condition">条件</el-radio-button>
-              <el-radio-button value="default" data-testid="flow-edge-branch-default">默认分支</el-radio-button>
-            </el-radio-group>
-            <template v-if="selectedEdge.branchMode === 'condition'">
-              <div class="field-label">条件逻辑</div>
-              <el-radio-group
-                v-model="selectedEdge.logic"
+            <div class="field-label">按钮图标（可选）</div>
+            <div class="button-icon-row">
+              <ElementIconPicker
+                :model-value="selectedEdge.buttonIcon"
+                testid-prefix="flow-edge-button"
+                @update:model-value="onEdgeButtonIconChange"
+              />
+              <el-button
+                v-if="selectedEdge.buttonIcon"
                 size="small"
-                class="multimode-group"
-                data-testid="flow-condition-logic"
-                @change="applyEdgeCondition"
+                link
+                type="primary"
+                data-testid="flow-edge-button-icon-clear"
+                @click="clearEdgeButtonIcon"
               >
-                <el-radio-button value="and" data-testid="flow-condition-logic-and">AND</el-radio-button>
-                <el-radio-button value="or" data-testid="flow-condition-logic-or">OR</el-radio-button>
-              </el-radio-group>
-              <p v-if="currentFields.length === 0" class="config-empty">请先选择绑定表单后再配置条件字段。</p>
-              <div
-                v-for="(rule, index) in selectedEdge.rules"
-                :key="index"
-                class="rule-block"
-                data-testid="flow-rule-row"
-              >
-                <div class="field-label">字段</div>
-                <el-select
-                  v-model="rule.field"
-                  size="small"
-                  placeholder="选择字段"
-                  data-testid="flow-rule-field"
-                  @change="onRuleFieldChange(rule)"
-                >
-                  <el-option
-                    v-for="field in currentFields"
-                    :key="field.name"
-                    :label="field.label"
-                    :value="field.name"
-                  />
-                </el-select>
-                <div class="field-label">运算符</div>
-                <el-select
-                  v-model="rule.operator"
-                  size="small"
-                  placeholder="运算符"
-                  data-testid="flow-rule-operator"
-                  @change="onRuleOperatorChange(rule)"
-                >
-                  <el-option
-                    v-for="op in operatorOptionsOf(rule.field)"
-                    :key="op"
-                    :label="CONDITION_OPERATOR_LABELS[op]"
-                    :value="op"
-                  />
-                </el-select>
-                <template v-if="isValuelessConditionOperator(rule.operator)">
-                  <span class="field-label" :data-testid="`flow-rule-novalue-${rule.field}`">无需填写比较值</span>
-                </template>
-                <template v-else-if="rule.operator === 'between'">
-                  <div class="field-label">比较值（起）</div>
-                  <el-input
-                    v-model="rule.value"
-                    size="small"
-                    placeholder="起始值"
-                    data-testid="flow-rule-value"
-                    @change="applyEdgeCondition"
-                  />
-                  <div class="field-label">比较值（止）</div>
-                  <el-input
-                    v-model="rule.valueEnd"
-                    size="small"
-                    placeholder="结束值"
-                    data-testid="flow-rule-value-end"
-                    @change="applyEdgeCondition"
-                  />
-                </template>
-                <template v-else>
-                  <div class="field-label">比较值</div>
-                  <el-select
-                    v-if="isMultiValueConditionOperator(rule.operator)"
-                    v-model="rule.value"
-                    multiple
-                    filterable
-                    :allow-create="!isOptionValueField(fieldOf(rule.field), rule.operator)"
-                    default-first-option
-                    size="small"
-                    placeholder="选择或输入后回车添加"
-                    data-testid="flow-rule-value"
-                    @change="applyEdgeCondition"
-                  >
-                    <el-option
-                      v-for="option in fieldOf(rule.field)?.options ?? []"
-                      :key="option.value"
-                      :label="option.label"
-                      :value="option.value"
-                    />
-                  </el-select>
-                  <el-select
-                    v-else-if="isOptionValueField(fieldOf(rule.field), rule.operator)"
-                    v-model="rule.value"
-                    size="small"
-                    placeholder="选择值"
-                    data-testid="flow-rule-value"
-                    @change="applyEdgeCondition"
-                  >
-                    <el-option
-                      v-for="option in fieldOf(rule.field)?.options ?? []"
-                      :key="option.value"
-                      :label="option.label"
-                      :value="option.value"
-                    />
-                  </el-select>
-                  <el-select
-                    v-else-if="fieldOf(rule.field)?.type === 'switch'"
-                    v-model="rule.value"
-                    size="small"
-                    placeholder="选择值"
-                    data-testid="flow-rule-value"
-                    @change="applyEdgeCondition"
-                  >
-                    <el-option label="是" :value="true" />
-                    <el-option label="否" :value="false" />
-                  </el-select>
-                  <el-input
-                    v-else
-                    v-model="rule.value"
-                    size="small"
-                    placeholder="比较值"
-                    data-testid="flow-rule-value"
-                    @change="applyEdgeCondition"
-                  />
-                </template>
-                <el-button size="small" link type="danger" data-testid="flow-rule-remove" @click="removeRule(index)">
-                  删除规则
-                </el-button>
-              </div>
-              <el-button size="small" plain data-testid="flow-rule-add" @click="addRule">添加规则</el-button>
-            </template>
-            <p v-else class="config-empty">
-              默认分支：所有条件均未命中时走此连线（每个条件分支节点必须有且仅有一条默认分支）。
+                清除图标
+              </el-button>
+            </div>
+            <p class="config-empty" data-testid="flow-edge-button-tip">
+              运行时待办按当前节点出线生成审批按钮组：点击按钮沿对应连线流转——指向结束=通过；指向更早审批节点=回到该节点重新审批；指向开始节点=退回发起人。
             </p>
           </template>
-          <p v-else-if="!selectedEdge.fromApproval" class="config-empty">已在画布中选中一条连线，可删除后重新连接。</p>
+          <p v-else class="config-empty">开始节点的出线（提交后自动沿该线流转），可配置抄送。</p>
+          <div class="field-label">抄送（可选）</div>
+          <el-select v-model="selectedEdge.ccType" size="small" data-testid="flow-edge-cc-type" @change="applyEdgeCc">
+            <el-option label="指定成员" value="user" />
+            <el-option label="指定角色" value="role" />
+          </el-select>
+          <template v-if="selectedEdge.ccType === 'user'">
+            <el-select
+              v-model="selectedEdge.ccUserIds"
+              size="small"
+              multiple
+              filterable
+              clearable
+              placeholder="选择抄送成员（可空）"
+              data-testid="flow-edge-cc-user-select"
+              @change="applyEdgeCc"
+            >
+              <el-option v-for="user in users" :key="user.id" :label="user.name" :value="user.id" />
+            </el-select>
+          </template>
+          <template v-else>
+            <el-select
+              v-model="selectedEdge.ccRoleIds"
+              size="small"
+              multiple
+              filterable
+              clearable
+              placeholder="选择抄送角色（可空）"
+              data-testid="flow-edge-cc-role-select"
+              @change="applyEdgeCc"
+            >
+              <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
+            </el-select>
+          </template>
+          <p class="config-empty">沿该线流转时为抄送人（角色按启用用户解析）生成抄送记录，不阻塞审批。</p>
           <el-button
             size="small"
             plain
@@ -1656,7 +1237,8 @@ async function handleSave(): Promise<void> {
         <template v-else>
           <div class="config-title">属性配置</div>
           <p class="config-empty">
-            点击画布中的节点或连线进行配置；点击左侧调色板添加节点，使用「连线」依次点击起点与终点节点连接。
+            点击画布中的节点或连线进行配置；点击左侧调色板添加节点（开始 / 审批 /
+            结束），使用「连线」依次点击起点与终点节点连接。
           </p>
         </template>
       </aside>
@@ -1756,26 +1338,7 @@ async function handleSave(): Promise<void> {
   color: var(--lc-flow-approval-text);
 }
 
-.palette-cc {
-  border-color: var(--lc-flow-cc-stroke);
-  background: var(--lc-flow-cc-fill);
-  color: var(--lc-flow-cc-text);
-}
-
-.palette-condition {
-  border-color: var(--lc-flow-condition-stroke);
-  background: var(--lc-flow-condition-fill);
-  color: var(--lc-flow-condition-text);
-}
-
 .palette-end {
-  border-color: var(--lc-flow-end-stroke);
-  background: var(--lc-flow-end-fill);
-  color: var(--lc-flow-end-text);
-}
-
-.palette-return {
-  border-style: dashed;
   border-color: var(--lc-flow-end-stroke);
   background: var(--lc-flow-end-fill);
   color: var(--lc-flow-end-text);
@@ -1858,15 +1421,17 @@ async function handleSave(): Promise<void> {
   flex-wrap: wrap;
 }
 
-.rule-block {
+.button-icon-row {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 4px;
-  padding: 6px;
-  border-radius: var(--lc-radius);
-  border: 1px dashed var(--lc-border-strong);
-  background: var(--lc-surface-sunken);
-  margin-top: 4px;
+}
+
+.button-icon-row :deep(.icon-picker-trigger) {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .config-delete {

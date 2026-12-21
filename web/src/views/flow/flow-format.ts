@@ -1,6 +1,5 @@
-import type { ConditionOperator, FormField } from '@/types/api';
+import type { FormField } from '@/types/api';
 import { optionLabelOf } from '../view/view-format';
-import { OPERATOR_LABELS, operatorsForFieldType } from '../view/view-rules';
 
 /** 工作台业务数据只读展示：按字段类型格式化记录值（与表单/视图展示规则一致） */
 
@@ -121,7 +120,7 @@ export function recordFlowStatusLabel(status: string): string {
   }
 }
 
-/** 节点类型文案 */
+/** 节点类型文案（cc / condition 仅旧版在途实例快照兼容展示） */
 export function flowNodeTypeLabel(type: string): string {
   switch (type) {
     case 'start':
@@ -169,15 +168,6 @@ export function flowTaskStatusLabel(status: string): string {
     default:
       return status;
   }
-}
-
-/** 条件运算符文案（与视图筛选一致，复用 view-rules 的 OPERATOR_LABELS） */
-export const CONDITION_OPERATOR_LABELS: Record<ConditionOperator, string> = OPERATOR_LABELS;
-
-/** 指定字段类型支持的条件运算符列表（与后端视图筛选 / 条件校验一致） */
-export function conditionOperatorsForField(field: FormField | null | undefined): ConditionOperator[] {
-  if (!field) return [];
-  return operatorsForFieldType(field.type);
 }
 
 /** 进度节点状态文案 */

@@ -230,7 +230,21 @@ function formLabel(flow: FlowItem): string {
       >
         <el-table-column v-if="canDelete" type="selection" width="44" />
         <el-table-column prop="id" label="ID" width="64" align="center" />
-        <el-table-column prop="name" label="流程名称" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="name" label="流程名称" min-width="160" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ row.name }}</span>
+            <el-tag
+              v-if="row.legacy"
+              size="small"
+              type="warning"
+              class="legacy-tag"
+              data-testid="flow-legacy-tag"
+              title="旧流程定义，打开设计器需按新模型重新设计"
+            >
+              需重新设计
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="绑定表单" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{ formLabel(row) }}</span>
@@ -300,5 +314,9 @@ function formLabel(flow: FlowItem): string {
 
 .manage-filter {
   width: 170px;
+}
+
+.legacy-tag {
+  margin-left: 6px;
 }
 </style>

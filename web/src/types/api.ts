@@ -1096,10 +1096,13 @@ export interface ViewRuntimeButtonItem {
   source: 'view' | 'menu';
 }
 
-/** 流程节点类型：开始 / 审批 / 抄送 / 条件分支 / 结束 */
-export type FlowNodeType = 'start' | 'approval' | 'cc' | 'condition' | 'end';
+/** 流程节点类型（v3 DSL）：开始 / 审批 / 结束 */
+export type FlowNodeType = 'start' | 'approval' | 'end';
 
-/** 抄送人配置（可辨识联合）：指定成员（user）/ 指定角色（role，该角色下所有启用用户） */
+/** 旧版 DSL 节点类型（仅供在途实例快照与旧定义展示兼容）：抄送 / 条件分支 */
+export type LegacyFlowNodeType = 'cc' | 'condition';
+
+/** 抄送配置（可辨识联合；v3 用于连线抄送 cc，旧版用于抄送节点）：指定成员（user）/ 指定角色（role，该角色下所有启用用户） */
 export type CcConfig = { type: 'user'; userIds: number[] } | { type: 'role'; roleIds: number[] };
 
 /**
@@ -1133,7 +1136,7 @@ export interface FlowCondition {
   rules: FlowConditionRule[];
 }
 
-/** 流程节点（JSON DSL） */
+/** 流程节点（v3 DSL：仅开始 / 审批 / 结束） */
 export interface FlowNode {
   id: string;
   type: FlowNodeType;
@@ -1144,31 +1147,26 @@ export interface FlowNode {
   approver?: ApproverConfig;
   /** 审批节点专属：多人审批方式（缺省 or 或签） */
   multiMode?: MultiMode;
-  /** 抄送节点专属：抄送人配置 */
-  recipients?: CcConfig;
 }
 
-/** 出线绑定的按钮配置：buttonId 引用按钮目录；label/icon 为本地覆盖（null 使用目录值）；visible 为本地显隐 */
+/** 连线审批按钮（v3 DSL：审批节点每条出线绑定的审批按钮；名称必填、节点内唯一，图标为 Element 图标名或 null） */
 export interface FlowEdgeButton {
-  buttonId: number | null;
-  label: string | null;
-  icon: string | null;
-  visible: boolean;
+  name: string;
+  icon?: string | null;
 }
 
-/** 流程连线（JSON DSL；condition 仅条件分支节点的出线可携带，缺省即默认分支；type=return 为退回线） */
+/** 流程连线（v3 DSL：普通单向箭头；审批节点出线绑定审批按钮 button，可选抄送 cc） */
 export interface FlowEdge {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
-  condition?: FlowCondition | null;
-  /** 连线类型：缺省为普通连线；'return' 为退回线（审批节点指向更早节点，声明驳回允许退回的目标） */
-  type?: 'return';
-  /** 出线/退回线绑定的按钮配置（仅审批节点出线与退回线可携带；缺省使用默认按钮） */
+  /** 审批按钮（审批节点每条出线必填；开始节点出线可省略） */
   button?: FlowEdgeButton | null;
+  /** 连线抄送（可空：指定成员或角色；沿该线流转时生成抄送记录、不阻塞） */
+  cc?: CcConfig | null;
 }
 
-/** 流程定义 JSON DSL */
+/** 流程定义 JSON DSL（v3：version = 3；旧定义原样返回，保存/提交会 400 提示按新模型重新设计） */
 export interface FlowDefinition {
   version: number;
   nodes: FlowNode[];
@@ -1182,6 +1180,10 @@ export interface FlowItem {
   formId: number | null;
   formName: string | null;
   definition: FlowDefinition;
+  /** 是否为旧流程定义（非 v3 DSL：含抄送/条件节点、退回线或旧按钮配置），打开需按新模型重新设计 */
+  legacy: boolean;
+  /** 旧流程定义重设计提示（非旧定义为 null） */
+  legacyMessage: string | null;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -1220,20 +1222,11 @@ export interface FlowRoleOption {
   name: string;
 }
 
-/** 流程按钮目录候选项（category = flow 的按钮定义） */
-export interface FlowButtonOption {
-  id: number;
-  name: string;
-  code: string;
-  icon: string;
-}
-
-/** 流程设计器候选项：表单（含字段）、启用用户、角色与流程按钮目录 */
+/** 流程设计器候选项：表单（含字段）、启用用户与角色（审批按钮由连线定义，不再有独立按钮目录） */
 export interface FlowDesignerOptions {
   forms: FlowFormOption[];
   users: FormUserOption[];
   roles: FlowRoleOption[];
-  buttons: FlowButtonOption[];
 }
 
 /** 表单绑定的可用流程（表单运行时「提交审批」选择用；含发起人自选节点） */
@@ -1372,24 +1365,34 @@ export interface FlowRejectTarget {
 export interface FlowProgressItem {
   nodeId: string;
   nodeName: string;
-  nodeType: FlowNodeType;
+  /** v3 为 start / approval / end；旧版在途实例快照可能含 cc / condition */
+  nodeType: FlowNodeType | LegacyFlowNodeType;
   status: 'done' | 'current' | 'pending';
   /** 审批节点的多人审批方式（any 或签 / all 会签）；非审批节点为 null */
   multiMode?: MultiMode | null;
 }
 
-/** 待办详情中的审批/退回按钮（普通出线或退回线绑定的按钮；未配置为默认「同意」/「驳回」） */
+/**
+ * 待办详情中的审批按钮：
+ * - v3 实例：当前审批节点全部出线快照（按钮名称/图标/目标节点；指向开始节点即退回发起人，指向更早审批节点即回到该节点，指向结束节点即通过）；
+ * - 旧版在途实例：普通出线绑定的按钮目录按钮（兼容）。
+ */
 export interface FlowActionButton {
   edgeId: string;
   targetNodeId: string;
   targetNodeName: string;
+  /** 目标节点类型：approval 回到/进入审批节点、end 通过完成、start 退回发起人 */
+  targetNodeType: FlowNodeType;
   buttonId: number | null;
-  code: string;
+  code: string | null;
+  /** 按钮名称（v3 为连线按钮名称；旧版为解析后的按钮名称） */
+  name: string;
   label: string;
   icon: string;
   visible: boolean;
 }
 
+/** 待办详情中的退回按钮（旧版在途实例退回线绑定的按钮；v3 实例为空数组，驳回即普通出线按钮） */
 export interface FlowRejectButton {
   edgeId: string | null;
   targetNodeId: string;
