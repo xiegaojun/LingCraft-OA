@@ -73,13 +73,17 @@ export function isViewStandardAction(value: unknown): value is ViewStandardActio
 /**
  * 视图按钮配置：v3 视图标准按钮按固定动作键配置（action），本地可改名/图标/位置/显隐/排序；
  * label / icon 为空串表示使用按钮定义默认值；兼容旧配置的 buttonId 引用（旧全局自定义按钮只读兼容，action 为 null）。
+ * 内联自定义按钮：action 为 null、buttonId 为 0，带视图内唯一按钮键 key（权限码 `menu:<menuId>:custom:<key>`）
+ * 与事件脚本 events（仅 click，函数源码 `function onClick($inject){...}`）；随视图定义保存，无需全局按钮目录。
  * templateUrl 仅「导入模板」按钮可配置（站内文件链接 `/files/<uuid>` 或外部 http(s) URL）。
  */
 export interface ViewButtonConfig {
-  /** 标准按钮动作键（固定 8 个之一）；旧全局自定义按钮兼容项为 null */
+  /** 标准按钮动作键（固定 8 个之一）；自定义按钮（内联或旧兼容）为 null */
   action: ViewStandardAction | null;
-  /** 按钮定义 id（标准按钮为内置 action:<动作> 定义 id；旧自定义按钮为旧目录按钮定义 id） */
+  /** 按钮定义 id（标准按钮为内置 action:<动作> 定义 id；旧兼容自定义按钮为旧目录按钮定义 id；内联自定义按钮为 0） */
   buttonId: number;
+  /** 内联自定义按钮键（仅内联自定义按钮；视图内唯一，权限码 menu:<menuId>:custom:<key>） */
+  key?: string;
   label: string;
   icon: string;
   position: ViewButtonPosition;
@@ -87,6 +91,38 @@ export interface ViewButtonConfig {
   sort: number;
   /** 仅「导入模板」按钮可配置的模板地址；其它按钮为空串 */
   templateUrl: string;
+  /** 内联自定义按钮事件脚本（仅内联自定义按钮；事件名 → 函数源码，仅 click） */
+  events?: Record<string, string>;
+}
+
+/** 视图自定义按钮键：字母开头，可含字母/数字/下划线/连字符，最长 32 */
+export const VIEW_CUSTOM_BUTTON_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
+
+/** 旧按钮目录自定义按钮 code → 按钮键（非标识符字符替换为下划线，保证字母开头且 ≤32） */
+export function sanitizeCustomButtonKey(source: string): string {
+  let key = source.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+/, '');
+  if (!key) {
+    key = 'button';
+  }
+  if (!/^[A-Za-z]/.test(key)) {
+    key = `btn_${key}`;
+  }
+  return key.slice(0, 32);
+}
+
+/** 在已用按钮键集合中生成唯一按钮键（冲突时追加 _2、_3…，仍满足 ≤32 与格式约束） */
+export function uniqueCustomButtonKey(source: string, used: ReadonlySet<string>): string {
+  const base = sanitizeCustomButtonKey(source);
+  if (!used.has(base)) {
+    return base;
+  }
+  for (let suffix = 2; ; suffix += 1) {
+    const tail = `_${suffix}`;
+    const candidate = `${base.slice(0, 32 - tail.length)}${tail}`;
+    if (!used.has(candidate)) {
+      return candidate;
+    }
+  }
 }
 
 const FILE_UUID_PATTERN = /^\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

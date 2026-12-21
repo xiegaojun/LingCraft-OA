@@ -3,6 +3,7 @@ import ExcelJS from 'exceljs';
 import { ApiError } from '../../../lib/api_response.ts';
 import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
+import { parseButtonEvents, wrapLegacyScriptAsClickEvent } from '../../../lib/script.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 import {
@@ -46,7 +47,9 @@ import {
   parseViewName,
   parseViewPageSize,
   parseViewSourceType,
+  uniqueCustomButtonKey,
   VIEW_BUTTON_POSITIONS,
+  VIEW_CUSTOM_BUTTON_KEY_PATTERN,
   VIEW_SELECTION_MODES,
   VIEW_STANDARD_ACTIONS,
   type ViewApiConfig,
@@ -580,6 +583,10 @@ export class ViewService {
         batchDeleteSort = config.sort;
         continue;
       }
+      // 内联自定义按钮的授权配置行在 #61 权限同步中单独处理
+      if (config.action === null) {
+        continue;
+      }
       desired.set(config.buttonId, {
         buttonId: config.buttonId,
         label: config.label || null,
@@ -982,6 +989,37 @@ export class ViewService {
           : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
             ? Number(rawId.trim())
             : 0;
+      const rawKey = typeof entry.key === 'string' ? entry.key.trim() : '';
+      // 内联自定义按钮：带按钮键且非标准动作，名称/图标/事件直接随视图保存（无需按钮目录）
+      if (rawKey !== '' && !isViewStandardAction(entry.action)) {
+        const position: ViewButtonPosition =
+          entry.position === 'row' || entry.position === 'toolbar' ? entry.position : 'toolbar';
+        const label = typeof entry.label === 'string' ? entry.label : '';
+        const icon = typeof entry.icon === 'string' ? entry.icon : '';
+        const visible = entry.visible === undefined || entry.visible === null ? true : Boolean(entry.visible);
+        const sort =
+          typeof entry.sort === 'number' && Number.isFinite(entry.sort) ? entry.sort : (result.length + 1) * 10;
+        const events: Record<string, string> = {};
+        if (entry.events && typeof entry.events === 'object' && !Array.isArray(entry.events)) {
+          const click = (entry.events as Record<string, unknown>).click;
+          if (typeof click === 'string' && click.trim() !== '') {
+            events.click = click.trim();
+          }
+        }
+        result.push({
+          action: null,
+          buttonId: 0,
+          key: rawKey,
+          label,
+          icon,
+          position,
+          visible,
+          sort,
+          templateUrl: '',
+          events,
+        });
+        continue;
+      }
       let action: ViewStandardAction | null = null;
       if (isViewStandardAction(entry.action)) {
         action = entry.action;
@@ -1070,10 +1108,12 @@ export class ViewService {
   }
 
   /**
-   * 规范化并校验视图按钮配置（v3 固定标准按钮集合）：
-   * - 标准按钮按动作键 action（固定 8 个）配置，也可兼容旧配置的 buttonId 引用（标准按钮归一到内置定义；
-   *   旧全局自定义按钮保留为兼容项，action 为 null）；
-   * - 同一按钮不重复；本地名称/图标为字符串（≤64）；位置仅支持工具栏/行操作（缺省取按钮定义位置）；显隐为布尔；排序为整数；
+   * 规范化并校验视图按钮配置（v3 固定标准按钮集合 + 视图内联自定义按钮）：
+   * - 标准按钮按动作键 action（固定 8 个）配置，也可兼容旧配置的 buttonId 引用（标准按钮归一到内置定义）；
+   * - 旧全局自定义按钮引用自动转换为内联自定义按钮（原 script 包装为 click 事件，保留 api/ctx 注入）；
+   * - 内联自定义按钮（action 为 null）：携带视图内唯一按钮键 key（缺省自动生成 custom1、custom2…）、名称（必填）、
+   *   图标、位置（toolbar/row）、显隐、排序与事件脚本 events（仅 click，`function onClick($inject){...}` 语法校验）；
+   * - 同一标准按钮不重复；本地名称/图标为字符串（≤64）；位置仅支持工具栏/行操作（缺省取按钮定义位置）；显隐为布尔；排序为整数；
    * - 模板地址仅「导入模板」按钮可配置（站内 /files/<uuid> 或 http(s) URL）。
    */
   private async parseViewButtons(raw: unknown): Promise<ViewButtonConfig[] | null> {
@@ -1089,6 +1129,16 @@ export class ViewService {
     const buttons = await SysButton.find();
     const { byAction, byId } = this.indexStandardButtons(buttons);
     const seen = new Set<number>();
+    const seenKeys = new Set<string>();
+    let autoKeyIndex = 0;
+    const nextAutoKey = (): string => {
+      let key: string;
+      do {
+        autoKeyIndex += 1;
+        key = `custom${autoKeyIndex}`;
+      } while (seenKeys.has(key));
+      return key;
+    };
     const result: ViewButtonConfig[] = [];
     for (let index = 0; index < raw.length; index += 1) {
       const item = raw[index];
@@ -1096,9 +1146,28 @@ export class ViewService {
         throw new ApiError(400, `视图按钮配置第 ${index + 1} 项格式错误`);
       }
       const entry = item as Record<string, unknown>;
+      const rawId = entry.buttonId;
+      const rawButtonId =
+        typeof rawId === 'number'
+          ? rawId
+          : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
+            ? Number(rawId.trim())
+            : NaN;
+      const hasActionKey = entry.action !== undefined && entry.action !== null && entry.action !== '';
+      const rawKey = typeof entry.key === 'string' ? entry.key.trim() : '';
+      const referencesCatalogButton = Number.isSafeInteger(rawButtonId) && rawButtonId > 0;
+      // 内联自定义按钮：未引用旧按钮目录定义，且显式声明自定义（action 为 null / 提供按钮键 / 携带事件或名称）
+      const isInlineCustom =
+        !hasActionKey &&
+        !referencesCatalogButton &&
+        (rawKey !== '' || entry.action === null || entry.events !== undefined || entry.label !== undefined);
+      if (isInlineCustom) {
+        result.push(this.parseInlineCustomViewButton(entry, index, seenKeys, nextAutoKey));
+        continue;
+      }
       let action: ViewStandardAction | null = null;
       let def: SysButton | undefined;
-      if (entry.action !== undefined && entry.action !== null && entry.action !== '') {
+      if (hasActionKey) {
         if (!isViewStandardAction(entry.action)) {
           throw new ApiError(400, `视图按钮配置不支持的动作「${String(entry.action)}」`);
         }
@@ -1108,19 +1177,12 @@ export class ViewService {
           throw new ApiError(400, `视图按钮配置缺少内置标准按钮定义（${action}）`);
         }
       } else {
-        const rawId = entry.buttonId;
-        const buttonId =
-          typeof rawId === 'number'
-            ? rawId
-            : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
-              ? Number(rawId.trim())
-              : NaN;
-        if (!Number.isSafeInteger(buttonId) || buttonId <= 0) {
+        if (!referencesCatalogButton) {
           throw new ApiError(400, '视图按钮配置缺少有效的按钮 ID');
         }
-        def = byId.get(buttonId);
+        def = byId.get(rawButtonId);
         if (!def) {
-          throw new ApiError(400, `视图按钮配置引用了不存在的按钮（ID：${buttonId}）`);
+          throw new ApiError(400, `视图按钮配置引用了不存在的按钮（ID：${rawButtonId}）`);
         }
         const defAction = standardButtonAction(def);
         if (defAction !== null) {
@@ -1130,6 +1192,11 @@ export class ViewService {
           action = defAction;
           def = byAction.get(action) ?? def;
         }
+      }
+      // 旧全局自定义按钮引用：自动转换为视图内联自定义按钮（原脚本包装为 click 事件）
+      if (action === null) {
+        result.push(this.convertLegacyCustomViewButton(def, entry, index, seenKeys));
+        continue;
       }
       const buttonId = Number(def.id);
       if (seen.has(buttonId)) {
@@ -1181,6 +1248,140 @@ export class ViewService {
       result.push({ action, buttonId, label, icon, position, visible, sort, templateUrl });
     }
     return result;
+  }
+
+  /** 解析内联自定义按钮配置（名称必填、按钮键唯一、位置 toolbar/row、仅 click 事件且做语法校验） */
+  private parseInlineCustomViewButton(
+    entry: Record<string, unknown>,
+    index: number,
+    seenKeys: Set<string>,
+    nextAutoKey: () => string,
+  ): ViewButtonConfig {
+    let key: string;
+    if (entry.key !== undefined && entry.key !== null && entry.key !== '') {
+      if (typeof entry.key !== 'string') {
+        throw new ApiError(400, '视图自定义按钮的按钮键必须为字符串');
+      }
+      key = entry.key.trim();
+      if (!VIEW_CUSTOM_BUTTON_KEY_PATTERN.test(key)) {
+        throw new ApiError(400, `视图自定义按钮的按钮键「${key}」不合法`);
+      }
+    } else {
+      key = nextAutoKey();
+    }
+    if (seenKeys.has(key)) {
+      throw new ApiError(400, `视图自定义按钮的按钮键「${key}」重复`);
+    }
+    if (entry.label !== undefined && entry.label !== null && typeof entry.label !== 'string') {
+      throw new ApiError(400, '视图自定义按钮的名称必须为字符串');
+    }
+    const label = typeof entry.label === 'string' ? entry.label.trim() : '';
+    if (!label) {
+      throw new ApiError(400, `视图自定义按钮「${key}」名称不能为空`);
+    }
+    if (label.length > 64) {
+      throw new ApiError(400, `视图自定义按钮「${key}」名称不能超过 64 个字符`);
+    }
+    const icon = this.parseViewButtonText(entry.icon, label, '按钮图标');
+    let position: ViewButtonPosition = 'toolbar';
+    if (entry.position !== undefined && entry.position !== null && entry.position !== '') {
+      if (
+        typeof entry.position !== 'string' ||
+        !(VIEW_BUTTON_POSITIONS as readonly string[]).includes(entry.position)
+      ) {
+        throw new ApiError(400, `视图按钮配置「${label}」的位置不支持`);
+      }
+      position = entry.position as ViewButtonPosition;
+    }
+    let visible = true;
+    if (entry.visible !== undefined && entry.visible !== null) {
+      if (typeof entry.visible !== 'boolean') {
+        throw new ApiError(400, `视图按钮配置「${label}」的显隐必须为布尔值`);
+      }
+      visible = entry.visible;
+    }
+    let sort: number;
+    if (entry.sort === undefined || entry.sort === null) {
+      sort = (index + 1) * 10;
+    } else if (typeof entry.sort === 'number' && Number.isInteger(entry.sort)) {
+      sort = entry.sort;
+    } else {
+      throw new ApiError(400, `视图按钮配置「${label}」的排序必须为整数`);
+    }
+    if (entry.templateUrl !== undefined && entry.templateUrl !== null) {
+      if (typeof entry.templateUrl !== 'string') {
+        throw new ApiError(400, `视图按钮配置「${label}」的模板地址必须为字符串`);
+      }
+      if (entry.templateUrl.trim() !== '') {
+        throw new ApiError(
+          400,
+          `视图按钮配置「${label}」不支持配置模板地址（仅「导入模板」按钮支持配置模板地址）`,
+        );
+      }
+    }
+    const events = parseButtonEvents(entry.events, `视图按钮配置「${label}」`);
+    seenKeys.add(key);
+    return { action: null, buttonId: 0, key, label, icon, position, visible, sort, templateUrl: '', events };
+  }
+
+  /** 旧全局自定义按钮引用 → 内联自定义按钮（原按钮脚本包装为 click 事件，保留 api/ctx 注入） */
+  private convertLegacyCustomViewButton(
+    def: SysButton,
+    entry: Record<string, unknown>,
+    index: number,
+    seenKeys: Set<string>,
+  ): ViewButtonConfig {
+    let key: string;
+    const rawKey = typeof entry.key === 'string' ? entry.key.trim() : '';
+    if (rawKey !== '') {
+      if (!VIEW_CUSTOM_BUTTON_KEY_PATTERN.test(rawKey)) {
+        throw new ApiError(400, `视图自定义按钮的按钮键「${rawKey}」不合法`);
+      }
+      key = rawKey;
+      if (seenKeys.has(key)) {
+        throw new ApiError(400, `视图自定义按钮的按钮键「${key}」重复`);
+      }
+    } else {
+      key = uniqueCustomButtonKey(def.code, seenKeys);
+    }
+    const entryLabel = this.parseViewButtonText(entry.label, def.name, '按钮名称');
+    const label = entryLabel || (def.name ?? '').trim() || '自定义按钮';
+    const entryIcon = this.parseViewButtonText(entry.icon, def.name, '按钮图标');
+    const icon = entryIcon || (def.icon ?? '').trim();
+    let position: ViewButtonPosition;
+    if (entry.position === undefined || entry.position === null || entry.position === '') {
+      position = viewButtonPositionOf(def.position, 'toolbar');
+    } else if (
+      typeof entry.position === 'string' &&
+      (VIEW_BUTTON_POSITIONS as readonly string[]).includes(entry.position)
+    ) {
+      position = entry.position as ViewButtonPosition;
+    } else {
+      throw new ApiError(400, `视图按钮配置「${def.name}」的位置不支持`);
+    }
+    let visible = true;
+    if (entry.visible !== undefined && entry.visible !== null) {
+      if (typeof entry.visible !== 'boolean') {
+        throw new ApiError(400, `视图按钮配置「${def.name}」的显隐必须为布尔值`);
+      }
+      visible = entry.visible;
+    }
+    let sort: number;
+    if (entry.sort === undefined || entry.sort === null) {
+      sort = (index + 1) * 10;
+    } else if (typeof entry.sort === 'number' && Number.isInteger(entry.sort)) {
+      sort = entry.sort;
+    } else {
+      throw new ApiError(400, `视图按钮配置「${def.name}」的排序必须为整数`);
+    }
+    let events: Record<string, string>;
+    if (entry.events !== undefined && entry.events !== null) {
+      events = parseButtonEvents(entry.events, `视图按钮配置「${label}」`);
+    } else {
+      events = def.script && def.script.trim() !== '' ? { click: wrapLegacyScriptAsClickEvent(def.script) } : {};
+    }
+    seenKeys.add(key);
+    return { action: null, buttonId: 0, key, label, icon, position, visible, sort, templateUrl: '', events };
   }
 
   private parseViewButtonText(value: unknown, buttonName: string, fieldLabel: string): string {
