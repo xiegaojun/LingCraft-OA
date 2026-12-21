@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp } from '../helpers/database.ts';
-import { insertLegacyButton } from '../helpers/legacy_buttons.ts';
+import { fetchButtonDefinitions, insertLegacyButton } from '../helpers/legacy_buttons.ts';
 
 interface ButtonItemBody {
   id: number;
@@ -40,7 +40,7 @@ const BUILTIN_BUTTON_NAMES = [
   '批量删除',
 ];
 
-describe('旧按钮目录只读兼容：内置标准按钮种子与只读查询（Seam A）', () => {
+describe('按钮定义只读目录：内置标准按钮种子与只读目录接口（Seam A）', () => {
   let app: MockApplication;
   let adminToken: string;
 
@@ -58,17 +58,15 @@ describe('旧按钮目录只读兼容：内置标准按钮种子与只读查询�
   }
 
   async function listAllButtons(): Promise<ButtonItemBody[]> {
-    const res = await withAuth(app.httpRequest().get('/api/buttons?pageSize=100'));
-    expect(res.status).toBe(200);
-    return (res.body.data as { list: ButtonItemBody[] }).list;
+    return fetchButtonDefinitions<ButtonItemBody>(app, adminToken);
   }
 
-  test('空库启动种子 16 个内置标准按钮：默认图标/所属/位置/是否显示/类型/排序完整；内置应用专属按钮定义不出现在旧目录', async () => {
+  test('空库启动种子 16 个内置标准按钮：默认图标/所属/位置/是否显示/类型/排序完整；内置应用专属按钮定义不出现在目录', async () => {
     const buttons = await listAllButtons();
     expect(buttons).toHaveLength(16);
     expect(buttons.map((button) => button.name)).toEqual(BUILTIN_BUTTON_NAMES);
     expect(new Set(buttons.map((button) => button.code)).size).toBe(16);
-    // 内置应用固定按钮独有定义（app:<动作键>）不在旧按钮目录对外返回
+    // 内置应用固定按钮独有定义（app:<动作键>）不出现在按钮定义目录
     expect(buttons.some((button) => button.code.startsWith('app:'))).toBe(false);
 
     const byName = new Map(buttons.map((button) => [button.name, button]));
@@ -153,31 +151,21 @@ describe('旧按钮目录只读兼容：内置标准按钮种子与只读查询�
     }
   });
 
-  test('内置按钮可按名称/权限码搜索；旧按钮目录列表与目录接口仅需登录只读可用', async () => {
-    const byName = await withAuth(
-      app.httpRequest().get(`/api/buttons?pageSize=100&keyword=${encodeURIComponent('导入')}`),
-    );
-    expect(byName.status).toBe(200);
-    expect((byName.body.data as { list: ButtonItemBody[] }).list.map((button) => button.name)).toEqual([
-      '导入',
-      '导入模板',
-    ]);
-
-    const byCode = await withAuth(app.httpRequest().get('/api/buttons?pageSize=100&keyword=ACTION%3AAPPROVE'));
-    expect(byCode.status).toBe(200);
-    expect((byCode.body.data as { list: ButtonItemBody[] }).list.map((button) => button.code)).toEqual([
-      'action:approve',
-    ]);
-
-    // 旧目录只读兼容：仅需登录即可读取目录与列表（不再要求已移除的按钮管理菜单权限）
+  test('按钮定义目录仅需登录只读可用：包含内置标准按钮（含导入/导入模板与 action:approve）；旧目录列表接口已移除', async () => {
     const catalog = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
     expect(catalog.status).toBe(200);
-    const catalogCodes = (catalog.body.data as { buttons: ButtonItemBody[] }).buttons.map((button) => button.code);
+    const catalogButtons = (catalog.body.data as { buttons: ButtonItemBody[] }).buttons;
+    const catalogCodes = catalogButtons.map((button) => button.code);
     expect(catalogCodes).toEqual(expect.arrayContaining(['action:add', 'action:submit', 'action:importTemplate']));
     expect(catalogCodes.some((code) => code.startsWith('app:'))).toBe(false);
+    expect(catalogButtons.find((button) => button.code === 'action:approve')).toMatchObject({ name: '同意' });
+
+    // 旧按钮目录列表接口（GET /api/buttons）已随旧按钮管理清理移除（路由不存在 404）
+    const removedList = await withAuth(app.httpRequest().get('/api/buttons?pageSize=100'));
+    expect(removedList.status).toBe(404);
   });
 
-  test('旧按钮目录数据只读兼容：历史自定义按钮仍可读取并参与按钮目录，但不再提供新增/编辑/删除/候选项管理接口', async () => {
+  test('旧自定义按钮数据仍可按只读兼容读取参与目录，但按钮管理写接口已移除', async () => {
     const legacyId = await insertLegacyButton({
       name: '打印',
       code: 'order:print',
@@ -222,7 +210,7 @@ describe('旧按钮目录只读兼容：内置标准按钮种子与只读查询�
     const optionsRes = await withAuth(app.httpRequest().get('/api/buttons/options'));
     expect(optionsRes.status).toBe(404);
 
-    // 旧数据未被删除，仍可读取
+    // 本次启动前已存在的旧数据未被启动清理删除（插入于启动后，仍可读取）
     const after = await listAllButtons();
     expect(after.some((button) => button.id === legacyId && button.name === '打印')).toBe(true);
   });

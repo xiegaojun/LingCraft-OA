@@ -60,9 +60,9 @@ describe('表单按钮配置（Seam A）', () => {
   beforeAll(async () => {
     app = await createTestApp();
     adminToken = (await loginAsAdmin(app)).token;
-    const res = await withAuth(app.httpRequest().get('/api/buttons?pageSize=100'));
+    const res = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
     expect(res.status).toBe(200);
-    catalog = (res.body.data as { list: ButtonItemBody[] }).list;
+    catalog = (res.body.data as { buttons: ButtonItemBody[] }).buttons;
   });
 
   afterAll(async () => {

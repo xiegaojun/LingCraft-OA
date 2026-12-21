@@ -55,12 +55,9 @@ describe('启动引导：旧库 sys_role_button 补列与角色按钮授权映�
       expect(viewMenuRes.status).toBe(200);
       ids.viewMenuId = viewMenuRes.body.data.id as number;
 
-      const legacyButtonsRes = await firstApp
-        .httpRequest()
-        .get(`/api/buttons?menuId=${ids.viewMenuId}&pageSize=100`)
-        .set(auth);
+      const legacyButtonsRes = await firstApp.httpRequest().get('/api/buttons/catalog').set(auth);
       expect(legacyButtonsRes.status).toBe(200);
-      const legacyButtons = (legacyButtonsRes.body.data as { list: Array<{ id: number; code: string }> }).list;
+      const legacyButtons = (legacyButtonsRes.body.data as { buttons: Array<{ id: number; code: string }> }).buttons;
       ids.legacyAddId = legacyButtons.find((button) => button.code === `menu:${ids.viewMenuId}:add`)!.id;
 
       ids.legacyCustomId = await insertLegacyButton({

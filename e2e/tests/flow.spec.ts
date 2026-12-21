@@ -2,6 +2,7 @@ import { expect, test, type APIRequestContext, type Locator, type Page } from '@
 import {
   adminSession,
   apiGet,
+  buttonDefinitionByCode,
   apiGetList,
   apiPost,
   apiPut,
@@ -128,8 +129,11 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
       contentType: 'form',
       target: form.id,
     })) as { id: number; name: string };
-    const buttons = await apiGetList<{ id: number; code: string }>(request, token, `/api/buttons?menuId=${menu.id}`);
-    const submitButton = buttons.find((button) => button.code === `menu:${menu.id}:submit`)!;
+    const submitButton = await buttonDefinitionByCode<{ id: number; code: string }>(
+      request,
+      token,
+      `menu:${menu.id}:submit`,
+    );
     const flowCenterMenuId = await menuIdByCode(request, token, 'flow-center');
 
     const approver = (await apiPost(request, token, '/api/users', {

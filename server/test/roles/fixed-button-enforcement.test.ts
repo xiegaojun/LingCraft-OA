@@ -638,9 +638,9 @@ describe('内置应用固定按钮后端校验：按钮码 403、admin 绕过、
     const workbenchMe = await withAuth(app.httpRequest().get('/api/auth/me'), workbench.token);
     expect((workbenchMe.body.data as { buttonCodes: string[] }).buttonCodes).toEqual([]);
 
-    // v3 移除按钮管理应用：不再存在 button-manage 菜单；旧按钮目录只读列表归入应用管理读权限，写接口已移除
+    // v3 移除按钮管理应用：不再存在 button-manage 菜单；旧目录列表/写接口均已移除，按钮定义只读目录仍仅需登录可读
     expect(menuIdByCode['button-manage']).toBeUndefined();
-    expect((await withAuth(app.httpRequest().get('/api/buttons?pageSize=100'), settingsUser.token)).status).toBe(403);
+    expect((await withAuth(app.httpRequest().get('/api/buttons?pageSize=100'), settingsUser.token)).status).toBe(404);
     expect((await withAuth(app.httpRequest().get('/api/buttons/catalog'), settingsUser.token)).status).toBe(200);
     const created = await withAuth(app.httpRequest().post('/api/buttons'), settingsUser.token).send({
       type: 'custom',

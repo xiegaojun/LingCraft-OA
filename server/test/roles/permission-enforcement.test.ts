@@ -207,7 +207,6 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
       { method: 'put', url: '/api/menus/1', body: { name: 'x' } },
       { method: 'delete', url: '/api/menus/1' },
       { method: 'post', url: '/api/menus/batch-delete', body: { ids: [1] } },
-      { method: 'get', url: '/api/buttons' },
       { method: 'get', url: '/api/forms' },
       { method: 'get', url: `/api/forms/${formId}` },
       { method: 'post', url: '/api/forms', body: FORM_PAYLOAD },
@@ -323,7 +322,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     expect(resetPwd.status).toBe(200);
     const removeUser = await withAuth(app.httpRequest().delete(`/api/users/${createdUserId}`), userAdmin.token);
     expect(removeUser.status).toBe(200);
-    for (const url of ['/api/depts/tree', '/api/roles', '/api/menus', '/api/buttons', '/api/forms']) {
+    for (const url of ['/api/depts/tree', '/api/roles', '/api/menus', '/api/forms']) {
       const denied = await withAuth(app.httpRequest().get(url), userAdmin.token);
       expect(denied.status, url).toBe(403);
     }
@@ -364,7 +363,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     expect(updateRole.status).toBe(200);
     const removeRole = await withAuth(app.httpRequest().delete(`/api/roles/${roleId}`), roleAdmin.token);
     expect(removeRole.status).toBe(200);
-    for (const url of ['/api/users', '/api/depts/tree', '/api/menus', '/api/buttons', '/api/forms']) {
+    for (const url of ['/api/users', '/api/depts/tree', '/api/menus', '/api/forms']) {
       const denied = await withAuth(app.httpRequest().get(url), roleAdmin.token);
       expect(denied.status, url).toBe(403);
     }
@@ -388,9 +387,9 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     expect(updateMenu.status).toBe(200);
     const removeMenu = await withAuth(app.httpRequest().delete(`/api/menus/${menuId}`), appAdmin.token);
     expect(removeMenu.status).toBe(200);
-    // 应用管理读权限可只读查询旧按钮目录列表（v3 移除按钮管理应用后归入应用管理）
-    const legacyButtons = await withAuth(app.httpRequest().get('/api/buttons'), appAdmin.token);
-    expect(legacyButtons.status).toBe(200);
+    // 旧按钮目录列表接口已随 v3 按钮管理清理移除（路由不存在 404）
+    const removedLegacyButtons = await withAuth(app.httpRequest().get('/api/buttons'), appAdmin.token);
+    expect(removedLegacyButtons.status).toBe(404);
     for (const url of ['/api/users', '/api/roles', '/api/forms']) {
       const denied = await withAuth(app.httpRequest().get(url), appAdmin.token);
       expect(denied.status, url).toBe(403);
@@ -413,7 +412,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     expect(updateForm.status).toBe(200);
     const removeForm = await withAuth(app.httpRequest().delete(`/api/forms/${createdFormId}`), formAdmin.token);
     expect(removeForm.status).toBe(200);
-    for (const url of ['/api/users', '/api/roles', '/api/menus', '/api/buttons', '/api/depts/tree']) {
+    for (const url of ['/api/users', '/api/roles', '/api/menus', '/api/depts/tree']) {
       const denied = await withAuth(app.httpRequest().get(url), formAdmin.token);
       expect(denied.status, url).toBe(403);
     }
@@ -495,19 +494,12 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     const orgAdmin = await userWithMenu('org-admin', 'org-manage');
     const appAdmin = await userWithMenu('app-admin', 'app-manage');
 
-    // 角色管理授权候选项：全部菜单 + 旧按钮目录（16 个标准按钮定义 + 1 个自定义按钮；内置应用固定按钮在授权树中）
+    // 角色管理授权候选项：授权树（菜单 → 按钮配置）+ v1 兼容全量菜单（v1 兼容 buttons 字段已随旧按钮目录清理移除）
     const grantOptions = await withAuth(app.httpRequest().get('/api/roles/grant-options'), roleAdmin.token);
     expect(grantOptions.status).toBe(200);
     expect(grantOptions.body.data.menus.map((menu: MenuItemBody) => menu.name)).toContain('订单管理');
     expect(grantOptions.body.data.menus).toHaveLength(14);
-    expect(grantOptions.body.data.buttons).toHaveLength(17);
-    expect(grantOptions.body.data.buttons).toContainEqual(
-      expect.objectContaining({
-        menuId: orderMenu.id,
-        name: '导出',
-        code: 'order:export',
-      }),
-    );
+    expect(grantOptions.body.data.buttons).toBeUndefined();
 
     // 用户管理候选项：部门树 + 角色列表
     const userOptions = await withAuth(app.httpRequest().get('/api/users/options'), userAdmin.token);
@@ -548,7 +540,6 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
       '/api/roles/grant-options',
       '/api/menus',
       '/api/menus/options',
-      '/api/buttons',
       '/api/forms',
       `/api/forms/${formId}`,
     ];

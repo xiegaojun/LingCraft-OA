@@ -14,7 +14,7 @@ import {
   updateRecord,
 } from '@/api/forms';
 import { fetchBoundFlows, submitApproval } from '@/api/flows';
-import { fetchButtonCatalog } from '@/api/buttons';
+import { fetchButtonDefinitions } from '@/api/buttons';
 import { ApiError } from '@/api/http';
 import MenuIcon from '@/components/MenuIcon.vue';
 import { useAuthStore } from '@/stores/auth';
@@ -769,7 +769,7 @@ async function load(): Promise<void> {
     activeFlowStatus.value = 'none';
     activeFlowInstanceId.value = null;
     try {
-      const buttons = await fetchButtonCatalog();
+      const buttons = await fetchButtonDefinitions();
       buttonCatalog.value = Object.fromEntries(buttons.map((button) => [button.id, button]));
     } catch {
       buttonCatalog.value = {};

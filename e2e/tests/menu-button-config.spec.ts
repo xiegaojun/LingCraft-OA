@@ -63,6 +63,7 @@ test.describe('菜单按钮配置移除与固定按钮语义（Seam B）', () =>
     for (const [method, url, data] of [
       ['get', '/api/menus/button-catalog', undefined],
       ['get', `/api/menus/${appManageId}/button-configs`, undefined],
+      ['get', '/api/buttons', undefined],
       ['post', '/api/buttons', { name: '新按钮', code: 'order:new', type: 'custom' }],
       ['get', '/api/buttons/options', undefined],
     ] as const) {

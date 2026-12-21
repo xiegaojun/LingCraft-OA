@@ -103,10 +103,10 @@ describe('菜单内容类型「表单」：目标表单校验与默认按钮生�
   }
 
   async function listButtons(menuId?: number): Promise<ButtonItemBody[]> {
-    const url = menuId === undefined ? '/api/buttons?pageSize=100' : `/api/buttons?menuId=${menuId}&pageSize=100`;
-    const res = await withAuth(app.httpRequest().get(url));
+    const res = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
     expect(res.status).toBe(200);
-    return (res.body.data as { list: ButtonItemBody[] }).list;
+    const all = (res.body.data as { buttons: ButtonItemBody[] }).buttons;
+    return menuId === undefined ? all : all.filter((button) => button.menuId === menuId);
   }
 
   async function listMyMenus(): Promise<MenuItemBody[]> {

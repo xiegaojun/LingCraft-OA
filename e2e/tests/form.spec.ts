@@ -325,11 +325,10 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     }>(request, token, '/api/menus');
     const formMenu = menus.find((menu) => menu.name === '报销申请');
     expect(formMenu).toMatchObject({ contentType: 'form', target: String(savedForm!.id) });
-    const buttons = await apiGetList<{
-      name: string;
-      code: string;
-      isDefault: boolean;
-    }>(request, token, `/api/buttons?menuId=${formMenu!.id}`);
+    const catalog = (await apiGet(request, token, '/api/buttons/catalog')) as {
+      buttons: Array<{ menuId: number | null; name: string; code: string; isDefault: boolean }>;
+    };
+    const buttons = catalog.buttons.filter((button) => button.menuId === Number(formMenu!.id));
     expect(buttons).toHaveLength(1);
     expect(buttons[0]).toMatchObject({ name: '提交审批', code: `menu:${formMenu!.id}:submit`, isDefault: true });
     await menuWin.getByTestId('window-close').click();

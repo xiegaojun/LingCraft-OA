@@ -81,9 +81,9 @@ describe('表单按钮布局节点与组件事件脚本（Seam A）', () => {
   beforeAll(async () => {
     app = await createTestApp();
     adminToken = (await loginAsAdmin(app)).token;
-    const res = await withAuth(app.httpRequest().get('/api/buttons?pageSize=100'));
+    const res = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
     expect(res.status).toBe(200);
-    const list = (res.body.data as { list: ButtonItemBody[] }).list;
+    const list = (res.body.data as { buttons: ButtonItemBody[] }).buttons;
     builtinSaveId = list.find((button) => button.code === 'action:save')!.id;
   });
 

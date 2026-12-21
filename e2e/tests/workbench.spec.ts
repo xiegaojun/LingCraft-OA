@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type Locator, type Page } from '@
 import {
   adminSession,
   apiGet,
-  apiGetList,
+  buttonDefinitionByCode,
   apiPost,
   apiPut,
   cleanupTestData,
@@ -184,12 +184,11 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
       contentType: 'form',
       target: fixture.formId,
     })) as { id: number };
-    const formButtons = await apiGetList<{ id: number; code: string }>(
+    const submitButton = await buttonDefinitionByCode<{ id: number; code: string }>(
       request,
       token,
-      `/api/buttons?menuId=${formMenu.id}`,
+      `menu:${formMenu.id}:submit`,
     );
-    const submitButton = formButtons.find((button) => button.code === `menu:${formMenu.id}:submit`)!;
     const applicant = await createUserWithPermissions(request, token, {
       username: 'wb_applicant',
       name: '草稿申请人',
@@ -310,10 +309,11 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
       contentType: 'form',
       target: fixture.formId,
     })) as { id: number };
-    const menuButtons = (await apiGet(request, token, `/api/buttons?menuId=${formMenu.id}&pageSize=100`)) as {
-      list: Array<{ id: number; code: string }>;
-    };
-    const submitButton = menuButtons.list.find((button) => button.code === `menu:${formMenu.id}:submit`)!;
+    const submitButton = await buttonDefinitionByCode<{ id: number; code: string }>(
+      request,
+      token,
+      `menu:${formMenu.id}:submit`,
+    );
     expect(submitButton).toBeTruthy();
     const applicant = await createUserWithPermissions(request, token, {
       username: 'wb_view_applicant',
@@ -469,23 +469,20 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
       contentType: 'form',
       target: purchase.formId,
     })) as { id: number };
-    const leaveButtons = await apiGetList<{ id: number; code: string }>(
+    const leaveSubmitButton = await buttonDefinitionByCode<{ id: number; code: string }>(
       request,
       token,
-      `/api/buttons?menuId=${leaveMenu.id}`,
+      `menu:${leaveMenu.id}:submit`,
     );
-    const purchaseButtons = await apiGetList<{ id: number; code: string }>(
+    const purchaseSubmitButton = await buttonDefinitionByCode<{ id: number; code: string }>(
       request,
       token,
-      `/api/buttons?menuId=${purchaseMenu.id}`,
+      `menu:${purchaseMenu.id}:submit`,
     );
     const actorRole = (await apiPost(request, token, '/api/roles', {
       name: 'wb-actor-role',
       menuIds: [flowCenterMenuId, leaveMenu.id, purchaseMenu.id],
-      buttonIds: [
-        leaveButtons.find((button) => button.code === `menu:${leaveMenu.id}:submit`)!.id,
-        purchaseButtons.find((button) => button.code === `menu:${purchaseMenu.id}:submit`)!.id,
-      ],
+      buttonIds: [leaveSubmitButton.id, purchaseSubmitButton.id],
     })) as { id: number };
     await apiPut(request, token, `/api/users/${actor.id}`, { roleIds: [actorRole.id] });
     const actorToken = await loginToken(request, 'wb_actor', 'wb_actor-pass');
@@ -607,23 +604,20 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
       contentType: 'form',
       target: purchase.formId,
     })) as { id: number };
-    const leaveButtons = await apiGetList<{ id: number; code: string }>(
+    const leaveSubmitButton = await buttonDefinitionByCode<{ id: number; code: string }>(
       request,
       token,
-      `/api/buttons?menuId=${leaveMenu.id}`,
+      `menu:${leaveMenu.id}:submit`,
     );
-    const purchaseButtons = await apiGetList<{ id: number; code: string }>(
+    const purchaseSubmitButton = await buttonDefinitionByCode<{ id: number; code: string }>(
       request,
       token,
-      `/api/buttons?menuId=${purchaseMenu.id}`,
+      `menu:${purchaseMenu.id}:submit`,
     );
     const actorRole = (await apiPost(request, token, '/api/roles', {
       name: 'wb-btn-actor-role',
       menuIds: [flowCenterMenuId, leaveMenu.id, purchaseMenu.id],
-      buttonIds: [
-        leaveButtons.find((button) => button.code === `menu:${leaveMenu.id}:submit`)!.id,
-        purchaseButtons.find((button) => button.code === `menu:${purchaseMenu.id}:submit`)!.id,
-      ],
+      buttonIds: [leaveSubmitButton.id, purchaseSubmitButton.id],
     })) as { id: number };
     await apiPut(request, token, `/api/users/${actor.id}`, { roleIds: [actorRole.id] });
     const actorToken = await loginToken(request, 'wb_btn_actor', 'wb_btn_actor-pass');
@@ -736,15 +730,15 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
       contentType: 'form',
       target: form.id,
     })) as { id: number };
-    const formButtons = await apiGetList<{ id: number; code: string }>(
+    const formSubmitButton = await buttonDefinitionByCode<{ id: number; code: string }>(
       request,
       token,
-      `/api/buttons?menuId=${formMenu.id}`,
+      `menu:${formMenu.id}:submit`,
     );
     const actorRole = (await apiPost(request, token, '/api/roles', {
       name: 'wb-pager-role',
       menuIds: [flowCenterMenuId, formMenu.id],
-      buttonIds: [formButtons.find((button) => button.code === `menu:${formMenu.id}:submit`)!.id],
+      buttonIds: [formSubmitButton.id],
     })) as { id: number };
     await apiPut(request, token, `/api/users/${actor.id}`, { roleIds: [actorRole.id] });
     const actorToken = await loginToken(request, 'wb_pager', 'wb_pager-pass');

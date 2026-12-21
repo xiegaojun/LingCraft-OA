@@ -1111,9 +1111,9 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
     }
 
     async function catalogButtons(): Promise<Map<string, ButtonDefBody>> {
-      const res = await withAuth(app.httpRequest().get('/api/buttons?pageSize=100'));
+      const res = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
       expect(res.status).toBe(200);
-      const list = (res.body.data as { list: ButtonDefBody[] }).list;
+      const list = (res.body.data as { buttons: ButtonDefBody[] }).buttons;
       return new Map(list.map((button) => [button.code, button]));
     }
 

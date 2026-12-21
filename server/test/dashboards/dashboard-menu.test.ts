@@ -146,9 +146,10 @@ describe('菜单内容类型「看板」：目标校验、选项与看板运行�
   }
 
   async function listButtons(menuId: number): Promise<ButtonItemBody[]> {
-    const res = await withAuth(app.httpRequest().get(`/api/buttons?menuId=${menuId}&pageSize=100`));
+    const res = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
     expect(res.status).toBe(200);
-    return (res.body.data as { list: ButtonItemBody[] }).list;
+    const all = (res.body.data as { buttons: ButtonItemBody[] }).buttons;
+    return all.filter((button) => button.menuId === menuId);
   }
 
   async function createRole(name: string, payload: Record<string, unknown> = {}): Promise<RoleItemBody> {

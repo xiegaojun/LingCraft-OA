@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { fetchButtonCatalog } from '@/api/buttons';
+import { fetchButtonDefinitions } from '@/api/buttons';
 import { ApiError } from '@/api/http';
 import { createView, fetchViewButtonOptions, fetchViewOptions, updateView } from '@/api/views';
 import { BUTTON_EVENT_CONFIGS, EventConfigDialog, type EventConfigDefinition } from '@/components/event-config';
@@ -427,7 +427,7 @@ async function load(): Promise<void> {
   try {
     const [options, catalog, standardButtons] = await Promise.all([
       fetchViewOptions(),
-      fetchButtonCatalog(),
+      fetchButtonDefinitions(),
       fetchViewButtonOptions(),
     ]);
     formOptions.value = options;

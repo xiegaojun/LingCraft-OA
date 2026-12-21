@@ -628,9 +628,9 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
   }
 
   async function defaultButton(menuId: number, suffix: 'submit' | 'add' | 'edit' | 'delete'): Promise<ButtonItemBody> {
-    const res = await get(`/api/buttons?menuId=${menuId}&pageSize=100`);
+    const res = await get('/api/buttons/catalog');
     expect(res.status).toBe(200);
-    const buttons = (res.body.data as { list: ButtonItemBody[] }).list;
+    const buttons = (res.body.data as { buttons: ButtonItemBody[] }).buttons;
     const button = buttons.find((item) => item.code === `menu:${menuId}:${suffix}`);
     if (!button) throw new Error(`default button not found: menu:${menuId}:${suffix}`);
     return button;

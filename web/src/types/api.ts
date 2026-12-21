@@ -208,13 +208,11 @@ export interface RoleGrantMenuNode {
   children: RoleGrantButtonNode[];
 }
 
-/** 角色授权候选项：权限树（菜单 → 按钮配置）与 v1 兼容的全量菜单/按钮 */
+/** 角色授权候选项：权限树（菜单 → 按钮配置）与 v1 兼容的全量菜单 */
 export interface RoleGrantOptions {
   tree: RoleGrantMenuNode[];
   /** v1 兼容字段（页面使用 tree） */
   menus: MenuItem[];
-  /** v1 兼容字段（页面使用 tree） */
-  buttons: ButtonItem[];
 }
 
 /** 用户管理候选项：部门树与角色列表 */

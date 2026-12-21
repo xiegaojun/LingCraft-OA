@@ -98,9 +98,9 @@ describe('菜单按钮配置移除：菜单保存不生成/清空按钮配置、
   }
 
   async function listAllButtons(): Promise<ButtonItemBody[]> {
-    const res = await withAuth(app.httpRequest().get('/api/buttons?pageSize=100'));
+    const res = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
     expect(res.status).toBe(200);
-    return (res.body.data as { list: ButtonItemBody[] }).list;
+    return (res.body.data as { buttons: ButtonItemBody[] }).buttons;
   }
 
   async function menuConfigRows(menuId: number): Promise<Array<{ id: number; buttonCode: string }>> {
@@ -176,21 +176,15 @@ describe('菜单按钮配置移除：菜单保存不生成/清空按钮配置、
     expect(await menuConfigRows((withLegacyPayload.body.data as MenuItemBody).id)).toEqual([]);
 
     // v1 兼容：表单/视图菜单仍保留默认按钮（menu:<menuId>:<action>），权限码与既有角色授权规则不变
-    const formMenuButtonRes = await withAuth(
-      app.httpRequest().get(`/api/buttons?menuId=${(formRes.body.data as MenuItemBody).id}&pageSize=100`),
-    );
-    expect(formMenuButtonRes.status).toBe(200);
-    expect((formMenuButtonRes.body.data as { list: ButtonItemBody[] }).list.map((button) => button.code)).toEqual([
-      `menu:${(formRes.body.data as MenuItemBody).id}:submit`,
-    ]);
-    const viewMenuButtonRes = await withAuth(
-      app.httpRequest().get(`/api/buttons?menuId=${(viewRes.body.data as MenuItemBody).id}&pageSize=100`),
-    );
-    expect(viewMenuButtonRes.status).toBe(200);
-    expect((viewMenuButtonRes.body.data as { list: ButtonItemBody[] }).list.map((button) => button.code)).toEqual([
-      `menu:${(viewRes.body.data as MenuItemBody).id}:add`,
-      `menu:${(viewRes.body.data as MenuItemBody).id}:edit`,
-      `menu:${(viewRes.body.data as MenuItemBody).id}:delete`,
+    const formMenuId = (formRes.body.data as MenuItemBody).id;
+    const formMenuButtons = (await listAllButtons()).filter((button) => button.menuId === formMenuId);
+    expect(formMenuButtons.map((button) => button.code)).toEqual([`menu:${formMenuId}:submit`]);
+    const viewMenuId = (viewRes.body.data as MenuItemBody).id;
+    const viewMenuButtons = (await listAllButtons()).filter((button) => button.menuId === viewMenuId);
+    expect(viewMenuButtons.map((button) => button.code)).toEqual([
+      `menu:${viewMenuId}:add`,
+      `menu:${viewMenuId}:edit`,
+      `menu:${viewMenuId}:delete`,
     ]);
   });
 

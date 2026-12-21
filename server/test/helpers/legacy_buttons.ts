@@ -1,4 +1,21 @@
+import type { MockApplication } from '@eggjs/mock';
 import { executeSql, queryRows } from './database.ts';
+
+/**
+ * 读取按钮定义只读目录（`GET /api/buttons/catalog`，仅需登录）：
+ * 替代已移除的旧按钮目录列表接口 `GET /api/buttons`，返回标准按钮定义、旧 v1 默认按钮与未清理的旧自定义按钮定义
+ * （不含内置应用专属定义 `app:*` 与内联自定义按钮内部定义行 `custom:view|form:*`）。
+ */
+export async function fetchButtonDefinitions<T = Record<string, unknown>>(
+  app: MockApplication,
+  token: string,
+): Promise<T[]> {
+  const res = await app.httpRequest().get('/api/buttons/catalog').set('Authorization', `Bearer ${token}`);
+  if (res.status !== 200) {
+    throw new Error(`GET /api/buttons/catalog failed: ${res.status}`);
+  }
+  return (res.body.data as { buttons: T[] }).buttons;
+}
 
 /** 旧按钮目录（sys_button）夹具入参（v3 起不再有全局按钮目录管理接口，旧数据只读兼容） */
 export interface LegacyButtonInput {

@@ -109,9 +109,9 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
   beforeAll(async () => {
     app = await createTestApp();
     adminToken = (await loginAsAdmin(app)).token;
-    const res = await withAuth(app.httpRequest().get('/api/buttons?pageSize=100'));
+    const res = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
     expect(res.status).toBe(200);
-    const list = (res.body.data as { list: ButtonItemBody[] }).list;
+    const list = (res.body.data as { buttons: ButtonItemBody[] }).buttons;
     builtinsByCode = new Map(list.filter((button) => button.code.startsWith('action:')).map((b) => [b.code, b]));
   });
 
@@ -470,10 +470,10 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
 
     const res = await withAuth(app.httpRequest().get('/api/roles/grant-options'));
     expect(res.status).toBe(200);
-    const data = res.body.data as { tree: GrantMenuNode[]; menus: unknown[]; buttons: unknown[] };
-    // v1 兼容字段仍保留
+    const data = res.body.data as { tree: GrantMenuNode[]; menus: unknown[]; buttons?: unknown };
+    // v1 兼容字段仍保留菜单列表；旧按钮目录字段已随 #66 清理移除
     expect(Array.isArray(data.menus)).toBe(true);
-    expect(Array.isArray(data.buttons)).toBe(true);
+    expect(data.buttons).toBeUndefined();
 
     const nodeA = data.tree.find((node) => node.id === menuA.id)!;
     expect(nodeA).toMatchObject({
@@ -682,9 +682,9 @@ describe('两层按钮模型：角色按钮配置授权、有效权限码与 v1 
       contentType: 'view',
       target: view.id,
     });
-    // v1 默认按钮（menu:<menuId>:add/edit/delete）仍保留在 /api/buttons?menuId=
-    const legacyRes = await withAuth(app.httpRequest().get(`/api/buttons?menuId=${viewMenu.id}&pageSize=100`));
-    const legacyButtons = (legacyRes.body.data as { list: ButtonItemBody[] }).list;
+    // v1 默认按钮（menu:<menuId>:add/edit/delete）仍保留在按钮定义目录中
+    const legacyRes = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
+    const legacyButtons = (legacyRes.body.data as { buttons: ButtonItemBody[] }).buttons;
     const legacyAdd = legacyButtons.find((button) => button.code === `menu:${viewMenu.id}:add`)!;
     expect(legacyAdd).toBeTruthy();
 
