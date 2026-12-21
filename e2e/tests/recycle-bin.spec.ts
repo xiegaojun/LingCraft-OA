@@ -221,10 +221,16 @@ test.describe('回收站（Seam B 冒烟）', () => {
     await expect(panel.getByText('他人删除的记录')).toHaveCount(0);
 
     // 第 2 页：剩 1 条最早删除的记录
-    await pagination.locator('.el-pager li').filter({ hasText: /^\s*2\s*$/ }).click();
+    await pagination
+      .locator('.el-pager li')
+      .filter({ hasText: /^\s*2\s*$/ })
+      .click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first().getByTestId('recycle-record-title')).toHaveText('回收记录-1');
-    await pagination.locator('.el-pager li').filter({ hasText: /^\s*1\s*$/ }).click();
+    await pagination
+      .locator('.el-pager li')
+      .filter({ hasText: /^\s*1\s*$/ })
+      .click();
     await expect(rows).toHaveCount(10);
 
     // 单条恢复：取消软删回到原表单可读
