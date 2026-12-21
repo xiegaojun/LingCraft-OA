@@ -681,6 +681,45 @@ describe('文件管理：权限、文件夹树/CRUD/只读归档、文件列表/
     expect(denied.body).toMatchObject({ code: 403, data: null });
   });
 
+  test('文件列表与全局搜索支持排序（名称升序 / 修改日期降序 / 大小降序），非法排序方式 400', async () => {
+    const folder = (await createFolder('排序目录')).body.data as FolderItemBody;
+    const fields = { source: 'file', folderId: String(folder.id) };
+    // 上传顺序：b(10B) → c(30B) → a(20B)；id 递增决定默认（修改日期降序）顺序
+    await uploadOne(adminToken, fields, 'b.txt', '0123456789', 'text/plain');
+    await uploadOne(adminToken, fields, 'c.txt', '012345678901234567890123456789', 'text/plain');
+    await uploadOne(adminToken, fields, 'a.txt', '01234567890123456789', 'text/plain');
+
+    const namesOf = (body: FileListBody) => body.list.map((file) => file.name);
+
+    // 默认（缺省/空串/date）按修改日期降序：最新上传在前
+    const byDefault = await listFiles({ folderId: folder.id });
+    expect(namesOf(byDefault.body.data)).toEqual(['a.txt', 'c.txt', 'b.txt']);
+    const byDate = await listFiles({ folderId: folder.id, sort: 'date' });
+    expect(namesOf(byDate.body.data)).toEqual(['a.txt', 'c.txt', 'b.txt']);
+    const byEmpty = await listFiles({ folderId: folder.id, sort: '' });
+    expect(namesOf(byEmpty.body.data)).toEqual(['a.txt', 'c.txt', 'b.txt']);
+
+    const byName = await listFiles({ folderId: folder.id, sort: 'name' });
+    expect(namesOf(byName.body.data)).toEqual(['a.txt', 'b.txt', 'c.txt']);
+    const bySize = await listFiles({ folderId: folder.id, sort: 'size' });
+    expect(namesOf(bySize.body.data)).toEqual(['c.txt', 'a.txt', 'b.txt']);
+
+    // 全局搜索同样支持排序参数
+    const searchByName = await withAuth(app.httpRequest().get('/api/files/search?keyword=txt&sort=name'));
+    expect(searchByName.status).toBe(200);
+    expect(namesOf(searchByName.body.data as FileListBody)).toEqual(['a.txt', 'b.txt', 'c.txt']);
+    const searchBySize = await withAuth(app.httpRequest().get('/api/files/search?keyword=txt&sort=size'));
+    expect(namesOf(searchBySize.body.data as FileListBody)).toEqual(['c.txt', 'a.txt', 'b.txt']);
+
+    // 非法排序方式 400
+    const badList = await listFiles({ folderId: folder.id, sort: 'mtime' });
+    expect(badList.status).toBe(400);
+    expect(badList.body.message).toBe('排序方式不正确');
+    const badSearch = await withAuth(app.httpRequest().get('/api/files/search?keyword=txt&sort=mtime'));
+    expect(badSearch.status).toBe(400);
+    expect(badSearch.body.message).toBe('排序方式不正确');
+  });
+
   test('删除非空用户文件夹：递归软删子文件夹与文件（直链失效）；未知文件夹 404', async () => {
     const parent = (await createFolder('待删目录')).body.data as FolderItemBody;
     const child = (await createFolder('子目录', parent.id)).body.data as FolderItemBody;
