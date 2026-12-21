@@ -8,7 +8,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 - Spec：Issue #44（按钮与权限重构、表单/流程/视图/看板设计升级、桌面分组与回收站）；子票 **#45–#66（22 张）**，均为 #44 原生 sub-issue、`ready-for-agent`、原生 blocked-by。
 - 文档/ADR（已推送 `83c7dda`）：`GLOSSARY.md`（v3 术语）、ADR-0006（浅色「暖石纸白」+ primary 主色修复口径）、ADR-0011（按钮与权限模型 v3）、ADR-0012（表单设计器重做）、ADR-0013（流程 DSL v3），并修订 0003/0004/0007/0009/0010 备注。
-- 已完成并关闭（19/22）：
+- 已完成并关闭（20/22）：
 
 | 票 | 内容 | 合并提交 |
 |---|---|---|
@@ -31,10 +31,11 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #62 | 表单组件对齐与审计修复（按 `component-audit.md` §5.5 收口：`lcButton` 与表单级 `buttons` 内联自定义按钮 `props.key` + `on.click`/`events.click`（`$FNX:`，`$inject={api,ctx}`），权限码 `menu:<menuId>:custom:<key>`，内部定义行 `custom:form:<formId>:<key>` 不进旧目录、表单级配置行 `ownerType=form` 进角色树；旧 `sys_button` 自定义引用启动幂等迁移与授权迁移；原生适配修复 upload/fcEditor 清洗薄封装/signaturePad/树×穿梭×级联默认键/dateRange 类型与 format 补全/colorPicker 格式/inputNumber 精度 0-4；业务组件配置面板补齐、嵌套表格表单配置 `LcSubFieldsConfig`、`tableForm` `copyable`、布局模板 `lcCol3/lcCol4/lcTable43`；分组 E2E 适配补齐） | f754ded |
 | #65 | 看板自定义图表数据源与 JSON 变量（custom 图表配置顶层 `formId`+`filters`（15 运算符）+ `custom: { option, variables?, fields?, sort?: {field, order}, limit? }`（limit 1-1000 默认 1000）原始行 `rows/count`；变量 `variables: { 名: "FUNC(...)" }` 白名单函数 `PLUCK/DISTINCT/SUM/AVG/MIN/MAX/COUNT/SORT/LIMIT/GET` + 内置 `$rows/$count`；占位符 `${变量名}` 整值替换真实类型、子串插值，内置及别名 `${rows}/${count}`，保留名 `rows/count`；服务端求值不执行 JS；数据/预览返回 `{ chartId, type:'custom', value:null, rows, count, option }`（count 为筛选匹配总数），无数据源无变量时维持旧形状；偏差：子表单/表格表单字段不可作数据源、排序空值按 MySQL 语义） | 28b2752 |
 | #49 | 用户角色表格选择器与组织架构用户弹窗（共享 `web/src/components/RoleTable.vue`（batch/pick 双模式）、`UserTable.vue`（manage/dept 双模式）、`RoleTablePickerDialog.vue`、`web/src/views/user/UserFormDialog.vue`（`prefillDeptId`）、`web/src/views/org/DeptUsersDialog.vue`；`GET /api/users` 增 `deptId`（含兼任部门，非法 400）与 `parseIdFilter`；`PermissionService.assertUserManageOrOrgUserPermission`：`org-manage`+固定按钮 `user` 可读用户列表/options 并新增用户，其余操作仍按用户管理固定按钮校验；`RoleEditor` `saved` 回传 `RoleItem`；偏差：选角色弹窗读 `/api/roles` 仍需 `role-manage` 权限、被引用角色删除依赖后端拒绝提示） | 46a8e81 |
+| #50 | 个人中心身份证设置（`GET/PUT /api/profile` 增 `idCard: string \| null`，复用 `parseIdCard`（空存 null、x→X、非法 400「身份证号格式不正确」）；个人中心表单复用 `isValidIdCard`；`/api/auth/me` 不变） | 7cf95e5 |
 
-- 验证状态（2026-12-21 #49 合并）：`pnpm typecheck`、`lint`、`build`、`format:check` 通过；Seam A users 32、roles 41、depts 16、buttons 6 通过；Seam B user-role-picker+org-dept-users 4、roles+org-user+role-permission-tree 6、list-enhancements 3 通过。#65 合并时：Seam A dashboards 32/32；Seam B dashboard.spec 5/5。#63 合并时：Seam A flows 11 文件 49 项通过。#61 合并时：Seam A views 60/61（1 为本机 collation 既有失败）、roles 41/41、buttons 6/6；Seam B view-script 2、view-enhancements 3、view-io 4、view 3、role-permission-tree 2、menu-button 共 17 项通过。#53 合并时：Seam A files 17/17；Seam B file.spec 4/4。#51 合并时：Seam A menus 38、users 29、roles 41、depts 16、forms 105、views 57/58、buttons 6、dashboards 25、files 15、flows 63 通过；Seam B list-enhancements/roles/org-user/workbench/form-pickers/view-sources 15 项通过。#45 合并时：Seam A settings 7/7；Seam B desktop/theme/settings/menu-icons 24/24，受影响 dashboard/flow/form-enhancements/view 20/20。
+- 验证状态（2026-12-21 #50 合并）：`pnpm typecheck`、`lint`、`build`、`format:check` 通过；Seam A profile 12/12；Seam B profile.spec 3/3。#49 合并时：Seam A users 32、roles 41、depts 16、buttons 6 通过；Seam B user-role-picker+org-dept-users 4、roles+org-user+role-permission-tree 6、list-enhancements 3 通过。#63 合并时：Seam A flows 11 文件 49 项通过。#61 合并时：Seam A views 60/61（1 为本机 collation 既有失败）、roles 41/41、buttons 6/6；Seam B view-script 2、view-enhancements 3、view-io 4、view 3、role-permission-tree 2、menu-button 共 17 项通过。#53 合并时：Seam A files 17/17；Seam B file.spec 4/4。#51 合并时：Seam A menus 38、users 29、roles 41、depts 16、forms 105、views 57/58、buttons 6、dashboards 25、files 15、flows 63 通过；Seam B list-enhancements/roles/org-user/workbench/form-pickers/view-sources 15 项通过。#45 合并时：Seam A settings 7/7；Seam B desktop/theme/settings/menu-icons 24/24，受影响 dashboard/flow/form-enhancements/view 20/20。
 - 本机已知环境失败（非票回归）：`server/test/views/view-enhancements.test.ts` 派生标题等值筛选用例在 MySQL 8.0.33 报错 1267——连接 collation（`utf8mb4_general_ci`，mysql2 默认）与表 collation（`utf8mb4_unicode_ci`）不一致；MySQL 9 机上通过。后续 #66 全量验证时注意归类。
-- 下一步无阻塞前沿（#49 关闭后）：#50 个人中心身份证、#55 回收站；之后 #66 文档收尾最后做。
+- 下一步无阻塞前沿（#50 关闭后）：#55 回收站；之后 #66 文档收尾最后做。
 - 已知过渡破口 / 遗留（待后续票收口）：
   - 旧按钮目录（`sys_button`）只读兼容保留（#61 视图内联按钮授权复用 `sys_button` 行 `custom:view:<viewId>:<key>`；#62 表单内联按钮复用 `custom:form:<formId>:<key>` 行并已从旧目录过滤）；接口与数据清理由 #66 收尾。
   - 模板三列/四列/4×3 按审计退役；旧设计器配置/事件/JSON 弹窗由后续票按原生能力收口。
