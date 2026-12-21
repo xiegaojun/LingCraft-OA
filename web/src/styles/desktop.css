@@ -455,6 +455,17 @@ html:not(.dark) {
   background: var(--lc-indigo);
 }
 
+/* 图片图标：桌面不叠加磁贴色块底色，图片铺满磁贴尺寸并沿用同一圆角（大 48px/r11、小 34px/r9） */
+.desktop-icon-glyph.is-image {
+  background: transparent;
+}
+
+.desktop-icon-glyph.is-image .lc-menu-icon-image {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
 /* 浅色主题磁贴：暖纸风格深色磁贴 + 反白字（不引入青蓝系；保持 tile-0..5 的顺序语义） */
 html:not(.dark) .desktop-icon-glyph {
   color: #fbf8ef;
@@ -534,48 +545,6 @@ html:not(.dark) .desktop-icon-glyph.tile-5 {
   font-size: 11px;
 }
 
-/* 列表显示方式 */
-.desktop-icons.view-list {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  width: 260px;
-}
-
-.view-list .desktop-icon {
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 12px;
-  width: 260px;
-  padding: 8px 12px;
-}
-
-.view-list .desktop-icon-glyph {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  font-size: 16px;
-}
-
-.view-list .desktop-icon-label {
-  font-size: 13px;
-  text-align: left;
-}
-
-.view-list .desktop-icon-dot {
-  left: auto;
-  right: 10px;
-  bottom: 50%;
-  transform: translateY(50%) scale(0);
-}
-
-.view-list .desktop-icon.has-window .desktop-icon-dot {
-  transform: translateY(50%) scale(1);
-}
-
 /* ---------- 窗口层（实体不透明） ---------- */
 
 .desktop-windows {
@@ -625,6 +594,11 @@ html:not(.dark) .desktop-icon-glyph.tile-5 {
 
 .app-window-titlebar:active {
   cursor: grabbing;
+}
+
+.app-window-titlebar.has-tabs {
+  gap: 6px;
+  padding: 0 8px;
 }
 
 .app-window.is-maximized .app-window-titlebar {
@@ -687,17 +661,18 @@ html:not(.dark) .desktop-icon-glyph.tile-5 {
   color: var(--lc-on-danger);
 }
 
+/* 标签栏并入标题栏同一行（仅出现子标签时显示）：标签区可横向滚动，空余区域随标题栏拖拽窗口 */
 .app-window-tabs {
-  flex: none;
+  flex: 1;
+  min-width: 0;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 2px;
-  height: 32px;
-  padding: 0 8px;
+  height: 100%;
+  padding: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  background: var(--desktop-surface);
-  border-bottom: 1px solid var(--desktop-border);
+  background: transparent;
   scrollbar-width: none;
 }
 
@@ -711,11 +686,10 @@ html:not(.dark) .desktop-icon-glyph.tile-5 {
   gap: 6px;
   flex: none;
   max-width: 200px;
-  height: 27px;
+  height: 28px;
   padding: 0 8px 0 10px;
   border: 1px solid transparent;
-  border-bottom: none;
-  border-radius: 8px 8px 0 0;
+  border-radius: 8px;
   color: var(--lc-text-3);
   font-size: 12px;
   line-height: 1;

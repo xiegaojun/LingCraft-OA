@@ -21,7 +21,7 @@ export const DEFAULT_SETTINGS: Readonly<UserSettings> = {
 
 const THEMES: readonly ThemeMode[] = ['dark', 'light'];
 const SORT_MODES: readonly DesktopSortBy[] = ['default', 'name', 'type'];
-const VIEW_MODES: readonly DesktopViewMode[] = ['large', 'small', 'list'];
+const VIEW_MODES: readonly DesktopViewMode[] = ['large', 'small'];
 
 function defaultSettings(): UserSettings {
   return {

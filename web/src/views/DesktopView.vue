@@ -9,6 +9,8 @@ import DesktopTaskbar from '@/components/desktop/DesktopTaskbar.vue';
 import DesktopContextMenu from '@/components/desktop/DesktopContextMenu.vue';
 import TodoWidget from '@/components/desktop/TodoWidget.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
+import { normalizeMenuIconType } from '@/utils/menu-icons';
+import type { MenuItem } from '@/types/api';
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -78,6 +80,11 @@ function onIconOpen(menuId: number): void {
   desktop.openMenu(menuId);
 }
 
+/** 桌面图标磁贴：图片图标不叠加色块底色（直接显示图片），文字与 Element 图标按序使用 tile-0..5 */
+function glyphTileClass(menu: MenuItem, index: number): string {
+  return normalizeMenuIconType(menu.iconType) === 'image' ? 'is-image' : `tile-${index % 6}`;
+}
+
 async function handleLogout(): Promise<void> {
   await auth.logout();
   await router.replace({ name: 'login' });
@@ -133,7 +140,7 @@ async function handleLogout(): Promise<void> {
           @dblclick="onIconOpen(menu.id)"
           @keydown.enter.prevent="onIconOpen(menu.id)"
         >
-          <span class="desktop-icon-glyph" :class="`tile-${index % 6}`" aria-hidden="true">
+          <span class="desktop-icon-glyph" :class="glyphTileClass(menu, index)" aria-hidden="true">
             <MenuIcon :icon="menu.icon" :icon-type="menu.iconType" />
           </span>
           <span class="desktop-icon-label" data-testid="desktop-icon-label">{{ menu.name }}</span>

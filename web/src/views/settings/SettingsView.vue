@@ -9,7 +9,7 @@ import type { DesktopSortBy, DesktopViewMode, MenuItem, ThemeMode } from '@/type
 /**
  * 设置页面（内置菜单 settings 窗口）：个人偏好保存到服务端用户设置（仅作用于当前用户）。
  * - 主题：深色「玄岩」（默认）/ 浅色，切换立即生效并持久化；
- * - 桌面偏好：图标排序（默认/名称/类型）与显示方式（大图标/小图标/列表），桌面图标实际使用；
+ * - 桌面偏好：图标排序（默认/名称/类型）与显示方式（大图标/小图标），桌面图标实际使用；
  * - 待办浮窗显示开关（供待办浮窗使用）；
  * - 快捷入口：打开个人中心窗口。
  */
@@ -61,7 +61,7 @@ async function changeSortBy(value: unknown): Promise<void> {
 }
 
 async function changeViewMode(value: unknown): Promise<void> {
-  if (value !== 'large' && value !== 'small' && value !== 'list') return;
+  if (value !== 'large' && value !== 'small') return;
   if (settings.desktopPrefs.viewMode === value) return;
   try {
     await settings.updateDesktopPrefs({ viewMode: value as DesktopViewMode });
@@ -165,7 +165,7 @@ function openProfile(): void {
       <div class="settings-row">
         <div class="settings-row-label">
           <span class="settings-row-title">显示方式</span>
-          <small class="settings-row-hint">大图标、小图标或列表显示桌面图标</small>
+          <small class="settings-row-hint">大图标或小图标显示桌面图标</small>
         </div>
         <el-select
           class="settings-select"
@@ -177,7 +177,6 @@ function openProfile(): void {
         >
           <el-option label="大图标" value="large" />
           <el-option label="小图标" value="small" />
-          <el-option label="列表" value="list" />
         </el-select>
       </div>
     </section>

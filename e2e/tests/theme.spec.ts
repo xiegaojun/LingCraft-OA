@@ -107,6 +107,32 @@ test.describe('双主题（深色玄岩 / 浅色）（Seam B）', () => {
     );
     expect(backdropFilters).toBe(0);
 
+    // 浅色桌面：图标文字为深色可读文字（暖纸浅底 + 深字）
+    const desktopLabelColor = await page
+      .getByTestId('desktop-icon-app-manage')
+      .locator('.desktop-icon-label')
+      .evaluate((el) => getComputedStyle(el).color);
+    expect(luminance(desktopLabelColor)).toBeLessThan(120);
+
+    // 用户管理窗口浅色表格：表头浅色表面 + 深色文字
+    const userHeaderCell = userWin.locator('.el-table th.el-table__cell').first();
+    await expect(userHeaderCell).toBeVisible();
+    expect(luminance(await userHeaderCell.evaluate((el) => getComputedStyle(el).backgroundColor))).toBeGreaterThan(180);
+    expect(luminance(await userHeaderCell.evaluate((el) => getComputedStyle(el).color))).toBeLessThan(120);
+
+    // 角色管理窗口浅色下正常渲染与可读（表头浅色表面 + 深色文字；主按钮为琥珀）
+    const roleWin = await openWindowByIcon(page, 'role-manage');
+    await expect(roleWin.getByTestId('role-manage-page')).toBeVisible();
+    const roleHeaderCell = roleWin.locator('.el-table th.el-table__cell').first();
+    await expect(roleHeaderCell).toBeVisible();
+    expect(luminance(await roleHeaderCell.evaluate((el) => getComputedStyle(el).backgroundColor))).toBeGreaterThan(180);
+    expect(luminance(await roleHeaderCell.evaluate((el) => getComputedStyle(el).color))).toBeLessThan(120);
+    expect(await roleWin.getByTestId('role-create-btn').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+      'rgb(245, 165, 36)',
+    );
+    await roleWin.getByTestId('window-close').click();
+    await expect(roleWin).toHaveCount(0);
+
     // LogicFlow 画布容器与节点样式随主题同步（浅色画布 + 浅色节点填充）
     const flowWin = await openWindowByIcon(page, 'flow-design');
     await flowWin.getByTestId('flow-create-btn').click();
@@ -155,6 +181,66 @@ test.describe('双主题（深色玄岩 / 浅色）（Seam B）', () => {
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await expect.poll(() => hasClass(page, 'light')).toBe(true);
     expect(await hasClass(page, 'dark')).toBe(false);
+  });
+
+  test('Element Plus 主色令牌（--el-color-primary 及派生色）在深/浅主题均映射为琥珀 --lc-signal，主按钮无蓝色回归', async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    expect(await hasClass(page, 'dark')).toBe(true);
+    const win = await openWindowByIcon(page, 'settings');
+    await expect(win.getByTestId('settings-page')).toBeVisible();
+    const primaryBtn = win.getByTestId('settings-open-profile');
+
+    const primaryTokens = async (): Promise<Record<string, string>> =>
+      page.evaluate(() => {
+        const style = getComputedStyle(document.documentElement);
+        const names = [
+          '--lc-signal',
+          '--el-color-primary',
+          '--el-color-primary-rgb',
+          '--el-color-primary-light-3',
+          '--el-color-primary-light-5',
+          '--el-color-primary-light-7',
+          '--el-color-primary-light-8',
+          '--el-color-primary-light-9',
+          '--el-color-primary-dark-2',
+        ];
+        return Object.fromEntries(names.map((name) => [name, style.getPropertyValue(name).trim()]));
+      });
+    const buttonColors = async (): Promise<{ background: string; border: string }> =>
+      primaryBtn.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return { background: style.backgroundColor, border: style.borderColor };
+      });
+    const expectAmberPrimary = async (label: string): Promise<void> => {
+      const tokens = await primaryTokens();
+      expect(tokens['--lc-signal'], `${label} --lc-signal`).toBe('#f5a524');
+      const derived = [
+        '--el-color-primary',
+        '--el-color-primary-light-3',
+        '--el-color-primary-light-5',
+        '--el-color-primary-light-7',
+        '--el-color-primary-light-8',
+        '--el-color-primary-light-9',
+        '--el-color-primary-dark-2',
+      ];
+      for (const name of derived) {
+        expect(tokens[name], `${label} ${name}`).toBe(tokens['--lc-signal']);
+      }
+      expect(tokens['--el-color-primary-rgb'], `${label} --el-color-primary-rgb`).toBe('245, 165, 36');
+      const colors = await buttonColors();
+      expect(colors.background, `${label} primary button background`).toBe('rgb(245, 165, 36)');
+      expect(colors.border, `${label} primary button border`).toBe('rgb(245, 165, 36)');
+      expect(colors.background, `${label} no Element blue regression`).not.toBe('rgb(64, 158, 255)');
+    };
+
+    await expectAmberPrimary('dark');
+
+    // 切换浅色：主色与派生色同样映射为 --lc-signal（琥珀），主按钮保持琥珀
+    await win.getByTestId('settings-theme-light').click();
+    await expect.poll(() => hasClass(page, 'light')).toBe(true);
+    await expectAmberPrimary('light');
   });
 
   test('看板图表（ECharts）调色板按当前主题取色并在切换主题时重绘', async ({ page, request }) => {

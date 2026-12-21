@@ -10,9 +10,9 @@ import {
   windowFor,
 } from '../helpers';
 
-/** 用例后清理非内置菜单（刷新用例会通过 API 创建临时菜单），并恢复 admin 默认偏好（偏好存于服务端） */
+/** 用例后清理非内置菜单与表单（刷新/标签滚动用例会通过 API 创建临时数据），并恢复 admin 默认偏好（偏好存于服务端） */
 test.afterEach(async ({ request }) => {
-  await cleanupTestData(request, { menus: true });
+  await cleanupTestData(request, { menus: true, forms: true });
   const token = await adminToken(request);
   await apiPut(request, token, '/api/settings', {
     theme: 'dark',
@@ -389,27 +389,20 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await page.getByTestId('ctx-sort-type').click();
     await expect(iconLabels(page)).toHaveText(DEFAULT_ORDER);
 
-    // 显示方式：大图标 / 小图标 / 列表
+    // 显示方式：仅大图标 / 小图标（无「列表」选项）
     const icons = page.getByTestId('desktop-icons');
     await expect(icons).toHaveAttribute('data-view-mode', 'large');
     const largeBox = await page.getByTestId('desktop-icon-app-manage').boundingBox();
 
     await rightClickBlankDesktop(page);
     await page.getByTestId('ctx-view').hover();
+    await expect(page.getByTestId('ctx-view-submenu')).toBeVisible();
+    await expect(page.getByTestId('ctx-view-submenu')).not.toContainText('列表');
+    await expect(page.getByTestId('ctx-view-list')).toHaveCount(0);
     await page.getByTestId('ctx-view-small').click();
     await expect(icons).toHaveAttribute('data-view-mode', 'small');
     const smallBox = await page.getByTestId('desktop-icon-app-manage').boundingBox();
     expect(smallBox!.width).toBeLessThan(largeBox!.width);
-
-    await rightClickBlankDesktop(page);
-    await page.getByTestId('ctx-view').hover();
-    await page.getByTestId('ctx-view-list').click();
-    await expect(icons).toHaveAttribute('data-view-mode', 'list');
-    // 列表方式：图标纵向堆叠
-    const first = await page.getByTestId('desktop-icon-app-manage').boundingBox();
-    const second = await page.getByTestId('desktop-icon-user-manage').boundingBox();
-    expect(Math.abs(first!.x - second!.x)).toBeLessThanOrEqual(2);
-    expect(second!.y).toBeGreaterThan(first!.y + 10);
 
     await rightClickBlankDesktop(page);
     await page.getByTestId('ctx-view').hover();
@@ -522,27 +515,48 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
   });
 
-  test('窗口内标签页：根标签不可关闭，子标签可关闭，切换保态，窗口刷新重置回根标签', async ({ page }) => {
+  test('窗口内标签页并入标题栏：仅根标签不显示标签栏，子标签与窗口按钮同行，根标签不可关闭，切换保态，窗口刷新重置回根标签', async ({
+    page,
+  }) => {
     await loginAsAdmin(page);
     await page.getByTestId('desktop-icon-form-design').dblclick();
     const win = windowFor(page, 'form-design');
     await expect(win).toBeVisible();
 
-    // 根标签 = 窗口主页，不可关闭
-    const rootTab = win.getByTestId('window-tab-root');
-    await expect(rootTab).toContainText('表单设计');
-    await expect(rootTab).toHaveAttribute('data-active', 'true');
-    await expect(rootTab.getByTestId('window-tab-close')).toHaveCount(0);
+    // 只有根标签：保持原标题栏样式，不显示标签栏与根标签
+    await expect(win.getByTestId('window-titlebar')).toContainText('表单设计');
+    await expect(win.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(win.getByTestId('window-tab-root')).toHaveCount(0);
     await expect(win.getByTestId('window-tab')).toHaveCount(0);
     await expect(win.getByTestId('form-table')).toBeVisible();
 
-    // 进入新建设计器：在当前窗口打开子标签并激活，根标签保留
+    // 进入新建设计器：标签与窗口控制按钮同一行显示，根标签不可关闭
     await win.getByTestId('form-create-btn').click();
-    await expect(win.getByTestId('window-tab')).toHaveCount(1);
+    const tabs = win.getByTestId('window-tabs');
+    await expect(tabs).toBeVisible();
+    const rootTab = win.getByTestId('window-tab-root');
+    await expect(rootTab).toContainText('表单设计');
+    await expect(rootTab).toHaveAttribute('data-active', 'false');
+    await expect(rootTab.getByTestId('window-tab-close')).toHaveCount(0);
     const child = win.getByTestId('window-tab');
+    await expect(child).toHaveCount(1);
     await expect(child).toHaveAttribute('data-tab-kind', 'form-designer');
     await expect(child).toHaveAttribute('data-active', 'true');
-    await expect(rootTab).toHaveAttribute('data-active', 'false');
+    await expect(child).toContainText('新建表单');
+
+    // 标题栏、标签栏与窗口控制按钮在同一行（垂直区间都在标题栏内，标签在按钮左侧）
+    const titlebarBox = await win.getByTestId('window-titlebar').boundingBox();
+    const tabsBox = await tabs.boundingBox();
+    const actionsBox = await win.locator('.app-window-actions').boundingBox();
+    expect(titlebarBox).not.toBeNull();
+    expect(tabsBox).not.toBeNull();
+    expect(actionsBox).not.toBeNull();
+    expect(tabsBox!.y).toBeGreaterThanOrEqual(titlebarBox!.y - 1);
+    expect(tabsBox!.y + tabsBox!.height).toBeLessThanOrEqual(titlebarBox!.y + titlebarBox!.height + 1);
+    expect(actionsBox!.y).toBeGreaterThanOrEqual(titlebarBox!.y - 1);
+    expect(actionsBox!.y + actionsBox!.height).toBeLessThanOrEqual(titlebarBox!.y + titlebarBox!.height + 1);
+    expect(tabsBox!.x + tabsBox!.width).toBeLessThanOrEqual(actionsBox!.x + 1);
+
     const designer = win.getByTestId('form-designer');
     await expect(designer).toBeVisible();
     await designer.getByTestId('designer-form-name').fill('E2E 标签状态表单');
@@ -555,11 +569,12 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(designer).toBeVisible();
     await expect(designer.getByTestId('designer-form-name')).toHaveValue('E2E 标签状态表单');
 
-    // 手动关闭子标签：回到根标签
+    // 手动关闭子标签：回到根标签，仅根标签时恢复原标题栏（不显示标签栏）
     await child.getByTestId('window-tab-close').click();
     await expect(win.getByTestId('window-tab')).toHaveCount(0);
+    await expect(win.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(win.getByTestId('window-titlebar')).toContainText('表单设计');
     await expect(designer).toHaveCount(0);
-    await expect(rootTab).toHaveAttribute('data-active', 'true');
     await expect(win.getByTestId('form-table')).toBeVisible();
 
     // 再次打开子标签后点击窗口刷新：清空子标签回根标签
@@ -568,9 +583,82 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(designer).toBeVisible();
     await win.getByTestId('window-refresh').click();
     await expect(win.getByTestId('window-tab')).toHaveCount(0);
+    await expect(win.getByTestId('window-tabs')).toHaveCount(0);
     await expect(designer).toHaveCount(0);
-    await expect(rootTab).toHaveAttribute('data-active', 'true');
+    await expect(win.getByTestId('window-titlebar')).toContainText('表单设计');
     await expect(win.getByTestId('form-table')).toBeVisible();
+  });
+
+  test('标题栏标签过多时横向滚动，标签栏空余区域仍可拖拽窗口', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const { token } = await adminSession(request);
+    const names = ['E2E 标签滚动表单甲', 'E2E 标签滚动表单乙', 'E2E 标签滚动表单丙'];
+    for (const [index, name] of names.entries()) {
+      await apiPost(request, token, '/api/forms', {
+        name,
+        tableName: `e2e_desktop_tab_form_${index}`,
+        fields: [{ name: 'title', label: '标题', type: 'input' }],
+      });
+    }
+
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const win = windowFor(page, 'form-design');
+    await expect(win.getByTestId('form-table')).toBeVisible();
+
+    // 逐个编辑表单：在当前窗口打开 3 个设计器子标签（共 4 个标签）
+    for (const name of names) {
+      const row = win.getByTestId('form-table').locator('.el-table__body tbody tr').filter({ hasText: name });
+      await row.getByTestId('form-edit-btn').click();
+      await expect(win.getByTestId('window-tab').filter({ hasText: `编辑表单：${name}` })).toHaveCount(1);
+      await expect(win.getByTestId('window-tab-root')).toBeVisible();
+      await win.getByTestId('window-tab-root').click();
+      await expect(win.getByTestId('form-table')).toBeVisible();
+    }
+    await expect(win.getByTestId('window-tab')).toHaveCount(3);
+    // 编辑设计器自动最大化；还原为非最大化以便拖拽与缩放
+    await win.getByTestId('window-maximize').click();
+    await expect(win).toHaveAttribute('data-maximized', 'false');
+
+    // 空余区域（标签右侧到窗口按钮之间的空白）仍可拖拽窗口
+    const tabs = win.getByTestId('window-tabs');
+    const actions = win.locator('.app-window-actions');
+    const tabsBox = await tabs.boundingBox();
+    const actionsBox = await actions.boundingBox();
+    const lastTabBox = await win.getByTestId('window-tab').last().boundingBox();
+    expect(tabsBox && actionsBox && lastTabBox).toBeTruthy();
+    const emptyX = lastTabBox!.x + lastTabBox!.width + (actionsBox!.x - (lastTabBox!.x + lastTabBox!.width)) / 2;
+    const dragY = tabsBox!.y + tabsBox!.height / 2;
+    const beforeBox = await win.boundingBox();
+    expect(beforeBox).not.toBeNull();
+    await page.mouse.move(emptyX, dragY);
+    await page.mouse.down();
+    await page.mouse.move(emptyX - 120, dragY + 60, { steps: 8 });
+    await page.mouse.up();
+    const afterBox = await win.boundingBox();
+    expect(afterBox).not.toBeNull();
+    expect(afterBox!.x).toBeLessThan(beforeBox!.x - 60);
+    expect(afterBox!.y).toBeGreaterThan(beforeBox!.y + 20);
+
+    // 缩窄窗口使标签溢出：标签栏横向滚动（overflow-x auto，可滚动到最后一个标签）
+    await resizeWindowBy(page, 'form-design', 'e', -560, 0);
+    const metrics = await tabs.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      overflowX: getComputedStyle(el).overflowX,
+    }));
+    expect(metrics.overflowX).toBe('auto');
+    expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth);
+    await tabs.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+    });
+    const scrollLeft = await tabs.evaluate((el) => el.scrollLeft);
+    expect(scrollLeft).toBeGreaterThan(0);
+    // 滚动后最后一个标签位于标签栏可见区域内
+    const lastTabAfter = await win.getByTestId('window-tab').last().boundingBox();
+    const tabsBoxAfter = await tabs.boundingBox();
+    expect(lastTabAfter!.x).toBeGreaterThanOrEqual(tabsBoxAfter!.x - 1);
+    expect(lastTabAfter!.x + lastTabAfter!.width).toBeLessThanOrEqual(tabsBoxAfter!.x + tabsBoxAfter!.width + 1);
   });
 
   test('任务栏窗口项鼠标移入显示关闭按钮并可关闭窗口', async ({ page }) => {

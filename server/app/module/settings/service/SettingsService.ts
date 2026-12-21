@@ -8,8 +8,8 @@ import { SysUserSetting } from '../model/SysUserSetting.ts';
 export type ThemeMode = 'dark' | 'light';
 /** 桌面图标排序方式：default（菜单排序值）/ name（名称）/ type（内容类型） */
 export type DesktopSortBy = 'default' | 'name' | 'type';
-/** 桌面图标显示方式：large（大图标）/ small（小图标）/ list（列表） */
-export type DesktopViewMode = 'large' | 'small' | 'list';
+/** 桌面图标显示方式：large（大图标）/ small（小图标）；旧偏好 list 读取时回退大图标 */
+export type DesktopViewMode = 'large' | 'small';
 
 /** 桌面偏好（桌面图标排序与显示方式） */
 export interface DesktopPrefs {
@@ -30,7 +30,7 @@ export const DEFAULT_TODO_WIDGET_ENABLED = true;
 
 const THEME_MODES: readonly ThemeMode[] = ['dark', 'light'];
 const DESKTOP_SORT_MODES: readonly DesktopSortBy[] = ['default', 'name', 'type'];
-const DESKTOP_VIEW_MODES: readonly DesktopViewMode[] = ['large', 'small', 'list'];
+const DESKTOP_VIEW_MODES: readonly DesktopViewMode[] = ['large', 'small'];
 
 function defaultSettings(): UserSettings {
   return {
@@ -58,7 +58,7 @@ function parseViewMode(value: unknown): DesktopViewMode {
   if (typeof value === 'string' && (DESKTOP_VIEW_MODES as readonly string[]).includes(value)) {
     return value as DesktopViewMode;
   }
-  throw new ApiError(400, '图标显示方式只能是 large、small 或 list');
+  throw new ApiError(400, '图标显示方式只能是 large 或 small');
 }
 
 function parseTodoWidgetEnabled(value: unknown): boolean {

@@ -14,7 +14,7 @@ import {
 
 interface SettingsResponse {
   theme: 'dark' | 'light';
-  desktopPrefs: { sortBy: 'default' | 'name' | 'type'; viewMode: 'large' | 'small' | 'list' };
+  desktopPrefs: { sortBy: 'default' | 'name' | 'type'; viewMode: 'large' | 'small' };
   todoWidgetEnabled: boolean;
 }
 
@@ -98,17 +98,17 @@ test.describe('设置：主题、桌面偏好与待办浮窗（Seam B）', () =>
     const win = await openWindowByIcon(page, 'settings');
     await expect(win.getByTestId('settings-page')).toBeVisible();
 
-    // 桌面偏好：排序方式改为按名称、显示方式改为列表
+    // 桌面偏好：排序方式改为按名称、显示方式改为小图标
     await pickSelectOption(page, 'settings-sort-by', '按名称');
     await expect(page.getByTestId('desktop')).toHaveAttribute('data-sort-mode', 'name');
     await expect(win.getByTestId('settings-sort-by')).toHaveAttribute('data-value', 'name');
     await expect.poll(async () => (await fetchSettings(page)).desktopPrefs.sortBy).toBe('name');
     await expect(page.getByTestId('desktop-icon-label').first()).toHaveText('表单设计');
 
-    await pickSelectOption(page, 'settings-view-mode', '列表');
-    await expect(page.getByTestId('desktop-icons')).toHaveAttribute('data-view-mode', 'list');
-    await expect(win.getByTestId('settings-view-mode')).toHaveAttribute('data-value', 'list');
-    await expect.poll(async () => (await fetchSettings(page)).desktopPrefs.viewMode).toBe('list');
+    await pickSelectOption(page, 'settings-view-mode', '小图标');
+    await expect(page.getByTestId('desktop-icons')).toHaveAttribute('data-view-mode', 'small');
+    await expect(win.getByTestId('settings-view-mode')).toHaveAttribute('data-value', 'small');
+    await expect.poll(async () => (await fetchSettings(page)).desktopPrefs.viewMode).toBe('small');
 
     // 待办浮窗开关：默认开启，切换为关闭并持久化
     const todoSwitch = win.getByTestId('settings-todo-widget');
@@ -126,12 +126,42 @@ test.describe('设置：主题、桌面偏好与待办浮窗（Seam B）', () =>
     await page.reload();
     await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
     await expect(page.getByTestId('desktop')).toHaveAttribute('data-sort-mode', 'name');
-    await expect(page.getByTestId('desktop-icons')).toHaveAttribute('data-view-mode', 'list');
+    await expect(page.getByTestId('desktop-icons')).toHaveAttribute('data-view-mode', 'small');
     const restored = windowFor(page, 'settings');
     await expect(restored.getByTestId('settings-page')).toBeVisible();
     await expect(restored.getByTestId('settings-sort-by')).toHaveAttribute('data-value', 'name');
-    await expect(restored.getByTestId('settings-view-mode')).toHaveAttribute('data-value', 'list');
+    await expect(restored.getByTestId('settings-view-mode')).toHaveAttribute('data-value', 'small');
     await expect(restored.getByTestId('settings-todo-widget')).not.toHaveClass(/is-checked/);
+  });
+
+  test('旧显示方式偏好 list 加载后自动回退为大图标（设置页与桌面均无列表选项）', async ({ page }) => {
+    await loginAsAdmin(page);
+    // 旧缓存中的 viewMode=list 被规范化回退为大图标（暂时断开设置接口，验证仅靠本地缓存加载的路径）
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'lingcraft_oa_settings',
+        JSON.stringify({
+          theme: 'dark',
+          desktopPrefs: { sortBy: 'default', viewMode: 'list' },
+          todoWidgetEnabled: true,
+        }),
+      );
+    });
+    await page.route('**/api/settings', (route) => route.abort('failed'));
+    await page.reload();
+    await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
+    await expect(page.getByTestId('desktop-icons')).toHaveAttribute('data-view-mode', 'large');
+    await expect(page.getByTestId('desktop')).toHaveAttribute('data-view-mode', 'large');
+    await page.unroute('**/api/settings');
+
+    // 设置页回显大图标，显示方式仅大图标/小图标
+    const win = await openWindowByIcon(page, 'settings');
+    await expect(win.getByTestId('settings-view-mode')).toHaveAttribute('data-value', 'large');
+    await win.getByTestId('settings-view-mode').click();
+    const options = page.locator('.el-select-dropdown__item:visible');
+    await expect(options).toHaveCount(2);
+    await expect(options).toHaveText(['大图标', '小图标']);
+    await page.keyboard.press('Escape');
   });
 
   test('桌面右键菜单修改偏好同步保存到服务端用户设置，并在设置页回显', async ({ page }) => {
