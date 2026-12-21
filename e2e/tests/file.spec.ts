@@ -560,4 +560,62 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(explorerCrumb(panel2, folder.id)).toHaveAttribute('aria-current', 'true');
     await expect(explorerFile(panel2, '笔记.txt')).toBeVisible();
   });
+
+  test('资源管理器页签：排序菜单（名称/修改日期/大小）文件夹始终优先，全局搜索结果同样按排序展示', async ({
+    page,
+    request,
+  }) => {
+    const token = await adminToken(request);
+    const folder = await createFolderApi(request, token, '排序夹');
+    await createFolderApi(request, token, '乙夹', folder.id);
+    await createFolderApi(request, token, '甲夹', folder.id);
+    await uploadFileApi(request, token, folder.id, 'b.txt', 'text/plain', '0123456789');
+    await uploadFileApi(request, token, folder.id, 'c.txt', 'text/plain', '012345678901234567890123456789');
+    await uploadFileApi(request, token, folder.id, 'a.txt', 'text/plain', '01234567890123456789');
+
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'file-manage');
+    const panel = tabPanel(win, 'explorer');
+    await win.getByTestId('file-page-tab-explorer').click();
+
+    const itemNames = () => panel.getByTestId('explorer-item-name').allTextContents();
+    const sortButton = panel.getByTestId('explorer-sort-btn');
+
+    // 进入排序夹：默认按修改日期（最新上传在前），文件夹保持树顺序且始终优先
+    await folderNode(panel, '排序夹').click();
+    await expect(explorerFile(panel, 'a.txt')).toBeVisible();
+    await expect(sortButton).toContainText('修改日期');
+    expect(await itemNames()).toEqual(['乙夹', '甲夹', 'a.txt', 'c.txt', 'b.txt']);
+
+    // 按名称：文件夹与文件均按名称升序（中文按拼音），文件夹仍优先
+    await sortButton.click();
+    await page.getByTestId('explorer-sort-name').click();
+    await expect(sortButton).toContainText('名称');
+    await expect.poll(itemNames).toEqual(['甲夹', '乙夹', 'a.txt', 'b.txt', 'c.txt']);
+
+    // 按大小：文件夹保持树顺序，文件按大小降序
+    await sortButton.click();
+    await page.getByTestId('explorer-sort-size').click();
+    await expect(sortButton).toContainText('大小');
+    await expect.poll(itemNames).toEqual(['乙夹', '甲夹', 'c.txt', 'a.txt', 'b.txt']);
+
+    // 按修改日期：最新上传在前
+    await sortButton.click();
+    await page.getByTestId('explorer-sort-date').click();
+    await expect(sortButton).toContainText('修改日期');
+    await expect.poll(itemNames).toEqual(['乙夹', '甲夹', 'a.txt', 'c.txt', 'b.txt']);
+
+    // 全局搜索结果沿用当前排序（名称升序）
+    await sortButton.click();
+    await page.getByTestId('explorer-sort-name').click();
+    await expect(sortButton).toContainText('名称');
+    await panel.getByTestId('explorer-search-input').fill('txt');
+    await panel.getByTestId('explorer-search-btn').click();
+    await expect(panel.getByTestId('explorer-search-banner')).toBeVisible();
+    await expect.poll(itemNames).toEqual(['a.txt', 'b.txt', 'c.txt']);
+
+    // 退出搜索回到当前文件夹，排序保持
+    await panel.getByTestId('explorer-search-exit-btn').click();
+    await expect.poll(itemNames).toEqual(['甲夹', '乙夹', 'a.txt', 'b.txt', 'c.txt']);
+  });
 });

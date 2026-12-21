@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, provide, ref, type Component } from 'vue';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   Box,
@@ -38,6 +39,12 @@ const emit = defineEmits<{
 }>();
 
 type ExplorerSort = 'name' | 'date' | 'size';
+
+const SORT_OPTIONS: ReadonlyArray<{ value: ExplorerSort; label: string }> = [
+  { value: 'name', label: '名称' },
+  { value: 'date', label: '修改日期' },
+  { value: 'size', label: '大小' },
+];
 
 type FileIconKind = 'image' | 'video' | 'audio' | 'pdf' | 'archive' | 'text' | 'other';
 
@@ -234,6 +241,9 @@ const canDeleteSelected = computed(() => {
 const totalText = computed(() =>
   isGlobalSearch.value ? `共 ${total.value} 个文件` : `共 ${visibleFolders.value.length} 个文件夹，${total.value} 个文件`,
 );
+const sortLabel = computed(
+  () => SORT_OPTIONS.find((option) => option.value === sortMode.value)?.label ?? '修改日期',
+);
 const emptyText = computed(() => {
   if (isGlobalSearch.value) {
     return '未找到匹配的文件';
@@ -394,6 +404,19 @@ function handleSearchClear(): void {
   if (isGlobalSearch.value) {
     exitSearch();
   }
+}
+
+function setSort(command: string | number | object): void {
+  if (command !== 'name' && command !== 'date' && command !== 'size') {
+    return;
+  }
+  if (sortMode.value === command) {
+    return;
+  }
+  sortMode.value = command;
+  selection.value = null;
+  page.value = 1;
+  void load();
 }
 
 // ---------- 工具栏操作 ----------
@@ -601,6 +624,22 @@ defineExpose({ refresh });
           <el-button v-if="canCreateFolder" size="small" data-testid="explorer-new-folder-btn" @click="handleCreateFolder">
             新建文件夹
           </el-button>
+          <el-dropdown trigger="click" @command="setSort">
+            <el-button size="small" :icon="ArrowDown" data-testid="explorer-sort-btn">排序：{{ sortLabel }}</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  v-for="option in SORT_OPTIONS"
+                  :key="option.value"
+                  :command="option.value"
+                  :data-testid="`explorer-sort-${option.value}`"
+                  :class="{ 'is-current': sortMode === option.value }"
+                >
+                  {{ option.label }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <span class="explorer-toolbar-spacer" />
           <template v-if="selectedFile">
             <el-button size="small" data-testid="explorer-copy-btn" @click="handleCopy(selectedFile)">
@@ -862,6 +901,11 @@ defineExpose({ refresh });
 
 .explorer-toolbar-spacer {
   flex: 1 1 auto;
+}
+
+.explorer-toolbar :deep(.el-dropdown-menu__item.is-current) {
+  color: var(--lc-signal);
+  font-weight: 600;
 }
 
 .explorer-search-banner {
