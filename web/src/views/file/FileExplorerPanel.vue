@@ -791,7 +791,7 @@ defineExpose({ refresh });
           >
             新建文件夹
           </el-button>
-          <el-dropdown trigger="click" @command="setSort">
+          <el-dropdown trigger="click" popper-class="explorer-sort-popper" @command="setSort">
             <el-button size="small" :icon="ArrowDown" data-testid="explorer-sort-btn">排序：{{ sortLabel }}</el-button>
             <template #dropdown>
               <el-dropdown-menu>
@@ -1213,11 +1213,6 @@ defineExpose({ refresh });
 
 .explorer-toolbar-spacer {
   flex: 1 1 auto;
-}
-
-.explorer-toolbar :deep(.el-dropdown-menu__item.is-current) {
-  color: var(--lc-signal);
-  font-weight: 600;
 }
 
 .explorer-search-banner {

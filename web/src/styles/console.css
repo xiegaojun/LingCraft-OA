@@ -1003,3 +1003,9 @@ html:not(.dark) {
   gap: 6px;
   line-height: 1;
 }
+
+/* 资源管理器排序下拉（popper 挂到 body）：当前排序项高亮 */
+.explorer-sort-popper .el-dropdown-menu__item.is-current {
+  color: var(--lc-signal);
+  font-weight: 600;
+}
