@@ -10,6 +10,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'refresh'): void;
+  (e: 'add-group'): void;
 }>();
 
 const store = useDesktopStore();
@@ -19,7 +20,7 @@ const appManageMenu = computed(() => store.menus.find((menu) => menu.code === 'a
 
 const menuStyle = computed(() => {
   const width = 216;
-  const height = 236;
+  const height = 272;
   const left = Math.max(8, Math.min(props.x, window.innerWidth - width - 8));
   const top = Math.max(8, Math.min(props.y, window.innerHeight - height - 8));
   return { left: `${left}px`, top: `${top}px` };
@@ -47,6 +48,11 @@ function openAppManage(): void {
   if (menu) {
     store.openMenu(menu.id);
   }
+}
+
+function addGroup(): void {
+  emit('close');
+  emit('add-group');
 }
 </script>
 
@@ -139,6 +145,10 @@ function openAppManage(): void {
           <span>小图标</span>
         </div>
       </div>
+    </div>
+
+    <div class="ctx-item" role="menuitem" data-testid="ctx-add-group" @mouseenter="openSub = null" @click="addGroup">
+      <span>新增分组</span>
     </div>
 
     <div class="ctx-divider" role="separator" />

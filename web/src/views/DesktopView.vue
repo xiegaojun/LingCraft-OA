@@ -7,10 +7,11 @@ import { useSettingsStore } from '@/stores/settings';
 import AppWindow from '@/components/desktop/AppWindow.vue';
 import DesktopTaskbar from '@/components/desktop/DesktopTaskbar.vue';
 import DesktopContextMenu from '@/components/desktop/DesktopContextMenu.vue';
+import DesktopGroupDialog from '@/components/desktop/DesktopGroupDialog.vue';
 import TodoWidget from '@/components/desktop/TodoWidget.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
 import { normalizeMenuIconType } from '@/utils/menu-icons';
-import type { MenuItem } from '@/types/api';
+import type { DesktopGroup, MenuIconType } from '@/types/api';
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -20,6 +21,8 @@ const settings = useSettingsStore();
 const loading = ref(true);
 const loadError = ref('');
 const contextMenu = ref<{ x: number; y: number } | null>(null);
+const groupDialogVisible = ref(false);
+const editingGroup = ref<DesktopGroup | null>(null);
 
 const openMenuIds = computed(() => new Set(desktop.windows.map((win) => win.menuId)));
 /** 待办浮窗：仅当用户拥有工作台（flow-center）菜单权限且设置中开启待办浮窗时显示 */
@@ -80,9 +83,15 @@ function onIconOpen(menuId: number): void {
   desktop.openMenu(menuId);
 }
 
+/** 打开新增分组弹窗 */
+function openAddGroup(): void {
+  editingGroup.value = null;
+  groupDialogVisible.value = true;
+}
+
 /** 桌面图标磁贴：图片图标不叠加色块底色（直接显示图片），文字与 Element 图标按序使用 tile-0..5 */
-function glyphTileClass(menu: MenuItem, index: number): string {
-  return normalizeMenuIconType(menu.iconType) === 'image' ? 'is-image' : `tile-${index % 6}`;
+function glyphTileClass(item: { iconType: MenuIconType }, index: number): string {
+  return normalizeMenuIconType(item.iconType) === 'image' ? 'is-image' : `tile-${index % 6}`;
 }
 
 async function handleLogout(): Promise<void> {
@@ -126,27 +135,42 @@ async function handleLogout(): Promise<void> {
         data-testid="desktop-icons"
         :data-view-mode="desktop.viewMode"
       >
-        <button
-          v-for="(menu, index) in desktop.sortedMenus"
-          :key="menu.id"
-          type="button"
-          class="desktop-icon"
-          :class="{ 'has-window': openMenuIds.has(menu.id) }"
-          :style="{ '--i': index }"
-          :data-testid="`desktop-icon-${menuKey(menu)}`"
-          :data-menu-code="menuKey(menu)"
-          :data-menu-id="menu.id"
-          :title="menu.name"
-          @dblclick="onIconOpen(menu.id)"
-          @keydown.enter.prevent="onIconOpen(menu.id)"
-        >
-          <span class="desktop-icon-glyph" :class="glyphTileClass(menu, index)" aria-hidden="true">
-            <MenuIcon :icon="menu.icon" :icon-type="menu.iconType" />
-          </span>
-          <span class="desktop-icon-label" data-testid="desktop-icon-label">{{ menu.name }}</span>
-          <span class="desktop-icon-dot" aria-hidden="true" />
-        </button>
-        <span v-if="!loading && !desktop.sortedMenus.length" class="desktop-empty">暂无可见菜单</span>
+        <template v-for="(item, index) in desktop.desktopItems" :key="item.key">
+          <button
+            v-if="item.kind === 'menu'"
+            type="button"
+            class="desktop-icon"
+            :class="{ 'has-window': openMenuIds.has(item.menu.id) }"
+            :style="{ '--i': index }"
+            :data-testid="`desktop-icon-${menuKey(item.menu)}`"
+            :data-menu-code="menuKey(item.menu)"
+            :data-menu-id="item.menu.id"
+            :title="item.menu.name"
+            @dblclick="onIconOpen(item.menu.id)"
+            @keydown.enter.prevent="onIconOpen(item.menu.id)"
+          >
+            <span class="desktop-icon-glyph" :class="glyphTileClass(item.menu, index)" aria-hidden="true">
+              <MenuIcon :icon="item.menu.icon" :icon-type="item.menu.iconType" />
+            </span>
+            <span class="desktop-icon-label" data-testid="desktop-icon-label">{{ item.menu.name }}</span>
+            <span class="desktop-icon-dot" aria-hidden="true" />
+          </button>
+          <button
+            v-else
+            type="button"
+            class="desktop-icon desktop-group-icon"
+            :style="{ '--i': index }"
+            :data-testid="`desktop-group-${item.group.id}`"
+            :data-group-id="item.group.id"
+            :title="item.group.name"
+          >
+            <span class="desktop-icon-glyph" :class="glyphTileClass(item.group, index)" aria-hidden="true">
+              <MenuIcon :icon="item.group.icon" :icon-type="item.group.iconType" />
+            </span>
+            <span class="desktop-icon-label" data-testid="desktop-icon-label">{{ item.group.name }}</span>
+          </button>
+        </template>
+        <span v-if="!loading && !desktop.desktopItems.length" class="desktop-empty">暂无可见菜单</span>
       </div>
       <div
         v-if="loading"
@@ -179,6 +203,9 @@ async function handleLogout(): Promise<void> {
       :y="contextMenu.y"
       @close="closeContextMenu"
       @refresh="refreshDesktop"
+      @add-group="openAddGroup"
     />
+
+    <DesktopGroupDialog v-model="groupDialogVisible" :group="editingGroup" />
   </div>
 </template>

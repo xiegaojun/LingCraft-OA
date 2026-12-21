@@ -14,13 +14,13 @@ import {
 
 interface SettingsResponse {
   theme: 'dark' | 'light';
-  desktopPrefs: { sortBy: 'default' | 'name' | 'type'; viewMode: 'large' | 'small' };
+  desktopPrefs: { sortBy: 'default' | 'name' | 'type'; viewMode: 'large' | 'small'; groups: unknown[] };
   todoWidgetEnabled: boolean;
 }
 
 const DEFAULT_SETTINGS = {
   theme: 'dark',
-  desktopPrefs: { sortBy: 'default', viewMode: 'large' },
+  desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [] },
   todoWidgetEnabled: true,
 };
 

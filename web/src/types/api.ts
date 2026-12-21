@@ -1655,13 +1655,28 @@ export type ThemeMode = 'dark' | 'light';
 /** 桌面图标排序方式：default（菜单排序值）/ name（名称）/ type（内容类型） */
 export type DesktopSortBy = 'default' | 'name' | 'type';
 
-/** 桌面图标显示方式：large（大图标）/ small（小图标）/ list（列表） */
+/** 桌面图标显示方式：large（大图标）/ small（小图标） */
 export type DesktopViewMode = 'large' | 'small';
 
-/** 桌面偏好（桌面图标排序与显示方式） */
+/** 桌面分组（GLOSSARY: 桌面分组）：用户个人分组，只影响本人桌面，不改变菜单与权限 */
+export interface DesktopGroup {
+  /** 分组标识（用户设置内唯一） */
+  id: string;
+  name: string;
+  /** 图标（按 iconType：文字/emoji、Element 图标名或文件域图片直链） */
+  icon: string;
+  iconType: MenuIconType;
+  /** 排序值（默认排序按排序值升序；与菜单一起参与名称/类型排序） */
+  sort: number;
+  /** 所属应用（菜单 id 列表，按组内顺序；一个应用只属于一个分组） */
+  menuIds: number[];
+}
+
+/** 桌面偏好（桌面图标排序与显示方式、个人分组） */
 export interface DesktopPrefs {
   sortBy: DesktopSortBy;
   viewMode: DesktopViewMode;
+  groups: DesktopGroup[];
 }
 
 /** 用户偏好设置（设置页与服务端 /api/settings；未设置过的字段返回默认值） */

@@ -2,10 +2,12 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   adminSession,
   adminToken,
+  apiGet,
   apiPost,
   apiPut,
   cleanupTestData,
   dragWindowBy,
+  fillControl,
   loginAsAdmin,
   windowFor,
 } from '../helpers';
@@ -16,7 +18,7 @@ test.afterEach(async ({ request }) => {
   const token = await adminToken(request);
   await apiPut(request, token, '/api/settings', {
     theme: 'dark',
-    desktopPrefs: { sortBy: 'default', viewMode: 'large' },
+    desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [] },
     todoWidgetEnabled: true,
   });
 });
@@ -774,5 +776,110 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await page.getByRole('option').click();
     await expect(windowFor(page, 'user-manage')).toBeVisible();
     await expect(search).toHaveValue('');
+  });
+});
+
+/** 桌面分组：常用工具排序值 15（插在应用管理 10 与用户管理 20 之间） */
+const GROUP_DEFAULT_ORDER = [
+  '应用管理',
+  '常用工具',
+  '用户管理',
+  '组织架构',
+  '角色管理',
+  '个人中心',
+  '表单设计',
+  '视图设计',
+  '流程设计',
+  '看板设计',
+  '工作台',
+  '文件管理',
+  '设置',
+];
+
+/** 按名称（中文拼音）排序：常用工具（c）位于表单设计（b）与个人中心（g）之间 */
+const GROUP_NAME_SORTED_ORDER = [
+  '表单设计',
+  '常用工具',
+  '个人中心',
+  '工作台',
+  '角色管理',
+  '看板设计',
+  '流程设计',
+  '设置',
+  '视图设计',
+  '文件管理',
+  '应用管理',
+  '用户管理',
+  '组织架构',
+];
+
+function groupIcon(page: Page, name: string): Locator {
+  return page.locator('.desktop-icon[data-group-id]').filter({ hasText: name });
+}
+
+test.describe('桌面分组（Seam B）', () => {
+  test('桌面右键新增分组：分组图标进入桌面网格并参与默认/名称/类型排序，刷新与重新登录后仍保留', async ({
+    page,
+    request,
+  }) => {
+    await loginAsAdmin(page);
+
+    // 桌面右键菜单含「新增分组」：弹窗填写名称/图标类型（文字）/图标/排序
+    await rightClickBlankDesktop(page);
+    await expect(page.getByTestId('desktop-context-menu')).toContainText('新增分组');
+    await page.getByTestId('ctx-add-group').click();
+    await expect(page.getByTestId('group-form')).toBeVisible();
+    await expect(page.getByTestId('group-form-icon-type').locator('.el-radio-button.is-active')).toHaveText('文字');
+    await page.getByTestId('group-form-name').fill('常用工具');
+    await page.getByTestId('group-form-icon').fill('🧰');
+    await fillControl(page.getByTestId('group-form-sort'), '15');
+    await page.getByTestId('group-form-submit').click();
+    await expect(page.getByTestId('group-form')).toBeHidden();
+
+    // 分组图标出现在桌面网格（空分组允许存在），图标按类型渲染
+    const group = groupIcon(page, '常用工具');
+    await expect(group).toBeVisible();
+    await expect(group).toHaveAttribute('data-group-id', /.+/);
+    await expect(group.getByTestId('menu-icon')).toHaveAttribute('data-icon-type', 'text');
+    await expect(group.getByTestId('menu-icon')).toHaveText('🧰');
+    // 默认排序按排序值 15 与菜单一起排列
+    await expect(iconLabels(page)).toHaveText(GROUP_DEFAULT_ORDER);
+
+    // 持久化到服务端用户设置 desktopPrefs.groups（空分组 menuIds 为空）
+    const token = await adminToken(request);
+    const saved = (await apiGet(request, token, '/api/settings')) as {
+      desktopPrefs: { groups: Array<Record<string, unknown>> };
+    };
+    expect(saved.desktopPrefs.groups).toEqual([
+      { id: expect.any(String), name: '常用工具', icon: '🧰', iconType: 'text', sort: 15, menuIds: [] },
+    ]);
+
+    // 名称排序：分组与菜单一起按名称排列
+    await rightClickBlankDesktop(page);
+    await page.getByTestId('ctx-sort').hover();
+    await page.getByTestId('ctx-sort-name').click();
+    await expect(iconLabels(page)).toHaveText(GROUP_NAME_SORTED_ORDER);
+
+    // 类型排序：分组与内置菜单同属容器类，按排序值一起排列
+    await rightClickBlankDesktop(page);
+    await page.getByTestId('ctx-sort').hover();
+    await page.getByTestId('ctx-sort-type').click();
+    await expect(iconLabels(page)).toHaveText(GROUP_DEFAULT_ORDER);
+
+    // 刷新页面：分组仍保留
+    await page.reload();
+    await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
+    await expect(groupIcon(page, '常用工具')).toBeVisible();
+    await expect(iconLabels(page)).toHaveText(GROUP_DEFAULT_ORDER);
+
+    // 模拟另一台设备（清空本地缓存重新登录）：分组来自服务端设置仍保留
+    await page.evaluate(() => localStorage.clear());
+    await page.goto('/login');
+    await page.getByTestId('login-username').fill('admin');
+    await page.getByTestId('login-password').fill('123456');
+    await page.getByTestId('login-submit').click();
+    await expect(page).toHaveURL(/\/desktop$/);
+    await expect(groupIcon(page, '常用工具')).toBeVisible();
+    await expect(iconLabels(page)).toHaveText(GROUP_DEFAULT_ORDER);
   });
 });

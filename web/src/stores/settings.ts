@@ -1,7 +1,9 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
 import * as settingsApi from '@/api/settings';
+import { normalizeMenuIconType } from '@/utils/menu-icons';
 import type {
+  DesktopGroup,
   DesktopPrefs,
   DesktopSortBy,
   DesktopViewMode,
@@ -15,7 +17,7 @@ export const SETTINGS_STORAGE_KEY = 'lingcraft_oa_settings';
 
 export const DEFAULT_SETTINGS: Readonly<UserSettings> = {
   theme: 'dark',
-  desktopPrefs: { sortBy: 'default', viewMode: 'large' },
+  desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [] },
   todoWidgetEnabled: true,
 };
 
@@ -26,9 +28,60 @@ const VIEW_MODES: readonly DesktopViewMode[] = ['large', 'small'];
 function defaultSettings(): UserSettings {
   return {
     theme: DEFAULT_SETTINGS.theme,
-    desktopPrefs: { ...DEFAULT_SETTINGS.desktopPrefs },
+    desktopPrefs: {
+      sortBy: DEFAULT_SETTINGS.desktopPrefs.sortBy,
+      viewMode: DEFAULT_SETTINGS.desktopPrefs.viewMode,
+      groups: [],
+    },
     todoWidgetEnabled: DEFAULT_SETTINGS.todoWidgetEnabled,
   };
+}
+
+/** 克隆桌面分组（深拷贝 menuIds），避免状态共享被外部修改 */
+export function cloneDesktopGroup(group: DesktopGroup): DesktopGroup {
+  return { ...group, menuIds: [...group.menuIds] };
+}
+
+/** 克隆桌面偏好（深拷贝分组列表） */
+export function cloneDesktopPrefs(prefs: DesktopPrefs): DesktopPrefs {
+  return { sortBy: prefs.sortBy, viewMode: prefs.viewMode, groups: prefs.groups.map(cloneDesktopGroup) };
+}
+
+/** 规范化桌面分组列表（来源：localStorage 缓存 / 接口响应）：跳过非法条目，标识与菜单归属去重 */
+export function normalizeDesktopGroups(input: unknown): DesktopGroup[] {
+  if (!Array.isArray(input)) {
+    return [];
+  }
+  const groups: DesktopGroup[] = [];
+  const ids = new Set<string>();
+  const claimedMenuIds = new Set<number>();
+  for (const item of input) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const source = item as Record<string, unknown>;
+    const id = typeof source.id === 'string' ? source.id.trim() : '';
+    const name = typeof source.name === 'string' ? source.name.trim() : '';
+    const icon = typeof source.icon === 'string' ? source.icon.trim() : '';
+    const sort = typeof source.sort === 'number' && Number.isInteger(source.sort) ? source.sort : 0;
+    if (!id || !name || !icon || ids.has(id)) continue;
+    const menuIds: number[] = [];
+    if (Array.isArray(source.menuIds)) {
+      for (const value of source.menuIds) {
+        if (
+          typeof value === 'number' &&
+          Number.isInteger(value) &&
+          value > 0 &&
+          !claimedMenuIds.has(value) &&
+          !menuIds.includes(value)
+        ) {
+          menuIds.push(value);
+        }
+      }
+    }
+    ids.add(id);
+    for (const menuId of menuIds) claimedMenuIds.add(menuId);
+    groups.push({ id, name, icon, iconType: normalizeMenuIconType(source.iconType), sort, menuIds });
+  }
+  return groups;
 }
 
 /** 把任意来源（localStorage 缓存/接口响应）规范化为合法的用户偏好；缺省或非法字段回退默认值 */
@@ -49,6 +102,7 @@ export function normalizeSettings(input: unknown): UserSettings {
     if (typeof prefs.viewMode === 'string' && (VIEW_MODES as readonly string[]).includes(prefs.viewMode)) {
       result.desktopPrefs.viewMode = prefs.viewMode as DesktopViewMode;
     }
+    result.desktopPrefs.groups = normalizeDesktopGroups(prefs.groups);
   }
   if (typeof source.todoWidgetEnabled === 'boolean') {
     result.todoWidgetEnabled = source.todoWidgetEnabled;
@@ -73,7 +127,7 @@ export function writeCachedSettings(settings: UserSettings): void {
       SETTINGS_STORAGE_KEY,
       JSON.stringify({
         theme: settings.theme,
-        desktopPrefs: { sortBy: settings.desktopPrefs.sortBy, viewMode: settings.desktopPrefs.viewMode },
+        desktopPrefs: cloneDesktopPrefs(settings.desktopPrefs),
         todoWidgetEnabled: settings.todoWidgetEnabled,
       }),
     );
@@ -93,7 +147,7 @@ export function applyThemeClass(theme: ThemeMode): void {
 export const useSettingsStore = defineStore('settings', () => {
   const cached = readCachedSettings();
   const theme = ref<ThemeMode>(cached.theme);
-  const desktopPrefs = ref<DesktopPrefs>({ ...cached.desktopPrefs });
+  const desktopPrefs = ref<DesktopPrefs>(cloneDesktopPrefs(cached.desktopPrefs));
   const todoWidgetEnabled = ref(cached.todoWidgetEnabled);
   /** 是否已从服务端加载过当前用户的偏好（登出后标记为未加载） */
   const loaded = ref(false);
@@ -101,14 +155,14 @@ export const useSettingsStore = defineStore('settings', () => {
   function snapshot(): UserSettings {
     return {
       theme: theme.value,
-      desktopPrefs: { ...desktopPrefs.value },
+      desktopPrefs: cloneDesktopPrefs(desktopPrefs.value),
       todoWidgetEnabled: todoWidgetEnabled.value,
     };
   }
 
   function apply(settings: UserSettings): void {
     theme.value = settings.theme;
-    desktopPrefs.value = { ...settings.desktopPrefs };
+    desktopPrefs.value = cloneDesktopPrefs(settings.desktopPrefs);
     todoWidgetEnabled.value = settings.todoWidgetEnabled;
     writeCachedSettings(settings);
   }
@@ -142,9 +196,14 @@ export const useSettingsStore = defineStore('settings', () => {
    */
   async function update(payload: UserSettingsPayload): Promise<UserSettings> {
     const previous = snapshot();
+    const nextPrefs = payload.desktopPrefs ?? {};
     const optimistic: UserSettings = {
       theme: payload.theme ?? previous.theme,
-      desktopPrefs: { ...previous.desktopPrefs, ...(payload.desktopPrefs ?? {}) },
+      desktopPrefs: cloneDesktopPrefs({
+        sortBy: nextPrefs.sortBy ?? previous.desktopPrefs.sortBy,
+        viewMode: nextPrefs.viewMode ?? previous.desktopPrefs.viewMode,
+        groups: nextPrefs.groups ?? previous.desktopPrefs.groups,
+      }),
       todoWidgetEnabled: payload.todoWidgetEnabled ?? previous.todoWidgetEnabled,
     };
     apply(optimistic);
