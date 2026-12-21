@@ -154,7 +154,7 @@ export class ProfileService {
     const uploaded = await this.fileService.uploadFiles(fresh, { source: 'system' }, files, storageDir);
     const newFileId = uploaded[0].id;
     if (oldAvatarFileId !== null && oldAvatarFileId !== newFileId) {
-      await this.fileService.discardFile(oldAvatarFileId);
+      await this.fileService.discardFile(oldAvatarFileId, Number(fresh.id));
     }
     await this.SysUser.update({ id: Number(fresh.id) }, { avatarFileId: newFileId });
     return this.toProfileInfo(await this.requireFreshUser(fresh));
@@ -166,7 +166,7 @@ export class ProfileService {
     const avatarFileId =
       fresh.avatarFileId === null || fresh.avatarFileId === undefined ? null : Number(fresh.avatarFileId);
     if (avatarFileId !== null) {
-      await this.fileService.discardFile(avatarFileId);
+      await this.fileService.discardFile(avatarFileId, Number(fresh.id));
       await this.SysUser.update({ id: Number(fresh.id) }, { avatarFileId: null });
     }
     return this.toProfileInfo(await this.requireFreshUser(fresh));

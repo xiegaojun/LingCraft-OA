@@ -99,6 +99,10 @@ const EXPECTED_FIXED_BUTTONS: Record<string, Array<{ action: string; name: strin
     { action: 'move', name: '移动' },
     { action: 'delete', name: '删除' },
   ],
+  'recycle-bin': [
+    { action: 'restore', name: '恢复' },
+    { action: 'purge', name: '彻底删除' },
+  ],
   profile: [
     { action: 'saveProfile', name: '保存资料' },
     { action: 'changePassword', name: '修改密码' },

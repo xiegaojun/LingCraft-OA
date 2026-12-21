@@ -163,7 +163,8 @@ describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam A）',
     const columns = await queryRows<Record<string, string>>('SHOW COLUMNS FROM `e2e_display_basic`');
     const columnNames = columns.map((column) => String(column.Field));
     expect(columnNames).toContain('title');
-    expect(columnNames.length).toBeLessThanOrEqual(10);
+    // 10 个系统列（含 deleted_by/deleted_at）+ title
+    expect(columnNames.length).toBeLessThanOrEqual(12);
 
     // 展示节点不参与记录写入：只提交字段值即可新增
     const created = await recordRequest('post', `/api/forms/${form.id}/records`).send({ title: '展示记录' });
@@ -333,7 +334,8 @@ describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam A）',
     const columns = await queryRows<Record<string, string>>('SHOW COLUMNS FROM `e2e_display_media`');
     const columnNames = columns.map((column) => String(column.Field));
     expect(columnNames).toContain('title');
-    expect(columnNames.length).toBeLessThanOrEqual(10);
+    // 10 个系统列（含 deleted_by/deleted_at）+ title
+    expect(columnNames.length).toBeLessThanOrEqual(12);
 
     const created = await recordRequest('post', `/api/forms/${form.id}/records`).send({ title: '复杂展示记录' });
     expect(created.status, JSON.stringify(created.body)).toBe(200);
@@ -477,7 +479,8 @@ describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam A）',
     const columns = await queryRows<Record<string, string>>('SHOW COLUMNS FROM `e2e_display_layout`');
     const columnNames = columns.map((column) => String(column.Field));
     expect(columnNames).toEqual(expect.arrayContaining(['title', 'amount', 'remark', 'dept', 'code']));
-    expect(columnNames.length).toBeLessThanOrEqual(14);
+    // 10 个系统列（含 deleted_by/deleted_at）+ 5 个业务列
+    expect(columnNames.length).toBeLessThanOrEqual(16);
 
     const created = await recordRequest('post', `/api/forms/${form.id}/records`).send({
       title: '容器记录',
@@ -565,7 +568,8 @@ describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam A）',
     const columns = await queryRows<Record<string, string>>('SHOW COLUMNS FROM `e2e_display_template`');
     const columnNames = columns.map((column) => String(column.Field));
     expect(columnNames).toEqual(expect.arrayContaining(['title', 'amount', 'seconds']));
-    expect(columnNames.length).toBeLessThanOrEqual(12);
+    // 10 个系统列（含 deleted_by/deleted_at）+ 3 个业务列
+    expect(columnNames.length).toBeLessThanOrEqual(14);
 
     const created = await recordRequest('post', `/api/forms/${form.id}/records`).send({
       title: '模板记录',

@@ -5,7 +5,8 @@ import type { FileFolderItem, FileFolderNode, FileItem, ListPage } from '@/types
 export type FileSort = 'name' | 'date' | 'size';
 
 export interface FileListQuery {
-  folderId?: number;
+  /** 文件夹 id；'root' 仅根目录文件（原文件夹被删除后经回收站恢复到根目录的文件）；不传为全部文件夹 */
+  folderId?: number | 'root';
   keyword?: string;
   page: number;
   pageSize: number;

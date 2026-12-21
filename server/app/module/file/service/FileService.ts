@@ -9,6 +9,7 @@ import { rawQuery } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import type { SysUser } from '../../auth/model/SysUser.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
+import { buildFolderPath } from '../lib/folder-path.ts';
 import { SysFile, type FileSource } from '../model/SysFile.ts';
 import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder, type FolderKind } from '../model/SysFileFolder.ts';
 
@@ -20,7 +21,7 @@ export interface FileItem {
   url: string;
   size: number;
   mime: string;
-  folderId: number;
+  folderId: number | null;
   folderName: string;
   folderPath: string[];
   source: FileSource;
@@ -167,10 +168,13 @@ function parseFileName(value: unknown): string {
   return name;
 }
 
-/** 列表的文件夹筛选参数：未传/空串表示全部文件夹；其余必须是正整数 id，否则 400 */
-function parseOptionalFolderFilter(raw: unknown): number | null {
+/** 列表的文件夹筛选参数：未传/空串表示全部文件夹，'root' 表示根目录（folder_id 为空），其余必须是正整数 id，否则 400 */
+function parseOptionalFolderFilter(raw: unknown): number | 'root' | null {
   if (raw === undefined || raw === null || raw === '') {
     return null;
+  }
+  if (raw === 'root') {
+    return 'root';
   }
   const text = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.trim() : '';
   if (!/^\d+$/.test(text)) {
@@ -252,20 +256,6 @@ async function moveIntoStorage(tempPath: string, destPath: string): Promise<void
     }
     throw error;
   }
-}
-
-/** 从根到指定文件夹的名称路径（用于归档位置展示与断言） */
-function buildFolderPath(folderId: number, foldersById: Map<number, SysFileFolder>): string[] {
-  const names: string[] = [];
-  const visited = new Set<number>();
-  let current = foldersById.get(folderId);
-  while (current && !visited.has(Number(current.id))) {
-    visited.add(Number(current.id));
-    names.unshift(current.name);
-    const parentId = toNullableNumber(current.parentId);
-    current = parentId === null ? undefined : foldersById.get(parentId);
-  }
-  return names;
 }
 
 /**
@@ -437,8 +427,8 @@ export class FileService {
     return { ...this.toFolderItem(folder), parentId };
   }
 
-  /** 删除用户文件夹：递归删除子文件夹并软删其中全部文件（归档文件夹只读不可删除） */
-  async deleteFolder(rawId: unknown): Promise<void> {
+  /** 删除用户文件夹：递归删除子文件夹并软删其中全部文件（归档文件夹只读不可删除）；软删文件逐个记为当前账号删除 */
+  async deleteFolder(rawId: unknown, deletedBy: number): Promise<void> {
     const folder = await this.requireFolder(rawId);
     if (folder.kind !== 'user') {
       throw new ApiError(400, '归档文件夹只读，不可删除');
@@ -463,17 +453,17 @@ export class FileService {
     const placeholders = ids.map(() => '?').join(', ');
     await rawQuery(
       this.SysFile,
-      `UPDATE \`sys_file\` SET \`is_deleted\` = 1, \`updated_at\` = NOW() WHERE \`folder_id\` IN (${placeholders})`,
-      ids,
+      `UPDATE \`sys_file\` SET \`is_deleted\` = 1, \`deleted_by\` = ?, \`deleted_at\` = NOW(), \`updated_at\` = NOW() WHERE \`folder_id\` IN (${placeholders})`,
+      [deletedBy, ...ids],
     );
     await rawQuery(this.SysFileFolder, `DELETE FROM \`sys_file_folder\` WHERE \`id\` IN (${placeholders})`, ids);
   }
 
-  /** 文件列表（统一分页形状）：按文件夹（可选，含全部）、关键词（文件名模糊，忽略大小写）过滤，支持排序 */
+  /** 文件列表（统一分页形状）：按文件夹（可选，含全部或 'root' 根目录）、关键词（文件名模糊，忽略大小写）过滤，支持排序 */
   async listFiles(query: ListQuery, rawFolderId: unknown, rawSort?: unknown): Promise<ListPage<FileItem>> {
     const sort = parseFileSort(rawSort);
     const folderId = parseOptionalFolderFilter(rawFolderId);
-    if (folderId !== null) {
+    if (typeof folderId === 'number') {
       const folder = await this.SysFileFolder.findOne({ id: folderId });
       if (!folder) {
         throw new ApiError(404, '文件夹不存在');
@@ -487,11 +477,17 @@ export class FileService {
     return this.queryFilePage(query, null, parseFileSort(rawSort));
   }
 
-  /** 文件分页查询公共实现：folderId 为 null 时不限文件夹（全局）；sort 决定排序（白名单 SQL） */
-  private async queryFilePage(query: ListQuery, folderId: number | null, sort: FileSort): Promise<ListPage<FileItem>> {
+  /** 文件分页查询公共实现：folderId 为 null 时不限文件夹（全局）、'root' 仅根目录文件（folder_id 为空）；sort 决定排序（白名单 SQL） */
+  private async queryFilePage(
+    query: ListQuery,
+    folderId: number | 'root' | null,
+    sort: FileSort,
+  ): Promise<ListPage<FileItem>> {
     const where: string[] = ['f.is_deleted = 0'];
     const params: unknown[] = [];
-    if (folderId !== null) {
+    if (folderId === 'root') {
+      where.push('f.folder_id IS NULL');
+    } else if (folderId !== null) {
       where.push('f.folder_id = ?');
       params.push(folderId);
     }
@@ -546,7 +542,7 @@ export class FileService {
     if (folder.kind !== 'user') {
       throw new ApiError(400, '归档文件夹只读，只能移动到用户文件夹');
     }
-    if (Number(file.folderId) !== folderId) {
+    if (toNullableNumber(file.folderId) !== folderId) {
       await this.SysFile.update({ id: Number(file.id) }, { folderId });
     }
     return this.buildFileItem(Number(file.id));
@@ -586,15 +582,23 @@ export class FileService {
     return `/files/${file.storageKey}`;
   }
 
-  /** 按文件 id 软删（用于更换/恢复默认头像时废弃旧头像文件，不影响未知 id） */
-  async discardFile(fileId: number): Promise<void> {
-    await this.SysFile.update({ id: fileId }, { isDeleted: true });
+  /** 按文件 id 软删并记为 deletedBy 删除（用于更换/恢复默认头像时废弃旧头像文件，不影响未知 id） */
+  async discardFile(fileId: number, deletedBy: number): Promise<void> {
+    await rawQuery(
+      this.SysFile,
+      'UPDATE `sys_file` SET `is_deleted` = 1, `deleted_by` = ?, `deleted_at` = NOW(), `updated_at` = NOW() WHERE `id` = ? AND `is_deleted` = 0',
+      [deletedBy, fileId],
+    );
   }
 
-  /** 软删文件（保留物理文件与元数据记录，直链与列表随即失效） */
-  async deleteFile(rawId: unknown): Promise<void> {
+  /** 软删文件并记录删除人与删除时间（保留物理文件与元数据记录，直链与列表随即失效；彻底删除见回收站） */
+  async deleteFile(rawId: unknown, deletedBy: number): Promise<void> {
     const file = await this.requireActiveFile(rawId);
-    await this.SysFile.update({ id: Number(file.id) }, { isDeleted: true });
+    await rawQuery(
+      this.SysFile,
+      'UPDATE `sys_file` SET `is_deleted` = 1, `deleted_by` = ?, `deleted_at` = NOW(), `updated_at` = NOW() WHERE `id` = ? AND `is_deleted` = 0',
+      [deletedBy, Number(file.id)],
+    );
   }
 
   private async resolvePhysicalFile(file: SysFile, storageDir: string): Promise<ResolvedFile> {
@@ -632,7 +636,7 @@ export class FileService {
       url: `/files/${record.storageKey}`,
       size: Number(record.size),
       mime: record.mime,
-      folderId: Number(record.folderId),
+      folderId: toNullableNumber(record.folderId),
       folderName,
       folderPath,
       source: record.source,
@@ -643,8 +647,8 @@ export class FileService {
   }
 
   private rowToFileItem(row: Record<string, unknown>, foldersById: Map<number, SysFileFolder>): FileItem {
-    const folderId = Number(row.folder_id);
-    const folder = foldersById.get(folderId);
+    const folderId = toNullableNumber(row.folder_id as number | bigint | null | undefined);
+    const folder = folderId === null ? undefined : foldersById.get(folderId);
     return {
       id: Number(row.id),
       name: String(row.name),
@@ -668,8 +672,8 @@ export class FileService {
       throw new ApiError(404, '文件不存在或已删除');
     }
     const foldersById = await this.loadFoldersMap();
-    const folderId = Number(file.folderId);
-    const folder = foldersById.get(folderId);
+    const folderId = toNullableNumber(file.folderId);
+    const folder = folderId === null ? undefined : foldersById.get(folderId);
     const uploaderId = toNullableNumber(file.uploaderId);
     let uploaderName: string | null = null;
     if (uploaderId !== null) {

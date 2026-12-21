@@ -32,9 +32,9 @@ export class SysFile extends Bone {
   @Attribute(DataTypes.STRING(128), { allowNull: false })
   declare mime: string;
 
-  /** 所属文件夹（sys_file_folder.id） */
-  @Attribute(DataTypes.BIGINT, { allowNull: false })
-  declare folderId: bigint;
+  /** 所属文件夹（sys_file_folder.id）；null 表示根目录（原文件夹已删除时恢复的文件） */
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare folderId: bigint | null;
 
   @Attribute(DataTypes.STRING(16), { allowNull: false })
   declare source: FileSource;
@@ -43,9 +43,17 @@ export class SysFile extends Bone {
   @Attribute(DataTypes.BIGINT, { allowNull: true })
   declare uploaderId: bigint | null;
 
-  /** 软删标记：软删后直链与列表均不可访问，物理文件不立即清理 */
+  /** 软删标记：软删后直链与列表均不可访问，物理文件在彻底删除时清理 */
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })
   declare isDeleted: boolean;
+
+  /** 删除人（sys_user.id；回收站按删除人隔离，未删除时为 null） */
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare deletedBy: bigint | null;
+
+  /** 删除时间（未删除时为 null） */
+  @Attribute(DataTypes.DATE, { allowNull: true })
+  declare deletedAt: Date | null;
 
   @Attribute(DataTypes.DATE, { allowNull: false })
   declare createdAt: Date;

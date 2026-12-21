@@ -25,6 +25,7 @@ import { migrateLegacyRoleButtonGrants } from './app/module/perm/service/button_
 import { migrateLegacyViewButtons } from './app/module/view/lib/view-button-migration.ts';
 import { migrateLegacyFormButtons } from './app/module/form/lib/form-button-migration.ts';
 import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/module/file/model/SysFileFolder.ts';
+import { IDENTIFIER_PATTERN } from './app/module/form/lib/schema.ts';
 
 /**
  * 应用启动钩子：
@@ -32,7 +33,7 @@ import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/m
  * 2. 自动创建缺失的元数据表（Leoric realm.sync，仅创建不存在的表）；
  * 3. 空库（sys_user 无任何记录）时种子内置超级管理员 admin/123456（bcryptjs 哈希），重复启动不重复种子；
  * 4. 空库（sys_dept 无任何记录）时种子默认部门「总部」；admin 未分配部门时归属「总部」；
- * 5. 按内置 code 幂等补齐 12 个内置菜单：缺失才创建；仅当名称仍为旧默认名时执行改名迁移（如「流程中心」→「工作台」），
+ * 5. 按内置 code 幂等补齐 13 个内置菜单：缺失才创建；仅当名称仍为旧默认名时执行改名迁移（如「流程中心」→「工作台」），
  *    管理员自定义的名称/图标/排序不覆盖，
  *    重复启动不重复种子；
  * 6. 启动幂等清理已移除的内置菜单（v3 移除「按钮管理」button-manage）：清理旧库残留的菜单及其菜单按钮配置、
@@ -59,6 +60,8 @@ export default class AppBootHook implements ILifecycleBoot {
     await this.ensureLegacyFormColumns(realm);
     await this.ensureLegacyFlowDefColumns(realm);
     await this.ensureLegacySettingsColumns(realm);
+    await this.ensureLegacyFileColumns(realm);
+    await this.ensureLegacyBusinessTableColumns(realm);
     await realm.sync();
 
     await this.seedAdminUser();
@@ -405,6 +408,97 @@ export default class AppBootHook implements ILifecycleBoot {
     if (!existing.has('config_id')) {
       await realm.query('ALTER TABLE `sys_role_button` ADD COLUMN `config_id` BIGINT NULL');
       this.app.logger.info('[bootstrap] added missing sys_role_button column: config_id');
+    }
+  }
+
+  /**
+   * 旧开发库的 sys_file 无删除审计列（deleted_by/deleted_at，票 #55 回收站），且 folder_id 为 NOT NULL；
+   * realm.sync 不会修改已存在的表，这里幂等补齐删除审计列、放开 folder_id 可空（null = 根目录），
+   * 并以历史软删文件的上传人/updated_at 回填删除人/删除时间（sys_file 无 updated_by 列）。
+   */
+  private async ensureLegacyFileColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
+    const result = (await realm.query(
+      `SELECT COLUMN_NAME AS column_name, IS_NULLABLE AS is_nullable
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_file'`,
+    )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+    const rows = Array.isArray(result) ? result : (result?.rows ?? []);
+    if (rows.length === 0) {
+      // 空库：sys_file 尚不存在，稍后由 realm.sync 按模型完整建表
+      return;
+    }
+    const columns = new Map<string, string>();
+    for (const row of rows) {
+      const name = String(row.column_name ?? Object.values(row)[0]).toLowerCase();
+      const nullable = String(row.is_nullable ?? Object.values(row)[1] ?? '').toUpperCase();
+      columns.set(name, nullable);
+    }
+    const additions: string[] = [];
+    if (!columns.has('deleted_by')) additions.push('ADD COLUMN `deleted_by` BIGINT NULL');
+    if (!columns.has('deleted_at')) additions.push('ADD COLUMN `deleted_at` DATETIME NULL');
+    if (columns.has('folder_id') && columns.get('folder_id') === 'NO') {
+      additions.push('MODIFY COLUMN `folder_id` BIGINT NULL');
+    }
+    if (additions.length > 0) {
+      await realm.query(`ALTER TABLE \`sys_file\` ${additions.join(', ')}`);
+      this.app.logger.info('[bootstrap] migrated sys_file columns: %s', additions.join(', '));
+    }
+    await realm.query(
+      `UPDATE \`sys_file\` SET \`deleted_by\` = \`uploader_id\`, \`deleted_at\` = \`updated_at\`
+       WHERE \`is_deleted\` = 1 AND \`deleted_by\` IS NULL`,
+    );
+  }
+
+  /**
+   * 旧开发库的业务表无删除审计列（deleted_by/deleted_at，票 #55 回收站）；业务表由表单受控 DDL 创建、
+   * 不受 realm.sync 管理，这里按 form_def 枚举业务表幂等补列，并以历史软删数据的 updated_by/updated_at
+   * 回填删除人/删除时间（表名来自 form_def 且经标识符白名单校验后加反引号）。
+   */
+  private async ensureLegacyBusinessTableColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
+    const formDefResult = (await realm.query(
+      `SELECT COLUMN_NAME AS column_name
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'form_def'`,
+    )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+    const formDefColumns = Array.isArray(formDefResult) ? formDefResult : (formDefResult?.rows ?? []);
+    if (formDefColumns.length === 0) {
+      // 空库：form_def 尚不存在（此时不存在任何业务表），稍后由 realm.sync 建表
+      return;
+    }
+    const formsResult = (await realm.query('SELECT `table_name` AS table_name FROM `form_def`')) as
+      { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+    const formRows = Array.isArray(formsResult) ? formsResult : (formsResult?.rows ?? []);
+    const tableNames: string[] = [];
+    for (const row of formRows) {
+      const tableName = String(row.table_name ?? Object.values(row)[0] ?? '').toLowerCase();
+      if (IDENTIFIER_PATTERN.test(tableName) && !tableNames.includes(tableName)) {
+        tableNames.push(tableName);
+      }
+    }
+    for (const tableName of tableNames) {
+      const columnResult = (await realm.query(
+        `SELECT COLUMN_NAME AS column_name
+         FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${tableName}'`,
+      )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+      const columns = Array.isArray(columnResult) ? columnResult : (columnResult?.rows ?? []);
+      if (columns.length === 0) {
+        continue;
+      }
+      const existing = new Set(columns.map((row) => String(row.column_name ?? Object.values(row)[0]).toLowerCase()));
+      const additions: string[] = [];
+      if (!existing.has('deleted_by')) additions.push('ADD COLUMN `deleted_by` BIGINT NULL');
+      if (!existing.has('deleted_at')) additions.push('ADD COLUMN `deleted_at` DATETIME NULL');
+      if (additions.length > 0) {
+        await realm.query(`ALTER TABLE \`${tableName}\` ${additions.join(', ')}`);
+        this.app.logger.info('[bootstrap] migrated business table %s columns: %s', tableName, additions.join(', '));
+      }
+      if (existing.has('is_deleted') && existing.has('updated_by') && existing.has('updated_at')) {
+        await realm.query(
+          `UPDATE \`${tableName}\` SET \`deleted_by\` = \`updated_by\`, \`deleted_at\` = \`updated_at\`
+           WHERE \`is_deleted\` = 1 AND \`deleted_by\` IS NULL`,
+        );
+      }
     }
   }
 

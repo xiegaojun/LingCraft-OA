@@ -333,6 +333,8 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
         'updated_by',
         'updated_at',
         'is_deleted',
+        'deleted_by',
+        'deleted_at',
         'flow_status',
         'flow_instance_id',
       ];

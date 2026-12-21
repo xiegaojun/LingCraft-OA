@@ -240,9 +240,9 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
         ).toBeTruthy();
       }
 
-      // 旧按钮配置迁移幂等：业务菜单默认配置 7 条 + 内置应用固定按钮配置 34 条（重复启动不重复生成）
+      // 旧按钮配置迁移幂等：业务菜单默认配置 7 条 + 内置应用固定按钮配置 36 条（重复启动不重复生成）
       const totalConfigs = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu_button');
-      expect(Number(totalConfigs[0].count)).toBe(7 + 34);
+      expect(Number(totalConfigs[0].count)).toBe(7 + 36);
       const formConfigCount = await queryRows<{ count: number }>(
         `SELECT COUNT(*) AS count FROM sys_menu_button WHERE owner_type = 'menu' AND owner_id = ?`,
         [formMenuId],

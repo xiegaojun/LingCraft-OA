@@ -312,9 +312,19 @@ describe('图表组件（ECharts 10 种与 Mermaid 9 种）布局节点（Seam A
     const columnNames = columns.map((column) => String(column.Field));
     expect(columnNames).toContain('title');
     expect(columnNames.filter((name) => !name.startsWith('flow_') && name !== 'is_deleted')).toEqual(
-      expect.arrayContaining(['id', 'created_by', 'created_at', 'updated_by', 'updated_at', 'title']),
+      expect.arrayContaining([
+        'id',
+        'created_by',
+        'created_at',
+        'updated_by',
+        'updated_at',
+        'deleted_by',
+        'deleted_at',
+        'title',
+      ]),
     );
-    expect(columnNames.length).toBeLessThanOrEqual(10);
+    // 10 个系统列（含 deleted_by/deleted_at）+ title
+    expect(columnNames.length).toBeLessThanOrEqual(12);
 
     // 图表节点不参与记录写入：只提交字段值即可新增
     const created = await recordRequest('post', `/api/forms/${form.id}/records`).send({ title: '图表记录' });
@@ -457,7 +467,8 @@ describe('图表组件（ECharts 10 种与 Mermaid 9 种）布局节点（Seam A
     const columns = await queryRows<Record<string, string>>('SHOW COLUMNS FROM `e2e_mermaid_form`');
     const columnNames = columns.map((column) => String(column.Field));
     expect(columnNames).toContain('title');
-    expect(columnNames.length).toBeLessThanOrEqual(10);
+    // 10 个系统列（含 deleted_by/deleted_at）+ title
+    expect(columnNames.length).toBeLessThanOrEqual(12);
 
     const created = await recordRequest('post', `/api/forms/${form.id}/records`).send({ title: 'Mermaid 记录' });
     expect(created.status, JSON.stringify(created.body)).toBe(200);

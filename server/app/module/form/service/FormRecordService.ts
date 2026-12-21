@@ -823,7 +823,7 @@ export class FormRecordService {
     return this.getRecord(Number(meta.id), recordId);
   }
 
-  /** 软删业务记录：置 is_deleted = 1 并维护 updated_by/at */
+  /** 软删业务记录：置 is_deleted = 1 并记录删除人/删除时间（deleted_by/deleted_at）与 updated_by/at */
   async deleteRecord(rawFormId: unknown, rawRecordId: unknown, userId: number): Promise<void> {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
@@ -833,8 +833,8 @@ export class FormRecordService {
       throw new ApiError(400, '记录正在审批中，不可删除');
     }
     await this.query(
-      `UPDATE ${quoteIdentifier(meta.tableName)} SET is_deleted = 1, updated_by = ?, updated_at = NOW() WHERE id = ? AND is_deleted = 0`,
-      [userId, recordId],
+      `UPDATE ${quoteIdentifier(meta.tableName)} SET is_deleted = 1, deleted_by = ?, deleted_at = NOW(), updated_by = ?, updated_at = NOW() WHERE id = ? AND is_deleted = 0`,
+      [userId, userId, recordId],
     );
   }
 

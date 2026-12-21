@@ -31,7 +31,7 @@ test.afterEach(async ({ request }) => {
   });
 });
 
-/** 12 个内置菜单，默认按菜单排序值排列（与种子一致；v3 移除按钮管理） */
+/** 13 个内置菜单，默认按菜单排序值排列（与种子一致；v3 移除按钮管理、新增回收站） */
 const DEFAULT_ORDER = [
   '应用管理',
   '用户管理',
@@ -45,6 +45,7 @@ const DEFAULT_ORDER = [
   '工作台',
   '文件管理',
   '设置',
+  '回收站',
 ];
 
 /** 按名称（中文拼音）排序后的顺序 */
@@ -52,6 +53,7 @@ const NAME_SORTED_ORDER = [
   '表单设计',
   '个人中心',
   '工作台',
+  '回收站',
   '角色管理',
   '看板设计',
   '流程设计',
@@ -100,7 +102,7 @@ async function resizeWindowBy(page: Page, menuCode: string, dir: string, dx: num
 }
 
 test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
-  test('登录后进入桌面：12 个内置菜单图标（默认按排序值，无按钮管理）、底部任务栏与桌面右键菜单', async ({ page }) => {
+  test('登录后进入桌面：13 个内置菜单图标（默认按排序值，无按钮管理）、底部任务栏与桌面右键菜单', async ({ page }) => {
     await loginAsAdmin(page);
 
     await expect(iconLabels(page)).toHaveText(DEFAULT_ORDER);
@@ -754,7 +756,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     const search = page.getByTestId('menu-search');
     await expect(search).toBeFocused();
     await expect(search).toHaveAttribute('role', 'combobox');
-    await expect(page.getByRole('option')).toHaveCount(12);
+    await expect(page.getByRole('option')).toHaveCount(13);
 
     // 输入过滤 + 回车打开对应窗口
     await search.fill('表单');
@@ -773,7 +775,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(page.getByRole('option')).toHaveCount(0);
     await search.press('Escape');
     await expect(search).toHaveValue('');
-    await expect(page.getByRole('option')).toHaveCount(12);
+    await expect(page.getByRole('option')).toHaveCount(13);
     await search.press('Escape');
     await expect(page.getByRole('listbox')).toBeHidden();
 
@@ -802,6 +804,7 @@ const GROUP_DEFAULT_ORDER = [
   '工作台',
   '文件管理',
   '设置',
+  '回收站',
 ];
 
 /** 按名称（中文拼音）排序：常用工具（c）位于表单设计（b）与个人中心（g）之间 */
@@ -810,6 +813,7 @@ const GROUP_NAME_SORTED_ORDER = [
   '常用工具',
   '个人中心',
   '工作台',
+  '回收站',
   '角色管理',
   '看板设计',
   '流程设计',
@@ -1183,6 +1187,7 @@ test.describe('桌面分组（Seam B）', () => {
       '工作台',
       '文件管理',
       '设置',
+      '回收站',
     ]);
     let groups = await storedGroups(request);
     expect(groups.find((item) => item.id === 'g-manage')).toEqual({

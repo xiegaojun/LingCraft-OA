@@ -24,9 +24,9 @@ export interface BuiltinMenuSeed {
 }
 
 /**
- * 12 个内置菜单（GLOSSARY: 菜单是桌面上的一个应用图标；内置菜单不可删除）。
+ * 13 个内置菜单（GLOSSARY: 菜单是桌面上的一个应用图标；内置菜单不可删除）。
  * sort 按 10 递增，方便后续在任意两个内置菜单之间插入自定义菜单。
- * v3 起移除「按钮管理」（button-manage）内置应用。
+ * v3 起移除「按钮管理」（button-manage）内置应用，新增「回收站」（recycle-bin，票 #55）。
  */
 export const BUILTIN_MENUS: readonly BuiltinMenuSeed[] = [
   { code: 'app-manage', name: '应用管理', icon: '🧩', sort: 10 },
@@ -41,6 +41,7 @@ export const BUILTIN_MENUS: readonly BuiltinMenuSeed[] = [
   { code: 'flow-center', name: '工作台', icon: '📥', sort: 110 },
   { code: 'file-manage', name: '文件管理', icon: '📁', sort: 120 },
   { code: 'settings', name: '设置', icon: '⚙️', sort: 130 },
+  { code: 'recycle-bin', name: '回收站', icon: '🗑️', sort: 140 },
 ];
 
 /**

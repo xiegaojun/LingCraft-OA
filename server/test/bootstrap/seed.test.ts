@@ -60,7 +60,7 @@ describe('启动引导：空库自动建表与种子（Seam A）', () => {
     expect(res.body.data.user).toMatchObject({ username: 'admin', isSuperAdmin: true });
   });
 
-  test('空库启动自动创建 sys_menu 并种子 12 个内置菜单（字段完整、按排序值排列；不含按钮管理）', async () => {
+  test('空库启动自动创建 sys_menu 并种子 13 个内置菜单（字段完整、按排序值排列；不含按钮管理、含回收站）', async () => {
     const columns = await queryRows<{ column_name: string }>(
       `SELECT COLUMN_NAME AS column_name
        FROM information_schema.COLUMNS
@@ -102,6 +102,7 @@ describe('启动引导：空库自动建表与种子（Seam A）', () => {
       '工作台',
       '文件管理',
       '设置',
+      '回收站',
     ]);
     for (const menu of menus) {
       expect(Number(menu.is_builtin)).toBe(1);
@@ -109,7 +110,7 @@ describe('启动引导：空库自动建表与种子（Seam A）', () => {
       expect(menu.icon).toBeTruthy();
       expect(menu.code).toBeTruthy();
     }
-    expect(new Set(menus.map((menu) => menu.code)).size).toBe(12);
+    expect(new Set(menus.map((menu) => menu.code)).size).toBe(13);
     const sorts = menus.map((menu) => Number(menu.sort));
     expect([...sorts].sort((a, b) => a - b)).toEqual(sorts);
   });
