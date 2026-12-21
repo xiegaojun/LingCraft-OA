@@ -579,6 +579,108 @@ describe('文件管理：权限、文件夹树/CRUD/只读归档、文件列表/
     expect(deleteAgain.status).toBe(404);
   });
 
+  test('跨文件夹全局搜索：按文件名匹配可见文件并返回所在文件夹路径（跨用户文件夹与归档，排除软删）', async () => {
+    const project = (await createFolder('项目资料')).body.data as FolderItemBody;
+    const contract = (await createFolder('合同', project.id)).body.data as FolderItemBody;
+    const expense = (await createFolder('报销')).body.data as FolderItemBody;
+    const archiveFile = await uploadOne(adminToken, { source: 'system' }, '系统报告.txt', 'sys');
+    await uploadOne(adminToken, { source: 'file', folderId: String(project.id) }, '季度报告.txt', 'a');
+    await uploadOne(adminToken, { source: 'file', folderId: String(contract.id) }, '年度报告.txt', 'b');
+    const deleted = await uploadOne(adminToken, { source: 'file', folderId: String(expense.id) }, '报告模板.docx', 'c');
+    await uploadOne(adminToken, { source: 'file', folderId: String(expense.id) }, '无关.txt', 'd');
+    await uploadOne(adminToken, { source: 'file', folderId: String(expense.id) }, '100%计划.CSV', 'e');
+
+    const del = await withAuth(app.httpRequest().delete(`/api/files/${deleted.id}`));
+    expect(del.status).toBe(200);
+
+    const search = await withAuth(app.httpRequest().get('/api/files/search?keyword=报告'));
+    expect(search.status).toBe(200);
+    const body = search.body.data as FileListBody;
+    expect(body).toMatchObject({ total: 3, page: 1, pageSize: 10 });
+    expect(body.list).toHaveLength(3);
+    const byName = new Map(body.list.map((file) => [file.name, file]));
+    expect(byName.has('报告模板.docx')).toBe(false);
+    expect(byName.has('无关.txt')).toBe(false);
+    expect(byName.get('季度报告.txt')).toMatchObject({
+      folderId: project.id,
+      folderName: '项目资料',
+      folderPath: ['项目资料'],
+      source: 'file',
+    });
+    expect(byName.get('年度报告.txt')).toMatchObject({
+      folderId: contract.id,
+      folderName: '合同',
+      folderPath: ['项目资料', '合同'],
+    });
+    const archivePath = byName.get('系统报告.txt')!.folderPath;
+    expect(archivePath[0]).toBe('系统文件');
+    expect(archivePath).toHaveLength(4);
+    expect(archivePath[1]).toBe(String(new Date().getFullYear()));
+    expect(byName.get('系统报告.txt')!.folderId).toBe(archiveFile.folderId);
+
+    // 大小写不敏感与 LIKE 通配符字面转义
+    const percent = await withAuth(app.httpRequest().get('/api/files/search?keyword=%25'));
+    expect(percent.status).toBe(200);
+    expect(percent.body.data).toMatchObject({ total: 1 });
+    expect(percent.body.data.list[0].name).toBe('100%计划.CSV');
+    const lower = await withAuth(app.httpRequest().get('/api/files/search?keyword=csv'));
+    expect(lower.body.data.total).toBe(1);
+
+    // 非法分页参数
+    const badPage = await withAuth(app.httpRequest().get('/api/files/search?keyword=x&page=0'));
+    expect(badPage.status).toBe(400);
+    const badPageSize = await withAuth(app.httpRequest().get('/api/files/search?keyword=x&pageSize=15'));
+    expect(badPageSize.status).toBe(400);
+  });
+
+  test('跨文件夹全局搜索分页：跨文件夹 12 个命中按 10/页 切分，且有 file-manage 权限的用户可用、无权限 403', async () => {
+    const folderA = (await createFolder('搜索甲')).body.data as FolderItemBody;
+    const folderB = (await createFolder('搜索乙')).body.data as FolderItemBody;
+    const specsA = Array.from({ length: 6 }, (_, index) => ({
+      filename: `批量-甲-${String(index + 1).padStart(2, '0')}.txt`,
+      content: `a-${index}`,
+      contentType: 'text/plain',
+    }));
+    const specsB = Array.from({ length: 6 }, (_, index) => ({
+      filename: `批量-乙-${String(index + 1).padStart(2, '0')}.txt`,
+      content: `b-${index}`,
+      contentType: 'text/plain',
+    }));
+    expect((await uploadFiles(adminToken, { source: 'file', folderId: String(folderA.id) }, specsA)).status).toBe(200);
+    expect((await uploadFiles(adminToken, { source: 'file', folderId: String(folderB.id) }, specsB)).status).toBe(200);
+
+    const page1 = await withAuth(app.httpRequest().get('/api/files/search?keyword=批量'));
+    expect(page1.status).toBe(200);
+    const first = page1.body.data as FileListBody;
+    expect(first).toMatchObject({ total: 12, page: 1, pageSize: 10 });
+    expect(first.list).toHaveLength(10);
+    const page2 = await withAuth(app.httpRequest().get('/api/files/search?keyword=批量&page=2'));
+    const second = page2.body.data as FileListBody;
+    expect(second).toMatchObject({ total: 12, page: 2, pageSize: 10 });
+    expect(second.list).toHaveLength(2);
+    const paths = new Map([...first.list, ...second.list].map((file) => [file.id, file.folderPath.join('/')]));
+    expect(paths.size).toBe(12);
+    for (const [id, path] of paths) {
+      const folderId = [...first.list, ...second.list].find((file) => file.id === id)!.folderId;
+      expect(path).toBe(folderId === folderA.id ? '搜索甲' : '搜索乙');
+    }
+    const bigPage = await withAuth(app.httpRequest().get('/api/files/search?keyword=批量&pageSize=20'));
+    expect(bigPage.body.data).toMatchObject({ total: 12, page: 1, pageSize: 20 });
+
+    // 拥有 file-manage 权限的非超管用户可用；无权限用户 403
+    const manager = await createFileManager();
+    const managerSearch = await withAuth(app.httpRequest().get('/api/files/search?keyword=批量'), manager.token);
+    expect(managerSearch.status).toBe(200);
+    expect((managerSearch.body.data as FileListBody).total).toBe(12);
+
+    const roleId = await createRoleWithMenus('普通员工', [profileMenuId]);
+    await createUser('search-user', [roleId]);
+    const userToken = (await loginAs(app, 'search-user', 'bob-pass-1')).token;
+    const denied = await withAuth(app.httpRequest().get('/api/files/search?keyword=批量'), userToken);
+    expect(denied.status).toBe(403);
+    expect(denied.body).toMatchObject({ code: 403, data: null });
+  });
+
   test('删除非空用户文件夹：递归软删子文件夹与文件（直链失效）；未知文件夹 404', async () => {
     const parent = (await createFolder('待删目录')).body.data as FolderItemBody;
     const child = (await createFolder('子目录', parent.id)).body.data as FolderItemBody;

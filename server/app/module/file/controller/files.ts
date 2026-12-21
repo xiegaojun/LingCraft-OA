@@ -138,6 +138,18 @@ export class FilesController {
     return success(await this.fileService.listFiles(parseListQuery({ page, pageSize, keyword }), folderId));
   }
 
+  /** 跨文件夹全局搜索（统一分页形状，按文件名匹配当前可见文件并返回所在文件夹路径）：?keyword=&page=&pageSize= */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/search' })
+  async search(
+    @HTTPQuery({ name: 'page' }) page: string | undefined,
+    @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
+    @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<ListPage<FileItem>>> {
+    await this.assertAccess(ctx);
+    return success(await this.fileService.searchFiles(parseListQuery({ page, pageSize, keyword })));
+  }
+
   /** 重命名文件（需重命名按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '/:id' })
   async renameFile(

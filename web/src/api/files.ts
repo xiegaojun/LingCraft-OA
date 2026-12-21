@@ -16,10 +16,25 @@ export function fetchFileFolderTree(): Promise<FileFolderNode[]> {
   });
 }
 
+export interface FileSearchQuery {
+  keyword?: string;
+  page: number;
+  pageSize: number;
+}
+
 /** 文件管理：文件列表（统一分页形状；可按文件夹与文件名关键词过滤） */
 export function fetchFiles(params: FileListQuery): Promise<ListPage<FileItem>> {
   return request<ListPage<FileItem>>({
     url: '/files',
+    method: 'GET',
+    params,
+  });
+}
+
+/** 文件管理：跨文件夹全局搜索（统一分页形状；按文件名匹配当前可见文件，返回文件及所在文件夹路径 folderPath） */
+export function searchFiles(params: FileSearchQuery): Promise<ListPage<FileItem>> {
+  return request<ListPage<FileItem>>({
+    url: '/files/search',
     method: 'GET',
     params,
   });
