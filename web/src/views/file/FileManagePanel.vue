@@ -1,24 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
-import { ElMessage, ElMessageBox, ElTree } from 'element-plus';
-import {
-  createFileFolder,
-  deleteFile,
-  deleteFileFolder,
-  downloadFile,
-  fetchFileFolderTree,
-  fetchFiles,
-  moveFile,
-  moveFileFolder,
-  renameFile,
-  renameFileFolder,
-  searchFiles,
-  uploadManagedFiles,
-} from '@/api/files';
-import { ApiError } from '@/api/http';
+import { computed, onMounted, provide, ref } from 'vue';
+import { ElMessage } from 'element-plus';
+import { fetchFiles, searchFiles } from '@/api/files';
 import ListPagination from '@/components/ListPagination.vue';
 import { usePagedList } from '@/composables/usePagedList';
-import { useAuthStore } from '@/stores/auth';
+import FileFolderTree from './FileFolderTree.vue';
+import FileOperationDialogs from './FileOperationDialogs.vue';
+import { findFolder, folderPathNodes, formatFileSize } from './file-utils';
+import { FILE_BROWSER_KEY, useFileBrowser } from './useFileBrowser';
 import type { FileFolderNode, FileItem, MenuItem } from '@/types/api';
 
 /**
@@ -35,100 +24,61 @@ const emit = defineEmits<{
   (event: 'mutated'): void;
 }>();
 
-const auth = useAuthStore();
-const canUploadPerm = computed(() => auth.hasMenuButton(props.menu.id, 'upload'));
-const canCreateFolder = computed(() => auth.hasMenuButton(props.menu.id, 'createFolder'));
-const canRename = computed(() => auth.hasMenuButton(props.menu.id, 'rename'));
-const canMove = computed(() => auth.hasMenuButton(props.menu.id, 'move'));
-const canDelete = computed(() => auth.hasMenuButton(props.menu.id, 'delete'));
-
 const SOURCE_LABELS: Record<string, string> = {
   system: '系统',
   business: '业务',
   file: '文件管理',
 };
 
-interface FlatFolder {
-  node: FileFolderNode;
-  depth: number;
-}
-
-const treeRef = ref<InstanceType<typeof ElTree> | null>(null);
-const folderTree = ref<FileFolderNode[]>([]);
-const treeLoading = ref(false);
 const selectedFolderId = ref<number | null>(null);
-const actionError = ref('');
-const uploading = ref(false);
 const uploadInputRef = ref<HTMLInputElement | null>(null);
 
-function flattenFolders(nodes: FileFolderNode[], depth = 0, out: FlatFolder[] = []): FlatFolder[] {
-  for (const node of nodes) {
-    out.push({ node, depth });
-    flattenFolders(node.children ?? [], depth + 1, out);
-  }
-  return out;
-}
+const browser = useFileBrowser(props.menu, {
+  onMutated: () => emit('mutated'),
+  afterFolderCreated: async (folder) => {
+    selectedFolderId.value = folder.id;
+    await reloadTree();
+    handleReset();
+  },
+  afterFolderRenamed: async (folder) => {
+    selectedFolderId.value = folder.id;
+    await reloadTree();
+    await load();
+  },
+  afterFolderMoved: async (folder) => {
+    selectedFolderId.value = folder.id;
+    await reloadTree();
+    await load();
+  },
+  afterFolderDeleted: async () => {
+    selectedFolderId.value = null;
+    await reloadTree();
+    handleReset();
+  },
+  afterUploaded: async () => {
+    await load();
+  },
+  afterFileRenamed: async () => {
+    await load();
+  },
+  afterFileMoved: async () => {
+    await load();
+  },
+  afterFileDeleted: async () => {
+    await load();
+  },
+});
+provide(FILE_BROWSER_KEY, browser);
 
-function findFolder(nodes: FileFolderNode[], id: number | null): FileFolderNode | null {
-  if (id === null) {
-    return null;
-  }
-  for (const node of nodes) {
-    if (node.id === id) {
-      return node;
-    }
-    const found = findFolder(node.children ?? [], id);
-    if (found) {
-      return found;
-    }
-  }
-  return null;
-}
+const { folderTree, treeLoading, actionError, uploading, canUploadPerm, canCreateFolder, canRename, canMove, canDelete } =
+  browser;
+const { openCreateFolder, openRenameFolder, openMoveFolder, deleteFolder } = browser;
+const { handleCopy, handleDownload, openRenameFile, openMoveFile, deleteFile } = browser;
 
-function folderPathNodes(nodes: FileFolderNode[], id: number | null): FileFolderNode[] {
-  if (id === null) {
-    return [];
-  }
-  for (const node of nodes) {
-    if (node.id === id) {
-      return [node];
-    }
-    const childPath = folderPathNodes(node.children ?? [], id);
-    if (childPath.length > 0) {
-      return [node, ...childPath];
-    }
-  }
-  return [];
-}
-
-function collectSubtreeIds(node: FileFolderNode): Set<number> {
-  const ids = new Set<number>();
-  const stack: FileFolderNode[] = [node];
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    if (ids.has(current.id)) {
-      continue;
-    }
-    ids.add(current.id);
-    stack.push(...(current.children ?? []));
-  }
-  return ids;
-}
-
-const flatFolders = computed(() => flattenFolders(folderTree.value));
 const selectedFolder = computed(() => findFolder(folderTree.value, selectedFolderId.value));
 const breadcrumbNodes = computed(() => folderPathNodes(folderTree.value, selectedFolderId.value));
 const selectedIsUserFolder = computed(() => selectedFolder.value?.kind === 'user');
 const canUpload = computed(() => selectedIsUserFolder.value);
-
-const userFolderOptions = computed(() =>
-  flatFolders.value
-    .filter(({ node }) => node.kind === 'user')
-    .map(({ node, depth }) => ({
-      id: node.id,
-      label: `${'　'.repeat(depth)}${depth > 0 ? '└ ' : ''}${node.name}`,
-    })),
-);
 
 /** 列表模式：folder 为当前文件夹（含文件夹内关键词过滤），global 为跨文件夹全局搜索结果 */
 const searchMode = ref<'folder' | 'global'>('folder');
@@ -179,36 +129,25 @@ function handleReset(): void {
   reset();
 }
 
-function syncTreeCurrentKey(): void {
-  treeRef.value?.setCurrentKey(selectedFolderId.value);
-}
-
-async function loadTree(): Promise<void> {
-  treeLoading.value = true;
-  try {
-    const tree = await fetchFileFolderTree();
-    folderTree.value = tree;
-    if (selectedFolderId.value === null || !findFolder(tree, selectedFolderId.value)) {
-      selectedFolderId.value = tree[0]?.id ?? null;
-    }
-    await nextTick();
-    syncTreeCurrentKey();
-  } catch (error) {
-    actionError.value = error instanceof ApiError ? error.message : '文件夹加载失败，请稍后重试';
-  } finally {
-    treeLoading.value = false;
+async function reloadTree(): Promise<void> {
+  const tree = await browser.loadTree();
+  if (!tree) {
+    return;
+  }
+  if (selectedFolderId.value === null || !findFolder(tree, selectedFolderId.value)) {
+    selectedFolderId.value = tree[0]?.id ?? null;
   }
 }
 
 onMounted(async () => {
-  await loadTree();
+  await reloadTree();
   await load();
 });
 
 /** 另一页签操作后切回本页签时刷新：重载文件夹树与当前列表（保留当前选中文件夹、关键词与分页状态） */
 async function refresh(): Promise<void> {
   actionError.value = '';
-  await loadTree();
+  await reloadTree();
   await load();
 }
 
@@ -221,21 +160,29 @@ function handleNodeClick(node: FileFolderNode): void {
   selectedFolderId.value = node.id;
   actionError.value = '';
   searchMode.value = 'folder';
-  void nextTick(syncTreeCurrentKey);
   reset();
 }
 
-function formatFileSize(size: number): string {
-  if (size < 1024) {
-    return `${size} B`;
+function handleCreateFolder(): void {
+  openCreateFolder(selectedIsUserFolder.value ? selectedFolderId.value : null);
+}
+
+function handleRenameFolder(): void {
+  if (selectedFolder.value) {
+    openRenameFolder(selectedFolder.value);
   }
-  if (size < 1024 * 1024) {
-    return `${(size / 1024).toFixed(1)} KB`;
+}
+
+function handleMoveFolder(): void {
+  if (selectedFolder.value) {
+    openMoveFolder(selectedFolder.value);
   }
-  if (size < 1024 * 1024 * 1024) {
-    return `${(size / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function handleDeleteFolder(): void {
+  if (selectedFolder.value) {
+    void deleteFolder(selectedFolder.value);
   }
-  return `${(size / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
 function sourceLabel(source: string): string {
@@ -257,308 +204,11 @@ async function handleUploadChange(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
   const picked = Array.from(input.files ?? []);
   input.value = '';
-  const folderId = selectedFolderId.value;
-  if (picked.length === 0 || folderId === null) {
+  if (picked.length === 0) {
     return;
   }
-  if (!selectedIsUserFolder.value) {
-    actionError.value = '归档文件夹只读，请选择或新建用户文件夹后上传';
-    return;
-  }
-  uploading.value = true;
-  actionError.value = '';
-  try {
-    const uploaded = await uploadManagedFiles(picked, folderId);
-    ElMessage.success(`已上传 ${uploaded.length} 个文件`);
-    await load();
-    emit('mutated');
-  } catch (error) {
-    actionError.value = error instanceof ApiError ? error.message : '上传失败，请稍后重试';
-    ElMessage.error(actionError.value);
-  } finally {
-    uploading.value = false;
-  }
-}
-
-// ---------- 文件夹操作 ----------
-
-const folderDialogVisible = ref(false);
-const folderDialogMode = ref<'create' | 'rename'>('create');
-const folderDialogName = ref('');
-const folderDialogError = ref('');
-const folderSaving = ref(false);
-const folderCreateParentId = ref<number | null>(null);
-
-function openCreateFolder(): void {
-  folderDialogMode.value = 'create';
-  folderCreateParentId.value = selectedIsUserFolder.value ? selectedFolderId.value : null;
-  folderDialogName.value = '';
-  folderDialogError.value = '';
-  folderDialogVisible.value = true;
-}
-
-function openRenameFolder(): void {
-  if (!selectedFolder.value || !selectedIsUserFolder.value) {
-    return;
-  }
-  folderDialogMode.value = 'rename';
-  folderDialogName.value = selectedFolder.value.name;
-  folderDialogError.value = '';
-  folderDialogVisible.value = true;
-}
-
-async function submitFolderDialog(): Promise<void> {
-  if (folderSaving.value) {
-    return;
-  }
-  folderSaving.value = true;
-  folderDialogError.value = '';
-  try {
-    if (folderDialogMode.value === 'create') {
-      const created = await createFileFolder({
-        name: folderDialogName.value.trim(),
-        parentId: folderCreateParentId.value,
-      });
-      folderDialogVisible.value = false;
-      ElMessage.success('文件夹已创建');
-      selectedFolderId.value = created.id;
-      await loadTree();
-      handleReset();
-      emit('mutated');
-    } else {
-      const target = selectedFolder.value;
-      if (!target) {
-        return;
-      }
-      const updated = await renameFileFolder(target.id, folderDialogName.value.trim());
-      folderDialogVisible.value = false;
-      ElMessage.success('文件夹已重命名');
-      selectedFolderId.value = updated.id;
-      await loadTree();
-      await load();
-      emit('mutated');
-    }
-  } catch (error) {
-    folderDialogError.value = error instanceof ApiError ? error.message : '操作失败，请稍后重试';
-  } finally {
-    folderSaving.value = false;
-  }
-}
-
-const folderMoveVisible = ref(false);
-const folderMoveTargetId = ref<number>(0);
-const folderMoveError = ref('');
-const folderMoveSaving = ref(false);
-
-const folderMoveOptions = computed(() => {
-  const moving = selectedFolder.value;
-  const blocked = moving ? collectSubtreeIds(moving) : new Set<number>();
-  return [{ id: 0, label: '根目录（顶级）' }, ...userFolderOptions.value.filter((option) => !blocked.has(option.id))];
-});
-
-function openMoveFolder(): void {
-  if (!selectedFolder.value || !selectedIsUserFolder.value) {
-    return;
-  }
-  folderMoveTargetId.value = selectedFolder.value.parentId ?? 0;
-  folderMoveError.value = '';
-  folderMoveVisible.value = true;
-}
-
-async function submitMoveFolder(): Promise<void> {
-  const target = selectedFolder.value;
-  if (!target || folderMoveSaving.value) {
-    return;
-  }
-  folderMoveSaving.value = true;
-  folderMoveError.value = '';
-  try {
-    const updated = await moveFileFolder(target.id, folderMoveTargetId.value === 0 ? null : folderMoveTargetId.value);
-    folderMoveVisible.value = false;
-    ElMessage.success('文件夹已移动');
-    selectedFolderId.value = updated.id;
-    await loadTree();
-    await load();
-    emit('mutated');
-  } catch (error) {
-    folderMoveError.value = error instanceof ApiError ? error.message : '移动失败，请稍后重试';
-  } finally {
-    folderMoveSaving.value = false;
-  }
-}
-
-async function handleDeleteFolder(): Promise<void> {
-  const target = selectedFolder.value;
-  if (!target || !selectedIsUserFolder.value) {
-    return;
-  }
-  try {
-    await ElMessageBox.confirm(`确定删除文件夹「${target.name}」？其中的子文件夹与文件将一并删除。`, '删除文件夹', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    });
-  } catch {
-    return;
-  }
-  try {
-    await deleteFileFolder(target.id);
-    ElMessage.success('文件夹已删除');
-    selectedFolderId.value = null;
-    await loadTree();
-    handleReset();
-    emit('mutated');
-  } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
-  }
-}
-
-// ---------- 文件操作 ----------
-
-async function handleCopy(file: FileItem): Promise<void> {
-  const fullUrl = `${window.location.origin}${file.url}`;
-  try {
-    await writeClipboard(fullUrl);
-    ElMessage.success('访问地址已复制');
-  } catch {
-    ElMessage.error('复制失败，请手动复制访问地址');
-  }
-}
-
-async function writeClipboard(text: string): Promise<void> {
-  if (navigator.clipboard && window.isSecureContext) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return;
-    } catch {
-      // 回退到 execCommand 复制
-    }
-  }
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  textarea.setAttribute('readonly', '');
-  textarea.style.position = 'fixed';
-  textarea.style.top = '-1000px';
-  textarea.style.opacity = '0';
-  document.body.appendChild(textarea);
-  textarea.select();
-  const copied = (() => {
-    try {
-      return document.execCommand('copy');
-    } finally {
-      textarea.remove();
-    }
-  })();
-  if (!copied) {
-    throw new Error('copy failed');
-  }
-}
-
-async function handleDownload(file: FileItem): Promise<void> {
-  try {
-    const blob = await downloadFile(file.id);
-    const objectUrl = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = objectUrl;
-    link.download = file.name;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 2000);
-  } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '下载失败，请稍后重试');
-  }
-}
-
-const fileRenameVisible = ref(false);
-const fileRenameTarget = ref<FileItem | null>(null);
-const fileRenameName = ref('');
-const fileRenameError = ref('');
-const fileRenameSaving = ref(false);
-
-function openRenameFile(file: FileItem): void {
-  fileRenameTarget.value = file;
-  fileRenameName.value = file.name;
-  fileRenameError.value = '';
-  fileRenameVisible.value = true;
-}
-
-async function submitRenameFile(): Promise<void> {
-  const target = fileRenameTarget.value;
-  if (!target || fileRenameSaving.value) {
-    return;
-  }
-  fileRenameSaving.value = true;
-  fileRenameError.value = '';
-  try {
-    await renameFile(target.id, fileRenameName.value.trim());
-    fileRenameVisible.value = false;
-    ElMessage.success('文件已重命名');
-    await load();
-    emit('mutated');
-  } catch (error) {
-    fileRenameError.value = error instanceof ApiError ? error.message : '重命名失败，请稍后重试';
-  } finally {
-    fileRenameSaving.value = false;
-  }
-}
-
-const fileMoveVisible = ref(false);
-const fileMoveTarget = ref<FileItem | null>(null);
-const fileMoveTargetId = ref<number | null>(null);
-const fileMoveError = ref('');
-const fileMoveSaving = ref(false);
-
-function openMoveFile(file: FileItem): void {
-  fileMoveTarget.value = file;
-  const currentOption = userFolderOptions.value.find((option) => option.id === file.folderId);
-  fileMoveTargetId.value = currentOption?.id ?? null;
-  fileMoveError.value = '';
-  fileMoveVisible.value = true;
-}
-
-async function submitMoveFile(): Promise<void> {
-  const target = fileMoveTarget.value;
-  if (!target || fileMoveSaving.value) {
-    return;
-  }
-  if (fileMoveTargetId.value === null) {
-    fileMoveError.value = '请选择目标文件夹';
-    return;
-  }
-  fileMoveSaving.value = true;
-  fileMoveError.value = '';
-  try {
-    await moveFile(target.id, fileMoveTargetId.value);
-    fileMoveVisible.value = false;
-    ElMessage.success('文件已移动');
-    await load();
-    emit('mutated');
-  } catch (error) {
-    fileMoveError.value = error instanceof ApiError ? error.message : '移动失败，请稍后重试';
-  } finally {
-    fileMoveSaving.value = false;
-  }
-}
-
-async function handleDeleteFile(file: FileItem): Promise<void> {
-  try {
-    await ElMessageBox.confirm(`确定删除文件「${file.name}」？删除后访问地址将失效。`, '删除文件', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    });
-  } catch {
-    return;
-  }
-  try {
-    await deleteFile(file.id);
-    ElMessage.success('文件已删除');
-    await load();
-    emit('mutated');
-  } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
-  }
+  const folderId = selectedIsUserFolder.value ? selectedFolderId.value : null;
+  await browser.uploadFiles(picked, folderId, '归档文件夹只读，请选择或新建用户文件夹后上传');
 }
 </script>
 
@@ -578,43 +228,22 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
             text
             type="primary"
             data-testid="file-new-folder-btn"
-            @click="openCreateFolder"
+            @click="handleCreateFolder"
           >
             新建文件夹
           </el-button>
         </div>
-        <div v-loading="treeLoading" class="file-tree-wrap">
-          <el-tree
-            ref="treeRef"
-            class="file-tree"
-            :data="folderTree"
-            node-key="id"
-            :props="{ label: 'name', children: 'children' }"
-            default-expand-all
-            highlight-current
-            :expand-on-click-node="false"
-            data-testid="file-tree"
-            @node-click="handleNodeClick"
-          >
-            <template #default="{ data }">
-              <span
-                class="file-tree-node"
-                data-testid="file-folder-node"
-                :data-folder-id="data.id"
-                :data-folder-name="data.name"
-                :data-folder-kind="data.kind"
-              >
-                <span class="file-tree-node-name">{{ data.name }}</span>
-                <span v-if="data.readonly" class="file-tree-node-tag">只读</span>
-              </span>
-            </template>
-          </el-tree>
-        </div>
+        <FileFolderTree
+          :data="folderTree"
+          :loading="treeLoading"
+          :current-id="selectedFolderId"
+          @select="handleNodeClick"
+        />
         <div v-if="selectedIsUserFolder" class="file-folder-actions">
-          <el-button v-if="canRename" size="small" data-testid="file-folder-rename-btn" @click="openRenameFolder">
+          <el-button v-if="canRename" size="small" data-testid="file-folder-rename-btn" @click="handleRenameFolder">
             重命名
           </el-button>
-          <el-button v-if="canMove" size="small" data-testid="file-folder-move-btn" @click="openMoveFolder">
+          <el-button v-if="canMove" size="small" data-testid="file-folder-move-btn" @click="handleMoveFolder">
             移动
           </el-button>
           <el-button
@@ -787,7 +416,7 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
                     link
                     type="danger"
                     data-testid="file-delete-btn"
-                    @click="handleDeleteFile(row)"
+                    @click="deleteFile(row)"
                   >
                     删除
                   </el-button>
@@ -810,118 +439,7 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
       </section>
     </div>
 
-    <el-dialog
-      v-model="folderDialogVisible"
-      :title="folderDialogMode === 'create' ? '新建文件夹' : '重命名文件夹'"
-      width="420px"
-      destroy-on-close
-    >
-      <div v-if="folderDialogError" class="dialog-error" data-testid="file-folder-dialog-error">
-        {{ folderDialogError }}
-      </div>
-      <p v-if="folderDialogMode === 'create'" class="file-dialog-hint">
-        {{ folderCreateParentId === null ? '将创建在根目录' : '将创建在当前文件夹下' }}
-      </p>
-      <el-input
-        v-model="folderDialogName"
-        size="small"
-        maxlength="64"
-        placeholder="请输入文件夹名称"
-        data-testid="file-folder-name-input"
-        @keyup.enter="submitFolderDialog"
-      />
-      <template #footer>
-        <el-button size="small" data-testid="file-folder-cancel" @click="folderDialogVisible = false">取消</el-button>
-        <el-button
-          size="small"
-          type="primary"
-          :loading="folderSaving"
-          data-testid="file-folder-submit"
-          @click="submitFolderDialog"
-        >
-          保存
-        </el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="folderMoveVisible" title="移动文件夹" width="420px" destroy-on-close>
-      <div v-if="folderMoveError" class="dialog-error" data-testid="file-folder-move-error">
-        {{ folderMoveError }}
-      </div>
-      <el-select
-        v-model="folderMoveTargetId"
-        size="small"
-        class="dialog-select"
-        placeholder="选择目标位置"
-        data-testid="file-folder-move-select"
-      >
-        <el-option v-for="option in folderMoveOptions" :key="option.id" :label="option.label" :value="option.id" />
-      </el-select>
-      <template #footer>
-        <el-button size="small" data-testid="file-folder-move-cancel" @click="folderMoveVisible = false"
-          >取消</el-button
-        >
-        <el-button
-          size="small"
-          type="primary"
-          :loading="folderMoveSaving"
-          data-testid="file-folder-move-submit"
-          @click="submitMoveFolder"
-        >
-          确定
-        </el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="fileRenameVisible" title="重命名文件" width="420px" destroy-on-close>
-      <div v-if="fileRenameError" class="dialog-error" data-testid="file-rename-error">{{ fileRenameError }}</div>
-      <el-input
-        v-model="fileRenameName"
-        size="small"
-        maxlength="255"
-        placeholder="请输入文件名"
-        data-testid="file-rename-input"
-        @keyup.enter="submitRenameFile"
-      />
-      <template #footer>
-        <el-button size="small" data-testid="file-rename-cancel" @click="fileRenameVisible = false">取消</el-button>
-        <el-button
-          size="small"
-          type="primary"
-          :loading="fileRenameSaving"
-          data-testid="file-rename-submit"
-          @click="submitRenameFile"
-        >
-          保存
-        </el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="fileMoveVisible" title="移动文件" width="420px" destroy-on-close>
-      <div v-if="fileMoveError" class="dialog-error" data-testid="file-move-error">{{ fileMoveError }}</div>
-      <el-select
-        v-model="fileMoveTargetId"
-        size="small"
-        class="dialog-select"
-        placeholder="选择目标文件夹"
-        data-testid="file-move-select"
-      >
-        <el-option v-for="option in userFolderOptions" :key="option.id" :label="option.label" :value="option.id" />
-      </el-select>
-      <p v-if="userFolderOptions.length === 0" class="file-dialog-hint">暂无可用的用户文件夹，请先新建文件夹。</p>
-      <template #footer>
-        <el-button size="small" data-testid="file-move-cancel" @click="fileMoveVisible = false">取消</el-button>
-        <el-button
-          size="small"
-          type="primary"
-          :loading="fileMoveSaving"
-          data-testid="file-move-submit"
-          @click="submitMoveFile"
-        >
-          确定
-        </el-button>
-      </template>
-    </el-dialog>
+    <FileOperationDialogs />
   </div>
 </template>
 
@@ -963,40 +481,6 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
   font-size: 13px;
   font-weight: 600;
   color: var(--lc-text);
-}
-
-.file-tree-wrap {
-  min-height: 120px;
-}
-
-.file-tree :deep(.el-tree-node__content) {
-  height: 30px;
-  border-radius: var(--lc-radius-sm);
-}
-
-.file-tree-node {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 13px;
-  color: var(--lc-text-2);
-}
-
-.file-tree-node-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.file-tree-node-tag {
-  flex: none;
-  padding: 0 4px;
-  border: 1px solid var(--lc-border);
-  border-radius: var(--lc-radius-sm);
-  font-size: 10px;
-  line-height: 16px;
-  color: var(--lc-text-muted);
 }
 
 .file-folder-actions {
@@ -1114,12 +598,5 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
 .file-total {
   font-size: 13px;
   color: var(--lc-text-3);
-}
-
-.file-dialog-hint {
-  margin: 0 0 8px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--lc-text-muted);
 }
 </style>
