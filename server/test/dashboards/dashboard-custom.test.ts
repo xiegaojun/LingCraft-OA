@@ -443,6 +443,219 @@ describe('看板自定义图表（#65）：单数据源原始行与 JSON 变量�
     );
   });
 
+  test('JSON 变量：白名单函数求值 + 占位符整值替换（真实类型）与子串插值，数据接口返回求值后 option', async () => {
+    const option = {
+      title: { text: '共 ${$count} 条，首行 ${first}' },
+      xAxis: { type: 'category', data: '${top2}' },
+      yAxis: { type: 'value', max: '${total}' },
+      meta: {
+        titles: '${titles}',
+        statuses: '${statuses}',
+        pick: '${pick}',
+        firstRow: '${row0}',
+        rows: '${$rows}',
+        count: '${itemCount}',
+        aliasRows: '${rows}',
+        aliasCount: '${count}',
+        avg: '${avg}',
+        max: '${max}',
+        min: '${min}',
+        rowCount: '${rowCount}',
+        avgText: '平均 ${avg} 分',
+      },
+      series: [{ type: 'bar', data: '${amounts}' }],
+    };
+    const variables = {
+      titles: 'PLUCK($rows, "title")',
+      amounts: 'PLUCK($rows, "amount")',
+      statuses: 'DISTINCT(PLUCK($rows, "status"))',
+      first: 'GET(PLUCK($rows, "title"), 0)',
+      row0: 'GET($rows, 0)',
+      top2: 'LIMIT($titles, 2)',
+      pick: 'LIMIT(SORT(PLUCK($rows, "title"), desc), 2)',
+      total: 'SUM(PLUCK($rows, "amount"))',
+      avg: 'AVG(PLUCK($rows, "amount"))',
+      max: 'MAX(PLUCK($rows, "amount"))',
+      min: 'MIN(PLUCK($rows, "amount"))',
+      itemCount: 'COUNT($rows)',
+      rowCount: 'COUNT($rows)',
+    };
+    const payload = {
+      type: 'custom',
+      formId,
+      custom: { option, variables, fields: ['title', 'amount', 'status'] },
+    };
+    const resolvedOption = {
+      title: { text: '共 6 条，首行 Alpha' },
+      xAxis: { type: 'category', data: ['Alpha', 'Beta'] },
+      yAxis: { type: 'value', max: 1100 },
+      meta: {
+        titles: ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta'],
+        statuses: ['todo', 'done'],
+        pick: ['Zeta', 'Gamma'],
+        firstRow: { title: 'Alpha', amount: 100, status: 'todo' },
+        rows: [
+          { title: 'Alpha', amount: 100, status: 'todo' },
+          { title: 'Beta', amount: 200, status: 'done' },
+          { title: 'Gamma', amount: 300, status: 'todo' },
+          { title: 'Delta', amount: 400, status: 'done' },
+          { title: 'Epsilon', amount: 100, status: 'todo' },
+          { title: 'Zeta', amount: null, status: 'todo' },
+        ],
+        count: 6,
+        aliasRows: [
+          { title: 'Alpha', amount: 100, status: 'todo' },
+          { title: 'Beta', amount: 200, status: 'done' },
+          { title: 'Gamma', amount: 300, status: 'todo' },
+          { title: 'Delta', amount: 400, status: 'done' },
+          { title: 'Epsilon', amount: 100, status: 'todo' },
+          { title: 'Zeta', amount: null, status: 'todo' },
+        ],
+        aliasCount: 6,
+        avg: 220,
+        max: 400,
+        min: 100,
+        rowCount: 6,
+        avgText: '平均 220 分',
+      },
+      series: [{ type: 'bar', data: [100, 200, 300, 400, 100, null] }],
+    };
+    expect(await previewOk(payload)).toEqual({
+      chartId: 'preview',
+      type: 'custom',
+      value: null,
+      rows: resolvedOption.meta.rows,
+      count: 6,
+      option: resolvedOption,
+    });
+
+    // 保存后数据接口返回同样的求值结果（原始行 + count + 求值后 option），落库仍保存原始未求值配置
+    const created = await createDashboard({
+      name: '变量看板',
+      charts: [
+        {
+          id: 'custom-vars',
+          type: 'custom',
+          title: '变量图',
+          layout: { x: 0, y: 0, w: 6, h: 4 },
+          formId,
+          custom: { option, variables, fields: ['title', 'amount', 'status'] },
+        },
+      ],
+    });
+    expect(created.charts[0].custom).toEqual({
+      option,
+      variables,
+      fields: ['title', 'amount', 'status'],
+      limit: 1000,
+    });
+    const data = await dashboardData(created.id);
+    expect(data.charts[0]).toEqual({
+      chartId: 'custom-vars',
+      type: 'custom',
+      value: null,
+      rows: resolvedOption.meta.rows,
+      count: 6,
+      option: resolvedOption,
+    });
+  });
+
+  test('JSON 变量：无数据源时的常量/内置变量（数字/对象/数组/字符串）与过滤后 $count/$rows', async () => {
+    // 无数据源：仅内置 $rows(空)/$count(0) 与常量变量可用
+    expect(
+      await previewOk({
+        type: 'custom',
+        custom: {
+          option: {
+            title: { text: '${hello} ${$count}' },
+            n: '${n}',
+            obj: '${obj}',
+            arr: '${arr}',
+            ref: '${ref}',
+            raw: '${$rows}',
+            alias: '${count}',
+          },
+          variables: {
+            hello: '你好',
+            n: 42,
+            obj: { a: 1 },
+            arr: [1, 2],
+            ref: '$count',
+          },
+        },
+      }),
+    ).toEqual({
+      chartId: 'preview',
+      type: 'custom',
+      value: null,
+      rows: [],
+      count: 0,
+      option: {
+        title: { text: '你好 0' },
+        n: 42,
+        obj: { a: 1 },
+        arr: [1, 2],
+        ref: 0,
+        raw: [],
+        alias: 0,
+      },
+    });
+
+    // 有筛选/条数上限：变量基于截断后的 $rows 求值，$count 为筛选匹配总数
+    const filtered = await previewOk({
+      type: 'custom',
+      formId,
+      filters: [{ field: 'status', operator: 'eq', value: 'todo' }],
+      custom: {
+        option: { text: '${total} / ${$count}' },
+        variables: { total: 'COUNT($rows)', names: 'PLUCK($rows, "title")' },
+        fields: ['title', 'amount'],
+        sort: { field: 'amount', order: 'desc' },
+        limit: 2,
+      },
+    });
+    expect(filtered.count).toBe(4);
+    expect(filtered.rows).toHaveLength(2);
+    expect(filtered.option).toEqual({ text: '2 / 4' });
+  });
+
+  test('JSON 变量保存校验：非法变量名/保留名/未知函数/参数错误/字段白名单/未定义变量/占位符/循环引用均 400', async () => {
+    const withVars = (variables: unknown, option: unknown = { series: [] }, fields: string[] | null = ['title', 'amount']) => ({
+      type: 'custom',
+      ...(fields ? { formId } : {}),
+      custom: { option, variables, ...(fields ? { fields } : {}) },
+    });
+    await previewError({ type: 'custom', custom: { option: { series: [] }, variables: 'x' } }, '自定义图表 variables 必须是 JSON 对象');
+    await previewError(withVars({ '1bad': 'PLUCK($rows, "title")' }), '变量名「1bad」不合法');
+    await previewError(withVars({ rows: 'COUNT($rows)' }), '变量名「rows」为系统保留');
+    await previewError(withVars({ count: 'COUNT($rows)' }), '变量名「count」为系统保留');
+    await previewError(withVars({ a: 'FOO($rows)' }), '不支持的变量函数「FOO」');
+    await previewError(withVars({ a: 'PLUCK($rows)' }), '函数「PLUCK」需要 2 个参数');
+    await previewError(withVars({ a: 'SUM($rows, 1)' }), '函数「SUM」需要 1 个参数');
+    await previewError(withVars({ a: 'PLUCK($rows, "secret")' }), '函数「PLUCK」引用的字段「secret」须在数据源字段白名单内');
+    await previewError(withVars({ a: 'PLUCK($rows, "nope")' }), '函数「PLUCK」引用的字段「nope」须在数据源字段白名单内');
+    await previewError(withVars({ a: 'PLUCK($rows, "title")' }, { series: [] }, null), '函数「PLUCK」引用的字段「title」须在数据源字段白名单内');
+    await previewError(withVars({ a: 'PLUCK($rows, $titles)' }), '函数「PLUCK」的字段参数必须是字段名字符串');
+    await previewError(withVars({ a: 'LIMIT(PLUCK($rows, "title"), -1)' }), '函数「LIMIT」的第二个参数必须是非负整数');
+    await previewError(withVars({ a: 'SORT(PLUCK($rows, "title"), up)' }), '函数「SORT」的排序方向必须是 asc 或 desc');
+    await previewError(
+      withVars({ a: 'GET(PLUCK($rows, "title"), "x")' }),
+      '变量「a」求值失败：函数「GET」的下标必须是非负整数',
+    );
+    await previewError(withVars({ a: '$missing' }), '未定义变量「missing」');
+    await previewError(withVars({ a: 'SUM(' }), '变量表达式语法错误');
+    await previewError(withVars({ a: '$b', b: '$a' }), '变量「a」循环引用');
+    // 占位符校验：未定义/非法变量名
+    await previewError(withVars({}, { title: { text: '${missing}' } }), '未定义变量「missing」');
+    await previewError(withVars({}, { title: { text: '${1bad}' } }), '变量名「1bad」不合法');
+    await previewError(withVars({}, { title: { text: '${}' } }), '占位符变量名不能为空');
+    // 运行时求值错误（保存/预览）→ 400 并指明变量名
+    await previewError(
+      withVars({ a: 'SUM(1)' }, { title: { text: '${a}' } }),
+      '变量「a」求值失败：函数「SUM」的第一个参数必须是数组',
+    );
+  });
+
   test('查询时按最新表单元数据重新校验：已选字段被隐藏后数据接口 400', async () => {
     const created = await createDashboard({
       name: '隐藏字段看板',

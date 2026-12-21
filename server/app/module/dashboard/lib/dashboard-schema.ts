@@ -14,6 +14,7 @@ import {
   parseCustomFields,
   parseCustomLimit,
   parseCustomSort,
+  parseCustomVariables,
   type DashboardCustomSort,
 } from './custom-chart.ts';
 
@@ -702,13 +703,16 @@ export function parseCustomConfig(value: unknown, fields: FormField[] | null): D
     if (hasSourceFields || hasSort || hasLimit) {
       throw new ApiError(400, '「自定义图表」请先选择数据源表单');
     }
-    return { option: parsedOption };
+    const variables = parseCustomVariables(value.variables, parsedOption, []);
+    return { option: parsedOption, ...(variables ? { variables } : {}) };
   }
   const selectedFields = parseCustomFields(value.fields, fields);
   const sort = parseCustomSort(value.sort, selectedFields);
   const limit = parseCustomLimit(value.limit);
+  const variables = parseCustomVariables(value.variables, parsedOption, selectedFields);
   return {
     option: parsedOption,
+    ...(variables ? { variables } : {}),
     fields: selectedFields,
     ...(sort ? { sort } : {}),
     limit,
