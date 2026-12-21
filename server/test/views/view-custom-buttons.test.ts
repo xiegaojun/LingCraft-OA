@@ -282,6 +282,131 @@ describe('视图内联自定义按钮与事件配置（Seam A）', () => {
       expect(res.body.message, JSON.stringify(item.buttons)).toContain(item.message);
     }
   });
-});
 
-void loginAs;
+  test('运行与权限：内联自定义按钮权限码 menu:<menuId>:custom:<key>，角色树展示授权并按权限显隐', async () => {
+    const formId = await createForm();
+    const asyncScript = 'async function onClick($inject) {\n  await $inject.api.refresh();\n}';
+    const view = await createViewOk({
+      name: '权限内联按钮视图',
+      formId,
+      buttons: [
+        { action: 'add', sort: 10 },
+        {
+          action: null,
+          key: 'summary',
+          label: '选中汇总',
+          icon: 'Printer',
+          position: 'toolbar',
+          visible: true,
+          sort: 20,
+          events: { click: CLICK_SCRIPT },
+        },
+        {
+          action: null,
+          key: 'rowAct',
+          label: '行处理',
+          icon: 'Operation',
+          position: 'row',
+          visible: true,
+          sort: 30,
+          events: { click: asyncScript },
+        },
+        {
+          action: null,
+          key: 'hidden',
+          label: '隐藏按钮',
+          position: 'toolbar',
+          visible: false,
+          sort: 40,
+          events: { click: CLICK_SCRIPT },
+        },
+      ],
+    });
+    const menuId = await createMenu(view.id);
+
+    // admin：运行时返回标准按钮 + 可见的自定义按钮（隐藏按钮不返回）
+    const adminButtons = await runtimeButtons(view.id, menuId);
+    expect(adminButtons.map((button) => [button.label, button.type, button.action, button.position, button.code, button.key])).toEqual([
+      ['新增', 'standard', 'add', 'toolbar', `menu:${menuId}:add`, null],
+      ['选中汇总', 'custom', null, 'toolbar', `menu:${menuId}:custom:summary`, 'summary'],
+      ['行处理', 'custom', null, 'row', `menu:${menuId}:custom:rowAct`, 'rowAct'],
+    ]);
+    expect(adminButtons[1]).toMatchObject({
+      icon: 'Printer',
+      script: null,
+      events: { click: CLICK_SCRIPT },
+      source: 'view',
+    });
+    expect(adminButtons[1].buttonId).toBeGreaterThan(0);
+    expect(adminButtons[2].events?.click).toBe(asyncScript);
+    expect(adminButtons.some((button) => button.key === 'hidden')).toBe(false);
+
+    // 旧按钮目录不包含内联自定义按钮的内部定义行
+    const catalogRes = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
+    expect(catalogRes.status).toBe(200);
+    const catalogCodes = (catalogRes.body.data as { buttons: Array<{ code: string }> }).buttons.map((b) => b.code);
+    expect(catalogCodes.some((code) => code.startsWith('custom:view:'))).toBe(false);
+
+    // 角色授权树：视图菜单下聚合标准按钮与内联自定义按钮
+    const tree = await grantOptions();
+    const menuNode = tree.find((node) => node.id === menuId)!;
+    const customNodes = menuNode.children.filter((child) => child.type === 'custom');
+    expect(
+      customNodes.map((child) => [
+        child.label,
+        child.code,
+        child.buttonCode,
+        child.ownerType,
+        child.ownerId,
+        child.icon,
+      ]),
+    ).toEqual([
+      ['选中汇总', `menu:${menuId}:custom:summary`, `custom:view:${view.id}:summary`, 'view', view.id, 'Printer'],
+      ['行处理', `menu:${menuId}:custom:rowAct`, `custom:view:${view.id}:rowAct`, 'view', view.id, 'Operation'],
+      ['隐藏按钮', `menu:${menuId}:custom:hidden`, `custom:view:${view.id}:hidden`, 'view', view.id, ''],
+    ]);
+    const addNode = menuNode.children.find((child) => child.buttonCode === 'action:add')!;
+    expect(addNode.code).toBe(`menu:${menuId}:add`);
+
+    // 仅授予「新增」与「选中汇总」：运行时按权限过滤，/api/auth/me 含新权限码
+    const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({
+      name: '内联按钮角色',
+      menuIds: [menuId],
+      buttonConfigIds: [addNode.configId, customNodes[0].configId],
+    });
+    expect(roleRes.status, JSON.stringify(roleRes.body)).toBe(200);
+    const roleId = (roleRes.body.data as { id: number }).id;
+    const userRes = await withAuth(app.httpRequest().post('/api/users')).send({
+      username: 'inline-btn-user',
+      name: 'inline-btn-user',
+      password: 'inline-btn-pass',
+      roleIds: [roleId],
+    });
+    expect(userRes.status, JSON.stringify(userRes.body)).toBe(200);
+    const login = await loginAs(app, 'inline-btn-user', 'inline-btn-pass');
+    const userButtons = await runtimeButtons(view.id, menuId, login.token);
+    expect(userButtons.map((button) => [button.label, button.code])).toEqual([
+      ['新增', `menu:${menuId}:add`],
+      ['选中汇总', `menu:${menuId}:custom:summary`],
+    ]);
+    const meRes = await withAuth(app.httpRequest().get('/api/auth/me'), login.token);
+    expect(meRes.status).toBe(200);
+    const buttonCodes = (meRes.body.data as { buttonCodes: string[] }).buttonCodes;
+    expect(buttonCodes).toContain(`menu:${menuId}:custom:summary`);
+    expect(buttonCodes).not.toContain(`menu:${menuId}:custom:rowAct`);
+
+    // 删除自定义按钮后：授权树不再出现该节点，角色授权行清理
+    const removed = await withAuth(app.httpRequest().put(`/api/views/${view.id}`)).send({
+      buttons: [{ action: 'add', sort: 10 }],
+    });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    const treeAfter = await grantOptions();
+    const menuAfter = treeAfter.find((node) => node.id === menuId)!;
+    expect(menuAfter.children.some((child) => child.type === 'custom')).toBe(false);
+    const roleDetail = await withAuth(app.httpRequest().get(`/api/roles/${roleId}`));
+    expect(roleDetail.status).toBe(200);
+    expect((roleDetail.body.data as { buttonConfigIds: number[] }).buttonConfigIds).not.toContain(
+      customNodes[0].configId,
+    );
+  });
+});

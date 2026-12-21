@@ -1,9 +1,10 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import ExcelJS from 'exceljs';
 import { ApiError } from '../../../lib/api_response.ts';
+import { inlineCustomButtonCode, isInlineCustomButtonCode } from '../../../lib/button_codes.ts';
 import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
-import { parseButtonEvents, wrapLegacyScriptAsClickEvent } from '../../../lib/script.ts';
+import { parseButtonEvents } from '../../../lib/script.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 import {
@@ -26,7 +27,7 @@ import { FormService, type FormItem } from '../../form/service/FormService.ts';
 import { SysButton, type ButtonPosition, type ButtonType } from '../../button/model/SysButton.ts';
 import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
-import { effectiveButtonCode, standardButtonAction } from '../../perm/service/button_grants.ts';
+import { customButtonCode, effectiveButtonCode, standardButtonAction } from '../../perm/service/button_grants.ts';
 import { requestApiDataSource, resolveApiSearchParams } from '../lib/api-proxy.ts';
 import { parseImportWorkbook } from '../lib/view-import.ts';
 import {
@@ -47,7 +48,6 @@ import {
   parseViewName,
   parseViewPageSize,
   parseViewSourceType,
-  uniqueCustomButtonKey,
   VIEW_BUTTON_POSITIONS,
   VIEW_CUSTOM_BUTTON_KEY_PATTERN,
   VIEW_SELECTION_MODES,
@@ -111,21 +111,25 @@ export interface ViewOption {
 
 /** 视图运行时按钮（视图配置按钮 + 菜单按钮配置 + 兼容的视图级按钮配置，按授权码过滤前） */
 export interface ViewRuntimeButton {
-  /** 配置标识（视图配置取按钮定义 id；菜单/视图级配置取配置行 id） */
+  /** 配置标识（标准按钮取按钮定义 id；内联自定义按钮取内部按钮定义 id；菜单/视图级旧配置取配置行 id） */
   configId: number;
   buttonId: number;
+  /** 内联自定义按钮键（仅内联自定义按钮；标准/旧兼容按钮为 null） */
+  key: string | null;
   /** 生效显示名称（本地覆盖优先，否则取按钮定义名称） */
   label: string;
   /** 生效图标（本地覆盖优先，否则取按钮定义图标） */
   icon: string;
-  /** 生效权限码（标准按钮按菜单上下文 menu:<menuId>:<action>；自定义按钮为按钮定义 code） */
+  /** 生效权限码（标准按钮按菜单上下文 menu:<menuId>:<action>；内联自定义按钮 menu:<menuId>:custom:<key>；旧自定义按钮为定义 code） */
   code: string;
-  /** 按钮类型：standard 内置语义动作 / custom 执行用户脚本 */
+  /** 按钮类型：standard 内置语义动作 / custom 执行用户脚本或事件 */
   type: ButtonType;
   /** 标准按钮语义动作键（add/edit/delete/view/batchDelete 等）；自定义按钮为 null */
   action: string | null;
-  /** 按钮定义保存的用户脚本（可为空） */
+  /** 旧自定义按钮保存的用户脚本（可为空；内联自定义按钮为 null，脚本在 events 中） */
   script: string | null;
+  /** 内联自定义按钮事件脚本（事件名 → 函数源码，仅 click）；标准/旧兼容按钮为 null */
+  events: Record<string, string> | null;
   position: ButtonPosition;
   sort: number;
   /** 配置来源：view（视图按钮配置/默认按钮）/ menu（菜单按钮配置） */
@@ -583,8 +587,17 @@ export class ViewService {
         batchDeleteSort = config.sort;
         continue;
       }
-      // 内联自定义按钮的授权配置行在 #61 权限同步中单独处理
-      if (config.action === null) {
+      if (config.action === null && config.key) {
+        // 内联自定义按钮：同步内部按钮定义行（custom:view:<viewId>:<key>），授权配置行仍挂 ownerType=view
+        const shadowId = await this.ensureInlineCustomButtonDef(viewId, config, buttons);
+        desired.set(shadowId, {
+          buttonId: shadowId,
+          label: config.label || null,
+          icon: config.icon || null,
+          position: config.position,
+          visible: config.visible,
+          sort: config.sort,
+        });
         continue;
       }
       desired.set(config.buttonId, {
@@ -659,6 +672,48 @@ export class ViewService {
         sort: entry.sort,
       });
     }
+  }
+
+  /**
+   * 确保内联自定义按钮的内部按钮定义行存在（code `custom:view:<viewId>:<key>`，不出现在旧按钮目录），
+   * 并同步名称/图标/位置/排序；返回按钮定义 id（供授权配置行与有效权限码计算复用）。
+   */
+  private async ensureInlineCustomButtonDef(
+    viewId: number,
+    config: ViewButtonConfig,
+    buttons: SysButton[],
+  ): Promise<number> {
+    const code = inlineCustomButtonCode(viewId, config.key as string);
+    const name = config.label || '自定义按钮';
+    const icon = config.icon || '';
+    const existing = buttons.find((button) => button.code === code);
+    if (!existing) {
+      const created = await SysButton.create({
+        menuId: null,
+        name,
+        code,
+        isDefault: false,
+        icon,
+        category: 'view',
+        position: config.position,
+        visible: true,
+        type: 'custom',
+        builtin: false,
+        script: null,
+        sort: config.sort,
+      });
+      buttons.push(created);
+      return Number(created.id);
+    }
+    const dirty =
+      existing.name !== name ||
+      (existing.icon ?? '') !== icon ||
+      existing.position !== config.position ||
+      Number(existing.sort) !== config.sort;
+    if (dirty) {
+      await SysButton.update({ id: existing.id }, { name, icon, position: config.position, sort: config.sort });
+    }
+    return Number(existing.id);
   }
 
   /** 删除视图（软删） */
@@ -1193,11 +1248,6 @@ export class ViewService {
           def = byAction.get(action) ?? def;
         }
       }
-      // 旧全局自定义按钮引用：自动转换为视图内联自定义按钮（原脚本包装为 click 事件）
-      if (action === null) {
-        result.push(this.convertLegacyCustomViewButton(def, entry, index, seenKeys));
-        continue;
-      }
       const buttonId = Number(def.id);
       if (seen.has(buttonId)) {
         throw new ApiError(400, `视图按钮配置「${def.name}」重复`);
@@ -1324,66 +1374,6 @@ export class ViewService {
     return { action: null, buttonId: 0, key, label, icon, position, visible, sort, templateUrl: '', events };
   }
 
-  /** 旧全局自定义按钮引用 → 内联自定义按钮（原按钮脚本包装为 click 事件，保留 api/ctx 注入） */
-  private convertLegacyCustomViewButton(
-    def: SysButton,
-    entry: Record<string, unknown>,
-    index: number,
-    seenKeys: Set<string>,
-  ): ViewButtonConfig {
-    let key: string;
-    const rawKey = typeof entry.key === 'string' ? entry.key.trim() : '';
-    if (rawKey !== '') {
-      if (!VIEW_CUSTOM_BUTTON_KEY_PATTERN.test(rawKey)) {
-        throw new ApiError(400, `视图自定义按钮的按钮键「${rawKey}」不合法`);
-      }
-      key = rawKey;
-      if (seenKeys.has(key)) {
-        throw new ApiError(400, `视图自定义按钮的按钮键「${key}」重复`);
-      }
-    } else {
-      key = uniqueCustomButtonKey(def.code, seenKeys);
-    }
-    const entryLabel = this.parseViewButtonText(entry.label, def.name, '按钮名称');
-    const label = entryLabel || (def.name ?? '').trim() || '自定义按钮';
-    const entryIcon = this.parseViewButtonText(entry.icon, def.name, '按钮图标');
-    const icon = entryIcon || (def.icon ?? '').trim();
-    let position: ViewButtonPosition;
-    if (entry.position === undefined || entry.position === null || entry.position === '') {
-      position = viewButtonPositionOf(def.position, 'toolbar');
-    } else if (
-      typeof entry.position === 'string' &&
-      (VIEW_BUTTON_POSITIONS as readonly string[]).includes(entry.position)
-    ) {
-      position = entry.position as ViewButtonPosition;
-    } else {
-      throw new ApiError(400, `视图按钮配置「${def.name}」的位置不支持`);
-    }
-    let visible = true;
-    if (entry.visible !== undefined && entry.visible !== null) {
-      if (typeof entry.visible !== 'boolean') {
-        throw new ApiError(400, `视图按钮配置「${def.name}」的显隐必须为布尔值`);
-      }
-      visible = entry.visible;
-    }
-    let sort: number;
-    if (entry.sort === undefined || entry.sort === null) {
-      sort = (index + 1) * 10;
-    } else if (typeof entry.sort === 'number' && Number.isInteger(entry.sort)) {
-      sort = entry.sort;
-    } else {
-      throw new ApiError(400, `视图按钮配置「${def.name}」的排序必须为整数`);
-    }
-    let events: Record<string, string>;
-    if (entry.events !== undefined && entry.events !== null) {
-      events = parseButtonEvents(entry.events, `视图按钮配置「${label}」`);
-    } else {
-      events = def.script && def.script.trim() !== '' ? { click: wrapLegacyScriptAsClickEvent(def.script) } : {};
-    }
-    seenKeys.add(key);
-    return { action: null, buttonId: 0, key, label, icon, position, visible, sort, templateUrl: '', events };
-  }
-
   private parseViewButtonText(value: unknown, buttonName: string, fieldLabel: string): string {
     if (value === undefined || value === null) {
       return '';
@@ -1433,8 +1423,10 @@ export class ViewService {
             .filter((config) => config.ownerType === 'menu' && Number(config.ownerId) === menuId)
             .sort((a, b) => Number(a.sort) - Number(b.sort) || Number(a.id) - Number(b.id));
     const buttonById = new Map(buttons.map((button) => [Number(button.id), button]));
+    const buttonByCode = new Map(buttons.map((button) => [button.code, button]));
     const items: ViewRuntimeButton[] = [];
     const seenButtonIds = new Set<number>();
+    const seenCustomKeys = new Set<string>();
 
     const push = (config: {
       configId: number;
@@ -1448,7 +1440,8 @@ export class ViewService {
       templateUrl?: string | null;
     }): void => {
       const def = buttonById.get(config.buttonId);
-      if (!def || config.visible === false || seenButtonIds.has(config.buttonId)) {
+      // 内联自定义按钮的内部定义行只用于授权，运行时按钮由视图内联配置直接生成
+      if (!def || isInlineCustomButtonCode(def.code) || config.visible === false || seenButtonIds.has(config.buttonId)) {
         return;
       }
       seenButtonIds.add(config.buttonId);
@@ -1463,12 +1456,14 @@ export class ViewService {
       items.push({
         configId: config.configId,
         buttonId: config.buttonId,
+        key: null,
         label: config.label || def.name,
         icon: config.icon || def.icon || '',
         code,
         type: def.type === 'standard' ? 'standard' : 'custom',
         action,
         script: def.script ?? null,
+        events: null,
         position,
         sort: config.sort,
         source: config.source,
@@ -1480,6 +1475,33 @@ export class ViewService {
       .map((config, index) => ({ config, index }))
       .sort((a, b) => a.config.sort - b.config.sort || a.index - b.index)
       .forEach(({ config }) => {
+        // 内联自定义按钮：名称/图标/位置/事件随视图保存，权限码 menu:<menuId>:custom:<key>
+        if (config.action === null && config.key) {
+          const key = config.key;
+          if (!config.visible || seenCustomKeys.has(key)) {
+            return;
+          }
+          seenCustomKeys.add(key);
+          const shadow = buttonByCode.get(inlineCustomButtonCode(viewId, key));
+          const shadowId = shadow ? Number(shadow.id) : 0;
+          items.push({
+            configId: shadowId,
+            buttonId: shadowId,
+            key,
+            label: config.label,
+            icon: config.icon,
+            code: customButtonCode(menuId, key),
+            type: 'custom',
+            action: null,
+            script: null,
+            events: config.events && Object.keys(config.events).length > 0 ? { ...config.events } : {},
+            position: config.position as ButtonPosition,
+            sort: config.sort,
+            source: 'view',
+            templateUrl: null,
+          });
+          return;
+        }
         push({
           configId: config.buttonId,
           buttonId: config.buttonId,
