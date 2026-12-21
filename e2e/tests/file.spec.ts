@@ -289,4 +289,114 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await tab1.click();
     await expect(panel1.locator('.el-table__row')).toHaveCount(0);
   });
+
+  test('全局搜索：跨文件夹按文件名匹配并展示所在文件夹路径，支持分页与既有操作，两个页签均可用', async ({ page }) => {
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'file-manage');
+    const panel1 = tabPanel(win, 'manage');
+    const panel2 = tabPanel(win, 'explorer');
+    const tab1 = win.getByTestId('file-page-tab-manage');
+    const tab2 = win.getByTestId('file-page-tab-explorer');
+
+    // 夹具：项目夹/报告甲.txt、项目夹/子夹/报告乙.txt、报销夹/无关.txt
+    await panel1.getByTestId('file-new-folder-btn').click();
+    await page.getByTestId('file-folder-name-input').fill('项目夹');
+    await page.getByTestId('file-folder-submit').click();
+    await expect(toastOf(page, '文件夹已创建')).toBeVisible();
+    await expect(panel1.getByTestId('file-breadcrumb')).toContainText('项目夹');
+    await panel1
+      .getByTestId('file-upload-input')
+      .setInputFiles([{ name: '报告甲.txt', mimeType: 'text/plain', buffer: Buffer.from('a') }]);
+    await expect(toastOf(page, '已上传 1 个文件')).toBeVisible();
+    await expect(panel1.locator('.el-table__row', { hasText: '报告甲.txt' })).toBeVisible();
+    await panel1.getByTestId('file-new-folder-btn').click();
+    await page.getByTestId('file-folder-name-input').fill('子夹');
+    await page.getByTestId('file-folder-submit').click();
+    await expect(toastOf(page, '文件夹已创建')).toBeVisible();
+    await expect(panel1.getByTestId('file-breadcrumb')).toContainText('子夹');
+    await panel1
+      .getByTestId('file-upload-input')
+      .setInputFiles([{ name: '报告乙.txt', mimeType: 'text/plain', buffer: Buffer.from('b') }]);
+    await expect(toastOf(page, '已上传 1 个文件')).toBeVisible();
+    await expect(panel1.locator('.el-table__row', { hasText: '报告乙.txt' })).toBeVisible();
+    await folderNode(panel1, '系统文件').click();
+    await panel1.getByTestId('file-new-folder-btn').click();
+    await page.getByTestId('file-folder-name-input').fill('报销夹');
+    await page.getByTestId('file-folder-submit').click();
+    await expect(toastOf(page, '文件夹已创建')).toBeVisible();
+    await expect(panel1.getByTestId('file-breadcrumb')).toContainText('报销夹');
+    await panel1
+      .getByTestId('file-upload-input')
+      .setInputFiles([{ name: '无关.txt', mimeType: 'text/plain', buffer: Buffer.from('c') }]);
+    await expect(toastOf(page, '已上传 1 个文件')).toBeVisible();
+
+    // 当前选中归档根（不含匹配文件），全局搜索跨文件夹命中并展示所在文件夹路径
+    await folderNode(panel1, '系统文件').click();
+    await expect(panel1.locator('.el-table__row')).toHaveCount(0);
+    await panel1.getByTestId('file-search-input').fill('报告');
+    await panel1.getByTestId('file-global-search-btn').click();
+    await expect(panel1.getByTestId('file-global-search-banner')).toContainText('报告');
+    await expect(panel1.locator('.el-table__row')).toHaveCount(2);
+    await expect(panel1.locator('.file-total')).toContainText('共 2 个文件');
+    const rowA = panel1.locator('.el-table__row', { hasText: '报告甲.txt' });
+    await expect(rowA.getByTestId('file-folder-path')).toContainText('项目夹');
+    const rowB = panel1.locator('.el-table__row', { hasText: '报告乙.txt' });
+    await expect(rowB.getByTestId('file-folder-path')).toContainText('项目夹 / 子夹');
+    await expect(panel1.locator('.el-table__row', { hasText: '无关.txt' })).toHaveCount(0);
+
+    // 既有操作：全局搜索结果中重命名后仍保持在全局搜索并刷新结果
+    await rowA.getByTestId('file-rename-btn').click();
+    await page.getByTestId('file-rename-input').fill('报告甲-改.txt');
+    await page.getByTestId('file-rename-submit').click();
+    await expect(toastOf(page, '文件已重命名')).toBeVisible();
+    await expect(panel1.locator('.el-table__row', { hasText: '报告甲-改.txt' })).toBeVisible();
+    await expect(panel1.getByTestId('file-global-search-banner')).toBeVisible();
+
+    // 全局搜索结果中删除文件
+    await panel1.locator('.el-table__row', { hasText: '报告甲-改.txt' }).getByTestId('file-delete-btn').click();
+    await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
+    await expect(toastOf(page, '文件已删除')).toBeVisible();
+    await expect(panel1.locator('.el-table__row')).toHaveCount(1);
+    await expect(panel1.locator('.el-table__row', { hasText: '报告乙.txt' })).toBeVisible();
+
+    // 重置退出全局搜索，回到当前文件夹列表
+    await panel1.getByTestId('file-reset-btn').click();
+    await expect(panel1.getByTestId('file-global-search-banner')).toHaveCount(0);
+    await expect(panel1.getByTestId('file-breadcrumb')).toContainText('系统文件');
+
+    // 分页：报销夹上传 11 个同关键词文件，全局搜索默认 10/页 跨页展示
+    await folderNode(panel1, '报销夹').click();
+    await panel1.getByTestId('file-upload-input').setInputFiles(
+      Array.from({ length: 11 }, (_, index) => ({
+        name: `批量-${String(index + 1).padStart(2, '0')}.txt`,
+        mimeType: 'text/plain',
+        buffer: Buffer.from(`batch-${index}`),
+      })),
+    );
+    await expect(toastOf(page, '已上传 11 个文件')).toBeVisible();
+    await panel1.getByTestId('file-search-input').fill('批量');
+    await panel1.getByTestId('file-global-search-btn').click();
+    await expect(panel1.getByTestId('file-global-search-banner')).toBeVisible();
+    await expect(panel1.locator('.el-table__row')).toHaveCount(10);
+    await expect(panel1.locator('.file-total')).toContainText('共 11 个文件');
+    await panel1.locator('.el-pager li').filter({ hasText: /^2$/ }).click();
+    await expect(panel1.locator('.el-table__row')).toHaveCount(1);
+    await expect(panel1.locator('.el-table__row').getByTestId('file-folder-path')).toContainText('报销夹');
+    await panel1.getByTestId('file-reset-btn').click();
+    await expect(panel1.getByTestId('file-global-search-banner')).toHaveCount(0);
+    await expect(panel1.locator('.el-table__row')).toHaveCount(10);
+
+    // 页签 2 也可全局搜索，且不影响页签 1 各自的列表状态
+    await tab2.click();
+    await panel2.getByTestId('file-search-input').fill('报告');
+    await panel2.getByTestId('file-global-search-btn').click();
+    await expect(panel2.getByTestId('file-global-search-banner')).toContainText('报告');
+    await expect(panel2.locator('.el-table__row')).toHaveCount(1);
+    await expect(panel2.locator('.el-table__row', { hasText: '报告乙.txt' })).toBeVisible();
+    await expect(panel2.locator('.el-table__row').getByTestId('file-folder-path')).toContainText('项目夹 / 子夹');
+    await tab1.click();
+    await expect(panel1.getByTestId('file-global-search-banner')).toHaveCount(0);
+    await expect(panel1.getByTestId('file-breadcrumb')).toContainText('报销夹');
+    await expect(panel1.locator('.el-table__row')).toHaveCount(10);
+  });
 });

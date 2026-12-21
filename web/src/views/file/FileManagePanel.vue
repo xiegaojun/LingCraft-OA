@@ -12,6 +12,7 @@ import {
   moveFileFolder,
   renameFile,
   renameFileFolder,
+  searchFiles,
   uploadManagedFiles,
 } from '@/api/files';
 import { ApiError } from '@/api/http';
@@ -129,12 +130,17 @@ const userFolderOptions = computed(() =>
     })),
 );
 
+/** 列表模式：folder 为当前文件夹（含文件夹内关键词过滤），global 为跨文件夹全局搜索结果 */
+const searchMode = ref<'folder' | 'global'>('folder');
+const isGlobalSearch = computed(() => searchMode.value === 'global');
+
 const {
   items: files,
   total,
   page,
   pageSize,
   keywordInput,
+  keyword,
   loading,
   loadError,
   load,
@@ -144,14 +150,34 @@ const {
   handlePageSizeChange,
 } = usePagedList<FileItem>(
   (query) =>
-    fetchFiles({
-      page: query.page,
-      pageSize: query.pageSize,
-      keyword: query.keyword,
-      folderId: selectedFolderId.value ?? undefined,
-    }),
+    searchMode.value === 'global'
+      ? searchFiles({ page: query.page, pageSize: query.pageSize, keyword: query.keyword })
+      : fetchFiles({
+          page: query.page,
+          pageSize: query.pageSize,
+          keyword: query.keyword,
+          folderId: selectedFolderId.value ?? undefined,
+        }),
   '文件加载失败，请稍后重试',
 );
+
+/** 当前文件夹内搜索（保留原有行为） */
+function runFolderSearch(): void {
+  searchMode.value = 'folder';
+  search();
+}
+
+/** 跨文件夹全局搜索：按文件名匹配全部可见文件，表格展示所在文件夹路径 */
+function runGlobalSearch(): void {
+  searchMode.value = 'global';
+  search();
+}
+
+/** 重置关键词与搜索模式，回到当前文件夹列表 */
+function handleReset(): void {
+  searchMode.value = 'folder';
+  reset();
+}
 
 function syncTreeCurrentKey(): void {
   treeRef.value?.setCurrentKey(selectedFolderId.value);
@@ -189,11 +215,12 @@ async function refresh(): Promise<void> {
 defineExpose({ refresh });
 
 function handleNodeClick(node: FileFolderNode): void {
-  if (selectedFolderId.value === node.id) {
+  if (selectedFolderId.value === node.id && searchMode.value === 'folder') {
     return;
   }
   selectedFolderId.value = node.id;
   actionError.value = '';
+  searchMode.value = 'folder';
   void nextTick(syncTreeCurrentKey);
   reset();
 }
@@ -296,7 +323,7 @@ async function submitFolderDialog(): Promise<void> {
       ElMessage.success('文件夹已创建');
       selectedFolderId.value = created.id;
       await loadTree();
-      reset();
+      handleReset();
       emit('mutated');
     } else {
       const target = selectedFolder.value;
@@ -379,7 +406,7 @@ async function handleDeleteFolder(): Promise<void> {
     ElMessage.success('文件夹已删除');
     selectedFolderId.value = null;
     await loadTree();
-    reset();
+    handleReset();
     emit('mutated');
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
@@ -630,10 +657,13 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
               size="small"
               autocomplete="off"
               data-testid="file-search-input"
-              @keyup.enter="search"
+              @keyup.enter="runFolderSearch"
             />
-            <el-button size="small" data-testid="file-search-btn" @click="search">搜索</el-button>
-            <el-button size="small" data-testid="file-reset-btn" @click="reset()">重置</el-button>
+            <el-button size="small" data-testid="file-search-btn" @click="runFolderSearch">搜索</el-button>
+            <el-button size="small" type="primary" plain data-testid="file-global-search-btn" @click="runGlobalSearch">
+              全局搜索
+            </el-button>
+            <el-button size="small" data-testid="file-reset-btn" @click="handleReset">重置</el-button>
           </div>
           <div class="file-toolbar-right">
             <input
@@ -659,6 +689,13 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
           </div>
         </div>
 
+        <div v-if="isGlobalSearch" class="file-global-banner" data-testid="file-global-search-banner">
+          <span class="file-global-banner-text">全局搜索「{{ keyword }}」：共 {{ total }} 个文件</span>
+          <el-button size="small" link type="primary" data-testid="file-global-exit-btn" @click="handleReset">
+            返回当前文件夹
+          </el-button>
+        </div>
+
         <p v-if="!canUpload" class="file-hint" data-testid="file-readonly-hint">
           当前为归档文件夹（只读）；上传文件或新建文件夹请在用户文件夹中进行。
         </p>
@@ -675,12 +712,19 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
             row-key="id"
             size="small"
             border
-            empty-text="当前文件夹暂无文件"
+            :empty-text="isGlobalSearch ? '未找到匹配的文件' : '当前文件夹暂无文件'"
             data-testid="file-table"
           >
             <el-table-column label="名称" min-width="180" show-overflow-tooltip>
               <template #default="{ row }">
                 <span class="file-name" data-testid="file-name">{{ row.name }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="isGlobalSearch" label="所在文件夹" min-width="160" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span class="file-folder-path" data-testid="file-folder-path">
+                  {{ row.folderPath.length > 0 ? row.folderPath.join(' / ') : row.folderName }}
+                </span>
               </template>
             </el-table-column>
             <el-table-column label="大小" width="96" align="right">
@@ -1021,6 +1065,30 @@ async function handleDeleteFile(file: FileItem): Promise<void> {
 
 .file-search {
   width: 220px;
+}
+
+.file-global-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
+  font-size: 12px;
+  color: var(--lc-text-2);
+}
+
+.file-global-banner-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-folder-path {
+  color: var(--lc-text-3);
 }
 
 .file-hidden-input {
