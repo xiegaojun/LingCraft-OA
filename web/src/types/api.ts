@@ -1641,7 +1641,7 @@ export type ThemeMode = 'dark' | 'light';
 export type DesktopSortBy = 'default' | 'name' | 'type';
 
 /** 桌面图标显示方式：large（大图标）/ small（小图标）/ list（列表） */
-export type DesktopViewMode = 'large' | 'small' | 'list';
+export type DesktopViewMode = 'large' | 'small';
 
 /** 桌面偏好（桌面图标排序与显示方式） */
 export interface DesktopPrefs {

@@ -25,7 +25,7 @@ export class SysUserSetting extends Bone {
   @Attribute(DataTypes.STRING(16), { allowNull: false })
   declare desktopSortBy: string;
 
-  /** 桌面图标显示方式：large / small / list */
+  /** 桌面图标显示方式：large / small（旧值 list 读取时回退 large） */
   @Attribute(DataTypes.STRING(16), { allowNull: false })
   declare desktopViewMode: string;
 

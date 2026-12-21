@@ -136,12 +136,11 @@ test.describe('菜单图标三来源（Seam B）', () => {
       'image',
     );
 
-    // 桌面显示方式（小图标/列表/大图标）均按类型渲染
+    // 桌面显示方式（小图标/大图标）均按类型渲染
     await win.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);
     const viewModes = [
       ['small', 'ctx-view-small'],
-      ['list', 'ctx-view-list'],
       ['large', 'ctx-view-large'],
     ] as const;
     for (const [mode, testid] of viewModes) {

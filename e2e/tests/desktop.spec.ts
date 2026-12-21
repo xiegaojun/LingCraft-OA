@@ -389,27 +389,20 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await page.getByTestId('ctx-sort-type').click();
     await expect(iconLabels(page)).toHaveText(DEFAULT_ORDER);
 
-    // 显示方式：大图标 / 小图标 / 列表
+    // 显示方式：仅大图标 / 小图标（无「列表」选项）
     const icons = page.getByTestId('desktop-icons');
     await expect(icons).toHaveAttribute('data-view-mode', 'large');
     const largeBox = await page.getByTestId('desktop-icon-app-manage').boundingBox();
 
     await rightClickBlankDesktop(page);
     await page.getByTestId('ctx-view').hover();
+    await expect(page.getByTestId('ctx-view-submenu')).toBeVisible();
+    await expect(page.getByTestId('ctx-view-submenu')).not.toContainText('列表');
+    await expect(page.getByTestId('ctx-view-list')).toHaveCount(0);
     await page.getByTestId('ctx-view-small').click();
     await expect(icons).toHaveAttribute('data-view-mode', 'small');
     const smallBox = await page.getByTestId('desktop-icon-app-manage').boundingBox();
     expect(smallBox!.width).toBeLessThan(largeBox!.width);
-
-    await rightClickBlankDesktop(page);
-    await page.getByTestId('ctx-view').hover();
-    await page.getByTestId('ctx-view-list').click();
-    await expect(icons).toHaveAttribute('data-view-mode', 'list');
-    // 列表方式：图标纵向堆叠
-    const first = await page.getByTestId('desktop-icon-app-manage').boundingBox();
-    const second = await page.getByTestId('desktop-icon-user-manage').boundingBox();
-    expect(Math.abs(first!.x - second!.x)).toBeLessThanOrEqual(2);
-    expect(second!.y).toBeGreaterThan(first!.y + 10);
 
     await rightClickBlankDesktop(page);
     await page.getByTestId('ctx-view').hover();

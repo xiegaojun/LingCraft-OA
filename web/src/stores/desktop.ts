@@ -6,7 +6,7 @@ import type { DesktopSortBy, DesktopViewMode, MenuContentType, MenuItem } from '
 
 /** 图标排序方式：默认按菜单排序值、按名称、按内容类型（存于服务端用户设置的 desktopPrefs.sortBy） */
 export type SortMode = DesktopSortBy;
-/** 图标显示方式：大图标 / 小图标 / 列表（存于服务端用户设置的 desktopPrefs.viewMode） */
+/** 图标显示方式：大图标 / 小图标（存于服务端用户设置的 desktopPrefs.viewMode；旧值 list 回退大图标） */
 export type ViewMode = DesktopViewMode;
 
 /** 窗口参数：由视图运行时等入口打开主表单运行时窗口时携带（不持久化） */

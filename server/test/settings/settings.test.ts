@@ -88,13 +88,13 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
 
   test('PUT /api/settings 保存主题、桌面偏好与待办浮窗开关并持久化（部分更新保留其他字段）', async () => {
     const first = await putSettings(
-      { theme: 'light', desktopPrefs: { sortBy: 'name', viewMode: 'list' }, todoWidgetEnabled: false },
+      { theme: 'light', desktopPrefs: { sortBy: 'name', viewMode: 'small' }, todoWidgetEnabled: false },
       adminToken,
     );
     expect(first.status).toBe(200);
     expect(first.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'list' },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small' },
       todoWidgetEnabled: false,
     });
 
@@ -102,7 +102,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(read.status).toBe(200);
     expect(read.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'list' },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small' },
       todoWidgetEnabled: false,
     });
 
@@ -111,7 +111,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(second.status).toBe(200);
     expect(second.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'name', viewMode: 'list' },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small' },
       todoWidgetEnabled: false,
     });
 
@@ -120,7 +120,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(third.status).toBe(200);
     expect(third.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'list' },
+      desktopPrefs: { sortBy: 'type', viewMode: 'small' },
       todoWidgetEnabled: false,
     });
 
@@ -129,14 +129,14 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(fourth.status).toBe(200);
     expect(fourth.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'list' },
+      desktopPrefs: { sortBy: 'type', viewMode: 'small' },
       todoWidgetEnabled: false,
     });
 
     const finalRead = await getSettings(adminToken);
     expect(finalRead.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'list' },
+      desktopPrefs: { sortBy: 'type', viewMode: 'small' },
       todoWidgetEnabled: false,
     });
   });
@@ -152,7 +152,8 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
       { payload: { theme: 'blue' }, message: '主题只能是 dark 或 light' },
       { payload: { theme: '' }, message: '主题只能是 dark 或 light' },
       { payload: { desktopPrefs: { sortBy: 'size' } }, message: '图标排序只能是 default、name 或 type' },
-      { payload: { desktopPrefs: { viewMode: 'grid' } }, message: '图标显示方式只能是 large、small 或 list' },
+      { payload: { desktopPrefs: { viewMode: 'grid' } }, message: '图标显示方式只能是 large 或 small' },
+      { payload: { desktopPrefs: { viewMode: 'list' } }, message: '图标显示方式只能是 large 或 small' },
       { payload: { desktopPrefs: 'name' }, message: '请求参数格式错误' },
       { payload: { desktopPrefs: [] }, message: '请求参数格式错误' },
       { payload: { todoWidgetEnabled: 'yes' }, message: '待办浮窗开关必须是布尔值' },
@@ -176,6 +177,28 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     });
   });
 
+  test('旧偏好 viewMode=list 从数据库读取时回退为大图标，PUT list 返回 400', async () => {
+    const admin = await loginAsAdmin(app);
+    const adminId = admin.body.data.user.id;
+    await executeSql(
+      `INSERT INTO sys_user_setting (user_id, theme, desktop_sort_by, desktop_view_mode, todo_widget_enabled, created_at, updated_at)
+       VALUES (?, 'dark', 'name', 'list', 1, NOW(), NOW())`,
+      [adminId],
+    );
+
+    const read = await getSettings(admin.token);
+    expect(read.status).toBe(200);
+    expect(read.body.data).toEqual({
+      theme: 'dark',
+      desktopPrefs: { sortBy: 'name', viewMode: 'large' },
+      todoWidgetEnabled: true,
+    });
+
+    const put = await putSettings({ desktopPrefs: { viewMode: 'list' } }, admin.token);
+    expect(put.status).toBe(400);
+    expect(put.body.message).toBe('图标显示方式只能是 large 或 small');
+  });
+
   test('用户隔离：偏好仅作用于当前登录用户，请求体中的 userId 等他人标识被忽略', async () => {
     const adminId = (await loginAsAdmin(app)).body.data.user.id;
     const bobId = await createUser('bob', BOB_PASSWORD, '鲍勃');
@@ -183,7 +206,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
 
     // admin 保存自己的偏好
     const adminPut = await putSettings(
-      { theme: 'light', desktopPrefs: { sortBy: 'name', viewMode: 'list' }, todoWidgetEnabled: false },
+      { theme: 'light', desktopPrefs: { sortBy: 'name', viewMode: 'small' }, todoWidgetEnabled: false },
       adminToken,
     );
     expect(adminPut.status).toBe(200);
@@ -199,7 +222,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
         userId: adminId,
         id: adminId,
         theme: 'dark',
-        desktopPrefs: { sortBy: 'type', viewMode: 'small' },
+        desktopPrefs: { sortBy: 'type', viewMode: 'large' },
         todoWidgetEnabled: false,
       },
       bobToken,
@@ -207,7 +230,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(bobPut.status).toBe(200);
     expect(bobPut.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'small' },
+      desktopPrefs: { sortBy: 'type', viewMode: 'large' },
       todoWidgetEnabled: false,
     });
 
@@ -215,7 +238,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     const adminGet = await getSettings(adminToken);
     expect(adminGet.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'list' },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small' },
       todoWidgetEnabled: false,
     });
 
@@ -223,7 +246,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     const bobRead = await getSettings(bobToken);
     expect(bobRead.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'small' },
+      desktopPrefs: { sortBy: 'type', viewMode: 'large' },
       todoWidgetEnabled: false,
     });
 
@@ -232,13 +255,13 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     const bobPutAgain = await putSettings({ theme: 'light', todoWidgetEnabled: true }, bobToken);
     expect(bobPutAgain.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'type', viewMode: 'small' },
+      desktopPrefs: { sortBy: 'type', viewMode: 'large' },
       todoWidgetEnabled: true,
     });
     const adminFinal = await getSettings(adminToken);
     expect(adminFinal.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'list' },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small' },
       todoWidgetEnabled: false,
     });
   });

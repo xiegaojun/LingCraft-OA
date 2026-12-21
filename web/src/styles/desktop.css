@@ -534,48 +534,6 @@ html:not(.dark) .desktop-icon-glyph.tile-5 {
   font-size: 11px;
 }
 
-/* 列表显示方式 */
-.desktop-icons.view-list {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  width: 260px;
-}
-
-.view-list .desktop-icon {
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 12px;
-  width: 260px;
-  padding: 8px 12px;
-}
-
-.view-list .desktop-icon-glyph {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  font-size: 16px;
-}
-
-.view-list .desktop-icon-label {
-  font-size: 13px;
-  text-align: left;
-}
-
-.view-list .desktop-icon-dot {
-  left: auto;
-  right: 10px;
-  bottom: 50%;
-  transform: translateY(50%) scale(0);
-}
-
-.view-list .desktop-icon.has-window .desktop-icon-dot {
-  transform: translateY(50%) scale(1);
-}
-
 /* ---------- 窗口层（实体不透明） ---------- */
 
 .desktop-windows {

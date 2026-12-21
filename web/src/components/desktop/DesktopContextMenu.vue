@@ -138,18 +138,6 @@ function openAppManage(): void {
           <span class="ctx-check" aria-hidden="true">{{ store.viewMode === 'small' ? '✓' : '' }}</span>
           <span>小图标</span>
         </div>
-        <div
-          class="ctx-item ctx-option"
-          :class="{ 'is-checked': store.viewMode === 'list' }"
-          role="menuitemradio"
-          :aria-checked="store.viewMode === 'list'"
-          data-testid="ctx-view-list"
-          @mouseenter="openSub = 'view'"
-          @click.stop="applyView('list')"
-        >
-          <span class="ctx-check" aria-hidden="true">{{ store.viewMode === 'list' ? '✓' : '' }}</span>
-          <span>列表</span>
-        </div>
       </div>
     </div>
 
