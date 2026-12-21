@@ -4,6 +4,11 @@ import { ElMessage } from 'element-plus';
 import { fetchButtonCatalog } from '@/api/buttons';
 import { ApiError } from '@/api/http';
 import { createView, fetchViewButtonOptions, fetchViewOptions, updateView } from '@/api/views';
+import {
+  BUTTON_EVENT_CONFIGS,
+  EventConfigDialog,
+  type EventConfigDefinition,
+} from '@/components/event-config';
 import type {
   ButtonItem,
   FormField,
@@ -91,6 +96,9 @@ const columns = ref<ViewColumn[]>([]);
 const searchItems = ref<ViewSearchItem[]>([]);
 const buttons = ref<ViewButtonConfig[]>([]);
 const buttonToAdd = ref<string | null>(null);
+const buttonEventDefinitions: EventConfigDefinition[] = [...BUTTON_EVENT_CONFIGS];
+const eventDialogVisible = ref(false);
+const eventDialogButtonIndex = ref<number | null>(null);
 const pendingColumnField = ref('');
 const apiColumnField = ref('');
 
@@ -194,15 +202,21 @@ function buttonConfigLabelOf(config: ViewButtonConfig): string {
     config.label ||
     standardOptionOf(config)?.name ||
     buttonDefinitionOf(config.buttonId)?.name ||
-    `按钮 #${config.buttonId}`
+    (config.key ? '自定义按钮' : `按钮 #${config.buttonId}`)
   );
 }
 
 function buttonConfigNameOf(config: ViewButtonConfig): string {
+  if (isInlineCustomButton(config)) {
+    return '请输入按钮名称';
+  }
   return standardOptionOf(config)?.name || buttonDefinitionOf(config.buttonId)?.name || '默认名称';
 }
 
 function buttonConfigIconOf(config: ViewButtonConfig): string {
+  if (isInlineCustomButton(config)) {
+    return 'Element 图标名';
+  }
   return standardOptionOf(config)?.icon || buttonDefinitionOf(config.buttonId)?.icon || '默认图标';
 }
 
@@ -210,12 +224,33 @@ function buttonConfigCodeOf(config: ViewButtonConfig): string {
   if (config.action) {
     return `action:${config.action}`;
   }
+  if (config.key) {
+    return `custom:${config.key}`;
+  }
   return buttonDefinitionOf(config.buttonId)?.code ?? `#${config.buttonId}`;
 }
 
-function isLegacyCustomButton(config: ViewButtonConfig): boolean {
-  return config.action === null && buttonDefinitionOf(config.buttonId)?.type === 'custom';
+/** 内联自定义按钮：随视图保存，带视图内唯一按钮键（权限码 menu:<menuId>:custom:<key>） */
+function isInlineCustomButton(config: ViewButtonConfig): boolean {
+  return config.action === null && Boolean(config.key);
 }
+
+/** 旧全局按钮目录自定义按钮兼容项（只读兼容，启动迁移后会被转换为内联自定义按钮） */
+function isLegacyCustomButton(config: ViewButtonConfig): boolean {
+  return config.action === null && !config.key;
+}
+
+const eventDialogButtonLabel = computed(() => {
+  const index = eventDialogButtonIndex.value;
+  const config = index === null ? undefined : buttons.value[index];
+  return config ? buttonConfigLabelOf(config) : '';
+});
+
+const eventDialogValue = computed<Record<string, string>>(() => {
+  const index = eventDialogButtonIndex.value;
+  const config = index === null ? undefined : buttons.value[index];
+  return { ...(config?.events ?? {}) };
+});
 
 function initButtons(options: ViewStandardButtonOption[]): void {
   if (props.view) {
@@ -225,6 +260,7 @@ function initButtons(options: ViewStandardButtonOption[]): void {
         ...config,
         action: config.action ?? null,
         templateUrl: config.templateUrl ?? '',
+        events: config.action === null && config.key ? { ...(config.events ?? {}) } : config.events,
       }));
     return;
   }
@@ -244,6 +280,49 @@ function initButtons(options: ViewStandardButtonOption[]): void {
     sort += 10;
   }
   buttons.value = defaults;
+}
+
+/** 生成视图内唯一的新自定义按钮键（custom1、custom2…，与已有键不冲突） */
+function nextCustomButtonKey(): string {
+  const used = new Set(buttons.value.map((config) => config.key).filter((key): key is string => Boolean(key)));
+  let index = 1;
+  while (used.has(`custom${index}`)) {
+    index += 1;
+  }
+  return `custom${index}`;
+}
+
+/** 新增内联自定义按钮（名称/图标/位置/事件配置随视图保存，无需全局按钮目录） */
+function addCustomButtonConfig(): void {
+  buttons.value.push({
+    action: null,
+    buttonId: 0,
+    key: nextCustomButtonKey(),
+    label: '自定义按钮',
+    icon: '',
+    position: 'toolbar',
+    visible: true,
+    sort: (buttons.value.length + 1) * 10,
+    templateUrl: '',
+    events: {},
+  });
+}
+
+function openEventConfig(index: number): void {
+  eventDialogButtonIndex.value = index;
+  eventDialogVisible.value = true;
+}
+
+function handleEventConfigSave(events: Record<string, string>): void {
+  const index = eventDialogButtonIndex.value;
+  if (index === null) {
+    return;
+  }
+  const config = buttons.value[index];
+  if (!config || !isInlineCustomButton(config)) {
+    return;
+  }
+  config.events = { ...events };
 }
 
 function addButtonConfig(action: string | null): void {
@@ -283,16 +362,32 @@ function moveButtonConfig(index: number, delta: number): void {
 }
 
 function buildButtonsPayload(): ViewButtonConfig[] {
-  return buttons.value.map((config, index) => ({
-    action: config.action,
-    buttonId: config.buttonId,
-    label: config.label.trim(),
-    icon: config.icon.trim(),
-    position: config.position,
-    visible: config.visible,
-    sort: (index + 1) * 10,
-    templateUrl: config.action === 'importTemplate' ? config.templateUrl.trim() : '',
-  }));
+  return buttons.value.map((config, index) => {
+    if (config.action === null && config.key) {
+      return {
+        action: null,
+        buttonId: 0,
+        key: config.key,
+        label: config.label.trim(),
+        icon: config.icon.trim(),
+        position: config.position,
+        visible: config.visible,
+        sort: (index + 1) * 10,
+        templateUrl: '',
+        events: { ...(config.events ?? {}) },
+      };
+    }
+    return {
+      action: config.action,
+      buttonId: config.buttonId,
+      label: config.label.trim(),
+      icon: config.icon.trim(),
+      position: config.position,
+      visible: config.visible,
+      sort: (index + 1) * 10,
+      templateUrl: config.action === 'importTemplate' ? config.templateUrl.trim() : '',
+    };
+  });
 }
 
 function fieldOf(name: string): FormField | undefined {
@@ -614,6 +709,10 @@ async function handleSave(): Promise<void> {
     }
   } else if (formId.value === null) {
     errorMessage.value = '请选择数据源表单';
+    return;
+  }
+  if (buttons.value.some((config) => isInlineCustomButton(config) && !config.label.trim())) {
+    errorMessage.value = '请输入自定义按钮名称';
     return;
   }
   saving.value = true;
@@ -1265,7 +1364,9 @@ async function handleSave(): Promise<void> {
           视图标准按钮固定为 新增、编辑、删除、查看、导入、导入模板、导出、批量删除 8 个（工具栏 /
           行操作）；新建默认带入前 4 个，可本地修改显示名称、图标、位置、显隐与排序。批量删除与删除共用删除权限
           <code>menu:&lt;menuId&gt;:delete</code>；导入仅数据源为单表单的视图可用；「导入模板」按钮可配置模板地址（站内
-          <code>/files/&lt;uuid&gt;</code> 或外部 http(s) URL）。
+          <code>/files/&lt;uuid&gt;</code> 或外部 http(s) URL）。也可添加视图内联自定义按钮（名称、图标、位置与点击事件脚本
+          <code>function onClick($inject){...}</code>），随视图保存，权限码
+          <code>menu:&lt;menuId&gt;:custom:&lt;按钮键&gt;</code>；脚本在用户浏览器执行，保存仅做语法校验。
         </p>
         <p v-if="buttons.length === 0" class="section-hint" data-testid="view-button-empty-hint">未配置按钮</p>
         <el-table v-else :data="buttons" size="small" border class="button-table" data-testid="designer-button-table">
@@ -1300,8 +1401,11 @@ async function handleSave(): Promise<void> {
                 <el-tag size="small" type="info" class="field-type-tag">
                   {{ buttonConfigCodeOf(row) }}
                 </el-tag>
-                <el-tag v-if="isLegacyCustomButton(row)" size="small" type="warning" class="field-type-tag">
+                <el-tag v-if="isInlineCustomButton(row)" size="small" type="warning" class="field-type-tag">
                   自定义
+                </el-tag>
+                <el-tag v-else-if="isLegacyCustomButton(row)" size="small" type="info" class="field-type-tag">
+                  旧自定义（兼容）
                 </el-tag>
               </div>
             </template>
@@ -1353,6 +1457,21 @@ async function handleSave(): Promise<void> {
               <span v-else class="template-url-empty">—</span>
             </template>
           </el-table-column>
+          <el-table-column label="事件" width="100" align="center">
+            <template #default="{ row, $index }">
+              <el-button
+                v-if="isInlineCustomButton(row)"
+                size="small"
+                link
+                type="primary"
+                data-testid="view-button-events-btn"
+                @click="openEventConfig($index)"
+              >
+                事件配置
+              </el-button>
+              <span v-else class="template-url-empty">—</span>
+            </template>
+          </el-table-column>
           <el-table-column label="显示" width="70" align="center">
             <template #default="{ row }">
               <el-switch v-model="row.visible" size="small" data-testid="view-button-visible" />
@@ -1396,9 +1515,19 @@ async function handleSave(): Promise<void> {
           >
             添加按钮
           </el-button>
+          <el-button size="small" data-testid="view-custom-button-add-btn" @click="addCustomButtonConfig">
+            添加自定义按钮
+          </el-button>
         </div>
       </section>
     </template>
+    <EventConfigDialog
+      v-model="eventDialogVisible"
+      :title="`按钮「${eventDialogButtonLabel}」事件配置`"
+      :events="buttonEventDefinitions"
+      :value="eventDialogValue"
+      @save="handleEventConfigSave"
+    />
   </div>
 </template>
 
