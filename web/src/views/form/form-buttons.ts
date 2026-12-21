@@ -5,9 +5,10 @@ import type {
   FormButtonStyle,
   FormLayoutNode,
 } from '@/types/api';
-import { customButtonCode, menuButtonCode } from '@/utils/button';
+import { customButtonCode, effectiveButtonCode, menuButtonCode, standardButtonAction } from '@/utils/button';
 
-export { customButtonCode, menuButtonCode };
+/** 按钮权限码 helper 单一实现在 `@/utils/button`（与服务端 button_grants 契约一致），此处按表单运行时需要 re-export */
+export { customButtonCode, effectiveButtonCode, menuButtonCode, standardButtonAction };
 
 /** 按钮节点本地样式选项（映射 Element Plus 按钮类型） */
 export const FORM_BUTTON_STYLE_OPTIONS: ReadonlyArray<{ value: FormButtonStyle; label: string }> = [
@@ -35,25 +36,6 @@ export const FORM_STANDARD_ACTION_LABELS: Readonly<Record<string, string>> = {
   submit: '提交审批',
   reset: '重置',
 };
-
-/** 标准按钮动作键：内置目录 `action:<action>`、内置应用固定按钮 `app:<action>` 或 v1 遗留 `menu:<menuId>:<action>`；其它返回 null */
-export function standardButtonActionOf(button: Pick<ButtonItem, 'type' | 'code'>): string | null {
-  if (button.type !== 'standard') {
-    return null;
-  }
-  const match = /^(?:action|app|menu:\d+):([A-Za-z0-9_-]+)$/.exec(button.code);
-  return match ? match[1] : null;
-}
-
-/**
- * 按钮在当前菜单上下文中的有效权限码：
- * - 标准按钮：`menu:<menuId>:<动作键>`；
- * - 自定义按钮：按钮定义 code（与菜单无关，与后端 effectiveButtonCode 一致）。
- */
-export function effectiveButtonCode(button: Pick<ButtonItem, 'type' | 'code'>, menuId: number): string {
-  const action = standardButtonActionOf(button);
-  return action === null ? button.code : menuButtonCode(menuId, action);
-}
 
 export interface RuntimeButtonDisplay {
   /** 旧按钮目录按钮定义（内联标准动作/内联自定义按钮节点为 null） */
@@ -138,7 +120,7 @@ export function resolveButtonDisplay(
   if (!hasButton(code)) {
     return null;
   }
-  const action = standardButtonActionOf(button);
+  const action = standardButtonAction(button);
   const custom = button.type === 'custom';
   return {
     button,

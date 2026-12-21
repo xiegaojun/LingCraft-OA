@@ -44,7 +44,7 @@ import {
   customButtonCode,
   menuButtonCode,
   resolveButtonDisplay,
-  standardButtonActionOf,
+  standardButtonAction,
   type RuntimeButtonDisplay,
 } from './form-buttons';
 import { eventScriptToFnX } from '@/utils/event-script';
@@ -398,7 +398,7 @@ const actionEntries = computed<RuntimeActionEntry[]>(() => {
       });
       continue;
     }
-    const action = standardButtonActionOf(def);
+    const action = standardButtonAction(def);
     if (action === 'save') {
       if (mergeSaveSubmit.value || formSettings.value.submitButton.visible === false) continue;
       entries.push({
