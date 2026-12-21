@@ -37,7 +37,7 @@ export function fetchRole(id: number): Promise<RoleItem> {
   });
 }
 
-/** 角色授权候选项：权限树（菜单 → 按钮配置）与 v1 兼容的全量菜单/按钮（无需应用管理/按钮管理权限） */
+/** 角色授权候选项：权限树（菜单 → 按钮配置）与 v1 兼容的全量菜单（无需应用管理/按钮管理权限） */
 export function fetchRoleGrantOptions(): Promise<RoleGrantOptions> {
   return request<RoleGrantOptions>({
     url: '/roles/grant-options',

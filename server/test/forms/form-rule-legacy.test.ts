@@ -275,9 +275,9 @@ describe('表单 rule 旧数据兼容：旧 fields/layout 转换、旧表单读�
     const login = await loginAsAdmin(app);
     adminToken = login.token;
     adminId = login.body.data.user.id;
-    const buttons = await withAuth(app.httpRequest().get('/api/buttons?pageSize=100'));
+    const buttons = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
     expect(buttons.status).toBe(200);
-    const list = (buttons.body.data as { list: Array<{ id: number; code: string }> }).list;
+    const list = (buttons.body.data as { buttons: Array<{ id: number; code: string }> }).buttons;
     builtinSaveButtonId = list.find((button) => button.code === 'action:save')!.id;
   });
 

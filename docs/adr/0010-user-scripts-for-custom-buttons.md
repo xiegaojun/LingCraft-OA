@@ -18,3 +18,5 @@
 - 适用范围：自定义按钮（按钮定义 `script` 与按钮节点 `events.click`）、组件事件（`change`/`click`）、表单事件（`onSubmit`/`onReset`）、辅助按钮/下拉菜单项点击事件与视图自定义按钮；`api`/`ctx` 上下文见 README「用户脚本执行器与按钮业务组件/组件事件」。
 
 **v3 备注（2026-12-20）**：随 ADR-0011/0012，自定义按钮改为在设计器内联定义并随宿主保存；配置入口改为设计器内的「事件配置」弹窗（form-create-designer 风格事件列表 + 代码编辑器），按钮只支持 `click` 事件，代码写作 `function onClick($inject)`，`$inject` 注入 `{ api, ctx }`。执行仍在用户浏览器端、保存仅做语法校验的口径不变。
+
+**实施备注（v3 落地，票 #57/#59/#61/#62）**：事件/按钮脚本统一为 `$FNX:` 函数格式（按钮 `function onClick($inject)`，`$inject = { api, ctx }`；表单事件 `$inject` 另含 `self`/`args`），共享事件配置弹窗 `web/src/components/EventConfigDialog.vue`；v2 `AsyncFunction('api', 'ctx', code)` 旧脚本由启动迁移/打开转换包装为 click 事件（保留 `api`/`ctx` 与 `await` 语义）；执行在浏览器端、保存仅语法校验不变。

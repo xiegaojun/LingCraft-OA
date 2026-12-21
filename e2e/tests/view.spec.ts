@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import {
   adminSession,
   apiGet,
+  buttonDefinitionByCode,
   apiGetList,
   apiPost,
   cleanupTestData,
@@ -235,11 +236,10 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
       target: String(savedView!.id),
       targetName: 'E2E 订单视图（改）',
     });
-    const buttons = await apiGetList<{
-      name: string;
-      code: string;
-      isDefault: boolean;
-    }>(request, token, `/api/buttons?menuId=${viewMenu!.id}`);
+    const catalog = (await apiGet(request, token, '/api/buttons/catalog')) as {
+      buttons: Array<{ menuId: number | null; name: string; code: string; isDefault: boolean }>;
+    };
+    const buttons = catalog.buttons.filter((button) => button.menuId === Number(viewMenu!.id));
     expect(buttons.map((button) => [button.code, button.name, button.isDefault])).toEqual([
       [`menu:${viewMenu!.id}:add`, '新增', true],
       [`menu:${viewMenu!.id}:edit`, '编辑', true],
@@ -452,12 +452,12 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
       contentType: 'view',
       target: String(view.id),
     })) as { id: number };
-    const buttons = await apiGetList<{
-      id: number;
-      code: string;
-    }>(request, token, `/api/buttons?menuId=${menu.id}`);
-    const addButton = buttons.find((button) => button.code === `menu:${menu.id}:add`)!;
-    const editButton = buttons.find((button) => button.code === `menu:${menu.id}:edit`)!;
+    const addButton = await buttonDefinitionByCode<{ id: number; code: string }>(request, token, `menu:${menu.id}:add`);
+    const editButton = await buttonDefinitionByCode<{ id: number; code: string }>(
+      request,
+      token,
+      `menu:${menu.id}:edit`,
+    );
 
     const roleRes = await request.post('/api/roles', {
       headers: { Authorization: `Bearer ${token}` },

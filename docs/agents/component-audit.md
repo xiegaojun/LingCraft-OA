@@ -3,7 +3,8 @@
 > 票：#56（文档交付，作为表单重做各票的验收基准）。
 > 对照基准：v2 实际实现 + 官方 `@form-create/designer` 3.6.0（`src/config/rule/*`、`src/config/base/*`、`EventConfig.vue`、`FcDesigner.vue`）与 `@form-create/element-ui` 3.3.6（含 `@form-create/core` 3.3.6 的 rule/control 解析）。
 > 后续关联票：#57 表单 rule 契约与服务端适配（含旧表单自动转换）、#58 表单设计器原生重做、#59 表单运行时切换与适配、#61 视图自定义按钮与共享事件配置、#62 表单组件对齐与审计修复。
-> **退役声明**：`docs/agents/form-create-parity.md`（v2 复刻差异清单）自本清单起退役，仅作 v2 历史记录保留；v3 以本清单为组件口径与验收基准（已在 parity 文件顶部加退役指针）。
+> **退役声明**：`docs/agents/form-create-parity.md`（v2 复刻差异清单）自本清单起退役，仅作 v2 历史记录保留；v3 以本清单为组件口径与验收基准（已在 parity 文件顶部加退役指针，票 #66 复核确认）。
+> **归档/验收状态（票 #66 收尾）**：本清单作为 v3 组件口径与验收基准已归档——#56 交付清单，#57/#58/#59/#62 按清单完成并验收（实施结果见 `docs/agents/implementation-status.md` v3 段）；§5.6 的 12 项已知取舍为 v3 长期口径；后续增强请从新 issue 出发。
 
 ## 0. 审计口径与统计摘要
 
@@ -34,7 +35,7 @@
 4. **表格表单/子表单命名与原生替换**（#57/#58/#62）：官方 designer 中 `group`=子表单、`subForm`=分组、`tableForm`=表格表单，与 v2 命名正好相反/不同，极易写错；`tableForm` 基础形态改用官方原生（`tableFormColumn` 子规则），`tableFormPro/nested*/infinite*` 保留自定义。
 5. **上传值形态适配**（#59/#62）：官方 `upload`（fc-upload）值为 URL 字符串数组，v2 旧值/列 JSON 为 `{id,name,url}[]` 且接文件域 `/api/files/upload`（`source=business`、带认证头）；需运行时适配组件保留旧值形态与文件域。
 6. **富文本/手写签名/设计器内置运行时组件注册**（#59/#62）：官方 `fcEditor`（wangEditor）、`signaturePad`、`fcTitle`、`fcTable`、`tableForm` 等组件由 designer 包自带并注册在 designer 的 formCreate 实例上，运行时需自行注册（避免引入 designer 根入口的 codemirror/vuedraggable 等依赖）；富文本 Web 输出需扩展 DOMPurify 白名单，HTML 节点必须保留清洗（官方 `html` 为 innerHTML 直出）。
-7. **表单按钮模型切换**（#58/#62）：v3 已移除按钮管理应用与菜单按钮配置（#47/#48），旧 `sys_button` 目录只读兼容；表单设置里「从按钮目录选按钮」及布局按钮节点 `buttonId` 需迁为「标准按钮固定动作 + 内联自定义按钮（#61 共享事件配置）」，旧自定义按钮 script 包装为 `click` 事件迁移。
+7. **表单按钮模型切换**（#58/#62）：v3 已移除按钮管理应用与菜单按钮配置（#47/#48），按钮定义只保留只读目录 `/api/buttons/catalog`（#66：旧自定义按钮启动迁移并清理无引用残留）；表单设置里「从按钮目录选按钮」及布局按钮节点 `buttonId` 需迁为「标准按钮固定动作 + 内联自定义按钮（#61 共享事件配置）」，旧自定义按钮 script 包装为 `click` 事件迁移。
 8. **联动/公式与原生 control/computed 的兼容**（#57/#59）：v2 为 `control: {show, disable}` 条件组（15 运算符、and/or）与安全白名单公式 `computed`；官方为 `control: [{rule, condition, value, method, handle}]`（`handle` 可为 `$FNX:` 函数）与函数式 `computed`。需保持 LingCraft「条件行 + 安全公式」的好用配置面板，并序列化/编译为原生可执行形态。
 
 ### 0.3 v3 rule JSON 命名约定（供 #57/#58/#59/#62 统一）
@@ -343,7 +344,7 @@ v2 的表单级配置分散在 `FormDesigner.vue` 的「表单设置」弹窗（
 | 启用草稿（`form.draftEnabled`；设置弹窗开关） | 原生「表单配置」页签的 LingCraft 区块；运行时有草稿开关时显示「保存草稿」（跳过必填校验） | 是 | 是 | 好 | 交互：迁入原生表单配置页签（#58）；运行时与 form-create 提交校验/按钮的关系：草稿保存需跳过必填校验并保留草稿字段（#59）；工作台草稿编辑沿用（回归，Seam B，#59） |
 | 合并保存与提交（`form.mergeSaveSubmit`；设置弹窗开关） | 原生「表单配置」页签；开启后不显示单独「保存」，只显示「提交」（一步保存+发起审批；无流程时按保存） | 是 | 是 | 好 | 交互：迁入原生表单配置（#58）；运行时语义与草稿/审批/标签关闭刷新保持一致（#59）；E2E 回归（#62） |
 | 绑定流程（`flow_def.formId`；设置弹窗「绑定流程」区块，可多流程、跳转新建） | 原生「表单配置」页签的 LingCraft 区块；多流程时运行时选择流程，支持发起人自选节点审批人选择 | 是 | 是 | 好 | 交互：迁入原生表单配置（#58）；运行时提交审批/发起人自选/权限（`X-Menu-Id` + `menu:<menuId>:submit`）在 form-create 提交链路中保留（#59） |
-| 表单按钮配置（`form.buttons: FormButtonConfig[]`，引用 `sys_button` 目录；布局 `button` 节点同样引用 `buttonId`） | 原生「表单配置」页签：标准按钮（固定、不可增删）+ 表单自定义按钮（内联：名称/图标/位置/样式/`click` 事件，复用 #61 共享事件配置弹窗，权限码按所属菜单按钮键授权） | 部分 | 部分 | 中 | 模型：v3 已移除按钮管理应用与菜单按钮配置（#47/#48），`/api/buttons/catalog` 仅只读兼容旧配置——v2「从按钮目录选按钮」不可延续（#58/#62）；迁移：旧 `buttons`/布局 `button` 节点中标准按钮引用→内置动作按钮（提交/保存/保存草稿/重置），旧自定义按钮定义（`type=custom` 含 script）→内联自定义按钮并保留 `api/ctx` 注入（包装为 `click` 事件）（#62，服务端兼容结构 #57）；事件配置弹窗共享（#61）；运行时按权限显示与执行（#59） |
+| 表单按钮配置（`form.buttons: FormButtonConfig[]`，引用 `sys_button` 目录；布局 `button` 节点同样引用 `buttonId`） | 原生「表单配置」页签：标准按钮（固定、不可增删）+ 表单自定义按钮（内联：名称/图标/位置/样式/`click` 事件，复用 #61 共享事件配置弹窗，权限码按所属菜单按钮键授权） | 部分 | 部分 | 中 | 模型：v3 已移除按钮管理应用与菜单按钮配置（#47/#48），`/api/buttons/catalog` 仅只读按钮定义目录并兼容旧配置（#66 清理无引用旧自定义按钮）——v2「从按钮目录选按钮」不可延续（#58/#62）；迁移：旧 `buttons`/布局 `button` 节点中标准按钮引用→内置动作按钮（提交/保存/保存草稿/重置），旧自定义按钮定义（`type=custom` 含 script）→内联自定义按钮并保留 `api/ctx` 注入（包装为 `click` 事件）（#62，服务端兼容结构 #57）；事件配置弹窗共享（#61）；运行时按权限显示与执行（#59） |
 | 表单事件（`settings.events.onSubmit/onReset`，用户脚本执行器） | 原生「表单配置」页签事件区块：`onSubmit`/`onReset` 使用共享事件配置弹窗（`function onSubmit($inject){...}`，`$inject={api,ctx}`）；其余原生表单事件（onCreated/onMounted/onBeforeUnmount/onReload/onChange/beforeSubmit/beforeFetch）首版不开放（隐藏原生 `formCreate_event` 或只暴露两项） | 部分 | 是 | 好 | 事件：v2 脚本体→`$FNX:` 函数包装与保存语法校验（#57）；配置：原生 `formCreate_event`（9 个事件 + FnConfig）与共享弹窗取舍——推荐隐藏原生并使用共享弹窗/或仅保留 onSubmit/onReset（#58）；运行时执行、防重入、错误提示不阻塞（#59）；共享弹窗复用（#61） |
 | 表单基础配置（`settings.labelPosition/labelWidth/size/hideRequiredAsterisk`） | 原生表单配置 `option`（labelPosition、labelWidth、size、labelSuffix、hideRequiredAsterisk、showMessage、inlineMessage、class 等）；v2 的 `%`/`auto` 标签宽度与原生 `SizeInput` 需兼容（归一或校验提示） | 部分 | 是 | 好 | 契约：option 的存储/校验/读取（#57）；表单配置页签启用原生项并隐藏不适用项（class/labelSuffix 是否开放由 #58 定）；运行时把 option 传入 `formCreate`（`labelPosition/labelWidth/size/hideRequiredAsterisk/showMessage/inlineMessage`）并验证双主题样式（#59）；labelWidth 兼容 `%`/`auto`/`px`（#57/#59） |
 | 提交/重置按钮配置（`settings.submitButton/resetButton: {visible,text}`） | 原生 `_submitBtn.show`/`_resetBtn.show` 只控显隐；文案自定义与 LingCraft 运行时动作按钮（保存/保存草稿/提交/重置/审批）由 LingCraft 表单底部按钮区承担（`settings` 保留） | 部分 | 是 | 好 | 映射：`visible`→原生 `_submitBtn.show`/`_resetBtn.show` 或由 LingCraft 底部按钮区统一控制（避免双份按钮，建议统一由 LingCraft 底部区，原生 `_submitBtn.show=false` 隐藏原生的，#59）；文案保留 v2 `text`；`submitButton.visible=false` 语义仍是隐藏标准「保存」按钮、`text` 在合并保存与提交时作为提交按钮文案（沿用 v2 文档，#59 回归）；表单配置区块（#58） |
@@ -541,7 +542,7 @@ v2 的表单级配置分散在 `FormDesigner.vue` 的「表单设置」弹窗（
 - **control**：原生语义是 `control: [{rule:[字段名], condition, value, method, handle?}]`（`condition` 33 种内置）；`handle` 可为 `$FNX:` 函数；v2 的 15 运算符/and-or 由转换器映射，配置 UI 保留 LingCraft 条件行面板。
 - **v2 已有但不迁移的自研**：`designerConfig` 中 `showControl/showCustomProps/showEventForm/showStyleForm/showFormConfig` 为 false 且 `showPropsForm/showValidateForm/showBaseForm` 为 true 是 v2 混合外壳的配置，#58 应整体切到原生界面并替换自研右侧面板。
 - **工具栏**：v2 自研工具栏含返回/表单名称/表名/表单设置/导出 JSON/导入 JSON/保存，切换到原生后表单名称/表名/保存/返回仍需要宿主壳承载（原生顶部工具栏有保存/预览/清空/撤销重做与 JSON 模块）。
-- **表单按钮**：v3 已移除 `button-manage` 与菜单按钮配置，`/api/buttons/catalog` 仅只读；新按钮走「标准动作 + 内联自定义按钮」，勿再新增对 `sys_button` 的写依赖。
+- **表单按钮**：v3 已移除 `button-manage` 与菜单按钮配置，`/api/buttons/catalog` 仅作按钮定义只读目录（#66 已移除旧列表/管理接口并清理无引用旧自定义按钮）；新按钮走「标准动作 + 内联自定义按钮」，勿再新增对 `sys_button` 的写依赖。
 - **旧记录安全**：任何新值归一化（upload、dateRange、tree/cascader、tableForm）都要保证服务端最终落库为旧格式，避免旧视图/导出/脚本读取破坏。
 
 ### 6.2 遗留风险

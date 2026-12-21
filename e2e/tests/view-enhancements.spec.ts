@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
   adminSession,
+  apiGet,
   apiGetList,
   apiPost,
   cleanupTestData,
@@ -35,8 +36,8 @@ interface CatalogButton {
 }
 
 async function catalog(request: Parameters<typeof apiGetList>[0], token: string): Promise<Map<string, CatalogButton>> {
-  const list = await apiGetList<CatalogButton>(request, token, '/api/buttons');
-  return new Map(list.map((item) => [item.code, item]));
+  const data = (await apiGet(request, token, '/api/buttons/catalog')) as { buttons: CatalogButton[] };
+  return new Map(data.buttons.map((item) => [item.code, item]));
 }
 
 interface ViewBody {

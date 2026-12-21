@@ -17,6 +17,8 @@ const connectionOptions = {
   password: process.env.MYSQL_PASSWORD || '123456',
   // MySQL 8+/9 caching_sha2_password：非 TLS 连接需显式允许获取服务端公钥
   allowPublicKeyRetrieval: true,
+  // 与应用连接（config.default.ts）及业务表/测试库默认排序规则保持一致，避免 Collation mix（1267）
+  charset: 'utf8mb4_unicode_ci',
 };
 
 function assertTestDatabase(name: string): void {

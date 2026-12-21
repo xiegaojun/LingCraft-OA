@@ -23,3 +23,5 @@
 
 - 暗色主题 primary 按钮变蓝的根因：Element Plus `dark/css-vars.css` 的 `html.dark { --el-color-primary: #409eff }` 选择器权重高于 `console.css` 的 `:root`，且 `console.css` 没有 `html.dark` 级主色映射。修复口径：在 `html.dark`（浅色同）下把 `--el-color-primary` 及派生色（light-3/5/7/8/9、dark-2）映射到 `var(--lc-signal)`，全站 Element Plus 主色统一为 `--lc-signal`。
 - 用户认为现浅色主题不好看，浅色主题经 `/prototype` 三变体比选，用户选定变体 A「暖石纸白 · 经典哑光」：只替换浅色主题令牌与样式风格，不改任何页面布局。令牌口径（`web/src/styles/desktop.css` / `console.css` 的 `html:not(.dark)`）：`--desktop-bg #ece6d9`（暖石）、`--desktop-surface #faf7f0`（纸白）、`--desktop-surface-raised #f3eee2`、`--desktop-surface-sunken #e4ddcd`、描边 `#d3c9b6/#a79b84`、文字 `#2a251c/#4c4538/#665d4d`；成功 `#1f7a4d`、危险 `#b4382e`；琥珀 `--lc-signal #f5a524` 仍为交互主色；浅色品牌色改为 `#0e7490` 并新增 `--lc-brand-ink`（品牌填充块前景：浅色 `#ffffff`、深色 `#0b0e14`）；图表与流程画布调色板、Element Plus 浅色令牌同步暖纸化；浅色桌面磁贴改用暖纸风格深色磁贴反白字（不引入青蓝系）。
+
+**实施备注（v3 落地，票 #45）**：上述主色映射与浅色「暖石纸白」令牌已落地（`web/src/styles/desktop.css`、`console.css` 的 `html.dark` / `html:not(.dark)`），桌面壳 v3 同步将标签栏并入标题栏、移除列表显示方式、图片图标去磁贴底色；`vxeTable` 未深度双主题仍为已知取舍（见 `docs/agents/component-audit.md` §5.6），`docs/agents/form-create-parity.md` 已退役。

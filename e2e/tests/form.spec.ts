@@ -325,19 +325,18 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     }>(request, token, '/api/menus');
     const formMenu = menus.find((menu) => menu.name === '报销申请');
     expect(formMenu).toMatchObject({ contentType: 'form', target: String(savedForm!.id) });
-    const buttons = await apiGetList<{
-      name: string;
-      code: string;
-      isDefault: boolean;
-    }>(request, token, `/api/buttons?menuId=${formMenu!.id}`);
+    const catalog = (await apiGet(request, token, '/api/buttons/catalog')) as {
+      buttons: Array<{ menuId: number | null; name: string; code: string; isDefault: boolean }>;
+    };
+    const buttons = catalog.buttons.filter((button) => button.menuId === Number(formMenu!.id));
     expect(buttons).toHaveLength(1);
     expect(buttons[0]).toMatchObject({ name: '提交审批', code: `menu:${formMenu!.id}:submit`, isDefault: true });
     await menuWin.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);
 
-    // 桌面出现新菜单图标（排序值 15，位于应用管理 10 与用户管理 20 之间）
+    // 桌面出现新菜单图标（排序值 15，位于应用管理 10 与用户管理 20 之间）；内置菜单 13 个 + 新建 1 个 = 14
     const labels = page.getByTestId('desktop-icon-label');
-    await expect(labels).toHaveCount(13);
+    await expect(labels).toHaveCount(14);
     await expect(labels.nth(1)).toHaveText('报销申请');
 
     // ---------- 3. 双击表单菜单：打开表单运行时窗口并录入保存 ----------

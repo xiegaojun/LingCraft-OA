@@ -24,6 +24,7 @@ import { syncBuiltinAppButtonConfigs } from './app/module/perm/service/builtin_b
 import { migrateLegacyRoleButtonGrants } from './app/module/perm/service/button_grants.ts';
 import { migrateLegacyViewButtons } from './app/module/view/lib/view-button-migration.ts';
 import { migrateLegacyFormButtons } from './app/module/form/lib/form-button-migration.ts';
+import { cleanupLegacyCustomButtons } from './app/module/button/lib/legacy-cleanup.ts';
 import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/module/file/model/SysFileFolder.ts';
 import { IDENTIFIER_PATTERN } from './app/module/form/lib/schema.ts';
 
@@ -39,7 +40,8 @@ import { IDENTIFIER_PATTERN } from './app/module/form/lib/schema.ts';
  * 6. 启动幂等清理已移除的内置菜单（v3 移除「按钮管理」button-manage）：清理旧库残留的菜单及其菜单按钮配置、
  *    v1 按钮与角色授权关系；
  * 7. 启动幂等同步内置应用固定按钮（ADR-0011）为菜单按钮配置（不可增删改）；首次同步时为已拥有该应用
- *    菜单权限的角色自动授予全部固定按钮（升级不缩小权限），重复启动不重复授予。
+ *    菜单权限的角色自动授予全部固定按钮（升级不缩小权限），重复启动不重复授予；
+ * 8. 启动幂等迁移旧视图/表单自定义按钮为内联自定义按钮，并清理已迁移完成、不再被引用的旧自定义按钮定义（票 #66）。
  */
 export default class AppBootHook implements ILifecycleBoot {
   private readonly app: Application;
@@ -108,6 +110,10 @@ export default class AppBootHook implements ILifecycleBoot {
         migratedFormButtons.migratedForms,
         migratedFormButtons.migratedGrants,
       );
+    }
+    const legacyButtonCleanup = await cleanupLegacyCustomButtons();
+    if (legacyButtonCleanup.removed > 0) {
+      this.app.logger.info('[bootstrap] cleaned %d migrated legacy custom button(s)', legacyButtonCleanup.removed);
     }
     await this.seedFileRootFolders();
   }

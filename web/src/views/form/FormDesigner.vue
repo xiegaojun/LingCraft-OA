@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import type { FormPayload } from '@/api/forms';
 import { createForm, fetchFormOptions, updateForm } from '@/api/forms';
 import { fetchFormFlowBindings, updateFormFlowBindings } from '@/api/flows';
-import { fetchButtonCatalog } from '@/api/buttons';
+import { fetchButtonDefinitions } from '@/api/buttons';
 import { ApiError } from '@/api/http';
 import { useDesktopStore } from '@/stores/desktop';
 import type {
@@ -463,7 +463,7 @@ onMounted(async () => {
     fetchFormOptions()
       .then((result) => setRelationFormOptions(result.forms))
       .catch(() => setRelationFormOptions([])),
-    fetchButtonCatalog()
+    fetchButtonDefinitions()
       .then((buttons) => {
         formConfig.buttonCatalog = buttons;
         initializeButtonConfigs(buttons);

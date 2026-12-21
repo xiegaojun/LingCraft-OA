@@ -156,7 +156,7 @@ test.describe('角色管理与权限生效（Seam B 冒烟）', () => {
     expect(me.status()).toBe(200);
     expect((await me.json()).data).toMatchObject({ username: 'zhangsan', menuCodes: ['user-manage'] });
 
-    for (const url of ['/api/roles', '/api/menus', '/api/depts/tree', '/api/buttons', '/api/forms']) {
+    for (const url of ['/api/roles', '/api/menus', '/api/depts/tree', '/api/forms']) {
       const denied = await request.get(url, { headers });
       expect(denied.status(), url).toBe(403);
       expect((await denied.json()).code).toBe(403);

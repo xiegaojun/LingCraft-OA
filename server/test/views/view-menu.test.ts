@@ -119,9 +119,10 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
   }
 
   async function listButtons(menuId: number): Promise<ButtonItemBody[]> {
-    const res = await withAuth(app.httpRequest().get(`/api/buttons?menuId=${menuId}&pageSize=100`));
+    const res = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
     expect(res.status).toBe(200);
-    return (res.body.data as { list: ButtonItemBody[] }).list;
+    const all = (res.body.data as { buttons: ButtonItemBody[] }).buttons;
+    return all.filter((button) => button.menuId === menuId);
   }
 
   async function createRole(name: string, payload: Record<string, unknown> = {}): Promise<RoleItemBody> {
@@ -253,11 +254,12 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     });
     expect(switched.status).toBe(200);
     expect((switched.body.data as MenuItemBody).targetName).toBe('订单列表二');
+    // 按钮定义目录按排序值升序返回：视图默认按钮（add/edit/delete，排序 10/20/30）在前、原表单提交按钮（排序 110）在后
     expect((await listButtons(formMenu.id)).map((button) => button.code)).toEqual([
-      `menu:${formMenu.id}:submit`,
       `menu:${formMenu.id}:add`,
       `menu:${formMenu.id}:edit`,
       `menu:${formMenu.id}:delete`,
+      `menu:${formMenu.id}:submit`,
     ]);
     const delMenu = await withAuth(app.httpRequest().delete(`/api/menus/${formMenu.id}`));
     expect(delMenu.status).toBe(200);

@@ -95,6 +95,20 @@ export async function apiGetAllPages<T>(request: APIRequestContext, token: strin
   return all;
 }
 
+/** 按权限码查找按钮定义（按钮定义只读目录 /api/buttons/catalog：标准按钮定义、旧 v1 默认按钮与未清理的旧自定义按钮定义） */
+export async function buttonDefinitionByCode<T extends { id: number; code: string }>(
+  request: APIRequestContext,
+  token: string,
+  code: string,
+): Promise<T> {
+  const data = (await apiGet(request, token, '/api/buttons/catalog')) as { buttons: T[] };
+  const found = data.buttons.find((button) => button.code === code);
+  if (!found) {
+    throw new Error(`button definition not found: ${code}`);
+  }
+  return found;
+}
+
 /** 拉取统一分页列表接口的全部条目（pageSize=100）：对形状 { list, total, page, pageSize } 取 list */
 export async function apiGetList<T>(request: APIRequestContext, token: string, url: string): Promise<T[]> {
   const sep = url.includes('?') ? '&' : '?';

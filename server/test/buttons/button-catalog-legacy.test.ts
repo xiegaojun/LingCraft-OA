@@ -20,9 +20,10 @@ interface ButtonRow {
 }
 
 /**
- * 旧库兼容（ADR-0009）：旧版 sys_button 只有 id/menu_id/name/code/is_default/created_at/updated_at，
- * realm.sync 不会改已存在的表；启动钩子幂等补齐按钮目录新列，保留 v1 既有按钮及其授权数据，
- * 并补齐内置标准按钮种子（重复启动不重复种子、不覆盖管理员修改）。
+ * 旧库兼容（ADR-0009/#66）：旧版 sys_button 只有 id/menu_id/name/code/is_default/created_at/updated_at，
+ * realm.sync 不会改已存在的表；启动钩子幂等补齐按钮目录新列，保留 v1 既有默认按钮及其授权数据，
+ * 补齐内置标准按钮种子（重复启动不重复种子、不覆盖管理员修改），
+ * 并清理已迁移完成、不再被任何配置/视图/表单/流程引用的旧自定义按钮定义（本用例中的 order:export）。
  */
 describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂等（Seam A）', () => {
   test('旧库缺少目录列时启动自动补列，保留 v1 按钮与授权数据并补齐内置标准按钮', async () => {
@@ -120,8 +121,12 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
       const rows = await queryRows<ButtonRow>(
         'SELECT id, menu_id, name, code, is_default, icon, category, position, visible, type, builtin, script, sort FROM sys_button',
       );
-      // v1 既有按钮保留原 id/code/授权结构，默认按钮升格为内置标准按钮，自定义按钮保持可删
+      // v1 既有默认按钮保留原 id/code/授权结构并升格为内置标准按钮；未引用的旧自定义按钮由 #66 启动清理删除
+      expect(rows.find((item) => item.code === 'order:export')).toBeUndefined();
       for (const [menuId, code, isDefault] of legacyRows) {
+        if (!isDefault) {
+          continue;
+        }
         const row = rows.find((item) => item.code === code);
         expect(row, code).toBeTruthy();
         expect(Number(row!.id)).toBe(legacyIdByCode.get(code));
@@ -174,13 +179,20 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
         expect(Number(button.builtin)).toBe(1);
       }
 
-      // API 兼容：按 menuId 仍可查到 v1 默认按钮（含兼容字段）
+      // 按钮定义只读目录：仍可查到 v1 默认按钮（含兼容字段）；已清理的旧自定义按钮不再出现；旧列表接口已移除
       const { token } = await loginAsAdmin(secondApp);
       const auth = { Authorization: `Bearer ${token}` };
-      const listRes = await secondApp.httpRequest().get(`/api/buttons?menuId=${formMenuId}&pageSize=100`).set(auth);
-      expect(listRes.status).toBe(200);
-      const menuButtons = (listRes.body.data as { list: Array<Record<string, unknown>> }).list;
-      expect(menuButtons.map((button) => button.code)).toEqual([`menu:${formMenuId}:submit`, 'order:export']);
+      const removedListRes = await secondApp
+        .httpRequest()
+        .get(`/api/buttons?menuId=${formMenuId}&pageSize=100`)
+        .set(auth);
+      expect(removedListRes.status).toBe(404);
+      const catalogRes = await secondApp.httpRequest().get('/api/buttons/catalog').set(auth);
+      expect(catalogRes.status).toBe(200);
+      const catalogButtons = (catalogRes.body.data as { buttons: Array<Record<string, unknown>> }).buttons;
+      expect(catalogButtons.some((button) => button.code === 'order:export')).toBe(false);
+      const menuButtons = catalogButtons.filter((button) => button.menuId === formMenuId);
+      expect(menuButtons.map((button) => button.code)).toEqual([`menu:${formMenuId}:submit`]);
       expect(menuButtons[0]).toMatchObject({
         menuId: formMenuId,
         menuName: '旧表单菜单',
@@ -188,7 +200,6 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
         isDefault: true,
         builtin: true,
       });
-      expect(menuButtons[1]).toMatchObject({ isDefault: false, builtin: false, type: 'custom', script: null });
 
       // 旧库菜单默认按钮迁移为旧按钮配置（v3 起菜单按钮配置不再有管理/查询接口，直接观察持久化数据）：
       // 表单菜单 提交/保存/保存草稿（保留 v1 默认按钮名称），视图菜单 新增/编辑/删除/查看
@@ -232,13 +243,17 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
       );
       expect(rows.filter((row) => row.code.startsWith('action:'))).toHaveLength(16);
       expect(rows.filter((row) => row.code.startsWith('app:'))).toHaveLength(11);
-      expect(rows).toHaveLength(32);
-      for (const [, code] of legacyRows) {
+      expect(rows).toHaveLength(31);
+      for (const [, code, isDefault] of legacyRows) {
+        if (!isDefault) {
+          continue;
+        }
         expect(
           rows.find((row) => row.code === code),
           code,
         ).toBeTruthy();
       }
+      expect(rows.find((row) => row.code === 'order:export')).toBeUndefined();
 
       // 旧按钮配置迁移幂等：业务菜单默认配置 7 条 + 内置应用固定按钮配置 36 条（重复启动不重复生成）
       const totalConfigs = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu_button');

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp } from '../helpers/database.ts';
-import { insertLegacyButton } from '../helpers/legacy_buttons.ts';
+import { fetchButtonDefinitions, insertLegacyButton } from '../helpers/legacy_buttons.ts';
 
 interface MenuItemBody {
   id: number;
@@ -17,10 +17,10 @@ interface GrantNode {
 }
 
 /**
- * v3（Issue #48）移除内置应用「按钮管理」：内置菜单种子不再包含 button-manage，
- * 按钮管理写接口/候选项接口随应用移除；旧按钮目录数据保留只读兼容（列表/目录接口仅需登录读取）。
+ * v3（Issue #48/#66）移除内置应用「按钮管理」：内置菜单种子不再包含 button-manage，
+ * 旧按钮目录列表/写接口/候选项接口全部移除；旧数据保留在按钮定义只读目录中按所属菜单只读查询。
  */
-describe('按钮管理应用移除：内置菜单与接口收缩、旧按钮目录只读兼容（Seam A）', () => {
+describe('按钮管理应用移除：内置菜单与接口收缩、旧按钮数据只读目录（Seam A）', () => {
   let app: MockApplication;
   let adminToken: string;
 
@@ -71,7 +71,7 @@ describe('按钮管理应用移除：内置菜单与接口收缩、旧按钮目�
     expect(tree.some((node) => node.code === 'button-manage' || node.name === '按钮管理')).toBe(false);
   });
 
-  test('按钮管理接口收缩：写接口与候选项接口返回 404；旧按钮目录列表仍可按所属菜单只读查询', async () => {
+  test('旧按钮管理接口全部移除（列表/写/候选项 404）；旧按钮数据仍在按钮定义目录中按所属菜单只读可查', async () => {
     const legacyMenuId = 1;
     const legacyId = await insertLegacyButton({
       menuId: legacyMenuId,
@@ -83,16 +83,19 @@ describe('按钮管理应用移除：内置菜单与接口收缩、旧按钮目�
       sort: 880,
     });
 
-    // 未登录访问旧按钮目录列表返回 401 统一响应
+    // 未登录访问仍由鉴权中间件返回 401 统一响应
     const unauth = await app.httpRequest().get('/api/buttons');
     expect(unauth.status).toBe(401);
     expect(unauth.body).toMatchObject({ code: 401, data: null });
 
-    // 旧按钮目录列表保留只读兼容：可按 v1 所属菜单筛选
-    const listRes = await withAuth(app.httpRequest().get(`/api/buttons?menuId=${legacyMenuId}&pageSize=100`));
-    expect(listRes.status).toBe(200);
-    const list = (listRes.body.data as { list: Array<{ id: number; code: string; menuId: number }> }).list;
-    expect(list.find((button) => button.id === legacyId)).toMatchObject({
+    // 旧按钮目录列表接口已移除（路由不存在 404）
+    const removedList = await withAuth(app.httpRequest().get(`/api/buttons?menuId=${legacyMenuId}&pageSize=100`));
+    expect(removedList.status).toBe(404);
+    expect(removedList.body).toMatchObject({ code: 404, data: null });
+
+    // 旧数据可经按钮定义只读目录按所属菜单筛选查询
+    const catalog = await fetchButtonDefinitions<{ id: number; code: string; menuId: number | null }>(app, adminToken);
+    expect(catalog.find((button) => button.id === legacyId)).toMatchObject({
       code: 'legacy:menu-export',
       menuId: legacyMenuId,
     });
@@ -115,9 +118,7 @@ describe('按钮管理应用移除：内置菜单与接口收缩、旧按钮目�
     expect(options.status).toBe(404);
 
     // 旧数据未被删除
-    const after = await withAuth(app.httpRequest().get(`/api/buttons?menuId=${legacyMenuId}&pageSize=100`));
-    expect((after.body.data as { list: Array<{ id: number }> }).list.some((button) => button.id === legacyId)).toBe(
-      true,
-    );
+    const after = await fetchButtonDefinitions<{ id: number }>(app, adminToken);
+    expect(after.some((button) => button.id === legacyId)).toBe(true);
   });
 });
