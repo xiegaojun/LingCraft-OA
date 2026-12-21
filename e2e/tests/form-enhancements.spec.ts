@@ -725,10 +725,7 @@ interface ButtonCatalogBody {
 }
 
 test.describe('表单设计增强（#32）：表单按钮配置（Seam B）', () => {
-  test('默认带入提交/保存/保存草稿 → 本地改名/显隐 → 运行时按配置显示并执行保存', async ({
-    page,
-    request,
-  }) => {
+  test('默认带入提交/保存/保存草稿 → 本地改名/显隐 → 运行时按配置显示并执行保存', async ({ page, request }) => {
     test.setTimeout(180_000);
     const { token } = await adminSession(request);
     const catalog = (await apiGet(request, token, '/api/buttons/catalog')) as { buttons: ButtonCatalogBody[] };

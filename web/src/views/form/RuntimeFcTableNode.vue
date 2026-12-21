@@ -133,13 +133,7 @@ const tableStyle = computed<Record<string, string>>(() => {
         <tbody>
           <tr v-for="(row, rowIndex) in lattice" :key="rowIndex">
             <template v-for="(cell, colIndex) in row" :key="`${rowIndex}:${colIndex}`">
-              <td
-                v-if="cell.show"
-                :colspan="cell.colspan"
-                :rowspan="cell.rowspan"
-                valign="top"
-                :style="tableStyle"
-              >
+              <td v-if="cell.show" :colspan="cell.colspan" :rowspan="cell.rowspan" valign="top" :style="tableStyle">
                 <slot :name="slotName(rowIndex, colIndex)"></slot>
                 <template v-for="extra in cell.slot" :key="extra">
                   <slot :name="extra"></slot>

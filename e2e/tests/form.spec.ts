@@ -361,9 +361,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     // 必填校验：清空标题直接保存被前端拦截并给出提示（不产生记录）
     await runtimeWin.getByTestId('runtime-field-title').fill('');
     await runtimeWin.getByTestId('runtime-submit').click();
-    await expect(runtimeFormItem(runtimeWin, 'title').locator('.el-form-item__error')).toContainText(
-      '请输入报销标题',
-    );
+    await expect(runtimeFormItem(runtimeWin, 'title').locator('.el-form-item__error')).toContainText('请输入报销标题');
     await expect(runtimeWin.getByTestId('runtime-save-success')).toHaveCount(0);
 
     // 填写并保存

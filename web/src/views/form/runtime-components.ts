@@ -53,15 +53,18 @@ export function registerRuntimeFormComponents(): void {
   }
 
   // 原生类型接管（值/交互保持旧格式）：上传值 {id,name,url}[]、富文本 DOMPurify、手写签名
+  // eslint-disable-next-line vue/multi-word-component-names
   formCreateStatic.component('upload', RuntimeUploadField);
   formCreateStatic.component('FcEditor', RuntimeRichTextField);
   formCreateStatic.component('SignaturePad', RuntimeSignatureField);
   formCreateStatic.component('FcTitle', RuntimeTitleNode);
   formCreateStatic.component('FcTable', RuntimeFcTableNode);
   // 原生级联选择薄包装（ElCascader 不透传 data-testid/事件）
+  // eslint-disable-next-line vue/multi-word-component-names
   formCreateStatic.component('cascader', RuntimeCascaderField);
 
   // 子表单（group）与表格表单族（tableForm/lcNestedTableForm/lcNestedSubTableForm/lcInfiniteTableForm）
+  // eslint-disable-next-line vue/multi-word-component-names
   formCreateStatic.component('group', makeModelAdapter('group', RuntimeSubform, 'subform'));
   formCreateStatic.component('tableForm', makeModelAdapter('tableForm', RuntimeTableForm, 'tableform'));
   for (const type of ['lcNestedTableForm', 'lcNestedSubTableForm', 'lcInfiniteTableForm']) {

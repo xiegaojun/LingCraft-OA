@@ -339,18 +339,18 @@ function pickerText(target: FormField): string {
 }
 
 const rolePickerOptions = computed(() => ctx.options.roles.map((role) => ({ id: role.id, name: role.name })));
+const numberModelValue = computed(() => (typeof props.modelValue === 'number' ? props.modelValue : undefined));
+const stringModelValue = computed(() => (typeof props.modelValue === 'string' ? props.modelValue : undefined));
+const stringArrayModelValue = computed<string[] | undefined>(() =>
+  Array.isArray(props.modelValue) ? props.modelValue.map((item) => String(item)) : undefined,
+);
 </script>
 
 <template>
-  <div
-    v-if="field"
-    class="lc-runtime-field"
-    :class="`lc-runtime-field--${type}`"
-    @click="clickHandler?.($event)"
-  >
+  <div v-if="field" class="lc-runtime-field" :class="`lc-runtime-field--${type}`" @click="clickHandler?.($event)">
     <el-tree-select
       v-if="type === 'lcUserSelect'"
-      :model-value="modelValue as number | undefined"
+      :model-value="numberModelValue"
       :data="userTree()"
       node-key="key"
       :props="USER_TREE_PROPS"
@@ -366,7 +366,7 @@ const rolePickerOptions = computed(() => ctx.options.roles.map((role) => ({ id: 
     />
     <el-tree-select
       v-else-if="type === 'lcDeptSelect'"
-      :model-value="modelValue as number | undefined"
+      :model-value="numberModelValue"
       :data="deptTree()"
       node-key="id"
       :props="{ label: 'name', children: 'children' }"
@@ -382,7 +382,7 @@ const rolePickerOptions = computed(() => ctx.options.roles.map((role) => ({ id: 
     />
     <el-select
       v-else-if="type === 'lcRelation'"
-      :model-value="modelValue as number | undefined"
+      :model-value="numberModelValue"
       filterable
       clearable
       :disabled="isDisabled"
@@ -399,13 +399,11 @@ const rolePickerOptions = computed(() => ctx.options.roles.map((role) => ({ id: 
       :data-testid="testid"
       @click="openPicker"
     >
-      <span class="runtime-picker-text">{{
-        pickerText(field) || placeholderOf(field, `请选择${field.label}`)
-      }}</span>
+      <span class="runtime-picker-text">{{ pickerText(field) || placeholderOf(field, `请选择${field.label}`) }}</span>
     </div>
     <el-mention
       v-else-if="type === 'lcMention'"
-      :model-value="modelValue as string | undefined"
+      :model-value="stringModelValue"
       :options="field.options"
       :prefix="mentionPrefix()"
       :disabled="isDisabled"
@@ -415,7 +413,7 @@ const rolePickerOptions = computed(() => ctx.options.roles.map((role) => ({ id: 
     />
     <el-segmented
       v-else-if="type === 'lcSegmented'"
-      :model-value="modelValue as string | undefined"
+      :model-value="stringModelValue"
       :options="field.options"
       :disabled="isDisabled"
       :data-testid="testid"
@@ -438,7 +436,7 @@ const rolePickerOptions = computed(() => ctx.options.roles.map((role) => ({ id: 
     />
     <div v-else-if="type === 'lcCity'" class="runtime-control-wrap" :data-testid="testid">
       <el-cascader
-        :model-value="(modelValue as string[] | undefined) ?? undefined"
+        :model-value="stringArrayModelValue"
         :options="cityOptions()"
         clearable
         filterable

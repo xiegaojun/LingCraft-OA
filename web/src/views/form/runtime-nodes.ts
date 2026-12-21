@@ -2,12 +2,7 @@ import { computed, defineComponent, h, inject, provide, ref, type Component, typ
 import { ElButton, ElCard, ElDialog, ElDrawer, ElStep, ElSteps } from 'element-plus';
 import ApprovalRecordPanel from './ApprovalRecordPanel.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
-import type {
-  FormChartLayoutNode,
-  FormDisplayLayoutNode,
-  FormField,
-  FormMermaidLayoutNode,
-} from '@/types/api';
+import type { FormChartLayoutNode, FormDisplayLayoutNode, FormField, FormMermaidLayoutNode } from '@/types/api';
 import { cityCodeName } from './china-area';
 import {
   CHART_COMPONENT_NAMES,
@@ -24,13 +19,14 @@ import {
   type ChartType,
   type MermaidDiagramType,
 } from './chart-config';
-import { DISPLAY_NODE_NAMES, DISPLAY_NODE_KINDS, normalizeDisplayRuleNode, type DisplayNodeKind } from './display-config';
-import { resolveButtonDisplay, standardButtonActionOf } from './form-buttons';
 import {
-  RUNTIME_STEP_KEY,
-  useFormRuntimeContext,
-  type FormRuntimeContext,
-} from './runtime-context';
+  DISPLAY_NODE_NAMES,
+  DISPLAY_NODE_KINDS,
+  normalizeDisplayRuleNode,
+  type DisplayNodeKind,
+} from './display-config';
+import { resolveButtonDisplay, standardButtonActionOf } from './form-buttons';
+import { RUNTIME_STEP_KEY, useFormRuntimeContext, type FormRuntimeContext } from './runtime-context';
 import RuntimeChartNode from './RuntimeChartNode.vue';
 import RuntimeDisplayNode from './RuntimeDisplayNode.vue';
 import RuntimeFieldControl from './RuntimeFieldControl.vue';
@@ -284,7 +280,10 @@ export function makePopupAdapter(kind: 'dialog' | 'drawer'): Component {
         const title = props.title || fallback;
         const body = h(
           'div',
-          { class: 'runtime-popup-body', 'data-testid': kind === 'dialog' ? 'runtime-dialog-body' : 'runtime-drawer-body' },
+          {
+            class: 'runtime-popup-body',
+            'data-testid': kind === 'dialog' ? 'runtime-dialog-body' : 'runtime-drawer-body',
+          },
           slots.default?.(),
         );
         const popup =

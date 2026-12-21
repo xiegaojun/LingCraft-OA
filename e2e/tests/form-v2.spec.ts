@@ -1,19 +1,10 @@
 import { expect, test } from '@playwright/test';
-import {
-  adminSession,
-  apiGet,
-  apiPost,
-  cleanupTestData,
-  loginAsAdmin,
-  runtimeFormItem,
-  toastOf,
-} from '../helpers';
+import { adminSession, apiGet, apiPost, cleanupTestData, loginAsAdmin, runtimeFormItem, toastOf } from '../helpers';
 
 /** 表单用例后清理测试数据：删除非内置菜单（级联清理按钮）与软删全部表单 */
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { menus: true, forms: true });
 });
-
 
 interface FormFieldShape {
   name: string;

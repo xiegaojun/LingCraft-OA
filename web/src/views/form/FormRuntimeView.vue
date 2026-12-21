@@ -48,7 +48,12 @@ import {
 import { buildFormScriptApi, buildFormScriptCtx } from './form-script-api';
 import { resolveActionMenuId } from './action-menu-context';
 import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-options';
-import { FORM_RUNTIME_KEY, type FormRuntimeContext, type RuntimeScriptExtra, type RuntimeState } from './runtime-context';
+import {
+  FORM_RUNTIME_KEY,
+  type FormRuntimeContext,
+  type RuntimeScriptExtra,
+  type RuntimeState,
+} from './runtime-context';
 import { buildRuntimeOption, buildRuntimeRules } from './runtime-rules';
 import { registerRuntimeFormComponents } from './runtime-components';
 import './runtime-form.css';
@@ -1058,8 +1063,8 @@ function rebuildRuntimeRule(loaded: FormItem): void {
 }
 
 /** 运行时 option（form-create 表单配置：标签位置/宽度/尺寸/必填星号/校验提示；隐藏原生提交/重置按钮） */
-const runtimeOption = computed<Record<string, unknown>>(() =>
-  buildRuntimeOption({ option: form.value?.option, settings: formSettings.value }).option,
+const runtimeOption = computed<Record<string, unknown>>(
+  () => buildRuntimeOption({ option: form.value?.option, settings: formSettings.value }).option,
 );
 
 /** 提交（提交审批）按钮显隐：有绑定流程且具备 submit 按钮权限；合并保存与提交时未保存的新记录也显示 */

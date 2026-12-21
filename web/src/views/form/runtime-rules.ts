@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify';
-import type { FormField, FormLayoutNode, FormRuleNode, FormRuleOption, FormSettings } from '@/types/api';
+import type { FormField, FormRuleNode, FormRuleOption, FormSettings } from '@/types/api';
 import type { RuntimeScriptExtra } from './runtime-context';
 
 /**
@@ -123,7 +123,12 @@ function requiredMessage(field: FormField | undefined, fallbackLabel: string): s
   return `${action}${label}`;
 }
 
-function validateMessage(mode: string, entry: Record<string, unknown>, field: FormField | undefined, label: string): string {
+function validateMessage(
+  mode: string,
+  entry: Record<string, unknown>,
+  field: FormField | undefined,
+  label: string,
+): string {
   switch (mode) {
     case 'required':
       return requiredMessage(field, label);
@@ -202,11 +207,7 @@ function compileEventHandler(
   };
 }
 
-function normalizeOnHandlers(
-  node: FormRuleNode,
-  bridge: RuntimeScriptBridge,
-  field: FormField | undefined,
-): void {
+function normalizeOnHandlers(node: FormRuleNode, bridge: RuntimeScriptBridge, field: FormField | undefined): void {
   const on = node.on;
   if (!isRecord(on)) return;
   const next: Record<string, unknown> = {};
@@ -436,7 +437,14 @@ function processNode(raw: FormRuleNode, state: WalkState): FormRuleNode | null {
       field &&
       props.placeholder === undefined &&
       PLACEHOLDER_FIELD_TYPES.has(derivedType) &&
-      (type === 'input' || type === 'textarea' || type === 'inputNumber' || type === 'select' || type === 'datePicker' || type === 'timePicker' || type === 'cascader' || type === 'elTreeSelect')
+      (type === 'input' ||
+        type === 'textarea' ||
+        type === 'inputNumber' ||
+        type === 'select' ||
+        type === 'datePicker' ||
+        type === 'timePicker' ||
+        type === 'cascader' ||
+        type === 'elTreeSelect')
     ) {
       const text = placeholderFor(field, derivedType);
       if (text) props.placeholder = text;
@@ -579,5 +587,3 @@ export function buildRuntimeOption(input: Pick<RuntimeRuleInput, 'option' | 'set
     },
   };
 }
-
-export type { FormLayoutNode };

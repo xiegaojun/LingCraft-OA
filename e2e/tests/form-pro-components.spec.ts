@@ -11,7 +11,6 @@ import {
   loginAsAdmin,
   openDesignerForNewForm,
   openRuntimeMenu,
-  runtimeFormItem,
   windowFor,
 } from '../helpers';
 
