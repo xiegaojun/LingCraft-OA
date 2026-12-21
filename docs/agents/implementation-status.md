@@ -53,11 +53,11 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - **组件与表单取舍**：`docs/agents/component-audit.md` §5.6 的 12 项已知取舍（`select.remote/allowCreate`、`slider.range`、`elTreeSelect.multiple`、`switch.activeValue`、子表单嵌套、`password` 脱敏等）；`vxeTable` 未深度双主题；`FcTdtMapPicker` 有 Key 路径未自动化实测；表单内 ECharts 为静态 JSON 数据源；`form-create-parity.md` 已退役仅作历史记录。
 - **票内已记录偏差**：视图资源管理器「修改日期」排序按 `createdAt`（#54）；看板自定义图表（#65）子表单/表格表单字段不可作数据源、排序空值按 MySQL 语义；回收站（#55）已软删表单下记录也列出、废弃头像进入本人回收站；#49 选角色弹窗读 `/api/roles` 仍需 `role-manage` 权限、被引用角色删除依赖后端拒绝；#59/#62 旧记录值格式兼容处理（upload/dateRange 等由运行时适配保持旧格式）；#63 旧快照详情 `rejectButtons/rejectTargets` 为空、`/api/flows/options` 不再返回 `buttons`；标准保存/草稿按钮不按 `save` 权限码过滤（沿用 v2）；用户脚本以当前登录用户权限执行（ADR-0010 可信配置者）；文件软删不立即清理物理文件（进入回收站后彻底删除才清理）。
 - **已知取舍补记（/code-review 确认）**：#60 视图导入仅做逐行必填/类型/选项/字段校验规则/业务引用校验，表单字段模型无唯一约束概念，唯一性校验未实现；#58 表单设计器外层仍保留名称/表名输入与返回/保存/预览按钮（未收进原生表单配置）；#52 待办浮窗徽标/展开计数使用分页响应 `total`，列表固定 `pageSize=100` 最多渲染前 100 条。
-- **交接信息**：v3 全部子票已合并入 `feat/lingcraft-oa-v1`（#66 合并提交 `f86e6fd`；集成分支本地领先 origin，**未 push**）；无需额外数据库操作（启动迁移/补列/回填/迁移/清理均幂等，旧库自动处理）；各票 worktree 与分支已清理。
+- **交接信息**：v3 全部子票已合并入 `feat/lingcraft-oa-v1`（#66 合并提交 `f86e6fd`；v3 `/code-review` 修复已合并 `d9c3aea`；集成分支本地领先 origin，**未 push**）；无需额外数据库操作（启动迁移/补列/回填/迁移/清理均幂等，旧库自动处理）；各票 worktree 与分支已清理。
 
 ### v3 /code-review 修复与接受项
 
-`/code-review`（fixed point `83c7dda`）后对 v3 的修复提交（分支 `review/v3-fixes`，基于 `feat/lingcraft-oa-v1` `50ee328`）：
+`/code-review`（fixed point `83c7dda`）后对 v3 的修复提交（分支 `review/v3-fixes`，基于 `feat/lingcraft-oa-v1` `50ee328`，合并提交 `d9c3aea` 已入 `feat/lingcraft-oa-v1`）：
 
 | 提交 | 内容 |
 |---|---|
@@ -75,6 +75,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | 896bf5f | 格式：`server/test/recycle/delete-audit.test.ts` Prettier 格式化 |
 | 0c7f8a6 | D 文档同步：README 补 `GET /api/forms/:id` 的 `formMenuIds` 与表单内联自定义按钮按表单菜单上下文校验说明 |
 | 341a1be | 测试稳定性：视图入口内联按钮 Seam B 用例切换用户前等待退出登录跳转完成 |
+| d9c3aea | 合并 `review/v3-fixes` 入 `feat/lingcraft-oa-v1`（合并校验：`pnpm typecheck`、`lint`、`build`、`format:check` 通过；Seam A 受影响 area 全绿：flows 50、recycle 13、forms 113、views 61、roles 41、menus 38、buttons 7、profile 12；Seam B 定向 `form-script`/`view-script`/`view-enhancements`/`workbench`/`recycle-bin`/`profile`/`form`/`view-io`/`role-permission-tree` 共 35 项 + `view.spec` 3 项通过） |
 
 验证（2026-12-21，分支 `review/v3-fixes`）：`pnpm typecheck`、`pnpm lint`、`pnpm format:check`、`pnpm build` 通过；Seam A 受影响 area 全绿（flows 11 文件/50、recycle 2/13、forms 20/113、views 10/61、roles 7/41、menus 6/38、buttons 4/7、profile 2/12）；Seam B 定向 spec 通过（`form-script` 5、`view-script`+`view-enhancements` 4、`workbench` 7、`recycle-bin` 6、`profile` 3、`form` 4、`view-io` 4、`role-permission-tree` 2）。
 
