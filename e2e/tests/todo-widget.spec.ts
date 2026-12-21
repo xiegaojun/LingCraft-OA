@@ -210,8 +210,14 @@ test.describe('桌面待办浮窗（Seam B）', () => {
     await expect(widget.getByTestId('todo-widget-empty')).toHaveText('暂无待办');
     await expect(widget.getByTestId('todo-widget-item')).toHaveCount(0);
 
-    const todos = (await apiGet(request, approver.token, '/api/flow-center/todo')) as { list: unknown[] };
+    const todos = (await apiGet(request, approver.token, '/api/flow-center/todo')) as {
+      list: unknown[];
+      total: number;
+      page: number;
+      pageSize: number;
+    };
     expect(todos.list).toHaveLength(0);
+    expect(todos).toMatchObject({ total: 0, page: 1, pageSize: 10 });
   });
 
   test('60s 轮询刷新待办；请求失败保留上次数据并提示重试', async ({ page, request }) => {
@@ -227,7 +233,7 @@ test.describe('桌面待办浮窗（Seam B）', () => {
     await flow.submit('轮询待办一');
 
     // 首次加载失败：提示错误与重试，无残留数据
-    const todoPattern = '**/api/flow-center/todo';
+    const todoPattern = '**/api/flow-center/todo*';
     const failTodo = (route: import('@playwright/test').Route) =>
       route.fulfill({
         status: 500,
