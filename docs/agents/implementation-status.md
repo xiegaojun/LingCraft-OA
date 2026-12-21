@@ -55,6 +55,40 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - **已知取舍补记（/code-review 确认）**：#60 视图导入仅做逐行必填/类型/选项/字段校验规则/业务引用校验，表单字段模型无唯一约束概念，唯一性校验未实现；#58 表单设计器外层仍保留名称/表名输入与返回/保存/预览按钮（未收进原生表单配置）；#52 待办浮窗徽标/展开计数使用分页响应 `total`，列表固定 `pageSize=100` 最多渲染前 100 条。
 - **交接信息**：v3 全部子票已合并入 `feat/lingcraft-oa-v1`（#66 合并提交 `f86e6fd`；集成分支本地领先 origin，**未 push**）；无需额外数据库操作（启动迁移/补列/回填/迁移/清理均幂等，旧库自动处理）；各票 worktree 与分支已清理。
 
+### v3 /code-review 修复与接受项
+
+`/code-review`（fixed point `83c7dda`）后对 v3 的修复提交（分支 `review/v3-fixes`，基于 `feat/lingcraft-oa-v1` `50ee328`）：
+
+| 提交 | 内容 |
+|---|---|
+| 74e1373 | A1 工作台草稿删除写删除审计：`FlowEngineService.deleteDraft` 同步写 `deleted_by`/`deleted_at`（与 `FormRecordService.deleteRecord` 一致），草稿删除后进入删除人回收站「数据」页签、可恢复为草稿（`flow_status=none`）或彻底删除；确认文案改为「删除后可在回收站中恢复」；Seam A（`delete-audit`）覆盖工作台删除→回收站可见→恢复仍为草稿→彻底删除物理删除 |
+| b4468d0 | A2 表单内联自定义按钮权限上下文：`GET /api/forms/:id` 详情附带 `formMenuIds`（指向该表单的表单菜单 id，升序，`FormService.loadFormMenuIds`）；`FormRuntimeView` 以表单菜单上下文（`customButtonMenuIds`）校验 `menu:<formMenuId>:custom:<key>`，覆盖 `lcButton` 与表单级 `buttons` 两条路径（`resolveButtonDisplay` 支持 `customMenuIds`、运行时上下文提供 `customButtonMenuIds`），从视图入口/工作台草稿等非表单菜单窗口打开表单不再被窗口菜单 id 错配隐藏；视图内联按钮仍按视图菜单；Seam B（`form-script`）覆盖授权用户从视图入口可见可执行、未授权普通用户不可见 |
+| 51f0429 | B 未定义 CSS 令牌清理：`--lc-radius-md` → `--lc-radius-sm`，`--lc-accent`/含 hover 边框与图标 → `--lc-signal`，上传链接 → `--lc-brand`，`--lc-bg-subtle`/`--lc-primary` → `--lc-signal-soft`/`--lc-signal`，`--lc-surface-2` → `--lc-surface-sunken`，`--lc-surface-hover` → `--lc-hover-overlay`（选中项 `--lc-signal-soft`）；覆盖 RuntimeFieldControl/RuntimeRichTextField/RuntimeUploadField/RuntimeSignatureField/RuntimeDataSelect/RuntimeLayoutNode/TdtMapPicker/ListPickerDialog/UserFormDialog/OrgManageView；`web/src` 中 `var(--lc-*)` 除局部组件变量 `--lc-cols`/`--lc-gap` 外均已定义 |
+| ac32102 | B 前端按钮 helper 与服务端契约对齐：`web/src/utils/button.ts` 补 `permissionActionOf`（`batchDelete` → `delete`）、`standardButtonAction`、`parseInlineCustomButtonCode`、`effectiveButtonCode(menuId|null)` 内联定义行分支与 `menuButtonCode` 别名；`views/form/form-buttons.ts` 删除本地副本仅 re-export（单一实现），FormRuntimeView 改用 `standardButtonAction`；CODING_STANDARDS 同步 helper 路径描述 |
+| 848e104 | B 回收站文件列表原始 SQL 参数化：`LIMIT ? OFFSET ?` 经 `rawQuery` 参数数组绑定（`RecycleService.listFiles`） |
+| fd85024 | B 菜单默认按钮权限码改用共享 `menuButtonCode(menuId, action)`（`MenuService.ensureDefaultButton`；submit/add/edit/delete 无别名变化，menus/roles 测试通过） |
+| a8c5023 | B flow-schema 审批人/抄送人 id 列表严格校验回退：`positiveIntList` 要求 `typeof item === number` 且安全正整数（拒绝 `[true]`/`["1"]`/`[[5]]`/小数/非正数）；Seam A（`flow-def`）补审批人与抄送人非法 id 列表 400 用例 |
+| 7562ff0 | C `rule_normalize.ts` 删除 `queryCheckJsonStrings` 中间层，直接调用 `checkJsonStrings` |
+| 5191afb | C `ViewService.listRuntimeButtons` 合并 `ownerType=view` 与 `ownerType=menu` 配置行时 `source` 分别标 `view`/`menu`（与类型注释一致）；`ViewDesigner` 内联自定义按钮展示标签不再手拼私有前缀 `custom:<key>`，改为「自定义按钮（<按钮键>）」，并适配 `view-script`/`view-enhancements` E2E 断言 |
+| 36bcd94 | D 文档同步：README / implementation-status 个人中心权限口径改为以代码为准（读取资料与头像仅需登录；`PUT /api/profile` / `PUT /api/profile/password` 按固定按钮 `menu:<profileMenuId>:saveProfile` / `menu:<profileMenuId>:changePassword` 校验，仅按钮码不要求菜单权限） |
+| d7e2d4c | D 已知取舍补记（README 已知限制 + v3 取舍汇总）：#60 视图导入仅做必填/类型/选项/校验规则/业务引用校验、无唯一性校验；#58 表单设计器外层仍保留名称/表名输入与返回/保存/预览按钮；#52 待办浮窗徽标/展开计数用 `total`、列表 `pageSize=100` 最多渲染前 100 条 |
+| 896bf5f | 格式：`server/test/recycle/delete-audit.test.ts` Prettier 格式化 |
+| 0c7f8a6 | D 文档同步：README 补 `GET /api/forms/:id` 的 `formMenuIds` 与表单内联自定义按钮按表单菜单上下文校验说明 |
+| 341a1be | 测试稳定性：视图入口内联按钮 Seam B 用例切换用户前等待退出登录跳转完成 |
+
+验证（2026-12-21，分支 `review/v3-fixes`）：`pnpm typecheck`、`pnpm lint`、`pnpm format:check`、`pnpm build` 通过；Seam A 受影响 area 全绿（flows 11 文件/50、recycle 2/13、forms 20/113、views 10/61、roles 7/41、menus 6/38、buttons 4/7、profile 2/12）；Seam B 定向 spec 通过（`form-script` 5、`view-script`+`view-enhancements` 4、`workbench` 7、`recycle-bin` 6、`profile` 3、`form` 4、`view-io` 4、`role-permission-tree` 2）。
+
+接受为已知取舍 / 技术债（评审提出、本次不改）：
+
+- **表单/视图内联按钮迁移与同步重复**：表单 `syncFormInlineButtonConfigs` 与视图 `syncViewButtonConfigs` 逻辑近似（含内部定义行 upsert、配置行同步、角色授权清理），后续可抽共享函数。
+- **脚本解析 helper 重复**：`parseButtonEvents`/`parseEventScripts` 与 `escapeRegExp` 在多个模块（rule/flow/view/event-script 等）各有一份近似实现。
+- **`openFormFromScript`/`openViewFromScript` 重复**：`FormRuntimeView` 与 `ViewRuntimeView` 各有一份脚本打开表单/视图实现（入口菜单解析已共用 `action-menu-context.ts`），可后续合并。
+- **`FormRuntimeView` 脚本正则耦合**：运行时对 `$FNX:`、`function onClick($inject)` 与 v2 派生脚本形态直接做正则识别，与 `utils/event-script.ts` 契约耦合，后续可收回共享适配器。
+- **`cloneJsonValue` 重复**：服务端多处各带一份 JSON 深拷贝 helper（未统一到 `server/app/lib/`）。
+- **桌面分组图标校验与菜单管理重复**：设置分组图标校验与菜单图标校验（`iconType`/文件域直链/Element 图标名/大小）逻辑重复。
+- **`rule_normalize.ts` 体量**：单文件职责较多（原生组件适配、联动、公式、按钮、容器校验等），后续按组件族拆分。
+- **控制器权限嗅探**：部分控制器在控制器层读取用户权限判断返回字段/过滤（如视图运行时按钮按 `buttonCodes` 过滤）；权限判断口径已集中到 `PermissionService`，但调用点仍分散，后续可进一步收口。
+
 ## v2 实施（/implement-spec #19，已完成）
 
 - Spec：Issue #19；子票 #20–#39（20 张）已全部实现并合并入集成分支（#39 为文档收尾票，随本票合并；票关闭由编排者处理）。#34 拆分的 #40/#41/#42 均已合并并关闭，#34 伞票已关闭（2026-12-19）。
