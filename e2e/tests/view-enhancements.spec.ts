@@ -48,12 +48,16 @@ interface ViewBody {
   columns: Array<{ field: string; title: string }>;
   searchItems: Array<{ field: string; operator: string; control: string }>;
   buttons: Array<{
+    action: string | null;
     buttonId: number;
+    key?: string;
     label: string;
     icon: string;
     position: string;
     visible: boolean;
     sort: number;
+    templateUrl?: string;
+    events?: Record<string, string>;
   }>;
 }
 
@@ -79,17 +83,6 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
       tableName: 'e2e_ve_order',
       fields: orderFields(customer.id, { withEnhancedFields: true }),
     });
-    const customButton = (await apiPost(request, token, '/api/buttons', {
-      name: '批量汇总',
-      code: 'e2e:veSummary',
-      type: 'custom',
-      category: 'view',
-      position: 'toolbar',
-      icon: 'Cpu',
-      visible: true,
-      sort: 0,
-      script: 'api.message("custom ok");',
-    })) as { id: number };
 
     await loginAsAdmin(page);
     await page.getByTestId('desktop-icon-view-design').dblclick();
@@ -172,7 +165,8 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
     await pickFrom(page, searchRows.nth(3).getByTestId('search-item-field'), '客户（customer）');
     await expect(searchRows.nth(3).getByTestId('search-item-control')).toContainText('关联表单');
 
-    // 按钮配置：默认带入新增/编辑/删除/查看；本地改名/图标/显隐/排序 + 从目录添加自定义按钮
+    // 按钮配置：默认带入新增/编辑/删除/查看；本地改名/图标/显隐/排序 + 内联自定义按钮（事件配置弹窗）
+    const customScript = 'function onClick($inject) {\n  $inject.api.message("custom ok");\n}';
     const buttonTable = designer.getByTestId('designer-button-table');
     const buttonRows = buttonTable.locator('.el-table__body tbody tr');
     await expect(buttonRows).toHaveCount(4);
@@ -181,11 +175,18 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
     await fillControl(buttonRows.nth(0).getByTestId('view-button-label'), '新建订单');
     await fillControl(buttonRows.nth(0).getByTestId('view-button-icon'), 'Plus');
     await buttonRows.nth(2).getByTestId('view-button-visible').click();
-    await pickSelectOption(page, 'view-button-add-select', '批量汇总（e2e:veSummary）');
-    await designer.getByTestId('view-button-add-btn').click();
+    await designer.getByTestId('view-custom-button-add-btn').click();
     await expect(buttonRows).toHaveCount(5);
-    await expect(buttonRows.nth(4)).toContainText('批量汇总');
+    await expect(buttonRows.nth(4)).toContainText('custom:custom1');
     await fillControl(buttonRows.nth(4).getByTestId('view-button-label'), '汇总选中');
+    await fillControl(buttonRows.nth(4).getByTestId('view-button-icon'), 'Cpu');
+    await buttonRows.nth(4).getByTestId('view-button-events-btn').click();
+    const eventDialog = page.getByTestId('event-config-dialog');
+    await expect(eventDialog).toBeVisible();
+    await expect(eventDialog.getByTestId('event-config-item-click')).toContainText('点击事件');
+    await fillControl(eventDialog.getByTestId('event-config-editor'), customScript);
+    await eventDialog.getByTestId('event-config-save').click();
+    await expect(eventDialog).toBeHidden();
     await pickFrom(page, buttonRows.nth(4).getByTestId('view-button-position'), '行操作');
     await buttonRows.nth(4).getByTestId('view-button-move-up').click();
     await expect(buttonRows.nth(3)).toContainText('汇总选中');
@@ -220,11 +221,58 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
     const deleteDef = catalogMap.get('action:delete')!;
     const viewDef = catalogMap.get('action:view')!;
     expect(saved.buttons).toEqual([
-      { buttonId: addDef.id, label: '新建订单', icon: 'Plus', position: 'toolbar', visible: true, sort: 10 },
-      { buttonId: editDef.id, label: '', icon: '', position: 'row', visible: true, sort: 20 },
-      { buttonId: deleteDef.id, label: '', icon: '', position: 'row', visible: false, sort: 30 },
-      { buttonId: customButton.id, label: '汇总选中', icon: '', position: 'row', visible: true, sort: 40 },
-      { buttonId: viewDef.id, label: '', icon: '', position: 'row', visible: true, sort: 50 },
+      {
+        action: 'add',
+        buttonId: addDef.id,
+        label: '新建订单',
+        icon: 'Plus',
+        position: 'toolbar',
+        visible: true,
+        sort: 10,
+        templateUrl: '',
+      },
+      {
+        action: 'edit',
+        buttonId: editDef.id,
+        label: '',
+        icon: '',
+        position: 'row',
+        visible: true,
+        sort: 20,
+        templateUrl: '',
+      },
+      {
+        action: 'delete',
+        buttonId: deleteDef.id,
+        label: '',
+        icon: '',
+        position: 'row',
+        visible: false,
+        sort: 30,
+        templateUrl: '',
+      },
+      {
+        action: null,
+        buttonId: 0,
+        key: 'custom1',
+        label: '汇总选中',
+        icon: 'Cpu',
+        position: 'row',
+        visible: true,
+        sort: 40,
+        templateUrl: '',
+        events: { click: customScript },
+      },
+      {
+        action: 'view',
+        buttonId: viewDef.id,
+        label: '',
+        icon: '',
+        position: 'row',
+        visible: true,
+        sort: 50,
+        templateUrl: '',
+      },
     ]);
 
     // 重新打开编辑：关联关系 / 选择模式 / 列 / 搜索项控件 / 按钮配置正确回显
@@ -293,20 +341,12 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
     const deleteDef = catalogMap.get('action:delete')!;
     const viewDef = catalogMap.get('action:view')!;
     const batchDeleteDef = catalogMap.get('action:batchDelete')!;
-    const customButton = (await apiPost(request, token, '/api/buttons', {
-      name: '选中汇总',
-      code: 'e2e:veRuntimeSummary',
-      type: 'custom',
-      category: 'view',
-      position: 'toolbar',
-      icon: 'Printer',
-      visible: true,
-      sort: 0,
-      script: [
-        'const rows = api.getSelectedRows();',
-        "api.message('已选 ' + rows.length + ' 行: ' + rows.map((row) => row.title).join(','));",
-      ].join('\n'),
-    })) as { id: number };
+    const summaryScript = [
+      'function onClick($inject) {',
+      '  const rows = $inject.api.getSelectedRows();',
+      "  $inject.api.message('已选 ' + rows.length + ' 行: ' + rows.map((row) => row.title).join(','));",
+      '}',
+    ].join('\n');
 
     const view = (await apiPost(request, token, '/api/views', {
       name: '运行时增强视图',
@@ -326,7 +366,16 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
       ],
       buttons: [
         { buttonId: addDef.id, label: '新建订单', icon: 'Plus', position: 'toolbar', visible: true, sort: 10 },
-        { buttonId: customButton.id, label: '汇总选中', icon: 'Printer', position: 'toolbar', visible: true, sort: 20 },
+        {
+          action: null,
+          key: 'summary',
+          label: '汇总选中',
+          icon: 'Printer',
+          position: 'toolbar',
+          visible: true,
+          sort: 20,
+          events: { click: summaryScript },
+        },
         { buttonId: batchDeleteDef.id, label: '批量删除', position: 'toolbar', visible: true, sort: 30 },
         { buttonId: editDef.id, label: '编辑', position: 'row', visible: true, sort: 40 },
         { buttonId: viewDef.id, label: '查看', position: 'row', visible: true, sort: 50 },
@@ -352,7 +401,7 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
 
     // 工具栏按钮按配置（改名/图标/自定义/批量删除）渲染
     await expect(viewWin.getByTestId('view-add-btn')).toContainText('新建订单');
-    await expect(viewWin.getByTestId('view-custom-button-e2e:veRuntimeSummary')).toContainText('汇总选中');
+    await expect(viewWin.getByTestId('view-custom-button-summary')).toContainText('汇总选中');
     await expect(viewWin.getByTestId('view-toolbar-btn-batchDelete')).toContainText('批量删除');
 
     const rows = viewWin.getByTestId('view-runtime-table').locator('.el-table__body tbody tr');
@@ -375,7 +424,7 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
     await expect(summary).toContainText('已选 2 项');
     const firstTitle = (await rows.nth(0).getByTestId('view-cell-title').innerText()).trim();
     const secondTitle = (await rows.nth(1).getByTestId('view-cell-title').innerText()).trim();
-    await viewWin.getByTestId('view-custom-button-e2e:veRuntimeSummary').click();
+    await viewWin.getByTestId('view-custom-button-summary').click();
     const summaryToast = toastOf(page, '已选 2 行');
     await expect(summaryToast).toBeVisible();
     await expect(summaryToast).toContainText(`${firstTitle},${secondTitle}`);

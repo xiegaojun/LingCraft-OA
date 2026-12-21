@@ -29,6 +29,7 @@ import type {
   ViewSearchItem,
   ViewSelectionMode,
 } from '@/types/api';
+import { executeEventScript } from '@/utils/event-script';
 import { executeUserScript } from '@/utils/script-runner';
 import { resolveActionMenuId } from '@/views/form/action-menu-context';
 import { formatViewCell } from './view-format';
@@ -578,13 +579,36 @@ async function openFormFromScript(rawTarget: unknown, rawParams?: unknown): Prom
   });
 }
 
-/** 视图自定义按钮点击：执行按钮定义保存的脚本（视图 api + 只读 ctx；错误由执行器捕获提示） */
+/** 脚本内 openView(target, params?)：按视图对应的桌面菜单打开视图窗口（当前用户可见菜单内查找）；recordId/readOnly 经窗口参数传递 */
+function openViewFromScript(rawTarget: unknown, rawParams?: unknown): void {
+  const targetViewId = typeof rawTarget === 'number' ? rawTarget : Number(String(rawTarget ?? '').trim());
+  if (!Number.isInteger(targetViewId) || targetViewId <= 0) {
+    throw new Error('openView 需要合法的目标视图 ID');
+  }
+  const menu = desktop.menus.find((item) => item.contentType === 'view' && Number(item.target) === targetViewId);
+  if (!menu) {
+    throw new Error(`未找到目标视图（ID：${targetViewId}）对应的桌面菜单`);
+  }
+  const params = rawParams && typeof rawParams === 'object' ? (rawParams as Record<string, unknown>) : {};
+  const rawRecordId = params.recordId;
+  const recordId =
+    typeof rawRecordId === 'number' && Number.isInteger(rawRecordId) && rawRecordId > 0 ? rawRecordId : null;
+  if (recordId === null) {
+    desktop.openMenu(menu.id);
+    return;
+  }
+  desktop.openMenu(menu.id, { recordId, readOnly: params.readOnly === true });
+}
+
+/** 视图自定义按钮点击：执行事件脚本（`function onClick($inject){...}`，$inject={api,ctx}）；兼容旧按钮 script */
 async function handleCustomButtonClick(button: ViewRuntimeButtonItem, row?: FormRecordItem): Promise<void> {
   if (!auth.hasButton(button.code)) {
     return;
   }
-  if (!button.script || button.script.trim() === '') {
-    ElMessage.info('该按钮未配置脚本');
+  const clickScript = button.events?.click?.trim() ?? '';
+  const legacyScript = button.script?.trim() ?? '';
+  if (!clickScript && !legacyScript) {
+    ElMessage.info('该按钮未配置事件脚本');
     return;
   }
   const api = buildViewScriptApi({
@@ -593,15 +617,20 @@ async function handleCustomButtonClick(button: ViewRuntimeButtonItem, row?: Form
     getSelectedRows: () => (row ? [{ ...row }] : selectedRows.value.map((item) => ({ ...item }))),
     refresh: () => loadData(),
     openForm: (target, params) => openFormFromScript(target, params),
+    openView: (target, params) => openViewFromScript(target, params),
   });
   const ctx = buildViewScriptCtx({ menuId: props.menu.id, user: auth.user });
-  await executeUserScript(button.script, api, ctx, { label: `按钮「${button.label}」` });
+  if (clickScript) {
+    await executeEventScript(clickScript, api, ctx, { label: `按钮「${button.label}」` });
+    return;
+  }
+  await executeUserScript(legacyScript, api, ctx, { label: `按钮「${button.label}」` });
 }
 
-/** 工具栏按钮 testid（兼容旧用例：自定义按钮 view-custom-button-<code>，新增 view-add-btn） */
+/** 工具栏按钮 testid（内联自定义按钮 view-custom-button-<key>；旧兼容自定义按钮 view-custom-button-<code>；新增 view-add-btn） */
 function toolbarButtonTestId(button: ViewRuntimeButtonItem): string {
   if (button.type === 'custom') {
-    return `view-custom-button-${button.code}`;
+    return `view-custom-button-${button.key ?? button.code}`;
   }
   if (button.action === 'add') {
     return 'view-add-btn';
@@ -609,10 +638,10 @@ function toolbarButtonTestId(button: ViewRuntimeButtonItem): string {
   return `view-toolbar-btn-${button.action ?? button.code}`;
 }
 
-/** 行操作按钮 testid（兼容旧用例：编辑/删除 view-row-edit-btn / view-row-delete-btn，查看 view-row-view-btn） */
+/** 行操作按钮 testid（内联自定义按钮 view-row-custom-button-<key>；旧兼容自定义按钮 view-row-custom-button-<code>；编辑/删除 view-row-edit-btn / view-row-delete-btn，查看 view-row-view-btn） */
 function rowButtonTestId(button: ViewRuntimeButtonItem): string {
   if (button.type === 'custom') {
-    return `view-row-custom-button-${button.code}`;
+    return `view-row-custom-button-${button.key ?? button.code}`;
   }
   if (button.action === 'edit') {
     return 'view-row-edit-btn';

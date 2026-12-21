@@ -1,4 +1,5 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import { parseInlineCustomButtonCode } from '../../../lib/button_codes.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
@@ -34,14 +35,27 @@ export function menuButtonCode(menuId: number, action: string): string {
   return `menu:${menuId}:${permissionActionOf(action)}`;
 }
 
+/** 视图内联自定义按钮在某菜单上下文中的有效权限码 `menu:<menuId>:custom:<按钮键>`；无菜单上下文退回 `custom:<按钮键>` */
+export function customButtonCode(menuId: number | null, key: string): string {
+  return menuId === null ? `custom:${key}` : `menu:${menuId}:custom:${key}`;
+}
+
 /**
  * 按钮配置在某菜单上下文中的有效权限码：
  * - 标准按钮：沿用 `menu:<menuId>:<动作键>`；无菜单上下文（menuId 为 null，如无菜单参数的视图按钮）退回按钮定义 code；
- * - 自定义按钮：按钮定义上的 `<模块>:<动作>`（与菜单无关，授予任一引用它的菜单配置即获得）。
+ * - 视图内联自定义按钮（内部定义码 `custom:view:<viewId>:<key>`）：`menu:<menuId>:custom:<按钮键>`；
+ * - 旧自定义按钮：按钮定义上的 `<模块>:<动作>`（与菜单无关，授予任一引用它的菜单配置即获得）。
  */
 export function effectiveButtonCode(button: Pick<SysButton, 'type' | 'code'>, menuId: number | null): string {
   const action = standardButtonAction(button);
-  return action === null || menuId === null ? button.code : menuButtonCode(menuId, action);
+  if (action !== null) {
+    return menuId === null ? button.code : menuButtonCode(menuId, action);
+  }
+  const inline = parseInlineCustomButtonCode(button.code);
+  if (inline !== null) {
+    return customButtonCode(menuId, inline.key);
+  }
+  return button.code;
 }
 
 /**
@@ -100,6 +114,14 @@ export function computeEffectiveButtonCodes(
     }
     const action = standardButtonAction(button);
     if (action === null) {
+      const inline = parseInlineCustomButtonCode(button.code);
+      if (inline !== null) {
+        for (const menu of resolveConfigMenus(config, menus)) {
+          const menuId = Number(menu.id);
+          entries.push({ buttonId: Number(button.id), menuId, code: customButtonCode(menuId, inline.key) });
+        }
+        continue;
+      }
       entries.push({ buttonId: Number(button.id), menuId: 0, code: button.code });
       continue;
     }

@@ -1,5 +1,6 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { isInlineCustomButtonCode } from '../../../lib/button_codes.ts';
 import { paginate, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { isBuiltinAppOnlyButtonDef } from '../../perm/lib/fixed_buttons.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
@@ -54,7 +55,7 @@ export class ButtonService {
     const menus = await this.SysMenu.find();
     const menuNames = new Map(menus.map((menu) => [Number(menu.id), menu.name]));
     return buttons
-      .filter((button) => !isBuiltinAppOnlyButtonDef(button))
+      .filter((button) => !isBuiltinAppOnlyButtonDef(button) && !isInlineCustomButtonCode(button.code))
       .map((button) =>
         this.toButtonItem(button, button.menuId === null ? '' : (menuNames.get(Number(button.menuId)) ?? '')),
       );
@@ -69,7 +70,12 @@ export class ButtonService {
     const menus = await this.SysMenu.find();
     const menuNames = new Map(menus.map((menu) => [Number(menu.id), menu.name]));
     return buttons
-      .filter((button) => !(button.isDefault && button.menuId !== null) && !isBuiltinAppOnlyButtonDef(button))
+      .filter(
+        (button) =>
+          !(button.isDefault && button.menuId !== null) &&
+          !isBuiltinAppOnlyButtonDef(button) &&
+          !isInlineCustomButtonCode(button.code),
+      )
       .map((button) =>
         this.toButtonItem(button, button.menuId === null ? '' : (menuNames.get(Number(button.menuId)) ?? '')),
       );

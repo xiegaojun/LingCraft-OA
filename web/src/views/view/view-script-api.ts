@@ -10,7 +10,7 @@ import {
 
 /**
  * 视图运行时 `api` 对象工厂：自定义按钮脚本使用。
- * api：getSelectedRows / refresh / openForm / callApi / message / confirm；
+ * api：getSelectedRows / refresh / openForm / openView / callApi / message / confirm；
  * ctx：当前记录 id（视图上下文为 null）、菜单 id（menuId）、当前用户信息（user，只读）。
  */
 export interface ViewScriptHost {
@@ -19,6 +19,7 @@ export interface ViewScriptHost {
   getSelectedRows: () => Array<Record<string, unknown>>;
   refresh: () => Promise<unknown> | unknown;
   openForm: (target: unknown, params?: unknown) => Promise<void> | void;
+  openView: (target: unknown, params?: unknown) => Promise<void> | void;
 }
 
 /** 构造视图脚本 api */
@@ -27,6 +28,7 @@ export function buildViewScriptApi(host: ViewScriptHost): ScriptApi {
     getSelectedRows: () => host.getSelectedRows(),
     refresh: () => host.refresh(),
     openForm: (target: unknown, params?: unknown) => host.openForm(target, params),
+    openView: (target: unknown, params?: unknown) => host.openView(target, params),
     callApi: callApiFromScript,
     message: messageFromScript,
     confirm: confirmFromScript,

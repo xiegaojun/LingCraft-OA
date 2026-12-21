@@ -942,11 +942,17 @@ export interface ViewJoin {
 /** 视图按钮位置：工具栏 / 行操作 */
 export type ViewButtonPosition = 'toolbar' | 'row';
 
-/** 视图按钮配置（固定标准按钮按动作键 action 引用，可本地改名/图标/位置/显隐/排序；label/icon 空串取定义默认） */
+/**
+ * 视图按钮配置（固定标准按钮按动作键 action 引用，可本地改名/图标/位置/显隐/排序；label/icon 空串取定义默认）。
+ * 内联自定义按钮：action 为 null、buttonId 为 0，带视图内唯一按钮键 key 与事件脚本 events（仅 click，
+ * `function onClick($inject){...}`），随视图保存；旧全局自定义按钮兼容项 action 为 null 且无 key。
+ */
 export interface ViewButtonConfig {
-  /** 标准按钮动作键（add/edit/delete/view/import/importTemplate/export/batchDelete）；旧全局自定义按钮兼容项为 null */
+  /** 标准按钮动作键（add/edit/delete/view/import/importTemplate/export/batchDelete）；自定义按钮为 null */
   action: string | null;
   buttonId: number;
+  /** 内联自定义按钮键（仅内联自定义按钮；视图内唯一，权限码 menu:<menuId>:custom:<key>） */
+  key?: string;
   label: string;
   icon: string;
   position: ViewButtonPosition;
@@ -954,6 +960,8 @@ export interface ViewButtonConfig {
   sort: number;
   /** 仅「导入模板」按钮可配置：站内 /files/<uuid> 或 http(s) URL */
   templateUrl: string;
+  /** 内联自定义按钮事件脚本（事件名 → 函数源码，仅 click）；其它按钮不携带 */
+  events?: Record<string, string>;
 }
 
 /** 视图设计器固定标准按钮选项（8 个固定集合；default 标记新建默认带入的前 4 个） */
@@ -1064,20 +1072,24 @@ export interface ViewOption {
 export interface ViewRuntimeButtonItem {
   configId: number;
   buttonId: number;
+  /** 内联自定义按钮键（仅内联自定义按钮；标准/旧兼容按钮为 null） */
+  key: string | null;
   /** 生效显示名称（本地覆盖优先，否则取按钮定义名称） */
   label: string;
   /** 生效图标（本地覆盖优先，否则取按钮定义图标） */
   icon: string;
-  /** 生效权限码（标准按钮 menu:<menuId>:<动作键>；自定义按钮为按钮定义 code） */
+  /** 生效权限码（标准按钮 menu:<menuId>:<动作键>；内联自定义按钮 menu:<menuId>:custom:<key>；旧自定义按钮为定义 code） */
   code: string;
-  /** 按钮类型：standard 内置语义动作 / custom 执行用户脚本 */
+  /** 按钮类型：standard 内置语义动作 / custom 执行用户脚本或事件 */
   type: ButtonType;
   /** 标准按钮语义动作键（add/edit/delete/view/import/importTemplate/export/batchDelete 等）；自定义按钮为 null */
   action: string | null;
   /** 仅「导入模板」按钮可配置：站内 /files/<uuid> 或 http(s) URL */
   templateUrl: string | null;
-  /** 按钮定义保存的用户脚本（可为空） */
+  /** 旧自定义按钮保存的用户脚本（可为空；内联自定义按钮为 null） */
   script: string | null;
+  /** 内联自定义按钮事件脚本（事件名 → 函数源码，仅 click）；标准/旧兼容按钮为 null */
+  events: Record<string, string> | null;
   position: ButtonPosition;
   sort: number;
   /** 配置来源：view 视图按钮配置/默认按钮；menu 菜单按钮配置 */
