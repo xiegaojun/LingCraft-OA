@@ -8,7 +8,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 - Spec：Issue #44（按钮与权限重构、表单/流程/视图/看板设计升级、桌面分组与回收站）；子票 **#45–#66（22 张）**，均为 #44 原生 sub-issue、`ready-for-agent`、原生 blocked-by。
 - 文档/ADR（已推送 `83c7dda`）：`GLOSSARY.md`（v3 术语）、ADR-0006（浅色「暖石纸白」+ primary 主色修复口径）、ADR-0011（按钮与权限模型 v3）、ADR-0012（表单设计器重做）、ADR-0013（流程 DSL v3），并修订 0003/0004/0007/0009/0010 备注。
-- 已完成并关闭（16/22）：
+- 已完成并关闭（17/22）：
 
 | 票 | 内容 | 合并提交 |
 |---|---|---|
@@ -28,12 +28,13 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #46 | 桌面分组（`desktopPrefs.groups: [{ id, name, icon, iconType: 'text'\|'element'\|'image', sort, menuIds }]` 存 `sys_user_setting.desktop_groups` 并校验/旧库补列；右键新增分组弹窗、分组图标进网格参与默认/名称/类型排序、拖应用入组（单归属/移动）、分组面板（双击/拖出/右键移出）、分组打开/编辑/删除、图片图标无底色；无权限菜单隐藏） | 0b61cf4 |
 | #52 | 工作台搜索/重置按钮与五页签服务端分页（`/api/flow-center/{todo,done,started,cc}` 统一 `{ list, total, page, pageSize }` + `page/pageSize`（默认 10，非法 400）+ `keyword`；顶部 搜索/重置 按钮、切页签保留关键词；操作后刷新当前页与计数；待办浮窗 `pageSize=100` + `total` 徽标） | a9511bf |
 | #54 | 文件管理资源管理器页签（Windows 大图标网格文件夹优先、后退/前进/上一级+面包屑+搜索、左侧文件夹树、双击进入、右键菜单/工具栏（上传/新建文件夹/重命名/移动/删除/复制地址/下载）、排序菜单 name\|date\|size（服务端 `GET /api/files` 与 `/search` 支持 `sort=name\|date\|size`）、独立导航历史、切回刷新；testid：`file-explorer-panel`/`explorer-grid`/`explorer-folder-item`/`explorer-file-item`/`explorer-back|forward|up-btn`/`explorer-crumb`/`explorer-context-menu`；偏差：修改日期按 `createdAt` 排序） | 38581f7 |
+| #62 | 表单组件对齐与审计修复（按 `component-audit.md` §5.5 收口：`lcButton` 与表单级 `buttons` 内联自定义按钮 `props.key` + `on.click`/`events.click`（`$FNX:`，`$inject={api,ctx}`），权限码 `menu:<menuId>:custom:<key>`，内部定义行 `custom:form:<formId>:<key>` 不进旧目录、表单级配置行 `ownerType=form` 进角色树；旧 `sys_button` 自定义引用启动幂等迁移与授权迁移；原生适配修复 upload/fcEditor 清洗薄封装/signaturePad/树×穿梭×级联默认键/dateRange 类型与 format 补全/colorPicker 格式/inputNumber 精度 0-4；业务组件配置面板补齐、嵌套表格表单配置 `LcSubFieldsConfig`、`tableForm` `copyable`、布局模板 `lcCol3/lcCol4/lcTable43`；分组 E2E 适配补齐） | f754ded |
 
-- 验证状态（2026-12-21 #54 合并）：`pnpm typecheck`、`lint`、`build`、`format:check` 通过；Seam A files 18/18；Seam B file.spec 7/7。#52 合并时：Seam A flows 11 文件 50 项；Seam B workbench+todo-widget 12、flow+flow-buttons 7、form-enhancements 8 共 27 项通过。#63 合并时：Seam A flows 11 文件 49 项通过。#61 合并时：Seam A views 60/61（1 为本机 collation 既有失败）、roles 41/41、buttons 6/6；Seam B view-script 2、view-enhancements 3、view-io 4、view 3、role-permission-tree 2、menu-button 共 17 项通过。#53 合并时：Seam A files 17/17；Seam B file.spec 4/4。#51 合并时：Seam A menus 38、users 29、roles 41、depts 16、forms 105、views 57/58、buttons 6、dashboards 25、files 15、flows 63 通过；Seam B list-enhancements/roles/org-user/workbench/form-pickers/view-sources 15 项通过。#45 合并时：Seam A settings 7/7；Seam B desktop/theme/settings/menu-icons 24/24，受影响 dashboard/flow/form-enhancements/view 20/20。
+- 验证状态（2026-12-21 #62 合并）：`pnpm typecheck`、`lint`、`build`、`format:check` 通过；Seam A forms 113/113、roles 41/41、buttons 6/6、views 60/61（1 为本机 collation 既有失败）；Seam B form-script+form 8、form-v2+role-permission-tree+view-script 7、form-business+form-enhancements 9 共 24 项通过（实施者在 worktree 另跑全表单分组均通过）。#54 合并时：Seam A files 18/18；Seam B file.spec 7/7。#63 合并时：Seam A flows 11 文件 49 项通过。#61 合并时：Seam A views 60/61（1 为本机 collation 既有失败）、roles 41/41、buttons 6/6；Seam B view-script 2、view-enhancements 3、view-io 4、view 3、role-permission-tree 2、menu-button 共 17 项通过。#53 合并时：Seam A files 17/17；Seam B file.spec 4/4。#51 合并时：Seam A menus 38、users 29、roles 41、depts 16、forms 105、views 57/58、buttons 6、dashboards 25、files 15、flows 63 通过；Seam B list-enhancements/roles/org-user/workbench/form-pickers/view-sources 15 项通过。#45 合并时：Seam A settings 7/7；Seam B desktop/theme/settings/menu-icons 24/24，受影响 dashboard/flow/form-enhancements/view 20/20。
 - 本机已知环境失败（非票回归）：`server/test/views/view-enhancements.test.ts` 派生标题等值筛选用例在 MySQL 8.0.33 报错 1267——连接 collation（`utf8mb4_general_ci`，mysql2 默认）与表 collation（`utf8mb4_unicode_ci`）不一致；MySQL 9 机上通过。后续 #66 全量验证时注意归类。
-- 下一步无阻塞前沿（#54 关闭后）：#49 RoleTable/UserTable 表格弹窗、#50 个人中心身份证、#55 回收站、#62 表单组件对齐与审计修复、#65 看板自定义图表变量（#56/#59/#61 已完成）；#66 文档收尾最后做。
+- 下一步无阻塞前沿（#62 关闭后）：#49 RoleTable/UserTable 表格弹窗、#50 个人中心身份证、#55 回收站、#65 看板自定义图表变量；之后 #66 文档收尾最后做。
 - 已知过渡破口 / 遗留（待后续票收口）：
-  - 旧按钮目录（`sys_button`）与 v2 自定义按钮只读兼容保留（#61 内联视图按钮授权暂复用 `sys_button` 行 `custom:view:<viewId>:<key>`）；待 #62 迁移表单内联按钮后由 #66 清理。旧夹具对已删除 `POST /api/buttons`/菜单 `buttonConfigs` 的依赖已由 #61（view-script、view-enhancements）与 #64（flow-buttons）迁移完成。
+  - 旧按钮目录（`sys_button`）只读兼容保留（#61 视图内联按钮授权复用 `sys_button` 行 `custom:view:<viewId>:<key>`；#62 表单内联按钮复用 `custom:form:<formId>:<key>` 行并已从旧目录过滤）；接口与数据清理由 #66 收尾。
   - 模板三列/四列/4×3 按审计退役；旧设计器配置/事件/JSON 弹窗由后续票按原生能力收口。
   - 续做环境（2026-12-21 起在 D: 机继续）：仓库 `D:/workbench/OA/LingCraft-OA`，worktree 根 `D:/workbench/OA/LingCraft-OA-wt`，续做游标 `D:/workbench/OA/LingCraft-OA-wt/PROGRESS.md`（仓库外）；该机 Node v24.8.0（无需 PATH export）、MySQL root/123456、`gh` 需 `HTTPS_PROXY=http://127.0.0.1:7890`（`git fetch/pull/push` 加 `-c http.proxy=http://127.0.0.1:7890`）。
 
