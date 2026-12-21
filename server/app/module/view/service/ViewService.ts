@@ -1363,10 +1363,7 @@ export class ViewService {
         throw new ApiError(400, `视图按钮配置「${label}」的模板地址必须为字符串`);
       }
       if (entry.templateUrl.trim() !== '') {
-        throw new ApiError(
-          400,
-          `视图按钮配置「${label}」不支持配置模板地址（仅「导入模板」按钮支持配置模板地址）`,
-        );
+        throw new ApiError(400, `视图按钮配置「${label}」不支持配置模板地址（仅「导入模板」按钮支持配置模板地址）`);
       }
     }
     const events = parseButtonEvents(entry.events, `视图按钮配置「${label}」`);
@@ -1441,7 +1438,12 @@ export class ViewService {
     }): void => {
       const def = buttonById.get(config.buttonId);
       // 内联自定义按钮的内部定义行只用于授权，运行时按钮由视图内联配置直接生成
-      if (!def || isInlineCustomButtonCode(def.code) || config.visible === false || seenButtonIds.has(config.buttonId)) {
+      if (
+        !def ||
+        isInlineCustomButtonCode(def.code) ||
+        config.visible === false ||
+        seenButtonIds.has(config.buttonId)
+      ) {
         return;
       }
       seenButtonIds.add(config.buttonId);

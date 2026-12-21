@@ -141,9 +141,7 @@ test.describe('视图内联自定义按钮与事件配置（Seam B）', () => {
     await buttonRows.nth(5).getByTestId('view-button-events-btn').click();
     await expect(eventDialog).toBeVisible();
     await eventDialog.getByTestId('event-config-template').click();
-    await expect(eventDialog.getByTestId('event-config-editor')).toHaveValue(
-      /function onClick\(\$inject\)/,
-    );
+    await expect(eventDialog.getByTestId('event-config-editor')).toHaveValue(/function onClick\(\$inject\)/);
     await fillControl(
       eventDialog.getByTestId('event-config-editor'),
       `function onClick($inject) {\n  $inject.api.openForm(${form.id});\n}`,
@@ -360,7 +358,10 @@ test.describe('视图内联自定义按钮与事件配置（Seam B）', () => {
     await page.getByTestId('role-form-name').fill('视图自定义按钮角色');
     await page.getByTestId('role-form-submit').click();
     await expect(page.getByTestId('role-form')).toBeHidden();
-    const roleRow = roleWin.getByTestId('role-table').locator('.el-table__body tbody tr').filter({ hasText: '视图自定义按钮角色' });
+    const roleRow = roleWin
+      .getByTestId('role-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '视图自定义按钮角色' });
     await expect(roleRow).toHaveCount(1);
     await expect(roleRow.getByTestId('role-button-count')).toHaveText('1 个按钮');
 

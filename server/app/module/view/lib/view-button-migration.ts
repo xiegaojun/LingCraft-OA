@@ -150,7 +150,9 @@ export async function migrateLegacyViewButtons(): Promise<ViewButtonMigrationRes
   const ensureViewConfigRow = async (viewId: number, shadowId: number, config: ViewButtonConfig): Promise<number> => {
     const existing = configs.find(
       (config_row) =>
-        config_row.ownerType === 'view' && Number(config_row.ownerId) === viewId && Number(config_row.buttonId) === shadowId,
+        config_row.ownerType === 'view' &&
+        Number(config_row.ownerId) === viewId &&
+        Number(config_row.buttonId) === shadowId,
     );
     if (existing) {
       return Number(existing.id);
@@ -203,9 +205,7 @@ export async function migrateLegacyViewButtons(): Promise<ViewButtonMigrationRes
       const position = positionOf(source.position, defPosition);
       const visible = source.visible === undefined || source.visible === null ? true : Boolean(source.visible);
       const sort =
-        typeof source.sort === 'number' && Number.isFinite(source.sort)
-          ? Math.trunc(source.sort)
-          : (index + 1) * 10;
+        typeof source.sort === 'number' && Number.isFinite(source.sort) ? Math.trunc(source.sort) : (index + 1) * 10;
       const key = uniqueCustomButtonKey(def?.code ?? `view_${oldButtonId}`, usedKeys);
       usedKeys.add(key);
       const script = def?.script ?? '';
@@ -344,9 +344,7 @@ export async function migrateLegacyViewButtons(): Promise<ViewButtonMigrationRes
       continue;
     }
     const oldButtonId = Number(link.buttonId);
-    const stillReferenced = configs.some(
-      (row) => row.ownerType !== 'flow' && Number(row.buttonId) === oldButtonId,
-    );
+    const stillReferenced = configs.some((row) => row.ownerType !== 'flow' && Number(row.buttonId) === oldButtonId);
     if (!stillReferenced) {
       await SysRoleButton.remove({ id: link.id }, true);
     }

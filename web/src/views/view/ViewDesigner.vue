@@ -4,11 +4,7 @@ import { ElMessage } from 'element-plus';
 import { fetchButtonCatalog } from '@/api/buttons';
 import { ApiError } from '@/api/http';
 import { createView, fetchViewButtonOptions, fetchViewOptions, updateView } from '@/api/views';
-import {
-  BUTTON_EVENT_CONFIGS,
-  EventConfigDialog,
-  type EventConfigDefinition,
-} from '@/components/event-config';
+import { BUTTON_EVENT_CONFIGS, EventConfigDialog, type EventConfigDefinition } from '@/components/event-config';
 import type {
   ButtonItem,
   FormField,
@@ -1364,7 +1360,8 @@ async function handleSave(): Promise<void> {
           视图标准按钮固定为 新增、编辑、删除、查看、导入、导入模板、导出、批量删除 8 个（工具栏 /
           行操作）；新建默认带入前 4 个，可本地修改显示名称、图标、位置、显隐与排序。批量删除与删除共用删除权限
           <code>menu:&lt;menuId&gt;:delete</code>；导入仅数据源为单表单的视图可用；「导入模板」按钮可配置模板地址（站内
-          <code>/files/&lt;uuid&gt;</code> 或外部 http(s) URL）。也可添加视图内联自定义按钮（名称、图标、位置与点击事件脚本
+          <code>/files/&lt;uuid&gt;</code> 或外部 http(s)
+          URL）。也可添加视图内联自定义按钮（名称、图标、位置与点击事件脚本
           <code>function onClick($inject){...}</code>），随视图保存，权限码
           <code>menu:&lt;menuId&gt;:custom:&lt;按钮键&gt;</code>；脚本在用户浏览器执行，保存仅做语法校验。
         </p>

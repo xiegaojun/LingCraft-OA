@@ -17,9 +17,7 @@ export function isInlineCustomButtonCode(code: string | null | undefined): boole
 }
 
 /** 解析内联自定义按钮内部定义码，非法返回 null */
-export function parseInlineCustomButtonCode(
-  code: string | null | undefined,
-): { viewId: number; key: string } | null {
+export function parseInlineCustomButtonCode(code: string | null | undefined): { viewId: number; key: string } | null {
   if (!isInlineCustomButtonCode(code)) {
     return null;
   }

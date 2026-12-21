@@ -1,11 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
-import {
-  defaultEventScript,
-  validateEventScriptSyntax,
-  type EventConfigDefinition,
-} from '@/utils/event-script';
+import { defaultEventScript, validateEventScriptSyntax, type EventConfigDefinition } from '@/utils/event-script';
 
 /**
  * 共享事件配置弹窗（form-create-designer 风格：左侧事件列表 + 右侧代码编辑器）：
@@ -35,11 +31,13 @@ const draft = reactive<Record<string, string>>({});
 const error = ref('');
 
 const activeDefinition = computed<EventConfigDefinition>(
-  () => props.events.find((item) => item.name === activeEvent.value) ?? props.events[0] ?? {
-    name: 'click',
-    label: '点击事件',
-    functionName: 'onClick',
-  },
+  () =>
+    props.events.find((item) => item.name === activeEvent.value) ??
+    props.events[0] ?? {
+      name: 'click',
+      label: '点击事件',
+      functionName: 'onClick',
+    },
 );
 
 function resetDraft(): void {
@@ -110,7 +108,9 @@ function handleCancel(): void {
     <div class="event-config" data-testid="event-config">
       <p class="event-config-hint">
         脚本在用户浏览器中执行，保存时仅做语法校验（不执行）；代码写作
-        <code>function {{ activeDefinition.functionName }}($inject){...}</code>（支持 async/await），<code>$inject</code>
+        <code>function {{ activeDefinition.functionName }}($inject){...}</code>（支持 async/await），<code
+          >$inject</code
+        >
         注入 <code>{ api, ctx }</code>（api 为运行时动作 API，ctx 为只读上下文）。
       </p>
       <div class="event-config-body">

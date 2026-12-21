@@ -221,9 +221,36 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
     const deleteDef = catalogMap.get('action:delete')!;
     const viewDef = catalogMap.get('action:view')!;
     expect(saved.buttons).toEqual([
-      { action: 'add', buttonId: addDef.id, label: '新建订单', icon: 'Plus', position: 'toolbar', visible: true, sort: 10, templateUrl: '' },
-      { action: 'edit', buttonId: editDef.id, label: '', icon: '', position: 'row', visible: true, sort: 20, templateUrl: '' },
-      { action: 'delete', buttonId: deleteDef.id, label: '', icon: '', position: 'row', visible: false, sort: 30, templateUrl: '' },
+      {
+        action: 'add',
+        buttonId: addDef.id,
+        label: '新建订单',
+        icon: 'Plus',
+        position: 'toolbar',
+        visible: true,
+        sort: 10,
+        templateUrl: '',
+      },
+      {
+        action: 'edit',
+        buttonId: editDef.id,
+        label: '',
+        icon: '',
+        position: 'row',
+        visible: true,
+        sort: 20,
+        templateUrl: '',
+      },
+      {
+        action: 'delete',
+        buttonId: deleteDef.id,
+        label: '',
+        icon: '',
+        position: 'row',
+        visible: false,
+        sort: 30,
+        templateUrl: '',
+      },
       {
         action: null,
         buttonId: 0,
@@ -236,7 +263,16 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
         templateUrl: '',
         events: { click: customScript },
       },
-      { action: 'view', buttonId: viewDef.id, label: '', icon: '', position: 'row', visible: true, sort: 50, templateUrl: '' },
+      {
+        action: 'view',
+        buttonId: viewDef.id,
+        label: '',
+        icon: '',
+        position: 'row',
+        visible: true,
+        sort: 50,
+        templateUrl: '',
+      },
     ]);
 
     // 重新打开编辑：关联关系 / 选择模式 / 列 / 搜索项控件 / 按钮配置正确回显

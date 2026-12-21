@@ -46,7 +46,7 @@ interface GrantMenuNode {
 }
 
 const LEGACY_SCRIPT = [
-  "const rows = api.getSelectedRows();",
+  'const rows = api.getSelectedRows();',
   'await api.refresh();',
   "api.message('legacy ' + rows.length + ' ' + ctx.menuId);",
 ].join('\n');
@@ -60,17 +60,21 @@ describe('启动引导：旧视图自定义按钮自动迁移为视图内联按�
   test('旧菜单/视图自定义按钮配置迁移为内联按钮，授权与运行时权限码不回归，重复启动幂等', async () => {
     await resetTestDatabase();
     const ids = { viewA: 0, viewB: 0, menuA: 0, menuB: 0, roleId: 0 };
-    let legacyMenuButtonId = 0;
-    let legacyViewButtonId = 0;
+    let legacyMenuButtonId!: number;
+    let legacyViewButtonId!: number;
 
     // 第一次启动：建表并准备视图、菜单与旧按钮数据
     const firstApp = await bootTestApp();
     try {
       const { token } = await loginAsAdmin(firstApp);
-      const formRes = await firstApp.httpRequest().post('/api/forms').set('Authorization', `Bearer ${token}`).send({
-        name: '旧视图表单',
-        fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
-      });
+      const formRes = await firstApp
+        .httpRequest()
+        .post('/api/forms')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: '旧视图表单',
+          fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+        });
       expect(formRes.status).toBe(200);
       const formId = formRes.body.data.id as number;
       const viewARes = await firstApp.httpRequest().post('/api/views').set('Authorization', `Bearer ${token}`).send({
@@ -79,32 +83,44 @@ describe('启动引导：旧视图自定义按钮自动迁移为视图内联按�
       });
       expect(viewARes.status).toBe(200);
       ids.viewA = viewARes.body.data.id as number;
-      const viewBRes = await firstApp.httpRequest().post('/api/views').set('Authorization', `Bearer ${token}`).send({
-        name: '旧视图乙',
-        formId,
-        buttons: [
-          { action: 'add', sort: 10 },
-          { action: 'view', sort: 40 },
-        ],
-      });
+      const viewBRes = await firstApp
+        .httpRequest()
+        .post('/api/views')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: '旧视图乙',
+          formId,
+          buttons: [
+            { action: 'add', sort: 10 },
+            { action: 'view', sort: 40 },
+          ],
+        });
       expect(viewBRes.status).toBe(200);
       ids.viewB = viewBRes.body.data.id as number;
-      const menuARes = await firstApp.httpRequest().post('/api/menus').set('Authorization', `Bearer ${token}`).send({
-        name: '旧视图甲台账',
-        icon: '📋',
-        sort: 70,
-        contentType: 'view',
-        target: String(ids.viewA),
-      });
+      const menuARes = await firstApp
+        .httpRequest()
+        .post('/api/menus')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: '旧视图甲台账',
+          icon: '📋',
+          sort: 70,
+          contentType: 'view',
+          target: String(ids.viewA),
+        });
       expect(menuARes.status).toBe(200);
       ids.menuA = menuARes.body.data.id as number;
-      const menuBRes = await firstApp.httpRequest().post('/api/menus').set('Authorization', `Bearer ${token}`).send({
-        name: '旧视图乙台账',
-        icon: '📋',
-        sort: 71,
-        contentType: 'view',
-        target: String(ids.viewB),
-      });
+      const menuBRes = await firstApp
+        .httpRequest()
+        .post('/api/menus')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: '旧视图乙台账',
+          icon: '📋',
+          sort: 71,
+          contentType: 'view',
+          target: String(ids.viewB),
+        });
       expect(menuBRes.status).toBe(200);
       ids.menuB = menuBRes.body.data.id as number;
 
@@ -174,19 +190,27 @@ describe('启动引导：旧视图自定义按钮自动迁移为视图内联按�
       });
 
       // 角色：拥有两个视图菜单 + 旧菜单按钮配置 + 旧视图配置授权
-      const roleRes = await firstApp.httpRequest().post('/api/roles').set('Authorization', `Bearer ${token}`).send({
-        name: '旧按钮角色',
-        menuIds: [ids.menuA, ids.menuB],
-        buttonConfigIds: [menuConfigId, viewConfigId],
-      });
+      const roleRes = await firstApp
+        .httpRequest()
+        .post('/api/roles')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: '旧按钮角色',
+          menuIds: [ids.menuA, ids.menuB],
+          buttonConfigIds: [menuConfigId, viewConfigId],
+        });
       expect(roleRes.status, JSON.stringify(roleRes.body)).toBe(200);
       ids.roleId = roleRes.body.data.id as number;
-      const userRes = await firstApp.httpRequest().post('/api/users').set('Authorization', `Bearer ${token}`).send({
-        username: 'legacy-view-btn-user',
-        name: 'legacy-view-btn-user',
-        password: 'legacy-view-btn-pass',
-        roleIds: [ids.roleId],
-      });
+      const userRes = await firstApp
+        .httpRequest()
+        .post('/api/users')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          username: 'legacy-view-btn-user',
+          name: 'legacy-view-btn-user',
+          password: 'legacy-view-btn-pass',
+          roleIds: [ids.roleId],
+        });
       expect(userRes.status, JSON.stringify(userRes.body)).toBe(200);
       // 角色另有一条 v1 遗留按钮授权（configId 为空）：旧按钮定义直接授权
       await executeSql(

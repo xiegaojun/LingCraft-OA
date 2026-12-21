@@ -49,9 +49,13 @@ export function validateEventScriptSyntax(code: string, functionName = 'onClick'
 
 /** 默认事件脚本模板（插入模板按钮用） */
 export function defaultEventScript(functionName = 'onClick'): string {
-  return [`function ${functionName}($inject) {`, '  const api = $inject.api;', '  const ctx = $inject.ctx;', '', '}'].join(
-    '\n',
-  );
+  return [
+    `function ${functionName}($inject) {`,
+    '  const api = $inject.api;',
+    '  const ctx = $inject.ctx;',
+    '',
+    '}',
+  ].join('\n');
 }
 
 /**
@@ -70,10 +74,7 @@ export async function executeEventScript(
   }
   const label = options.label ?? '脚本';
   try {
-    const fn = new Function(`return (${code.trim()});`)() as (inject: {
-      api: ScriptApi;
-      ctx: ScriptCtx;
-    }) => unknown;
+    const fn = new Function(`return (${code.trim()});`)() as (inject: { api: ScriptApi; ctx: ScriptCtx }) => unknown;
     if (typeof fn !== 'function') {
       throw new Error('脚本不是函数（须为 function onClick($inject){...} 形式）');
     }

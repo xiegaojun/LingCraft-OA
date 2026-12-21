@@ -254,7 +254,13 @@ describe('视图内联自定义按钮与事件配置（Seam A）', () => {
 
     // 非法配置 400
     const invalidCases: Array<{ buttons: unknown; message: string }> = [
-      { buttons: [{ action: null, key: 'dup', label: '甲' }, { action: null, key: 'dup', label: '乙' }], message: '重复' },
+      {
+        buttons: [
+          { action: null, key: 'dup', label: '甲' },
+          { action: null, key: 'dup', label: '乙' },
+        ],
+        message: '重复',
+      },
       { buttons: [{ action: null, key: '1bad', label: '甲' }], message: '不合法' },
       { buttons: [{ action: null, key: 'ok', label: '' }], message: '名称不能为空' },
       { buttons: [{ action: null, key: 'ok', label: 'x'.repeat(65) }], message: '不能超过 64 个字符' },
@@ -265,16 +271,24 @@ describe('视图内联自定义按钮与事件配置（Seam A）', () => {
         message: '不支持的按钮事件「change」',
       },
       { buttons: [{ action: null, key: 'ok', label: '甲', events: { click: 123 } }], message: '脚本格式不正确' },
-      { buttons: [{ action: null, key: 'ok', label: '甲', events: { click: 'const x = 1;' } }], message: 'function onClick($inject)' },
       {
-        buttons: [{ action: null, key: 'ok', label: '甲', events: { click: 'function onClick($inject) {\n  const = ;\n}' } }],
+        buttons: [{ action: null, key: 'ok', label: '甲', events: { click: 'const x = 1;' } }],
+        message: 'function onClick($inject)',
+      },
+      {
+        buttons: [
+          { action: null, key: 'ok', label: '甲', events: { click: 'function onClick($inject) {\n  const = ;\n}' } },
+        ],
         message: '语法错误',
       },
       {
         buttons: [{ action: null, key: 'ok', label: '甲', events: { click: 'function onClick($inject) {' } }],
         message: 'function onClick($inject)',
       },
-      { buttons: [{ action: null, key: 'ok', label: '甲', templateUrl: 'https://example.com/a.xlsx' }], message: '不支持配置模板地址' },
+      {
+        buttons: [{ action: null, key: 'ok', label: '甲', templateUrl: 'https://example.com/a.xlsx' }],
+        message: '不支持配置模板地址',
+      },
     ];
     for (const item of invalidCases) {
       const res = await createView({ name: '坏自定义按钮视图', formId, buttons: item.buttons });
@@ -326,7 +340,16 @@ describe('视图内联自定义按钮与事件配置（Seam A）', () => {
 
     // admin：运行时返回标准按钮 + 可见的自定义按钮（隐藏按钮不返回）
     const adminButtons = await runtimeButtons(view.id, menuId);
-    expect(adminButtons.map((button) => [button.label, button.type, button.action, button.position, button.code, button.key])).toEqual([
+    expect(
+      adminButtons.map((button) => [
+        button.label,
+        button.type,
+        button.action,
+        button.position,
+        button.code,
+        button.key,
+      ]),
+    ).toEqual([
       ['新增', 'standard', 'add', 'toolbar', `menu:${menuId}:add`, null],
       ['选中汇总', 'custom', null, 'toolbar', `menu:${menuId}:custom:summary`, 'summary'],
       ['行处理', 'custom', null, 'row', `menu:${menuId}:custom:rowAct`, 'rowAct'],
