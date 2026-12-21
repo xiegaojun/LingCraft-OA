@@ -9,6 +9,7 @@ interface ProfileBody {
   name: string;
   phone: string | null;
   email: string | null;
+  idCard: string | null;
   deptId: number | null;
   deptName: string | null;
   isSuperAdmin: boolean;
@@ -39,6 +40,7 @@ interface UserItemBody {
 
 const VALID_PASSWORD = 'alice-pass-1';
 const NEW_PASSWORD = 'alice-pass-2';
+const VALID_ID_CARD = '11010519491231002X';
 
 describe('个人中心：本人资料、修改密码、越权防护与菜单权限（Seam A）', () => {
   let app: MockApplication;
@@ -164,6 +166,7 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
       name: '爱丽丝',
       phone: '13800000001',
       email: 'alice@example.com',
+      idCard: null,
       deptId,
       deptName: '研发部',
       deptIds: [deptId],
@@ -251,6 +254,7 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
       name: '爱丽丝（改）',
       phone: '13900000002',
       email: 'alice.new@example.com',
+      idCard: null,
       deptId,
       deptName: '研发部',
       deptIds: [deptId],
@@ -298,6 +302,91 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
       phone: '13900000003',
       email: 'alice.back@example.com',
     });
+  });
+
+  test('个人中心身份证：非必填默认 null；合法 18 位保存并回显（小写 x 规范为 X）；清空保存为 null；非法值 400 且不落库', async () => {
+    const { user, token } = await seedAlice();
+
+    // 读取：未设置身份证号时为 null
+    const initial = await getProfile(token);
+    expect(initial.status).toBe(200);
+    expect(initial.body.data).toMatchObject({ id: user.id, idCard: null });
+
+    // 保存合法身份证号（小写 x 规范化大写 X），重新获取回显一致
+    const saved = await updateProfile(token, { idCard: VALID_ID_CARD.toLowerCase() });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data).toMatchObject({ idCard: VALID_ID_CARD });
+    const refetched = await getProfile(token);
+    expect(refetched.body.data).toMatchObject({
+      username: 'alice',
+      name: '爱丽丝',
+      phone: '13800000001',
+      email: 'alice@example.com',
+      idCard: VALID_ID_CARD,
+    });
+
+    // 用户管理列表同步可见本人身份证号
+    const list = await withAuth(app.httpRequest().get('/api/users?keyword=alice'));
+    expect(list.status).toBe(200);
+    const aliceRow = (list.body.data as { list: Array<{ id: number; idCard: string | null }> }).list.find(
+      (item) => item.id === user.id,
+    )!;
+    expect(aliceRow.idCard).toBe(VALID_ID_CARD);
+
+    // 只更新身份证号不影响其他资料；更新其他资料也不影响已保存的身份证号
+    await updateProfile(token, { name: '爱丽丝新名' });
+    expect((await getProfile(token)).body.data).toMatchObject({
+      name: '爱丽丝新名',
+      phone: '13800000001',
+      email: 'alice@example.com',
+      idCard: VALID_ID_CARD,
+    });
+    const phoneOnly = await updateProfile(token, { phone: '13900000002' });
+    expect(phoneOnly.body.data).toMatchObject({ name: '爱丽丝新名', phone: '13900000002', idCard: VALID_ID_CARD });
+
+    // 非法值（长度/字符/出生日期/校验位/类型错误）：400「身份证号格式不正确」（与用户管理一致）且不落库
+    const invalidValues: unknown[] = [
+      '12345',
+      '1101051949123100',
+      '11010519491231002Y',
+      '11010519991331002X',
+      '11010519490231002X',
+      '110105194912310021',
+      123456789,
+      { value: VALID_ID_CARD },
+    ];
+    for (const idCard of invalidValues) {
+      const res = await updateProfile(token, { idCard });
+      expect(res.status, JSON.stringify(idCard)).toBe(400);
+      expect(res.body, JSON.stringify(idCard)).toEqual({ code: 400, message: '身份证号格式不正确', data: null });
+    }
+    expect((await getProfile(token)).body.data).toMatchObject({ idCard: VALID_ID_CARD });
+
+    // 非必填：空白/空串/null 保存为 null，其他资料不受影响
+    const clearedBlank = await updateProfile(token, { idCard: '  ' });
+    expect(clearedBlank.status).toBe(200);
+    expect(clearedBlank.body.data).toMatchObject({ idCard: null, name: '爱丽丝新名', phone: '13900000002' });
+    expect((await getProfile(token)).body.data).toMatchObject({ idCard: null });
+    await updateProfile(token, { idCard: VALID_ID_CARD });
+    const clearedNull = await updateProfile(token, { idCard: null });
+    expect(clearedNull.status).toBe(200);
+    expect(clearedNull.body.data).toMatchObject({ idCard: null });
+    await updateProfile(token, { idCard: VALID_ID_CARD });
+    const clearedEmpty = await updateProfile(token, { idCard: '' });
+    expect(clearedEmpty.body.data).toMatchObject({ idCard: null });
+
+    // 修改密码不影响已保存的身份证号，保存身份证号也不影响密码修改
+    await updateProfile(token, { idCard: VALID_ID_CARD });
+    const changed = await changePassword(token, { oldPassword: VALID_PASSWORD, newPassword: NEW_PASSWORD });
+    expect(changed.status).toBe(200);
+    expect((await getProfile(token)).body.data).toMatchObject({ idCard: VALID_ID_CARD });
+    await loginAs(app, 'alice', NEW_PASSWORD);
+
+    // 身份证号随本人令牌隔离：bob 读取不到 alice 的身份证号
+    const role = await createRole({ name: '普通员工-邻居', menuIds: [profileMenuId] });
+    await createUser({ username: 'bob', name: '鲍勃', password: 'bob-pass-1', roleIds: [role.id] });
+    const bobToken = (await loginAs(app, 'bob', 'bob-pass-1')).token;
+    expect((await getProfile(bobToken)).body.data).toMatchObject({ username: 'bob', idCard: null });
   });
 
   test('资料修改校验与用户管理一致：姓名必填且不超长、邮箱格式、手机超长与类型错误返回 400 且不落库', async () => {
@@ -365,6 +454,7 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
       name: '爱丽丝新名',
       phone: '13900000002',
       email: 'alice2@example.com',
+      idCard: '11010519491231002x',
       deptId: null,
       status: 'disabled',
       roleIds: [],
@@ -379,6 +469,7 @@ describe('个人中心：本人资料、修改密码、越权防护与菜单权�
       name: '爱丽丝新名',
       phone: '13900000002',
       email: 'alice2@example.com',
+      idCard: VALID_ID_CARD,
       deptId,
       deptName: '研发部',
       deptIds: [deptId],
