@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { ApiError } from '@/api/http';
 import { useAuthStore } from '@/stores/auth';
 import { menuKey, useDesktopStore } from '@/stores/desktop';
@@ -9,6 +9,7 @@ import { useSettingsStore } from '@/stores/settings';
 import AppWindow from '@/components/desktop/AppWindow.vue';
 import DesktopTaskbar from '@/components/desktop/DesktopTaskbar.vue';
 import DesktopContextMenu from '@/components/desktop/DesktopContextMenu.vue';
+import DesktopGroupContextMenu from '@/components/desktop/DesktopGroupContextMenu.vue';
 import DesktopGroupDialog from '@/components/desktop/DesktopGroupDialog.vue';
 import DesktopGroupPanel from '@/components/desktop/DesktopGroupPanel.vue';
 import TodoWidget from '@/components/desktop/TodoWidget.vue';
@@ -25,6 +26,8 @@ const settings = useSettingsStore();
 const loading = ref(true);
 const loadError = ref('');
 const contextMenu = ref<{ x: number; y: number } | null>(null);
+/** 分组图标右键菜单（位置与目标分组） */
+const groupContextMenu = ref<{ x: number; y: number; group: DesktopGroup } | null>(null);
 const groupDialogVisible = ref(false);
 const editingGroup = ref<DesktopGroup | null>(null);
 /** 当前打开的分组面板分组 id（null 表示未打开） */
@@ -78,6 +81,7 @@ onBeforeUnmount(() => {
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     contextMenu.value = null;
+    groupContextMenu.value = null;
     dropTargetGroupId.value = null;
   }
 }
@@ -89,6 +93,9 @@ function closeContextMenu(): void {
 function onDesktopPointerDown(event: PointerEvent): void {
   closeContextMenu();
   const target = event.target as HTMLElement | null;
+  if (!target?.closest('.desktop-group-context-menu')) {
+    groupContextMenu.value = null;
+  }
   // 点击分组面板或分组图标以外区域时关闭分组面板（分组图标的双击用于打开面板）
   if (target?.closest('.desktop-group-panel, .desktop-group-icon')) return;
   panelGroupId.value = null;
@@ -99,7 +106,7 @@ function onDesktopContextMenu(event: MouseEvent): void {
   // 仅桌面空白处（图标、窗口、任务栏、搜索面板、待办浮窗、分组面板、右键菜单以外）弹出桌面右键菜单
   if (
     target?.closest(
-      '.app-window, .desktop-context-menu, .desktop-taskbar, .desktop-search-panel, .todo-widget, .desktop-group-panel',
+      '.app-window, .desktop-context-menu, .desktop-taskbar, .desktop-search-panel, .todo-widget, .desktop-group-panel, .desktop-group-context-menu',
     )
   ) {
     return;
@@ -116,6 +123,54 @@ function onIconOpen(menuId: number): void {
 function openAddGroup(): void {
   editingGroup.value = null;
   groupDialogVisible.value = true;
+}
+
+/** 打开编辑分组弹窗 */
+function openEditGroup(group: DesktopGroup): void {
+  editingGroup.value = group;
+  groupDialogVisible.value = true;
+}
+
+/** 右键分组图标：打开分组右键菜单（打开 / 编辑 / 删除） */
+function openGroupContextMenu(event: MouseEvent, group: DesktopGroup): void {
+  contextMenu.value = null;
+  groupContextMenu.value = { x: event.clientX, y: event.clientY, group };
+}
+
+/** 分组右键「打开」：显示分组面板 */
+function onGroupMenuOpen(): void {
+  const group = groupContextMenu.value?.group;
+  groupContextMenu.value = null;
+  if (group) openGroupPanel(group);
+}
+
+/** 分组右键「编辑」：打开编辑弹窗 */
+function onGroupMenuEdit(): void {
+  const group = groupContextMenu.value?.group;
+  groupContextMenu.value = null;
+  if (group) openEditGroup(group);
+}
+
+/** 分组右键「删除」：确认后只删分组，应用自动回到桌面（不删菜单、不改权限） */
+async function onGroupMenuDelete(): Promise<void> {
+  const group = groupContextMenu.value?.group;
+  groupContextMenu.value = null;
+  if (!group) return;
+  try {
+    await ElMessageBox.confirm(`确定删除分组「${group.name}」吗？应用将回到桌面，菜单与权限不变。`, '删除分组', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    });
+  } catch {
+    return;
+  }
+  try {
+    await desktop.removeGroup(group.id);
+    ElMessage.success('分组已删除');
+  } catch (error) {
+    ElMessage.error(error instanceof ApiError ? error.message : '删除分组失败，请稍后重试');
+  }
 }
 
 /** 打开分组面板（双击分组图标或右键「打开」） */
@@ -280,6 +335,7 @@ async function handleLogout(): Promise<void> {
             @drop="onGroupDrop($event, item.group)"
             @dblclick="openGroupPanel(item.group)"
             @keydown.enter.prevent="openGroupPanel(item.group)"
+            @contextmenu.prevent.stop="openGroupContextMenu($event, item.group)"
           >
             <span class="desktop-icon-glyph" :class="glyphTileClass(item.group, index)" aria-hidden="true">
               <MenuIcon :icon="item.group.icon" :icon-type="item.group.iconType" />
@@ -322,6 +378,15 @@ async function handleLogout(): Promise<void> {
       @close="closeContextMenu"
       @refresh="refreshDesktop"
       @add-group="openAddGroup"
+    />
+
+    <DesktopGroupContextMenu
+      v-if="groupContextMenu"
+      :x="groupContextMenu.x"
+      :y="groupContextMenu.y"
+      @open="onGroupMenuOpen"
+      @edit="onGroupMenuEdit"
+      @remove="onGroupMenuDelete"
     />
 
     <DesktopGroupPanel
