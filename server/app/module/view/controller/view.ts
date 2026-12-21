@@ -11,6 +11,7 @@ import {
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { parseFormIdFilter, parseListQuery, type ListPage } from '../../../lib/list_query.ts';
+import { requireEntryMenuIdHeader } from '../../../lib/request_meta.ts';
 import { isSuperAdmin } from '../../auth/model/SysUser.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import {
@@ -93,6 +94,28 @@ export class ViewController {
   ): Promise<ApiEnvelope<ViewDataPage>> {
     await this.permissionService.assertCanViewView(ctx.currentUser!, id);
     return success(await this.viewService.queryViewData(id, { page, pageSize, filters }));
+  }
+
+  /**
+   * 视图导出 xlsx（附件响应）：`?filters=<JSON 数组>` 按当前筛选导出全部匹配行，
+   * 列为视图可见列、表头为列标题（按列格式化配置输出文本）。
+   * 普通用户必须携带 X-Menu-Id 入口菜单（视图类且指向该视图）并拥有 menu:<menuId>:export 按钮权限；admin 绕过。
+   */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id/export' })
+  async exportData(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPQuery({ name: 'filters' }) filters: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<void> {
+    const header = requireEntryMenuIdHeader(ctx.get('X-Menu-Id'), isSuperAdmin(ctx.currentUser!), '导出数据', '导出');
+    if (header !== null) {
+      await this.permissionService.assertViewActionPermission(ctx.currentUser!, header, id, 'export');
+    }
+    const result = await this.viewService.exportViewXlsx(id, { filters });
+    ctx.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    ctx.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(result.filename)}`);
+    ctx.set('X-Content-Type-Options', 'nosniff');
+    ctx.body = result.buffer;
   }
 
   /**

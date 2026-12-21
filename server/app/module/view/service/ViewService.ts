@@ -1,4 +1,5 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
+import ExcelJS from 'exceljs';
 import { ApiError } from '../../../lib/api_response.ts';
 import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
@@ -707,6 +708,70 @@ export class ViewService {
       defaultPageSize: Number(view.pageSize),
       filters,
     });
+  }
+
+  /**
+   * 导出视图当前筛选条件下全部匹配行（跨分页）为 xlsx：
+   * - 列为视图可见列（按 order 升序），表头为列标题；
+   * - 单元格值按列格式化配置（日期/选项文本/开关/关联标题）输出文本；
+   * - 支持 single / join / api 数据源（查询复用 queryViewData）。
+   */
+  async exportViewXlsx(rawViewId: unknown, query: { filters?: unknown } = {}): Promise<ViewExportResult> {
+    const view = await this.getActiveView(rawViewId);
+    const sourceType = viewSourceTypeOf(view);
+    const columns = readJsonArray<ViewColumn>(view.columns)
+      .filter((column) => column.visible)
+      .sort((a, b) => a.order - b.order);
+
+    const fieldsByName = new Map<string, FormField>();
+    const formId = view.formId === null || view.formId === undefined ? null : Number(view.formId);
+    if (formId) {
+      const meta = await this.loadActiveFormMeta(formId);
+      for (const field of meta.fields) {
+        fieldsByName.set(field.name, field);
+      }
+      if (sourceType === 'join') {
+        try {
+          const resolution = await this.resolveJoinFields(meta, readViewJoins(view), new Map(), false);
+          for (const group of resolution.groups) {
+            for (const field of group.targetMeta.fields) {
+              fieldsByName.set(`${group.prefix}.${field.name}`, field);
+            }
+          }
+        } catch {
+          // 关联元数据不可用时按普通文本导出
+        }
+      }
+    }
+
+    const rows: Array<Record<string, unknown>> = [];
+    const pageSize = MAX_VIEW_PAGE_SIZE;
+    let page = 1;
+    for (;;) {
+      const result = await this.queryViewData(view.id, { page, pageSize, filters: query.filters });
+      rows.push(...result.list);
+      if (result.list.length < pageSize || rows.length >= result.total || result.list.length === 0) {
+        break;
+      }
+      page += 1;
+    }
+
+    const workbook = new ExcelJS.Workbook();
+    const worksheet = workbook.addWorksheet(sanitizeExportSheetName(view.name));
+    if (columns.length > 0) {
+      const headerRow = worksheet.addRow(columns.map((column) => column.title));
+      headerRow.font = { bold: true };
+    }
+    for (const record of rows) {
+      worksheet.addRow(
+        columns.map((column) =>
+          formatViewExportCell(column, fieldsByName.get(column.field), record),
+        ),
+      );
+    }
+    const written = await workbook.xlsx.writeBuffer();
+    const buffer = Buffer.isBuffer(written) ? written : Buffer.from(written as ArrayBuffer);
+    return { filename: `${view.name}.xlsx`, buffer };
   }
 
   /** 自定义 API 数据源查询：校验分页与筛选（白名单）→ 后端代理请求 → 映射为 { list, total, page, pageSize } */
@@ -1566,6 +1631,101 @@ export class ViewService {
 }
 
 const MAX_VIEW_PAGE_SIZE = 100;
+
+export interface ViewExportResult {
+  filename: string;
+  buffer: Buffer;
+}
+
+function sanitizeExportSheetName(name: string): string {
+  const cleaned = name
+    .replace(/[\\/*?:[\]]/g, ' ')
+    .trim()
+    .slice(0, 31);
+  return cleaned || '数据';
+}
+
+function formatExportDateWithPattern(raw: unknown, pattern: string): string {
+  const text = String(raw);
+  const matched = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2}))?/.exec(text);
+  if (!matched) {
+    return text;
+  }
+  const [, year, month, day, hour = '00', minute = '00', second = '00'] = matched;
+  return pattern
+    .replace(/YYYY/g, year)
+    .replace(/MM/g, month)
+    .replace(/DD/g, day)
+    .replace(/HH/g, hour)
+    .replace(/mm/g, minute)
+    .replace(/ss/g, second);
+}
+
+function formatExportOptionLabel(field: FormField | undefined, value: unknown): string {
+  const text = String(value);
+  const option = (field?.options ?? []).find((item) => item.value === text);
+  return option ? option.label : text;
+}
+
+function formatExportSwitchCell(raw: unknown): string {
+  if (raw === true || raw === 1 || raw === '1' || raw === 'true') {
+    return '是';
+  }
+  if (raw === false || raw === 0 || raw === '0' || raw === 'false') {
+    return '否';
+  }
+  return String(raw);
+}
+
+function formatExportPlainCell(raw: unknown): string {
+  if (raw === null || raw === undefined) {
+    return '';
+  }
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item)).join('、');
+  }
+  if (typeof raw === 'boolean') {
+    return raw ? '是' : '否';
+  }
+  return String(raw);
+}
+
+function formatViewExportCell(
+  column: ViewColumn,
+  field: FormField | undefined,
+  record: Record<string, unknown>,
+): string {
+  const raw = record[column.field];
+  if (raw === null || raw === undefined) {
+    return '';
+  }
+  switch (column.format) {
+    case 'date': {
+      const pattern =
+        column.dateFormat && column.dateFormat.trim()
+          ? column.dateFormat.trim()
+          : field?.type === 'datetime'
+            ? 'YYYY-MM-DD HH:mm:ss'
+            : 'YYYY-MM-DD';
+      return formatExportDateWithPattern(raw, pattern);
+    }
+    case 'option':
+      return Array.isArray(raw)
+        ? raw.map((item) => formatExportOptionLabel(field, item)).join('、')
+        : formatExportOptionLabel(field, raw);
+    case 'switch':
+      return formatExportSwitchCell(raw);
+    case 'relation': {
+      const title = record[`${column.field}Title`];
+      if (typeof title === 'string' && title !== '') {
+        return title;
+      }
+      return `记录不存在或已删除 #${String(raw)}`;
+    }
+    default:
+      return formatExportPlainCell(raw);
+  }
+}
 
 function parsePageParam(raw: unknown, fallback: number, max: number): number {
   if (raw === undefined || raw === null || raw === '') {

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
+import ExcelJS from 'exceljs';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, executeSql, queryRows } from '../helpers/database.ts';
 import { insertLegacyButton, insertLegacyButtonConfig } from '../helpers/legacy_buttons.ts';
@@ -182,6 +183,63 @@ describe('视图标准按钮与导入导出（Seam A）', () => {
     const res = await withAuth(app.httpRequest().get('/api/roles/grant-options'));
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     return (res.body.data as { tree: GrantMenuNode[] }).tree;
+  }
+
+  async function createRecord(formId: number, data: Record<string, unknown>): Promise<number> {
+    const res = await withAuth(app.httpRequest().post(`/api/forms/${formId}/records`)).send(data);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return (res.body.data as { id: number }).id;
+  }
+
+  function binaryParser(
+    res: NodeJS.ReadableStream & { setEncoding?: (encoding: string) => void },
+    callback: (error: Error | null, body?: Buffer) => void,
+  ): void {
+    const chunks: Buffer[] = [];
+    res.on('data', (chunk: Buffer | string) => {
+      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+    });
+    res.on('end', () => callback(null, Buffer.concat(chunks)));
+  }
+
+  async function exportView(viewId: number, token = adminToken, menuId?: number, filters?: unknown) {
+    const search = new URLSearchParams();
+    if (filters !== undefined) {
+      search.set('filters', typeof filters === 'string' ? filters : JSON.stringify(filters));
+    }
+    const qs = search.toString();
+    const request = app
+      .httpRequest()
+      .get(`/api/views/${viewId}/export${qs ? `?${qs}` : ''}`)
+      .set('Authorization', `Bearer ${token}`);
+    if (menuId !== undefined) {
+      request.set('X-Menu-Id', String(menuId));
+    }
+    return request.buffer(true).parse(binaryParser);
+  }
+
+  async function parseWorkbook(res: { body: Buffer }): Promise<ExcelJS.Worksheet> {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(res.body);
+    return workbook.worksheets[0];
+  }
+
+  function sheetRows(sheet: ExcelJS.Worksheet): unknown[][] {
+    const rows: unknown[][] = [];
+    sheet.eachRow((row) => {
+      rows.push(row.values instanceof Array ? row.values.slice(1) : Object.values(row.values));
+    });
+    return rows;
+  }
+
+  function jsonBody(res: { body?: unknown; text?: string }): { message: string } {
+    const raw =
+      res.body instanceof Buffer
+        ? res.body.toString('utf8')
+        : typeof res.text === 'string'
+          ? res.text
+          : JSON.stringify(res.body);
+    return JSON.parse(raw) as { message: string };
   }
 
   async function createRoleWithUser(username: string, menuId: number, configIds: number[]): Promise<string> {
@@ -474,5 +532,127 @@ describe('视图标准按钮与导入导出（Seam A）', () => {
       `menu:${menuId}:importTemplate`,
       `menu:${menuId}:export`,
     ]);
+  });
+
+  test('导出 xlsx：仅可见列且按列标题/顺序、值格式化，按当前筛选导出全部匹配行（跨分页），校验入口菜单与 export 按钮权限', async () => {
+    const formId = await createForm('导出订单', [
+      { name: 'title', label: '标题', type: 'input', required: true },
+      { name: 'amount', label: '金额', type: 'number' },
+      {
+        name: 'status',
+        label: '状态',
+        type: 'select',
+        options: [
+          { label: '待处理', value: 'todo' },
+          { label: '已完成', value: 'done' },
+        ],
+      },
+      { name: 'done', label: '是否完成', type: 'switch' },
+      { name: 'due_date', label: '截止日期', type: 'date' },
+      { name: 'note', label: '备注', type: 'input' },
+    ]);
+    const view = await createViewOk({
+      name: '订单导出视图',
+      formId,
+      pageSize: 20,
+      columns: [
+        { field: 'title', title: '标题', visible: true, order: 10 },
+        { field: 'amount', title: '金额', visible: true, order: 20 },
+        { field: 'status', title: '状态', visible: true, order: 30, format: 'option' },
+        { field: 'done', title: '是否完成', visible: true, order: 40, format: 'switch' },
+        { field: 'due_date', title: '截止日期', visible: true, order: 50, format: 'date', dateFormat: 'YYYY/MM/DD' },
+        { field: 'note', title: '备注', visible: false, order: 60 },
+      ],
+      buttons: [
+        { action: 'add', sort: 10 },
+        { action: 'delete', sort: 20 },
+        { action: 'export', sort: 30 },
+      ],
+    });
+    for (let i = 1; i <= 105; i += 1) {
+      await createRecord(formId, {
+        title: `订单-${i}`,
+        amount: i * 10,
+        status: i % 2 === 0 ? 'done' : 'todo',
+        done: i % 2 === 0,
+        due_date: `2026-01-${String((i % 28) + 1).padStart(2, '0')}`,
+        note: `备注-${i}`,
+      });
+    }
+
+    // 全部匹配行（跨 100 条分页上限）：表头为可见列标题且按顺序，隐藏列不导出
+    const allRes = await exportView(view.id);
+    expect(allRes.status, JSON.stringify(allRes.body)).toBe(200);
+    expect(allRes.headers['content-type']).toContain('spreadsheetml');
+    expect(allRes.headers['content-disposition']).toContain('attachment');
+    expect(allRes.headers['content-disposition']).toContain(encodeURIComponent('订单导出视图.xlsx'));
+    expect(allRes.headers['x-content-type-options']).toBe('nosniff');
+    const allRows = sheetRows(await parseWorkbook(allRes));
+    expect(allRows).toHaveLength(106);
+    expect(allRows[0]).toEqual(['标题', '金额', '状态', '是否完成', '截止日期']);
+    expect(allRows[1]).toEqual(['订单-105', '1050', '待处理', '否', '2026/01/22']);
+    expect(allRows[2]).toEqual(['订单-104', '1040', '已完成', '是', '2026/01/21']);
+    expect(allRows[105]).toEqual(['订单-1', '10', '待处理', '否', '2026/01/02']);
+
+    // 当前筛选条件：仅导出匹配行，且跨全部分页
+    const filteredRes = await exportView(view.id, adminToken, undefined, [
+      { field: 'status', operator: 'eq', value: 'done' },
+    ]);
+    expect(filteredRes.status, JSON.stringify(filteredRes.body)).toBe(200);
+    const filteredRows = sheetRows(await parseWorkbook(filteredRes));
+    expect(filteredRows).toHaveLength(53);
+    expect(filteredRows[0]).toEqual(['标题', '金额', '状态', '是否完成', '截止日期']);
+    expect(filteredRows[1]).toEqual(['订单-104', '1040', '已完成', '是', '2026/01/21']);
+    expect(filteredRows[52]).toEqual(['订单-2', '20', '已完成', '是', '2026/01/03']);
+
+    const badFilters = await exportView(view.id, adminToken, undefined, '{bad');
+    expect(badFilters.status).toBe(400);
+    expect(jsonBody(badFilters).message).toContain('筛选条件格式错误');
+
+    // 权限：非 admin 必须带合法 X-Menu-Id 入口菜单，并拥有 menu:<menuId>:export 按钮权限
+    const menuId = await createMenu(view.id, '导出菜单');
+    const tree = await grantOptions();
+    const menuNode = tree.find((node) => node.id === menuId)!;
+    const exportConfigId = menuNode.children.find((child) => child.buttonCode === 'action:export')!.configId;
+
+    const noButtonToken = await createRoleWithUser('view-export-none', menuId, []);
+    const missingHeader = await exportView(view.id, noButtonToken);
+    expect(missingHeader.status).toBe(403);
+    expect(jsonBody(missingHeader).message).toContain('X-Menu-Id');
+
+    const badMenu = await app
+      .httpRequest()
+      .get(`/api/views/${view.id}/export`)
+      .set('Authorization', `Bearer ${noButtonToken}`)
+      .set('X-Menu-Id', 'abc')
+      .buffer(true)
+      .parse(binaryParser);
+    expect(badMenu.status).toBe(400);
+    expect(jsonBody(badMenu).message).toContain('X-Menu-Id 不合法');
+
+    const noPermission = await exportView(view.id, noButtonToken, menuId);
+    expect(noPermission.status).toBe(403);
+    expect(jsonBody(noPermission).message).toContain(`menu:${menuId}:export`);
+
+    const formMenuRes = await withAuth(app.httpRequest().post('/api/menus')).send({
+      name: '表单入口',
+      icon: '📄',
+      sort: 40,
+      contentType: 'form',
+      target: String(formId),
+    });
+    expect(formMenuRes.status, JSON.stringify(formMenuRes.body)).toBe(200);
+    const formMenuId = (formMenuRes.body.data as { id: number }).id;
+    const wrongMenu = await exportView(view.id, noButtonToken, formMenuId);
+    expect(wrongMenu.status).toBe(403);
+
+    const exportToken = await createRoleWithUser('view-export-user', menuId, [exportConfigId]);
+    const allowed = await exportView(view.id, exportToken, menuId, [
+      { field: 'title', operator: 'eq', value: '订单-104' },
+    ]);
+    expect(allowed.status, JSON.stringify(allowed.body)).toBe(200);
+    const allowedRows = sheetRows(await parseWorkbook(allowed));
+    expect(allowedRows).toHaveLength(2);
+    expect(allowedRows[1]).toEqual(['订单-104', '1040', '已完成', '是', '2026/01/21']);
   });
 });

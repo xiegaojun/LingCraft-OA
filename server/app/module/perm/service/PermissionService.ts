@@ -320,4 +320,36 @@ export class PermissionService {
     }
     throw new ApiError(403, '无权限执行该操作（该菜单不是此表单的记录操作入口）');
   }
+
+  /**
+   * 校验视图运行时动作（导出/导入/导入模板）的入口菜单与按钮权限（admin 绕过）：
+   * - X-Menu-Id 须为合法正整数，菜单须存在且用户拥有该菜单的菜单权限；
+   * - 菜单须为视图类菜单（contentType = view）且目标即该视图（视图存在且未删除）；
+   * - 还须拥有按钮权限码 menu:<menuId>:<action>（export / import / importTemplate）。
+   */
+  async assertViewActionPermission(
+    user: SysUser,
+    rawMenuId: unknown,
+    rawViewId: unknown,
+    action: 'import' | 'export' | 'importTemplate',
+  ): Promise<void> {
+    if (isSuperAdmin(user)) {
+      return;
+    }
+    const permissions = await this.getUserPermissions(user);
+    const menu = await this.resolveAccessibleMenu(rawMenuId, permissions);
+    const viewId = typeof rawViewId === 'number' ? rawViewId : Number(rawViewId);
+    const menuTarget = menu.target === null || menu.target === undefined ? null : Number(menu.target);
+    if (menu.contentType === 'view' && menuTarget !== null && menuTarget > 0 && Number.isInteger(viewId)) {
+      const view = await ViewDef.findOne({ id: viewId });
+      if (view && !view.isDeleted && menuTarget === Number(view.id)) {
+        const code = menuButtonCode(Number(menu.id), action);
+        if (!permissions.buttonCodes.includes(code)) {
+          throw new ApiError(403, `无权限执行该操作（缺少按钮权限「${code}」）`);
+        }
+        return;
+      }
+    }
+    throw new ApiError(403, '无权限执行该操作（该菜单不是此视图的操作入口）');
+  }
 }
