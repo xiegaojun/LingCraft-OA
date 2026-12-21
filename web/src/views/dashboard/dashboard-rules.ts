@@ -137,9 +137,42 @@ export const DEFAULT_CUSTOM_OPTION: Record<string, unknown> = {
   series: [{ type: 'bar', data: [5, 8, 3] }],
 };
 
-/** 静态图表（不依赖表单聚合，源码/配置直接渲染） */
+/** 静态图表（不依赖表单聚合，源码/配置直接渲染）；#65 起 custom 可选绑定单数据源表单 */
 export function isStaticChartType(type: DashboardChartType): boolean {
   return type === 'custom' || type === 'mermaid';
+}
+
+/** 自定义图表数据源条数上限（与服务端一致：1-1000 整数，缺省 1000） */
+export const CUSTOM_SOURCE_LIMIT_MAX = 1000;
+export const CUSTOM_SOURCE_LIMIT_DEFAULT = 1000;
+
+/** 自定义图表变量白名单函数（与服务端一致） */
+export const CUSTOM_VARIABLE_FUNCTIONS = [
+  'PLUCK',
+  'DISTINCT',
+  'SUM',
+  'AVG',
+  'MIN',
+  'MAX',
+  'COUNT',
+  'SORT',
+  'LIMIT',
+  'GET',
+] as const;
+
+/** 子表单/表格表单族（JSON 行数组）不作为自定义图表数据源字段（与服务端一致） */
+const CUSTOM_SOURCE_EXCLUDED_FIELD_TYPES = new Set([
+  'subform',
+  'tableForm',
+  'tableFormPro',
+  'nestedTableForm',
+  'nestedSubTableForm',
+  'infiniteTableForm',
+]);
+
+/** 可作为自定义图表数据源字段的字段：未隐藏且非子表单/表格表单族 */
+export function customSourceFields(fields: FormField[]): FormField[] {
+  return fields.filter((field) => !field.hidden && !CUSTOM_SOURCE_EXCLUDED_FIELD_TYPES.has(field.type));
 }
 
 /** 需要选择维度字段 */

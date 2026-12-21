@@ -10,6 +10,13 @@ import {
 } from '../../form/lib/record-query.ts';
 import { quoteIdentifier, type FormField } from '../../form/lib/schema.ts';
 import { formatDate, formatDateTime } from '../../form/lib/time.ts';
+import {
+  parseCustomFields,
+  parseCustomLimit,
+  parseCustomSort,
+  parseCustomVariables,
+  type DashboardCustomSort,
+} from './custom-chart.ts';
 
 /**
  * 看板配置（GLOSSARY: 看板由图表组件组成的只读统计展示）。
@@ -169,9 +176,16 @@ export interface DashboardCardConfig {
   metrics: DashboardCardMetric[];
 }
 
-/** 自定义图表配置：原始 ECharts option（JSON 对象） */
+/**
+ * 自定义图表配置（#65）：顶层 option 必填（原始 ECharts option JSON 对象）+ 可选 `variables`（变量区，占位符 `${变量名}`）；
+ * 绑定单个数据源表单时可选 `fields`（数据源字段白名单，必填）+ `sort`（排序）+ `limit`（条数上限）。
+ */
 export interface DashboardCustomConfig {
   option: Record<string, unknown>;
+  variables?: Record<string, unknown>;
+  fields?: string[];
+  sort?: DashboardCustomSort;
+  limit?: number;
 }
 
 /** Mermaid 图表配置：9 种图表种类 + 源码 + 主题 + 初始化配置（安全关键键剔除） */
@@ -467,6 +481,43 @@ export function normalizeAggregateValue(raw: unknown): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+/** 自定义图表数据源筛选匹配总数（软删记录排除）：SELECT COUNT(*) AS total FROM <table> WHERE is_deleted = 0 [AND 筛选...] */
+export function buildCustomCountQuery(
+  tableName: string,
+  filters: NormalizedRecordFilter[],
+): { sql: string; params: unknown[] } {
+  const table = quoteIdentifier(tableName);
+  const filterSql = buildFilterClauses(filters);
+  const where = filterSql.sql ? `is_deleted = 0 AND ${filterSql.sql}` : 'is_deleted = 0';
+  return { sql: `SELECT COUNT(*) AS total FROM ${table} WHERE ${where}`, params: filterSql.params };
+}
+
+/**
+ * 自定义图表原始行查询（参数化）：仅取已校验白名单字段（列名来自表单元数据并加反引号），
+ * 软删记录排除；可选排序（排序字段须在白名单内，同值按 id 升序稳定）与条数上限（占位符绑定）；
+ * 未配置排序时按 id 升序。
+ */
+export function buildCustomRowsQuery(
+  tableName: string,
+  fields: FormField[],
+  filters: NormalizedRecordFilter[],
+  sort: DashboardCustomSort | undefined,
+  limit: number,
+): { sql: string; params: unknown[] } {
+  const table = quoteIdentifier(tableName);
+  const filterSql = buildFilterClauses(filters);
+  const where = filterSql.sql ? `is_deleted = 0 AND ${filterSql.sql}` : 'is_deleted = 0';
+  const columns = fields.map((field) => quoteIdentifier(field.name)).join(', ');
+  const idColumn = quoteIdentifier('id');
+  const orderSql = sort
+    ? `ORDER BY ${quoteIdentifier(sort.field)} ${sort.order === 'desc' ? 'DESC' : 'ASC'}, ${idColumn} ASC`
+    : `ORDER BY ${idColumn} ASC`;
+  return {
+    sql: `SELECT ${columns} FROM ${table} WHERE ${where} ${orderSql} LIMIT ?`,
+    params: [...filterSql.params, limit],
+  };
+}
+
 /** 维度分组标签规范化：空值 (空)、日期 YYYY-MM-DD、日期时间、开关 是/否、数字去尾零、选项取选项文本 */
 export function formatDimensionLabel(field: FormField, raw: unknown): string {
   if (raw === null || raw === undefined) {
@@ -618,8 +669,13 @@ export function parseCardConfig(value: unknown, fields: FormField[]): DashboardC
   return { description, icon, unit, metrics };
 }
 
-/** 自定义图表配置：option 必须为非空 JSON 对象（安全 JSON 校验 + 20KB 上限） */
-export function parseCustomConfig(value: unknown): DashboardCustomConfig {
+/**
+ * 自定义图表配置：option 必须为非空 JSON 对象（安全 JSON 校验 + 20KB 上限）；
+ * 绑定数据源表单时校验 `fields`（可多选字段白名单，必填）、可选 `sort`（字段须在白名单内、asc|desc）与
+ * `limit`（1-1000 整数，缺省 1000）；未绑定数据源表单时不得配置 fields/sort/limit。
+ * `variables` 变量区在 custom-chart 表达式校验中处理（白名单函数与字段校验）。
+ */
+export function parseCustomConfig(value: unknown, fields: FormField[] | null): DashboardCustomConfig {
   if (!isPlainObject(value)) {
     throw new ApiError(400, '请配置自定义图表 option');
   }
@@ -638,7 +694,29 @@ export function parseCustomConfig(value: unknown): DashboardCustomConfig {
   if (serialized.length > CUSTOM_OPTION_MAX_SIZE) {
     throw new ApiError(400, `自定义图表 option 不能超过 ${CUSTOM_OPTION_MAX_SIZE} 个字符`);
   }
-  return { option: JSON.parse(serialized) as Record<string, unknown> };
+  const parsedOption = JSON.parse(serialized) as Record<string, unknown>;
+  const hasSourceFields =
+    value.fields !== undefined && value.fields !== null && !(Array.isArray(value.fields) && value.fields.length === 0);
+  const hasSort = value.sort !== undefined && value.sort !== null;
+  const hasLimit = value.limit !== undefined && value.limit !== null && value.limit !== '';
+  if (!fields) {
+    if (hasSourceFields || hasSort || hasLimit) {
+      throw new ApiError(400, '「自定义图表」请先选择数据源表单');
+    }
+    const variables = parseCustomVariables(value.variables, parsedOption, []);
+    return { option: parsedOption, ...(variables ? { variables } : {}) };
+  }
+  const selectedFields = parseCustomFields(value.fields, fields);
+  const sort = parseCustomSort(value.sort, selectedFields);
+  const limit = parseCustomLimit(value.limit);
+  const variables = parseCustomVariables(value.variables, parsedOption, selectedFields);
+  return {
+    option: parsedOption,
+    ...(variables ? { variables } : {}),
+    fields: selectedFields,
+    ...(sort ? { sort } : {}),
+    limit,
+  };
 }
 
 /**
@@ -698,7 +776,7 @@ export function parseMermaidConfig(value: unknown): DashboardMermaidConfig {
   return { diagramType: rawType, source, theme, config };
 }
 
-/** 卡片/自定义/Mermaid 不接受顶层聚合字段（维度/指标/筛选）；静态图表也不接受数据源表单 */
+/** 卡片/Mermaid 不接受顶层聚合字段（维度/指标/筛选）；Mermaid 也不接受数据源表单 */
 function rejectTopLevelAggregation(
   item: Record<string, unknown>,
   type: DashboardChartType,
@@ -727,7 +805,9 @@ export type ParsedChartDataConfig = Omit<DashboardChart, 'id' | 'type' | 'title'
 
 /**
  * 按图表类型校验并规范化聚合/样式/专属配置（保存、预览与查询三处共用同一白名单）。
- * fields 为数据源表单字段元数据；静态图表（custom / mermaid）传 null。
+ * fields 为数据源表单字段元数据；Mermaid 传 null；自定义图表未绑定数据源表单时也传 null。
+ * 自定义图表（#65）：不支持维度/指标，可选绑定单个数据源表单（formId + filters 顶层字段），
+ * 专属配置 custom 内校验 fields（数据源字段白名单）/sort/limit 与 variables。
  */
 export function parseChartConfigByType(
   item: Record<string, unknown>,
@@ -735,8 +815,27 @@ export function parseChartConfigByType(
   fields: FormField[] | null,
 ): ParsedChartDataConfig {
   if (type === 'custom') {
-    rejectTopLevelAggregation(item, type, true);
-    return { dimension: null, metric: null, filters: [], custom: parseCustomConfig(item.custom) };
+    const dimension = item.dimension;
+    const hasDimension =
+      typeof dimension === 'string' ? dimension.trim() !== '' : dimension !== undefined && dimension !== null;
+    if (hasDimension) {
+      throw new ApiError(400, '「自定义图表」不支持维度字段');
+    }
+    if (item.metric !== undefined && item.metric !== null) {
+      throw new ApiError(400, '「自定义图表」不支持指标配置');
+    }
+    const rawFilters = item.filters;
+    const hasFilters =
+      rawFilters !== undefined && rawFilters !== null && !(Array.isArray(rawFilters) && rawFilters.length === 0);
+    let filters: DashboardChartFilter[] = [];
+    if (!fields) {
+      if (hasFilters) {
+        throw new ApiError(400, '「自定义图表」配置筛选条件前请先选择数据源表单');
+      }
+    } else {
+      filters = parseChartFilters(rawFilters, fields);
+    }
+    return { dimension: null, metric: null, filters, custom: parseCustomConfig(item.custom, fields) };
   }
   if (type === 'mermaid') {
     rejectTopLevelAggregation(item, type, true);

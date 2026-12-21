@@ -11,6 +11,7 @@ import type {
   DashboardChartData,
   DashboardChartStyle,
   DashboardChartType,
+  DashboardCustomConfig,
   DashboardFormOption,
   DashboardItem,
   DashboardMermaidDiagramType,
@@ -24,6 +25,8 @@ import DashboardFilterEditor from './DashboardFilterEditor.vue';
 import {
   CHART_TYPES,
   CHART_TYPE_LABELS,
+  CUSTOM_SOURCE_LIMIT_DEFAULT,
+  CUSTOM_SOURCE_LIMIT_MAX,
   DASHBOARD_CARD_MAX_METRICS,
   DASHBOARD_GRID_COLS,
   DEFAULT_CHART_STYLE,
@@ -34,6 +37,7 @@ import {
   METRIC_AGGS,
   METRIC_AGG_LABELS,
   chartDisplayTitle,
+  customSourceFields,
   dimensionFields,
   filterableFields,
   isStaticChartType,
@@ -46,7 +50,8 @@ import {
  * 看板设计器：基于 grid-layout-plus 的 12 列网格画布，添加并拖拽/调整图表卡片
  * （聚合类 metric/bar/line/pie/area/stripe/funnel/gauge/radar/scatter、数据卡片 card、自定义图表 custom、Mermaid 图表 mermaid）；
  * 每个聚合图表配置数据源（表单、维度、指标、第二指标、筛选、样式/范围）并可预览数据；
- * 数据卡片同一表单下配置最多 4 个指标（各自聚合/可选维度/筛选）；自定义图表与 Mermaid 按源码/配置实时渲染。
+ * 数据卡片同一表单下配置最多 4 个指标（各自聚合/可选维度/筛选）；自定义图表可选绑定单个数据源表单
+ * （字段白名单/筛选/排序/条数上限）与 JSON 变量（白名单函数 + `${变量名}` 占位符，服务端求值），Mermaid 按源码实时渲染。
  * 保存后重新打开恢复布局与配置。
  */
 const props = defineProps<{
@@ -147,6 +152,8 @@ const selectedId = ref<string | null>(charts.value[0]?.id ?? null);
 const previews = reactive<Record<string, PreviewState>>({});
 const customDrafts = reactive<Record<string, string>>({});
 const customErrors = reactive<Record<string, string>>({});
+const customVariableDrafts = reactive<Record<string, string>>({});
+const customVariableErrors = reactive<Record<string, string>>({});
 const mermaidDrafts = reactive<Record<string, string>>({});
 const mermaidErrors = reactive<Record<string, string>>({});
 
@@ -226,6 +233,8 @@ function removeChart(id: string): void {
   delete previews[id];
   delete customDrafts[id];
   delete customErrors[id];
+  delete customVariableDrafts[id];
+  delete customVariableErrors[id];
   delete mermaidDrafts[id];
   delete mermaidErrors[id];
   if (selectedId.value === id) {
@@ -527,6 +536,33 @@ function onCardMetricFiltersChange(metric: DashboardCardMetric, filters: ViewFil
 
 // ---------- 自定义图表 / Mermaid ----------
 
+function ensureCustomConfig(chart: DashboardChart): DashboardCustomConfig {
+  if (!chart.custom) {
+    chart.custom = { option: cloneValue(DEFAULT_CUSTOM_OPTION) };
+  }
+  return chart.custom;
+}
+
+/** 自定义图表数据源表单的字段元数据（未选表单时为空数组） */
+function customFormFields(): FormField[] {
+  const chart = selectedChart.value;
+  if (!chart?.formId) {
+    return [];
+  }
+  return formOptions.value.find((form) => form.id === chart.formId)?.fields ?? [];
+}
+
+/** 可勾选的数据源字段（未隐藏且非子表单/表格表单族，与服务端白名单一致） */
+function customFieldOptions(): FormField[] {
+  return customSourceFields(customFormFields());
+}
+
+/** 已勾选的数据源字段（用于排序字段下拉） */
+function customSelectedFieldOptions(): FormField[] {
+  const selected = selectedChart.value?.custom?.fields ?? [];
+  return customFieldOptions().filter((field) => selected.includes(field.name));
+}
+
 function customDraftOf(chart: DashboardChart): string {
   if (customDrafts[chart.id] === undefined) {
     customDrafts[chart.id] = JSON.stringify(chart.custom?.option ?? {}, null, 2);
@@ -552,7 +588,131 @@ function onCustomOptionInput(raw: string): void {
     return;
   }
   customErrors[chart.id] = '';
-  chart.custom = { option: parsed as Record<string, unknown> };
+  chart.custom = { ...ensureCustomConfig(chart), option: parsed as Record<string, unknown> };
+  touchPreview(chart);
+}
+
+function customVariablesDraftOf(chart: DashboardChart): string {
+  if (customVariableDrafts[chart.id] === undefined) {
+    const variables = chart.custom?.variables;
+    customVariableDrafts[chart.id] =
+      variables && Object.keys(variables).length > 0 ? JSON.stringify(variables, null, 2) : '';
+  }
+  return customVariableDrafts[chart.id];
+}
+
+function onCustomVariablesInput(raw: string): void {
+  const chart = selectedChart.value;
+  if (!chart) {
+    return;
+  }
+  customVariableDrafts[chart.id] = raw;
+  const custom = ensureCustomConfig(chart);
+  if (raw.trim() === '') {
+    customVariableErrors[chart.id] = '';
+    delete custom.variables;
+    touchPreview(chart);
+    return;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    customVariableErrors[chart.id] = 'JSON 解析失败，请检查语法';
+    return;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    customVariableErrors[chart.id] = '变量配置必须是 JSON 对象';
+    return;
+  }
+  customVariableErrors[chart.id] = '';
+  const variables = parsed as Record<string, unknown>;
+  const next: DashboardCustomConfig = { ...custom };
+  if (Object.keys(variables).length === 0) {
+    delete next.variables;
+  } else {
+    next.variables = variables;
+  }
+  chart.custom = next;
+  touchPreview(chart);
+}
+
+function onCustomFormChange(value: number | string | null | undefined): void {
+  const chart = selectedChart.value;
+  if (!chart) {
+    return;
+  }
+  const formId = typeof value === 'number' && value > 0 ? value : null;
+  const custom = ensureCustomConfig(chart);
+  chart.formId = formId;
+  chart.filters = [];
+  if (formId) {
+    custom.fields = [];
+    delete custom.sort;
+  } else {
+    delete custom.fields;
+    delete custom.sort;
+    delete custom.limit;
+  }
+  touchPreview(chart);
+}
+
+function onCustomFieldsChange(fields: string[]): void {
+  const chart = selectedChart.value;
+  if (!chart) {
+    return;
+  }
+  const custom = ensureCustomConfig(chart);
+  custom.fields = fields;
+  if (custom.sort && !fields.includes(custom.sort.field)) {
+    delete custom.sort;
+  }
+  touchPreview(chart);
+}
+
+function onCustomSortFieldChange(field: string | null | undefined): void {
+  const chart = selectedChart.value;
+  if (!chart) {
+    return;
+  }
+  const custom = ensureCustomConfig(chart);
+  if (!field) {
+    delete custom.sort;
+  } else {
+    custom.sort = { field, order: custom.sort?.order ?? 'asc' };
+  }
+  touchPreview(chart);
+}
+
+function onCustomSortOrderChange(order: 'asc' | 'desc'): void {
+  const chart = selectedChart.value;
+  const sort = chart?.custom?.sort;
+  if (!chart || !sort) {
+    return;
+  }
+  chart.custom = { ...ensureCustomConfig(chart), sort: { field: sort.field, order } };
+  touchPreview(chart);
+}
+
+function onCustomLimitInput(raw: string): void {
+  const chart = selectedChart.value;
+  if (!chart) {
+    return;
+  }
+  const custom = ensureCustomConfig(chart);
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    const next: DashboardCustomConfig = { ...custom };
+    delete next.limit;
+    chart.custom = next;
+    touchPreview(chart);
+    return;
+  }
+  const num = Number(trimmed);
+  if (!Number.isInteger(num) || num < 1 || num > CUSTOM_SOURCE_LIMIT_MAX) {
+    return;
+  }
+  chart.custom = { ...custom, limit: num };
   touchPreview(chart);
 }
 
@@ -877,8 +1037,108 @@ async function handleSave(): Promise<void> {
                 </p>
               </template>
 
-              <!-- 自定义图表：原始 ECharts option -->
+              <!-- 自定义图表：可选单数据源 + 变量 JSON + 原始 ECharts option -->
               <template v-else-if="selectedChart.type === 'custom'">
+                <el-form-item label="数据源表单（可选，单个）">
+                  <el-select
+                    :model-value="selectedChart.formId && selectedChart.formId > 0 ? selectedChart.formId : null"
+                    class="panel-control"
+                    placeholder="不绑定数据源，直接渲染 option"
+                    filterable
+                    clearable
+                    data-testid="chart-config-custom-form"
+                    @update:model-value="(value: number | string | null | undefined) => onCustomFormChange(value)"
+                  >
+                    <el-option v-for="form in formOptions" :key="form.id" :label="form.name" :value="form.id" />
+                  </el-select>
+                </el-form-item>
+                <template v-if="selectedChart.formId">
+                  <el-form-item label="数据源字段（白名单，可多选）" required>
+                    <el-select
+                      :model-value="selectedChart.custom?.fields ?? []"
+                      class="panel-control"
+                      multiple
+                      collapse-tags
+                      collapse-tags-tooltip
+                      placeholder="勾选需要返回的字段"
+                      data-testid="chart-config-custom-fields"
+                      @update:model-value="(value: string[]) => onCustomFieldsChange(value)"
+                    >
+                      <el-option
+                        v-for="field in customFieldOptions()"
+                        :key="field.name"
+                        :label="`${field.label}（${field.name}）`"
+                        :value="field.name"
+                      />
+                    </el-select>
+                  </el-form-item>
+                  <div class="custom-source-row">
+                    <el-form-item label="排序字段（可选）">
+                      <el-select
+                        :model-value="selectedChart.custom?.sort?.field ?? ''"
+                        class="panel-control"
+                        clearable
+                        placeholder="不排序"
+                        data-testid="chart-config-custom-sort-field"
+                        @update:model-value="(value: string) => onCustomSortFieldChange(value || null)"
+                      >
+                        <el-option
+                          v-for="field in customSelectedFieldOptions()"
+                          :key="field.name"
+                          :label="`${field.label}（${field.name}）`"
+                          :value="field.name"
+                        />
+                      </el-select>
+                    </el-form-item>
+                    <el-form-item label="排序方向">
+                      <el-select
+                        :model-value="selectedChart.custom?.sort?.order ?? 'asc'"
+                        class="panel-control"
+                        :disabled="!selectedChart.custom?.sort"
+                        data-testid="chart-config-custom-sort-order"
+                        @update:model-value="(value: 'asc' | 'desc') => onCustomSortOrderChange(value)"
+                      >
+                        <el-option label="升序" value="asc" />
+                        <el-option label="降序" value="desc" />
+                      </el-select>
+                    </el-form-item>
+                  </div>
+                  <el-form-item label="条数上限（1-1000，留空默认 1000）">
+                    <el-input
+                      :model-value="selectedChart.custom?.limit === undefined ? '' : String(selectedChart.custom.limit)"
+                      type="number"
+                      :min="1"
+                      :max="CUSTOM_SOURCE_LIMIT_MAX"
+                      :placeholder="`默认 ${CUSTOM_SOURCE_LIMIT_DEFAULT}`"
+                      data-testid="chart-config-custom-limit"
+                      @update:model-value="(value: string) => onCustomLimitInput(value)"
+                    />
+                  </el-form-item>
+                  <DashboardFilterEditor
+                    :model-value="selectedChart.filters"
+                    :fields="customFieldOptions()"
+                    testid-prefix="custom-filter"
+                    @update:model-value="onChartFiltersChange"
+                    @change="markPreviewDirty"
+                  />
+                </template>
+                <el-form-item label="变量（JSON，可选）">
+                  <el-input
+                    type="textarea"
+                    :rows="5"
+                    :model-value="customVariablesDraftOf(selectedChart)"
+                    placeholder='如：{ "titles": "PLUCK($rows, \"title\")", "total": "SUM(PLUCK($rows, \"amount\"))" }'
+                    data-testid="chart-config-custom-variables"
+                    @update:model-value="(value: string) => onCustomVariablesInput(value)"
+                  />
+                  <p
+                    v-if="customVariableErrors[selectedChart.id]"
+                    class="panel-error"
+                    data-testid="chart-config-custom-variables-error"
+                  >
+                    {{ customVariableErrors[selectedChart.id] }}
+                  </p>
+                </el-form-item>
                 <el-form-item label="ECharts option（JSON）" required>
                   <el-input
                     type="textarea"
@@ -891,8 +1151,26 @@ async function handleSave(): Promise<void> {
                     {{ customErrors[selectedChart.id] }}
                   </p>
                 </el-form-item>
-                <p class="panel-hint">
+                <div class="panel-actions">
+                  <el-button
+                    size="small"
+                    type="primary"
+                    plain
+                    :loading="previews[selectedChart.id]?.loading ?? false"
+                    data-testid="chart-config-preview"
+                    @click="runPreview"
+                  >
+                    预览数据
+                  </el-button>
+                </div>
+                <p v-if="previews[selectedChart.id]?.error" class="panel-error" data-testid="chart-preview-error">
+                  {{ previews[selectedChart.id]?.error }}
+                </p>
+                <p v-else class="panel-hint">
                   自定义图表直接按 option 渲染（JSON 对象，≤20KB）；未指定 color 时自动使用当前主题图表调色板。
+                  绑定数据源或定义变量后由服务端求值：变量仅允许白名单函数
+                  PLUCK/DISTINCT/SUM/AVG/MIN/MAX/COUNT/SORT/LIMIT/GET，占位符 `${变量名}`
+                  整值替换为真实类型、子串做字符串插值；内置变量 $rows（原始行）与 $count（筛选匹配总数）。
                 </p>
               </template>
 
@@ -1461,6 +1739,16 @@ async function handleSave(): Promise<void> {
 }
 
 .gauge-range :deep(.el-form-item) {
+  flex: 1;
+  min-width: 0;
+}
+
+.custom-source-row {
+  display: flex;
+  gap: 8px;
+}
+
+.custom-source-row :deep(.el-form-item) {
   flex: 1;
   min-width: 0;
 }

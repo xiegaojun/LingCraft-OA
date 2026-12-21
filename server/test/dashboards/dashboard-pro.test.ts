@@ -731,8 +731,9 @@ describe('看板增强（#37）：新图表类型、数据卡片、自定义图�
         message: '自定义图表 option 不能超过 20000 个字符',
       },
       {
+        // #65：自定义图表支持绑定单数据源表单，但必须同时勾选数据源字段白名单
         payload: { type: 'custom', custom: { option: { series: [] } }, formId },
-        message: '「自定义图表」不支持数据源表单',
+        message: '请选择自定义图表的数据源字段',
       },
       {
         payload: { type: 'custom', custom: { option: { series: [] } }, dimension: 'status' },
@@ -748,7 +749,7 @@ describe('看板增强（#37）：新图表类型、数据卡片、自定义图�
           custom: { option: { series: [] } },
           filters: [{ field: 'title', operator: 'eq', value: 'a' }],
         },
-        message: '「自定义图表」不支持筛选条件',
+        message: '「自定义图表」配置筛选条件前请先选择数据源表单',
       },
       // Mermaid
       { payload: { type: 'mermaid' }, message: '请配置 Mermaid 图表' },

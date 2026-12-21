@@ -25,6 +25,24 @@ const canvasRef = ref<HTMLDivElement | null>(null);
 const renderError = ref('');
 const isEchart = computed(() => !['metric', 'card', 'mermaid'].includes(props.chart.type));
 
+/** 聚合类/数据卡片/指标卡的 `{ label, value }` 行（自定义图表 rows 为原始行，不参与聚合渲染） */
+const aggregateRows = computed<DashboardChartRow[]>(() => {
+  if (props.chart.type === 'custom') {
+    return [];
+  }
+  return (props.data?.rows as DashboardChartRow[] | undefined) ?? [];
+});
+
+/** 自定义图表绑定数据源或定义变量时，最终 option 需由服务端求值（预览/数据接口返回 data.option） */
+const needsCustomData = computed(() => {
+  if (props.chart.type !== 'custom') {
+    return false;
+  }
+  const custom = props.chart.custom;
+  const hasVariables = Boolean(custom?.variables && Object.keys(custom.variables).length > 0);
+  return hasVariables || Boolean(props.chart.formId);
+});
+
 const state = computed<'error' | 'loading' | 'idle' | 'empty' | 'ready'>(() => {
   if (props.error || renderError.value) {
     return 'error';
@@ -33,14 +51,20 @@ const state = computed<'error' | 'loading' | 'idle' | 'empty' | 'ready'>(() => {
     return 'loading';
   }
   const type = props.chart.type;
-  if (type === 'mermaid' || type === 'custom') {
+  if (type === 'mermaid') {
     return 'ready';
+  }
+  if (type === 'custom') {
+    if (!needsCustomData.value) {
+      return 'ready';
+    }
+    return props.data?.option ? 'ready' : 'idle';
   }
   if (!props.data) {
     return 'idle';
   }
   if (type === 'metric') {
-    const emptyMetric = props.data.rows.length === 0 && props.data.value === null;
+    const emptyMetric = aggregateRows.value.length === 0 && props.data.value === null;
     return emptyMetric ? 'empty' : 'ready';
   }
   if (type === 'card') {
@@ -49,7 +73,7 @@ const state = computed<'error' | 'loading' | 'idle' | 'empty' | 'ready'>(() => {
   if (type === 'gauge') {
     return props.data.value === null ? 'empty' : 'ready';
   }
-  return props.data.rows.length === 0 ? 'empty' : 'ready';
+  return aggregateRows.value.length === 0 ? 'empty' : 'ready';
 });
 
 const errorText = computed(() => props.error || renderError.value);
@@ -65,7 +89,7 @@ const seriesCount = computed(() => {
   if (type === 'mermaid' || type === 'custom') {
     return 0;
   }
-  return props.data?.rows.length ?? 0;
+  return aggregateRows.value.length;
 });
 
 // 图表配置变化（如修正自定义 option / Mermaid 源码）后清除上次渲染错误
@@ -131,7 +155,7 @@ function cardSparklinePoints(metric: DashboardCardMetricData): string {
 
 function buildOption(): ChartOption {
   const palette = readChartPalette();
-  const rows = props.data?.rows ?? [];
+  const rows = aggregateRows.value;
   const labels = rows.map((row) => row.label);
   const values = rows.map((row) => row.value ?? 0);
   const type = props.chart.type;
@@ -139,7 +163,9 @@ function buildOption(): ChartOption {
   const title = props.chart.title.trim();
 
   if (type === 'custom') {
-    return buildChartOption({ chartType: 'custom', data: { option: props.chart.custom?.option } }, palette);
+    // 绑定数据源/变量时使用服务端求值后的 option（占位符已替换为真实类型/插值），否则直接渲染原始 option
+    const option = props.data?.option ?? props.chart.custom?.option;
+    return buildChartOption({ chartType: 'custom', data: { option } }, palette);
   }
 
   if (type === 'pie') {
@@ -311,6 +337,8 @@ useEChartRenderer(canvasRef, {
     :data-chart-type="chart.type"
     :data-chart-state="state"
     :data-series-count="seriesCount"
+    :data-chart-count="chart.type === 'custom' && data?.count !== undefined ? data.count : undefined"
+    :data-option-resolved="chart.type === 'custom' && data?.option ? 'true' : undefined"
   >
     <div v-if="state === 'error'" class="dash-chart-message dash-chart-error" data-testid="dashboard-chart-error">
       {{ errorText }}
@@ -320,8 +348,8 @@ useEChartRenderer(canvasRef, {
       点击「预览」查看数据
     </div>
     <template v-else-if="chart.type === 'metric'">
-      <div v-if="data && data.rows.length > 0" class="dash-metric-rows" data-testid="dashboard-metric-rows">
-        <div v-for="(row, index) in data.rows" :key="index" class="dash-metric-row">
+      <div v-if="aggregateRows.length > 0" class="dash-metric-rows" data-testid="dashboard-metric-rows">
+        <div v-for="(row, index) in aggregateRows" :key="index" class="dash-metric-row">
           <span class="dash-metric-row-label">{{ row.label }}</span>
           <span class="dash-metric-row-value">{{ formatMetricValue(row.value) }}</span>
         </div>

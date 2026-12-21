@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
   adminSession,
+  apiGet,
   apiGetList,
   apiPost,
   cleanupTestData,
@@ -991,5 +992,196 @@ test.describe('看板设计器与看板运行时（Seam B 冒烟）', () => {
     await expect(dashWin.locator('[data-testid="mermaid-error"]')).toHaveCount(1, { timeout: 30_000 });
     await expect(dashWin.locator('[data-testid="mermaid-error"]')).toContainText('Mermaid 渲染失败');
     await expect(dashWin.locator('[data-testid="dashboard-chart-error"]')).toHaveCount(0);
+  });
+
+  test('看板自定义图表（#65）：单数据源 + 变量 JSON 配置预览、保存与运行时服务端求值渲染', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    // 夹具：自定义表单 + 3 条记录；筛选「待处理」+ 金额降序 + 上限 2 → 单丙(300)、单甲(100)，count=2，合计 400
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '自定义表单',
+      tableName: 'e2e_dashboard_custom',
+      fields: [
+        { name: 'title', label: '标题', type: 'input', required: true },
+        { name: 'amount', label: '金额', type: 'number' },
+        {
+          name: 'status',
+          label: '状态',
+          type: 'select',
+          options: [
+            { label: '待处理', value: 'todo' },
+            { label: '已完成', value: 'done' },
+          ],
+        },
+      ],
+    })) as { id: number };
+    await apiPost(request, token, `/api/forms/${form.id}/records`, { title: '单甲', amount: 100, status: 'todo' });
+    await apiPost(request, token, `/api/forms/${form.id}/records`, { title: '单乙', amount: 200, status: 'done' });
+    await apiPost(request, token, `/api/forms/${form.id}/records`, { title: '单丙', amount: 300, status: 'todo' });
+
+    const customVariables = {
+      titles: 'PLUCK($rows, "title")',
+      amounts: 'PLUCK($rows, "amount")',
+      total: 'SUM(PLUCK($rows, "amount"))',
+    };
+    const customOption = {
+      title: { text: '合计 ${total} 元（共 ${$count} 条）' },
+      tooltip: {},
+      xAxis: { type: 'category', data: '${titles}' },
+      yAxis: { type: 'value' },
+      series: [{ type: 'bar', name: '金额', data: '${amounts}' }],
+    };
+
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-dashboard-design').dblclick();
+    const designWin = windowFor(page, 'dashboard-design');
+    await expect(designWin).toBeVisible();
+    await designWin.getByTestId('window-maximize').click();
+    await expect(designWin.getByTestId('dashboard-manage-page')).toBeVisible();
+    await designWin.getByTestId('dashboard-create-btn').click();
+    const designer = designWin.getByTestId('dashboard-designer');
+    await expect(designer).toBeVisible();
+    await designer.getByTestId('dashboard-designer-name').fill('E2E 自定义数据源看板');
+
+    // 自定义图表：默认 option 立即可用；绑定数据源表单并勾选字段白名单（标题/金额/状态）
+    await designer.getByTestId('dashboard-add-custom').click();
+    const customCard = designer.locator('[data-testid="dashboard-chart-card"][data-chart-type="custom"]');
+    await expect(customCard).toHaveCount(1);
+    await fillControl(designer.getByTestId('chart-config-title'), '自定义变量图');
+    await expect(customCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await pickSelectOption(page, 'chart-config-custom-form', '自定义表单');
+    await expect(customCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'idle');
+    await designer.getByTestId('chart-config-custom-fields').click();
+    const fieldsDropdown = page.locator('.el-select-dropdown:visible');
+    await fieldsDropdown.locator('.el-select-dropdown__item', { hasText: '标题（title）' }).click();
+    await fieldsDropdown.locator('.el-select-dropdown__item', { hasText: '金额（amount）' }).click();
+    await fieldsDropdown.locator('.el-select-dropdown__item', { hasText: '状态（status）' }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
+
+    // 排序（金额降序）、条数上限 2、筛选（状态 等于 待处理）
+    await pickSelectOption(page, 'chart-config-custom-sort-field', '金额（amount）');
+    await pickSelectOption(page, 'chart-config-custom-sort-order', '降序');
+    await fillControl(designer.getByTestId('chart-config-custom-limit'), '2');
+    await designer.getByTestId('custom-filter-add').click();
+    const filterRow = designer.getByTestId('custom-filter-row').first();
+    await pickFrom(page, filterRow.getByTestId('custom-filter-field'), '状态（status）');
+    await pickFrom(page, filterRow.getByTestId('custom-filter-value'), '待处理');
+
+    // 变量 JSON 非法函数 → 预览被服务端拒绝并显示错误；修正后服务端求值渲染（整值数组替换 + 子串插值）
+    await fillControl(designer.getByTestId('chart-config-custom-variables'), JSON.stringify({ bad: 'FOO($rows)' }));
+    await fillControl(designer.getByTestId('chart-config-custom-option'), JSON.stringify(customOption));
+    await designer.getByTestId('chart-config-preview').click();
+    await expect(designer.getByTestId('chart-preview-error')).toContainText('不支持的变量函数「FOO」');
+    await expect(customCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'error');
+
+    await fillControl(designer.getByTestId('chart-config-custom-variables'), JSON.stringify(customVariables));
+    await designer.getByTestId('chart-config-preview').click();
+    await expect(designer.getByTestId('chart-preview-error')).toHaveCount(0);
+    await expect(customCard.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(customCard.locator('.dash-chart')).toHaveAttribute('data-option-resolved', 'true');
+    await expect(customCard.locator('.dash-chart')).toHaveAttribute('data-chart-count', '2');
+    await expect(customCard.locator('canvas')).toHaveCount(1);
+
+    // 保存 → 列表回显
+    await designer.getByTestId('dashboard-designer-save').click();
+    await expect(designWin.getByTestId('dashboard-designer')).toHaveCount(0);
+    const dashboardRow = designWin
+      .getByTestId('dashboard-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: 'E2E 自定义数据源看板' });
+    await expect(dashboardRow).toHaveCount(1);
+
+    // API 校验保存结果：原始 option/variables 未求值落库，数据源配置规范化
+    const savedList = await apiGetList<{
+      id: number;
+      name: string;
+      charts: Array<{
+        id: string;
+        type: string;
+        title: string;
+        formId: number | null;
+        filters: Array<{ field: string; operator: string; value: unknown }>;
+        custom?: {
+          option: Record<string, unknown>;
+          variables?: Record<string, unknown>;
+          fields?: string[];
+          sort?: { field: string; order: string };
+          limit?: number;
+        };
+      }>;
+    }>(request, token, '/api/dashboards');
+    const saved = savedList.find((item) => item.name === 'E2E 自定义数据源看板')!;
+    expect(saved.charts).toHaveLength(1);
+    expect(saved.charts[0]).toMatchObject({
+      type: 'custom',
+      title: '自定义变量图',
+      formId: form.id,
+      filters: [{ field: 'status', operator: 'eq', value: 'todo' }],
+    });
+    expect(saved.charts[0].custom).toEqual({
+      option: customOption,
+      variables: customVariables,
+      fields: ['title', 'amount', 'status'],
+      sort: { field: 'amount', order: 'desc' },
+      limit: 2,
+    });
+
+    // 数据接口返回原始行 + count + 服务端求值后的 option（整值替换数组/数字，子串插值）
+    const chartData = (await apiGet(request, token, `/api/dashboards/${saved.id}/data`)) as {
+      charts: Array<{
+        chartId: string;
+        type: string;
+        rows: Array<Record<string, unknown>>;
+        count?: number;
+        option?: Record<string, unknown>;
+      }>;
+    };
+    expect(chartData.charts[0]).toEqual({
+      chartId: saved.charts[0].id,
+      type: 'custom',
+      value: null,
+      rows: [
+        { title: '单丙', amount: 300, status: 'todo' },
+        { title: '单甲', amount: 100, status: 'todo' },
+      ],
+      count: 2,
+      option: {
+        title: { text: '合计 400 元（共 2 条）' },
+        tooltip: {},
+        xAxis: { type: 'category', data: ['单丙', '单甲'] },
+        yAxis: { type: 'value' },
+        series: [{ type: 'bar', name: '金额', data: [300, 100] }],
+      },
+    });
+
+    // 配置为看板菜单并在看板运行时渲染（使用数据接口返回的求值后 option）
+    await apiPost(request, token, '/api/menus', {
+      name: 'E2E 自定义看板菜单',
+      icon: '📊',
+      sort: 500,
+      contentType: 'dashboard',
+      target: saved.id,
+    });
+    await designWin.getByTestId('window-close').click();
+    await expect(page.getByTestId('window')).toHaveCount(0);
+    await page.goto('/desktop');
+    const dashboardIcon = page.locator('.desktop-icon').filter({ hasText: 'E2E 自定义看板菜单' });
+    await expect(dashboardIcon).toBeVisible();
+    await dashboardIcon.dblclick();
+    const dashWin = page.locator('[data-testid="window"]').filter({ hasText: 'E2E 自定义看板菜单' });
+    await expect(dashWin).toBeVisible();
+    await dashWin.getByTestId('window-maximize').click();
+    await expect(dashWin.getByTestId('dashboard-runtime')).toBeVisible();
+    const runtimeCustom = dashWin.locator('[data-testid="dashboard-chart-card"][data-chart-type="custom"]');
+    await expect(runtimeCustom).toHaveCount(1);
+    await expect(runtimeCustom.locator('.dash-chart')).toHaveAttribute('data-chart-state', 'ready');
+    await expect(runtimeCustom.locator('.dash-chart')).toHaveAttribute('data-option-resolved', 'true');
+    await expect(runtimeCustom.locator('.dash-chart')).toHaveAttribute('data-chart-count', '2');
+    await expect(runtimeCustom.locator('canvas')).toHaveCount(1);
+    await expect(dashWin.getByTestId('dashboard-chart-error')).toHaveCount(0);
   });
 });

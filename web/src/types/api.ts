@@ -1511,9 +1511,23 @@ export interface DashboardCardConfig {
   metrics: DashboardCardMetric[];
 }
 
-/** 自定义图表配置：原始 ECharts option（JSON 对象） */
+/** 自定义图表可选排序（字段须在数据源字段白名单内，方向 asc|desc） */
+export interface DashboardCustomSort {
+  field: string;
+  order: 'asc' | 'desc';
+}
+
+/**
+ * 自定义图表配置（#65）：option 为原始 ECharts option（可含 `${变量名}` 占位符）；
+ * variables 为变量区（白名单函数表达式，服务端求值不执行任意 JS）；
+ * 绑定数据源表单时 fields 为勾选的数据源字段白名单，可选 sort 排序与 limit 条数上限（1-1000，缺省 1000）。
+ */
 export interface DashboardCustomConfig {
   option: Record<string, unknown>;
+  variables?: Record<string, unknown>;
+  fields?: string[];
+  sort?: DashboardCustomSort;
+  limit?: number;
 }
 
 /** Mermaid 图表种类（9 种，与共享适配器一致） */
@@ -1605,15 +1619,21 @@ export interface DashboardCardMetricData {
   rows: DashboardChartRow[];
 }
 
+/** 自定义图表原始行：`{ 字段: 值 }`（仅含数据源字段白名单列） */
+export type DashboardRawRow = Record<string, unknown>;
+
 /**
  * 单个图表的聚合结果：无维度（指标卡/仪表盘）时 value 为单值、rows 为空；有维度时 value 为 null、rows 为分组行；
- * 数据卡片额外带 card.metrics；静态图表（custom/mermaid）返回空结果。
+ * 数据卡片额外带 card.metrics；静态图表（mermaid 及未绑定数据源/变量的 custom）返回空结果；
+ * 自定义图表绑定数据源或定义变量时：rows 为原始行数组、count 为筛选匹配总数、option 为服务端求值后的 ECharts option。
  */
 export interface DashboardChartData {
   chartId: string;
   type: DashboardChartType;
   value: number | null;
-  rows: DashboardChartRow[];
+  rows: DashboardChartRow[] | DashboardRawRow[];
+  count?: number;
+  option?: Record<string, unknown>;
   card?: { metrics: DashboardCardMetricData[] };
 }
 
