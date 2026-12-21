@@ -117,11 +117,11 @@ export class FilesController {
     return success(await this.fileService.moveFolder(id, body));
   }
 
-  /** 删除用户文件夹（需删除按钮权限；递归删除子文件夹并软删其中文件；归档文件夹只读） */
+  /** 删除用户文件夹（需删除按钮权限；递归删除子文件夹并软删其中文件，逐个记为当前账号删除；归档文件夹只读） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/folders/:id' })
   async deleteFolder(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.assertButton(ctx, 'delete');
-    await this.fileService.deleteFolder(id);
+    await this.fileService.deleteFolder(id, Number(ctx.currentUser!.id));
     return success(null);
   }
 
@@ -174,11 +174,11 @@ export class FilesController {
     return success(await this.fileService.moveFile(id, body));
   }
 
-  /** 软删文件（直链与列表随即失效；需删除按钮权限） */
+  /** 软删文件（直链与列表随即失效；记录删除人与删除时间，可在回收站恢复或彻底删除；需删除按钮权限） */
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async deleteFile(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.assertButton(ctx, 'delete');
-    await this.fileService.deleteFile(id);
+    await this.fileService.deleteFile(id, Number(ctx.currentUser!.id));
     return success(null);
   }
 

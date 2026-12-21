@@ -241,6 +241,8 @@ export const SYSTEM_COLUMNS = [
   'updated_by',
   'updated_at',
   'is_deleted',
+  'deleted_by',
+  'deleted_at',
   'flow_status',
   'flow_instance_id',
 ] as const;
@@ -3318,6 +3320,8 @@ export function buildCreateTableSql(tableName: string, fields: FormField[]): str
     '`updated_by` BIGINT NULL',
     '`updated_at` DATETIME NOT NULL',
     '`is_deleted` TINYINT(1) NOT NULL DEFAULT 0',
+    '`deleted_by` BIGINT NULL',
+    '`deleted_at` DATETIME NULL',
     "`flow_status` VARCHAR(32) NOT NULL DEFAULT 'none'",
     '`flow_instance_id` BIGINT NULL',
     ...columns,
