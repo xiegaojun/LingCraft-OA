@@ -457,6 +457,21 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(panel2.getByTestId('explorer-file-path')).toContainText('项目夹 / 子夹');
     await panel2.getByTestId('explorer-search-exit-btn').click();
     await expect(panel2.getByTestId('explorer-search-banner')).toHaveCount(0);
+    // 资源管理器全局搜索同样分页（默认 10/页），切页后仍展示所在文件夹路径
+    await panel2.getByTestId('explorer-search-input').fill('批量');
+    await panel2.getByTestId('explorer-search-btn').click();
+    await expect(panel2.getByTestId('explorer-search-banner')).toContainText('批量');
+    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(10);
+    await expect(panel2.getByTestId('explorer-total')).toContainText('共 11 个文件');
+    await panel2
+      .getByTestId('explorer-pagination')
+      .locator('.el-pager li')
+      .filter({ hasText: /^2$/ })
+      .click();
+    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(1);
+    await expect(panel2.getByTestId('explorer-file-path')).toContainText('报销夹');
+    await panel2.getByTestId('explorer-search-exit-btn').click();
+    await expect(panel2.getByTestId('explorer-search-banner')).toHaveCount(0);
     await tab1.click();
     await expect(panel1.getByTestId('file-global-search-banner')).toHaveCount(0);
     await expect(panel1.getByTestId('file-breadcrumb')).toContainText('报销夹');
@@ -716,6 +731,24 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(toastOf(page, '文件夹已重命名')).toBeVisible();
     await expect(explorerFolder(panel, '子夹改')).toBeVisible();
     await expect(explorerFolder(panel, '子夹')).toHaveCount(0);
+
+    // 右键子文件夹移动到根目录，再从根目录移回 操作夹（移动目标不含自身；网格与面包屑同步刷新）
+    await explorerFolder(panel, '子夹改').click({ button: 'right' });
+    await page.getByTestId('explorer-ctx-move').click();
+    await pickSelectOption(page, 'file-folder-move-select', '根目录');
+    await page.getByTestId('file-folder-move-submit').click();
+    await expect(toastOf(page, '文件夹已移动')).toBeVisible();
+    await expect(explorerFolder(panel, '子夹改')).toHaveCount(0);
+    await panel.getByTestId('explorer-root-node').click();
+    await expect(explorerFolder(panel, '子夹改')).toBeVisible();
+    await explorerFolder(panel, '子夹改').click({ button: 'right' });
+    await page.getByTestId('explorer-ctx-move').click();
+    await pickSelectOption(page, 'file-folder-move-select', '操作夹');
+    await page.getByTestId('file-folder-move-submit').click();
+    await expect(toastOf(page, '文件夹已移动')).toBeVisible();
+    await expect(explorerFolder(panel, '子夹改')).toHaveCount(0);
+    await folderNode(panel, '操作夹').click();
+    await expect(explorerFolder(panel, '子夹改')).toBeVisible();
 
     // 右键文件移动到 子夹改
     await explorerFile(panel, '文档.txt').click({ button: 'right' });
