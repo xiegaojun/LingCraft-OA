@@ -522,6 +522,27 @@ html:not(.dark) .desktop-icon-glyph.tile-5 {
   transform: translateX(-50%) scale(1);
 }
 
+/* 桌面分组图标：容器类图标，右上角显示组内应用数量；拖拽应用悬停时高亮可放置 */
+.desktop-group-icon.is-drop-target {
+  border-color: var(--desktop-signal);
+  background: var(--lc-signal-soft);
+}
+
+.desktop-group-count {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--desktop-border-strong);
+  color: var(--desktop-text);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
 /* 小图标显示方式 */
 .desktop-icons.view-small {
   grid-template-columns: repeat(auto-fill, 76px);
