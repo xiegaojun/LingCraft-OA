@@ -107,6 +107,32 @@ test.describe('双主题（深色玄岩 / 浅色）（Seam B）', () => {
     );
     expect(backdropFilters).toBe(0);
 
+    // 浅色桌面：图标文字为深色可读文字（暖纸浅底 + 深字）
+    const desktopLabelColor = await page
+      .getByTestId('desktop-icon-app-manage')
+      .locator('.desktop-icon-label')
+      .evaluate((el) => getComputedStyle(el).color);
+    expect(luminance(desktopLabelColor)).toBeLessThan(120);
+
+    // 用户管理窗口浅色表格：表头浅色表面 + 深色文字
+    const userHeaderCell = userWin.locator('.el-table th.el-table__cell').first();
+    await expect(userHeaderCell).toBeVisible();
+    expect(luminance(await userHeaderCell.evaluate((el) => getComputedStyle(el).backgroundColor))).toBeGreaterThan(180);
+    expect(luminance(await userHeaderCell.evaluate((el) => getComputedStyle(el).color))).toBeLessThan(120);
+
+    // 角色管理窗口浅色下正常渲染与可读（表头浅色表面 + 深色文字；主按钮为琥珀）
+    const roleWin = await openWindowByIcon(page, 'role-manage');
+    await expect(roleWin.getByTestId('role-manage-page')).toBeVisible();
+    const roleHeaderCell = roleWin.locator('.el-table th.el-table__cell').first();
+    await expect(roleHeaderCell).toBeVisible();
+    expect(luminance(await roleHeaderCell.evaluate((el) => getComputedStyle(el).backgroundColor))).toBeGreaterThan(180);
+    expect(luminance(await roleHeaderCell.evaluate((el) => getComputedStyle(el).color))).toBeLessThan(120);
+    expect(await roleWin.getByTestId('role-create-btn').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+      'rgb(245, 165, 36)',
+    );
+    await roleWin.getByTestId('window-close').click();
+    await expect(roleWin).toHaveCount(0);
+
     // LogicFlow 画布容器与节点样式随主题同步（浅色画布 + 浅色节点填充）
     const flowWin = await openWindowByIcon(page, 'flow-design');
     await flowWin.getByTestId('flow-create-btn').click();
