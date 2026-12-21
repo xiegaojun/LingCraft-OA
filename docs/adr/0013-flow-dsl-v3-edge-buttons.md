@@ -11,3 +11,11 @@
 
 - ADR-0004 的自研引擎 + 自有 JSON DSL + LogicFlow 画布方向不变，本 ADR 取代其 DSL 与节点/连线语义部分；引擎需按目标节点语义统一处理按钮流转。
 - 审批按钮成为流程按钮的唯一来源，不再存在独立的流程按钮配置，也不受角色按钮权限控制（工作台无按钮权限）。
+
+
+## 实施备注（v3 落地）
+
+- **#63 服务端 DSL v3**：`version: 3`；节点仅 `start`/`approval`/`end`；审批节点每条出线 `edges[].button = { name, icon? }`（名称必填且节点内唯一），可选 `edges[].cc = { type:'user', userIds } | { type:'role', roleIds }`；流转按目标节点语义（`end` 通过、更早 `approval` 重新审批、`start` 退回发起人置已驳回可重新提交）；允许成环、禁止自环、每条路径可达结束节点；旧定义拒存并返回 `legacy/legacyMessage`；在途实例按发起时快照走完。流程详情 v3 的 `actionButtons` 为节点出线快照 `{ edgeId, targetNodeId, targetNodeName, targetNodeType, name, label, icon, visible, buttonId: null, code: null }`，`rejectButtons/rejectTargets` 为 `[]`，`approve`/`reject` 同义按 `edgeId` 流转；`/api/flows/options` 不再返回 `buttons`。
+- **#64 前端**：`FlowDesigner` 按 LogicFlow 仅提供 开始/审批/结束 三类节点与单向箭头连线（拦截自环/重复连线），画布线上显示按钮名称，选线编辑按钮名称/图标/抄送；流程详情抽屉按当前节点出线快照渲染审批按钮并按 `edgeId` 流转；旧定义列表显示「需重新设计」、打开时提示重设计不载入。
+- **旧数据兼容**：v2 定义不自动转换；在途旧实例详情仍按旧按钮目录解析按钮名称/图标，相关旧自定义按钮定义由 #66 启动清理保守保留（仍被流程定义/实例快照/流程按钮配置引用时不删除）。
+- **验证**：Seam A `test/flows` 全部通过、Seam B `flow`/`flow-buttons`/`workbench` 等适配通过；详见 `docs/agents/implementation-status.md`。

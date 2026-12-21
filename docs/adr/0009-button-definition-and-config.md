@@ -17,3 +17,5 @@
 角色按钮授权点为「菜单下的按钮配置」（`sys_role_button.config_id` 指向 `sys_menu_button`）；标准按钮有效权限码为 `menu:<menuId>:<动作键>`（如 `add`/`edit`/`delete`/`view`/`import`/`export`/`importTemplate`/`save`/`saveDraft`/`submit` 等），自定义按钮为按钮定义上的 `<模块>:<动作>`；v1 遗留 `menu:<menuId>:<action>` 保持兼容。运行时按 `/api/auth/me` 的 `buttonCodes` 控制显示并校验；流程按钮配置（`ownerType = flow`）面向任务处理人，不参与角色按钮授权。
 
 **v3 备注（2026-12-20）**：本 ADR 被 ADR-0011 取代——移除按钮管理应用与全局按钮目录，内置应用改为固定按钮权限，自定义按钮内联到设计器并随宿主保存；`menu:<menuId>:<动作键>` 权限码格式继续沿用。
+
+**实施备注（v3 落地，票 #47/#48/#61/#62/#66）**：旧按钮管理（`button-manage` 菜单、`/api/buttons` 列表/写接口/候选项、角色授权 `grant-options.buttons`）已移除；`/api/buttons/catalog` 仅作按钮定义只读目录（标准按钮定义 + 兼容旧 v1 默认按钮/未清理旧自定义按钮，排除内置应用专属定义与内联自定义按钮内部定义行 `custom:view|form:...`）；内联自定义按钮授权行仍复用 `sys_button` 内部定义行 + `sys_menu_button` 配置（`ownerType=view|form`），有效权限码 `menu:<menuId>:custom:<按钮键>`；已迁移的旧自定义按钮定义由启动清理幂等删除（仍被配置/授权/视图表单 JSON/流程 v2 定义与实例快照引用的保守保留）。

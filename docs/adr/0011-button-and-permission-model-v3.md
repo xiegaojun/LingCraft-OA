@@ -14,3 +14,11 @@
 - 视图标准按钮固定为 新增、编辑、删除、查看、导入、导入模板、导出、批量删除（默认带入前 4 个）；批量删除与删除共用权限码，角色树不单列。
 - 自定义按钮权限码为 `menu:<menuId>:custom:<按钮键>`；用户脚本仍在浏览器执行、保存仅做语法校验（沿用 ADR-0010 的执行口径）。
 - 取代 ADR-0009；ADR-0010 的配置入口与事件形态部分由本 ADR 修订。
+
+
+## 实施备注（v3 落地）
+
+- **#47/#48 固定按钮与按钮管理移除**：内置应用固定按钮目录在 `server/app/module/perm/lib/fixed_buttons.ts`（`BUILTIN_APP_BUTTONS`，含 #55 加入的回收站 `restore`/`purge`）；启动 `syncBuiltinAppButtonConfigs` 幂等同步为 `sys_menu_button(ownerType=menu)` 固定配置（不可增删改，清理多余配置），首次同步为已有该菜单权限的角色自动授予全部固定按钮（升级不缩小权限）；`button-manage` 菜单与旧按钮管理写接口/候选项移除，启动清理旧库残留菜单及其按钮/配置/授权。
+- **#61/#62 内联自定义按钮**：视图/表单一并内联定义（`view_def.buttons` / `form_def.buttons` 与 rule `lcButton`，`key` 宿主内唯一，事件仅 `click`：`function onClick($inject)`，`$inject={api,ctx}`）；为复用既有授权管线，在 `sys_button` 写入内部定义行 `custom:view:<viewId>:<key>` / `custom:form:<formId>:<key>`（不进按钮定义目录），并在 `sys_menu_button` 维护 `ownerType=view|form` 配置行供角色树聚合；有效权限码 `menu:<menuId>:custom:<按钮键>`。旧按钮目录自定义按钮引用、视图/菜单/表单旧配置行启动幂等迁移为内联按钮（旧 script 包装为 click 事件），旧授权迁移并清理旧配置行。
+- **#66 旧按钮目录清理**：移除 `GET /api/buttons` 列表、`ButtonService.listButtons/listAllButtons` 与 `grant-options.buttons` v1 字段；`GET /api/buttons/catalog` 仅作按钮定义只读目录（标准按钮定义 + 旧 v1 默认按钮 + 尚未清理的旧自定义按钮，排除 `app:*` 与 `custom:view|form:*`，仅需登录）；前端 `fetchButtonDefinitions` 用于解析标准按钮与兼容旧配置。启动 `cleanupLegacyCustomButtons` 幂等删除无引用的旧自定义按钮定义（`type=custom` 且非内联/非内置），仍被 `sys_menu_button`、`sys_role_button`、视图/表单定义 JSON、流程 v2 `flow_def`/`flow_instance` 快照引用的保守保留（避免破坏历史数据/授权与在途旧流程详情）。
+- **验证**：Seam A（含 fixed-buttons/fixed-button-enforcement/button-permission/role-button-migration、视图与表单自定义按钮迁移/清理用例）与 Seam B（menu-button、roles、role-permission-tree、flow-buttons 等）通过；详见 `docs/agents/implementation-status.md`。
