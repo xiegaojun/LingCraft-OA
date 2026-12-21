@@ -29,6 +29,8 @@ interface FormItemBody {
   tableName: string;
   fields: FieldItem[];
   layout: LayoutNode[];
+  /** 指向该表单的表单菜单 id（仅详情接口返回） */
+  formMenuIds?: number[];
   createdAt: string;
   updatedAt: string;
 }
@@ -304,10 +306,12 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
         },
       ]);
 
-      // 列表与详情
+      // 列表与详情（详情附带指向该表单的表单菜单 id：无表单菜单时为空数组，列表不含该字段）
+      const { formMenuIds, ...createdWithoutMenuIds } = created;
+      expect(formMenuIds).toEqual([]);
       const list = await listForms();
       expect(list).toHaveLength(1);
-      expect(list[0]).toEqual(created);
+      expect(list[0]).toEqual(createdWithoutMenuIds);
       const detail = await withAuth(app.httpRequest().get(`/api/forms/${created.id}`));
       expect(detail.status).toBe(200);
       expect(detail.body.data).toEqual(created);

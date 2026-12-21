@@ -4,6 +4,7 @@ import {
   apiGet,
   apiGetList,
   apiPost,
+  buttonDefinitionByCode,
   cleanupTestData,
   clickDesignerToolbar,
   clickPaletteExact,
@@ -532,5 +533,132 @@ test.describe('表单脚本执行器：按钮业务组件、组件事件与动�
     const limitedMe = (await apiGet(request, limitedToken, '/api/auth/me')) as { buttonCodes: string[] };
     expect(limitedMe.buttonCodes).toContain(`menu:${menu.id}:custom:custom1`);
     expect(limitedMe.buttonCodes).not.toContain(`menu:${menu.id}:custom:${inlineButtonKey}`);
+  });
+
+  test('视图入口打开表单：表单内联自定义按钮按表单菜单权限上下文显隐并可执行（Seam B）', async ({ page, request }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '视图入口内联按钮单',
+      tableName: 'e2e_view_entry_inline_btn',
+      rule: [
+        { type: 'input', _fc_drag_tag: 'input', field: 'title', title: '标题' },
+        {
+          type: 'lcButton',
+          _fc_drag_tag: 'lcButton',
+          props: { key: 'print', label: '内联打印', buttonStyle: 'primary', position: 'formInline' },
+          on: { click: "$FNX:$inject.api.message('视图入口内联打印');" },
+        },
+      ],
+      buttons: [
+        {
+          action: null,
+          buttonId: 0,
+          key: 'footerPrint',
+          label: '底部打印',
+          icon: '',
+          position: 'formFooter',
+          buttonStyle: 'default',
+          visible: true,
+          sort: 10,
+          events: { click: "function onClick($inject) {\n  $inject.api.message('视图入口底部打印');\n}" },
+        },
+      ],
+    })) as { id: number };
+    const view = (await apiPost(request, token, '/api/views', {
+      name: '视图入口台账',
+      formId: form.id,
+    })) as { id: number };
+    const viewMenu = (await apiPost(request, token, '/api/menus', {
+      name: '视图入口台账菜单',
+      icon: '📋',
+      sort: 35,
+      contentType: 'view',
+      target: String(view.id),
+    })) as { id: number };
+    const formMenu = (await apiPost(request, token, '/api/menus', {
+      name: '视图入口表单菜单',
+      icon: '🧾',
+      sort: 36,
+      contentType: 'form',
+      target: String(form.id),
+    })) as { id: number };
+
+    // 表单详情返回指向该表单的表单菜单上下文（表单内联自定义按钮授权码 menu:<formMenuId>:custom:<key> 的解析目标）
+    const formDetail = (await apiGet(request, token, `/api/forms/${form.id}`)) as { formMenuIds?: number[] };
+    expect(formDetail.formMenuIds).toEqual([formMenu.id]);
+
+    // 角色权限树：表单菜单下出现两个内联自定义按钮节点；视图菜单下出现默认新增按钮
+    const grantRes = (await apiGet(request, token, '/api/roles/grant-options')) as {
+      tree: Array<{ id: number; children: Array<{ code: string; configId: number; buttonCode: string }> }>;
+    };
+    const formNode = grantRes.tree.find((node) => node.id === formMenu.id)!;
+    const printConfig = formNode.children.find((child) => child.code === `menu:${formMenu.id}:custom:print`)!;
+    const footerConfig = formNode.children.find((child) => child.code === `menu:${formMenu.id}:custom:footerPrint`)!;
+    expect(printConfig).toBeTruthy();
+    expect(footerConfig).toBeTruthy();
+    // 视图菜单默认新增按钮（v1 兼容 `menu:<viewMenuId>:add` 定义）授予视图入口写权限
+    const addButton = await buttonDefinitionByCode<{ id: number; code: string }>(
+      request,
+      token,
+      `menu:${viewMenu.id}:add`,
+    );
+
+    // 授权用户：视图菜单 + 新增按钮 + 表单内联自定义按钮（不授予表单菜单权限，证明视图入口按表单菜单上下文校验）
+    const granted = await createUserWithPermissions(request, token, {
+      username: 'e2e-view-entry-btn-user',
+      name: '视图入口按钮用户',
+      password: 'view-entry-pass-1',
+      roleName: '视图入口按钮角色',
+      menuIds: [viewMenu.id],
+      buttonIds: [addButton.id],
+      buttonConfigIds: [printConfig.configId, footerConfig.configId],
+    });
+    // 普通用户：仅视图菜单 + 新增按钮（未授予表单内联自定义按钮权限）
+    const plain = await createUserWithPermissions(request, token, {
+      username: 'e2e-view-entry-plain-user',
+      name: '视图入口普通用户',
+      password: 'view-entry-pass-2',
+      roleName: '视图入口普通角色',
+      menuIds: [viewMenu.id],
+      buttonIds: [addButton.id],
+    });
+
+    // 授权用户从视图菜单进入 → 新增子标签打开表单：lcButton 与表单级底部自定义按钮均可见并可执行
+    await loginAs(page, granted.username, granted.password);
+    const viewIcon = page.locator(`.desktop-icon[data-menu-id="${viewMenu.id}"]`);
+    await expect(viewIcon).toBeVisible();
+    await viewIcon.dblclick();
+    const viewWin = page.locator(`[data-testid="window"][data-menu-id="${viewMenu.id}"]`);
+    await expect(viewWin.getByTestId('view-runtime-view')).toBeVisible();
+    await viewWin.getByTestId('window-maximize').click();
+    await viewWin.getByTestId('view-add-btn').click();
+    await expect(viewWin.getByTestId('form-runtime-view')).toBeVisible();
+    await expect(viewWin.getByTestId('runtime-form-name')).toHaveText('视图入口内联按钮单');
+    const inlineButton = viewWin.getByTestId('runtime-button-custom-print');
+    const footerButton = viewWin.getByTestId('runtime-action-button-custom-footerPrint');
+    await expect(inlineButton).toBeVisible();
+    await expect(inlineButton).toContainText('内联打印');
+    await expect(footerButton).toBeVisible();
+    await expect(footerButton).toContainText('底部打印');
+    await inlineButton.click();
+    await expect(toastOf(page, '视图入口内联打印')).toBeVisible();
+    await footerButton.click();
+    await expect(toastOf(page, '视图入口底部打印')).toBeVisible();
+
+    // 普通用户（未授权表单自定义按钮）从视图入口打开表单：表单自定义按钮均不显示
+    await page.getByTestId('logout').click();
+    await loginAs(page, plain.username, plain.password);
+    await expect(viewIcon).toBeVisible();
+    await viewIcon.dblclick();
+    const plainWin = page.locator(`[data-testid="window"][data-menu-id="${viewMenu.id}"]`);
+    await expect(plainWin.getByTestId('view-runtime-view')).toBeVisible();
+    await plainWin.getByTestId('window-maximize').click();
+    await plainWin.getByTestId('view-add-btn').click();
+    await expect(plainWin.getByTestId('form-runtime-view')).toBeVisible();
+    await expect(plainWin.getByTestId('runtime-form-name')).toHaveText('视图入口内联按钮单');
+    await expect(plainWin.getByTestId('runtime-button-custom-print')).toHaveCount(0);
+    await expect(plainWin.getByTestId('runtime-action-button-custom-footerPrint')).toHaveCount(0);
   });
 });

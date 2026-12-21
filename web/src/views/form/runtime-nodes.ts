@@ -581,6 +581,7 @@ export const RuntimeButtonNode = defineComponent({
         ctx.buttons.value,
         ctx.buttonMenuId.value,
         ctx.hasButton,
+        ctx.customButtonMenuIds.value,
       ),
     );
     async function handleClick(event: MouseEvent): Promise<void> {

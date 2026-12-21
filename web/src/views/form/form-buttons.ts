@@ -79,7 +79,8 @@ export interface RuntimeButtonDisplay {
 
 /**
  * 解析按钮节点的运行时展示，无权限/定义隐藏/不存在时返回 null（不渲染）：
- * - 内联自定义按钮（key）：权限码 `menu:<menuId>:custom:<key>`；
+ * - 内联自定义按钮（key）：权限码 `menu:<menuId>:custom:<key>`，`customMenuIds` 提供时按其中的表单菜单上下文校验
+ *   （表单内联自定义按钮配置 ownerType=form 只解析到指向该表单的表单菜单；视图入口打开表单时窗口菜单是视图菜单）；
  * - 内联标准动作按钮（action）：权限码 `menu:<menuId>:<动作键>`；
  * - 旧目录按钮引用（buttonId）：按按钮定义类型计算有效权限码（兼容 v2）。
  * `buttons` 为全局按钮目录按 id 索引的映射。
@@ -89,18 +90,21 @@ export function resolveButtonDisplay(
   buttons: Record<number, ButtonItem>,
   menuId: number,
   hasButton: (code: string) => boolean,
+  customMenuIds?: readonly number[],
 ): RuntimeButtonDisplay | null {
   if (node.key) {
-    const code = customButtonCode(menuId, node.key);
-    if (!hasButton(code)) {
+    const key = node.key;
+    const candidates = customMenuIds ?? [menuId];
+    const code = candidates.map((candidate) => customButtonCode(candidate, key)).find((item) => hasButton(item));
+    if (!code) {
       return null;
     }
     return {
       button: null,
       code,
-      testId: `custom-${node.key}`,
+      testId: `custom-${key}`,
       action: null,
-      key: node.key,
+      key,
       custom: true,
       script: null,
       label: node.label || '自定义按钮',

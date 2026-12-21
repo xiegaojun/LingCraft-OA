@@ -13,6 +13,7 @@ import { parseButtonEvents, wrapLegacyScriptAsClickEvent } from '../../../lib/sc
 import { isPlainObject, requireObject } from '../../../lib/validation.ts';
 import { normalizeValueByOperator, operatorsForFieldType } from '../../../lib/condition_value.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
+import { SysMenu } from '../../menu/model/SysMenu.ts';
 import {
   CARRY_TARGET_TYPES,
   DEFAULT_TABLE_PREFIX,
@@ -75,6 +76,12 @@ export interface FormItem {
   buttons: FormButtonConfig[];
   /** 表单级配置（标签位置/宽度、尺寸、必填星号、提交/重置按钮、表单事件） */
   settings: FormSettings;
+  /**
+   * 指向该表单的表单菜单 id（按 id 升序；仅详情接口返回）：
+   * 表单内联自定义按钮配置（ownerType=form）的有效权限码 `menu:<menuId>:custom:<按钮键>` 按这些菜单解析，
+   * 运行时据此判断按钮显隐（视图入口打开表单时窗口菜单是视图菜单，不能直接当按钮权限上下文）。
+   */
+  formMenuIds?: number[];
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -116,10 +123,26 @@ export class FormService {
     return forms.map((form) => ({ id: form.id, name: form.name }));
   }
 
-  /** 表单定义详情（已软删视为不存在） */
+  /** 表单定义详情（已软删视为不存在）；附带指向该表单的表单菜单 id（表单内联按钮授权上下文） */
   async getForm(rawId: unknown): Promise<FormItem> {
     const form = await this.getActiveForm(rawId);
-    return this.toFormItem(form, await this.loadDefaultButtons());
+    const item = this.toFormItem(form, await this.loadDefaultButtons());
+    return { ...item, formMenuIds: await this.loadFormMenuIds(Number(form.id)) };
+  }
+
+  /** 指向该表单的表单菜单 id（contentType=form 且 target 为该表单 id，按 id 升序） */
+  private async loadFormMenuIds(formId: number): Promise<number[]> {
+    const menus = await SysMenu.find();
+    return menus
+      .filter(
+        (menu) =>
+          menu.contentType === 'form' &&
+          menu.target !== null &&
+          menu.target !== undefined &&
+          Number(menu.target) === formId,
+      )
+      .map((menu) => Number(menu.id))
+      .sort((a, b) => a - b);
   }
 
   /**
