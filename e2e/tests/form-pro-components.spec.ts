@@ -11,6 +11,7 @@ import {
   loginAsAdmin,
   openDesignerForNewForm,
   openRuntimeMenu,
+  pickPageSize,
   windowFor,
 } from '../helpers';
 
@@ -386,11 +387,10 @@ test.describe('Pro 复刻（二A）：高级表单、数据表格与弹层组件
           label: '客户',
           type: 'dataSelect',
           multiple: true,
-          options: [
-            { label: '甲公司', value: 'c1' },
-            { label: '乙公司', value: 'c2' },
-            { label: '丙公司', value: 'c3' },
-          ],
+          options: Array.from({ length: 12 }, (_, index) => ({
+            label: index === 0 ? '甲公司' : index === 1 ? '乙公司' : index === 2 ? '丙公司' : `公司${index + 1}`,
+            value: `c${index + 1}`,
+          })),
         },
         {
           name: 'owner',
@@ -484,9 +484,17 @@ test.describe('Pro 复刻（二A）：高级表单、数据表格与弹层组件
     await expect(runtimeWin.getByTestId('runtime-vxetable-vx-table')).toContainText('编号');
     await runtimeWin.getByTestId('runtime-vxetable-vx-table').locator('.vxe-body--row').first().click();
 
-    // 弹窗选择：多选（搜索过滤）与单选（el-dialog append-to-body，弹窗内容从 page 查询）
+    // 弹窗选择：多选（默认每页 10 条、切换每页条数与搜索过滤）与单选（el-dialog append-to-body，弹窗内容从 page 查询）
     await runtimeWin.getByTestId('runtime-field-customer-trigger').click();
     await expect(page.getByTestId('runtime-field-customer-search')).toBeVisible();
+    const customerOptions = page.locator('[data-testid^="runtime-field-customer-option-"]');
+    const customerPagination = page.getByTestId('runtime-field-customer-pagination');
+    await expect(customerPagination).toContainText('共 12 条');
+    await expect(customerOptions).toHaveCount(10);
+    await pickPageSize(page, customerPagination, 20);
+    await expect(customerOptions).toHaveCount(12);
+    await pickPageSize(page, customerPagination, 10);
+    await expect(customerOptions).toHaveCount(10);
     await page.getByTestId('runtime-field-customer-search').fill('乙');
     await expect(page.getByTestId('runtime-field-customer-option-c2')).toBeVisible();
     await expect(page.getByTestId('runtime-field-customer-option-c1')).toHaveCount(0);

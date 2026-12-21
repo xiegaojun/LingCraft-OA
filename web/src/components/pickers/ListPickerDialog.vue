@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import ListPagination from '@/components/ListPagination.vue';
+import { DEFAULT_LIST_PAGE_SIZE } from '@/composables/usePagedList';
 
 /**
- * 通用弹窗列表选择器：单选/多选 + 关键字过滤（用户选择器 / 角色选择器复用）。
+ * 通用弹窗列表选择器：单选/多选 + 关键字过滤 + 分页（默认每页 10 条；用户选择器 / 角色选择器复用）。
  * 事件：confirm(ids) 返回选中的 id 数组（单选时最多一个）；取消不触发 confirm。
  */
 interface PickerListOption {
@@ -37,6 +39,8 @@ const emit = defineEmits<{
 
 const keyword = ref('');
 const selected = ref<number[]>([]);
+const page = ref(1);
+const pageSize = ref<number>(DEFAULT_LIST_PAGE_SIZE);
 
 watch(
   () => props.modelValue,
@@ -44,9 +48,15 @@ watch(
     if (visible) {
       keyword.value = '';
       selected.value = [...props.selectedIds];
+      page.value = 1;
+      pageSize.value = DEFAULT_LIST_PAGE_SIZE;
     }
   },
 );
+
+watch(keyword, () => {
+  page.value = 1;
+});
 
 const filtered = computed(() => {
   const text = keyword.value.trim().toLowerCase();
@@ -57,6 +67,20 @@ const filtered = computed(() => {
     (option) => option.name.toLowerCase().includes(text) || (option.sub ?? '').toLowerCase().includes(text),
   );
 });
+
+const pagedOptions = computed(() => {
+  const start = (page.value - 1) * pageSize.value;
+  return filtered.value.slice(start, start + pageSize.value);
+});
+
+function handlePageChange(nextPage: number): void {
+  page.value = nextPage;
+}
+
+function handlePageSizeChange(nextSize: number): void {
+  pageSize.value = nextSize;
+  page.value = 1;
+}
 
 function isSelected(id: number): boolean {
   return selected.value.includes(id);
@@ -102,7 +126,7 @@ function confirm(): void {
       />
       <div class="picker-list">
         <div
-          v-for="option in filtered"
+          v-for="option in pagedOptions"
           :key="option.id"
           class="picker-option"
           :class="{ 'is-selected': isSelected(option.id) }"
@@ -123,6 +147,16 @@ function confirm(): void {
         <div v-if="filtered.length === 0" class="picker-empty" :data-testid="`${testid}-empty`">
           {{ emptyText }}
         </div>
+      </div>
+      <div v-if="filtered.length > 0" class="picker-pagination">
+        <ListPagination
+          :page="page"
+          :page-size="pageSize"
+          :total="filtered.length"
+          :testid="testid"
+          @page-change="handlePageChange"
+          @size-change="handlePageSizeChange"
+        />
       </div>
     </div>
     <template #footer>
@@ -191,5 +225,10 @@ function confirm(): void {
   text-align: center;
   font-size: 12px;
   color: var(--lc-text-muted);
+}
+
+.picker-pagination {
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

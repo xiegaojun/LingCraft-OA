@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import ListPagination from '@/components/ListPagination.vue';
+import { DEFAULT_LIST_PAGE_SIZE } from '@/composables/usePagedList';
 import type { FormField } from '@/types/api';
 
 /**
- * 弹窗选择运行时（fcDataSelect）：触发器显示已选显示键；点击打开弹窗，支持选项搜索与单选/多选。
+ * 弹窗选择运行时（fcDataSelect）：触发器显示已选显示键；点击打开弹窗，支持选项搜索、分页（默认每页 10 条）与单选/多选。
  * 值为选项值（单选 String | null）或多选选项值数组；选项来自字段 options（值键=value，显示键=label）。
  */
 const props = defineProps<{
@@ -21,6 +23,8 @@ const visible = ref(false);
 const keyword = ref('');
 const draftSingle = ref('');
 const draftMulti = ref<string[]>([]);
+const page = ref(1);
+const pageSize = ref<number>(DEFAULT_LIST_PAGE_SIZE);
 
 const multiple = computed(() => props.field.multiple === true);
 
@@ -45,9 +49,29 @@ const filteredOptions = computed(() => {
   );
 });
 
+const pagedOptions = computed(() => {
+  const start = (page.value - 1) * pageSize.value;
+  return filteredOptions.value.slice(start, start + pageSize.value);
+});
+
+watch(keyword, () => {
+  page.value = 1;
+});
+
+function handlePageChange(nextPage: number): void {
+  page.value = nextPage;
+}
+
+function handlePageSizeChange(nextSize: number): void {
+  pageSize.value = nextSize;
+  page.value = 1;
+}
+
 function openDialog(): void {
   if (props.disabled) return;
   keyword.value = '';
+  page.value = 1;
+  pageSize.value = DEFAULT_LIST_PAGE_SIZE;
   draftSingle.value = typeof props.modelValue === 'string' ? props.modelValue : '';
   draftMulti.value = Array.isArray(props.modelValue) ? props.modelValue.map((item) => String(item)) : [];
   visible.value = true;
@@ -110,7 +134,7 @@ function clearSelection(): void {
             无匹配选项
           </div>
           <div
-            v-for="option in filteredOptions"
+            v-for="option in pagedOptions"
             :key="option.value"
             class="runtime-data-select-option"
             :class="{ 'is-active': optionChecked(option.value) }"
@@ -121,6 +145,16 @@ function clearSelection(): void {
             <el-radio v-else :model-value="draftSingle" :value="option.value">{{ '' }}</el-radio>
             <span class="runtime-data-select-label">{{ option.label }}</span>
           </div>
+        </div>
+        <div v-if="filteredOptions.length > 0" class="runtime-data-select-pagination">
+          <ListPagination
+            :page="page"
+            :page-size="pageSize"
+            :total="filteredOptions.length"
+            :testid="testid ?? 'data-select'"
+            @page-change="handlePageChange"
+            @size-change="handlePageSizeChange"
+          />
         </div>
       </div>
       <template #footer>
@@ -174,5 +208,10 @@ function clearSelection(): void {
   text-align: center;
   color: var(--lc-text-muted);
   font-size: 12px;
+}
+
+.runtime-data-select-pagination {
+  display: flex;
+  justify-content: flex-end;
 }
 </style>
