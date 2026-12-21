@@ -537,6 +537,36 @@ export function roleGrantButtonTestId(menuId: number, configId: number): string 
   return `role-tree-button-${menuId}-${configId}`;
 }
 
+interface GrantTreeButtonNode {
+  configId: number;
+  code: string;
+}
+
+interface GrantTreeMenuNode {
+  id: number;
+  code: string | null;
+  children: GrantTreeButtonNode[];
+}
+
+/** 读取内置应用固定按钮的按钮配置 id（角色权限树 grant-options） */
+export async function fixedButtonConfigId(
+  request: APIRequestContext,
+  token: string,
+  menuCode: string,
+  action: string,
+): Promise<number> {
+  const data = (await apiGet(request, token, '/api/roles/grant-options')) as { tree: GrantTreeMenuNode[] };
+  const node = data.tree.find((item) => item.code === menuCode);
+  if (!node) {
+    throw new Error(`menu not found in grant tree: ${menuCode}`);
+  }
+  const child = node.children.find((item) => item.code === `menu:${node.id}:${action}`);
+  if (!child) {
+    throw new Error(`button not found in grant tree: ${menuCode}/${action}`);
+  }
+  return child.configId;
+}
+
 function roleGrantTreeNode(page: Page, testId: string): Locator {
   return page
     .getByTestId(testId)
@@ -650,6 +680,26 @@ export async function createApprovalFlowFixture(
       return { recordId: record.id, instanceId: submitted.instance.id };
     },
   };
+}
+
+/** 打开用户表单的选角色弹窗（内嵌角色表格）：点触发器 → 按名称勾选角色表格行 → 确定；prefix 为弹窗 testid 前缀 */
+export async function pickRoleTableOptions(
+  page: Page,
+  trigger: Locator,
+  roleNames: Array<string | RegExp>,
+  prefix = 'user-role-picker',
+): Promise<void> {
+  await trigger.click();
+  const dialog = page.getByTestId(`${prefix}-dialog`);
+  await expect(dialog).toBeVisible();
+  const table = dialog.getByTestId(`${prefix}-table`);
+  for (const name of roleNames) {
+    const row = table.locator('.el-table__body tbody tr').filter({ hasText: name }).first();
+    await expect(row).toBeVisible();
+    await row.locator('.el-table-column--selection .el-checkbox').click();
+  }
+  await page.getByTestId(`${prefix}-confirm`).click();
+  await expect(dialog).toBeHidden();
 }
 
 /** 打开弹窗列表选择器（用户/角色等）：点触发器 → 依次点选选项 → 确定；prefix 为组件 testid 前缀 */

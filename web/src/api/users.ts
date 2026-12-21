@@ -1,7 +1,10 @@
 import { request } from './http';
 import type { ListPage, ListQuery, UserItem, UserOptions, UserStatus } from '@/types/api';
 
-export type UserQuery = ListQuery;
+export interface UserQuery extends ListQuery {
+  /** 按部门过滤：主部门或任一所属部门为该部门的用户（含兼任部门） */
+  deptId?: number;
+}
 
 export interface CreateUserPayload {
   username: string;
@@ -32,7 +35,7 @@ export interface UpdateUserPayload {
   roleIds?: number[];
 }
 
-/** 用户管理列表（统一分页形状）；keyword 按账号/姓名/手机/邮箱/部门名称搜索 */
+/** 用户管理列表（统一分页形状）；keyword 按账号/姓名/手机/邮箱/部门名称搜索；deptId 按部门过滤 */
 export function fetchUsers(query: UserQuery = {}): Promise<ListPage<UserItem>> {
   return request<ListPage<UserItem>>({
     url: '/users',

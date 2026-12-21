@@ -8,6 +8,7 @@ import {
   openWindowByIcon,
   pickDeptDialogOptions,
   pickDialogOptions,
+  pickRoleTableOptions,
   pickSelectOption,
 } from '../helpers';
 
@@ -231,7 +232,7 @@ test.describe('组织架构与用户管理（Seam B 冒烟）', () => {
     await page.getByTestId('user-form-password').fill('zs-pass-123');
     await page.getByTestId('user-form-idcard').fill('11010519491231002X');
     await pickDeptDialogOptions(page, page.getByTestId('user-form-dept'), 'user-dept-picker', ['研发部']);
-    await pickDialogOptions(page, page.getByTestId('user-form-roles'), 'user-role-picker', ['角色甲', '角色乙']);
+    await pickRoleTableOptions(page, page.getByTestId('user-form-roles'), ['角色甲', '角色乙']);
     await page.getByTestId('user-form-phone').fill('13800000001');
     await page.getByTestId('user-form-email').fill('zhangsan@example.com');
     await page.getByTestId('user-form-submit').click();

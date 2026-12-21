@@ -16,7 +16,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (event: 'saved'): void;
+  (event: 'saved', role: RoleItem): void;
   (event: 'cancel'): void;
 }>();
 
@@ -136,16 +136,19 @@ async function handleSubmit(): Promise<void> {
   };
   saving.value = true;
   try {
+    let savedRole: RoleItem;
     if (!isEdit) {
-      await createRole(payload);
+      savedRole = await createRole(payload);
       ElMessage.success('角色已创建');
     } else if (props.role) {
-      await updateRole(props.role.id, payload);
+      savedRole = await updateRole(props.role.id, payload);
       ElMessage.success('角色已保存');
+    } else {
+      return;
     }
-    emit('saved');
+    emit('saved', savedRole);
   } catch (error) {
-    // 名称重复等业务错误在子标签内明确提示，不关闭子标签
+    // 名称重复等业务错误在子标签/弹窗内明确提示，不关闭编辑界面
     formError.value = error instanceof ApiError ? error.message : '保存失败，请稍后重试';
   } finally {
     saving.value = false;
