@@ -466,8 +466,7 @@ export default class AppBootHook implements ILifecycleBoot {
       return;
     }
     const formsResult = (await realm.query('SELECT `table_name` AS table_name FROM `form_def`')) as
-      | { rows?: Record<string, unknown>[] }
-      | Record<string, unknown>[];
+      { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
     const formRows = Array.isArray(formsResult) ? formsResult : (formsResult?.rows ?? []);
     const tableNames: string[] = [];
     for (const row of formRows) {

@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp, dropBusinessTables, executeSql, queryRows, resetRbacFixtures } from '../helpers/database.ts';
+import {
+  closeTestApp,
+  createTestApp,
+  dropBusinessTables,
+  executeSql,
+  queryRows,
+  resetRbacFixtures,
+} from '../helpers/database.ts';
 
 /** 测试库中视为元数据/文件域、不随用例 DROP 的表 */
 const METADATA_TABLES = new Set([
@@ -144,7 +151,11 @@ describe('回收站删除审计：业务记录/文件软删写入 deleted_by 与
     return (tree.find((node) => node.code === menuCode)?.children ?? []).map((child) => child.configId);
   }
 
-  async function createRoleWithButtons(name: string, menuIds: number[], buttonConfigIds: number[] = []): Promise<number> {
+  async function createRoleWithButtons(
+    name: string,
+    menuIds: number[],
+    buttonConfigIds: number[] = [],
+  ): Promise<number> {
     const res = await withAuth(app.httpRequest().post('/api/roles')).send({ name, menuIds, buttonConfigIds });
     expect(res.status).toBe(200);
     return res.body.data.id as number;
@@ -185,7 +196,10 @@ describe('回收站删除审计：业务记录/文件软删写入 deleted_by 与
     content: Buffer | string = 'hello',
     contentType = 'text/plain',
   ): Promise<FileItemBody> {
-    let req = app.httpRequest().post('/api/files/upload').set('Authorization', `Bearer ${token}`) as unknown as ChainableRequest;
+    let req = app
+      .httpRequest()
+      .post('/api/files/upload')
+      .set('Authorization', `Bearer ${token}`) as unknown as ChainableRequest;
     for (const [key, value] of Object.entries(fields)) {
       req = req.field(key, value);
     }
@@ -238,10 +252,10 @@ describe('回收站删除审计：业务记录/文件软删写入 deleted_by 与
       .send({ title: '鲍勃的记录', applicant: '鲍勃' });
     expect(created.status).toBe(200);
     const recordId = (created.body.data as RecordBody).id;
-    const removeRes = await withAuth(app.httpRequest().delete(`/api/forms/${formId}/records/${recordId}`), bob.token).set(
-      'X-Menu-Id',
-      String(formMenuId),
-    );
+    const removeRes = await withAuth(
+      app.httpRequest().delete(`/api/forms/${formId}/records/${recordId}`),
+      bob.token,
+    ).set('X-Menu-Id', String(formMenuId));
     expect(removeRes.status).toBe(200);
     const deletedRow = await recordAuditColumns(recordId);
     expect(Number(deletedRow.is_deleted)).toBe(1);
@@ -286,11 +300,7 @@ describe('回收站删除审计：业务记录/文件软删写入 deleted_by 与
     expect(folderRes.status).toBe(200);
     const folderId = (folderRes.body.data as FolderItemBody).id;
 
-    const doomed = await uploadFile(
-      manager.token,
-      { source: 'file', folderId: String(folderId) },
-      '待删.txt',
-    );
+    const doomed = await uploadFile(manager.token, { source: 'file', folderId: String(folderId) }, '待删.txt');
     const kept = await uploadFile(manager.token, { source: 'file', folderId: String(folderId) }, '保留.txt');
 
     const before = await fileAuditColumns(doomed.id);
@@ -313,7 +323,9 @@ describe('回收站删除审计：业务记录/文件软删写入 deleted_by 与
 
   test('删除文件夹：递归子文件夹内文件（含他人上传）逐个记为当前账号删除', async () => {
     const manager = await createFileManager();
-    const parentRes = await withAuth(app.httpRequest().post('/api/files/folders'), manager.token).send({ name: '项目夹' });
+    const parentRes = await withAuth(app.httpRequest().post('/api/files/folders'), manager.token).send({
+      name: '项目夹',
+    });
     expect(parentRes.status).toBe(200);
     const parentId = (parentRes.body.data as FolderItemBody).id;
     const childRes = await withAuth(app.httpRequest().post('/api/files/folders'), manager.token).send({
@@ -379,9 +391,10 @@ describe('回收站删除审计：业务记录/文件软删写入 deleted_by 与
   });
 
   async function currentAvatarFileId(userId: number): Promise<number> {
-    const rows = await queryRows<{ avatar_file_id: number | null }>('SELECT avatar_file_id FROM sys_user WHERE id = ?', [
-      userId,
-    ]);
+    const rows = await queryRows<{ avatar_file_id: number | null }>(
+      'SELECT avatar_file_id FROM sys_user WHERE id = ?',
+      [userId],
+    );
     return Number(rows[0].avatar_file_id);
   }
 });

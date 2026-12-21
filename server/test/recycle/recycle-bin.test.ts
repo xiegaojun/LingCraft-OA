@@ -3,7 +3,14 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp, dropBusinessTables, executeSql, queryRows, resetRbacFixtures } from '../helpers/database.ts';
+import {
+  closeTestApp,
+  createTestApp,
+  dropBusinessTables,
+  executeSql,
+  queryRows,
+  resetRbacFixtures,
+} from '../helpers/database.ts';
 
 /** 测试库中视为元数据/文件域、不随用例 DROP 的表 */
 const METADATA_TABLES = new Set([
@@ -210,28 +217,26 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
 
   /** 表单填报 + 回收站（恢复/彻底删除）用户 */
   async function createFormRecycleUser(username: string) {
-    const roleId = await createRole('表单填报与回收站', [formMenuId, recycleMenuId], [
-      restoreConfigId,
-      purgeConfigId,
-    ]);
+    const roleId = await createRole('表单填报与回收站', [formMenuId, recycleMenuId], [restoreConfigId, purgeConfigId]);
     return createUserAndLogin(username, [roleId], '表单用户');
   }
 
   /** 文件管理（全部固定按钮）+ 回收站（恢复/彻底删除）用户 */
   async function createFileRecycleUser(username: string) {
-    const roleId = await createRole('文件管理与回收站', [fileManageMenuId, recycleMenuId], [
-      ...fileManageConfigIds,
-      restoreConfigId,
-      purgeConfigId,
-    ]);
+    const roleId = await createRole(
+      '文件管理与回收站',
+      [fileManageMenuId, recycleMenuId],
+      [...fileManageConfigIds, restoreConfigId, purgeConfigId],
+    );
     return createUserAndLogin(username, [roleId], '文件用户');
   }
 
-  async function createRecordAs(token: string, payload: Record<string, unknown>, draft = false): Promise<{ id: number }> {
-    const res = await withAuth(
-      app.httpRequest().post(`/api/forms/${formId}/records${draft ? '?draft=1' : ''}`),
-      token,
-    )
+  async function createRecordAs(
+    token: string,
+    payload: Record<string, unknown>,
+    draft = false,
+  ): Promise<{ id: number }> {
+    const res = await withAuth(app.httpRequest().post(`/api/forms/${formId}/records${draft ? '?draft=1' : ''}`), token)
       .set('X-Menu-Id', String(formMenuId))
       .send(payload);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -373,7 +378,11 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     const bob = await createFormRecycleUser('bob');
 
     for (let index = 1; index <= 11; index += 1) {
-      const record = await createRecordAs(adminToken, { title: `管理员记录-${index}`, applicant: '管理员' }, index === 11);
+      const record = await createRecordAs(
+        adminToken,
+        { title: `管理员记录-${index}`, applicant: '管理员' },
+        index === 11,
+      );
       await deleteRecordAs(adminToken, record.id);
     }
     const active = await createRecordAs(adminToken, { title: '未删除记录' });
@@ -437,7 +446,10 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
       operator.token,
     );
     expect(otherRestore.status).toBe(404);
-    const otherPurge = await withAuth(app.httpRequest().delete(`/api/recycle/records/${formId}/${normal.id}`), operator.token);
+    const otherPurge = await withAuth(
+      app.httpRequest().delete(`/api/recycle/records/${formId}/${normal.id}`),
+      operator.token,
+    );
     expect(otherPurge.status).toBe(404);
     expect(Number((await recordRow(normal.id)).is_deleted)).toBe(1);
 
@@ -481,7 +493,10 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
       bob.token,
     );
     expect(restoreActive.status).toBe(404);
-    const purgeActive = await withAuth(app.httpRequest().delete(`/api/recycle/records/${formId}/${active.id}`), bob.token);
+    const purgeActive = await withAuth(
+      app.httpRequest().delete(`/api/recycle/records/${formId}/${active.id}`),
+      bob.token,
+    );
     expect(purgeActive.status).toBe(404);
     expect(await queryRows(`SELECT id FROM \`${tableName}\` WHERE id = ?`, [active.id])).toHaveLength(1);
   });
@@ -545,7 +560,12 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
   test('文件页签：仅展示本人删除的文件（admin 同样只看自己），默认每页 10 条；单条恢复回到原文件夹且直链恢复可用', async () => {
     const alice = await createFileRecycleUser('alice');
     const folder = await createFolder(alice.token, '资料夹');
-    const doomed = await uploadFile(alice.token, { source: 'file', folderId: String(folder.id) }, '待删.txt', 'delete-me');
+    const doomed = await uploadFile(
+      alice.token,
+      { source: 'file', folderId: String(folder.id) },
+      '待删.txt',
+      'delete-me',
+    );
     const kept = await uploadFile(alice.token, { source: 'file', folderId: String(folder.id) }, '保留.txt');
 
     await deleteFileAs(alice.token, doomed.id);
@@ -630,7 +650,12 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
 
     // admin 删除自己的文件：alice 不可彻底删除它（404），其元数据行与磁盘文件保持不变
     const adminFolder = await createFolder(adminToken, '管理员删除夹');
-    const adminFile = await uploadFile(adminToken, { source: 'file', folderId: String(adminFolder.id) }, 'admin.txt', 'adm');
+    const adminFile = await uploadFile(
+      adminToken,
+      { source: 'file', folderId: String(adminFolder.id) },
+      'admin.txt',
+      'adm',
+    );
     await deleteFileAs(adminToken, adminFile.id);
     const forbidden = await withAuth(app.httpRequest().delete(`/api/recycle/files/${adminFile.id}`), alice.token);
     expect(forbidden.status).toBe(404);
@@ -671,7 +696,12 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     const alice = await createFileRecycleUser('alice');
     const parent = await createFolder(alice.token, '项目夹');
     const child = await createFolder(alice.token, '子夹', parent.id);
-    const inParent = await uploadFile(alice.token, { source: 'file', folderId: String(parent.id) }, '父夹文件.txt', 'p');
+    const inParent = await uploadFile(
+      alice.token,
+      { source: 'file', folderId: String(parent.id) },
+      '父夹文件.txt',
+      'p',
+    );
     const inChild = await uploadFile(alice.token, { source: 'file', folderId: String(child.id) }, '子夹文件.txt', 'c');
 
     const deleteFolderRes = await withAuth(app.httpRequest().delete(`/api/files/folders/${parent.id}`), alice.token);
@@ -741,7 +771,10 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
       folderName: '保留夹',
       folderPath: ['保留夹'],
     });
-    const restoreBack = await withAuth(app.httpRequest().post(`/api/recycle/files/${backFile.id}/restore`), alice.token);
+    const restoreBack = await withAuth(
+      app.httpRequest().post(`/api/recycle/files/${backFile.id}/restore`),
+      alice.token,
+    );
     expect(restoreBack.status).toBe(200);
     const backRows = await queryRows<Record<string, unknown>>('SELECT folder_id FROM sys_file WHERE id = ?', [
       backFile.id,

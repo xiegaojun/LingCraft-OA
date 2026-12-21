@@ -119,7 +119,8 @@ export class RecycleService {
       for (const row of rows) {
         const recordId = Number(row.id);
         const rawDeletedAt = row.deleted_at;
-        const time = rawDeletedAt instanceof Date ? rawDeletedAt.getTime() : Date.parse(String(rawDeletedAt ?? '')) || 0;
+        const time =
+          rawDeletedAt instanceof Date ? rawDeletedAt.getTime() : Date.parse(String(rawDeletedAt ?? '')) || 0;
         entries.push({
           item: {
             formId,
@@ -300,9 +301,11 @@ export class RecycleService {
   /** 全部彻底删除：逐个删除当前账号删除的文件的 sys_file 行与磁盘物理文件（物理文件删除失败者保留元数据行以便重试） */
   async purgeAllFiles(userId: number, storageDir: string): Promise<RecyclePurgeResult> {
     const rows = rawQueryRows(
-      await rawQuery(SysFile, 'SELECT `id`, `storage_key` FROM `sys_file` WHERE `is_deleted` = 1 AND `deleted_by` = ?', [
-        userId,
-      ]),
+      await rawQuery(
+        SysFile,
+        'SELECT `id`, `storage_key` FROM `sys_file` WHERE `is_deleted` = 1 AND `deleted_by` = ?',
+        [userId],
+      ),
     );
     let purged = 0;
     for (const row of rows) {
@@ -314,10 +317,11 @@ export class RecycleService {
           continue;
         }
       }
-      const result = await rawQuery(SysFile, 'DELETE FROM `sys_file` WHERE `id` = ? AND `is_deleted` = 1 AND `deleted_by` = ?', [
-        Number(row.id),
-        userId,
-      ]);
+      const result = await rawQuery(
+        SysFile,
+        'DELETE FROM `sys_file` WHERE `id` = ? AND `is_deleted` = 1 AND `deleted_by` = ?',
+        [Number(row.id), userId],
+      );
       purged += Number(result.affectedRows ?? 0);
     }
     return { purged };

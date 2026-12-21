@@ -23,13 +23,13 @@ describe('启动引导：回收站删除审计列迁移与历史软删数据回�
   test('旧库业务表与 sys_file 补齐 deleted_by/deleted_at，历史软删以 updated_by/updated_at 回填，folder_id 放开可空', async () => {
     await resetTestDatabase();
 
-    let adminId = 0;
-    let formId = 0;
-    let deletedRecordId = 0;
-    let activeRecordId = 0;
-    let deletedFileId = 0;
-    let activeFileId = 0;
-    let tableName = '';
+    let adminId!: number;
+    let formId!: number;
+    let deletedRecordId!: number;
+    let activeRecordId!: number;
+    let deletedFileId!: number;
+    let activeFileId!: number;
+    let tableName!: string;
 
     // 第一次启动：按当前版本建表，准备表单/记录/文件夹具后把库还原成旧库状态
     const firstApp: MockApp = await bootTestApp();
@@ -55,11 +55,7 @@ describe('启动引导：回收站删除审计列迁移与历史软删数据回�
       expect(tableName).toBe('legacy_audit_form');
 
       const createRecord = async (title: string): Promise<number> => {
-        const res = await firstApp
-          .httpRequest()
-          .post(`/api/forms/${formId}/records`)
-          .set(auth)
-          .send({ title });
+        const res = await firstApp.httpRequest().post(`/api/forms/${formId}/records`).set(auth).send({ title });
         expect(res.status).toBe(200);
         return res.body.data.id as number;
       };
@@ -97,10 +93,11 @@ describe('启动引导：回收站删除审计列迁移与历史软删数据回�
     // 模拟旧库：移除业务表与 sys_file 的删除审计列（sys_file.folder_id 还原为非空），
     // 历史软删记录的删除人以 updated_by / updated_at 记录
     await executeSql('ALTER TABLE `legacy_audit_form` DROP COLUMN `deleted_by`, DROP COLUMN `deleted_at`');
-    await executeSql(
-      'UPDATE `legacy_audit_form` SET `updated_by` = ?, `updated_at` = ? WHERE `id` = ?',
-      [adminId, LEGACY_DELETED_AT, deletedRecordId],
-    );
+    await executeSql('UPDATE `legacy_audit_form` SET `updated_by` = ?, `updated_at` = ? WHERE `id` = ?', [
+      adminId,
+      LEGACY_DELETED_AT,
+      deletedRecordId,
+    ]);
     await executeSql(
       'ALTER TABLE `sys_file` DROP COLUMN `deleted_by`, DROP COLUMN `deleted_at`, MODIFY COLUMN `folder_id` BIGINT NOT NULL',
     );
