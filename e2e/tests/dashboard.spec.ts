@@ -241,6 +241,8 @@ test.describe('看板设计器与看板运行时（Seam B 冒烟）', () => {
     await pickSelectOption(page, 'menu-form-target-dashboard', 'E2E 销售看板');
     await page.getByTestId('menu-form-submit').click();
     await expect(page.getByTestId('menu-form')).toBeHidden();
+    await menuWin.getByTestId('menu-search-input').fill('E2E 看板菜单');
+    await menuWin.getByTestId('menu-search-btn').click();
     const menuRow = menuWin.getByTestId('menu-table').locator('.el-table__body tbody tr', {
       hasText: 'E2E 看板菜单',
     });

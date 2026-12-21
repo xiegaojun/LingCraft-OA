@@ -136,6 +136,11 @@ export async function pickSelectOption(page: Page, selectTestId: string, optionT
   await pickFrom(page, page.getByTestId(selectTestId), optionText);
 }
 
+/** 切换 Element Plus 分页组件的每页条数（10/20/50/100 条/页） */
+export async function pickPageSize(page: Page, pagination: Locator, size: number): Promise<void> {
+  await pickFrom(page, pagination.locator('.el-pagination__sizes'), new RegExp(`${size}\\s*条/页`));
+}
+
 /** 填写输入框（兼容 data-testid 落在 input 本身或外层容器两种渲染） */
 export async function fillControl(trigger: Locator, value: string): Promise<void> {
   const tag = await trigger.evaluate((el) => el.tagName.toLowerCase());

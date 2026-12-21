@@ -387,7 +387,7 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     });
     const draft1 = await createDraftApi(request, token, fixture.formId, { title: '待删草稿一' });
     const draft2 = await createDraftApi(request, token, fixture.formId, { title: '保留草稿' });
-    expect(await draftPageOf(request, token)).toMatchObject({ total: 2, page: 1, pageSize: 20 });
+    expect(await draftPageOf(request, token)).toMatchObject({ total: 2, page: 1, pageSize: 10 });
 
     await loginAsAdmin(page);
     const win = await openWorkbench(page);

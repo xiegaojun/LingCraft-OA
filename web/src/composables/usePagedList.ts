@@ -4,7 +4,7 @@ import type { ListPage } from '@/types/api';
 
 /** 每页条数选项（与服务端允许值一致） */
 export const LIST_PAGE_SIZES = [10, 20, 50, 100] as const;
-export const DEFAULT_LIST_PAGE_SIZE = 20;
+export const DEFAULT_LIST_PAGE_SIZE = 10;
 
 export interface PagedListQuery {
   keyword: string;

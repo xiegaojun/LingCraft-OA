@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { adminToken, apiPost, cleanupTestData, loginAsAdmin, openWindowByIcon } from '../helpers';
+import { adminToken, apiPost, cleanupTestData, loginAsAdmin, openWindowByIcon, pickPageSize } from '../helpers';
 
 const WEB_PORT = process.env.E2E_WEB_PORT || '4273';
 const WEB_ORIGIN = `http://127.0.0.1:${WEB_PORT}`;
@@ -28,9 +28,19 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     const win = await openAppManageWindow(page);
 
     const rows = menuRows(win);
-    await expect(rows).toHaveCount(12);
+    const pagination = win.getByTestId('menu-pagination');
+    await expect(rows).toHaveCount(10);
+    await expect(pagination).toContainText('共 12 条');
     await expect(rows.first()).toContainText('应用管理');
     await expect(rows.first()).toContainText('内置');
+
+    // 分页每页条数：默认 10 条/页，切换 20/50/100 显示全部 12 条后切回 10
+    for (const size of [20, 50, 100]) {
+      await pickPageSize(page, pagination, size);
+      await expect(rows).toHaveCount(12);
+    }
+    await pickPageSize(page, pagination, 10);
+    await expect(rows).toHaveCount(10);
 
     // 搜索过滤（点击搜索按钮生效），重置清空关键字并恢复全部
     await win.getByTestId('menu-search-input').fill('用户');
@@ -38,7 +48,7 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('用户管理');
     await win.getByTestId('menu-reset-btn').click();
-    await expect(rows).toHaveCount(12);
+    await expect(rows).toHaveCount(10);
     // 按钮管理内置应用已移除：菜单列表不再出现按钮管理
     await expect(rows.filter({ hasText: '按钮管理' })).toHaveCount(0);
 
@@ -51,7 +61,7 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     );
     await expect(win.getByTestId('menu-selected-count')).toHaveText('已选 0 项');
     await expect(win.getByTestId('menu-batch-delete-btn')).toBeDisabled();
-    await expect(win.getByTestId('menu-pagination')).toBeVisible();
+    await expect(pagination).toBeVisible();
 
     // 内置菜单不可删除（删除按钮禁用）
     const userRow = rows.filter({ hasText: '用户管理' });
@@ -201,7 +211,7 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     const deleteWin = await openAppManageWindow(page);
     await menuRows(deleteWin).filter({ hasText: '外链测试' }).getByTestId('menu-delete-btn').click();
     await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
-    await expect(menuRows(deleteWin)).toHaveCount(12);
+    await expect(menuRows(deleteWin)).toHaveCount(10);
     await expect(menuRows(deleteWin).filter({ hasText: '外链测试' })).toHaveCount(0);
     await expect(page.getByTestId('desktop-icon-label')).toHaveCount(12);
     await expect(page.locator('.desktop-icon').filter({ hasText: '外链测试' })).toHaveCount(0);
@@ -212,14 +222,14 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     await apiPost(request, token, '/api/menus', {
       name: '批量外链A',
       icon: '🔗',
-      sort: 300,
+      sort: 12,
       contentType: 'external',
       target: 'https://example.com/batch-a',
     });
     await apiPost(request, token, '/api/menus', {
       name: '批量外链B',
       icon: '🔗',
-      sort: 310,
+      sort: 13,
       contentType: 'external',
       target: 'https://example.com/batch-b',
     });
@@ -227,7 +237,7 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     await loginAsAdmin(page);
     const win = await openAppManageWindow(page);
     const rows = menuRows(win);
-    await expect(rows).toHaveCount(14);
+    await expect(rows).toHaveCount(10);
 
     const rowA = rows.filter({ hasText: '批量外链A' });
     const rowB = rows.filter({ hasText: '批量外链B' });
@@ -247,7 +257,7 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     await rowB.locator('.el-checkbox').first().click();
     await win.getByTestId('menu-batch-delete-btn').click();
     await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
-    await expect(rows).toHaveCount(12);
+    await expect(rows).toHaveCount(10);
     await expect(rows.filter({ hasText: '批量外链A' })).toHaveCount(0);
     await expect(win.getByTestId('menu-selected-count')).toHaveText('已选 0 项');
     await expect(page.getByTestId('desktop-icon-label')).toHaveCount(12);

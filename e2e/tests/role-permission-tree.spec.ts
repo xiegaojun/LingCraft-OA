@@ -207,7 +207,7 @@ test.describe('角色管理子标签与内置应用按钮显隐（Seam B 冒烟�
     await expect(win.getByTestId('menu-delete-btn')).toHaveCount(0);
     await expect(win.getByTestId('menu-table').locator('.el-table__body .el-checkbox')).toHaveCount(0);
     // 只读列表仍可见（应用管理菜单权限）
-    await expect(win.getByTestId('menu-table').locator('.el-table__body tbody tr')).toHaveCount(12);
+    await expect(win.getByTestId('menu-table').locator('.el-table__body tbody tr')).toHaveCount(10);
     await win.getByTestId('window-close').click();
     await expect(win).toHaveCount(0);
 
