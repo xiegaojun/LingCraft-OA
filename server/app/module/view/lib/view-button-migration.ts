@@ -209,7 +209,8 @@ export async function migrateLegacyViewButtons(): Promise<ViewButtonMigrationRes
       const key = uniqueCustomButtonKey(def?.code ?? `view_${oldButtonId}`, usedKeys);
       usedKeys.add(key);
       const script = def?.script ?? '';
-      const events = script.trim() !== '' ? { click: wrapLegacyScriptAsClickEvent(script) } : {};
+      const events: Record<string, string> =
+        script.trim() !== '' ? { click: wrapLegacyScriptAsClickEvent(script) } : {};
       return { action: null, buttonId: 0, key, label, icon, position, visible, sort, templateUrl: '', events };
     };
 
