@@ -47,7 +47,9 @@ export default defineConfigFactory((appInfo) => {
       user: process.env.MYSQL_USER || 'root',
       password: process.env.MYSQL_PASSWORD || '123456',
       database: process.env.MYSQL_DATABASE || 'LingCraft-OA',
-      charset: 'utf8mb4',
+      // 连接排序规则与业务表/测试库一致（业务表受控 DDL 显式 COLLATE=utf8mb4_unicode_ci）：
+      // 避免派生显示字段等表达式（COALESCE/TRIM 等）在与占位符比较时触发 MySQL 1267 Collation mix
+      charset: 'utf8mb4_unicode_ci',
       connectionLimit: 10,
       // MySQL 8+/9 默认 caching_sha2_password：非 TLS 连接需允许客户端获取服务端公钥（配合 patches/leoric 透传该选项）
       allowPublicKeyRetrieval: true,
