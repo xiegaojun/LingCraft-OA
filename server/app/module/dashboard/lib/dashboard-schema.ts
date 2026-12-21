@@ -826,9 +826,7 @@ export function parseChartConfigByType(
     }
     const rawFilters = item.filters;
     const hasFilters =
-      rawFilters !== undefined &&
-      rawFilters !== null &&
-      !(Array.isArray(rawFilters) && rawFilters.length === 0);
+      rawFilters !== undefined && rawFilters !== null && !(Array.isArray(rawFilters) && rawFilters.length === 0);
     let filters: DashboardChartFilter[] = [];
     if (!fields) {
       if (hasFilters) {

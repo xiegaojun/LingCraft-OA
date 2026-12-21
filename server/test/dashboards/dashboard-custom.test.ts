@@ -620,21 +620,37 @@ describe('看板自定义图表（#65）：单数据源原始行与 JSON 变量�
   });
 
   test('JSON 变量保存校验：非法变量名/保留名/未知函数/参数错误/字段白名单/未定义变量/占位符/循环引用均 400', async () => {
-    const withVars = (variables: unknown, option: unknown = { series: [] }, fields: string[] | null = ['title', 'amount']) => ({
+    const withVars = (
+      variables: unknown,
+      option: unknown = { series: [] },
+      fields: string[] | null = ['title', 'amount'],
+    ) => ({
       type: 'custom',
       ...(fields ? { formId } : {}),
       custom: { option, variables, ...(fields ? { fields } : {}) },
     });
-    await previewError({ type: 'custom', custom: { option: { series: [] }, variables: 'x' } }, '自定义图表 variables 必须是 JSON 对象');
+    await previewError(
+      { type: 'custom', custom: { option: { series: [] }, variables: 'x' } },
+      '自定义图表 variables 必须是 JSON 对象',
+    );
     await previewError(withVars({ '1bad': 'PLUCK($rows, "title")' }), '变量名「1bad」不合法');
     await previewError(withVars({ rows: 'COUNT($rows)' }), '变量名「rows」为系统保留');
     await previewError(withVars({ count: 'COUNT($rows)' }), '变量名「count」为系统保留');
     await previewError(withVars({ a: 'FOO($rows)' }), '不支持的变量函数「FOO」');
     await previewError(withVars({ a: 'PLUCK($rows)' }), '函数「PLUCK」需要 2 个参数');
     await previewError(withVars({ a: 'SUM($rows, 1)' }), '函数「SUM」需要 1 个参数');
-    await previewError(withVars({ a: 'PLUCK($rows, "secret")' }), '函数「PLUCK」引用的字段「secret」须在数据源字段白名单内');
-    await previewError(withVars({ a: 'PLUCK($rows, "nope")' }), '函数「PLUCK」引用的字段「nope」须在数据源字段白名单内');
-    await previewError(withVars({ a: 'PLUCK($rows, "title")' }, { series: [] }, null), '函数「PLUCK」引用的字段「title」须在数据源字段白名单内');
+    await previewError(
+      withVars({ a: 'PLUCK($rows, "secret")' }),
+      '函数「PLUCK」引用的字段「secret」须在数据源字段白名单内',
+    );
+    await previewError(
+      withVars({ a: 'PLUCK($rows, "nope")' }),
+      '函数「PLUCK」引用的字段「nope」须在数据源字段白名单内',
+    );
+    await previewError(
+      withVars({ a: 'PLUCK($rows, "title")' }, { series: [] }, null),
+      '函数「PLUCK」引用的字段「title」须在数据源字段白名单内',
+    );
     await previewError(withVars({ a: 'PLUCK($rows, $titles)' }), '函数「PLUCK」的字段参数必须是字段名字符串');
     await previewError(withVars({ a: 'LIMIT(PLUCK($rows, "title"), -1)' }), '函数「LIMIT」的第二个参数必须是非负整数');
     await previewError(withVars({ a: 'SORT(PLUCK($rows, "title"), up)' }), '函数「SORT」的排序方向必须是 asc 或 desc');
@@ -673,9 +689,7 @@ describe('看板自定义图表（#65）：单数据源原始行与 JSON 变量�
     const detail = await withAuth(app.httpRequest().get(`/api/forms/${formId}`));
     expect(detail.status).toBe(200);
     const formDetail = detail.body.data as { name: string; fields: Array<Record<string, unknown>> };
-    const nextFields = formDetail.fields.map((field) =>
-      field.name === 'amount' ? { ...field, hidden: true } : field,
-    );
+    const nextFields = formDetail.fields.map((field) => (field.name === 'amount' ? { ...field, hidden: true } : field));
     const updateRes = await withAuth(app.httpRequest().put(`/api/forms/${formId}`)).send({
       name: formDetail.name,
       fields: nextFields,

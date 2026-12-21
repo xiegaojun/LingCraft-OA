@@ -380,8 +380,11 @@ function tokenizeExpression(source: string): Token[] {
 
 class ExpressionParser {
   private index = 0;
+  private readonly tokens: Token[];
 
-  constructor(private readonly tokens: Token[]) {}
+  constructor(tokens: Token[]) {
+    this.tokens = tokens;
+  }
 
   parse(): ExprNode {
     const node = this.parseExpr();
@@ -487,10 +490,7 @@ function staticLiteralString(node: ExprNode): string | null {
 }
 
 function staticNonNegativeInteger(node: ExprNode): number | null {
-  return node.kind === 'literal' &&
-    typeof node.value === 'number' &&
-    Number.isInteger(node.value) &&
-    node.value >= 0
+  return node.kind === 'literal' && typeof node.value === 'number' && Number.isInteger(node.value) && node.value >= 0
     ? node.value
     : null;
 }
