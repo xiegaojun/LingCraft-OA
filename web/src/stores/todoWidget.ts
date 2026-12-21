@@ -6,13 +6,17 @@ import type { FlowTodoItem } from '@/types/api';
 
 /** 待办浮窗轮询间隔：60 秒（进入桌面即加载，之后按此间隔刷新） */
 export const TODO_WIDGET_POLL_MS = 60_000;
+/** 待办浮窗拉取条数：工作台待办接口为统一分页形状（默认每页 10 条），浮窗一次取最大页宽展示全部待办 */
+export const TODO_WIDGET_PAGE_SIZE = 100;
 
 /**
- * 待办浮窗数据：复用 GET /api/flow-center/todo；进入桌面加载 + 60s 轮询；
+ * 待办浮窗数据：复用 GET /api/flow-center/todo（统一分页形状，取最大页宽）；进入桌面加载 + 60s 轮询；
  * 请求失败保留上次数据并记录错误（可重试）；切换用户/退出登录清空，避免残留他人待办。
  */
 export const useTodoWidgetStore = defineStore('todoWidget', () => {
   const items = ref<FlowTodoItem[]>([]);
+  /** 待办总数（来自分页响应的 total，用于徽标与展开文案） */
+  const total = ref(0);
   const loading = ref(false);
   /** 是否已成功加载过当前用户的待办（区分「尚未加载」与「暂无待办」） */
   const loaded = ref(false);
@@ -36,9 +40,10 @@ export const useTodoWidgetStore = defineStore('todoWidget', () => {
     const seq = ++requestSeq;
     loading.value = true;
     try {
-      const list = await fetchTodoTasks();
+      const page = await fetchTodoTasks({ page: 1, pageSize: TODO_WIDGET_PAGE_SIZE });
       if (seq !== requestSeq) return;
-      items.value = list;
+      items.value = page.list;
+      total.value = page.total;
       loaded.value = true;
       error.value = '';
     } catch (err) {
@@ -56,6 +61,7 @@ export const useTodoWidgetStore = defineStore('todoWidget', () => {
     if (ownerUserId.value !== userId) {
       requestSeq += 1;
       items.value = [];
+      total.value = 0;
       loading.value = false;
       loaded.value = false;
       error.value = '';
@@ -73,6 +79,7 @@ export const useTodoWidgetStore = defineStore('todoWidget', () => {
     stopTimer();
     requestSeq += 1;
     items.value = [];
+    total.value = 0;
     loading.value = false;
     loaded.value = false;
     error.value = '';
@@ -81,6 +88,7 @@ export const useTodoWidgetStore = defineStore('todoWidget', () => {
 
   return {
     items,
+    total,
     loading,
     loaded,
     error,
