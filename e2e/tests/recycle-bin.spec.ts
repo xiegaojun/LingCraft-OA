@@ -548,6 +548,7 @@ test.describe('回收站（Seam B 冒烟）', () => {
     await expect(page.getByTestId('desktop-icon-profile')).toBeVisible();
     await expect(page.getByTestId('desktop-icon-recycle-bin')).toHaveCount(0);
     await page.getByTestId('logout').click();
+    await expect(page).toHaveURL(/\/login(\?.*)?$/);
 
     // 2) 有回收站菜单与表单菜单、无固定按钮：可看本人删除的记录，但行内与顶部操作按钮均不显示
     const viewer = await createUserWithPermissions(request, adminToken, {
@@ -573,6 +574,7 @@ test.describe('回收站（Seam B 冒烟）', () => {
     await expect(viewerWin.getByTestId('recycle-files-restore-all-btn')).toHaveCount(0);
     await expect(viewerWin.getByTestId('recycle-files-purge-all-btn')).toHaveCount(0);
     await page.getByTestId('logout').click();
+    await expect(page).toHaveURL(/\/login(\?.*)?$/);
 
     // 3) 有菜单 + 仅恢复按钮：恢复可见可用，彻底删除与顶部全部删除不显示
     const restorer = await createUserWithPermissions(request, adminToken, {
@@ -601,6 +603,7 @@ test.describe('回收站（Seam B 冒烟）', () => {
     });
     expect(restoredDetail.ok()).toBeTruthy();
     await page.getByTestId('logout').click();
+    await expect(page).toHaveURL(/\/login(\?.*)?$/);
 
     // 4) admin 绕过：桌面可见回收站图标，面板显示恢复/彻底删除按钮
     await loginAsAdmin(page);
