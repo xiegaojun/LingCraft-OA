@@ -1,13 +1,15 @@
-import { request } from './http';
+import { request, requestBlob } from './http';
 import type {
   FormRecordPage,
   ListPage,
   ListQuery,
   ViewFilter,
   ViewFormOption,
+  ViewImportResult,
   ViewItem,
   ViewPayload,
   ViewRuntimeButtonItem,
+  ViewStandardButtonOption,
 } from '@/types/api';
 
 export interface ViewQuery extends ListQuery {
@@ -88,6 +90,49 @@ export async function fetchViewRuntimeButtons(viewId: number, menuId?: number): 
     params,
   });
   return data.buttons;
+}
+
+/** 视图设计器固定标准按钮选项（需 view-design 菜单权限） */
+export async function fetchViewButtonOptions(): Promise<ViewStandardButtonOption[]> {
+  const data = await request<{ buttons: ViewStandardButtonOption[] }>({
+    url: '/views/button-options',
+    method: 'GET',
+  });
+  return data.buttons;
+}
+
+/** 导出视图当前筛选条件下的全部匹配行为 xlsx（需视图入口菜单的 export 按钮权限） */
+export function exportView(id: number, options: { filters?: ViewFilter[]; menuId?: number } = {}): Promise<Blob> {
+  const params: Record<string, string> = {};
+  if (options.filters && options.filters.length > 0) {
+    params.filters = JSON.stringify(options.filters);
+  }
+  const headers: Record<string, string> = {};
+  if (options.menuId !== undefined && Number.isInteger(options.menuId) && options.menuId > 0) {
+    headers['X-Menu-Id'] = String(options.menuId);
+  }
+  return requestBlob({
+    url: `/views/${id}/export`,
+    method: 'GET',
+    params,
+    headers,
+  });
+}
+
+/** 导入 xlsx：仅单表单视图可用；全量校验存在错误则整体不写入（需视图入口菜单的 import 按钮权限） */
+export function importView(id: number, file: File, options: { menuId?: number } = {}): Promise<ViewImportResult> {
+  const data = new FormData();
+  data.append('file', file);
+  const headers: Record<string, string> = {};
+  if (options.menuId !== undefined && Number.isInteger(options.menuId) && options.menuId > 0) {
+    headers['X-Menu-Id'] = String(options.menuId);
+  }
+  return request<ViewImportResult>({
+    url: `/views/${id}/import`,
+    method: 'POST',
+    data,
+    headers,
+  });
 }
 
 /** 视图数据查询：分页 + 结构化筛选（多条件 AND）；filters 以 JSON 查询串传给后端 */

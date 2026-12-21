@@ -50,9 +50,18 @@ instance.interceptors.response.use(
     }
     return response;
   },
-  (error: AxiosError<ApiEnvelope<unknown>>) => {
+  async (error: AxiosError<ApiEnvelope<unknown> | Blob>) => {
     const status = error.response?.status ?? 0;
-    const envelope = error.response?.data;
+    let payload: unknown = error.response?.data;
+    // 二进制下载（responseType: blob）出错时后端仍返回 JSON 响应体，这里解析出真实错误信息
+    if (payload instanceof Blob) {
+      try {
+        payload = JSON.parse(await payload.text());
+      } catch {
+        payload = undefined;
+      }
+    }
+    const envelope = payload && typeof payload === 'object' ? (payload as ApiEnvelope<unknown>) : undefined;
     const code = typeof envelope?.code === 'number' ? envelope.code : status || -1;
     const message = envelope?.message || error.message || '网络异常，请稍后重试';
     if (status === 401 || code === 401) {

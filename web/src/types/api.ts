@@ -942,14 +942,41 @@ export interface ViewJoin {
 /** 视图按钮位置：工具栏 / 行操作 */
 export type ViewButtonPosition = 'toolbar' | 'row';
 
-/** 视图按钮配置（引用全局按钮目录，可本地改名/图标/位置/显隐/排序；label/icon 空串取定义默认） */
+/** 视图按钮配置（固定标准按钮按动作键 action 引用，可本地改名/图标/位置/显隐/排序；label/icon 空串取定义默认） */
 export interface ViewButtonConfig {
+  /** 标准按钮动作键（add/edit/delete/view/import/importTemplate/export/batchDelete）；旧全局自定义按钮兼容项为 null */
+  action: string | null;
   buttonId: number;
   label: string;
   icon: string;
   position: ViewButtonPosition;
   visible: boolean;
   sort: number;
+  /** 仅「导入模板」按钮可配置：站内 /files/<uuid> 或 http(s) URL */
+  templateUrl: string;
+}
+
+/** 视图设计器固定标准按钮选项（8 个固定集合；default 标记新建默认带入的前 4 个） */
+export interface ViewStandardButtonOption {
+  buttonId: number;
+  action: string;
+  name: string;
+  icon: string;
+  position: ViewButtonPosition;
+  default: boolean;
+}
+
+/** 视图导入校验错误行 */
+export interface ViewImportRowError {
+  row: number;
+  message: string;
+}
+
+/** 视图导入结果：全量校验存在错误时 imported 为 0 且不写入任何记录 */
+export interface ViewImportResult {
+  total: number;
+  imported: number;
+  errors: ViewImportRowError[];
 }
 
 /** 视图列配置 */
@@ -1045,8 +1072,10 @@ export interface ViewRuntimeButtonItem {
   code: string;
   /** 按钮类型：standard 内置语义动作 / custom 执行用户脚本 */
   type: ButtonType;
-  /** 标准按钮语义动作键（add/edit/delete/view/batchDelete 等）；自定义按钮为 null */
+  /** 标准按钮语义动作键（add/edit/delete/view/import/importTemplate/export/batchDelete 等）；自定义按钮为 null */
   action: string | null;
+  /** 仅「导入模板」按钮可配置：站内 /files/<uuid> 或 http(s) URL */
+  templateUrl: string | null;
   /** 按钮定义保存的用户脚本（可为空） */
   script: string | null;
   position: ButtonPosition;
