@@ -115,7 +115,7 @@ test.describe('视图内联自定义按钮与事件配置（Seam B）', () => {
     // 新增内联自定义按钮 1：名称/图标 + 事件配置弹窗（语法错误保存被拒绝）
     await designer.getByTestId('view-custom-button-add-btn').click();
     await expect(buttonRows).toHaveCount(5);
-    await expect(buttonRows.nth(4)).toContainText('custom:custom1');
+    await expect(buttonRows.nth(4)).toContainText('自定义按钮（custom1）');
     await fillControl(buttonRows.nth(4).getByTestId('view-button-label'), '选中汇总');
     await fillControl(buttonRows.nth(4).getByTestId('view-button-icon'), 'Printer');
     await buttonRows.nth(4).getByTestId('view-button-events-btn').click();
@@ -135,7 +135,7 @@ test.describe('视图内联自定义按钮与事件配置（Seam B）', () => {
     // 新增内联自定义按钮 2：插入模板 + openForm
     await designer.getByTestId('view-custom-button-add-btn').click();
     await expect(buttonRows).toHaveCount(6);
-    await expect(buttonRows.nth(5)).toContainText('custom:custom2');
+    await expect(buttonRows.nth(5)).toContainText('自定义按钮（custom2）');
     await fillControl(buttonRows.nth(5).getByTestId('view-button-label'), '打开新增表单');
     await fillControl(buttonRows.nth(5).getByTestId('view-button-icon'), 'Plus');
     await buttonRows.nth(5).getByTestId('view-button-events-btn').click();
@@ -152,7 +152,7 @@ test.describe('视图内联自定义按钮与事件配置（Seam B）', () => {
     // 删除自定义按钮：新增后移除
     await designer.getByTestId('view-custom-button-add-btn').click();
     await expect(buttonRows).toHaveCount(7);
-    await expect(buttonRows.nth(6)).toContainText('custom:custom3');
+    await expect(buttonRows.nth(6)).toContainText('自定义按钮（custom3）');
     await buttonRows.nth(6).getByTestId('view-button-remove-btn').click();
     await expect(buttonRows).toHaveCount(6);
 
