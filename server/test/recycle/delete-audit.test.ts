@@ -325,9 +325,9 @@ describe('回收站删除审计：业务记录/文件软删写入 deleted_by 与
     const draftId = (draftRes.body.data as RecordBody).id;
     const draftsBefore = await withAuth(app.httpRequest().get('/api/flow-center/drafts'));
     expect(draftsBefore.status).toBe(200);
-    expect((draftsBefore.body.data as { list: Array<{ recordId: number }> }).list.map((item) => item.recordId)).toContain(
-      draftId,
-    );
+    expect(
+      (draftsBefore.body.data as { list: Array<{ recordId: number }> }).list.map((item) => item.recordId),
+    ).toContain(draftId);
 
     // 工作台删除草稿：与业务记录删除一致写入 deleted_by/deleted_at
     const removed = await withAuth(app.httpRequest().delete(`/api/flow-center/drafts/${formId}/${draftId}`));
@@ -341,9 +341,12 @@ describe('回收站删除审计：业务记录/文件软删写入 deleted_by 与
     // 进入删除人（当前账号）的回收站「数据」页签
     const recycleRes = await withAuth(app.httpRequest().get('/api/recycle/records?pageSize=100'));
     expect(recycleRes.status).toBe(200);
-    const recycled = (recycleRes.body.data as { list: Array<{ formId: number; recordId: number; recordTitle: string }> })
-      .list;
-    expect(recycled.find((item) => item.formId === formId && item.recordId === draftId)?.recordTitle).toBe('工作台草稿');
+    const recycled = (
+      recycleRes.body.data as { list: Array<{ formId: number; recordId: number; recordTitle: string }> }
+    ).list;
+    expect(recycled.find((item) => item.formId === formId && item.recordId === draftId)?.recordTitle).toBe(
+      '工作台草稿',
+    );
 
     // 恢复：取消软删并清空删除标记，仍为草稿（flow_status=none）并回到工作台草稿页签
     const restored = await withAuth(app.httpRequest().post(`/api/recycle/records/${formId}/${draftId}/restore`));
@@ -356,9 +359,9 @@ describe('回收站删除审计：业务记录/文件软删写入 deleted_by 与
     expect(recordRes.status).toBe(200);
     expect((recordRes.body.data as { flowStatus: string }).flowStatus).toBe('none');
     const draftsAfter = await withAuth(app.httpRequest().get('/api/flow-center/drafts'));
-    expect((draftsAfter.body.data as { list: Array<{ recordId: number }> }).list.map((item) => item.recordId)).toContain(
-      draftId,
-    );
+    expect(
+      (draftsAfter.body.data as { list: Array<{ recordId: number }> }).list.map((item) => item.recordId),
+    ).toContain(draftId);
 
     // 再次删除并彻底删除：物理删除业务表行
     expect((await withAuth(app.httpRequest().delete(`/api/flow-center/drafts/${formId}/${draftId}`))).status).toBe(200);
