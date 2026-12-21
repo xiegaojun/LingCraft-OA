@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue';
+import FileExplorerPanel from './FileExplorerPanel.vue';
 import FileManagePanel from './FileManagePanel.vue';
 import type { MenuItem } from '@/types/api';
 
 /**
  * 文件管理页面：在「文件管理」内置菜单的窗口中渲染。
  * 页内固定 2 个不可关闭页签（「文件管理」「资源管理器」），无新增/关闭页签按钮；
- * 两个页签各为独立的文件管理实例（各自维护当前文件夹、列表、工具栏状态），默认都在根目录；
+ * 两个页签各为独立的文件管理实例（各自维护当前文件夹、列表、工具栏状态与资源管理器的导航历史），默认都在根目录；
  * 任一侧发生数据变更后，另一侧切回时刷新文件夹树与当前列表。
  */
 defineProps<{
@@ -15,18 +16,22 @@ defineProps<{
 
 type FileTabId = 'manage' | 'explorer';
 
+interface FileTabPanelHandle {
+  refresh: () => Promise<void> | void;
+}
+
 const tabs: ReadonlyArray<{ id: FileTabId; label: string }> = [
   { id: 'manage', label: '文件管理' },
   { id: 'explorer', label: '资源管理器' },
 ];
 
 const activeTabId = ref<FileTabId>('manage');
-const panelRefs = new Map<FileTabId, InstanceType<typeof FileManagePanel>>();
+const panelRefs = new Map<FileTabId, FileTabPanelHandle>();
 const dirtyTabIds = reactive(new Set<FileTabId>());
 
 function setPanelRef(id: FileTabId, instance: unknown): void {
   if (instance) {
-    panelRefs.set(id, instance as InstanceType<typeof FileManagePanel>);
+    panelRefs.set(id, instance as FileTabPanelHandle);
   } else {
     panelRefs.delete(id);
   }
@@ -82,7 +87,18 @@ function handleMutated(sourceId: FileTabId): void {
       role="tabpanel"
       :aria-label="tab.label"
     >
-      <FileManagePanel :ref="(el) => setPanelRef(tab.id, el)" :menu="menu" @mutated="handleMutated(tab.id)" />
+      <FileManagePanel
+        v-if="tab.id === 'manage'"
+        :ref="(el) => setPanelRef(tab.id, el)"
+        :menu="menu"
+        @mutated="handleMutated(tab.id)"
+      />
+      <FileExplorerPanel
+        v-else
+        :ref="(el) => setPanelRef(tab.id, el)"
+        :menu="menu"
+        @mutated="handleMutated(tab.id)"
+      />
     </div>
   </div>
 </template>
