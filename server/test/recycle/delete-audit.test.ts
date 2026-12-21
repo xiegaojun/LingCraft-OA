@@ -292,6 +292,81 @@ describe('回收站删除审计：业务记录/文件软删写入 deleted_by 与
     expect(pendingRow.deleted_at).toBeNull();
   });
 
+  test('工作台删除草稿：写入删除人/时间并进入删除人回收站，恢复后仍为草稿，彻底删除物理删除', async () => {
+    const flowRes = await withAuth(app.httpRequest().post('/api/flows')).send({
+      name: '草稿审批',
+      formId,
+      definition: {
+        version: 3,
+        nodes: [
+          { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+          {
+            id: 'approve_1',
+            type: 'approval',
+            name: '部门审批',
+            x: 320,
+            y: 160,
+            approver: { type: 'user', userIds: [adminId] },
+          },
+          { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
+        ],
+        edges: [
+          { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意' } },
+        ],
+      },
+    });
+    expect(flowRes.status, JSON.stringify(flowRes.body)).toBe(200);
+
+    const draftRes = await withAuth(app.httpRequest().post(`/api/forms/${formId}/records?draft=1`)).send({
+      title: '工作台草稿',
+    });
+    expect(draftRes.status).toBe(200);
+    const draftId = (draftRes.body.data as RecordBody).id;
+    const draftsBefore = await withAuth(app.httpRequest().get('/api/flow-center/drafts'));
+    expect(draftsBefore.status).toBe(200);
+    expect((draftsBefore.body.data as { list: Array<{ recordId: number }> }).list.map((item) => item.recordId)).toContain(
+      draftId,
+    );
+
+    // 工作台删除草稿：与业务记录删除一致写入 deleted_by/deleted_at
+    const removed = await withAuth(app.httpRequest().delete(`/api/flow-center/drafts/${formId}/${draftId}`));
+    expect(removed.status).toBe(200);
+    const row = await recordAuditColumns(draftId);
+    expect(Number(row.is_deleted)).toBe(1);
+    expect(Number(row.deleted_by)).toBe(adminId);
+    expect(row.deleted_at).toBeTruthy();
+    expect(Number(row.updated_by)).toBe(adminId);
+
+    // 进入删除人（当前账号）的回收站「数据」页签
+    const recycleRes = await withAuth(app.httpRequest().get('/api/recycle/records?pageSize=100'));
+    expect(recycleRes.status).toBe(200);
+    const recycled = (recycleRes.body.data as { list: Array<{ formId: number; recordId: number; recordTitle: string }> })
+      .list;
+    expect(recycled.find((item) => item.formId === formId && item.recordId === draftId)?.recordTitle).toBe('工作台草稿');
+
+    // 恢复：取消软删并清空删除标记，仍为草稿（flow_status=none）并回到工作台草稿页签
+    const restored = await withAuth(app.httpRequest().post(`/api/recycle/records/${formId}/${draftId}/restore`));
+    expect(restored.status).toBe(200);
+    const restoredRow = await recordAuditColumns(draftId);
+    expect(Number(restoredRow.is_deleted)).toBe(0);
+    expect(restoredRow.deleted_by).toBeNull();
+    expect(restoredRow.deleted_at).toBeNull();
+    const recordRes = await withAuth(app.httpRequest().get(`/api/forms/${formId}/records/${draftId}`));
+    expect(recordRes.status).toBe(200);
+    expect((recordRes.body.data as { flowStatus: string }).flowStatus).toBe('none');
+    const draftsAfter = await withAuth(app.httpRequest().get('/api/flow-center/drafts'));
+    expect((draftsAfter.body.data as { list: Array<{ recordId: number }> }).list.map((item) => item.recordId)).toContain(
+      draftId,
+    );
+
+    // 再次删除并彻底删除：物理删除业务表行
+    expect((await withAuth(app.httpRequest().delete(`/api/flow-center/drafts/${formId}/${draftId}`))).status).toBe(200);
+    const purged = await withAuth(app.httpRequest().delete(`/api/recycle/records/${formId}/${draftId}`));
+    expect(purged.status).toBe(200);
+    expect(await queryRows(`SELECT id FROM \`${tableName}\` WHERE id = ?`, [draftId])).toHaveLength(0);
+  });
+
   test('单文件软删：写入 deleted_by/deleted_at；同文件夹未删除文件保持为空', async () => {
     const manager = await createFileManager();
     const folderRes = await withAuth(app.httpRequest().post('/api/files/folders'), manager.token).send({

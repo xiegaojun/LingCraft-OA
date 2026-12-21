@@ -308,7 +308,7 @@ function openDraft(draft: FlowDraftItem): void {
 async function handleDeleteDraft(draft: FlowDraftItem): Promise<void> {
   if (deletingDraftKey.value !== null) return;
   try {
-    await ElMessageBox.confirm(`确定删除草稿「${draft.recordTitle}」吗？删除后不可恢复。`, '删除草稿', {
+    await ElMessageBox.confirm(`确定删除草稿「${draft.recordTitle}」吗？删除后可在回收站中恢复。`, '删除草稿', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',
