@@ -50,7 +50,14 @@ function edgeCcDefinition(
     version: 3,
     nodes: [
       { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
-      { id: 'approve_1', type: 'approval', name: '部门审批', x: 320, y: 160, approver: { type: 'user', userIds: [approverId] } },
+      {
+        id: 'approve_1',
+        type: 'approval',
+        name: '部门审批',
+        x: 320,
+        y: 160,
+        approver: { type: 'user', userIds: [approverId] },
+      },
       { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
     ],
     edges: [

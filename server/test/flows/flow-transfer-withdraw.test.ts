@@ -262,9 +262,7 @@ describe('撤回：发起人仅在实例审批中时可撤回（Seam A）', () =
       },
     });
     const [task] = await s.todo(s.token1);
-    expect(
-      (await fx.reject(task.taskId, { token: s.token1, comment: '不同意', edgeId: 'e_reject' })).status,
-    ).toBe(200);
+    expect((await fx.reject(task.taskId, { token: s.token1, comment: '不同意', edgeId: 'e_reject' })).status).toBe(200);
     expect((await fx.getRecord(s.form.id, s.record.id, s.applicant.token)).flowStatus).toBe('rejected');
     const withdrawRejected = await fx.withdraw(s.instance.id, { token: s.applicant.token });
     expect(withdrawRejected.status).toBe(400);

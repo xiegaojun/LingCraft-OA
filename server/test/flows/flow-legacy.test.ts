@@ -2,12 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, executeSql, queryRows } from '../helpers/database.ts';
-import {
-  flowFixtures,
-  resetFlowFixtures,
-  legacyCcNodeDefinition,
-  type FlowDetailBody,
-} from './fixtures.ts';
+import { flowFixtures, resetFlowFixtures, legacyCcNodeDefinition, type FlowDetailBody } from './fixtures.ts';
 
 let app: MockApplication;
 let adminToken: string;
@@ -69,10 +64,10 @@ async function insertInFlightInstance(params: {
       [instanceId, task.nodeId, task.nodeName, task.assigneeId, task.status ?? 'pending'],
     );
   }
-  await executeSql(`UPDATE \`lc_form_${params.formId}\` SET flow_status = 'pending', flow_instance_id = ? WHERE id = ?`, [
-    instanceId,
-    params.recordId,
-  ]);
+  await executeSql(
+    `UPDATE \`lc_form_${params.formId}\` SET flow_status = 'pending', flow_instance_id = ? WHERE id = ?`,
+    [instanceId, params.recordId],
+  );
   return instanceId;
 }
 

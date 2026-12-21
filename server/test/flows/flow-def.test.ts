@@ -827,7 +827,13 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' }, cc: { type: 'user', userIds: [] } },
+          {
+            id: 'l2',
+            sourceNodeId: 'a',
+            targetNodeId: 'e',
+            button: { name: '同意' },
+            cc: { type: 'user', userIds: [] },
+          },
         ],
       },
       '抄送人不能为空',
@@ -855,7 +861,13 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' }, cc: { type: 'role', roleIds: [] } },
+          {
+            id: 'l2',
+            sourceNodeId: 'a',
+            targetNodeId: 'e',
+            button: { name: '同意' },
+            cc: { type: 'role', roleIds: [] },
+          },
         ],
       },
       '抄送角色不能为空',

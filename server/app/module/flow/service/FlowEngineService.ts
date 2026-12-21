@@ -1797,13 +1797,9 @@ export class FlowEngineService {
       const currentNode =
         instance.status === 'running' ? findNode(definition, instance.currentNodeId ?? null) : undefined;
       actionButtons =
-        currentNode && currentNode.type === 'approval'
-          ? this.buildActionButtons(definition, currentNode, catalog)
-          : [];
+        currentNode && currentNode.type === 'approval' ? this.buildActionButtons(definition, currentNode, catalog) : [];
       rejectButtons =
-        currentNode && currentNode.type === 'approval'
-          ? this.buildRejectButtons(definition, currentNode, catalog)
-          : [];
+        currentNode && currentNode.type === 'approval' ? this.buildRejectButtons(definition, currentNode, catalog) : [];
       // 已到达过的抄送节点（抄送记录；rejected / withdrawn 实例进度据此展示已完成的抄送节点）
       const ccDoneNodeIds = new Set(instanceCcRecords.map((item) => item.nodeId));
       progress = this.buildProgress(

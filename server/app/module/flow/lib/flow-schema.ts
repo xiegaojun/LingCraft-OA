@@ -280,7 +280,10 @@ function hasLegacyFeatures(raw: Record<string, unknown>): boolean {
     if (edge.condition !== undefined && edge.condition !== null) {
       return true;
     }
-    if (isPlainObject(edge.button) && ('buttonId' in edge.button || 'label' in edge.button || 'visible' in edge.button)) {
+    if (
+      isPlainObject(edge.button) &&
+      ('buttonId' in edge.button || 'label' in edge.button || 'visible' in edge.button)
+    ) {
       return true;
     }
   }
