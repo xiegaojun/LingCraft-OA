@@ -221,7 +221,8 @@ function buttonConfigCodeOf(config: ViewButtonConfig): string {
     return `action:${config.action}`;
   }
   if (config.key) {
-    return `custom:${config.key}`;
+    // 内联自定义按钮的内部定义码（custom:view:<viewId>:<key>）不属于对外契约，展示清晰文案与按钮键
+    return `自定义按钮（${config.key}）`;
   }
   return buttonDefinitionOf(config.buttonId)?.code ?? `#${config.buttonId}`;
 }

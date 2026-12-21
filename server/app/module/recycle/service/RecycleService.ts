@@ -238,8 +238,8 @@ export class RecycleService {
       `SELECT id, name, size, mime, folder_id, deleted_at FROM \`sys_file\`
        WHERE is_deleted = 1 AND deleted_by = ?
        ORDER BY deleted_at DESC, id DESC
-       LIMIT ${query.pageSize} OFFSET ${offset}`,
-      [userId],
+       LIMIT ? OFFSET ?`,
+      [userId, query.pageSize, offset],
     );
     const folders = await SysFileFolder.find();
     const foldersById = new Map(folders.map((folder) => [Number(folder.id), folder]));

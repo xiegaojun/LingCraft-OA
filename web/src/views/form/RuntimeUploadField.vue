@@ -134,7 +134,7 @@ function removeUploadedFile(fileId: number): void {
 }
 
 .runtime-upload-link {
-  color: var(--lc-accent);
+  color: var(--lc-brand);
   text-decoration: none;
 }
 </style>

@@ -1516,9 +1516,12 @@ export class ViewService {
           templateUrl: config.templateUrl || null,
         });
       });
-    for (const config of [...viewConfigRows, ...menuConfigRows].sort(
-      (a, b) => Number(a.sort) - Number(b.sort) || Number(a.id) - Number(b.id),
-    )) {
+    // 视图按钮配置行（ownerType=view）与旧菜单按钮配置行（ownerType=menu）合并：source 与配置归属一致
+    const mergedConfigRows = [
+      ...viewConfigRows.map((row) => ({ row, source: 'view' as const })),
+      ...menuConfigRows.map((row) => ({ row, source: 'menu' as const })),
+    ].sort((a, b) => Number(a.row.sort) - Number(b.row.sort) || Number(a.row.id) - Number(b.row.id));
+    for (const { row: config, source } of mergedConfigRows) {
       push({
         configId: Number(config.id),
         buttonId: Number(config.buttonId),
@@ -1527,7 +1530,7 @@ export class ViewService {
         position: (config.position as ButtonPosition | null) ?? null,
         visible: Boolean(config.visible),
         sort: Number(config.sort),
-        source: 'menu',
+        source,
       });
     }
     return items;

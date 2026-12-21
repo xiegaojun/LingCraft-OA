@@ -165,7 +165,7 @@ watch(
   max-width: 100%;
   height: 120px;
   border: 1px dashed var(--lc-border);
-  border-radius: var(--lc-radius-md, 6px);
+  border-radius: var(--lc-radius-sm);
   background: var(--lc-surface);
   cursor: crosshair;
   box-sizing: border-box;
@@ -190,7 +190,7 @@ watch(
 .runtime-signature-preview {
   max-width: 200px;
   border: 1px solid var(--lc-border);
-  border-radius: var(--lc-radius-md, 6px);
+  border-radius: var(--lc-radius-sm);
   background: var(--lc-surface);
 }
 </style>

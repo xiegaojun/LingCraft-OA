@@ -840,6 +840,8 @@ export interface FormItem {
   buttons: FormButtonConfig[];
   /** 表单级配置（标签位置/宽度、尺寸、必填星号、提交/重置按钮、表单事件） */
   settings: FormSettings;
+  /** 指向该表单的表单菜单 id（表单内联自定义按钮授权上下文；仅详情接口返回） */
+  formMenuIds?: number[];
   createdAt: string | null;
   updatedAt: string | null;
 }

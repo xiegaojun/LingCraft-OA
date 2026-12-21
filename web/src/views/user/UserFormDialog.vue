@@ -418,14 +418,14 @@ function close(): void {
   min-height: 32px;
   padding: 3px 8px;
   border: 1px solid var(--lc-border);
-  border-radius: var(--lc-radius-md, 6px);
+  border-radius: var(--lc-radius-sm);
   background: var(--lc-surface);
   cursor: pointer;
   box-sizing: border-box;
 }
 
 .picker-trigger:hover {
-  border-color: var(--lc-accent);
+  border-color: var(--lc-signal);
 }
 
 .picker-tag {

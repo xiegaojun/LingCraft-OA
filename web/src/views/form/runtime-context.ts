@@ -30,6 +30,8 @@ export interface FormRuntimeContext {
   displays: Record<string, string | null>;
   buttons: Ref<Record<number, ButtonItem>>;
   buttonMenuId: ComputedRef<number>;
+  /** 表单内联自定义按钮的授权菜单上下文（指向该表单的表单菜单 id；视图入口打开表单时与窗口菜单不同） */
+  customButtonMenuIds: ComputedRef<number[]>;
   hasButton: (code: string) => boolean;
   setValue: (name: string, value: unknown) => void;
   setDisplay: (name: string, value: string | null) => void;

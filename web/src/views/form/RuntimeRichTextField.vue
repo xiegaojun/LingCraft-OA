@@ -97,7 +97,7 @@ function handleBlur(): void {
   min-height: 80px;
   padding: 6px 10px;
   border: 1px solid var(--lc-border);
-  border-radius: var(--lc-radius-md, 6px);
+  border-radius: var(--lc-radius-sm);
   background: var(--lc-surface);
   color: var(--lc-text);
   outline: none;
@@ -106,7 +106,7 @@ function handleBlur(): void {
 }
 
 .runtime-richtext:focus {
-  border-color: var(--lc-accent);
+  border-color: var(--lc-signal);
 }
 
 .runtime-richtext.is-disabled {

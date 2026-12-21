@@ -44,7 +44,7 @@ import {
   customButtonCode,
   menuButtonCode,
   resolveButtonDisplay,
-  standardButtonActionOf,
+  standardButtonAction,
   type RuntimeButtonDisplay,
 } from './form-buttons';
 import { eventScriptToFnX } from '@/utils/event-script';
@@ -247,12 +247,41 @@ const tabContext = computed(() => ({
 /** 按钮有效权限码所属窗口菜单 id（标准按钮 menu:<menuId>:<action>；与 X-Menu-Id 上下文一致） */
 const renderMenuId = computed<number>(() => props.windowMenuId ?? props.menu.id);
 
+/**
+ * 表单内联自定义按钮（表单级 buttons 与 lcButton 内联节点）的授权菜单上下文：
+ * 表单内联自定义按钮配置（ownerType=form）的有效权限码只按指向该表单的表单菜单解析
+ * （`menu:<formMenuId>:custom:<key>`）；从视图入口/工作台草稿打开表单时窗口菜单不是表单菜单，
+ * 不能直接拿窗口菜单 id 当按钮权限上下文，优先使用表单详情返回的 formMenuIds。
+ * 表单没有任何表单菜单时普通用户没有按钮授权上下文（隐藏）；超管沿用窗口菜单 id 保持按钮可见（hasButton 恒真）。
+ */
+const customButtonMenuIds = computed<number[]>(() => {
+  const ids = form.value?.formMenuIds ?? [];
+  if (ids.length > 0) {
+    return [...ids];
+  }
+  return auth.user?.isSuperAdmin === true ? [renderMenuId.value] : [];
+});
+
+/** 表单内联自定义按钮的有效权限码：按表单菜单上下文逐个校验 menu:<formMenuId>:custom:<key>，未授权返回 null */
+function formCustomButtonCode(key: string): string | null {
+  const code =
+    customButtonMenuIds.value.map((menuId) => customButtonCode(menuId, key)).find((item) => auth.hasButton(item)) ??
+    null;
+  return code;
+}
+
 /** 表单底部位置（formFooter）的按钮布局节点及其运行时展示（无权限/定义隐藏时过滤） */
 const footerButtonEntries = computed<Array<{ node: FormButtonLayoutNode; display: RuntimeButtonDisplay }>>(() => {
   const nodes = collectFooterButtonNodes(form.value?.layout ?? []);
   const entries: Array<{ node: FormButtonLayoutNode; display: RuntimeButtonDisplay }> = [];
   for (const node of nodes) {
-    const display = resolveButtonDisplay(node, buttonCatalog.value, renderMenuId.value, (code) => auth.hasButton(code));
+    const display = resolveButtonDisplay(
+      node,
+      buttonCatalog.value,
+      renderMenuId.value,
+      (code) => auth.hasButton(code),
+      customButtonMenuIds.value,
+    );
     if (display) {
       entries.push({ node, display });
     }
@@ -290,8 +319,7 @@ const actionEntries = computed<RuntimeActionEntry[]>(() => {
   for (const config of configs) {
     if (config.visible === false) continue;
     if (config.key) {
-      const code = customButtonCode(renderMenuId.value, config.key);
-      if (!auth.hasButton(code)) continue;
+      if (!formCustomButtonCode(config.key)) continue;
       entries.push({
         key: `custom:${config.key}`,
         action: null,
@@ -370,7 +398,7 @@ const actionEntries = computed<RuntimeActionEntry[]>(() => {
       });
       continue;
     }
-    const action = standardButtonActionOf(def);
+    const action = standardButtonAction(def);
     if (action === 'save') {
       if (mergeSaveSubmit.value || formSettings.value.submitButton.visible === false) continue;
       entries.push({
@@ -1191,7 +1219,13 @@ async function runStandardFormAction(action: string | null, label: string): Prom
 
 /** 按钮业务组件点击（底部动作区节点）：标准动作走内置语义，内联自定义按钮执行点击事件脚本，旧目录自定义按钮执行定义脚本 */
 async function handleLayoutButtonClick(node: FormButtonLayoutNode): Promise<void> {
-  const display = resolveButtonDisplay(node, buttonCatalog.value, renderMenuId.value, (code) => auth.hasButton(code));
+  const display = resolveButtonDisplay(
+    node,
+    buttonCatalog.value,
+    renderMenuId.value,
+    (code) => auth.hasButton(code),
+    customButtonMenuIds.value,
+  );
   if (!display) {
     return;
   }
@@ -1314,6 +1348,7 @@ provide(FORM_RUNTIME_KEY, {
   displays,
   buttons: buttonCatalog,
   buttonMenuId: renderMenuId,
+  customButtonMenuIds,
   hasButton: (code: string) => auth.hasButton(code),
   setValue: (name: string, value: unknown) => setRuntimeValue(name, value),
   setDisplay: (name: string, value: string | null) => {

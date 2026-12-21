@@ -1640,8 +1640,8 @@ export class FlowEngineService {
     }
     await rawQuery(
       this.FormDef,
-      `UPDATE ${table} SET is_deleted = 1, updated_by = ?, updated_at = NOW() WHERE id = ? AND is_deleted = 0`,
-      [Number(user.id), recordId],
+      `UPDATE ${table} SET is_deleted = 1, deleted_by = ?, deleted_at = NOW(), updated_by = ?, updated_at = NOW() WHERE id = ? AND is_deleted = 0`,
+      [Number(user.id), Number(user.id), recordId],
     );
   }
 

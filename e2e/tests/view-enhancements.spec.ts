@@ -178,7 +178,7 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
     await buttonRows.nth(2).getByTestId('view-button-visible').click();
     await designer.getByTestId('view-custom-button-add-btn').click();
     await expect(buttonRows).toHaveCount(5);
-    await expect(buttonRows.nth(4)).toContainText('custom:custom1');
+    await expect(buttonRows.nth(4)).toContainText('自定义按钮（custom1）');
     await fillControl(buttonRows.nth(4).getByTestId('view-button-label'), '汇总选中');
     await fillControl(buttonRows.nth(4).getByTestId('view-button-icon'), 'Cpu');
     await buttonRows.nth(4).getByTestId('view-button-events-btn').click();

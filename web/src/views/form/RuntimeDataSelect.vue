@@ -199,8 +199,8 @@ function clearSelection(): void {
 }
 
 .runtime-data-select-option.is-active {
-  background: var(--lc-bg-subtle, transparent);
-  color: var(--lc-primary);
+  background: var(--lc-signal-soft);
+  color: var(--lc-signal);
 }
 
 .runtime-data-select-empty {

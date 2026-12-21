@@ -47,6 +47,8 @@ interface FormItemBody {
   layout: LayoutNode[];
   rule: RuleNode[];
   option: Record<string, unknown>;
+  /** 指向该表单的表单菜单 id（仅详情接口返回） */
+  formMenuIds?: number[];
   createdAt: string;
   updatedAt: string;
 }
@@ -382,12 +384,14 @@ describe('表单 rule 契约：保存/读取/派生字段与列（Seam A）', ()
     expect(columns.memo).toBe('varchar(255)');
     expect(columns.lc_statistic_1).toBeUndefined();
 
-    // 详情与列表返回一致
+    // 详情与列表返回一致（详情附带指向该表单的表单菜单 id：无表单菜单时为空数组，列表不含该字段）
     const detail = await getForm(created.id);
     expect(detail).toEqual(created);
+    expect(created.formMenuIds).toEqual([]);
+    const { formMenuIds: _detailMenuIds, ...createdWithoutMenuIds } = created;
     const list = await withAuth(app.httpRequest().get('/api/forms?pageSize=100'));
     expect(list.status).toBe(200);
-    expect((list.body.data as { list: FormItemBody[] }).list[0]).toEqual(created);
+    expect((list.body.data as { list: FormItemBody[] }).list[0]).toEqual(createdWithoutMenuIds);
   });
 
   test('rule 保存的字段可正常读写记录并按派生规则校验', async () => {

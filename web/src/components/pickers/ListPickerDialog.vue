@@ -202,12 +202,12 @@ function confirm(): void {
 }
 
 .picker-option:hover {
-  background: var(--lc-surface-hover);
+  background: var(--lc-hover-overlay);
 }
 
 .picker-option.is-selected {
   color: var(--lc-text);
-  background: var(--lc-surface-hover);
+  background: var(--lc-signal-soft);
 }
 
 .picker-option-name {
