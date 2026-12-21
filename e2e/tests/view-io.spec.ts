@@ -248,7 +248,7 @@ test.describe('视图标准按钮与导入/导出/导入模板（Seam B）', () 
       tableName: 'e2e_vio_target_form',
       fields: TARGET_FIELDS,
     })) as { id: number };
-    for (let index = 1; index <= 12; index += 1) {
+    for (let index = 1; index <= 24; index += 1) {
       await apiPost(request, token, `/api/forms/${targetForm.id}/records`, {
         title: `目标记录${index}`,
         amount: index,
@@ -326,7 +326,7 @@ test.describe('视图标准按钮与导入/导出/导入模板（Seam B）', () 
         { action: 'delete', label: '', icon: '', position: 'row', visible: true, sort: 70, templateUrl: '' },
         { action: 'view', label: '', icon: '', position: 'row', visible: true, sort: 80, templateUrl: '' },
       ],
-      pageSize: 5,
+      pageSize: 10,
     });
     const menu = await createMenu(request, token, targetView.id, '导入导出目标台账');
 
@@ -342,13 +342,13 @@ test.describe('视图标准按钮与导入/导出/导入模板（Seam B）', () 
     await expect(viewWin.getByTestId('view-toolbar-btn-batchDelete')).toBeVisible();
 
     const rows = viewWin.getByTestId('view-runtime-table').locator('.el-table__body tbody tr');
-    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(10);
 
-    // 按筛选条件导出（当前页仅 5 行，服务端导出全部匹配的 6 行）
+    // 按筛选条件导出（当前页仅 10 行，服务端导出全部匹配的 12 行，跨 2 页）
     await pickFrom(page, viewWin.getByTestId('view-search-select-status'), '待处理');
     await viewWin.getByTestId('view-search-btn').click();
-    await expect(viewWin.getByTestId('view-pagination')).toContainText('6');
-    await expect(rows).toHaveCount(5);
+    await expect(viewWin.getByTestId('view-pagination')).toContainText('12');
+    await expect(rows).toHaveCount(10);
     const exportPromise = page.waitForEvent('download');
     await viewWin.getByTestId('view-toolbar-btn-export').click();
     const exportDownload = await exportPromise;
@@ -357,7 +357,7 @@ test.describe('视图标准按钮与导入/导出/导入模板（Seam B）', () 
     expect(exportedBytes.length).toBeGreaterThan(500);
     expect(exportedBytes.subarray(0, 2).toString('utf8')).toBe('PK');
     await viewWin.getByTestId('view-search-reset').click();
-    await expect(viewWin.getByTestId('view-pagination')).toContainText('12');
+    await expect(viewWin.getByTestId('view-pagination')).toContainText('24');
 
     // 导入模板下载：站内 /files/<uuid> 直链文件内容一致
     const templatePromise = page.waitForEvent('download');
@@ -383,7 +383,7 @@ test.describe('视图标准按钮与导入/导出/导入模板（Seam B）', () 
       total: number;
       list: Array<Record<string, unknown>>;
     };
-    expect(afterImport.total).toBe(14);
+    expect(afterImport.total).toBe(26);
 
     // 导入错误文件：整体不写入，弹窗列出错误行号与原因
     await viewWin.getByTestId('view-toolbar-btn-import').click();
@@ -408,7 +408,7 @@ test.describe('视图标准按钮与导入/导出/导入模板（Seam B）', () 
       total: number;
       list: Array<Record<string, unknown>>;
     };
-    expect(afterInvalid.total).toBe(14);
+    expect(afterInvalid.total).toBe(26);
     expect(afterInvalid.list.some((record) => record.title === '错误行一')).toBeFalsy();
     await page.keyboard.press('Escape');
     await viewWin.getByTestId('window-close').click();
