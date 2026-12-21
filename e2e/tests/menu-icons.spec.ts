@@ -156,6 +156,41 @@ test.describe('菜单图标三来源（Seam B）', () => {
         'data-icon-type',
         'element',
       );
+
+      // 图片图标桌面去底色：磁贴背景透明，图片尺寸与圆角与大/小图标一致（48px/r11、34px/r9）
+      const expected = mode === 'large' ? { size: 48, radius: 11 } : { size: 34, radius: 9 };
+      const imageGlyph = desktopIcon(page, '图片图标菜单').locator('.desktop-icon-glyph');
+      const glyphMetrics = await imageGlyph.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return {
+          background: style.backgroundColor,
+          width: style.width,
+          height: style.height,
+          radius: style.borderRadius,
+        };
+      });
+      expect(glyphMetrics.background).toBe('rgba(0, 0, 0, 0)');
+      expect(glyphMetrics.width).toBe(`${expected.size}px`);
+      expect(glyphMetrics.height).toBe(`${expected.size}px`);
+      expect(glyphMetrics.radius).toBe(`${expected.radius}px`);
+      const imageIconMetrics = await desktopIcon(page, '图片图标菜单')
+        .getByTestId('menu-icon')
+        .evaluate((el) => {
+          const style = getComputedStyle(el);
+          return { width: style.width, height: style.height, radius: style.borderRadius };
+        });
+      expect(imageIconMetrics.width).toBe(`${expected.size}px`);
+      expect(imageIconMetrics.height).toBe(`${expected.size}px`);
+      expect(imageIconMetrics.radius).toBe(`${expected.radius}px`);
+      // 文字与 Element 图标仍显示磁贴色块背景
+      const textGlyphBg = await desktopIcon(page, '文字图标菜单')
+        .locator('.desktop-icon-glyph')
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(textGlyphBg).not.toBe('rgba(0, 0, 0, 0)');
+      const elementGlyphBg = await desktopIcon(page, 'Element图标菜单')
+        .locator('.desktop-icon-glyph')
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(elementGlyphBg).not.toBe('rgba(0, 0, 0, 0)');
     }
 
     // 打开三种图标的窗口：窗口标题与任务栏窗口项按类型渲染

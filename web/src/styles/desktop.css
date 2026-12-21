@@ -455,6 +455,17 @@ html:not(.dark) {
   background: var(--lc-indigo);
 }
 
+/* 图片图标：桌面不叠加磁贴色块底色，图片铺满磁贴尺寸并沿用同一圆角（大 48px/r11、小 34px/r9） */
+.desktop-icon-glyph.is-image {
+  background: transparent;
+}
+
+.desktop-icon-glyph.is-image .lc-menu-icon-image {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
 /* 浅色主题磁贴：暖纸风格深色磁贴 + 反白字（不引入青蓝系；保持 tile-0..5 的顺序语义） */
 html:not(.dark) .desktop-icon-glyph {
   color: #fbf8ef;
