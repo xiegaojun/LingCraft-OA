@@ -618,4 +618,138 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await panel.getByTestId('explorer-search-exit-btn').click();
     await expect.poll(itemNames).toEqual(['甲夹', '乙夹', 'a.txt', 'b.txt', 'c.txt']);
   });
+
+  test('资源管理器页签：右键菜单与工具栏操作（新建文件夹、上传、重命名、移动、复制访问地址、下载、删除）', async ({
+    page,
+    context,
+    request,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'file-manage');
+    await win.getByTestId('file-page-tab-explorer').click();
+    const panel = tabPanel(win, 'explorer');
+    const origin = new URL(page.url()).origin;
+    const ctxMenu = page.getByTestId('explorer-context-menu');
+    const content = panel.getByTestId('explorer-content');
+
+    async function rightClickBlank(): Promise<void> {
+      const rect = await content.boundingBox();
+      expect(rect).toBeTruthy();
+      await page.mouse.click(rect!.x + rect!.width - 16, rect!.y + rect!.height - 16, { button: 'right' });
+    }
+
+    // 空白区域右键菜单：上传文件 / 新建文件夹 / 排序方式子菜单 / 刷新
+    await expect(explorerFolder(panel, '系统文件')).toBeVisible();
+    await rightClickBlank();
+    await expect(ctxMenu).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-upload')).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-new-folder')).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-refresh')).toBeVisible();
+    await ctxMenu.getByTestId('explorer-ctx-sort').click();
+    await expect(ctxMenu.getByTestId('explorer-ctx-sort-menu')).toBeVisible();
+    await ctxMenu.getByTestId('explorer-ctx-sort-name').click();
+    await expect(panel.getByTestId('explorer-sort-btn')).toContainText('名称');
+    await expect(ctxMenu).toHaveCount(0);
+
+    // 右键「新建文件夹」创建根级文件夹「操作夹」（留在根目录并选中）
+    await rightClickBlank();
+    await page.getByTestId('explorer-ctx-new-folder').click();
+    await page.getByTestId('file-folder-name-input').fill('操作夹');
+    await page.getByTestId('file-folder-submit').click();
+    await expect(toastOf(page, '文件夹已创建')).toBeVisible();
+    await expect(explorerFolder(panel, '操作夹')).toHaveAttribute('data-selected', 'true');
+
+    // 双击进入 操作夹，工具栏上传多选文件
+    await explorerFolder(panel, '操作夹').dblclick();
+    await expect(panel.getByTestId('explorer-breadcrumb')).toContainText('操作夹');
+    await panel.getByTestId('explorer-upload-input').setInputFiles([
+      { name: '文档.txt', mimeType: 'text/plain', buffer: Buffer.from('doc-content') },
+      { name: '照片.png', mimeType: 'image/png', buffer: Buffer.from('png-content') },
+    ]);
+    await expect(toastOf(page, '已上传 2 个文件')).toBeVisible();
+    await expect(explorerFile(panel, '文档.txt')).toBeVisible();
+    await expect(explorerFile(panel, '照片.png')).toBeVisible();
+
+    // 工具栏：选中文件后可复制完整访问地址（origin + /files/<uuid>）并可直接访问
+    await explorerFile(panel, '文档.txt').click();
+    await expect(explorerFile(panel, '文档.txt')).toHaveAttribute('data-selected', 'true');
+    await panel.getByTestId('explorer-copy-btn').click();
+    await expect(toastOf(page, '访问地址已复制')).toBeVisible();
+    const copiedUrl = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copiedUrl.startsWith(`${origin}/files/`)).toBeTruthy();
+    expect((await request.get(copiedUrl)).status()).toBe(200);
+
+    // 右键文件：复制访问地址 / 下载 / 重命名 / 移动 / 删除
+    await explorerFile(panel, '照片.png').click({ button: 'right' });
+    await expect(ctxMenu).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-copy')).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-rename')).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-move')).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-delete')).toBeVisible();
+    const downloadPromise = page.waitForEvent('download');
+    await ctxMenu.getByTestId('explorer-ctx-download').click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe('照片.png');
+    await expect(ctxMenu).toHaveCount(0);
+
+    // 右键文件重命名
+    await explorerFile(panel, '照片.png').click({ button: 'right' });
+    await page.getByTestId('explorer-ctx-rename').click();
+    await page.getByTestId('file-rename-input').fill('照片-改.png');
+    await page.getByTestId('file-rename-submit').click();
+    await expect(toastOf(page, '文件已重命名')).toBeVisible();
+    await expect(explorerFile(panel, '照片-改.png')).toBeVisible();
+
+    // 工具栏在当前用户文件夹下新建子文件夹，右键子文件夹重命名
+    await panel.getByTestId('explorer-new-folder-btn').click();
+    await page.getByTestId('file-folder-name-input').fill('子夹');
+    await page.getByTestId('file-folder-submit').click();
+    await expect(toastOf(page, '文件夹已创建')).toBeVisible();
+    await expect(explorerFolder(panel, '子夹')).toHaveAttribute('data-selected', 'true');
+    await explorerFolder(panel, '子夹').click({ button: 'right' });
+    await expect(page.getByTestId('explorer-ctx-open')).toBeVisible();
+    await expect(page.getByTestId('explorer-ctx-upload')).toHaveCount(0);
+    await page.getByTestId('explorer-ctx-rename').click();
+    await page.getByTestId('file-folder-name-input').fill('子夹改');
+    await page.getByTestId('file-folder-submit').click();
+    await expect(toastOf(page, '文件夹已重命名')).toBeVisible();
+    await expect(explorerFolder(panel, '子夹改')).toBeVisible();
+    await expect(explorerFolder(panel, '子夹')).toHaveCount(0);
+
+    // 右键文件移动到 子夹改
+    await explorerFile(panel, '文档.txt').click({ button: 'right' });
+    await page.getByTestId('explorer-ctx-move').click();
+    await pickSelectOption(page, 'file-move-select', '子夹改');
+    await page.getByTestId('file-move-submit').click();
+    await expect(toastOf(page, '文件已移动')).toBeVisible();
+    await expect(panel.getByTestId('explorer-file-item')).toHaveCount(1);
+    await explorerFolder(panel, '子夹改').dblclick();
+    await expect(explorerFile(panel, '文档.txt')).toBeVisible();
+    await panel.getByTestId('explorer-up-btn').click();
+    await expect(explorerFolder(panel, '子夹改')).toBeVisible();
+
+    // 右键文件夹删除（递归删除子文件夹与其中文件）
+    await explorerFolder(panel, '子夹改').click({ button: 'right' });
+    await page.getByTestId('explorer-ctx-delete').click();
+    await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
+    await expect(toastOf(page, '文件夹已删除')).toBeVisible();
+    await expect(explorerFolder(panel, '子夹改')).toHaveCount(0);
+
+    // 归档文件夹只读：右键菜单仅「打开」，进入后上传禁用并显示只读提示，空白右键上传为禁用态
+    await panel.getByTestId('explorer-root-node').click();
+    await explorerFolder(panel, '系统文件').click({ button: 'right' });
+    await expect(page.getByTestId('explorer-ctx-open')).toBeVisible();
+    await expect(page.getByTestId('explorer-ctx-rename')).toHaveCount(0);
+    await expect(page.getByTestId('explorer-ctx-move')).toHaveCount(0);
+    await expect(page.getByTestId('explorer-ctx-delete')).toHaveCount(0);
+    await page.getByTestId('explorer-ctx-open').click();
+    await expect(panel.getByTestId('explorer-breadcrumb')).toContainText('系统文件');
+    await expect(panel.getByTestId('explorer-readonly-hint')).toBeVisible();
+    await expect(panel.getByTestId('explorer-upload-btn')).toBeDisabled();
+    await rightClickBlank();
+    await expect(page.getByTestId('explorer-ctx-upload')).toHaveClass(/is-disabled/);
+    await page.getByTestId('explorer-ctx-upload').click();
+    await expect(toastOf(page, '归档文件夹只读，请选择或新建用户文件夹后上传')).toBeVisible();
+  });
 });

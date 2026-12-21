@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, provide, ref, type Component } from 'vue';
+import { computed, onBeforeUnmount, onMounted, provide, ref, type Component } from 'vue';
 import {
   ArrowDown,
   ArrowLeft,
@@ -55,6 +55,15 @@ interface FileIconMeta {
 
 type ExplorerSelection = { type: 'folder'; folder: FileFolderNode } | { type: 'file'; file: FileItem } | null;
 
+type ContextTarget = { type: 'blank' } | { type: 'folder'; folder: FileFolderNode } | { type: 'file'; file: FileItem };
+
+interface ExplorerContextMenu {
+  x: number;
+  y: number;
+  target: ContextTarget;
+  sortOpen: boolean;
+}
+
 function fileIconMeta(file: FileItem): FileIconMeta {
   const mime = file.mime.toLowerCase();
   const ext = file.name.toLowerCase().split('.').pop() ?? '';
@@ -90,6 +99,19 @@ const searchMode = ref<'folder' | 'global'>('folder');
 const sortMode = ref<ExplorerSort>('date');
 const selection = ref<ExplorerSelection>(null);
 const uploadInputRef = ref<HTMLInputElement | null>(null);
+const contextMenu = ref<ExplorerContextMenu | null>(null);
+
+const contextMenuStyle = computed(() => {
+  const menu = contextMenu.value;
+  if (!menu) {
+    return {};
+  }
+  const width = 212;
+  const height = 320;
+  const left = Math.max(8, Math.min(menu.x, window.innerWidth - width - 8));
+  const top = Math.max(8, Math.min(menu.y, window.innerHeight - height - 8));
+  return { left: `${left}px`, top: `${top}px` };
+});
 
 const canGoBack = computed(() => historyIndex.value > 0);
 const canGoForward = computed(() => historyIndex.value < historyStack.value.length - 1);
@@ -143,8 +165,17 @@ const browser = useFileBrowser(props.menu, {
 });
 provide(FILE_BROWSER_KEY, browser);
 
-const { folderTree, treeLoading, actionError, uploading, canUploadPerm, canCreateFolder, canRename, canMove, canDelete } =
-  browser;
+const {
+  folderTree,
+  treeLoading,
+  actionError,
+  uploading,
+  canUploadPerm,
+  canCreateFolder,
+  canRename,
+  canMove,
+  canDelete,
+} = browser;
 const { openCreateFolder, openRenameFolder, openMoveFolder, deleteFolder } = browser;
 const { handleCopy, handleDownload, openRenameFile, openMoveFile, deleteFile } = browser;
 
@@ -191,29 +222,26 @@ const {
   reset,
   handlePageChange,
   handlePageSizeChange,
-} = usePagedList<FileItem>(
-  (query) => {
-    if (searchMode.value === 'global') {
-      return searchFiles({
-        page: query.page,
-        pageSize: query.pageSize,
-        keyword: query.keyword,
-        sort: sortMode.value,
-      });
-    }
-    if (currentDirId.value === null) {
-      return Promise.resolve({ list: [], total: 0, page: query.page, pageSize: query.pageSize });
-    }
-    return fetchFiles({
+} = usePagedList<FileItem>((query) => {
+  if (searchMode.value === 'global') {
+    return searchFiles({
       page: query.page,
       pageSize: query.pageSize,
       keyword: query.keyword,
-      folderId: currentDirId.value,
       sort: sortMode.value,
     });
-  },
-  '文件加载失败，请稍后重试',
-);
+  }
+  if (currentDirId.value === null) {
+    return Promise.resolve({ list: [], total: 0, page: query.page, pageSize: query.pageSize });
+  }
+  return fetchFiles({
+    page: query.page,
+    pageSize: query.pageSize,
+    keyword: query.keyword,
+    folderId: currentDirId.value,
+    sort: sortMode.value,
+  });
+}, '文件加载失败，请稍后重试');
 
 const fileEntries = computed(() => files.value.map((file) => ({ file, icon: fileIconMeta(file) })));
 
@@ -239,11 +267,11 @@ const canDeleteSelected = computed(() => {
 });
 
 const totalText = computed(() =>
-  isGlobalSearch.value ? `共 ${total.value} 个文件` : `共 ${visibleFolders.value.length} 个文件夹，${total.value} 个文件`,
+  isGlobalSearch.value
+    ? `共 ${total.value} 个文件`
+    : `共 ${visibleFolders.value.length} 个文件夹，${total.value} 个文件`,
 );
-const sortLabel = computed(
-  () => SORT_OPTIONS.find((option) => option.value === sortMode.value)?.label ?? '修改日期',
-);
+const sortLabel = computed(() => SORT_OPTIONS.find((option) => option.value === sortMode.value)?.label ?? '修改日期');
 const emptyText = computed(() => {
   if (isGlobalSearch.value) {
     return '未找到匹配的文件';
@@ -419,6 +447,128 @@ function setSort(command: string | number | object): void {
   void load();
 }
 
+// ---------- 右键菜单 ----------
+
+function closeContextMenu(): void {
+  contextMenu.value = null;
+}
+
+function openBlankContextMenu(event: MouseEvent): void {
+  event.preventDefault();
+  selection.value = null;
+  contextMenu.value = { x: event.clientX, y: event.clientY, target: { type: 'blank' }, sortOpen: false };
+}
+
+function openFolderContextMenu(event: MouseEvent, folder: FileFolderNode): void {
+  event.preventDefault();
+  selectFolder(folder);
+  contextMenu.value = { x: event.clientX, y: event.clientY, target: { type: 'folder', folder }, sortOpen: false };
+}
+
+function openFileContextMenu(event: MouseEvent, file: FileItem): void {
+  event.preventDefault();
+  selectFile(file);
+  contextMenu.value = { x: event.clientX, y: event.clientY, target: { type: 'file', file }, sortOpen: false };
+}
+
+function handleCtxOpen(): void {
+  const target = contextMenu.value?.target;
+  if (target?.type !== 'folder') {
+    return;
+  }
+  closeContextMenu();
+  enterFolder(target.folder);
+}
+
+function handleCtxCopy(): void {
+  const target = contextMenu.value?.target;
+  if (target?.type !== 'file') {
+    return;
+  }
+  closeContextMenu();
+  void handleCopy(target.file);
+}
+
+function handleCtxDownload(): void {
+  const target = contextMenu.value?.target;
+  if (target?.type !== 'file') {
+    return;
+  }
+  closeContextMenu();
+  void handleDownload(target.file);
+}
+
+function handleCtxRename(): void {
+  const target = contextMenu.value?.target;
+  if (!target || target.type === 'blank') {
+    return;
+  }
+  closeContextMenu();
+  if (target.type === 'folder') {
+    openRenameFolder(target.folder);
+  } else {
+    openRenameFile(target.file);
+  }
+}
+
+function handleCtxMove(): void {
+  const target = contextMenu.value?.target;
+  if (!target || target.type === 'blank') {
+    return;
+  }
+  closeContextMenu();
+  if (target.type === 'folder') {
+    openMoveFolder(target.folder);
+  } else {
+    openMoveFile(target.file);
+  }
+}
+
+function handleCtxDelete(): void {
+  const target = contextMenu.value?.target;
+  if (!target || target.type === 'blank') {
+    return;
+  }
+  closeContextMenu();
+  if (target.type === 'folder') {
+    void deleteFolder(target.folder);
+  } else {
+    void deleteFile(target.file);
+  }
+}
+
+function handleCtxUpload(): void {
+  closeContextMenu();
+  triggerUpload();
+}
+
+function handleCtxCreateFolder(): void {
+  closeContextMenu();
+  handleCreateFolder();
+}
+
+function handleCtxRefresh(): void {
+  closeContextMenu();
+  void refresh();
+}
+
+function handleCtxSort(option: ExplorerSort): void {
+  closeContextMenu();
+  setSort(option);
+}
+
+function handleDocumentPointerDown(): void {
+  if (contextMenu.value) {
+    closeContextMenu();
+  }
+}
+
+function handleDocumentKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && contextMenu.value) {
+    closeContextMenu();
+  }
+}
+
 // ---------- 工具栏操作 ----------
 
 function triggerUpload(): void {
@@ -486,8 +636,15 @@ function handleExplorerSizeChange(nextSize: number): void {
 }
 
 onMounted(async () => {
+  document.addEventListener('pointerdown', handleDocumentPointerDown);
+  document.addEventListener('keydown', handleDocumentKeydown);
   await reloadTree();
   await load();
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', handleDocumentPointerDown);
+  document.removeEventListener('keydown', handleDocumentKeydown);
 });
 
 /** 另一页签操作后切回本页签时刷新：重载文件夹树与当前目录（保留当前目录、导航历史、搜索与排序状态） */
@@ -523,7 +680,12 @@ defineExpose({ refresh });
           <el-icon><Files /></el-icon>
           <span>根目录</span>
         </button>
-        <FileFolderTree :data="folderTree" :loading="treeLoading" :current-id="currentDirId" @select="handleTreeSelect" />
+        <FileFolderTree
+          :data="folderTree"
+          :loading="treeLoading"
+          :current-id="currentDirId"
+          @select="handleTreeSelect"
+        />
       </aside>
 
       <section class="explorer-main">
@@ -621,7 +783,12 @@ defineExpose({ refresh });
           >
             上传文件
           </el-button>
-          <el-button v-if="canCreateFolder" size="small" data-testid="explorer-new-folder-btn" @click="handleCreateFolder">
+          <el-button
+            v-if="canCreateFolder"
+            size="small"
+            data-testid="explorer-new-folder-btn"
+            @click="handleCreateFolder"
+          >
             新建文件夹
           </el-button>
           <el-dropdown trigger="click" @command="setSort">
@@ -649,7 +816,12 @@ defineExpose({ refresh });
               下载
             </el-button>
           </template>
-          <el-button v-if="canRenameSelected" size="small" data-testid="explorer-rename-btn" @click="handleRenameSelected">
+          <el-button
+            v-if="canRenameSelected"
+            size="small"
+            data-testid="explorer-rename-btn"
+            @click="handleRenameSelected"
+          >
             重命名
           </el-button>
           <el-button v-if="canMoveSelected" size="small" data-testid="explorer-move-btn" @click="handleMoveSelected">
@@ -684,8 +856,18 @@ defineExpose({ refresh });
         </div>
 
         <template v-else>
-          <div v-loading="loading" class="explorer-content" data-testid="explorer-content" @click="clearSelection">
-            <div v-if="visibleFolders.length > 0 || fileEntries.length > 0" class="explorer-grid" data-testid="explorer-grid">
+          <div
+            v-loading="loading"
+            class="explorer-content"
+            data-testid="explorer-content"
+            @click="clearSelection"
+            @contextmenu.prevent.stop="openBlankContextMenu"
+          >
+            <div
+              v-if="visibleFolders.length > 0 || fileEntries.length > 0"
+              class="explorer-grid"
+              data-testid="explorer-grid"
+            >
               <div
                 v-for="folder in visibleFolders"
                 :key="`folder-${folder.id}`"
@@ -700,6 +882,7 @@ defineExpose({ refresh });
                 :data-selected="isFolderSelected(folder) ? 'true' : 'false'"
                 @click.stop="selectFolder(folder)"
                 @dblclick.stop="enterFolder(folder)"
+                @contextmenu.prevent.stop="openFolderContextMenu($event, folder)"
                 @keydown.enter.stop="enterFolder(folder)"
               >
                 <span class="explorer-item-icon is-folder">
@@ -720,6 +903,7 @@ defineExpose({ refresh });
                 :data-file-icon="entry.icon.kind"
                 :data-selected="isFileSelected(entry.file) ? 'true' : 'false'"
                 @click.stop="selectFile(entry.file)"
+                @contextmenu.prevent.stop="openFileContextMenu($event, entry.file)"
               >
                 <span class="explorer-item-icon" :class="`is-${entry.icon.kind}`">
                   <el-icon :size="42"><component :is="entry.icon.icon" /></el-icon>
@@ -746,6 +930,134 @@ defineExpose({ refresh });
         </template>
       </section>
     </div>
+
+    <Teleport to="body">
+      <div
+        v-if="contextMenu"
+        class="desktop-context-menu explorer-context-menu"
+        data-testid="explorer-context-menu"
+        role="menu"
+        :style="contextMenuStyle"
+        @pointerdown.stop
+        @contextmenu.prevent.stop
+      >
+        <template v-if="contextMenu.target.type === 'folder'">
+          <div class="ctx-item" role="menuitem" data-testid="explorer-ctx-open" @click="handleCtxOpen">打开</div>
+          <template v-if="contextMenu.target.folder.kind === 'user'">
+            <div class="ctx-divider" role="separator" />
+            <div
+              v-if="canRename"
+              class="ctx-item"
+              role="menuitem"
+              data-testid="explorer-ctx-rename"
+              @click="handleCtxRename"
+            >
+              重命名
+            </div>
+            <div v-if="canMove" class="ctx-item" role="menuitem" data-testid="explorer-ctx-move" @click="handleCtxMove">
+              移动
+            </div>
+            <div
+              v-if="canDelete"
+              class="ctx-item"
+              role="menuitem"
+              data-testid="explorer-ctx-delete"
+              @click="handleCtxDelete"
+            >
+              删除
+            </div>
+          </template>
+        </template>
+        <template v-else-if="contextMenu.target.type === 'file'">
+          <div class="ctx-item" role="menuitem" data-testid="explorer-ctx-copy" @click="handleCtxCopy">
+            复制访问地址
+          </div>
+          <div class="ctx-item" role="menuitem" data-testid="explorer-ctx-download" @click="handleCtxDownload">
+            下载
+          </div>
+          <template v-if="canRename || canMove || canDelete">
+            <div class="ctx-divider" role="separator" />
+            <div
+              v-if="canRename"
+              class="ctx-item"
+              role="menuitem"
+              data-testid="explorer-ctx-rename"
+              @click="handleCtxRename"
+            >
+              重命名
+            </div>
+            <div v-if="canMove" class="ctx-item" role="menuitem" data-testid="explorer-ctx-move" @click="handleCtxMove">
+              移动
+            </div>
+            <div
+              v-if="canDelete"
+              class="ctx-item"
+              role="menuitem"
+              data-testid="explorer-ctx-delete"
+              @click="handleCtxDelete"
+            >
+              删除
+            </div>
+          </template>
+        </template>
+        <template v-else>
+          <div
+            v-if="canUploadPerm"
+            class="ctx-item"
+            :class="{ 'is-disabled': !canUploadHere }"
+            role="menuitem"
+            data-testid="explorer-ctx-upload"
+            @click="handleCtxUpload"
+          >
+            上传文件
+          </div>
+          <div
+            v-if="canCreateFolder"
+            class="ctx-item"
+            role="menuitem"
+            data-testid="explorer-ctx-new-folder"
+            @click="handleCtxCreateFolder"
+          >
+            新建文件夹
+          </div>
+          <div v-if="canUploadPerm || canCreateFolder" class="ctx-divider" role="separator" />
+          <div
+            class="ctx-item ctx-has-sub"
+            :class="{ 'is-open': contextMenu.sortOpen }"
+            role="menuitem"
+            aria-haspopup="menu"
+            data-testid="explorer-ctx-sort"
+            @mouseenter="contextMenu.sortOpen = true"
+            @click.stop="contextMenu.sortOpen = true"
+          >
+            <span>排序方式</span>
+            <span class="ctx-arrow" aria-hidden="true">▸</span>
+            <div
+              v-show="contextMenu.sortOpen"
+              class="ctx-submenu explorer-ctx-submenu"
+              role="menu"
+              data-testid="explorer-ctx-sort-menu"
+            >
+              <div
+                v-for="option in SORT_OPTIONS"
+                :key="option.value"
+                class="ctx-item ctx-option"
+                :class="{ 'is-checked': sortMode === option.value }"
+                role="menuitemradio"
+                :aria-checked="sortMode === option.value"
+                :data-testid="`explorer-ctx-sort-${option.value}`"
+                @mouseenter="contextMenu.sortOpen = true"
+                @click.stop="handleCtxSort(option.value)"
+              >
+                <span class="ctx-check" aria-hidden="true">{{ sortMode === option.value ? '✓' : '' }}</span>
+                <span>{{ option.label }}</span>
+              </div>
+            </div>
+          </div>
+          <div class="ctx-item" role="menuitem" data-testid="explorer-ctx-refresh" @click="handleCtxRefresh">刷新</div>
+        </template>
+      </div>
+    </Teleport>
 
     <FileOperationDialogs />
   </div>
