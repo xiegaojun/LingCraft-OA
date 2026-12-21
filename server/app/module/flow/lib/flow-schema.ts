@@ -169,12 +169,11 @@ function positiveIntList(raw: unknown, prefix: string, label: string): number[] 
   }
   const ids: number[] = [];
   for (const item of raw) {
-    const id = typeof item === 'number' ? item : Number(item);
-    if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
+    if (typeof item !== 'number' || !Number.isSafeInteger(item) || item <= 0) {
       throw new ApiError(400, `${prefix}的${label} ID 不合法：${String(item)}`);
     }
-    if (!ids.includes(id)) {
-      ids.push(id);
+    if (!ids.includes(item)) {
+      ids.push(item);
     }
   }
   return ids;

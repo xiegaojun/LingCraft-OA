@@ -599,6 +599,39 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       },
       '审批人不存在或已停用',
     );
+    // 审批人/审批角色 ID 必须为安全正整数：字符串、布尔、数组、小数、非正数一律 400（不做隐式类型转换）
+    for (const invalidIds of [[true], ['1'], [[5]], [1.5], [0], [-3]]) {
+      await expectInvalid(
+        {
+          version: 3,
+          nodes: [
+            { id: 's', type: 'start', name: '开始' },
+            { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: invalidIds } },
+            { id: 'e', type: 'end', name: '结束' },
+          ],
+          edges: [
+            { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+            { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
+          ],
+        },
+        '审批人 ID 不合法',
+      );
+      await expectInvalid(
+        {
+          version: 3,
+          nodes: [
+            { id: 's', type: 'start', name: '开始' },
+            { id: 'a', type: 'approval', name: '审批', approver: { type: 'role', roleIds: invalidIds } },
+            { id: 'e', type: 'end', name: '结束' },
+          ],
+          edges: [
+            { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+            { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
+          ],
+        },
+        '审批角色 ID 不合法',
+      );
+    }
 
     // 多人审批方式：仅 or（或签）/ and（会签），缺省为 or；兼容旧版别名 any / all
     await expectInvalid(
@@ -855,6 +888,43 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       },
       '抄送人不存在或已停用：999999',
     );
+    // 抄送人/抄送角色 ID 必须为安全正整数：字符串、布尔、数组、小数、非正数一律 400
+    for (const invalidIds of [[true], ['1'], [[5]], [1.5], [0], [-3]]) {
+      await expectInvalid(
+        {
+          version: 3,
+          nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
+          edges: [
+            { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+            {
+              id: 'l2',
+              sourceNodeId: 'a',
+              targetNodeId: 'e',
+              button: { name: '同意' },
+              cc: { type: 'user', userIds: invalidIds },
+            },
+          ],
+        },
+        '抄送人 ID 不合法',
+      );
+      await expectInvalid(
+        {
+          version: 3,
+          nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
+          edges: [
+            { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+            {
+              id: 'l2',
+              sourceNodeId: 'a',
+              targetNodeId: 'e',
+              button: { name: '同意' },
+              cc: { type: 'role', roleIds: invalidIds },
+            },
+          ],
+        },
+        '抄送角色 ID 不合法',
+      );
+    }
     await expectInvalid(
       {
         version: 3,
