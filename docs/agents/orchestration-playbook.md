@@ -4,18 +4,23 @@
 
 ## 1. 循环：worktree → 实施 → 合并 → 关票
 
-1. 建 worktree：`git worktree add <WT_ROOT>/ticket-NN -b ticket/NN-slug feat/lingcraft-oa-v1`。
-2. 后台启动**实施子代理**（fresh context）：prompt 指向 `gh issue view NN` + `GLOSSARY.md` + 相关 ADR + 现有代码/README；只按该票改动；不得 push / 改 issue / 直接合并；完成前 `git merge feat/lingcraft-oa-v1` 并解决冲突。
-3. 后台启动**合并子代理**（主仓库，串行）：`git merge --no-ff ticket/NN-slug`，解冲突，复跑受影响的校验（见 §4）；不得 push。
-4. 编排者 `gh issue comment` + `gh issue close` → 推进到下一个 frontier。
-5. 全部票完成后：集成分支跑 `/code-review`，修复后才 `/pr` 或合入 `main`。
+1. 建 worktree：`git worktree add <WT_ROOT>/ticket-NN -b ticket/NN-slug feat/lingcraft-oa-v1`（建完在 worktree 里跑一次 `pnpm install --frozen-lockfile`）。
+2. **串行前台启动实施子代理**（fresh context；模板见 §8.1；不要后台并发——skill 默认的并发策略在本仓库不适用）：prompt 指向 `gh issue view NN` + `GLOSSARY.md` + 相关 ADR + 现有代码/README；只按该票改动；不得 push / 改 issue / 直接合并；完成前 `git merge feat/lingcraft-oa-v1` 并解决冲突。
+3. **串行前台启动合并子代理**（主仓库，模板见 §8.3）：`git merge --no-ff ticket/NN-slug`，解冲突，复跑受影响的校验（见 §4）；不得 push。
+4. 编排者回填 `docs/agents/implementation-status.md`（合并提交号/验证状态/取舍）+ `gh issue comment` + `gh issue close` → 推进到下一个 frontier；清理该票 worktree 与已合并分支（§6）。
+5. 全部票完成后：集成分支跑 `/code-review`（固定点 = 本轮 spec 的实施基线 commit），修复合并后才 `/pr` 或合入 `main` / push。
 
-所有 worktree 共用同一个 MySQL 测试库与 E2E 端口，**票之间串行**，不要并行跑两个实施/合并子代理。
+所有 worktree 共用同一个 MySQL 测试库与 E2E 端口，**票之间串行**：不要并行跑两个实施/合并子代理（编排者等当前子代理返回后再起下一个）。
 
 ## 2. 拆票与子代理预算
 
-- 子代理轮次上限 **150**；长票（如角色权限、表单设计器、视图）接近上限。**单票预估 > 60–80 轮就拆票**（按纵向切片拆，每票可独立验收）。
+- 子代理轮次上限 **300**（本环境实测；旧记录 150 已过时）。**检查点必须写进实施子代理 prompt**：
+  - 约前 30 轮内完成首个纵向切片并 commit（先跑通一条端到端再铺开）；
+  - 累计约 200 轮前必须跑过一次 `pnpm typecheck` + 受影响测试并 commit（保证任何时刻被截断都可续做）；
+  - 预留最后 ~40 轮做收尾校验与 `git merge feat/lingcraft-oa-v1`。
+- **单票预估 > 80–100 轮就拆票**（按纵向切片拆，每票可独立验收）；跨多领域的「审计修复 / 文档收尾」大票（如 #62）也要拆。
 - prompt 必须要求：**每个纵向切片变绿就 commit**（不要攒一个大提交）；收尾只做一次全量校验。
+- **续做**：实施子代理若触达轮次上限被截断（留下未提交改动、未做收尾校验），在同一 worktree 起「续做实施子代理」（模板见 §8.2）：prompt 给出已有提交、`git status` / `git diff` 的未提交改动与尚未跑的验证，要求先提交/修复/验证再继续；不要重做或 amend 已有提交。
 - 改 UI/流程类大票时给子代理时间盒；合并阶段若卡在 E2E，先分类（测试适配 还是 产品 bug）再动手，避免耗尽预算。
 
 ## 3. Token 纪律（实施子代理 prompt 必写）
@@ -36,7 +41,7 @@
 - worktree 工作区干净（无未提交改动）且分支已合并到目标分支最新 tip；`git status` 干净。
 - 新增依赖时：`pnpm-lock.yaml` 已随实现提交、`pnpm install --frozen-lockfile` 通过；lockfile 冲突时以 `pnpm install` 重新生成后提交，不要手改。
 - 涉及补丁/构建配置时留意 `pnpm-workspace.yaml`：`patchedDependencies`（`patches/leoric@2.16.0.patch`，mysql2 选项透传）、`allowBuilds`（`core-js-pure: false` 防 `ERR_PNPM_IGNORED_BUILDS`）、`minimumReleaseAgeExclude`。
-- 合并后复跑：`pnpm typecheck`、`pnpm lint`、`pnpm build`、受影响的 Seam A area、Seam B（有 UI 改动时）。
+- 合并后复跑：`pnpm typecheck`、`pnpm lint`（含 CSS 令牌检查）、`pnpm format:check`、`pnpm build`、受影响的 Seam A area、Seam B（有 UI 改动时）。
 - 合并提交用 `--no-ff`，把合并提交号回填 `docs/agents/implementation-status.md`。
 
 ## 6. Windows worktree 清理快速路径
@@ -54,3 +59,23 @@ git branch -D ticket/NN-slug   # 已合并的票分支
 - 全部票完成后对集成分支做两轴评审（Standards：对照 `CODING_STANDARDS.md`；Spec：对照各 issue）。
 - 评审发现按主题分批修复、每批一个提交并复跑受影响测试；判断性重复（不违反 `CODING_STANDARDS.md` 的历史遗留）可记为已知取舍，不强行重构。
 - 修复、已知限制与交接信息统一写入 `docs/agents/implementation-status.md` 与 `README.md`。
+
+## 8. Prompt 模板（编排者复制，按票替换 `<...>`）
+
+### 8.1 实施子代理
+
+你是 LingCraft-OA v3 票 #<NN> 的**实施子代理**。只做这一张票，完成后向编排者报告。
+
+- 工作区：`<WT_ROOT>/ticket-<NN>`（分支 `ticket/<NN>-<slug>`，基于集成分支 `feat/lingcraft-oa-v1`，node_modules 已装好）。开始先 `git status` / `git log --oneline -1` 确认基于集成分支；若不是，`git reset --hard feat/lingcraft-oa-v1`。所有改动只在此 worktree；**不得** push、改/关 GitHub issue、直接合并到 `feat/lingcraft-oa-v1`、动 worktree 之外的文件。
+- 先读（按需，不要整读 spec）：票 #<NN> 全文（`gh issue view <NN>` 或快照文件）、`GLOSSARY.md`、`CODING_STANDARDS.md`（必读）、相关 ADR（<列出>）、`README.md` 相关段落、`docs/agents/implementation-status.md` 的 v3 段（不要回退已完成票）。相关代码/测试：<列出 3–6 个文件/目录>。
+- 工作方式：动手前调用 Skill 工具 `tdd`；按纵向切片推进，每片变绿即 commit（conventional commit：`feat(<area>): ...` / `test(e2e): ...` 等）；只改本票范围。Token 纪律与长命令规则见 `docs/agents/orchestration-playbook.md` §3–§4；预算与检查点见 §2（约 30 轮内首片提交；约 200 轮前跑一次 `pnpm typecheck` + 受影响测试并提交；预留约 40 轮收尾）。
+- 收尾（只做一次）：`pnpm typecheck`、`pnpm lint`（含 CSS 令牌检查）、`pnpm format:check`、`pnpm build`、受影响 Seam A area 与 Seam B 定向 spec；完成前 `git merge feat/lingcraft-oa-v1`；`git status` 干净且所有改动已提交。
+- 报告（≤250 字，中文）：提交列表（hash + 一句话）、跑了哪些测试及结果、已知偏差/未覆盖点。
+
+### 8.2 续做实施子代理（同一 worktree）
+
+你是票 #<NN> 的**续做实施子代理**（前一实施子代理触达轮次上限被截断）。工作区不变：`<WT_ROOT>/ticket-<NN>`（分支 `ticket/<NN>-<slug>`）。先 `git log --oneline feat/lingcraft-oa-v1..HEAD` 看已有提交、`git status` / `git diff` 看未提交改动；**不要重做或 amend 已有提交**。剩余工作是收尾验证并修复暴露的问题：<列出尚未跑的校验 / 已知失败>。规则同 §8.1。
+
+### 8.3 合并子代理
+
+你是票 #<NN> 的**合并子代理**。主仓库 `<REPO>`，分支 `feat/lingcraft-oa-v1`（应干净）。合并 `ticket/<NN>-<slug>`（提交 <hash 列表>）：`git merge --no-ff ticket/<NN>-<slug> -m "Merge branch 'ticket/<NN>-<slug>' into feat/lingcraft-oa-v1"`，有冲突则解冲突；复跑 `pnpm typecheck` / `lint` / `build` / `format:check`、受影响 Seam A area、受影响 Seam B spec（见 §4–§5；失败先分类 测试适配 vs 产品 bug）；**不得** push、改/关 issue、删分支/worktree；**不要**更新 `implementation-status.md`（由编排者回填）。报告（≤200 字）：合并提交 hash、是否解冲突、复跑命令与结果、遗留问题。

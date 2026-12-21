@@ -254,7 +254,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 ## 已知坑/注意
 
-- 子代理轮次上限 150。长票（#6/#8/#11）接近上限 → prompt 必须要求「每个纵向切片变绿就 commit」+ token 纪律（只跑相关测试文件；全量 Seam A / typecheck / build / Seam B 只收尾各跑一次；输出 `| tail -30`；不读整份 issue #1；不做整仓 grep）。#11 的合并子代理曾在 E2E 调试上耗尽 2 小时/150 轮 → merger prompt 加时间盒（失败先分类：测试适配 vs 产品 bug）。
+- 子代理轮次上限 **300**（本环境实测；历史上记录过 150，已过时）。预算、检查点（首片提交 / 约 200 轮前跑一次验证 / 预留收尾轮次）、拆票（>80–100 轮或跨多领域大票）与「续做实施子代理」规则统一见 `docs/agents/orchestration-playbook.md` §2 与 §8；本轮 #62 实施子代理触达 300 轮上限被截断（留 1 个未提交文件、未验证），按 §8.2 起续做子代理收尾成功。prompt 必须要求「每个纵向切片变绿就 commit」+ token 纪律（只跑相关测试文件；全量 Seam A / typecheck / build / Seam B 只收尾各跑一次；输出 `| tail -30`；不读整份 issue #1；不做整仓 grep）。合并阶段若卡在 E2E → 先分类（测试适配 vs 产品 bug）再动手，避免耗尽预算。
 - E2E/测试偶发：Seam A 高负载下偶发 `HookTimeoutError: Hook timed out in 60000ms`（Egg 启动慢）→ 单独重跑该文件即过（非产品 bug）；`roles.spec.ts` 曾有一次点击未生效 flake（复跑通过）。
 - 新增 tegg 模块后 `server/.egg` 缓存不失效：`pretest` 已清；E2E 前 `pnpm --dir server run clean`。
 - `pnpm install --frozen-lockfile` 若报 `ERR_PNPM_IGNORED_BUILDS`（core-js-pure）→ 已在 `pnpm-workspace.yaml` 的 allowBuilds 配 `core-js-pure: false`。
