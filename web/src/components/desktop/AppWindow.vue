@@ -209,14 +209,7 @@ function onTitleDoubleClick(): void {
         </span>
         <span class="app-window-title">{{ menu.name }}</span>
       </template>
-      <nav
-        v-else
-        class="app-window-tabs"
-        data-testid="window-tabs"
-        role="tablist"
-        aria-label="窗口标签页"
-        @dblclick.stop
-      >
+      <nav v-else class="app-window-tabs" data-testid="window-tabs" role="tablist" aria-label="窗口标签页">
         <div
           v-for="tab in win.tabs"
           :key="tab.id"
@@ -229,6 +222,7 @@ function onTitleDoubleClick(): void {
           :data-active="tab.id === win.activeTabId ? 'true' : 'false'"
           :title="tab.kind === 'root' ? menu.name : tab.title"
           @click="store.activateTab(menu.id, tab.id)"
+          @dblclick.stop
         >
           <span class="app-window-tab-label">{{ tab.kind === 'root' ? menu.name : tab.title }}</span>
           <button
