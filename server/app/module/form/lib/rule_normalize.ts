@@ -959,7 +959,7 @@ function normalizeNode(raw: unknown, ctx: NodeContext, subject: string): FormRul
     if (containsAnyScript(value)) {
       throw new ApiError(400, `${fieldSubject}的默认值不允许携带函数脚本`);
     }
-    queryCheckJsonStrings(value, `${fieldSubject}的默认值`, MAX_PROP_VALUE_LENGTH);
+    checkJsonStrings(value, `${fieldSubject}的默认值`, MAX_PROP_VALUE_LENGTH);
     rule.value = cloneJsonValue(value);
   }
 
@@ -1095,10 +1095,6 @@ function normalizeNode(raw: unknown, ctx: NodeContext, subject: string): FormRul
     rule.props = props;
   }
   return rule;
-}
-
-function queryCheckJsonStrings(value: unknown, subject: string, maxLength: number): void {
-  checkJsonStrings(value, subject, maxLength);
 }
 
 function normalizePropsByType(
