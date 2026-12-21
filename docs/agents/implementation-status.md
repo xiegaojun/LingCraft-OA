@@ -8,7 +8,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 - Spec：Issue #44（按钮与权限重构、表单/流程/视图/看板设计升级、桌面分组与回收站）；子票 **#45–#66（22 张）**，均为 #44 原生 sub-issue、`ready-for-agent`、原生 blocked-by。
 - 文档/ADR（已推送 `83c7dda`）：`GLOSSARY.md`（v3 术语）、ADR-0006（浅色「暖石纸白」+ primary 主色修复口径）、ADR-0011（按钮与权限模型 v3）、ADR-0012（表单设计器重做）、ADR-0013（流程 DSL v3），并修订 0003/0004/0007/0009/0010 备注。
-- 已完成并关闭（9/22）：
+- 已完成并关闭（10/22）：
 
 | 票 | 内容 | 合并提交 |
 |---|---|---|
@@ -21,10 +21,11 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #59 | 表单运行时切换 `@form-create/element-ui` 与能力适配（脚本 `$inject{api,ctx,self,args}`、control、子表单/表格表单、审批/草稿/权限外壳保留） | 75c21eb |
 | #60 | 视图标准按钮与导入/导出/导入模板（服务端 xlsx 用 exceljs；批量删除共用删除权限；单表单导入全量校验整批新增；模板地址配置） | 9aa21d5 |
 | #51 | 全局列表与选择弹窗分页默认每页 10 条（前后端默认同步 10，选项 10/20/50/100 不变；文档同步） | 6259961 |
+| #53 | 文件管理页内双页签与跨文件夹全局搜索（`GET /api/files/search` 返回 `{list,total,page,pageSize}` 含 `folderPath/folderName`；两页签独立状态、切回刷新；页签 2 暂同布局） | ae6a8e6 |
 
-- 验证状态（2026-12-21 #51 合并）：`pnpm typecheck`、`lint`、`build`、`format:check` 通过；Seam A menus 38、users 29、roles 41、depts 16、forms 105、views 57/58、buttons 6、dashboards 25、files 15、flows 63 通过；Seam B list-enhancements/roles/org-user/workbench/form-pickers/view-sources 15 项通过。#45 合并时：Seam A settings 7/7；Seam B desktop/theme/settings/menu-icons 24/24，受影响 dashboard/flow/form-enhancements/view 20/20。
+- 验证状态（2026-12-21 #53 合并）：`pnpm typecheck`、`lint`、`build`、`format:check` 通过；Seam A files 17/17；Seam B file.spec 4/4。#51 合并时：Seam A menus 38、users 29、roles 41、depts 16、forms 105、views 57/58、buttons 6、dashboards 25、files 15、flows 63 通过；Seam B list-enhancements/roles/org-user/workbench/form-pickers/view-sources 15 项通过。#45 合并时：Seam A settings 7/7；Seam B desktop/theme/settings/menu-icons 24/24，受影响 dashboard/flow/form-enhancements/view 20/20。
 - 本机已知环境失败（非票回归）：`server/test/views/view-enhancements.test.ts` 派生标题等值筛选用例在 MySQL 8.0.33 报错 1267——连接 collation（`utf8mb4_general_ci`，mysql2 默认）与表 collation（`utf8mb4_unicode_ci`）不一致；MySQL 9 机上通过。后续 #66 全量验证时注意归类。
-- 下一步无阻塞前沿（#51 关闭后）：#46 桌面分组、#49 RoleTable/UserTable 表格弹窗、#50 个人中心身份证、#52 工作台搜索/重置与五页签分页、#53 文件管理双页签与全局搜索、#55 回收站、#61 视图自定义按钮与事件配置、#63 流程 DSL v3 服务端、#65 看板自定义图表变量。之后解锁： #54←#53、#64←#63、#62←#61（#56/#59 已完成）；#66 文档收尾最后做。
+- 下一步无阻塞前沿（#53 关闭后）：#46 桌面分组、#49 RoleTable/UserTable 表格弹窗、#50 个人中心身份证、#52 工作台搜索/重置与五页签分页、#54 文件资源管理器页签、#55 回收站、#61 视图自定义按钮与事件配置、#63 流程 DSL v3 服务端、#65 看板自定义图表变量。之后解锁： #64←#63、#62←#61（#56/#59 已完成）；#66 文档收尾最后做。
 - 已知过渡破口 / 遗留（待后续票收口）：
   - 旧夹具依赖已删除的 `POST /api/buttons` 或菜单 `buttonConfigs`：E2E `view-script`、`view-enhancements` 中 2 例、`flow-buttons`（交 #61/#62 等迁移）。
   - 旧按钮目录（`sys_button`）与 v2 自定义按钮配置只读兼容保留；待 #61/#62 迁移内联自定义按钮后由 #66 清理。
