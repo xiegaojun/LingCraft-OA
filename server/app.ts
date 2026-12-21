@@ -22,6 +22,7 @@ import { SysRoleMenu } from './app/module/role/model/SysRoleMenu.ts';
 import { BUILTIN_APP_ONLY_BUTTON_DEFS } from './app/module/perm/lib/fixed_buttons.ts';
 import { syncBuiltinAppButtonConfigs } from './app/module/perm/service/builtin_buttons.ts';
 import { migrateLegacyRoleButtonGrants } from './app/module/perm/service/button_grants.ts';
+import { migrateLegacyViewButtons } from './app/module/view/lib/view-button-migration.ts';
 import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/module/file/model/SysFileFolder.ts';
 
 /**
@@ -84,6 +85,15 @@ export default class AppBootHook implements ILifecycleBoot {
     const migratedRoleButtons = await migrateLegacyRoleButtonGrants();
     if (migratedRoleButtons > 0) {
       this.app.logger.info('[bootstrap] migrated %d legacy role button grant(s)', migratedRoleButtons);
+    }
+    const migratedViewButtons = await migrateLegacyViewButtons();
+    if (migratedViewButtons.migratedButtons > 0 || migratedViewButtons.migratedViews > 0) {
+      this.app.logger.info(
+        '[bootstrap] migrated %d legacy view custom button(s) in %d view(s), %d grant(s)',
+        migratedViewButtons.migratedButtons,
+        migratedViewButtons.migratedViews,
+        migratedViewButtons.migratedGrants,
+      );
     }
     await this.seedFileRootFolders();
   }
