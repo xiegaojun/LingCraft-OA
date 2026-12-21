@@ -389,6 +389,7 @@ export function buildFieldGroups(options: {
 }
 
 export const VIEW_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+export const DEFAULT_VIEW_PAGE_SIZE = 10;
 
 /** 视图数据源类型（与服务端 view 模块保持一致） */
 export const VIEW_SOURCE_TYPES: ViewSourceType[] = ['single', 'join', 'api'];

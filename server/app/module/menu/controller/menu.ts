@@ -50,7 +50,7 @@ export class MenuController {
 
   /**
    * 菜单管理列表（统一分页形状 `{ list, total, page, pageSize }`，按排序值升序）：
-   * `?page=&pageSize=&keyword=`；未传分页参数按默认分页（page=1，pageSize=20）返回。
+   * `?page=&pageSize=&keyword=`；未传分页参数按默认分页（page=1，pageSize=10）返回。
    */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(

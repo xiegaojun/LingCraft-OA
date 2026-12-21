@@ -299,7 +299,7 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     expect(viewDetail.body.data).toMatchObject({ id: view.id, name: '订单列表', formId: form.id });
     const viewData = await withAuth(app.httpRequest().get(`/api/views/${view.id}/data`), token);
     expect(viewData.status).toBe(200);
-    expect(viewData.body.data).toMatchObject({ list: [], total: 0, page: 1, pageSize: 20 });
+    expect(viewData.body.data).toMatchObject({ list: [], total: 0, page: 1, pageSize: 10 });
     const formDetail = await withAuth(app.httpRequest().get(`/api/forms/${form.id}`), token);
     expect(formDetail.status).toBe(200);
     expect(formDetail.body.data).toMatchObject({ id: form.id, name: '订单' });

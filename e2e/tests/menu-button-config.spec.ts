@@ -83,6 +83,8 @@ test.describe('菜单按钮配置移除与固定按钮语义（Seam B）', () =>
     await expect(page.getByTestId('menu-form')).toBeHidden();
 
     const rows = win.getByTestId('menu-table').locator('.el-table__body tbody tr');
+    await win.getByTestId('menu-search-input').fill('无按钮配置视图菜单');
+    await win.getByTestId('menu-search-btn').click();
     await rows.filter({ hasText: '无按钮配置视图菜单' }).getByTestId('menu-edit-btn').click();
     await expect(page.getByTestId('menu-form')).toBeVisible();
     await expect(page.getByTestId('menu-form-button-config-btn')).toHaveCount(0);

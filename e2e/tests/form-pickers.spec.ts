@@ -9,6 +9,7 @@ import {
   clickPaletteItem,
   fillRight,
   loginAsAdmin,
+  pickPageSize,
   rightItem,
   windowFor,
 } from '../helpers';
@@ -50,6 +51,10 @@ test.describe('弹窗选择器业务组件：设计器配置 → 运行时弹窗
       password: 'zs-pass-123',
     })) as { id: number; name: string };
     const role = (await apiPost(request, token, '/api/roles', { name: '角色甲' })) as { id: number; name: string };
+    // 额外角色用于验证角色选择弹窗默认每页 10 条与切换每页条数（共 12 个角色）
+    for (let index = 2; index <= 12; index += 1) {
+      await apiPost(request, token, '/api/roles', { name: `角色${String(index).padStart(2, '0')}` });
+    }
 
     await loginAsAdmin(page);
 
@@ -179,11 +184,24 @@ test.describe('弹窗选择器业务组件：设计器配置 → 运行时弹窗
     await expect(deptDialog).toBeHidden();
     await expect(runtimeWin.getByTestId('runtime-field-depts')).toContainText('总部、研发部');
 
-    // 角色（多选角色列表）：弹窗角色列表选「角色甲」
+    // 角色（多选角色列表）：弹窗默认每页 10 条、分页与切换每页条数可用；弹窗角色列表选「角色甲」
     await runtimeWin.getByTestId('runtime-field-roles').click();
     const roleDialog = page.getByTestId('runtime-role-picker-dialog');
     await expect(roleDialog).toBeVisible();
-    await roleDialog.locator('[data-testid^="runtime-role-picker-option-"]').filter({ hasText: '角色甲' }).click();
+    const roleOptions = roleDialog.locator('[data-testid^="runtime-role-picker-option-"]');
+    const rolePagination = page.getByTestId('runtime-role-picker-pagination');
+    await expect(rolePagination).toBeVisible();
+    await expect(rolePagination).toContainText('共 12 条');
+    await expect(roleOptions).toHaveCount(10);
+    await rolePagination.locator('.btn-next').click();
+    await expect(roleOptions).toHaveCount(2);
+    await rolePagination.locator('.btn-prev').click();
+    await expect(roleOptions).toHaveCount(10);
+    await pickPageSize(page, rolePagination, 20);
+    await expect(roleOptions).toHaveCount(12);
+    await pickPageSize(page, rolePagination, 10);
+    await expect(roleOptions).toHaveCount(10);
+    await roleOptions.filter({ hasText: '角色甲' }).click();
     await page.getByTestId('runtime-role-picker-confirm').click();
     await expect(roleDialog).toBeHidden();
     await expect(runtimeWin.getByTestId('runtime-field-roles')).toContainText('角色甲');

@@ -4,9 +4,9 @@ import { requireObject } from './validation.ts';
 /** 管理列表允许的每页条数（与前端分页组件选项一致） */
 export const LIST_PAGE_SIZES = [10, 20, 50, 100] as const;
 export const DEFAULT_LIST_PAGE = 1;
-export const DEFAULT_LIST_PAGE_SIZE = 20;
+export const DEFAULT_LIST_PAGE_SIZE = 10;
 
-/** 管理列表统一查询参数：`page`（默认 1）、`pageSize`（默认 20，仅 10/20/50/100）、`keyword`（已修剪首尾空白） */
+/** 管理列表统一查询参数：`page`（默认 1）、`pageSize`（默认 10，仅 10/20/50/100）、`keyword`（已修剪首尾空白） */
 export interface ListQuery {
   page: number;
   pageSize: number;
@@ -37,9 +37,9 @@ function parsePositiveInt(value: unknown): number | null {
 }
 
 /**
- * 解析管理列表统一查询参数（兼容未传分页参数：按默认分页 page=1 / pageSize=20 返回）：
+ * 解析管理列表统一查询参数（兼容未传分页参数：按默认分页 page=1 / pageSize=10 返回）：
  * - `page` 未传或空串 → 1；其余必须是正整数，否则 400「页码参数不正确」；
- * - `pageSize` 未传或空串 → 20；其余必须是 10/20/50/100，否则 400「每页条数只能是 10/20/50/100」；
+ * - `pageSize` 未传或空串 → 10；其余必须是 10/20/50/100，否则 400「每页条数只能是 10/20/50/100」；
  * - `keyword` 未传或非字符串 → 空串；字符串去除首尾空白（是否忽略大小写由各模块匹配逻辑决定）。
  */
 export function parseListQuery(raw: { page?: unknown; pageSize?: unknown; keyword?: unknown } = {}): ListQuery {

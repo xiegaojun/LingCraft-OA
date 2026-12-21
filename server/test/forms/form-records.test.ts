@@ -208,7 +208,7 @@ describe('表单记录：业务记录 CRUD、系统列、校验、分页与软�
 
       // 列表读回
       const page = await listRecords();
-      expect(page).toEqual({ list: [record], total: 1, page: 1, pageSize: 20 });
+      expect(page).toEqual({ list: [record], total: 1, page: 1, pageSize: 10 });
     });
 
     test('新增记录：缺省字段使用默认值；选填字段为空返回 null；数字四舍五入到 4 位小数', async () => {
@@ -461,7 +461,7 @@ describe('表单记录：业务记录 CRUD、系统列、校验、分页与软�
       const firstPage = await listRecords();
       expect(firstPage.total).toBe(5);
       expect(firstPage.page).toBe(1);
-      expect(firstPage.pageSize).toBe(20);
+      expect(firstPage.pageSize).toBe(10);
       expect(firstPage.list.map((record) => record.title)).toEqual(['单据5', '单据4', '单据3', '单据2', '单据1']);
 
       const secondPage = await listRecords('?page=2&pageSize=2');

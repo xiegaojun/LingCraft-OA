@@ -28,6 +28,7 @@ import {
   API_SEARCH_CONTROLS,
   CONTROL_LABELS,
   DEFAULT_API_TIMEOUT_MS,
+  DEFAULT_VIEW_PAGE_SIZE,
   FORMAT_LABELS,
   OPERATOR_LABELS,
   SELECTION_MODE_LABELS,
@@ -83,7 +84,7 @@ const viewName = ref('');
 const sourceType = ref<ViewSourceType>('single');
 const formId = ref<number | null>(null);
 const apiConfig = ref<ViewApiConfig>(emptyApiConfig());
-const pageSize = ref<number>(20);
+const pageSize = ref<number>(DEFAULT_VIEW_PAGE_SIZE);
 const selectionMode = ref<ViewSelectionMode>('multi');
 const joins = ref<JoinDraft[]>([]);
 const columns = ref<ViewColumn[]>([]);
@@ -362,7 +363,7 @@ async function load(): Promise<void> {
       sourceType.value = 'single';
       formId.value = null;
       apiConfig.value = emptyApiConfig();
-      pageSize.value = 20;
+      pageSize.value = DEFAULT_VIEW_PAGE_SIZE;
       selectionMode.value = 'multi';
       joins.value = [];
       columns.value = [];

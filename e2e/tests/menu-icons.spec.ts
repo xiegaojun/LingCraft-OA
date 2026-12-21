@@ -126,11 +126,15 @@ test.describe('菜单图标三来源（Seam B）', () => {
       .poll(async () => imageDesktopIcon.evaluate((el) => (el as HTMLImageElement).naturalWidth))
       .toBeGreaterThan(0);
 
-    // 菜单管理列表按类型渲染图标
+    // 菜单管理列表按类型渲染图标（新建菜单排序值靠后，按名称搜索后在当前页验证）
+    await win.getByTestId('menu-search-input').fill('Element图标菜单');
+    await win.getByTestId('menu-search-btn').click();
     await expect(menuRows(win).filter({ hasText: 'Element图标菜单' }).getByTestId('menu-icon')).toHaveAttribute(
       'data-icon-type',
       'element',
     );
+    await win.getByTestId('menu-search-input').fill('图片图标菜单');
+    await win.getByTestId('menu-search-btn').click();
     await expect(menuRows(win).filter({ hasText: '图片图标菜单' }).getByTestId('menu-icon')).toHaveAttribute(
       'data-icon-type',
       'image',
@@ -248,7 +252,9 @@ test.describe('菜单图标三来源（Seam B）', () => {
     await submitMenuForm(page);
     await expect(desktopIcon(page, '切换图标菜单').getByTestId('menu-icon')).toHaveAttribute('data-icon-type', 'text');
 
-    // 编辑：回显文字图标类型与图标值
+    // 编辑：回显文字图标类型与图标值（新建菜单排序值靠后，按名称搜索后定位）
+    await win.getByTestId('menu-search-input').fill('切换图标菜单');
+    await win.getByTestId('menu-search-btn').click();
     await menuRows(win).filter({ hasText: '切换图标菜单' }).getByTestId('menu-edit-btn').click();
     await expect(page.getByTestId('menu-form')).toBeVisible();
     await expect(page.getByTestId('menu-form-icon-type').locator('.el-radio-button.is-active')).toHaveText('文字');

@@ -343,6 +343,7 @@ test.describe('视图组合表单与自定义 API 数据源（Seam B 冒烟）',
     expect(savedView).toBeTruthy();
     expect(savedView!.sourceType).toBe('api');
     expect(savedView!.formId).toBeNull();
+    expect(savedView!.pageSize).toBe(10);
     expect(savedView!.apiConfig).toEqual({
       url: `http://127.0.0.1:${stubPort}/api/items`,
       method: 'GET',
@@ -395,7 +396,7 @@ test.describe('视图组合表单与自定义 API 数据源（Seam B 冒烟）',
     const runtimeTable = viewWin.getByTestId('view-runtime-table');
     const rows = runtimeTable.locator('.el-table__body tbody tr');
     await expect(runtimeTable.locator('.el-table__header')).toContainText('名称');
-    await expect(rows).toHaveCount(20);
+    await expect(rows).toHaveCount(10);
     const firstRow = rows.filter({ hasText: '苹果' }).first();
     await expect(firstRow.getByTestId('view-cell-id')).toHaveText('1');
     await expect(firstRow.getByTestId('view-cell-name')).toHaveText('苹果');
@@ -409,14 +410,18 @@ test.describe('视图组合表单与自定义 API 数据源（Seam B 冒烟）',
     expect(stubRequests.length).toBeGreaterThanOrEqual(1);
     const firstUrl = new URL(stubRequests[0].url, 'http://127.0.0.1');
     expect(firstUrl.searchParams.get('p')).toBe('1');
-    expect(firstUrl.searchParams.get('ps')).toBe('20');
+    expect(firstUrl.searchParams.get('ps')).toBe('10');
     expect(stubRequests[0].headers['x-api-key']).toBe('e2e-key');
 
-    // 分页：第 2 页为剩余 2 条
+    // 分页：默认每页 10 条，第 2 页 10 条、第 3 页剩余 2 条
     await viewWin.getByTestId('view-pagination').locator('.btn-next').click();
-    await expect(rows).toHaveCount(2);
+    await expect(rows).toHaveCount(10);
     const secondUrl = new URL(stubRequests[stubRequests.length - 1].url, 'http://127.0.0.1');
     expect(secondUrl.searchParams.get('p')).toBe('2');
+    await viewWin.getByTestId('view-pagination').locator('.btn-next').click();
+    await expect(rows).toHaveCount(2);
+    const thirdUrl = new URL(stubRequests[stubRequests.length - 1].url, 'http://127.0.0.1');
+    expect(thirdUrl.searchParams.get('p')).toBe('3');
 
     // 搜索：关键字 → 映射参数 q 转发，列表来自外部响应；重置恢复
     await fillControl(viewWin.getByTestId('view-search-input-keyword'), '苹果');
@@ -428,6 +433,6 @@ test.describe('视图组合表单与自定义 API 数据源（Seam B 冒烟）',
     expect(searchUrl.searchParams.get('p')).toBe('1');
     expect(stubRequests[stubRequests.length - 1].headers['x-api-key']).toBe('e2e-key');
     await viewWin.getByTestId('view-search-reset').click();
-    await expect(rows).toHaveCount(20);
+    await expect(rows).toHaveCount(10);
   });
 });
