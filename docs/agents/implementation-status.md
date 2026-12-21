@@ -52,6 +52,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - **连接排序规则（#66 环境修复）**：`config.default.ts` 的 `orm.charset` 与 `test/helpers/database.ts` 统一 `utf8mb4_unicode_ci`，与业务表受控 DDL 和测试库默认排序规则一致，修复 MySQL 8.0.33 派生显示字段筛选 1267 collation mix（MySQL 9 同样通过）。
 - **组件与表单取舍**：`docs/agents/component-audit.md` §5.6 的 12 项已知取舍（`select.remote/allowCreate`、`slider.range`、`elTreeSelect.multiple`、`switch.activeValue`、子表单嵌套、`password` 脱敏等）；`vxeTable` 未深度双主题；`FcTdtMapPicker` 有 Key 路径未自动化实测；表单内 ECharts 为静态 JSON 数据源；`form-create-parity.md` 已退役仅作历史记录。
 - **票内已记录偏差**：视图资源管理器「修改日期」排序按 `createdAt`（#54）；看板自定义图表（#65）子表单/表格表单字段不可作数据源、排序空值按 MySQL 语义；回收站（#55）已软删表单下记录也列出、废弃头像进入本人回收站；#49 选角色弹窗读 `/api/roles` 仍需 `role-manage` 权限、被引用角色删除依赖后端拒绝；#59/#62 旧记录值格式兼容处理（upload/dateRange 等由运行时适配保持旧格式）；#63 旧快照详情 `rejectButtons/rejectTargets` 为空、`/api/flows/options` 不再返回 `buttons`；标准保存/草稿按钮不按 `save` 权限码过滤（沿用 v2）；用户脚本以当前登录用户权限执行（ADR-0010 可信配置者）；文件软删不立即清理物理文件（进入回收站后彻底删除才清理）。
+- **已知取舍补记（/code-review 确认）**：#60 视图导入仅做逐行必填/类型/选项/字段校验规则/业务引用校验，表单字段模型无唯一约束概念，唯一性校验未实现；#58 表单设计器外层仍保留名称/表名输入与返回/保存/预览按钮（未收进原生表单配置）；#52 待办浮窗徽标/展开计数使用分页响应 `total`，列表固定 `pageSize=100` 最多渲染前 100 条。
 - **交接信息**：v3 全部子票已合并入 `feat/lingcraft-oa-v1`（#66 合并提交 `f86e6fd`；集成分支本地领先 origin，**未 push**）；无需额外数据库操作（启动迁移/补列/回填/迁移/清理均幂等，旧库自动处理）；各票 worktree 与分支已清理。
 
 ## v2 实施（/implement-spec #19，已完成）

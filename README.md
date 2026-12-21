@@ -200,6 +200,10 @@ v3（Issue #44，#45–#66 共 22 票）已全部落地（合并记录、已知�
 - v3 组件口径与已知取舍（完整见 `docs/agents/component-audit.md`，§5.6 列出 12 项已知取舍，如 `select.remote/allowCreate`、`slider.range`、`elTreeSelect.multiple`、`switch.activeValue`、子表单嵌套、`password` 脱敏等）：表格表单增强族（`tableFormPro`/`nestedTableForm`/`nestedSubTableForm`/`infiniteTableForm`）采用我方自定 schema（`subFields`/`rowConfig`/`nestedSubFields`/`nestedRows`），不与 Pro JSON 字段级兼容；表单内 ECharts 图表为静态 JSON 数据源（看板侧才是表单聚合）；`lcTable` 为简单网格不支持 `colspan`/`rowspan`；`richText`/`fcEditor` 输出经 DOMPurify 白名单清洗；`vxeTable` 沿用 vxe 默认样式，未做双主题深度皮肤；`FcTdtMapPicker` 有 Key 路径未自动化实测；表单内联弹窗/抽屉非激活内容不挂载不校验，需用联动控制。v2 的 Form-Create 复刻差异清单 `docs/agents/form-create-parity.md` 已退役，仅作历史记录。
 - 旧流程定义（v2 DSL）打开时提示按 v3 重新设计且不载入（不自动转换）；在途旧实例按发起时快照继续走完。旧按钮目录清理保守保留仍被按钮配置、角色授权、视图/表单 JSON、流程 v2 定义或实例快照引用的旧自定义按钮定义（如需彻底清除，请先迁移/删除引用它的旧流程定义与旧配置）。
 - 用户脚本（自定义按钮、组件/表单事件、视图自定义按钮，ADR-0010）：在用户浏览器中执行，拥有表单/视图/按钮设计权限的配置者被视为可信，脚本以当前登录用户权限调用接口，安全由配置者负责；后端只保存并做语法校验（v3 事件/按钮脚本为 `$FNX:` 函数 `function onClick($inject){...}`，按钮 `$inject={api,ctx}`、表单事件 `$inject={api,ctx,self,args}`；v2 旧脚本 `AsyncFunction('api','ctx', code)` 由迁移包装），不执行脚本。
+- v3 视图导入已知取舍（#60）：仅数据源为单表单的视图可用；逐行全量校验必填、类型、选项、字段校验规则与业务引用，任一行有错则整批不写入并列出全部错误行；表单字段模型没有「唯一约束」概念，导入不做唯一性校验（唯一性需由业务侧保证）。
+- v3 表单设计器已知取舍（#58，ADR-0012）：设计器外层仍保留表单名称/表名输入与「返回列表 / 保存 / 预览」外壳按钮（未收进原生表单配置面板）。
+- 工作台待办浮窗已知取舍（#52）：待办徽标与「展开全部」计数使用分页响应的 total（真实总数），但列表固定按 pageSize=100 拉取，最多只渲染前 100 条待办。
+
 
 ## 约定
 
