@@ -95,7 +95,7 @@ interface JoinedColumnBinding {
 }
 
 const DEFAULT_PAGE = 1;
-const DEFAULT_PAGE_SIZE = 20;
+const DEFAULT_PAGE_SIZE = 10;
 const MAX_PAGE_SIZE = 100;
 
 function parseRecordId(rawId: unknown): number {
