@@ -13,6 +13,7 @@ import {
   loginToken,
   menuIdByCode,
   openWindowByIcon,
+  pickPageSize,
   windowFor,
 } from '../helpers';
 
@@ -86,11 +87,16 @@ async function draftPageOf(request: APIRequestContext, token: string, query = ''
   return (await apiGet(request, token, `/api/flow-center/drafts${query}`)) as DraftPageBody;
 }
 
-/** 在搜索框输入关键字并按回车（立即查询当前页签） */
-async function searchKeyword(win: Locator, keyword: string): Promise<void> {
+/** 顶部搜索框输入元素（兼容 data-testid 落在 input 本身或外层容器两种渲染） */
+async function searchInput(win: Locator): Promise<Locator> {
   const trigger = win.getByTestId('flow-center-search');
   const tag = await trigger.evaluate((el) => el.tagName.toLowerCase());
-  const input = tag === 'input' ? trigger : trigger.locator('input').first();
+  return tag === 'input' ? trigger : trigger.locator('input').first();
+}
+
+/** 在搜索框输入关键字并按回车（立即查询当前页签） */
+async function searchKeyword(win: Locator, keyword: string): Promise<void> {
+  const input = await searchInput(win);
   await input.fill(keyword);
   await input.press('Enter');
 }
@@ -557,5 +563,317 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     await expect(win.getByTestId('flow-tab-drafts')).toContainText('草稿（2）');
     await expect(draftsTable).toContainText('请假草稿');
     await expect(draftsTable).toContainText('采购草稿');
+  });
+
+  test('顶部搜索/重置按钮：搜索按当前关键词查询当前页签，重置清空关键词并重新加载当前页签', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const { token } = await adminSession(request);
+    const flowCenterMenuId = await menuIdByCode(request, token, 'flow-center');
+    // 独立经办人（同时是发起人与审批人），避免其他用例遗留的 admin 数据干扰计数
+    const actor = (await apiPost(request, token, '/api/users', {
+      username: 'wb_btn_actor',
+      name: '按钮经办人',
+      password: 'wb_btn_actor-pass',
+      roleIds: [],
+    })) as { id: number };
+    const leave = await createApprovalFlowFixture(request, token, {
+      formName: '按钮请假单',
+      tableName: 'e2e_wb_btn_leave',
+      flowName: '请假审批',
+      nodeName: '部门审批',
+      approverIds: [actor.id],
+    });
+    const purchase = await createApprovalFlowFixture(request, token, {
+      formName: '按钮采购单',
+      tableName: 'e2e_wb_btn_purchase',
+      flowName: '采购审批',
+      nodeName: '财务审批',
+      approverIds: [actor.id],
+    });
+    const leaveMenu = (await apiPost(request, token, '/api/menus', {
+      name: '按钮请假入口',
+      icon: '📝',
+      sort: 246,
+      contentType: 'form',
+      target: leave.formId,
+    })) as { id: number };
+    const purchaseMenu = (await apiPost(request, token, '/api/menus', {
+      name: '按钮采购入口',
+      icon: '📝',
+      sort: 247,
+      contentType: 'form',
+      target: purchase.formId,
+    })) as { id: number };
+    const leaveButtons = await apiGetList<{ id: number; code: string }>(
+      request,
+      token,
+      `/api/buttons?menuId=${leaveMenu.id}`,
+    );
+    const purchaseButtons = await apiGetList<{ id: number; code: string }>(
+      request,
+      token,
+      `/api/buttons?menuId=${purchaseMenu.id}`,
+    );
+    const actorRole = (await apiPost(request, token, '/api/roles', {
+      name: 'wb-btn-actor-role',
+      menuIds: [flowCenterMenuId, leaveMenu.id, purchaseMenu.id],
+      buttonIds: [
+        leaveButtons.find((button) => button.code === `menu:${leaveMenu.id}:submit`)!.id,
+        purchaseButtons.find((button) => button.code === `menu:${purchaseMenu.id}:submit`)!.id,
+      ],
+    })) as { id: number };
+    await apiPut(request, token, `/api/users/${actor.id}`, { roleIds: [actorRole.id] });
+    const actorToken = await loginToken(request, 'wb_btn_actor', 'wb_btn_actor-pass');
+    await submitRecordApi(request, actorToken, leave.formId, leaveMenu.id, { title: '年假申请' });
+    await submitRecordApi(request, actorToken, purchase.formId, purchaseMenu.id, { title: 'MacBook 采购' });
+    await createDraftApi(request, actorToken, leave.formId, { title: '请假草稿' }, leaveMenu.id);
+    await createDraftApi(request, actorToken, purchase.formId, { title: '采购草稿' }, purchaseMenu.id);
+
+    await loginAs(page, 'wb_btn_actor', 'wb_btn_actor-pass');
+    const win = await openWorkbench(page);
+    const todoTable = win.getByTestId('flow-todo-table');
+    await expect(win.getByTestId('flow-tab-todo')).toContainText('我的待办（2）');
+
+    // 输入关键词后点击「搜索」按钮（不按回车）：按关键词查询当前页签
+    const input = await searchInput(win);
+    await input.fill('采购');
+    await win.getByTestId('flow-center-search-btn').click();
+    await expect(win.getByTestId('flow-center-search')).toHaveValue('采购');
+    await expect(win.getByTestId('flow-tab-todo')).toContainText('我的待办（1）');
+    await expect(todoTable).toContainText('采购审批');
+    await expect(todoTable).toContainText('MacBook 采购');
+    await expect(todoTable).not.toContainText('请假审批');
+
+    // 切换页签保留关键词并按当前关键词查询：草稿页签同样按「采购」过滤
+    await win.getByTestId('flow-tab-drafts').click();
+    await expect(win.getByTestId('flow-center-search')).toHaveValue('采购');
+    const draftsTable = win.getByTestId('flow-drafts-table');
+    await expect(win.getByTestId('flow-tab-drafts')).toContainText('草稿（1）');
+    await expect(draftsTable).toContainText('采购草稿');
+    await expect(draftsTable).not.toContainText('请假草稿');
+
+    // 点击「重置」：清空关键词并立即重新加载当前页签（草稿恢复全部 2 条）
+    await win.getByTestId('flow-center-reset-btn').click();
+    await expect(win.getByTestId('flow-center-search')).toHaveValue('');
+    await expect(win.getByTestId('flow-tab-drafts')).toContainText('草稿（2）');
+    await expect(draftsTable).toContainText('请假草稿');
+    await expect(draftsTable).toContainText('采购草稿');
+
+    // 切回我的待办：关键词已清空（无残留过滤），显示全部 2 条
+    await win.getByTestId('flow-tab-todo').click();
+    await expect(win.getByTestId('flow-center-search')).toHaveValue('');
+    await expect(win.getByTestId('flow-tab-todo')).toContainText('我的待办（2）');
+    await expect(todoTable).toContainText('请假审批');
+    await expect(todoTable).toContainText('采购审批');
+
+    // 输入关键词后直接点「重置」（不点搜索）：同样清空关键词并重新加载当前页签
+    await input.fill('年假');
+    await win.getByTestId('flow-center-reset-btn').click();
+    await expect(win.getByTestId('flow-center-search')).toHaveValue('');
+    await expect(win.getByTestId('flow-tab-todo')).toContainText('我的待办（2）');
+    await expect(todoTable).toContainText('请假审批');
+    await expect(todoTable).toContainText('采购审批');
+    // 稍候防抖计时未被重置逻辑遗留的空关键词查询覆盖：列表保持完整
+    await page.waitForTimeout(400);
+    await expect(win.getByTestId('flow-tab-todo')).toContainText('我的待办（2）');
+  });
+
+  test('五页签服务端分页：默认每页 10 条、翻页/切换每页条数、处理待办与删除草稿后刷新当前页与计数', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(240_000);
+    const { token } = await adminSession(request);
+    const flowCenterMenuId = await menuIdByCode(request, token, 'flow-center');
+    const actor = (await apiPost(request, token, '/api/users', {
+      username: 'wb_pager',
+      name: '分页经办人',
+      password: 'wb_pager-pass',
+      roleIds: [],
+    })) as { id: number };
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '分页单',
+      tableName: 'e2e_wb_paging',
+      draftEnabled: true,
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    })) as { id: number };
+    await apiPost(request, token, '/api/flows', {
+      name: '分页审批',
+      formId: form.id,
+      definition: {
+        version: 3,
+        nodes: [
+          { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+          {
+            id: 'approve_1',
+            type: 'approval',
+            name: '批量审批',
+            x: 320,
+            y: 160,
+            approver: { type: 'user', userIds: [actor.id] },
+          },
+          { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
+        ],
+        edges: [
+          { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+          {
+            id: 'e2',
+            sourceNodeId: 'approve_1',
+            targetNodeId: 'end',
+            button: { name: '同意' },
+            cc: { type: 'user', userIds: [actor.id] },
+          },
+        ],
+      },
+    });
+    const formMenu = (await apiPost(request, token, '/api/menus', {
+      name: '分页单入口',
+      icon: '📝',
+      sort: 248,
+      contentType: 'form',
+      target: form.id,
+    })) as { id: number };
+    const formButtons = await apiGetList<{ id: number; code: string }>(
+      request,
+      token,
+      `/api/buttons?menuId=${formMenu.id}`,
+    );
+    const actorRole = (await apiPost(request, token, '/api/roles', {
+      name: 'wb-pager-role',
+      menuIds: [flowCenterMenuId, formMenu.id],
+      buttonIds: [formButtons.find((button) => button.code === `menu:${formMenu.id}:submit`)!.id],
+    })) as { id: number };
+    await apiPut(request, token, `/api/users/${actor.id}`, { roleIds: [actorRole.id] });
+    const actorToken = await loginToken(request, 'wb_pager', 'wb_pager-pass');
+    for (let index = 1; index <= 12; index += 1) {
+      const suffix = String(index).padStart(2, '0');
+      await submitRecordApi(request, actorToken, form.id, formMenu.id, { title: `批量单-${suffix}` });
+      await createDraftApi(request, actorToken, form.id, { title: `分页草稿-${suffix}` }, formMenu.id);
+    }
+
+    await loginAs(page, 'wb_pager', 'wb_pager-pass');
+    const win = await openWorkbench(page);
+
+    // ---------- 1. 我的待办：默认每页 10 条，翻页 / 切换每页条数 ----------
+    const todoTable = win.getByTestId('flow-todo-table');
+    const todoPagination = win.getByTestId('flow-todo-pagination');
+    await expect(win.getByTestId('flow-tab-todo')).toContainText('我的待办（12）');
+    await expect(todoPagination).toBeVisible();
+    await expect(todoTable.locator('.el-table__body tr')).toHaveCount(10);
+    await expect(todoTable).toContainText('批量单-01');
+    await expect(todoTable).not.toContainText('批量单-11');
+
+    await todoPagination.locator('.el-pager li.number').filter({ hasText: /^2$/ }).click();
+    await expect(todoTable.locator('.el-table__body tr')).toHaveCount(2);
+    await expect(todoTable).toContainText('批量单-11');
+    await expect(todoTable).toContainText('批量单-12');
+    await expect(todoTable).not.toContainText('批量单-01');
+
+    // 每页条数切到 20：回到第 1 页并显示全部 12 条
+    await pickPageSize(page, todoPagination, 20);
+    await expect(todoTable.locator('.el-table__body tr')).toHaveCount(12);
+    await expect(todoTable).toContainText('批量单-01');
+    await expect(todoTable).toContainText('批量单-12');
+
+    // 切回每页 10 条并翻到第 2 页，准备在第 2 页处理一条待办
+    await pickPageSize(page, todoPagination, 10);
+    await expect(todoTable.locator('.el-table__body tr')).toHaveCount(10);
+    await todoPagination.locator('.el-pager li.number').filter({ hasText: /^2$/ }).click();
+    await expect(todoTable.locator('.el-table__body tr')).toHaveCount(2);
+
+    // ---------- 2. 处理待办后刷新当前页与计数：第 2 页剩 1 条，已办/抄送计数 +1 ----------
+    await todoTable
+      .locator('.el-table__body tr')
+      .filter({ hasText: '批量单-11' })
+      .getByTestId('flow-todo-handle-btn')
+      .click();
+    const drawer = page.getByTestId('flow-detail');
+    await expect(drawer).toBeVisible();
+    await drawer.getByTestId('flow-approve-comment').fill('同意');
+    await drawer.getByTestId('flow-approve-submit').click();
+    await expect(drawer).toBeHidden();
+    await expect(win.getByTestId('flow-tab-todo')).toContainText('我的待办（11）');
+    await expect(todoTable.locator('.el-table__body tr')).toHaveCount(1);
+    await expect(todoTable).toContainText('批量单-12');
+    await expect(win.getByTestId('flow-tab-done')).toContainText('我的已办（1）');
+    await expect(win.getByTestId('flow-tab-cc')).toContainText('抄送我的（1）');
+
+    // 其余 11 条经 API 同意（产生 12 条已办与 12 条抄送），随后切换页签加载最新数据
+    const pending = (await apiGet(request, actorToken, '/api/flow-center/todo?pageSize=100')) as {
+      list: Array<{ taskId: number }>;
+    };
+    expect(pending.list).toHaveLength(11);
+    for (const task of pending.list) {
+      await apiPost(request, actorToken, `/api/flow-center/tasks/${task.taskId}/approve`, { comment: '同意' });
+    }
+
+    // ---------- 3. 我的已办：12 条分页 + 每页条数切换 ----------
+    await win.getByTestId('flow-tab-done').click();
+    const doneTable = win.getByTestId('flow-done-table');
+    const donePagination = win.getByTestId('flow-done-pagination');
+    await expect(win.getByTestId('flow-tab-done')).toContainText('我的已办（12）');
+    await expect(donePagination).toBeVisible();
+    await expect(doneTable.locator('.el-table__body tr')).toHaveCount(10);
+    await donePagination.locator('.el-pager li.number').filter({ hasText: /^2$/ }).click();
+    await expect(doneTable.locator('.el-table__body tr')).toHaveCount(2);
+    await pickPageSize(page, donePagination, 20);
+    await expect(doneTable.locator('.el-table__body tr')).toHaveCount(12);
+
+    // ---------- 4. 我发起的：12 条分页 ----------
+    await win.getByTestId('flow-tab-started').click();
+    const startedTable = win.getByTestId('flow-started-table');
+    const startedPagination = win.getByTestId('flow-started-pagination');
+    await expect(win.getByTestId('flow-tab-started')).toContainText('我发起的（12）');
+    await expect(startedTable.locator('.el-table__body tr')).toHaveCount(10);
+    await startedPagination.locator('.el-pager li.number').filter({ hasText: /^2$/ }).click();
+    await expect(startedTable.locator('.el-table__body tr')).toHaveCount(2);
+
+    // ---------- 5. 抄送我的：12 条分页 ----------
+    await win.getByTestId('flow-tab-cc').click();
+    const ccTable = win.getByTestId('flow-cc-table');
+    const ccPagination = win.getByTestId('flow-cc-pagination');
+    await expect(win.getByTestId('flow-tab-cc')).toContainText('抄送我的（12）');
+    await expect(ccTable.locator('.el-table__body tr')).toHaveCount(10);
+    await ccPagination.locator('.el-pager li.number').filter({ hasText: /^2$/ }).click();
+    await expect(ccTable.locator('.el-table__body tr')).toHaveCount(2);
+
+    // ---------- 6. 草稿：12 条分页；删除第 2 页全部草稿后回到第 1 页并刷新计数 ----------
+    await win.getByTestId('flow-tab-drafts').click();
+    const draftsTable = win.getByTestId('flow-drafts-table');
+    const draftsPagination = win.getByTestId('flow-drafts-pagination');
+    await expect(win.getByTestId('flow-tab-drafts')).toContainText('草稿（12）');
+    await expect(draftsTable.locator('.el-table__body tr')).toHaveCount(10);
+    await draftsPagination.locator('.el-pager li.number').filter({ hasText: /^2$/ }).click();
+    await expect(draftsTable.locator('.el-table__body tr')).toHaveCount(2);
+    await expect(draftsTable).toContainText('分页草稿-01');
+    await expect(draftsTable).toContainText('分页草稿-02');
+
+    const deleteDraftByTitle = async (title: string): Promise<void> => {
+      await draftsTable
+        .locator('.el-table__body tr')
+        .filter({ hasText: title })
+        .getByTestId('flow-draft-delete-btn')
+        .click();
+      const confirmBox = page.locator('.el-message-box');
+      await expect(confirmBox).toBeVisible();
+      await confirmBox.getByRole('button', { name: '删除' }).click();
+      await expect(confirmBox).toBeHidden();
+    };
+    await deleteDraftByTitle('分页草稿-01');
+    await expect(win.getByTestId('flow-tab-drafts')).toContainText('草稿（11）');
+    await expect(draftsTable.locator('.el-table__body tr')).toHaveCount(1);
+    await expect(draftsTable).toContainText('分页草稿-02');
+    await deleteDraftByTitle('分页草稿-02');
+    await expect(win.getByTestId('flow-tab-drafts')).toContainText('草稿（10）');
+    await expect(draftsTable.locator('.el-table__body tr')).toHaveCount(10);
+    await expect(draftsTable).toContainText('分页草稿-12');
+
+    // 处理完所有待办后回到我的待办：列表为空、计数为 0
+    await win.getByTestId('flow-tab-todo').click();
+    await expect(win.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
+    await expect(todoTable).toContainText('暂无待办任务');
   });
 });

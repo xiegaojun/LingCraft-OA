@@ -69,7 +69,7 @@ function onProcessed(): void {
   <section class="todo-widget" data-testid="todo-widget" aria-label="待办浮窗">
     <header class="todo-widget-head">
       <span class="todo-widget-title">我的待办</span>
-      <span class="todo-widget-badge" data-testid="todo-widget-badge">{{ todo.items.length }}</span>
+      <span class="todo-widget-badge" data-testid="todo-widget-badge">{{ todo.total }}</span>
       <button
         type="button"
         class="todo-widget-refresh"
@@ -129,7 +129,7 @@ function onProcessed(): void {
         data-testid="todo-widget-toggle"
         @click="toggleExpanded"
       >
-        {{ expanded ? '收起' : `展开全部（${todo.items.length}）` }}
+        {{ expanded ? '收起' : `展开全部（${todo.total}）` }}
       </button>
     </template>
 

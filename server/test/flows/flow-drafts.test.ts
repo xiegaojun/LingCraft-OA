@@ -369,6 +369,113 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
     expect(await list('/done', null, approver.token)).toHaveLength(2);
   });
 
+  test('待办/已办/我发起的/抄送我的 四页签服务端分页：默认 10 条、total 为过滤后总数、翻页切片与非法参数 400', async () => {
+    const approver = await fx.createUserWithAccess('approver', { menuCodes: ['flow-center'] });
+    const ccUser = await fx.createUserWithAccess('ccuser', { menuCodes: ['flow-center'] });
+    const form = await fx.createForm('批量单');
+    await fx.createFlow({
+      name: '批量审批',
+      formId: form.id,
+      definition: approvalThenCcDefinition(approver.id, ccUser.id),
+    });
+    const titles = [
+      ...Array.from({ length: 10 }, (_, index) => `常规单-${String(index + 1).padStart(2, '0')}`),
+      '特殊单-01',
+      '特殊单-02',
+    ];
+    const recordIds: number[] = [];
+    for (const title of titles) {
+      const record = await fx.createRecord(form.id, { reason: title, days: 1 });
+      expect((await fx.submit(form.id, record.id)).status).toBe(200);
+      recordIds.push(record.id);
+    }
+
+    interface PageBody {
+      list: Array<Record<string, any>>;
+      total: number;
+      page: number;
+      pageSize: number;
+    }
+    async function pageOf(path: string, token: string): Promise<PageBody> {
+      const res = await fx.flowCenterGet(path, token);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      return res.body.data as PageBody;
+    }
+
+    // 我的待办：默认第 1 页每页 10 条（按任务 id 升序），total 为过滤后总数
+    const todoDefault = await pageOf('/todo', approver.token);
+    expect(todoDefault).toMatchObject({ total: 12, page: 1, pageSize: 10 });
+    expect(todoDefault.list.map((item) => item.recordId)).toEqual(recordIds.slice(0, 10));
+    const todoSecond = await pageOf('/todo?page=2&pageSize=10', approver.token);
+    expect(todoSecond).toMatchObject({ total: 12, page: 2, pageSize: 10 });
+    expect(todoSecond.list.map((item) => item.recordId)).toEqual(recordIds.slice(10));
+    // pageSize 可选 20/50/100
+    const todoAll = await pageOf('/todo?page=1&pageSize=20', approver.token);
+    expect(todoAll).toMatchObject({ total: 12, page: 1, pageSize: 20 });
+    expect(todoAll.list).toHaveLength(12);
+    // 关键字 + 分页叠加：total 为关键字过滤后的总数，再按页切片
+    const todoFiltered = await pageOf(
+      `/todo?keyword=${encodeURIComponent('特殊单')}&page=1&pageSize=10`,
+      approver.token,
+    );
+    expect(todoFiltered).toMatchObject({ total: 2, page: 1, pageSize: 10 });
+    expect(todoFiltered.list.map((item) => item.recordTitle).sort()).toEqual(['特殊单-01', '特殊单-02']);
+    const todoFilteredSecond = await pageOf(
+      `/todo?keyword=${encodeURIComponent('特殊单')}&page=2&pageSize=10`,
+      approver.token,
+    );
+    expect(todoFilteredSecond).toMatchObject({ total: 2, page: 2, pageSize: 10 });
+    expect(todoFilteredSecond.list).toEqual([]);
+    // 越界页返回空列表但 total 仍为总数
+    const todoBeyond = await pageOf('/todo?page=5&pageSize=10', approver.token);
+    expect(todoBeyond).toMatchObject({ total: 12, page: 5, pageSize: 10 });
+    expect(todoBeyond.list).toEqual([]);
+
+    // 我发起的（admin 为发起人）：按实例 id 倒序分页
+    const startedDefault = await pageOf('/started', adminToken);
+    expect(startedDefault).toMatchObject({ total: 12, page: 1, pageSize: 10 });
+    expect(startedDefault.list).toHaveLength(10);
+    const startedSecond = await pageOf('/started?page=2&pageSize=10', adminToken);
+    expect(startedSecond).toMatchObject({ total: 12, page: 2, pageSize: 10 });
+    expect(startedSecond.list).toHaveLength(2);
+    const startedIds = [...startedDefault.list, ...startedSecond.list].map((item) => Number(item.id));
+    expect(new Set(startedIds).size).toBe(12);
+    expect(startedIds).toEqual([...startedIds].sort((a, b) => b - a));
+
+    // 非法分页参数 400
+    expect((await fx.flowCenterGet('/todo?page=0', approver.token)).status).toBe(400);
+    expect((await fx.flowCenterGet('/todo?pageSize=15', approver.token)).status).toBe(400);
+    expect((await fx.flowCenterGet('/started?page=abc', adminToken)).status).toBe(400);
+
+    // 审批人同意全部 12 条 → 我的已办 / 抄送我的 各 12 条，同样按服务端分页返回
+    const todoAllForApprove = await pageOf('/todo?page=1&pageSize=100', approver.token);
+    for (const item of todoAllForApprove.list) {
+      expect((await fx.approve(Number(item.taskId), { token: approver.token, comment: '同意' })).status).toBe(200);
+    }
+    expect(await pageOf('/todo', approver.token)).toMatchObject({ total: 0, page: 1, pageSize: 10, list: [] });
+
+    const doneDefault = await pageOf('/done', approver.token);
+    expect(doneDefault).toMatchObject({ total: 12, page: 1, pageSize: 10 });
+    expect(doneDefault.list).toHaveLength(10);
+    const doneSecond = await pageOf('/done?page=2&pageSize=10', approver.token);
+    expect(doneSecond).toMatchObject({ total: 12, page: 2, pageSize: 10 });
+    expect(doneSecond.list).toHaveLength(2);
+    expect(new Set([...doneDefault.list, ...doneSecond.list].map((item) => Number(item.taskId))).size).toBe(12);
+    const doneFiltered = await pageOf(`/done?keyword=${encodeURIComponent('特殊单')}`, approver.token);
+    expect(doneFiltered).toMatchObject({ total: 2, page: 1, pageSize: 10 });
+
+    const ccDefault = await pageOf('/cc', ccUser.token);
+    expect(ccDefault).toMatchObject({ total: 12, page: 1, pageSize: 10 });
+    expect(ccDefault.list).toHaveLength(10);
+    const ccSecond = await pageOf('/cc?page=2&pageSize=10', ccUser.token);
+    expect(ccSecond).toMatchObject({ total: 12, page: 2, pageSize: 10 });
+    expect(ccSecond.list).toHaveLength(2);
+    expect((await fx.flowCenterGet('/cc?pageSize=15', ccUser.token)).status).toBe(400);
+    const ccFilteredAll = await pageOf(`/cc?keyword=${encodeURIComponent('特殊单')}&pageSize=100`, ccUser.token);
+    expect(ccFilteredAll).toMatchObject({ total: 2, page: 1, pageSize: 100 });
+    expect(ccFilteredAll.list.map((item) => item.recordTitle).sort()).toEqual(['特殊单-01', '特殊单-02']);
+  });
+
   test('提交审批后草稿从草稿页签消失并进入「我发起的」', async () => {
     const form = await fx.createForm('请假单');
     const approver = await fx.createUser('approver1');

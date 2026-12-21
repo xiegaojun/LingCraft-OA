@@ -150,54 +150,43 @@ export async function submitApproval(
   return data.instance;
 }
 
-/** 工作台页签查询参数：keyword 按当前页签过滤（记录标题 / 流程名称 / 节点名称） */
-export interface WorkbenchQuery {
-  keyword?: string;
-}
+/** 工作台页签查询参数：统一分页（page 默认 1、pageSize 默认 10 可选 10/20/50/100）+ keyword（标题 / 流程名称 / 节点名称过滤） */
+export type WorkbenchQuery = ListQuery;
 
-function keywordParams(query: WorkbenchQuery): Record<string, string> | undefined {
-  const keyword = query.keyword?.trim();
-  return keyword ? { keyword } : undefined;
-}
-
-/** 工作台「我的待办」 */
-export async function fetchTodoTasks(query: WorkbenchQuery = {}): Promise<FlowTodoItem[]> {
-  const data = await request<{ list: FlowTodoItem[] }>({
+/** 工作台「我的待办」（统一分页形状） */
+export function fetchTodoTasks(query: WorkbenchQuery = {}): Promise<ListPage<FlowTodoItem>> {
+  return request<ListPage<FlowTodoItem>>({
     url: '/flow-center/todo',
     method: 'GET',
-    params: keywordParams(query),
+    params: query,
   });
-  return data.list;
 }
 
-/** 工作台「我的已办」 */
-export async function fetchDoneTasks(query: WorkbenchQuery = {}): Promise<FlowDoneItem[]> {
-  const data = await request<{ list: FlowDoneItem[] }>({
+/** 工作台「我的已办」（统一分页形状） */
+export function fetchDoneTasks(query: WorkbenchQuery = {}): Promise<ListPage<FlowDoneItem>> {
+  return request<ListPage<FlowDoneItem>>({
     url: '/flow-center/done',
     method: 'GET',
-    params: keywordParams(query),
+    params: query,
   });
-  return data.list;
 }
 
-/** 工作台「我发起的」 */
-export async function fetchStartedInstances(query: WorkbenchQuery = {}): Promise<FlowInstanceItem[]> {
-  const data = await request<{ list: FlowInstanceItem[] }>({
+/** 工作台「我发起的」（统一分页形状） */
+export function fetchStartedInstances(query: WorkbenchQuery = {}): Promise<ListPage<FlowInstanceItem>> {
+  return request<ListPage<FlowInstanceItem>>({
     url: '/flow-center/started',
     method: 'GET',
-    params: keywordParams(query),
+    params: query,
   });
-  return data.list;
 }
 
-/** 工作台「抄送我的」 */
-export async function fetchCcRecords(query: WorkbenchQuery = {}): Promise<FlowCcItem[]> {
-  const data = await request<{ list: FlowCcItem[] }>({
+/** 工作台「抄送我的」（统一分页形状） */
+export function fetchCcRecords(query: WorkbenchQuery = {}): Promise<ListPage<FlowCcItem>> {
+  return request<ListPage<FlowCcItem>>({
     url: '/flow-center/cc',
     method: 'GET',
-    params: keywordParams(query),
+    params: query,
   });
-  return data.list;
 }
 
 /** 工作台「草稿」页签：本人创建、表单绑定流程且 flow_status=none 的记录（统一分页形状；keyword 按标题/表单名过滤） */
