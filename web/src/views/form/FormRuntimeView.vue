@@ -39,12 +39,15 @@ import { evaluateFormula } from '@/utils/formula';
 import { isFieldHiddenByControl } from './field-control';
 import { ROW_TABLE_FIELD_TYPES } from './form-schema';
 import {
+  FORM_STANDARD_ACTION_LABELS,
   collectFooterButtonNodes,
+  customButtonCode,
   menuButtonCode,
   resolveButtonDisplay,
   standardButtonActionOf,
   type RuntimeButtonDisplay,
 } from './form-buttons';
+import { eventScriptToFnX } from '@/utils/event-script';
 import { buildFormScriptApi, buildFormScriptCtx } from './form-script-api';
 import { resolveActionMenuId } from './action-menu-context';
 import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-options';
@@ -275,8 +278,9 @@ interface RuntimeActionEntry {
 
 /**
  * 表单按钮配置 → 运行时动作按钮（按配置排序；过滤定义/本地隐藏、按权限、草稿与合并保存提交开关协调）：
- * 标准按钮走内置语义（save/saveDraft/submit），自定义按钮按定义权限码显示并执行其 JS 脚本；
- * 合并保存与提交开启时隐藏单独保存按钮；启用草稿开启时才显示保存草稿。
+ * - 内联自定义按钮（key）：权限码 menu:<menuId>:custom:<key>，点击执行事件脚本（function onClick($inject)）；
+ * - 旧目录自定义按钮引用（兼容）：按定义权限码显示并执行其 JS 脚本；
+ * - 标准按钮走内置语义（save/saveDraft/submit），合并保存与提交开启时隐藏单独保存按钮；启用草稿开启时才显示保存草稿。
  */
 const actionEntries = computed<RuntimeActionEntry[]>(() => {
   const formValue = form.value;
@@ -284,8 +288,72 @@ const actionEntries = computed<RuntimeActionEntry[]>(() => {
   const configs = [...(formValue.buttons ?? [])].sort((a, b) => a.sort - b.sort);
   const entries: RuntimeActionEntry[] = [];
   for (const config of configs) {
+    if (config.visible === false) continue;
+    if (config.key) {
+      const code = customButtonCode(renderMenuId.value, config.key);
+      if (!auth.hasButton(code)) continue;
+      entries.push({
+        key: `custom:${config.key}`,
+        action: null,
+        testId: `runtime-action-button-custom-${config.key}`,
+        label: config.label || '自定义按钮',
+        icon: config.icon || '',
+        style: (config.buttonStyle ?? 'default') as FormButtonStyle,
+        custom: true,
+        buttonId: 0,
+        script: config.events?.click ?? null,
+      });
+      continue;
+    }
+    if (config.action) {
+      const action = config.action;
+      if (action === 'save') {
+        if (mergeSaveSubmit.value || formSettings.value.submitButton.visible === false) continue;
+        entries.push({
+          key: 'save',
+          action,
+          testId: 'runtime-submit',
+          label: formSettings.value.submitButton.text || config.label || FORM_STANDARD_ACTION_LABELS.save,
+          icon: config.icon || '',
+          style: 'primary',
+          custom: false,
+          buttonId: 0,
+          script: null,
+        });
+      } else if (action === 'saveDraft') {
+        if (!draftEnabled.value) continue;
+        entries.push({
+          key: 'saveDraft',
+          action,
+          testId: 'runtime-save-draft',
+          label: config.label || FORM_STANDARD_ACTION_LABELS.saveDraft,
+          icon: config.icon || '',
+          style: 'default',
+          custom: false,
+          buttonId: 0,
+          script: null,
+        });
+      } else if (action === 'submit') {
+        if (!showApprovalControls.value) continue;
+        entries.push({
+          key: 'submit',
+          action,
+          testId: 'runtime-submit-approval',
+          label:
+            (mergeSaveSubmit.value && formSettings.value.submitButton.text) ||
+            config.label ||
+            (mergeSaveSubmit.value ? FORM_STANDARD_ACTION_LABELS.submit : '提交审批'),
+          icon: config.icon || '',
+          style: 'warning',
+          custom: false,
+          buttonId: 0,
+          script: null,
+        });
+      }
+      continue;
+    }
     const def = buttonCatalog.value[config.buttonId];
-    if (!def || def.visible === false || config.visible === false) continue;
+    if (!def || def.visible === false) continue;
     const icon = config.icon || def.icon || '';
     if (def.type === 'custom') {
       if (!auth.hasButton(def.code)) continue;
@@ -1014,6 +1082,10 @@ async function runScript(script: string, label: string, extra: RuntimeScriptExtr
   if (script.trim().startsWith('$FNX:')) {
     return executeFnXScript(script, api, scriptCtx, label, extra);
   }
+  // 事件函数源码（function onClick($inject){...} / async）→ $FNX 函数体执行
+  if (/^\s*(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\(\s*\$inject\s*\)\s*\{[\s\S]*\}\s*$/.test(script.trim())) {
+    return executeFnXScript(eventScriptToFnX(script), api, scriptCtx, label, extra);
+  }
   // 旧派生读模型脚本（fnxToLegacyScript）：(async function($inject){ ... }).call(this, { api, ctx });
   const legacyFnX = /^\(async function\(\$inject\)\{\n([\s\S]*)\n\}\)\.call\(this, \{ api, ctx \}\);?$/.exec(
     script.trim(),
@@ -1117,20 +1189,38 @@ async function runStandardFormAction(action: string | null, label: string): Prom
   }
 }
 
-/** 按钮业务组件点击（底部动作区节点）：标准按钮走内置语义，自定义按钮执行按钮定义脚本，随后执行节点点击事件脚本 */
+/** 按钮业务组件点击（底部动作区节点）：标准动作走内置语义，内联自定义按钮执行点击事件脚本，旧目录自定义按钮执行定义脚本 */
 async function handleLayoutButtonClick(node: FormButtonLayoutNode): Promise<void> {
   const display = resolveButtonDisplay(node, buttonCatalog.value, renderMenuId.value, (code) => auth.hasButton(code));
   if (!display) {
     return;
   }
-  if (display.button.type === 'custom') {
-    if (display.button.script && display.button.script.trim()) {
-      await runScript(display.button.script, `按钮「${display.label}」`);
-    }
-  } else {
-    await runStandardFormAction(standardButtonActionOf(display.button), display.label);
-  }
   const clickScript = node.events?.click;
+  if (display.button) {
+    // 旧按钮目录引用（兼容 v2）：标准按钮走内置语义 / 自定义按钮执行定义脚本，然后执行节点点击事件
+    if (display.custom) {
+      if (display.script && display.script.trim()) {
+        await runScript(display.script, `按钮「${display.label}」`);
+      }
+    } else {
+      await runStandardFormAction(display.action, display.label);
+    }
+    if (clickScript && clickScript.trim()) {
+      await runScript(clickScript, `按钮「${display.label}」点击事件`);
+    }
+    return;
+  }
+  if (display.key) {
+    // 内联自定义按钮：点击事件为 rule on.click（或节点事件）脚本
+    if (clickScript && clickScript.trim()) {
+      await runScript(clickScript, `按钮「${display.label}」点击事件`);
+    } else {
+      ElMessage.info('该按钮未配置点击事件');
+    }
+    return;
+  }
+  // 内联标准动作按钮
+  await runStandardFormAction(display.action, display.label);
   if (clickScript && clickScript.trim()) {
     await runScript(clickScript, `按钮「${display.label}」点击事件`);
   }
@@ -1326,7 +1416,7 @@ provide(FORM_RUNTIME_KEY, {
               v-for="(entry, index) in footerButtonEntries"
               :key="index"
               :type="elButtonType(entry.display.buttonStyle)"
-              :data-testid="`runtime-button-${entry.display.button.code}`"
+              :data-testid="`runtime-button-${entry.display.testId}`"
               :data-button-id="entry.node.buttonId"
               @click="handleLayoutButtonClick(entry.node)"
             >

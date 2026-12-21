@@ -59,6 +59,79 @@ export function defaultEventScript(functionName = 'onClick'): string {
 }
 
 /**
+ * 从事件函数源码提取函数体：`function onClick($inject){...}`（允许 async）→ 函数体文本；
+ * 非函数形式返回 null。
+ */
+export function extractEventFunctionBody(code: string, functionName = 'onClick'): string | null {
+  const text = code.trim();
+  if (!text) {
+    return '';
+  }
+  const pattern = new RegExp(
+    `^(?:async\\s+)?function\\s+${escapeRegExp(functionName)}\\s*\\(\\s*\\$inject\\s*\\)\\s*\\{([\\s\\S]*)\\}$`,
+  );
+  const matched = pattern.exec(text);
+  return matched ? matched[1].trim() : null;
+}
+
+/**
+ * 事件函数源码 → rule `on` / option 表单事件使用的 `$FNX:` 函数脚本体（`$FNX:` + 函数体，
+ * 运行时以 `AsyncFunction('$inject', body)` 执行，与 form-create 契约一致）。
+ * 兼容旧脚本体（`api`/`ctx` 变量与顶层 await）与已是 `$FNX:` 的脚本文本。
+ */
+export function eventScriptToFnX(code: string, functionName = 'onClick'): string {
+  const text = code.trim();
+  if (!text) {
+    return '';
+  }
+  if (text.startsWith('$FNX:')) {
+    return text;
+  }
+  const body = extractEventFunctionBody(text, functionName);
+  if (body !== null) {
+    return `$FNX:${body}`;
+  }
+  const generic = /^(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\(\s*\$inject\s*\)\s*\{([\s\S]*)\}$/.exec(text);
+  if (generic) {
+    return `$FNX:${generic[1].trim()}`;
+  }
+  return `$FNX:const api = $inject.api;\nconst ctx = $inject.ctx;\nreturn (async () => {\n${text}\n})();`;
+}
+
+/**
+ * rule `on` / option 表单事件脚本（`$FNX:` 函数体或旧脚本体）→ 事件函数源码
+ * `function <name>($inject){...}`（共享事件配置弹窗编辑与回显用）。
+ */
+export function fnXToEventScript(value: string, functionName = 'onClick'): string {
+  const text = value.trim();
+  if (!text) {
+    return '';
+  }
+  const raw = text.startsWith('$FNX:') ? text.slice('$FNX:'.length).trim() : text;
+  if (extractEventFunctionBody(raw, functionName) !== null) {
+    return raw;
+  }
+  return [`function ${functionName}($inject) {`, raw, '}'].join('\n');
+}
+
+/** 旧 v2 脚本体 → 事件函数源码（保留 `api`/`ctx` 变量注入与顶层 await 语义） */
+export function legacyScriptToEventScript(script: string, functionName = 'onClick'): string {
+  const body = script.trim();
+  if (!body) {
+    return '';
+  }
+  return [
+    `function ${functionName}($inject) {`,
+    '  const api = $inject.api;',
+    '  const ctx = $inject.ctx;',
+    '  return (async () => {',
+    body,
+    '  })();',
+    '}',
+  ].join('\n');
+}
+
+/**
  * 执行事件函数脚本（`function onClick($inject){...}`）：在用户浏览器端编译并调用，
  * `$inject` 注入 `{ api, ctx }`（api 为运行时动作 API，ctx 为只读上下文）；
  * 同步异常与异步 rejection 均捕获并提示，不阻塞其它功能（ADR-0010）。

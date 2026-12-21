@@ -27,11 +27,13 @@ import {
   DESIGNER_MENU,
   DESIGNER_UPDATE_DEFAULT_RULE,
   FcDesigner,
-  setButtonCatalogOptions,
   setRelationFormOptions,
 } from './designer-rules';
+import { eventScriptToFnX, fnXToEventScript, legacyScriptToEventScript } from '@/components/event-config';
 import FormConfigPanel from './FormConfigPanel.vue';
+import LcButtonConfig from './LcButtonConfig.vue';
 import LcComponentExt from './LcComponentExt.vue';
+import LcSubFieldsConfig from './LcSubFieldsConfig.vue';
 
 /**
  * 表单设计器（#58 原生重做）：直接启用 @form-create/designer 完整原生界面。
@@ -43,6 +45,8 @@ import LcComponentExt from './LcComponentExt.vue';
  */
 FcDesigner.component('lcFormConfig', FormConfigPanel);
 FcDesigner.component('lcComponentExt', LcComponentExt);
+FcDesigner.component('lcButtonConfig', LcButtonConfig);
+FcDesigner.component('lcSubFieldsConfig', LcSubFieldsConfig);
 
 interface DesignerInstance {
   getRule: () => FormRuleNode[];
@@ -67,8 +71,8 @@ interface LcFormConfigContext {
   submitButtonText: string;
   resetButtonVisible: boolean;
   resetButtonText: string;
-  formEventSubmit: string;
-  formEventReset: string;
+  /** 表单事件脚本（函数源码 `function onSubmit($inject){...}`，共享事件配置弹窗编辑） */
+  formEvents: { onSubmit: string; onReset: string };
   isEdit: boolean;
   hasForm: boolean;
   formId: number | null;
@@ -76,13 +80,12 @@ interface LcFormConfigContext {
   typeOptions: Array<{ value: FormFieldType; label: string }>;
   buttonCatalog: ButtonItem[];
   buttonConfigs: FormButtonConfig[];
-  buttonToAdd: number | null;
+  addCustomButton: () => void;
+  removeButtonConfig: (index: number) => void;
+  moveButtonConfig: (index: number, delta: number) => void;
   bindingFlows: FlowBindingItem[];
   bindingError: string;
   bindingSaving: boolean;
-  addButtonConfig: (buttonId: number | null) => void;
-  removeButtonConfig: (index: number) => void;
-  moveButtonConfig: (index: number, delta: number) => void;
   toggleFlowBinding: (flow: FlowBindingItem, checked: boolean) => Promise<void>;
   openCreateFlow: () => void;
 }
@@ -106,28 +109,17 @@ const errorMessage = ref('');
 const isEdit = Boolean(props.form);
 const desktop = useDesktopStore();
 
-// ---------------- 表单事件脚本兼容：settings.events（v2 脚本体）↔ option.onSubmit/onReset（$FNX:） ----------------
-const LEGACY_FNX_PREFIX = '$FNX:return (async () => {\nconst api = $inject.api;\nconst ctx = $inject.ctx;\n';
-const LEGACY_FNX_SUFFIX = '\n})();';
-
-function unwrapLegacyFnX(value: unknown): string {
-  if (typeof value !== 'string') return '';
-  const text = value.trim();
-  if (text.startsWith(LEGACY_FNX_PREFIX) && text.endsWith(LEGACY_FNX_SUFFIX)) {
-    return text.slice(LEGACY_FNX_PREFIX.length, text.length - LEGACY_FNX_SUFFIX.length);
+// ---------------- 表单事件脚本：settings.events（v2 脚本体）/ option.onSubmit（$FNX:）↔ 事件函数源码 ----------------
+function initialFormEvent(eventName: 'onSubmit' | 'onReset'): string {
+  const fromOption = props.form?.option?.[eventName];
+  if (typeof fromOption === 'string' && fromOption.trim() !== '') {
+    return fnXToEventScript(fromOption, eventName);
+  }
+  const stored = props.form?.settings?.events?.[eventName];
+  if (typeof stored === 'string' && stored.trim() !== '') {
+    return legacyScriptToEventScript(stored, eventName);
   }
   return '';
-}
-
-function wrapLegacyToFnX(script: string): string {
-  return `${LEGACY_FNX_PREFIX}${script}${LEGACY_FNX_SUFFIX}`;
-}
-
-function initialFormEvent(eventName: 'onSubmit' | 'onReset'): string {
-  const stored = props.form?.settings?.events?.[eventName];
-  if (typeof stored === 'string' && stored.trim() !== '') return stored;
-  const fromOption = props.form?.option?.[eventName];
-  return unwrapLegacyFnX(fromOption);
 }
 
 // ---------------- 字段演进可转换类型（与原生设计器组件一致的基础字段类型） ----------------
@@ -179,17 +171,30 @@ const evolutionRows = ref<EvolutionRow[]>(
 // ---------------- LingCraft 表单级配置上下文（注入给原生「表单配置」页签内的 FormConfigPanel） ----------------
 const DEFAULT_BUTTON_CODES = ['action:submit', 'action:save', 'action:saveDraft'];
 
-function addButtonConfig(buttonId: number | null): void {
-  formConfig.buttonToAdd = null;
-  if (buttonId === null || formConfig.buttonConfigs.some((config) => config.buttonId === buttonId)) {
-    return;
+/** 生成表单内唯一的内联自定义按钮键（custom1、custom2…） */
+function nextCustomButtonKey(): string {
+  const used = new Set(
+    formConfig.buttonConfigs.map((config) => config.key).filter((value): value is string => Boolean(value)),
+  );
+  let index = 1;
+  while (used.has(`custom${index}`)) {
+    index += 1;
   }
+  return `custom${index}`;
+}
+
+function addCustomButton(): void {
   formConfig.buttonConfigs.push({
-    buttonId,
-    label: '',
+    action: null,
+    buttonId: 0,
+    key: nextCustomButtonKey(),
+    label: '自定义按钮',
     icon: '',
     visible: true,
     sort: (formConfig.buttonConfigs.length + 1) * 10,
+    position: 'formFooter',
+    buttonStyle: 'default',
+    events: {},
   });
 }
 
@@ -209,7 +214,12 @@ function moveButtonConfig(index: number, delta: number): void {
 
 function initializeButtonConfigs(buttons: ButtonItem[]): void {
   if (props.form) {
-    formConfig.buttonConfigs = [...props.form.buttons].sort((a, b) => a.sort - b.sort).map((config) => ({ ...config }));
+    formConfig.buttonConfigs = [...props.form.buttons]
+      .sort((a, b) => a.sort - b.sort)
+      .map((config) => ({
+        ...config,
+        events: config.key ? { ...(config.events ?? {}) } : config.events,
+      }));
     return;
   }
   const defaults: FormButtonConfig[] = [];
@@ -224,15 +234,32 @@ function initializeButtonConfigs(buttons: ButtonItem[]): void {
   formConfig.buttonConfigs = defaults;
 }
 
-/** 保存时的按钮配置：排序按当前行顺序归一（10、20…） */
+/** 保存时的按钮配置：排序按当前行顺序归一（10、20…）；内联自定义按钮随表单保存（不进按钮目录） */
 function buildButtonPayload(): FormButtonConfig[] {
-  return formConfig.buttonConfigs.map((config, index) => ({
-    buttonId: config.buttonId,
-    label: config.label.trim(),
-    icon: config.icon.trim(),
-    visible: config.visible !== false,
-    sort: (index + 1) * 10,
-  }));
+  return formConfig.buttonConfigs.map((config, index) => {
+    const sort = (index + 1) * 10;
+    if (config.key) {
+      return {
+        action: null,
+        buttonId: 0,
+        key: config.key,
+        label: config.label.trim(),
+        icon: config.icon.trim(),
+        visible: config.visible !== false,
+        sort,
+        position: config.position ?? 'formFooter',
+        buttonStyle: config.buttonStyle ?? 'default',
+        events: { ...(config.events ?? {}) },
+      };
+    }
+    return {
+      buttonId: config.buttonId,
+      label: config.label.trim(),
+      icon: config.icon.trim(),
+      visible: config.visible !== false,
+      sort,
+    };
+  });
 }
 
 async function loadFlowBindings(): Promise<void> {
@@ -285,8 +312,10 @@ const formConfig = reactive<LcFormConfigContext>({
   submitButtonText: props.form?.settings?.submitButton?.text ?? '',
   resetButtonVisible: props.form?.settings?.resetButton?.visible ?? true,
   resetButtonText: props.form?.settings?.resetButton?.text ?? '',
-  formEventSubmit: initialFormEvent('onSubmit'),
-  formEventReset: initialFormEvent('onReset'),
+  formEvents: {
+    onSubmit: initialFormEvent('onSubmit'),
+    onReset: initialFormEvent('onReset'),
+  },
   isEdit,
   hasForm: isEdit,
   formId: props.form?.id ?? null,
@@ -296,13 +325,12 @@ const formConfig = reactive<LcFormConfigContext>({
   typeOptions,
   buttonCatalog: [],
   buttonConfigs: [],
-  buttonToAdd: null,
+  addCustomButton,
+  removeButtonConfig,
+  moveButtonConfig,
   bindingFlows: [],
   bindingError: '',
   bindingSaving: false,
-  addButtonConfig,
-  removeButtonConfig,
-  moveButtonConfig,
   toggleFlowBinding,
   openCreateFlow,
 });
@@ -437,12 +465,10 @@ onMounted(async () => {
       .catch(() => setRelationFormOptions([])),
     fetchButtonCatalog()
       .then((buttons) => {
-        setButtonCatalogOptions(buttons);
         formConfig.buttonCatalog = buttons;
         initializeButtonConfigs(buttons);
       })
       .catch(() => {
-        setButtonCatalogOptions([]);
         formConfig.buttonCatalog = [];
       }),
   ]);
@@ -757,10 +783,10 @@ function buildOptionPayload(rawOption: FormRuleOption): FormRuleOption {
     show: formConfig.resetButtonVisible,
     innerText: resetText || '重置',
   };
-  const submitScript = formConfig.formEventSubmit.trim();
-  const resetScript = formConfig.formEventReset.trim();
-  if (submitScript !== '') option.onSubmit = wrapLegacyToFnX(submitScript);
-  if (resetScript !== '') option.onReset = wrapLegacyToFnX(resetScript);
+  const submitScript = formConfig.formEvents.onSubmit.trim();
+  const resetScript = formConfig.formEvents.onReset.trim();
+  if (submitScript !== '') option.onSubmit = eventScriptToFnX(submitScript, 'onSubmit');
+  if (resetScript !== '') option.onReset = eventScriptToFnX(resetScript, 'onReset');
   return option;
 }
 
@@ -784,9 +810,6 @@ function buildSettingsPayload(option: FormRuleOption) {
     option.form && typeof option.form === 'object' && !Array.isArray(option.form)
       ? (option.form as Record<string, unknown>)
       : {};
-  const events: Record<string, string> = {};
-  if (formConfig.formEventSubmit.trim() !== '') events.onSubmit = formConfig.formEventSubmit;
-  if (formConfig.formEventReset.trim() !== '') events.onReset = formConfig.formEventReset;
   return {
     labelPosition: pickLabelPosition(optionForm.labelPosition),
     labelWidth: pickLabelWidth(optionForm.labelWidth),
@@ -794,7 +817,6 @@ function buildSettingsPayload(option: FormRuleOption) {
     hideRequiredAsterisk: optionForm.hideRequiredAsterisk === true,
     submitButton: { visible: formConfig.submitButtonVisible, text: formConfig.submitButtonText.trim() },
     resetButton: { visible: formConfig.resetButtonVisible, text: formConfig.resetButtonText.trim() },
-    ...(Object.keys(events).length > 0 ? { events } : {}),
   };
 }
 

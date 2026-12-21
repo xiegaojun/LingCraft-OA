@@ -2,12 +2,20 @@ import { expect, test } from '@playwright/test';
 import {
   adminSession,
   apiGet,
+  apiGetList,
   apiPost,
   cleanupTestData,
+  clickDesignerToolbar,
+  clickPaletteExact,
   createUserWithPermissions,
+  fillControl,
+  fillRight,
   loginAs,
   loginAsAdmin,
+  loginToken,
   menuIdByCode,
+  openDesignerForNewForm,
+  openDesignerFormConfig,
   openRuntimeMenu,
   toastOf,
   windowFor,
@@ -351,5 +359,178 @@ test.describe('表单脚本执行器：按钮业务组件、组件事件与动�
     await expect(readPanel.getByTestId('runtime-field-title')).toHaveValue('已编辑记录');
     await expect(readPanel.getByTestId('runtime-field-title')).toBeDisabled();
     await expect(readPanel.getByTestId('runtime-submit')).toHaveCount(0);
+  });
+
+  test('表单内联自定义按钮与共享事件配置弹窗：设计器配置 → 运行时执行 → 权限按菜单按钮键授权（Seam B）', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(240_000);
+    const { token } = await adminSession(request);
+
+    await loginAsAdmin(page);
+    await openDesignerForNewForm(page, '内联按钮测试单', 'e2e_inline_custom_buttons');
+    const designWin = windowFor(page, 'form-design');
+    const designer = designWin.getByTestId('form-designer');
+
+    // 字段：标题（单行文本）+ 备注（多行文本）
+    await clickPaletteExact(designer, '单行文本');
+    await fillRight(designer, '字段 ID', 'title');
+    await fillRight(designer, '字段名称', '标题');
+    await clickPaletteExact(designer, '多行文本');
+    await fillRight(designer, '字段 ID', 'note');
+    await fillRight(designer, '字段名称', '备注');
+
+    // 按钮业务组件（内联自定义按钮）：配置名称与点击事件（共享事件配置弹窗）
+    await clickPaletteExact(designer, '按钮');
+    const buttonConfig = designer.getByTestId('lc-button-config');
+    await expect(buttonConfig).toBeVisible();
+    await fillControl(buttonConfig.getByTestId('lc-button-label'), '内联打印');
+    const keyTrigger = buttonConfig.getByTestId('lc-button-key');
+    const inlineButtonKey =
+      (await keyTrigger.evaluate((el) => el.tagName.toLowerCase())) === 'input'
+        ? await keyTrigger.inputValue()
+        : await keyTrigger.locator('input').first().inputValue();
+    expect(inlineButtonKey).toMatch(/^[A-Za-z][A-Za-z0-9_-]*$/);
+    await buttonConfig.getByTestId('lc-button-event-config').click();
+    const inlineDialog = page.getByTestId('event-config-dialog').filter({ hasText: '内联打印' });
+    await expect(inlineDialog).toBeVisible();
+    await fillControl(
+      inlineDialog.getByTestId('event-config-editor'),
+      [
+        'function onClick($inject) {',
+        '  const api = $inject.api;',
+        "  api.setValue('note', '内联:' + api.getValue('title'));",
+        "  api.message('内联按钮点击');",
+        '}',
+      ].join('\n'),
+    );
+    await inlineDialog.getByTestId('event-config-save').click();
+    await expect(inlineDialog).toBeHidden();
+
+    // 表单配置：表单级内联自定义按钮（底部打印）+ 表单事件 onSubmit（同一共享弹窗）
+    await openDesignerFormConfig(designer);
+    const formConfig = designer.getByTestId('lc-form-config');
+    await formConfig.getByTestId('settings-custom-button-add').click();
+    await expect(formConfig.getByTestId('settings-custom-button-row-custom1')).toBeVisible();
+    await fillControl(formConfig.getByTestId('settings-custom-button-label-custom1'), '底部打印');
+    await formConfig.getByTestId('settings-custom-button-event-custom1').click();
+    const footerDialog = page.getByTestId('event-config-dialog').filter({ hasText: '底部打印' });
+    await expect(footerDialog).toBeVisible();
+    await fillControl(
+      footerDialog.getByTestId('event-config-editor'),
+      [
+        'function onClick($inject) {',
+        '  const api = $inject.api;',
+        "  api.message('底部按钮 ' + api.getValue('title'));",
+        '}',
+      ].join('\n'),
+    );
+    await footerDialog.getByTestId('event-config-save').click();
+    await expect(footerDialog).toBeHidden();
+    await formConfig.getByTestId('settings-event-submit-btn').click();
+    const formEventDialog = page.getByTestId('event-config-dialog').filter({ hasText: '表单事件配置' });
+    await expect(formEventDialog).toBeVisible();
+    await fillControl(
+      formEventDialog.getByTestId('event-config-editor'),
+      ['function onSubmit($inject) {', '  const api = $inject.api;', "  api.message('表单提交事件');", '}'].join('\n'),
+    );
+    await formEventDialog.getByTestId('event-config-save').click();
+    await expect(formEventDialog).toBeHidden();
+
+    await clickDesignerToolbar(designer, '保存');
+    await expect(designWin.getByTestId('form-table')).toBeVisible();
+
+    // 保存结果：内联按钮（lcButton props.key + on.click $FNX）、表单级自定义按钮、表单事件 onSubmit
+    const forms = await apiGetList<{
+      id: number;
+      name: string;
+      buttons: Array<{
+        action?: string | null;
+        buttonId: number;
+        key?: string;
+        label: string;
+        events?: Record<string, string>;
+      }>;
+      rule: Array<{ type: string; props?: Record<string, unknown>; on?: Record<string, string> }>;
+      option: Record<string, unknown>;
+    }>(request, token, '/api/forms');
+    const savedForm = forms.find((form) => form.name === '内联按钮测试单');
+    expect(savedForm).toBeTruthy();
+    const inlineRule = savedForm!.rule.find((node) => node.type === 'lcButton' && node.props?.label === '内联打印');
+    expect(inlineRule?.props?.key).toBe(inlineButtonKey);
+    expect(String(inlineRule?.on?.click ?? '')).toContain('$FNX:');
+    expect(String(inlineRule?.on?.click ?? '')).toContain('内联按钮点击');
+    const footerButton = savedForm!.buttons.find((button) => button.key === 'custom1');
+    expect(footerButton).toMatchObject({ action: null, buttonId: 0, key: 'custom1', label: '底部打印' });
+    expect(footerButton?.events?.click).toContain('底部按钮');
+    expect(String(savedForm!.option.onSubmit ?? '')).toContain('$FNX:');
+    expect(String(savedForm!.option.onSubmit ?? '')).toContain('表单提交事件');
+
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '内联按钮菜单',
+      icon: '🧾',
+      sort: 34,
+      contentType: 'form',
+      target: String(savedForm!.id),
+    })) as { id: number };
+
+    // 管理员运行时：内联按钮与底部自定义按钮按事件配置执行；提交触发 onSubmit 事件
+    const runtimeWin = await openRuntimeMenu(page, menu.id);
+    await expect(runtimeWin.getByTestId('runtime-form-name')).toHaveText('内联按钮测试单');
+    const inlineButton = runtimeWin.getByTestId(`runtime-button-custom-${inlineButtonKey}`);
+    await expect(inlineButton).toBeVisible();
+    await expect(inlineButton).toContainText('内联打印');
+    const footerCustomButton = runtimeWin.getByTestId('runtime-action-button-custom-custom1');
+    await expect(footerCustomButton).toBeVisible();
+    await expect(footerCustomButton).toContainText('底部打印');
+
+    await runtimeWin.getByTestId('runtime-field-title').fill('内联测试');
+    await inlineButton.click();
+    await expect(toastOf(page, '内联按钮点击')).toBeVisible();
+    await expect(runtimeWin.getByTestId('runtime-field-note')).toHaveValue('内联:内联测试');
+    await footerCustomButton.click();
+    await expect(toastOf(page, '底部按钮 内联测试')).toBeVisible();
+    await runtimeWin.getByTestId('runtime-submit').click();
+    await expect(toastOf(page, '表单提交事件')).toBeVisible();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toBeVisible();
+    interface RecordBody {
+      id: number;
+      title: string;
+      note: string;
+    }
+    const records = (await apiGet(request, token, `/api/forms/${savedForm!.id}/records`)) as {
+      list: RecordBody[];
+      total: number;
+    };
+    expect(records.total).toBe(1);
+    expect(records.list[0]).toMatchObject({ title: '内联测试', note: '内联:内联测试' });
+
+    // 权限：角色树按所属菜单按钮键授权（menu:<menuId>:custom:<key>）；仅授予底部自定义按钮的角色看不到内联按钮
+    const grantRes = (await apiGet(request, token, '/api/roles/grant-options')) as {
+      tree: Array<{
+        id: number;
+        children: Array<{ type: string; code: string; configId: number; buttonCode: string }>;
+      }>;
+    };
+    const menuNode = grantRes.tree.find((node) => node.id === menu.id)!;
+    const customNodes = menuNode.children.filter((child) => child.type === 'custom');
+    expect(customNodes.map((child) => [child.code, child.buttonCode])).toEqual([
+      [`menu:${menu.id}:custom:custom1`, `custom:form:${savedForm!.id}:custom1`],
+      [`menu:${menu.id}:custom:${inlineButtonKey}`, `custom:form:${savedForm!.id}:${inlineButtonKey}`],
+    ]);
+    const footerConfig = customNodes.find((child) => child.buttonCode.endsWith(':custom1'))!;
+    const limitedUser = await createUserWithPermissions(request, token, {
+      username: 'inline-btn-limited',
+      name: '内联按钮受限用户',
+      password: 'limited-pass-1',
+      roleName: '内联按钮受限角色',
+      menuIds: [menu.id],
+      buttonConfigIds: [footerConfig.configId],
+    });
+    const limitedToken = await loginToken(request, limitedUser.username, limitedUser.password);
+    const limitedMe = (await apiGet(request, limitedToken, '/api/auth/me')) as { buttonCodes: string[] };
+    expect(limitedMe.buttonCodes).toContain(`menu:${menu.id}:custom:custom1`);
+    expect(limitedMe.buttonCodes).not.toContain(`menu:${menu.id}:custom:${inlineButtonKey}`);
   });
 });

@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue';
+import { computed, inject, ref } from 'vue';
 import type { ButtonItem, FlowBindingItem, FormButtonConfig, FormFieldType } from '@/types/api';
+import { BUTTON_EVENT_CONFIGS, EventConfigDialog, type EventConfigDefinition } from '@/components/event-config';
+import { FORM_BUTTON_POSITION_OPTIONS, FORM_BUTTON_STYLE_OPTIONS } from './form-buttons';
 
 interface EvolutionRow {
   name: string;
@@ -17,8 +19,7 @@ interface FormConfigContext {
   submitButtonText: string;
   resetButtonVisible: boolean;
   resetButtonText: string;
-  formEventSubmit: string;
-  formEventReset: string;
+  formEvents: { onSubmit: string; onReset: string };
   isEdit: boolean;
   hasForm: boolean;
   formId: number | null;
@@ -26,23 +27,74 @@ interface FormConfigContext {
   typeOptions: Array<{ value: FormFieldType; label: string }>;
   buttonCatalog: ButtonItem[];
   buttonConfigs: FormButtonConfig[];
-  buttonToAdd: number | null;
+  addCustomButton: () => void;
+  removeButtonConfig: (index: number) => void;
+  moveButtonConfig: (index: number, delta: number) => void;
   bindingFlows: FlowBindingItem[];
   bindingError: string;
   bindingSaving: boolean;
-  addButtonConfig: (buttonId: number | null) => void;
-  removeButtonConfig: (index: number) => void;
-  moveButtonConfig: (index: number, delta: number) => void;
-  toggleFlowBinding: (flow: FlowBindingItem, checked: boolean) => void;
+  toggleFlowBinding: (flow: FlowBindingItem, checked: boolean) => Promise<void>;
   openCreateFlow: () => void;
 }
 
 const ctx = inject<FormConfigContext>('lcFormConfig')!;
 
-const availableButtons = computed<ButtonItem[]>(() => {
-  const used = new Set(ctx.buttonConfigs.map((config) => config.buttonId));
-  return ctx.buttonCatalog.filter((button) => !used.has(button.id));
+const formEventDefinitions: EventConfigDefinition[] = [
+  { name: 'onSubmit', label: '提交后事件（onSubmit）', functionName: 'onSubmit' },
+  { name: 'onReset', label: '重置后事件（onReset）', functionName: 'onReset' },
+];
+const buttonEventDefinitions: EventConfigDefinition[] = [...BUTTON_EVENT_CONFIGS];
+
+const eventDialogVisible = ref(false);
+const eventDialogMode = ref<'form' | 'button' | null>(null);
+const eventDialogButtonIndex = ref<number | null>(null);
+
+const eventDialogEvents = computed<EventConfigDefinition[]>(() =>
+  eventDialogMode.value === 'form' ? formEventDefinitions : buttonEventDefinitions,
+);
+
+const eventDialogTitle = computed<string>(() => {
+  if (eventDialogMode.value === 'form') {
+    return '表单事件配置';
+  }
+  const index = eventDialogButtonIndex.value;
+  const config = index === null ? undefined : ctx.buttonConfigs[index];
+  return `按钮「${config?.label || '自定义按钮'}」事件配置`;
 });
+
+const eventDialogValue = computed<Record<string, string>>(() => {
+  if (eventDialogMode.value === 'form') {
+    return { onSubmit: ctx.formEvents.onSubmit, onReset: ctx.formEvents.onReset };
+  }
+  const index = eventDialogButtonIndex.value;
+  const config = index === null ? undefined : ctx.buttonConfigs[index];
+  return { ...(config?.events ?? {}) };
+});
+
+function openFormEvents(): void {
+  eventDialogMode.value = 'form';
+  eventDialogButtonIndex.value = null;
+  eventDialogVisible.value = true;
+}
+
+function openButtonEvents(index: number): void {
+  eventDialogMode.value = 'button';
+  eventDialogButtonIndex.value = index;
+  eventDialogVisible.value = true;
+}
+
+function handleEventSave(events: Record<string, string>): void {
+  if (eventDialogMode.value === 'form') {
+    ctx.formEvents.onSubmit = events.onSubmit ?? '';
+    ctx.formEvents.onReset = events.onReset ?? '';
+    return;
+  }
+  const index = eventDialogButtonIndex.value;
+  const config = index === null ? undefined : ctx.buttonConfigs[index];
+  if (config && config.key) {
+    config.events = { ...events };
+  }
+}
 
 function buttonDefinitionOf(buttonId: number): ButtonItem | undefined {
   return ctx.buttonCatalog.find((button) => button.id === buttonId);
@@ -110,48 +162,60 @@ function buttonConfigLabelOf(config: FormButtonConfig): string {
         />
       </div>
       <p class="lc-form-config-hint">
-        脚本在用户浏览器中执行，保存时仅做语法校验。onSubmit 在保存成功后执行，onReset 在重置后执行，可使用 api 与 ctx。
+        脚本在用户浏览器中执行，保存时仅做语法校验。onSubmit 在保存成功后执行，onReset
+        在重置后执行；点击右侧按钮在共享事件配置弹窗中编辑
+        <code>function onSubmit($inject){...}</code> / <code>function onReset($inject){...}</code>。
       </p>
-      <el-input
-        v-model="ctx.formEventSubmit"
-        type="textarea"
-        :rows="2"
-        placeholder="onSubmit 事件脚本"
-        data-testid="settings-event-submit"
-      />
-      <el-input
-        v-model="ctx.formEventReset"
-        type="textarea"
-        :rows="2"
-        class="lc-form-config-gap"
-        placeholder="onReset 事件脚本"
-        data-testid="settings-event-reset"
-      />
+      <div class="lc-form-config-row">
+        <div class="lc-form-config-label">
+          <span>提交后事件（onSubmit）</span>
+          <small>{{ ctx.formEvents.onSubmit ? '已配置事件脚本（点击编辑）' : '未配置：点击配置事件脚本' }}</small>
+        </div>
+        <el-button size="small" data-testid="settings-event-submit-btn" @click="openFormEvents">
+          {{ ctx.formEvents.onSubmit ? '编辑事件脚本' : '配置事件脚本' }}
+        </el-button>
+      </div>
+      <div class="lc-form-config-row">
+        <div class="lc-form-config-label">
+          <span>重置后事件（onReset）</span>
+          <small>{{ ctx.formEvents.onReset ? '已配置事件脚本（点击编辑）' : '未配置：点击配置事件脚本' }}</small>
+        </div>
+        <el-button size="small" data-testid="settings-event-reset-btn" @click="openFormEvents">
+          {{ ctx.formEvents.onReset ? '编辑事件脚本' : '配置事件脚本' }}
+        </el-button>
+      </div>
     </div>
 
     <div class="lc-form-config-section" data-testid="settings-buttons">
       <div class="lc-form-config-subtitle">按钮配置</div>
       <p class="lc-form-config-hint">
-        从按钮目录选择按钮，可本地改名/图标/显隐/排序；默认带入提交/保存/保存草稿。标准按钮走内置语义，自定义按钮执行其
-        JS 脚本。
+        标准按钮为内置固定动作（提交/保存/保存草稿），不可增删，可本地改名/图标/显隐/排序；表单自定义按钮随表单保存（内联），权限码按所属菜单按钮键授权
+        <code>menu:&lt;menuId&gt;:custom:&lt;按钮键&gt;</code>，点击事件复用共享事件配置弹窗。
       </p>
       <p v-if="ctx.buttonConfigs.length === 0" class="lc-form-config-hint" data-testid="settings-buttons-empty">
         未配置按钮，运行时使用默认按钮行为。
       </p>
       <div
         v-for="(config, index) in ctx.buttonConfigs"
-        :key="config.buttonId"
+        :key="config.key ? `custom-${config.key}` : `standard-${config.buttonId}`"
         class="lc-form-config-button"
-        :data-testid="`settings-button-row-${config.buttonId}`"
+        :data-testid="
+          config.key ? `settings-custom-button-row-${config.key}` : `settings-button-row-${config.buttonId}`
+        "
       >
         <div class="lc-form-config-button-head">
-          <span class="lc-form-config-button-name">{{ buttonConfigLabelOf(config) }}</span>
+          <span class="lc-form-config-button-name">
+            {{ config.key ? config.label || '自定义按钮' : buttonConfigLabelOf(config) }}
+            <code v-if="config.key" class="lc-form-config-name">custom:{{ config.key }}</code>
+          </span>
           <div>
             <el-button
               size="small"
               link
               :disabled="index === 0"
-              :data-testid="`settings-button-up-${config.buttonId}`"
+              :data-testid="
+                config.key ? `settings-custom-button-up-${config.key}` : `settings-button-up-${config.buttonId}`
+              "
               @click="ctx.moveButtonConfig(index, -1)"
             >
               上移
@@ -160,23 +224,26 @@ function buttonConfigLabelOf(config: FormButtonConfig): string {
               size="small"
               link
               :disabled="index === ctx.buttonConfigs.length - 1"
-              :data-testid="`settings-button-down-${config.buttonId}`"
+              :data-testid="
+                config.key ? `settings-custom-button-down-${config.key}` : `settings-button-down-${config.buttonId}`
+              "
               @click="ctx.moveButtonConfig(index, 1)"
             >
               下移
             </el-button>
             <el-button
+              v-if="config.key"
               size="small"
               link
               type="danger"
-              :data-testid="`settings-button-remove-${config.buttonId}`"
+              :data-testid="`settings-custom-button-remove-${config.key}`"
               @click="ctx.removeButtonConfig(index)"
             >
               移除
             </el-button>
           </div>
         </div>
-        <div class="lc-form-config-button-fields">
+        <div v-if="!config.key" class="lc-form-config-button-fields">
           <el-input
             v-model="config.label"
             size="small"
@@ -196,22 +263,63 @@ function buttonConfigLabelOf(config: FormButtonConfig): string {
             :data-testid="`settings-button-visible-${config.buttonId}`"
           />
         </div>
+        <div v-else class="lc-form-config-button-fields lc-form-config-button-fields--custom">
+          <el-input
+            v-model="config.label"
+            size="small"
+            placeholder="按钮名称（必填）"
+            :data-testid="`settings-custom-button-label-${config.key}`"
+          />
+          <el-input
+            v-model="config.icon"
+            size="small"
+            placeholder="图标（Element 图标名）"
+            :data-testid="`settings-custom-button-icon-${config.key}`"
+          />
+          <el-select
+            v-model="config.buttonStyle"
+            size="small"
+            placeholder="样式"
+            :data-testid="`settings-custom-button-style-${config.key}`"
+          >
+            <el-option
+              v-for="option in FORM_BUTTON_STYLE_OPTIONS"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+          <el-select
+            v-model="config.position"
+            size="small"
+            placeholder="位置"
+            :data-testid="`settings-custom-button-position-${config.key}`"
+          >
+            <el-option
+              v-for="option in FORM_BUTTON_POSITION_OPTIONS"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+          <el-switch
+            v-model="config.visible"
+            size="small"
+            active-text="显示"
+            :data-testid="`settings-custom-button-visible-${config.key}`"
+          />
+          <el-button
+            size="small"
+            :data-testid="`settings-custom-button-event-${config.key}`"
+            @click="openButtonEvents(index)"
+          >
+            {{ config.events?.click ? '编辑事件脚本' : '配置事件脚本' }}
+          </el-button>
+        </div>
       </div>
-      <el-select
-        v-model="ctx.buttonToAdd"
-        size="small"
-        class="lc-form-config-add"
-        placeholder="从按钮目录添加按钮"
-        data-testid="settings-button-add"
-        @change="ctx.addButtonConfig"
-      >
-        <el-option
-          v-for="button in availableButtons"
-          :key="button.id"
-          :label="`${button.name}（${button.code}）`"
-          :value="button.id"
-        />
-      </el-select>
+      <el-button size="small" data-testid="settings-custom-button-add" @click="ctx.addCustomButton">
+        添加自定义按钮
+      </el-button>
     </div>
 
     <div class="lc-form-config-section" data-testid="settings-flows">
@@ -286,6 +394,14 @@ function buttonConfigLabelOf(config: FormButtonConfig): string {
         />
       </div>
     </div>
+
+    <EventConfigDialog
+      v-model="eventDialogVisible"
+      :title="eventDialogTitle"
+      :events="eventDialogEvents"
+      :value="eventDialogValue"
+      @save="handleEventSave"
+    />
   </div>
 </template>
 
@@ -335,6 +451,13 @@ function buttonConfigLabelOf(config: FormButtonConfig): string {
   margin: 0;
 }
 
+.lc-form-config-hint code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--lc-surface-sunken);
+  color: var(--lc-text);
+}
+
 .lc-form-config-field {
   width: 140px;
   flex: none;
@@ -366,6 +489,9 @@ function buttonConfigLabelOf(config: FormButtonConfig): string {
 }
 
 .lc-form-config-button-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   font-weight: 600;
   color: var(--lc-text);
@@ -376,6 +502,10 @@ function buttonConfigLabelOf(config: FormButtonConfig): string {
   grid-template-columns: 1fr 1fr auto;
   gap: 6px;
   align-items: center;
+}
+
+.lc-form-config-button-fields--custom {
+  grid-template-columns: 1fr 1fr;
 }
 
 .lc-form-config-add {
@@ -406,6 +536,7 @@ function buttonConfigLabelOf(config: FormButtonConfig): string {
 
 .lc-form-config-name {
   font-size: 11px;
+  font-weight: 400;
   color: var(--lc-text-muted);
 }
 

@@ -3,7 +3,6 @@ import FcDesigner from '@form-create/designer';
 // 官方 zh-cn 语言包（UMD/CJS 入口，无类型声明），在其基础上覆盖组件菜单显示名称
 // @ts-expect-error 语言包入口无类型声明
 import zhCnLocaleModule from '@form-create/designer/locale/zh-cn.js';
-import { FORM_BUTTON_POSITION_OPTIONS, FORM_BUTTON_STYLE_OPTIONS } from './form-buttons';
 import {
   CHART_COMPONENT_NAMES,
   CHART_DEFAULT_HEIGHT,
@@ -71,13 +70,6 @@ export function setRelationFormOptions(forms: Array<{ id: number; name: string }
   relationFormOptions = forms.map((form) => ({ label: form.name, value: form.id }));
 }
 
-/** 按钮业务组件「选择按钮」下拉候选项（FormDesigner 挂载时加载全局按钮目录） */
-let buttonCatalogOptions: Array<{ label: string; value: number }> = [];
-
-export function setButtonCatalogOptions(buttons: Array<{ id: number; name: string; code: string }>): void {
-  buttonCatalogOptions = buttons.map((button) => ({ label: `${button.name}（${button.code}）`, value: button.id }));
-}
-
 /** 规范字段组件工厂：按契约输出 type/field/title/props/options */
 function fieldRule(
   type: string,
@@ -125,38 +117,17 @@ const lcButtonDragRule = {
   event: ['click'],
   validate: false,
   rule() {
+    // v3：默认内联自定义按钮（随表单保存，不进按钮目录）；可在右侧配置切换为标准动作或编辑点击事件
     return nodeRule('lcButton', {
-      buttonId: null,
-      label: '',
+      key: nextFieldName('button'),
+      label: '按钮',
       icon: '',
       buttonStyle: 'default',
       position: 'formInline',
     });
   },
   props() {
-    return [
-      {
-        type: 'select',
-        field: 'buttonId',
-        title: '选择按钮',
-        options: [...buttonCatalogOptions],
-        props: { placeholder: '从按钮目录选择按钮' },
-      },
-      { type: 'input', field: 'label', title: '按钮名称', props: { placeholder: '留空使用按钮目录中的名称' } },
-      { type: 'input', field: 'icon', title: '按钮图标', props: { placeholder: 'Element 图标名，留空使用按钮图标' } },
-      {
-        type: 'select',
-        field: 'buttonStyle',
-        title: '按钮样式',
-        options: FORM_BUTTON_STYLE_OPTIONS.map((option) => ({ label: option.label, value: option.value })),
-      },
-      {
-        type: 'select',
-        field: 'position',
-        title: '按钮位置',
-        options: FORM_BUTTON_POSITION_OPTIONS.map((option) => ({ label: option.label, value: option.value })),
-      },
-    ];
+    return [{ type: 'lcButtonConfig' }];
   },
 };
 
@@ -424,6 +395,7 @@ function nestedTableRule(name: string, label: string, prefix: string, nested: bo
         },
         { type: 'switch', field: 'showRowNumber', title: '显示行号', value: true },
         { type: 'switch', field: 'copyable', title: '允许复制行', value: false },
+        { type: 'lcSubFieldsConfig' },
       ];
       return list;
     },
@@ -1189,6 +1161,78 @@ const displayDragRules = [
 ];
 const templateDragRules = [chineseAmountDragRule, durationDragRule];
 
+/** 布局模板（拖入即生成官方原生 fcRow/fcTable 结构，模板本身不落库、无旧数据） */
+function rowTemplateDragRule(name: string, label: string, cols: number) {
+  const span = Math.floor(24 / cols);
+  return {
+    menu: 'template',
+    icon: 'icon-row',
+    label,
+    name,
+    drag: true,
+    inside: false,
+    mask: false,
+    validate: false,
+    rule() {
+      return {
+        type: 'fcRow',
+        _fc_drag_tag: 'fcRow',
+        props: { gutter: 12 },
+        children: Array.from({ length: cols }, () => ({
+          type: 'col',
+          _fc_drag_tag: 'col',
+          props: { span },
+          children: [],
+        })),
+      };
+    },
+    props() {
+      return [];
+    },
+  };
+}
+
+const table43TemplateDragRule = {
+  menu: 'template',
+  icon: 'icon-table',
+  label: '4×3 表格布局',
+  name: 'lcTable43',
+  drag: true,
+  inside: false,
+  mask: false,
+  validate: false,
+  rule() {
+    const children: Array<Record<string, unknown>> = [];
+    for (let row = 1; row <= 3; row += 1) {
+      for (let col = 1; col <= 4; col += 1) {
+        children.push({
+          type: 'div',
+          _fc_drag_tag: 'text',
+          native: true,
+          props: {},
+          children: [''],
+          slot: `${row}:${col}`,
+        });
+      }
+    }
+    return {
+      type: 'fcTable',
+      _fc_drag_tag: 'fcTable',
+      props: { rule: { row: 3, col: 4 }, border: true },
+      children,
+    };
+  },
+  props() {
+    return [];
+  },
+};
+
+const layoutTemplateDragRules = [
+  rowTemplateDragRule('lcCol3', '三列布局', 3),
+  rowTemplateDragRule('lcCol4', '四列布局', 4),
+  table43TemplateDragRule,
+];
+
 // ---------------- 原生组件规则修正/覆盖（表格表单隐藏列、标签页默认面板） ----------------
 
 interface TableFormColumnRaw {
@@ -1267,6 +1311,7 @@ const tableFormDragRule = {
       { type: 'switch', field: 'filterEmptyColumn', title: '过滤空列', value: false },
       { type: 'inputNumber', field: 'min', title: '最小行数', props: { min: 0 } },
       { type: 'inputNumber', field: 'max', title: '最大行数', props: { min: 0 } },
+      { type: 'switch', field: 'copyable', title: '允许复制行（LingCraft 扩展）', value: false },
     ];
   },
 };
@@ -1337,6 +1382,7 @@ designerStatic.addDragRule([
   ...displayDragRules,
   ...layoutContainerDragRules,
   ...templateDragRules,
+  ...layoutTemplateDragRules,
   lcButtonDragRule,
   approvalRecordDragRule,
   userSelectDragRule,
@@ -1666,6 +1712,9 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
     name: 'template',
     title: '模板',
     list: [
+      { name: 'lcCol3', label: '三列布局', icon: 'icon-row' },
+      { name: 'lcCol4', label: '四列布局', icon: 'icon-row' },
+      { name: 'lcTable43', label: '4×3 表格布局', icon: 'icon-table' },
       { name: 'lcChineseAmount', label: '中文大写金额', icon: 'icon-text' },
       { name: 'lcDuration', label: '时长', icon: 'icon-time' },
     ],
@@ -1892,6 +1941,7 @@ export const DESIGNER_HIDDEN_ITEM_CONFIG: Record<string, string[]> = {
   slider: ['range'],
   switch: ['activeValue', 'inactiveValue'],
   select: ['remote', 'allowCreate', 'remoteMethod'],
+  elTreeSelect: ['multiple'],
   upload: ['action', 'onSuccess', 'beforeUpload', 'beforeRemove'],
   tableForm: ['beforeRemove'],
   group: ['onBeforeRemove'],

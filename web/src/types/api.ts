@@ -431,10 +431,15 @@ export type FormButtonStyle = 'default' | 'primary' | 'success' | 'warning' | 'd
 /** 按钮节点在表单内的位置：表单内联（布局节点原位）或表单底部动作区 */
 export type FormButtonPosition = 'formInline' | 'formFooter';
 
-/** 按钮业务组件布局节点（引用全局按钮目录，不建业务列） */
+/** 按钮业务组件布局节点（旧目录引用/内置标准动作/内联自定义按钮，不建业务列） */
 export interface FormButtonLayoutNode {
   type: 'button';
+  /** 旧按钮目录定义 id（兼容 v2）；内联自定义按钮或标准动作节点为 0 */
   buttonId: number;
+  /** 内置标准动作键（save/saveDraft/submit/reset） */
+  action?: string | null;
+  /** 内联自定义按钮键（权限码 menu:<menuId>:custom:<key>） */
+  key?: string;
   /** 本地显示名称覆盖（空串时使用按钮定义名称） */
   label: string;
   /** 本地图标覆盖（Element 图标名，空串时使用按钮定义图标） */
@@ -777,10 +782,18 @@ export interface FormSettings {
   events?: Record<string, string>;
 }
 
-/** 表单按钮配置：引用全局按钮目录，可本地改名/图标/显隐/排序（ADR-0009 按钮定义+配置两层） */
+/**
+ * 表单按钮配置（v3）：
+ * - 标准/旧目录按钮引用：`{ buttonId, label, icon, visible, sort }`；
+ * - 内联自定义按钮：`{ action: null, buttonId: 0, key, label, icon, buttonStyle, position, visible, sort, events }`
+ *   （权限码 `menu:<menuId>:custom:<key>`，事件仅 click，函数源码 `function onClick($inject){...}`）。
+ */
 export interface FormButtonConfig {
+  action?: string | null;
   buttonId: number;
-  /** 本地显示名称覆盖（空串时使用按钮定义名称） */
+  /** 内联自定义按钮键（仅内联自定义按钮；表单内唯一） */
+  key?: string;
+  /** 本地显示名称覆盖（空串时使用按钮定义名称；内联自定义按钮必填） */
   label: string;
   /** 本地图标覆盖（Element 图标名，空串时使用按钮定义图标） */
   icon: string;
@@ -788,6 +801,12 @@ export interface FormButtonConfig {
   visible: boolean;
   /** 排序值（升序展示） */
   sort: number;
+  /** 按钮样式（内联自定义按钮） */
+  buttonStyle?: FormButtonStyle;
+  /** 按钮位置（内联自定义按钮） */
+  position?: FormButtonPosition;
+  /** 内联自定义按钮事件脚本（仅 click） */
+  events?: Record<string, string>;
 }
 
 /** 表单 form-create rule JSON 节点（规范化后的白名单结构） */

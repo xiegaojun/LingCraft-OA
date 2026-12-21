@@ -5,9 +5,9 @@ import type {
   FormButtonStyle,
   FormLayoutNode,
 } from '@/types/api';
-import { menuButtonCode } from '@/utils/button';
+import { customButtonCode, menuButtonCode } from '@/utils/button';
 
-export { menuButtonCode };
+export { customButtonCode, menuButtonCode };
 
 /** 按钮节点本地样式选项（映射 Element Plus 按钮类型） */
 export const FORM_BUTTON_STYLE_OPTIONS: ReadonlyArray<{ value: FormButtonStyle; label: string }> = [
@@ -24,6 +24,17 @@ export const FORM_BUTTON_POSITION_OPTIONS: ReadonlyArray<{ value: FormButtonPosi
   { value: 'formInline', label: '表单内联' },
   { value: 'formFooter', label: '表单底部' },
 ];
+
+/** 表单内联标准动作按钮（v3 固定内置语义） */
+export const FORM_STANDARD_ACTIONS = ['save', 'saveDraft', 'submit', 'reset'] as const;
+export type FormStandardAction = (typeof FORM_STANDARD_ACTIONS)[number];
+
+export const FORM_STANDARD_ACTION_LABELS: Readonly<Record<string, string>> = {
+  save: '保存',
+  saveDraft: '保存草稿',
+  submit: '提交审批',
+  reset: '重置',
+};
 
 /** 标准按钮动作键：内置目录 `action:<action>`、内置应用固定按钮 `app:<action>` 或 v1 遗留 `menu:<menuId>:<action>`；其它返回 null */
 export function standardButtonActionOf(button: Pick<ButtonItem, 'type' | 'code'>): string | null {
@@ -45,10 +56,21 @@ export function effectiveButtonCode(button: Pick<ButtonItem, 'type' | 'code'>, m
 }
 
 export interface RuntimeButtonDisplay {
-  button: ButtonItem;
+  /** 旧按钮目录按钮定义（内联标准动作/内联自定义按钮节点为 null） */
+  button: ButtonItem | null;
   /** 有效权限码 */
   code: string;
-  /** 生效显示名称（本地覆盖优先，否则取按钮定义名称） */
+  /** data-testid 后缀（旧目录 code / action:<动作> / custom:<按钮键>） */
+  testId: string;
+  /** 标准动作键（内置标准动作或旧目录标准按钮） */
+  action: string | null;
+  /** 内联自定义按钮键 */
+  key: string | null;
+  /** 是否自定义按钮（旧目录自定义按钮或内联自定义按钮） */
+  custom: boolean;
+  /** 旧目录自定义按钮脚本（内联自定义按钮脚本在节点 events.click） */
+  script: string | null;
+  /** 生效显示名称（本地覆盖优先，否则取按钮定义/内置动作名称） */
   label: string;
   /** 生效图标（本地覆盖优先，否则取按钮定义图标） */
   icon: string;
@@ -56,15 +78,54 @@ export interface RuntimeButtonDisplay {
 }
 
 /**
- * 解析按钮节点的运行时展示：按钮定义存在且未隐藏、且当前用户拥有有效权限码时返回展示信息，否则返回 null（不渲染）。
+ * 解析按钮节点的运行时展示，无权限/定义隐藏/不存在时返回 null（不渲染）：
+ * - 内联自定义按钮（key）：权限码 `menu:<menuId>:custom:<key>`；
+ * - 内联标准动作按钮（action）：权限码 `menu:<menuId>:<动作键>`；
+ * - 旧目录按钮引用（buttonId）：按按钮定义类型计算有效权限码（兼容 v2）。
  * `buttons` 为全局按钮目录按 id 索引的映射。
  */
 export function resolveButtonDisplay(
-  node: Pick<FormButtonLayoutNode, 'buttonId' | 'label' | 'icon' | 'buttonStyle'>,
+  node: Pick<FormButtonLayoutNode, 'buttonId' | 'action' | 'key' | 'label' | 'icon' | 'buttonStyle'>,
   buttons: Record<number, ButtonItem>,
   menuId: number,
   hasButton: (code: string) => boolean,
 ): RuntimeButtonDisplay | null {
+  if (node.key) {
+    const code = customButtonCode(menuId, node.key);
+    if (!hasButton(code)) {
+      return null;
+    }
+    return {
+      button: null,
+      code,
+      testId: `custom-${node.key}`,
+      action: null,
+      key: node.key,
+      custom: true,
+      script: null,
+      label: node.label || '自定义按钮',
+      icon: node.icon || '',
+      buttonStyle: node.buttonStyle,
+    };
+  }
+  if (node.action) {
+    const code = menuButtonCode(menuId, node.action);
+    if (!hasButton(code)) {
+      return null;
+    }
+    return {
+      button: null,
+      code,
+      testId: `action:${node.action}`,
+      action: node.action,
+      key: null,
+      custom: false,
+      script: null,
+      label: node.label || FORM_STANDARD_ACTION_LABELS[node.action] || node.action,
+      icon: node.icon || '',
+      buttonStyle: node.buttonStyle,
+    };
+  }
   const button = buttons[node.buttonId];
   if (!button || button.visible === false) {
     return null;
@@ -73,9 +134,16 @@ export function resolveButtonDisplay(
   if (!hasButton(code)) {
     return null;
   }
+  const action = standardButtonActionOf(button);
+  const custom = button.type === 'custom';
   return {
     button,
     code,
+    testId: button.code,
+    action,
+    key: null,
+    custom,
+    script: custom ? (button.script ?? null) : null,
     label: node.label || button.name,
     icon: node.icon || button.icon || '',
     buttonStyle: node.buttonStyle,

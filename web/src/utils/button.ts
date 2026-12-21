@@ -36,3 +36,8 @@ export function buttonTypeLabel(value: ButtonType): string {
 export function menuButtonCode(menuId: number, action: string): string {
   return `menu:${menuId}:${action}`;
 }
+
+/** 内联自定义按钮在某菜单上下文中的有效权限码 `menu:<menuId>:custom:<按钮键>`（无菜单上下文退回 custom:<按钮键>） */
+export function customButtonCode(menuId: number, key: string): string {
+  return menuId > 0 ? `menu:${menuId}:custom:${key}` : `custom:${key}`;
+}
