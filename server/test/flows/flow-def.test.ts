@@ -9,7 +9,7 @@ interface FlowNodeBody {
   name: string;
   x: number;
   y: number;
-  approver?: { type: string; userIds?: number[] };
+  approver?: { type: string; userIds?: number[]; roleIds?: number[] };
   multiMode?: string;
 }
 
@@ -17,6 +17,8 @@ interface FlowEdgeBody {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
+  button?: { name: string; icon?: string | null };
+  cc?: { type: string; userIds?: number[]; roleIds?: number[] };
 }
 
 interface FlowItemBody {
@@ -25,6 +27,8 @@ interface FlowItemBody {
   formId: number;
   formName: string | null;
   definition: { version: number; nodes: FlowNodeBody[]; edges: FlowEdgeBody[] };
+  legacy: boolean;
+  legacyMessage: string | null;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -84,10 +88,10 @@ const FORM_PAYLOAD = {
   ],
 };
 
-/** 合法的线性流程：开始 → 审批（指定成员）→ 结束 */
+/** 合法的 v3 线性流程：开始 → 审批（指定成员，出线按钮「同意」）→ 结束 */
 function linearDefinition(approverUserIds: number[], overrides: { name?: string } = {}) {
   return {
-    version: 1,
+    version: 3,
     nodes: [
       { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
       {
@@ -102,9 +106,23 @@ function linearDefinition(approverUserIds: number[], overrides: { name?: string 
     ],
     edges: [
       { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意' } },
     ],
   };
+}
+
+/** 节点骨架：开始(s) → 审批(a) → 结束(e) */
+function nodesSkeleton(approver?: Record<string, unknown>) {
+  return [
+    { id: 's', type: 'start', name: '开始' },
+    {
+      id: 'a',
+      type: 'approval',
+      name: '审批',
+      approver: approver ?? { type: 'user', userIds: [1] },
+    },
+    { id: 'e', type: 'end', name: '结束' },
+  ];
 }
 
 describe('流程定义 CRUD 与保存校验（Seam A）', () => {
@@ -161,6 +179,12 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     return (res.body.data as UserItemBody).id;
   }
 
+  async function createRole(name: string): Promise<RoleItemBody> {
+    const res = await withAuth(app.httpRequest().post('/api/roles')).send({ name, menuIds: [] });
+    expect(res.status).toBe(200);
+    return res.body.data as RoleItemBody;
+  }
+
   async function grantMenusToNewUser(username: string, menuCodes: string[]): Promise<string> {
     const menusRes = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'));
     const menus = (menusRes.body.data as { list: MenuItemBody[] }).list;
@@ -202,17 +226,23 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     return withAuth(app.httpRequest().post('/api/flows/batch-delete')).send({ ids });
   }
 
-  test('流程定义增删改查：绑定表单、列表搜索、详情、更新、软删', async () => {
+  test('流程定义增删改查：绑定表单、列表搜索、详情、更新、软删（v3 规范化与 legacy 标记）', async () => {
     const form = await createForm();
     const created = await createFlow({
       name: '请假审批',
       formId: form.id,
       definition: linearDefinition([approverId, approverId]),
     });
-    expect(created.status).toBe(200);
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
     const flow = created.body.data as FlowItemBody;
-    expect(flow).toMatchObject({ name: '请假审批', formId: form.id, formName: '请假单' });
-    expect(flow.definition.version).toBe(1);
+    expect(flow).toMatchObject({
+      name: '请假审批',
+      formId: form.id,
+      formName: '请假单',
+      legacy: false,
+      legacyMessage: null,
+    });
+    expect(flow.definition.version).toBe(3);
     expect(flow.definition.nodes.map((node) => [node.id, node.type, node.name])).toEqual([
       ['start', 'start', '开始'],
       ['approve_1', 'approval', '部门审批'],
@@ -222,10 +252,10 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     expect(flow.definition.nodes[1].approver).toEqual({ type: 'user', userIds: [approverId] });
     expect(flow.definition.edges).toEqual([
       { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意', icon: null } },
     ]);
 
-    // 省略坐标时默认 0；未知节点属性被忽略
+    // 省略坐标时默认 0；省略 version 按 v3 处理；未知节点属性被忽略
     const minimal = await createFlow({
       name: '最简流程',
       formId: form.id,
@@ -237,17 +267,19 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         ],
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '通过', icon: 'CircleCheck' } },
         ],
       },
     });
-    expect(minimal.status).toBe(200);
+    expect(minimal.status, JSON.stringify(minimal.body)).toBe(200);
     const minimalFlow = minimal.body.data as FlowItemBody;
+    expect(minimalFlow.definition.version).toBe(3);
     expect(minimalFlow.definition.nodes.map((node) => [node.id, node.x, node.y])).toEqual([
       ['s', 0, 0],
       ['a', 0, 0],
       ['e', 0, 0],
     ]);
+    expect(minimalFlow.definition.edges[1].button).toEqual({ name: '通过', icon: 'CircleCheck' });
     expect((minimalFlow.definition.nodes[0] as unknown as Record<string, unknown>).extra).toBeUndefined();
     expect((minimalFlow.definition.nodes[1] as unknown as Record<string, unknown>).foo).toBeUndefined();
 
@@ -287,19 +319,18 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     expect(delAgain.status).toBe(404);
   });
 
-  test('设计器候选项：只返回未删除表单；含表单字段元数据、启用用户与角色', async () => {
+  test('设计器候选项：只返回未删除表单；含表单字段元数据、启用用户与角色（不再返回流程按钮目录）', async () => {
     const form = await createForm('表单甲');
     const deletedForm = await createForm('表单乙');
     await withAuth(app.httpRequest().delete(`/api/forms/${deletedForm.id}`));
-    const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({ name: '审批角色', menuIds: [] });
-    expect(roleRes.status).toBe(200);
-    const role = roleRes.body.data as RoleItemBody;
+    const role = await createRole('审批角色');
     const res = await withAuth(app.httpRequest().get('/api/flows/options'));
     expect(res.status).toBe(200);
     const options = res.body.data as {
       forms: Array<{ id: number; name: string; fields: Array<{ name: string; label: string; type: string }> }>;
       users: Array<{ id: number; name: string }>;
       roles: Array<{ id: number; name: string }>;
+      buttons?: unknown;
     };
     expect(options.forms).toHaveLength(1);
     expect(options.forms[0]).toMatchObject({ id: form.id, name: '表单甲' });
@@ -310,9 +341,11 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     // 启用用户与角色候选项（admin 与 approver 均启用；用户以显示名返回）
     expect(options.users.map((user) => user.name)).toEqual(expect.arrayContaining(['超级管理员', 'approver']));
     expect(options.roles).toEqual(expect.arrayContaining([{ id: role.id, name: '审批角色' }]));
+    // 审批按钮由连线定义，不再存在独立的流程按钮目录候选项
+    expect(options.buttons).toBeUndefined();
   });
 
-  test('保存校验：名称、绑定表单与节点/连线结构', async () => {
+  test('保存校验：名称、绑定表单、节点与审批人配置', async () => {
     const form = await createForm();
 
     const noName = await createFlow({ formId: form.id, definition: linearDefinition([approverId]) });
@@ -344,21 +377,30 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     const badNodes = await createFlow({
       name: '流程',
       formId: form.id,
-      definition: { version: 1, nodes: 'x', edges: [] },
+      definition: { version: 3, nodes: 'x', edges: [] },
     });
     expect(badNodes.status).toBe(400);
     expect(badNodes.body.message).toContain('流程定义格式错误');
 
+    const badVersion = await createFlow({
+      name: '流程',
+      formId: form.id,
+      definition: { ...linearDefinition([approverId]), version: 9 },
+    });
+    expect(badVersion.status).toBe(400);
+    expect(badVersion.body.message).toContain('版本不合法');
+
     async function expectInvalid(definition: unknown, message: string): Promise<void> {
       const res = await createFlow({ name: '流程', formId: form.id, definition });
       expect(res.status, `expected 400 for: ${message}`).toBe(400);
-      expect(res.body.message).toContain(message);
+      expect(res.body.message, JSON.stringify(res.body)).toContain(message);
     }
 
     // 不得缺少开始/结束节点，且各只能有一个
-    await expectInvalid({ nodes: [], edges: [] }, '流程必须有且仅有一个开始节点');
+    await expectInvalid({ version: 3, nodes: [], edges: [] }, '流程必须有且仅有一个开始节点');
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's1', type: 'start', name: '开始' },
           { id: 's2', type: 'start', name: '开始2' },
@@ -368,13 +410,14 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         edges: [
           { id: 'e1', sourceNodeId: 's1', targetNodeId: 'a' },
           { id: 'e2', sourceNodeId: 's2', targetNodeId: 'a' },
-          { id: 'e3', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'e3', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
       '流程必须有且仅有一个开始节点',
     );
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
@@ -383,7 +426,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         ],
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e1' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e1', button: { name: '同意' } },
         ],
       },
       '流程必须有且仅有一个结束节点',
@@ -392,6 +435,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     // 节点字段校验
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           { id: 'a', type: 'gateway', name: '网关' },
@@ -406,6 +450,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     );
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start' },
           { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
@@ -413,13 +458,14 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         ],
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
       '缺少名称',
     );
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           { id: 's', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
@@ -434,6 +480,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     );
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] }, x: 'left' },
@@ -441,7 +488,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         ],
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
       '坐标不合法',
@@ -450,6 +497,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     // 至少一个审批节点
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           { id: 'e', type: 'end', name: '结束' },
@@ -462,6 +510,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     // 审批节点配置
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           { id: 'a', type: 'approval', name: '审批' },
@@ -469,13 +518,14 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         ],
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
       '缺少审批人配置',
     );
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [] } },
@@ -483,7 +533,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         ],
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
       '审批人不能为空',
@@ -491,6 +541,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     // 指定角色：角色必须存在；角色 ID 不能为空
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           { id: 'a', type: 'approval', name: '审批', approver: { type: 'role', roleIds: [999999] } },
@@ -498,13 +549,14 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         ],
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
       '角色不存在：999999',
     );
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           { id: 'a', type: 'approval', name: '审批', approver: { type: 'role', roleIds: [] } },
@@ -512,13 +564,14 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         ],
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
       '审批角色不能为空',
     );
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           { id: 'a', type: 'approval', name: '审批', approver: { type: 'nobody' } },
@@ -526,13 +579,14 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         ],
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
       '审批人类型不合法：nobody',
     );
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [999999] } },
@@ -540,7 +594,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         ],
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
       '审批人不存在或已停用',
@@ -549,6 +603,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     // 多人审批方式：仅 or（或签）/ and（会签），缺省为 or；兼容旧版别名 any / all
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           {
@@ -562,14 +617,17 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         ],
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
       '多人审批方式不合法：first',
     );
     // 规范命名：省略 multiMode 默认 or（或签）；or/and 原样保存；旧版别名 users/any/all 规范化为 user/or/and
-    const canonicalDef = linearDefinition([approverId]);
-    const defaultModeFlow = await createFlow({ name: '缺省或签', formId: form.id, definition: canonicalDef });
+    const defaultModeFlow = await createFlow({
+      name: '缺省或签',
+      formId: form.id,
+      definition: linearDefinition([approverId]),
+    });
     expect(defaultModeFlow.status).toBe(200);
     expect((defaultModeFlow.body.data as FlowItemBody).definition.nodes[1].multiMode).toBe('or');
     for (const [inputMode, expectedMode] of [
@@ -578,12 +636,12 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       ['and', 'and'],
       ['all', 'and'],
     ] as const) {
-      const legacyDef = linearDefinition([approverId]);
-      const legacyNode = legacyDef.nodes[1] as Record<string, unknown>;
-      legacyNode.multiMode = inputMode;
-      legacyNode.approver = { type: 'users', userIds: [approverId] };
-      const savedRes = await createFlow({ name: `方式-${inputMode}`, formId: form.id, definition: legacyDef });
-      expect(savedRes.status).toBe(200);
+      const modeDef = linearDefinition([approverId]);
+      const modeNode = modeDef.nodes[1] as Record<string, unknown>;
+      modeNode.multiMode = inputMode;
+      modeNode.approver = { type: 'users', userIds: [approverId] };
+      const savedRes = await createFlow({ name: `方式-${inputMode}`, formId: form.id, definition: modeDef });
+      expect(savedRes.status, JSON.stringify(savedRes.body)).toBe(200);
       const savedNode = (savedRes.body.data as FlowItemBody).definition.nodes[1];
       expect(savedNode.approver).toEqual({ type: 'user', userIds: [approverId] });
       expect(savedNode.multiMode).toBe(expectedMode);
@@ -594,7 +652,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         name: `流程-${approver.type}`,
         formId: form.id,
         definition: {
-          version: 1,
+          version: 3,
           nodes: [
             { id: 's', type: 'start', name: '开始', x: 100, y: 100 },
             { id: 'a', type: 'approval', name: '审批', x: 300, y: 100, approver },
@@ -602,7 +660,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
           ],
           edges: [
             { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-            { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+            { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
           ],
         },
       });
@@ -611,119 +669,247 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       expect(saved.definition.nodes.find((node) => node.type === 'approval')?.approver).toEqual(approver);
       await withAuth(app.httpRequest().delete(`/api/flows/${saved.id}`));
     }
+  });
 
-    // 连线校验
+  test('保存校验：v3 连线即审批按钮（名称必填且节点内唯一、图标可选）、cc、拓扑与成环', async () => {
+    const form = await createForm();
+    const role = await createRole('抄送角色');
+    const ccUser = await createUser('ccuser', []);
+
+    async function expectInvalid(definition: unknown, message: string): Promise<void> {
+      const res = await createFlow({ name: '流程', formId: form.id, definition });
+      expect(res.status, `expected 400 for: ${message}`).toBe(400);
+      expect(res.body.message, JSON.stringify(res.body)).toContain(message);
+    }
+
+    // 连线起止节点存在、不得自环、不得重复
     await expectInvalid(
       {
-        nodes: [
-          { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
-          { id: 'e', type: 'end', name: '结束' },
-        ],
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'ghost' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'ghost', button: { name: '同意' } },
         ],
       },
       '连线「l2」的终点节点不存在',
     );
     await expectInvalid(
       {
-        nodes: [
-          { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
-          { id: 'e', type: 'end', name: '结束' },
-        ],
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'a' },
-          { id: 'l3', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'a', button: { name: '同意' } },
+          { id: 'l3', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '通过' } },
         ],
       },
       '连线不能连接节点自身',
     );
     await expectInvalid(
       {
-        nodes: [
-          { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
-          { id: 'e', type: 'end', name: '结束' },
-        ],
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
           { id: 'l2', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l3', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l3', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
       '存在重复连线',
     );
     await expectInvalid(
       {
-        nodes: [
-          { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
-          { id: 'e', type: 'end', name: '结束' },
-        ],
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
           { id: 'l3', sourceNodeId: 'e', targetNodeId: 'a' },
         ],
       },
       '结束节点不能有出线',
     );
+    // 开始节点必须且有仅有一条出线（两条：直接到结束 + 到审批）
     await expectInvalid(
       {
-        nodes: [
-          { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
-          { id: 'e', type: 'end', name: '结束' },
-        ],
-        edges: [
-          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
-          { id: 'l3', sourceNodeId: 'a', targetNodeId: 'e' },
-        ],
-      },
-      '存在重复连线',
-    );
-    await expectInvalid(
-      {
-        nodes: [
-          { id: 's', type: 'start', name: '开始' },
-          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
-          { id: 'e', type: 'end', name: '结束' },
-        ],
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
           { id: 'l2', sourceNodeId: 's', targetNodeId: 'e' },
-          { id: 'l3', sourceNodeId: 'a', targetNodeId: 'e' },
+          { id: 'l3', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
       '开始节点必须有且仅有一条出线',
     );
 
-    // 出线数量：审批节点可有多条普通出线（人工分支），但每条出线必须绑定按钮目录中的按钮
+    // 审批节点：至少一条出线；每条出线必须配置按钮名称；节点内按钮名称唯一；图标须合法
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
-          { id: 'a1', type: 'approval', name: '审批1', approver: { type: 'user', userIds: [approverId] } },
-          { id: 'a2', type: 'approval', name: '审批2', approver: { type: 'user', userIds: [approverId] } },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [{ id: 'l1', sourceNodeId: 's', targetNodeId: 'a' }],
+      },
+      '审批节点「审批」至少需要一条出线',
+    );
+    await expectInvalid(
+      {
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
+        ],
+      },
+      '必须配置审批按钮名称',
+    );
+    await expectInvalid(
+      {
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '  ' } },
+        ],
+      },
+      '必须配置审批按钮名称',
+    );
+    await expectInvalid(
+      {
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: 'x'.repeat(65) } },
+        ],
+      },
+      '按钮名称不能超过',
+    );
+    await expectInvalid(
+      {
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意', icon: 'NotARealIcon' } },
+        ],
+      },
+      '按钮图标不合法',
+    );
+    await expectInvalid(
+      {
+        version: 3,
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
+          { id: 'b', type: 'approval', name: '复审', approver: { type: 'user', userIds: [approverId] } },
           { id: 'e', type: 'end', name: '结束' },
         ],
         edges: [
-          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a1' },
-          { id: 'l2', sourceNodeId: 'a1', targetNodeId: 'e' },
-          { id: 'l3', sourceNodeId: 'a1', targetNodeId: 'a2' },
-          { id: 'l4', sourceNodeId: 'a2', targetNodeId: 'e' },
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'b', button: { name: '同意' } },
+          { id: 'l3', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
+          { id: 'l4', sourceNodeId: 'b', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
-      '审批节点「审批1」有多条出线时必须为每条出线绑定按钮目录中的按钮',
+      '按钮名称重复：同意',
     );
+
+    // 连线抄送配置：可空；指定成员须存在且启用；指定角色须存在；规范化保存
+    await expectInvalid(
+      {
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' }, cc: { type: 'user', userIds: [] } },
+        ],
+      },
+      '抄送人不能为空',
+    );
+    await expectInvalid(
+      {
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          {
+            id: 'l2',
+            sourceNodeId: 'a',
+            targetNodeId: 'e',
+            button: { name: '同意' },
+            cc: { type: 'user', userIds: [999999] },
+          },
+        ],
+      },
+      '抄送人不存在或已停用：999999',
+    );
+    await expectInvalid(
+      {
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' }, cc: { type: 'role', roleIds: [] } },
+        ],
+      },
+      '抄送角色不能为空',
+    );
+    await expectInvalid(
+      {
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
+          {
+            id: 'l2',
+            sourceNodeId: 'a',
+            targetNodeId: 'e',
+            button: { name: '同意' },
+            cc: { type: 'role', roleIds: [999999] },
+          },
+        ],
+      },
+      '抄送角色不存在：999999',
+    );
+    const ccSaved = await createFlow({
+      name: '抄送流程',
+      formId: form.id,
+      definition: {
+        version: 3,
+        nodes: nodesSkeleton({ type: 'user', userIds: [approverId] }),
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a', cc: { type: 'user', userIds: [ccUser] } },
+          {
+            id: 'l2',
+            sourceNodeId: 'a',
+            targetNodeId: 'e',
+            button: { name: '同意', icon: 'Star' },
+            cc: { type: 'role', roleIds: [role.id] },
+          },
+        ],
+      },
+    });
+    expect(ccSaved.status, JSON.stringify(ccSaved.body)).toBe(200);
+    const savedEdges = (ccSaved.body.data as FlowItemBody).definition.edges;
+    expect(savedEdges[0].cc).toEqual({ type: 'user', userIds: [ccUser] });
+    expect(savedEdges[1]).toEqual({
+      id: 'l2',
+      sourceNodeId: 'a',
+      targetNodeId: 'e',
+      button: { name: '同意', icon: 'Star' },
+      cc: { type: 'role', roleIds: [role.id] },
+    });
+
     // 不可达节点（孤立节点）
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           { id: 'a', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approverId] } },
@@ -732,16 +918,17 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         ],
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a' },
-          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e' },
-          { id: 'l3', sourceNodeId: 'orphan', targetNodeId: 'e' },
+          { id: 'l2', sourceNodeId: 'a', targetNodeId: 'e', button: { name: '同意' } },
+          { id: 'l3', sourceNodeId: 'orphan', targetNodeId: 'e', button: { name: '同意' } },
         ],
       },
       '存在从开始节点不可达的节点：孤立审批',
     );
 
-    // 环路：开始 → 审批1 → 审批2 → 审批1（结束不可达）
+    // 结束节点必须有入线
     await expectInvalid(
       {
+        version: 3,
         nodes: [
           { id: 's', type: 'start', name: '开始' },
           { id: 'a1', type: 'approval', name: '审批1', approver: { type: 'user', userIds: [approverId] } },
@@ -750,12 +937,223 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
         ],
         edges: [
           { id: 'l1', sourceNodeId: 's', targetNodeId: 'a1' },
-          { id: 'l2', sourceNodeId: 'a1', targetNodeId: 'a2' },
-          { id: 'l3', sourceNodeId: 'a2', targetNodeId: 'a1' },
+          { id: 'l2', sourceNodeId: 'a1', targetNodeId: 'a2', button: { name: '同意' } },
+          { id: 'l3', sourceNodeId: 'a2', targetNodeId: 'a1', button: { name: '退回' } },
         ],
       },
-      '存在从开始节点不可达的节点：结束',
+      '结束节点至少需要一条入线',
     );
+
+    // 每条路径须能到达结束：存在与结束无关的闭环（a2 ⇄ a3）不合法
+    await expectInvalid(
+      {
+        version: 3,
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a1', type: 'approval', name: '审批1', approver: { type: 'user', userIds: [approverId] } },
+          { id: 'a2', type: 'approval', name: '审批2', approver: { type: 'user', userIds: [approverId] } },
+          { id: 'a3', type: 'approval', name: '审批3', approver: { type: 'user', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a1' },
+          { id: 'l2', sourceNodeId: 'a1', targetNodeId: 'e', button: { name: '同意' } },
+          { id: 'l3', sourceNodeId: 'a1', targetNodeId: 'a2', button: { name: '转审' } },
+          { id: 'l4', sourceNodeId: 'a2', targetNodeId: 'a3', button: { name: '同意' } },
+          { id: 'l5', sourceNodeId: 'a3', targetNodeId: 'a2', button: { name: '退回' } },
+        ],
+      },
+      '无法到达结束节点',
+    );
+
+    // 允许成环：a1 ⇄ a2 且双方可到结束；允许多条出线指向结束（结束节点单连入锚点）
+    const cycle = await createFlow({
+      name: '成环流程',
+      formId: form.id,
+      definition: {
+        version: 3,
+        nodes: [
+          { id: 's', type: 'start', name: '开始' },
+          { id: 'a1', type: 'approval', name: '部门审批', approver: { type: 'user', userIds: [approverId] } },
+          { id: 'a2', type: 'approval', name: '总监审批', approver: { type: 'user', userIds: [approverId] } },
+          { id: 'e', type: 'end', name: '结束' },
+        ],
+        edges: [
+          { id: 'l1', sourceNodeId: 's', targetNodeId: 'a1' },
+          { id: 'l2', sourceNodeId: 'a1', targetNodeId: 'a2', button: { name: '同意' } },
+          { id: 'l3', sourceNodeId: 'a1', targetNodeId: 'e', button: { name: '直接通过' } },
+          { id: 'l4', sourceNodeId: 'a1', targetNodeId: 's', button: { name: '退回发起人' } },
+          { id: 'l5', sourceNodeId: 'a2', targetNodeId: 'a1', button: { name: '退回重审' } },
+          { id: 'l6', sourceNodeId: 'a2', targetNodeId: 'e', button: { name: '同意' } },
+        ],
+      },
+    });
+    expect(cycle.status, JSON.stringify(cycle.body)).toBe(200);
+  });
+
+  test('旧流程定义保存拒绝并提示按新模型重新设计（cc/条件节点、退回线、条件、旧按钮配置）', async () => {
+    const form = await createForm();
+    const base = linearDefinition([approverId]);
+    const legacyCases: Array<[string, unknown]> = [
+      [
+        'version 1 线性旧定义',
+        {
+          version: 1,
+          nodes: base.nodes,
+          edges: [
+            { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+            { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+          ],
+        },
+      ],
+      [
+        '含抄送节点',
+        {
+          version: 3,
+          nodes: [
+            ...base.nodes.slice(0, 2),
+            { id: 'cc_1', type: 'cc', name: '抄送', recipients: { type: 'user', userIds: [approverId] } },
+            base.nodes[2],
+          ],
+          edges: [
+            { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+            { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'cc_1', button: { name: '同意' } },
+            { id: 'e3', sourceNodeId: 'cc_1', targetNodeId: 'end' },
+          ],
+        },
+      ],
+      [
+        '含条件分支节点',
+        {
+          version: 3,
+          nodes: [...base.nodes.slice(0, 2), { id: 'cond_1', type: 'condition', name: '条件' }, base.nodes[2]],
+          edges: [
+            { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+            { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'cond_1', button: { name: '同意' } },
+            { id: 'e3', sourceNodeId: 'cond_1', targetNodeId: 'end' },
+          ],
+        },
+      ],
+      [
+        '含退回线',
+        {
+          version: 3,
+          nodes: [
+            ...base.nodes.slice(0, 2),
+            { id: 'approve_2', type: 'approval', name: '总监审批', approver: { type: 'user', userIds: [approverId] } },
+            base.nodes[2],
+          ],
+          edges: [
+            { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+            { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'approve_2', button: { name: '同意' } },
+            { id: 'e3', sourceNodeId: 'approve_2', targetNodeId: 'end', button: { name: '同意' } },
+            { id: 'r1', sourceNodeId: 'approve_2', targetNodeId: 'approve_1', type: 'return' },
+          ],
+        },
+      ],
+      [
+        '连线携带条件',
+        {
+          version: 3,
+          nodes: base.nodes,
+          edges: [
+            { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+            {
+              id: 'e2',
+              sourceNodeId: 'approve_1',
+              targetNodeId: 'end',
+              button: { name: '同意' },
+              condition: { logic: 'and', rules: [{ field: 'days', operator: 'gt', value: 3 }] },
+            },
+          ],
+        },
+      ],
+      [
+        '旧按钮目录配置',
+        {
+          version: 3,
+          nodes: base.nodes,
+          edges: [
+            { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+            {
+              id: 'e2',
+              sourceNodeId: 'approve_1',
+              targetNodeId: 'end',
+              button: { buttonId: 1, label: '同意', visible: true },
+            },
+          ],
+        },
+      ],
+    ];
+    for (const [label, definition] of legacyCases) {
+      const res = await createFlow({ name: `旧-${label}`, formId: form.id, definition });
+      expect(res.status, label).toBe(400);
+      expect(res.body.message, label).toContain('重新设计');
+    }
+  });
+
+  test('旧流程定义读取给出重设计提示；保存旧定义被拒、保存新模型可升级', async () => {
+    const form = await createForm();
+    const legacyDefinition = {
+      version: 1,
+      nodes: [
+        { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+        {
+          id: 'approve_1',
+          type: 'approval',
+          name: '部门审批',
+          x: 320,
+          y: 160,
+          approver: { type: 'user', userIds: [approverId] },
+        },
+        { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
+      ],
+      edges: [
+        { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+        { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+      ],
+    };
+    await executeSql(
+      'INSERT INTO flow_def (name, form_id, definition, is_deleted, created_at, updated_at) VALUES (?, ?, ?, 0, NOW(), NOW())',
+      ['遗留流程', form.id, JSON.stringify(legacyDefinition)],
+    );
+    const rows = await queryRows<{ id: number }>("SELECT id FROM flow_def WHERE name = '遗留流程'");
+    const legacyId = Number(rows[0].id);
+
+    // 读取：详情与列表均带 legacy 标记与重设计提示
+    const detailRes = await withAuth(app.httpRequest().get(`/api/flows/${legacyId}`));
+    expect(detailRes.status).toBe(200);
+    const legacyItem = detailRes.body.data as FlowItemBody;
+    expect(legacyItem.legacy).toBe(true);
+    expect(legacyItem.legacyMessage).toContain('重新设计');
+    expect(legacyItem.definition.version).toBe(1);
+    const listRes = await listFlowsPage('');
+    expect(listRes.list.find((item) => item.id === legacyId)).toMatchObject({
+      legacy: true,
+      legacyMessage: legacyItem.legacyMessage,
+    });
+
+    // 保存旧定义被拒并提示
+    const resave = await withAuth(app.httpRequest().put(`/api/flows/${legacyId}`)).send({
+      name: '遗留流程',
+      formId: form.id,
+      definition: legacyDefinition,
+    });
+    expect(resave.status).toBe(400);
+    expect(resave.body.message).toContain('重新设计');
+
+    // 按新模型保存可升级为 v3（legacy 标记清除）
+    const upgraded = await withAuth(app.httpRequest().put(`/api/flows/${legacyId}`)).send({
+      name: '升级流程',
+      formId: form.id,
+      definition: linearDefinition([approverId]),
+    });
+    expect(upgraded.status, JSON.stringify(upgraded.body)).toBe(200);
+    const upgradedItem = upgraded.body.data as FlowItemBody;
+    expect(upgradedItem.name).toBe('升级流程');
+    expect(upgradedItem.legacy).toBe(false);
+    expect(upgradedItem.legacyMessage).toBeNull();
+    expect(upgradedItem.definition.version).toBe(3);
   });
 
   test('权限：流程设计接口需 flow-design 菜单权限，缺失返回 403', async () => {

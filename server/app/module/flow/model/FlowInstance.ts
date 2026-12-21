@@ -1,6 +1,6 @@
 import { Attribute, Model } from '@eggjs/orm-decorator';
 import { Bone, DataTypes } from 'leoric';
-import type { FlowDefinition } from '../lib/flow-schema.ts';
+import type { StoredFlowDefinition } from '../lib/flow-schema.ts';
 
 /** 流程实例状态：running（审批中）/ approved（已通过）/ rejected（已驳回）/ withdrawn（已撤回） */
 export type FlowInstanceStatus = 'running' | 'approved' | 'rejected' | 'withdrawn';
@@ -40,7 +40,7 @@ export class FlowInstance extends Bone {
 
   /** 流程定义快照（JSON DSL） */
   @Attribute(DataTypes.JSON, { allowNull: false })
-  declare definition: FlowDefinition;
+  declare definition: StoredFlowDefinition;
 
   /** 实例状态：running（审批中）/ approved（已通过）/ rejected（已驳回）/ withdrawn（已撤回） */
   @Attribute(DataTypes.STRING(16), { allowNull: false })

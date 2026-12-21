@@ -1,6 +1,6 @@
 import { Attribute, Model } from '@eggjs/orm-decorator';
 import { Bone, DataTypes } from 'leoric';
-import type { FlowDefinition } from '../lib/flow-schema.ts';
+import type { StoredFlowDefinition } from '../lib/flow-schema.ts';
 
 /**
  * 流程定义（GLOSSARY: 流程是绑定到表单的审批流程定义；一个表单可以有多个流程）。
@@ -23,7 +23,7 @@ export class FlowDef extends Bone {
 
   /** 流程定义 JSON DSL（节点 + 连线，规范化后的白名单字段） */
   @Attribute(DataTypes.JSON, { allowNull: false })
-  declare definition: FlowDefinition;
+  declare definition: StoredFlowDefinition;
 
   /** 软删除标记 */
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })

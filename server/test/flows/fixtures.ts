@@ -50,11 +50,14 @@ export interface FlowEdgeBody {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
+  /** v3 审批按钮配置：名称必填（节点内唯一）、图标可选 */
+  button?: { name: string; icon?: string | null } | Record<string, unknown> | null;
+  /** v3 连线抄送配置（可空，指定成员或角色） */
+  cc?: { type: string; userIds?: number[]; roleIds?: number[] } | null;
+  /** 旧版 DSL（仅供旧定义拒绝/在途实例兼容用例）：条件 */
   condition?: FlowConditionBody | null;
-  /** 连线类型：normal（默认，可省略）/ return（退回线） */
+  /** 旧版 DSL：连线类型 normal / return */
   type?: string;
-  /** 出线绑定的按钮配置（按钮目录 buttonId + 本地覆盖 label/icon/visible） */
-  button?: Record<string, unknown> | null;
 }
 
 export interface FlowDefinitionBody {
@@ -69,6 +72,9 @@ export interface FlowItemBody {
   formId: number;
   formName: string | null;
   definition: FlowDefinitionBody;
+  /** 旧流程定义（非 v3 DSL）标记与重设计提示 */
+  legacy?: boolean;
+  legacyMessage?: string | null;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -198,18 +204,20 @@ export interface FlowDetailBody {
   tasks: FlowTaskBody[];
   /** 当前节点驳回时可选的目标（默认目标在前；无退回线时仅含上一审批节点或开始节点） */
   rejectTargets: RejectTargetBody[];
-  /** 当前节点可点的审批按钮（普通出线绑定的按钮；未配置为默认「同意」） */
+  /** 当前节点审批按钮组（节点全部出线快照：名称/图标/目标） */
   actionButtons: Array<{
     edgeId: string;
     targetNodeId: string;
     targetNodeName: string;
+    targetNodeType?: string;
     buttonId: number | null;
-    code: string;
+    code: string | null;
+    name?: string;
     label: string;
     icon: string;
     visible: boolean;
   }>;
-  /** 当前节点可点的退回按钮（退回线绑定的按钮；无退回线为默认「驳回」） */
+  /** 当前节点可点的退回按钮（仅旧版在途实例快照返回；v3 为 []） */
   rejectButtons: Array<{
     edgeId: string | null;
     targetNodeId: string;
@@ -236,10 +244,10 @@ export const DEFAULT_FORM_FIELDS = [
   { name: 'days', label: '天数', type: 'number' },
 ];
 
-/** 单审批节点流程：开始 → 审批(name) → 结束 */
+/** v3 单审批节点流程：开始 → 审批(name) → 结束（出线按钮「同意」） */
 export function singleApprovalDefinition(userIds: number[], nodeName = '部门审批'): FlowDefinitionBody {
   return {
-    version: 1,
+    version: 3,
     nodes: [
       { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
       {
@@ -254,12 +262,12 @@ export function singleApprovalDefinition(userIds: number[], nodeName = '部门�
     ],
     edges: [
       { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意' } },
     ],
   };
 }
 
-/** 单审批节点流程（自定义审批人配置）：开始 → 审批(approver) → 结束 */
+/** v3 单审批节点流程（自定义审批人配置）：开始 → 审批(approver) → 结束 */
 export function approverDefinition(
   approver: Record<string, unknown>,
   options: { nodeName?: string; multiMode?: string } = {},
@@ -276,7 +284,7 @@ export function approverDefinition(
     node.multiMode = options.multiMode;
   }
   return {
-    version: 1,
+    version: 3,
     nodes: [
       { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
       node,
@@ -284,15 +292,15 @@ export function approverDefinition(
     ],
     edges: [
       { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意' } },
     ],
   };
 }
 
-/** 两审批节点流程：开始 → 部门审批(u1) → 总监审批(u2) → 结束 */
+/** v3 两审批节点流程：开始 → 部门审批(u1) → 总监审批(u2) → 结束 */
 export function twoStepDefinition(user1: number, user2: number): FlowDefinitionBody {
   return {
-    version: 1,
+    version: 3,
     nodes: [
       { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
       {
@@ -315,16 +323,16 @@ export function twoStepDefinition(user1: number, user2: number): FlowDefinitionB
     ],
     edges: [
       { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'approve_2' },
-      { id: 'e3', sourceNodeId: 'approve_2', targetNodeId: 'end' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'approve_2', button: { name: '同意' } },
+      { id: 'e3', sourceNodeId: 'approve_2', targetNodeId: 'end', button: { name: '同意' } },
     ],
   };
 }
 
-/** 三审批节点流程：开始 → 部门审批(u1) → 总监审批(u2) → 总经理审批(u3) → 结束 */
+/** v3 三审批节点流程：开始 → 部门审批(u1) → 总监审批(u2) → 总经理审批(u3) → 结束 */
 export function threeStepDefinition(user1: number, user2: number, user3: number): FlowDefinitionBody {
   return {
-    version: 1,
+    version: 3,
     nodes: [
       { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
       {
@@ -355,40 +363,119 @@ export function threeStepDefinition(user1: number, user2: number, user3: number)
     ],
     edges: [
       { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'approve_2' },
-      { id: 'e3', sourceNodeId: 'approve_2', targetNodeId: 'approve_3' },
-      { id: 'e4', sourceNodeId: 'approve_3', targetNodeId: 'end' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'approve_2', button: { name: '同意' } },
+      { id: 'e3', sourceNodeId: 'approve_2', targetNodeId: 'approve_3', button: { name: '同意' } },
+      { id: 'e4', sourceNodeId: 'approve_3', targetNodeId: 'end', button: { name: '同意' } },
     ],
   };
 }
 
 /**
- * 两审批节点流程 + 退回线：开始 → 部门审批(u1) → 总监审批(u2) → 结束，
- * returnIds 指定从「总监审批」整到「部门审批」(toApprove1) / 「开始」(toStart) 的退回线。
+ * v3 两审批节点流程 + 普通出线表达退回：
+ * 开始 → 部门审批(u1) → 总监审批(u2) → 结束；
+ * - toApprove1：总监审批增加出线「退回部门」→ 部门审批（回到更早审批节点重新审批）；
+ * - toStart：总监审批增加出线「驳回」→ 开始（退回发起人，实例已驳回）；
+ * - fromFirstToStart：部门审批增加出线「退回发起人」→ 开始。
  */
-export function twoStepWithReturnDefinition(
+export function twoStepWithBackEdgesDefinition(
   user1: number,
   user2: number,
-  options: { toApprove1?: boolean; toStart?: boolean } = { toApprove1: true },
+  options: { toApprove1?: boolean; toStart?: boolean; fromFirstToStart?: boolean } = {},
 ): FlowDefinitionBody {
   const definition = twoStepDefinition(user1, user2);
+  if (options.fromFirstToStart) {
+    definition.edges.push({
+      id: 'e_first_start',
+      sourceNodeId: 'approve_1',
+      targetNodeId: 'start',
+      button: { name: '退回发起人' },
+    });
+  }
   if (options.toApprove1) {
     definition.edges.push({
-      id: 'r_approve1',
+      id: 'e_approve1',
       sourceNodeId: 'approve_2',
       targetNodeId: 'approve_1',
-      type: 'return',
+      button: { name: '退回部门' },
     });
   }
   if (options.toStart) {
     definition.edges.push({
-      id: 'r_start',
+      id: 'e_start',
       sourceNodeId: 'approve_2',
       targetNodeId: 'start',
-      type: 'return',
+      button: { name: '驳回' },
     });
   }
   return definition;
+}
+
+/** 旧版（DSL v1）两审批节点流程 + 退回线：用于旧定义拒绝保存与在途实例兼容用例 */
+export function legacyTwoStepWithReturnDefinition(
+  user1: number,
+  user2: number,
+  options: { toApprove1?: boolean; toStart?: boolean } = { toApprove1: true },
+): FlowDefinitionBody {
+  const edges: FlowEdgeBody[] = [
+    { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+    { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'approve_2' },
+    { id: 'e3', sourceNodeId: 'approve_2', targetNodeId: 'end' },
+  ];
+  if (options.toApprove1) {
+    edges.push({ id: 'r_approve1', sourceNodeId: 'approve_2', targetNodeId: 'approve_1', type: 'return' });
+  }
+  if (options.toStart) {
+    edges.push({ id: 'r_start', sourceNodeId: 'approve_2', targetNodeId: 'start', type: 'return' });
+  }
+  return {
+    version: 1,
+    nodes: [
+      { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+      {
+        id: 'approve_1',
+        type: 'approval',
+        name: '部门审批',
+        x: 320,
+        y: 160,
+        approver: { type: 'user', userIds: [user1] },
+      },
+      {
+        id: 'approve_2',
+        type: 'approval',
+        name: '总监审批',
+        x: 540,
+        y: 160,
+        approver: { type: 'user', userIds: [user2] },
+      },
+      { id: 'end', type: 'end', name: '结束', x: 760, y: 160 },
+    ],
+    edges,
+  };
+}
+
+/** 旧版（DSL v1）含抄送节点流程：开始 → 审批(u1) → 抄送(cc) → 结束 */
+export function legacyCcNodeDefinition(user1: number, ccUserIds: number[]): FlowDefinitionBody {
+  return {
+    version: 1,
+    nodes: [
+      { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+      {
+        id: 'approve_1',
+        type: 'approval',
+        name: '部门审批',
+        x: 320,
+        y: 160,
+        approver: { type: 'user', userIds: [user1] },
+      },
+      { id: 'cc_1', type: 'cc', name: '备案抄送', x: 540, y: 160, recipients: { type: 'user', userIds: ccUserIds } },
+      { id: 'end', type: 'end', name: '结束', x: 760, y: 160 },
+    ],
+    edges: [
+      { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'cc_1' },
+      { id: 'e3', sourceNodeId: 'cc_1', targetNodeId: 'end' },
+    ],
+  };
 }
 
 /** 清理除元数据表外的业务表及流程/表单数据（保留 13 个内置菜单、admin 与内置按钮定义/固定配置） */
