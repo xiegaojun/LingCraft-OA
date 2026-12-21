@@ -6,6 +6,7 @@ import { ApiError } from '@/api/http';
 import { useAuthStore } from '@/stores/auth';
 import UserPickerDialog from '@/components/pickers/UserPickerDialog.vue';
 import type { DeptTreeNode, DeptUserOption, MenuItem } from '@/types/api';
+import DeptUsersDialog from './DeptUsersDialog.vue';
 
 /** 组织架构页面：在「组织架构」内置菜单的窗口中渲染，维护多级部门树（多负责人、拖拽调整上级/排序）；操作按钮按固定按钮权限显隐 */
 const props = defineProps<{
@@ -16,6 +17,8 @@ const auth = useAuthStore();
 const canAdd = computed(() => auth.hasMenuButton(props.menu.id, 'add'));
 const canEdit = computed(() => auth.hasMenuButton(props.menu.id, 'edit'));
 const canDelete = computed(() => auth.hasMenuButton(props.menu.id, 'delete'));
+/** 固定按钮「用户」：打开该部门用户表格弹窗 */
+const canUser = computed(() => auth.hasMenuButton(props.menu.id, 'user'));
 
 interface FlatDept {
   node: DeptTreeNode;
@@ -209,6 +212,16 @@ async function handleDelete(dept: DeptTreeNode): Promise<void> {
   }
 }
 
+// ---------- 部门用户弹窗（固定按钮「用户」） ----------
+
+const usersDialogVisible = ref(false);
+const usersDept = ref<DeptTreeNode | null>(null);
+
+function openDeptUsers(dept: DeptTreeNode): void {
+  usersDept.value = dept;
+  usersDialogVisible.value = true;
+}
+
 // ---------- 拖拽调整上级 / 同级排序 ----------
 
 let lastDragWarnAt = 0;
@@ -326,6 +339,16 @@ async function handleNodeDrop(draggingNode: TreeNodeLike, dropNode: TreeNodeLike
             <span class="dept-node-meta dept-node-users">用户：{{ data.userCount }}</span>
             <span class="dept-node-actions">
               <el-button
+                v-if="canUser"
+                size="small"
+                link
+                type="primary"
+                data-testid="org-node-user"
+                @click.stop="openDeptUsers(data)"
+              >
+                用户
+              </el-button>
+              <el-button
                 v-if="canAdd"
                 size="small"
                 link
@@ -434,6 +457,8 @@ async function handleNodeDrop(draggingNode: TreeNodeLike, dropNode: TreeNodeLike
       testid="org-leader-picker"
       @confirm="handleLeaderConfirm"
     />
+
+    <DeptUsersDialog v-model="usersDialogVisible" :dept="usersDept" @changed="load" />
   </div>
 </template>
 

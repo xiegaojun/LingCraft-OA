@@ -537,6 +537,36 @@ export function roleGrantButtonTestId(menuId: number, configId: number): string 
   return `role-tree-button-${menuId}-${configId}`;
 }
 
+interface GrantTreeButtonNode {
+  configId: number;
+  code: string;
+}
+
+interface GrantTreeMenuNode {
+  id: number;
+  code: string | null;
+  children: GrantTreeButtonNode[];
+}
+
+/** 读取内置应用固定按钮的按钮配置 id（角色权限树 grant-options） */
+export async function fixedButtonConfigId(
+  request: APIRequestContext,
+  token: string,
+  menuCode: string,
+  action: string,
+): Promise<number> {
+  const data = (await apiGet(request, token, '/api/roles/grant-options')) as { tree: GrantTreeMenuNode[] };
+  const node = data.tree.find((item) => item.code === menuCode);
+  if (!node) {
+    throw new Error(`menu not found in grant tree: ${menuCode}`);
+  }
+  const child = node.children.find((item) => item.code === `menu:${node.id}:${action}`);
+  if (!child) {
+    throw new Error(`button not found in grant tree: ${menuCode}/${action}`);
+  }
+  return child.configId;
+}
+
 function roleGrantTreeNode(page: Page, testId: string): Locator {
   return page
     .getByTestId(testId)

@@ -1,41 +1,15 @@
 import { expect, test } from '@playwright/test';
 import {
   adminToken,
-  apiGet,
   apiPost,
   cleanupTestData,
   createUserWithPermissions,
+  fixedButtonConfigId,
   loginAs,
   loginAsAdmin,
   menuIdByCode,
   openWindowByIcon,
 } from '../helpers';
-
-interface GrantButtonNode {
-  configId: number;
-  code: string;
-}
-
-interface GrantMenuNode {
-  id: number;
-  code: string | null;
-  children: GrantButtonNode[];
-}
-
-/** 读取内置应用固定按钮的按钮配置 id（角色权限树） */
-async function fixedConfigId(
-  request: Parameters<typeof adminToken>[0],
-  token: string,
-  menuCode: string,
-  action: string,
-): Promise<number> {
-  const data = (await apiGet(request, token, '/api/roles/grant-options')) as { tree: GrantMenuNode[] };
-  const node = data.tree.find((item) => item.code === menuCode);
-  expect(node, menuCode).toBeTruthy();
-  const child = node!.children.find((item) => item.code === `menu:${node!.id}:${action}`);
-  expect(child, `${menuCode}/${action}`).toBeTruthy();
-  return child!.configId;
-}
 
 /** 选角色弹窗用例后清理：用户（解除角色引用）→ 角色 */
 test.afterEach(async ({ request }) => {
@@ -168,7 +142,7 @@ test.describe('用户管理选角色弹窗：内嵌全局 RoleTable（票 #49，
     const token = await adminToken(request);
     const userMenuId = await menuIdByCode(request, token, 'user-manage');
     const roleMenuId = await menuIdByCode(request, token, 'role-manage');
-    const addConfigId = await fixedConfigId(request, token, 'user-manage', 'add');
+    const addConfigId = await fixedButtonConfigId(request, token, 'user-manage', 'add');
     await apiPost(request, token, '/api/roles', { name: '只读角色' });
     await createUserWithPermissions(request, token, {
       username: 'e2e-role-picker-ro',
