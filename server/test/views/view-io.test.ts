@@ -242,6 +242,54 @@ describe('视图标准按钮与导入导出（Seam A）', () => {
     return JSON.parse(raw) as { message: string };
   }
 
+  async function buildXlsx(headers: string[], rows: unknown[][]): Promise<Buffer> {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('数据');
+    sheet.addRow(headers);
+    for (const row of rows) {
+      sheet.addRow(row);
+    }
+    const written = await workbook.xlsx.writeBuffer();
+    return Buffer.isBuffer(written) ? written : Buffer.from(written as ArrayBuffer);
+  }
+
+  async function importView(
+    viewId: number,
+    content: Buffer,
+    token = adminToken,
+    menuId?: number,
+    filename = 'import.xlsx',
+  ) {
+    let request = app
+      .httpRequest()
+      .post(`/api/views/${viewId}/import`)
+      .set('Authorization', `Bearer ${token}`);
+    if (menuId !== undefined) {
+      request = request.set('X-Menu-Id', String(menuId));
+    }
+    return request.attach('file', content, {
+      filename,
+      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+  }
+
+  async function importViewWithoutFile(viewId: number, token = adminToken, menuId?: number) {
+    let request = app
+      .httpRequest()
+      .post(`/api/views/${viewId}/import`)
+      .set('Authorization', `Bearer ${token}`);
+    if (menuId !== undefined) {
+      request = request.set('X-Menu-Id', String(menuId));
+    }
+    return request.field('note', 'no-file');
+  }
+
+  async function viewData(viewId: number, token = adminToken) {
+    const res = await withAuth(app.httpRequest().get(`/api/views/${viewId}/data?pageSize=100`), token);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.data as { list: Array<Record<string, unknown> & { id: number }>; total: number };
+  }
+
   async function createRoleWithUser(username: string, menuId: number, configIds: number[]): Promise<string> {
     const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({
       name: `${username}-role`,
@@ -654,5 +702,186 @@ describe('视图标准按钮与导入导出（Seam A）', () => {
     const allowedRows = sheetRows(await parseWorkbook(allowed));
     expect(allowedRows).toHaveLength(2);
     expect(allowedRows[1]).toEqual(['订单-104', '1040', '已完成', '是', '2026/01/21']);
+  });
+
+  test('导入 xlsx：表头按标签/列名匹配，支持选项标签、多选分隔、开关、日期；全部通过整批新增（流水号服务端生成）', async () => {
+    const formId = await createForm('导入订单', [
+      { name: 'title', label: '标题', type: 'input', required: true },
+      { name: 'amount', label: '金额', type: 'number' },
+      {
+        name: 'status',
+        label: '状态',
+        type: 'select',
+        options: [
+          { label: '待处理', value: 'todo' },
+          { label: '已完成', value: 'done' },
+        ],
+      },
+      {
+        name: 'tags',
+        label: '标签',
+        type: 'multiSelect',
+        options: [
+          { label: '加急', value: 'urgent' },
+          { label: '重要', value: 'important' },
+        ],
+      },
+      { name: 'done', label: '是否完成', type: 'switch' },
+      { name: 'due_date', label: '截止日期', type: 'date' },
+      { name: 'order_no', label: '订单号', type: 'serial', serialPrefix: 'IMP-' },
+    ]);
+    const view = await createViewOk({ name: '导入订单视图', formId });
+    const content = await buildXlsx(
+      ['title', '金额', '状态', '标签', '是否完成', '截止日期', '订单号'],
+      [
+        ['导入一', 100, '已完成', '加急、重要', '是', '2026-02-01', 'IGNORED'],
+        ['导入二', '20.5', '待处理', 'urgent,加急', 0, new Date(2026, 1, 2), 'IGNORED'],
+      ],
+    );
+
+    const res = await importView(view.id, content);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data).toEqual({ total: 2, imported: 2, errors: [] });
+
+    const page = await viewData(view.id);
+    expect(page.total).toBe(2);
+    const byTitle = new Map(page.list.map((row) => [String(row.title), row]));
+    const first = byTitle.get('导入一')!;
+    const second = byTitle.get('导入二')!;
+    expect(first).toMatchObject({
+      amount: 100,
+      status: 'done',
+      tags: ['urgent', 'important'],
+      done: true,
+      due_date: '2026-02-01',
+    });
+    expect(second).toMatchObject({ amount: 20.5, status: 'todo', tags: ['urgent'], done: false, due_date: '2026-02-02' });
+    expect(String(first.order_no)).toMatch(/^IMP-\d{12,}$/);
+    expect(String(second.order_no)).toMatch(/^IMP-\d{12,}$/);
+    expect(first.order_no).not.toBe(second.order_no);
+    expect(first.order_no).not.toBe('IGNORED');
+  });
+
+  test('导入校验：存在错误行时整体不落库，列出全部错误行号与原因（必填/类型/选项/校验规则）', async () => {
+    const formId = await createForm('校验订单', ORDER_FIELDS);
+    const view = await createViewOk({ name: '校验订单视图', formId });
+    const content = await buildXlsx(
+      ['标题', '金额', '状态', '是否完成', '截止日期'],
+      [
+        ['合法行', 10, '待处理', '否', '2026-03-01'],
+        ['', 20, '已完成', '是', '2026-03-02'],
+        ['错误行', 'abc', '不存在', 'maybe', '2026-13-40'],
+      ],
+    );
+
+    const res = await importView(view.id, content);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const data = res.body.data as { total: number; imported: number; errors: Array<{ row: number; message: string }> };
+    expect(data.total).toBe(3);
+    expect(data.imported).toBe(0);
+    expect(data.errors.map((item) => item.row)).toEqual([3, 4]);
+    const row3 = data.errors.find((item) => item.row === 3)!;
+    expect(row3.message).toContain('字段「标题」为必填项');
+    const row4 = data.errors.find((item) => item.row === 4)!;
+    expect(row4.message).toContain('字段「金额」必须是数字');
+    expect(row4.message).toContain('字段「状态」的值不在可选项中');
+    expect(row4.message).toContain('字段「是否完成」必须为布尔值');
+    expect(row4.message).toContain('字段「截止日期」日期格式不正确');
+
+    // 合法行也不会被写入
+    expect((await viewData(view.id)).total).toBe(0);
+  });
+
+  test('导入限制与权限：单表单限制（组合/API 视图禁用）、文件与表头校验、X-Menu-Id 与 import 按钮权限', async () => {
+    const formId = await createForm('限制订单', [
+      { name: 'title', label: '标题', type: 'input', required: true },
+      { name: 'secret', label: '秘密', type: 'input', hidden: true },
+    ]);
+    const view = await createViewOk({
+      name: '限制订单视图',
+      formId,
+      buttons: [
+        { action: 'add', sort: 10 },
+        { action: 'import', sort: 20 },
+      ],
+    });
+    const validContent = await buildXlsx(['标题'], [['合法导入']]);
+
+    // 无效文件 / 扩展名 / 缺少文件
+    const invalidFile = await importView(view.id, Buffer.from('not-xlsx'), adminToken, undefined, 'bad.xlsx');
+    expect(invalidFile.status).toBe(400);
+    expect(jsonBody(invalidFile).message).toContain('不是有效的 Excel 文件');
+
+    const wrongExt = await importView(view.id, validContent, adminToken, undefined, 'data.csv');
+    expect(wrongExt.status).toBe(400);
+    expect(jsonBody(wrongExt).message).toContain('.xlsx');
+
+    const noFile = await importViewWithoutFile(view.id);
+    expect(noFile.status).toBe(400);
+    expect(jsonBody(noFile).message).toContain('请上传');
+
+    // 表头校验：未知列 / 重复列 / 隐藏字段列 / 空数据行
+    const unknownHeader = await importView(view.id, await buildXlsx(['不存在列'], [['x']]));
+    expect(unknownHeader.status).toBe(400);
+    expect(jsonBody(unknownHeader).message).toContain('无法匹配');
+
+    const duplicateHeader = await importView(view.id, await buildXlsx(['标题', '标题'], [['a', 'b']]));
+    expect(duplicateHeader.status).toBe(400);
+    expect(jsonBody(duplicateHeader).message).toContain('重复');
+
+    const hiddenHeader = await importView(view.id, await buildXlsx(['秘密'], [['x']]));
+    expect(hiddenHeader.status).toBe(400);
+    expect(jsonBody(hiddenHeader).message).toContain('已隐藏');
+
+    const emptyRows = await importView(view.id, await buildXlsx(['标题'], []));
+    expect(emptyRows.status).toBe(400);
+    expect(jsonBody(emptyRows).message).toContain('没有数据行');
+
+    // 单表单限制：组合视图与 API 视图禁用导入
+    const joinViewRes = await createView({
+      name: '组合视图',
+      sourceType: 'join',
+      formId,
+      columns: [{ field: 'title', title: '标题' }],
+    });
+    expect(joinViewRes.status, JSON.stringify(joinViewRes.body)).toBe(200);
+    const joinViewId = (joinViewRes.body.data as ViewBody).id;
+    const joinImport = await importView(joinViewId, validContent);
+    expect(joinImport.status).toBe(400);
+    expect(jsonBody(joinImport).message).toContain('仅数据源为单表单的视图支持导入');
+
+    const apiViewRes = await createView({
+      name: 'API 视图',
+      sourceType: 'api',
+      apiConfig: { url: 'https://example.com/items', listPath: 'items' },
+    });
+    expect(apiViewRes.status, JSON.stringify(apiViewRes.body)).toBe(200);
+    const apiViewId = (apiViewRes.body.data as ViewBody).id;
+    const apiImport = await importView(apiViewId, validContent);
+    expect(apiImport.status).toBe(400);
+    expect(jsonBody(apiImport).message).toContain('仅数据源为单表单的视图支持导入');
+
+    // 权限：非 admin 必须携带合法 X-Menu-Id 视图入口菜单并拥有 menu:<menuId>:import 按钮权限
+    const menuId = await createMenu(view.id, '导入菜单');
+    const tree = await grantOptions();
+    const menuNode = tree.find((node) => node.id === menuId)!;
+    const importConfigId = menuNode.children.find((child) => child.buttonCode === 'action:import')!.configId;
+
+    const noButtonToken = await createRoleWithUser('view-import-none', menuId, []);
+    const missingHeader = await importView(view.id, validContent, noButtonToken);
+    expect(missingHeader.status).toBe(403);
+    expect(jsonBody(missingHeader).message).toContain('X-Menu-Id');
+
+    const noPermission = await importView(view.id, validContent, noButtonToken, menuId);
+    expect(noPermission.status).toBe(403);
+    expect(jsonBody(noPermission).message).toContain(`menu:${menuId}:import`);
+
+    const importToken = await createRoleWithUser('view-import-user', menuId, [importConfigId]);
+    const allowed = await importView(view.id, validContent, importToken, menuId);
+    expect(allowed.status, JSON.stringify(allowed.body)).toBe(200);
+    expect(allowed.body.data).toEqual({ total: 1, imported: 1, errors: [] });
+    const page = await viewData(view.id);
+    expect(page.total).toBe(1);
+    expect(page.list[0].title).toBe('合法导入');
   });
 });

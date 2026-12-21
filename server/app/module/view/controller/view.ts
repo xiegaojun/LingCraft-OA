@@ -9,7 +9,8 @@ import {
   Inject,
   type Context,
 } from 'egg';
-import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { readFile } from 'node:fs/promises';
+import { ApiError, success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { parseFormIdFilter, parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import { requireEntryMenuIdHeader } from '../../../lib/request_meta.ts';
 import { isSuperAdmin } from '../../auth/model/SysUser.ts';
@@ -18,6 +19,7 @@ import {
   ViewService,
   type ViewDataPage,
   type ViewFormOption,
+  type ViewImportResult,
   type ViewItem,
   type ViewRuntimeButton,
   type ViewStandardButtonOption,
@@ -116,6 +118,37 @@ export class ViewController {
     ctx.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(result.filename)}`);
     ctx.set('X-Content-Type-Options', 'nosniff');
     ctx.body = result.buffer;
+  }
+
+  /**
+   * 视图导入 xlsx（multipart 字段 file）：仅数据源为单表单的视图可用；
+   * 按表头匹配字段并全量校验，存在错误行则整体不写入并返回 `{ total, imported: 0, errors: [{ row, message }] }`；
+   * 全部通过才整批新增记录。普通用户必须携带 X-Menu-Id 视图入口菜单并拥有 menu:<menuId>:import 按钮权限。
+   */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/:id/import' })
+  async importData(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<ViewImportResult>> {
+    const header = requireEntryMenuIdHeader(ctx.get('X-Menu-Id'), isSuperAdmin(ctx.currentUser!), '导入数据', '导入');
+    try {
+      if (header !== null) {
+        await this.permissionService.assertViewActionPermission(ctx.currentUser!, header, id, 'import');
+      }
+      const file = (ctx.request.files ?? [])[0];
+      if (!file) {
+        throw new ApiError(400, '请上传要导入的 .xlsx 文件');
+      }
+      const buffer = await readFile(file.filepath);
+      const result = await this.viewService.importViewRecords(
+        id,
+        { filename: file.filename ?? '', buffer },
+        Number(ctx.currentUser!.id),
+      );
+      return success(result);
+    } finally {
+      await ctx.cleanupRequestFiles();
+    }
   }
 
   /**

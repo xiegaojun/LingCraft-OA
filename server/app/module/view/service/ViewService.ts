@@ -14,13 +14,20 @@ import {
 } from '../../form/lib/display-fields.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
-import { FormRecordService, type FormRecordPage, type RecordQueryJoin } from '../../form/service/FormRecordService.ts';
+import {
+  FormRecordService,
+  type FormRecordPage,
+  type RecordImportEntry,
+  type RecordImportResult,
+  type RecordQueryJoin,
+} from '../../form/service/FormRecordService.ts';
 import { FormService, type FormItem } from '../../form/service/FormService.ts';
 import { SysButton, type ButtonPosition, type ButtonType } from '../../button/model/SysButton.ts';
 import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { effectiveButtonCode, standardButtonAction } from '../../perm/service/button_grants.ts';
 import { requestApiDataSource, resolveApiSearchParams } from '../lib/api-proxy.ts';
+import { parseImportWorkbook } from '../lib/view-import.ts';
 import {
   DEFAULT_VIEW_BUTTON_ACTIONS,
   DEFAULT_VIEW_PAGE_SIZE,
@@ -83,6 +90,8 @@ export interface ViewDataPage {
   page: number;
   pageSize: number;
 }
+
+export type ViewImportResult = RecordImportResult;
 
 /** 视图设计器候选项：未删除表单及其字段元数据（配置列/搜索项用） */
 export interface ViewFormOption {
@@ -772,6 +781,33 @@ export class ViewService {
     const written = await workbook.xlsx.writeBuffer();
     const buffer = Buffer.isBuffer(written) ? written : Buffer.from(written as ArrayBuffer);
     return { filename: `${view.name}.xlsx`, buffer };
+  }
+
+  /**
+   * 导入 xlsx 批量新增记录（仅单表单数据源视图）：
+   * - 解析表头匹配字段并全量校验（必填/类型/选项/业务引用等），存在错误行则整体不写入并返回错误行号与原因；
+   * - 全部通过后整批新增（不按主键更新）。
+   */
+  async importViewRecords(
+    rawViewId: unknown,
+    file: { filename: string; buffer: Buffer },
+    userId: number,
+  ): Promise<ViewImportResult> {
+    const view = await this.getActiveView(rawViewId);
+    if (viewSourceTypeOf(view) !== 'single') {
+      throw new ApiError(400, '仅数据源为单表单的视图支持导入');
+    }
+    if (!file.filename.trim().toLowerCase().endsWith('.xlsx')) {
+      throw new ApiError(400, '仅支持导入 .xlsx 文件');
+    }
+    const formId = view.formId === null || view.formId === undefined ? Number.NaN : Number(view.formId);
+    if (!Number.isInteger(formId) || formId <= 0) {
+      throw new ApiError(400, '视图未绑定有效表单');
+    }
+    const meta = await this.loadActiveFormMeta(formId);
+    const rows = await parseImportWorkbook(file.buffer, meta.fields);
+    const entries: RecordImportEntry[] = rows.map((row) => ({ row: row.row, values: row.values }));
+    return this.formRecordService.importRecords(formId, entries, userId);
   }
 
   /** 自定义 API 数据源查询：校验分页与筛选（白名单）→ 后端代理请求 → 映射为 { list, total, page, pageSize } */
