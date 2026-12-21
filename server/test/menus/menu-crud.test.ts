@@ -76,7 +76,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
   }
 
   async function listMenus(): Promise<MenuItemBody[]> {
-    return (await listMenusPage()).list;
+    return (await listMenusPage('?pageSize=100')).list;
   }
 
   async function batchDeleteMenus(ids: unknown) {
@@ -117,11 +117,15 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect([...sorts].sort((a, b) => a - b)).toEqual(sorts);
     });
 
-    test('未传分页参数按默认分页返回 { list, total, page, pageSize }（page=1，pageSize=20）', async () => {
+    test('未传分页参数按默认分页返回 { list, total, page, pageSize }（page=1，pageSize=10）', async () => {
       const page = await listMenusPage();
 
-      expect(page).toMatchObject({ total: 12, page: 1, pageSize: 20 });
-      expect(page.list.map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES);
+      expect(page).toMatchObject({ total: 12, page: 1, pageSize: 10 });
+      expect(page.list.map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES.slice(0, 10));
+
+      const second = await listMenusPage('?page=2');
+      expect(second).toMatchObject({ total: 12, page: 2, pageSize: 10 });
+      expect(second.list.map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES.slice(10));
     });
 
     test('分页：page/pageSize 切片、total 为过滤后总数，超出页码返回空列表', async () => {
@@ -172,7 +176,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(byMultiline.list.map((menu) => menu.name)).toEqual(['个人中心']);
 
       const none = await listMenusPage(`?keyword=${encodeURIComponent('不存在的菜单关键字')}`);
-      expect(none).toMatchObject({ total: 0, page: 1, pageSize: 20 });
+      expect(none).toMatchObject({ total: 0, page: 1, pageSize: 10 });
       expect(none.list).toEqual([]);
 
       // 关键字与分页组合：total 为过滤后总数
@@ -237,7 +241,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ code: 0, message: 'ok', data: null });
 
-      const page = await listMenusPage();
+      const page = await listMenusPage('?pageSize=100');
       expect(page.total).toBe(12);
       expect(page.list.some((menu) => menu.id === first.id || menu.id === second.id)).toBe(false);
       const buttons = await withAuth(app.httpRequest().get(`/api/buttons?menuId=${first.id}`));
@@ -253,7 +257,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ code: 400, message: '内置菜单「用户管理」不可删除', data: null });
 
-      const page = await listMenusPage();
+      const page = await listMenusPage('?pageSize=100');
       expect(page.total).toBe(13);
       expect(page.list.some((menu) => menu.id === custom.id)).toBe(true);
       expect(page.list.some((menu) => menu.id === builtin.id)).toBe(true);
@@ -266,7 +270,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(res.status).toBe(404);
       expect(res.body).toEqual({ code: 404, message: '菜单不存在（ID：999999）', data: null });
 
-      const page = await listMenusPage();
+      const page = await listMenusPage('?pageSize=100');
       expect(page.total).toBe(13);
       expect(page.list.some((menu) => menu.id === custom.id)).toBe(true);
     });

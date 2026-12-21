@@ -167,7 +167,7 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
 
     test('未传分页参数按默认分页返回 { list, total, page, pageSize }；page/pageSize 切片并返回过滤后 total', async () => {
       const defaults = await getUsersPage('');
-      expect(defaults).toMatchObject({ total: 1, page: 1, pageSize: 20 });
+      expect(defaults).toMatchObject({ total: 1, page: 1, pageSize: 10 });
       expect(defaults.list.map((user) => user.username)).toEqual(['admin']);
 
       for (let index = 1; index <= 11; index += 1) {

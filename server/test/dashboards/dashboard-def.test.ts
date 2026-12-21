@@ -745,7 +745,7 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
 
   describe('看板列表分页搜索与批量删除', () => {
     test('未传分页参数按默认分页返回 { list, total, page, pageSize }；page/pageSize 切片并与 keyword 组合', async () => {
-      expect(await listDashboardsPage('')).toEqual({ list: [], total: 0, page: 1, pageSize: 20 });
+      expect(await listDashboardsPage('')).toEqual({ list: [], total: 0, page: 1, pageSize: 10 });
 
       for (let index = 1; index <= 11; index += 1) {
         const res = await createDashboard({ name: `批量看板${String(index).padStart(2, '0')}`, charts: [] });

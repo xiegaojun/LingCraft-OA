@@ -534,7 +534,7 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
 
   describe('视图列表分页搜索、数据源筛选与批量删除', () => {
     test('未传分页参数按默认分页返回 { list, total, page, pageSize }；page/pageSize 切片', async () => {
-      expect(await listViewsPage('')).toEqual({ list: [], total: 0, page: 1, pageSize: 20 });
+      expect(await listViewsPage('')).toEqual({ list: [], total: 0, page: 1, pageSize: 10 });
 
       const form = await createForm();
       for (let index = 1; index <= 11; index += 1) {

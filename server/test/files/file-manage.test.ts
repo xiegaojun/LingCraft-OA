@@ -242,7 +242,7 @@ describe('文件管理：权限、文件夹树/CRUD/只读归档、文件列表/
 
     const list = await listFiles({}, manager.token);
     expect(list.status).toBe(200);
-    expect(list.body.data).toMatchObject({ list: [], total: 0, page: 1, pageSize: 20 });
+    expect(list.body.data).toMatchObject({ list: [], total: 0, page: 1, pageSize: 10 });
   });
 
   test('文件夹树：系统/业务上传按日期归档到固定只读根下，归档节点全部只读', async () => {
@@ -433,7 +433,7 @@ describe('文件管理：权限、文件夹树/CRUD/只读归档、文件列表/
 
     const byFolder = await listFiles({ folderId: folder.id });
     expect(byFolder.status).toBe(200);
-    expect(byFolder.body.data).toMatchObject({ total: 2, page: 1, pageSize: 20 });
+    expect(byFolder.body.data).toMatchObject({ total: 2, page: 1, pageSize: 10 });
     expect(byFolder.body.data.list.map((file) => file.name).sort()).toEqual(['季度报告.txt', '预算表.xlsx'].sort());
     expect(byFolder.body.data.list[0]).toMatchObject({
       folderId: folder.id,

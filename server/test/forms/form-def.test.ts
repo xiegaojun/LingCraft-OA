@@ -777,7 +777,7 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
 
   describe('表单列表分页搜索、候选项与批量删除', () => {
     test('未传分页参数按默认分页返回 { list, total, page, pageSize }；page/pageSize 切片并与 keyword 组合', async () => {
-      expect(await listFormsPage('')).toEqual({ list: [], total: 0, page: 1, pageSize: 20 });
+      expect(await listFormsPage('')).toEqual({ list: [], total: 0, page: 1, pageSize: 10 });
 
       for (let index = 1; index <= 11; index += 1) {
         const res = await createForm({ name: `批量表单${String(index).padStart(2, '0')}`, fields: SIMPLE_FIELDS });

@@ -130,7 +130,7 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
     const unboundDraft = await fx.createDraft(unboundForm.id, { reason: '未绑定草稿' });
 
     const page = await draftPage('', applicant.token);
-    expect(page).toMatchObject({ total: 3, page: 1, pageSize: 20 });
+    expect(page).toMatchObject({ total: 3, page: 1, pageSize: 10 });
     expect(page.list.map((item) => item.recordId)).toEqual([saved.id, draft2.id, draft1.id]);
     expect(page.list.find((item) => item.recordId === draft1.id)).toMatchObject({
       formId: form.id,

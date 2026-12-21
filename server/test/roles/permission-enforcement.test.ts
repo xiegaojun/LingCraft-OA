@@ -364,7 +364,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     }
 
     // 应用管理（app-manage）
-    const listMenus = await withAuth(app.httpRequest().get('/api/menus'), appAdmin.token);
+    const listMenus = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'), appAdmin.token);
     expect(listMenus.status).toBe(200);
     expect((listMenus.body.data as { list: MenuItemBody[] }).list.length).toBe(12);
     const menuRes = await withAuth(app.httpRequest().post('/api/menus'), appAdmin.token).send({
