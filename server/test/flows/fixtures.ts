@@ -195,6 +195,23 @@ export interface FlowProgressBody {
   status: string;
 }
 
+export interface FlowCcItemBody {
+  id: number;
+  instanceId: number;
+  flowId: number;
+  flowName: string;
+  formId: number;
+  formName: string;
+  recordId: number;
+  recordTitle: string;
+  nodeId: string;
+  nodeName: string;
+  initiatorId: number;
+  initiatorName: string | null;
+  startedAt: string | null;
+  createdAt: string | null;
+}
+
 export interface FlowDetailBody {
   instance: FlowInstanceBody;
   record: FormRecordItemBody;

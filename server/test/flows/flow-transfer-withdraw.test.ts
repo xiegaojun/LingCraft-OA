@@ -7,6 +7,7 @@ import {
   resetFlowFixtures,
   singleApprovalDefinition,
   twoStepDefinition,
+  type FlowDefinitionBody,
   type FlowDetailBody,
   type FlowInstanceBody,
   type FlowItemBody,
@@ -48,7 +49,9 @@ interface SetupResult {
   detail: (instanceId: number, token: string) => Promise<FlowDetailBody>;
 }
 
-async function setupFlow(options: { definition?: 'twoStep' | 'single' } = {}): Promise<SetupResult> {
+async function setupFlow(
+  options: { definition?: 'twoStep' | 'single'; customize?: (definition: FlowDefinitionBody) => void } = {},
+): Promise<SetupResult> {
   const form = await fx.createForm();
   const u1 = await fx.createUser('approver1');
   const u2 = await fx.createUser('approver2');
@@ -58,6 +61,7 @@ async function setupFlow(options: { definition?: 'twoStep' | 'single' } = {}): P
   }
   const definition =
     options.definition === 'single' ? singleApprovalDefinition([u1.id], '部门审批') : twoStepDefinition(u1.id, u2.id);
+  options.customize?.(definition);
   const flow = await fx.createFlow({ name: '转交撤回流程', formId: form.id, definition });
   const formMenu = await fx.createFormMenu(form.id);
   const submitButton = await fx.defaultButton(formMenu.id, 'submit');
@@ -245,10 +249,22 @@ describe('撤回：发起人仅在实例审批中时可撤回（Seam A）', () =
   });
 
   test('驳回至开始节点（rejected）与已通过（approved）的实例不可撤回', async () => {
-    // rejected：单节点驳回至开始
-    const s = await setupFlow({ definition: 'single' });
+    // rejected：单节点点击指向开始节点的出线（退回发起人）
+    const s = await setupFlow({
+      definition: 'single',
+      customize: (definition) => {
+        definition.edges.push({
+          id: 'e_reject',
+          sourceNodeId: 'approve_1',
+          targetNodeId: 'start',
+          button: { name: '退回发起人' },
+        });
+      },
+    });
     const [task] = await s.todo(s.token1);
-    expect((await fx.reject(task.taskId, { token: s.token1, comment: '不同意' })).status).toBe(200);
+    expect(
+      (await fx.reject(task.taskId, { token: s.token1, comment: '不同意', edgeId: 'e_reject' })).status,
+    ).toBe(200);
     expect((await fx.getRecord(s.form.id, s.record.id, s.applicant.token)).flowStatus).toBe('rejected');
     const withdrawRejected = await fx.withdraw(s.instance.id, { token: s.applicant.token });
     expect(withdrawRejected.status).toBe(400);
@@ -266,7 +282,7 @@ describe('撤回：发起人仅在实例审批中时可撤回（Seam A）', () =
     expect(resubmitted.status).toBe(200);
     const newInstance = resubmitted.body.data.instance as FlowInstanceBody;
     const [newTask] = await s.todo(s.token1);
-    expect((await fx.approve(newTask.taskId, { token: s.token1 })).status).toBe(200);
+    expect((await fx.approve(newTask.taskId, { token: s.token1, edgeId: 'e2' })).status).toBe(200);
     const withdrawApproved = await fx.withdraw(newInstance.id, { token: s.applicant.token });
     expect(withdrawApproved.status).toBe(400);
     expect(withdrawApproved.body.message).toContain('已结束');

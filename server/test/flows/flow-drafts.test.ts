@@ -29,10 +29,10 @@ interface DraftPageBody {
   pageSize: number;
 }
 
-/** 开始 → 审批(approver) → 抄送(ccUser) → 结束（审批通过后生成抄送记录） */
+/** 开始 → 审批(approver) →（同意出线带抄送 ccUser）→ 结束（审批通过时生成抄送记录） */
 function approvalThenCcDefinition(approverId: number, ccUserId: number): FlowDefinitionBody {
   return {
-    version: 1,
+    version: 3,
     nodes: [
       { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
       {
@@ -43,13 +43,17 @@ function approvalThenCcDefinition(approverId: number, ccUserId: number): FlowDef
         y: 160,
         approver: { type: 'user', userIds: [approverId] },
       },
-      { id: 'cc_1', type: 'cc', name: '法务备案', x: 540, y: 160, recipients: { type: 'user', userIds: [ccUserId] } },
-      { id: 'end', type: 'end', name: '结束', x: 760, y: 160 },
+      { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
     ],
     edges: [
       { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'cc_1' },
-      { id: 'e3', sourceNodeId: 'cc_1', targetNodeId: 'end' },
+      {
+        id: 'e2',
+        sourceNodeId: 'approve_1',
+        targetNodeId: 'end',
+        button: { name: '同意' },
+        cc: { type: 'user', userIds: [ccUserId] },
+      },
     ],
   };
 }
@@ -349,7 +353,7 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
     // 审批人同意用印单 → 流程到达抄送节点；抄送人的「抄送我的」支持 keyword
     const sealTask = (await list('/todo', '法务', approver.token))[0] as { taskId: number };
     expect((await fx.approve(sealTask.taskId, { token: approver.token, comment: '同意' })).status).toBe(200);
-    expect(idsOf(await list('/cc', '法务备案', ccUser.token))).toEqual(expected(sealRecord));
+    expect(idsOf(await list('/cc', '法务审批', ccUser.token))).toEqual(expected(sealRecord));
     expect(idsOf(await list('/cc', '合同用印', ccUser.token))).toEqual(expected(sealRecord));
     expect(idsOf(await list('/cc', '用印审批', ccUser.token))).toEqual(expected(sealRecord));
     expect(await list('/cc', '年假', ccUser.token)).toEqual([]);
