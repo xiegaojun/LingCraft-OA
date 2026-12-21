@@ -35,12 +35,16 @@ jobs:
       - run: pnpm build
 
   server-tests:
-    name: Server integration tests (Seam A)
+    name: Server integration tests (Seam A, MySQL ${{ matrix.mysql }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mysql: ['8.0', '9']
     services:
       mysql:
-        image: mysql:9
+        image: mysql:${{ matrix.mysql }}
         env:
           MYSQL_ROOT_PASSWORD: '123456'
           MYSQL_ROOT_HOST: '%'

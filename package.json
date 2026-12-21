@@ -32,7 +32,8 @@
     "test:views": "pnpm --filter @lingcraft/server run test test/views",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
     "reset:test-db": "pnpm --filter @lingcraft/server run db:reset:test",
-    "lint": "eslint .",
+    "lint": "eslint . && node scripts/check-css-tokens.mjs",
+    "check:tokens": "node scripts/check-css-tokens.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

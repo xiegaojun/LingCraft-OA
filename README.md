@@ -6,7 +6,7 @@
 
 - Node.js ≥ 22.18.0（验证环境 Node 22.19 / 24.8 均可；旧机器 `nvm use 22.19.0`）
 - pnpm（workspace 包：`@lingcraft/server`、`@lingcraft/web`；根目录 `e2e/` 为 Playwright 测试）
-- MySQL 9.x，默认 `127.0.0.1:3306`，账号 `root/123456`
+- MySQL 8.0+ / 9.x（CI 在 MySQL 8.0 与 9 两个版本上跑 Seam A，E2E 用 9；本机 8.0.33 与 9.x 均验证通过），默认 `127.0.0.1:3306`，账号 `root/123456`
   - 开发库 `LingCraft-OA`：需先存在（`CREATE DATABASE \`LingCraft-OA\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`），空库启动时 Egg 自动建表并种子 `admin/123456`
   - 测试库 `LingCraft-OA-test`：由测试脚本自动创建/清空，与开发库隔离
   - 排序规则：库/表与连接统一 `utf8mb4_unicode_ci`（业务表受控 DDL 显式 `COLLATE=utf8mb4_unicode_ci`，`orm.charset` 与 Seam A 直连均设为 `utf8mb4_unicode_ci`；#66 修复 MySQL 8.0.33 下派生显示字段筛选的 1267 collation mix）
@@ -80,7 +80,8 @@ v3（Issue #44，#45–#66 共 22 票）已全部落地（合并记录、已知�
 | --- | --- |
 | `pnpm typecheck` | 两个包的 TypeScript 类型检查 |
 | `pnpm build` | 构建 `server`（`tsc -p tsconfig.build.json` → `server/dist`，不污染源码目录，可与测试并行/先后执行）与 `web`（`vue-tsc` + `vite build` → `web/dist`） |
-| `pnpm lint` | ESLint 检查全仓（`eslint.config.mjs`：TypeScript + Vue + Prettier 兼容） |
+| `pnpm lint` | ESLint 检查全仓（`eslint.config.mjs`：TypeScript + Vue + Prettier 兼容）+ CSS 令牌检查（`scripts/check-css-tokens.mjs`：`web/src` 中 `var(--lc-*)` / 静态 `cssToken('--lc-*')` 引用须有定义，`desktop.css` 的 `html.dark` 与 `html:not(.dark)` 令牌须成对一致） |
+| `pnpm check:tokens` | 只跑 CSS 令牌检查（`pnpm lint` 已包含） |
 | `pnpm format:check` | Prettier 格式检查（`pnpm format` 就地格式化；`.prettierignore` 排除文档/生成物） |
 | `pnpm test:server` | Seam A：Vitest + 真实 MySQL 测试库 `LingCraft-OA-test` 的 HTTP API 集成测试（每个测试文件清库后启动真实 Egg 应用） |
 | `pnpm test:file <path>` | 只跑指定测试文件/目录（如 `pnpm test:file test/flows`，参数原样传给 `vitest run`）；快捷别名 `pnpm test:flows`、`test:forms`、`test:views`、`test:auth`、`test:recycle`、`test:buttons`、`test:roles`、`test:menus`、`test:dashboards` 等（见 `package.json`） |

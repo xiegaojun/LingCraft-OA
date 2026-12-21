@@ -46,7 +46,7 @@ export default tseslint.config(
   },
   {
     name: 'lingcraft/node',
-    files: ['server/**/*.ts', 'server/**/*.mjs', 'e2e/**/*.ts', '*.mjs', 'web/vite.config.ts'],
+    files: ['server/**/*.ts', 'server/**/*.mjs', 'e2e/**/*.ts', '*.mjs', 'scripts/**/*.mjs', 'web/vite.config.ts'],
     languageOptions: {
       globals: { ...globals.node },
     },
