@@ -351,10 +351,12 @@ export async function migrateLegacyFormButtons(): Promise<FormButtonMigrationRes
       });
     }
 
-    // 旧配置行（表单级或表单菜单级）中引用旧自定义按钮的行：随迁移退役
+    // 旧配置行（表单级或表单菜单级）中引用"本表单已迁移旧自定义按钮"的行：随迁移退役；
+    // 未被表单引用的旧自定义按钮（如旧菜单工具栏自定义按钮）保持原样，不清理其配置与授权
+    const convertedOldButtonIds = new Set(pendingConversions.map((conversion) => conversion.oldButtonId));
     const scopedMenuIds = new Set((formMenusByForm.get(formId) ?? []).map((menu) => Number(menu.id)));
     for (const row of configs) {
-      if (!legacyCustomIds.has(Number(row.buttonId))) {
+      if (!legacyCustomIds.has(Number(row.buttonId)) || !convertedOldButtonIds.has(Number(row.buttonId))) {
         continue;
       }
       const inFormScope =
