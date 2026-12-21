@@ -45,6 +45,23 @@ export interface FormRecordPage {
   pageSize: number;
 }
 
+/** 导入行入参：row 为 Excel 实际行号，values 为字段列名 → 已转换的原始值 */
+export interface RecordImportEntry {
+  row: number;
+  values: Record<string, unknown>;
+}
+
+export interface RecordImportRowError {
+  row: number;
+  message: string;
+}
+
+export interface RecordImportResult {
+  total: number;
+  imported: number;
+  errors: RecordImportRowError[];
+}
+
 /**
  * 组合查询（视图 join 数据源）的 LEFT JOIN 描述：
  * - 旧组合视图：经主表单关联表单字段自动 JOIN（prefix=关联字段名，leftField=关联字段，rightField='id'）；
@@ -599,6 +616,138 @@ export class FormRecordService {
       throw new Error('创建业务记录失败：未获取到记录 id');
     }
     return this.getRecord(Number(meta.id), insertId);
+  }
+
+  /**
+   * 整批导入记录（仅新增，不按主键更新）：
+   * - 逐行按字段元数据全量校验（必填、类型、选项、校验规则、业务引用），并收集所有错误行号与原因；
+   * - 任一行存在错误则整体不写入（imported=0，errors 列出全部错误行）；
+   * - 全部通过后生成流水号，并以单条多行 INSERT 原子写入整批记录。
+   */
+  async importRecords(rawFormId: unknown, entries: RecordImportEntry[], userId: number): Promise<RecordImportResult> {
+    const form = await this.formService.getActiveForm(rawFormId);
+    const meta = this.formService.toFormItem(form);
+    const errors: RecordImportRowError[] = [];
+    const validatedRows: FieldDefaultValue[][] = [];
+
+    for (const entry of entries) {
+      const payload = entry.values ?? {};
+      const fieldValues: FieldDefaultValue[] = [];
+      const merged: Record<string, unknown> = {};
+      const rowMessages: string[] = [];
+      const failedIndexes = new Set<number>();
+
+      for (let index = 0; index < meta.fields.length; index += 1) {
+        const field = meta.fields[index];
+        if (field.hidden) {
+          fieldValues.push(null);
+          merged[field.name] = null;
+          continue;
+        }
+        if (field.type === 'serial') {
+          fieldValues.push(null);
+          merged[field.name] = null;
+          continue;
+        }
+        const raw = payload[field.name];
+        try {
+          const value = normalizeFieldValue(field, raw === undefined ? field.defaultValue : raw, {
+            skipRequired: true,
+          });
+          fieldValues.push(value);
+          merged[field.name] = value;
+        } catch (error) {
+          fieldValues.push(null);
+          merged[field.name] = null;
+          failedIndexes.add(index);
+          rowMessages.push(error instanceof ApiError ? error.message : `字段「${field.label}」值不合法`);
+        }
+      }
+
+      for (let index = 0; index < meta.fields.length; index += 1) {
+        const field = meta.fields[index];
+        if (field.hidden || field.type === 'serial' || !field.required || failedIndexes.has(index)) {
+          continue;
+        }
+        if (!isFieldValueEmpty(field, fieldValues[index])) {
+          continue;
+        }
+        if (isFieldHiddenByControl(field, merged)) {
+          continue;
+        }
+        rowMessages.push(`字段「${field.label}」为必填项`);
+      }
+
+      for (let index = 0; index < meta.fields.length; index += 1) {
+        const field = meta.fields[index];
+        if (field.hidden || field.type === 'serial' || failedIndexes.has(index)) {
+          continue;
+        }
+        const value = fieldValues[index];
+        if (value === null || value === undefined) {
+          continue;
+        }
+        try {
+          await this.assertBusinessReferences([field], [value], null);
+        } catch (error) {
+          rowMessages.push(error instanceof ApiError ? error.message : `字段「${field.label}」引用校验失败`);
+        }
+      }
+
+      if (rowMessages.length > 0) {
+        errors.push({ row: entry.row, message: [...new Set(rowMessages)].join('；') });
+      } else {
+        validatedRows.push(fieldValues);
+      }
+    }
+
+    if (errors.length > 0) {
+      return { total: entries.length, imported: 0, errors };
+    }
+    if (validatedRows.length === 0) {
+      return { total: 0, imported: 0, errors: [] };
+    }
+
+    const serialIndexes: number[] = [];
+    for (let index = 0; index < meta.fields.length; index += 1) {
+      const field = meta.fields[index];
+      if (!field.hidden && field.type === 'serial') {
+        serialIndexes.push(index);
+      }
+    }
+    for (const fieldValues of validatedRows) {
+      for (const index of serialIndexes) {
+        const field = meta.fields[index];
+        fieldValues[index] = await this.serialService.generateSerial(
+          Number(meta.id),
+          field.name,
+          field.serialPrefix ?? '',
+        );
+      }
+    }
+
+    const columns = [
+      ...meta.fields.map((field) => quoteIdentifier(field.name)),
+      '`created_by`',
+      '`created_at`',
+      '`updated_by`',
+      '`updated_at`',
+      '`is_deleted`',
+      '`flow_status`',
+      '`flow_instance_id`',
+    ];
+    const rowPlaceholders = `(${[...meta.fields.map(() => '?'), '?', 'NOW()', '?', 'NOW()', '0', "'none'", 'NULL'].join(
+      ', ',
+    )})`;
+    const params: unknown[] = [];
+    for (const fieldValues of validatedRows) {
+      params.push(...meta.fields.map((field, index) => toDbParam(field, fieldValues[index])), userId, userId);
+    }
+    const sql =
+      `INSERT INTO ${quoteIdentifier(meta.tableName)} (${columns.join(', ')}) ` +
+      `VALUES ${validatedRows.map(() => rowPlaceholders).join(', ')}`;
+    await this.query(sql, params);
+    return { total: entries.length, imported: validatedRows.length, errors: [] };
   }
 
   /** 更新业务记录（部分字段更新）：校验必填与类型，维护 updated_by/at；草稿保存（options.draft）跳过必填校验 */

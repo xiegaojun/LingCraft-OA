@@ -1,4 +1,5 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
+import ExcelJS from 'exceljs';
 import { ApiError } from '../../../lib/api_response.ts';
 import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
@@ -13,22 +14,33 @@ import {
 } from '../../form/lib/display-fields.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
-import { FormRecordService, type FormRecordPage, type RecordQueryJoin } from '../../form/service/FormRecordService.ts';
+import {
+  FormRecordService,
+  type FormRecordPage,
+  type RecordImportEntry,
+  type RecordImportResult,
+  type RecordQueryJoin,
+} from '../../form/service/FormRecordService.ts';
 import { FormService, type FormItem } from '../../form/service/FormService.ts';
 import { SysButton, type ButtonPosition, type ButtonType } from '../../button/model/SysButton.ts';
 import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
+import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { effectiveButtonCode, standardButtonAction } from '../../perm/service/button_grants.ts';
 import { requestApiDataSource, resolveApiSearchParams } from '../lib/api-proxy.ts';
+import { parseImportWorkbook } from '../lib/view-import.ts';
 import {
+  DEFAULT_VIEW_BUTTON_ACTIONS,
   DEFAULT_VIEW_PAGE_SIZE,
   DEFAULT_VIEW_SELECTION_MODE,
   defaultViewColumns,
+  isViewStandardAction,
   normalizeApiColumns,
   normalizeApiSearchItems,
   normalizeViewColumns,
   normalizeViewSearchItems,
   parseApiConfig,
   parseSelectionMode,
+  parseViewButtonTemplateUrl,
   parseViewFormId,
   parseViewJoins,
   parseViewName,
@@ -36,6 +48,7 @@ import {
   parseViewSourceType,
   VIEW_BUTTON_POSITIONS,
   VIEW_SELECTION_MODES,
+  VIEW_STANDARD_ACTIONS,
   type ViewApiConfig,
   type ViewButtonConfig,
   type ViewButtonPosition,
@@ -44,6 +57,7 @@ import {
   type ViewSearchItem,
   type ViewSelectionMode,
   type ViewSourceType,
+  type ViewStandardAction,
 } from '../lib/view-schema.ts';
 import { ViewDef } from '../model/ViewDef.ts';
 
@@ -77,6 +91,8 @@ export interface ViewDataPage {
   pageSize: number;
 }
 
+export type ViewImportResult = RecordImportResult;
+
 /** 视图设计器候选项：未删除表单及其字段元数据（配置列/搜索项用） */
 export interface ViewFormOption {
   id: number;
@@ -109,8 +125,21 @@ export interface ViewRuntimeButton {
   script: string | null;
   position: ButtonPosition;
   sort: number;
-  /** 配置来源：view（视图按钮配置/默认按钮）/ menu（菜单按钮配置）/ viewConfig（兼容视图级配置行） */
+  /** 配置来源：view（视图按钮配置/默认按钮）/ menu（菜单按钮配置） */
   source: 'view' | 'menu';
+  /** 「导入模板」按钮配置的模板地址（站内 /files/<uuid> 或外部 URL）；其它按钮为 null */
+  templateUrl: string | null;
+}
+
+/** 视图设计器固定标准按钮选项（v3：固定 8 个） */
+export interface ViewStandardButtonOption {
+  buttonId: number;
+  action: ViewStandardAction;
+  name: string;
+  icon: string;
+  position: ViewButtonPosition;
+  /** 新建视图默认带入（前 4 个） */
+  default: boolean;
 }
 
 const RUNTIME_BUTTON_POSITIONS: readonly ButtonPosition[] = [
@@ -311,6 +340,9 @@ export class ViewService {
         pageSize,
         isDeleted: false,
       });
+      if (buttons !== null) {
+        await this.syncViewButtonConfigs(Number(created.id), buttons);
+      }
       return this.getView(Number(created.id));
     }
 
@@ -362,6 +394,9 @@ export class ViewService {
       pageSize,
       isDeleted: false,
     });
+    if (buttons !== null) {
+      await this.syncViewButtonConfigs(Number(created.id), buttons);
+    }
     return this.getView(Number(created.id));
   }
 
@@ -510,8 +545,113 @@ export class ViewService {
     }
     if (Object.keys(changes).length > 0) {
       await this.ViewDef.update({ id: view.id }, changes);
+      if ('buttons' in payload) {
+        await this.syncViewButtonConfigs(Number(view.id), changes.buttons ?? null);
+      }
     }
     return this.getView(Number(view.id));
+  }
+
+  /**
+   * 同步视图标准按钮配置到菜单按钮配置表（ownerType=view）：供角色权限树聚合授权与权限码计算；
+   * - 批量删除与删除共用权限码，不单独生成配置行（若配置了批量删除但未配置删除，则补齐删除授权行，角色树不单列批量删除）；
+   * - 按按钮定义 id 幂等 upsert（保留既有配置行 id 以维持角色授权）；移除不再配置的按钮行并清理其角色授权；
+   * - configs 为 null（视图未显式配置/重置默认）时清理视图级配置行，回退旧默认兼容逻辑。
+   */
+  private async syncViewButtonConfigs(viewId: number, configs: ViewButtonConfig[] | null): Promise<void> {
+    const existing = await SysMenuButton.find({ ownerType: 'view', ownerId: viewId });
+    if (configs === null) {
+      for (const row of existing) {
+        await SysRoleButton.remove({ configId: Number(row.id) }, true);
+        await SysMenuButton.remove({ id: row.id }, true);
+      }
+      return;
+    }
+    const buttons = await SysButton.find();
+    const { byAction } = this.indexStandardButtons(buttons);
+    const deleteDef = byAction.get('delete');
+    const desired = new Map<
+      number,
+      { buttonId: number; label: string | null; icon: string | null; position: string; visible: boolean; sort: number }
+    >();
+    let batchDeleteSort: number | null = null;
+    for (const config of [...configs].sort((a, b) => a.sort - b.sort)) {
+      if (config.action === 'batchDelete') {
+        batchDeleteSort = config.sort;
+        continue;
+      }
+      desired.set(config.buttonId, {
+        buttonId: config.buttonId,
+        label: config.label || null,
+        icon: config.icon || null,
+        position: config.position,
+        visible: config.visible,
+        sort: config.sort,
+      });
+    }
+    if (batchDeleteSort !== null && deleteDef) {
+      const deleteButtonId = Number(deleteDef.id);
+      if (!desired.has(deleteButtonId)) {
+        desired.set(deleteButtonId, {
+          buttonId: deleteButtonId,
+          label: null,
+          icon: null,
+          position: 'toolbar',
+          visible: true,
+          sort: batchDeleteSort,
+        });
+      }
+    }
+    const existingByButton = new Map<number, SysMenuButton[]>();
+    for (const row of existing) {
+      const key = Number(row.buttonId);
+      const list = existingByButton.get(key) ?? [];
+      list.push(row);
+      existingByButton.set(key, list);
+    }
+    for (const row of existing) {
+      const key = Number(row.buttonId);
+      const entry = desired.get(key);
+      const keep = entry !== undefined && existingByButton.get(key)?.[0] === row;
+      if (!keep) {
+        await SysRoleButton.remove({ configId: Number(row.id) }, true);
+        await SysMenuButton.remove({ id: row.id }, true);
+        continue;
+      }
+      const dirty =
+        (row.label ?? null) !== entry.label ||
+        (row.icon ?? null) !== entry.icon ||
+        (row.position ?? null) !== entry.position ||
+        Boolean(row.visible) !== entry.visible ||
+        Number(row.sort) !== entry.sort;
+      if (dirty) {
+        await SysMenuButton.update(
+          { id: row.id },
+          {
+            label: entry.label,
+            icon: entry.icon,
+            position: entry.position,
+            visible: entry.visible,
+            sort: entry.sort,
+          },
+        );
+      }
+    }
+    for (const entry of desired.values()) {
+      if (existingByButton.has(entry.buttonId)) {
+        continue;
+      }
+      await SysMenuButton.create({
+        ownerType: 'view',
+        ownerId: viewId,
+        buttonId: entry.buttonId,
+        label: entry.label,
+        icon: entry.icon,
+        position: entry.position,
+        visible: entry.visible,
+        sort: entry.sort,
+      });
+    }
   }
 
   /** 删除视图（软删） */
@@ -577,6 +717,93 @@ export class ViewService {
       defaultPageSize: Number(view.pageSize),
       filters,
     });
+  }
+
+  /**
+   * 导出视图当前筛选条件下全部匹配行（跨分页）为 xlsx：
+   * - 列为视图可见列（按 order 升序），表头为列标题；
+   * - 单元格值按列格式化配置（日期/选项文本/开关/关联标题）输出文本；
+   * - 支持 single / join / api 数据源（查询复用 queryViewData）。
+   */
+  async exportViewXlsx(rawViewId: unknown, query: { filters?: unknown } = {}): Promise<ViewExportResult> {
+    const view = await this.getActiveView(rawViewId);
+    const sourceType = viewSourceTypeOf(view);
+    const columns = readJsonArray<ViewColumn>(view.columns)
+      .filter((column) => column.visible)
+      .sort((a, b) => a.order - b.order);
+
+    const fieldsByName = new Map<string, FormField>();
+    const formId = view.formId === null || view.formId === undefined ? null : Number(view.formId);
+    if (formId) {
+      const meta = await this.loadActiveFormMeta(formId);
+      for (const field of meta.fields) {
+        fieldsByName.set(field.name, field);
+      }
+      if (sourceType === 'join') {
+        try {
+          const resolution = await this.resolveJoinFields(meta, readViewJoins(view), new Map(), false);
+          for (const group of resolution.groups) {
+            for (const field of group.targetMeta.fields) {
+              fieldsByName.set(`${group.prefix}.${field.name}`, field);
+            }
+          }
+        } catch {
+          // 关联元数据不可用时按普通文本导出
+        }
+      }
+    }
+
+    const rows: Array<Record<string, unknown>> = [];
+    const pageSize = MAX_VIEW_PAGE_SIZE;
+    let page = 1;
+    for (;;) {
+      const result = await this.queryViewData(view.id, { page, pageSize, filters: query.filters });
+      rows.push(...result.list);
+      if (result.list.length < pageSize || rows.length >= result.total || result.list.length === 0) {
+        break;
+      }
+      page += 1;
+    }
+
+    const workbook = new ExcelJS.Workbook();
+    const worksheet = workbook.addWorksheet(sanitizeExportSheetName(view.name));
+    if (columns.length > 0) {
+      const headerRow = worksheet.addRow(columns.map((column) => column.title));
+      headerRow.font = { bold: true };
+    }
+    for (const record of rows) {
+      worksheet.addRow(columns.map((column) => formatViewExportCell(column, fieldsByName.get(column.field), record)));
+    }
+    const written = await workbook.xlsx.writeBuffer();
+    const buffer = Buffer.isBuffer(written) ? written : Buffer.from(written as ArrayBuffer);
+    return { filename: `${view.name}.xlsx`, buffer };
+  }
+
+  /**
+   * 导入 xlsx 批量新增记录（仅单表单数据源视图）：
+   * - 解析表头匹配字段并全量校验（必填/类型/选项/业务引用等），存在错误行则整体不写入并返回错误行号与原因；
+   * - 全部通过后整批新增（不按主键更新）。
+   */
+  async importViewRecords(
+    rawViewId: unknown,
+    file: { filename: string; buffer: Buffer },
+    userId: number,
+  ): Promise<ViewImportResult> {
+    const view = await this.getActiveView(rawViewId);
+    if (viewSourceTypeOf(view) !== 'single') {
+      throw new ApiError(400, '仅数据源为单表单的视图支持导入');
+    }
+    if (!file.filename.trim().toLowerCase().endsWith('.xlsx')) {
+      throw new ApiError(400, '仅支持导入 .xlsx 文件');
+    }
+    const formId = view.formId === null || view.formId === undefined ? Number.NaN : Number(view.formId);
+    if (!Number.isInteger(formId) || formId <= 0) {
+      throw new ApiError(400, '视图未绑定有效表单');
+    }
+    const meta = await this.loadActiveFormMeta(formId);
+    const rows = await parseImportWorkbook(file.buffer, meta.fields);
+    const entries: RecordImportEntry[] = rows.map((row) => ({ row: row.row, values: row.values }));
+    return this.formRecordService.importRecords(formId, entries, userId);
   }
 
   /** 自定义 API 数据源查询：校验分页与筛选（白名单）→ 后端代理请求 → 映射为 { list, total, page, pageSize } */
@@ -710,32 +937,132 @@ export class ViewService {
     return views.filter((view) => !view.isDeleted).map((view) => ({ id: Number(view.id), name: view.name }));
   }
 
-  /** 读取已保存的视图按钮配置（未配置返回 null 表示使用默认按钮） */
-  private readViewButtons(view: ViewDef): ViewButtonConfig[] | null {
+  /** 读取已保存的视图按钮配置（未配置返回 null 表示使用默认按钮）；兼容旧配置结构（仅 buttonId）并规范化 */
+  private readViewButtons(view: ViewDef, buttons: SysButton[]): ViewButtonConfig[] | null {
     if (view.buttons === null || view.buttons === undefined) {
       return null;
     }
-    return readJsonArray<ViewButtonConfig>(view.buttons as unknown);
+    return this.normalizeStoredViewButtons(readJsonArray<Record<string, unknown>>(view.buttons as unknown), buttons);
   }
 
-  /** 默认视图按钮配置：按内置标准按钮目录解析 新增/编辑/删除/查看（位置取按钮定义，排序 10、20…） */
+  /** 内置标准按钮定义索引：按动作键（action:<action>）与按定义 id 检索 */
+  private indexStandardButtons(buttons: SysButton[]): {
+    byAction: Map<ViewStandardAction, SysButton>;
+    byId: Map<number, SysButton>;
+  } {
+    const byAction = new Map<ViewStandardAction, SysButton>();
+    const byId = new Map<number, SysButton>();
+    for (const button of buttons) {
+      byId.set(Number(button.id), button);
+      const action = standardButtonAction(button);
+      if (
+        action !== null &&
+        isViewStandardAction(action) &&
+        button.code === `action:${action}` &&
+        !byAction.has(action)
+      ) {
+        byAction.set(action, button);
+      }
+    }
+    return { byAction, byId };
+  }
+
+  /** 规范化已存储的视图按钮配置（旧配置仅有 buttonId：标准按钮解析出 action 并归一到内置定义，旧自定义按钮 action 为 null） */
+  private normalizeStoredViewButtons(raw: Array<Record<string, unknown>>, buttons: SysButton[]): ViewButtonConfig[] {
+    const { byAction, byId } = this.indexStandardButtons(buttons);
+    const result: ViewButtonConfig[] = [];
+    for (const entry of raw) {
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+      const rawId = entry.buttonId;
+      const rawButtonId =
+        typeof rawId === 'number'
+          ? rawId
+          : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
+            ? Number(rawId.trim())
+            : 0;
+      let action: ViewStandardAction | null = null;
+      if (isViewStandardAction(entry.action)) {
+        action = entry.action;
+      } else if (Number.isSafeInteger(rawButtonId) && rawButtonId > 0) {
+        const def = byId.get(rawButtonId);
+        const defAction = def ? standardButtonAction(def) : null;
+        if (defAction !== null && isViewStandardAction(defAction)) {
+          action = defAction;
+        }
+      }
+      const canonicalDef = action ? byAction.get(action) : undefined;
+      const buttonId = canonicalDef
+        ? Number(canonicalDef.id)
+        : Number.isSafeInteger(rawButtonId) && rawButtonId > 0
+          ? rawButtonId
+          : 0;
+      if (buttonId <= 0) {
+        continue;
+      }
+      const def = byId.get(buttonId);
+      const position: ViewButtonPosition =
+        entry.position === 'row' || entry.position === 'toolbar'
+          ? entry.position
+          : viewButtonPositionOf(def?.position ?? null, 'toolbar');
+      const label = typeof entry.label === 'string' ? entry.label : '';
+      const icon = typeof entry.icon === 'string' ? entry.icon : '';
+      const visible = entry.visible === undefined || entry.visible === null ? true : Boolean(entry.visible);
+      const sort =
+        typeof entry.sort === 'number' && Number.isFinite(entry.sort) ? entry.sort : (result.length + 1) * 10;
+      const templateUrl = action === 'importTemplate' && typeof entry.templateUrl === 'string' ? entry.templateUrl : '';
+      result.push({ action, buttonId, label, icon, position, visible, sort, templateUrl });
+    }
+    return result;
+  }
+
+  /** 视图设计器固定标准按钮选项（8 个固定顺序；新建默认带入前 4 个） */
+  async listStandardViewButtons(): Promise<ViewStandardButtonOption[]> {
+    const buttons = await SysButton.find();
+    const { byAction } = this.indexStandardButtons(buttons);
+    const options: ViewStandardButtonOption[] = [];
+    const defaultActions = new Set<string>(DEFAULT_VIEW_BUTTON_ACTIONS);
+    for (const action of VIEW_STANDARD_ACTIONS) {
+      const def = byAction.get(action);
+      if (!def) {
+        continue;
+      }
+      options.push({
+        buttonId: Number(def.id),
+        action,
+        name: def.name,
+        icon: def.icon ?? '',
+        position: viewButtonPositionOf(
+          def.position,
+          action === 'edit' || action === 'delete' || action === 'view' ? 'row' : 'toolbar',
+        ),
+        default: defaultActions.has(action),
+      });
+    }
+    return options;
+  }
+
+  /** 默认视图按钮配置：按内置标准按钮定义解析 新增/编辑/删除/查看（位置取按钮定义，排序 10、20…） */
   private async loadDefaultViewButtons(): Promise<ViewButtonConfig[]> {
     const buttons = await SysButton.find();
-    const byCode = new Map(buttons.map((button) => [button.code, button]));
+    const { byAction } = this.indexStandardButtons(buttons);
     const defaults: ViewButtonConfig[] = [];
     let sort = 10;
-    for (const code of ['action:add', 'action:edit', 'action:delete', 'action:view']) {
-      const button = byCode.get(code);
+    for (const action of DEFAULT_VIEW_BUTTON_ACTIONS) {
+      const button = byAction.get(action);
       if (!button) {
         continue;
       }
       defaults.push({
+        action,
         buttonId: Number(button.id),
         label: '',
         icon: '',
         position: viewButtonPositionOf(button.position, 'toolbar'),
         visible: true,
         sort,
+        templateUrl: '',
       });
       sort += 10;
     }
@@ -743,8 +1070,11 @@ export class ViewService {
   }
 
   /**
-   * 规范化并校验视图按钮配置：引用全局按钮目录（按钮须存在）、同一按钮不重复；
-   * 本地名称/图标为字符串（≤64）；位置仅支持工具栏/行操作（缺省取按钮定义位置）；显隐为布尔；排序为整数。
+   * 规范化并校验视图按钮配置（v3 固定标准按钮集合）：
+   * - 标准按钮按动作键 action（固定 8 个）配置，也可兼容旧配置的 buttonId 引用（标准按钮归一到内置定义；
+   *   旧全局自定义按钮保留为兼容项，action 为 null）；
+   * - 同一按钮不重复；本地名称/图标为字符串（≤64）；位置仅支持工具栏/行操作（缺省取按钮定义位置）；显隐为布尔；排序为整数；
+   * - 模板地址仅「导入模板」按钮可配置（站内 /files/<uuid> 或 http(s) URL）。
    */
   private async parseViewButtons(raw: unknown): Promise<ViewButtonConfig[] | null> {
     if (raw === undefined || raw === null) {
@@ -757,7 +1087,7 @@ export class ViewService {
       throw new ApiError(400, '视图按钮配置数量不能超过 50 个');
     }
     const buttons = await SysButton.find();
-    const catalog = new Map(buttons.map((button) => [Number(button.id), button]));
+    const { byAction, byId } = this.indexStandardButtons(buttons);
     const seen = new Set<number>();
     const result: ViewButtonConfig[] = [];
     for (let index = 0; index < raw.length; index += 1) {
@@ -766,20 +1096,42 @@ export class ViewService {
         throw new ApiError(400, `视图按钮配置第 ${index + 1} 项格式错误`);
       }
       const entry = item as Record<string, unknown>;
-      const rawId = entry.buttonId;
-      const buttonId =
-        typeof rawId === 'number'
-          ? rawId
-          : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
-            ? Number(rawId.trim())
-            : NaN;
-      if (!Number.isSafeInteger(buttonId) || buttonId <= 0) {
-        throw new ApiError(400, '视图按钮配置缺少有效的按钮 ID');
+      let action: ViewStandardAction | null = null;
+      let def: SysButton | undefined;
+      if (entry.action !== undefined && entry.action !== null && entry.action !== '') {
+        if (!isViewStandardAction(entry.action)) {
+          throw new ApiError(400, `视图按钮配置不支持的动作「${String(entry.action)}」`);
+        }
+        action = entry.action;
+        def = byAction.get(action);
+        if (!def) {
+          throw new ApiError(400, `视图按钮配置缺少内置标准按钮定义（${action}）`);
+        }
+      } else {
+        const rawId = entry.buttonId;
+        const buttonId =
+          typeof rawId === 'number'
+            ? rawId
+            : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
+              ? Number(rawId.trim())
+              : NaN;
+        if (!Number.isSafeInteger(buttonId) || buttonId <= 0) {
+          throw new ApiError(400, '视图按钮配置缺少有效的按钮 ID');
+        }
+        def = byId.get(buttonId);
+        if (!def) {
+          throw new ApiError(400, `视图按钮配置引用了不存在的按钮（ID：${buttonId}）`);
+        }
+        const defAction = standardButtonAction(def);
+        if (defAction !== null) {
+          if (!isViewStandardAction(defAction)) {
+            throw new ApiError(400, `视图按钮配置不支持按钮「${def.name}」`);
+          }
+          action = defAction;
+          def = byAction.get(action) ?? def;
+        }
       }
-      const def = catalog.get(buttonId);
-      if (!def) {
-        throw new ApiError(400, `视图按钮配置引用了不存在的按钮（ID：${buttonId}）`);
-      }
+      const buttonId = Number(def.id);
       if (seen.has(buttonId)) {
         throw new ApiError(400, `视图按钮配置「${def.name}」重复`);
       }
@@ -812,7 +1164,21 @@ export class ViewService {
       } else {
         throw new ApiError(400, `视图按钮配置「${def.name}」的排序必须为整数`);
       }
-      result.push({ buttonId, label, icon, position, visible, sort });
+      let templateUrl = '';
+      if (action === 'importTemplate') {
+        templateUrl = parseViewButtonTemplateUrl(entry.templateUrl, def.name);
+      } else if (entry.templateUrl !== undefined && entry.templateUrl !== null) {
+        if (typeof entry.templateUrl !== 'string') {
+          throw new ApiError(400, `视图按钮配置「${def.name}」的模板地址必须为字符串`);
+        }
+        if (entry.templateUrl.trim() !== '') {
+          throw new ApiError(
+            400,
+            `视图按钮配置「${def.name}」不支持配置模板地址（仅「导入模板」按钮支持配置模板地址）`,
+          );
+        }
+      }
+      result.push({ action, buttonId, label, icon, position, visible, sort, templateUrl });
     }
     return result;
   }
@@ -851,7 +1217,8 @@ export class ViewService {
       }
     }
     const view = await this.ViewDef.findOne({ id: viewId });
-    const storedButtons = view && !view.isDeleted ? this.readViewButtons(view) : null;
+    const buttons = await SysButton.find();
+    const storedButtons = view && !view.isDeleted ? this.readViewButtons(view, buttons) : null;
     const isApiView = Boolean(view && viewSourceTypeOf(view) === 'api');
     const viewButtons = storedButtons ?? (isApiView ? [] : await this.loadDefaultViewButtons());
     const allConfigs = await SysMenuButton.find();
@@ -864,7 +1231,6 @@ export class ViewService {
         : allConfigs
             .filter((config) => config.ownerType === 'menu' && Number(config.ownerId) === menuId)
             .sort((a, b) => Number(a.sort) - Number(b.sort) || Number(a.id) - Number(b.id));
-    const buttons = await SysButton.find();
     const buttonById = new Map(buttons.map((button) => [Number(button.id), button]));
     const items: ViewRuntimeButton[] = [];
     const seenButtonIds = new Set<number>();
@@ -878,6 +1244,7 @@ export class ViewService {
       visible: boolean;
       sort: number;
       source: 'view' | 'menu';
+      templateUrl?: string | null;
     }): void => {
       const def = buttonById.get(config.buttonId);
       if (!def || config.visible === false || seenButtonIds.has(config.buttonId)) {
@@ -904,6 +1271,7 @@ export class ViewService {
         position,
         sort: config.sort,
         source: config.source,
+        templateUrl: action === 'importTemplate' ? config.templateUrl || null : null,
       });
     };
 
@@ -920,6 +1288,7 @@ export class ViewService {
           visible: config.visible,
           sort: config.sort,
           source: 'view',
+          templateUrl: config.templateUrl || null,
         });
       });
     for (const config of [...viewConfigRows, ...menuConfigRows].sort(
@@ -1279,7 +1648,7 @@ export class ViewService {
     if (sourceType === 'api') {
       apiConfig = readJsonObject<ViewApiConfig>(view.apiConfig);
     }
-    const storedButtons = this.readViewButtons(view);
+    const storedButtons = this.readViewButtons(view, await SysButton.find());
     const buttons = storedButtons ?? (sourceType === 'api' ? [] : await this.loadDefaultViewButtons());
     return {
       id: Number(view.id),
@@ -1302,6 +1671,101 @@ export class ViewService {
 }
 
 const MAX_VIEW_PAGE_SIZE = 100;
+
+export interface ViewExportResult {
+  filename: string;
+  buffer: Buffer;
+}
+
+function sanitizeExportSheetName(name: string): string {
+  const cleaned = name
+    .replace(/[\\/*?:[\]]/g, ' ')
+    .trim()
+    .slice(0, 31);
+  return cleaned || '数据';
+}
+
+function formatExportDateWithPattern(raw: unknown, pattern: string): string {
+  const text = String(raw);
+  const matched = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2}))?/.exec(text);
+  if (!matched) {
+    return text;
+  }
+  const [, year, month, day, hour = '00', minute = '00', second = '00'] = matched;
+  return pattern
+    .replace(/YYYY/g, year)
+    .replace(/MM/g, month)
+    .replace(/DD/g, day)
+    .replace(/HH/g, hour)
+    .replace(/mm/g, minute)
+    .replace(/ss/g, second);
+}
+
+function formatExportOptionLabel(field: FormField | undefined, value: unknown): string {
+  const text = String(value);
+  const option = (field?.options ?? []).find((item) => item.value === text);
+  return option ? option.label : text;
+}
+
+function formatExportSwitchCell(raw: unknown): string {
+  if (raw === true || raw === 1 || raw === '1' || raw === 'true') {
+    return '是';
+  }
+  if (raw === false || raw === 0 || raw === '0' || raw === 'false') {
+    return '否';
+  }
+  return String(raw);
+}
+
+function formatExportPlainCell(raw: unknown): string {
+  if (raw === null || raw === undefined) {
+    return '';
+  }
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item)).join('、');
+  }
+  if (typeof raw === 'boolean') {
+    return raw ? '是' : '否';
+  }
+  return String(raw);
+}
+
+function formatViewExportCell(
+  column: ViewColumn,
+  field: FormField | undefined,
+  record: Record<string, unknown>,
+): string {
+  const raw = record[column.field];
+  if (raw === null || raw === undefined) {
+    return '';
+  }
+  switch (column.format) {
+    case 'date': {
+      const pattern =
+        column.dateFormat && column.dateFormat.trim()
+          ? column.dateFormat.trim()
+          : field?.type === 'datetime'
+            ? 'YYYY-MM-DD HH:mm:ss'
+            : 'YYYY-MM-DD';
+      return formatExportDateWithPattern(raw, pattern);
+    }
+    case 'option':
+      return Array.isArray(raw)
+        ? raw.map((item) => formatExportOptionLabel(field, item)).join('、')
+        : formatExportOptionLabel(field, raw);
+    case 'switch':
+      return formatExportSwitchCell(raw);
+    case 'relation': {
+      const title = record[`${column.field}Title`];
+      if (typeof title === 'string' && title !== '') {
+        return title;
+      }
+      return `记录不存在或已删除 #${String(raw)}`;
+    }
+    default:
+      return formatExportPlainCell(raw);
+  }
+}
 
 function parsePageParam(raw: unknown, fallback: number, max: number): number {
   if (raw === undefined || raw === null || raw === '') {

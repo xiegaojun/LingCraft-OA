@@ -9,7 +9,7 @@ import {
   fetchFormUserOptionData,
 } from '@/api/forms';
 import { ApiError } from '@/api/http';
-import { fetchView, fetchViewData, fetchViewRuntimeButtons } from '@/api/views';
+import { exportView, fetchView, fetchViewData, fetchViewRuntimeButtons, importView } from '@/api/views';
 import MenuIcon from '@/components/MenuIcon.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useDesktopStore, type TabSavedDetail } from '@/stores/desktop';
@@ -23,6 +23,7 @@ import type {
   MenuItem,
   ViewColumn,
   ViewFilter,
+  ViewImportResult,
   ViewItem,
   ViewRuntimeButtonItem,
   ViewSearchItem,
@@ -79,6 +80,14 @@ const deptTree = ref<DeptTreeNode[]>([]);
 const relationSearchOptions = reactive<Record<string, FormRelationRecordOption[]>>({});
 /** 脚本窗口参数 recordId 只自动打开一次记录子标签（避免重复加载时反复弹标签） */
 let autoOpenedRecord = false;
+/** 导入弹窗状态 */
+const exportLoading = ref(false);
+const importDialogVisible = ref(false);
+const importFile = ref<File | null>(null);
+const importFileInput = ref<HTMLInputElement | null>(null);
+const importing = ref(false);
+const importError = ref('');
+const importResult = ref<ViewImportResult | null>(null);
 
 const viewId = computed(() => {
   const parsed = Number(props.menu.target);
@@ -97,6 +106,10 @@ const fieldMap = computed<Record<string, FormField>>(() => {
 });
 
 const isApi = computed(() => view.value?.sourceType === 'api');
+const isSingleSource = computed(() => view.value?.sourceType === 'single');
+const IMPORT_DISABLED_HINT = '仅数据源为单表单的视图支持导入';
+/** 自定义 API 数据源仅保留导入/导入模板/导出等数据交换按钮（导入禁用并提示），不显示表单行操作 */
+const API_STANDARD_TOOLBAR_ACTIONS = new Set(['export', 'import', 'importTemplate']);
 
 const searchItems = computed<ViewSearchItem[]>(() => view.value?.searchItems ?? []);
 
@@ -113,10 +126,15 @@ const multiSelection = computed(() => selectionMode.value === 'multi');
 const selectionEnabled = computed(() => selectionMode.value !== 'none');
 /** 工具栏按钮：位置为 toolbar 的按钮（新增始终位于工具栏；自定义 API 数据源无表单主体，不显示标准表单动作） */
 const toolbarButtons = computed(() =>
-  runtimeButtons.value.filter(
-    (button) =>
-      (button.position === 'toolbar' || button.action === 'add') && !(isApi.value && button.type === 'standard'),
-  ),
+  runtimeButtons.value.filter((button) => {
+    if (button.position !== 'toolbar' && button.action !== 'add') {
+      return false;
+    }
+    if (isApi.value && button.type === 'standard') {
+      return API_STANDARD_TOOLBAR_ACTIONS.has(button.action ?? '');
+    }
+    return true;
+  }),
 );
 /** 行操作按钮：位置为 row 的按钮 */
 const rowButtons = computed(() =>
@@ -124,6 +142,20 @@ const rowButtons = computed(() =>
     (button) => button.position === 'row' && button.action !== 'add' && !(isApi.value && button.type === 'standard'),
   ),
 );
+/** 组合/API 视图存在导入按钮时禁用并展示提示 */
+const showImportDisabledHint = computed(
+  () =>
+    !isSingleSource.value &&
+    toolbarButtons.value.some((button) => button.type === 'standard' && button.action === 'import'),
+);
+
+function toolbarButtonDisabled(button: ViewRuntimeButtonItem): boolean {
+  return button.type === 'standard' && button.action === 'import' && !isSingleSource.value;
+}
+
+function toolbarButtonTitle(button: ViewRuntimeButtonItem): string | undefined {
+  return toolbarButtonDisabled(button) ? IMPORT_DISABLED_HINT : undefined;
+}
 
 const USER_TREE_PROPS = { value: 'value', label: 'name', children: 'children', disabled: 'disabled' };
 const DEPT_TREE_PROPS = { label: 'name', children: 'children' };
@@ -598,7 +630,117 @@ function rowButtonType(button: ViewRuntimeButtonItem): 'primary' | 'danger' {
   return button.action === 'delete' || button.action === 'batchDelete' ? 'danger' : 'primary';
 }
 
-/** 执行运行时按钮：标准按钮内置语义（新增/编辑/查看/删除/批量删除），自定义按钮执行脚本 */
+/** 打开导入弹窗：仅单表单视图可用 */
+function openImportDialog(): void {
+  if (!isSingleSource.value) {
+    ElMessage.warning(IMPORT_DISABLED_HINT);
+    return;
+  }
+  importFile.value = null;
+  importError.value = '';
+  importResult.value = null;
+  importDialogVisible.value = true;
+}
+
+function handleImportDialogOpened(): void {
+  if (importFileInput.value) {
+    importFileInput.value.value = '';
+  }
+}
+
+function handleImportFileChange(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  importFile.value = input.files && input.files.length > 0 ? input.files[0] : null;
+  importError.value = '';
+  importResult.value = null;
+}
+
+/** 提交导入：全量校验通过才整批写入；存在错误行时保留弹窗展示行号与原因且不刷新数据 */
+async function handleImportSubmit(): Promise<void> {
+  if (!view.value || importing.value) {
+    return;
+  }
+  importError.value = '';
+  importResult.value = null;
+  const file = importFile.value;
+  if (!file) {
+    importError.value = '请选择要导入的 .xlsx 文件';
+    return;
+  }
+  if (!file.name.toLowerCase().endsWith('.xlsx')) {
+    importError.value = '仅支持导入 .xlsx 文件';
+    return;
+  }
+  importing.value = true;
+  try {
+    const result = await importView(view.value.id, file, { menuId: props.menu.id });
+    importResult.value = result;
+    if (result.errors.length > 0) {
+      ElMessage.warning(`导入校验未通过：${result.errors.length} 行存在错误，未写入任何数据`);
+      return;
+    }
+    ElMessage.success(`已导入 ${result.imported} 条记录`);
+    importDialogVisible.value = false;
+    page.value = 1;
+    await loadData();
+  } catch (error) {
+    importError.value = error instanceof ApiError ? error.message : '导入失败，请稍后重试';
+  } finally {
+    importing.value = false;
+  }
+}
+
+/** 导出当前筛选条件下的全部匹配行（服务端生成 xlsx） */
+async function handleExport(): Promise<void> {
+  if (!view.value || exportLoading.value) {
+    return;
+  }
+  exportLoading.value = true;
+  dataError.value = '';
+  try {
+    const blob = await exportView(view.value.id, {
+      filters: appliedFilters.value,
+      menuId: props.menu.id,
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${view.value.name}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    ElMessage.success('导出成功');
+  } catch (error) {
+    const message = error instanceof ApiError ? error.message : '导出失败，请稍后重试';
+    dataError.value = message;
+    ElMessage.error(message);
+  } finally {
+    exportLoading.value = false;
+  }
+}
+
+/** 下载导入模板：站内文件通过 download 属性直接下载；外部 URL 新窗口打开/触发下载 */
+function handleImportTemplate(button: ViewRuntimeButtonItem): void {
+  const url = (button.templateUrl ?? '').trim();
+  if (!url) {
+    ElMessage.warning('该按钮未配置模板地址');
+    return;
+  }
+  const link = document.createElement('a');
+  link.href = url;
+  link.rel = 'noopener';
+  if (/^https?:\/\//i.test(url)) {
+    link.target = '_blank';
+  } else {
+    link.download = `${button.label || '导入模板'}.xlsx`;
+  }
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+/** 执行运行时按钮：标准按钮内置语义（新增/编辑/查看/删除/批量删除/导入/导出/导入模板），自定义按钮执行脚本 */
 function handleRuntimeButtonClick(button: ViewRuntimeButtonItem, row?: FormRecordItem): void {
   if (!auth.hasButton(button.code)) {
     return;
@@ -635,6 +777,15 @@ function handleRuntimeButtonClick(button: ViewRuntimeButtonItem, row?: FormRecor
       return;
     case 'batchDelete':
       void batchDeleteSelected();
+      return;
+    case 'import':
+      openImportDialog();
+      return;
+    case 'export':
+      void handleExport();
+      return;
+    case 'importTemplate':
+      handleImportTemplate(button);
       return;
     default:
       ElMessage.info(`按钮「${button.label}」暂未支持该动作`);
@@ -690,6 +841,9 @@ onUnmounted(() => {
           size="small"
           class="view-toolbar-button"
           :class="{ 'view-custom-button': button.type === 'custom' }"
+          :disabled="toolbarButtonDisabled(button)"
+          :loading="button.action === 'export' && exportLoading"
+          :title="toolbarButtonTitle(button)"
           :data-testid="toolbarButtonTestId(button)"
           :data-button-id="button.buttonId"
           @click="handleRuntimeButtonClick(button)"
@@ -697,6 +851,9 @@ onUnmounted(() => {
           <MenuIcon v-if="button.icon" :icon="button.icon" icon-type="element" class="view-custom-button-icon" />
           <span>{{ button.label }}</span>
         </el-button>
+        <span v-if="showImportDisabledHint" class="import-disabled-hint" data-testid="view-import-disabled-hint">
+          {{ IMPORT_DISABLED_HINT }}
+        </span>
       </header>
 
       <el-form
@@ -998,6 +1155,65 @@ onUnmounted(() => {
         </div>
       </div>
     </template>
+
+    <el-dialog
+      v-model="importDialogVisible"
+      title="导入数据"
+      width="520px"
+      append-to-body
+      :close-on-click-modal="false"
+      @opened="handleImportDialogOpened"
+    >
+      <div class="import-dialog" data-testid="view-import-dialog">
+        <p class="import-hint">
+          上传 .xlsx 文件，按表头列名匹配表单字段；全部校验通过后整批新增记录，存在错误行则整体不写入并列出错误原因。
+        </p>
+        <input
+          ref="importFileInput"
+          type="file"
+          accept=".xlsx"
+          class="import-file-input"
+          data-testid="view-import-file"
+          @change="handleImportFileChange"
+        />
+        <el-alert
+          v-if="importError"
+          :title="importError"
+          type="error"
+          show-icon
+          :closable="false"
+          class="import-alert"
+          data-testid="view-import-error"
+        />
+        <div
+          v-if="importResult && importResult.errors.length > 0"
+          class="import-errors"
+          data-testid="view-import-errors"
+        >
+          <p class="import-errors-title">
+            共 {{ importResult.errors.length }} 行存在错误，本次未写入任何数据（文件共
+            {{ importResult.total }} 行数据）：
+          </p>
+          <ul class="import-errors-list">
+            <li v-for="item in importResult.errors" :key="item.row" data-testid="view-import-error-row">
+              第 {{ item.row }} 行：{{ item.message }}
+            </li>
+          </ul>
+        </div>
+      </div>
+      <template #footer>
+        <el-button size="small" @click="importDialogVisible = false">取消</el-button>
+        <el-button
+          size="small"
+          type="primary"
+          :loading="importing"
+          data-testid="view-import-submit"
+          @click="handleImportSubmit"
+        >
+          开始导入
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -1102,5 +1318,57 @@ onUnmounted(() => {
   justify-content: flex-end;
   margin-left: auto;
   padding-top: 2px;
+}
+
+.import-disabled-hint {
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}
+
+.import-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  user-select: text;
+}
+
+.import-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}
+
+.import-file-input {
+  font-size: 13px;
+}
+
+.import-alert {
+  margin: 0;
+}
+
+.import-errors {
+  border: 1px solid var(--lc-danger);
+  border-radius: var(--lc-radius-lg);
+  padding: 8px 10px;
+  background: var(--lc-surface);
+}
+
+.import-errors-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--lc-danger);
+}
+
+.import-errors-list {
+  margin: 0;
+  padding-left: 18px;
+  max-height: 200px;
+  overflow: auto;
+  font-size: 12px;
+  color: var(--lc-text);
+}
+
+.import-errors-list li {
+  margin: 2px 0;
 }
 </style>

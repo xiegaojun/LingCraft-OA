@@ -24,9 +24,14 @@ export function standardButtonAction(button: Pick<SysButton, 'type' | 'code'>): 
   return match ? match[1] : null;
 }
 
-/** 标准按钮在某菜单上下文中的有效权限码 `menu:<menuId>:<动作键>`（全系统统一拼装入口） */
+/** 标准按钮动作键映射到权限动作键：批量删除与删除共用权限码 `menu:<menuId>:delete`（角色树不单列） */
+export function permissionActionOf(action: string): string {
+  return action === 'batchDelete' ? 'delete' : action;
+}
+
+/** 标准按钮在某菜单上下文中的有效权限码 `menu:<menuId>:<动作键>`（全系统统一拼装入口；批量删除映射为 delete） */
 export function menuButtonCode(menuId: number, action: string): string {
-  return `menu:${menuId}:${action}`;
+  return `menu:${menuId}:${permissionActionOf(action)}`;
 }
 
 /**
@@ -101,7 +106,7 @@ export function computeEffectiveButtonCodes(
     const configMenus = resolveConfigMenus(config, menus);
     for (const menu of configMenus) {
       const menuId = Number(menu.id);
-      entries.push({ buttonId: Number(button.id), menuId, code: `menu:${menuId}:${action}` });
+      entries.push({ buttonId: Number(button.id), menuId, code: menuButtonCode(menuId, action) });
     }
   }
   for (const buttonId of legacyButtonIds) {

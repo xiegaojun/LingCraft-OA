@@ -9,16 +9,20 @@ import {
   Inject,
   type Context,
 } from 'egg';
-import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { readFile } from 'node:fs/promises';
+import { ApiError, success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { parseFormIdFilter, parseListQuery, type ListPage } from '../../../lib/list_query.ts';
+import { requireEntryMenuIdHeader } from '../../../lib/request_meta.ts';
 import { isSuperAdmin } from '../../auth/model/SysUser.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import {
   ViewService,
   type ViewDataPage,
   type ViewFormOption,
+  type ViewImportResult,
   type ViewItem,
   type ViewRuntimeButton,
+  type ViewStandardButtonOption,
 } from '../service/ViewService.ts';
 
 /**
@@ -61,6 +65,13 @@ export class ViewController {
     return success({ forms: await this.viewService.listFormOptions() });
   }
 
+  /** 视图设计器固定标准按钮选项（v3 固定 8 个，默认标记前 4 个） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/button-options' })
+  async buttonOptions(@HTTPContext() ctx: Context): Promise<ApiEnvelope<{ buttons: ViewStandardButtonOption[] }>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'view-design');
+    return success({ buttons: await this.viewService.listStandardViewButtons() });
+  }
+
   /** 视图定义详情（视图设计或拥有指向该视图的视图菜单权限） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id' })
   async detail(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<ViewItem>> {
@@ -83,6 +94,59 @@ export class ViewController {
   ): Promise<ApiEnvelope<ViewDataPage>> {
     await this.permissionService.assertCanViewView(ctx.currentUser!, id);
     return success(await this.viewService.queryViewData(id, { page, pageSize, filters }));
+  }
+
+  /**
+   * 视图导出 xlsx（附件响应）：`?filters=<JSON 数组>` 按当前筛选导出全部匹配行，
+   * 列为视图可见列、表头为列标题（按列格式化配置输出文本）。
+   * 普通用户必须携带 X-Menu-Id 入口菜单（视图类且指向该视图）并拥有 menu:<menuId>:export 按钮权限；admin 绕过。
+   */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id/export' })
+  async exportData(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPQuery({ name: 'filters' }) filters: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<void> {
+    const header = requireEntryMenuIdHeader(ctx.get('X-Menu-Id'), isSuperAdmin(ctx.currentUser!), '导出数据', '导出');
+    if (header !== null) {
+      await this.permissionService.assertViewActionPermission(ctx.currentUser!, header, id, 'export');
+    }
+    const result = await this.viewService.exportViewXlsx(id, { filters });
+    ctx.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    ctx.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(result.filename)}`);
+    ctx.set('X-Content-Type-Options', 'nosniff');
+    ctx.body = result.buffer;
+  }
+
+  /**
+   * 视图导入 xlsx（multipart 字段 file）：仅数据源为单表单的视图可用；
+   * 按表头匹配字段并全量校验，存在错误行则整体不写入并返回 `{ total, imported: 0, errors: [{ row, message }] }`；
+   * 全部通过才整批新增记录。普通用户必须携带 X-Menu-Id 视图入口菜单并拥有 menu:<menuId>:import 按钮权限。
+   */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/:id/import' })
+  async importData(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<ViewImportResult>> {
+    const header = requireEntryMenuIdHeader(ctx.get('X-Menu-Id'), isSuperAdmin(ctx.currentUser!), '导入数据', '导入');
+    try {
+      if (header !== null) {
+        await this.permissionService.assertViewActionPermission(ctx.currentUser!, header, id, 'import');
+      }
+      const file = (ctx.request.files ?? [])[0];
+      if (!file) {
+        throw new ApiError(400, '请上传要导入的 .xlsx 文件');
+      }
+      const buffer = await readFile(file.filepath);
+      const result = await this.viewService.importViewRecords(
+        id,
+        { filename: file.filename ?? '', buffer },
+        Number(ctx.currentUser!.id),
+      );
+      return success(result);
+    } finally {
+      await ctx.cleanupRequestFiles();
+    }
   }
 
   /**

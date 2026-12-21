@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { fetchButtonCatalog } from '@/api/buttons';
 import { ApiError } from '@/api/http';
-import { createView, fetchViewOptions, updateView } from '@/api/views';
+import { createView, fetchViewButtonOptions, fetchViewOptions, updateView } from '@/api/views';
 import type {
   ButtonItem,
   FormField,
@@ -20,6 +20,7 @@ import type {
   ViewSearchItem,
   ViewSelectionMode,
   ViewSourceType,
+  ViewStandardButtonOption,
 } from '@/types/api';
 import { FIELD_TYPE_LABELS } from '../form/form-schema';
 import {
@@ -77,6 +78,7 @@ const errorMessage = ref('');
 
 const formOptions = ref<ViewFormOption[]>([]);
 const buttonCatalog = ref<ButtonItem[]>([]);
+const buttonOptions = ref<ViewStandardButtonOption[]>([]);
 const viewName = ref('');
 const sourceType = ref<ViewSourceType>('single');
 const formId = ref<number | null>(null);
@@ -87,7 +89,7 @@ const joins = ref<JoinDraft[]>([]);
 const columns = ref<ViewColumn[]>([]);
 const searchItems = ref<ViewSearchItem[]>([]);
 const buttons = ref<ViewButtonConfig[]>([]);
-const buttonToAdd = ref<number | null>(null);
+const buttonToAdd = ref<string | null>(null);
 const pendingColumnField = ref('');
 const apiColumnField = ref('');
 
@@ -170,57 +172,97 @@ function handleJoinFormChange(join: JoinDraft): void {
   join.rightField = '';
 }
 
-const availableButtons = computed<ButtonItem[]>(() => {
-  const used = new Set(buttons.value.map((config) => config.buttonId));
-  return buttonCatalog.value.filter((button) => !used.has(button.id));
+const availableButtons = computed<ViewStandardButtonOption[]>(() => {
+  const usedActions = new Set(
+    buttons.value.map((config) => config.action).filter((action): action is string => !!action),
+  );
+  const usedIds = new Set(buttons.value.map((config) => config.buttonId));
+  return buttonOptions.value.filter((option) => !usedActions.has(option.action) && !usedIds.has(option.buttonId));
 });
+
+function standardOptionOf(config: ViewButtonConfig): ViewStandardButtonOption | undefined {
+  return config.action ? buttonOptions.value.find((option) => option.action === config.action) : undefined;
+}
 
 function buttonDefinitionOf(buttonId: number): ButtonItem | undefined {
   return buttonCatalog.value.find((button) => button.id === buttonId);
 }
 
 function buttonConfigLabelOf(config: ViewButtonConfig): string {
-  return config.label || buttonDefinitionOf(config.buttonId)?.name || `按钮 #${config.buttonId}`;
+  return (
+    config.label ||
+    standardOptionOf(config)?.name ||
+    buttonDefinitionOf(config.buttonId)?.name ||
+    `按钮 #${config.buttonId}`
+  );
 }
 
-function initButtons(catalog: ButtonItem[]): void {
+function buttonConfigNameOf(config: ViewButtonConfig): string {
+  return standardOptionOf(config)?.name || buttonDefinitionOf(config.buttonId)?.name || '默认名称';
+}
+
+function buttonConfigIconOf(config: ViewButtonConfig): string {
+  return standardOptionOf(config)?.icon || buttonDefinitionOf(config.buttonId)?.icon || '默认图标';
+}
+
+function buttonConfigCodeOf(config: ViewButtonConfig): string {
+  if (config.action) {
+    return `action:${config.action}`;
+  }
+  return buttonDefinitionOf(config.buttonId)?.code ?? `#${config.buttonId}`;
+}
+
+function isLegacyCustomButton(config: ViewButtonConfig): boolean {
+  return config.action === null && buttonDefinitionOf(config.buttonId)?.type === 'custom';
+}
+
+function initButtons(options: ViewStandardButtonOption[]): void {
   if (props.view) {
-    buttons.value = [...props.view.buttons].sort((a, b) => a.sort - b.sort).map((config) => ({ ...config }));
+    buttons.value = [...props.view.buttons]
+      .sort((a, b) => a.sort - b.sort)
+      .map((config) => ({
+        ...config,
+        action: config.action ?? null,
+        templateUrl: config.templateUrl ?? '',
+      }));
     return;
   }
   const defaults: ViewButtonConfig[] = [];
   let sort = 10;
-  for (const code of ['action:add', 'action:edit', 'action:delete', 'action:view']) {
-    const def = catalog.find((button) => button.code === code);
-    if (!def) {
-      continue;
-    }
+  for (const option of options.filter((item) => item.default)) {
     defaults.push({
-      buttonId: def.id,
+      action: option.action,
+      buttonId: option.buttonId,
       label: '',
       icon: '',
-      position: def.position === 'row' ? 'row' : 'toolbar',
+      position: option.position,
       visible: true,
       sort,
+      templateUrl: '',
     });
     sort += 10;
   }
   buttons.value = defaults;
 }
 
-function addButtonConfig(buttonId: number | null): void {
+function addButtonConfig(action: string | null): void {
   buttonToAdd.value = null;
-  if (buttonId === null || buttons.value.some((config) => config.buttonId === buttonId)) {
+  if (!action || buttons.value.some((config) => config.action === action)) {
     return;
   }
-  const def = buttonDefinitionOf(buttonId);
+  const option = buttonOptions.value.find((item) => item.action === action);
+  if (!option || buttons.value.some((config) => config.buttonId === option.buttonId)) {
+    return;
+  }
   buttons.value.push({
-    buttonId,
+    action: option.action,
+    buttonId: option.buttonId,
     label: '',
     icon: '',
-    position: def?.position === 'row' ? 'row' : 'toolbar',
+    position: option.position,
     visible: true,
     sort: (buttons.value.length + 1) * 10,
+    templateUrl: '',
   });
 }
 
@@ -241,12 +283,14 @@ function moveButtonConfig(index: number, delta: number): void {
 
 function buildButtonsPayload(): ViewButtonConfig[] {
   return buttons.value.map((config, index) => ({
+    action: config.action,
     buttonId: config.buttonId,
     label: config.label.trim(),
     icon: config.icon.trim(),
     position: config.position,
     visible: config.visible,
     sort: (index + 1) * 10,
+    templateUrl: config.action === 'importTemplate' ? config.templateUrl.trim() : '',
   }));
 }
 
@@ -289,9 +333,14 @@ async function load(): Promise<void> {
   loading.value = true;
   loadError.value = '';
   try {
-    const [options, catalog] = await Promise.all([fetchViewOptions(), fetchButtonCatalog()]);
+    const [options, catalog, standardButtons] = await Promise.all([
+      fetchViewOptions(),
+      fetchButtonCatalog(),
+      fetchViewButtonOptions(),
+    ]);
     formOptions.value = options;
     buttonCatalog.value = catalog;
+    buttonOptions.value = standardButtons;
     if (props.view) {
       viewName.value = props.view.name;
       sourceType.value = props.view.sourceType ?? 'single';
@@ -319,7 +368,7 @@ async function load(): Promise<void> {
       columns.value = [];
       searchItems.value = [];
     }
-    initButtons(catalog);
+    initButtons(standardButtons);
   } catch (error) {
     loadError.value = error instanceof ApiError ? error.message : '视图配置加载失败，请稍后重试';
   } finally {
@@ -1212,9 +1261,10 @@ async function handleSave(): Promise<void> {
       <section class="designer-section" data-testid="designer-button-config">
         <h4 class="section-title">按钮配置</h4>
         <p class="section-hint">
-          从按钮目录选择按钮（工具栏 /
-          行操作），可本地修改显示名称、图标、显隐与排序；未配置时默认带入新增、编辑、删除、查看。
-          运行时按当前用户按钮权限显示：标准按钮执行内置动作（新增/编辑/删除/查看/批量删除），自定义按钮执行按钮脚本。
+          视图标准按钮固定为 新增、编辑、删除、查看、导入、导入模板、导出、批量删除 8 个（工具栏 /
+          行操作）；新建默认带入前 4 个，可本地修改显示名称、图标、位置、显隐与排序。批量删除与删除共用删除权限
+          <code>menu:&lt;menuId&gt;:delete</code>；导入仅数据源为单表单的视图可用；「导入模板」按钮可配置模板地址（站内
+          <code>/files/&lt;uuid&gt;</code> 或外部 http(s) URL）。
         </p>
         <p v-if="buttons.length === 0" class="section-hint" data-testid="view-button-empty-hint">未配置按钮</p>
         <el-table v-else :data="buttons" size="small" border class="button-table" data-testid="designer-button-table">
@@ -1247,14 +1297,9 @@ async function handleSave(): Promise<void> {
               <div class="field-cell">
                 <span>{{ buttonConfigLabelOf(row) }}</span>
                 <el-tag size="small" type="info" class="field-type-tag">
-                  {{ buttonDefinitionOf(row.buttonId)?.code ?? row.buttonId }}
+                  {{ buttonConfigCodeOf(row) }}
                 </el-tag>
-                <el-tag
-                  v-if="buttonDefinitionOf(row.buttonId)?.type === 'custom'"
-                  size="small"
-                  type="warning"
-                  class="field-type-tag"
-                >
+                <el-tag v-if="isLegacyCustomButton(row)" size="small" type="warning" class="field-type-tag">
                   自定义
                 </el-tag>
               </div>
@@ -1265,7 +1310,7 @@ async function handleSave(): Promise<void> {
               <el-input
                 v-model="row.label"
                 size="small"
-                :placeholder="buttonDefinitionOf(row.buttonId)?.name ?? '默认名称'"
+                :placeholder="buttonConfigNameOf(row)"
                 maxlength="64"
                 data-testid="view-button-label"
               />
@@ -1276,7 +1321,7 @@ async function handleSave(): Promise<void> {
               <el-input
                 v-model="row.icon"
                 size="small"
-                :placeholder="buttonDefinitionOf(row.buttonId)?.icon ?? '默认图标'"
+                :placeholder="buttonConfigIconOf(row)"
                 maxlength="64"
                 data-testid="view-button-icon"
               />
@@ -1292,6 +1337,19 @@ async function handleSave(): Promise<void> {
                   :value="position"
                 />
               </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="模板地址" min-width="220">
+            <template #default="{ row }">
+              <el-input
+                v-if="row.action === 'importTemplate'"
+                v-model="row.templateUrl"
+                size="small"
+                placeholder="/files/<uuid> 或 https://..."
+                maxlength="512"
+                data-testid="view-button-template-url"
+              />
+              <span v-else class="template-url-empty">—</span>
             </template>
           </el-table-column>
           <el-table-column label="显示" width="70" align="center">
@@ -1317,16 +1375,16 @@ async function handleSave(): Promise<void> {
           <el-select
             v-model="buttonToAdd"
             size="small"
-            placeholder="从按钮目录选择要添加的按钮"
+            placeholder="选择要添加的标准按钮"
             filterable
             class="add-field-select"
             data-testid="view-button-add-select"
           >
             <el-option
               v-for="item in availableButtons"
-              :key="item.id"
-              :label="`${item.name}（${item.code}）`"
-              :value="item.id"
+              :key="item.action"
+              :label="`${item.name}（action:${item.action}）`"
+              :value="item.action"
             />
           </el-select>
           <el-button
@@ -1506,5 +1564,9 @@ async function handleSave(): Promise<void> {
 
 .button-table {
   margin-top: 6px;
+}
+
+.template-url-empty {
+  color: var(--lc-text-muted);
 }
 </style>
