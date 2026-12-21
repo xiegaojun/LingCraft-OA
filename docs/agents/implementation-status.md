@@ -4,6 +4,31 @@ LingCraft-OA v1 的 `/implement-spec` 收尾交接（更新于 2026-12-18）。
 Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已全部实现、合并进集成分支并关闭**。
 集成分支：`feat/lingcraft-oa-v1`（已推送 origin）。`main` 仍是 Initial commit，收尾时再合（`/pr` 或合入 `main`）。
 
+## v3 实施（/implement-spec #44，进行中，暂停点 2026-12-21）
+
+- Spec：Issue #44（按钮与权限重构、表单/流程/视图/看板设计升级、桌面分组与回收站）；子票 **#45–#66（22 张）**，均为 #44 原生 sub-issue、`ready-for-agent`、原生 blocked-by。
+- 文档/ADR（已推送 `83c7dda`）：`GLOSSARY.md`（v3 术语）、ADR-0006（浅色「暖石纸白」+ primary 主色修复口径）、ADR-0011（按钮与权限模型 v3）、ADR-0012（表单设计器重做）、ADR-0013（流程 DSL v3），并修订 0003/0004/0007/0009/0010 备注。
+- 已完成并关闭（7/22）：
+
+| 票 | 内容 | 合并提交 |
+|---|---|---|
+| #47 | 固定按钮权限底座（标准按钮常量、内置应用固定按钮目录/同步/迁移/后端按钮码校验；旧按钮管理暂保留） | 06c2487 |
+| #48 | 管理端权限显隐与清理（移除按钮管理应用/菜单按钮配置、内置应用按钮显隐、角色编辑子标签、菜单图标「口」缺字换行修复） | 2d8a5d0 |
+| #56 | 表单组件审计清单（`docs/agents/component-audit.md`：110 项，46 原生 / 64 自定义；`form-create-parity.md` 标注退役） | ddb3874 |
+| #57 | 表单 rule 契约、服务端适配与旧表单自动转换（`form_def.rule` 存 `{rule, option}`；扩展键 `props.lcHidden/lcComputed/lcProps`、`$FNX:` 事件、`control`） | 482cd29 |
+| #58 | 表单设计器原生重做（`@form-create/designer` 完整原生界面、原生表单配置嵌入 LingCraft 项、组件栏原生+LingCraft 组件；续跑完成） | 0d960bd |
+| #59 | 表单运行时切换 `@form-create/element-ui` 与能力适配（脚本 `$inject{api,ctx,self,args}`、control、子表单/表格表单、审批/草稿/权限外壳保留） | 75c21eb |
+| #60 | 视图标准按钮与导入/导出/导入模板（服务端 xlsx 用 exceljs；批量删除共用删除权限；单表单导入全量校验整批新增；模板地址配置） | 9aa21d5 |
+
+- 验证状态（2026-12-21 #60 收尾在主会话补跑通过）：`pnpm install --frozen-lockfile`、typecheck、lint、build、format:check 通过；Seam A views 8 文件 58 项通过；Seam B 定向 view-io 4 + view 3 共 7 项通过。其余票在各自合并时由合并子代理复跑相关 Seam A/B（详见各 issue 评论）。
+- 下一步无阻塞前沿（#60 关闭后）：#45 桌面壳 v3 与主题修复、#49 RoleTable/UserTable 表格弹窗、#50 个人中心身份证、#51 分页默认 10、#53 文件管理双页签与全局搜索、#55 回收站、#61 视图自定义按钮与事件配置、#63 流程 DSL v3 服务端、#65 看板自定义图表变量。之后解锁： #46←#45、#52←#51、#54←#53、#64←#63、#62←#61（#56/#59 已完成）；#66 文档收尾最后做。
+- 已知过渡破口 / 遗留（待后续票收口）：
+  - 旧夹具依赖已删除的 `POST /api/buttons` 或菜单 `buttonConfigs`：E2E `view-script`、`view-enhancements` 中 2 例、`flow-buttons`（交 #61/#62 等迁移）。
+  - 旧按钮目录（`sys_button`）与 v2 自定义按钮配置只读兼容保留；待 #61/#62 迁移内联自定义按钮后由 #66 清理。
+  - 模板三列/四列/4×3 按审计退役；旧设计器配置/事件/JSON 弹窗由后续票按原生能力收口。
+  - 重启后默认 `node` 可能是 v16.20.1：所有命令与子代理需先 `export PATH="/d/nvm/v22.19.0:$PATH"`（Node 22）。
+- 续做与换机：worktree 根 `F:/LingCraft-OA-wt`（当前无残留 worktree），续做游标 `F:/LingCraft-OA-wt/PROGRESS.md`（仓库外，换机需拷）；串行编排（worktree → 实施子代理 → 合并子代理 → gh issue comment + close）。换机：clone → `git checkout feat/lingcraft-oa-v1` → `pnpm install` → 建开发库 `LingCraft-OA`（utf8mb4，空库自动建表+种子 admin/123456）→ `pnpm dev`（127.0.0.1:5173）；MySQL 8+/9.x root/123456 或 `MYSQL_*`；E2E 用系统 Chrome；gh CLI 可选；拷贝 `.qoder-cn/skills` 与 `PROGRESS.md`。
+
 ## v2 实施（/implement-spec #19，已完成）
 
 - Spec：Issue #19；子票 #20–#39（20 张）已全部实现并合并入集成分支（#39 为文档收尾票，随本票合并；票关闭由编排者处理）。#34 拆分的 #40/#41/#42 均已合并并关闭，#34 伞票已关闭（2026-12-19）。
