@@ -414,7 +414,10 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
     expect(todoAll).toMatchObject({ total: 12, page: 1, pageSize: 20 });
     expect(todoAll.list).toHaveLength(12);
     // 关键字 + 分页叠加：total 为关键字过滤后的总数，再按页切片
-    const todoFiltered = await pageOf(`/todo?keyword=${encodeURIComponent('特殊单')}&page=1&pageSize=10`, approver.token);
+    const todoFiltered = await pageOf(
+      `/todo?keyword=${encodeURIComponent('特殊单')}&page=1&pageSize=10`,
+      approver.token,
+    );
     expect(todoFiltered).toMatchObject({ total: 2, page: 1, pageSize: 10 });
     expect(todoFiltered.list.map((item) => item.recordTitle).sort()).toEqual(['特殊单-01', '特殊单-02']);
     const todoFilteredSecond = await pageOf(

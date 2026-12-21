@@ -565,7 +565,10 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     await expect(draftsTable).toContainText('采购草稿');
   });
 
-  test('顶部搜索/重置按钮：搜索按当前关键词查询当前页签，重置清空关键词并重新加载当前页签', async ({ page, request }) => {
+  test('顶部搜索/重置按钮：搜索按当前关键词查询当前页签，重置清空关键词并重新加载当前页签', async ({
+    page,
+    request,
+  }) => {
     test.setTimeout(120_000);
     const { token } = await adminSession(request);
     const flowCenterMenuId = await menuIdByCode(request, token, 'flow-center');

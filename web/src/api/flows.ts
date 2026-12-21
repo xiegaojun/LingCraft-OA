@@ -151,7 +151,7 @@ export async function submitApproval(
 }
 
 /** 工作台页签查询参数：统一分页（page 默认 1、pageSize 默认 10 可选 10/20/50/100）+ keyword（标题 / 流程名称 / 节点名称过滤） */
-export interface WorkbenchQuery extends ListQuery {}
+export type WorkbenchQuery = ListQuery;
 
 /** 工作台「我的待办」（统一分页形状） */
 export function fetchTodoTasks(query: WorkbenchQuery = {}): Promise<ListPage<FlowTodoItem>> {
