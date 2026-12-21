@@ -232,7 +232,14 @@ const {
     });
   }
   if (currentDirId.value === null) {
-    return Promise.resolve({ list: [], total: 0, page: query.page, pageSize: query.pageSize });
+    // 虚拟根「根目录」：展示根目录文件（原文件夹被删除后经回收站恢复的文件，folderId 为空）
+    return fetchFiles({
+      page: query.page,
+      pageSize: query.pageSize,
+      keyword: query.keyword,
+      folderId: 'root',
+      sort: sortMode.value,
+    });
   }
   return fetchFiles({
     page: query.page,

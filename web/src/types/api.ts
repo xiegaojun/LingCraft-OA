@@ -1738,7 +1738,7 @@ export interface UserSettingsPayload {
 /** 文件来源：system（头像/菜单图标等系统上传）/ business（业务表单上传）/ file（文件管理内上传） */
 export type FileSource = 'system' | 'business' | 'file';
 
-/** 文件（文件管理列表项 / 上传结果；url 为免登录直链 /files/<uuid>，前端拼接 origin 复制完整地址） */
+/** 文件（文件管理列表项 / 上传结果；url 为免登录直链 /files/<uuid>，前端拼接 origin 复制完整地址；folderId 为 null 表示根目录） */
 export interface FileItem {
   id: number;
   name: string;
@@ -1746,7 +1746,7 @@ export interface FileItem {
   url: string;
   size: number;
   mime: string;
-  folderId: number;
+  folderId: number | null;
   folderName: string;
   folderPath: string[];
   source: FileSource;
@@ -1771,4 +1771,38 @@ export interface FileFolderItem {
 /** 文件夹树节点 */
 export interface FileFolderNode extends FileFolderItem {
   children: FileFolderNode[];
+}
+
+/** 回收站数据页签条目：当前账号删除的一条表单业务记录（含草稿记录） */
+export interface RecycleRecordItem {
+  formId: number;
+  formName: string;
+  recordId: number;
+  /** 记录标识（按表单标题推导规则：首字段文本/选项/数字日期/流水号，缺省「记录 #<id>」） */
+  recordTitle: string;
+  deletedAt: string | null;
+}
+
+/** 回收站文件页签条目：当前账号删除的一个文件 */
+export interface RecycleFileItem {
+  id: number;
+  name: string;
+  size: number;
+  mime: string;
+  /** 原文件夹仍存在时为原文件夹 id；原文件夹已删除（恢复时回到根目录）时为 null */
+  folderId: number | null;
+  folderName: string;
+  /** 原文件夹路径（从根到所在文件夹）；原文件夹已删除时为空数组 */
+  folderPath: string[];
+  deletedAt: string | null;
+}
+
+/** 回收站全部恢复结果（恢复条数） */
+export interface RecycleRestoreResult {
+  restored: number;
+}
+
+/** 回收站全部彻底删除结果（彻底删除条数） */
+export interface RecyclePurgeResult {
+  purged: number;
 }

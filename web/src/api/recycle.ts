@@ -1,0 +1,96 @@
+import { request } from './http';
+import type {
+  ListPage,
+  RecycleFileItem,
+  RecyclePurgeResult,
+  RecycleRecordItem,
+  RecycleRestoreResult,
+} from '@/types/api';
+
+/** 回收站分页查询（默认每页 10 条） */
+export interface RecycleListQuery {
+  page: number;
+  pageSize: number;
+}
+
+/** 回收站：数据页签分页列表（仅当前账号删除的表单业务记录，含草稿） */
+export function fetchRecycleRecords(params: RecycleListQuery): Promise<ListPage<RecycleRecordItem>> {
+  return request<ListPage<RecycleRecordItem>>({
+    url: '/recycle/records',
+    method: 'GET',
+    params,
+  });
+}
+
+/** 回收站：恢复单条业务记录（取消软删并清空删除标记） */
+export function restoreRecycleRecord(formId: number, recordId: number): Promise<null> {
+  return request<null>({
+    url: `/recycle/records/${formId}/${recordId}/restore`,
+    method: 'POST',
+  });
+}
+
+/** 回收站：彻底删除单条业务记录（物理删除业务表行，不可恢复） */
+export function purgeRecycleRecord(formId: number, recordId: number): Promise<null> {
+  return request<null>({
+    url: `/recycle/records/${formId}/${recordId}`,
+    method: 'DELETE',
+  });
+}
+
+/** 回收站：全部恢复当前账号删除的业务记录 */
+export function restoreAllRecycleRecords(): Promise<RecycleRestoreResult> {
+  return request<RecycleRestoreResult>({
+    url: '/recycle/records/restore-all',
+    method: 'POST',
+  });
+}
+
+/** 回收站：全部彻底删除当前账号删除的业务记录（物理删除业务表行，不可恢复） */
+export function purgeAllRecycleRecords(): Promise<RecyclePurgeResult> {
+  return request<RecyclePurgeResult>({
+    url: '/recycle/records/purge-all',
+    method: 'POST',
+  });
+}
+
+/** 回收站：文件页签分页列表（仅当前账号删除的文件） */
+export function fetchRecycleFiles(params: RecycleListQuery): Promise<ListPage<RecycleFileItem>> {
+  return request<ListPage<RecycleFileItem>>({
+    url: '/recycle/files',
+    method: 'GET',
+    params,
+  });
+}
+
+/** 回收站：恢复单个文件（原文件夹已删除则回到根目录） */
+export function restoreRecycleFile(id: number): Promise<null> {
+  return request<null>({
+    url: `/recycle/files/${id}/restore`,
+    method: 'POST',
+  });
+}
+
+/** 回收站：彻底删除单个文件（删除元数据行与磁盘物理文件，不可恢复） */
+export function purgeRecycleFile(id: number): Promise<null> {
+  return request<null>({
+    url: `/recycle/files/${id}`,
+    method: 'DELETE',
+  });
+}
+
+/** 回收站：全部恢复当前账号删除的文件 */
+export function restoreAllRecycleFiles(): Promise<RecycleRestoreResult> {
+  return request<RecycleRestoreResult>({
+    url: '/recycle/files/restore-all',
+    method: 'POST',
+  });
+}
+
+/** 回收站：全部彻底删除当前账号删除的文件（删除元数据行与磁盘物理文件，不可恢复） */
+export function purgeAllRecycleFiles(): Promise<RecyclePurgeResult> {
+  return request<RecyclePurgeResult>({
+    url: '/recycle/files/purge-all',
+    method: 'POST',
+  });
+}

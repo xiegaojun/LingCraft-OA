@@ -17,6 +17,7 @@ import FlowManageView from '@/views/flow/FlowManageView.vue';
 import FlowCenterView from '@/views/flow/FlowCenterView.vue';
 import ProfileView from '@/views/profile/ProfileView.vue';
 import FileManageView from '@/views/file/FileManageView.vue';
+import RecycleBinView from '@/views/recycle/RecycleBinView.vue';
 import SettingsView from '@/views/settings/SettingsView.vue';
 
 /**
@@ -33,6 +34,7 @@ import SettingsView from '@/views/settings/SettingsView.vue';
  * - 工作台（flow-center）→ 我的待办 / 我的已办 / 我发起的 / 抄送我的 / 草稿（页签内搜索、草稿打开编辑）
  * - 文件管理（file-manage）→ 文件夹树、文件上传/浏览/下载/复制访问地址/重命名/移动/删除
  * - 设置（settings）→ 个人偏好（主题、桌面偏好、待办浮窗开关、快捷入口）
+ * - 回收站（recycle-bin）→ 数据（当前账号删除的表单业务记录）/ 文件（当前账号删除的文件）两页签，恢复与彻底删除
  * - 外链（external）→ 窗口内 iframe，失败回退新标签页
  * - 表单（form）→ 表单运行时页面（根标签：新增录入，路由或窗口参数带 recordId 时为编辑；表单子标签：params 带 recordId / permissionMenuId）
  * - 视图（view）→ 视图运行时列表页（顶部搜索、表格分页、行操作；窗口参数带 recordId 时加载后直接打开该记录的编辑/只读子标签）
@@ -62,6 +64,7 @@ defineProps<{
   <FlowCenterView v-else-if="menu.code === 'flow-center'" :menu="menu" :window-menu-id="windowMenuId" />
   <FileManageView v-else-if="menu.code === 'file-manage'" :menu="menu" />
   <SettingsView v-else-if="menu.code === 'settings'" :menu="menu" />
+  <RecycleBinView v-else-if="menu.code === 'recycle-bin'" :menu="menu" />
   <FormRuntimeView
     v-else-if="menu.contentType === 'form'"
     :menu="menu"
