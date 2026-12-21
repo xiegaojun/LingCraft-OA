@@ -457,6 +457,16 @@ export class FileService {
         throw new ApiError(404, '文件夹不存在');
       }
     }
+    return this.queryFilePage(query, folderId);
+  }
+
+  /** 跨文件夹全局搜索（统一分页形状）：按文件名模糊匹配全部未软删文件（含归档），返回所在文件夹路径 */
+  async searchFiles(query: ListQuery): Promise<ListPage<FileItem>> {
+    return this.queryFilePage(query, null);
+  }
+
+  /** 文件分页查询公共实现：folderId 为 null 时不限文件夹（全局） */
+  private async queryFilePage(query: ListQuery, folderId: number | null): Promise<ListPage<FileItem>> {
     const where: string[] = ['f.is_deleted = 0'];
     const params: unknown[] = [];
     if (folderId !== null) {
