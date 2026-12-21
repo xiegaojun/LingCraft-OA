@@ -3,18 +3,20 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
-import { SysButton } from '../../button/model/SysButton.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { FormService } from '../../form/service/FormService.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 import {
+  LEGACY_FLOW_MESSAGE,
   approverUserIdsOf,
+  isLegacyFlowDefinition,
   isPlainObject,
   normalizeFlowDefinition,
   readStoredDefinition,
   type FlowDefinition,
   type FlowNode,
+  type StoredFlowDefinition,
 } from '../lib/flow-schema.ts';
 import { FlowDef } from '../model/FlowDef.ts';
 
@@ -24,7 +26,11 @@ export interface FlowItem {
   /** 归属表单 id（formId 为流程的唯一归属）；null 表示已从表单解绑 */
   formId: number | null;
   formName: string | null;
-  definition: FlowDefinition;
+  definition: StoredFlowDefinition;
+  /** 是否为旧流程定义（非 v3 DSL，含抄送/条件节点/退回线或旧按钮配置），需按新模型重新设计 */
+  legacy: boolean;
+  /** 旧流程定义重设计提示（非旧定义为 null） */
+  legacyMessage: string | null;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -56,20 +62,11 @@ export interface FlowRoleOption {
   name: string;
 }
 
-/** 流程设计器候选项：流程按钮目录（category = flow 的按钮定义，供出线/退回线绑定按钮） */
-export interface FlowButtonOption {
-  id: number;
-  name: string;
-  code: string;
-  icon: string;
-}
-
-/** 流程设计器候选项（表单含字段、启用用户、角色、流程按钮目录） */
+/** 流程设计器候选项（表单含字段、启用用户与角色；审批按钮由连线定义，不再有独立流程按钮目录） */
 export interface FlowDesignerOptions {
   forms: FlowFormOption[];
   users: FlowUserOption[];
   roles: FlowRoleOption[];
-  buttons: FlowButtonOption[];
 }
 
 /** 表单绑定的可用流程（表单运行时「提交审批」选择用；含发起人自选节点供运行时选人） */
@@ -129,9 +126,6 @@ export class FlowDefService {
   @Inject()
   private readonly SysRole: typeof SysRole;
 
-  @Inject()
-  private readonly SysButton: typeof SysButton;
-
   /**
    * 流程设计列表（统一分页形状，排除已软删，按 id 升序）：
    * `keyword` 按流程名称模糊搜索（忽略大小写与首尾空白）；`formId` 按绑定表单（数据源）筛选
@@ -180,15 +174,7 @@ export class FlowDefService {
       id: Number(role.id),
       name: role.name,
     }));
-    const buttons = (await this.SysButton.find().order('sort', 'asc').order('id', 'asc'))
-      .filter((button) => button.category === 'flow')
-      .map((button) => ({
-        id: Number(button.id),
-        name: button.name,
-        code: button.code,
-        icon: button.icon ?? '',
-      }));
-    return { forms, users, roles, buttons };
+    return { forms, users, roles };
   }
 
   /** 表单绑定的可用流程（未删除且绑定该表单，按 id 升序）；表单不存在或已软删返回 404 */
@@ -272,7 +258,7 @@ export class FlowDefService {
   }
 
   /** 流程定义中「发起人自选」审批节点列表（按定义中的节点顺序） */
-  private initiatorSelectNodesOf(definition: FlowDefinition): Array<{ nodeId: string; nodeName: string }> {
+  private initiatorSelectNodesOf(definition: StoredFlowDefinition): Array<{ nodeId: string; nodeName: string }> {
     return (definition.nodes ?? [])
       .filter((node) => node.type === 'approval' && node.approver?.type === 'initiatorSelect')
       .map((node) => ({ nodeId: node.id, nodeName: node.name }));
@@ -336,8 +322,8 @@ export class FlowDefService {
     return flow;
   }
 
-  /** 读取流程定义 DSL（兼容 Leoric JSON 列已解析/字符串两种形态） */
-  definitionOf(flow: FlowDef): FlowDefinition {
+  /** 读取流程定义 DSL（兼容 Leoric JSON 列已解析/字符串两种形态；旧定义原样返回） */
+  definitionOf(flow: FlowDef): StoredFlowDefinition {
     return readStoredDefinition(flow.definition);
   }
 
@@ -348,17 +334,16 @@ export class FlowDefService {
     return input;
   }
 
-  /** 校验名称、绑定表单与流程定义（含审批人存在且启用、条件字段与运算符按绑定表单字段校验） */
+  /** 校验名称、绑定表单与 v3 流程定义（含审批人存在且启用、连线抄送成员/角色存在） */
   private async validateFlowPayload(
     payload: Record<string, unknown>,
   ): Promise<{ name: string; formId: number; definition: FlowDefinition }> {
     const name = parseFlowName(payload.name);
     const formId = parseFormIdValue(payload.formId);
     const form = await this.findActiveForm(formId);
-    const fields = this.formService.toFormItem(form).fields;
-    const definition = normalizeFlowDefinition(payload.definition, fields);
+    const definition = normalizeFlowDefinition(payload.definition);
     await this.assertApproversExist(definition.nodes);
-    await this.assertEdgeButtonsExist(definition);
+    await this.assertEdgeCcRecipientsExist(definition);
     return { name, formId: Number(form.id), definition };
   }
 
@@ -374,42 +359,34 @@ export class FlowDefService {
     return form;
   }
 
-  /** 出线/退回线绑定的按钮配置校验：引用的按钮目录（sys_button）按钮须存在 */
-  private async assertEdgeButtonsExist(definition: FlowDefinition): Promise<void> {
-    const edgesWithButton = definition.edges.filter((edge) => edge.button && edge.button.buttonId !== null);
-    if (edgesWithButton.length === 0) {
-      return;
-    }
-    for (const edge of edgesWithButton) {
-      const buttonId = edge.button!.buttonId!;
-      const button = await this.SysButton.findOne({ id: buttonId });
-      if (!button) {
-        throw new ApiError(400, `连线「${edge.id}」绑定的按钮不存在：${buttonId}`);
+  /** 连线抄送配置校验：指定成员须存在且启用；指定角色须存在 */
+  private async assertEdgeCcRecipientsExist(definition: FlowDefinition): Promise<void> {
+    for (const edge of definition.edges) {
+      const cc = edge.cc;
+      if (!cc) {
+        continue;
       }
-    }
-  }
-
-  /** 审批节点审批人 / 抄送节点抄送人配置校验：指定成员须存在且启用；指定角色须存在 */
-  private async assertApproversExist(nodes: FlowNode[]): Promise<void> {
-    for (const node of nodes) {
-      if (node.type === 'cc') {
-        if (node.recipients.type === 'role') {
-          for (const roleId of node.recipients.roleIds) {
-            const role = await this.SysRole.findOne({ id: roleId });
-            if (!role) {
-              throw new ApiError(400, `抄送节点「${node.name}」的角色不存在：${roleId}`);
-            }
-          }
-          continue;
-        }
-        for (const userId of node.recipients.userIds) {
-          const user = await SysUser.findOne({ id: userId });
-          if (!user || user.status !== 'enabled') {
-            throw new ApiError(400, `抄送节点「${node.name}」的抄送人不存在或已停用：${userId}`);
+      if (cc.type === 'role') {
+        for (const roleId of cc.roleIds) {
+          const role = await this.SysRole.findOne({ id: roleId });
+          if (!role) {
+            throw new ApiError(400, `连线「${edge.id}」的抄送角色不存在：${roleId}`);
           }
         }
         continue;
       }
+      for (const userId of cc.userIds) {
+        const user = await SysUser.findOne({ id: userId });
+        if (!user || user.status !== 'enabled') {
+          throw new ApiError(400, `连线「${edge.id}」的抄送人不存在或已停用：${userId}`);
+        }
+      }
+    }
+  }
+
+  /** 审批节点审批人配置校验：指定成员须存在且启用；指定角色须存在 */
+  private async assertApproversExist(nodes: FlowNode[]): Promise<void> {
+    for (const node of nodes) {
       if (node.type !== 'approval') continue;
       if (node.approver.type === 'role') {
         for (const roleId of node.approver.roleIds) {
@@ -436,12 +413,16 @@ export class FlowDefService {
 
   private toFlowItem(flow: FlowDef, formNames: Map<number, string>): FlowItem {
     const formId = flow.formId === null || flow.formId === undefined ? null : Number(flow.formId);
+    const definition = this.definitionOf(flow);
+    const legacy = isLegacyFlowDefinition(definition);
     return {
       id: Number(flow.id),
       name: flow.name,
       formId,
       formName: formId === null ? null : (formNames.get(formId) ?? null),
-      definition: this.definitionOf(flow),
+      definition,
+      legacy,
+      legacyMessage: legacy ? LEGACY_FLOW_MESSAGE : null,
       createdAt: formatDateTime(flow.createdAt),
       updatedAt: formatDateTime(flow.updatedAt),
     };

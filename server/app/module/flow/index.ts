@@ -27,6 +27,8 @@ export { FlowApprovalRecord, type FlowApprovalAction } from './model/FlowApprova
 export { FlowCcRecord } from './model/FlowCcRecord.ts';
 export { FlowRoute } from './model/FlowRoute.ts';
 export {
+  FLOW_DSL_VERSION,
+  LEGACY_FLOW_MESSAGE,
   normalizeFlowDefinition,
   evaluateCondition,
   readStoredDefinition,
@@ -34,9 +36,12 @@ export {
   findNode,
   approverUserIdsOf,
   ccRecipientUserIdsOf,
+  isLegacyFlowDefinition,
+  isV3FlowDefinition,
   isReturnEdge,
   returnTargetsOf,
   previousApprovalNode,
+  activeNodePathOf,
   type FlowNodeType,
   type ApproverConfig,
   type CcConfig,
@@ -49,6 +54,12 @@ export {
   type ConditionLogic,
   type FlowEndNode,
   type FlowNode,
+  type StoredFlowNode,
+  type FlowEdgeButton,
   type FlowEdge,
+  type LegacyFlowEdgeButton,
+  type LegacyFlowEdge,
   type FlowDefinition,
+  type LegacyFlowDefinition,
+  type StoredFlowDefinition,
 } from './lib/flow-schema.ts';

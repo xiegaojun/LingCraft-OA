@@ -619,10 +619,17 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     await fx.grantMenus(approver1.id, ['flow-center']);
     await fx.grantMenus(approver2.id, ['flow-center']);
     await fx.grantMenus(transferTarget.id, ['flow-center']);
+    const concurrentDefinition = twoStepDefinition(approver1.id, approver2.id);
+    concurrentDefinition.edges.push({
+      id: 'e_back',
+      sourceNodeId: 'approve_2',
+      targetNodeId: 'approve_1',
+      button: { name: '退回部门' },
+    });
     await fx.createFlow({
       name: '并发测试',
       formId: form.id,
-      definition: twoStepDefinition(approver1.id, approver2.id),
+      definition: concurrentDefinition,
     });
     const formMenu = await fx.createFormMenu(form.id);
     const submitButton = await fx.defaultButton(formMenu.id, 'submit');
@@ -682,8 +689,8 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     );
     const task2 = Number(pendingApprove2[0].id);
     const rejectResults = await Promise.all([
-      fx.reject(task2, { token: approver2Token, comment: '并发驳回' }),
-      fx.reject(task2, { token: approver2Token, comment: '并发驳回' }),
+      fx.reject(task2, { token: approver2Token, comment: '并发驳回', edgeId: 'e_back' }),
+      fx.reject(task2, { token: approver2Token, comment: '并发驳回', edgeId: 'e_back' }),
     ]);
     expect(rejectResults.map((res) => res.status).sort()).toEqual([200, 400]);
     expect(
