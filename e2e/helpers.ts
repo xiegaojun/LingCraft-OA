@@ -619,7 +619,7 @@ export async function createApprovalFlowFixture(
     name: options.flowName,
     formId: form.id,
     definition: {
-      version: 1,
+      version: 3,
       nodes: [
         { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
         {
@@ -634,7 +634,7 @@ export async function createApprovalFlowFixture(
       ],
       edges: [
         { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-        { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+        { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意' } },
       ],
     },
   })) as { id: number };
@@ -700,17 +700,17 @@ export function flowNode(canvas: Locator, name: string): Locator {
   return canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
 }
 
-/** 在设计器中连接两个节点：mode=edge 普通连线 / return 退回线（连线创建后自动选中，可继续配置条件或按钮） */
-export async function connectFlowNodes(
-  designWin: Locator,
-  fromName: string,
-  toName: string,
-  mode: 'edge' | 'return' = 'edge',
-): Promise<void> {
+/** 在设计器中连接两个节点（普通单向连线；连线创建后自动选中，可继续配置审批按钮名称/图标与抄送） */
+export async function connectFlowNodes(designWin: Locator, fromName: string, toName: string): Promise<void> {
   const canvas = designWin.getByTestId('flow-canvas');
-  await designWin.getByTestId(mode === 'return' ? 'flow-palette-return-edge' : 'flow-palette-edge').click();
+  await designWin.getByTestId('flow-palette-edge').click();
   await flowNode(canvas, fromName).click();
   await flowNode(canvas, toName).click();
+}
+
+/** 在设计器中为刚创建（自动选中）的审批出线填写按钮名称并确认 */
+export async function fillEdgeButtonName(designWin: Locator, buttonName: string): Promise<void> {
+  await fillControl(designWin.getByTestId('flow-edge-button-name'), buttonName);
 }
 
 /** 点击表单设计器左侧调色板项将其添加到画布（避免拖拽落点不稳） */

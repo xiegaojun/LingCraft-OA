@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import {
   adminSession,
   apiGet,
@@ -6,8 +6,15 @@ import {
   apiPost,
   apiPut,
   cleanupTestData,
+  connectFlowNodes,
+  fillControl,
+  fillEdgeButtonName,
+  flowNode,
   loginAs,
   loginAsAdmin,
+  loginToken,
+  menuIdByCode,
+  openFlowDesignWindow,
   pickFrom,
   windowFor,
 } from '../helpers';
@@ -17,8 +24,91 @@ test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { users: true, roles: true, menus: true, views: true, flows: true, forms: true });
 });
 
-test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）', () => {
-  test('画布设计流程并绑定审批人 → 提交审批 → 审批人待办同意 → 记录已通过', async ({ page, browser, request }) => {
+/** 多选下拉：点开后点选可见选项（多选不自动收起），再按 Esc 收起下拉 */
+async function pickMultiOption(page: Page, trigger: Locator, optionText: string | RegExp): Promise<void> {
+  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
+  await trigger.click();
+  await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
+}
+
+/** 以 admin 打开流程设计窗口、最大化并进入新建流程设计器 */
+async function openCreateDesigner(page: Page): Promise<Locator> {
+  await loginAsAdmin(page);
+  const designWin = await openFlowDesignWindow(page);
+  await designWin.getByTestId('window-maximize').click();
+  await designWin.getByTestId('flow-create-btn').click();
+  await expect(designWin.getByTestId('flow-designer')).toBeVisible();
+  return designWin;
+}
+
+/** 打开工作台窗口并最大化（等待待办表格或工作台视图出现） */
+async function openWorkbench(page: Page): Promise<Locator> {
+  await page.getByTestId('desktop-icon-flow-center').dblclick();
+  const center = windowFor(page, 'flow-center');
+  await expect(center.getByTestId('flow-center-view')).toBeVisible();
+  await center.getByTestId('window-maximize').click();
+  return center;
+}
+
+/** 在流程中心待办列表点击「处理」打开流程详情抽屉（可审批） */
+async function openTodoDrawer(center: Locator): Promise<Locator> {
+  const todoTable = center.getByTestId('flow-todo-table');
+  await expect(todoTable.getByTestId('flow-todo-handle-btn').first()).toBeVisible();
+  await todoTable.getByTestId('flow-todo-handle-btn').first().click();
+  const drawer = center.page().getByTestId('flow-detail');
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByTestId('flow-approve-panel')).toBeVisible();
+  return drawer;
+}
+
+/** 经 API 创建业务记录并提交审批（admin 绕过提交按钮权限） */
+async function submitRecord(
+  request: APIRequestContext,
+  token: string,
+  formId: number,
+  data: Record<string, unknown>,
+): Promise<{ recordId: number; instanceId: number }> {
+  const record = (await apiPost(request, token, `/api/forms/${formId}/records`, data)) as { id: number };
+  const submitted = (await apiPost(request, token, '/api/flows/submit', {
+    formId,
+    recordId: record.id,
+  })) as { instance: { id: number } };
+  return { recordId: record.id, instanceId: submitted.instance.id };
+}
+
+interface SavedFlowBody {
+  id: number;
+  name: string;
+  formId: number | null;
+  legacy: boolean;
+  definition: {
+    version: number;
+    nodes: Array<{
+      id: string;
+      type: string;
+      name: string;
+      multiMode?: string;
+      approver?: { type: string; userIds?: number[] };
+    }>;
+    edges: Array<{
+      id: string;
+      sourceNodeId: string;
+      targetNodeId: string;
+      type?: string;
+      button?: { name: string; icon?: string | null } | null;
+      cc?: { type: string; userIds?: number[]; roleIds?: number[] } | null;
+    }>;
+  };
+}
+
+test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', () => {
+  test('画布设计流程（开始→审批→结束，出线配置审批按钮）→ 提交审批 → 审批人待办同意 → 记录已通过', async ({
+    page,
+    browser,
+    request,
+  }) => {
     test.setTimeout(180_000);
 
     // ---------- 夹具：表单 + 表单菜单（submit 按钮）+ 审批人 / 申请人（角色授权） ----------
@@ -40,8 +130,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     })) as { id: number; name: string };
     const buttons = await apiGetList<{ id: number; code: string }>(request, token, `/api/buttons?menuId=${menu.id}`);
     const submitButton = buttons.find((button) => button.code === `menu:${menu.id}:submit`)!;
-    const menus = await apiGetList<{ id: number; code: string | null }>(request, token, '/api/menus');
-    const flowCenterMenuId = menus.find((item) => item.code === 'flow-center')!.id;
+    const flowCenterMenuId = await menuIdByCode(request, token, 'flow-center');
 
     const approver = (await apiPost(request, token, '/api/users', {
       username: 'flow_approver',
@@ -69,7 +158,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     })) as { id: number };
     await apiPut(request, token, `/api/users/${applicant.id}`, { roleIds: [applicantRole.id] });
 
-    // ---------- 1. admin 在流程设计器中用 LogicFlow 画布设计流程 ----------
+    // ---------- 1. admin 在流程设计器中用 LogicFlow 画布设计流程（仅开始/审批/结束，审批出线=审批按钮） ----------
     await loginAsAdmin(page);
     await page.getByTestId('desktop-icon-flow-design').dblclick();
     const designWin = windowFor(page, 'flow-design');
@@ -81,13 +170,21 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     await expect(designWin.getByTestId('window-tab')).toContainText('新建流程');
     await expect(designWin.getByTestId('flow-designer')).toBeVisible();
 
+    // 调色板仅提供 开始/审批/结束 三类节点与 连线（无抄送/条件分支/退回线）
+    await expect(designWin.getByTestId('flow-palette-start')).toBeVisible();
+    await expect(designWin.getByTestId('flow-palette-approval')).toBeVisible();
+    await expect(designWin.getByTestId('flow-palette-end')).toBeVisible();
+    await expect(designWin.getByTestId('flow-palette-cc')).toHaveCount(0);
+    await expect(designWin.getByTestId('flow-palette-condition')).toHaveCount(0);
+    await expect(designWin.getByTestId('flow-palette-return-edge')).toHaveCount(0);
+
     // 流程名称 + 绑定表单
     await designWin.getByTestId('flow-name-input').fill('请假审批');
     await pickFrom(page, designWin.getByTestId('flow-form-select'), '请假单');
 
     // 点击调色板添加开始 / 审批 / 结束节点
     const canvas = designWin.getByTestId('flow-canvas');
-    const nodeNamed = (name: string): Locator => canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
+    const nodeNamed = (name: string): Locator => flowNode(canvas, name);
     await designWin.getByTestId('flow-palette-start').click();
     await expect(nodeNamed('开始')).toBeVisible();
     await designWin.getByTestId('flow-palette-approval').click();
@@ -100,13 +197,12 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     await designWin.getByTestId('flow-palette-end').click();
     await expect(nodeNamed('结束')).toBeVisible();
 
-    // 连线：开始 → 审批，审批 → 结束
-    await designWin.getByTestId('flow-palette-edge').click();
-    await nodeNamed('开始').click();
-    await nodeNamed('审批').click();
-    await designWin.getByTestId('flow-palette-edge').click();
-    await nodeNamed('审批').click();
-    await nodeNamed('结束').click();
+    // 连线：开始 → 审批；审批 → 结束（审批出线即审批按钮：线上显示按钮名称）
+    await connectFlowNodes(designWin, '开始', '审批');
+    await connectFlowNodes(designWin, '审批', '结束');
+    await expect(designWin.getByTestId('flow-edge-button-name')).toBeVisible();
+    await fillEdgeButtonName(designWin, '同意');
+    await expect(canvas.locator('.lf-edge .lf-element-text', { hasText: '同意' })).toBeVisible();
 
     // 保存：后端校验通过，子标签自动关闭回到根标签列表，表格出现新流程
     await designWin.getByTestId('flow-save-btn').click();
@@ -118,24 +214,20 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     await expect(designWin.getByTestId('flow-table')).toContainText('请假审批');
     await expect(designWin.getByTestId('flow-table')).toContainText('请假单');
 
-    // 后端已落库：节点/连线/审批人配置正确
-    interface SavedFlow {
-      id: number;
-      name: string;
-      formId: number;
-      definition: {
-        nodes: Array<{ type: string; name: string; approver?: { type: string; userIds: number[] } }>;
-        edges: Array<{ sourceNodeId: string; targetNodeId: string }>;
-      };
-    }
-    const savedFlows = await apiGetList<SavedFlow>(request, token, '/api/flows');
+    // 后端已落库：v3 定义（节点仅 start/approval/end，审批出线带审批按钮配置）
+    const savedFlows = await apiGetList<SavedFlowBody>(request, token, '/api/flows');
     expect(savedFlows).toHaveLength(1);
     const savedFlow = savedFlows[0];
-    expect(savedFlow).toMatchObject({ name: '请假审批', formId: form.id });
+    expect(savedFlow).toMatchObject({ name: '请假审批', formId: form.id, legacy: false });
+    expect(savedFlow.definition.version).toBe(3);
     expect(savedFlow.definition.nodes.map((node) => node.type).sort()).toEqual(['approval', 'end', 'start']);
     expect(savedFlow.definition.edges).toHaveLength(2);
     const approvalNode = savedFlow.definition.nodes.find((node) => node.type === 'approval')!;
     expect(approvalNode.approver).toEqual({ type: 'user', userIds: [approver.id] });
+    const approveOutEdge = savedFlow.definition.edges.find((edge) => edge.sourceNodeId === approvalNode.id)!;
+    expect(approveOutEdge.button).toEqual({ name: '同意', icon: null });
+    expect(approveOutEdge.cc).toBeUndefined();
+    expect(approveOutEdge.type).toBeUndefined();
 
     // ---------- 2. 申请人：填写并保存记录 → 提交审批（记录变为审批中且只读） ----------
     const applicantContext = await browser.newContext();
@@ -175,14 +267,11 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
       expect(pendingPage.list[0]).toMatchObject({ reason: '年假申请', flowStatus: 'pending' });
       expect(pendingPage.list[0].flowInstanceId).toBeGreaterThan(0);
 
-      // ---------- 3. 审批人：流程中心「我的待办」查看详情并同意 ----------
+      // ---------- 3. 审批人：工作台「我的待办」查看详情并点击审批按钮「同意」（沿出线到结束节点=通过） ----------
       approverContext = await browser.newContext();
       const approverPage = await approverContext.newPage();
       await loginAs(approverPage, 'flow_approver', 'flow_approver-pass');
-      await approverPage.getByTestId('desktop-icon-flow-center').dblclick();
-      const centerWin = windowFor(approverPage, 'flow-center');
-      await expect(centerWin.getByTestId('flow-center-view')).toBeVisible();
-      await centerWin.getByTestId('window-maximize').click();
+      const centerWin = await openWorkbench(approverPage);
 
       const todoTable = centerWin.getByTestId('flow-todo-table');
       await expect(todoTable).toContainText('请假审批');
@@ -207,9 +296,20 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
       await expect(progressItems.nth(2)).toHaveAttribute('data-status', 'pending');
       // 尚无审批历史
       await expect(drawer.getByTestId('flow-detail-history')).toContainText('暂无审批记录');
-      // 填写审批意见并同意
+      // 审批按钮组 = 当前节点出线快照（单出线「同意」→ 结束节点）
+      const approveButton = drawer.getByTestId('flow-approve-submit');
+      await expect(approveButton).toBeVisible();
+      await expect(approveButton).toContainText('同意');
+      await expect(approveButton).toHaveAttribute('data-target-node-type', 'end');
+      await expect(approveButton).toHaveAttribute(
+        'data-target-node-id',
+        savedFlow.definition.nodes.find((node) => node.type === 'end')!.id,
+      );
+      // v3 实例无退回按钮组（rejectButtons/rejectTargets 为空）
+      await expect(drawer.getByTestId('flow-reject-buttons')).toHaveCount(0);
+      // 填写审批意见并点击「同意」
       await drawer.getByTestId('flow-approve-comment').fill('同意请假');
-      await drawer.getByTestId('flow-approve-submit').click();
+      await approveButton.click();
       await expect(drawer).toBeHidden();
 
       // 待办清空
@@ -246,7 +346,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
         flowInstanceId: pendingPage.list[0].flowInstanceId,
       });
 
-      // ---------- 4. 申请人：流程中心「我发起的」显示已通过 ----------
+      // ---------- 4. 申请人：工作台「我发起的」显示已通过 ----------
       await applicantPage.getByTestId('desktop-icon-flow-center').dblclick();
       const applicantCenter = windowFor(applicantPage, 'flow-center');
       await expect(applicantCenter.getByTestId('flow-center-view')).toBeVisible();
@@ -272,691 +372,455 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     }
   });
 
-  test('设计器配置条件分支与或签 → 条件路由 → 或签同意后其余待办取消，详情展示任务状态', async ({
+  test('设计器保存校验：缺失出线 / 按钮名称必填 / 自环拦截 / 不可达节点 / 按钮重名均在保存时命中并提示', async ({
     page,
-    browser,
     request,
   }) => {
     test.setTimeout(180_000);
-
-    // ---------- 夹具：表单 + 表单菜单（submit 按钮）+ 两位审批人（流程中心权限）+ 申请人 ----------
     const { token } = await adminSession(request);
-    const form = (await apiPost(request, token, '/api/forms', {
-      name: '请假单',
-      tableName: 'e2e_flow_condition',
-      fields: [
-        { name: 'reason', label: '请假事由', type: 'input', required: true },
-        { name: 'days', label: '天数', type: 'number' },
-      ],
-    })) as { id: number; name: string };
-    const menu = (await apiPost(request, token, '/api/menus', {
-      name: '请假申请',
-      icon: '📝',
-      sort: 200,
-      contentType: 'form',
-      target: form.id,
-    })) as { id: number; name: string };
-    const buttons = await apiGetList<{ id: number; code: string }>(request, token, `/api/buttons?menuId=${menu.id}`);
-    const submitButton = buttons.find((button) => button.code === `menu:${menu.id}:submit`)!;
-    const menus = await apiGetList<{ id: number; code: string | null }>(request, token, '/api/menus');
-    const flowCenterMenuId = menus.find((item) => item.code === 'flow-center')!.id;
-    const centerRole = (await apiPost(request, token, '/api/roles', {
-      name: 'flow-condition-approver-role',
-      menuIds: [flowCenterMenuId],
-      buttonIds: [],
-    })) as { id: number };
-    const approver1 = (await apiPost(request, token, '/api/users', {
-      username: 'cond_approver1',
-      name: '审批人一',
-      password: 'cond_approver1-pass',
-      roleIds: [centerRole.id],
-    })) as { id: number };
-    const approver2 = (await apiPost(request, token, '/api/users', {
-      username: 'cond_approver2',
-      name: '审批人二',
-      password: 'cond_approver2-pass',
-      roleIds: [centerRole.id],
-    })) as { id: number };
-    const applicantRole = (await apiPost(request, token, '/api/roles', {
-      name: 'flow-condition-applicant-role',
-      menuIds: [menu.id, flowCenterMenuId],
-      buttonIds: [submitButton.id],
-    })) as { id: number };
-    await apiPost(request, token, '/api/users', {
-      username: 'cond_applicant',
-      name: '申请人',
-      password: 'cond_applicant-pass',
-      roleIds: [applicantRole.id],
+    await apiPost(request, token, '/api/forms', {
+      name: '校验表单',
+      tableName: 'e2e_flow_validate',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
     });
 
-    // ---------- 1. admin 在流程设计器：开始 → 条件分支 →（天数 > 3）审批（或签：审批人一、审批人二）→ 结束；条件分支 → 默认分支 结束 ----------
-    await loginAsAdmin(page);
-    await page.getByTestId('desktop-icon-flow-design').dblclick();
-    const designWin = windowFor(page, 'flow-design');
-    await expect(designWin).toBeVisible();
-    await designWin.getByTestId('window-maximize').click();
-    await designWin.getByTestId('flow-create-btn').click();
-    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
-    await designWin.getByTestId('flow-name-input').fill('条件分支审批');
-    await pickFrom(page, designWin.getByTestId('flow-form-select'), '请假单');
-
+    const designWin = await openCreateDesigner(page);
+    await designWin.getByTestId('flow-name-input').fill('校验流程');
+    await pickFrom(page, designWin.getByTestId('flow-form-select'), '校验表单');
     const canvas = designWin.getByTestId('flow-canvas');
-    const nodeNamed = (name: string): Locator => canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
+    const nodeNamed = (name: string): Locator => flowNode(canvas, name);
     await designWin.getByTestId('flow-palette-start').click();
-    await expect(nodeNamed('开始')).toBeVisible();
-    await designWin.getByTestId('flow-palette-condition').click();
-    await expect(nodeNamed('条件分支')).toBeVisible();
     await designWin.getByTestId('flow-palette-approval').click();
-    await expect(nodeNamed('审批')).toBeVisible();
-
-    // 审批节点配置：指定成员（审批人一、审批人二）+ 或签
-    await expect(designWin.getByTestId('flow-approver-select')).toBeVisible();
-    await designWin.getByTestId('flow-approver-select').click();
-    await page.locator('.el-select-dropdown__item:visible', { hasText: '审批人一' }).first().click();
-    await page.locator('.el-select-dropdown__item:visible', { hasText: '审批人二' }).first().click();
-    // 点击面板标题让多选框失焦并收起下拉框：多选框聚焦时标签换行（高 48px）、失焦后单行（高 24px），
-    // 直接点击下方单选会因失焦引起的布局上移而落空，先失焦再等布局稳定后点击或签
-    await designWin.locator('.config-panel .config-title').click();
-    await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
-    await designWin.getByTestId('flow-multimode-or').click();
-    await expect(designWin.getByTestId('flow-multimode-or')).toHaveClass(/is-active/);
+    await pickMultiOption(page, designWin.getByTestId('flow-approver-select'), '超级管理员');
     await designWin.getByTestId('flow-palette-end').click();
+    await expect(nodeNamed('开始')).toBeVisible();
+    await expect(nodeNamed('审批')).toBeVisible();
     await expect(nodeNamed('结束')).toBeVisible();
 
-    // 连线：开始 → 条件分支
-    await designWin.getByTestId('flow-palette-edge').click();
-    await nodeNamed('开始').click();
-    await nodeNamed('条件分支').click();
-
-    // 连线：条件分支 → 审批（新连线自动选中 → 配置条件 天数 大于 3）
-    await designWin.getByTestId('flow-palette-edge').click();
-    await nodeNamed('条件分支').click();
-    await nodeNamed('审批').click();
-    await expect(designWin.getByTestId('flow-edge-branch-mode')).toBeVisible();
-    await designWin.getByTestId('flow-edge-branch-condition').click();
-    await expect(designWin.getByTestId('flow-rule-row')).toHaveCount(1);
-    await pickFrom(page, designWin.getByTestId('flow-rule-field'), '天数');
-    await pickFrom(page, designWin.getByTestId('flow-rule-operator'), /^大于$/);
-    const ruleValue = designWin.getByTestId('flow-rule-value');
-    await ruleValue.fill('3');
-    await ruleValue.press('Tab');
-
-    // 连线：审批 → 结束
-    await designWin.getByTestId('flow-palette-edge').click();
-    await nodeNamed('审批').click();
-    await nodeNamed('结束').click();
-
-    // 保存校验：条件分支缺少默认分支 → 后端校验错误展示在表单顶部
+    // 1. 缺失出线：开始节点必须有且仅有一条出线
     await designWin.getByTestId('flow-save-btn').click();
-    await expect(designWin.getByTestId('flow-designer-error')).toContainText('必须有一个默认分支');
+    await expect(designWin.getByTestId('flow-designer-error')).toContainText('开始节点必须有且仅有一条出线');
 
-    // 连线：条件分支 → 结束，设为默认分支 → 保存成功
+    // 2. 审批节点至少需要一条出线
+    await connectFlowNodes(designWin, '开始', '审批');
+    await designWin.getByTestId('flow-save-btn').click();
+    await expect(designWin.getByTestId('flow-designer-error')).toContainText('审批节点「审批」至少需要一条出线');
+
+    // 3. 审批出线必须配置审批按钮名称
+    await connectFlowNodes(designWin, '审批', '结束');
+    await expect(designWin.getByTestId('flow-edge-button-name')).toBeVisible();
+    await designWin.getByTestId('flow-save-btn').click();
+    await expect(designWin.getByTestId('flow-designer-error')).toContainText('必须配置审批按钮名称');
+    await fillEdgeButtonName(designWin, '同意');
+    await expect(canvas.locator('.lf-edge .lf-element-text', { hasText: '同意' })).toBeVisible();
+
+    // 4. 自环拦截：连线模式依次点击同一节点，提示不能连接节点自身
     await designWin.getByTestId('flow-palette-edge').click();
-    await nodeNamed('条件分支').click();
-    await nodeNamed('结束').click();
-    await expect(designWin.getByTestId('flow-edge-branch-mode')).toBeVisible();
-    await designWin.getByTestId('flow-edge-branch-default').click();
+    await nodeNamed('审批').click();
+    await nodeNamed('审批').click();
+    await expect(designWin.getByTestId('flow-designer-hint')).toContainText('不能连接节点自身');
+    await designWin.getByTestId('flow-palette-edge').click(); // 退出连线模式
+
+    // 5. 不可达结束/不可达节点：新增审批2 并连到结束，但开始节点无法到达审批2
+    await designWin.getByTestId('flow-palette-approval').click();
+    await expect(nodeNamed('审批2')).toBeVisible();
+    await pickMultiOption(page, designWin.getByTestId('flow-approver-select'), '超级管理员');
+    await connectFlowNodes(designWin, '审批2', '结束');
+    await fillEdgeButtonName(designWin, '同意2');
+    await designWin.getByTestId('flow-save-btn').click();
+    await expect(designWin.getByTestId('flow-designer-error')).toContainText('存在从开始节点不可达的节点：审批2');
+
+    // 6. 按钮重名：审批 → 审批2 的出线再填「同意」（与 审批 → 结束 的按钮重名）
+    await connectFlowNodes(designWin, '审批', '审批2');
+    await fillEdgeButtonName(designWin, '同意');
+    await designWin.getByTestId('flow-save-btn').click();
+    await expect(designWin.getByTestId('flow-designer-error')).toContainText(
+      '审批节点「审批」的出线按钮名称重复：同意',
+    );
+
+    // 改名后通过校验并保存生效（线上同步显示新按钮名称）
+    await fillEdgeButtonName(designWin, '转审批2');
+    await expect(canvas.locator('.lf-edge .lf-element-text', { hasText: '转审批2' })).toBeVisible();
     await designWin.getByTestId('flow-save-btn').click();
     await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
-    await expect(designWin.getByTestId('flow-table')).toContainText('条件分支审批');
+    await expect(designWin.getByTestId('flow-table')).toContainText('校验流程');
 
-    // 后端已落库：条件分支节点、结构化条件（值已规范化为数字）、默认分支、或签与审批人配置正确
-    interface SavedFlow {
-      id: number;
-      definition: {
-        nodes: Array<{
-          id: string;
-          type: string;
-          name: string;
-          multiMode?: string;
-          approver?: { type: string; userIds?: number[] };
-        }>;
-        edges: Array<{
-          id: string;
-          sourceNodeId: string;
-          targetNodeId: string;
-          condition?: { logic: string; rules: Array<{ field: string; operator: string; value: unknown }> };
-        }>;
-      };
-    }
-    const savedFlows = await apiGetList<SavedFlow>(request, token, '/api/flows');
-    const savedFlow = savedFlows.find((flow) => flow.name === '条件分支审批')!;
-    expect(savedFlow.definition.nodes.map((node) => node.type).sort()).toEqual([
-      'approval',
-      'condition',
-      'end',
-      'start',
-    ]);
-    const approvalNode = savedFlow.definition.nodes.find((node) => node.type === 'approval')!;
-    expect(approvalNode.multiMode).toBe('or');
-    expect(approvalNode.approver).toEqual({ type: 'user', userIds: [approver1.id, approver2.id] });
-    const condNode = savedFlow.definition.nodes.find((node) => node.type === 'condition')!;
-    const condOutgoing = savedFlow.definition.edges.filter((edge) => edge.sourceNodeId === condNode.id);
-    expect(condOutgoing).toHaveLength(2);
-    const conditionalEdge = condOutgoing.find((edge) => edge.condition)!;
-    expect(conditionalEdge.condition).toEqual({
-      logic: 'and',
-      rules: [{ field: 'days', operator: 'gt', value: 3 }],
-    });
-    const defaultEdge = condOutgoing.find((edge) => !edge.condition)!;
-    expect(defaultEdge.targetNodeId).toBe(savedFlow.definition.nodes.find((node) => node.type === 'end')!.id);
-
-    // ---------- 2. 申请人：提交 5 天请假 → 命中条件分支（days > 3）进入或签审批 ----------
-    const applicantContext = await browser.newContext();
-    const applicantPage = await applicantContext.newPage();
-    let approverContext: Awaited<ReturnType<typeof browser.newContext>> | null = null;
-    let approver2Context: Awaited<ReturnType<typeof browser.newContext>> | null = null;
-    try {
-      await loginAs(applicantPage, 'cond_applicant', 'cond_applicant-pass');
-      await applicantPage.locator(`[data-testid="desktop-icon-menu-${menu.id}"]`).dblclick();
-      const formWin = windowFor(applicantPage, `menu-${menu.id}`);
-      await expect(formWin.getByTestId('form-runtime-view')).toBeVisible();
-      await formWin.getByTestId('runtime-field-reason').fill('年假申请');
-      const daysItem = formWin.locator('.el-form-item').filter({ hasText: '天数' }).first();
-      await daysItem.locator('input').fill('5');
-      await daysItem.locator('input').press('Tab');
-      await formWin.getByTestId('runtime-submit').click();
-      await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
-      await formWin.getByTestId('runtime-submit-approval').click();
-      await expect(formWin.getByTestId('runtime-save-success')).toContainText('已提交审批');
-      await expect(formWin.getByTestId('runtime-flow-status')).toContainText('审批中');
-
-      // ---------- 3. 审批人一：详情展示条件分支进度与或签任务（两位待处理）；同意后节点通过 ----------
-      approverContext = await browser.newContext();
-      const approverPage = await approverContext.newPage();
-      await loginAs(approverPage, 'cond_approver1', 'cond_approver1-pass');
-      await approverPage.getByTestId('desktop-icon-flow-center').dblclick();
-      const centerWin = windowFor(approverPage, 'flow-center');
-      await expect(centerWin.getByTestId('flow-center-view')).toBeVisible();
-      await centerWin.getByTestId('window-maximize').click();
-      const todoTable = centerWin.getByTestId('flow-todo-table');
-      await expect(todoTable).toContainText('条件分支审批');
-      await todoTable.getByTestId('flow-todo-handle-btn').click();
-      const drawer = approverPage.getByTestId('flow-detail');
-      await expect(drawer).toBeVisible();
-      // 进度：开始（已完成）→ 条件分支（已完成）→ 审批（审批中 · 或签）→ 结束（未开始）
-      const progressItems = drawer.getByTestId('flow-progress-item');
-      await expect(progressItems).toHaveCount(4);
-      await expect(progressItems.nth(0)).toHaveAttribute('data-status', 'done');
-      await expect(progressItems.nth(1)).toHaveAttribute('data-node-type', 'condition');
-      await expect(progressItems.nth(1)).toHaveAttribute('data-status', 'done');
-      await expect(progressItems.nth(2)).toHaveAttribute('data-node-type', 'approval');
-      await expect(progressItems.nth(2)).toHaveAttribute('data-status', 'current');
-      await expect(progressItems.nth(2)).toContainText('或签');
-      await expect(progressItems.nth(3)).toHaveAttribute('data-status', 'pending');
-      // 任务处理状态：两位审批人均待处理
-      const taskTable = drawer.getByTestId('flow-detail-tasks');
-      await expect(taskTable).toContainText('审批人一');
-      await expect(taskTable).toContainText('审批人二');
-      await expect(taskTable.locator('[data-testid="flow-task-status"]')).toHaveCount(2);
-      await expect(taskTable.locator('[data-testid="flow-task-status"][data-task-status="pending"]')).toHaveCount(2);
-      // 同意（或签）→ 节点通过（审批 → 结束），流程实例通过
-      await drawer.getByTestId('flow-approve-comment').fill('或签同意');
-      await drawer.getByTestId('flow-approve-submit').click();
-      await expect(drawer).toBeHidden();
-      await expect(centerWin.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
-
-      // ---------- 4. 审批人二：或签已由审批人一处理 → 待办与已办均为空（被取消的任务不计入已办） ----------
-      approver2Context = await browser.newContext();
-      const approver2Page = await approver2Context.newPage();
-      await loginAs(approver2Page, 'cond_approver2', 'cond_approver2-pass');
-      await approver2Page.getByTestId('desktop-icon-flow-center').dblclick();
-      const center2Win = windowFor(approver2Page, 'flow-center');
-      await expect(center2Win.getByTestId('flow-center-view')).toBeVisible();
-      await expect(center2Win.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
-      await center2Win.getByTestId('flow-tab-done').click();
-      await expect(center2Win.getByTestId('flow-tab-done')).toContainText('我的已办（0）');
-
-      // ---------- 5. 申请人「我发起的」：已通过；详情展示任务处理状态（已同意 / 已取消） ----------
-      await applicantPage.getByTestId('desktop-icon-flow-center').dblclick();
-      const applicantCenter = windowFor(applicantPage, 'flow-center');
-      await expect(applicantCenter.getByTestId('flow-center-view')).toBeVisible();
-      await applicantCenter.getByTestId('flow-tab-started').click();
-      const startedTable = applicantCenter.getByTestId('flow-started-table');
-      await expect(startedTable).toContainText('条件分支审批');
-      await expect(startedTable.getByTestId('flow-started-status')).toHaveText('已通过');
-      await startedTable.getByTestId('flow-started-view-btn').click();
-      const applicantDrawer = applicantPage.getByTestId('flow-detail');
-      await expect(applicantDrawer).toBeVisible();
-      await expect(applicantDrawer.getByTestId('flow-detail-status')).toHaveText('已通过');
-      const finalProgress = applicantDrawer.getByTestId('flow-progress-item');
-      await expect(finalProgress).toHaveCount(4);
-      for (let index = 0; index < 4; index += 1) {
-        await expect(finalProgress.nth(index)).toHaveAttribute('data-status', 'done');
-      }
-      const finalTasks = applicantDrawer.getByTestId('flow-detail-tasks');
-      await expect(finalTasks.locator('[data-testid="flow-task-status"][data-task-status="approved"]')).toHaveCount(1);
-      await expect(finalTasks.locator('[data-testid="flow-task-status"][data-task-status="cancelled"]')).toHaveCount(1);
-      await expect(finalTasks).toContainText('已同意');
-      await expect(finalTasks).toContainText('已取消');
-      await expect(applicantDrawer.getByTestId('flow-detail-history')).toContainText('或签同意');
-    } finally {
-      await applicantContext.close();
-      await approverContext?.close();
-      await approver2Context?.close();
-    }
-
-    // ---------- 6. 默认分支：days=1 不命中条件 → 走默认分支直接到结束，实例直接通过 ----------
-    const shortRecord = (await apiPost(request, token, `/api/forms/${form.id}/records`, {
-      reason: '事假',
-      days: 1,
-    })) as { id: number };
-    const submittedShort = (await apiPost(request, token, '/api/flows/submit', {
-      formId: form.id,
-      recordId: shortRecord.id,
-    })) as { instance: { id: number; status: string; currentNodeId: string | null } };
-    expect(submittedShort.instance.status).toBe('approved');
-    expect(submittedShort.instance.currentNodeId).toBeNull();
-    const shortDetail = (await apiGet(request, token, `/api/flow-center/instances/${submittedShort.instance.id}`)) as {
-      progress: Array<{ nodeType: string; status: string }>;
-    };
-    expect(shortDetail.progress.map((item) => item.nodeType)).toEqual(['start', 'condition', 'end']);
-    expect(shortDetail.progress.every((item) => item.status === 'done')).toBe(true);
+    const savedFlows = await apiGetList<SavedFlowBody>(request, token, '/api/flows');
+    const saved = savedFlows.find((flow) => flow.name === '校验流程')!;
+    expect(saved.definition.version).toBe(3);
+    const approvalNode = saved.definition.nodes.find((node) => node.type === 'approval' && node.name === '审批')!;
+    const outButtons = saved.definition.edges
+      .filter((edge) => edge.sourceNodeId === approvalNode.id)
+      .map((edge) => edge.button?.name)
+      .sort();
+    expect(outButtons).toEqual(['同意', '转审批2']);
   });
 
-  test('设计器画退回线 → 审批人驳回退回开始节点 → 发起人修改并重新提交 → 发起人撤回（Seam B 冒烟）', async ({
+  test('v3 运行时：多出线审批按钮按目标节点语义流转（通过/回退/退回发起人）、连线抄送生成抄送记录', async ({
     page,
     browser,
     request,
   }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(240_000);
 
-    // ---------- 夹具：表单 + 表单菜单（submit 按钮）+ 审批人 / 申请人（角色授权） ----------
+    // ---------- 夹具：表单 + 审批人一/二 + 抄送接收人（均授予工作台权限） ----------
     const { token } = await adminSession(request);
     const form = (await apiPost(request, token, '/api/forms', {
       name: '报销单',
-      tableName: 'e2e_flow_return',
+      tableName: 'e2e_flow_v3_runtime',
       fields: [
         { name: 'reason', label: '报销事由', type: 'input', required: true },
         { name: 'days', label: '天数', type: 'number' },
       ],
     })) as { id: number; name: string };
-    const menu = (await apiPost(request, token, '/api/menus', {
-      name: '报销申请',
-      icon: '🧾',
-      sort: 201,
-      contentType: 'form',
-      target: form.id,
-    })) as { id: number; name: string };
-    const buttons = await apiGetList<{ id: number; code: string }>(request, token, `/api/buttons?menuId=${menu.id}`);
-    const submitButton = buttons.find((button) => button.code === `menu:${menu.id}:submit`)!;
-    const menus = await apiGetList<{ id: number; code: string | null }>(request, token, '/api/menus');
-    const flowCenterMenuId = menus.find((item) => item.code === 'flow-center')!.id;
-
-    const approver = (await apiPost(request, token, '/api/users', {
-      username: 'return_approver',
-      name: '审批人一',
-      password: 'return_approver-pass',
-      roleIds: [],
-    })) as { id: number };
-    const approverRole = (await apiPost(request, token, '/api/roles', {
-      name: 'return-approver-role',
+    const flowCenterMenuId = await menuIdByCode(request, token, 'flow-center');
+    const centerRole = (await apiPost(request, token, '/api/roles', {
+      name: 'v3-center-role',
       menuIds: [flowCenterMenuId],
       buttonIds: [],
     })) as { id: number };
-    await apiPut(request, token, `/api/users/${approver.id}`, { roleIds: [approverRole.id] });
-
-    const applicant = (await apiPost(request, token, '/api/users', {
-      username: 'return_applicant',
-      name: '申请人',
-      password: 'return_applicant-pass',
-      roleIds: [],
+    const approver1 = (await apiPost(request, token, '/api/users', {
+      username: 'v3_approver1',
+      name: '审批人一',
+      password: 'v3_approver1-pass',
+      roleIds: [centerRole.id],
     })) as { id: number };
-    const applicantRole = (await apiPost(request, token, '/api/roles', {
-      name: 'return-applicant-role',
-      menuIds: [menu.id, flowCenterMenuId],
-      buttonIds: [submitButton.id],
+    const approver2 = (await apiPost(request, token, '/api/users', {
+      username: 'v3_approver2',
+      name: '审批人二',
+      password: 'v3_approver2-pass',
+      roleIds: [centerRole.id],
     })) as { id: number };
-    await apiPut(request, token, `/api/users/${applicant.id}`, { roleIds: [applicantRole.id] });
+    const ccUser = (await apiPost(request, token, '/api/users', {
+      username: 'v3_cc_user',
+      name: '抄送接收人',
+      password: 'v3_cc_user-pass',
+      roleIds: [centerRole.id],
+    })) as { id: number };
 
-    // ---------- 1. admin 在流程设计器中画审批流程与退回线（审批 → 开始） ----------
-    await loginAsAdmin(page);
-    await page.getByTestId('desktop-icon-flow-design').dblclick();
-    const designWin = windowFor(page, 'flow-design');
-    await expect(designWin).toBeVisible();
-    await designWin.getByTestId('window-maximize').click();
-    await designWin.getByTestId('flow-create-btn').click();
-    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
-
-    await designWin.getByTestId('flow-name-input').fill('驳回撤回审批');
+    // ---------- 1. admin 在设计器中绘制：开始 → 部门审批（审批人一）→ 总监审批（审批人二）→ 结束 ----------
+    const designWin = await openCreateDesigner(page);
+    await designWin.getByTestId('flow-name-input').fill('多分支报销审批');
     await pickFrom(page, designWin.getByTestId('flow-form-select'), '报销单');
     const canvas = designWin.getByTestId('flow-canvas');
-    const nodeNamed = (name: string): Locator => canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
+    const nodeNamed = (name: string): Locator => flowNode(canvas, name);
+
     await designWin.getByTestId('flow-palette-start').click();
     await expect(nodeNamed('开始')).toBeVisible();
+    // 审批节点一：改名「部门审批」并指定审批人一
     await designWin.getByTestId('flow-palette-approval').click();
     await expect(nodeNamed('审批')).toBeVisible();
-    await expect(designWin.getByTestId('flow-approver-select')).toBeVisible();
-    await designWin.getByTestId('flow-approver-select').click();
-    await page.locator('.el-select-dropdown__item:visible', { hasText: '审批人一' }).first().click();
-    await page.keyboard.press('Escape');
+    await fillControl(designWin.getByTestId('flow-node-name-input'), '部门审批');
+    await expect(nodeNamed('部门审批')).toBeVisible();
+    await pickMultiOption(page, designWin.getByTestId('flow-approver-select'), '审批人一');
+    // 审批节点二：新增后自动选中（默认名「审批」），改名「总监审批」并指定审批人二
+    await designWin.getByTestId('flow-palette-approval').click();
+    await expect(canvas.locator('[data-testid="flow-node"][data-node-type="approval"]')).toHaveCount(2);
+    await fillControl(designWin.getByTestId('flow-node-name-input'), '总监审批');
+    await expect(nodeNamed('总监审批')).toBeVisible();
+    await pickMultiOption(page, designWin.getByTestId('flow-approver-select'), '审批人二');
     await designWin.getByTestId('flow-palette-end').click();
     await expect(nodeNamed('结束')).toBeVisible();
 
-    // 正向连线：开始 → 审批，审批 → 结束
-    await designWin.getByTestId('flow-palette-edge').click();
-    await nodeNamed('开始').click();
-    await nodeNamed('审批').click();
-    await designWin.getByTestId('flow-palette-edge').click();
-    await nodeNamed('审批').click();
-    await nodeNamed('结束').click();
+    // 开始 → 部门审批（开始节点出线无按钮配置）
+    await connectFlowNodes(designWin, '开始', '部门审批');
+    await expect(designWin.getByTestId('flow-edge-button-name')).toHaveCount(0);
 
-    // 退回线：审批 → 开始（合法），新建后退回线配置提示可见
-    await designWin.getByTestId('flow-palette-return-edge').click();
-    await nodeNamed('审批').click();
-    await nodeNamed('开始').click();
-    await expect(designWin.getByTestId('flow-return-edge-tip')).toBeVisible();
+    // 部门审批 → 总监审批：按钮「转总监审批」，抄送成员「抄送接收人」
+    await connectFlowNodes(designWin, '部门审批', '总监审批');
+    await fillEdgeButtonName(designWin, '转总监审批');
+    await expect(designWin.getByTestId('flow-edge-cc-type')).toBeVisible();
+    await pickMultiOption(page, designWin.getByTestId('flow-edge-cc-user-select'), '抄送接收人');
 
-    // 非法退回线目标（指向结束节点）被设计器拦截并提示
-    await designWin.getByTestId('flow-palette-return-edge').click();
-    await nodeNamed('审批').click();
-    await nodeNamed('结束').click();
-    await expect(designWin.getByTestId('flow-designer-hint')).toContainText('更早');
+    // 部门审批 → 结束：按钮「直接归档」
+    await connectFlowNodes(designWin, '部门审批', '结束');
+    await fillEdgeButtonName(designWin, '直接归档');
 
-    // 保存流程
-    await designWin.getByTestId('flow-palette-return-edge').click();
+    // 部门审批 → 开始：按钮「退回修改」（指向开始节点=退回发起人）
+    await connectFlowNodes(designWin, '部门审批', '开始');
+    await fillEdgeButtonName(designWin, '退回修改');
+
+    // 总监审批 → 结束：按钮「同意」
+    await connectFlowNodes(designWin, '总监审批', '结束');
+    await fillEdgeButtonName(designWin, '同意');
+
+    // 总监审批 → 部门审批：按钮「退回重审」（指向更早审批节点=回到该节点重新审批）
+    await connectFlowNodes(designWin, '总监审批', '部门审批');
+    await fillEdgeButtonName(designWin, '退回重审');
+
+    // 画布线上显示全部按钮名称
+    for (const label of ['转总监审批', '直接归档', '退回修改', '同意', '退回重审']) {
+      await expect(canvas.locator('.lf-edge .lf-element-text', { hasText: label })).toBeVisible();
+    }
+
     await designWin.getByTestId('flow-save-btn').click();
     await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
-    await expect(designWin.getByTestId('flow-table')).toContainText('驳回撤回审批');
+    await expect(designWin.getByTestId('flow-table')).toContainText('多分支报销审批');
 
-    interface SavedFlow {
-      id: number;
-      name: string;
-      definition: {
-        nodes: Array<{ id: string; type: string; name: string }>;
-        edges: Array<{ id: string; sourceNodeId: string; targetNodeId: string; type?: string }>;
-      };
+    const savedFlows = await apiGetList<SavedFlowBody>(request, token, '/api/flows');
+    const saved = savedFlows.find((flow) => flow.name === '多分支报销审批')!;
+    expect(saved.definition.version).toBe(3);
+    const nodeByName = new Map(saved.definition.nodes.map((node) => [node.name, node]));
+    const startNode = nodeByName.get('开始')!;
+    const deptNode = nodeByName.get('部门审批')!;
+    const gmNode = nodeByName.get('总监审批')!;
+    const endNode = nodeByName.get('结束')!;
+    expect(deptNode.approver).toEqual({ type: 'user', userIds: [approver1.id] });
+    expect(gmNode.approver).toEqual({ type: 'user', userIds: [approver2.id] });
+    const deptOut = saved.definition.edges.filter((edge) => edge.sourceNodeId === deptNode.id);
+    expect(deptOut).toHaveLength(3);
+    const toGm = deptOut.find((edge) => edge.targetNodeId === gmNode.id)!;
+    expect(toGm.button).toEqual({ name: '转总监审批', icon: null });
+    expect(toGm.cc).toEqual({ type: 'user', userIds: [ccUser.id] });
+    const toEnd = deptOut.find((edge) => edge.targetNodeId === endNode.id)!;
+    expect(toEnd.button).toEqual({ name: '直接归档', icon: null });
+    expect(toEnd.cc).toBeUndefined();
+    const toStart = deptOut.find((edge) => edge.targetNodeId === startNode.id)!;
+    expect(toStart.button).toEqual({ name: '退回修改', icon: null });
+    expect(toStart.cc).toBeUndefined();
+    const gmOut = saved.definition.edges.filter((edge) => edge.sourceNodeId === gmNode.id);
+    expect(gmOut.find((edge) => edge.targetNodeId === endNode.id)?.button).toEqual({ name: '同意', icon: null });
+    expect(gmOut.find((edge) => edge.targetNodeId === deptNode.id)?.button).toEqual({ name: '退回重审', icon: null });
+    // 连线统一为普通单向箭头：不含旧版 type/condition 字段
+    for (const edge of saved.definition.edges) {
+      expect(edge.type).toBeUndefined();
     }
-    const savedFlows = await apiGetList<SavedFlow>(request, token, '/api/flows');
-    const savedFlow = savedFlows.find((flow) => flow.name === '驳回撤回审批')!;
-    const approvalNode = savedFlow.definition.nodes.find((node) => node.type === 'approval')!;
-    const startNode = savedFlow.definition.nodes.find((node) => node.type === 'start')!;
-    const returnEdges = savedFlow.definition.edges.filter((edge) => edge.type === 'return');
-    expect(returnEdges).toHaveLength(1);
-    expect(returnEdges[0]).toMatchObject({ sourceNodeId: approvalNode.id, targetNodeId: startNode.id });
-    expect(savedFlow.definition.edges.filter((edge) => edge.type !== 'return')).toHaveLength(2);
 
-    // ---------- 2. 申请人：填写并保存记录 → 提交审批 ----------
-    interface RecordItem {
-      id: number;
-      flowStatus: string;
-      flowInstanceId: number | null;
-      reason: string;
-    }
-    const applicantContext = await browser.newContext();
-    const applicantPage = await applicantContext.newPage();
-    let approverContext: Awaited<ReturnType<typeof browser.newContext>> | null = null;
+    // ---------- 2. 记录 A：提交 → 审批人一「转总监审批」（沿边抄送）→ 审批人二「退回重审」→ 审批人一「直接归档」通过 ----------
+    const recordA = await submitRecord(request, token, form.id, { reason: '年假三天', days: 3 });
+    const ctx1 = await browser.newContext();
+    const ctx2 = await browser.newContext();
+    const ctxCc = await browser.newContext();
+    const page1 = await ctx1.newPage();
+    const page2 = await ctx2.newPage();
+    const pageCc = await ctxCc.newPage();
     try {
-      await loginAs(applicantPage, 'return_applicant', 'return_applicant-pass');
-      await applicantPage.locator(`[data-testid="desktop-icon-menu-${menu.id}"]`).dblclick();
-      const formWin = windowFor(applicantPage, `menu-${menu.id}`);
-      await expect(formWin.getByTestId('form-runtime-view')).toBeVisible();
-      await formWin.getByTestId('runtime-field-reason').fill('出差报销');
-      await formWin.getByTestId('runtime-submit').click();
-      await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
-      await formWin.getByTestId('runtime-submit-approval').click();
-      await expect(formWin.getByTestId('runtime-save-success')).toContainText('已提交审批');
-      await expect(formWin.getByTestId('runtime-flow-status')).toContainText('审批中');
+      await loginAs(page1, 'v3_approver1', 'v3_approver1-pass');
+      const center1 = await openWorkbench(page1);
+      const todo1 = center1.getByTestId('flow-todo-table');
+      await expect(todo1).toContainText('多分支报销审批');
+      await expect(todo1).toContainText('报销单 / 年假三天');
+      const drawer1 = await openTodoDrawer(center1);
+      const actionBtns1 = drawer1.getByTestId('flow-action-btn');
+      await expect(actionBtns1).toHaveCount(3);
+      const toGmBtn = actionBtns1.filter({ hasText: '转总监审批' });
+      await expect(toGmBtn).toContainText('→ 总监审批');
+      await expect(toGmBtn).toHaveAttribute('data-target-node-type', 'approval');
+      const archiveBtn = actionBtns1.filter({ hasText: '直接归档' });
+      await expect(archiveBtn).toContainText('→ 结束');
+      await expect(archiveBtn).toHaveAttribute('data-target-node-type', 'end');
+      const backStartBtn = actionBtns1.filter({ hasText: '退回修改' });
+      await expect(backStartBtn).toContainText('→ 开始');
+      await expect(backStartBtn).toHaveAttribute('data-target-node-type', 'start');
+      await expect(backStartBtn).toHaveClass(/el-button--danger/);
+      // 无旧版退回按钮组（按钮全部来自出线快照）
+      await expect(drawer1.getByTestId('flow-reject-buttons')).toHaveCount(0);
 
-      // ---------- 3. 审批人：待办详情驳回（退回线目标默认「开始」），实例与记录变为 rejected ----------
-      approverContext = await browser.newContext();
-      const approverPage = await approverContext.newPage();
-      await loginAs(approverPage, 'return_approver', 'return_approver-pass');
-      await approverPage.getByTestId('desktop-icon-flow-center').dblclick();
-      const approverCenter = windowFor(approverPage, 'flow-center');
-      await expect(approverCenter.getByTestId('flow-center-view')).toBeVisible();
-      await approverCenter.getByTestId('window-maximize').click();
-      const todoTable = approverCenter.getByTestId('flow-todo-table');
-      await expect(todoTable).toContainText('驳回撤回审批');
-      await todoTable.getByTestId('flow-todo-handle-btn').click();
-      const approverDrawer = approverPage.getByTestId('flow-detail');
-      await expect(approverDrawer).toBeVisible();
-      await expect(approverDrawer.getByTestId('flow-approve-panel')).toBeVisible();
-      // 退回按钮组：退回线指向开始节点（未配置按钮时为默认「驳回」按钮）
-      const rejectButton = approverDrawer.getByTestId('flow-reject-submit');
-      await expect(rejectButton).toBeVisible();
-      await expect(rejectButton).toContainText('驳回');
-      await expect(rejectButton).toContainText('开始');
-      await expect(approverDrawer.getByTestId('flow-transfer-user-select')).toBeVisible();
-      await approverDrawer.getByTestId('flow-approve-comment').fill('请补充明细');
-      await rejectButton.click();
-      await expect(approverDrawer).toBeHidden();
-      await expect(approverCenter.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
+      await drawer1.getByTestId('flow-approve-comment').fill('请总监审批');
+      await toGmBtn.click();
+      await expect(drawer1).toBeHidden();
+      await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 
-      const rejectedPage = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as { list: RecordItem[] };
-      expect(rejectedPage.list[0].flowStatus).toBe('rejected');
+      // 沿边抄送：抄送接收人收到抄送记录（节点名称取连线起点节点「部门审批」）
+      interface CcBody {
+        list: Array<{ instanceId: number; flowName: string; recordTitle: string; nodeName: string }>;
+      }
+      const ccToken = await loginToken(request, 'v3_cc_user', 'v3_cc_user-pass');
+      const ccList = (await apiGet(request, ccToken, '/api/flow-center/cc')) as CcBody;
+      expect(ccList.list).toHaveLength(1);
+      expect(ccList.list[0]).toMatchObject({
+        instanceId: recordA.instanceId,
+        flowName: '多分支报销审批',
+        recordTitle: '年假三天',
+        nodeName: '部门审批',
+      });
 
-      // ---------- 4. 申请人：我发起的显示已驳回；详情历史展示驳回目标；重新提交打开表单编辑并再次提交 ----------
-      await applicantPage.getByTestId('desktop-icon-flow-center').dblclick();
-      const centerWin = windowFor(applicantPage, 'flow-center');
-      await expect(centerWin.getByTestId('flow-center-view')).toBeVisible();
-      await centerWin.getByTestId('flow-tab-started').click();
-      const startedTable = centerWin.getByTestId('flow-started-table');
-      await expect(startedTable).toContainText('驳回撤回审批');
-      await expect(startedTable.getByTestId('flow-started-status')).toHaveText('已驳回');
-      await startedTable.getByTestId('flow-started-view-btn').click();
-      const drawer = applicantPage.getByTestId('flow-detail');
-      await expect(drawer).toBeVisible();
-      await expect(drawer.getByTestId('flow-detail-status')).toHaveText('已驳回');
-      const history = drawer.getByTestId('flow-detail-history');
-      await expect(history).toContainText('驳回 → 开始');
-      await expect(history).toContainText('请补充明细');
-      await applicantPage.keyboard.press('Escape');
-      await expect(drawer).toBeHidden();
+      // 审批人二：两个出线按钮（同意→结束；退回重审→部门审批），点击「退回重审」回到更早审批节点
+      await loginAs(page2, 'v3_approver2', 'v3_approver2-pass');
+      const center2 = await openWorkbench(page2);
+      await expect(center2.getByTestId('flow-todo-table')).toContainText('报销单 / 年假三天');
+      const drawer2 = await openTodoDrawer(center2);
+      const actionBtns2 = drawer2.getByTestId('flow-action-btn');
+      await expect(actionBtns2).toHaveCount(2);
+      await expect(actionBtns2.filter({ hasText: '退回重审' })).toContainText('→ 部门审批');
+      await expect(actionBtns2.filter({ hasText: '同意' })).toHaveAttribute('data-target-node-type', 'end');
+      await drawer2.getByTestId('flow-approve-comment').fill('请补充材料');
+      await actionBtns2.filter({ hasText: '退回重审' }).click();
+      await expect(drawer2).toBeHidden();
+      await expect(center2.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 
-      // 重新提交：打开表单窗口到该记录（已驳回可编辑），修改后保存并重新提交审批
-      await startedTable.getByTestId('flow-started-resubmit-btn').click();
-      await expect(formWin.getByTestId('form-runtime-view')).toBeVisible();
-      await expect(formWin.getByTestId('runtime-flow-status')).toContainText('已驳回');
-      await expect(formWin.getByTestId('runtime-resubmit-tip')).toBeVisible();
-      await expect(formWin.getByTestId('runtime-field-reason')).toBeEnabled();
-      await formWin.getByTestId('runtime-field-reason').fill('出差报销（补充明细）');
-      await formWin.getByTestId('runtime-submit').click();
-      await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
-      await formWin.getByTestId('runtime-submit-approval').click();
-      await expect(formWin.getByTestId('runtime-save-success')).toContainText('已提交审批');
-      await expect(formWin.getByTestId('runtime-flow-status')).toContainText('审批中');
-      const resubmittedPage = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as {
-        list: RecordItem[];
-      };
-      expect(resubmittedPage.list[0]).toMatchObject({ flowStatus: 'pending', reason: '出差报销（补充明细）' });
-      // 关闭表单窗口，回到流程中心刷新后撤回审批中的新实例
-      await formWin.getByTestId('window-close').click();
-      await expect(formWin).toBeHidden();
-      await centerWin.getByTestId('window-refresh').click();
-      await expect(centerWin.getByTestId('flow-center-view')).toBeVisible();
-      await centerWin.getByTestId('flow-tab-started').click();
-      const refreshedStarted = centerWin.getByTestId('flow-started-table');
-      const runningRow = refreshedStarted.locator('.el-table__row').filter({ hasText: '审批中' });
-      await expect(runningRow).toHaveCount(1);
-      await runningRow.getByTestId('flow-started-withdraw-btn').click();
-      await expect(refreshedStarted.locator('.el-table__row').filter({ hasText: '审批中' })).toHaveCount(0);
-      const withdrawnRow = refreshedStarted.locator('.el-table__row').filter({ hasText: '已撤回' });
-      await expect(withdrawnRow).toHaveCount(1);
-      const withdrawnPage = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as { list: RecordItem[] };
-      expect(withdrawnPage.list[0].flowStatus).toBe('withdrawn');
+      // 审批人一重新收到待办：点击「直接归档」沿出线到结束节点，实例通过
+      await center1.getByTestId('window-refresh').click();
+      await expect(center1.getByTestId('flow-center-view')).toBeVisible();
+      await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（1）');
+      const againDrawer1 = await openTodoDrawer(center1);
+      await againDrawer1.getByTestId('flow-action-btn').filter({ hasText: '直接归档' }).click();
+      await expect(againDrawer1).toBeHidden();
+      await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 
-      // ---------- 5. 已撤回记录可再次打开编辑：修改后保存，状态保持 withdrawn ----------
-      await withdrawnRow.getByTestId('flow-started-resubmit-btn').click();
-      await expect(formWin.getByTestId('form-runtime-view')).toBeVisible();
-      await expect(formWin.getByTestId('runtime-flow-status')).toContainText('已撤回');
-      await expect(formWin.getByTestId('runtime-resubmit-tip')).toBeVisible();
-      await formWin.getByTestId('runtime-field-reason').fill('撤回后修改');
-      await formWin.getByTestId('runtime-submit').click();
-      await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
-      const editedPage = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as { list: RecordItem[] };
-      expect(editedPage.list[0]).toMatchObject({ flowStatus: 'withdrawn', reason: '撤回后修改' });
-    } finally {
-      await applicantContext.close();
-      await approverContext?.close();
-    }
-  });
+      interface DetailBody {
+        instance: { status: string };
+        progress: Array<{ nodeId: string; nodeName: string; nodeType: string; status: string }>;
+        history: Array<{
+          action: string;
+          buttonLabel: string | null;
+          targetNodeId: string | null;
+          targetNodeName: string | null;
+        }>;
+        actionButtons: unknown[];
+        rejectButtons: unknown[];
+        rejectTargets: unknown[];
+      }
+      const detailA = (await apiGet(request, token, `/api/flow-center/instances/${recordA.instanceId}`)) as DetailBody;
+      expect(detailA.instance.status).toBe('approved');
+      expect(detailA.history.map((item) => item.buttonLabel)).toEqual(['转总监审批', '退回重审', '直接归档']);
+      expect(detailA.history[0]).toMatchObject({ action: 'approve' });
+      expect(detailA.history[1]).toMatchObject({
+        action: 'reject',
+        targetNodeId: deptNode.id,
+        targetNodeName: '部门审批',
+      });
+      expect(detailA.history[2]).toMatchObject({ action: 'approve' });
+      expect(detailA.actionButtons).toEqual([]);
+      expect(detailA.rejectButtons).toEqual([]);
+      expect(detailA.rejectTargets).toEqual([]);
+      // 活动路径进度（回到更早节点后路径回退截断）：开始 → 部门审批 → 结束，全部已完成
+      expect(detailA.progress.map((item) => item.nodeName)).toEqual(['开始', '部门审批', '结束']);
+      expect(detailA.progress.every((item) => item.status === 'done')).toBe(true);
 
-  test('设计器添加抄送节点 → 审批通过后抄送人在「抄送我的」只读查看详情（Seam B 冒烟）', async ({
-    page,
-    browser,
-    request,
-  }) => {
-    test.setTimeout(180_000);
-
-    // ---------- 夹具：表单 + 审批人 / 抄送人 / 无关用户（均授予流程中心权限） ----------
-    const { token } = await adminSession(request);
-    const form = (await apiPost(request, token, '/api/forms', {
-      name: '抄送单',
-      tableName: 'e2e_flow_cc',
-      fields: [
-        { name: 'reason', label: '事由', type: 'input', required: true },
-        { name: 'days', label: '天数', type: 'number' },
-      ],
-    })) as { id: number; name: string };
-    const menus = await apiGetList<{ id: number; code: string | null }>(request, token, '/api/menus');
-    const flowCenterMenuId = menus.find((item) => item.code === 'flow-center')!.id;
-    const centerRole = (await apiPost(request, token, '/api/roles', {
-      name: 'flow-cc-center-role',
-      menuIds: [flowCenterMenuId],
-      buttonIds: [],
-    })) as { id: number };
-    const createCenterUser = async (username: string, name: string): Promise<{ id: number }> =>
-      (await apiPost(request, token, '/api/users', {
-        username,
-        name,
-        password: `${username}-pass`,
-        roleIds: [centerRole.id],
-      })) as { id: number };
-    await createCenterUser('flow_cc_approver', '抄送审批人');
-    const ccUser = await createCenterUser('flow_cc_user', '抄送接收人');
-    await createCenterUser('flow_cc_outsider', '无关用户');
-
-    // ---------- 1. admin 在流程设计器中添加抄送节点并配置抄送人（指定成员） ----------
-    await loginAsAdmin(page);
-    await page.getByTestId('desktop-icon-flow-design').dblclick();
-    const designWin = windowFor(page, 'flow-design');
-    await expect(designWin).toBeVisible();
-    await designWin.getByTestId('window-maximize').click();
-    await designWin.getByTestId('flow-create-btn').click();
-    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
-    await designWin.getByTestId('flow-name-input').fill('抄送审批');
-    await pickFrom(page, designWin.getByTestId('flow-form-select'), '抄送单');
-
-    const canvas = designWin.getByTestId('flow-canvas');
-    const nodeNamed = (name: string): Locator => canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
-    await designWin.getByTestId('flow-palette-start').click();
-    await expect(nodeNamed('开始')).toBeVisible();
-    await designWin.getByTestId('flow-palette-approval').click();
-    await expect(nodeNamed('审批')).toBeVisible();
-    await designWin.getByTestId('flow-approver-select').click();
-    await page.locator('.el-select-dropdown__item:visible', { hasText: '抄送审批人' }).first().click();
-    await page.keyboard.press('Escape');
-    // 抄送节点：新建后自动选中，右侧配置抄送人（指定成员）
-    await designWin.getByTestId('flow-palette-cc').click();
-    await expect(nodeNamed('抄送')).toBeVisible();
-    await designWin.getByTestId('flow-cc-user-select').click();
-    await page.locator('.el-select-dropdown__item:visible', { hasText: '抄送接收人' }).first().click();
-    await page.keyboard.press('Escape');
-    await designWin.getByTestId('flow-palette-end').click();
-    await expect(nodeNamed('结束')).toBeVisible();
-
-    // 连线：开始 → 审批 → 抄送 → 结束
-    const edgePairs: Array<[string, string]> = [
-      ['开始', '审批'],
-      ['审批', '抄送'],
-      ['抄送', '结束'],
-    ];
-    for (const [from, to] of edgePairs) {
-      await designWin.getByTestId('flow-palette-edge').click();
-      await nodeNamed(from).click();
-      await nodeNamed(to).click();
-    }
-    await designWin.getByTestId('flow-save-btn').click();
-    await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
-    await expect(designWin.getByTestId('flow-table')).toContainText('抄送审批');
-
-    interface SavedCcFlow {
-      id: number;
-      name: string;
-      definition: {
-        nodes: Array<{ id: string; type: string; name: string; recipients?: { type: string; userIds: number[] } }>;
-      };
-    }
-    const savedFlows = await apiGetList<SavedCcFlow>(request, token, '/api/flows');
-    const savedFlow = savedFlows.find((flow) => flow.name === '抄送审批')!;
-    expect(savedFlow.definition.nodes.map((node) => node.type).sort()).toEqual(['approval', 'cc', 'end', 'start']);
-    const savedCcNode = savedFlow.definition.nodes.find((node) => node.type === 'cc')!;
-    expect(savedCcNode.recipients).toEqual({ type: 'user', userIds: [ccUser.id] });
-
-    // ---------- 2. 提交并审批通过（admin 绕过提交按钮权限；审批人同意后到达抄送节点） ----------
-    const record = (await apiPost(request, token, `/api/forms/${form.id}/records`, {
-      reason: '抄送测试',
-      days: 2,
-    })) as { id: number };
-    const savedApprovalNode = savedFlow.definition.nodes.find((node) => node.type === 'approval')!;
-    const submitted = (await apiPost(request, token, '/api/flows/submit', {
-      formId: form.id,
-      recordId: record.id,
-    })) as { instance: { id: number; currentNodeId: string } };
-    expect(submitted.instance.currentNodeId).toBe(savedApprovalNode.id);
-    const approverLogin = await request.post('/api/auth/login', {
-      data: { username: 'flow_cc_approver', password: 'flow_cc_approver-pass' },
-    });
-    const approverToken = (await approverLogin.json()).data.token as string;
-    const todo = (await apiGet(request, approverToken, '/api/flow-center/todo')) as {
-      list: Array<{ taskId: number; instanceId: number }>;
-    };
-    const ccTask = todo.list.find((item) => item.instanceId === submitted.instance.id)!;
-    await apiPost(request, approverToken, `/api/flow-center/tasks/${ccTask.taskId}/approve`, { comment: '同意' });
-
-    // ---------- 3. 抄送人：流程中心「抄送我的」可见记录并只读查看详情 ----------
-    const ccContext = await browser.newContext();
-    const ccPage = await ccContext.newPage();
-    try {
-      await loginAs(ccPage, 'flow_cc_user', 'flow_cc_user-pass');
-      await ccPage.getByTestId('desktop-icon-flow-center').dblclick();
-      const ccCenter = windowFor(ccPage, 'flow-center');
-      await expect(ccCenter.getByTestId('flow-center-view')).toBeVisible();
-      await ccCenter.getByTestId('window-maximize').click();
-      // 抄送不产生待办
+      // 抄送人：工作台「抄送我的」可见记录并只读查看详情（无审批处理面板）
+      await loginAs(pageCc, 'v3_cc_user', 'v3_cc_user-pass');
+      const ccCenter = await openWorkbench(pageCc);
       await expect(ccCenter.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
       await expect(ccCenter.getByTestId('flow-tab-cc')).toContainText('抄送我的（1）');
       await ccCenter.getByTestId('flow-tab-cc').click();
       const ccTable = ccCenter.getByTestId('flow-cc-table');
-      await expect(ccTable).toContainText('抄送审批');
-      await expect(ccTable).toContainText('抄送单 / 抄送测试');
-      await expect(ccTable).toContainText('抄送');
-      await expect(ccTable).toContainText('超级管理员');
+      await expect(ccTable).toContainText('多分支报销审批');
+      await expect(ccTable).toContainText('报销单 / 年假三天');
+      await expect(ccTable).toContainText('部门审批');
       await ccTable.getByTestId('flow-cc-view-btn').click();
+      const ccDrawer = pageCc.getByTestId('flow-detail');
+      await expect(ccDrawer).toBeVisible();
+      await expect(ccDrawer.getByTestId('flow-detail-status')).toHaveText('已通过');
+      await expect(ccDrawer.getByTestId('flow-approve-panel')).toHaveCount(0);
+      await pageCc.keyboard.press('Escape');
+      await expect(ccDrawer).toBeHidden();
 
-      const drawer = ccPage.getByTestId('flow-detail');
-      await expect(drawer).toBeVisible();
-      await expect(drawer.getByTestId('flow-detail-flow-name')).toHaveText('抄送审批');
-      await expect(drawer.getByTestId('flow-detail-status')).toHaveText('已通过');
-      await expect(drawer.locator('[data-field="reason"]')).toHaveText('抄送测试');
-      await expect(drawer.locator('[data-field="days"]')).toHaveText('2');
-      const progress = drawer.getByTestId('flow-progress-item');
-      await expect(progress).toHaveCount(4);
-      for (let index = 0; index < 4; index += 1) {
-        await expect(progress.nth(index)).toHaveAttribute('data-status', 'done');
-      }
-      await expect(progress.nth(2)).toHaveAttribute('data-node-type', 'cc');
-      await expect(drawer.getByTestId('flow-detail-history')).toContainText('同意');
-      // 只读：抄送人无审批处理面板
-      await expect(drawer.getByTestId('flow-approve-panel')).toHaveCount(0);
-      await ccPage.keyboard.press('Escape');
-      await expect(drawer).toBeHidden();
+      // ---------- 3. 记录 B：审批人一点击「退回修改」→ 指向开始节点，实例与记录 rejected ----------
+      const recordB = await submitRecord(request, token, form.id, { reason: '病假一天', days: 1 });
+      await center1.getByTestId('window-refresh').click();
+      await expect(center1.getByTestId('flow-center-view')).toBeVisible();
+      await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（1）');
+      const drawerB = await openTodoDrawer(center1);
+      const startTargetBtn = drawerB.getByTestId('flow-action-btn').filter({ hasText: '退回修改' });
+      await expect(startTargetBtn).toHaveAttribute('data-target-node-type', 'start');
+      await expect(startTargetBtn).toHaveAttribute('data-target-node-id', startNode.id);
+      await drawerB.getByTestId('flow-approve-comment').fill('请重新填写');
+      await startTargetBtn.click();
+      await expect(drawerB).toBeHidden();
+
+      const detailB = (await apiGet(request, token, `/api/flow-center/instances/${recordB.instanceId}`)) as DetailBody;
+      expect(detailB.instance.status).toBe('rejected');
+      expect(detailB.history).toHaveLength(1);
+      expect(detailB.history[0]).toMatchObject({
+        action: 'reject',
+        buttonLabel: '退回修改',
+        targetNodeId: startNode.id,
+        targetNodeName: '开始',
+      });
     } finally {
-      await ccContext.close();
+      await ctx1.close();
+      await ctx2.close();
+      await ctxCc.close();
     }
+  });
 
-    // ---------- 4. 非抄送人：抄送我的为空，且无权查看该流程详情 ----------
-    const outsiderLogin = await request.post('/api/auth/login', {
-      data: { username: 'flow_cc_outsider', password: 'flow_cc_outsider-pass' },
+  test('旧流程定义：列表标记需重新设计，打开设计器给出重设计提示且不载入旧定义', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const { token, adminId } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '旧版流程表单',
+      tableName: 'e2e_flow_legacy_form',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    })) as { id: number };
+    const flow = (await apiPost(request, token, '/api/flows', {
+      name: '旧版流程',
+      formId: form.id,
+      definition: {
+        version: 3,
+        nodes: [
+          { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+          {
+            id: 'approve_1',
+            type: 'approval',
+            name: '审批',
+            x: 320,
+            y: 160,
+            approver: { type: 'user', userIds: [adminId] },
+          },
+          { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
+        ],
+        edges: [
+          { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意' } },
+        ],
+      },
+    })) as { id: number };
+
+    // 模拟服务端返回的旧定义条目（旧定义由服务端按 legacy/legacyMessage 标记；含退回线等旧 DSL 特征）
+    const legacyDefinition = {
+      version: 1,
+      nodes: [
+        { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+        {
+          id: 'approve_1',
+          type: 'approval',
+          name: '审批',
+          x: 320,
+          y: 160,
+          approver: { type: 'user', userIds: [adminId] },
+        },
+        { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
+      ],
+      edges: [
+        { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+        { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', type: 'return' },
+      ],
+    };
+    const legacyPattern = /\/api\/flows\?/;
+    await page.route(legacyPattern, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      const list = body?.data?.list;
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          if (item.id === flow.id) {
+            item.definition = legacyDefinition;
+            item.legacy = true;
+            item.legacyMessage =
+              '流程定义已升级：不再支持抄送节点、条件分支节点与退回线，请按新模型重新设计流程（节点仅保留开始/审批/结束，连线即审批按钮）';
+          }
+        }
+      }
+      await route.fulfill({ response, json: body });
     });
-    const outsiderToken = (await outsiderLogin.json()).data.token as string;
-    const outsiderCc = (await apiGet(request, outsiderToken, '/api/flow-center/cc')) as { list: unknown[] };
-    expect(outsiderCc.list).toHaveLength(0);
-    const outsiderDetail = await request.get(`/api/flow-center/instances/${submitted.instance.id}`, {
-      headers: { Authorization: `Bearer ${outsiderToken}` },
-    });
-    expect(outsiderDetail.status()).toBe(403);
+
+    await loginAsAdmin(page);
+    const designWin = await openFlowDesignWindow(page);
+    const table = designWin.getByTestId('flow-table');
+    const row = table.locator('.el-table__row').filter({ hasText: '旧版流程' });
+    await expect(row.getByTestId('flow-legacy-tag')).toContainText('需重新设计');
+
+    // 编辑旧定义：设计器顶部提示按新模型重新设计，画布不载入旧节点/连线
+    await row.getByTestId('flow-edit-btn').click();
+    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
+    const legacyAlert = designWin.getByTestId('flow-legacy-alert');
+    await expect(legacyAlert).toBeVisible();
+    await expect(legacyAlert).toContainText('重新设计');
+    const canvas = designWin.getByTestId('flow-canvas');
+    await expect(canvas.locator('[data-testid="flow-node"]')).toHaveCount(0);
+    await expect(canvas.locator('.lf-edge')).toHaveCount(0);
+    await page.unroute(legacyPattern);
   });
 
   test('流程设计器关闭路径（返回列表 / 窗口关闭 / 保存后返回）不报错且窗口正常关闭', async ({ page, request }) => {
@@ -1008,7 +872,7 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     await pickFrom(page, designWin.getByTestId('flow-form-select'), '流程关闭表单');
 
     const canvas = designWin.getByTestId('flow-canvas');
-    const nodeNamed = (name: string): Locator => canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
+    const nodeNamed = (name: string): Locator => flowNode(canvas, name);
     await designWin.getByTestId('flow-palette-start').click();
     await designWin.getByTestId('flow-palette-approval').click();
     await designWin.getByTestId('flow-palette-end').click();
@@ -1021,12 +885,9 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     await designWin.getByTestId('flow-approver-select').click();
     await page.locator('.el-select-dropdown__item:visible', { hasText: '超级管理员' }).first().click();
     await page.keyboard.press('Escape');
-    await designWin.getByTestId('flow-palette-edge').click();
-    await nodeNamed('开始').click();
-    await nodeNamed('审批').click();
-    await designWin.getByTestId('flow-palette-edge').click();
-    await nodeNamed('审批').click();
-    await nodeNamed('结束').click();
+    await connectFlowNodes(designWin, '开始', '审批');
+    await connectFlowNodes(designWin, '审批', '结束');
+    await fillEdgeButtonName(designWin, '同意');
 
     await designWin.getByTestId('flow-save-btn').click();
     await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);

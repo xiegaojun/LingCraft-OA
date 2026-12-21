@@ -248,6 +248,9 @@ test.describe('表单设计增强（#32）：表单设置绑定流程（Seam B�
     await flowDesigner.getByTestId('flow-palette-edge').click();
     await nodeNamed('审批').click();
     await nodeNamed('结束').click();
+    // v3：审批节点每条出线即审批按钮（必填按钮名称）
+    await expect(flowDesigner.getByTestId('flow-edge-button-name')).toBeVisible();
+    await fillControl(flowDesigner.getByTestId('flow-edge-button-name'), '同意');
     await flowDesigner.getByTestId('flow-save-btn').click();
     await expect(flowDesigner).toHaveCount(0);
 
@@ -493,7 +496,7 @@ test.describe('表单设计增强（#32）：审批记录业务组件（Seam B�
       name: '审批记录测试流程',
       formId: savedForm!.id,
       definition: {
-        version: 1,
+        version: 3,
         nodes: [
           { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
           {
@@ -508,7 +511,7 @@ test.describe('表单设计增强（#32）：审批记录业务组件（Seam B�
         ],
         edges: [
           { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意' } },
         ],
       },
     })) as { id: number };
