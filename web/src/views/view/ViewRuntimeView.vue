@@ -32,7 +32,7 @@ import type {
 import { executeUserScript } from '@/utils/script-runner';
 import { resolveActionMenuId } from '@/views/form/action-menu-context';
 import { formatViewCell } from './view-format';
-import { OPERATOR_LABELS, isListOperator, isValuelessOperator } from './view-rules';
+import { DEFAULT_VIEW_PAGE_SIZE, OPERATOR_LABELS, isListOperator, isValuelessOperator } from './view-rules';
 import { buildViewScriptApi, buildViewScriptCtx } from './view-script-api';
 
 /**
@@ -64,7 +64,7 @@ const form = ref<FormItem | null>(null);
 const records = ref<FormRecordItem[]>([]);
 const total = ref(0);
 const page = ref(1);
-const pageSize = ref(20);
+const pageSize = ref(DEFAULT_VIEW_PAGE_SIZE);
 const searchValues = reactive<Record<string, any>>({});
 const appliedFilters = ref<ViewFilter[]>([]);
 /** 运行时按钮（视图按钮配置 + 菜单按钮配置，后端已按当前用户生效权限码过滤） */
