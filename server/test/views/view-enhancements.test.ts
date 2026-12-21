@@ -28,7 +28,16 @@ interface ViewBody {
   columns: Array<{ field: string; title: string; order: number }>;
   searchItems: Array<{ field: string; operator: string; control: string }>;
   joinedFields: Array<{ name: string; label: string; type: string }>;
-  buttons: Array<{ buttonId: number; label: string; icon: string; position: string; visible: boolean; sort: number }>;
+  buttons: Array<{
+    action: string | null;
+    buttonId: number;
+    label: string;
+    icon: string;
+    position: string;
+    visible: boolean;
+    sort: number;
+    templateUrl: string;
+  }>;
 }
 
 const METADATA_TABLES = new Set([
@@ -1204,10 +1213,10 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
       const view = await createViewOk({ name: '默认按钮视图', formId: form });
       expect(view.selectionMode).toBe('multi');
       expect(view.buttons).toEqual([
-        { buttonId: addDef.id, label: '', icon: '', position: 'toolbar', visible: true, sort: 10 },
-        { buttonId: editDef.id, label: '', icon: '', position: 'row', visible: true, sort: 20 },
-        { buttonId: deleteDef.id, label: '', icon: '', position: 'row', visible: true, sort: 30 },
-        { buttonId: viewDef.id, label: '', icon: '', position: 'row', visible: true, sort: 40 },
+        { action: 'add', buttonId: addDef.id, label: '', icon: '', position: 'toolbar', visible: true, sort: 10, templateUrl: '' },
+        { action: 'edit', buttonId: editDef.id, label: '', icon: '', position: 'row', visible: true, sort: 20, templateUrl: '' },
+        { action: 'delete', buttonId: deleteDef.id, label: '', icon: '', position: 'row', visible: true, sort: 30, templateUrl: '' },
+        { action: 'view', buttonId: viewDef.id, label: '', icon: '', position: 'row', visible: true, sort: 40, templateUrl: '' },
       ]);
 
       const batchRun = await createCustomButton({
@@ -1238,11 +1247,11 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
         ],
       });
       expect(configured.buttons).toEqual([
-        { buttonId: addDef.id, label: '新建单据', icon: 'Plus', position: 'toolbar', visible: true, sort: 5 },
-        { buttonId: batchRun.id, label: '批量处理', icon: 'Cpu', position: 'toolbar', visible: true, sort: 15 },
-        { buttonId: deleteDef.id, label: '', icon: '', position: 'row', visible: false, sort: 25 },
-        { buttonId: viewDef.id, label: '', icon: '', position: 'row', visible: true, sort: 35 },
-        { buttonId: rowRun.id, label: '行处理', icon: '', position: 'row', visible: true, sort: 45 },
+        { action: 'add', buttonId: addDef.id, label: '新建单据', icon: 'Plus', position: 'toolbar', visible: true, sort: 5, templateUrl: '' },
+        { action: null, buttonId: batchRun.id, label: '批量处理', icon: 'Cpu', position: 'toolbar', visible: true, sort: 15, templateUrl: '' },
+        { action: 'delete', buttonId: deleteDef.id, label: '', icon: '', position: 'row', visible: false, sort: 25, templateUrl: '' },
+        { action: 'view', buttonId: viewDef.id, label: '', icon: '', position: 'row', visible: true, sort: 35, templateUrl: '' },
+        { action: null, buttonId: rowRun.id, label: '行处理', icon: '', position: 'row', visible: true, sort: 45, templateUrl: '' },
       ]);
       // 详情与列表保持一致
       const detail = await withAuth(app.httpRequest().get(`/api/views/${configured.id}`));
@@ -1257,7 +1266,7 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
       });
       expect(replaced.status, JSON.stringify(replaced.body)).toBe(200);
       expect((replaced.body.data as ViewBody).buttons).toEqual([
-        { buttonId: editDef.id, label: '编辑订单', icon: 'Edit', position: 'row', visible: true, sort: 1 },
+        { action: 'edit', buttonId: editDef.id, label: '编辑订单', icon: 'Edit', position: 'row', visible: true, sort: 1, templateUrl: '' },
       ]);
       const renamed = await withAuth(app.httpRequest().put(`/api/views/${configured.id}`)).send({
         name: '改名按钮视图',

@@ -1,0 +1,478 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import type { MockApplication } from '@eggjs/mock';
+import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
+import { closeTestApp, createTestApp, executeSql, queryRows } from '../helpers/database.ts';
+import { insertLegacyButton, insertLegacyButtonConfig } from '../helpers/legacy_buttons.ts';
+
+interface ViewButtonBody {
+  action: string | null;
+  buttonId: number;
+  label: string;
+  icon: string;
+  position: string;
+  visible: boolean;
+  sort: number;
+  templateUrl: string;
+}
+
+interface RuntimeButtonBody {
+  configId: number;
+  buttonId: number;
+  label: string;
+  icon: string;
+  code: string;
+  type: string;
+  action: string | null;
+  script: string | null;
+  position: string;
+  sort: number;
+  source: string;
+  templateUrl: string | null;
+}
+
+interface ViewBody {
+  id: number;
+  name: string;
+  sourceType: string;
+  formId: number | null;
+  columns: Array<{ field: string; title: string; visible: boolean; order: number; format: string }>;
+  buttons: ViewButtonBody[];
+}
+
+interface ButtonOptionBody {
+  buttonId: number;
+  action: string;
+  name: string;
+  icon: string;
+  position: string;
+  default: boolean;
+}
+
+interface GrantButtonNode {
+  configId: number;
+  buttonId: number;
+  name: string;
+  label: string;
+  code: string;
+  buttonCode: string;
+  ownerType: string;
+}
+
+interface GrantMenuNode {
+  id: number;
+  code: string | null;
+  children: GrantButtonNode[];
+}
+
+const METADATA_TABLES = new Set([
+  'sys_user',
+  'sys_dept',
+  'sys_menu',
+  'sys_button',
+  'sys_menu_button',
+  'sys_role',
+  'sys_user_role',
+  'sys_user_dept',
+  'sys_dept_leader',
+  'sys_role_menu',
+  'sys_role_button',
+  'form_def',
+  'view_def',
+  'dashboard_def',
+  'serial_counter',
+]);
+
+const ORDER_FIELDS = [
+  { name: 'title', label: '标题', type: 'input', required: true },
+  { name: 'amount', label: '金额', type: 'number' },
+  {
+    name: 'status',
+    label: '状态',
+    type: 'select',
+    options: [
+      { label: '待处理', value: 'todo' },
+      { label: '已完成', value: 'done' },
+    ],
+  },
+  { name: 'done', label: '是否完成', type: 'switch' },
+  { name: 'due_date', label: '截止日期', type: 'date' },
+];
+
+describe('视图标准按钮与导入导出（Seam A）', () => {
+  let app: MockApplication;
+  let adminToken: string;
+
+  beforeAll(async () => {
+    app = await createTestApp();
+    const login = await loginAsAdmin(app);
+    adminToken = login.token;
+  });
+
+  afterAll(async () => {
+    await closeTestApp(app);
+  });
+
+  beforeEach(async () => {
+    const tables = await queryRows<Record<string, string>>('SHOW TABLES');
+    for (const row of tables) {
+      const name = String(Object.values(row)[0]);
+      if (!METADATA_TABLES.has(name)) {
+        await executeSql(`DROP TABLE IF EXISTS \`${name.replace(/`/g, '``')}\``);
+      }
+    }
+    await executeSql('DELETE FROM sys_menu_button');
+    await executeSql('DELETE FROM sys_role_button');
+    await executeSql('DELETE FROM sys_role_menu');
+    await executeSql('DELETE FROM sys_user_role');
+    await executeSql('DELETE FROM sys_role');
+    await executeSql('DELETE FROM sys_user WHERE is_builtin = 0');
+    await executeSql('DELETE FROM sys_button WHERE builtin = 0');
+    await executeSql('DELETE FROM sys_button WHERE is_default = 1 AND menu_id IS NOT NULL');
+    await executeSql('DELETE FROM sys_menu WHERE is_builtin = 0');
+    await executeSql('DELETE FROM form_def');
+    await executeSql('DELETE FROM view_def');
+  });
+
+  function withAuth<T extends { set(field: string, value: string): T }>(request: T, token = adminToken): T {
+    return request.set('Authorization', `Bearer ${token}`);
+  }
+
+  async function createForm(name = '订单', fields: unknown[] = ORDER_FIELDS): Promise<number> {
+    const res = await withAuth(app.httpRequest().post('/api/forms')).send({ name, fields });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return (res.body.data as { id: number }).id;
+  }
+
+  async function createView(payload: Record<string, unknown>) {
+    return withAuth(app.httpRequest().post('/api/views')).send(payload);
+  }
+
+  async function createViewOk(payload: Record<string, unknown>): Promise<ViewBody> {
+    const res = await createView(payload);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.data as ViewBody;
+  }
+
+  async function buttonOptions(): Promise<ButtonOptionBody[]> {
+    const res = await withAuth(app.httpRequest().get('/api/views/button-options'));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return (res.body.data as { buttons: ButtonOptionBody[] }).buttons;
+  }
+
+  async function runtimeButtons(viewId: number, menuId?: number, token = adminToken): Promise<RuntimeButtonBody[]> {
+    const qs = menuId === undefined ? '' : `?menuId=${menuId}`;
+    const res = await withAuth(app.httpRequest().get(`/api/views/${viewId}/buttons${qs}`), token);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return (res.body.data as { buttons: RuntimeButtonBody[] }).buttons;
+  }
+
+  async function createMenu(viewId: number, name = '订单台账'): Promise<number> {
+    const res = await withAuth(app.httpRequest().post('/api/menus')).send({
+      name,
+      icon: '📋',
+      sort: 30,
+      contentType: 'view',
+      target: String(viewId),
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return (res.body.data as { id: number }).id;
+  }
+
+  async function grantOptions(): Promise<GrantMenuNode[]> {
+    const res = await withAuth(app.httpRequest().get('/api/roles/grant-options'));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return (res.body.data as { tree: GrantMenuNode[] }).tree;
+  }
+
+  async function createRoleWithUser(username: string, menuId: number, configIds: number[]): Promise<string> {
+    const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({
+      name: `${username}-role`,
+      menuIds: [menuId],
+      buttonConfigIds: configIds,
+    });
+    expect(roleRes.status, JSON.stringify(roleRes.body)).toBe(200);
+    const roleId = (roleRes.body.data as { id: number }).id;
+    const userRes = await withAuth(app.httpRequest().post('/api/users')).send({
+      username,
+      name: username,
+      password: `${username}-pass`,
+      roleIds: [roleId],
+    });
+    expect(userRes.status, JSON.stringify(userRes.body)).toBe(200);
+    const login = await loginAs(app, username, `${username}-pass`);
+    return login.token;
+  }
+
+  test('固定标准按钮：button-options 返回 8 个固定按钮；新建视图默认带入前 4 个；模板地址仅导入模板可配并校验格式', async () => {
+    const formId = await createForm();
+    const options = await buttonOptions();
+    expect(options.map((item) => item.action)).toEqual([
+      'add',
+      'edit',
+      'delete',
+      'view',
+      'import',
+      'importTemplate',
+      'export',
+      'batchDelete',
+    ]);
+    expect(options.map((item) => item.name)).toEqual([
+      '新增',
+      '编辑',
+      '删除',
+      '查看',
+      '导入',
+      '导入模板',
+      '导出',
+      '批量删除',
+    ]);
+    expect(options.map((item) => item.default)).toEqual([true, true, true, true, false, false, false, false]);
+    expect(options.every((item) => Number.isInteger(item.buttonId) && item.buttonId > 0)).toBe(true);
+    const optionByAction = new Map(options.map((item) => [item.action, item]));
+
+    const defaultView = await createViewOk({ name: '默认按钮视图', formId });
+    expect(defaultView.buttons).toEqual([
+      {
+        action: 'add',
+        buttonId: optionByAction.get('add')!.buttonId,
+        label: '',
+        icon: '',
+        position: 'toolbar',
+        visible: true,
+        sort: 10,
+        templateUrl: '',
+      },
+      {
+        action: 'edit',
+        buttonId: optionByAction.get('edit')!.buttonId,
+        label: '',
+        icon: '',
+        position: 'row',
+        visible: true,
+        sort: 20,
+        templateUrl: '',
+      },
+      {
+        action: 'delete',
+        buttonId: optionByAction.get('delete')!.buttonId,
+        label: '',
+        icon: '',
+        position: 'row',
+        visible: true,
+        sort: 30,
+        templateUrl: '',
+      },
+      {
+        action: 'view',
+        buttonId: optionByAction.get('view')!.buttonId,
+        label: '',
+        icon: '',
+        position: 'row',
+        visible: true,
+        sort: 40,
+        templateUrl: '',
+      },
+    ]);
+
+    const internalTemplate = '/files/123e4567-e89b-12d3-a456-426614174000';
+    const configured = await createViewOk({
+      name: '全按钮视图',
+      formId,
+      buttons: [
+        { action: 'add', label: '新增订单', sort: 10 },
+        { action: 'edit', sort: 20 },
+        { action: 'delete', sort: 30 },
+        { action: 'view', sort: 40 },
+        { action: 'import', label: '导入数据', sort: 50 },
+        { action: 'importTemplate', sort: 60, templateUrl: internalTemplate },
+        { action: 'export', sort: 70 },
+        { action: 'batchDelete', label: '批量删除', sort: 80 },
+      ],
+    });
+    expect(configured.buttons.map((item) => [item.action, item.buttonId, item.templateUrl])).toEqual(
+      options.map((item) => [
+        item.action,
+        item.buttonId,
+        item.action === 'importTemplate' ? internalTemplate : '',
+      ]),
+    );
+    expect(configured.buttons[4]).toMatchObject({ action: 'import', label: '导入数据', position: 'toolbar' });
+    // 外部 URL 模板地址同样允许
+    const external = await withAuth(app.httpRequest().put(`/api/views/${configured.id}`)).send({
+      buttons: [{ action: 'importTemplate', templateUrl: 'https://example.com/tpl/order.xlsx' }],
+    });
+    expect(external.status, JSON.stringify(external.body)).toBe(200);
+    expect((external.body.data as ViewBody).buttons[0]).toMatchObject({
+      action: 'importTemplate',
+      templateUrl: 'https://example.com/tpl/order.xlsx',
+    });
+
+    // 非法配置
+    const invalidCases: Array<{ buttons: unknown; message: string }> = [
+      { buttons: [{ action: 'unknownAction' }], message: '不支持' },
+      { buttons: [{ action: 'add' }, { action: 'add' }], message: '重复' },
+      { buttons: [{ action: 'export', templateUrl: internalTemplate }], message: '仅「导入模板」按钮支持配置模板地址' },
+      {
+        buttons: [{ action: 'importTemplate', templateUrl: 'javascript:alert(1)' }],
+        message: '模板地址格式不正确',
+      },
+      {
+        buttons: [{ action: 'importTemplate', templateUrl: '/files/not-a-uuid' }],
+        message: '模板地址格式不正确',
+      },
+      {
+        buttons: [{ action: 'importTemplate', templateUrl: 123 }],
+        message: '模板地址必须为字符串',
+      },
+    ];
+    for (const item of invalidCases) {
+      const res = await createView({ name: '坏按钮视图', formId, buttons: item.buttons });
+      expect(res.status, JSON.stringify(item.buttons)).toBe(400);
+      expect(res.body.message, JSON.stringify(item.buttons)).toContain(item.message);
+    }
+  });
+
+  test('兼容旧视图按钮配置与旧全局自定义按钮（只读）：旧存储 buttonId 规范化出 action；运行时可解析', async () => {
+    const formId = await createForm();
+    const options = await buttonOptions();
+    const optionByAction = new Map(options.map((item) => [item.action, item]));
+    const legacyCustomId = await insertLegacyButton({
+      name: '批量处理',
+      code: 'view:batchRun',
+      icon: 'Cpu',
+      category: 'view',
+      position: 'toolbar',
+      type: 'custom',
+      script: 'api.refresh();',
+    });
+    const view = await createViewOk({ name: '旧配置视图', formId });
+    // 模拟 #60 之前保存的旧按钮配置 JSON（只有 buttonId）
+    const legacyStored = [
+      { buttonId: optionByAction.get('add')!.buttonId, label: '新建', icon: '', position: 'toolbar', visible: true, sort: 10 },
+      { buttonId: legacyCustomId, label: '批量处理', icon: 'Cpu', position: 'toolbar', visible: true, sort: 20 },
+    ];
+    await executeSql('UPDATE view_def SET buttons = ? WHERE id = ?', [JSON.stringify(legacyStored), view.id]);
+    const detail = await withAuth(app.httpRequest().get(`/api/views/${view.id}`));
+    expect(detail.status).toBe(200);
+    expect((detail.body.data as ViewBody).buttons).toEqual([
+      {
+        action: 'add',
+        buttonId: optionByAction.get('add')!.buttonId,
+        label: '新建',
+        icon: '',
+        position: 'toolbar',
+        visible: true,
+        sort: 10,
+        templateUrl: '',
+      },
+      {
+        action: null,
+        buttonId: legacyCustomId,
+        label: '批量处理',
+        icon: 'Cpu',
+        position: 'toolbar',
+        visible: true,
+        sort: 20,
+        templateUrl: '',
+      },
+    ]);
+    const menuId = await createMenu(view.id, '旧配置台账');
+    const buttons = await runtimeButtons(view.id, menuId);
+    expect(buttons.map((item) => [item.label, item.action, item.code, item.type])).toEqual([
+      ['新建', 'add', `menu:${menuId}:add`, 'standard'],
+      ['批量处理', null, 'view:batchRun', 'custom'],
+    ]);
+    expect(buttons[1]).toMatchObject({ buttonId: legacyCustomId, script: 'api.refresh();' });
+
+    // 旧菜单按钮配置（ownerType=menu）仍兼容追加
+    const menuLegacyId = await insertLegacyButton({
+      name: '旧菜单按钮',
+      code: 'view:legacyMenu',
+      position: 'toolbar',
+      type: 'custom',
+      script: 'api.message("legacy");',
+    });
+    await insertLegacyButtonConfig({ ownerType: 'menu', ownerId: menuId, buttonId: menuLegacyId, label: '旧菜单按钮', sort: 90 });
+    const merged = await runtimeButtons(view.id, menuId);
+    expect(merged.map((item) => item.code)).toContain('view:legacyMenu');
+
+    // 旧配置视图再次保存（按新 action 配置）后仍正常
+    const resaved = await withAuth(app.httpRequest().put(`/api/views/${view.id}`)).send({
+      buttons: [{ action: 'add', label: '新建' }, { action: 'import', label: '导入' }],
+    });
+    expect(resaved.status, JSON.stringify(resaved.body)).toBe(200);
+    expect((resaved.body.data as ViewBody).buttons.map((item) => item.action)).toEqual(['add', 'import']);
+  });
+
+  test('运行时按钮权限：import/export/importTemplate 使用 menu:<menuId>:<动作>；批量删除与删除共用 menu:<menuId>:delete，角色树不单列批量删除', async () => {
+    const formId = await createForm();
+    const options = await buttonOptions();
+    const optionByAction = new Map(options.map((item) => [item.action, item]));
+    const view = await createViewOk({
+      name: '权限按钮视图',
+      formId,
+      buttons: [
+        { action: 'add', sort: 10 },
+        { action: 'edit', sort: 20 },
+        { action: 'delete', sort: 30 },
+        { action: 'view', sort: 40 },
+        { action: 'import', sort: 50 },
+        { action: 'importTemplate', sort: 60, templateUrl: '/files/123e4567-e89b-12d3-a456-426614174000' },
+        { action: 'export', sort: 70 },
+        { action: 'batchDelete', sort: 80 },
+      ],
+    });
+    const menuId = await createMenu(view.id, '权限台账');
+
+    // 角色树聚合视图按钮配置：不单列批量删除（与删除共用权限码）
+    const tree = await grantOptions();
+    const menuNode = tree.find((node) => node.id === menuId)!;
+    expect(menuNode.children.map((child) => [child.buttonCode, child.code])).toEqual([
+      ['action:add', `menu:${menuId}:add`],
+      ['action:edit', `menu:${menuId}:edit`],
+      ['action:delete', `menu:${menuId}:delete`],
+      ['action:view', `menu:${menuId}:view`],
+      ['action:import', `menu:${menuId}:import`],
+      ['action:importTemplate', `menu:${menuId}:importTemplate`],
+      ['action:export', `menu:${menuId}:export`],
+    ]);
+    const configIdOf = (action: string): number =>
+      menuNode.children.find((child) => child.buttonCode === `action:${action}`)!.configId;
+
+    // admin 看到全部按钮：批量删除权限码与删除一致，导入模板带模板地址
+    const allButtons = await runtimeButtons(view.id, menuId);
+    expect(allButtons.map((item) => [item.action, item.code])).toEqual([
+      ['add', `menu:${menuId}:add`],
+      ['edit', `menu:${menuId}:edit`],
+      ['delete', `menu:${menuId}:delete`],
+      ['view', `menu:${menuId}:view`],
+      ['import', `menu:${menuId}:import`],
+      ['importTemplate', `menu:${menuId}:importTemplate`],
+      ['export', `menu:${menuId}:export`],
+      ['batchDelete', `menu:${menuId}:delete`],
+    ]);
+    expect(allButtons.find((item) => item.action === 'importTemplate')?.templateUrl).toBe(
+      '/files/123e4567-e89b-12d3-a456-426614174000',
+    );
+
+    // 仅授予「删除」权限：运行时同时可见删除与批量删除（批量删除不需单独授权）
+    const deleteOnlyToken = await createRoleWithUser('view-delete-user', menuId, [configIdOf('delete')]);
+    const deleteOnlyButtons = await runtimeButtons(view.id, menuId, deleteOnlyToken);
+    expect(deleteOnlyButtons.map((item) => item.action)).toEqual(['delete', 'batchDelete']);
+    expect(deleteOnlyButtons.every((item) => item.code === `menu:${menuId}:delete`)).toBe(true);
+
+    // 仅授予导入/导出/模板配置：运行时可见对应按钮
+    const ioToken = await createRoleWithUser('view-io-user', menuId, [
+      configIdOf('import'),
+      configIdOf('export'),
+      configIdOf('importTemplate'),
+    ]);
+    const ioButtons = await runtimeButtons(view.id, menuId, ioToken);
+    expect(ioButtons.map((item) => item.action)).toEqual(['import', 'importTemplate', 'export']);
+    expect(ioButtons.map((item) => item.code)).toEqual([
+      `menu:${menuId}:import`,
+      `menu:${menuId}:importTemplate`,
+      `menu:${menuId}:export`,
+    ]);
+  });
+});

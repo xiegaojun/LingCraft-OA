@@ -48,16 +48,82 @@ export const VIEW_BUTTON_POSITIONS = ['toolbar', 'row'] as const;
 export type ViewButtonPosition = (typeof VIEW_BUTTON_POSITIONS)[number];
 
 /**
- * 视图按钮配置：引用全局按钮目录（按钮定义），可本地改名/图标/位置/显隐/排序；
- * label / icon 为空串表示使用按钮定义默认值（与表单按钮配置一致）。
+ * 视图标准按钮（v3 固定 8 个）：新增 / 编辑 / 删除 / 查看 / 导入 / 导入模板 / 导出 / 批量删除。
+ * 批量删除与删除共用权限码 `menu:<menuId>:delete`（见 button_grants 的权限动作别名）。
+ */
+export const VIEW_STANDARD_ACTIONS = [
+  'add',
+  'edit',
+  'delete',
+  'view',
+  'import',
+  'importTemplate',
+  'export',
+  'batchDelete',
+] as const;
+export type ViewStandardAction = (typeof VIEW_STANDARD_ACTIONS)[number];
+
+/** 新建视图默认带入的标准按钮（前 4 个） */
+export const DEFAULT_VIEW_BUTTON_ACTIONS: readonly ViewStandardAction[] = ['add', 'edit', 'delete', 'view'];
+
+export function isViewStandardAction(value: unknown): value is ViewStandardAction {
+  return typeof value === 'string' && (VIEW_STANDARD_ACTIONS as readonly string[]).includes(value);
+}
+
+/**
+ * 视图按钮配置：v3 视图标准按钮按固定动作键配置（action），本地可改名/图标/位置/显隐/排序；
+ * label / icon 为空串表示使用按钮定义默认值；兼容旧配置的 buttonId 引用（旧全局自定义按钮只读兼容，action 为 null）。
+ * templateUrl 仅「导入模板」按钮可配置（站内文件链接 `/files/<uuid>` 或外部 http(s) URL）。
  */
 export interface ViewButtonConfig {
+  /** 标准按钮动作键（固定 8 个之一）；旧全局自定义按钮兼容项为 null */
+  action: ViewStandardAction | null;
+  /** 按钮定义 id（标准按钮为内置 action:<动作> 定义 id；旧自定义按钮为旧目录按钮定义 id） */
   buttonId: number;
   label: string;
   icon: string;
   position: ViewButtonPosition;
   visible: boolean;
   sort: number;
+  /** 仅「导入模板」按钮可配置的模板地址；其它按钮为空串 */
+  templateUrl: string;
+}
+
+const FILE_UUID_PATTERN = /^\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * 校验并规范化「导入模板」按钮的模板地址：允许空串、站内文件链接 `/files/<uuid>` 或外部 http(s) URL；
+ * 其它格式一律 400。
+ */
+export function parseViewButtonTemplateUrl(value: unknown, buttonName: string): string {
+  if (value === undefined || value === null) {
+    return '';
+  }
+  if (typeof value !== 'string') {
+    throw new ApiError(400, `视图按钮配置「${buttonName}」的模板地址必须为字符串`);
+  }
+  const trimmed = value.trim();
+  if (trimmed === '') {
+    return '';
+  }
+  if (trimmed.length > 512) {
+    throw new ApiError(400, `视图按钮配置「${buttonName}」的模板地址不能超过 512 个字符`);
+  }
+  if (FILE_UUID_PATTERN.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const url = new URL(trimmed);
+    if ((url.protocol === 'http:' || url.protocol === 'https:') && url.hostname) {
+      return trimmed;
+    }
+  } catch {
+    // 非 URL，按格式错误处理
+  }
+  throw new ApiError(
+    400,
+    `视图按钮配置「${buttonName}」的模板地址格式不正确（仅支持 http(s) 链接或站内 /files/<uuid> 链接）`,
+  );
 }
 
 /** 显式关联关系：主表字段 = 被关联表字段（LEFT JOIN），被关联表按别名寻址 `alias.field` */

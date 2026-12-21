@@ -9,6 +9,7 @@ import {
   effectiveButtonCode,
   resolveButtonConfigGrants,
   resolveLegacyButtonGrants,
+  standardButtonAction,
   type ButtonGrantDescriptor,
 } from '../../perm/service/button_grants.ts';
 import { SysMenu, type MenuContentType, type MenuIconType } from '../../menu/model/SysMenu.ts';
@@ -200,8 +201,25 @@ export class RoleService {
           return false;
         })
         .sort((a, b) => Number(a.sort) - Number(b.sort) || Number(a.id) - Number(b.id));
-      const children: RoleGrantButtonNode[] = [];
+      // 同一按钮定义多来源配置（视图/表单自身配置 + 历史菜单配置）时去重，优先目标定义配置；
+      // 批量删除与删除共用权限码，角色树不单列（过滤 batchDelete 配置）
+      const chosenByButton = new Map<number, (typeof candidates)[number]>();
       for (const config of candidates) {
+        const button = buttonById.get(Number(config.buttonId));
+        if (!button || standardButtonAction(button) === 'batchDelete') {
+          continue;
+        }
+        const key = Number(button.id);
+        const previous = chosenByButton.get(key);
+        if (!previous || (previous.ownerType !== targetType && config.ownerType === targetType)) {
+          chosenByButton.set(key, config);
+        }
+      }
+      const chosenConfigs = [...chosenByButton.values()].sort(
+        (a, b) => Number(a.sort) - Number(b.sort) || Number(a.id) - Number(b.id),
+      );
+      const children: RoleGrantButtonNode[] = [];
+      for (const config of chosenConfigs) {
         const button = buttonById.get(Number(config.buttonId));
         if (!button) {
           continue;

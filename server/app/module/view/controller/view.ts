@@ -19,6 +19,7 @@ import {
   type ViewFormOption,
   type ViewItem,
   type ViewRuntimeButton,
+  type ViewStandardButtonOption,
 } from '../service/ViewService.ts';
 
 /**
@@ -59,6 +60,15 @@ export class ViewController {
   async options(@HTTPContext() ctx: Context): Promise<ApiEnvelope<{ forms: ViewFormOption[] }>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'view-design');
     return success({ forms: await this.viewService.listFormOptions() });
+  }
+
+  /** 视图设计器固定标准按钮选项（v3 固定 8 个，默认标记前 4 个） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/button-options' })
+  async buttonOptions(
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<{ buttons: ViewStandardButtonOption[] }>> {
+    await this.permissionService.assertMenuCode(ctx.currentUser!, 'view-design');
+    return success({ buttons: await this.viewService.listStandardViewButtons() });
   }
 
   /** 视图定义详情（视图设计或拥有指向该视图的视图菜单权限） */
