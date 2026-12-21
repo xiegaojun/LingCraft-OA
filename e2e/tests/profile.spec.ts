@@ -5,8 +5,12 @@ import {
   apiPost,
   cleanupFileData,
   cleanupTestData,
+  fixedButtonConfigId,
   loginAs,
   loginAsAdmin,
+  loginToken,
+  menuIdByCode,
+  toastOf,
   windowFor,
 } from '../helpers';
 
@@ -244,5 +248,84 @@ test.describe('个人中心（Seam B 冒烟）', () => {
     await expect(page.getByTestId('taskbar-avatar-image')).toHaveCount(0);
     await expect(page.getByTestId('taskbar-avatar')).toHaveText('超');
     expect((await request.get(secondUrl)).status()).toBe(404);
+  });
+
+  test('个人中心身份证：非必填；非法值被拒绝提示且不落库；合法 18 位保存回显（小写 x 规范为 X，刷新保持），可清空', async ({
+    page,
+    request,
+  }) => {
+    const VALID_ID_CARD = '11010519491231002X';
+    const INVALID_ID_CARD = '110105194912310021';
+    const { token } = await adminSession(request);
+    const profileMenuId = await menuIdByCode(request, token, 'profile');
+    const buttonConfigIds = [
+      await fixedButtonConfigId(request, token, 'profile', 'saveProfile'),
+      await fixedButtonConfigId(request, token, 'profile', 'changePassword'),
+    ];
+    const deptTree = (await apiGet(request, token, '/api/depts/tree')) as Array<{ id: number; name: string }>;
+    const dept = (await apiPost(request, token, '/api/depts', { name: '研发部', parentId: deptTree[0].id })) as {
+      id: number;
+    };
+    const role = (await apiPost(request, token, '/api/roles', {
+      name: '个人中心身份证角色',
+      menuIds: [profileMenuId],
+      buttonConfigIds,
+    })) as { id: number };
+    await apiPost(request, token, '/api/users', {
+      username: 'idcarduser',
+      name: '王五',
+      password: 'idcard-pass-1',
+      deptId: dept.id,
+      roleIds: [role.id],
+    });
+    const userToken = await loginToken(request, 'idcarduser', 'idcard-pass-1');
+
+    await loginAs(page, 'idcarduser', 'idcard-pass-1');
+    await page.getByTestId('desktop-icon-profile').dblclick();
+    const win = windowFor(page, 'profile');
+    await expect(win.getByTestId('profile-page')).toBeVisible();
+    // 未设置身份证号：表单为空（非必填）
+    await expect(win.getByTestId('profile-form-idcard')).toHaveValue('');
+    expect(((await apiGet(request, userToken, '/api/profile')) as { idCard: string | null }).idCard).toBeNull();
+
+    // 非法值（校验位错误）：客户端拦截并提示「身份证号格式不正确」，不保存、不影响其他资料
+    await win.getByTestId('profile-form-idcard').fill(INVALID_ID_CARD);
+    await win.getByTestId('profile-form-submit').click();
+    await expect(win.getByTestId('profile-form-error')).toContainText('身份证号格式不正确');
+    await expect(win.getByTestId('profile-form-idcard')).toHaveValue(INVALID_ID_CARD);
+    expect(((await apiGet(request, userToken, '/api/profile')) as { idCard: string | null }).idCard).toBeNull();
+
+    // 非法出生日期同样被拒绝
+    await win.getByTestId('profile-form-idcard').fill('11010519991331002X');
+    await win.getByTestId('profile-form-submit').click();
+    await expect(win.getByTestId('profile-form-error')).toContainText('身份证号格式不正确');
+
+    // 合法值（小写 x）保存成功：规范化为大写 X 回显，错误提示消失，接口与页面一致
+    await win.getByTestId('profile-form-idcard').fill('11010519491231002x');
+    await win.getByTestId('profile-form-submit').click();
+    await expect(toastOf(page, '个人资料已保存')).toBeVisible();
+    await expect(win.getByTestId('profile-form-error')).toHaveCount(0);
+    await expect(win.getByTestId('profile-form-idcard')).toHaveValue(VALID_ID_CARD);
+    expect(((await apiGet(request, userToken, '/api/profile')) as { idCard: string | null }).idCard).toBe(
+      VALID_ID_CARD,
+    );
+
+    // 刷新窗口与整页刷新后回显保持；其他资料不受影响
+    await win.getByTestId('window-refresh').click();
+    await expect(win.getByTestId('profile-form-idcard')).toHaveValue(VALID_ID_CARD);
+    await expect(win.getByTestId('profile-form-name')).toHaveValue('王五');
+    await page.reload();
+    const restored = windowFor(page, 'profile');
+    await expect(restored.getByTestId('profile-form-idcard')).toHaveValue(VALID_ID_CARD);
+    await expect(restored.getByTestId('profile-form-name')).toHaveValue('王五');
+
+    // 清空保存：非必填，保存为 null，刷新后为空
+    await restored.getByTestId('profile-form-idcard').fill('');
+    await restored.getByTestId('profile-form-submit').click();
+    await expect(toastOf(page, '个人资料已保存')).toBeVisible();
+    await expect(restored.getByTestId('profile-form-idcard')).toHaveValue('');
+    expect(((await apiGet(request, userToken, '/api/profile')) as { idCard: string | null }).idCard).toBeNull();
+    await restored.getByTestId('window-refresh').click();
+    await expect(restored.getByTestId('profile-form-idcard')).toHaveValue('');
   });
 });

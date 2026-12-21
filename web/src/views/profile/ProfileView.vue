@@ -5,14 +5,15 @@ import { ApiError } from '@/api/http';
 import { changePassword, fetchProfile, removeAvatar, updateProfile, uploadAvatar } from '@/api/profile';
 import { useAuthStore } from '@/stores/auth';
 import { avatarColor, avatarInitial } from '@/utils/avatar';
+import { isValidIdCard } from '@/utils/idcard';
 import type { MenuItem, ProfileInfo } from '@/types/api';
 
 /**
  * 个人中心页面：在「个人中心」内置菜单的窗口中渲染。
  * 展示头像（已上传图片圆形裁切显示；未上传时为首字母彩色头像）、账号与所属部门；
  * 可上传/更换/恢复默认头像（JPG/PNG/WebP ≤2MB，任务栏同步）；
- * 可编辑本人姓名/手机/邮箱并保存；修改密码需提供正确原密码，成功后旧密码失效。
- * 所有操作仅作用于当前登录用户本人。
+ * 可编辑本人姓名/手机/邮箱/身份证号并保存（身份证号选填，18 位国标校验与用户管理共用同一规则与提示）；
+ * 修改密码需提供正确原密码，成功后旧密码失效。所有操作仅作用于当前登录用户本人。
  */
 const props = defineProps<{
   menu: MenuItem;
@@ -26,7 +27,7 @@ const profile = ref<ProfileInfo | null>(null);
 const loading = ref(true);
 const loadError = ref('');
 
-const profileForm = reactive({ name: '', phone: '', email: '' });
+const profileForm = reactive({ name: '', phone: '', email: '', idCard: '' });
 const profileError = ref('');
 const profileSaving = ref(false);
 
@@ -127,6 +128,7 @@ function applyProfile(info: ProfileInfo): void {
   profileForm.name = info.name;
   profileForm.phone = info.phone ?? '';
   profileForm.email = info.email ?? '';
+  profileForm.idCard = info.idCard ?? '';
 }
 
 async function load(): Promise<void> {
@@ -150,12 +152,19 @@ async function handleSaveProfile(): Promise<void> {
     return;
   }
   profileError.value = '';
+  const idCard = profileForm.idCard.trim();
+  // 身份证号非必填；填写时按 18 位国标校验（与服务端/用户管理共用规则与错误提示）
+  if (idCard && !isValidIdCard(idCard)) {
+    profileError.value = '身份证号格式不正确';
+    return;
+  }
   profileSaving.value = true;
   try {
     const updated = await updateProfile({
       name: profileForm.name.trim(),
       phone: profileForm.phone.trim(),
       email: profileForm.email.trim(),
+      idCard,
     });
     applyProfile(updated);
     // 同步任务栏等处展示的当前用户姓名（/api/auth/me 实时读取）
@@ -309,6 +318,15 @@ async function handleChangePassword(): Promise<void> {
                 maxlength="128"
                 autocomplete="off"
                 data-testid="profile-form-email"
+              />
+            </el-form-item>
+            <el-form-item label="身份证号">
+              <el-input
+                v-model="profileForm.idCard"
+                placeholder="选填，18 位身份证号"
+                maxlength="18"
+                autocomplete="off"
+                data-testid="profile-form-idcard"
               />
             </el-form-item>
             <div class="profile-actions">

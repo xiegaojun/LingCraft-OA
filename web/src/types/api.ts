@@ -1662,6 +1662,8 @@ export interface ProfileInfo {
   name: string;
   phone: string | null;
   email: string | null;
+  /** 身份证号（18 位国标格式，选填）；未设置时为 null */
+  idCard: string | null;
   deptId: number | null;
   deptName: string | null;
   /** 所属部门 id 集合（主部门在前） */
@@ -1675,11 +1677,12 @@ export interface ProfileInfo {
   avatarUrl: string | null;
 }
 
-/** 个人中心修改资料入参（仅姓名/手机/邮箱；账号与部门不可自行修改） */
+/** 个人中心修改资料入参（姓名/手机/邮箱/身份证号；账号与部门不可自行修改） */
 export interface ProfilePayload {
   name: string;
   phone: string;
   email: string;
+  idCard: string;
 }
 
 /** 个人中心修改密码入参（需提供原密码；新密码 6-64 个字符） */

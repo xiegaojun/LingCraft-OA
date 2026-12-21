@@ -9,7 +9,7 @@ export function fetchProfile(): Promise<ProfileInfo> {
   });
 }
 
-/** 个人中心：保存本人姓名/手机/邮箱（仅作用于当前令牌用户） */
+/** 个人中心：保存本人姓名/手机/邮箱/身份证号（仅作用于当前令牌用户） */
 export function updateProfile(data: ProfilePayload): Promise<ProfileInfo> {
   return request<ProfileInfo>({
     url: '/profile',
