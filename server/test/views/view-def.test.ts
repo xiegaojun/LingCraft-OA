@@ -185,13 +185,13 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
     return menu!.id;
   }
 
-  test('新建视图：列与搜索项按表单元数据规范化，默认分页 20、列标题缺省取字段标签', async () => {
+  test('新建视图：列与搜索项按表单元数据规范化，默认分页 10、列标题缺省取字段标签', async () => {
     const form = await createForm();
     const res = await createView({ name: '订单列表', formId: form.id });
     expect(res.status).toBe(200);
     expect(res.body.code).toBe(0);
     const view = res.body.data as ViewItemBody;
-    expect(view).toMatchObject({ name: '订单列表', formId: form.id, formName: '订单', pageSize: 20, searchItems: [] });
+    expect(view).toMatchObject({ name: '订单列表', formId: form.id, formName: '订单', pageSize: 10, searchItems: [] });
     expect(view.id).toBeGreaterThan(0);
     expect(typeof view.createdAt).toBe('string');
     // 省略列配置时默认取表单未隐藏字段（按字段顺序）

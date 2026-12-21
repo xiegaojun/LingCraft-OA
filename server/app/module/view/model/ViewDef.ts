@@ -58,7 +58,7 @@ export class ViewDef extends Bone {
   @Attribute(DataTypes.JSON, { allowNull: true })
   declare buttons: ViewButtonConfig[] | null;
 
-  /** 分页大小（10 / 20 / 50 / 100，默认 20） */
+  /** 分页大小（10 / 20 / 50 / 100，默认 10） */
   @Attribute(DataTypes.INTEGER, { allowNull: false })
   declare pageSize: number;
 
