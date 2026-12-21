@@ -191,10 +191,7 @@ describe('视图标准按钮与导入导出（Seam A）', () => {
     return (res.body.data as { id: number }).id;
   }
 
-  function binaryParser(
-    res: NodeJS.ReadableStream & { setEncoding?: (encoding: string) => void },
-    callback: (error: Error | null, body?: Buffer) => void,
-  ): void {
+  function binaryParser(res: any, callback: (error: Error | null, body?: Buffer) => void): void {
     const chunks: Buffer[] = [];
     res.on('data', (chunk: Buffer | string) => {
       chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
@@ -220,7 +217,7 @@ describe('视图标准按钮与导入导出（Seam A）', () => {
 
   async function parseWorkbook(res: { body: Buffer }): Promise<ExcelJS.Worksheet> {
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(res.body);
+    await workbook.xlsx.load(res.body as unknown as ArrayBuffer);
     return workbook.worksheets[0];
   }
 
@@ -260,10 +257,7 @@ describe('视图标准按钮与导入导出（Seam A）', () => {
     menuId?: number,
     filename = 'import.xlsx',
   ) {
-    let request = app
-      .httpRequest()
-      .post(`/api/views/${viewId}/import`)
-      .set('Authorization', `Bearer ${token}`);
+    let request = app.httpRequest().post(`/api/views/${viewId}/import`).set('Authorization', `Bearer ${token}`);
     if (menuId !== undefined) {
       request = request.set('X-Menu-Id', String(menuId));
     }
@@ -274,10 +268,7 @@ describe('视图标准按钮与导入导出（Seam A）', () => {
   }
 
   async function importViewWithoutFile(viewId: number, token = adminToken, menuId?: number) {
-    let request = app
-      .httpRequest()
-      .post(`/api/views/${viewId}/import`)
-      .set('Authorization', `Bearer ${token}`);
+    let request = app.httpRequest().post(`/api/views/${viewId}/import`).set('Authorization', `Bearer ${token}`);
     if (menuId !== undefined) {
       request = request.set('X-Menu-Id', String(menuId));
     }
@@ -396,11 +387,7 @@ describe('视图标准按钮与导入导出（Seam A）', () => {
       ],
     });
     expect(configured.buttons.map((item) => [item.action, item.buttonId, item.templateUrl])).toEqual(
-      options.map((item) => [
-        item.action,
-        item.buttonId,
-        item.action === 'importTemplate' ? internalTemplate : '',
-      ]),
+      options.map((item) => [item.action, item.buttonId, item.action === 'importTemplate' ? internalTemplate : '']),
     );
     expect(configured.buttons[4]).toMatchObject({ action: 'import', label: '导入数据', position: 'toolbar' });
     // 外部 URL 模板地址同样允许
@@ -454,7 +441,14 @@ describe('视图标准按钮与导入导出（Seam A）', () => {
     const view = await createViewOk({ name: '旧配置视图', formId });
     // 模拟 #60 之前保存的旧按钮配置 JSON（只有 buttonId）
     const legacyStored = [
-      { buttonId: optionByAction.get('add')!.buttonId, label: '新建', icon: '', position: 'toolbar', visible: true, sort: 10 },
+      {
+        buttonId: optionByAction.get('add')!.buttonId,
+        label: '新建',
+        icon: '',
+        position: 'toolbar',
+        visible: true,
+        sort: 10,
+      },
       { buttonId: legacyCustomId, label: '批量处理', icon: 'Cpu', position: 'toolbar', visible: true, sort: 20 },
     ];
     await executeSql('UPDATE view_def SET buttons = ? WHERE id = ?', [JSON.stringify(legacyStored), view.id]);
@@ -498,13 +492,22 @@ describe('视图标准按钮与导入导出（Seam A）', () => {
       type: 'custom',
       script: 'api.message("legacy");',
     });
-    await insertLegacyButtonConfig({ ownerType: 'menu', ownerId: menuId, buttonId: menuLegacyId, label: '旧菜单按钮', sort: 90 });
+    await insertLegacyButtonConfig({
+      ownerType: 'menu',
+      ownerId: menuId,
+      buttonId: menuLegacyId,
+      label: '旧菜单按钮',
+      sort: 90,
+    });
     const merged = await runtimeButtons(view.id, menuId);
     expect(merged.map((item) => item.code)).toContain('view:legacyMenu');
 
     // 旧配置视图再次保存（按新 action 配置）后仍正常
     const resaved = await withAuth(app.httpRequest().put(`/api/views/${view.id}`)).send({
-      buttons: [{ action: 'add', label: '新建' }, { action: 'import', label: '导入' }],
+      buttons: [
+        { action: 'add', label: '新建' },
+        { action: 'import', label: '导入' },
+      ],
     });
     expect(resaved.status, JSON.stringify(resaved.body)).toBe(200);
     expect((resaved.body.data as ViewBody).buttons.map((item) => item.action)).toEqual(['add', 'import']);
@@ -512,8 +515,6 @@ describe('视图标准按钮与导入导出（Seam A）', () => {
 
   test('运行时按钮权限：import/export/importTemplate 使用 menu:<menuId>:<动作>；批量删除与删除共用 menu:<menuId>:delete，角色树不单列批量删除', async () => {
     const formId = await createForm();
-    const options = await buttonOptions();
-    const optionByAction = new Map(options.map((item) => [item.action, item]));
     const view = await createViewOk({
       name: '权限按钮视图',
       formId,
@@ -755,7 +756,13 @@ describe('视图标准按钮与导入导出（Seam A）', () => {
       done: true,
       due_date: '2026-02-01',
     });
-    expect(second).toMatchObject({ amount: 20.5, status: 'todo', tags: ['urgent'], done: false, due_date: '2026-02-02' });
+    expect(second).toMatchObject({
+      amount: 20.5,
+      status: 'todo',
+      tags: ['urgent'],
+      done: false,
+      due_date: '2026-02-02',
+    });
     expect(String(first.order_no)).toMatch(/^IMP-\d{12,}$/);
     expect(String(second.order_no)).toMatch(/^IMP-\d{12,}$/);
     expect(first.order_no).not.toBe(second.order_no);

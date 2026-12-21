@@ -40,7 +40,12 @@ function cellPrimitive(value: CellValue): unknown {
       if (result === null || result === undefined) {
         return undefined;
       }
-      if (result instanceof Date || typeof result === 'string' || typeof result === 'number' || typeof result === 'boolean') {
+      if (
+        result instanceof Date ||
+        typeof result === 'string' ||
+        typeof result === 'number' ||
+        typeof result === 'boolean'
+      ) {
         return result;
       }
       return undefined;
@@ -217,9 +222,7 @@ function convertImportValue(field: FormField, raw: unknown): unknown {
 function headerTextOf(sheet: Worksheet, columnIndex: number): string {
   const cell = sheet.getRow(1).getCell(columnIndex);
   const primitive = cellPrimitive(cell.value);
-  return primitive instanceof Date || primitive === undefined || primitive === null
-    ? ''
-    : String(primitive).trim();
+  return primitive instanceof Date || primitive === undefined || primitive === null ? '' : String(primitive).trim();
 }
 
 /**
@@ -231,7 +234,8 @@ function headerTextOf(sheet: Worksheet, columnIndex: number): string {
 export async function parseImportWorkbook(buffer: Buffer, fields: FormField[]): Promise<ParsedImportRow[]> {
   const workbook = new ExcelJS.Workbook();
   try {
-    await workbook.xlsx.load(buffer);
+    // exceljs 声明了自带的 Buffer 接口（继承 ArrayBuffer），与 Node Buffer 结构不兼容；运行时 JSZip 可直接解析 Node Buffer
+    await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
   } catch {
     throw new ApiError(400, '导入文件不是有效的 Excel 文件');
   }
@@ -296,7 +300,8 @@ export async function parseImportWorkbook(buffer: Buffer, fields: FormField[]): 
     let hasAnyValue = false;
     for (const { columnIndex, field } of columnFields) {
       const primitive = cellPrimitive(row.getCell(columnIndex).value);
-      const empty = primitive === undefined || primitive === null || (typeof primitive === 'string' && primitive.trim() === '');
+      const empty =
+        primitive === undefined || primitive === null || (typeof primitive === 'string' && primitive.trim() === '');
       if (!empty) {
         hasAnyValue = true;
       }
