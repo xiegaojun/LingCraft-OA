@@ -12,6 +12,7 @@ import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   parseEmail,
+  parseIdCard,
   parseName,
   parsePhone,
 } from '../../user/lib/user-input.ts';
@@ -23,6 +24,8 @@ export interface ProfileInfo {
   name: string;
   phone: string | null;
   email: string | null;
+  /** 身份证号（18 位国标格式，选填）；未设置时为 null */
+  idCard: string | null;
   /** 主部门 id（兼容旧字段，无主部门时为 null） */
   deptId: number | null;
   /** 主部门名称（兼容旧字段） */
@@ -61,7 +64,7 @@ function parseNewPassword(value: unknown): string {
 
 /**
  * 个人中心（GLOSSARY: 个人中心是内置菜单之一）：只读写当前登录用户本人的资料与密码。
- * 所有写操作仅接收姓名/手机/邮箱/密码字段，请求体中传入的 id/userId/username 等他人或特权字段一律忽略。
+ * 所有写操作仅接收姓名/手机/邮箱/身份证号/密码字段，请求体中传入的 id/userId/username 等他人或特权字段一律忽略。
  */
 @SingletonProto({ accessLevel: AccessLevel.PUBLIC })
 export class ProfileService {
@@ -83,12 +86,13 @@ export class ProfileService {
   }
 
   /**
-   * 修改本人资料：仅接受姓名/手机/邮箱（校验规则与用户管理一致，未提交的字段保持不变；空手机/邮箱保存为 null）。
+   * 修改本人资料：仅接受姓名/手机/邮箱/身份证号（校验规则与用户管理一致，未提交的字段保持不变；
+   * 空手机/邮箱/身份证号保存为 null；身份证号小写 x 规范化为大写 X）。
    * 请求体中的 id/userId/username/deptId/status/roleIds/password 等其他字段一律忽略，仅更新当前令牌用户本人。
    */
   async updateProfile(user: SysUser, input: unknown): Promise<ProfileInfo> {
     const payload = requireObject(input);
-    const changes: { name?: string; phone?: string | null; email?: string | null } = {};
+    const changes: { name?: string; phone?: string | null; email?: string | null; idCard?: string | null } = {};
     if ('name' in payload) {
       changes.name = parseName(payload.name);
     }
@@ -97,6 +101,9 @@ export class ProfileService {
     }
     if ('email' in payload) {
       changes.email = parseEmail(payload.email);
+    }
+    if ('idCard' in payload) {
+      changes.idCard = parseIdCard(payload.idCard);
     }
     if (Object.keys(changes).length > 0) {
       await this.SysUser.update({ id: user.id }, changes);
@@ -204,6 +211,7 @@ export class ProfileService {
       name: user.name,
       phone: user.phone ?? null,
       email: user.email ?? null,
+      idCard: user.idCard ?? null,
       deptId: primaryDeptId,
       deptName: primaryDeptId === null ? null : (deptNames.get(primaryDeptId) ?? null),
       deptIds,

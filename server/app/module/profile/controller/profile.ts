@@ -18,13 +18,13 @@ export class ProfileController {
   @Inject()
   private readonly permissionService: PermissionService;
 
-  /** 本人资料（姓名、账号、部门、手机、邮箱） */
+  /** 本人资料（姓名、账号、部门、手机、邮箱、身份证号） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async get(@HTTPContext() ctx: Context): Promise<ApiEnvelope<ProfileInfo>> {
     return success(await this.profileService.getProfile(ctx.currentUser!));
   }
 
-  /** 修改本人资料（姓名/手机/邮箱；需保存资料按钮权限；请求体中的他人标识与特权字段被忽略） */
+  /** 修改本人资料（姓名/手机/邮箱/身份证号；需保存资料按钮权限；请求体中的他人标识与特权字段被忽略） */
   @HTTPMethod({ method: HTTPMethodEnum.PUT, path: '' })
   async update(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<ProfileInfo>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'profile', 'saveProfile', {
