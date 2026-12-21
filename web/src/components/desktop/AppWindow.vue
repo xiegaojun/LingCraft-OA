@@ -18,6 +18,8 @@ const RESIZE_DIRS = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const;
 type ResizeDir = (typeof RESIZE_DIRS)[number];
 
 const key = computed(() => menuKey(props.menu));
+/** 仅根标签时保持原标题栏样式；出现子标签（≥2 个标签）时标签栏并入标题栏同一行 */
+const showTabs = computed(() => props.win.tabs.length > 1);
 
 const windowStyle = computed(() => {
   if (props.win.maximized) {
@@ -63,7 +65,7 @@ let dragState: DragState | null = null;
 function onDragStart(event: PointerEvent): void {
   if (event.button !== 0 || props.win.maximized) return;
   const target = event.target as HTMLElement | null;
-  if (target?.closest('.app-window-actions')) return;
+  if (target?.closest('.app-window-actions, .app-window-tab')) return;
   const layer = layerSize();
   dragState = {
     startX: event.clientX,
@@ -196,14 +198,53 @@ function onTitleDoubleClick(): void {
   >
     <header
       class="app-window-titlebar"
+      :class="{ 'has-tabs': showTabs }"
       data-testid="window-titlebar"
       @pointerdown="onDragStart"
       @dblclick="onTitleDoubleClick"
     >
-      <span class="app-window-icon" aria-hidden="true">
-        <MenuIcon :icon="menu.icon" :icon-type="menu.iconType" />
-      </span>
-      <span class="app-window-title">{{ menu.name }}</span>
+      <template v-if="!showTabs">
+        <span class="app-window-icon" aria-hidden="true">
+          <MenuIcon :icon="menu.icon" :icon-type="menu.iconType" />
+        </span>
+        <span class="app-window-title">{{ menu.name }}</span>
+      </template>
+      <nav
+        v-else
+        class="app-window-tabs"
+        data-testid="window-tabs"
+        role="tablist"
+        aria-label="窗口标签页"
+        @dblclick.stop
+      >
+        <div
+          v-for="tab in win.tabs"
+          :key="tab.id"
+          class="app-window-tab"
+          :class="{ 'is-active': tab.id === win.activeTabId }"
+          role="tab"
+          :aria-selected="tab.id === win.activeTabId ? 'true' : 'false'"
+          :data-testid="tab.kind === 'root' ? 'window-tab-root' : 'window-tab'"
+          :data-tab-kind="tab.kind"
+          :data-active="tab.id === win.activeTabId ? 'true' : 'false'"
+          :title="tab.kind === 'root' ? menu.name : tab.title"
+          @click="store.activateTab(menu.id, tab.id)"
+        >
+          <span class="app-window-tab-label">{{ tab.kind === 'root' ? menu.name : tab.title }}</span>
+          <button
+            v-if="tab.kind !== 'root'"
+            type="button"
+            class="app-window-tab-close"
+            title="关闭标签页"
+            aria-label="关闭标签页"
+            data-testid="window-tab-close"
+            @pointerdown.stop
+            @click.stop="store.closeTab(menu.id, tab.id)"
+          >
+            ✕
+          </button>
+        </div>
+      </nav>
       <div class="app-window-actions" @pointerdown.stop @dblclick.stop>
         <button
           type="button"
@@ -284,35 +325,6 @@ function onTitleDoubleClick(): void {
         </button>
       </div>
     </header>
-
-    <nav class="app-window-tabs" data-testid="window-tabs" role="tablist" aria-label="窗口标签页">
-      <div
-        v-for="tab in win.tabs"
-        :key="tab.id"
-        class="app-window-tab"
-        :class="{ 'is-active': tab.id === win.activeTabId }"
-        role="tab"
-        :aria-selected="tab.id === win.activeTabId ? 'true' : 'false'"
-        :data-testid="tab.kind === 'root' ? 'window-tab-root' : 'window-tab'"
-        :data-tab-kind="tab.kind"
-        :data-active="tab.id === win.activeTabId ? 'true' : 'false'"
-        :title="tab.kind === 'root' ? menu.name : tab.title"
-        @click="store.activateTab(menu.id, tab.id)"
-      >
-        <span class="app-window-tab-label">{{ tab.kind === 'root' ? menu.name : tab.title }}</span>
-        <button
-          v-if="tab.kind !== 'root'"
-          type="button"
-          class="app-window-tab-close"
-          title="关闭标签页"
-          aria-label="关闭标签页"
-          data-testid="window-tab-close"
-          @click.stop="store.closeTab(menu.id, tab.id)"
-        >
-          ✕
-        </button>
-      </div>
-    </nav>
 
     <div class="app-window-body">
       <div

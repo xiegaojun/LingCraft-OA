@@ -162,7 +162,8 @@ test.describe('看板设计器与看板运行时（Seam B 冒烟）', () => {
     await designer.getByTestId('dashboard-designer-save').click();
     await expect(designWin.getByTestId('dashboard-designer')).toHaveCount(0);
     await expect(designWin.getByTestId('window-tab')).toHaveCount(0);
-    await expect(designWin.getByTestId('window-tab-root')).toHaveAttribute('data-active', 'true');
+    await expect(designWin.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(designWin.getByTestId('window-titlebar')).toContainText('看板设计');
     const dashboardRows = designWin.getByTestId('dashboard-table').locator('.el-table__body tbody tr');
     const dashboardRow = dashboardRows.filter({ hasText: 'E2E 销售看板' });
     await expect(dashboardRow).toHaveCount(1);

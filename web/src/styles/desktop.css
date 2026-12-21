@@ -585,6 +585,11 @@ html:not(.dark) .desktop-icon-glyph.tile-5 {
   cursor: grabbing;
 }
 
+.app-window-titlebar.has-tabs {
+  gap: 6px;
+  padding: 0 8px;
+}
+
 .app-window.is-maximized .app-window-titlebar {
   cursor: default;
 }
@@ -645,17 +650,18 @@ html:not(.dark) .desktop-icon-glyph.tile-5 {
   color: var(--lc-on-danger);
 }
 
+/* 标签栏并入标题栏同一行（仅出现子标签时显示）：标签区可横向滚动，空余区域随标题栏拖拽窗口 */
 .app-window-tabs {
-  flex: none;
+  flex: 1;
+  min-width: 0;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 2px;
-  height: 32px;
-  padding: 0 8px;
+  height: 100%;
+  padding: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  background: var(--desktop-surface);
-  border-bottom: 1px solid var(--desktop-border);
+  background: transparent;
   scrollbar-width: none;
 }
 
@@ -669,11 +675,10 @@ html:not(.dark) .desktop-icon-glyph.tile-5 {
   gap: 6px;
   flex: none;
   max-width: 200px;
-  height: 27px;
+  height: 28px;
   padding: 0 8px 0 10px;
   border: 1px solid transparent;
-  border-bottom: none;
-  border-radius: 8px 8px 0 0;
+  border-radius: 8px;
   color: var(--lc-text-3);
   font-size: 12px;
   line-height: 1;

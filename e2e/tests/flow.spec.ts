@@ -112,7 +112,8 @@ test.describe('流程设计器、提交审批与流程中心（Seam B 冒烟）'
     await designWin.getByTestId('flow-save-btn').click();
     await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
     await expect(designWin.getByTestId('window-tab')).toHaveCount(0);
-    await expect(designWin.getByTestId('window-tab-root')).toHaveAttribute('data-active', 'true');
+    await expect(designWin.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(designWin.getByTestId('window-titlebar')).toContainText('流程设计');
     await expect(designWin.getByTestId('flow-table')).toBeVisible();
     await expect(designWin.getByTestId('flow-table')).toContainText('请假审批');
     await expect(designWin.getByTestId('flow-table')).toContainText('请假单');

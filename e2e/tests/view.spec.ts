@@ -304,12 +304,15 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await expect(rows).toHaveCount(10);
 
     // ---------- 4. 行操作：新增/编辑在窗口内打开子标签，保存后自动关闭并刷新列表；删除为软删 ----------
-    const rootTab = viewWin.getByTestId('window-tab-root');
-    await expect(rootTab).toHaveAttribute('data-active', 'true');
-    await expect(rootTab.getByTestId('window-tab-close')).toHaveCount(0);
+    // 只有根标签时保持原标题栏样式，不显示标签栏
+    await expect(viewWin.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(viewWin.getByTestId('window-titlebar')).toBeVisible();
 
     await viewWin.getByTestId('view-add-btn').click();
     // 当前窗口内打开表单运行时子标签（不再打开独立虚拟窗口）
+    const rootTab = viewWin.getByTestId('window-tab-root');
+    await expect(rootTab).toHaveAttribute('data-active', 'false');
+    await expect(rootTab.getByTestId('window-tab-close')).toHaveCount(0);
     const addTab = viewWin.getByTestId('window-tab');
     await expect(addTab).toHaveCount(1);
     await expect(addTab).toHaveAttribute('data-tab-kind', 'form');
@@ -330,7 +333,8 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await addTab.getByTestId('window-tab-close').click();
     await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
     await expect(viewWin.getByTestId('form-runtime-view')).toHaveCount(0);
-    await expect(rootTab).toHaveAttribute('data-active', 'true');
+    await expect(viewWin.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(viewWin.getByTestId('window-titlebar')).toBeVisible();
 
     // 窗口刷新清空子标签回到根标签
     await viewWin.getByTestId('view-add-btn').click();
@@ -339,7 +343,8 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await viewWin.getByTestId('window-refresh').click();
     await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
     await expect(viewWin.getByTestId('form-runtime-view')).toHaveCount(0);
-    await expect(rootTab).toHaveAttribute('data-active', 'true');
+    await expect(viewWin.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(viewWin.getByTestId('window-titlebar')).toBeVisible();
     await expect(viewWin.getByTestId('view-runtime-name')).toHaveText('E2E 订单视图（改）');
 
     // 新增：填写保存后子标签自动关闭，列表自动刷新（新记录出现在第 1 页首行）
@@ -350,7 +355,8 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await createPane.getByTestId('runtime-submit').click();
     await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
     await expect(viewWin.getByTestId('form-runtime-view')).toHaveCount(0);
-    await expect(rootTab).toHaveAttribute('data-active', 'true');
+    await expect(viewWin.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(viewWin.getByTestId('window-titlebar')).toBeVisible();
     const newRow = rows.filter({ hasText: 'E2E 窗口新增订单' });
     await expect(newRow).toHaveCount(1);
     await expect(rows.first()).toContainText('E2E 窗口新增订单');
@@ -487,7 +493,6 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await expect(rows.first().getByTestId('view-row-delete-btn')).toHaveCount(0);
 
     // 新增：点击新增在窗口内打开表单子标签，保存后子标签自动关闭且列表自动刷新（X-Menu-Id 按钮权限校验通过）
-    const rootTab = viewWin.getByTestId('window-tab-root');
     await viewWin.getByTestId('view-add-btn').click();
     const addTab = viewWin.getByTestId('window-tab');
     await expect(addTab).toHaveCount(1);
@@ -498,7 +503,8 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await addPane.getByTestId('runtime-field-title').fill('有权限新增记录');
     await addPane.getByTestId('runtime-submit').click();
     await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
-    await expect(rootTab).toHaveAttribute('data-active', 'true');
+    await expect(viewWin.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(viewWin.getByTestId('window-titlebar')).toBeVisible();
     await expect(rows).toHaveCount(2);
     await expect(rows.first()).toContainText('有权限新增记录');
     await expect(viewWin.getByTestId('view-row-delete-btn')).toHaveCount(0);
@@ -584,7 +590,8 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await listReload;
     await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
     await expect(viewWin.getByTestId('form-runtime-view')).toHaveCount(0);
-    await expect(viewWin.getByTestId('window-tab-root')).toHaveAttribute('data-active', 'true');
+    await expect(viewWin.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(viewWin.getByTestId('window-titlebar')).toBeVisible();
     await expect(rows).toHaveCount(1);
 
     interface RecordItem {

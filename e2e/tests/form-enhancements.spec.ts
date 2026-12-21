@@ -839,7 +839,8 @@ test.describe('表单设计增强（#32）：进入设计器自动最大化（Se
     await designer.getByTestId('designer-back').click();
     await expect(designWin.getByTestId('form-table')).toBeVisible();
     await expect(designWin.getByTestId('window-tab')).toHaveCount(0);
-    await expect(designWin.getByTestId('window-tab-root')).toHaveAttribute('data-active', 'true');
+    await expect(designWin.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(designWin.getByTestId('window-titlebar')).toContainText('表单设计');
     await expect(designWin).toHaveAttribute('data-maximized', 'true');
 
     // 编辑：已最大化窗口再次进入设计器保持最大化（不切换回还原）
