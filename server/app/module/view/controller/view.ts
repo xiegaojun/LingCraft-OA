@@ -67,9 +67,7 @@ export class ViewController {
 
   /** 视图设计器固定标准按钮选项（v3 固定 8 个，默认标记前 4 个） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/button-options' })
-  async buttonOptions(
-    @HTTPContext() ctx: Context,
-  ): Promise<ApiEnvelope<{ buttons: ViewStandardButtonOption[] }>> {
+  async buttonOptions(@HTTPContext() ctx: Context): Promise<ApiEnvelope<{ buttons: ViewStandardButtonOption[] }>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'view-design');
     return success({ buttons: await this.viewService.listStandardViewButtons() });
   }

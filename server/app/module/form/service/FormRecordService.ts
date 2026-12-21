@@ -624,11 +624,7 @@ export class FormRecordService {
    * - 任一行存在错误则整体不写入（imported=0，errors 列出全部错误行）；
    * - 全部通过后生成流水号，并以单条多行 INSERT 原子写入整批记录。
    */
-  async importRecords(
-    rawFormId: unknown,
-    entries: RecordImportEntry[],
-    userId: number,
-  ): Promise<RecordImportResult> {
+  async importRecords(rawFormId: unknown, entries: RecordImportEntry[], userId: number): Promise<RecordImportResult> {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
     const errors: RecordImportRowError[] = [];
@@ -740,16 +736,9 @@ export class FormRecordService {
       '`flow_status`',
       '`flow_instance_id`',
     ];
-    const rowPlaceholders = `(${[
-      ...meta.fields.map(() => '?'),
-      '?',
-      'NOW()',
-      '?',
-      'NOW()',
-      '0',
-      "'none'",
-      'NULL',
-    ].join(', ')})`;
+    const rowPlaceholders = `(${[...meta.fields.map(() => '?'), '?', 'NOW()', '?', 'NOW()', '0', "'none'", 'NULL'].join(
+      ', ',
+    )})`;
     const params: unknown[] = [];
     for (const fieldValues of validatedRows) {
       params.push(...meta.fields.map((field, index) => toDbParam(field, fieldValues[index])), userId, userId);

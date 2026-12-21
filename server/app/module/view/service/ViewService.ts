@@ -772,11 +772,7 @@ export class ViewService {
       headerRow.font = { bold: true };
     }
     for (const record of rows) {
-      worksheet.addRow(
-        columns.map((column) =>
-          formatViewExportCell(column, fieldsByName.get(column.field), record),
-        ),
-      );
+      worksheet.addRow(columns.map((column) => formatViewExportCell(column, fieldsByName.get(column.field), record)));
     }
     const written = await workbook.xlsx.writeBuffer();
     const buffer = Buffer.isBuffer(written) ? written : Buffer.from(written as ArrayBuffer);
@@ -959,7 +955,12 @@ export class ViewService {
     for (const button of buttons) {
       byId.set(Number(button.id), button);
       const action = standardButtonAction(button);
-      if (action !== null && isViewStandardAction(action) && button.code === `action:${action}` && !byAction.has(action)) {
+      if (
+        action !== null &&
+        isViewStandardAction(action) &&
+        button.code === `action:${action}` &&
+        !byAction.has(action)
+      ) {
         byAction.set(action, button);
       }
     }
@@ -1009,11 +1010,8 @@ export class ViewService {
       const icon = typeof entry.icon === 'string' ? entry.icon : '';
       const visible = entry.visible === undefined || entry.visible === null ? true : Boolean(entry.visible);
       const sort =
-        typeof entry.sort === 'number' && Number.isFinite(entry.sort)
-          ? entry.sort
-          : (result.length + 1) * 10;
-      const templateUrl =
-        action === 'importTemplate' && typeof entry.templateUrl === 'string' ? entry.templateUrl : '';
+        typeof entry.sort === 'number' && Number.isFinite(entry.sort) ? entry.sort : (result.length + 1) * 10;
+      const templateUrl = action === 'importTemplate' && typeof entry.templateUrl === 'string' ? entry.templateUrl : '';
       result.push({ action, buttonId, label, icon, position, visible, sort, templateUrl });
     }
     return result;
@@ -1035,7 +1033,10 @@ export class ViewService {
         action,
         name: def.name,
         icon: def.icon ?? '',
-        position: viewButtonPositionOf(def.position, action === 'edit' || action === 'delete' || action === 'view' ? 'row' : 'toolbar'),
+        position: viewButtonPositionOf(
+          def.position,
+          action === 'edit' || action === 'delete' || action === 'view' ? 'row' : 'toolbar',
+        ),
         default: defaultActions.has(action),
       });
     }
@@ -1171,7 +1172,10 @@ export class ViewService {
           throw new ApiError(400, `视图按钮配置「${def.name}」的模板地址必须为字符串`);
         }
         if (entry.templateUrl.trim() !== '') {
-          throw new ApiError(400, `视图按钮配置「${def.name}」不支持配置模板地址（仅「导入模板」按钮支持配置模板地址）`);
+          throw new ApiError(
+            400,
+            `视图按钮配置「${def.name}」不支持配置模板地址（仅「导入模板」按钮支持配置模板地址）`,
+          );
         }
       }
       result.push({ action, buttonId, label, icon, position, visible, sort, templateUrl });
@@ -1267,7 +1271,7 @@ export class ViewService {
         position,
         sort: config.sort,
         source: config.source,
-        templateUrl: action === 'importTemplate' ? (config.templateUrl || null) : null,
+        templateUrl: action === 'importTemplate' ? config.templateUrl || null : null,
       });
     };
 
