@@ -19,6 +19,11 @@ import {
 } from '../lib/user-input.ts';
 import { SysUserDept } from '../../dept/model/SysUserDept.ts';
 
+/** 用户列表查询：统一分页/关键字 + 可选部门过滤（主部门或任一所属部门，含兼任部门） */
+export interface UserListQuery extends ListQuery {
+  deptId?: number | null;
+}
+
 /** 用户（列表项）：不含密码哈希；admin 为内置超管（不可删除、不可停用）；角色多选 */
 export interface UserItem {
   id: number;
@@ -170,19 +175,22 @@ export class UserService {
 
   /**
    * 用户管理列表（统一分页形状，按 id 升序）：`keyword` 按账号/姓名/手机/邮箱/部门名称模糊搜索
-   * （忽略大小写与首尾空白）；未传分页参数按默认分页返回。
+   * （忽略大小写与首尾空白）；`deptId` 按部门过滤（主部门或任一所属部门为该部门的用户，含兼任部门）；
+   * 未传分页参数按默认分页返回。
    */
-  async listUsers(query: ListQuery): Promise<ListPage<UserItem>> {
+  async listUsers(query: UserListQuery): Promise<ListPage<UserItem>> {
     const users = await this.SysUser.find().order('id', 'asc');
     const items = await this.toUserItems(users);
+    const deptId = query.deptId ?? null;
+    const scoped = deptId === null ? items : items.filter((item) => item.deptIds.includes(deptId));
     const keyword = query.keyword.toLowerCase();
     const filtered = keyword
-      ? items.filter((item) =>
+      ? scoped.filter((item) =>
           [item.username, item.name, item.phone ?? '', item.email ?? '', ...item.deptNames].some((field) =>
             field.toLowerCase().includes(keyword),
           ),
         )
-      : items;
+      : scoped;
     return paginate(filtered, query);
   }
 

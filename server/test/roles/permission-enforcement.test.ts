@@ -340,8 +340,14 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     expect(renameDept.status).toBe(200);
     const removeDept = await withAuth(app.httpRequest().delete(`/api/depts/${deptId}`), orgAdmin.token);
     expect(removeDept.status).toBe(200);
+    // 组织架构拥有全部固定按钮（含「用户」）时可读取用户列表（组织架构部门用户弹窗，票 #49）
     const orgUsers = await withAuth(app.httpRequest().get('/api/users'), orgAdmin.token);
-    expect(orgUsers.status).toBe(403);
+    expect(orgUsers.status).toBe(200);
+    // 仅组织架构菜单权限但无「用户」按钮仍不可访问用户管理接口
+    const orgMenuOnly = await userWithMenuIds('org-menu-only', [menuIdByCode['org-manage']]);
+    const deniedOrgUsers = await withAuth(app.httpRequest().get('/api/users'), orgMenuOnly.token);
+    expect(deniedOrgUsers.status).toBe(403);
+    expect(deniedOrgUsers.body.message).toContain('无权限访问');
 
     // 角色管理（role-manage）
     const listRoles = await withAuth(app.httpRequest().get('/api/roles'), roleAdmin.token);

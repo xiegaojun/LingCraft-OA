@@ -158,6 +158,52 @@ export class PermissionService {
   }
 
   /**
+   * 校验「用户管理」或「组织架构·用户」权限（admin 绕过；票 #49）：
+   * - read（用户列表 / 用户表单候选项）：拥有 user-manage 菜单权限，
+   *   或拥有 org-manage 菜单权限与固定按钮「用户」（`menu:<orgMenuId>:user`，组织架构用户弹窗）；
+   * - add（新增用户）：拥有 user-manage 菜单权限与固定按钮 add，
+   *   或拥有 org-manage 菜单权限与固定按钮「用户」。
+   * 两者均不具备时返回 403（有 user-manage 菜单但缺 add 按钮时沿用缺少按钮权限文案）。
+   */
+  async assertUserManageOrOrgUserPermission(user: SysUser, action: 'read' | 'add'): Promise<void> {
+    if (isSuperAdmin(user)) {
+      return;
+    }
+    const permissions = await this.getUserPermissions(user);
+    const menus = await SysMenu.find();
+    const userMenu = menus.find((menu) => menu.code === 'user-manage');
+    const userMenuId = userMenu ? Number(userMenu.id) : null;
+    const hasUserManageMenu = userMenuId !== null && permissions.menuIds.includes(userMenuId);
+    const orgMenu = menus.find((menu) => menu.code === 'org-manage');
+    const orgMenuId = orgMenu ? Number(orgMenu.id) : null;
+    const hasOrgUser =
+      orgMenuId !== null &&
+      permissions.menuIds.includes(orgMenuId) &&
+      permissions.buttonCodes.includes(menuButtonCode(orgMenuId, 'user'));
+
+    if (action === 'read') {
+      if (hasUserManageMenu || hasOrgUser) {
+        return;
+      }
+      throw new ApiError(403, `无权限访问「${userMenu?.name ?? 'user-manage'}」`);
+    }
+    if (
+      hasUserManageMenu &&
+      userMenuId !== null &&
+      permissions.buttonCodes.includes(menuButtonCode(userMenuId, 'add'))
+    ) {
+      return;
+    }
+    if (hasOrgUser) {
+      return;
+    }
+    if (hasUserManageMenu && userMenuId !== null) {
+      throw new ApiError(403, `无权限执行该操作（缺少按钮权限「${menuButtonCode(userMenuId, 'add')}」）`);
+    }
+    throw new ApiError(403, `无权限访问「${userMenu?.name ?? 'user-manage'}」`);
+  }
+
+  /**
    * 校验用户可读取表单定义：拥有「表单设计」菜单权限（form-design），
    * 拥有指向该表单的表单类菜单权限（表单运行时打开表单窗口按定义渲染），
    * 或拥有指向某视图（该视图数据源为该表单）的视图类菜单权限（视图运行时打开主表单窗口）。

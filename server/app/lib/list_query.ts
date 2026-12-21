@@ -77,18 +77,23 @@ export function paginate<T>(items: T[], query: Pick<ListQuery, 'page' | 'pageSiz
 }
 
 /**
- * 解析列表的可选数据源（目标表单）筛选参数：未传/空串 → null（不筛选）；
- * 其余必须是正整数，否则 400「数据源表单参数不正确」。
+ * 解析列表的可选 id 筛选参数（数据源表单、部门等）：未传/空串 → null（不筛选）；
+ * 其余必须是正整数，否则 400（错误文案由调用方指定）。
  */
-export function parseFormIdFilter(raw: unknown): number | null {
+export function parseIdFilter(raw: unknown, errorMessage: string): number | null {
   if (raw === undefined || raw === null || raw === '') {
     return null;
   }
   const id = parsePositiveInt(raw);
   if (id === null) {
-    throw new ApiError(400, '数据源表单参数不正确');
+    throw new ApiError(400, errorMessage);
   }
   return id;
+}
+
+/** 解析列表的可选数据源（目标表单）筛选参数：未传/空串 → null；否则须为正整数，非法 400「数据源表单参数不正确」 */
+export function parseFormIdFilter(raw: unknown): number | null {
+  return parseIdFilter(raw, '数据源表单参数不正确');
 }
 
 /**
