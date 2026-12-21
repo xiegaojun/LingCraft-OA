@@ -54,6 +54,27 @@ export interface UploadFileInput {
 /** 上传用途：menu-icon 要求单张图片（png/jpg/webp ≤2MB），其余上传不受此约束 */
 export type UploadPurpose = 'menu-icon';
 
+/** 文件列表排序方式：name 名称升序 / date 修改日期降序（默认，最新上传在前）/ size 大小降序 */
+export type FileSort = 'name' | 'date' | 'size';
+
+/** 文件排序对应 SQL（白名单常量，不拼接用户输入） */
+const FILE_SORT_ORDER_SQL: Record<FileSort, string> = {
+  date: 'f.created_at DESC, f.id DESC',
+  name: 'LOWER(f.name) ASC, f.id ASC',
+  size: 'f.size DESC, f.id DESC',
+};
+
+/** 解析文件列表排序参数：缺省/空串 → date；仅支持 name / date / size，其余 400「排序方式不正确」 */
+export function parseFileSort(raw: unknown): FileSort {
+  if (raw === undefined || raw === null || raw === '') {
+    return 'date';
+  }
+  if (raw === 'name' || raw === 'date' || raw === 'size') {
+    return raw;
+  }
+  throw new ApiError(400, '排序方式不正确');
+}
+
 export interface UploadFilesOptions {
   source: FileSource;
   folderId?: unknown;
@@ -448,8 +469,9 @@ export class FileService {
     await rawQuery(this.SysFileFolder, `DELETE FROM \`sys_file_folder\` WHERE \`id\` IN (${placeholders})`, ids);
   }
 
-  /** 文件列表（统一分页形状）：按文件夹（可选，含全部）、关键词（文件名模糊，忽略大小写）过滤 */
-  async listFiles(query: ListQuery, rawFolderId: unknown): Promise<ListPage<FileItem>> {
+  /** 文件列表（统一分页形状）：按文件夹（可选，含全部）、关键词（文件名模糊，忽略大小写）过滤，支持排序 */
+  async listFiles(query: ListQuery, rawFolderId: unknown, rawSort?: unknown): Promise<ListPage<FileItem>> {
+    const sort = parseFileSort(rawSort);
     const folderId = parseOptionalFolderFilter(rawFolderId);
     if (folderId !== null) {
       const folder = await this.SysFileFolder.findOne({ id: folderId });
@@ -457,16 +479,16 @@ export class FileService {
         throw new ApiError(404, '文件夹不存在');
       }
     }
-    return this.queryFilePage(query, folderId);
+    return this.queryFilePage(query, folderId, sort);
   }
 
-  /** 跨文件夹全局搜索（统一分页形状）：按文件名模糊匹配全部未软删文件（含归档），返回所在文件夹路径 */
-  async searchFiles(query: ListQuery): Promise<ListPage<FileItem>> {
-    return this.queryFilePage(query, null);
+  /** 跨文件夹全局搜索（统一分页形状）：按文件名模糊匹配全部未软删文件（含归档），返回所在文件夹路径，支持排序 */
+  async searchFiles(query: ListQuery, rawSort?: unknown): Promise<ListPage<FileItem>> {
+    return this.queryFilePage(query, null, parseFileSort(rawSort));
   }
 
-  /** 文件分页查询公共实现：folderId 为 null 时不限文件夹（全局） */
-  private async queryFilePage(query: ListQuery, folderId: number | null): Promise<ListPage<FileItem>> {
+  /** 文件分页查询公共实现：folderId 为 null 时不限文件夹（全局）；sort 决定排序（白名单 SQL） */
+  private async queryFilePage(query: ListQuery, folderId: number | null, sort: FileSort): Promise<ListPage<FileItem>> {
     const where: string[] = ['f.is_deleted = 0'];
     const params: unknown[] = [];
     if (folderId !== null) {
@@ -494,7 +516,7 @@ export class FileService {
        LEFT JOIN \`sys_file_folder\` fo ON fo.id = f.folder_id
        LEFT JOIN \`sys_user\` u ON u.id = f.uploader_id
        WHERE ${whereSql}
-       ORDER BY f.created_at DESC, f.id DESC
+       ORDER BY ${FILE_SORT_ORDER_SQL[sort]}
        LIMIT ${query.pageSize} OFFSET ${offset}`,
       params,
     );

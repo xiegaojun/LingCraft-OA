@@ -1,7 +1,8 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator } from '@playwright/test';
 import {
   adminToken,
   apiGetList,
+  apiPost,
   cleanupFileData,
   loginAsAdmin,
   openWindowByIcon,
@@ -24,6 +25,63 @@ function tabPanel(win: Locator, id: 'manage' | 'explorer') {
 
 function activePanel(win: Locator) {
   return win.locator('[data-testid="file-tab-panel"][data-active="true"]');
+}
+
+function explorerFolder(panel: Locator, name: string) {
+  return panel.locator(`[data-testid="explorer-folder-item"][data-folder-name="${name}"]`);
+}
+
+function explorerFile(panel: Locator, name: string) {
+  return panel.locator(`[data-testid="explorer-file-item"][data-file-name="${name}"]`);
+}
+
+function explorerCrumb(panel: Locator, folderId: number | 'root') {
+  return panel.locator(`[data-testid="explorer-crumb"][data-folder-id="${folderId}"]`);
+}
+
+interface FolderFixture {
+  id: number;
+  name: string;
+  parentId: number | null;
+  kind: string;
+  readonly: boolean;
+}
+
+interface FileFixture {
+  id: number;
+  name: string;
+  url: string;
+}
+
+/** 夹具：经 API 创建用户文件夹（parentId 为空表示根级） */
+async function createFolderApi(
+  request: APIRequestContext,
+  token: string,
+  name: string,
+  parentId: number | null = null,
+): Promise<FolderFixture> {
+  return (await apiPost(request, token, '/api/files/folders', { name, parentId })) as FolderFixture;
+}
+
+/** 夹具：经 API 向用户文件夹上传单个文件 */
+async function uploadFileApi(
+  request: APIRequestContext,
+  token: string,
+  folderId: number,
+  name: string,
+  mimeType: string,
+  content: string,
+): Promise<FileFixture> {
+  const res = await request.post('/api/files/upload', {
+    headers: { Authorization: `Bearer ${token}` },
+    multipart: {
+      source: 'file',
+      folderId: String(folderId),
+      files: { name, mimeType, buffer: Buffer.from(content) },
+    },
+  });
+  expect(res.ok(), `upload ${name}`).toBeTruthy();
+  return ((await res.json()).data as FileFixture[])[0];
 }
 
 test.describe('文件管理（Seam B 冒烟）', () => {
@@ -216,10 +274,10 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     const panel1 = tabPanel(win, 'manage');
     const panel2 = tabPanel(win, 'explorer');
     await expect(panel1).toHaveAttribute('data-active', 'true');
-    // 两个页签默认都在根目录（「系统文件」只读归档根）
+    // 页签 1 默认在根目录（「系统文件」只读归档根）；页签 2 默认在资源管理器虚拟根
     await expect(panel1.getByTestId('file-breadcrumb')).toContainText('系统文件');
 
-    // 页签 1 新建文件夹并上传文件
+    // 页签 1 新建文件夹并上传文件（归档根选中时创建在根级）
     await panel1.getByTestId('file-new-folder-btn').click();
     await page.getByTestId('file-folder-name-input').fill('双签夹');
     await page.getByTestId('file-folder-submit').click();
@@ -231,20 +289,22 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(toastOf(page, '已上传 1 个文件')).toBeVisible();
     await expect(panel1.locator('.el-table__row', { hasText: '双签文件.txt' })).toBeVisible();
 
-    // 切到页签 2：独立实例仍在根目录，但文件夹树已刷新出页签 1 新建的文件夹
+    // 切到页签 2：独立实例仍在根目录，但网格已刷新出页签 1 新建的文件夹
     await tab2.click();
     await expect(tab2).toHaveAttribute('data-active', 'true');
     await expect(panel2).toHaveAttribute('data-active', 'true');
-    await expect(panel2.getByTestId('file-breadcrumb')).toContainText('系统文件');
-    await expect(folderNode(panel2, '双签夹')).toBeVisible();
-    // 页签 2 在根级新建目标夹（创建后自动选中），再选 双签夹
-    await panel2.getByTestId('file-new-folder-btn').click();
+    await expect(panel2.getByTestId('explorer-breadcrumb')).toContainText('根目录');
+    await expect(explorerFolder(panel2, '双签夹')).toBeVisible();
+    // 页签 2 在根级新建目标夹（留在根目录并选中新文件夹），再双击进入 双签夹
+    await panel2.getByTestId('explorer-new-folder-btn').click();
     await page.getByTestId('file-folder-name-input').fill('目标夹');
     await page.getByTestId('file-folder-submit').click();
     await expect(toastOf(page, '文件夹已创建')).toBeVisible();
-    await expect(panel2.getByTestId('file-breadcrumb')).toContainText('目标夹');
-    await folderNode(panel2, '双签夹').click();
-    await expect(panel2.locator('.el-table__row', { hasText: '双签文件.txt' })).toBeVisible();
+    await expect(explorerFolder(panel2, '目标夹')).toHaveAttribute('data-selected', 'true');
+    await expect(panel2.getByTestId('explorer-breadcrumb')).toContainText('根目录');
+    await explorerFolder(panel2, '双签夹').dblclick();
+    await expect(panel2.getByTestId('explorer-breadcrumb')).toContainText('双签夹');
+    await expect(explorerFile(panel2, '双签文件.txt')).toBeVisible();
 
     // 切回页签 1：仍保持自己的选中目录与列表状态
     await tab1.click();
@@ -252,14 +312,14 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(panel1.getByTestId('file-breadcrumb')).toContainText('双签夹');
     await expect(panel1.locator('.el-table__row', { hasText: '双签文件.txt' })).toBeVisible();
 
-    // 页签 2 重命名文件 → 页签 1 切回刷新后看到新名称
+    // 页签 2 选中文件后重命名 → 页签 1 切回刷新后看到新名称
     await tab2.click();
-    const row2 = panel2.locator('.el-table__row', { hasText: '双签文件.txt' });
-    await row2.getByTestId('file-rename-btn').click();
+    await explorerFile(panel2, '双签文件.txt').click();
+    await panel2.getByTestId('explorer-rename-btn').click();
     await page.getByTestId('file-rename-input').fill('改名文件.txt');
     await page.getByTestId('file-rename-submit').click();
     await expect(toastOf(page, '文件已重命名')).toBeVisible();
-    await expect(panel2.locator('.el-table__row', { hasText: '改名文件.txt' })).toBeVisible();
+    await expect(explorerFile(panel2, '改名文件.txt')).toBeVisible();
     await tab1.click();
     await expect(panel1.locator('.el-table__row')).toHaveCount(1);
     await expect(panel1.locator('.el-table__row', { hasText: '改名文件.txt' })).toBeVisible();
@@ -267,25 +327,26 @@ test.describe('文件管理（Seam B 冒烟）', () => {
 
     // 页签 2 移动文件到 目标夹 → 页签 1 切回刷新后 双签夹 为空
     await tab2.click();
-    await panel2.locator('.el-table__row', { hasText: '改名文件.txt' }).getByTestId('file-move-btn').click();
+    await explorerFile(panel2, '改名文件.txt').click();
+    await panel2.getByTestId('explorer-move-btn').click();
     await pickSelectOption(page, 'file-move-select', '目标夹');
     await page.getByTestId('file-move-submit').click();
     await expect(toastOf(page, '文件已移动')).toBeVisible();
-    await expect(panel2.locator('.el-table__row')).toHaveCount(0);
+    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(0);
     await tab1.click();
     await expect(panel1.locator('.el-table__row')).toHaveCount(0);
 
-    // 页签 1 选中 目标夹 可见文件；页签 2 在 目标夹 删除文件 → 页签 1 切回刷新后为空
+    // 页签 1 选中 目标夹 可见文件；页签 2 在 目标夹 选中文件并删除 → 页签 1 切回刷新后为空
     await folderNode(panel1, '目标夹').click();
     await expect(panel1.locator('.el-table__row', { hasText: '改名文件.txt' })).toBeVisible();
     await tab2.click();
     await folderNode(panel2, '目标夹').click();
-    const movedRow = panel2.locator('.el-table__row', { hasText: '改名文件.txt' });
-    await expect(movedRow).toBeVisible();
-    await movedRow.getByTestId('file-delete-btn').click();
+    await expect(explorerFile(panel2, '改名文件.txt')).toBeVisible();
+    await explorerFile(panel2, '改名文件.txt').click();
+    await panel2.getByTestId('explorer-delete-btn').click();
     await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
     await expect(toastOf(page, '文件已删除')).toBeVisible();
-    await expect(panel2.locator('.el-table__row')).toHaveCount(0);
+    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(0);
     await tab1.click();
     await expect(panel1.locator('.el-table__row')).toHaveCount(0);
   });
@@ -386,17 +447,338 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(panel1.getByTestId('file-global-search-banner')).toHaveCount(0);
     await expect(panel1.locator('.el-table__row')).toHaveCount(10);
 
-    // 页签 2 也可全局搜索，且不影响页签 1 各自的列表状态
+    // 页签 2（资源管理器）也可全局搜索，结果以图标网格展示所在文件夹路径，且不影响页签 1 各自的列表状态
     await tab2.click();
-    await panel2.getByTestId('file-search-input').fill('报告');
-    await panel2.getByTestId('file-global-search-btn').click();
-    await expect(panel2.getByTestId('file-global-search-banner')).toContainText('报告');
-    await expect(panel2.locator('.el-table__row')).toHaveCount(1);
-    await expect(panel2.locator('.el-table__row', { hasText: '报告乙.txt' })).toBeVisible();
-    await expect(panel2.locator('.el-table__row').getByTestId('file-folder-path')).toContainText('项目夹 / 子夹');
+    await panel2.getByTestId('explorer-search-input').fill('报告');
+    await panel2.getByTestId('explorer-search-btn').click();
+    await expect(panel2.getByTestId('explorer-search-banner')).toContainText('报告');
+    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(1);
+    await expect(explorerFile(panel2, '报告乙.txt')).toBeVisible();
+    await expect(panel2.getByTestId('explorer-file-path')).toContainText('项目夹 / 子夹');
+    await panel2.getByTestId('explorer-search-exit-btn').click();
+    await expect(panel2.getByTestId('explorer-search-banner')).toHaveCount(0);
+    // 资源管理器全局搜索同样分页（默认 10/页），切页后仍展示所在文件夹路径
+    await panel2.getByTestId('explorer-search-input').fill('批量');
+    await panel2.getByTestId('explorer-search-btn').click();
+    await expect(panel2.getByTestId('explorer-search-banner')).toContainText('批量');
+    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(10);
+    await expect(panel2.getByTestId('explorer-total')).toContainText('共 11 个文件');
+    await panel2.getByTestId('explorer-pagination').locator('.el-pager li').filter({ hasText: /^2$/ }).click();
+    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(1);
+    await expect(panel2.getByTestId('explorer-file-path')).toContainText('报销夹');
+    await panel2.getByTestId('explorer-search-exit-btn').click();
+    await expect(panel2.getByTestId('explorer-search-banner')).toHaveCount(0);
     await tab1.click();
     await expect(panel1.getByTestId('file-global-search-banner')).toHaveCount(0);
     await expect(panel1.getByTestId('file-breadcrumb')).toContainText('报销夹');
     await expect(panel1.locator('.el-table__row')).toHaveCount(10);
+  });
+
+  test('资源管理器页签：大图标网格文件夹优先、双击进入、后退/前进/上一级/面包屑与左侧导航', async ({
+    page,
+    request,
+  }) => {
+    const token = await adminToken(request);
+    const folder = await createFolderApi(request, token, '资料夹');
+    const sub = await createFolderApi(request, token, '子夹', folder.id);
+    await createFolderApi(request, token, '旁边夹');
+    await uploadFileApi(request, token, folder.id, '笔记.txt', 'text/plain', 'notes');
+    await uploadFileApi(request, token, folder.id, '照片.png', 'image/png', 'png-bytes');
+
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'file-manage');
+    const tab1 = win.getByTestId('file-page-tab-manage');
+    const tab2 = win.getByTestId('file-page-tab-explorer');
+    const panel1 = tabPanel(win, 'manage');
+    const panel2 = tabPanel(win, 'explorer');
+
+    // 页签 1 默认停在归档根（系统文件）；页签 2 独立默认在虚拟根「根目录」
+    await expect(panel1.getByTestId('file-breadcrumb')).toContainText('系统文件');
+    await tab2.click();
+    await expect(panel2.getByTestId('explorer-breadcrumb')).toContainText('根目录');
+    await expect(explorerCrumb(panel2, 'root')).toHaveAttribute('aria-current', 'true');
+    await expect(panel2.getByTestId('explorer-back-btn')).toBeDisabled();
+    await expect(panel2.getByTestId('explorer-forward-btn')).toBeDisabled();
+    await expect(panel2.getByTestId('explorer-up-btn')).toBeDisabled();
+
+    // 根目录网格只展示顶级文件夹（归档根 + 根级用户文件夹），不直接展示文件
+    await expect(explorerFolder(panel2, '系统文件')).toBeVisible();
+    await expect(explorerFolder(panel2, '业务文件')).toBeVisible();
+    await expect(explorerFolder(panel2, '资料夹')).toBeVisible();
+    await expect(explorerFolder(panel2, '旁边夹')).toBeVisible();
+    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(0);
+    await expect(panel2.getByTestId('explorer-total')).toContainText('共 4 个文件夹，0 个文件');
+
+    // 双击文件夹进入：文件夹优先于文件，文件按类型图标展示（名称在下）
+    await explorerFolder(panel2, '资料夹').dblclick();
+    await expect(panel2.getByTestId('explorer-breadcrumb')).toContainText('根目录');
+    await expect(explorerCrumb(panel2, folder.id)).toHaveAttribute('aria-current', 'true');
+    await expect(panel2.getByTestId('explorer-back-btn')).toBeEnabled();
+    await expect(panel2.getByTestId('explorer-forward-btn')).toBeDisabled();
+    await expect(panel2.getByTestId('explorer-up-btn')).toBeEnabled();
+    await expect(panel2.getByTestId('explorer-folder-item')).toHaveCount(1);
+    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(2);
+    const names = await panel2.getByTestId('explorer-item-name').allTextContents();
+    expect(names[0]).toBe('子夹');
+    expect(names.slice(1).sort()).toEqual(['照片.png', '笔记.txt'].sort());
+    await expect(explorerFile(panel2, '照片.png')).toHaveAttribute('data-file-icon', 'image');
+    await expect(explorerFile(panel2, '笔记.txt')).toHaveAttribute('data-file-icon', 'text');
+
+    // 双击子文件夹进入：面包屑逐级累加，空目录显示空态
+    await explorerFolder(panel2, '子夹').dblclick();
+    await expect(explorerCrumb(panel2, sub.id)).toHaveAttribute('aria-current', 'true');
+    await expect(panel2.getByTestId('explorer-breadcrumb')).toContainText('资料夹');
+    await expect(panel2.getByTestId('explorer-breadcrumb')).toContainText('子夹');
+    await expect(panel2.getByTestId('explorer-empty')).toBeVisible();
+
+    // 后退 → 资料夹；前进 → 子夹
+    await panel2.getByTestId('explorer-back-btn').click();
+    await expect(explorerCrumb(panel2, folder.id)).toHaveAttribute('aria-current', 'true');
+    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(2);
+    await expect(panel2.getByTestId('explorer-forward-btn')).toBeEnabled();
+    await panel2.getByTestId('explorer-forward-btn').click();
+    await expect(explorerCrumb(panel2, sub.id)).toHaveAttribute('aria-current', 'true');
+
+    // 上一级 → 资料夹 → 根目录（上一级置灰；新导航截断前进历史）
+    await panel2.getByTestId('explorer-up-btn').click();
+    await expect(explorerCrumb(panel2, folder.id)).toHaveAttribute('aria-current', 'true');
+    await expect(panel2.getByTestId('explorer-forward-btn')).toBeDisabled();
+    await panel2.getByTestId('explorer-up-btn').click();
+    await expect(explorerCrumb(panel2, 'root')).toHaveAttribute('aria-current', 'true');
+    await expect(panel2.getByTestId('explorer-up-btn')).toBeDisabled();
+
+    // 面包屑可点击跳转：进入 资料夹 后点「根目录」面包屑回到根
+    await explorerFolder(panel2, '资料夹').dblclick();
+    await expect(explorerCrumb(panel2, folder.id)).toHaveAttribute('aria-current', 'true');
+    await expect(explorerCrumb(panel2, 'root')).not.toHaveAttribute('aria-current', 'true');
+    await explorerCrumb(panel2, 'root').click();
+    await expect(explorerCrumb(panel2, 'root')).toHaveAttribute('aria-current', 'true');
+    await expect(explorerFolder(panel2, '资料夹')).toBeVisible();
+
+    // 左侧导航窗格：点击文件夹树节点与「根目录」节点切换当前目录
+    await folderNode(panel2, '资料夹').click();
+    await expect(explorerCrumb(panel2, folder.id)).toHaveAttribute('aria-current', 'true');
+    await expect(explorerFile(panel2, '笔记.txt')).toBeVisible();
+    await panel2.getByTestId('explorer-root-node').click();
+    await expect(explorerCrumb(panel2, 'root')).toHaveAttribute('aria-current', 'true');
+
+    // 两页签目录独立：切到页签 1 仍在系统文件，切回页签 2 保持自己的目录
+    await explorerFolder(panel2, '资料夹').dblclick();
+    await expect(explorerCrumb(panel2, folder.id)).toHaveAttribute('aria-current', 'true');
+    await tab1.click();
+    await expect(panel1.getByTestId('file-breadcrumb')).toContainText('系统文件');
+    await tab2.click();
+    await expect(explorerCrumb(panel2, folder.id)).toHaveAttribute('aria-current', 'true');
+    await expect(explorerFile(panel2, '笔记.txt')).toBeVisible();
+  });
+
+  test('资源管理器页签：排序菜单（名称/修改日期/大小）文件夹始终优先，全局搜索结果同样按排序展示', async ({
+    page,
+    request,
+  }) => {
+    const token = await adminToken(request);
+    const folder = await createFolderApi(request, token, '排序夹');
+    await createFolderApi(request, token, '乙夹', folder.id);
+    await createFolderApi(request, token, '甲夹', folder.id);
+    await uploadFileApi(request, token, folder.id, 'b.txt', 'text/plain', '0123456789');
+    await uploadFileApi(request, token, folder.id, 'c.txt', 'text/plain', '012345678901234567890123456789');
+    await uploadFileApi(request, token, folder.id, 'a.txt', 'text/plain', '01234567890123456789');
+
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'file-manage');
+    const panel = tabPanel(win, 'explorer');
+    await win.getByTestId('file-page-tab-explorer').click();
+
+    const itemNames = () => panel.getByTestId('explorer-item-name').allTextContents();
+    const sortButton = panel.getByTestId('explorer-sort-btn');
+
+    // 进入排序夹：默认按修改日期（最新上传在前），文件夹保持树顺序且始终优先
+    await folderNode(panel, '排序夹').click();
+    await expect(explorerFile(panel, 'a.txt')).toBeVisible();
+    await expect(sortButton).toContainText('修改日期');
+    expect(await itemNames()).toEqual(['乙夹', '甲夹', 'a.txt', 'c.txt', 'b.txt']);
+
+    // 按名称：文件夹与文件均按名称升序（中文按拼音），文件夹仍优先
+    await sortButton.click();
+    await page.getByTestId('explorer-sort-name').click();
+    await expect(sortButton).toContainText('名称');
+    await expect.poll(itemNames).toEqual(['甲夹', '乙夹', 'a.txt', 'b.txt', 'c.txt']);
+
+    // 按大小：文件夹保持树顺序，文件按大小降序
+    await sortButton.click();
+    await page.getByTestId('explorer-sort-size').click();
+    await expect(sortButton).toContainText('大小');
+    await expect.poll(itemNames).toEqual(['乙夹', '甲夹', 'c.txt', 'a.txt', 'b.txt']);
+
+    // 按修改日期：最新上传在前
+    await sortButton.click();
+    await page.getByTestId('explorer-sort-date').click();
+    await expect(sortButton).toContainText('修改日期');
+    await expect.poll(itemNames).toEqual(['乙夹', '甲夹', 'a.txt', 'c.txt', 'b.txt']);
+
+    // 全局搜索结果沿用当前排序（名称升序）
+    await sortButton.click();
+    await page.getByTestId('explorer-sort-name').click();
+    await expect(sortButton).toContainText('名称');
+    await panel.getByTestId('explorer-search-input').fill('txt');
+    await panel.getByTestId('explorer-search-btn').click();
+    await expect(panel.getByTestId('explorer-search-banner')).toBeVisible();
+    await expect.poll(itemNames).toEqual(['a.txt', 'b.txt', 'c.txt']);
+
+    // 退出搜索回到当前文件夹，排序保持
+    await panel.getByTestId('explorer-search-exit-btn').click();
+    await expect.poll(itemNames).toEqual(['甲夹', '乙夹', 'a.txt', 'b.txt', 'c.txt']);
+  });
+
+  test('资源管理器页签：右键菜单与工具栏操作（新建文件夹、上传、重命名、移动、复制访问地址、下载、删除）', async ({
+    page,
+    context,
+    request,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'file-manage');
+    await win.getByTestId('file-page-tab-explorer').click();
+    const panel = tabPanel(win, 'explorer');
+    const origin = new URL(page.url()).origin;
+    const ctxMenu = page.getByTestId('explorer-context-menu');
+    const content = panel.getByTestId('explorer-content');
+
+    async function rightClickBlank(): Promise<void> {
+      const rect = await content.boundingBox();
+      expect(rect).toBeTruthy();
+      await page.mouse.click(rect!.x + rect!.width - 16, rect!.y + rect!.height - 16, { button: 'right' });
+    }
+
+    // 空白区域右键菜单：上传文件 / 新建文件夹 / 排序方式子菜单 / 刷新
+    await expect(explorerFolder(panel, '系统文件')).toBeVisible();
+    await rightClickBlank();
+    await expect(ctxMenu).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-upload')).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-new-folder')).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-refresh')).toBeVisible();
+    await ctxMenu.getByTestId('explorer-ctx-sort').click();
+    await expect(ctxMenu.getByTestId('explorer-ctx-sort-menu')).toBeVisible();
+    await ctxMenu.getByTestId('explorer-ctx-sort-name').click();
+    await expect(panel.getByTestId('explorer-sort-btn')).toContainText('名称');
+    await expect(ctxMenu).toHaveCount(0);
+
+    // 右键「新建文件夹」创建根级文件夹「操作夹」（留在根目录并选中）
+    await rightClickBlank();
+    await page.getByTestId('explorer-ctx-new-folder').click();
+    await page.getByTestId('file-folder-name-input').fill('操作夹');
+    await page.getByTestId('file-folder-submit').click();
+    await expect(toastOf(page, '文件夹已创建')).toBeVisible();
+    await expect(explorerFolder(panel, '操作夹')).toHaveAttribute('data-selected', 'true');
+
+    // 双击进入 操作夹，工具栏上传多选文件
+    await explorerFolder(panel, '操作夹').dblclick();
+    await expect(panel.getByTestId('explorer-breadcrumb')).toContainText('操作夹');
+    await panel.getByTestId('explorer-upload-input').setInputFiles([
+      { name: '文档.txt', mimeType: 'text/plain', buffer: Buffer.from('doc-content') },
+      { name: '照片.png', mimeType: 'image/png', buffer: Buffer.from('png-content') },
+    ]);
+    await expect(toastOf(page, '已上传 2 个文件')).toBeVisible();
+    await expect(explorerFile(panel, '文档.txt')).toBeVisible();
+    await expect(explorerFile(panel, '照片.png')).toBeVisible();
+
+    // 工具栏：选中文件后可复制完整访问地址（origin + /files/<uuid>）并可直接访问
+    await explorerFile(panel, '文档.txt').click();
+    await expect(explorerFile(panel, '文档.txt')).toHaveAttribute('data-selected', 'true');
+    await panel.getByTestId('explorer-copy-btn').click();
+    await expect(toastOf(page, '访问地址已复制')).toBeVisible();
+    const copiedUrl = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copiedUrl.startsWith(`${origin}/files/`)).toBeTruthy();
+    expect((await request.get(copiedUrl)).status()).toBe(200);
+
+    // 右键文件：复制访问地址 / 下载 / 重命名 / 移动 / 删除
+    await explorerFile(panel, '照片.png').click({ button: 'right' });
+    await expect(ctxMenu).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-copy')).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-rename')).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-move')).toBeVisible();
+    await expect(ctxMenu.getByTestId('explorer-ctx-delete')).toBeVisible();
+    const downloadPromise = page.waitForEvent('download');
+    await ctxMenu.getByTestId('explorer-ctx-download').click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe('照片.png');
+    await expect(ctxMenu).toHaveCount(0);
+
+    // 右键文件重命名
+    await explorerFile(panel, '照片.png').click({ button: 'right' });
+    await page.getByTestId('explorer-ctx-rename').click();
+    await page.getByTestId('file-rename-input').fill('照片-改.png');
+    await page.getByTestId('file-rename-submit').click();
+    await expect(toastOf(page, '文件已重命名')).toBeVisible();
+    await expect(explorerFile(panel, '照片-改.png')).toBeVisible();
+
+    // 工具栏在当前用户文件夹下新建子文件夹，右键子文件夹重命名
+    await panel.getByTestId('explorer-new-folder-btn').click();
+    await page.getByTestId('file-folder-name-input').fill('子夹');
+    await page.getByTestId('file-folder-submit').click();
+    await expect(toastOf(page, '文件夹已创建')).toBeVisible();
+    await expect(explorerFolder(panel, '子夹')).toHaveAttribute('data-selected', 'true');
+    await explorerFolder(panel, '子夹').click({ button: 'right' });
+    await expect(page.getByTestId('explorer-ctx-open')).toBeVisible();
+    await expect(page.getByTestId('explorer-ctx-upload')).toHaveCount(0);
+    await page.getByTestId('explorer-ctx-rename').click();
+    await page.getByTestId('file-folder-name-input').fill('子夹改');
+    await page.getByTestId('file-folder-submit').click();
+    await expect(toastOf(page, '文件夹已重命名')).toBeVisible();
+    await expect(explorerFolder(panel, '子夹改')).toBeVisible();
+    await expect(explorerFolder(panel, '子夹')).toHaveCount(0);
+
+    // 右键子文件夹移动到根目录，再从根目录移回 操作夹（移动目标不含自身；网格与面包屑同步刷新）
+    await explorerFolder(panel, '子夹改').click({ button: 'right' });
+    await page.getByTestId('explorer-ctx-move').click();
+    await pickSelectOption(page, 'file-folder-move-select', '根目录');
+    await page.getByTestId('file-folder-move-submit').click();
+    await expect(toastOf(page, '文件夹已移动')).toBeVisible();
+    await expect(explorerFolder(panel, '子夹改')).toHaveCount(0);
+    await panel.getByTestId('explorer-root-node').click();
+    await expect(explorerFolder(panel, '子夹改')).toBeVisible();
+    await explorerFolder(panel, '子夹改').click({ button: 'right' });
+    await page.getByTestId('explorer-ctx-move').click();
+    await pickSelectOption(page, 'file-folder-move-select', '操作夹');
+    await page.getByTestId('file-folder-move-submit').click();
+    await expect(toastOf(page, '文件夹已移动')).toBeVisible();
+    await expect(explorerFolder(panel, '子夹改')).toHaveCount(0);
+    await folderNode(panel, '操作夹').click();
+    await expect(explorerFolder(panel, '子夹改')).toBeVisible();
+
+    // 右键文件移动到 子夹改
+    await explorerFile(panel, '文档.txt').click({ button: 'right' });
+    await page.getByTestId('explorer-ctx-move').click();
+    await pickSelectOption(page, 'file-move-select', '子夹改');
+    await page.getByTestId('file-move-submit').click();
+    await expect(toastOf(page, '文件已移动')).toBeVisible();
+    await expect(panel.getByTestId('explorer-file-item')).toHaveCount(1);
+    await explorerFolder(panel, '子夹改').dblclick();
+    await expect(explorerFile(panel, '文档.txt')).toBeVisible();
+    await panel.getByTestId('explorer-up-btn').click();
+    await expect(explorerFolder(panel, '子夹改')).toBeVisible();
+
+    // 右键文件夹删除（递归删除子文件夹与其中文件）
+    await explorerFolder(panel, '子夹改').click({ button: 'right' });
+    await page.getByTestId('explorer-ctx-delete').click();
+    await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
+    await expect(toastOf(page, '文件夹已删除')).toBeVisible();
+    await expect(explorerFolder(panel, '子夹改')).toHaveCount(0);
+
+    // 归档文件夹只读：右键菜单仅「打开」，进入后上传禁用并显示只读提示，空白右键上传为禁用态
+    await panel.getByTestId('explorer-root-node').click();
+    await explorerFolder(panel, '系统文件').click({ button: 'right' });
+    await expect(page.getByTestId('explorer-ctx-open')).toBeVisible();
+    await expect(page.getByTestId('explorer-ctx-rename')).toHaveCount(0);
+    await expect(page.getByTestId('explorer-ctx-move')).toHaveCount(0);
+    await expect(page.getByTestId('explorer-ctx-delete')).toHaveCount(0);
+    await page.getByTestId('explorer-ctx-open').click();
+    await expect(panel.getByTestId('explorer-breadcrumb')).toContainText('系统文件');
+    await expect(panel.getByTestId('explorer-readonly-hint')).toBeVisible();
+    await expect(panel.getByTestId('explorer-upload-btn')).toBeDisabled();
+    await rightClickBlank();
+    await expect(page.getByTestId('explorer-ctx-upload')).toHaveClass(/is-disabled/);
+    await page.getByTestId('explorer-ctx-upload').click();
+    await expect(toastOf(page, '归档文件夹只读，请选择或新建用户文件夹后上传')).toBeVisible();
   });
 });
