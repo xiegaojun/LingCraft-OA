@@ -17,7 +17,7 @@ function menuRows(win: Locator): Locator {
   return win.getByTestId('menu-table').locator('.el-table__body tbody tr');
 }
 
-/** 菜单/按钮用例后清理测试数据，保证内置 12 个菜单的基线不被破坏 */
+/** 菜单/按钮用例后清理测试数据，保证内置 13 个菜单的基线不被破坏 */
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { buttons: true, menus: true });
 });
@@ -30,14 +30,14 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     const rows = menuRows(win);
     const pagination = win.getByTestId('menu-pagination');
     await expect(rows).toHaveCount(10);
-    await expect(pagination).toContainText('共 12 条');
+    await expect(pagination).toContainText('共 13 条');
     await expect(rows.first()).toContainText('应用管理');
     await expect(rows.first()).toContainText('内置');
 
-    // 分页每页条数：默认 10 条/页，切换 20/50/100 显示全部 12 条后切回 10
+    // 分页每页条数：默认 10 条/页，切换 20/50/100 显示全部 13 条后切回 10
     for (const size of [20, 50, 100]) {
       await pickPageSize(page, pagination, size);
-      await expect(rows).toHaveCount(12);
+      await expect(rows).toHaveCount(13);
     }
     await pickPageSize(page, pagination, 10);
     await expect(rows).toHaveCount(10);
@@ -213,7 +213,7 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     await page.locator('.el-message-box').getByRole('button', { name: '删除' }).click();
     await expect(menuRows(deleteWin)).toHaveCount(10);
     await expect(menuRows(deleteWin).filter({ hasText: '外链测试' })).toHaveCount(0);
-    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(12);
+    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(13);
     await expect(page.locator('.desktop-icon').filter({ hasText: '外链测试' })).toHaveCount(0);
   });
 
@@ -260,7 +260,7 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     await expect(rows).toHaveCount(10);
     await expect(rows.filter({ hasText: '批量外链A' })).toHaveCount(0);
     await expect(win.getByTestId('menu-selected-count')).toHaveText('已选 0 项');
-    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(12);
+    await expect(page.getByTestId('desktop-icon-label')).toHaveCount(13);
 
     await win.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);

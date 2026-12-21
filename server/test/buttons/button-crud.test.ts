@@ -42,7 +42,7 @@ describe('按钮管理应用移除：内置菜单与接口收缩、旧按钮目�
     expect(menusRes.status).toBe(200);
     const menus = (menusRes.body.data as { list: MenuItemBody[] }).list;
     const builtinMenus = menus.filter((menu) => menu.isBuiltin);
-    expect(builtinMenus).toHaveLength(12);
+    expect(builtinMenus).toHaveLength(13);
     expect(builtinMenus.some((menu) => menu.code === 'button-manage' || menu.name === '按钮管理')).toBe(false);
     expect(builtinMenus.map((menu) => menu.code)).toEqual([
       'app-manage',
@@ -57,6 +57,7 @@ describe('按钮管理应用移除：内置菜单与接口收缩、旧按钮目�
       'flow-center',
       'file-manage',
       'settings',
+      'recycle-bin',
     ]);
 
     const mineRes = await withAuth(app.httpRequest().get('/api/menus/mine'));
