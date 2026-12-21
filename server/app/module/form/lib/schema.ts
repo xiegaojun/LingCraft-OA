@@ -3139,7 +3139,7 @@ function normalizeButtonLayoutNode(
   buttonIds: ReadonlySet<number>,
 ): FormButtonLayoutNode {
   let label = normalizeButtonNodeText(input.label, '按钮名称');
-  let icon = normalizeButtonNodeText(input.icon, '按钮图标');
+  const icon = normalizeButtonNodeText(input.icon, '按钮图标');
 
   let buttonStyle: FormButtonStyle = 'default';
   if (input.buttonStyle !== undefined && input.buttonStyle !== null && input.buttonStyle !== '') {
