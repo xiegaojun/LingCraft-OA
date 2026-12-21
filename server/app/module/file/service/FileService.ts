@@ -9,6 +9,7 @@ import { rawQuery } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import type { SysUser } from '../../auth/model/SysUser.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
+import { buildFolderPath } from '../lib/folder-path.ts';
 import { SysFile, type FileSource } from '../model/SysFile.ts';
 import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder, type FolderKind } from '../model/SysFileFolder.ts';
 
@@ -167,10 +168,13 @@ function parseFileName(value: unknown): string {
   return name;
 }
 
-/** 列表的文件夹筛选参数：未传/空串表示全部文件夹；其余必须是正整数 id，否则 400 */
-function parseOptionalFolderFilter(raw: unknown): number | null {
+/** 列表的文件夹筛选参数：未传/空串表示全部文件夹，'root' 表示根目录（folder_id 为空），其余必须是正整数 id，否则 400 */
+function parseOptionalFolderFilter(raw: unknown): number | 'root' | null {
   if (raw === undefined || raw === null || raw === '') {
     return null;
+  }
+  if (raw === 'root') {
+    return 'root';
   }
   const text = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.trim() : '';
   if (!/^\d+$/.test(text)) {
@@ -252,20 +256,6 @@ async function moveIntoStorage(tempPath: string, destPath: string): Promise<void
     }
     throw error;
   }
-}
-
-/** 从根到指定文件夹的名称路径（用于归档位置展示与断言）；根目录（null 或文件夹不存在）返回空数组 */
-function buildFolderPath(folderId: number | null, foldersById: Map<number, SysFileFolder>): string[] {
-  const names: string[] = [];
-  const visited = new Set<number>();
-  let current = folderId === null ? undefined : foldersById.get(folderId);
-  while (current && !visited.has(Number(current.id))) {
-    visited.add(Number(current.id));
-    names.unshift(current.name);
-    const parentId = toNullableNumber(current.parentId);
-    current = parentId === null ? undefined : foldersById.get(parentId);
-  }
-  return names;
 }
 
 /**
@@ -469,11 +459,11 @@ export class FileService {
     await rawQuery(this.SysFileFolder, `DELETE FROM \`sys_file_folder\` WHERE \`id\` IN (${placeholders})`, ids);
   }
 
-  /** 文件列表（统一分页形状）：按文件夹（可选，含全部）、关键词（文件名模糊，忽略大小写）过滤，支持排序 */
+  /** 文件列表（统一分页形状）：按文件夹（可选，含全部或 'root' 根目录）、关键词（文件名模糊，忽略大小写）过滤，支持排序 */
   async listFiles(query: ListQuery, rawFolderId: unknown, rawSort?: unknown): Promise<ListPage<FileItem>> {
     const sort = parseFileSort(rawSort);
     const folderId = parseOptionalFolderFilter(rawFolderId);
-    if (folderId !== null) {
+    if (typeof folderId === 'number') {
       const folder = await this.SysFileFolder.findOne({ id: folderId });
       if (!folder) {
         throw new ApiError(404, '文件夹不存在');
@@ -487,11 +477,17 @@ export class FileService {
     return this.queryFilePage(query, null, parseFileSort(rawSort));
   }
 
-  /** 文件分页查询公共实现：folderId 为 null 时不限文件夹（全局）；sort 决定排序（白名单 SQL） */
-  private async queryFilePage(query: ListQuery, folderId: number | null, sort: FileSort): Promise<ListPage<FileItem>> {
+  /** 文件分页查询公共实现：folderId 为 null 时不限文件夹（全局）、'root' 仅根目录文件（folder_id 为空）；sort 决定排序（白名单 SQL） */
+  private async queryFilePage(
+    query: ListQuery,
+    folderId: number | 'root' | null,
+    sort: FileSort,
+  ): Promise<ListPage<FileItem>> {
     const where: string[] = ['f.is_deleted = 0'];
     const params: unknown[] = [];
-    if (folderId !== null) {
+    if (folderId === 'root') {
+      where.push('f.folder_id IS NULL');
+    } else if (folderId !== null) {
       where.push('f.folder_id = ?');
       params.push(folderId);
     }

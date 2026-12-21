@@ -125,7 +125,7 @@ export class FilesController {
     return success(null);
   }
 
-  /** 文件列表（统一分页形状 `{ list, total, page, pageSize }`）：?folderId=&keyword=&page=&pageSize=&sort=name|date|size */
+  /** 文件列表（统一分页形状 `{ list, total, page, pageSize }`）：?folderId=（文件夹 id，`root` 仅根目录文件：原文件夹被删除后恢复的文件）、?keyword=&page=&pageSize=&sort=name|date|size */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
