@@ -740,16 +740,22 @@ function nodeToRule(
         })),
       };
     case 'button': {
+      const props: Record<string, unknown> = {};
+      if (typeof node.action === 'string' && node.action !== '') {
+        props.action = node.action;
+      } else if (typeof node.key === 'string' && node.key !== '') {
+        props.key = node.key;
+      } else {
+        props.buttonId = node.buttonId;
+      }
+      props.label = node.label;
+      props.icon = node.icon;
+      props.buttonStyle = node.buttonStyle;
+      props.position = node.position;
       const rule: FormRuleNode = {
         type: 'lcButton',
         _fc_drag_tag: 'lcButton',
-        props: {
-          buttonId: node.buttonId,
-          label: node.label,
-          icon: node.icon,
-          buttonStyle: node.buttonStyle,
-          position: node.position,
-        },
+        props,
       };
       if (node.events?.click) {
         rule.on = {

@@ -1,4 +1,5 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import { CUSTOM_BUTTON_KEY_PATTERN } from '../../../lib/button_codes.ts';
 import { parseEventScripts } from '../../../lib/script.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { assertFormulaSyntax } from './formula.ts';
@@ -716,10 +717,20 @@ export const COMPUTED_ALLOWED_TYPES: readonly FormFieldType[] = [
   'hidden',
 ];
 
-/** 表单按钮配置：引用全局按钮目录，可本地改名/图标/显隐/排序（ADR-0009 按钮定义+配置两层） */
+/**
+ * 表单按钮配置（v3）：
+ * - 标准/旧目录按钮引用：`{ buttonId, label, icon, visible, sort }`（buttonId 指向内置标准动作或旧按钮目录定义，兼容 v2）；
+ * - 内联自定义按钮：`{ action: null, buttonId: 0, key, label, icon, buttonStyle, position, visible, sort, events: { click } }`
+ *   —— 随表单保存，不进入旧按钮目录；权限码 `menu:<menuId>:custom:<key>`（按所属菜单按钮键授权），
+ *   事件脚本为函数源码 `function onClick($inject){...}`（`$inject={api,ctx}`）。
+ */
 export interface FormButtonConfig {
+  /** 标准动作键（仅内联配置显式动作时出现；常规目录引用为 undefined）或 null（内联自定义按钮） */
+  action?: string | null;
   buttonId: number;
-  /** 本地显示名称覆盖（空串时使用按钮定义名称） */
+  /** 内联自定义按钮键（仅内联自定义按钮；表单内唯一，权限码 menu:<menuId>:custom:<key>） */
+  key?: string;
+  /** 本地显示名称覆盖（空串时使用按钮定义名称；内联自定义按钮必填） */
   label: string;
   /** 本地图标覆盖（Element 图标名，空串时使用按钮定义图标） */
   icon: string;
@@ -727,6 +738,12 @@ export interface FormButtonConfig {
   visible: boolean;
   /** 排序值（升序展示） */
   sort: number;
+  /** 按钮样式（内联自定义按钮） */
+  buttonStyle?: FormButtonStyle;
+  /** 按钮位置（内联自定义按钮；缺省表单底部） */
+  position?: FormButtonPosition;
+  /** 内联自定义按钮事件脚本（仅 click，函数源码 `function onClick($inject){...}`） */
+  events?: Record<string, string>;
 }
 
 /** 表单开关类配置解析：仅接受布尔值，未提供时返回 null（保留原值/默认值） */
@@ -743,6 +760,14 @@ export function parseBooleanFlag(value: unknown, fieldLabel: string): boolean | 
 /** 按钮节点本地样式（映射 Element Plus 按钮类型） */
 export const FORM_BUTTON_STYLES = ['default', 'primary', 'success', 'warning', 'danger', 'info'] as const;
 export type FormButtonStyle = (typeof FORM_BUTTON_STYLES)[number];
+
+/** 表单内联标准动作按钮动作键（固定内置语义：保存/保存草稿/提交审批/重置） */
+export const FORM_STANDARD_BUTTON_ACTIONS = ['save', 'saveDraft', 'submit', 'reset'] as const;
+export type FormStandardButtonAction = (typeof FORM_STANDARD_BUTTON_ACTIONS)[number];
+
+export function isFormStandardButtonAction(value: unknown): value is FormStandardButtonAction {
+  return typeof value === 'string' && (FORM_STANDARD_BUTTON_ACTIONS as readonly string[]).includes(value);
+}
 
 /** 按钮节点在表单内的位置：表单内联（布局节点原位）或表单底部动作区 */
 export const FORM_BUTTON_POSITIONS = ['formInline', 'formFooter'] as const;
@@ -880,10 +905,15 @@ export function normalizeFormSettings(raw: unknown, base: FormSettings = default
   return settings;
 }
 
-/** 按钮业务组件布局节点（引用全局按钮目录，不建业务列） */
+/** 按钮业务组件布局节点（引用旧按钮目录定义/内置标准动作/内联自定义按钮，不建业务列） */
 export interface FormButtonLayoutNode {
   type: 'button';
+  /** 旧按钮目录定义 id（兼容 v2）；内联自定义按钮或标准动作节点为 0 */
   buttonId: number;
+  /** 内置标准动作键（save/saveDraft/submit/reset；无则省略或 null） */
+  action?: string | null;
+  /** 内联自定义按钮键（权限码 menu:<menuId>:custom:<key>；仅内联自定义按钮） */
+  key?: string;
   /** 本地显示名称覆盖（空串时使用按钮定义名称） */
   label: string;
   /** 本地图标覆盖（Element 图标名，空串时使用按钮定义图标） */
@@ -2408,8 +2438,18 @@ function normalizeBaseFieldValue(
       if (text === '') {
         return null;
       }
-      if (!/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(text)) {
-        throw new ApiError(400, `字段「${label}」颜色格式不正确，应为 #RRGGBB`);
+      const hex = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(text);
+      const rgb =
+        /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*(0|0?\.\d+|1(?:\.0+)?)\s*)?\)$/.test(text) &&
+        (() => {
+          const matched = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/.exec(text)!;
+          return matched.slice(1, 4).every((part) => Number(part) <= 255);
+        })();
+      if (!hex && !rgb) {
+        throw new ApiError(400, `字段「${label}」颜色格式不正确，应为 #RGB/#RRGGBB/#RRGGBBAA 或 rgb()/rgba()`);
+      }
+      if (text.length > 32) {
+        throw new ApiError(400, `字段「${label}」颜色文本不能超过 32 个字符`);
       }
       return text;
     }
@@ -3088,27 +3128,18 @@ function normalizeLayoutNode(
   }
 }
 
-/** 按钮布局节点规范化：引用存在的按钮定义，规范本地名称/图标/样式/位置与点击事件脚本 */
+/**
+ * 按钮布局节点规范化（旧字段/布局保存路径与 rule 派生布局读模型共用）：
+ * - 内联标准动作按钮（`action` ∈ save/saveDraft/submit/reset）：不引用目录定义，buttonId 为 0；
+ * - 内联自定义按钮（`key`）：按钮键合法且表单内唯一由上层校验，buttonId 为 0，可带点击事件脚本（旧脚本体）；
+ * - 旧目录按钮引用（`buttonId`）：兼容 v2，须引用存在的按钮定义。
+ */
 function normalizeButtonLayoutNode(
   input: Record<string, unknown>,
   buttonIds: ReadonlySet<number>,
 ): FormButtonLayoutNode {
-  const rawId = input.buttonId;
-  const buttonId =
-    typeof rawId === 'number'
-      ? rawId
-      : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
-        ? Number(rawId.trim())
-        : NaN;
-  if (!Number.isSafeInteger(buttonId) || buttonId <= 0) {
-    throw new ApiError(400, '按钮节点缺少有效的按钮 ID');
-  }
-  if (!buttonIds.has(buttonId)) {
-    throw new ApiError(400, `布局引用了不存在的按钮（ID：${buttonId}）`);
-  }
-
-  const label = normalizeButtonNodeText(input.label, '按钮名称');
-  const icon = normalizeButtonNodeText(input.icon, '按钮图标');
+  let label = normalizeButtonNodeText(input.label, '按钮名称');
+  let icon = normalizeButtonNodeText(input.icon, '按钮图标');
 
   let buttonStyle: FormButtonStyle = 'default';
   if (input.buttonStyle !== undefined && input.buttonStyle !== null && input.buttonStyle !== '') {
@@ -3129,12 +3160,75 @@ function normalizeButtonLayoutNode(
     position = input.position as FormButtonPosition;
   }
 
-  const node: FormButtonLayoutNode = { type: 'button', buttonId, label, icon, buttonStyle, position };
   const events = parseEventScripts(input.events, {
     allowed: BUTTON_EVENT_NAMES,
     subject: '按钮节点',
     eventKindLabel: '按钮事件',
   });
+
+  const rawAction = input.action;
+  const rawKey = typeof input.key === 'string' ? input.key.trim() : '';
+  if (rawAction !== undefined && rawAction !== null && rawAction !== '') {
+    if (!isFormStandardButtonAction(rawAction)) {
+      throw new ApiError(400, `不支持的按钮动作「${String(rawAction)}」`);
+    }
+    if (label === '') {
+      label = rawAction;
+    }
+    const node: FormButtonLayoutNode = {
+      type: 'button',
+      buttonId: 0,
+      action: rawAction,
+      label,
+      icon,
+      buttonStyle,
+      position,
+    };
+    if (events) {
+      node.events = events;
+    }
+    return node;
+  }
+  if (rawKey !== '') {
+    if (!CUSTOM_BUTTON_KEY_PATTERN.test(rawKey)) {
+      throw new ApiError(
+        400,
+        `按钮键「${rawKey}」格式不正确，须以字母开头，仅含字母/数字/下划线/连字符且不超过 32 个字符`,
+      );
+    }
+    if (label === '') {
+      throw new ApiError(400, `自定义按钮「${rawKey}」名称不能为空`);
+    }
+    const node: FormButtonLayoutNode = {
+      type: 'button',
+      buttonId: 0,
+      key: rawKey,
+      label,
+      icon,
+      buttonStyle,
+      position,
+    };
+    if (events) {
+      node.events = events;
+    }
+    return node;
+  }
+
+  const rawId = input.buttonId;
+  const buttonId =
+    typeof rawId === 'number'
+      ? rawId
+      : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
+        ? Number(rawId.trim())
+        : NaN;
+  if (!Number.isSafeInteger(buttonId) || buttonId <= 0) {
+    throw new ApiError(400, '按钮节点缺少有效的按钮 ID');
+  }
+  if (!buttonIds.has(buttonId)) {
+    throw new ApiError(400, `布局引用了不存在的按钮（ID：${buttonId}）`);
+  }
+
+  const node: FormButtonLayoutNode = { type: 'button', buttonId, label, icon, buttonStyle, position };
   if (events) {
     node.events = events;
   }

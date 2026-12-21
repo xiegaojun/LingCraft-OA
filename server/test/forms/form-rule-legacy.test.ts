@@ -565,7 +565,7 @@ describe('表单 rule 旧数据兼容：旧 fields/layout 转换、旧表单读�
       name: '历史流程',
       formId: created.id,
       definition: {
-        version: 1,
+        version: 3,
         nodes: [
           { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
           {
@@ -580,7 +580,7 @@ describe('表单 rule 旧数据兼容：旧 fields/layout 转换、旧表单读�
         ],
         edges: [
           { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意' } },
         ],
       },
     });

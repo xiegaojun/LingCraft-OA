@@ -1,4 +1,5 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import { CUSTOM_BUTTON_KEY_PATTERN } from '../../../lib/button_codes.ts';
 import { isPlainObject } from '../../../lib/validation.ts';
 import { assertSafeJsonValue } from './chart.ts';
 import { assertFormulaSyntax } from './formula.ts';
@@ -40,7 +41,7 @@ import {
   wrapLegacyScriptToFnX,
 } from './rule_common.ts';
 import type { FormRuleBundle, FormRuleNode, FormRuleOption } from './rule_common.ts';
-import { SYSTEM_COLUMNS, MYSQL_RESERVED_WORDS, IDENTIFIER_MAX_LENGTH } from './schema.ts';
+import { SYSTEM_COLUMNS, MYSQL_RESERVED_WORDS, IDENTIFIER_MAX_LENGTH, isFormStandardButtonAction } from './schema.ts';
 
 export interface NormalizedRuleBundle extends FormRuleBundle {
   optionProvided: boolean;
@@ -464,7 +465,7 @@ function resolveLegacyNode(raw: Record<string, unknown>, props: Record<string, u
   }
   if (marker === 'button' || tag === 'lcButton') {
     const nextProps: Record<string, unknown> = {};
-    for (const key of ['buttonId', 'label', 'icon', 'buttonStyle', 'position']) {
+    for (const key of ['buttonId', 'action', 'key', 'label', 'icon', 'buttonStyle', 'position']) {
       if (clean[key] !== undefined) {
         nextProps[key] = clean[key];
       }
@@ -741,7 +742,11 @@ function normalizeNode(raw: unknown, ctx: NodeContext, subject: string): FormRul
     }
   }
   if (type === 'datePicker') {
-    const dateType = props.type;
+    let dateType = props.type;
+    if ((dateType === undefined || dateType === null || dateType === '') && tag === 'dateRange') {
+      dateType = 'daterange';
+      props.type = 'daterange';
+    }
     if (dateType === undefined || dateType === null || dateType === '') {
       props.type = 'date';
       tag = 'datePicker';
@@ -757,12 +762,29 @@ function normalizeNode(raw: unknown, ctx: NodeContext, subject: string): FormRul
         `${subject}的日期类型仅支持「日期」「日期时间」或「日期区间」，当前为「${String(dateType)}」`,
       );
     }
+    // 日期/日期区间固定值格式（与旧列 DATE/DATETIME/JSON 区间值兼容）：缺省补齐，避免原生默认 datetimerange 漂移
+    const defaultFormat = props.type === 'date' || props.type === 'daterange' ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm:ss';
+    if (props.valueFormat === undefined || props.valueFormat === null || props.valueFormat === '') {
+      props.valueFormat = defaultFormat;
+    }
+    if (props.format === undefined || props.format === null || props.format === '') {
+      props.format = defaultFormat;
+    }
   }
   if (type === 'timePicker') {
+    if (tag === 'timeRange' && props.isRange === undefined) {
+      props.isRange = true;
+    }
     if (props.isRange !== undefined && typeof props.isRange !== 'boolean') {
       throw new ApiError(400, `${subject}的时间区间配置必须为布尔值`);
     }
     tag = props.isRange === true ? 'timeRange' : 'timePicker';
+    if (props.format === undefined || props.format === null || props.format === '') {
+      props.format = 'HH:mm:ss';
+    }
+    if (props.valueFormat === undefined || props.valueFormat === null || props.valueFormat === '') {
+      props.valueFormat = 'HH:mm:ss';
+    }
   }
   if (type === 'div') {
     if (rawNode.native !== true) {
@@ -1169,6 +1191,16 @@ function normalizePropsByType(
   }
   if (type === 'elButton' && out.nativeType === 'submit') {
     throw new ApiError(400, `${subject}不支持 submit 类型的原生按钮`);
+  }
+  if (type === 'inputNumber' && out.precision !== undefined && out.precision !== null) {
+    if (
+      typeof out.precision !== 'number' ||
+      !Number.isInteger(out.precision) ||
+      out.precision < 0 ||
+      out.precision > 4
+    ) {
+      throw new ApiError(400, `${subject}的精度（precision）仅支持 0-4 的整数（对应 DECIMAL(18,4) 列）`);
+    }
   }
   if (type === 'upload' && out.action !== undefined && out.action !== null) {
     if (typeof out.action !== 'string' || !/^\/api\/files\/upload(?:[?#].*)?$/.test(out.action.trim())) {
@@ -2521,20 +2553,19 @@ function validateTypeSpecificRule(
     return;
   }
   if (type === 'lcButton') {
-    if (props.buttonId !== undefined && props.buttonId !== null && props.buttonId !== '') {
-      const id =
-        typeof props.buttonId === 'number'
-          ? props.buttonId
-          : typeof props.buttonId === 'string' && /^\d+$/.test(props.buttonId.trim())
-            ? Number(props.buttonId.trim())
-            : NaN;
-      if (!Number.isSafeInteger(id) || id <= 0) {
-        throw new ApiError(400, '按钮组件缺少有效的按钮 ID');
-      }
-      props.buttonId = id;
-    } else {
-      // #57 契约预留：内联自定义按钮首版需显式标识，补全校验在 #62 收口
-      throw new ApiError(400, '按钮组件必须从按钮目录选择按钮');
+    // #62：按钮业务组件支持三种形态（互斥）：
+    // ① 内联标准动作按钮（props.action = save/saveDraft/submit/reset）；
+    // ② 内联自定义按钮（props.key + 必填名称，点击脚本存 rule on.click 的 $FNX: 函数）；
+    // ③ 旧按钮目录引用（props.buttonId，兼容 v2；保存时由 FormService 按目录定义迁移为标准动作或内联自定义按钮）。
+    const hasAction = props.action !== undefined && props.action !== null && props.action !== '';
+    const hasKey = typeof props.key === 'string' && props.key.trim() !== '';
+    const hasButtonId = props.buttonId !== undefined && props.buttonId !== null && props.buttonId !== '';
+    const modes = [hasAction, hasKey, hasButtonId].filter(Boolean).length;
+    if (modes === 0) {
+      throw new ApiError(400, '按钮组件须选择标准动作、填写内联自定义按钮键，或引用已有按钮');
+    }
+    if (modes > 1) {
+      throw new ApiError(400, '按钮组件只能选择一种配置方式（标准动作 / 内联自定义按钮 / 按钮目录引用）');
     }
     for (const key of ['label', 'icon']) {
       if (props[key] !== undefined && props[key] !== null) {
@@ -2546,6 +2577,8 @@ function validateTypeSpecificRule(
           throw new ApiError(400, `按钮的${key === 'label' ? '名称' : '图标'}不能超过 ${MAX_RULE_TITLE_LENGTH} 个字符`);
         }
         props[key] = text;
+      } else if (key === 'label') {
+        props.label = '';
       }
     }
     if (props.buttonStyle !== undefined && props.buttonStyle !== null && props.buttonStyle !== '') {
@@ -2560,6 +2593,43 @@ function validateTypeSpecificRule(
       if (typeof props.position !== 'string' || !['formInline', 'formFooter'].includes(props.position)) {
         throw new ApiError(400, `不支持的按钮位置「${String(props.position)}」`);
       }
+    }
+    if (hasAction) {
+      if (!isFormStandardButtonAction(props.action)) {
+        throw new ApiError(400, `不支持的按钮动作「${String(props.action)}」`);
+      }
+      delete props.key;
+      delete props.buttonId;
+      if (!props.label) {
+        props.label = String(props.action);
+      }
+    } else if (hasKey) {
+      const key = String(props.key).trim();
+      if (!CUSTOM_BUTTON_KEY_PATTERN.test(key)) {
+        throw new ApiError(
+          400,
+          `按钮键「${key}」格式不正确，须以字母开头，仅含字母/数字/下划线/连字符且不超过 32 个字符`,
+        );
+      }
+      if (!props.label) {
+        throw new ApiError(400, `自定义按钮「${key}」名称不能为空`);
+      }
+      props.key = key;
+      if (props.action === null) {
+        delete props.action;
+      }
+      delete props.buttonId;
+    } else {
+      const id =
+        typeof props.buttonId === 'number'
+          ? props.buttonId
+          : typeof props.buttonId === 'string' && /^\d+$/.test(props.buttonId.trim())
+            ? Number(props.buttonId.trim())
+            : NaN;
+      if (!Number.isSafeInteger(id) || id <= 0) {
+        throw new ApiError(400, '按钮组件缺少有效的按钮 ID');
+      }
+      props.buttonId = id;
     }
     rule.props = props;
     delete rule.children;

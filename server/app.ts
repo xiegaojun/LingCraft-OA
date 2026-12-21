@@ -23,6 +23,7 @@ import { BUILTIN_APP_ONLY_BUTTON_DEFS } from './app/module/perm/lib/fixed_button
 import { syncBuiltinAppButtonConfigs } from './app/module/perm/service/builtin_buttons.ts';
 import { migrateLegacyRoleButtonGrants } from './app/module/perm/service/button_grants.ts';
 import { migrateLegacyViewButtons } from './app/module/view/lib/view-button-migration.ts';
+import { migrateLegacyFormButtons } from './app/module/form/lib/form-button-migration.ts';
 import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/module/file/model/SysFileFolder.ts';
 
 /**
@@ -94,6 +95,15 @@ export default class AppBootHook implements ILifecycleBoot {
         migratedViewButtons.migratedButtons,
         migratedViewButtons.migratedViews,
         migratedViewButtons.migratedGrants,
+      );
+    }
+    const migratedFormButtons = await migrateLegacyFormButtons();
+    if (migratedFormButtons.migratedButtons > 0 || migratedFormButtons.migratedForms > 0) {
+      this.app.logger.info(
+        '[bootstrap] migrated %d legacy form custom button(s) in %d form(s), %d grant(s)',
+        migratedFormButtons.migratedButtons,
+        migratedFormButtons.migratedForms,
+        migratedFormButtons.migratedGrants,
       );
     }
     await this.seedFileRootFolders();

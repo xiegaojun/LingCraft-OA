@@ -1066,12 +1066,17 @@ function ruleToLegacyLayoutNode(
       const events = clickEventsOf(rule);
       const node: Record<string, unknown> = {
         type: 'button',
-        buttonId: props.buttonId,
+        buttonId: typeof props.buttonId === 'number' ? props.buttonId : 0,
         label: textOf(props.label) || title,
         icon: textOf(props.icon),
         buttonStyle: props.buttonStyle ?? 'default',
         position: props.position ?? 'formInline',
       };
+      if (typeof props.action === 'string' && props.action !== '') {
+        node.action = props.action;
+      } else if (typeof props.key === 'string' && props.key !== '') {
+        node.key = props.key;
+      }
       if (events) {
         node.events = events;
       }
