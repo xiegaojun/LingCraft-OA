@@ -743,13 +743,16 @@ function normalizeNode(raw: unknown, ctx: NodeContext, subject: string): FormRul
   }
   if (type === 'datePicker') {
     let dateType = props.type;
+    let inferredFromTag = false;
     if ((dateType === undefined || dateType === null || dateType === '') && tag === 'dateRange') {
       dateType = 'daterange';
       props.type = 'daterange';
+      inferredFromTag = true;
     }
     if (dateType === undefined || dateType === null || dateType === '') {
       props.type = 'date';
       tag = 'datePicker';
+      inferredFromTag = true;
     } else if (dateType === 'date') {
       tag = 'datePicker';
     } else if (dateType === 'datetime') {
@@ -762,12 +765,17 @@ function normalizeNode(raw: unknown, ctx: NodeContext, subject: string): FormRul
         `${subject}的日期类型仅支持「日期」「日期时间」或「日期区间」，当前为「${String(dateType)}」`,
       );
     }
-    // 日期/日期区间固定值格式（与旧列 DATE/DATETIME/JSON 区间值兼容）：缺省补齐，避免原生默认 datetimerange 漂移
+    // 日期/日期区间固定值格式（与旧列 DATE/DATETIME/JSON 区间值兼容）：valueFormat 缺省必补；
+    // format 仅在拖拽标识推断类型（dateRange 默认 daterange）或日期时间类型缺省时补齐，
+    // 避免既有规范化 rule（date/dateRange 仅存 valueFormat）往返保存时产生字段漂移。
     const defaultFormat = props.type === 'date' || props.type === 'daterange' ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm:ss';
     if (props.valueFormat === undefined || props.valueFormat === null || props.valueFormat === '') {
       props.valueFormat = defaultFormat;
     }
-    if (props.format === undefined || props.format === null || props.format === '') {
+    if (
+      (props.format === undefined || props.format === null || props.format === '') &&
+      (inferredFromTag || props.type === 'datetime' || props.type === 'datetimerange')
+    ) {
       props.format = defaultFormat;
     }
   }

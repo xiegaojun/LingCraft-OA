@@ -101,6 +101,67 @@ describe('原生组件适配修复（G62-2，Seam A）', () => {
     expect(String(bad.body.message)).toContain('precision');
   });
 
+  test('日期格式补全策略：既存 date/dateRange 往返不漂移，datetime/datetimerange 缺省必补 format', async () => {
+    const created = await withAuth(app.httpRequest().post('/api/forms')).send({
+      name: '日期格式往返单',
+      rule: [
+        { type: 'input', _fc_drag_tag: 'input', field: 'title', title: '标题' },
+        {
+          type: 'datePicker',
+          _fc_drag_tag: 'datePicker',
+          field: 'day',
+          title: '日期',
+          props: { type: 'date', valueFormat: 'YYYY-MM-DD' },
+        },
+        {
+          type: 'datePicker',
+          _fc_drag_tag: 'dateRange',
+          field: 'span',
+          title: '区间',
+          props: { type: 'daterange', valueFormat: 'YYYY-MM-DD' },
+        },
+        {
+          type: 'datePicker',
+          _fc_drag_tag: 'datePicker',
+          field: 'at',
+          title: '时间',
+          props: { type: 'datetime', valueFormat: 'YYYY-MM-DD HH:mm:ss' },
+        },
+        {
+          type: 'datePicker',
+          _fc_drag_tag: 'dateRange',
+          field: 'period',
+          title: '时间区间',
+          props: { type: 'datetimerange', valueFormat: 'YYYY-MM-DD HH:mm:ss' },
+        },
+      ],
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const form = created.body.data as FormItemBody;
+    const propsOf = (rule: FormItemBody['rule'], field: string) => rule.find((node) => node.field === field)!.props;
+    expect(propsOf(form.rule, 'day')).toEqual({ type: 'date', valueFormat: 'YYYY-MM-DD' });
+    expect(propsOf(form.rule, 'span')).toEqual({ type: 'daterange', valueFormat: 'YYYY-MM-DD' });
+    expect(propsOf(form.rule, 'at')).toEqual({
+      type: 'datetime',
+      format: 'YYYY-MM-DD HH:mm:ss',
+      valueFormat: 'YYYY-MM-DD HH:mm:ss',
+    });
+    expect(propsOf(form.rule, 'period')).toEqual({
+      type: 'datetimerange',
+      format: 'YYYY-MM-DD HH:mm:ss',
+      valueFormat: 'YYYY-MM-DD HH:mm:ss',
+    });
+
+    // 往返保存：再次提交已规范化的 rule，各日期节点 props 不变（不注入多余 format）
+    const roundTrip = await withAuth(app.httpRequest().put(`/api/forms/${form.id}`)).send({ rule: form.rule });
+    expect(roundTrip.status, JSON.stringify(roundTrip.body)).toBe(200);
+    const saved = roundTrip.body.data as FormItemBody;
+    expect(propsOf(saved.rule, 'day')).toEqual(propsOf(form.rule, 'day'));
+    expect(propsOf(saved.rule, 'span')).toEqual(propsOf(form.rule, 'span'));
+    expect(propsOf(saved.rule, 'at')).toEqual(propsOf(form.rule, 'at'));
+    expect(propsOf(saved.rule, 'period')).toEqual(propsOf(form.rule, 'period'));
+  });
+
   test('布局模板产物（fcRow+col、fcTable 4×3 空单元格）符合 rule 契约', async () => {
     const tableCells = [];
     for (let row = 1; row <= 3; row += 1) {
