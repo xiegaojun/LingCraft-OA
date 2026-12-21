@@ -128,16 +128,29 @@
   --el-table-fixed-right-column: var(--lc-table-fixed-right);
 }
 
+/* 深色主题主色归位：Element Plus dark/css-vars.css 的 html.dark { --el-color-primary: #409eff }
+ * 权重高于 :root；这里用同等权重且后加载的 html.dark 把主色及派生色统一映射为琥珀 --lc-signal */
+html.dark {
+  --el-color-primary: var(--lc-signal);
+  --el-color-primary-rgb: var(--lc-signal-rgb);
+  --el-color-primary-light-3: var(--lc-signal);
+  --el-color-primary-light-5: var(--lc-signal);
+  --el-color-primary-light-7: var(--lc-signal);
+  --el-color-primary-light-8: var(--lc-signal);
+  --el-color-primary-light-9: var(--lc-signal);
+  --el-color-primary-dark-2: var(--lc-signal);
+}
+
 /* 浅色主题 Element Plus 令牌（与深色共用同一套琥珀主色与实体哑光描边） */
 html:not(.dark) {
-  --el-color-primary: #f5a524;
-  --el-color-primary-rgb: 245, 165, 36;
-  --el-color-primary-light-3: #f8c066;
-  --el-color-primary-light-5: #fad28f;
-  --el-color-primary-light-7: #fce3b8;
-  --el-color-primary-light-8: #fdecd0;
-  --el-color-primary-light-9: #fef5e6;
-  --el-color-primary-dark-2: #d98c1c;
+  --el-color-primary: var(--lc-signal);
+  --el-color-primary-rgb: var(--lc-signal-rgb);
+  --el-color-primary-light-3: var(--lc-signal);
+  --el-color-primary-light-5: var(--lc-signal);
+  --el-color-primary-light-7: var(--lc-signal);
+  --el-color-primary-light-8: var(--lc-signal);
+  --el-color-primary-light-9: var(--lc-signal);
+  --el-color-primary-dark-2: var(--lc-signal);
 
   --el-color-success: #1f7a4d;
   --el-color-success-rgb: 31, 122, 77;
