@@ -652,6 +652,26 @@ export async function createApprovalFlowFixture(
   };
 }
 
+/** 打开用户表单的选角色弹窗（内嵌角色表格）：点触发器 → 按名称勾选角色表格行 → 确定；prefix 为弹窗 testid 前缀 */
+export async function pickRoleTableOptions(
+  page: Page,
+  trigger: Locator,
+  roleNames: Array<string | RegExp>,
+  prefix = 'user-role-picker',
+): Promise<void> {
+  await trigger.click();
+  const dialog = page.getByTestId(`${prefix}-dialog`);
+  await expect(dialog).toBeVisible();
+  const table = dialog.getByTestId(`${prefix}-table`);
+  for (const name of roleNames) {
+    const row = table.locator('.el-table__body tbody tr').filter({ hasText: name }).first();
+    await expect(row).toBeVisible();
+    await row.locator('.el-table-column--selection .el-checkbox').click();
+  }
+  await page.getByTestId(`${prefix}-confirm`).click();
+  await expect(dialog).toBeHidden();
+}
+
 /** 打开弹窗列表选择器（用户/角色等）：点触发器 → 依次点选选项 → 确定；prefix 为组件 testid 前缀 */
 export async function pickDialogOptions(
   page: Page,

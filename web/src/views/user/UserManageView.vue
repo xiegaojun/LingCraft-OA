@@ -1,25 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { ApiError } from '@/api/http';
-import {
-  batchDeleteUsers,
-  createUser,
-  deleteUser,
-  fetchUserOptions,
-  fetchUsers,
-  resetUserPassword,
-  updateUser,
-} from '@/api/users';
-import DeptPickerDialog from '@/components/pickers/DeptPickerDialog.vue';
-import RolePickerDialog from '@/components/pickers/RolePickerDialog.vue';
+import { batchDeleteUsers, deleteUser, fetchUsers, resetUserPassword, updateUser } from '@/api/users';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
 import { usePagedList } from '@/composables/usePagedList';
 import { useAuthStore } from '@/stores/auth';
-import type { DeptTreeNode, MenuItem, RoleOption, UserItem } from '@/types/api';
-import { isValidIdCard } from '@/utils/idcard';
-import { nameToPinyin } from '@/utils/pinyin';
+import type { MenuItem, UserItem } from '@/types/api';
+import UserFormDialog from './UserFormDialog.vue';
 
 /** 用户管理页面：在「用户管理」内置菜单的窗口中渲染；操作按钮按用户管理固定按钮权限显隐 */
 const props = defineProps<{
@@ -32,9 +21,6 @@ const canEdit = computed(() => auth.hasMenuButton(props.menu.id, 'edit'));
 const canToggleStatus = computed(() => auth.hasMenuButton(props.menu.id, 'toggleStatus'));
 const canResetPassword = computed(() => auth.hasMenuButton(props.menu.id, 'resetPassword'));
 const canDelete = computed(() => auth.hasMenuButton(props.menu.id, 'delete'));
-
-const deptTree = ref<DeptTreeNode[]>([]);
-const roleOptions = ref<RoleOption[]>([]);
 
 const {
   items: users,
@@ -62,208 +48,27 @@ function isUserSelectable(row: UserItem): boolean {
   return !row.isSuperAdmin;
 }
 
-/** 部门 id → 名称（含全部层级） */
-const deptNameById = computed<Map<number, string>>(() => {
-  const map = new Map<number, string>();
-  const walk = (nodes: DeptTreeNode[]): void => {
-    for (const node of nodes) {
-      map.set(node.id, node.name);
-      walk(node.children ?? []);
-    }
-  };
-  walk(deptTree.value);
-  return map;
-});
-
-async function loadOptions(): Promise<void> {
-  try {
-    const options = await fetchUserOptions();
-    deptTree.value = options.depts;
-    roleOptions.value = options.roles;
-  } catch {
-    // 部门/角色候选项加载失败不阻断用户列表展示
-  }
-}
-
-/** 用户列表与部门/角色候选项一并刷新 */
-async function reloadAll(): Promise<void> {
-  await Promise.all([load(), loadOptions()]);
-}
-
 onMounted(() => {
-  void reloadAll();
+  void load();
 });
 
-// ---------- 新增 / 编辑 ----------
+// ---------- 新增 / 编辑（用户表单弹窗） ----------
 
-type DialogMode = 'create' | 'edit';
-
-const dialogVisible = ref(false);
-const dialogMode = ref<DialogMode>('create');
-const editing = ref<UserItem | null>(null);
-const formError = ref('');
-const saving = ref(false);
-/** 账号是否被手动修改过：仅未手动修改时随姓名拼音联动 */
-const usernameTouched = ref(false);
-const form = reactive<{
-  username: string;
-  name: string;
-  password: string;
-  idCard: string;
-  deptIds: number[];
-  primaryDeptId: number | null;
-  phone: string;
-  email: string;
-  roleIds: number[];
-}>({
-  username: '',
-  name: '',
-  password: '',
-  idCard: '',
-  deptIds: [],
-  primaryDeptId: null,
-  phone: '',
-  email: '',
-  roleIds: [],
-});
-
-const isEditingSuperAdmin = computed(() => dialogMode.value === 'edit' && Boolean(editing.value?.isSuperAdmin));
-const dialogTitle = computed(() => (dialogMode.value === 'create' ? '新增用户' : '编辑用户'));
-
-/** 姓名变更：新增且账号未手动修改时自动填为姓名全拼小写无声调（非汉字跳过） */
-function handleNameInput(): void {
-  if (dialogMode.value !== 'create' || usernameTouched.value) {
-    return;
-  }
-  form.username = nameToPinyin(form.name);
-}
+const userFormVisible = ref(false);
+const editingUser = ref<UserItem | null>(null);
 
 function openCreate(): void {
-  dialogMode.value = 'create';
-  editing.value = null;
-  formError.value = '';
-  usernameTouched.value = false;
-  form.username = '';
-  form.name = '';
-  form.password = '';
-  form.idCard = '';
-  form.deptIds = [];
-  form.primaryDeptId = null;
-  form.phone = '';
-  form.email = '';
-  form.roleIds = [];
-  dialogVisible.value = true;
+  editingUser.value = null;
+  userFormVisible.value = true;
 }
 
 function openEdit(user: UserItem): void {
-  dialogMode.value = 'edit';
-  editing.value = user;
-  formError.value = '';
-  usernameTouched.value = true;
-  form.username = user.username;
-  form.name = user.name;
-  form.password = '';
-  form.idCard = user.idCard ?? '';
-  form.deptIds = [...(user.deptIds ?? [])];
-  form.primaryDeptId = user.primaryDeptId ?? user.deptId ?? null;
-  if (form.primaryDeptId !== null && !form.deptIds.includes(form.primaryDeptId)) {
-    form.primaryDeptId = form.deptIds[0] ?? null;
-  }
-  form.phone = user.phone ?? '';
-  form.email = user.email ?? '';
-  form.roleIds = [...user.roleIds];
-  dialogVisible.value = true;
+  editingUser.value = user;
+  userFormVisible.value = true;
 }
 
-// 部门弹窗多选 + 主部门选择
-const deptDialogVisible = ref(false);
-
-function openDeptPicker(): void {
-  deptDialogVisible.value = true;
-}
-
-function handleDeptConfirm(ids: number[]): void {
-  form.deptIds = [...ids];
-  if (form.primaryDeptId !== null && !form.deptIds.includes(form.primaryDeptId)) {
-    form.primaryDeptId = form.deptIds[0] ?? null;
-  }
-  if (form.primaryDeptId === null && form.deptIds.length > 0) {
-    form.primaryDeptId = form.deptIds[0];
-  }
-}
-
-const primaryDeptOptions = computed(() =>
-  form.deptIds.map((id) => ({ id, name: deptNameById.value.get(id) ?? `部门 #${id}` })),
-);
-
-function deptNameOf(id: number): string {
-  return deptNameById.value.get(id) ?? `部门 #${id}`;
-}
-
-// 角色弹窗多选
-const roleDialogVisible = ref(false);
-const rolePickerOptions = computed(() => roleOptions.value.map((role) => ({ id: role.id, name: role.name })));
-const selectedRoleNames = computed(() =>
-  form.roleIds.map((id) => roleOptions.value.find((role) => role.id === id)?.name ?? `角色 #${id}`),
-);
-
-function openRolePicker(): void {
-  roleDialogVisible.value = true;
-}
-
-function handleRoleConfirm(ids: number[]): void {
-  form.roleIds = [...ids];
-}
-
-async function handleSubmit(): Promise<void> {
-  if (saving.value) {
-    return;
-  }
-  formError.value = '';
-  const idCard = form.idCard.trim();
-  if (idCard && !isValidIdCard(idCard)) {
-    formError.value = '身份证号格式不正确';
-    return;
-  }
-  const primaryDeptId =
-    form.primaryDeptId !== null && form.deptIds.includes(form.primaryDeptId) ? form.primaryDeptId : null;
-  const deptIds = [...form.deptIds];
-  saving.value = true;
-  try {
-    if (dialogMode.value === 'create') {
-      await createUser({
-        username: form.username.trim(),
-        name: form.name.trim(),
-        password: form.password,
-        idCard,
-        deptIds,
-        primaryDeptId,
-        phone: form.phone.trim(),
-        email: form.email.trim(),
-        roleIds: [...form.roleIds],
-      });
-      ElMessage.success('用户已创建');
-    } else if (editing.value) {
-      await updateUser(editing.value.id, {
-        username: form.username.trim(),
-        name: form.name.trim(),
-        idCard,
-        deptIds,
-        primaryDeptId,
-        phone: form.phone.trim(),
-        email: form.email.trim(),
-        roleIds: [...form.roleIds],
-      });
-      ElMessage.success('用户已保存');
-    }
-    dialogVisible.value = false;
-    await reloadAll();
-  } catch (error) {
-    // 账号重复等业务错误在对话框内明确提示，不关闭对话框
-    formError.value = error instanceof ApiError ? error.message : '保存失败，请稍后重试';
-  } finally {
-    saving.value = false;
-  }
+async function handleUserSaved(): Promise<void> {
+  await load();
 }
 
 // ---------- 启用 / 停用 ----------
@@ -276,7 +81,7 @@ async function handleToggleStatus(user: UserItem): Promise<void> {
   try {
     await updateUser(user.id, { status: nextStatus });
     ElMessage.success(nextStatus === 'disabled' ? `用户「${user.name}」已停用` : `用户「${user.name}」已启用`);
-    await reloadAll();
+    await load();
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '操作失败，请稍后重试');
   }
@@ -332,7 +137,7 @@ async function handleDelete(user: UserItem): Promise<void> {
   try {
     await deleteUser(user.id);
     ElMessage.success('用户已删除');
-    await reloadAll();
+    await load();
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
   }
@@ -361,7 +166,6 @@ async function handleBatchDelete(): Promise<void> {
     await batchDeleteUsers(ids);
     ElMessage.success('已删除选中的用户');
     await reloadAfterBatchDelete(ids.length);
-    await loadOptions();
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
   }
@@ -404,7 +208,7 @@ async function handleBatchDelete(): Promise<void> {
 
     <div v-if="loadError" class="manage-error" data-testid="user-load-error">
       <span>{{ loadError }}</span>
-      <el-button size="small" type="primary" @click="reloadAll">重新加载</el-button>
+      <el-button size="small" type="primary" @click="load">重新加载</el-button>
     </div>
 
     <template v-else>
@@ -557,166 +361,7 @@ async function handleBatchDelete(): Promise<void> {
       </footer>
     </template>
 
-    <el-dialog
-      v-model="dialogVisible"
-      :title="dialogTitle"
-      width="560px"
-      :close-on-click-modal="false"
-      append-to-body
-      destroy-on-close
-    >
-      <el-alert
-        v-if="formError"
-        :title="formError"
-        type="error"
-        :closable="false"
-        show-icon
-        class="dialog-error"
-        data-testid="user-form-error"
-      />
-      <el-form label-width="84px" data-testid="user-form" @submit.prevent>
-        <el-form-item label="姓名" required>
-          <el-input
-            v-model="form.name"
-            placeholder="请输入姓名"
-            maxlength="64"
-            autocomplete="off"
-            data-testid="user-form-name"
-            @input="handleNameInput"
-          />
-        </el-form-item>
-        <el-form-item label="账号" required>
-          <el-input
-            v-model="form.username"
-            placeholder="请输入账号（输入姓名可自动生成拼音）"
-            maxlength="64"
-            :disabled="isEditingSuperAdmin"
-            autocomplete="off"
-            data-testid="user-form-username"
-            @input="usernameTouched = true"
-          />
-        </el-form-item>
-        <el-form-item v-if="dialogMode === 'create'" label="密码" required>
-          <el-input
-            v-model="form.password"
-            type="password"
-            show-password
-            placeholder="6-64 个字符"
-            maxlength="64"
-            autocomplete="new-password"
-            data-testid="user-form-password"
-          />
-        </el-form-item>
-        <el-form-item label="身份证号">
-          <el-input
-            v-model="form.idCard"
-            placeholder="选填，18 位身份证号"
-            maxlength="18"
-            autocomplete="off"
-            data-testid="user-form-idcard"
-          />
-        </el-form-item>
-        <el-form-item label="部门">
-          <div class="picker-field">
-            <div class="picker-trigger" data-testid="user-form-dept" @click="openDeptPicker">
-              <template v-if="form.deptIds.length > 0">
-                <el-tag
-                  v-for="id in form.deptIds"
-                  :key="id"
-                  size="small"
-                  :type="id === form.primaryDeptId ? 'warning' : 'info'"
-                  class="picker-tag"
-                >
-                  {{ deptNameOf(id) }}{{ id === form.primaryDeptId ? '（主）' : '' }}
-                </el-tag>
-              </template>
-              <span v-else class="picker-placeholder">点击选择部门（可多选）</span>
-            </div>
-            <el-select
-              v-if="form.deptIds.length > 0"
-              v-model="form.primaryDeptId"
-              class="primary-dept-select"
-              clearable
-              placeholder="主部门（可选）"
-              data-testid="user-form-primary-dept"
-            >
-              <el-option
-                v-for="option in primaryDeptOptions"
-                :key="option.id"
-                :label="option.name"
-                :value="option.id"
-              />
-            </el-select>
-          </div>
-        </el-form-item>
-        <el-form-item label="角色">
-          <div class="picker-field">
-            <div class="picker-trigger" data-testid="user-form-roles" @click="openRolePicker">
-              <template v-if="selectedRoleNames.length > 0">
-                <el-tag
-                  v-for="roleName in selectedRoleNames"
-                  :key="roleName"
-                  size="small"
-                  type="info"
-                  class="picker-tag"
-                >
-                  {{ roleName }}
-                </el-tag>
-              </template>
-              <span v-else class="picker-placeholder">点击选择角色（可多选，权限取并集）</span>
-            </div>
-          </div>
-        </el-form-item>
-        <el-form-item label="手机">
-          <el-input
-            v-model="form.phone"
-            placeholder="选填"
-            maxlength="32"
-            autocomplete="off"
-            data-testid="user-form-phone"
-          />
-        </el-form-item>
-        <el-form-item label="邮箱">
-          <el-input
-            v-model="form.email"
-            placeholder="选填"
-            maxlength="128"
-            autocomplete="off"
-            data-testid="user-form-email"
-          />
-        </el-form-item>
-        <p v-if="isEditingSuperAdmin" class="dialog-hint">
-          内置超管 admin 不可修改账号、不可停用、不可删除；admin 绕过所有权限校验，不受角色限制。
-        </p>
-        <p v-else class="dialog-hint">
-          账号全局唯一；停用后该用户无法登录。已停用用户可在此重新启用；用户权限为其全部角色权限的并集。
-        </p>
-      </el-form>
-      <template #footer>
-        <el-button data-testid="user-form-cancel" @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" data-testid="user-form-submit" @click="handleSubmit"
-          >保存</el-button
-        >
-      </template>
-    </el-dialog>
-
-    <DeptPickerDialog
-      v-model="deptDialogVisible"
-      title="选择部门（可多选）"
-      :tree="deptTree"
-      :selected-ids="form.deptIds"
-      :multiple="true"
-      testid="user-dept-picker"
-      @confirm="handleDeptConfirm"
-    />
-    <RolePickerDialog
-      v-model="roleDialogVisible"
-      title="选择角色"
-      :options="rolePickerOptions"
-      :selected-ids="form.roleIds"
-      testid="user-role-picker"
-      @confirm="handleRoleConfirm"
-    />
+    <UserFormDialog v-model="userFormVisible" :user="editingUser" @saved="handleUserSaved" />
 
     <el-dialog
       v-model="resetDialogVisible"
@@ -789,47 +434,5 @@ async function handleBatchDelete(): Promise<void> {
 .user-dept-tag,
 .user-role-tag {
   margin: 0;
-}
-
-.picker-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-}
-
-.picker-trigger {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  min-height: 32px;
-  padding: 3px 8px;
-  border: 1px solid var(--lc-border);
-  border-radius: var(--lc-radius-md, 6px);
-  background: var(--lc-surface);
-  cursor: pointer;
-  box-sizing: border-box;
-}
-
-.picker-trigger:hover {
-  border-color: var(--lc-accent);
-}
-
-.picker-tag {
-  margin: 0;
-}
-
-.picker-placeholder {
-  font-size: 13px;
-  color: var(--lc-text-muted);
-}
-
-.primary-dept-select {
-  width: 100%;
-}
-
-.dialog-hint {
-  margin-left: 84px;
 }
 </style>
