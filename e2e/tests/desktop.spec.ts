@@ -804,6 +804,7 @@ const GROUP_DEFAULT_ORDER = [
   '工作台',
   '文件管理',
   '设置',
+  '回收站',
 ];
 
 /** 按名称（中文拼音）排序：常用工具（c）位于表单设计（b）与个人中心（g）之间 */
@@ -812,6 +813,7 @@ const GROUP_NAME_SORTED_ORDER = [
   '常用工具',
   '个人中心',
   '工作台',
+  '回收站',
   '角色管理',
   '看板设计',
   '流程设计',
@@ -1185,6 +1187,7 @@ test.describe('桌面分组（Seam B）', () => {
       '工作台',
       '文件管理',
       '设置',
+      '回收站',
     ]);
     let groups = await storedGroups(request);
     expect(groups.find((item) => item.id === 'g-manage')).toEqual({

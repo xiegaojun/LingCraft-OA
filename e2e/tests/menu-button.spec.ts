@@ -155,7 +155,7 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
 
     // 桌面出现新图标（默认按排序值：应用管理 10 → 外链测试 15 → 用户管理 20）
     const labels = page.getByTestId('desktop-icon-label');
-    await expect(labels).toHaveCount(13);
+    await expect(labels).toHaveCount(14);
     await expect(labels.nth(0)).toHaveText('应用管理');
     await expect(labels.nth(1)).toHaveText('外链测试');
     await expect(labels.nth(2)).toHaveText('用户管理');

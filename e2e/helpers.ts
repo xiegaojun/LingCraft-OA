@@ -71,6 +71,12 @@ export async function apiPut(request: APIRequestContext, token: string, url: str
   return (await res.json()).data;
 }
 
+export async function apiDelete(request: APIRequestContext, token: string, url: string): Promise<unknown> {
+  const res = await request.delete(url, { headers: authHeaders(token) });
+  expect(res.ok(), `DELETE ${url}`).toBeTruthy();
+  return (await res.json()).data;
+}
+
 /** 拉取统一分页列表接口的全部条目（pageSize=100 逐页拉取，按 total 收敛） */
 export async function apiGetAllPages<T>(request: APIRequestContext, token: string, url: string): Promise<T[]> {
   const all: T[] = [];
@@ -420,7 +426,7 @@ export async function cleanupTestData(request: APIRequestContext, options: Clean
   }
 }
 
-/** 清理文件管理测试数据：软删全部文件（含系统/业务归档），再删除全部用户文件夹（归档根保留） */
+/** 清理文件管理测试数据：软删全部文件（含系统/业务归档），再删除全部用户文件夹（归档根保留），最后清空 admin 回收站 */
 export async function cleanupFileData(request: APIRequestContext): Promise<void> {
   const login = await request.post('/api/auth/login', {
     data: { username: ADMIN_USERNAME, password: ADMIN_PASSWORD },
@@ -458,6 +464,28 @@ export async function cleanupFileData(request: APIRequestContext): Promise<void>
     }
   } catch {
     // ignore
+  }
+  // 彻底删除 admin 回收站中已软删的文件与记录（含磁盘物理文件），避免回收站跨用例累积
+  await purgeRecycleBin(request);
+}
+
+/**
+ * 清空 admin 回收站：彻底删除 admin 本人删除的全部业务记录与文件（含磁盘物理文件），
+ * 保证各用例的回收站列表只包含本用例数据（按删除人隔离，其他账号删除的数据不受影响）。
+ */
+export async function purgeRecycleBin(request: APIRequestContext): Promise<void> {
+  const login = await request.post('/api/auth/login', {
+    data: { username: ADMIN_USERNAME, password: ADMIN_PASSWORD },
+  });
+  if (!login.ok()) return;
+  const token = (await login.json()).data.token as string;
+  const headers = authHeaders(token);
+  for (const url of ['/api/recycle/records/purge-all', '/api/recycle/files/purge-all']) {
+    try {
+      await request.post(url, { headers });
+    } catch {
+      // 清理失败不阻断用例收尾
+    }
   }
 }
 
