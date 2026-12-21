@@ -1327,11 +1327,11 @@ export class FlowEngineService {
   }
 
   /**
-   * 我的待办：当前用户待处理的审批任务（按任务 id 升序）。
-   * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤。
+   * 我的待办：当前用户待处理的审批任务（按任务 id 升序，统一分页形状）。
+   * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤（`total` 为过滤后的总数）。
    */
-  async listTodo(user: SysUser, rawKeyword?: string): Promise<{ list: FlowTodoItem[] }> {
-    const keyword = normalizeKeyword(rawKeyword);
+  async listTodo(user: SysUser, query: ListQuery): Promise<ListPage<FlowTodoItem>> {
+    const keyword = normalizeKeyword(query.keyword);
     const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) }))
       .filter((task) => task.status === 'pending')
       .sort((a, b) => Number(a.id) - Number(b.id));
@@ -1361,15 +1361,15 @@ export class FlowEngineService {
         startedAt: formatDateTime(instance.startedAt),
       });
     }
-    return { list };
+    return paginate(list, query);
   }
 
   /**
-   * 我的已办：当前用户已处理的审批任务（同意 / 驳回 / 转交；被或签取消与待办任务不属于已办，按任务 id 倒序）。
-   * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤。
+   * 我的已办：当前用户已处理的审批任务（同意 / 驳回 / 转交；被或签取消与待办任务不属于已办，按任务 id 倒序，统一分页形状）。
+   * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤（`total` 为过滤后的总数）。
    */
-  async listDone(user: SysUser, rawKeyword?: string): Promise<{ list: FlowDoneItem[] }> {
-    const keyword = normalizeKeyword(rawKeyword);
+  async listDone(user: SysUser, query: ListQuery): Promise<ListPage<FlowDoneItem>> {
+    const keyword = normalizeKeyword(query.keyword);
     const doneStatuses: string[] = ['approved', 'rejected', 'transferred'];
     const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) }))
       .filter((task) => doneStatuses.includes(task.status))
@@ -1401,15 +1401,15 @@ export class FlowEngineService {
         completedAt: formatDateTime(task.completedAt),
       });
     }
-    return { list };
+    return paginate(list, query);
   }
 
   /**
-   * 我发起的：当前用户发起过的全部流程实例（按实例 id 倒序）。
-   * keyword 可选：按记录标题 / 流程名称 / 当前节点名称忽略大小写过滤。
+   * 我发起的：当前用户发起过的全部流程实例（按实例 id 倒序，统一分页形状）。
+   * keyword 可选：按记录标题 / 流程名称 / 当前节点名称忽略大小写过滤（`total` 为过滤后的总数）。
    */
-  async listStarted(user: SysUser, rawKeyword?: string): Promise<{ list: FlowInstanceItem[] }> {
-    const keyword = normalizeKeyword(rawKeyword);
+  async listStarted(user: SysUser, query: ListQuery): Promise<ListPage<FlowInstanceItem>> {
+    const keyword = normalizeKeyword(query.keyword);
     const instances = (await this.FlowInstance.find({ initiatorId: Number(user.id) })).sort(
       (a, b) => Number(b.id) - Number(a.id),
     );
@@ -1422,15 +1422,15 @@ export class FlowEngineService {
       }
       list.push(item);
     }
-    return { list };
+    return paginate(list, query);
   }
 
   /**
-   * 抄送我的：抄送给当前用户的抄送记录（按记录 id 倒序）。
-   * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤。
+   * 抄送我的：抄送给当前用户的抄送记录（按记录 id 倒序，统一分页形状）。
+   * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤（`total` 为过滤后的总数）。
    */
-  async listCc(user: SysUser, rawKeyword?: string): Promise<{ list: FlowCcItem[] }> {
-    const keyword = normalizeKeyword(rawKeyword);
+  async listCc(user: SysUser, query: ListQuery): Promise<ListPage<FlowCcItem>> {
+    const keyword = normalizeKeyword(query.keyword);
     const ccRecords = (await this.FlowCcRecord.find({ recipientId: Number(user.id) })).sort(
       (a, b) => Number(b.id) - Number(a.id),
     );
@@ -1461,7 +1461,7 @@ export class FlowEngineService {
         createdAt: formatDateTime(ccRecord.createdAt),
       });
     }
-    return { list };
+    return paginate(list, query);
   }
 
   /**
