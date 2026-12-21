@@ -5,6 +5,7 @@ import {
   apiGetList,
   apiPost,
   cleanupTestData,
+  clickDesignerToolbar,
   clickPaletteExact,
   fillRight,
   loginAsAdmin,
@@ -80,7 +81,7 @@ test.describe('Pro 复刻（二A）：高级表单、数据表格与弹层组件
     await clickPaletteExact(designer, '弹窗');
     await clickPaletteExact(designer, '抽屉');
 
-    await designer.getByTestId('designer-save').click();
+    await clickDesignerToolbar(designer, '保存');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
 
     interface SavedField {
@@ -138,10 +139,11 @@ test.describe('Pro 复刻（二A）：高级表单、数据表格与弹层组件
     await expect(reopened.locator('._fc-m').first()).toContainText('客户');
     await designWin.getByTestId('window-close').click();
 
-    // ---------- 2. 设计器 JSON 导入表格表单族（含嵌套列）→ 保存 ----------
-    const designer2 = await openDesignerForNewForm(page, 'Pro 表格运行单', 'e2e_pro_tables');
+    // ---------- 2. 旧 fields/layout schema 创建表格表单族（含嵌套列）→ 服务端自动转换为 rule 契约 ----------
     const importRowConfig = { minRows: 0, maxRows: null, showRowNumber: true, copyable: false };
-    const schema = {
+    const tablesCreated = (await apiPost(request, token, '/api/forms', {
+      name: 'Pro 表格运行单',
+      tableName: 'e2e_pro_tables',
       fields: [
         {
           name: 'title',
@@ -227,20 +229,9 @@ test.describe('Pro 复刻（二A）：高级表单、数据表格与弹层组件
         { type: 'field', name: 'tf_card' },
         { type: 'field', name: 'tf_inf' },
       ],
-    };
-    await designer2.getByTestId('designer-import-json').click();
-    await expect(page.getByTestId('designer-json-dialog')).toBeVisible();
-    await page.getByTestId('designer-json-text').fill(JSON.stringify({ version: 1, schema }));
-    await page.getByTestId('designer-json-confirm').click();
-    await expect(page.getByTestId('designer-json-dialog')).toBeHidden();
-    await expect(designer2.getByTestId('subform-group-tf_min')).toBeVisible();
-    await expect(page.getByTestId('nested-sub-tf_nested')).toBeVisible();
-    await expect(page.getByTestId('nested-sub-row-tf_card-0')).toBeVisible();
-    await designer2.getByTestId('designer-save').click();
-    await expect(designWin.getByTestId('form-table')).toBeVisible();
+    })) as { id: number };
 
-    const forms2 = await apiGetList<SavedForm>(request, token, '/api/forms');
-    const tablesForm = forms2.find((form) => form.name === 'Pro 表格运行单')!;
+    const tablesForm = (await apiGet(request, token, `/api/forms/${tablesCreated.id}`)) as SavedForm;
     expect(tablesForm).toBeTruthy();
     expect(tablesForm.fields.find((field) => field.name === 'tf_min')).toMatchObject({
       type: 'tableForm',
@@ -249,8 +240,6 @@ test.describe('Pro 复刻（二A）：高级表单、数据表格与弹层组件
     expect(tablesForm.fields.find((field) => field.name === 'tf_nested')!.nestedSubFields).toEqual([
       { name: 'item', label: '子项', type: 'input', required: true, options: [] },
     ]);
-    await designWin.getByTestId('window-close').click();
-
     // ---------- 3. 运行时：表格表单族交互 ----------
     const tablesMenu = (await apiPost(request, token, '/api/menus', {
       name: 'Pro表格运行',

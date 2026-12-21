@@ -1,36 +1,10 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import {
-  adminSession,
-  apiGet,
-  apiGetList,
-  apiPost,
-  cleanupTestData,
-  clickPaletteExact,
-  fillControl,
-  fillRight,
-  loginAsAdmin,
-  pickSelectOption,
-  toastOf,
-  windowFor,
-} from '../helpers';
+import { expect, test } from '@playwright/test';
+import { adminSession, apiGet, apiPost, cleanupTestData, loginAsAdmin, runtimeFormItem, toastOf } from '../helpers';
 
 /** 表单用例后清理测试数据：删除非内置菜单（级联清理按钮）与软删全部表单 */
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { menus: true, forms: true });
 });
-
-async function addField(
-  page: Page,
-  designer: Locator,
-  paletteLabel: string,
-  name: string,
-  label: string,
-): Promise<void> {
-  await clickPaletteExact(designer, paletteLabel);
-  await fillRight(designer, '字段 ID', name);
-  await fillRight(designer, '字段名称', label);
-  void page;
-}
 
 interface FormFieldShape {
   name: string;
@@ -65,7 +39,7 @@ interface SavedFormShape {
 }
 
 test.describe('表单设计器复刻（一）：开源组件补齐、组件/表单配置、公式与联动（Seam B）', () => {
-  test('设计器新组件与配置（校验/样式/自定义 props/联动/公式/表单配置/事件）→ JSON 导入导出 → 运行时录入、计算、联动、上传、签名与事件', async ({
+  test('rule 契约新组件与配置（校验/样式/自定义 props/联动/公式/表单配置/事件）→ 运行时录入、计算、联动、上传、签名与事件', async ({
     page,
     request,
   }) => {
@@ -73,134 +47,120 @@ test.describe('表单设计器复刻（一）：开源组件补齐、组件/表�
     const { token } = await adminSession(request);
     await loginAsAdmin(page);
 
-    await page.getByTestId('desktop-icon-form-design').dblclick();
-    const designWin = windowFor(page, 'form-design');
-    await expect(designWin).toBeVisible();
-    await designWin.getByTestId('window-maximize').click();
-    await designWin.getByTestId('form-create-btn').click();
-    const designer = designWin.getByTestId('form-designer');
-    await expect(designer).toBeVisible();
-    await designer.getByTestId('designer-form-name').fill('v2组件设计单');
-
-    const paletteLabels = await designer.locator('._fc-l-item').allInnerTexts();
-    for (const label of [
-      '密码框',
-      '评分',
-      '滑块',
-      '颜色选择',
-      '时间',
-      '日期区间',
-      '时间区间',
-      '级联选择',
-      '上传',
-      '穿梭框',
-      '树形控件',
-      '树选择',
-      '富文本',
-      '手写签名',
-      '折叠面板',
-      '表格布局',
-      '间距',
-      '提示',
-      '标签',
-      '按钮组',
-    ]) {
-      expect(paletteLabels).toContain(label);
-    }
-
-    // 原子组件（新补齐）：拖入并配置列名/标签
-    await addField(page, designer, '密码框', 'secret', '口令');
-    await addField(page, designer, '评分', 'score', '评分');
-    await addField(page, designer, '滑块', 'progress', '进度');
-    await addField(page, designer, '数字', 'amount', '金额');
-    await addField(page, designer, '数字', 'total', '合计');
-    await addField(page, designer, '开关', 'flag', '开关');
-    await addField(page, designer, '单行文本', 'remark', '说明');
-    await addField(page, designer, '单行文本', 'title', '标题');
-    await addField(page, designer, '富文本', 'content', '富文本');
-    await addField(page, designer, '手写签名', 'sign', '签名');
-    await addField(page, designer, '日期区间', 'span', '日期区间');
-    await addField(page, designer, '级联选择', 'area', '级联');
-    await addField(page, designer, '树选择', 'category', '树选择');
-    await addField(page, designer, '上传', 'files', '附件');
-
-    // 同步组件列表 → 组件配置面板出现全部字段
-    await designer.getByTestId('designer-events-sync').click();
-    await expect(designer.getByTestId('designer-config-row-title')).toBeVisible();
-
-    // title：长度/正则校验 + 样式（id/class/style）+ 自定义 props + 禁用联动
-    await fillControl(designer.getByTestId('designer-config-minlength-title'), '2');
-    await fillControl(designer.getByTestId('designer-config-maxlength-title'), '20');
-    await fillControl(designer.getByTestId('designer-config-pattern-title'), '^[A-Z]');
-    await fillControl(designer.getByTestId('designer-config-pattern-msg-title'), '标题需大写开头');
-    await fillControl(designer.getByTestId('designer-config-style-id-title'), 'title-item');
-    await fillControl(designer.getByTestId('designer-config-style-class-title'), 'title-wide');
-    await fillControl(designer.getByTestId('designer-config-style-text-title'), 'width: 240px');
-    await fillControl(designer.getByTestId('designer-config-props-title'), 'maxlength=10');
-    await fillControl(designer.getByTestId('designer-config-disable-title'), 'flag eq true');
-    // remark：显示联动（switch flag 为 true 时显示）
-    await fillControl(designer.getByTestId('designer-config-show-remark'), 'flag eq true');
-    // total：计算公式（安全白名单求值器）
-    await fillControl(designer.getByTestId('designer-config-computed-total'), 'ROUND(amount * 1.1, 2)');
-
-    // 表单配置与表单事件（设置弹窗 append-to-body，页面级定位）
-    await designer.getByTestId('designer-settings-btn').click();
-    await expect(page.getByTestId('designer-settings-dialog')).toBeVisible();
-    await pickSelectOption(page, 'settings-label-position', '左对齐');
-    await fillControl(page.getByTestId('settings-label-width'), '110px');
-    await pickSelectOption(page, 'settings-form-size', '小');
-    await page.getByTestId('settings-hide-asterisk').click();
-    await fillControl(page.getByTestId('settings-submit-text'), '保存一下');
-    await fillControl(page.getByTestId('settings-reset-text'), '重填');
-    await fillControl(page.getByTestId('settings-event-submit'), "api.message('表单提交啦');");
-    await fillControl(page.getByTestId('settings-event-reset'), "api.message('表单重置啦');");
-    await page.getByTestId('settings-confirm').click();
-    await expect(page.getByTestId('designer-settings-dialog')).toBeHidden();
-
-    // 导出 JSON（设计器 JSON + 规范化 schema）
-    await designer.getByTestId('designer-export-json').click();
-    await expect(page.getByTestId('designer-json-dialog')).toBeVisible();
-    const jsonText = await page.getByTestId('designer-json-text').inputValue();
-    const exported = JSON.parse(jsonText) as {
-      version: number;
-      designerRules: unknown[];
-      schema: { fields: FormFieldShape[]; layout: unknown[] } | null;
+    // ---------- 1. 表单 rule 契约：新组件 + 校验/样式/自定义 props/联动/公式 + 表单配置与事件 ----------
+    // （设计器保存同一契约；原生 JSON 模块由 #58 提供，本用例聚焦运行时能力回归）
+    const rule = [
+      { type: 'input', _fc_drag_tag: 'password', field: 'secret', title: '口令', props: { type: 'password' } },
+      { type: 'rate', _fc_drag_tag: 'rate', field: 'score', title: '评分' },
+      { type: 'slider', _fc_drag_tag: 'slider', field: 'progress', title: '进度' },
+      { type: 'inputNumber', _fc_drag_tag: 'inputNumber', field: 'amount', title: '金额' },
+      {
+        type: 'inputNumber',
+        _fc_drag_tag: 'inputNumber',
+        field: 'total',
+        title: '合计',
+        props: { lcComputed: 'ROUND(amount * 1.1, 2)' },
+      },
+      {
+        type: 'switch',
+        _fc_drag_tag: 'switch',
+        field: 'flag',
+        title: '开关',
+        props: { activeValue: true, inactiveValue: false },
+        control: [
+          { rule: ['title'], condition: '!=', value: true, method: 'disabled' },
+          { rule: ['remark'], condition: '==', value: true, method: 'display' },
+        ],
+      },
+      { type: 'input', _fc_drag_tag: 'input', field: 'remark', title: '说明' },
+      {
+        type: 'input',
+        _fc_drag_tag: 'input',
+        field: 'title',
+        title: '标题',
+        id: 'title-item',
+        class: 'title-wide',
+        style: { width: '240px' },
+        props: { lcProps: { maxlength: 10 } },
+        validate: [
+          { mode: 'minLen', minLen: 2, adapter: true },
+          { mode: 'maxLen', maxLen: 20, adapter: true },
+          { mode: 'pattern', pattern: '^[A-Z]', adapter: true, message: '标题需大写开头' },
+        ],
+      },
+      { type: 'fcEditor', _fc_drag_tag: 'fcEditor', field: 'content', title: '富文本' },
+      { type: 'signaturePad', _fc_drag_tag: 'signaturePad', field: 'sign', title: '签名' },
+      {
+        type: 'datePicker',
+        _fc_drag_tag: 'dateRange',
+        field: 'span',
+        title: '日期区间',
+        props: { type: 'daterange', valueFormat: 'YYYY-MM-DD' },
+      },
+      {
+        type: 'cascader',
+        _fc_drag_tag: 'cascader',
+        field: 'area',
+        title: '级联',
+        props: {
+          options: [
+            { label: '华东', value: 'east' },
+            { label: '华南', value: 'south' },
+          ],
+        },
+      },
+      {
+        type: 'elTreeSelect',
+        _fc_drag_tag: 'elTreeSelect',
+        field: 'category',
+        title: '树选择',
+        props: {
+          nodeKey: 'value',
+          props: { label: 'label' },
+          data: [
+            { label: '软件', value: 'sw' },
+            { label: '硬件', value: 'hw' },
+          ],
+        },
+      },
+      {
+        type: 'upload',
+        _fc_drag_tag: 'upload',
+        field: 'files',
+        title: '附件',
+        props: { action: '/api/files/upload', multiple: true },
+      },
+    ];
+    const option = {
+      form: {
+        labelPosition: 'left',
+        labelWidth: '110px',
+        size: 'small',
+        hideRequiredAsterisk: true,
+        showMessage: true,
+        inlineMessage: false,
+      },
+      onSubmit: "$FNX:const api = $inject.api; api.message('表单提交啦');",
+      onReset: "$FNX:const api = $inject.api; api.message('表单重置啦');",
     };
-    expect(exported.version).toBe(1);
-    expect(Array.isArray(exported.designerRules)).toBe(true);
-    expect(exported.schema).toBeTruthy();
-    const exportedFields = exported.schema!.fields;
-    expect(exportedFields.map((field) => field.name)).toEqual([
-      'secret',
-      'score',
-      'progress',
-      'amount',
-      'total',
-      'flag',
-      'remark',
-      'title',
-      'content',
-      'sign',
-      'span',
-      'area',
-      'category',
-      'files',
-    ]);
-    expect(exportedFields.find((field) => field.name === 'total')?.computed).toBe('ROUND(amount * 1.1, 2)');
-    expect(exportedFields.find((field) => field.name === 'title')?.control?.disable).toEqual({
-      logic: 'and',
-      conditions: [{ field: 'flag', operator: 'eq', value: true }],
-    });
-    await page.getByTestId('designer-json-close').click();
-    await expect(page.getByTestId('designer-json-dialog')).toBeHidden();
-
-    // 保存表单
-    await designer.getByTestId('designer-save').click();
-    await expect(designWin.getByTestId('form-table')).toBeVisible();
-    const forms = await apiGetList<SavedFormShape>(request, token, '/api/forms');
-    const savedForm = forms.find((form) => form.name === 'v2组件设计单');
+    const settings = {
+      labelPosition: 'left',
+      labelWidth: '110px',
+      size: 'small',
+      hideRequiredAsterisk: true,
+      submitButton: { visible: true, text: '保存一下' },
+      resetButton: { visible: true, text: '重填' },
+      events: { onSubmit: "api.message('表单提交啦');", onReset: "api.message('表单重置啦');" },
+    };
+    const created = (await apiPost(request, token, '/api/forms', {
+      name: 'v2组件设计单',
+      rule,
+      option,
+      settings,
+    })) as { id: number };
+    const savedForm = (await apiGet(request, token, `/api/forms/${created.id}`)) as SavedFormShape;
     expect(savedForm).toBeTruthy();
-    const savedFields = savedForm!.fields;
+    const savedFields = savedForm.fields;
     expect(savedFields.map((field) => field.type)).toEqual([
       'password',
       'rate',
@@ -234,7 +194,7 @@ test.describe('表单设计器复刻（一）：开源组件补齐、组件/表�
       conditions: [{ field: 'flag', operator: 'eq', value: true }],
     });
     expect(savedFields.find((field) => field.name === 'total')?.computed).toBe('ROUND(amount * 1.1, 2)');
-    expect(savedForm!.settings).toMatchObject({
+    expect(savedForm.settings).toMatchObject({
       labelPosition: 'left',
       labelWidth: '110px',
       size: 'small',
@@ -243,47 +203,7 @@ test.describe('表单设计器复刻（一）：开源组件补齐、组件/表�
       resetButton: { visible: true, text: '重填' },
       events: { onSubmit: "api.message('表单提交啦');", onReset: "api.message('表单重置啦');" },
     });
-    expect(savedForm!.layout.map((node) => node.type)).toEqual([
-      'field',
-      'field',
-      'field',
-      'field',
-      'field',
-      'field',
-      'field',
-      'field',
-      'field',
-      'field',
-      'field',
-      'field',
-      'field',
-      'field',
-    ]);
-
-    // JSON 导入：新建第二个表单导入导出内容后保存，验证往返一致
-    await designWin.getByTestId('form-create-btn').click();
-    const designer2 = designWin.getByTestId('form-designer');
-    await expect(designer2).toBeVisible();
-    await designer2.getByTestId('designer-form-name').fill('v2导入测试单');
-    await designer2.getByTestId('designer-import-json').click();
-    await expect(page.getByTestId('designer-json-dialog')).toBeVisible();
-    await page.getByTestId('designer-json-text').fill(jsonText);
-    await page.getByTestId('designer-json-confirm').click();
-    await expect(page.getByTestId('designer-json-dialog')).toBeHidden();
-    await expect(designer2.locator('._fc-m').first()).toContainText('合计');
-    await designer2.getByTestId('designer-save').click();
-    await expect(designWin.getByTestId('form-table')).toBeVisible();
-    const formsAfterImport = await apiGetList<SavedFormShape>(request, token, '/api/forms');
-    const importedForm = formsAfterImport.find((form) => form.name === 'v2导入测试单');
-    expect(importedForm).toBeTruthy();
-    expect(importedForm!.fields.map((field) => field.name)).toEqual(savedFields.map((field) => field.name));
-    expect(importedForm!.fields.find((field) => field.name === 'total')?.computed).toBe('ROUND(amount * 1.1, 2)');
-    expect(importedForm!.fields.find((field) => field.name === 'title')?.style).toEqual({
-      id: 'title-item',
-      className: 'title-wide',
-      style: 'width: 240px',
-    });
-    await designWin.getByTestId('window-close').click();
+    expect(savedForm.layout.map((node) => node.type)).toEqual(Array(14).fill('field'));
 
     // ---------- 运行时：菜单入口 + 录入/联动/计算/签名/上传/事件 ----------
     const menu = (await apiPost(request, token, '/api/menus', {
@@ -306,11 +226,12 @@ test.describe('表单设计器复刻（一）：开源组件补齐、组件/表�
     await expect(runtimeWin.getByTestId('runtime-reset-button')).toContainText('重填');
 
     // 联动：flag 初始关闭 → 说明隐藏、标题可编辑；标题带自定义 maxlength=10 与样式 id/class
-    await expect(runtimeWin.getByTestId('runtime-item-remark')).toHaveCount(0);
+    await expect(runtimeFormItem(runtimeWin, 'remark')).toHaveCount(0);
     const titleInput = runtimeWin.getByTestId('runtime-field-title');
     await expect(titleInput).toBeEnabled();
     await expect(titleInput).toHaveAttribute('maxlength', '10');
-    await expect(runtimeWin.locator('#title-item')).toHaveClass(/title-wide/);
+    await expect(runtimeWin.locator('#title-item')).toHaveCount(1);
+    await expect(runtimeWin.locator('.title-wide').first()).toBeVisible();
     await titleInput.fill('Abc');
     await runtimeWin.getByTestId('runtime-field-secret').fill('p@ss');
     await runtimeWin.getByTestId('runtime-field-score').locator('.el-rate__item').nth(3).click();
@@ -325,7 +246,7 @@ test.describe('表单设计器复刻（一）：开源组件补齐、组件/表�
 
     // 开关打开 → 说明显示、标题禁用
     await runtimeWin.getByTestId('runtime-field-flag').click();
-    await expect(runtimeWin.getByTestId('runtime-item-remark')).toBeVisible();
+    await expect(runtimeFormItem(runtimeWin, 'remark')).toBeVisible();
     await expect(titleInput).toBeDisabled();
     await runtimeWin.getByTestId('runtime-field-remark').fill('联动显示');
 

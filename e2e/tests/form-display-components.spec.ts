@@ -5,6 +5,7 @@ import {
   apiGetList,
   apiPost,
   cleanupTestData,
+  clickDesignerToolbar,
   clickPaletteExact,
   fillRight,
   flattenLayout,
@@ -68,9 +69,6 @@ test.describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam B
       '等分弹性布局',
       '布局单元',
       '行内表单',
-      '三列布局',
-      '四列布局',
-      '4×3 表格布局',
       '中文大写金额',
       '时长',
       '图片',
@@ -146,7 +144,7 @@ test.describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam B
     await fillRight(designer, '按钮文字', '更多操作');
     await fillRight(designer, '菜单项 JSON', dropdownItems);
 
-    await designer.getByTestId('designer-save').click();
+    await clickDesignerToolbar(designer, '保存');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
 
     // ---------- 2. 保存结果校验：展示节点不产生业务字段 ----------
@@ -378,39 +376,66 @@ test.describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam B
     const { token } = await adminSession(request);
     await loginAsAdmin(page);
 
-    // ---------- 1. 设计器：字段 + 布局容器 + 模板 ----------
-    const designer = await openDesignerForNewForm(page, '布局模板设计单', 'e2e_pro_display_layout');
-    const designWin = windowFor(page, 'form-design');
-    await clickPaletteExact(designer, '单行文本');
-    await fillRight(designer, '字段 ID', 'title');
-    await fillRight(designer, '字段名称', '标题');
-    await clickPaletteExact(designer, '数字');
-    await fillRight(designer, '字段 ID', 'amount');
-    await fillRight(designer, '字段名称', '金额');
-    await clickPaletteExact(designer, '数字');
-    await fillRight(designer, '字段 ID', 'seconds');
-    await fillRight(designer, '字段名称', '秒数');
+    // ---------- 1. 表单 rule 契约：字段 + 布局容器（fcRow/fcTable 原生布局 + LingCraft 弹性容器/单元格）+ 金额/时长模板节点 ----------
+    const colRule = (span: number): Record<string, unknown> => ({
+      type: 'col',
+      _fc_drag_tag: 'col',
+      props: { span },
+      children: [],
+    });
+    const created = (await apiPost(request, token, '/api/forms', {
+      name: '布局模板设计单',
+      tableName: 'e2e_pro_display_layout',
+      rule: [
+        { type: 'input', _fc_drag_tag: 'input', field: 'title', title: '标题' },
+        { type: 'inputNumber', _fc_drag_tag: 'inputNumber', field: 'amount', title: '金额' },
+        { type: 'inputNumber', _fc_drag_tag: 'inputNumber', field: 'seconds', title: '秒数' },
+        {
+          type: 'fcRow',
+          _fc_drag_tag: 'fcRow',
+          children: Array.from({ length: 3 }, () => colRule(8)),
+        },
+        {
+          type: 'fcRow',
+          _fc_drag_tag: 'fcRow',
+          children: Array.from({ length: 4 }, () => colRule(6)),
+        },
+        {
+          type: 'fcTable',
+          _fc_drag_tag: 'fcTable',
+          props: { rule: { row: 3, col: 4 } },
+          children: Array.from({ length: 12 }, (_, index) => ({
+            type: 'lcCell',
+            _fc_drag_tag: 'lcCell',
+            props: { span: 24 },
+            slot: `${Math.floor(index / 4) + 1}:${(index % 4) + 1}`,
+            children: [],
+          })),
+        },
+        {
+          type: 'lcFlex',
+          _fc_drag_tag: 'lcFlex',
+          props: { direction: 'row', justify: 'start', align: 'stretch', wrap: true, gap: 12 },
+          children: [],
+        },
+        { type: 'lcFlex2', _fc_drag_tag: 'lcFlex2', props: { cols: 2, gap: 12 }, children: [] },
+        { type: 'lcInlineForm', _fc_drag_tag: 'lcInlineForm', props: { gap: 12 }, children: [] },
+        { type: 'lcCell', _fc_drag_tag: 'lcCell', props: { span: 12 }, children: [] },
+        {
+          type: 'lcChineseAmount',
+          _fc_drag_tag: 'lcChineseAmount',
+          props: { title: '金额大写', source: 'amount', amount: 0 },
+        },
+        {
+          type: 'lcDuration',
+          _fc_drag_tag: 'lcDuration',
+          props: { title: '办理时长', source: 'seconds', seconds: 0 },
+        },
+      ],
+    })) as { id: number };
 
-    await clickPaletteExact(designer, '三列布局');
-    await clickPaletteExact(designer, '四列布局');
-    await clickPaletteExact(designer, '4×3 表格布局');
-    await clickPaletteExact(designer, '弹性布局');
-    await clickPaletteExact(designer, '等分弹性布局');
-    await clickPaletteExact(designer, '行内表单');
-    await clickPaletteExact(designer, '布局单元');
-    await clickPaletteExact(designer, '中文大写金额');
-    await fillRight(designer, '金额标题', '金额大写');
-    await fillRight(designer, '金额来源字段', 'amount');
-    await clickPaletteExact(designer, '时长');
-    await fillRight(designer, '时长标题', '办理时长');
-    await fillRight(designer, '时长来源字段', 'seconds');
-
-    await designer.getByTestId('designer-save').click();
-    await expect(designWin.getByTestId('form-table')).toBeVisible();
-
-    // ---------- 2. 保存结果校验：模板归一化为对应布局结构 ----------
-    const forms = await apiGetList<SavedForm>(request, token, '/api/forms');
-    const saved = forms.find((form) => form.name === '布局模板设计单')!;
+    // ---------- 2. 派生布局校验：fcRow/fcTable 归一化为既有布局读模型 ----------
+    const saved = (await apiGet(request, token, `/api/forms/${created.id}`)) as SavedForm;
     expect(saved).toBeTruthy();
     expect(saved.fields.map((field) => field.name)).toEqual(['title', 'amount', 'seconds']);
     const nodes = flattenLayout(saved.layout);

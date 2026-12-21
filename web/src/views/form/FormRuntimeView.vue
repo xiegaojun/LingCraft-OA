@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, provide, reactive, ref, watch, type Component } from 'vue';
 import { useRoute } from 'vue-router';
+import FormCreate from '@form-create/element-ui';
 import { ElMessage } from 'element-plus';
 import {
   createRecord,
@@ -28,15 +29,15 @@ import {
   type FormItem,
   type FormRecordItem,
   type FormRelationRecordOption,
+  type FormRuleNode,
   type FormSettings,
   type MenuItem,
 } from '@/types/api';
 import { recordFlowStatusLabel } from '@/views/flow/flow-format';
 import { executeUserScript } from '@/utils/script-runner';
 import { evaluateFormula } from '@/utils/formula';
-import { isFieldDisabledByControl, isFieldHiddenByControl } from './field-control';
+import { isFieldHiddenByControl } from './field-control';
 import { ROW_TABLE_FIELD_TYPES } from './form-schema';
-import RuntimeLayoutNode from './RuntimeLayoutNode.vue';
 import {
   collectFooterButtonNodes,
   menuButtonCode,
@@ -47,16 +48,26 @@ import {
 import { buildFormScriptApi, buildFormScriptCtx } from './form-script-api';
 import { resolveActionMenuId } from './action-menu-context';
 import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-options';
+import {
+  FORM_RUNTIME_KEY,
+  type FormRuntimeContext,
+  type RuntimeScriptExtra,
+  type RuntimeState,
+} from './runtime-context';
+import { buildRuntimeOption, buildRuntimeRules } from './runtime-rules';
+import { registerRuntimeFormComponents } from './runtime-components';
+import './runtime-form.css';
 
 /**
- * 表单运行时页面：按菜单绑定的目标表单渲染录入界面（新增录入；路由带 recordId 或标签参数带 recordId 时为编辑）。
- * 输入控件统一使用 Element Plus；窗口刷新会清空子标签重挂根标签并重置表单数据。
+ * 表单运行时页面（#59）：由 @form-create/element-ui 渲染服务端规范化后的 rule JSON 与 option；
+ * 原生组件直接由 form-create 渲染，LingCraft 自定义组件（业务/高级字段、子表单/表格表单族、展示/图表/
+ * 审批记录/按钮、布局容器等）注册为 form-create 自定义组件（runtime-components.ts）。
+ * 表单外壳保留：窗口/标签上下文、加载/错误/提交结果处理、保存/草稿/提交审批/重置按钮、按钮权限与
+ * X-Menu-Id、保存/提交后关闭子标签并通知父刷新、审批期间只读、视图查看只读、自动最大化后的完整交互。
  * 写记录（新增/更新）请求头必须携带 X-Menu-Id 指定操作入口菜单：表单菜单窗口（根标签）用当前表单菜单 id，
  * 由视图运行时打开的表单子标签（标签参数带 permissionMenuId）用打开它的视图菜单 id；
- * 保存/提交审批成功后通过标签上下文（completeTab）自动关闭对应子标签（根标签不关闭）并通知同窗口父列表刷新。
  * 提交审批：已保存记录且表单绑定流程时，且当前窗口菜单具备 menu:<menuId>:submit 按钮权限（admin 始终具备）
- * 才显示「提交审批」（多流程时可选择其一），请求头携带表单菜单 X-Menu-Id 校验 menu:<menuId>:submit 按钮权限；
- * 审批期间（flowStatus = pending）表单字段只读；
+ * 才显示「提交审批」（多流程时可选择其一），审批期间（flowStatus = pending）表单字段只读；
  * 记录被驳回（rejected）或已撤回（withdrawn）时可继续编辑并重新提交审批（创建新流程实例）。
  */
 const props = defineProps<{
@@ -74,6 +85,28 @@ const props = defineProps<{
   /** 只读查看模式（视图「查看」行操作）：禁用输入并隐藏保存/重置/提交/脚本动作按钮 */
   readOnly?: boolean;
 }>();
+
+interface FormCreateApi {
+  form: Record<string, unknown>;
+  formData: () => Record<string, unknown>;
+  getValue: (field: string) => unknown;
+  setValue: (fieldOrData: string | Record<string, unknown>, value?: unknown) => void;
+  coverValue: (data: Record<string, unknown>) => void;
+  refresh: () => void;
+  validate: () => Promise<unknown>;
+}
+
+interface FnXFunction {
+  (inject: Record<string, unknown>): Promise<unknown> | unknown;
+}
+
+type AsyncFnX = new (...args: string[]) => FnXFunction;
+const AsyncFnXConstructor = Object.getPrototypeOf(async function () {
+  /* 仅用于取得 AsyncFunction 构造器（与旧脚本执行器一致，支持顶层 await） */
+}).constructor as AsyncFnX;
+
+registerRuntimeFormComponents();
+const FormCreateComponent = FormCreate as unknown as Component;
 
 const route = useRoute();
 const auth = useAuthStore();
@@ -100,8 +133,10 @@ const formSettings = computed<FormSettings>(() => {
     events: stored?.events,
   };
 });
-const values = reactive<Record<string, unknown>>({});
-const formRef = ref<{ validate: () => Promise<boolean> } | null>(null);
+/** form-create 表单值（v-model 双向同步；初始值为字段默认值或编辑记录回显值） */
+const formData = ref<Record<string, unknown>>({});
+/** form-create api（校验/取值/赋值/覆盖值） */
+const fapi = ref<FormCreateApi | null>(null);
 /** 业务组件候选项（用户/部门树/关联表单记录），按表单字段按需加载 */
 const options = reactive<RuntimeFieldOptions>(createEmptyRuntimeOptions());
 /** 业务组件回显名称：记录响应中的 <列名>Name（用户/部门）或 <列名>Title（关联表单） */
@@ -118,6 +153,15 @@ const activeFlowInstanceId = ref<number | null>(null);
 const submittingApproval = ref(false);
 /** 全局按钮目录按 id 索引（按钮业务组件按按钮定义解析名称/图标/类型/脚本；加载失败时不渲染按钮节点） */
 const buttonCatalog = ref<Record<number, ButtonItem>>({});
+
+/** 暴露给 form-create 自定义组件的运行时上下文（响应式状态 + 表单动作 + 字段读模型） */
+const runtimeState = reactive<RuntimeState>({
+  formId: null,
+  recordId: null,
+  flowInstanceId: null,
+  readOnly: false,
+  values: {},
+});
 
 /** 表单状态标签颜色：审批中警示、已通过成功、已驳回危险、已撤回中性 */
 const flowStatusTagType = computed<'warning' | 'success' | 'danger' | 'info'>(() => {
@@ -336,107 +380,34 @@ const fieldMap = computed<Record<string, FormField>>(() => {
   return map;
 });
 
-/** 必填校验 + 组件校验规则（前端提示；最终以后端应用层校验为准；隐藏字段与联动隐藏字段不参与校验） */
-const CHANGE_TRIGGER_TYPES = new Set([
-  'radio',
-  'checkbox',
-  'select',
-  'multiSelect',
-  'segmented',
-  'dataSelect',
-  'dataTable',
-  'rate',
-  'slider',
-  'colorPicker',
-  'date',
-  'datetime',
-  'time',
-  'dateRange',
-  'timeRange',
-  'cascader',
-  'city',
-  'tdtMap',
-  'transfer',
-  'tree',
-  'treeSelect',
-  'upload',
-  'richText',
-  'signaturePad',
-  'userSelect',
-  'deptSelect',
-  'userPicker',
-  'deptPicker',
-  'rolePicker',
-  'relation',
-]);
-
-const formRules = computed<Record<string, Array<Record<string, unknown>>>>(() => {
-  const rules: Record<string, Array<Record<string, unknown>>> = {};
-  for (const field of visibleFields.value) {
-    if (
-      field.type === 'serial' ||
-      field.type === 'hidden' ||
-      field.type === 'subform' ||
-      field.type === 'autoId' ||
-      ROW_TABLE_FIELD_TYPES.includes(field.type)
-    ) {
-      continue;
-    }
-    if (isFieldHiddenByControl(field, values as Record<string, unknown>)) continue;
-    const entryRules: Array<Record<string, unknown>> = [];
-    if (field.required) {
-      const optionLike = CHANGE_TRIGGER_TYPES.has(field.type);
-      entryRules.push({
-        required: true,
-        message: optionLike ? `请选择${field.label}` : `请输入${field.label}`,
-        trigger: optionLike ? 'change' : 'blur',
-      });
-    }
-    for (const rule of field.rules ?? []) {
-      if (rule.type === 'minLength') {
-        entryRules.push({
-          min: Number(rule.value),
-          message: rule.message || `长度不能少于 ${rule.value} 个字符`,
-          trigger: 'blur',
-        });
-      } else if (rule.type === 'maxLength') {
-        entryRules.push({
-          max: Number(rule.value),
-          message: rule.message || `长度不能超过 ${rule.value} 个字符`,
-          trigger: 'blur',
-        });
-      } else {
-        try {
-          entryRules.push({
-            pattern: new RegExp(String(rule.value)),
-            message: rule.message || '格式不正确',
-            trigger: 'blur',
-          });
-        } catch {
-          // 非法正则（历史脏数据）不阻断运行时
-        }
-      }
-    }
-    if (entryRules.length > 0) {
-      rules[field.name] = entryRules;
-    }
+/** 当前表单值快照（优先取 form-create 引擎值，未挂载时取本地值） */
+function currentValues(): Record<string, unknown> {
+  const api = fapi.value;
+  if (api) {
+    return api.formData() as Record<string, unknown>;
   }
-  return rules;
-});
+  return formData.value;
+}
 
-/** 字段联动显隐：control.show 不满足时隐藏（表单规则与保存入参同步跳过） */
+/** 写入单个字段值（脚本 api.setValue / 带出字段复用）：字段须存在于当前可编辑字段 */
+function setRuntimeValue(field: string, value: unknown): void {
+  if (!Object.prototype.hasOwnProperty.call(fieldMap.value, field)) {
+    throw new Error(`字段「${field}」不存在或已隐藏`);
+  }
+  const api = fapi.value;
+  if (api) {
+    api.setValue(field, value);
+    api.refresh();
+  } else {
+    formData.value = { ...formData.value, [field]: value };
+  }
+}
+
+/** 字段联动显隐：control.show 不满足时隐藏（保存入参同步跳过） */
 function isFieldVisible(name: string): boolean {
   const field = fieldMap.value[name];
   if (!field) return false;
-  return !isFieldHiddenByControl(field, values as Record<string, unknown>);
-}
-
-/** 字段禁用：只读（审批中）/计算字段/联动 control.disable 满足时禁用 */
-function isFieldDisabled(name: string): boolean {
-  const field = fieldMap.value[name];
-  if (!field) return false;
-  if (isReadOnly.value || field.computed || field.type === 'serial') return true;
-  return isFieldDisabledByControl(field, values as Record<string, unknown>);
+  return !isFieldHiddenByControl(field, currentValues());
 }
 
 /** 计算字段：按公式（安全白名单求值器）随字段值变化重算，结果写回表单值 */
@@ -469,7 +440,11 @@ function coerceComputedValue(field: FormField, raw: unknown): unknown {
   }
 }
 
-function recomputeComputedFields(): void {
+/**
+ * 重算计算字段：scopeSource 提供时写回该普通对象（初始化/重置阶段），
+ * 否则通过 form-create api.setValue 批量写回表单引擎（触发联动/校验/值同步）。
+ */
+function recomputeComputedFields(scopeSource?: Record<string, unknown>): void {
   if (recomputingComputed) return;
   const computedFields = visibleFields.value.filter(
     (field) => typeof field.computed === 'string' && field.computed.trim() !== '',
@@ -477,13 +452,27 @@ function recomputeComputedFields(): void {
   if (computedFields.length === 0) return;
   recomputingComputed = true;
   try {
-    const scope: Record<string, unknown> = { ...(values as Record<string, unknown>) };
+    const scope: Record<string, unknown> = { ...(scopeSource ?? currentValues()) };
+    const updates: Record<string, unknown> = {};
     for (const field of computedFields) {
       const result = evaluateFormula(field.computed as string, scope);
       const next = coerceComputedValue(field, result);
       if (scope[field.name] !== next) {
         scope[field.name] = next;
-        (values as Record<string, unknown>)[field.name] = next;
+        if (scopeSource) {
+          scopeSource[field.name] = next;
+        } else {
+          updates[field.name] = next;
+        }
+      }
+    }
+    if (!scopeSource && Object.keys(updates).length > 0) {
+      const api = fapi.value;
+      if (api) {
+        api.setValue(updates);
+        api.refresh();
+      } else {
+        formData.value = { ...formData.value, ...updates };
       }
     }
   } finally {
@@ -492,7 +481,7 @@ function recomputeComputedFields(): void {
 }
 
 watch(
-  values,
+  formData,
   () => {
     recomputeComputedFields();
   },
@@ -550,7 +539,7 @@ function defaultToInputValue(field: FormField): unknown {
     return field.multiple ? [] : undefined;
   }
   if (field.type === 'autoId') {
-    // fcId 编号生成：新增记录时自动生成唯一编号（前缀可选）；编辑记录回显时由记录值覆盖
+    // 编号生成：新增记录时自动生成唯一编号（前缀可选）；编辑记录回显时由记录值覆盖
     const prefix = field.serialPrefix ? `${field.serialPrefix}-` : '';
     const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
     return `${prefix}${Date.now().toString(36).toUpperCase()}${suffix}`.slice(0, 64);
@@ -567,78 +556,91 @@ function defaultToInputValue(field: FormField): unknown {
   return value;
 }
 
-/** 重置表单：新增模式回到字段默认值；编辑模式重新从记录填充（仅可见字段） */
+/** 将完整表单值集合写入 form-create 引擎（coverValue 覆盖所有字段，缺失字段置 undefined） */
+function applyValuesToEngine(next: Record<string, unknown>): void {
+  const api = fapi.value;
+  if (api) {
+    api.coverValue(next);
+    api.refresh();
+  }
+  formData.value = { ...next };
+}
+
+/** 重置表单：新增/编辑均回到字段默认值（与旧运行时一致），并重算公式、清空回显名称 */
 function resetValues(): void {
   if (!form.value) return;
+  const next: Record<string, unknown> = {};
   for (const field of visibleFields.value) {
-    values[field.name] = defaultToInputValue(field);
+    next[field.name] = defaultToInputValue(field);
   }
   for (const key of Object.keys(displays)) {
     delete displays[key];
   }
   savedTip.value = '';
-  recomputeComputedFields();
+  recomputeComputedFields(next);
+  applyValuesToEngine(next);
 }
 
 function fillFromRecord(record: Record<string, unknown>): void {
   if (!form.value) return;
+  const next: Record<string, unknown> = {};
   for (const field of visibleFields.value) {
     const raw = record[field.name];
     if (field.type === 'userSelect' || field.type === 'deptSelect' || field.type === 'relation') {
-      values[field.name] = typeof raw === 'number' && raw > 0 ? raw : undefined;
+      next[field.name] = typeof raw === 'number' && raw > 0 ? raw : undefined;
       const displayKey = field.type === 'relation' ? `${field.name}Title` : `${field.name}Name`;
       const display = record[displayKey];
       displays[field.name] = typeof display === 'string' && display !== '' ? display : null;
     } else if (field.type === 'userPicker' || field.type === 'deptPicker' || field.type === 'rolePicker') {
       const multiple = field.type === 'rolePicker' || field.multiple === true;
       if (multiple) {
-        values[field.name] = Array.isArray(raw)
+        next[field.name] = Array.isArray(raw)
           ? raw.map((item) => Number(item)).filter((id) => Number.isInteger(id) && id > 0)
           : [];
         const names = record[`${field.name}Names`];
         displays[field.name] =
           Array.isArray(names) && names.length > 0 ? names.map((name) => String(name)).join('、') : null;
       } else {
-        values[field.name] = typeof raw === 'number' && raw > 0 ? raw : undefined;
+        next[field.name] = typeof raw === 'number' && raw > 0 ? raw : undefined;
         const display = record[`${field.name}Name`];
         displays[field.name] = typeof display === 'string' && display !== '' ? display : null;
       }
     } else if (field.type === 'serial') {
-      values[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
+      next[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
     } else if (field.type === 'city') {
-      values[field.name] = Array.isArray(raw) && raw.length > 0 ? raw.map((item) => String(item)) : undefined;
+      next[field.name] = Array.isArray(raw) && raw.length > 0 ? raw.map((item) => String(item)) : undefined;
     } else if (field.type === 'tdtMap') {
-      values[field.name] =
+      next[field.name] =
         raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : undefined;
     } else if (field.type === 'dataSelect') {
       if (field.multiple) {
-        values[field.name] = Array.isArray(raw) ? raw.map((item) => String(item)) : [];
+        next[field.name] = Array.isArray(raw) ? raw.map((item) => String(item)) : [];
       } else {
-        values[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
+        next[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
       }
     } else if (field.type === 'dataTable' || field.type === 'vxeTable') {
-      values[field.name] = Array.isArray(raw)
+      next[field.name] = Array.isArray(raw)
         ? raw.filter((item): item is string | number => typeof item === 'string' || typeof item === 'number')
         : [];
     } else if (field.type === 'subform' || ROW_TABLE_FIELD_TYPES.includes(field.type)) {
-      values[field.name] = Array.isArray(raw) ? cloneTableRows(raw) : [];
+      next[field.name] = Array.isArray(raw) ? cloneTableRows(raw) : [];
     } else if (field.type === 'switch') {
-      values[field.name] = raw === true;
+      next[field.name] = raw === true;
     } else if (field.type === 'checkbox' || field.type === 'multiSelect') {
-      values[field.name] = Array.isArray(raw) ? [...(raw as string[])] : [];
+      next[field.name] = Array.isArray(raw) ? [...(raw as string[])] : [];
     } else if (field.type === 'transfer' || field.type === 'tree') {
-      values[field.name] = Array.isArray(raw) ? raw.map((item) => String(item)) : [];
+      next[field.name] = Array.isArray(raw) ? raw.map((item) => String(item)) : [];
     } else if (field.type === 'upload') {
-      values[field.name] = Array.isArray(raw)
+      next[field.name] = Array.isArray(raw)
         ? raw
             .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
             .map((item) => ({ ...item }))
         : [];
     } else if (field.type === 'dateRange' || field.type === 'timeRange' || field.type === 'cascader') {
-      values[field.name] = Array.isArray(raw) && raw.length > 0 ? [...raw] : undefined;
+      next[field.name] = Array.isArray(raw) && raw.length > 0 ? [...raw] : undefined;
     } else if (field.type === 'number' || field.type === 'rate' || field.type === 'slider') {
       const numeric = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
-      values[field.name] = Number.isFinite(numeric) ? numeric : undefined;
+      next[field.name] = Number.isFinite(numeric) ? numeric : undefined;
     } else if (
       field.type === 'colorPicker' ||
       field.type === 'time' ||
@@ -647,12 +649,13 @@ function fillFromRecord(record: Record<string, unknown>): void {
       field.type === 'signaturePad' ||
       field.type === 'password'
     ) {
-      values[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
+      next[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
     } else {
-      values[field.name] = raw === null || raw === undefined ? undefined : raw;
+      next[field.name] = raw === null || raw === undefined ? undefined : raw;
     }
   }
-  recomputeComputedFields();
+  recomputeComputedFields(next);
+  applyValuesToEngine(next);
 }
 
 /** 按表单中的业务组件字段加载运行时候选项：启用用户、部门树、角色列表、关联表单目标记录 */
@@ -693,6 +696,7 @@ async function load(): Promise<void> {
     }
     const loadedForm = await fetchForm(formId.value);
     form.value = loadedForm;
+    rebuildRuntimeRule(loadedForm);
     resetValues();
     activeFlowStatus.value = 'none';
     activeFlowInstanceId.value = null;
@@ -758,8 +762,9 @@ function cloneTableRows(raw: unknown[]): Array<Record<string, unknown>> {
 
 function buildPayload(): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
+  const source = currentValues();
   for (const field of visibleFields.value) {
-    const raw = values[field.name];
+    const raw = source[field.name];
     if (field.type === 'serial') {
       // 流水号由后端生成/维护，不随提交发送
       continue;
@@ -825,7 +830,7 @@ function buildPayload(): Record<string, unknown> {
 }
 
 /**
- * 保存记录（新增或更新）：默认做前端必填校验；草稿（draft）跳过前端必填校验并按草稿提示。
+ * 保存记录（新增或更新）：默认做前端必填/规则校验（form-create api.validate → el-form）；草稿（draft）跳过前端校验。
  * 成功返回保存后的记录（供脚本 api.submit / api.saveDraft 返回），失败返回 undefined 并展示错误提示。
  */
 async function handleSubmit(
@@ -834,9 +839,15 @@ async function handleSubmit(
   if (!form.value || !formId.value || saving.value) return undefined;
   errorMessage.value = '';
   savedTip.value = '';
-  if (options.validate !== false && formRef.value) {
-    const valid = await formRef.value.validate().catch(() => false);
-    if (!valid) return undefined;
+  if (options.validate !== false) {
+    const api = fapi.value;
+    if (api) {
+      const valid = await api
+        .validate()
+        .then(() => true)
+        .catch(() => false);
+      if (!valid) return undefined;
+    }
   }
   saving.value = true;
   try {
@@ -874,10 +885,14 @@ async function handleSubmit(
   }
 }
 
-/** 分步表单（stepForm）：下一步前校验当前步骤已挂载字段（el-form 仅校验已注册的当前步骤字段） */
+/** 分步表单（stepForm）：下一步前校验当前步骤已挂载字段（未挂载步骤不参与校验） */
 async function validateStepFields(): Promise<boolean> {
-  if (!formRef.value) return true;
-  const valid = await formRef.value.validate().catch(() => false);
+  const api = fapi.value;
+  if (!api) return true;
+  const valid = await api
+    .validate()
+    .then(() => true)
+    .catch(() => false);
   return valid === true;
 }
 
@@ -888,7 +903,6 @@ async function handleSaveDraft(): Promise<FormRecordItem | undefined> {
 
 function handleReset(): void {
   resetValues();
-  formRef.value?.validate().catch(() => undefined);
   void runFormEvent('onReset');
 }
 
@@ -947,50 +961,111 @@ function openViewFromScript(rawTarget: unknown, rawParams?: unknown): void {
   desktop.openMenu(menu.id, { recordId, readOnly: params.readOnly === true });
 }
 
-/** 执行用户脚本（按钮脚本 / 组件事件脚本共用同一执行器与表单 api、只读 ctx） */
-async function runScript(script: string, label: string): Promise<boolean> {
+/** 执行 `$FNX:` 函数脚本（rule on / option 表单事件）：注入 LingCraft api/ctx + self/args（与 form-create 契约一致） */
+async function executeFnXScript(
+  script: string,
+  api: Record<string, unknown>,
+  ctx: Readonly<Record<string, unknown>>,
+  label: string,
+  extra: RuntimeScriptExtra,
+): Promise<boolean> {
+  const text = script.trim();
+  const body = text.startsWith('$FNX:') ? text.slice('$FNX:'.length) : text;
+  try {
+    const fn = new AsyncFnXConstructor('$inject', body);
+    await fn({
+      api,
+      ctx,
+      self: extra.self,
+      args: extra.args ?? [],
+    });
+    return true;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    ElMessage.error({ message: `${label}执行失败：${detail}`, duration: 5000 });
+    return false;
+  }
+}
+
+/** 执行用户脚本（按钮脚本 / 组件事件脚本 / `$FNX:` 规则事件 / 表单事件共用同一执行器与表单 api、只读 ctx） */
+async function runScript(script: string, label: string, extra: RuntimeScriptExtra = {}): Promise<boolean> {
   const api = buildFormScriptApi({
     menuId: renderMenuId.value,
     recordId: activeRecordId.value,
     user: auth.user,
-    getValues: () => ({ ...values }),
-    getValue: (field: string) => values[field],
-    setValue: (field: string, value: unknown) => {
-      if (!Object.prototype.hasOwnProperty.call(fieldMap.value, field)) {
-        throw new Error(`字段「${field}」不存在或已隐藏`);
-      }
-      values[field] = value;
+    getValues: () => ({ ...currentValues() }),
+    getValue: (field: string) => {
+      const engine = fapi.value;
+      if (engine) return engine.getValue(field);
+      return formData.value[field];
     },
+    setValue: (field: string, value: unknown) => setRuntimeValue(field, value),
     submit: () => handleSubmit(),
     saveDraft: () => handleSaveDraft(),
     reset: () => handleReset(),
     openForm: (target, params) => openFormFromScript(target, params),
     openView: (target, params) => openViewFromScript(target, params),
   });
-  const ctx = buildFormScriptCtx({
+  const scriptCtx = buildFormScriptCtx({
     menuId: renderMenuId.value,
     recordId: activeRecordId.value,
     user: auth.user,
   });
-  const result = await executeUserScript(script, api, ctx, { label });
+  if (script.trim().startsWith('$FNX:')) {
+    return executeFnXScript(script, api, scriptCtx, label, extra);
+  }
+  // 旧派生读模型脚本（fnxToLegacyScript）：(async function($inject){ ... }).call(this, { api, ctx });
+  const legacyFnX = /^\(async function\(\$inject\)\{\n([\s\S]*)\n\}\)\.call\(this, \{ api, ctx \}\);?$/.exec(
+    script.trim(),
+  );
+  if (legacyFnX) {
+    return executeFnXScript(`$FNX:${legacyFnX[1]}`, api, scriptCtx, label, extra);
+  }
+  const result = await executeUserScript(script, api, scriptCtx, { label });
   return result.ok;
 }
 
-/** 表单级事件（onSubmit/onReset）：同一执行器运行；防重入避免脚本内 api.reset()/api.submit() 递归触发 */
+/** 表单级事件（onSubmit/onReset）：优先 option 的 `$FNX:` 脚本，旧 settings.events 脚本体兜底；防重入 */
 let formEventRunning = false;
 
+const runtimeFormEvents = computed(
+  () => buildRuntimeOption({ option: form.value?.option, settings: formSettings.value }).events,
+);
+
 async function runFormEvent(name: 'onSubmit' | 'onReset'): Promise<void> {
-  const script = form.value?.settings?.events?.[name];
-  if (!script || !script.trim() || formEventRunning) {
-    return;
-  }
+  if (formEventRunning) return;
+  const scripts = runtimeFormEvents.value[name];
+  if (!scripts.length) return;
   formEventRunning = true;
   try {
-    await runScript(script, `表单「${name}」事件`);
+    for (const script of scripts) {
+      await runScript(script, `表单「${name}」事件`);
+    }
   } finally {
     formEventRunning = false;
   }
 }
+
+/**
+ * 运行时规则（服务端 rule JSON 预处理后的 form-create rule；字段元数据用于必填/样式/默认值/可见性）。
+ * 使用 ref 保存（Vue 深度响应式包装），使 form-create 内部 watcher（值/联动/校验）随 rule.value 变化触发。
+ */
+const runtimeRule = ref<FormRuleNode[]>([]);
+
+function rebuildRuntimeRule(loaded: FormItem): void {
+  runtimeRule.value = buildRuntimeRules({
+    rule: loaded.rule ?? [],
+    fields: loaded.fields ?? [],
+    bridge: {
+      runScript: (script: string, label: string, extra?: RuntimeScriptExtra) => runScript(script, label, extra),
+    },
+  });
+}
+
+/** 运行时 option（form-create 表单配置：标签位置/宽度/尺寸/必填星号/校验提示；隐藏原生提交/重置按钮） */
+const runtimeOption = computed<Record<string, unknown>>(
+  () => buildRuntimeOption({ option: form.value?.option, settings: formSettings.value }).option,
+);
 
 /** 提交（提交审批）按钮显隐：有绑定流程且具备 submit 按钮权限；合并保存与提交时未保存的新记录也显示 */
 const showApprovalControls = computed(
@@ -1042,7 +1117,7 @@ async function runStandardFormAction(action: string | null, label: string): Prom
   }
 }
 
-/** 按钮业务组件点击：标准按钮走内置语义，自定义按钮执行按钮定义脚本，随后执行节点点击事件脚本 */
+/** 按钮业务组件点击（底部动作区节点）：标准按钮走内置语义，自定义按钮执行按钮定义脚本，随后执行节点点击事件脚本 */
 async function handleLayoutButtonClick(node: FormButtonLayoutNode): Promise<void> {
   const display = resolveButtonDisplay(node, buttonCatalog.value, renderMenuId.value, (code) => auth.hasButton(code));
   if (!display) {
@@ -1059,26 +1134,6 @@ async function handleLayoutButtonClick(node: FormButtonLayoutNode): Promise<void
   if (clickScript && clickScript.trim()) {
     await runScript(clickScript, `按钮「${display.label}」点击事件`);
   }
-}
-
-/** 字段组件事件（change）：通过同一执行器触发字段配置的变更脚本 */
-async function handleFieldChange(name: string, _value: unknown): Promise<void> {
-  const field = fieldMap.value[name];
-  const script = field?.events?.change;
-  if (!field || !script || !script.trim()) {
-    return;
-  }
-  await runScript(script, `字段「${field.label}」变更事件`);
-}
-
-/** 字段组件事件（click）：通过同一执行器触发字段配置的点击脚本 */
-async function handleFieldClick(name: string): Promise<void> {
-  const field = fieldMap.value[name];
-  const script = field?.events?.click;
-  if (!field || !script || !script.trim()) {
-    return;
-  }
-  await runScript(script, `字段「${field.label}」点击事件`);
 }
 
 /** 提交审批：创建流程实例并回写记录 flow_status = pending、flow_instance_id；提交后表单只读 */
@@ -1124,6 +1179,61 @@ async function handleSubmitApproval(): Promise<void> {
     submittingApproval.value = false;
   }
 }
+
+// ---------- 运行时上下文（provide 给 form-create 渲染的自定义组件） ----------
+watch(
+  () => formId.value,
+  (value) => {
+    runtimeState.formId = value;
+  },
+  { immediate: true },
+);
+watch(
+  () => activeRecordId.value,
+  (value) => {
+    runtimeState.recordId = value;
+  },
+  { immediate: true },
+);
+watch(
+  () => activeFlowInstanceId.value,
+  (value) => {
+    runtimeState.flowInstanceId = value;
+  },
+  { immediate: true },
+);
+watch(
+  () => isReadOnly.value,
+  (value) => {
+    runtimeState.readOnly = value;
+  },
+  { immediate: true },
+);
+watch(
+  formData,
+  (value) => {
+    runtimeState.values = value;
+  },
+  { immediate: true },
+);
+
+provide(FORM_RUNTIME_KEY, {
+  state: runtimeState,
+  fields: fieldMap,
+  options,
+  displays,
+  buttons: buttonCatalog,
+  buttonMenuId: renderMenuId,
+  hasButton: (code: string) => auth.hasButton(code),
+  setValue: (name: string, value: unknown) => setRuntimeValue(name, value),
+  setDisplay: (name: string, value: string | null) => {
+    displays[name] = value;
+  },
+  runScript: (script: string, label: string, extra?: RuntimeScriptExtra) => runScript(script, label, extra),
+  runStandardAction: (action: string | null, label: string) => runStandardFormAction(action, label),
+  validateCurrent: () => validateStepFields(),
+  submitWithApproval: () => handleSubmitWithApproval(),
+} as FormRuntimeContext);
 </script>
 
 <template>
@@ -1201,40 +1311,14 @@ async function handleSubmitApproval(): Promise<void> {
         data-testid="runtime-resubmit-tip"
       />
 
-      <el-form
-        ref="formRef"
-        :model="values"
-        :rules="formRules"
-        :disabled="isReadOnly"
-        :label-position="formSettings.labelPosition"
-        :label-width="formSettings.labelWidth || undefined"
-        :size="formSettings.size"
-        :hide-required-asterisk="formSettings.hideRequiredAsterisk"
-        class="runtime-form"
-        data-testid="form-runtime-form"
-        @submit.prevent="handleSubmit"
-      >
-        <RuntimeLayoutNode
-          v-for="(node, index) in form.layout"
-          :key="index"
-          :node="node"
-          :fields="fieldMap"
-          :values="values"
-          :options="options"
-          :displays="displays"
-          :buttons="buttonCatalog"
-          :button-menu-id="renderMenuId"
-          :button-click-handler="handleLayoutButtonClick"
-          :field-change-handler="handleFieldChange"
-          :field-click-handler="handleFieldClick"
-          :form-id="formId"
-          :record-id="activeRecordId"
-          :flow-instance-id="activeFlowInstanceId"
-          :field-visible="isFieldVisible"
-          :field-disabled="isFieldDisabled"
-          :script-runner="runScript"
-          :validate-handler="validateStepFields"
-          :step-submit-handler="isReadOnly ? undefined : handleSubmitWithApproval"
+      <div class="runtime-form" data-testid="form-runtime-form">
+        <component
+          :is="FormCreateComponent"
+          v-model="formData"
+          v-model:api="fapi"
+          :rule="runtimeRule"
+          :option="runtimeOption"
+          :disabled="isReadOnly"
         />
         <div class="runtime-actions">
           <template v-if="!isReadOnly">
@@ -1314,7 +1398,7 @@ async function handleSubmitApproval(): Promise<void> {
             </el-button>
           </template>
         </div>
-      </el-form>
+      </div>
     </template>
   </div>
 </template>
