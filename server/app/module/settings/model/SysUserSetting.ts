@@ -29,6 +29,10 @@ export class SysUserSetting extends Bone {
   @Attribute(DataTypes.STRING(16), { allowNull: false })
   declare desktopViewMode: string;
 
+  /** 桌面个人分组（DesktopGroup[] JSON；旧行/缺失为 NULL，读取回退空数组） */
+  @Attribute(DataTypes.JSON, { allowNull: true })
+  declare desktopGroups: unknown;
+
   /** 待办浮窗显示开关（默认开启） */
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })
   declare todoWidgetEnabled: boolean;
