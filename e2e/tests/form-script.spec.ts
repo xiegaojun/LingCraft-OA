@@ -649,6 +649,7 @@ test.describe('表单脚本执行器：按钮业务组件、组件事件与动�
 
     // 普通用户（未授权表单自定义按钮）从视图入口打开表单：表单自定义按钮均不显示
     await page.getByTestId('logout').click();
+    await expect(page).toHaveURL(/\/login(\?.*)?$/);
     await loginAs(page, plain.username, plain.password);
     await expect(viewIcon).toBeVisible();
     await viewIcon.dblclick();
