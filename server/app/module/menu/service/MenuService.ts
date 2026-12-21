@@ -9,6 +9,7 @@ import { DashboardDef } from '../../dashboard/model/DashboardDef.ts';
 import { FileService } from '../../file/service/FileService.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
+import { menuButtonCode } from '../../perm/service/button_grants.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { SysRoleMenu } from '../../role/model/SysRoleMenu.ts';
 import type { SysUser } from '../../auth/model/SysUser.ts';
@@ -436,7 +437,7 @@ export class MenuService {
 
   private async ensureDefaultButton(menu: SysMenu, action: string, name: string): Promise<void> {
     const menuId = Number(menu.id);
-    const code = `menu:${menuId}:${action}`;
+    const code = menuButtonCode(menuId, action);
     const existing = await SysButton.findOne({ code });
     if (existing) {
       return;
