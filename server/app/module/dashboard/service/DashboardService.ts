@@ -12,6 +12,8 @@ import { FormService } from '../../form/service/FormService.ts';
 import {
   DASHBOARD_MAX_CHARTS,
   buildAggregateQuery,
+  buildCustomCountQuery,
+  buildCustomRowsQuery,
   formatDimensionLabel,
   normalizeAggregateValue,
   parseChartConfigByType,
@@ -25,7 +27,9 @@ import {
   type DashboardChart,
   type DashboardChartMetric,
   type DashboardChartType,
+  type DashboardCustomConfig,
 } from '../lib/dashboard-schema.ts';
+import { CUSTOM_SOURCE_LIMIT_DEFAULT, evaluateCustomOption, normalizeCustomRow } from '../lib/custom-chart.ts';
 import { DashboardDef } from '../model/DashboardDef.ts';
 
 export interface DashboardItem {
@@ -50,15 +54,21 @@ export interface DashboardCardMetricData {
   rows: DashboardChartRow[];
 }
 
+/** 自定义图表原始行：`{ 字段: 值 }`（仅含数据源字段白名单列） */
+export type DashboardRawRow = Record<string, unknown>;
+
 /**
  * 单个图表的聚合结果：无维度（指标卡/仪表盘）时 value 为单值、rows 为空；有维度时 value 为 null、rows 为分组行；
- * 数据卡片额外带 card.metrics（最多 4 个指标的独立结果）；静态图表（custom/mermaid）返回空结果。
+ * 数据卡片额外带 card.metrics（最多 4 个指标的独立结果）；静态图表（mermaid 及未绑定数据源/变量的 custom）返回空结果；
+ * 自定义图表绑定数据源或定义变量时：rows 为原始行数组、count 为筛选匹配总数、option 为服务端求值后的 ECharts option。
  */
 export interface DashboardChartData {
   chartId: string;
   type: DashboardChartType;
   value: number | null;
-  rows: DashboardChartRow[];
+  rows: DashboardChartRow[] | DashboardRawRow[];
+  count?: number;
+  option?: Record<string, unknown>;
   card?: { metrics: DashboardCardMetricData[] };
 }
 
@@ -253,10 +263,20 @@ export class DashboardService {
       const type = parseChartType(item.type);
       const title = parseChartTitle(item.title);
       const layout = parseChartLayout(item.layout, index);
-      const isStatic = type === 'custom' || type === 'mermaid';
+      const isMermaid = type === 'mermaid';
       let formId: number | null = null;
       let fields: FormField[] | null = null;
-      if (!isStatic) {
+      if (type === 'custom') {
+        // 自定义图表（#65）：可选绑定单个数据源表单；其余静态图表不接受 formId
+        if (item.formId !== undefined && item.formId !== null && item.formId !== '') {
+          formId = parseChartFormId(item.formId);
+          const meta = await this.loadActiveFormMeta(formId, metaCache);
+          if (!meta) {
+            throw new ApiError(400, '图表数据源表单不存在');
+          }
+          fields = meta.fields;
+        }
+      } else if (!isMermaid) {
         formId = parseChartFormId(item.formId);
         const meta = await this.loadActiveFormMeta(formId, metaCache);
         if (!meta) {
@@ -277,10 +297,13 @@ export class DashboardService {
   ): Promise<DashboardChartData> {
     const type = parseChartType(chart.type);
     const raw = chart as unknown as Record<string, unknown>;
-    if (type === 'custom' || type === 'mermaid') {
-      // 静态图表：重新校验源码/option 配置后返回空结果（不依赖表单聚合）
+    if (type === 'mermaid') {
+      // 静态图表：重新校验源码配置后返回空结果（不依赖表单聚合）
       parseChartConfigByType(raw, type, null);
       return { chartId: chart.id, type, value: null, rows: [] };
+    }
+    if (type === 'custom') {
+      return this.queryCustomChartData(chart, metaCache);
     }
     const meta = await this.loadActiveFormMeta(Number(chart.formId), metaCache);
     if (!meta) {
@@ -353,6 +376,58 @@ export class DashboardService {
 
     const rows = await queryRows(config.metric as DashboardChartMetric, dimensionField, config.filters);
     return { chartId: chart.id, type, value: null, rows: groupedRows(dimensionField, rows) };
+  }
+
+  /**
+   * 自定义图表数据（#65）：按最新表单元数据重新校验数据源配置（字段白名单/筛选/排序/条数上限与变量），
+   * 有数据源时查询筛选匹配总数（count）与原始行（rows，字段白名单列，按配置排序并截断到 limit）；
+   * 变量与占位符在服务端求值（白名单函数，不执行任意 JS）得到最终 option。
+   * 未绑定数据源且未定义变量时保持旧行为：返回空 rows 与 value null（不回传 option）。
+   */
+  private async queryCustomChartData(
+    chart: DashboardChart,
+    metaCache: Map<number, FormMeta | null>,
+  ): Promise<DashboardChartData> {
+    const raw = chart as unknown as Record<string, unknown>;
+    const hasFormId = chart.formId !== null && chart.formId !== undefined;
+    const meta = hasFormId ? await this.loadActiveFormMeta(Number(chart.formId), metaCache) : null;
+    if (hasFormId && !meta) {
+      throw new ApiError(400, '图表数据源表单不存在');
+    }
+    const config = parseChartConfigByType(raw, 'custom', meta?.fields ?? null);
+    const customConfig = config.custom as DashboardCustomConfig;
+    const hasSource = Boolean(meta && customConfig.fields);
+    const hasVariables = Boolean(customConfig.variables && Object.keys(customConfig.variables).length > 0);
+    if (!hasSource) {
+      if (!hasVariables) {
+        return { chartId: chart.id, type: 'custom', value: null, rows: [] };
+      }
+      const option = evaluateCustomOption(customConfig, [], 0);
+      return { chartId: chart.id, type: 'custom', value: null, rows: [], count: 0, option };
+    }
+    const formMeta = meta as FormMeta;
+    const visibleFields = formMeta.fields.filter((field) => !field.hidden);
+    const fieldsByName = new Map(visibleFields.map((field) => [field.name, field]));
+    const selectedFields = (customConfig.fields as string[])
+      .map((name) => fieldsByName.get(name))
+      .filter((field): field is FormField => Boolean(field));
+    const filters = normalizeRecordFilters(config.filters, visibleFields);
+    const countQuery = buildCustomCountQuery(formMeta.tableName, filters);
+    const countResult = await this.query(countQuery.sql, countQuery.params);
+    const countRows = Array.isArray(countResult.rows) ? countResult.rows : [];
+    const count = normalizeAggregateValue(countRows[0]?.total) ?? 0;
+    const rowsQuery = buildCustomRowsQuery(
+      formMeta.tableName,
+      selectedFields,
+      filters,
+      customConfig.sort,
+      customConfig.limit ?? CUSTOM_SOURCE_LIMIT_DEFAULT,
+    );
+    const rowsResult = await this.query(rowsQuery.sql, rowsQuery.params);
+    const rawRows = Array.isArray(rowsResult.rows) ? rowsResult.rows : [];
+    const rows = rawRows.map((row) => normalizeCustomRow(selectedFields, row));
+    const option = evaluateCustomOption(customConfig, rows, count);
+    return { chartId: chart.id, type: 'custom', value: null, rows, count, option };
   }
 
   /** 读取未删除表单元数据（带缓存；不存在/已删除返回 null）；保存与查询时都重新读取最新元数据 */
