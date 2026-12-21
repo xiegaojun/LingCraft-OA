@@ -1,4 +1,9 @@
 import { ApiError } from '../../../lib/api_response.ts';
+import {
+  CUSTOM_BUTTON_KEY_PATTERN,
+  sanitizeCustomButtonKey,
+  uniqueCustomButtonKey,
+} from '../../../lib/button_codes.ts';
 import { FILTER_OPERATORS, operatorsForFieldType, type FilterOperator } from '../../form/lib/record-query.ts';
 import type { FormField, FormFieldType } from '../../form/lib/schema.ts';
 import { parseJsonPathTokens } from './json-path.ts';
@@ -95,35 +100,10 @@ export interface ViewButtonConfig {
   events?: Record<string, string>;
 }
 
-/** 视图自定义按钮键：字母开头，可含字母/数字/下划线/连字符，最长 32 */
-export const VIEW_CUSTOM_BUTTON_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
+/** 视图自定义按钮键：字母开头，可含字母/数字/下划线/连字符，最长 32（与表单共用 button_codes 定义） */
+export const VIEW_CUSTOM_BUTTON_KEY_PATTERN = CUSTOM_BUTTON_KEY_PATTERN;
 
-/** 旧按钮目录自定义按钮 code → 按钮键（非标识符字符替换为下划线，保证字母开头且 ≤32） */
-export function sanitizeCustomButtonKey(source: string): string {
-  let key = source.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+/, '');
-  if (!key) {
-    key = 'button';
-  }
-  if (!/^[A-Za-z]/.test(key)) {
-    key = `btn_${key}`;
-  }
-  return key.slice(0, 32);
-}
-
-/** 在已用按钮键集合中生成唯一按钮键（冲突时追加 _2、_3…，仍满足 ≤32 与格式约束） */
-export function uniqueCustomButtonKey(source: string, used: ReadonlySet<string>): string {
-  const base = sanitizeCustomButtonKey(source);
-  if (!used.has(base)) {
-    return base;
-  }
-  for (let suffix = 2; ; suffix += 1) {
-    const tail = `_${suffix}`;
-    const candidate = `${base.slice(0, 32 - tail.length)}${tail}`;
-    if (!used.has(candidate)) {
-      return candidate;
-    }
-  }
-}
+export { sanitizeCustomButtonKey, uniqueCustomButtonKey };
 
 const FILE_UUID_PATTERN = /^\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

@@ -9,7 +9,11 @@ export { default as EventConfigDialog } from '../EventConfigDialog.vue';
 export {
   BUTTON_EVENT_CONFIGS,
   defaultEventScript,
+  eventScriptToFnX,
   executeEventScript,
+  extractEventFunctionBody,
+  fnXToEventScript,
+  legacyScriptToEventScript,
   validateEventScriptSyntax,
   type EventConfigDefinition,
 } from '@/utils/event-script';

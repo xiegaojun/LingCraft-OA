@@ -5,11 +5,16 @@ import { closeTestApp, createTestApp, dropBusinessTables, queryRows, resetOrgFix
 import { insertLegacyButton } from '../helpers/legacy_buttons.ts';
 
 interface FormButtonConfigBody {
+  action?: string | null;
   buttonId: number;
+  key?: string;
   label: string;
   icon: string;
   visible: boolean;
   sort: number;
+  position?: string;
+  buttonStyle?: string;
+  events?: Record<string, string>;
 }
 
 interface FormItemBody {
@@ -120,10 +125,21 @@ describe('表单按钮配置（Seam A）', () => {
     });
     expect(created.status, JSON.stringify(created.body)).toBe(200);
     const createdButtons = (created.body.data as FormItemBody).buttons;
-    expect(createdButtons).toEqual([
-      { buttonId: customId, label: '打印单据', icon: 'Printer', visible: false, sort: 5 },
-      { buttonId: saveId, label: '', icon: '', visible: true, sort: 20 },
-    ]);
+    // 旧目录自定义按钮引用自动转换为内联自定义按钮（原 script 包装为 click 事件函数）
+    expect(createdButtons[0]).toMatchObject({
+      action: null,
+      buttonId: 0,
+      key: 'order_print',
+      label: '打印单据',
+      icon: 'Printer',
+      visible: false,
+      sort: 5,
+      position: 'formFooter',
+      buttonStyle: 'default',
+    });
+    expect(createdButtons[0].events?.click).toContain('function onClick($inject)');
+    expect(createdButtons[0].events?.click).toContain('api.message("打印");');
+    expect(createdButtons[1]).toEqual({ buttonId: saveId, label: '', icon: '', visible: true, sort: 20 });
 
     // 更新：省略 buttons 保留原配置
     const renamed = await withAuth(app.httpRequest().put(`/api/forms/${(created.body.data as FormItemBody).id}`)).send({

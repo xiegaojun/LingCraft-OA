@@ -25,7 +25,7 @@ import {
   normalizeDisplayRuleNode,
   type DisplayNodeKind,
 } from './display-config';
-import { resolveButtonDisplay, standardButtonActionOf } from './form-buttons';
+import { resolveButtonDisplay } from './form-buttons';
 import { RUNTIME_STEP_KEY, useFormRuntimeContext, type FormRuntimeContext } from './runtime-context';
 import RuntimeChartNode from './RuntimeChartNode.vue';
 import RuntimeDisplayNode from './RuntimeDisplayNode.vue';
@@ -559,6 +559,8 @@ export const RuntimeButtonNode = defineComponent({
   props: {
     formCreateInject: Object,
     buttonId: { type: [Number, null], default: null },
+    action: { type: String, default: '' },
+    buttonKey: { type: String, default: '' },
     label: { type: String, default: '' },
     icon: { type: String, default: '' },
     buttonStyle: { type: String, default: 'default' },
@@ -570,6 +572,8 @@ export const RuntimeButtonNode = defineComponent({
       resolveButtonDisplay(
         {
           buttonId: typeof props.buttonId === 'number' ? props.buttonId : 0,
+          action: props.action || null,
+          key: props.buttonKey || '',
           label: props.label,
           icon: props.icon,
           buttonStyle: props.buttonStyle as 'default',
@@ -582,14 +586,21 @@ export const RuntimeButtonNode = defineComponent({
     async function handleClick(event: MouseEvent): Promise<void> {
       const current = display.value;
       if (current) {
-        if (current.button.type === 'custom') {
-          if (current.button.script && current.button.script.trim()) {
-            await ctx.runScript(current.button.script, `按钮「${current.label}」`);
+        if (current.button) {
+          // 旧按钮目录引用：标准按钮走内置语义，自定义按钮执行按钮定义脚本
+          if (current.custom) {
+            if (current.script && current.script.trim()) {
+              await ctx.runScript(current.script, `按钮「${current.label}」`);
+            }
+          } else {
+            await ctx.runStandardAction(current.action, current.label);
           }
-        } else {
-          await ctx.runStandardAction(standardButtonActionOf(current.button), current.label);
+        } else if (!current.key) {
+          // 内联标准动作按钮
+          await ctx.runStandardAction(current.action, current.label);
         }
       }
+      // 内联自定义按钮点击脚本（rule on.click）与节点附加点击事件统一经适配层执行
       const handler = attrs.onClick;
       if (typeof handler === 'function') {
         (handler as (ev: MouseEvent) => void)(event);
@@ -609,8 +620,8 @@ export const RuntimeButtonNode = defineComponent({
         {
           type: current.buttonStyle === 'default' ? undefined : current.buttonStyle,
           class: 'runtime-layout-button',
-          'data-testid': `runtime-button-${current.button.code}`,
-          'data-button-id': props.buttonId,
+          'data-testid': `runtime-button-${current.testId}`,
+          'data-button-id': props.buttonId ?? 0,
           onClick: (event: MouseEvent) => {
             void handleClick(event);
           },

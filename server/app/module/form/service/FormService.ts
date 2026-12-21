@@ -1,19 +1,28 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import {
+  CUSTOM_BUTTON_KEY_PATTERN,
+  isInlineCustomButtonCode,
+  uniqueCustomButtonKey,
+} from '../../../lib/button_codes.ts';
 import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
 import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery } from '../../../lib/raw_query.ts';
+import { parseButtonEvents, wrapLegacyScriptAsClickEvent } from '../../../lib/script.ts';
 import { isPlainObject, requireObject } from '../../../lib/validation.ts';
 import { normalizeValueByOperator, operatorsForFieldType } from '../../../lib/condition_value.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import {
   CARRY_TARGET_TYPES,
   DEFAULT_TABLE_PREFIX,
+  FORM_BUTTON_POSITIONS,
+  FORM_BUTTON_STYLES,
   buildCreateTableSql,
   columnTypeForField,
   defaultFormSettings,
   defaultLayout,
+  isFormStandardButtonAction,
   normalizeFields,
   normalizeFormSettings,
   normalizeLayout,
@@ -23,10 +32,18 @@ import {
   parseTableName,
   quoteIdentifier,
   type FormButtonConfig,
+  type FormButtonPosition,
+  type FormButtonStyle,
   type FormField,
   type FormLayoutNode,
   type FormSettings,
 } from '../lib/schema.ts';
+import {
+  collectFormInlineButtons,
+  collectRuleInlineButtonKeys,
+  convertLegacyRuleButtons,
+  syncFormInlineButtonConfigs,
+} from '../lib/form-buttons.ts';
 import {
   convertSchemaToRule,
   deriveSchemaFromRule,
@@ -120,11 +137,17 @@ export class FormService {
     }
 
     const buttonIds = await this.loadButtonIds();
+    const reservedKeys = new Set<string>(this.rawButtonInlineKeys(payload.buttons));
     let fields: FormField[];
     let layout: FormLayoutNode[];
     let ruleBundle: FormRuleBundle;
     if (payload.rule !== undefined) {
+      // rule 为准：规范化 → 旧按钮目录引用收口（标准动作/内联自定义按钮）→ 派生字段/布局
       const normalized = normalizeRuleBundle(payload.rule, payload.option);
+      for (const key of collectRuleInlineButtonKeys(normalized.rule)) {
+        reservedKeys.add(key);
+      }
+      convertLegacyRuleButtons(normalized.rule, await this.loadButtonCatalog(), reservedKeys);
       const derived = deriveSchemaFromRule(normalized.rule, buttonIds);
       fields = derived.fields;
       layout = derived.layout;
@@ -143,7 +166,11 @@ export class FormService {
     await this.ensureSerialCounter(fields);
     const draftEnabled = parseBooleanFlag(payload.draftEnabled, '启用草稿') ?? false;
     const mergeSaveSubmit = parseBooleanFlag(payload.mergeSaveSubmit, '合并保存与提交') ?? false;
-    const buttons = await this.parseFormButtons(payload.buttons);
+    const buttons = await this.parseFormButtons(payload.buttons, reservedKeys);
+    const inlineEntries = collectFormInlineButtons(
+      (buttons ?? []) as unknown as Array<Record<string, unknown>>,
+      ruleBundle.rule,
+    );
     const settings = normalizeFormSettings(payload.settings);
 
     // 默认表名依赖自增 id：先以临时唯一表名占位落库，拿到 id 后换成最终表名
@@ -177,6 +204,7 @@ export class FormService {
       }
       await this.FormDef.update({ id }, { tableName });
       await this.FormDef.query(buildCreateTableSql(tableName, fields));
+      await syncFormInlineButtonConfigs(id, inlineEntries);
     } catch (error) {
       // 建表失败：回滚刚创建的表单定义元数据（不留下无物理表的半成品表单）
       await this.FormDef.remove({ id }, true).catch(() => undefined);
@@ -220,9 +248,8 @@ export class FormService {
     if (mergeSaveSubmit !== null) {
       changes.mergeSaveSubmit = mergeSaveSubmit;
     }
-    if ('buttons' in payload) {
-      changes.buttons = await this.parseFormButtons(payload.buttons);
-    }
+    const buttonsProvided = 'buttons' in payload;
+    const rawButtons = payload.buttons;
     if ('settings' in payload) {
       changes.settings = normalizeFormSettings(payload.settings, this.readSettings(form));
     }
@@ -240,11 +267,16 @@ export class FormService {
     let layout = existingLayout;
     let fieldsChanged = false;
     let layoutChanged = false;
+    const reservedKeys = new Set<string>(this.rawButtonInlineKeys(rawButtons));
 
     if ('rule' in payload && payload.rule !== undefined) {
-      // rule 为准：规范化 rule → 派生字段/布局 → 受控演进校验（不删列、可加列/改类型/隐藏）
+      // rule 为准：规范化 → 旧按钮目录引用收口（标准动作/内联自定义按钮）→ 派生字段/布局 → 受控演进校验（不删列、可加列/改类型/隐藏）
       const buttonIds = await this.loadButtonIds();
       const normalized = normalizeRuleBundle(payload.rule, payload.option);
+      for (const key of collectRuleInlineButtonKeys(normalized.rule)) {
+        reservedKeys.add(key);
+      }
+      convertLegacyRuleButtons(normalized.rule, await this.loadButtonCatalog(), reservedKeys);
       const derived = deriveSchemaFromRule(normalized.rule, buttonIds);
       const nextFields = derived.fields;
       const nextLayout = derived.layout;
@@ -293,6 +325,21 @@ export class FormService {
       }
     }
 
+    const finalRule = changes.rule?.rule ?? existingBundle?.rule ?? convertSchemaToRule(fields, layout);
+    for (const key of collectRuleInlineButtonKeys(finalRule)) {
+      reservedKeys.add(key);
+    }
+    if (buttonsProvided) {
+      changes.buttons = await this.parseFormButtons(rawButtons, reservedKeys);
+    }
+    const finalButtons = buttonsProvided
+      ? (changes.buttons ?? [])
+      : (this.readButtons(form) ?? (await this.loadDefaultButtons()));
+    const inlineEntries = collectFormInlineButtons(
+      (finalButtons ?? []) as unknown as Array<Record<string, unknown>>,
+      finalRule,
+    );
+
     // 受控 DDL：先改物理表，成功后才更新元数据（失败时元数据保持原状）
     if (fieldsChanged) {
       await this.applyFieldEvolutionDdl(form.tableName, existingFields, fields);
@@ -301,6 +348,7 @@ export class FormService {
     if (Object.keys(changes).length > 0) {
       await this.FormDef.update({ id: form.id }, changes);
     }
+    await syncFormInlineButtonConfigs(Number(form.id), inlineEntries);
     return this.getForm(Number(form.id));
   }
 
@@ -402,11 +450,39 @@ export class FormService {
     return defaults;
   }
 
+  /** 原始按钮配置中显式声明的内联自定义按钮键（用于生成自动键时避让） */
+  private rawButtonInlineKeys(raw: unknown): string[] {
+    if (!Array.isArray(raw)) {
+      return [];
+    }
+    const keys: string[] = [];
+    for (const item of raw) {
+      if (isPlainObject(item) && typeof item.key === 'string' && item.key.trim() !== '') {
+        keys.push(item.key.trim());
+      }
+    }
+    return keys;
+  }
+
+  /** 旧按钮目录定义（按 id 索引） */
+  private async loadButtonCatalog(): Promise<Map<number, SysButton>> {
+    const buttons = await SysButton.find();
+    return new Map(buttons.map((button) => [Number(button.id), button]));
+  }
+
   /**
-   * 规范化并校验表单按钮配置：引用全局按钮目录（按钮须存在）、同一按钮不重复；
-   * 本地名称/图标为字符串（≤64）；显隐为布尔；排序为整数（缺省按顺序 10、20…）。
+   * 规范化并校验表单按钮配置（v3）：
+   * - 标准动作 / 旧目录引用：`{ buttonId, label, icon, visible, sort }`（支持显式 `action` 归一为内置标准动作定义）；
+   * - 内联自定义按钮：`{ action: null, buttonId: 0, key, label, icon, buttonStyle, position, visible, sort, events }`
+   *   （名称必填、按钮键合法且表单内唯一、事件仅 click 且函数源码语法校验）；
+   * - 旧目录自定义按钮（type=custom，含 script）引用自动转换为内联自定义按钮：原 script 包装为 click 事件
+   *   `function onClick($inject){...}`（保留 api/ctx 注入），行为不变；
+   * - 本地名称/图标为字符串（≤64）；显隐为布尔；排序为整数（缺省按顺序 10、20…）。
    */
-  private async parseFormButtons(raw: unknown): Promise<FormButtonConfig[] | null> {
+  private async parseFormButtons(
+    raw: unknown,
+    reservedKeys: Set<string> = new Set(),
+  ): Promise<FormButtonConfig[] | null> {
     if (raw === undefined || raw === null) {
       return null;
     }
@@ -416,9 +492,19 @@ export class FormService {
     if (raw.length > 50) {
       throw new ApiError(400, '表单按钮配置数量不能超过 50 个');
     }
-    const buttons = await SysButton.find();
-    const catalog = new Map(buttons.map((button) => [Number(button.id), button]));
+    const catalog = await this.loadButtonCatalog();
+    const byCode = new Map([...catalog.values()].map((button) => [button.code, button]));
     const seen = new Set<number>();
+    const seenKeys = new Set<string>();
+    let autoKeyIndex = 0;
+    const nextAutoKey = (): string => {
+      let key: string;
+      do {
+        autoKeyIndex += 1;
+        key = `custom${autoKeyIndex}`;
+      } while (reservedKeys.has(key) || seenKeys.has(key));
+      return key;
+    };
     const result: FormButtonConfig[] = [];
     for (let index = 0; index < raw.length; index += 1) {
       const item = raw[index];
@@ -433,6 +519,124 @@ export class FormService {
           : typeof rawId === 'string' && /^\d+$/.test(rawId.trim())
             ? Number(rawId.trim())
             : NaN;
+      const hasActionKey = entry.action !== undefined && entry.action !== null && entry.action !== '';
+      const rawKey = typeof entry.key === 'string' ? entry.key.trim() : '';
+      const referencesCatalog = Number.isSafeInteger(buttonId) && buttonId > 0;
+      const isInlineCustom =
+        !hasActionKey &&
+        !referencesCatalog &&
+        (rawKey !== '' ||
+          entry.action === null ||
+          entry.events !== undefined ||
+          entry.label !== undefined ||
+          entry.key !== undefined);
+
+      if (isInlineCustom) {
+        const label = this.parseButtonConfigText(entry.label, rawKey || '自定义按钮', '按钮名称');
+        if (label === '') {
+          throw new ApiError(400, `表单自定义按钮「${rawKey || '自定义按钮'}」名称不能为空`);
+        }
+        let key: string;
+        if (rawKey !== '') {
+          if (!CUSTOM_BUTTON_KEY_PATTERN.test(rawKey)) {
+            throw new ApiError(
+              400,
+              `表单自定义按钮键「${rawKey}」格式不正确，须以字母开头，仅含字母/数字/下划线/连字符且不超过 32 个字符`,
+            );
+          }
+          key = rawKey;
+        } else {
+          key = nextAutoKey();
+        }
+        if (seenKeys.has(key)) {
+          throw new ApiError(400, `表单自定义按钮键「${key}」重复`);
+        }
+        seenKeys.add(key);
+        const icon = this.parseButtonConfigText(entry.icon, label, '按钮图标');
+        let visible = true;
+        if (entry.visible !== undefined && entry.visible !== null) {
+          if (typeof entry.visible !== 'boolean') {
+            throw new ApiError(400, `表单按钮配置「${label}」的显隐必须为布尔值`);
+          }
+          visible = entry.visible;
+        }
+        let sort: number;
+        if (entry.sort === undefined || entry.sort === null) {
+          sort = (index + 1) * 10;
+        } else if (typeof entry.sort === 'number' && Number.isInteger(entry.sort)) {
+          sort = entry.sort;
+        } else {
+          throw new ApiError(400, `表单按钮配置「${label}」的排序必须为整数`);
+        }
+        let position: FormButtonPosition = 'formFooter';
+        if (entry.position !== undefined && entry.position !== null && entry.position !== '') {
+          if (
+            typeof entry.position !== 'string' ||
+            !(FORM_BUTTON_POSITIONS as readonly string[]).includes(entry.position)
+          ) {
+            throw new ApiError(400, `表单按钮配置「${label}」的位置不支持`);
+          }
+          position = entry.position as FormButtonPosition;
+        }
+        let buttonStyle: FormButtonStyle = 'default';
+        if (entry.buttonStyle !== undefined && entry.buttonStyle !== null && entry.buttonStyle !== '') {
+          if (
+            typeof entry.buttonStyle !== 'string' ||
+            !(FORM_BUTTON_STYLES as readonly string[]).includes(entry.buttonStyle)
+          ) {
+            throw new ApiError(400, `表单按钮配置「${label}」的按钮样式不支持`);
+          }
+          buttonStyle = entry.buttonStyle as FormButtonStyle;
+        }
+        const events = parseButtonEvents(entry.events, `表单按钮配置「${label}」`);
+        result.push({
+          action: null,
+          buttonId: 0,
+          key,
+          label,
+          icon,
+          visible,
+          sort,
+          position,
+          buttonStyle,
+          events,
+        });
+        continue;
+      }
+
+      if (hasActionKey) {
+        if (!isFormStandardButtonAction(entry.action)) {
+          throw new ApiError(400, `表单按钮配置不支持的动作「${String(entry.action)}」`);
+        }
+        const def = byCode.get(`action:${entry.action}`);
+        if (!def) {
+          throw new ApiError(400, `表单按钮配置缺少内置标准按钮定义（${entry.action}）`);
+        }
+        if (seen.has(Number(def.id))) {
+          throw new ApiError(400, `表单按钮配置「${def.name}」重复`);
+        }
+        seen.add(Number(def.id));
+        const label = this.parseButtonConfigText(entry.label, def.name, '按钮名称');
+        const icon = this.parseButtonConfigText(entry.icon, def.name, '按钮图标');
+        let visible = true;
+        if (entry.visible !== undefined && entry.visible !== null) {
+          if (typeof entry.visible !== 'boolean') {
+            throw new ApiError(400, `表单按钮配置「${def.name}」的显隐必须为布尔值`);
+          }
+          visible = entry.visible;
+        }
+        let sort: number;
+        if (entry.sort === undefined || entry.sort === null) {
+          sort = (index + 1) * 10;
+        } else if (typeof entry.sort === 'number' && Number.isInteger(entry.sort)) {
+          sort = entry.sort;
+        } else {
+          throw new ApiError(400, `表单按钮配置「${def.name}」的排序必须为整数`);
+        }
+        result.push({ buttonId: Number(def.id), label, icon, visible, sort });
+        continue;
+      }
+
       if (!Number.isSafeInteger(buttonId) || buttonId <= 0) {
         throw new ApiError(400, '表单按钮配置缺少有效的按钮 ID');
       }
@@ -460,6 +664,40 @@ export class FormService {
         sort = entry.sort;
       } else {
         throw new ApiError(400, `表单按钮配置「${def.name}」的排序必须为整数`);
+      }
+      if (def.type === 'custom' && !isInlineCustomButtonCode(def.code)) {
+        // 旧目录自定义按钮引用 → 内联自定义按钮（原 script 包装为 click 事件函数，保留 api/ctx 注入）
+        const key = uniqueCustomButtonKey(def.code || `form_${def.id}`, new Set([...reservedKeys, ...seenKeys]));
+        seenKeys.add(key);
+        const resolvedLabel = label || def.name || '自定义按钮';
+        const resolvedIcon = icon || def.icon || '';
+        let position: FormButtonPosition = 'formFooter';
+        if (entry.position !== undefined && entry.position !== null && entry.position !== '') {
+          if (
+            typeof entry.position !== 'string' ||
+            !(FORM_BUTTON_POSITIONS as readonly string[]).includes(entry.position)
+          ) {
+            throw new ApiError(400, `表单按钮配置「${resolvedLabel}」的位置不支持`);
+          }
+          position = entry.position as FormButtonPosition;
+        } else if ((FORM_BUTTON_POSITIONS as readonly string[]).includes(def.position)) {
+          position = def.position as FormButtonPosition;
+        }
+        const script = (def.script ?? '').trim();
+        const events: Record<string, string> = script !== '' ? { click: wrapLegacyScriptAsClickEvent(script) } : {};
+        result.push({
+          action: null,
+          buttonId: 0,
+          key,
+          label: resolvedLabel,
+          icon: resolvedIcon,
+          visible,
+          sort,
+          position,
+          buttonStyle: 'default',
+          events,
+        });
+        continue;
       }
       result.push({ buttonId, label, icon, visible, sort });
     }

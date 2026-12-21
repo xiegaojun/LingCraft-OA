@@ -482,6 +482,11 @@ function processNode(raw: FormRuleNode, state: WalkState): FormRuleNode | null {
   }
 
   if (type === 'lcButton') {
+    // 内联自定义按钮键：props.key 在 Vue vnode 中为保留键，运行前映射为 buttonKey 传给运行时组件
+    if (typeof props.key === 'string' && props.key.trim() !== '' && props.buttonKey === undefined) {
+      props.buttonKey = props.key.trim();
+    }
+    delete props.key;
     delete node.title;
   }
 

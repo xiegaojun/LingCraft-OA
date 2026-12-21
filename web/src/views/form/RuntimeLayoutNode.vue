@@ -1372,7 +1372,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
       v-if="node.position === 'formInline' && buttonDisplay(node)"
       :type="elButtonType(node.buttonStyle)"
       class="runtime-layout-button"
-      :data-testid="`runtime-button-${buttonDisplay(node)!.button.code}`"
+      :data-testid="`runtime-button-${buttonDisplay(node)!.testId}`"
       :data-button-id="node.buttonId"
       @click="buttonClickHandler?.(node)"
     >

@@ -177,6 +177,9 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '视频',
       '内嵌页面',
       '下拉菜单',
+      '三列布局',
+      '四列布局',
+      '4×3 表格布局',
       '中文大写金额',
       '时长',
     ]);
@@ -699,14 +702,14 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await fillControl(ext.getByTestId('lc-ext-computed'), 'ROUND(1)');
     await designer.page().waitForTimeout(150);
 
-    // 非法配置校验提示：按钮业务组件未选择按钮时保存被后端拒绝并显示错误信息
+    // 按钮业务组件（#62）：默认内联自定义按钮（不再依赖旧按钮目录），右侧配置面板可切换动作类型/编辑按钮键
     await clickPaletteItem(designer, '按钮');
-    await clickSave(designer);
-    await expect(designer.getByTestId('designer-error')).toContainText('按钮组件');
-    const buttonSelect = rightItem(designer, '选择按钮').locator('.el-select').first();
-    await buttonSelect.click();
-    await page.locator('.el-select-dropdown__item:visible').first().click();
-    await page.keyboard.press('Escape');
+    const buttonConfig = designer.getByTestId('lc-button-config');
+    await expect(buttonConfig).toBeVisible();
+    await expect(buttonConfig.getByTestId('lc-button-key')).toHaveValue(/^button_/);
+    await buttonConfig.getByTestId('lc-button-action').click();
+    await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '标准动作：保存' }).first().click();
+    await expect(buttonConfig.getByTestId('lc-button-key')).toHaveCount(0);
     await designer.page().waitForTimeout(150);
 
     // 业务组件：用户选择器（多选 + 带出字段映射 name → title）
