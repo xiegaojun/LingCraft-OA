@@ -490,6 +490,17 @@ v2 的表单级配置分散在 `FormDesigner.vue` 的「表单设置」弹窗（
 - **G62-7 已知取舍收口**：按 5.6 清单在设计器隐藏冲突属性并在文档/提示中说明（或实现增强：如 vxe 双主题、`tableFormPro` 行复制）；`FcTdtMapPicker` 有 Key 选点路径补测或明确占位取舍。
 - **G62-8 分组 E2E**：基础字段 / 布局（原生 `fcRow`/`elTabs`/`elCollapse`/`fcTable`/`subForm` 等）/ 业务组件（含带出、流水号、关联表单、审批记录、按钮）/ 表格表单族（含嵌套/无限行）/ 图表与展示 / 事件脚本（字段、按钮、表单事件、共享弹窗）；旧组件类型与旧记录不回归（含视图/看板/流程引用）。
 
+**#62 实施收口记录（2026-12-21）**：
+
+- **G62-1**：#57 转换器/派生已覆盖 1.2 全部退役映射；设计器组件栏不再含 `lcDateTime`/`lcMultiSelect` 等退役包装（旧规则由服务端识别转换）；保留组件全部注册进原生设计器与运行时。
+- **G62-2**：`upload` 值/文件域适配、`fcEditor`（运行时以 LingCraft DOMPurify 清洗薄封装接管，保留旧值格式与 XSS 清洗；编辑器内图片上传首版禁用，记 5.6 #11）、`signaturePad`、`tree`/`elTreeSelect`/`elTransfer`/`cascader` 默认 `nodeKey='value'`/`props.label='label'`/`data[{key,label}]`；日期/日期区间/时间/时间区间缺省 `type`/`isRange`/`format`/`valueFormat` 服务端固定（`dateRange` 默认 `daterange`+`YYYY-MM-DD`）；`colorPicker` 放宽为 `#RGB/#RRGGBB/#RRGGBBAA` 与 `rgb()/rgba()`（列 VARCHAR(32)）；`inputNumber.precision` 服务端限制 0-4（DECIMAL(18,4)）；`elImage`/`elAlert`/`elButton`（拒绝 submit）沿用 #57 白名单。
+- **G62-3**：业务组件配置面板补齐：`lcUserSelect`/`lcDeptSelect`（占位提示）、`lcUserPicker`/`lcDeptPicker`/`lcRolePicker`（多选+带出字段映射，LingCraft 扩展面板）、`lcRelation`（目标表单下拉）、`lcSerial`/`lcId`（前缀）、`lcHidden`（默认值/隐藏字段+带出目标）、`lcApprovalRecord`（标题）、`lcButton`（标准动作/内联自定义按钮/事件配置）。
+- **G62-4**：表单按钮业务组件接入内联自定义按钮（`lcButton` rule：`props.action` 内置标准动作 `save/saveDraft/submit/reset` 或 `props.key` + `on.click` 内联自定义按钮；表单级 `buttons` 支持 `{ action:null, buttonId:0, key, label, icon, buttonStyle, position, visible, sort, events }`）；复用 #61 共享事件配置弹窗（`click`，`function onClick($inject){...}`，`$inject={api,ctx}`）；权限码按所属菜单按钮键授权 `menu:<menuId>:custom:<key>`（内部定义行 `custom:form:<formId>:<key>` 不进旧按钮目录，表单级配置行 `ownerType=form` 聚合进角色授权树）；旧 `sys_button` `type=custom` 引用（表单级 `buttons`、rule `lcButton`、旧布局节点）启动幂等迁移为内联自定义按钮/标准动作按钮（原 script 包装为 `$FNX:` 函数体或函数源码，保留 api/ctx 与 await 语义），授权与遗留角色授权同步迁移；`/api/buttons/catalog` 只读兼容保留（不含内联定义行）。
+- **G62-5**：基础 `tableForm` 采用原生 `tableForm`+`tableFormColumn`，补充 `props.copyable` 行复制开关（LingCraft 扩展，`rowConfig.copyable` 驱动运行时行复制）；嵌套表格表单族保留自定义并补主列/嵌套列配置面板（`LcSubFieldsConfig`，子字段白名单 10 种、嵌套仅一层），服务端从 `props.subFields`/`props.nestedSubFields` 派生并校验。
+- **G62-6**：展示/图表/Mermaid/布局/模板全部注册到原生设计器与运行时；新增布局模板拖拽规则 `lcCol3`/`lcCol4`/`lcTable43`（拖入即生成官方 `fcRow`+`col` / `fcTable` 4×3 单元格，模板不落库）；容器与展示节点沿用 #59 运行时适配。
+- **G62-7**：已知取舍项已在设计器隐藏或由服务端 400 兜底（`input.type`、`slider.range`、`switch.activeValue/inactiveValue`、`select.remote/allowCreate`、`elTreeSelect.multiple`、`upload.action`/钩子、`elButton.nativeType=submit`）；5.6 列表其余限制（`password` 不脱敏、表单内图表仅静态 JSON、`vxeTable` 默认样式、`fcEditor` 图片上传、`FcTdtMapPicker` 有 Key 路径未自动化、`iframe`/`audio`/`video` 资源校验）保留为已记录取舍。
+- **G62-8**：分组 E2E 由既有 `form*.spec.ts`（基础字段/布局/业务组件/表格表单族/图表与展示/脚本/选择器/增强）与本票新增用例（表单内联自定义按钮与共享事件配置弹窗、旧按钮目录引用兼容）覆盖。
+
 ### 5.6 已知取舍与首版限制（12 项）
 
 | # | 取舍/限制 | 原因 | 归属/备注 |
