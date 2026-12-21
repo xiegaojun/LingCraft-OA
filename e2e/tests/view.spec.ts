@@ -541,6 +541,7 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
       name: '视图审批流',
       formId: form.id,
       definition: {
+        version: 3,
         nodes: [
           { id: 'start', type: 'start', name: '开始' },
           { id: 'approve_1', type: 'approval', name: '审批', approver: { type: 'user', userIds: [approver.id] } },
@@ -548,7 +549,7 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
         ],
         edges: [
           { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意' } },
         ],
       },
     });

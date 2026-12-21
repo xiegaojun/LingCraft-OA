@@ -147,6 +147,7 @@ test.describe('管理列表通用增强（Seam B 冒烟）', () => {
       password: 'approver-pass-1',
     })) as { id: number };
     const definition = {
+      version: 3,
       nodes: [
         { id: 'start', type: 'start', name: '开始' },
         {
@@ -159,7 +160,7 @@ test.describe('管理列表通用增强（Seam B 冒烟）', () => {
       ],
       edges: [
         { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-        { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end' },
+        { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意' } },
       ],
     };
     await apiPost(request, token, '/api/flows', { name: 'E2E流程甲', formId: formA.id, definition });

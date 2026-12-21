@@ -18,8 +18,10 @@ import {
 
 /**
  * 流程详情抽屉（工作台与桌面待办浮窗共用）：展示流程基本信息、审批进度、任务处理状态、
- * 业务数据（只读）与审批历史；从待办打开时可填写意见后点击审批按钮组（按钮化分支，各沿对应出线流转）、
- * 退回按钮组（多条退回线各自退回对应目标，未配置退回线为默认「驳回」）或转交。
+ * 业务数据（只读）与审批历史；从待办打开时可填写意见后点击审批按钮组或转交。
+ * v3 实例：审批按钮组 = 当前节点全部出线快照（按钮名称/图标/目标节点），点击任一按钮沿对应出线流转
+ * （指向结束=通过；指向更早审批节点=回到该节点；指向开始节点=退回发起人）；按钮不受按钮权限控制。
+ * 旧版在途实例：继续展示退回按钮组（退回线）与转交。
  * 审批成功后关闭抽屉并通知父组件刷新待办数据。
  */
 const props = withDefaults(
@@ -68,7 +70,7 @@ const recordFields = computed(() => detail.value?.fields ?? []);
 const recordData = computed<Record<string, unknown>>(() => (detail.value?.record ?? {}) as Record<string, unknown>);
 /** 当前节点驳回可选目标（默认目标在前；兼容旧后端未返回按钮组时的默认「驳回」按钮） */
 const rejectTargets = computed(() => detail.value?.rejectTargets ?? []);
-/** 当前节点审批按钮组（仅显示 visible 的按钮；旧响应缺省时回退为默认「同意」按钮） */
+/** 当前节点审批按钮组（仅显示 visible 的按钮；v3 为出线快照；旧响应缺省时回退为默认「同意」按钮） */
 const actionButtons = computed<FlowActionButton[]>(() => {
   const list = detail.value?.actionButtons;
   if (!Array.isArray(list)) {
@@ -77,8 +79,10 @@ const actionButtons = computed<FlowActionButton[]>(() => {
         edgeId: '',
         targetNodeId: '',
         targetNodeName: '',
+        targetNodeType: 'end',
         buttonId: null,
-        code: 'action:approve',
+        code: null,
+        name: '同意',
         label: '同意',
         icon: 'CircleCheck',
         visible: true,
@@ -150,16 +154,30 @@ watch(
   { immediate: true },
 );
 
-/** 点击审批按钮：沿该按钮绑定的出线流转（默认单出线按钮不传 edgeId） */
+/** 审批按钮是否显示目标节点后缀：多个按钮或退回发起人（指向开始节点）时提示流转去向 */
+function showTargetSuffix(button: FlowActionButton): boolean {
+  return Boolean(button.targetNodeName) && (actionButtons.value.length > 1 || button.targetNodeType === 'start');
+}
+
+/** 点击审批按钮：沿该按钮对应的出线流转（edgeId 为空时后端按单出线/旧版默认处理） */
 async function handleApprove(button: FlowActionButton): Promise<void> {
   if (activeTaskId.value === null || approving.value) return;
   approving.value = true;
   detailError.value = '';
   try {
     await approveTask(activeTaskId.value, comment.value, button.edgeId || null);
-    ElMessage.success('审批已同意');
     activeTaskId.value = null;
-    emit('processed', 'approve');
+    // 按目标节点语义提示与刷新：指向开始节点=退回发起人；指向结束节点=通过完成；其余=提交/回到审批节点
+    if (button.targetNodeType === 'start') {
+      ElMessage.success('已退回发起人');
+      emit('processed', 'reject');
+    } else if (button.targetNodeType === 'end') {
+      ElMessage.success('审批已通过');
+      emit('processed', 'approve');
+    } else {
+      ElMessage.success('审批已提交');
+      emit('processed', 'approve');
+    }
     visible.value = false;
   } catch (error) {
     detailError.value =
@@ -403,18 +421,22 @@ function onClosed(): void {
             <el-button
               v-for="(button, index) in actionButtons"
               :key="`action-${button.edgeId}-${index}`"
-              type="primary"
+              :type="button.targetNodeType === 'start' ? 'danger' : 'primary'"
+              :plain="button.targetNodeType === 'start'"
               size="small"
               :loading="approving"
               :title="button.targetNodeName ? `流转至：${button.targetNodeName}` : undefined"
               :data-testid="actionButtons.length === 1 ? 'flow-approve-submit' : 'flow-action-btn'"
               :data-edge-id="button.edgeId"
+              :data-target-node-id="button.targetNodeId"
+              :data-target-node-type="button.targetNodeType"
               @click="handleApprove(button)"
             >
               <el-icon v-if="button.icon" class="btn-icon">
                 <component :is="elementIconComponent(button.icon)" />
               </el-icon>
-              <span>{{ button.label }}</span>
+              <span>{{ button.label || button.name }}</span>
+              <span v-if="showTargetSuffix(button)" class="btn-target">→ {{ button.targetNodeName }}</span>
             </el-button>
           </div>
           <div v-if="rejectButtons.length > 0" class="approve-actions" data-testid="flow-reject-buttons">
