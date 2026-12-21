@@ -463,11 +463,7 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(panel2.getByTestId('explorer-search-banner')).toContainText('批量');
     await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(10);
     await expect(panel2.getByTestId('explorer-total')).toContainText('共 11 个文件');
-    await panel2
-      .getByTestId('explorer-pagination')
-      .locator('.el-pager li')
-      .filter({ hasText: /^2$/ })
-      .click();
+    await panel2.getByTestId('explorer-pagination').locator('.el-pager li').filter({ hasText: /^2$/ }).click();
     await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(1);
     await expect(panel2.getByTestId('explorer-file-path')).toContainText('报销夹');
     await panel2.getByTestId('explorer-search-exit-btn').click();

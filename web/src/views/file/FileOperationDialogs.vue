@@ -10,8 +10,15 @@ const browser = inject(FILE_BROWSER_KEY);
 if (!browser) {
   throw new Error('FileOperationDialogs 必须在文件管理面板内使用');
 }
-const { dialogs, userFolderOptions, folderMoveOptions, submitFolderDialog, submitMoveFolder, submitRenameFile, submitMoveFile } =
-  browser;
+const {
+  dialogs,
+  userFolderOptions,
+  folderMoveOptions,
+  submitFolderDialog,
+  submitMoveFolder,
+  submitRenameFile,
+  submitMoveFile,
+} = browser;
 </script>
 
 <template>

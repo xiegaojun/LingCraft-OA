@@ -70,8 +70,17 @@ const browser = useFileBrowser(props.menu, {
 });
 provide(FILE_BROWSER_KEY, browser);
 
-const { folderTree, treeLoading, actionError, uploading, canUploadPerm, canCreateFolder, canRename, canMove, canDelete } =
-  browser;
+const {
+  folderTree,
+  treeLoading,
+  actionError,
+  uploading,
+  canUploadPerm,
+  canCreateFolder,
+  canRename,
+  canMove,
+  canDelete,
+} = browser;
 const { openCreateFolder, openRenameFolder, openMoveFolder, deleteFolder } = browser;
 const { handleCopy, handleDownload, openRenameFile, openMoveFile, deleteFile } = browser;
 

@@ -93,12 +93,7 @@ function handleMutated(sourceId: FileTabId): void {
         :menu="menu"
         @mutated="handleMutated(tab.id)"
       />
-      <FileExplorerPanel
-        v-else
-        :ref="(el) => setPanelRef(tab.id, el)"
-        :menu="menu"
-        @mutated="handleMutated(tab.id)"
-      />
+      <FileExplorerPanel v-else :ref="(el) => setPanelRef(tab.id, el)" :menu="menu" @mutated="handleMutated(tab.id)" />
     </div>
   </div>
 </template>
