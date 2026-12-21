@@ -1669,14 +1669,14 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
   min-height: 32px;
   padding: 4px 10px;
   border: 1px solid var(--lc-border);
-  border-radius: var(--lc-radius-md, 6px);
+  border-radius: var(--lc-radius-sm);
   background: var(--lc-surface);
   cursor: pointer;
   box-sizing: border-box;
 }
 
 .runtime-picker-trigger:hover {
-  border-color: var(--lc-accent);
+  border-color: var(--lc-signal);
 }
 
 .runtime-picker-text {
@@ -1746,7 +1746,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
   width: 100%;
   padding: 4px 6px;
   border: 1px solid var(--lc-border);
-  border-radius: var(--lc-radius-md, 6px);
+  border-radius: var(--lc-radius-sm);
   background: var(--lc-surface);
   box-sizing: border-box;
 }
@@ -1769,7 +1769,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 }
 
 .runtime-upload-link {
-  color: var(--lc-accent);
+  color: var(--lc-brand);
   text-decoration: none;
 }
 
@@ -1777,7 +1777,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
   min-height: 80px;
   padding: 6px 10px;
   border: 1px solid var(--lc-border);
-  border-radius: var(--lc-radius-md, 6px);
+  border-radius: var(--lc-radius-sm);
   background: var(--lc-surface);
   color: var(--lc-text);
   outline: none;
@@ -1786,7 +1786,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 }
 
 .runtime-richtext:focus {
-  border-color: var(--lc-accent);
+  border-color: var(--lc-signal);
 }
 
 .runtime-richtext.is-disabled {
@@ -1805,7 +1805,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
   max-width: 100%;
   height: 120px;
   border: 1px dashed var(--lc-border);
-  border-radius: var(--lc-radius-md, 6px);
+  border-radius: var(--lc-radius-sm);
   background: var(--lc-surface);
   cursor: crosshair;
   box-sizing: border-box;
@@ -1830,7 +1830,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
 .runtime-signature-preview {
   max-width: 200px;
   border: 1px solid var(--lc-border);
-  border-radius: var(--lc-radius-md, 6px);
+  border-radius: var(--lc-radius-sm);
   background: var(--lc-surface);
 }
 

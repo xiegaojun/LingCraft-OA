@@ -142,7 +142,7 @@ onBeforeUnmount(() => {
   border-radius: var(--lc-radius);
   color: var(--lc-text-muted);
   font-size: 12px;
-  background: var(--lc-surface-2, transparent);
+  background: var(--lc-surface-sunken);
   cursor: not-allowed;
   user-select: none;
 }
