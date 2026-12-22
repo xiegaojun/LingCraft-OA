@@ -9,7 +9,7 @@
 ```text
 /opt/lingcraft/                                  # 默认 RELEASE_BASE_DIR
 ├── ops/                                         # 默认 DEPLOY_OPS_DIR，安装 deploy/ 目录内容：
-│   ├── server/{release-apply.sh,ssl-apply.sh,ssl-cert-meta.mjs}
+│   ├── server/{release-apply.sh,ssl-apply.sh,ssl-cert-meta.mjs,db-restore.sh}
 │   ├── nginx/*.template
 │   └── systemd/*.template
 └── <env>/
@@ -208,7 +208,7 @@ sudo -n /opt/lingcraft/ops/server/release-apply.sh \
 4. **原子切链与静态更新**（`switch`，50）：原子切 `current` 到新 release；把 `releases/<id>/web/assets/`（若存在）递归增量 `cp -R` 合并进 `web-static/assets/`（绝不删除旧文件）；把 `web/index.html` 与 `web/version.json` 复制到 `web-static/` 同目录 `.tmp-<taskId>` 文件再 `mv -f` 原子替换。
 5. **重启服务**（`restart`，70）：真实模式 `systemctl restart lingcraft-<env>.service`；测试模式记录跳过日志。
 6. **健康检查**（`health`，85）：测试模式检查 `current` realpath 等于目标 release、`web-static/index.html` 与 `web-static/version.json` 内容匹配目标（若设 `RELEASE_TEST_FORCE_HEALTH_FAIL=true` 则强制失败供测试回滚分支）；真实模式循环（每秒一次直到超时）请求 `http://127.0.0.1:<port>/api/auth/me`，拿到非 `000` 的 HTTP 状态码（200/401 等均表示服务已监听响应）即通过。
-7. **完成**（`done`，100）：任务 JSON 置 `status: success, finishedAt` 并写 `logs`，追加一行 `status: success` 事件到 `events.jsonl`。
+7. **完成**（`done`，100）：先追加一行 `status: success` 事件到 `events.jsonl` 提交台账，再把任务 JSON 置 `status: success, finishedAt`（终态任务文件是提交标记：前端一旦轮询到 `success`，台账事件与切换结果必定已落盘；失败分支同样先写 failed 事件再写 failed 任务文件）。
 
 ### 失败自动回退
 
@@ -351,3 +351,92 @@ manual openssl 校验步骤（全部通过才动线上文件）：
   `{ testReachable: boolean, prodReachable: boolean, versions: Array<{ id, meta: object|null, inTest: boolean, inProd: boolean, currentInTest: boolean, currentInProd: boolean, packageDeletedOnTest: boolean, packageDeletedOnProd: boolean }> }`。
   其中 `inTest`/`inProd` 表示该环境磁盘上存在可用包（未物理删除）；`packageDeletedOnTest`/`OnProd` 仅在该环境台账已知但包已删除占位时为 true。
 - `GET /api/release/tasks/:taskId?env=test|prod`：`taskId` 须匹配 `^[A-Za-z0-9._-]{1,80}$` 且不含 `..`（否则 400 防路径穿越）；环境范围规则同 `overview`。合并返回 `{ taskId, envKey?, action?, status?, step?, progress?, logs?, error?, finishedAt?, ...taskJsonFields, job: JobSummary|null }`；DB 与目标 task 文件均不存在返回 404。
+
+## 9. 切片 3 写接口契约（切片 4 前端逐字段对接）
+
+### 9.1 通用约定
+
+- 路径前缀 `/api/release`，所有接口先校验 `release-manage` 菜单权限（`assertReleaseMenuPermission`），再按下表校验固定按钮权限（`assertReleaseButtonPermission`）与环境角色/范围硬校验（admin 不豁免环境角色限制）。
+- 统一响应信封 `{ code, message, data }`，成功 `code=0`（HTTP 200）。同步参数错误返回 HTTP 400 / `code=400`；权限或环境角色拒绝 403；环境已有进行中任务 409；任务或备份不存在 404；内部未预期错误 500（不外泄堆栈）。
+- **`releaseId` 统一正则**：`^[A-Za-z0-9][A-Za-z0-9._-]{7,79}$`（长度 8–80，首字符字母数字）且不得包含 `..`、`/`、`\`。与 `release-apply.sh` 参数白名单一致。
+- **本机角色范围**：`runtimeEnv === 'test'` 只能操作 `envKey === 'test'`，`runtimeEnv === 'production'` 只能操作 `envKey === 'prod'`，跨环境一律 **403**（包括只读任务接口的跨环境 env）。`development` 可操作 test/prod（发布/转推/恢复/预检还额外限定仅 `development`）。
+- **本机目标 vs 远端 SSH 目标**：沿用第 8.2 节 `isLocalTarget`——本机角色且 `envKey` 为本机环境，或 `sys_deploy_env.serverId` 为 NULL 时为**本地文件系统目标**；`development` 角色且 `serverId != null` 为 **SSH 远端目标**。
+- **异步任务接口约定**：`/switch`、`/publish`、`/promote`、`/db/restore` 完成同步参数校验、目标包存在性检查与互斥锁登记后立即返回 `data: { taskId: string }`，不在 HTTP 请求内等待构建或切换完成。前端轮询 `GET /api/release/tasks/:taskId?env=<目标envKey>`（建议显式传 `env`；省略 `env` 时后端会按本地 `sys_deploy_job` 反查目标环境，本机角色仍受本机范围 403 限制）。建议每 1.5–2s 轮询，`status === 'success' | 'failed'` 停止；目标机重启断连期间静默重试。
+- `GET /tasks/:taskId` 返回合并对象：`{ taskId, envKey, action, status, step, progress, logs: string[], error: string|null, fromReleaseId?, targetReleaseId?, startedAt?, updatedAt?, finishedAt?, backupFile?, packageSha256?, job: JobSummary|null }`。磁盘/远端 `tasks/<taskId>.json` 字段优先于本地 DB 行，并在读取时顺带回写 `sys_deploy_job`；任务 JSON 到达终态时后端同时释放内存互斥锁。`action` 取值 `'publish' | 'promote' | 'switch' | 'db-restore'`；`status` 为 `'pending' | 'running' | 'success' | 'failed'`；`progress` 为 0–100 整数；`logs` 为字符串数组（构建阶段后端写中文进度行，切换脚本写带时间戳步骤行）。
+
+### 9.2 接口总表与请求/响应 `data`
+
+| 方法与路径 | 菜单之外所需固定按钮 | 环境角色 / 范围 | 请求参数 | 成功 `data` |
+| --- | --- | --- | --- | --- |
+| `POST /api/release/switch` | `switchVersion` | development 可 test/prod；test/production 仅本机 envKey | JSON `{ envKey, releaseId, confirmNoDbRollback: true }` | `{ taskId }` |
+| `POST /api/release/publish` | `publish` | **仅 `development`**（admin 不豁免） | JSON `{ envKey, remark?: string }`（remark trim 后 ≤120，默认 `''`） | `{ taskId }` |
+| `POST /api/release/promote` | `publish` | **仅 `development`**（admin 不豁免） | JSON `{ sourceEnv: 'test'|'prod', targetEnv: 'test'|'prod', releaseId, confirmNoDbRollback: true }` | `{ taskId }` |
+| `POST /api/release/versions/delete` | `deleteVersion` | development 可 test/prod；test/production 仅本机 envKey | JSON `{ envKey, releaseIds: string[] }`（1–100 个，不可重复） | `{ deletedCount: number, envKey }` |
+| `POST /api/release/ssl/apply` | `manageSsl` | development 可 test/prod；test/production 仅本机 envKey（本机角色**允许**调本接口） | JSON `{ envKey, mode: 'certbot'|'manual', domain, certPem?, keyPem? }` | `{ ok: true, certMeta, domain, sslMode, dnsCheck }` |
+| `GET /api/release/ssl/dns-check` | 无（仅需菜单权限） | development 可查 test/prod；test/production 仅本机 envKey | query `?env=test|prod`（必填） | `{ domain, expectedHost: string|null, expectedIps: string[], resolvedIps: string[], matched: boolean, error?: string }` |
+| `POST /api/release/precheck` | `configServer` | **仅 `development`** | JSON `{ envKey }` | `{ ok: boolean, envKey, items: Array<{ key: string, label: string, ok: boolean, detail: string, level: 'ok'|'warn'|'fail' }> }` |
+| `GET /api/release/backups/download` | `manageSsl`（固定选定，不与 `configServer` 共用） | development 可 test/prod；test/production 仅本机 envKey | query `?env=test|prod&file=<备份文件名>` | 二进制文件流（非 JSON 信封）：`Content-Type: application/gzip`（`.sql` 为 `application/octet-stream`），`Content-Disposition: attachment; filename="<name>"` |
+| `POST /api/release/backups/delete` | `manageSsl`（同上固定按钮） | development 可 test/prod；test/production 仅本机 envKey | JSON `{ envKey, files: string[] }`（1–100 个，不可重复） | `{ deletedCount: number }` |
+| `POST /api/release/db/restore` | `configServer` | **仅 `development`** | JSON `{ envKey, backupFile, confirmDomain }` | `{ taskId }` |
+
+### 9.3 各接口同步校验与错误语义
+
+1. **`switch`**：
+   - `confirmNoDbRollback !== true`（含未传、false）400「请确认数据库不随版本自动回滚」。
+   - 目标 `releases/<releaseId>` 必须真实存在且不是符号链接（远端经 SSH 检查）；不存在 400「目标版本包不存在或已被删除」。已在 `current` 的版本允许重复切换（幂等重部署）。
+   - 互斥冲突 409「该环境已有正在执行的发布/切换任务」。异步执行由 `release-apply.sh` 完成备份→切链→健康检查→失败自动回退，事件 `action: 'switch'`。`confirmNoDbRollback` 只确认程序版本回退不回滚数据库，不会执行任何数据库回滚。
+2. **`publish`**：
+   - 远端目标要求已绑定存在的 `serverId`、已配置 `domain` 与合法 `backendPort`，且远端 `${DEPLOY_OPS_DIR}/server/release-apply.sh` 已存在（缺失 400，提示先做服务器初始化）。本地 `serverId=null` 目标直接部署到本机 `RELEASE_BASE_DIR`。
+   - 同一时刻只允许一个本地 `pnpm build`：已有本地构建任务时立即 409「已有正在进行的本地构建任务」。同一目标环境已有进行中任务时 409。
+   - 任务步骤：本地用 `buildRelease({ projectRoot, workDir: '<repo>/node_modules/.cache/lc-deploy-jobs/<taskId>', remark, createdBy: 当前用户名 })` 构建自包含包；本地目标把 `releaseDir` 复制到 `releases/.tmp-<taskId>` 后原子 rename 为 `releases/<releaseId>`（同名不可变目录已存在则任务 failed，不覆盖）；随后调用 `release-apply.sh --action publish --package-sha256 <tar sha256>` 完成备份/切链/重启/健康检查/回退。
+   - 远端目标：tar.gz 经 SSH stdin 流上传到 `<releaseBase>/<env>/.incoming-<taskId>.tar.gz`，远端固定 Node 脚本校验归档路径安全与 SHA-256 后解到 `.tmp-<taskId>` 再 rename，删除远端中转包后执行远端切换。
+   - 无论成功或失败，`finally` 均执行 `buildRelease.cleanup()` 并删除任务 `workDir`，**开发机不残留 `.tar.gz` 归档库**。`remark` 超长、envKey 非法同步 400，不建后台任务。
+3. **`promote`**：
+   - `sourceEnv === targetEnv` 400；`confirmNoDbRollback !== true` 400；源环境无此未删包 400；目标环境互斥冲突 409。
+   - 不重新编译，不改写源 `release-meta.json`。目标已存在同名包时跳过传输直接以 `action: 'promote'` 走目标切换流程。两端均本地时 `fs.cpSync(..., { dereference: true })` 复制目录到 `.tmp-<taskId>` 后 rename。两端远端且为同一物理服务器（同 `serverId` 或同 host:sshPort）时远端直接 `fs.cpSync`；不同远端服务器时源机 `tar -czf - -C <srcReleaseDir> .` 拉流到开发机任务专用临时目录再流式上传目标机，远端脚本校验 tar SHA-256 一致后解压，并在 `finally` 立即删除开发机临时 tar 与远端 `.incoming` 包（开发机只存在瞬时中转文件，绝不建归档库）。台账/事件 `action: 'promote'`。
+4. **`versions/delete`**（整批原子预检，任一不合格绝不删任何一项）：
+   - 非数组/空数组/>100/重复/非法 id 400「版本标识重复/非法」或「releaseIds 须为…」。
+   - 任一 `releases/<id>` 目录不存在 400「部分版本目录不存在」；目标是符号链接、非目录、`lstat` 为软链或 `realpath` 父目录不等于 `releases/` 的 `realpath` 400。
+   - 任一 id 等于当前运行版本（`current` realpath basename）400，错误文案含当前版本 id（如「当前运行版本 xxx 不可删除」）。
+   - 所选版本是当前进行中任务的目标版本时 409「所选版本正在发布/切换中」。
+   - 全部通过后才逐个 `fs.rmSync(..., { recursive: true, force: false })`；只操作 `releases/<id>`，绝不触碰 `backups/`、`uploads`、SSL 证书或数据库。成功向 `events.jsonl` 追加 `{ action: 'delete', actionLabel: '物理删除', releaseId: null, releaseIds, operator, status: 'success', durationMs, freedBytes }`；`overview` 会把已删项合并进 `versions` 为 `{ packageDeleted: true, status: 'deleted', isCurrent: false }`，并保留全部历史台账。若删除中途真实磁盘错误，写 `status: 'failed'` 台账（`releaseIds` 记录已删子集）并返回 500。
+   - 远端删除：固定 Node `-e` 脚本（源码为后端常量），JSON payload 通过 SSH **stdin** 传入，在远端执行同一套 realpath/非软链/current/进行中任务保护后删除并追加事件；脚本校验失败返回 JSON `{ ok:false, status, message }`，后端按对应 status 抛错（4xx）。
+5. **`ssl/apply` 与 `ssl/dns-check`**：
+   - `domain` 严格匹配纯域名正则 `^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$`（≤253 字符，无端口/协议/下划线/空白/分号），非法 400。
+   - `mode === 'manual'`：`certPem`、`keyPem` 必填字符串且各 ≤128KB（131072 字符），含 PEM 标记。前后端本机/测试/真实模式统一先用 Node `crypto` 校验：取第一张 `CERTIFICATE` 块 `new crypto.X509Certificate(leaf)`（失败 400「证书格式无效」）；`x509.publicKey` 与 `crypto.createPublicKey(keyPem)` 的 SPKI DER `Buffer.compare === 0`（私钥无法解析或不一致 400「证书与私钥不匹配」）；`x509.checkHost(domain)` 为真（否则 400「证书不包含当前绑定域名 SAN/CN」）；`validToDate` 未过期（过期 400）。写入 `fullchain.pem` 时保留完整 `certPem` 证书链。
+   - `certMeta` 字段（与 `ssl-cert-meta.mjs` 一致并加 `mode`）：`{ subject, issuer, validFrom, validTo, expireAt (ISO), daysLeft (向上取整天数), fingerprint256, fingerprint (fingerprint256), serialNumber, updatedAt (ISO), mode }`。**绝不保存或返回 `keyPem`/`certPem`/`secretEnc`**。成功后更新 `sys_deploy_env.domain`、`sslMode` 和 `certMeta`，并向 `events.jsonl` 追加 `action: 'ssl'`、`status: 'success'`（含 `domain`、`sslMode`）事件。
+   - `releaseTestMode=true` 且本机目标：证书与私钥写入 `<releaseStateRoot>/<envKey>/ssl/fullchain.pem`（0644）与 `privkey.pem`（0600），不执行 nginx/certbot/reload，返回 `dnsCheck` 在配置了目标 `server.host` 时为 DNS 比对对象、否则为 `null`。
+   - 真实本机：经受限 sudo 调固定 `${DEPLOY_OPS_DIR}/server/ssl-apply.sh`（后端创建 0600 临时 PEM 文件，`finally` 删除目录），helper 内部做 openssl 校验、备份、`/etc/nginx/ssl/<env>/` 原子替换、模板渲染、`nginx -t`、reload、HTTPS 探测与失败自动还原。真实远端：PEM 通过 SSH stdin（`umask 077`）写到远端 `<releaseBase>/<env>/.ssl-input-*` 临时目录，`sudo -n` 调远端固定 `ssl-apply.sh`，`finally` 强制删除远端临时目录。helper 失败时不更新 `sys_deploy_env`，返回 400/错误信息并记录 failed SSL 事件。
+   - `mode === 'certbot'`：真实模式调 `ssl-apply.sh` certbot 分支（申请/续期并配置 Nginx）；`releaseTestMode=true` 返回 400「测试模式不支持真实 Certbot 证书申请，请使用 manual 模式测试」（#72 生产初始用 Certbot CLI 配好后可通过真实模式接口或 `PUT /envs/:envKey` 记录元数据）。
+   - SSL 应用占用环境互斥锁（与进行中的发布/切换互斥），冲突 409。
+   - `ssl/dns-check`：`dns.promises.resolve4(domain)` 设 5s 超时，ENOTFOUND/超时返回 `resolvedIps: []` 与 `error` 字段而不抛 500。`expectedHost` 为 `sys_deploy_env.serverId` 对应 `sys_deploy_server.host`（未绑定服务器时为 `null`）；`expectedHost` 为 IPv4 时直接比对，为域名时解析其 A 记录（`expectedIps`）后比对；`matched = expectedIps.length > 0 && expectedIps.some(ip => resolvedIps.includes(ip))`。
+6. **`precheck`**：本机测试模式采集真实临时目录可写性、Node 版本、`statfs` 磁盘剩余、内存、端口配置、持久目录位于版本目录外等；远端通过 SSH 执行固定只读 Node 采集脚本检查 Node/MySQL 客户端/Nginx/systemd 服务/ops 脚本与 sudoers/磁盘 ≥3GB/内存/上传目录与持久目录隔离。`items[].level === 'fail'` 时 `ok: false`（warn 不影响 `ok`）。仅菜单无 `configServer` 403。
+7. **备份下载/删除**：
+   - `file` / `files[]` 文件名正则 `^[A-Za-z0-9][A-Za-z0-9._-]*\.sql(\.gz)?$` 且不含 `..`、路径分隔符（长度 ≤200）。路径穿越 400；下载不存在 404。
+   - 删除备份先整批校验全部文件名合法、存在、非软链且 realpath 在 `backups/` 内，然后才 `unlink`，绝不触碰 `releases/`。
+8. **`db/restore`**：
+   - 仅 `development` + `configServer`（test/production 角色 admin 也 403）。
+   - `backupFile` 过白名单且必须存在于该环境 `backups/`；`sys_deploy_env.domain` 为空 400「环境域名尚未配置」；`confirmDomain` 非空字符串且严格等于当前 `domain`（否则 400「确认域名不匹配」）。
+   - 走环境互斥锁异步执行，任务 `action: 'db-restore'`。调用新增 helper `deploy/server/db-restore.sh`（安装路径 `${DEPLOY_OPS_DIR}/server/db-restore.sh`）：
+     - `RELEASE_TEST_MODE=true`：生成恢复前模拟安全快照 `backups/db-<env>-<ts>-pre-<taskId>.sql.gz`（合法 gzip SQL），追加 `events.jsonl` 的 `action: 'db-restore'`、`status: 'success'` 事件与任务 success JSON，**不连接、不 DROP、不清空任何数据库**。
+     - 真实模式：读取 `/etc/lingcraft/<env>.env`（Node 逐行解析，不 source），先 `mysqldump | gzip` 做真实安全快照（失败立即中止），再在维护窗口用 `mysql` 参数数组 + `MYSQL_PWD` 导入指定 `.sql`/`.sql.gz` 备份，最后轮询 `http://127.0.0.1:<port>/api/auth/me` 健康检查（30s 不通过判 failed）；远端经 `sudo -n systemd-run --unit=lingcraft-restore-<env>-<taskId> --collect <helper> ...` 脱离 SSH 执行。本切片不在后端自动开启/关闭 `maintenanceMode` 字段，前端可在恢复前后提示维护窗口状态。
+
+### 9.4 执行器、互斥与 #72 初始化契约（写死模型）
+
+- **ops 固定安装模型**：#72 服务器初始化脚本必须把仓库 `deploy/server/{release-apply.sh,ssl-apply.sh,ssl-cert-meta.mjs,db-restore.sh}` 安装到 `${DEPLOY_OPS_DIR:-/opt/lingcraft/ops}/server/`，把 `deploy/nginx/*.template` 安装到 `${DEPLOY_OPS_DIR}/nginx/`（`ssl-apply.sh` 默认从 `../nginx/lingcraft-env-ssl.conf.template` 读取模板），脚本 `root:root` 拥有、模式 `0755`。后端不在运行时改写 root 拥有的 ops 脚本；远端发布前检查 `release-apply.sh` 存在，服务器升级脚本时由 #72 统一同步新版 helper。
+- **远端 SSH 执行模型**（`development` 角色且目标 `serverId != null`）：
+  - 发布/切换/转推的版本切换部分：SSH 执行固定脚本 `exec sudo -n "$@"`，argv 为 `['systemd-run', '--unit=lingcraft-switch-<env>-<taskId>', '--collect', '<opsDir>/server/release-apply.sh', '--env', ..., '--release-id', ..., '--task-id', ..., '--action', ..., '--operator', ...]`。所有参数经 `shq` 转义作为 `bash -s --` 位置参数，绝不拼 shell 字符串；systemd 临时单元脱离 SSH 会话独立运行。开发端后台每 2s 读取远端 `tasks/<taskId>.json` 回写本地 `sys_deploy_job`，直至 `success`/`failed`。
+  - SSL：远端 PEM 经 SSH stdin 写临时目录后 `sudo -n <opsDir>/server/ssl-apply.sh ...`（同步等待 helper 完成并返回元数据 JSON，接口本身完成即返回最终结果，非 taskId 轮询）。
+- **本机执行模型**：
+  - `releaseTestMode=true`：后端异步 `spawn('bash', [本地脚本路径, ...], { shell: false, env })` 传 `RELEASE_BASE_DIR`、`RELEASE_STATE_ROOT`、`RELEASE_TEST_MODE=true`、`RELEASE_HEALTH_TIMEOUT_SECONDS`；子进程异常退出且脚本未写 failed JSON 时由后端兜底写 failed 任务 JSON 与 failed 事件并同步 `sys_deploy_job`。
+  - `releaseTestMode=false`（真实 test/production 本机）：后端写初始 task JSON 后 `spawn('sudo', ['-n', 'systemd-run', '--unit=lingcraft-switch-<env>-<taskId>', '--collect', opsScript, ...args], { shell: false })`，轮询本机 task JSON 终态。业务后端被 `systemctl restart` 重启也不影响独立 systemd 单元完成切链与落盘。
+- **三层互斥**：后端内存 `Map<envKey, taskId>` + 本地 `tasks/*.json` 中 `status ∈ {pending,running}` 且 `updatedAt`（或 mtime）距今不超过 30 分钟的文件扫描（陈旧任务不阻塞）+ 脚本自身 `flock switch.lock`。`publish/promote/switch/db-restore/ssl` 共享环境锁；本地 `publish` 另加全局构建锁防并行 `pnpm build` / pnpm store 冲突。互斥检查与内存锁登记之间无 `await`，防 TOCTOU。任务到终态后释放锁。
+- **#72 `/etc/sudoers.d/lingcraft-release` 白名单**（运行账号 `lingcraft-deploy`，`visudo -c` 校验，权限 0440；`systemd-run` 路径以目标机 `command -v systemd-run` 为准，Ubuntu 为 `/usr/bin/systemd-run`）：
+
+  ```sudoers
+  Cmnd_Alias LC_HELPERS = /opt/lingcraft/ops/server/release-apply.sh, /opt/lingcraft/ops/server/ssl-apply.sh, /opt/lingcraft/ops/server/db-restore.sh
+  lingcraft-deploy ALL=(root) NOPASSWD: LC_HELPERS
+  lingcraft-deploy ALL=(root) NOPASSWD: /usr/bin/systemd-run --unit=lingcraft-switch-* --collect /opt/lingcraft/ops/server/release-apply.sh *, /usr/bin/systemd-run --unit=lingcraft-restore-* --collect /opt/lingcraft/ops/server/db-restore.sh *
+  ```
+
+  helper 脚本内部对 `--env`/`--release-id`/`--task-id`/`--domain`/文件名均做严格正则校验，因此 sudoers `*` 参数通配不会引入命令注入（所有进程调用均为 `shell: false` 参数数组或 `shq` 转义 argv）。目标机 `releases/` 与 `<releaseBase>/<env>` 根目录需归 `lingcraft-deploy` 可写（后端上传临时 tar、解压 `.tmp-*` 与写入 SSL 临时目录不依赖 root）；`backups/` 由 helper 写入/创建后需保证 deploy 账号可读取下载。
