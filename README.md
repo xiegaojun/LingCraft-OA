@@ -91,6 +91,7 @@ v3（Issue #44，#45–#66 共 22 票）已全部落地（合并记录、已知�
 | `pnpm perf:bench -- --run --database LingCraft-OA-bench --port 7125 --out <json>` | 在独立端口/子进程与临时上传目录启动指向 bench 库的后端，分别用 admin 与绑定角色的普通用户测量 P50/P95、响应字节、并发 10 与 `performance_schema` 扫描行数差值，结束后按子进程 PID 关闭进程树并清理临时目录（报告不进 Git） |
 | `pnpm reset:test-db` | 清空测试库 `LingCraft-OA-test` 的全部表（拒绝操作非 `*-test` 库） |
 | `pnpm --filter @lingcraft/server run clean` | 删除 `server/dist` 及旧版 `tsc` 就地生成的编译产物（`pretest` 另行清理 `server/.egg` 缓存） |
+| `pnpm --filter @lingcraft/server run release:build -- --out-dir <dir>` | 构建自包含发布包（前端 `dist` 内嵌 releaseId + `version.json`、后端编译 JS 与模块 `package.json`、hoisted 纯生产 `node_modules`、deploy 脚本），输出 `<releaseId>.tar.gz` 与 SHA-256 并清理中间目录；详见 `docs/specs/v4/04-runtime-layout.md` |
 
 > E2E 默认使用系统 Chrome（`PLAYWRIGHT_CHANNEL` 可覆盖，如 `msedge`）；如需使用 Playwright 自带 Chromium（先 `pnpm exec playwright install chromium`），将 `PLAYWRIGHT_CHANNEL` 设为空串。`pnpm build` 与 server 测试可先后/同时执行（构建产物在 `server/dist`，不再就地生成 `.js`）。
 
@@ -99,6 +100,7 @@ v3（Issue #44，#45–#66 共 22 票）已全部落地（合并记录、已知�
 - 后端：`PORT`（7001）、`MYSQL_HOST`、`MYSQL_PORT`、`MYSQL_USER`、`MYSQL_PASSWORD`、`MYSQL_DATABASE`（`LingCraft-OA`）、`MYSQL_DATABASE_TEST`（`LingCraft-OA-test`）、`JWT_SECRET`、`FILE_STORAGE_DIR`（文件本地存储目录，默认 `server/uploads`；已在 `.gitignore`，Seam A 用系统临时目录、Seam B 用 `lingcraft-oa-e2e-uploads` 临时目录隔离）
 - 前端：`WEB_PORT`（5173）、`WEB_PREVIEW_PORT`（4173）、`API_PROXY_TARGET`（`http://127.0.0.1:7001`，Vite dev/preview 将 `/api` 与 `/files` 代理到此）、`VITE_TIANDITU_KEY`（可选，`FcTdtMapPicker` 天地图选点 Key；未配置时该组件显示禁用占位，也可用浏览器本地 `localStorage.lingcraft_tdt_key`）
 - Seam B：`E2E_SERVER_PORT`（7101）、`E2E_WEB_PORT`（4273）、`PLAYWRIGHT_CHANNEL`（默认 `chrome`，即系统 Chrome；可设 `msedge` 或空串改用 Playwright 自带 Chromium）
+- 生产运行与发布（详见 `docs/specs/v4/04-runtime-layout.md`）：后端生产启动 `node scripts/start-prod.mjs`（包内 `server/package.json` 的 `start`，单进程前台运行、按需本地生成 `.egg` 生产 manifest）；`LC_RUNTIME_ENV`（`development|test|production` 运行环境角色，不等于 Egg `EGG_SERVER_ENV=prod`）、`RELEASE_BASE_DIR`（默认 `/opt/lingcraft`）、`RELEASE_STATE_ROOT`（默认 `/var/lib/lingcraft`）、`RELEASE_TEST_MODE`（测试专用 true，跳过真实 systemctl/mysqldump）、`DEPLOY_SECRET_KEY`、`DEPLOY_OPS_DIR`（默认 `/opt/lingcraft/ops`）。前端每 30s 及页面可见/聚焦时检查 `/version.json`，发现新版本时在任务栏上方提示「新版本发布，请刷新」，点击刷新带 `_v` 整页重载（token 保留）
 
 ## 视图增强（#35）
 

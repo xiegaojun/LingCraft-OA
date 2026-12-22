@@ -32,6 +32,9 @@ importers:
       prettier:
         specifier: ^3.10.3
         version: 3.10.3
+      tar:
+        specifier: ^8.1.12
+        version: 8.1.12
       typescript-eslint:
         specifier: ^8.76.0
         version: 8.76.0(eslint@10.17.0(supports-color@10.2.2))(supports-color@10.2.2)(typescript@5.9.3)
@@ -98,7 +101,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^5.1.2
-        version: 5.1.2(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@8.1.1))(sass@1.54.0)(terser@5.51.4)(tsx@4.23.15))
+        version: 5.1.2(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2(vitest@5.1.2))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@8.1.1))(sass@1.54.0)(terser@5.51.4)(tsx@4.23.15))
 
   web:
     dependencies:
@@ -5051,6 +5054,10 @@ packages:
     resolution: {integrity: sha512-ujeqbceABgwMZxEJnk2HDY2DlnUZ+9oEcb1KzTVfYHio0UE6dG71n60d8D2I4qNvleWrrXpmjpt7vZeF1LnMZQ==}
     engines: {node: '>=6'}
 
+  tar@8.1.12:
+    resolution: {integrity: sha512-4XjYPYgLAbjmPxcXv/3CNUO3aNJ17yVhYGbGLlI7ZUnT9BU8Jy24Vs1+6IhLzx3DGPdTom1SNkuvvXblX4CH2w==}
+    engines: {node: '>=22'}
+
   tcp-base@3.2.0:
     resolution: {integrity: sha512-fFAqH8QTbheuEbXLdbxTSe31Gkw6Lg3nq4loyrxIXM6+ILGdbYXEblgyuu7UltOkOHbP/q2iqaC+gIXXu0C5bg==}
     engines: {node: '>= 6.0.0'}
@@ -5801,7 +5808,7 @@ snapshots:
       jest-changed-files: 30.5.1
       tsconfig-paths: 4.2.0
       utility: 2.5.1
-      vitest: 5.1.2(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@8.1.1))(sass@1.54.0)(terser@5.51.4)(tsx@4.23.15))
+      vitest: 5.1.2(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2(vitest@5.1.2))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@8.1.1))(sass@1.54.0)(terser@5.51.4)(tsx@4.23.15))
     optionalDependencies:
       '@eggjs/mock': 7.1.0(egg@4.2.0(@types/node@24.19.5)(chokidar@3.6.0)(mysql2@3.27.0(@types/node@24.19.5))(supports-color@8.1.1)(zod@3.25.76))(supports-color@8.1.1)(vitest@5.1.2)
     transitivePeerDependencies:
@@ -6208,7 +6215,7 @@ snapshots:
       urllib: 4.9.2
       utility: 2.5.1
     optionalDependencies:
-      vitest: 5.1.2(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@8.1.1))(sass@1.54.0)(terser@5.51.4)(tsx@4.23.15))
+      vitest: 5.1.2(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2(vitest@5.1.2))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@8.1.1))(sass@1.54.0)(terser@5.51.4)(tsx@4.23.15))
     transitivePeerDependencies:
       - supports-color
 
@@ -6460,7 +6467,7 @@ snapshots:
   '@eggjs/tegg-vitest@4.1.0(egg@4.2.0(@types/node@24.19.5)(chokidar@3.6.0)(mysql2@3.27.0(@types/node@24.19.5))(supports-color@8.1.1)(zod@3.25.76))(supports-color@8.1.1)(vitest@5.1.2)':
     dependencies:
       '@eggjs/mock': 7.1.0(egg@4.2.0(@types/node@24.19.5)(chokidar@3.6.0)(mysql2@3.27.0(@types/node@24.19.5))(supports-color@8.1.1)(zod@3.25.76))(supports-color@8.1.1)(vitest@5.1.2)
-      vitest: 5.1.2(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@8.1.1))(sass@1.54.0)(terser@5.51.4)(tsx@4.23.15))
+      vitest: 5.1.2(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2(vitest@5.1.2))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@8.1.1))(sass@1.54.0)(terser@5.51.4)(tsx@4.23.15))
     transitivePeerDependencies:
       - egg
       - supports-color
@@ -7090,7 +7097,7 @@ snapshots:
     dependencies:
       '@hono/node-server': 2.1.12(hono@4.13.27)
       ajv: 8.20.0
-      ajv-formats: 3.0.1
+      ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
       cors: 2.8.6
       cross-spawn: 7.1.2
@@ -7700,7 +7707,7 @@ snapshots:
       obug: 3.0.0
       std-env: 4.3.0
       tinyrainbow: 3.2.1
-      vitest: 5.1.2(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@8.1.1))(sass@1.54.0)(terser@5.51.4)(tsx@4.23.15))
+      vitest: 5.1.2(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2(vitest@5.1.2))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@8.1.1))(sass@1.54.0)(terser@5.51.4)(tsx@4.23.15))
 
   '@vitest/istanbul-lib-coverage@2.1.2': {}
 
@@ -7962,8 +7969,8 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  ajv-formats@3.0.1:
-    dependencies:
+  ajv-formats@3.0.1(ajv@8.20.0):
+    optionalDependencies:
       ajv: 8.20.0
 
   ajv-keywords@5.1.0(ajv@8.20.0):
@@ -10725,7 +10732,7 @@ snapshots:
     dependencies:
       '@types/json-schema': 7.0.15
       ajv: 8.20.0
-      ajv-formats: 3.0.1
+      ajv-formats: 3.0.1(ajv@8.20.0)
       ajv-keywords: 5.1.0(ajv@8.20.0)
     optionalDependencies:
       webpack: 5.113.0(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.35)
@@ -11018,6 +11025,8 @@ snapshots:
       fs-constants: 1.0.0
       inherits: 2.0.4
       readable-stream: 3.6.2
+
+  tar@8.1.12: {}
 
   tcp-base@3.2.0:
     dependencies:
@@ -11339,7 +11348,7 @@ snapshots:
       terser: 5.51.4
       tsx: 4.23.15
 
-  vitest@5.1.2(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@8.1.1))(sass@1.54.0)(terser@5.51.4)(tsx@4.23.15)):
+  vitest@5.1.2(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2(vitest@5.1.2))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@8.1.1))(sass@1.54.0)(terser@5.51.4)(tsx@4.23.15)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.2(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(less@4.9.1(supports-color@8.1.1))(sass@1.54.0)(terser@5.51.4)(tsx@4.23.15))
