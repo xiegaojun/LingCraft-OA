@@ -37,6 +37,7 @@ import { migrateLegacyViewButtons } from './app/module/view/lib/view-button-migr
 import { migrateLegacyFormButtons } from './app/module/form/lib/form-button-migration.ts';
 import { cleanupLegacyCustomButtons } from './app/module/button/lib/legacy-cleanup.ts';
 import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/module/file/model/SysFileFolder.ts';
+import { SysDeployEnv } from './app/module/release/model/SysDeployEnv.ts';
 import { IDENTIFIER_PATTERN } from './app/module/form/lib/schema.ts';
 
 /**
@@ -45,7 +46,7 @@ import { IDENTIFIER_PATTERN } from './app/module/form/lib/schema.ts';
  * 2. 自动创建缺失的元数据表（Leoric realm.sync，仅创建不存在的表）；
  * 3. 空库（sys_user 无任何记录）时种子内置超级管理员 admin/123456（bcryptjs 哈希），重复启动不重复种子；
  * 4. 空库（sys_dept 无任何记录）时种子默认部门「总部」；admin 未分配部门时归属「总部」；
- * 5. 按内置 code 幂等补齐 13 个内置菜单：缺失才创建；仅当名称仍为旧默认名时执行改名迁移（如「流程中心」→「工作台」），
+ * 5. 按内置 code 幂等补齐 14 个内置菜单：缺失才创建；仅当名称仍为旧默认名时执行改名迁移（如「流程中心」→「工作台」），
  *    管理员自定义的名称/图标/排序不覆盖，
  *    重复启动不重复种子；
  * 6. 启动幂等清理已移除的内置菜单（v3 移除「按钮管理」button-manage）：清理旧库残留的菜单及其菜单按钮配置、
@@ -131,6 +132,30 @@ export default class AppBootHook implements ILifecycleBoot {
       this.app.logger.info('[bootstrap] cleaned %d migrated legacy custom button(s)', legacyButtonCleanup.removed);
     }
     await this.seedFileRootFolders();
+    await this.seedDeployEnvs();
+  }
+
+  /** 幂等种子「发布管理」环境目标配置行（test/prod 各一行，已存在不覆盖） */
+  private async seedDeployEnvs(): Promise<void> {
+    const seeds = [
+      { envKey: 'test' as const, domain: 'test.lingcraft.xiegaojun.cn', backendPort: 7002 },
+      { envKey: 'prod' as const, domain: 'lingcraft.xiegaojun.cn', backendPort: 7001 },
+    ];
+    for (const seed of seeds) {
+      const existing = await SysDeployEnv.findOne({ envKey: seed.envKey });
+      if (existing) {
+        continue;
+      }
+      await SysDeployEnv.create({
+        envKey: seed.envKey,
+        serverId: null,
+        domain: seed.domain,
+        backendPort: seed.backendPort,
+        sslMode: 'certbot',
+        certMeta: null,
+        maintenanceMode: false,
+      });
+    }
   }
 
   /**
@@ -819,7 +844,7 @@ export default class AppBootHook implements ILifecycleBoot {
       await SysMenu.create({
         name: builtin.name,
         icon: builtin.icon,
-        iconType: 'text',
+        iconType: builtin.iconType ?? 'text',
         sort: builtin.sort,
         contentType: 'builtin',
         target: null,

@@ -2,6 +2,7 @@ import { compare } from 'bcryptjs';
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { signAccessToken, verifyAccessToken, type JwtConfig } from '../../../lib/jwt.ts';
+import { getRuntimeEnv, type RuntimeEnv } from '../../../lib/runtime_env.ts';
 import { FileService } from '../../file/service/FileService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { isSuperAdmin, SysUser } from '../model/SysUser.ts';
@@ -19,6 +20,8 @@ export interface UserInfo {
   menuCodes: string[];
   /** 按钮权限码集合：所有角色按钮权限的并集（admin 为全部按钮权限码） */
   buttonCodes: string[];
+  /** 平台运行环境角色（LC_RUNTIME_ENV，默认 development；与 Egg env 无关） */
+  runtimeEnv: RuntimeEnv;
 }
 
 export interface LoginResult {
@@ -111,6 +114,7 @@ export class AuthService {
       menuIds: permissions.menuIds,
       menuCodes: permissions.menuCodes,
       buttonCodes: permissions.buttonCodes,
+      runtimeEnv: getRuntimeEnv(),
     };
   }
 }

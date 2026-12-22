@@ -191,7 +191,7 @@ describe('菜单内容类型「表单」：目标表单校验与默认按钮生�
     const menus = (
       (await withAuth(app.httpRequest().get('/api/menus?pageSize=100'))).body.data as { list: MenuItemBody[] }
     ).list;
-    expect(menus).toHaveLength(13);
+    expect(menus).toHaveLength(14);
     expect(await listButtons()).toHaveLength(0);
 
     // 外链菜单现在混入 form 时需要选择目标表单

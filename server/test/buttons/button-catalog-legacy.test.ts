@@ -162,13 +162,18 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
       expect(appFixedDefs.map((row) => row.code).sort()).toEqual(
         [
           'app:changePassword',
+          'app:configServer',
           'app:createFolder',
+          'app:deleteVersion',
+          'app:manageSsl',
           'app:move',
+          'app:publish',
           'app:purge',
           'app:rename',
           'app:resetPassword',
           'app:restore',
           'app:saveProfile',
+          'app:switchVersion',
           'app:toggleStatus',
           'app:upload',
           'app:user',
@@ -242,8 +247,8 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
         'SELECT id, name, code, icon, visible, position, type, builtin FROM sys_button ORDER BY id',
       );
       expect(rows.filter((row) => row.code.startsWith('action:'))).toHaveLength(16);
-      expect(rows.filter((row) => row.code.startsWith('app:'))).toHaveLength(11);
-      expect(rows).toHaveLength(31);
+      expect(rows.filter((row) => row.code.startsWith('app:'))).toHaveLength(16);
+      expect(rows).toHaveLength(36);
       for (const [, code, isDefault] of legacyRows) {
         if (!isDefault) {
           continue;
@@ -255,9 +260,9 @@ describe('启动引导：旧库 sys_button 补列迁移与内置按钮种子幂�
       }
       expect(rows.find((row) => row.code === 'order:export')).toBeUndefined();
 
-      // 旧按钮配置迁移幂等：业务菜单默认配置 7 条 + 内置应用固定按钮配置 36 条（重复启动不重复生成）
+      // 旧按钮配置迁移幂等：业务菜单默认配置 7 条 + 内置应用固定按钮配置 41 条（重复启动不重复生成）
       const totalConfigs = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu_button');
-      expect(Number(totalConfigs[0].count)).toBe(7 + 36);
+      expect(Number(totalConfigs[0].count)).toBe(7 + 41);
       const formConfigCount = await queryRows<{ count: number }>(
         `SELECT COUNT(*) AS count FROM sys_menu_button WHERE owner_type = 'menu' AND owner_id = ?`,
         [formMenuId],

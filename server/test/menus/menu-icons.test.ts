@@ -251,12 +251,17 @@ describe('菜单图标三来源：字段校验、存读与图片上传约束（S
     expect(String(oversize.body.message)).toContain('2MB');
   });
 
-  test('内置菜单默认图标类型为 text', async () => {
+  test('内置菜单默认图标类型（发布管理为 element Promotion，其余为 text）', async () => {
     const menus = await listMenus();
     const builtins = menus.filter((menu) => menu.isBuiltin);
-    expect(builtins).toHaveLength(13);
+    expect(builtins).toHaveLength(14);
     for (const builtin of builtins) {
-      expect(builtin.iconType).toBe('text');
+      if (builtin.code === 'release-manage') {
+        expect(builtin.iconType).toBe('element');
+        expect(builtin.icon).toBe('Promotion');
+      } else {
+        expect(builtin.iconType).toBe('text');
+      }
     }
   });
 });

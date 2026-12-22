@@ -7,8 +7,8 @@
   "scripts": {
     "predev": "tsc -b --clean",
     "dev": "egg-bin dev",
-    "start": "eggctl start --daemon --title=egg-server-lingcraft-oa",
-    "stop": "eggctl stop --title=egg-server-lingcraft-oa",
+    "start": "node scripts/start-prod.mjs",
+    "release:build": "node ../scripts/release/build-release.mjs",
     "pretest": "tsc -b --clean && node scripts/clean-egg-cache.mjs",
     "test": "cross-env NODE_OPTIONS=\"--import @oxc-node/core/register\" vitest run",
     "typecheck": "tsc --noEmit",

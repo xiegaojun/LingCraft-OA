@@ -4,12 +4,13 @@ import { loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, executeSql } from '../helpers/database.ts';
 import { insertLegacyButton } from '../helpers/legacy_buttons.ts';
 
-/** 约定的 13 个内置菜单（顺序与菜单排序值一致；v3 移除按钮管理、新增回收站） */
+/** 约定的 14 个内置菜单（顺序与菜单排序值一致；v3 移除按钮管理、新增回收站；v4 新增发布管理） */
 const BUILTIN_MENU_NAMES = [
   '应用管理',
   '用户管理',
   '组织架构',
   '角色管理',
+  '发布管理',
   '个人中心',
   '表单设计',
   '视图设计',
@@ -103,10 +104,10 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
   }
 
   describe('菜单列表', () => {
-    test('GET /api/menus 返回全部菜单（13 个内置菜单，按排序值升序）', async () => {
+    test('GET /api/menus 返回全部菜单（14 个内置菜单，按排序值升序）', async () => {
       const menus = await listMenus();
 
-      expect(menus).toHaveLength(13);
+      expect(menus).toHaveLength(14);
       expect(menus.map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES);
       for (const menu of menus) {
         expect(menu.isBuiltin).toBe(true);
@@ -121,11 +122,11 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
     test('未传分页参数按默认分页返回 { list, total, page, pageSize }（page=1，pageSize=10）', async () => {
       const page = await listMenusPage();
 
-      expect(page).toMatchObject({ total: 13, page: 1, pageSize: 10 });
+      expect(page).toMatchObject({ total: 14, page: 1, pageSize: 10 });
       expect(page.list.map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES.slice(0, 10));
 
       const second = await listMenusPage('?page=2');
-      expect(second).toMatchObject({ total: 13, page: 2, pageSize: 10 });
+      expect(second).toMatchObject({ total: 14, page: 2, pageSize: 10 });
       expect(second.list.map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES.slice(10));
     });
 
@@ -136,19 +137,19 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       }
 
       const all = await listMenusPage('?pageSize=100');
-      expect(all.total).toBe(16);
-      expect(all.list).toHaveLength(16);
+      expect(all.total).toBe(17);
+      expect(all.list).toHaveLength(17);
 
       const first = await listMenusPage('?page=1&pageSize=10');
-      expect(first).toMatchObject({ total: 16, page: 1, pageSize: 10 });
+      expect(first).toMatchObject({ total: 17, page: 1, pageSize: 10 });
       expect(first.list.map((menu) => menu.id)).toEqual(all.list.slice(0, 10).map((menu) => menu.id));
 
       const second = await listMenusPage('?page=2&pageSize=10');
-      expect(second).toMatchObject({ total: 16, page: 2, pageSize: 10 });
+      expect(second).toMatchObject({ total: 17, page: 2, pageSize: 10 });
       expect(second.list.map((menu) => menu.id)).toEqual(all.list.slice(10, 20).map((menu) => menu.id));
 
       const beyond = await listMenusPage('?page=3&pageSize=10');
-      expect(beyond).toMatchObject({ total: 16, page: 3, pageSize: 10 });
+      expect(beyond).toMatchObject({ total: 17, page: 3, pageSize: 10 });
       expect(beyond.list).toEqual([]);
 
       // 支持的每页条数：10/20/50/100
@@ -243,7 +244,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(res.body).toEqual({ code: 0, message: 'ok', data: null });
 
       const page = await listMenusPage('?pageSize=100');
-      expect(page.total).toBe(13);
+      expect(page.total).toBe(14);
       expect(page.list.some((menu) => menu.id === first.id || menu.id === second.id)).toBe(false);
       const buttons = await withAuth(app.httpRequest().get('/api/buttons/catalog'));
       expect(buttons.status).toBe(200);
@@ -263,7 +264,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(res.body).toEqual({ code: 400, message: '内置菜单「用户管理」不可删除', data: null });
 
       const page = await listMenusPage('?pageSize=100');
-      expect(page.total).toBe(14);
+      expect(page.total).toBe(15);
       expect(page.list.some((menu) => menu.id === custom.id)).toBe(true);
       expect(page.list.some((menu) => menu.id === builtin.id)).toBe(true);
     });
@@ -276,7 +277,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(res.body).toEqual({ code: 404, message: '菜单不存在（ID：999999）', data: null });
 
       const page = await listMenusPage('?pageSize=100');
-      expect(page.total).toBe(14);
+      expect(page.total).toBe(15);
       expect(page.list.some((menu) => menu.id === custom.id)).toBe(true);
     });
 
@@ -291,7 +292,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
         expect(res.status, JSON.stringify(ids)).toBe(400);
         expect(res.body.message, JSON.stringify(ids)).toBe('删除项格式不正确');
       }
-      expect((await listMenusPage()).total).toBe(13);
+      expect((await listMenusPage()).total).toBe(14);
     });
   });
 
@@ -314,13 +315,14 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       });
 
       const menus = await listMenus();
-      expect(menus).toHaveLength(14);
+      expect(menus).toHaveLength(15);
       expect(menus.map((menu) => menu.name)).toEqual([
         '应用管理',
         '订单查询',
         '用户管理',
         '组织架构',
         '角色管理',
+        '发布管理',
         '个人中心',
         '表单设计',
         '视图设计',
@@ -363,7 +365,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
         expect(res.body.message, JSON.stringify(payload)).toBe(message);
       }
 
-      expect(await listMenus()).toHaveLength(13);
+      expect(await listMenus()).toHaveLength(14);
     });
 
     test('内容类型校验：看板/视图缺少目标时提示选择目标，内置类型不可创建，未知类型不支持', async () => {
@@ -389,7 +391,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(unknown.status).toBe(400);
       expect(unknown.body.message).toBe('不支持的内容类型');
 
-      expect(await listMenus()).toHaveLength(13);
+      expect(await listMenus()).toHaveLength(14);
     });
   });
 
@@ -419,7 +421,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       });
 
       const menus = await listMenus();
-      expect(menus).toHaveLength(14);
+      expect(menus).toHaveLength(15);
       expect(menus[menus.length - 2]).toMatchObject({ id: created.id, name: '订单中心', sort: 130 });
       const myMenus = await listMyMenus();
       expect(myMenus[myMenus.length - 2]).toMatchObject({ id: created.id, name: '订单中心', sort: 130 });
@@ -512,7 +514,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(res.body).toEqual({ code: 400, message: '内置菜单不可删除', data: null });
 
       const menus = await listMenus();
-      expect(menus).toHaveLength(13);
+      expect(menus).toHaveLength(14);
       expect(menus.some((menu) => menu.id === builtin.id)).toBe(true);
     });
 

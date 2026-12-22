@@ -495,7 +495,7 @@ export function legacyCcNodeDefinition(user1: number, ccUserIds: number[]): Flow
   };
 }
 
-/** 清理除元数据表外的业务表及流程/表单数据（保留 13 个内置菜单、admin 与内置按钮定义/固定配置） */
+/** 清理除元数据表外的业务表及流程/表单数据（保留 14 个内置菜单、admin 与内置按钮定义/固定配置） */
 export async function resetFlowFixtures(): Promise<void> {
   await resetRbacFixtures();
   const tables = await queryRows<Record<string, string>>('SHOW TABLES');

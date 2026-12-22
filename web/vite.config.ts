@@ -8,6 +8,9 @@ const devPort = Number(process.env.WEB_PORT || 5173);
 const previewPort = Number(process.env.WEB_PREVIEW_PORT || 4173);
 
 export default defineConfig({
+  define: {
+    __APP_RELEASE_ID__: JSON.stringify(process.env.VITE_APP_RELEASE_ID || 'dev'),
+  },
   plugins: [vue()],
   resolve: {
     alias: {

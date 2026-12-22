@@ -44,6 +44,7 @@ const ALL_BUILTIN_CODES = [
   'user-manage',
   'org-manage',
   'role-manage',
+  'release-manage',
   'profile',
   'form-design',
   'view-design',
@@ -356,6 +357,6 @@ describe('角色授权生效：用户多角色并集、/api/auth/me 权限、/ap
 
     // 即使创建了没有任何角色的普通用户，admin 也不受影响
     await createUser({ username: 'frank', name: '弗兰克', password: 'frank-pass-1' });
-    expect((await fetchMine(adminToken)).length).toBe(14);
+    expect((await fetchMine(adminToken)).length).toBe(15);
   });
 });

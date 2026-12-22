@@ -42,13 +42,14 @@ describe('按钮管理应用移除：内置菜单与接口收缩、旧按钮数�
     expect(menusRes.status).toBe(200);
     const menus = (menusRes.body.data as { list: MenuItemBody[] }).list;
     const builtinMenus = menus.filter((menu) => menu.isBuiltin);
-    expect(builtinMenus).toHaveLength(13);
+    expect(builtinMenus).toHaveLength(14);
     expect(builtinMenus.some((menu) => menu.code === 'button-manage' || menu.name === '按钮管理')).toBe(false);
     expect(builtinMenus.map((menu) => menu.code)).toEqual([
       'app-manage',
       'user-manage',
       'org-manage',
       'role-manage',
+      'release-manage',
       'profile',
       'form-design',
       'view-design',

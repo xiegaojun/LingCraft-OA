@@ -13,6 +13,7 @@ import DesktopGroupContextMenu from '@/components/desktop/DesktopGroupContextMen
 import DesktopGroupDialog from '@/components/desktop/DesktopGroupDialog.vue';
 import DesktopGroupPanel from '@/components/desktop/DesktopGroupPanel.vue';
 import TodoWidget from '@/components/desktop/TodoWidget.vue';
+import VersionUpdateBar from '@/components/desktop/VersionUpdateBar.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
 import {
   DESKTOP_GROUP_DRAG_MIME,
@@ -501,6 +502,8 @@ async function handleLogout(): Promise<void> {
     <TodoWidget v-if="showTodoWidget" />
 
     <DesktopTaskbar @logout="handleLogout" />
+
+    <VersionUpdateBar />
 
     <DesktopContextMenu
       v-if="contextMenu"

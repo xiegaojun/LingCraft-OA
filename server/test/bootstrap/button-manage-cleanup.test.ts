@@ -88,11 +88,11 @@ describe('启动引导：移除按钮管理应用（button-manage 菜单与授�
       const builtinMenus = await queryRows<{ count: number }>(
         'SELECT COUNT(*) AS count FROM sys_menu WHERE is_builtin = 1',
       );
-      expect(Number(builtinMenus[0].count)).toBe(13);
+      expect(Number(builtinMenus[0].count)).toBe(14);
       const fixedConfigs = await queryRows<{ count: number }>(
         `SELECT COUNT(*) AS count FROM sys_menu_button WHERE owner_type = 'menu' AND owner_id IN (SELECT id FROM sys_menu WHERE is_builtin = 1)`,
       );
-      expect(Number(fixedConfigs[0].count)).toBe(36);
+      expect(Number(fixedConfigs[0].count)).toBe(41);
       // 角色本身保留
       expect(await queryRows('SELECT id FROM sys_role WHERE id = ?', [roleId])).toHaveLength(1);
     } finally {
@@ -103,9 +103,9 @@ describe('启动引导：移除按钮管理应用（button-manage 菜单与授�
     const thirdApp = await bootTestApp();
     try {
       const menus = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu');
-      expect(Number(menus[0].count)).toBe(13);
+      expect(Number(menus[0].count)).toBe(14);
       const configs = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu_button');
-      expect(Number(configs[0].count)).toBe(36);
+      expect(Number(configs[0].count)).toBe(41);
     } finally {
       await closeTestApp(thirdApp);
     }

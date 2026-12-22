@@ -1,0 +1,381 @@
+/**
+ * LingCraft-OA 自包含发布包构建器（纯 ESM，开发机本地/发布服务调用，目标机零安装）。
+ *
+ * 用法：
+ *   import { buildRelease } from './release-packager.mjs';
+ *   const result = await buildRelease({ projectRoot, build: true, remark: '...' });
+ *   // 使用完成后：await result.cleanup() 清理 workDir（开发机不留归档库）
+ */
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { create as tarCreate } from 'tar';
+
+const RELEASE_ID_RE = /^[A-Za-z0-9._-]{8,80}$/;
+const FORBIDDEN_NODE_MODULES = ['vitest', 'typescript', '@eggjs/bin', 'egg-bin', '@eggjs/mock', 'vue', 'vite'];
+
+function assertReleaseId(releaseId) {
+  if (typeof releaseId !== 'string' || !RELEASE_ID_RE.test(releaseId) || releaseId.includes('..')) {
+    throw new Error(`非法 releaseId: ${releaseId}（须匹配 ^[A-Za-z0-9._-]{8,80}$ 且不含 ..）`);
+  }
+  return releaseId;
+}
+
+function runProcess(cmd, args, { cwd, env = process.env, capture = false, timeoutMs = 900_000 }) {
+  const result =
+    process.platform === 'win32'
+      ? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', [cmd, ...args].join(' ')], {
+          cwd,
+          env,
+          encoding: 'utf8',
+          maxBuffer: 128 * 1024 * 1024,
+          stdio: capture ? 'pipe' : 'inherit',
+          timeout: timeoutMs,
+        })
+      : spawnSync(cmd, args, {
+          cwd,
+          env,
+          encoding: 'utf8',
+          maxBuffer: 128 * 1024 * 1024,
+          stdio: capture ? 'pipe' : 'inherit',
+          timeout: timeoutMs,
+        });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    const stderrTail = typeof result.stderr === 'string' ? result.stderr.slice(-2000) : '';
+    throw new Error(`命令失败 (${result.status}): ${cmd} ${args.join(' ')}\n${stderrTail}`);
+  }
+  return capture ? String(result.stdout || '') : '';
+}
+
+function readGitInfo(projectRoot) {
+  const runGit = (args) => {
+    try {
+      return runProcess('git', args, { cwd: projectRoot, capture: true, timeoutMs: 30_000 }).trim();
+    } catch {
+      return '';
+    }
+  };
+  const gitSha = runGit(['rev-parse', '--short', 'HEAD']) || 'unknown';
+  const statusOut = runGit(['status', '--porcelain']);
+  return { gitSha, dirty: Boolean(statusOut) };
+}
+
+function formatDefaultReleaseId(now, gitSha) {
+  const iso = now.toISOString();
+  const day = iso.slice(0, 10).replace(/-/g, '');
+  const time = iso.slice(11, 19).replace(/:/g, '');
+  const suffix = /^[a-f0-9]{4,40}$/i.test(gitSha) ? gitSha : 'release';
+  return `${day}-${time}-${suffix}`;
+}
+
+function copyNonTsAssets(srcDir, destDir) {
+  if (!fs.existsSync(srcDir)) return;
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+    const src = path.join(srcDir, entry.name);
+    const dest = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      copyNonTsAssets(src, dest);
+    } else if (entry.isFile() && !entry.name.endsWith('.ts')) {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(src, dest);
+    }
+  }
+}
+
+function collectServerProdPackageNames(projectRoot) {
+  const raw = runProcess('pnpm', ['--filter', '@lingcraft/server', 'list', '--prod', '--json', '--depth', 'Infinity'], {
+    cwd: projectRoot,
+    capture: true,
+    timeoutMs: 120_000,
+  });
+  const data = JSON.parse(raw);
+  const names = new Set();
+  const visitDeps = (deps) => {
+    if (!deps || typeof deps !== 'object') return;
+    for (const [name, info] of Object.entries(deps)) {
+      if (!info || typeof info !== 'object') continue;
+      names.add(name);
+      visitDeps(info.dependencies);
+      visitDeps(info.optionalDependencies);
+    }
+  };
+  for (const root of Array.isArray(data) ? data : []) {
+    for (const field of ['dependencies', 'optionalDependencies']) {
+      const group = root[field];
+      if (!group) continue;
+      for (const [name, info] of Object.entries(group)) {
+        names.add(name);
+        if (info && typeof info === 'object') {
+          visitDeps(info.dependencies);
+          visitDeps(info.optionalDependencies);
+        }
+      }
+    }
+  }
+  if (names.size < 50) {
+    throw new Error(`pnpm list 返回的生产依赖数量异常: ${names.size}`);
+  }
+  return names;
+}
+
+function pruneStageNodeModules(stageNmDir, prodNames) {
+  for (const entry of fs.readdirSync(stageNmDir)) {
+    const full = path.join(stageNmDir, entry);
+    if (entry.startsWith('.')) {
+      fs.rmSync(full, { recursive: true, force: true });
+      continue;
+    }
+    if (entry.startsWith('@')) {
+      for (const sub of fs.readdirSync(full)) {
+        if (!prodNames.has(`${entry}/${sub}`)) {
+          fs.rmSync(path.join(full, sub), { recursive: true, force: true });
+        }
+      }
+      if (fs.readdirSync(full).length === 0) fs.rmSync(full, { recursive: true, force: true });
+    } else if (!prodNames.has(entry)) {
+      fs.rmSync(full, { recursive: true, force: true });
+    }
+  }
+}
+
+function verifyServerPackage(pkgServerDir) {
+  const nmDir = path.join(pkgServerDir, 'node_modules');
+  let symlinks = 0;
+  let nodeBinaries = 0;
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, entry.name);
+      const st = fs.lstatSync(p);
+      if (st.isSymbolicLink()) {
+        symlinks += 1;
+      } else if (entry.isDirectory()) {
+        walk(p);
+      } else if (entry.name.endsWith('.node')) {
+        nodeBinaries += 1;
+      }
+    }
+  };
+  walk(nmDir);
+  if (symlinks > 0) throw new Error(`包内 node_modules 存在 ${symlinks} 个符号链接`);
+  if (nodeBinaries > 0) throw new Error(`包内 node_modules 存在 ${nodeBinaries} 个原生 .node 文件（预期纯 JS）`);
+
+  for (const bad of FORBIDDEN_NODE_MODULES) {
+    if (fs.existsSync(path.join(nmDir, bad))) {
+      throw new Error(`包内 node_modules 含开发依赖或非生产包: ${bad}`);
+    }
+  }
+  const leoricDriver = path.join(nmDir, 'leoric', 'lib', 'drivers', 'mysql', 'index.js');
+  if (!fs.existsSync(leoricDriver) || !fs.readFileSync(leoricDriver, 'utf8').includes('allowPublicKeyRetrieval')) {
+    throw new Error('包内 leoric 未应用 allowPublicKeyRetrieval 补丁');
+  }
+
+  let modulePkgCount = 0;
+  const moduleRoot = path.join(pkgServerDir, 'app', 'module');
+  for (const entry of fs.readdirSync(moduleRoot, { withFileTypes: true })) {
+    if (entry.isDirectory() && fs.existsSync(path.join(moduleRoot, entry.name, 'package.json'))) {
+      modulePkgCount += 1;
+    }
+  }
+  if (modulePkgCount < 15) {
+    throw new Error(`tegg 模块 package.json 数量不足: ${modulePkgCount}（预期 >=15）`);
+  }
+
+  for (const sub of ['app', 'config']) {
+    const checkTs = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, entry.name);
+        if (entry.isDirectory()) checkTs(p);
+        else if (entry.name.endsWith('.ts')) throw new Error(`发布包含 TS 源码: ${p}`);
+      }
+    };
+    checkTs(path.join(pkgServerDir, sub));
+  }
+}
+
+async function computeDirectoryContentMeta(pkgDir) {
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      const rel = path.relative(pkgDir, full).split(path.sep).join('/');
+      if (rel === 'release-meta.json') continue;
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) files.push({ full, rel });
+    }
+  };
+  walk(pkgDir);
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  const hash = crypto.createHash('sha256');
+  let sizeBytes = 0;
+  for (const item of files) {
+    const fileHash = crypto.createHash('sha256').update(fs.readFileSync(item.full)).digest('hex');
+    hash.update(`${item.rel}\t${fileHash}\n`);
+    sizeBytes += fs.statSync(item.full).size;
+  }
+  return { sha256: hash.digest('hex'), sizeBytes };
+}
+
+async function hashFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+function writeJson(filePath, value) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+}
+
+/**
+ * 构建自包含发布包。
+ *
+ * @param {object} options
+ * @param {string} [options.projectRoot] 仓库根目录（默认本文件上三级目录）
+ * @param {string} [options.workDir] 中间工作目录（默认 os.tmpdir()/lc-release-*）
+ * @param {string} [options.releaseId] 版本标识（默认 YYYYMMDD-HHmmss-<gitShortSha>）
+ * @param {string} [options.remark] 发布备注
+ * @param {boolean} [options.build=true] 是否执行 pnpm build（false 复用现有 web/dist 与 server/dist）
+ * @param {string} [options.outDir] 指定后把 <releaseId>.tar.gz 复制到该目录
+ * @param {string} [options.createdBy] 触发人（可选元数据）
+ */
+export async function buildRelease(options = {}) {
+  const scriptRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const projectRoot = path.resolve(options.projectRoot || scriptRepoRoot);
+  const build = options.build !== false;
+  const buildTime = new Date().toISOString();
+  const { gitSha, dirty } = readGitInfo(projectRoot);
+  const releaseId = assertReleaseId(options.releaseId || formatDefaultReleaseId(new Date(buildTime), gitSha));
+  const rootPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
+  const serverPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'server', 'package.json'), 'utf8'));
+  const version = rootPkg.version || serverPkg.version || '0.1.0';
+  const remark = typeof options.remark === 'string' ? options.remark : '';
+
+  // 默认放在仓库 node_modules/.cache 下（gitignored、与项目同盘、避开 Windows 非 ASCII 用户名下 Temp 的 cpSync EIO 问题）
+  const defaultCacheRoot = path.join(projectRoot, 'node_modules', '.cache');
+  fs.mkdirSync(defaultCacheRoot, { recursive: true });
+  const workDir = path.resolve(
+    options.workDir || (await fs.promises.mkdtemp(path.join(defaultCacheRoot, 'lc-release-'))),
+  );
+  fs.mkdirSync(workDir, { recursive: true });
+
+  if (build || !fs.existsSync(path.join(projectRoot, 'server', 'dist', 'app.js'))) {
+    runProcess('pnpm', ['build'], {
+      cwd: projectRoot,
+      env: { ...process.env, VITE_APP_RELEASE_ID: releaseId },
+      timeoutMs: 900_000,
+    });
+  }
+
+  const pkgDir = path.join(workDir, 'pkg');
+  fs.rmSync(pkgDir, { recursive: true, force: true });
+  const pkgWebDir = path.join(pkgDir, 'web');
+  const pkgServerDir = path.join(pkgDir, 'server');
+  fs.mkdirSync(pkgServerDir, { recursive: true });
+
+  // 1. 前端产物 + version.json
+  fs.cpSync(path.join(projectRoot, 'web', 'dist'), pkgWebDir, { recursive: true });
+  const versionJson = { releaseId, version, gitSha, dirty, buildTime, remark };
+  writeJson(path.join(pkgWebDir, 'version.json'), versionJson);
+  // 同步写一份到仓库 web/dist/version.json 供本地构建产物核对
+  writeJson(path.join(projectRoot, 'web', 'dist', 'version.json'), versionJson);
+
+  // 2. 后端编译产物 + package.json + start-prod.mjs + 非 TS 资产
+  fs.cpSync(path.join(projectRoot, 'server', 'dist'), pkgServerDir, { recursive: true });
+  const pkgServerPkgJson = {
+    name: serverPkg.name,
+    version: serverPkg.version,
+    private: true,
+    description: serverPkg.description,
+    type: 'module',
+    engines: serverPkg.engines || { node: '>=22.18.0' },
+    dependencies: serverPkg.dependencies,
+    scripts: { start: 'node scripts/start-prod.mjs' },
+  };
+  writeJson(path.join(pkgServerDir, 'package.json'), pkgServerPkgJson);
+  fs.mkdirSync(path.join(pkgServerDir, 'scripts'), { recursive: true });
+  fs.copyFileSync(
+    path.join(projectRoot, 'server', 'scripts', 'start-prod.mjs'),
+    path.join(pkgServerDir, 'scripts', 'start-prod.mjs'),
+  );
+  copyNonTsAssets(path.join(projectRoot, 'server', 'app'), path.join(pkgServerDir, 'app'));
+  copyNonTsAssets(path.join(projectRoot, 'server', 'config'), path.join(pkgServerDir, 'config'));
+
+  // 3. 随包携带 deploy/ 运维脚本与模板
+  const deploySrc = path.join(projectRoot, 'deploy');
+  const pkgDeployDir = path.join(pkgDir, 'deploy');
+  if (fs.existsSync(deploySrc)) {
+    fs.cpSync(deploySrc, pkgDeployDir, { recursive: true });
+  }
+
+  // 4. 干净暂存目录安装纯生产依赖（hoisted 扁平真实目录，后按服务端生产闭包剪枝）
+  const prodNames = collectServerProdPackageNames(projectRoot);
+  const stageDir = path.join(workDir, 'stage-install');
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(stageDir, 'server'), { recursive: true });
+  for (const file of ['package.json', 'pnpm-lock.yaml']) {
+    fs.copyFileSync(path.join(projectRoot, file), path.join(stageDir, file));
+  }
+  fs.cpSync(path.join(projectRoot, 'patches'), path.join(stageDir, 'patches'), { recursive: true });
+  fs.copyFileSync(path.join(projectRoot, 'server', 'package.json'), path.join(stageDir, 'server', 'package.json'));
+  let workspaceYaml = fs.readFileSync(path.join(projectRoot, 'pnpm-workspace.yaml'), 'utf8');
+  workspaceYaml = workspaceYaml.replace(/packages:\n(?: {2}- .*\n)+/, 'packages:\n  - server\n');
+  if (!/^nodeLinker:/m.test(workspaceYaml)) workspaceYaml += '\nnodeLinker: hoisted\n';
+  fs.writeFileSync(path.join(stageDir, 'pnpm-workspace.yaml'), workspaceYaml, 'utf8');
+  fs.writeFileSync(path.join(stageDir, '.npmrc'), 'node-linker=hoisted\nignore-scripts=true\n', 'utf8');
+
+  runProcess('pnpm', ['install', '--prod', '--frozen-lockfile', '--filter', '@lingcraft/server', '--ignore-scripts'], {
+    cwd: stageDir,
+    timeoutMs: 900_000,
+  });
+  const stageNmDir = path.join(stageDir, 'node_modules');
+  pruneStageNodeModules(stageNmDir, prodNames);
+  fs.cpSync(stageNmDir, path.join(pkgServerDir, 'node_modules'), {
+    recursive: true,
+    dereference: true,
+  });
+  verifyServerPackage(pkgServerDir);
+
+  // 5. release-meta.json 与 tar.gz
+  const contentMeta = await computeDirectoryContentMeta(pkgDir);
+  const meta = {
+    releaseId,
+    version,
+    gitSha,
+    dirty,
+    buildTime,
+    remark,
+    sha256: contentMeta.sha256,
+    sizeBytes: contentMeta.sizeBytes,
+  };
+  if (options.createdBy) meta.createdBy = String(options.createdBy);
+  writeJson(path.join(pkgDir, 'release-meta.json'), meta);
+
+  const tarEntries = ['web', 'server', 'release-meta.json'];
+  if (fs.existsSync(pkgDeployDir)) tarEntries.push('deploy');
+  const tarballPath = path.join(workDir, `${releaseId}.tar.gz`);
+  await tarCreate({ gzip: true, file: tarballPath, cwd: pkgDir, portable: true, noPax: true }, tarEntries);
+  const sha256 = await hashFileSha256(tarballPath);
+  const sizeBytes = fs.statSync(tarballPath).size;
+
+  if (options.outDir) {
+    fs.mkdirSync(options.outDir, { recursive: true });
+    fs.copyFileSync(tarballPath, path.join(options.outDir, `${releaseId}.tar.gz`));
+  }
+
+  let cleaned = false;
+  const cleanup = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  };
+
+  return { releaseId, releaseDir: pkgDir, tarballPath, sizeBytes, sha256, meta, workDir, cleanup };
+}
