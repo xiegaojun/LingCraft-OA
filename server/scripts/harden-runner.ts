@@ -114,14 +114,18 @@ async function main(): Promise<number> {
       return 2;
     }
 
-    // 先全量备份，成功且非空后才做任何治理（包括预检硬错误场景也先留备份）
-    const backup = await backupDatabaseWithMysqldump(config, backupDir);
-    process.stderr.write(`[db:harden] mysqldump 备份完成：${backup.filePath}（${backup.sizeBytes} bytes）\n`);
-
+    // 备份移到 applyCoreSchemaHardening 内层：只读预检硬错误通过后才 mysqldump，硬错误时零备份文件、零 DDL/DML
+    let backup: { filePath: string; sizeBytes: number } | null = null;
     try {
       const result = await applyCoreSchemaHardening(
         connection as unknown as Parameters<typeof applyCoreSchemaHardening>[0],
-        { logger: (message) => process.stderr.write(`[db:harden] ${message}\n`) },
+        {
+          logger: (message) => process.stderr.write(`[db:harden] ${message}\n`),
+          beforeApply: async () => {
+            backup = await backupDatabaseWithMysqldump(config, backupDir as string);
+            process.stderr.write(`[db:harden] mysqldump 备份完成：${backup.filePath}（${backup.sizeBytes} bytes）\n`);
+          },
+        },
       );
       printCheckSummary(config.database, result.after);
       process.stdout.write(
@@ -165,9 +169,10 @@ async function main(): Promise<number> {
       );
       return 0;
     } catch (error) {
-      process.stderr.write(
-        `[db:harden] 治理失败已中止（已生成的备份仍保留在：${backup.filePath}）：\n${(error as Error).message}\n`,
-      );
+      const backupHint = backup
+        ? `（已生成的备份仍保留在：${(backup as { filePath: string }).filePath}）`
+        : '（未生成备份或备份未完成）';
+      process.stderr.write(`[db:harden] 治理失败已中止${backupHint}：\n${(error as Error).message}\n`);
       return 1;
     }
   } finally {

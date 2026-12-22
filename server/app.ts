@@ -38,6 +38,7 @@ import { migrateLegacyFormButtons } from './app/module/form/lib/form-button-migr
 import { cleanupLegacyCustomButtons } from './app/module/button/lib/legacy-cleanup.ts';
 import { BUSINESS_ROOT_FOLDER, SYSTEM_ROOT_FOLDER, SysFileFolder } from './app/module/file/model/SysFileFolder.ts';
 import { SysDeployEnv } from './app/module/release/model/SysDeployEnv.ts';
+import { DEFAULT_ENV_SEEDS } from './app/module/release/lib/release_runtime.ts';
 import { IDENTIFIER_PATTERN } from './app/module/form/lib/schema.ts';
 
 /**
@@ -137,11 +138,7 @@ export default class AppBootHook implements ILifecycleBoot {
 
   /** 幂等种子「发布管理」环境目标配置行（test/prod 各一行，已存在不覆盖） */
   private async seedDeployEnvs(): Promise<void> {
-    const seeds = [
-      { envKey: 'test' as const, domain: 'test.lingcraft.xiegaojun.cn', backendPort: 7002 },
-      { envKey: 'prod' as const, domain: 'lingcraft.xiegaojun.cn', backendPort: 7001 },
-    ];
-    for (const seed of seeds) {
+    for (const seed of DEFAULT_ENV_SEEDS) {
       const existing = await SysDeployEnv.findOne({ envKey: seed.envKey });
       if (existing) {
         continue;
@@ -193,25 +190,34 @@ export default class AppBootHook implements ILifecycleBoot {
       const logger = (message: string) => this.app.logger.info('[bootstrap][schema-hardening] %s', message);
       const isUnittest = this.app.config.env === 'unittest' || process.env.NODE_ENV === 'unittest';
       if (isUnittest) {
-        const backupTables = await backupCoreTablesInDatabase(queryable);
+        let backupTables: string[] = [];
         let succeeded = false;
         try {
-          await applyCoreSchemaHardening(queryable, { logger });
+          await applyCoreSchemaHardening(queryable, {
+            logger,
+            beforeApply: async () => {
+              backupTables = await backupCoreTablesInDatabase(queryable);
+            },
+          });
           succeeded = true;
         } finally {
-          if (succeeded) {
+          if (succeeded && backupTables.length > 0) {
             await dropHardeningBackupTables(queryable, backupTables);
           }
         }
       } else {
         const backupDir = process.env.SCHEMA_BACKUP_DIR || path.join(os.tmpdir(), 'lingcraft-schema-backups');
-        const backup = await backupDatabaseWithMysqldump(dbConfig, backupDir);
-        this.app.logger.info(
-          '[bootstrap] schema hardening mysqldump backup: %s (%d bytes)',
-          backup.filePath,
-          backup.sizeBytes,
-        );
-        await applyCoreSchemaHardening(queryable, { logger });
+        await applyCoreSchemaHardening(queryable, {
+          logger,
+          beforeApply: async () => {
+            const backup = await backupDatabaseWithMysqldump(dbConfig, backupDir);
+            this.app.logger.info(
+              '[bootstrap] schema hardening mysqldump backup: %s (%d bytes)',
+              backup.filePath,
+              backup.sizeBytes,
+            );
+          },
+        });
       }
       this.app.logger.info('[bootstrap] core schema hardening completed');
     } finally {
