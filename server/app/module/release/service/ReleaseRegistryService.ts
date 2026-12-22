@@ -1,8 +1,7 @@
-import { execFile } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { AccessLevel, Inject, SingletonProto, type Context } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
@@ -10,21 +9,11 @@ import { getRuntimeEnv, type RuntimeEnv } from '../../../lib/runtime_env.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { assembleOverview, readCertMetaObject, toEnvSummaryDto, type EnvFacts } from '../lib/overview_assemble.ts';
 import { runSsh } from '../lib/ssh_executor.ts';
-import { releaseEnvTaskLock, syncJobFromTask } from '../lib/release_runtime.ts';
-import { SysDeployEnv, type DeployEnvKey, type SslMode } from '../model/SysDeployEnv.ts';
+import { DEFAULT_ENV_SEEDS, releaseEnvTaskLock, syncJobFromTask, TASK_ID_PATTERN } from '../lib/release_runtime.ts';
+import { SysDeployEnv, type DeployEnvKey } from '../model/SysDeployEnv.ts';
 import { SysDeployJob } from '../model/SysDeployJob.ts';
 import { SysDeployServer } from '../model/SysDeployServer.ts';
 import { ReleaseServerService } from './ReleaseServerService.ts';
-
-const execFileAsync = promisify(execFile);
-
-const FQDN_PATTERN = /^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/;
-const TASK_ID_PATTERN = /^[A-Za-z0-9._-]{1,80}$/;
-
-const DEFAULT_ENV_SEEDS: Array<{ envKey: DeployEnvKey; domain: string; backendPort: number }> = [
-  { envKey: 'test', domain: 'test.lingcraft.xiegaojun.cn', backendPort: 7002 },
-  { envKey: 'prod', domain: 'lingcraft.xiegaojun.cn', backendPort: 7001 },
-];
 
 /** 固定远端只读采集 bash 脚本（无用户参数拼接，仅通过 shq 传入白名单参数） */
 const REMOTE_COLLECT_BASH = 'set -euo pipefail\nnode --input-type=commonjs -e "$1" "${@:2}"\n';
@@ -37,7 +26,7 @@ const REMOTE_FACTS_NODE_SCRIPT = `
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { execFileSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const envKey = process.argv[1];
 if (envKey !== 'test' && envKey !== 'prod') { process.stderr.write('bad envKey'); process.exit(2); }
 const base = process.env.RELEASE_BASE_DIR || '/opt/lingcraft';
@@ -47,35 +36,51 @@ const releasesDir = path.join(envBase, 'releases');
 function safeJson(p) {
   try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (_) { return null; }
 }
-function walkSize(dir) {
-  let sum = 0;
+function walkFiles(dir, out) {
   let entries = [];
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return 0; }
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
     try {
-      if (entry.isDirectory()) sum += walkSize(full);
-      else if (entry.isFile()) sum += fs.statSync(full).size;
+      if (entry.isDirectory()) walkFiles(full, out);
+      else if (entry.isFile()) {
+        const st = fs.statSync(full);
+        out.sum += st.size;
+        const key = String(st.dev) + ':' + String(st.ino);
+        if (!out.files.has(key)) out.files.set(key, st.size);
+      }
     } catch (_) {}
   }
-  return sum;
 }
-const dirs = [];
+const rawDirs = [];
 try {
   for (const entry of fs.readdirSync(releasesDir, { withFileTypes: true })) {
     if (!entry.isDirectory() || !/^[A-Za-z0-9._-]{1,80}$/.test(entry.name) || entry.name.startsWith('.') || entry.name.includes('..')) continue;
     const full = path.join(releasesDir, entry.name);
     let mtime = null;
     try { mtime = fs.statSync(full).mtime.toISOString(); } catch (_) {}
-    dirs.push({
+    const walked = { sum: 0, files: new Map() };
+    walkFiles(full, walked);
+    rawDirs.push({
       id: entry.name,
       meta: safeJson(path.join(full, 'release-meta.json')),
       version: safeJson(path.join(full, 'web', 'version.json')),
-      sizeBytes: walkSize(full),
+      sizeBytes: walked.sum,
+      files: walked.files,
       mtime
     });
   }
 } catch (_) {}
+const inodeRefs = new Map();
+for (const d of rawDirs) {
+  for (const [key] of d.files) inodeRefs.set(key, (inodeRefs.get(key) || 0) + 1);
+}
+const dirs = rawDirs.map((d) => {
+  let exclusiveBytes = 0;
+  for (const [key, size] of d.files) if ((inodeRefs.get(key) || 0) <= 1) exclusiveBytes += size;
+  const { files: _files, ...rest } = d;
+  return { ...rest, exclusiveBytes };
+});
 let currentRealpath = null;
 try { currentRealpath = fs.realpathSync(path.join(envBase, 'current')); } catch (_) {}
 let stateHasPrevious = false;
@@ -93,7 +98,8 @@ try { eventsText = fs.readFileSync(path.join(state, envKey, 'events.jsonl'), 'ut
 let diskTotalBytes = null;
 let diskFreeBytes = null;
 try {
-  const out = execFileSync('df', ['-B1', '--output=size,avail', envBase], { encoding: 'utf8', timeout: 5000 });
+  const r = spawnSync('df', ['-B1', '--output=size,avail', envBase], { encoding: 'utf8', timeout: 5000 });
+  const out = String((r && r.stdout) || '');
   const lines = out.trim().split(/\\r?\\n/);
   if (lines.length >= 2) {
     const nums = lines[1].trim().split(/\\s+/).map(Number);
@@ -102,8 +108,28 @@ try {
 } catch (_) {}
 let serviceActive = null;
 try {
-  serviceActive = execFileSync('systemctl', ['is-active', 'lingcraft-' + envKey + '.service'], { encoding: 'utf8', timeout: 5000 }).trim() || null;
+  const r = spawnSync('systemctl', ['is-active', 'lingcraft-' + envKey + '.service'], { encoding: 'utf8', timeout: 5000 });
+  serviceActive = r && r.stdout ? String(r.stdout).trim() || null : null;
 } catch (_) {}
+let swapTotalBytes = null;
+let swapFreeBytes = null;
+try {
+  const meminfo = fs.readFileSync('/proc/meminfo', 'utf8');
+  const st = meminfo.match(/^SwapTotal:\\s+(\\d+)\\s+kB/m);
+  const sf = meminfo.match(/^SwapFree:\\s+(\\d+)\\s+kB/m);
+  if (st && sf) { swapTotalBytes = Number(st[1]) * 1024; swapFreeBytes = Number(sf[1]) * 1024; }
+} catch (_) {}
+const sslMeta = safeJson(path.join(state, envKey, 'ssl-meta.json'));
+let dbName = null;
+try {
+  const envText = fs.readFileSync('/etc/lingcraft/' + envKey + '.env', 'utf8');
+  const m = envText.match(/^MYSQL_DATABASE=(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\\s*$/m);
+  const candidate = m ? (m[1] || m[2] || m[3] || '') : '';
+  if (/^[A-Za-z0-9_-]{1,64}$/.test(candidate)) dbName = candidate;
+} catch (_) {}
+if (!dbName && typeof process.env.MYSQL_DATABASE === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(process.env.MYSQL_DATABASE)) {
+  dbName = process.env.MYSQL_DATABASE;
+}
 const backups = [];
 try {
   for (const file of fs.readdirSync(path.join(envBase, 'backups'))) {
@@ -116,7 +142,8 @@ try {
 backups.sort((a, b) => b.mtime.localeCompare(a.mtime));
 process.stdout.write(JSON.stringify({
   currentRealpath, stateHasPrevious, statePreviousReleaseId, dirs, eventsText,
-  diskTotalBytes, diskFreeBytes, memTotalBytes: os.totalmem(), memFreeBytes: os.freemem(), loadavg: os.loadavg(),
+  diskTotalBytes, diskFreeBytes, memTotalBytes: os.totalmem(), memFreeBytes: os.freemem(),
+  swapTotalBytes, swapFreeBytes, dbName, sslMeta, loadavg: os.loadavg(),
   serviceActive, backups
 }));
 `;
@@ -126,7 +153,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const envKey = process.argv[1];
 const taskId = process.argv[2];
-if ((envKey !== 'test' && envKey !== 'prod') || !/^[A-Za-z0-9._-]{1,80}$/.test(taskId) || taskId.includes('..')) {
+if ((envKey !== 'test' && envKey !== 'prod') || !/^[A-Za-z0-9][A-Za-z0-9._-]{7,79}$/.test(taskId) || taskId.includes('..')) {
   process.stderr.write('bad params');
   process.exit(2);
 }
@@ -139,21 +166,62 @@ try {
 }
 `;
 
-interface CachedDirSize {
-  sizeBytes: number;
+interface CachedReleasesDiskStats {
   cachedAt: number;
-  metaMtimeMs: number;
+  byDir: Map<string, { sizeBytes: number; exclusiveBytes: number }>;
 }
 
-const dirSizeCache = new Map<string, CachedDirSize>();
+const releasesDiskStatsCache = new Map<string, CachedReleasesDiskStats>();
 const DIR_SIZE_CACHE_TTL_MS = 30_000;
 
-function safeMtimeMs(filePath: string): number {
-  try {
-    return fs.statSync(filePath).mtimeMs;
-  } catch {
-    return 0;
+/** 本地 releases 目录磁盘统计（30s TTL）：sizeBytes 逻辑大小，exclusiveBytes 按 (dev,ino) 引用计数独占字节 */
+function computeReleasesDiskStats(
+  releasesRoot: string,
+  dirNames: string[],
+): Map<string, { sizeBytes: number; exclusiveBytes: number }> {
+  const cached = releasesDiskStatsCache.get(releasesRoot);
+  if (cached && Date.now() - cached.cachedAt < DIR_SIZE_CACHE_TTL_MS) return cached.byDir;
+  const perDir = new Map<string, { sum: number; files: Map<string, number> }>();
+  const inodeRefs = new Map<string, number>();
+  const walk = (current: string, depth: number, out: { sum: number; files: Map<string, number> }): void => {
+    if (depth > 30) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      try {
+        if (entry.isDirectory()) walk(full, depth + 1, out);
+        else if (entry.isFile()) {
+          const st = fs.statSync(full);
+          out.sum += st.size;
+          const key = `${st.dev}:${st.ino}`;
+          if (!out.files.has(key)) out.files.set(key, st.size);
+        }
+      } catch {
+        // 并发删除单文件忽略
+      }
+    }
+  };
+  for (const name of dirNames) {
+    const out = { sum: 0, files: new Map<string, number>() };
+    walk(path.join(releasesRoot, name), 0, out);
+    perDir.set(name, out);
+    for (const key of out.files.keys()) inodeRefs.set(key, (inodeRefs.get(key) ?? 0) + 1);
   }
+  const byDir = new Map<string, { sizeBytes: number; exclusiveBytes: number }>();
+  for (const [name, out] of perDir) {
+    let exclusiveBytes = 0;
+    for (const [key, size] of out.files) {
+      if ((inodeRefs.get(key) ?? 0) <= 1) exclusiveBytes += size;
+    }
+    byDir.set(name, { sizeBytes: out.sum, exclusiveBytes });
+  }
+  releasesDiskStatsCache.set(releasesRoot, { cachedAt: Date.now(), byDir });
+  return byDir;
 }
 
 function safeMtimeIso(filePath: string): string | null {
@@ -178,39 +246,6 @@ function safeReadText(filePath: string): string | null {
   } catch {
     return null;
   }
-}
-
-function computeLocalDirSize(dir: string): number {
-  const metaMtimeMs = safeMtimeMs(path.join(dir, 'release-meta.json'));
-  const cached = dirSizeCache.get(dir);
-  const now = Date.now();
-  if (cached && now - cached.cachedAt < DIR_SIZE_CACHE_TTL_MS && cached.metaMtimeMs === metaMtimeMs) {
-    return cached.sizeBytes;
-  }
-  const walk = (current: string, depth: number): number => {
-    if (depth > 30) return 0;
-    let sum = 0;
-    const entries: fs.Dirent[] = (() => {
-      try {
-        return fs.readdirSync(current, { withFileTypes: true });
-      } catch {
-        return [];
-      }
-    })();
-    for (const entry of entries) {
-      const full = path.join(current, entry.name);
-      try {
-        if (entry.isDirectory()) sum += walk(full, depth + 1);
-        else if (entry.isFile()) sum += fs.statSync(full).size;
-      } catch {
-        // 文件并发删除等场景忽略单文件错误
-      }
-    }
-    return sum;
-  };
-  const sizeBytes = walk(dir, 0);
-  dirSizeCache.set(dir, { sizeBytes, cachedAt: now, metaMtimeMs });
-  return sizeBytes;
 }
 
 function readJsonObjectFile(filePath: string): Record<string, unknown> | null {
@@ -288,8 +323,11 @@ export class ReleaseRegistryService {
   }
 
   async getEnvRow(envKey: DeployEnvKey): Promise<SysDeployEnv> {
-    const rows = await this.ensureEnvRows();
-    const found = rows.find((row) => row.envKey === envKey);
+    let found = await SysDeployEnv.findOne({ envKey });
+    if (!found) {
+      await this.ensureEnvRows();
+      found = await SysDeployEnv.findOne({ envKey });
+    }
     if (!found) throw new ApiError(500, '环境目标配置缺失');
     return found;
   }
@@ -325,21 +363,11 @@ export class ReleaseRegistryService {
       patch.backendPort = port;
     }
 
-    if ('domain' in body) {
-      if (typeof body.domain !== 'string' || body.domain.length > 253) {
-        throw new ApiError(400, '域名格式不正确');
-      }
-      if (body.domain !== '' && !FQDN_PATTERN.test(body.domain)) {
-        throw new ApiError(400, '域名格式不正确（仅支持纯域名，不含端口与特殊字符）');
-      }
-      patch.domain = body.domain;
-    }
-
-    if ('sslMode' in body) {
-      if (body.sslMode !== 'certbot' && body.sslMode !== 'manual') {
-        throw new ApiError(400, 'SSL 模式仅支持 certbot 或 manual');
-      }
-      patch.sslMode = body.sslMode as SslMode;
+    if ('domain' in body || 'sslMode' in body) {
+      throw new ApiError(
+        400,
+        '域名与证书模式须通过 SSL 应用接口校验并应用到服务器后生效，请调用 /api/release/ssl/apply',
+      );
     }
 
     if (Object.keys(patch).length === 0) {
@@ -369,6 +397,7 @@ export class ReleaseRegistryService {
           ctx.app.config.release.releaseBaseDir,
           ctx.app.config.release.releaseStateRoot,
           ctx.app.config.release.releaseTestMode,
+          ctx,
         );
         return assembleOverview(envKey, facts, row, ctx.app.config.release.releaseTestMode);
       } catch (err) {
@@ -401,6 +430,17 @@ export class ReleaseRegistryService {
       if (!facts || !Array.isArray(facts.dirs)) {
         throw new Error('远端采集输出格式不正确');
       }
+      // 远端 ssl-meta.json 与 DB 缓存不一致时异步同步非敏感字段（失败不影响概览读取）
+      if (facts.sslMeta && typeof facts.sslMeta === 'object') {
+        const sslMeta = facts.sslMeta as Record<string, unknown>;
+        const rawMode = sslMeta.sslMode ?? sslMeta.mode;
+        const cachePatch: Record<string, unknown> = { certMeta: { ...sslMeta } };
+        if (typeof sslMeta.domain === 'string' && sslMeta.domain) cachePatch.domain = sslMeta.domain;
+        if (rawMode === 'manual' || rawMode === 'certbot') cachePatch.sslMode = rawMode;
+        void SysDeployEnv.update({ id: Number(row.id) }, cachePatch as Parameters<typeof SysDeployEnv.update>[1]).catch(
+          () => undefined,
+        );
+      }
       return assembleOverview(envKey, facts, row, ctx.app.config.release.releaseTestMode);
     } catch (err) {
       const message = (err as Error).message || 'SSH 远端采集失败';
@@ -424,6 +464,7 @@ export class ReleaseRegistryService {
       sslMode: row.sslMode,
       backendPort: Number(row.backendPort),
       certMeta: readCertMetaObject(row.certMeta),
+      dbName: null,
     };
   }
 
@@ -489,7 +530,7 @@ export class ReleaseRegistryService {
     const runtimeEnv = ctx.app.config.release.runtimeEnv as RuntimeEnv;
     const envRow = await this.getEnvRow(envKey);
     const job = await SysDeployJob.findOne({ taskId });
-    const matchedJob = job && job.envKey === envKey ? job : null;
+    let matchedJob = job && job.envKey === envKey ? job : null;
 
     let fileTask: Record<string, unknown> | null = null;
     if (this.isLocalTarget(runtimeEnv, envKey, envRow)) {
@@ -538,6 +579,10 @@ export class ReleaseRegistryService {
     // 磁盘 task JSON 为实时权威：优先返回，并顺带回写 sys_deploy_job 防重启后陈旧 DB 状态残留
     if (fileTask && (!fileTask.envKey || fileTask.envKey === envKey)) {
       await syncJobFromTask({ ...fileTask, taskId }).catch(() => undefined);
+      const refreshed = await SysDeployJob.findOne({ taskId }).catch(() => null);
+      if (refreshed && refreshed.envKey === envKey) {
+        matchedJob = refreshed;
+      }
       if (fileTask.status === 'success' || fileTask.status === 'failed') {
         releaseEnvTaskLock(envKey, taskId);
       }
@@ -580,23 +625,27 @@ export class ReleaseRegistryService {
     releaseBaseDir: string,
     releaseStateRoot: string,
     releaseTestMode: boolean,
+    ctx: Context,
   ): Promise<EnvFacts> {
     const envBase = path.join(releaseBaseDir, envKey);
     const releasesDir = path.join(envBase, 'releases');
     const dirs: EnvFacts['dirs'] = [];
     try {
       const entries = fs.readdirSync(releasesDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-        if (!isValidReleaseIdLocal(entry.name)) continue;
-        const full = path.join(releasesDir, entry.name);
-        const mtime = safeMtimeIso(full);
+      const dirNames = entries
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && isValidReleaseIdLocal(entry.name))
+        .map((entry) => entry.name);
+      const diskStats = computeReleasesDiskStats(releasesDir, dirNames);
+      for (const name of dirNames) {
+        const full = path.join(releasesDir, name);
+        const stats = diskStats.get(name) ?? { sizeBytes: 0, exclusiveBytes: 0 };
         dirs.push({
-          id: entry.name,
+          id: name,
           meta: readJsonObjectFile(path.join(full, 'release-meta.json')),
           version: readJsonObjectFile(path.join(full, 'web', 'version.json')),
-          sizeBytes: computeLocalDirSize(full),
-          mtime,
+          sizeBytes: stats.sizeBytes,
+          exclusiveBytes: stats.exclusiveBytes,
+          mtime: safeMtimeIso(full),
         });
       }
     } catch {
@@ -618,39 +667,66 @@ export class ReleaseRegistryService {
 
     const eventsText = safeReadText(path.join(releaseStateRoot, envKey, 'events.jsonl'));
 
-    let diskTotalBytes: number | null = null;
-    let diskFreeBytes: number | null = null;
-    try {
-      const { stdout } = await execFileAsync('df', ['-B1', '--output=size,avail', envBase.replace(/\\/g, '/')], {
-        timeout: 5000,
-        shell: false,
-        windowsHide: true,
-      });
-      const lines = stdout.trim().split(/\r?\n/);
-      if (lines.length >= 2) {
-        const nums = lines[1].trim().split(/\s+/).map(Number);
-        if (Number.isFinite(nums[0]) && Number.isFinite(nums[1])) {
-          diskTotalBytes = nums[0];
-          diskFreeBytes = nums[1];
-        }
+    const diskSpace = (() => {
+      try {
+        const statfsTarget = fs.existsSync(envBase) ? envBase : releaseBaseDir;
+        const st = fs.statfsSync(statfsTarget);
+        return {
+          diskTotalBytes: Number(st.blocks) * Number(st.bsize),
+          diskFreeBytes: Number(st.bavail) * Number(st.bsize),
+        };
+      } catch {
+        return { diskTotalBytes: null, diskFreeBytes: null };
       }
-    } catch {
-      diskTotalBytes = null;
-      diskFreeBytes = null;
-    }
+    })();
+    const { diskTotalBytes, diskFreeBytes } = diskSpace;
 
     let serviceActive: string | null = null;
     if (!releaseTestMode && process.platform === 'linux') {
       try {
-        const { stdout } = await execFileAsync('systemctl', ['is-active', `lingcraft-${envKey}.service`], {
+        const res = spawnSync('systemctl', ['is-active', `lingcraft-${envKey}.service`], {
+          encoding: 'utf8',
           timeout: 5000,
-          shell: false,
         });
-        serviceActive = stdout.trim() || null;
+        serviceActive = res.stdout ? res.stdout.trim() || null : null;
       } catch {
         serviceActive = null;
       }
     }
+
+    let swapTotalBytes: number | null = null;
+    let swapFreeBytes: number | null = null;
+    if (process.platform === 'linux') {
+      try {
+        const meminfo = fs.readFileSync('/proc/meminfo', 'utf8');
+        const st = meminfo.match(/^SwapTotal:\s+(\d+)\s+kB/m);
+        const sf = meminfo.match(/^SwapFree:\s+(\d+)\s+kB/m);
+        if (st && sf) {
+          swapTotalBytes = Number(st[1]) * 1024;
+          swapFreeBytes = Number(sf[1]) * 1024;
+        }
+      } catch {
+        // 非容器或无权限读取 meminfo 时保持 null
+      }
+    }
+
+    let dbName: string | null = null;
+    try {
+      const envText = fs.readFileSync('/etc/lingcraft/' + envKey + '.env', 'utf8');
+      const m = envText.match(/^MYSQL_DATABASE=(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*$/m);
+      const candidate = m ? m[1] || m[2] || m[3] || '' : '';
+      if (/^[A-Za-z0-9_-]{1,64}$/.test(candidate)) dbName = candidate;
+    } catch {
+      // 无目标机 env 文件时回退当前进程 DB 名
+    }
+    if (!dbName) {
+      const fallbackDbName =
+        process.env.MYSQL_DATABASE ||
+        (ctx.app.config.orm as unknown as { database?: string } | undefined)?.database ||
+        null;
+      if (fallbackDbName && /^[A-Za-z0-9_-]{1,64}$/.test(fallbackDbName)) dbName = fallbackDbName;
+    }
+    const sslMeta = readJsonObjectFile(path.join(releaseStateRoot, envKey, 'ssl-meta.json'));
 
     const backups: EnvFacts['backups'] = [];
     try {
@@ -685,6 +761,10 @@ export class ReleaseRegistryService {
       diskFreeBytes,
       memTotalBytes: os.totalmem(),
       memFreeBytes: os.freemem(),
+      swapTotalBytes,
+      swapFreeBytes,
+      dbName,
+      sslMeta,
       loadavg: os.loadavg(),
       serviceActive,
       backups,

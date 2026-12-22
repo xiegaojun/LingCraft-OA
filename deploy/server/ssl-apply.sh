@@ -52,8 +52,8 @@ if ! [[ "$DOMAIN" =~ ^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2
   exit 2
 fi
 case "$MODE" in
-  manual|certbot) ;;
-  *) echo "[ssl-apply] mode 必须为 manual|certbot" >&2; exit 2 ;;
+  manual|certbot|renew) ;;
+  *) echo "[ssl-apply] mode 必须为 manual|certbot|renew" >&2; exit 2 ;;
 esac
 if [ -n "$EMAIL" ] && ! [[ "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
   echo "[ssl-apply] email 格式非法" >&2
@@ -214,7 +214,9 @@ else
   SSL_KEY_PATH="$LETSENCRYPT_LIVE_DIR/$DOMAIN/privkey.pem"
   if [ "$TEST_MODE" != "true" ]; then
     mkdir -p "$LETSENCRYPT_WEBROOT"
-    if [ -f "$SSL_CERT_PATH" ]; then
+    if [ "$MODE" = "renew" ]; then
+      certbot renew --cert-name "$DOMAIN" --non-interactive --deploy-hook "systemctl reload nginx"
+    elif [ -f "$SSL_CERT_PATH" ]; then
       certbot renew --cert-name "$DOMAIN" --non-interactive --deploy-hook "systemctl reload nginx"
     else
       CERTBOT_ARGS=(certonly --webroot -w "$LETSENCRYPT_WEBROOT" -d "$DOMAIN" --non-interactive --agree-tos --deploy-hook "systemctl reload nginx")
@@ -308,10 +310,11 @@ node --input-type=module -e '
     meta = readCertificateMeta(certPath);
   }
   const now = new Date().toISOString();
+  const effectiveSslMode = process.env.MODE === "renew" ? "certbot" : process.env.MODE;
   const sslMeta = {
     domain: process.env.DOMAIN,
     mode: process.env.MODE,
-    sslMode: process.env.MODE,
+    sslMode: effectiveSslMode,
     subject: meta?.subject ?? null,
     issuer: meta?.issuer ?? null,
     validFrom: meta?.validFrom ?? null,
@@ -329,7 +332,7 @@ node --input-type=module -e '
   fs.writeFileSync(tmp, JSON.stringify(sslMeta, null, 2), { encoding: "utf8", mode: 0o660 });
   fs.renameSync(tmp, outFile);
   try { fs.chmodSync(outFile, 0o660); } catch {}
-  const result = { ok: true, envKey: process.env.ENV_KEY, mode: process.env.MODE, sslMode: process.env.MODE, domain: process.env.DOMAIN, sslCert: certPath, meta, sslMeta, sslMetaPath: outFile };
+  const result = { ok: true, envKey: process.env.ENV_KEY, mode: process.env.MODE, sslMode: effectiveSslMode, domain: process.env.DOMAIN, sslCert: certPath, meta, sslMeta, sslMetaPath: outFile };
   if (process.env.EXTERNAL_WARNING) { result.warning = process.env.EXTERNAL_WARNING; result.note = process.env.EXTERNAL_WARNING; }
   process.stdout.write(JSON.stringify(result) + "\n");
 '

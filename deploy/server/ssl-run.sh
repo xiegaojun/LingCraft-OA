@@ -28,7 +28,7 @@ LC_TMP_DIR="$TMP_DIR" LC_TMP_JSON="$TMP_JSON" node -e '
   let b;
   try { b = JSON.parse(fs.readFileSync(e.LC_TMP_JSON, "utf8")); } catch { fail("stdin 必须为合法 JSON"); }
   if (!b || typeof b !== "object" || Array.isArray(b)) fail("stdin JSON 必须是对象");
-  if (b.mode !== "manual" && b.mode !== "certbot") fail("mode 必须为 manual|certbot");
+  if (b.mode !== "manual" && b.mode !== "certbot" && b.mode !== "renew") fail("mode 必须为 manual|certbot|renew");
   if (typeof b.domain !== "string" || !/^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/.test(b.domain) || b.domain.includes("..")) fail("domain 格式非法");
   if (b.email !== undefined && (typeof b.email !== "string" || !/^[\w.%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(b.email))) fail("email 格式非法");
   const args = [];
@@ -48,6 +48,7 @@ LC_TMP_DIR="$TMP_DIR" LC_TMP_JSON="$TMP_JSON" node -e '
   args.push("--domain", b.domain, "--mode", b.mode);
   if (b.email) args.push("--email", b.email);
   fs.writeFileSync(path.join(e.LC_TMP_DIR, "args.bin"), Buffer.from(args.join("\0") + "\0"));
+  fs.writeFileSync(path.join(e.LC_TMP_DIR, "mode.txt"), b.mode);
 '
 PARSE_RC=$?
 set -e
@@ -57,6 +58,11 @@ if [ "$PARSE_RC" -ne 0 ]; then
 fi
 
 mapfile -d '' -t EXTRA_ARGS < "$TMP_DIR/args.bin" || true
+
+if [ "$(cat "$TMP_DIR/mode.txt")" = "renew" ] && [ "${RELEASE_TEST_MODE:-false}" = "true" ]; then
+  echo '{"ok":false,"status":400,"error":"测试模式不执行真实 Certbot 续期"}'
+  exit 1
+fi
 
 set +e
 OUT="$(bash "$SCRIPT_DIR/ssl-apply.sh" --env "$ENV_KEY" "${EXTRA_ARGS[@]}" 2>"$TMP_DIR/stderr.log")"

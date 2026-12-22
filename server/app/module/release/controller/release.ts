@@ -18,6 +18,7 @@ import { ReleaseServerService } from '../service/ReleaseServerService.ts';
 import { ReleaseActionService } from '../service/ReleaseActionService.ts';
 import { ReleaseSslService } from '../service/ReleaseSslService.ts';
 import { assertEnvOperationScope, parseEnvKey } from '../lib/release_runtime.ts';
+import { getRuntimeEnv } from '../../../lib/runtime_env.ts';
 import type { DeployEnvKey } from '../model/SysDeployEnv.ts';
 
 function parseEnvKeyParam(raw: string): DeployEnvKey {
@@ -57,7 +58,14 @@ export class ReleaseController {
 
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/servers' })
   async listServers(@HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
-    await this.permissionService.assertReleaseMenuPermission(ctx.currentUser!);
+    const user = ctx.currentUser!;
+    await this.permissionService.assertReleaseMenuPermission(user);
+    await this.permissionService.assertReleaseButtonPermission(user, 'configServer');
+    await this.permissionService.assertReleaseRuntimeRole(
+      user,
+      ['development'],
+      '仅开发环境实例可查看发布服务器凭据配置',
+    );
     return success(await this.releaseServerService.listServers());
   }
 
@@ -136,30 +144,23 @@ export class ReleaseController {
     const user = ctx.currentUser!;
     await this.permissionService.assertReleaseMenuPermission(user);
     const bodyObj = requireObject(body);
-    const hasConnection = 'serverId' in bodyObj || 'backendPort' in bodyObj;
-    const hasSsl = 'domain' in bodyObj || 'sslMode' in bodyObj;
-    if (!hasConnection && !hasSsl) {
-      throw new ApiError(400, '请提供要更新的配置字段（serverId/backendPort 或 domain/sslMode）');
-    }
-    // 两组权限与角色分别全部校验通过后才写库，任一不满足整批拒绝
-    if (hasConnection) {
-      await this.permissionService.assertReleaseButtonPermission(user, 'configServer');
-      await this.permissionService.assertReleaseRuntimeRole(
-        user,
-        ['development'],
-        '仅开发环境实例可修改服务器连接与端口配置',
+    if ('domain' in bodyObj || 'sslMode' in bodyObj) {
+      throw new ApiError(
+        400,
+        '域名与证书模式须通过 SSL 应用接口校验并应用到服务器后生效，请调用 /api/release/ssl/apply',
       );
     }
-    if (hasSsl) {
-      await this.permissionService.assertReleaseButtonPermission(user, 'manageSsl');
-      const runtimeEnv = ctx.app.config.release.runtimeEnv;
-      if (runtimeEnv !== 'development') {
-        const localKey = runtimeEnv === 'production' ? 'prod' : 'test';
-        if (envKey !== localKey) {
-          throw new ApiError(403, '本机环境角色仅允许配置本机环境的域名与 SSL');
-        }
-      }
+    const keys = Object.keys(bodyObj);
+    const hasConnection = 'serverId' in bodyObj || 'backendPort' in bodyObj;
+    if (!hasConnection || keys.some((k) => k !== 'serverId' && k !== 'backendPort')) {
+      throw new ApiError(400, 'PUT /envs/:envKey 仅支持更新 serverId 或 backendPort 连接字段');
     }
+    await this.permissionService.assertReleaseButtonPermission(user, 'configServer');
+    await this.permissionService.assertReleaseRuntimeRole(
+      user,
+      ['development'],
+      '仅开发环境实例可修改服务器连接与端口配置',
+    );
     return success(await this.releaseRegistryService.updateEnv(envKey, bodyObj));
   }
 
@@ -249,16 +250,51 @@ export class ReleaseController {
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<unknown>> {
     await this.permissionService.assertReleaseMenuPermission(ctx.currentUser!);
-    return success(await this.releaseSslService.dnsCheck(rawEnv));
+    return success(await this.releaseSslService.dnsCheck(rawEnv, ctx.app.config.release.releaseStateRoot));
+  }
+
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/ssl/renew' })
+  async renewSsl(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
+    const user = ctx.currentUser!;
+    await this.permissionService.assertReleaseMenuPermission(user);
+    await this.permissionService.assertReleaseButtonPermission(user, 'manageSsl');
+    return success(await this.releaseSslService.renewSsl(body, ctx));
+  }
+
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/ssl/precheck' })
+  async sslPrecheck(
+    @HTTPQuery({ name: 'env' }) rawEnv: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<unknown>> {
+    await this.permissionService.assertReleaseMenuPermission(ctx.currentUser!);
+    return success(await this.releaseSslService.sslPrecheck(parseEnvKey(rawEnv), ctx));
   }
 
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/precheck' })
   async precheck(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
     const user = ctx.currentUser!;
     await this.permissionService.assertReleaseMenuPermission(user);
+    const envKey = parseEnvKey(requireObject(body).envKey);
+    if (getRuntimeEnv() === 'development') {
+      await this.permissionService.assertReleaseButtonPermission(user, 'configServer');
+      await this.permissionService.assertReleaseRuntimeRole(
+        user,
+        ['development'],
+        '仅开发环境实例可执行跨环境服务器预检',
+      );
+    } else {
+      assertEnvOperationScope(envKey);
+    }
+    return success(await this.releaseActionService.precheck({ envKey }, ctx));
+  }
+
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/bootstrap' })
+  async bootstrap(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
+    const user = ctx.currentUser!;
+    await this.permissionService.assertReleaseMenuPermission(user);
     await this.permissionService.assertReleaseButtonPermission(user, 'configServer');
-    await this.permissionService.assertReleaseRuntimeRole(user, ['development'], '仅开发环境实例可执行远端服务器预检');
-    return success(await this.releaseActionService.precheck(body, ctx));
+    await this.permissionService.assertReleaseRuntimeRole(user, ['development'], '仅开发环境实例可初始化目标服务器');
+    return success(await this.releaseActionService.bootstrap(body, ctx));
   }
 
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/backups/download' })
