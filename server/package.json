@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
     "clean": "tsc -b --clean && node scripts/clean-build.mjs",
-    "db:reset:test": "node scripts/reset-test-db.mjs"
+    "db:reset:test": "node scripts/reset-test-db.mjs",
+    "db:harden": "node scripts/harden-schema.mjs"
   },
   "dependencies": {
     "@eggjs/cors": "4.1.0",

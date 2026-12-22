@@ -1,0 +1,359 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeEach, describe, expect, test } from 'vitest';
+import { hashSync } from 'bcryptjs';
+import { SERVER_DIR, executeSql, queryRows, resetTestDatabase } from '../helpers/database.ts';
+
+const CLI_PATH = path.join(SERVER_DIR, 'scripts', 'harden-schema.mjs');
+const TEST_DB = 'LingCraft-OA-test';
+
+interface CliResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+function runCli(args: string[]): Promise<CliResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI_PATH, ...args], {
+      cwd: SERVER_DIR,
+      env: { ...process.env },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+async function createBrokenFixture(): Promise<void> {
+  await resetTestDatabase();
+  await executeSql(`
+    CREATE TABLE \`sys_user\` (
+      \`id\` int NULL,
+      \`username\` varchar(50) NULL,
+      \`name\` varchar(50) NULL,
+      \`password_hash\` varchar(64) NULL,
+      \`status\` varchar(50) NULL,
+      \`is_builtin\` int NULL,
+      \`dept_id\` int NULL,
+      \`created_at\` varchar(50) NULL,
+      \`updated_at\` varchar(50) NULL,
+      \`last_seen_at\` varchar(50) NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+  `);
+  await executeSql(`
+    CREATE TABLE \`sys_dept\` (
+      \`id\` int NULL,
+      \`name\` varchar(64) NULL,
+      \`parent_id\` int NULL,
+      \`sort\` int NULL,
+      \`leader_id\` int NULL,
+      \`created_at\` varchar(50) NULL,
+      \`updated_at\` varchar(50) NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+  `);
+  await executeSql(`
+    CREATE TABLE \`sys_user_dept\` (
+      \`id\` int NULL,
+      \`user_id\` int NULL,
+      \`dept_id\` int NULL,
+      \`is_primary\` int NULL,
+      \`created_at\` varchar(50) NULL,
+      \`updated_at\` varchar(50) NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+  `);
+
+  const passwordHash = hashSync('123456', 10);
+  const users: Array<[number, string, number | null]> = [
+    [101, 'admin', 11],
+    [102, 'u102', 99],
+    [103, 'u103', null],
+    [104, 'u104', 13],
+    [105, 'u105', 11],
+  ];
+  for (const [id, username, deptId] of users) {
+    await executeSql(
+      `INSERT INTO sys_user (id, username, name, password_hash, status, is_builtin, dept_id, created_at, updated_at, last_seen_at)
+       VALUES (?, ?, ?, ?, 'enabled', ?, ?, '16/12/2026 17:08:22', '2026-12-22 21:36:10.026', '')`,
+      [id, username, username, passwordHash, id === 101 ? 1 : 0, deptId],
+    );
+  }
+  for (const [id, name] of [
+    [11, '总部'],
+    [12, '研发部'],
+    [13, '市场部'],
+  ]) {
+    await executeSql(
+      `INSERT INTO sys_dept (id, name, parent_id, sort, leader_id, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, NULL, '05/01/2025 08:09:10', '2026-01-02T03:04:05.006Z')`,
+      [id, name, id],
+    );
+  }
+
+  const relations: Array<[number, number, number, number]> = [
+    [1001, 101, 11, 1],
+    [1002, 101, 12, 0],
+    [1003, 101, 12, 1],
+    [1004, 102, 12, 1],
+    [1005, 102, 13, 1],
+  ];
+  for (const [id, userId, deptId, isPrimary] of relations) {
+    await executeSql(
+      `INSERT INTO sys_user_dept (id, user_id, dept_id, is_primary, created_at, updated_at)
+       VALUES (?, ?, ?, ?, '16/12/2026 17:08:22', '')`,
+      [id, userId, deptId, isPrimary],
+    );
+  }
+}
+
+async function columnInfo(table: string, column: string) {
+  const rows = await queryRows<{
+    dataType: string;
+    columnType: string;
+    extra: string;
+    columnKey: string;
+    charLength: number | null;
+  }>(
+    `SELECT DATA_TYPE AS dataType, COLUMN_TYPE AS columnType, EXTRA AS extra, COLUMN_KEY AS columnKey,
+            CHARACTER_MAXIMUM_LENGTH AS charLength
+     FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [table, column],
+  );
+  return rows[0];
+}
+
+async function indexColumnLists(table: string): Promise<Array<{ unique: boolean; columns: string[] }>> {
+  const rows = await queryRows<{ indexName: string; nonUnique: number; columnName: string }>(
+    `SELECT INDEX_NAME AS indexName, NON_UNIQUE AS nonUnique, COLUMN_NAME AS columnName
+     FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?
+     ORDER BY INDEX_NAME ASC, SEQ_IN_INDEX ASC`,
+    [table],
+  );
+  const grouped = new Map<string, { unique: boolean; columns: string[] }>();
+  for (const row of rows) {
+    const entry = grouped.get(row.indexName) ?? { unique: Number(row.nonUnique) === 0, columns: [] };
+    entry.columns.push(row.columnName);
+    grouped.set(row.indexName, entry);
+  }
+  return [...grouped.values()];
+}
+
+describe('核心表物理结构治理：CLI 预检与备份后治理（Seam A）', () => {
+  let tempBackupRoot = '';
+  let backupDir = '';
+
+  beforeEach(async () => {
+    if (!tempBackupRoot) {
+      tempBackupRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'lingcraft-schema-test-'));
+    }
+    backupDir = path.join(tempBackupRoot, `case-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    await createBrokenFixture();
+  });
+
+  afterAll(async () => {
+    await resetTestDatabase();
+    if (tempBackupRoot) {
+      await fs.rm(tempBackupRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('1. --check 只读识别缺 PK、非自增、重复关系与待转换时间列，退出码为 0 且不修改数据', async () => {
+    const result = await runCli(['--check', '--database', TEST_DB]);
+    expect(result.code).toBe(0);
+    const report = JSON.parse(result.stdout);
+    expect(report.database).toBe(TEST_DB);
+    expect(report.tables.sys_user.hasPrimaryKey).toBe(false);
+    expect(report.tables.sys_user.idAutoIncrement).toBe(false);
+    expect(report.tables.sys_user.idColumnType).toBe('int');
+    expect(report.tables.sys_user.columns.created_at.dataType).toBe('varchar');
+    expect(report.tables.sys_user_dept.duplicateRelationExtraRows).toBe(1);
+    expect(report.tables.sys_user_dept.multiPrimaryUserCount).toBe(2);
+    expect(report.invalidTimestamps).toEqual([]);
+    expect(report.hasHardErrors).toBe(false);
+
+    // --check 不做任何修改
+    const idCol = await columnInfo('sys_user', 'id');
+    expect(idCol.columnType).toBe('int');
+    expect(idCol.columnKey).toBe('');
+    const users = await queryRows<{ total: number }>('SELECT COUNT(*) AS total FROM sys_user');
+    expect(Number(users[0].total)).toBe(5);
+  });
+
+  test('2. --apply 缺少或不匹配 --confirm-database 时拒绝执行且不改库、不生成备份', async () => {
+    const missing = await runCli(['--apply', '--database', TEST_DB, '--backup-dir', backupDir]);
+    expect(missing.code).not.toBe(0);
+
+    const mismatched = await runCli([
+      '--apply',
+      '--database',
+      TEST_DB,
+      '--confirm-database',
+      'LingCraft-OA',
+      '--backup-dir',
+      backupDir,
+    ]);
+    expect(mismatched.code).not.toBe(0);
+
+    const idCol = await columnInfo('sys_user', 'id');
+    expect(idCol.columnType).toBe('int');
+    const relations = await queryRows<{ total: number }>('SELECT COUNT(*) AS total FROM sys_user_dept');
+    expect(Number(relations[0].total)).toBe(5);
+    await expect(fs.access(backupDir)).rejects.toThrow();
+  });
+
+  test('3. --apply 先备份再治理：保留原 ID/行数、PK/自增/索引/时间/密码列/collation 修复正确且幂等', async () => {
+    const args = ['--apply', '--database', TEST_DB, '--confirm-database', TEST_DB, '--backup-dir', backupDir];
+    const first = await runCli(args);
+    expect(first.code, first.stderr || first.stdout).toBe(0);
+
+    // 备份文件生成且非空、含建表与数据
+    const files = (await fs.readdir(backupDir)).filter((file) => file.endsWith('.sql'));
+    expect(files).toHaveLength(1);
+    const backupPath = path.join(backupDir, files[0]);
+    const stat = await fs.stat(backupPath);
+    expect(stat.size).toBeGreaterThan(0);
+    const backupContent = await fs.readFile(backupPath, 'utf8');
+    expect(backupContent).toContain('CREATE TABLE');
+    expect(backupContent).toContain('u102');
+
+    // id 转 BIGINT AUTO_INCREMENT PRIMARY KEY
+    for (const table of ['sys_user', 'sys_dept', 'sys_user_dept']) {
+      const idCol = await columnInfo(table, 'id');
+      expect(idCol.dataType).toBe('bigint');
+      expect(idCol.extra).toContain('auto_increment');
+      expect(idCol.columnKey).toBe('PRI');
+    }
+
+    // 时间列转 datetime 且语义一致、空串 last_seen_at 变 NULL、password_hash 255
+    for (const [table, col] of [
+      ['sys_user', 'created_at'],
+      ['sys_user', 'updated_at'],
+      ['sys_user', 'last_seen_at'],
+      ['sys_dept', 'created_at'],
+      ['sys_user_dept', 'created_at'],
+    ]) {
+      const info = await columnInfo(table, col);
+      expect(info.dataType).toBe('datetime');
+    }
+    const passwordCol = await columnInfo('sys_user', 'password_hash');
+    expect(Number(passwordCol.charLength)).toBe(255);
+
+    const adminTime = await queryRows<{ createdAt: string; updatedAt: string; lastSeenAt: string | null }>(
+      `SELECT DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS createdAt,
+              DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS updatedAt,
+              last_seen_at AS lastSeenAt
+       FROM sys_user WHERE id = 101`,
+    );
+    expect(adminTime[0].createdAt).toBe('2026-12-16 17:08:22');
+    expect(adminTime[0].updatedAt).toBe('2026-12-22 21:36:10');
+    expect(adminTime[0].lastSeenAt).toBeNull();
+
+    // collation 统一 utf8mb4_unicode_ci
+    const collations = await queryRows<{ tableCollation: string }>(
+      `SELECT TABLE_COLLATION AS tableCollation FROM information_schema.TABLES
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_user'`,
+    );
+    expect(collations[0].tableCollation).toBe('utf8mb4_unicode_ci');
+
+    // 索引补齐（按有序列组合）
+    const userIndexes = await indexColumnLists('sys_user');
+    expect(userIndexes).toEqual(
+      expect.arrayContaining([
+        { unique: true, columns: ['username'] },
+        { unique: false, columns: ['status', 'id'] },
+        { unique: false, columns: ['dept_id'] },
+      ]),
+    );
+    const relationIndexes = await indexColumnLists('sys_user_dept');
+    expect(relationIndexes).toEqual(
+      expect.arrayContaining([
+        { unique: true, columns: ['user_id', 'dept_id'] },
+        { unique: false, columns: ['dept_id', 'user_id'] },
+      ]),
+    );
+
+    // 原 ID 与行数保持，完全重复关系去重且主部门规则正确
+    const userIds = await queryRows<{ id: number }>('SELECT id FROM sys_user ORDER BY id');
+    expect(userIds.map((row) => Number(row.id))).toEqual([101, 102, 103, 104, 105]);
+    const deptIds = await queryRows<{ id: number }>('SELECT id FROM sys_dept ORDER BY id');
+    expect(deptIds.map((row) => Number(row.id))).toEqual([11, 12, 13]);
+    const relRows = await queryRows<{ id: number; user_id: number; dept_id: number; is_primary: number }>(
+      'SELECT id, user_id, dept_id, is_primary FROM sys_user_dept ORDER BY id',
+    );
+    expect(relRows.map((row) => Number(row.id))).toEqual([1001, 1002, 1004, 1005]);
+    expect(relRows.map((row) => [Number(row.user_id), Number(row.dept_id), Number(row.is_primary)])).toEqual([
+      [101, 11, 1],
+      [101, 12, 0],
+      [102, 12, 1],
+      [102, 13, 0],
+    ]);
+    const user102 = await queryRows<{ dept_id: number }>('SELECT dept_id FROM sys_user WHERE id = 102');
+    expect(Number(user102[0].dept_id)).toBe(12);
+
+    // 自增下界 > 现存最大 id（后续插入不冲突）
+    await executeSql(
+      `INSERT INTO sys_user (username, name, password_hash, status, is_builtin, created_at, updated_at)
+       VALUES ('after_harden', '治理后新用户', 'hash', 'enabled', 0, NOW(), NOW())`,
+    );
+    const newUser = await queryRows<{ id: number }>(`SELECT id FROM sys_user WHERE username = 'after_harden'`);
+    expect(Number(newUser[0].id)).toBeGreaterThan(105);
+
+    // 再次执行幂等成功、行数不变
+    const second = await runCli(args);
+    expect(second.code, second.stderr || second.stdout).toBe(0);
+    const relCount = await queryRows<{ total: number }>('SELECT COUNT(*) AS total FROM sys_user_dept');
+    expect(Number(relCount[0].total)).toBe(4);
+  });
+
+  test('4. 硬错误（重复 username / 非法时间字符串）预检即中止：非 0 退出、列出明细、不执行修改', async () => {
+    await executeSql(
+      `INSERT INTO sys_user (id, username, name, password_hash, status, is_builtin, created_at, updated_at)
+       VALUES (201, 'u102', '重复账号', 'hash', 'enabled', 0, NOW(), NOW())`,
+    );
+    const dupUser = await runCli([
+      '--apply',
+      '--database',
+      TEST_DB,
+      '--confirm-database',
+      TEST_DB,
+      '--backup-dir',
+      backupDir,
+    ]);
+    expect(dupUser.code).not.toBe(0);
+    expect(`${dupUser.stdout}\n${dupUser.stderr}`).toContain('u102');
+    expect((await columnInfo('sys_user', 'id')).columnType).toBe('int');
+    const afterDup = await queryRows<{ total: number }>('SELECT COUNT(*) AS total FROM sys_user');
+    expect(Number(afterDup[0].total)).toBe(6);
+
+    // 去掉重复 username，改测不可解析时间字符串
+    await executeSql('DELETE FROM sys_user WHERE id = 201');
+    await executeSql(`UPDATE sys_user SET created_at = 'not-a-date' WHERE id = 103`);
+    const badTime = await runCli([
+      '--apply',
+      '--database',
+      TEST_DB,
+      '--confirm-database',
+      TEST_DB,
+      '--backup-dir',
+      backupDir,
+    ]);
+    expect(badTime.code).not.toBe(0);
+    expect(`${badTime.stdout}\n${badTime.stderr}`).toContain('not-a-date');
+    expect((await columnInfo('sys_user', 'id')).columnType).toBe('int');
+    const createdAtCol = await columnInfo('sys_user', 'created_at');
+    expect(createdAtCol.dataType).toBe('varchar');
+    const badTimeRows = await queryRows<{ total: number }>(`SELECT COUNT(*) AS total FROM sys_user`);
+    expect(Number(badTimeRows[0].total)).toBe(5);
+  });
+});
