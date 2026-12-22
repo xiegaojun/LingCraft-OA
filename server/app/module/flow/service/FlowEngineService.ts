@@ -1678,8 +1678,7 @@ export class FlowEngineService {
         throw new ApiError(403, '无权查看该流程实例');
       }
     }
-    const userNames = await this.loadAllUserNames();
-    return this.buildFlowDetail(instance, userNames);
+    return this.buildFlowDetail(instance);
   }
 
   /**
@@ -1702,15 +1701,14 @@ export class FlowEngineService {
     if (!instance) {
       return null;
     }
-    const userNames = await this.loadAllUserNames();
-    return this.buildFlowDetail(instance, userNames);
+    return this.buildFlowDetail(instance);
   }
 
   /** 组装流程详情（实例 + 业务记录只读 + 字段元数据 + 进度 + 审批历史 + 任务状态 + 审批按钮）
    *  v3 实例：审批按钮 = 当前节点全部出线快照（名称/图标/目标），驳回线也是普通出线按钮（rejectButtons/rejectTargets 为空）；
    *  旧版在途实例：按快照返回旧 actionButtons / rejectButtons / rejectTargets 与旧进度。
    */
-  private async buildFlowDetail(instance: FlowInstance, userNames: Map<number, string>): Promise<FlowDetail> {
+  private async buildFlowDetail(instance: FlowInstance): Promise<FlowDetail> {
     const id = Number(instance.id);
     const storedDefinition = readStoredDefinition(instance.definition);
     const v3 = isV3FlowDefinition(storedDefinition);
@@ -1733,10 +1731,20 @@ export class FlowEngineService {
         .map((field) => ({ ...field }));
     }
 
-    // 审批历史（按记录 id 升序）
+    // 审批历史（按记录 id 升序）与任务状态
     const records = (await this.FlowApprovalRecord.find({ instanceId: id })).sort(
       (a, b) => Number(a.id) - Number(b.id),
     );
+    const taskRows = (await this.FlowTask.find({ instanceId: id })).sort((a, b) => Number(a.id) - Number(b.id));
+    // 只按详情实际引用到的用户 ID 精确查姓名（发起人、操作人/转交目标、任务处理人），不做全量用户映射
+    const userNames = await this.loadUserNames([
+      Number(instance.initiatorId),
+      ...records.flatMap((item) => [
+        Number(item.operatorId),
+        ...(item.targetUserId === null || item.targetUserId === undefined ? [] : [Number(item.targetUserId)]),
+      ]),
+      ...taskRows.map((item) => Number(item.assigneeId)),
+    ]);
     const history: FlowHistoryItem[] = records.map((item) => {
       const targetUserId =
         item.targetUserId === null || item.targetUserId === undefined ? null : Number(item.targetUserId);
@@ -1760,7 +1768,6 @@ export class FlowEngineService {
     });
 
     // 任务处理状态（按任务 id 升序）：多人审批时展示谁已同意 / 谁待办 / 谁被或签取消
-    const taskRows = (await this.FlowTask.find({ instanceId: id })).sort((a, b) => Number(a.id) - Number(b.id));
     const tasks: FlowTaskItem[] = taskRows.map((item) => ({
       id: Number(item.id),
       nodeId: item.nodeId,
@@ -2336,7 +2343,7 @@ export class FlowEngineService {
   }
 
   private async toInstanceItem(instance: FlowInstance): Promise<FlowInstanceItem> {
-    const userNames = await this.loadAllUserNames();
+    const userNames = await this.loadUserNames([Number(instance.initiatorId)]);
     return this.instanceToItem(instance, userNames);
   }
 
@@ -2361,51 +2368,52 @@ export class FlowEngineService {
     };
   }
 
-  /** 按实例 ID 集合一次性 IN 批量查询流程实例（消除逐任务 findOne N+1；原始行不实例化 Bone） */
+  /** 按实例 ID 集合分批 IN 批量查询流程实例（每批 ≤500，只取映射所需列，绝不拉 definition JSON 快照） */
   private async loadFlowInstancesByIds(instanceIds: number[]): Promise<Map<number, FlowInstance>> {
     const uniqueIds = [...new Set(instanceIds.filter((id) => Number.isInteger(id) && id > 0))];
-    if (uniqueIds.length === 0) {
-      return new Map();
-    }
-    const placeholders = uniqueIds.map(() => '?').join(', ');
-    const rows = rawQueryRows(
-      await rawQuery(this.FlowInstance, `SELECT * FROM \`flow_instance\` WHERE id IN (${placeholders})`, uniqueIds),
-    );
     const map = new Map<number, FlowInstance>();
-    for (const row of rows) {
-      map.set(Number(row.id), {
-        id: row.id as FlowInstance['id'],
-        status: row.status as FlowInstance['status'],
-        currentNodeId: (row.current_node_id as FlowInstance['currentNodeId']) ?? null,
-        flowId: row.flow_id as FlowInstance['flowId'],
-        flowName: String(row.flow_name ?? ''),
-        formId: row.form_id as FlowInstance['formId'],
-        formName: String(row.form_name ?? ''),
-        recordId: row.record_id as FlowInstance['recordId'],
-        recordTitle: String(row.record_title ?? ''),
-        initiatorId: row.initiator_id as FlowInstance['initiatorId'],
-        startedAt: row.started_at as FlowInstance['startedAt'],
-      } as FlowInstance);
+    for (let index = 0; index < uniqueIds.length; index += 500) {
+      const chunk = uniqueIds.slice(index, index + 500);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = rawQueryRows(
+        await rawQuery(
+          this.FlowInstance,
+          `SELECT id, status, current_node_id, flow_id, flow_name, form_id, form_name, record_id, record_title, initiator_id, started_at
+           FROM \`flow_instance\` WHERE id IN (${placeholders})`,
+          chunk,
+        ),
+      );
+      for (const row of rows) {
+        map.set(Number(row.id), {
+          id: row.id as FlowInstance['id'],
+          status: row.status as FlowInstance['status'],
+          currentNodeId: (row.current_node_id as FlowInstance['currentNodeId']) ?? null,
+          flowId: row.flow_id as FlowInstance['flowId'],
+          flowName: String(row.flow_name ?? ''),
+          formId: row.form_id as FlowInstance['formId'],
+          formName: String(row.form_name ?? ''),
+          recordId: row.record_id as FlowInstance['recordId'],
+          recordTitle: String(row.record_title ?? ''),
+          initiatorId: row.initiator_id as FlowInstance['initiatorId'],
+          startedAt: row.started_at as FlowInstance['startedAt'],
+        } as FlowInstance);
+      }
     }
     return map;
   }
 
-  /** 按给定 userIds 精确 IN 查询姓名（空 ID 集合直接返回空 Map，不查库） */
+  /** 按给定 userIds 分批（每批 ≤500）IN 精确查询姓名（空 ID 集合直接返回空 Map，不查库） */
   private async loadUserNames(userIds: Iterable<number>): Promise<Map<number, string>> {
     const uniqueIds = [...new Set([...userIds].filter((id) => Number.isInteger(id) && id > 0))];
-    if (uniqueIds.length === 0) {
-      return new Map();
+    const names = new Map<number, string>();
+    for (let index = 0; index < uniqueIds.length; index += 500) {
+      const chunk = uniqueIds.slice(index, index + 500);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = rawQueryRows(
+        await rawQuery(SysUser, `SELECT id, name FROM \`sys_user\` WHERE id IN (${placeholders})`, chunk),
+      );
+      for (const row of rows) names.set(Number(row.id), String(row.name));
     }
-    const placeholders = uniqueIds.map(() => '?').join(', ');
-    const rows = rawQueryRows(
-      await rawQuery(SysUser, `SELECT id, name FROM \`sys_user\` WHERE id IN (${placeholders})`, uniqueIds),
-    );
-    return new Map(rows.map((row) => [Number(row.id), String(row.name)]));
-  }
-
-  /** 流程详情页内部审批人/操作人引用汇总：详情结构字段保留原有全量姓名映射 */
-  private async loadAllUserNames(): Promise<Map<number, string>> {
-    const users = await SysUser.find();
-    return new Map(users.map((user) => [Number(user.id), user.name]));
+    return names;
   }
 }

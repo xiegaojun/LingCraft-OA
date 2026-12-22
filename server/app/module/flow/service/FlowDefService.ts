@@ -1,7 +1,6 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
-import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
@@ -164,13 +163,10 @@ export class FlowDefService {
       }));
   }
 
-  /** 设计器候选项：未删除表单（含字段）、启用用户与角色 */
+  /** 设计器候选项：未删除表单（含字段）与角色；users 保留兼容字段恒为空数组（设计器已改用远程用户选择器） */
   async listDesignerOptions(): Promise<FlowDesignerOptions> {
     const forms = await this.listFormOptions();
-    // 轻量列查询 + model:null 不实例化 Bone，保持响应 shape 兼容（设计器已改用远程选择器，不再消费该数组）
-    const users = rawQueryRows(
-      await rawQuery(SysUser, "SELECT id, name FROM `sys_user` WHERE status = 'enabled' ORDER BY id ASC"),
-    ).map((row) => ({ id: Number(row.id), name: String(row.name) }));
+    const users: Array<{ id: number; name: string }> = [];
     const roles = (await this.SysRole.find().order('id', 'asc')).map((role) => ({
       id: Number(role.id),
       name: role.name,
