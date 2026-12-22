@@ -1,10 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp, executeSql, queryRows } from '../helpers/database.ts';
+import { closeTestApp, createTestApp, executeSql, queryRows, SERVER_DIR } from '../helpers/database.ts';
 
 describe('发布管理：环境角色硬校验（LC_RUNTIME_ENV=production 对 admin 同样生效，Seam A）', () => {
   let app: MockApplication;
@@ -25,7 +25,9 @@ describe('发布管理：环境角色硬校验（LC_RUNTIME_ENV=production 对 a
 
   beforeAll(async () => {
     for (const key of envKeys) savedEnv[key] = process.env[key];
-    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-release-prod-role-'));
+    const cacheRoot = path.resolve(SERVER_DIR, '..', 'node_modules', '.cache');
+    fs.mkdirSync(cacheRoot, { recursive: true });
+    tempRoot = fs.mkdtempSync(path.join(cacheRoot, 'lc-release-prod-role-'));
     const baseDir = path.join(tempRoot, 'base').replace(/\\/g, '/');
     const stateRoot = path.join(tempRoot, 'state').replace(/\\/g, '/');
     process.env.LC_RUNTIME_ENV = 'production';
@@ -92,30 +94,87 @@ describe('发布管理：环境角色硬校验（LC_RUNTIME_ENV=production 对 a
     expect(
       (await app.httpRequest().put('/api/release/envs/prod').set(auth()).send({ backendPort: 17001 })).status,
     ).toBe(403);
-    // 混合字段即使 SSL 权限满足，因包含 serverId 连接字段也整批 403 且不写库
+    // PUT envs 携带 domain/sslMode 即使混合 serverId 或满足权限也一律 400，引导走 /ssl/apply
     const mixed = await app
       .httpRequest()
       .put('/api/release/envs/prod')
       .set(auth())
       .send({ serverId: null, domain: 'mixed.example.cn' });
-    expect(mixed.status).toBe(403);
+    expect(mixed.status).toBe(400);
+    // GET /servers 与 /bootstrap 在生产角色下对 admin 也 403
+    expect((await app.httpRequest().get('/api/release/servers').set(auth())).status).toBe(403);
+    expect((await app.httpRequest().post('/api/release/bootstrap').set(auth()).send({ envKey: 'prod' })).status).toBe(
+      403,
+    );
   });
 
-  test('生产角色可改本机 prod SSL 配置但不可改 test；只读接口仅允许本机 env，聚合接口 403', async () => {
-    const sslRes = await app
+  test('生产角色 SSL 须经 /ssl/apply 改本机 prod 且不可改 test；只读接口仅允许本机 env，聚合接口 403', async () => {
+    const dir = path.join(tempRoot, 'ssl');
+    fs.mkdirSync(dir, { recursive: true });
+    const makeCert = (domain: string, days: string) => {
+      const cert = path.join(dir, `${domain}.pem`);
+      const key = path.join(dir, `${domain}.key`);
+      execFileSync(
+        'openssl',
+        [
+          'req',
+          '-x509',
+          '-newkey',
+          'rsa:2048',
+          '-nodes',
+          '-keyout',
+          key,
+          '-out',
+          cert,
+          '-days',
+          days,
+          '-subj',
+          `/CN=${domain}`,
+          '-addext',
+          `subjectAltName=DNS:${domain}`,
+        ],
+        { timeout: 30_000, stdio: ['ignore', 'ignore', 'pipe'] },
+      );
+      return { certPem: fs.readFileSync(cert, 'utf8'), keyPem: fs.readFileSync(key, 'utf8') };
+    };
+
+    const putDomain = await app
       .httpRequest()
       .put('/api/release/envs/prod')
       .set(auth())
       .send({ domain: 'prod-ssl.example.cn', sslMode: 'manual' });
-    expect(sslRes.status).toBe(200);
-    expect(sslRes.body.data).toMatchObject({ envKey: 'prod', domain: 'prod-ssl.example.cn', sslMode: 'manual' });
+    expect(putDomain.status).toBe(400);
 
-    expect(
-      (await app.httpRequest().put('/api/release/envs/test').set(auth()).send({ domain: 'test-ssl.example.cn' }))
-        .status,
-    ).toBe(403);
+    const prodCert = makeCert('prod-ssl.example.cn', '30');
+    const testCert = makeCert('test-ssl.example.com', '30');
+    const cross = await app
+      .httpRequest()
+      .post('/api/release/ssl/apply')
+      .set(auth())
+      .send({ envKey: 'test', mode: 'manual', domain: 'test-ssl.example.com', ...testCert });
+    expect(cross.status).toBe(403);
+
+    const localOk = await app
+      .httpRequest()
+      .post('/api/release/ssl/apply')
+      .set(auth())
+      .send({ envKey: 'prod', mode: 'manual', domain: 'prod-ssl.example.cn', ...prodCert });
+    expect(localOk.status, JSON.stringify(localOk.body)).toBe(200);
+    expect(localOk.body.data).toMatchObject({ ok: true, domain: 'prod-ssl.example.cn', sslMode: 'manual' });
+
+    // 剩余有效期不足 24h 的手动证书拒绝应用（-days 1）
+    const shortCert = makeCert('short.example.com', '1');
+    const shortRes = await app
+      .httpRequest()
+      .post('/api/release/ssl/apply')
+      .set(auth())
+      .send({ envKey: 'prod', mode: 'manual', domain: 'short.example.com', ...shortCert });
+    expect(shortRes.status).toBe(400);
+    expect(shortRes.body.message).toContain('24');
 
     const prodOverview = await app.httpRequest().get('/api/release/overview?env=prod').set(auth());
+    expect(prodOverview.body.data.domain).toBe('prod-ssl.example.cn');
+    expect(prodOverview.body.data.sslMode).toBe('manual');
     expect(prodOverview.status).toBe(200);
     expect(prodOverview.body.data).toMatchObject({
       envKey: 'prod',

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
+import mysql from 'mysql2/promise';
 import { afterAll, beforeEach, describe, expect, test } from 'vitest';
 import { hashSync } from 'bcryptjs';
 import {
@@ -12,6 +12,7 @@ import {
   queryRows,
   resetTestDatabase,
 } from '../helpers/database.ts';
+import { isCoreSchemaBroken, rotateSchemaBackups } from '../../app/lib/schema_hardening.ts';
 import { loginAsAdmin } from '../helpers/auth.ts';
 
 const CLI_PATH = path.join(SERVER_DIR, 'scripts', 'harden-schema.mjs');
@@ -163,11 +164,21 @@ describe('核心表物理结构治理：CLI 预检与备份后治理（Seam A）
 
   beforeEach(async () => {
     if (!tempBackupRoot) {
-      tempBackupRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'lingcraft-schema-test-'));
+      const cacheRoot = path.resolve(SERVER_DIR, '..', 'node_modules', '.cache');
+      await fs.mkdir(cacheRoot, { recursive: true });
+      tempBackupRoot = await fs.mkdtemp(path.join(cacheRoot, 'lingcraft-schema-test-'));
     }
     backupDir = path.join(tempBackupRoot, `case-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
     await createBrokenFixture();
   });
+
+  async function sqlFilesIn(dir: string): Promise<string[]> {
+    try {
+      return (await fs.readdir(dir)).filter((name) => name.endsWith('.sql'));
+    } catch {
+      return [];
+    }
+  }
 
   afterAll(async () => {
     await resetTestDatabase();
@@ -221,6 +232,24 @@ describe('核心表物理结构治理：CLI 预检与备份后治理（Seam A）
   });
 
   test('3. --apply 先备份再治理：保留原 ID/行数、PK/自增/索引/时间/密码列/collation 修复正确且幂等', async () => {
+    // 额外两例：dept_id 指向非主部门时仍取最小主部门 ID；0 主部门时从既有部门关系提升
+    await executeSql(
+      `INSERT INTO sys_user (id, username, name, password_hash, status, is_builtin, dept_id, created_at, updated_at, last_seen_at)
+       VALUES (106, 'u106', 'u106', 'hash', 'enabled', 0, 11, NOW(), NOW(), NULL),
+              (107, 'u107', 'u107', 'hash', 'enabled', 0, 12, NOW(), NOW(), NULL)`,
+    );
+    for (const [id, userId, deptId, isPrimary] of [
+      [1006, 106, 12, 1],
+      [1007, 106, 13, 1],
+      [1008, 107, 12, 0],
+      [1009, 107, 13, 0],
+    ]) {
+      await executeSql(
+        `INSERT INTO sys_user_dept (id, user_id, dept_id, is_primary, created_at, updated_at)
+         VALUES (?, ?, ?, ?, NOW(), NOW())`,
+        [id, userId, deptId, isPrimary],
+      );
+    }
     const args = ['--apply', '--database', TEST_DB, '--confirm-database', TEST_DB, '--backup-dir', backupDir];
     const first = await runCli(args);
     expect(first.code, first.stderr || first.stdout).toBe(0);
@@ -293,19 +322,27 @@ describe('核心表物理结构治理：CLI 预检与备份后治理（Seam A）
 
     // 原 ID 与行数保持，完全重复关系去重且主部门规则正确
     const userIds = await queryRows<{ id: number }>('SELECT id FROM sys_user ORDER BY id');
-    expect(userIds.map((row) => Number(row.id))).toEqual([101, 102, 103, 104, 105]);
+    expect(userIds.map((row) => Number(row.id))).toEqual([101, 102, 103, 104, 105, 106, 107]);
     const deptIds = await queryRows<{ id: number }>('SELECT id FROM sys_dept ORDER BY id');
     expect(deptIds.map((row) => Number(row.id))).toEqual([11, 12, 13]);
     const relRows = await queryRows<{ id: number; user_id: number; dept_id: number; is_primary: number }>(
       'SELECT id, user_id, dept_id, is_primary FROM sys_user_dept ORDER BY id',
     );
-    expect(relRows.map((row) => Number(row.id))).toEqual([1001, 1002, 1004, 1005]);
+    expect(relRows.map((row) => Number(row.id))).toEqual([1001, 1002, 1004, 1005, 1006, 1007, 1008, 1009]);
     expect(relRows.map((row) => [Number(row.user_id), Number(row.dept_id), Number(row.is_primary)])).toEqual([
       [101, 11, 1],
       [101, 12, 0],
       [102, 12, 1],
       [102, 13, 0],
+      [106, 12, 1],
+      [106, 13, 0],
+      [107, 12, 1],
+      [107, 13, 0],
     ]);
+    const user106 = await queryRows<{ dept_id: number }>('SELECT dept_id FROM sys_user WHERE id = 106');
+    expect(Number(user106[0].dept_id)).toBe(12); // 忽略旧 dept_id=11，取最小主部门 12
+    const user107 = await queryRows<{ dept_id: number }>('SELECT dept_id FROM sys_user WHERE id = 107');
+    expect(Number(user107[0].dept_id)).toBe(12); // 0 主部门按 sys_user.dept_id 提升
     const user102 = await queryRows<{ dept_id: number }>('SELECT dept_id FROM sys_user WHERE id = 102');
     expect(Number(user102[0].dept_id)).toBe(12);
 
@@ -315,13 +352,13 @@ describe('核心表物理结构治理：CLI 预检与备份后治理（Seam A）
        VALUES ('after_harden', '治理后新用户', 'hash', 'enabled', 0, NOW(), NOW())`,
     );
     const newUser = await queryRows<{ id: number }>(`SELECT id FROM sys_user WHERE username = 'after_harden'`);
-    expect(Number(newUser[0].id)).toBeGreaterThan(105);
+    expect(Number(newUser[0].id)).toBeGreaterThan(107);
 
     // 再次执行幂等成功、行数不变
     const second = await runCli(args);
     expect(second.code, second.stderr || second.stdout).toBe(0);
     const relCount = await queryRows<{ total: number }>('SELECT COUNT(*) AS total FROM sys_user_dept');
-    expect(Number(relCount[0].total)).toBe(4);
+    expect(Number(relCount[0].total)).toBe(8);
   });
 
   test('4. 硬错误（重复 username / 非法时间字符串）预检即中止：非 0 退出、列出明细、不执行修改', async () => {
@@ -343,6 +380,7 @@ describe('核心表物理结构治理：CLI 预检与备份后治理（Seam A）
     expect((await columnInfo('sys_user', 'id')).columnType).toBe('int');
     const afterDup = await queryRows<{ total: number }>('SELECT COUNT(*) AS total FROM sys_user');
     expect(Number(afterDup[0].total)).toBe(6);
+    expect(await sqlFilesIn(backupDir)).toHaveLength(0);
 
     // 去掉重复 username，改测不可解析时间字符串
     await executeSql('DELETE FROM sys_user WHERE id = 201');
@@ -363,6 +401,95 @@ describe('核心表物理结构治理：CLI 预检与备份后治理（Seam A）
     expect(createdAtCol.dataType).toBe('varchar');
     const badTimeRows = await queryRows<{ total: number }>(`SELECT COUNT(*) AS total FROM sys_user`);
     expect(Number(badTimeRows[0].total)).toBe(5);
+    expect(await sqlFilesIn(backupDir)).toHaveLength(0);
+    const backupTables = await queryRows(
+      `SELECT TABLE_NAME AS tableName FROM information_schema.TABLES
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '_harden_bak_%'`,
+    );
+    expect(backupTables).toHaveLength(0);
+  });
+
+  test('4b. 备份文件名安全与轮转：仅保留当前库最新 5 份，不误删其他文件或其他库备份', async () => {
+    const dir = path.join(backupDir, 'rotate');
+    await fs.mkdir(dir, { recursive: true });
+    const safeDb = TEST_DB.replace(/[^A-Za-z0-9_-]/g, '_');
+    const names: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const ts = `2026120100000${i}`.slice(0, 14);
+      const name = `schema-harden-${safeDb}-${ts}-1234-${i}.sql`;
+      names.push(name);
+      const filePath = path.join(dir, name);
+      await fs.writeFile(filePath, `-- dump ${i}`);
+      const when = new Date(1_700_000_000_000 + i * 60_000);
+      await fs.utimes(filePath, when, when);
+    }
+    await fs.writeFile(path.join(dir, 'other.sql'), '-- unrelated');
+    await fs.writeFile(path.join(dir, `schema-harden-otherdb-20261201000001-1-0.sql`), '-- other db');
+
+    await rotateSchemaBackups(dir, safeDb, 5);
+    const remaining = (await fs.readdir(dir)).sort();
+    expect(remaining).toEqual([...names.slice(2), 'other.sql', 'schema-harden-otherdb-20261201000001-1-0.sql'].sort());
+    await expect(rotateSchemaBackups(dir, '../bad', 5)).rejects.toThrow();
+  });
+
+  test('4c. isCoreSchemaBroken 覆盖非 sys_user 核心表：sys_dept_leader 自增丢失触发快查并治理恢复、无备份表残留', async () => {
+    await executeSql('DROP TABLE IF EXISTS sys_dept, sys_user_dept, sys_user, sys_dept_leader');
+    await executeSql(`
+      CREATE TABLE sys_user (
+        id BIGINT PRIMARY KEY AUTO_INCREMENT,
+        username VARCHAR(64) NOT NULL,
+        password_hash VARCHAR(255) NOT NULL,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await executeSql(`
+      CREATE TABLE sys_dept_leader (
+        id BIGINT NOT NULL PRIMARY KEY,
+        dept_id BIGINT NOT NULL,
+        user_id BIGINT NOT NULL,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    const conn = await mysql.createConnection({
+      host: process.env.MYSQL_HOST || '127.0.0.1',
+      port: Number(process.env.MYSQL_PORT || 3306),
+      user: process.env.MYSQL_USER || 'root',
+      password: process.env.MYSQL_PASSWORD || '123456',
+      database: TEST_DB,
+      charset: 'utf8mb4_unicode_ci',
+      allowPublicKeyRetrieval: true,
+    });
+    try {
+      expect(await isCoreSchemaBroken(conn)).toBe(true);
+
+      const applied = await runCli([
+        '--apply',
+        '--database',
+        TEST_DB,
+        '--confirm-database',
+        TEST_DB,
+        '--backup-dir',
+        backupDir,
+      ]);
+      expect(applied.code, applied.stderr || applied.stdout).toBe(0);
+      expect(await isCoreSchemaBroken(conn)).toBe(false);
+    } finally {
+      await conn.end();
+    }
+
+    const idCol = await columnInfo('sys_dept_leader', 'id');
+    expect(idCol.dataType).toBe('bigint');
+    expect(idCol.extra).toContain('auto_increment');
+    expect(idCol.columnKey).toBe('PRI');
+    expect(await sqlFilesIn(backupDir)).toHaveLength(1);
+    const backupTables = await queryRows(
+      `SELECT TABLE_NAME AS tableName FROM information_schema.TABLES
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '_harden_bak_%'`,
+    );
+    expect(backupTables).toHaveLength(0);
   });
 
   test('5. Egg willReady 启动安全网：自动备份并治理已存在的残缺表，迁移/种子/登录/接口正常且无备份表残留', async () => {

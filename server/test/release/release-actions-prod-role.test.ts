@@ -100,7 +100,7 @@ describe('发布管理：production 本机角色写接口硬边界与本地自�
     fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   });
 
-  test('admin 在 production 角色下调用 publish/promote/跨机 switch/db-restore/precheck 全部 403', async () => {
+  test('admin 在 production 角色下调用 publish/promote/跨机 switch/db-restore/bootstrap/跨环境 precheck 全部 403', async () => {
     expect((await app.httpRequest().post('/api/release/publish').set(auth()).send({ envKey: 'prod' })).status).toBe(
       403,
     );
@@ -132,9 +132,26 @@ describe('发布管理：production 本机角色写接口硬边界与本地自�
           .send({ envKey: 'prod', backupFile: 'a.sql.gz', confirmDomain: 'x.example.com' })
       ).status,
     ).toBe(403);
-    expect((await app.httpRequest().post('/api/release/precheck').set(auth()).send({ envKey: 'prod' })).status).toBe(
+    expect((await app.httpRequest().post('/api/release/precheck').set(auth()).send({ envKey: 'test' })).status).toBe(
       403,
     );
+    expect((await app.httpRequest().get('/api/release/servers').set(auth())).status).toBe(403);
+    expect((await app.httpRequest().post('/api/release/bootstrap').set(auth()).send({ envKey: 'prod' })).status).toBe(
+      403,
+    );
+
+    // 本机环境 precheck 放开菜单权限即可执行本机环境检查，跨环境仍 403
+    const localPre = await app.httpRequest().post('/api/release/precheck').set(auth()).send({ envKey: 'prod' });
+    expect(localPre.status).toBe(200);
+    expect(localPre.body.data.envKey).toBe('prod');
+    expect(typeof localPre.body.data.ok).toBe('boolean');
+    const systemdItems = localPre.body.data.items.filter((i: { key: string }) => i.key.startsWith('systemd'));
+    expect(systemdItems.length).toBeGreaterThan(0);
+    for (const item of systemdItems) {
+      expect(item.level).toBe('warn');
+      expect(item.detail).toBe('测试模式未探测真实 systemd 服务');
+    }
+    expect(localPre.body.data.ok).toBe(localPre.body.data.items.every((i: { level: string }) => i.level !== 'fail'));
 
     const me = await app.httpRequest().get('/api/auth/me').set(auth());
     expect(me.body.data.runtimeEnv).toBe('production');
@@ -212,11 +229,38 @@ describe('发布管理：production 本机角色写接口硬边界与本地自�
       .send({ envKey: 'prod', mode: 'manual', domain: 'prod.example.com', certPem, keyPem });
     expect(localOk.status, JSON.stringify(localOk.body)).toBe(200);
     expect(localOk.body.data.certMeta.daysLeft).toBeGreaterThan(20);
-    expect(fs.existsSync(path.join(stateRoot, 'prod', 'ssl', 'fullchain.pem'))).toBe(true);
+    expect(fs.existsSync(path.join(stateRoot, '.test-ssl', 'prod', 'fullchain.pem'))).toBe(true);
+    const metaFile = JSON.parse(fs.readFileSync(path.join(stateRoot, 'prod', 'ssl-meta.json'), 'utf8'));
+    expect(metaFile.domain).toBe('prod.example.com');
+    const ovAfterSsl = await app.httpRequest().get('/api/release/overview?env=prod').set(auth());
+    expect(ovAfterSsl.body.data.domain).toBe('prod.example.com');
+
+    const renewOwn = await app
+      .httpRequest()
+      .post('/api/release/ssl/renew')
+      .set(auth())
+      .send({ envKey: 'prod', domain: 'prod.example.com' });
+    expect(renewOwn.status).toBe(400);
+    expect(
+      (
+        await app
+          .httpRequest()
+          .post('/api/release/ssl/renew')
+          .set(auth())
+          .send({ envKey: 'test', domain: 'prod.example.com' })
+      ).status,
+    ).toBe(403);
 
     expect((await app.httpRequest().get('/api/release/ssl/dns-check?env=test').set(auth())).status).toBe(403);
     const dnsLocal = await app.httpRequest().get('/api/release/ssl/dns-check?env=prod').set(auth());
     expect(dnsLocal.status).toBe(200);
     expect(dnsLocal.body.data.domain).toBe('prod.example.com');
+
+    const pre = await app.httpRequest().get('/api/release/ssl/precheck?env=prod').set(auth());
+    expect(pre.status).toBe(200);
+    expect(pre.body.data.dnsCheck.domain).toBe('prod.example.com');
+    expect(Array.isArray(pre.body.data.items)).toBe(true);
+    expect(pre.body.data.certMeta).not.toBeNull();
+    expect((await app.httpRequest().get('/api/release/ssl/precheck?env=test').set(auth())).status).toBe(403);
   }, 60_000);
 });
