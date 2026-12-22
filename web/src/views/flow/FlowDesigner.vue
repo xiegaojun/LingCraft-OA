@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus';
 import LogicFlow, { CircleNode, CircleNodeModel, RectNode, RectNodeModel } from '@logicflow/core';
 import '@logicflow/core/es/style/index.css';
 import ElementIconPicker from '@/components/ElementIconPicker.vue';
+import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
 import { createFlow, fetchFlowDesignerOptions, updateFlow } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import { useSettingsStore } from '@/stores/settings';
@@ -21,7 +22,6 @@ import type {
   FlowNodeType,
   FlowPayload,
   FlowRoleOption,
-  FormUserOption,
   MultiMode,
 } from '@/types/api';
 
@@ -239,7 +239,6 @@ interface SelectedEdgeState {
 const name = ref(props.flow?.name ?? '');
 const formId = ref<number | null>(props.flow?.formId ?? props.contextForm?.formId ?? null);
 const forms = ref<FlowFormOption[]>([]);
-const users = ref<FormUserOption[]>([]);
 const roles = ref<FlowRoleOption[]>([]);
 const saving = ref(false);
 const errorMessage = ref('');
@@ -852,7 +851,6 @@ async function loadOptions(): Promise<void> {
   try {
     const options = await fetchFlowDesignerOptions();
     forms.value = options.forms;
-    users.value = options.users;
     roles.value = options.roles;
   } catch (error) {
     errorMessage.value = error instanceof ApiError ? error.message : '流程设计候选项加载失败';
@@ -1093,17 +1091,14 @@ async function handleSave(): Promise<void> {
             </el-select>
             <template v-if="selectedNode.approverType === 'user'">
               <div class="field-label">指定成员</div>
-              <el-select
+              <RemoteUserSelect
                 v-model="selectedNode.approverUserIds"
                 size="small"
                 multiple
-                filterable
                 placeholder="选择审批人"
-                data-testid="flow-approver-select"
+                testid="flow-approver-select"
                 @change="applyApproverConfig"
-              >
-                <el-option v-for="user in users" :key="user.id" :label="user.name" :value="user.id" />
-              </el-select>
+              />
             </template>
             <template v-else-if="selectedNode.approverType === 'role'">
               <div class="field-label">指定角色（该角色下启用用户）</div>
@@ -1195,18 +1190,14 @@ async function handleSave(): Promise<void> {
             <el-option label="指定角色" value="role" />
           </el-select>
           <template v-if="selectedEdge.ccType === 'user'">
-            <el-select
+            <RemoteUserSelect
               v-model="selectedEdge.ccUserIds"
               size="small"
               multiple
-              filterable
-              clearable
               placeholder="选择抄送成员（可空）"
-              data-testid="flow-edge-cc-user-select"
+              testid="flow-edge-cc-user-select"
               @change="applyEdgeCc"
-            >
-              <el-option v-for="user in users" :key="user.id" :label="user.name" :value="user.id" />
-            </el-select>
+            />
           </template>
           <template v-else>
             <el-select

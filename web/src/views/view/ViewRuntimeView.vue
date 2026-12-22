@@ -1,16 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import {
-  deleteRecord,
-  fetchForm,
-  fetchFormDeptOptions,
-  fetchFormRecordOptions,
-  fetchFormUserOptionData,
-} from '@/api/forms';
+import { deleteRecord, fetchForm, fetchFormDeptOptions, fetchFormRecordOptions } from '@/api/forms';
 import { ApiError } from '@/api/http';
 import { exportView, fetchView, fetchViewData, fetchViewRuntimeButtons, importView } from '@/api/views';
 import MenuIcon from '@/components/MenuIcon.vue';
+import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useDesktopStore, type TabSavedDetail } from '@/stores/desktop';
 import type {
@@ -19,7 +14,6 @@ import type {
   FormItem,
   FormRecordItem,
   FormRelationRecordOption,
-  FormUserTreeNode,
   MenuItem,
   ViewColumn,
   ViewFilter,
@@ -75,8 +69,7 @@ const selectedRows = ref<FormRecordItem[]>([]);
 /** 单选模式当前选中的行 key */
 const singleSelectedKey = ref<string | number | null>(null);
 const tableRef = ref<{ clearSelection?: () => void } | null>(null);
-/** 搜索项控件候选项：用户树 / 部门树 / 关联表单记录（按需加载） */
-const userTree = ref<FormUserTreeNode[]>([]);
+/** 搜索项控件候选项：部门树 / 关联表单记录（用户走远程分页选择，按需加载） */
 const deptTree = ref<DeptTreeNode[]>([]);
 const relationSearchOptions = reactive<Record<string, FormRelationRecordOption[]>>({});
 /** 脚本窗口参数 recordId 只自动打开一次记录子标签（避免重复加载时反复弹标签） */
@@ -160,7 +153,6 @@ function toolbarButtonTitle(button: ViewRuntimeButtonItem): string | undefined {
   return toolbarButtonDisabled(button) ? IMPORT_DISABLED_HINT : undefined;
 }
 
-const USER_TREE_PROPS = { value: 'value', label: 'name', children: 'children', disabled: 'disabled' };
 const DEPT_TREE_PROPS = { label: 'name', children: 'children' };
 
 function fieldOf(name: string): FormField | undefined {
@@ -315,7 +307,7 @@ async function loadData(): Promise<void> {
   }
 }
 
-/** 按搜索项控件按需加载候选项：用户树 / 部门树 / 关联表单记录 */
+/** 按搜索项控件按需加载候选项：部门树 / 关联表单记录（用户控件走远程搜索无需预下载） */
 async function loadSearchOptions(loadedView: ViewItem): Promise<void> {
   for (const key of Object.keys(relationSearchOptions)) {
     delete relationSearchOptions[key];
@@ -327,26 +319,16 @@ async function loadSearchOptions(loadedView: ViewItem): Promise<void> {
   for (const field of loadedView.joinedFields ?? []) {
     map[field.name] = field;
   }
-  let needUsers = false;
   let needDepts = false;
   const relationForms = new Map<number, string[]>();
   for (const item of loadedView.searchItems) {
     const field = map[item.field];
-    if (item.control === 'user') {
-      needUsers = true;
-    } else if (item.control === 'dept') {
+    if (item.control === 'dept') {
       needDepts = true;
     } else if (item.control === 'relation' && field?.targetFormId) {
       const names = relationForms.get(field.targetFormId) ?? [];
       names.push(item.field);
       relationForms.set(field.targetFormId, names);
-    }
-  }
-  if (needUsers) {
-    try {
-      userTree.value = (await fetchFormUserOptionData()).userTree;
-    } catch {
-      userTree.value = [];
     }
   }
   if (needDepts) {
@@ -983,21 +965,13 @@ onUnmounted(() => {
               :value="option.value"
             />
           </el-select>
-          <el-tree-select
+          <RemoteUserSelect
             v-else-if="item.control === 'user'"
             v-model="searchValues[index]"
-            :data="userTree"
-            node-key="key"
-            :props="USER_TREE_PROPS"
-            check-strictly
-            default-expand-all
-            :render-after-expand="false"
-            filterable
-            clearable
             size="small"
             placeholder="请选择用户"
             class="search-control"
-            :data-testid="`view-search-user-${item.field}`"
+            :testid="`view-search-user-${item.field}`"
           />
           <el-tree-select
             v-else-if="item.control === 'dept'"

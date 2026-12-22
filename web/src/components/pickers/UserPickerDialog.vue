@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { fetchUserBriefs, searchUsers } from '@/api/users';
+import { fetchUserBriefs, searchUsers, type UserBriefItem } from '@/api/users';
 import ListPagination from '@/components/ListPagination.vue';
 import type { UserStatus } from '@/types/api';
 import ListPickerDialog from './ListPickerDialog.vue';
@@ -119,7 +119,7 @@ async function initializeRemote(): Promise<void> {
   const initialIds = [...new Set(props.selectedIds)].filter((id) => !excludeSet.value.has(id));
   const briefTask = (async () => {
     if (initialIds.length === 0) return;
-    let briefs: Awaited<ReturnType<typeof fetchUserBriefs>>;
+    let briefs: UserBriefItem[];
     try {
       briefs = await fetchUserBriefs(initialIds);
     } catch {
