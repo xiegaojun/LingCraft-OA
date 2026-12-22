@@ -6,8 +6,9 @@ import zlib from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import {
   adminToken,
+  apiDelete,
   apiGet,
-  apiPut,
+  apiPost,
   cleanupTestData,
   createUserWithPermissions,
   loginAs,
@@ -246,12 +247,30 @@ test.describe('发布管理：完整界面、真实 API、权限显隐与 SSL �
     await pubDialog.getByRole('button', { name: '取消' }).click();
     await expect(pubDialog).toBeHidden();
 
-    // 跨页签切换：生产环境与服务器与证书页真实加载
+    // 跨页签切换：生产环境与服务器与证书页真实加载（开发 admin 正常拉取 /servers 并返回 200）
     await win.getByTestId('release-tab-prod').click();
     await expect(win.getByTestId(`release-row-${PROD_R1}`)).toBeVisible();
+    const serversRespPromise = page.waitForResponse(
+      (r) => r.url().includes('/api/release/servers') && r.request().method() === 'GET',
+    );
     await win.getByTestId('release-tab-server').click();
+    const serversResp = await serversRespPromise;
+    expect(serversResp.status()).toBe(200);
     await expect(win.getByTestId('release-server-panel')).toBeVisible();
     await expect(win.getByTestId('release-backups-card')).toBeVisible();
+
+    // 预检卡未运行前不预填伪造全绿项；运行后真实调 POST /precheck 并渲染返回 items 与 detail
+    await expect(win.getByTestId('release-precheck-empty-tip')).toContainText('尚未运行预检');
+    const precheckRespPromise = page.waitForResponse(
+      (r) => r.url().includes('/api/release/precheck') && r.request().method() === 'POST',
+    );
+    await win.getByTestId('release-precheck-btn').click();
+    const precheckResp = await precheckRespPromise;
+    expect(precheckResp.status()).toBe(200);
+    await expect(win.getByTestId('release-precheck-empty-tip')).toHaveCount(0);
+    const precheckItems = win.getByTestId('release-precheck-card').locator('.rm-precheck-list > div');
+    expect(await precheckItems.count()).toBeGreaterThan(3);
+    await expect(win.getByTestId('release-precheck-card')).toContainText(/[✓!✕]/);
   });
 
   test('2. 真实版本切换任务 + 进度轮询 + 台账抽屉更新 + 切换后底部新版本提示联动', async ({ page, request }) => {
@@ -273,6 +292,20 @@ test.describe('发布管理：完整界面、真实 API、权限显隐与 SSL �
     await expect(taskDialog).toBeVisible();
     await expect(taskDialog.getByTestId('task-success-banner')).toBeVisible({ timeout: 60_000 });
     await expect(taskDialog.getByTestId('task-log-box')).not.toBeEmpty();
+    // 固定阶段表：switch 共 7 个步骤，成功后全部 done（无重复追加的未知 step 项）
+    const stepItems = taskDialog.getByTestId('task-steps').locator('.rm-step');
+    await expect(stepItems).toHaveCount(7);
+    for (const label of [
+      '初始化目标部署与磁盘空间校验',
+      '备份当前数据库',
+      '切换版本软链接与静态入口',
+      '重启后端服务',
+      '健康检查',
+      '完成',
+    ]) {
+      await expect(taskDialog.getByTestId('task-steps')).toContainText(label);
+    }
+    await expect(taskDialog.getByTestId('task-steps').locator('.rm-step.done')).toHaveCount(7);
     await taskDialog.getByTestId('task-close-btn').click();
     await expect(taskDialog).toBeHidden();
 
@@ -361,6 +394,12 @@ test.describe('发布管理：完整界面、真实 API、权限显隐与 SSL �
       buttonConfigIds: [],
     });
 
+    // 监听网络请求：仅有菜单权限（无 configServer）用户绝不能发起 /api/release/servers 请求（后端会 403）
+    const serversRequests: string[] = [];
+    page.on('request', (req) => {
+      if (req.url().includes('/api/release/servers')) serversRequests.push(req.url());
+    });
+
     await loginAs(page, user.username, user.password);
     await expect(page.getByTestId('desktop-icon-release-manage')).toBeVisible();
     const win = await openWindowByIcon(page, 'release-manage');
@@ -382,6 +421,13 @@ test.describe('发布管理：完整界面、真实 API、权限显隐与 SSL �
     await expect(win.getByTestId('ssl-apply-btn')).toHaveCount(0);
     await expect(win.getByTestId('release-new-server-btn')).toHaveCount(0);
     await expect(win.getByTestId('release-backup-delete')).toHaveCount(0);
+    await expect(win.getByTestId('release-bootstrap-btn')).toHaveCount(0);
+    await expect(win.getByTestId('release-precheck-card')).toBeVisible();
+    await expect(win.getByTestId('release-precheck-card')).toContainText('需服务器配置按钮权限运行远端预检');
+    await expect(win.getByTestId('release-precheck-btn')).toHaveCount(0);
+    await page.waitForTimeout(600);
+    expect(serversRequests).toEqual([]);
+    await expect(page.locator('.el-message--error')).toHaveCount(0);
   });
 
   test('5. SSL 手动上传真实调后端校验：无效证书返回真实错误，合法自签证书写入成功并返回元数据', async ({
@@ -455,14 +501,224 @@ test.describe('发布管理：完整界面、真实 API、权限显隐与 SSL �
       await expect(win.getByTestId('ssl-apply-success')).toContainText('校验通过');
       await expect(win.getByText('尚未配置证书元数据')).toHaveCount(0);
       await expect(win.getByTestId('release-server-panel')).toContainText('证书有效期剩余');
-      // 测试模式证书确实写入 stateRoot 模拟 SSL 目录，且私钥权限文件存在
-      expect(fs.existsSync(path.join(RELEASE_STATE_ROOT, 'prod', 'ssl', 'fullchain.pem'))).toBe(true);
-      expect(fs.existsSync(path.join(RELEASE_STATE_ROOT, 'prod', 'ssl', 'privkey.pem'))).toBe(true);
+      // 测试模式证书确实写入 wrapper 约定的 stateRoot/.test-ssl 模拟目录（R1/R2 契约），且私钥与 ssl-meta 存在
+      expect(fs.existsSync(path.join(RELEASE_STATE_ROOT, '.test-ssl', 'prod', 'fullchain.pem'))).toBe(true);
+      expect(fs.existsSync(path.join(RELEASE_STATE_ROOT, '.test-ssl', 'prod', 'privkey.pem'))).toBe(true);
+      expect(fs.existsSync(path.join(RELEASE_STATE_ROOT, 'prod', 'ssl-meta.json'))).toBe(true);
     } finally {
-      await apiPut(request, token, '/api/release/envs/prod', {
+      // PUT /envs/:envKey 已不再接受 domain/sslMode，改用 SSL 应用接口恢复域名配置
+      await apiPost(request, token, '/api/release/ssl/apply', {
+        envKey: 'prod',
+        mode: 'manual',
         domain: prodBefore.domain,
-        sslMode: prodBefore.sslMode,
+        certPem,
+        keyPem,
       }).catch(() => undefined);
+    }
+  });
+
+  test('6. 初始化服务器环境按钮：确认后发起真实 bootstrap 任务并按固定阶段表展示至完成', async ({ page, request }) => {
+    test.setTimeout(60_000);
+    const token = await adminToken(request);
+    const created = (await apiPost(request, token, '/api/release/servers', {
+      name: 'E2E初始化临时服务器目标',
+      host: '192.0.2.10',
+      sshPort: 22,
+      username: 'lingcraft-deploy',
+      authType: 'key',
+    })) as { id: number };
+
+    try {
+      await loginAsAdmin(page);
+      const win = await openReleaseWindow(page);
+      await win.getByTestId('release-tab-server').click();
+      await expect(win.getByTestId('release-server-panel')).toBeVisible();
+      // 切换到测试环境视图，仅在本地草稿下拉选择服务器目标（不保存绑定，保持本地目录目标）
+      await win.getByRole('button', { name: '测试环境 SSL/服务器' }).click();
+      await expect(win.getByTestId('release-bootstrap-btn')).toBeVisible();
+      await expect(win.getByTestId('release-precheck-card')).toBeVisible();
+      await win.getByTestId('release-bind-server-select').selectOption(String(created.id));
+
+      await win.getByTestId('release-bootstrap-btn').click();
+      const confirmBox = page.locator('.el-message-box');
+      await expect(confirmBox).toBeVisible();
+      await expect(confirmBox).toContainText('执行环境初始化脚本');
+      await confirmBox.getByRole('button', { name: '继续初始化' }).click();
+
+      const taskDialog = win.getByTestId('release-task-dialog');
+      await expect(taskDialog).toBeVisible();
+      await expect(taskDialog.getByTestId('task-success-banner')).toBeVisible({ timeout: 30_000 });
+      // bootstrap 固定 4 阶段（check/upload/apply/done），绝不追加原始 step 码
+      const stepItems = taskDialog.getByTestId('task-steps').locator('.rm-step');
+      await expect(stepItems).toHaveCount(4);
+      await expect(taskDialog.getByTestId('task-steps')).toContainText('服务器环境初始化检查');
+      await expect(taskDialog.getByTestId('task-steps')).toContainText('完成');
+      await expect(taskDialog.getByTestId('task-steps').locator('.rm-step.done')).toHaveCount(4);
+      await taskDialog.getByTestId('task-close-btn').click();
+
+      // 环境行未被静默改写为 SSH 绑定
+      const ctx = (await apiGet(request, token, '/api/release/context')) as {
+        envs: Array<{ envKey: string; serverId: number | null }>;
+      };
+      expect(ctx.envs.find((e) => e.envKey === 'test')?.serverId ?? null).toBeNull();
+    } finally {
+      await apiDelete(request, token, `/api/release/servers/${created.id}`).catch(() => undefined);
+    }
+  });
+
+  test('7. SSL 应用后 overview 与 ssl-meta.json 一致，certbot 续期 400 显示后端真实提示，DNS 未配置目标 IP 中性提示', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(60_000);
+    const token = await adminToken(request);
+    const testDomain = 'test.lingcraft.xiegaojun.cn';
+
+    try {
+      await loginAsAdmin(page);
+      const win = await openReleaseWindow(page);
+      await win.getByTestId('release-tab-server').click();
+      await win.getByRole('button', { name: '测试环境 SSL/服务器' }).click();
+      await expect(win.getByTestId('ssl-mode-manual')).toBeVisible();
+      await win.getByTestId('ssl-mode-manual').click();
+      await win.getByTestId('ssl-domain-input').fill(testDomain);
+      await win.getByTestId('ssl-cert-file-input').setInputFiles({
+        name: 'test.crt',
+        mimeType: 'application/pem-certificate-chain',
+        buffer: Buffer.from(certPem, 'utf8'),
+      });
+      await win.getByTestId('ssl-key-file-input').setInputFiles({
+        name: 'test.key',
+        mimeType: 'application/x-pem-file',
+        buffer: Buffer.from(keyPem, 'utf8'),
+      });
+
+      const okRespPromise = page.waitForResponse(
+        (r) => r.url().includes('/api/release/ssl/apply') && r.request().method() === 'POST',
+      );
+      await win.getByTestId('ssl-apply-btn').click();
+      expect((await okRespPromise).status()).toBe(200);
+      await expect(win.getByTestId('ssl-apply-success')).toBeVisible();
+
+      const overview = (await apiGet(request, token, `/api/release/overview?env=test`)) as {
+        domain: string;
+        sslMode: string;
+        certMeta: { fingerprint256?: string | null } | null;
+      };
+      const diskMeta = JSON.parse(fs.readFileSync(path.join(RELEASE_STATE_ROOT, 'test', 'ssl-meta.json'), 'utf8')) as {
+        domain: string;
+        sslMode: string;
+        fingerprint256?: string | null;
+      };
+      expect(overview.domain).toBe(testDomain);
+      expect(overview.sslMode).toBe('manual');
+      expect(overview.certMeta?.fingerprint256).toBe(diskMeta.fingerprint256);
+      expect(overview.domain).toBe(diskMeta.domain);
+      expect(overview.sslMode).toBe(diskMeta.sslMode);
+
+      // 未绑定服务器（expectedHost=null 且 expectedIps=[]）时 DNS 提示为中性样式，不告警「未匹配目标 IP」
+      const dnsRespPromise = page.waitForResponse(
+        (r) => r.url().includes('/api/release/ssl/dns-check') && r.request().method() === 'GET',
+      );
+      await win.getByTestId('ssl-dns-check-btn').click();
+      await dnsRespPromise;
+      const dnsBanner = win.getByTestId('ssl-dns-result');
+      await expect(dnsBanner).toBeVisible();
+      await expect(dnsBanner).toContainText('未配置目标公网 IP，仅展示解析结果：');
+      await expect(dnsBanner).not.toContainText('未匹配目标 IP');
+      expect(await dnsBanner.getAttribute('class')).not.toContain('warn');
+
+      // 切到 certbot 本地草稿后显示续期按钮；测试模式后端固定返回 400 真实文案，不假装成功
+      await win.getByTestId('ssl-mode-certbot').click();
+      const renewBtn = win.getByTestId('ssl-renew-btn');
+      await expect(renewBtn).toBeVisible();
+      const renewRespPromise = page.waitForResponse(
+        (r) => r.url().includes('/api/release/ssl/renew') && r.request().method() === 'POST',
+      );
+      await renewBtn.click();
+      const renewResp = await renewRespPromise;
+      expect(renewResp.status()).toBe(400);
+      await expect(win.getByTestId('ssl-apply-success')).toHaveCount(0);
+      await expect(win.getByTestId('ssl-apply-error')).toBeVisible();
+      await expect(win.getByTestId('ssl-apply-error')).toContainText('测试模式不执行真实 Certbot 续期');
+    } finally {
+      await apiPost(request, token, '/api/release/ssl/apply', {
+        envKey: 'test',
+        mode: 'manual',
+        domain: testDomain,
+        certPem,
+        keyPem,
+      }).catch(() => undefined);
+    }
+  });
+
+  test('8. 追加真实 failed 台账事件：失败版本标记「上次发布失败」、上线时间只取成功事件且切换弹窗给警告', async ({
+    page,
+  }) => {
+    const eventsPath = path.join(RELEASE_STATE_ROOT, 'test', 'events.jsonl');
+    const originalContent = fs.readFileSync(eventsPath, 'utf8');
+
+    try {
+      const extraEvents = [
+        {
+          id: 'e2e-manual-fail-r3',
+          time: '2026-12-22T12:00:00.000Z',
+          envKey: 'test',
+          action: 'switch',
+          actionLabel: '版本切换',
+          releaseId: R3,
+          previousReleaseId: R1,
+          rolledBackToReleaseId: R1,
+          operator: 'e2e-health-check',
+          status: 'failed',
+          durationMs: 5200,
+          error: 'E2E 构造健康检查失败并自动回退',
+          note: 'E2E 构造健康检查失败并自动回退',
+        },
+        {
+          id: 'e2e-manual-fail-r1-later',
+          time: '2026-12-22T12:05:00.000Z',
+          envKey: 'test',
+          action: 'switch',
+          actionLabel: '版本切换',
+          releaseId: R1,
+          previousReleaseId: R3,
+          rolledBackToReleaseId: R1,
+          operator: 'e2e-health-check',
+          status: 'failed',
+          durationMs: 6100,
+          error: 'E2E 构造一次对 R1 的失败切换尝试',
+          note: 'E2E 构造一次对 R1 的失败切换尝试',
+        },
+      ];
+      fs.appendFileSync(eventsPath, extraEvents.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf8');
+
+      await loginAsAdmin(page);
+      const win = await openReleaseWindow(page);
+      // R3 非当前未删版本最近一条发布/切换事件为 failed -> 显示 badge；R2 无失败记录不显示
+      await expect(win.getByTestId(`release-row-${R3}`).getByTestId('release-failed-badge')).toHaveText('上次发布失败');
+      await expect(win.getByTestId(`release-row-${R2}`).getByTestId('release-failed-badge')).toHaveCount(0);
+
+      // 当前版本 R1 虽有更晚的 failed 事件，但上线时间与部署方式只取成功 publish 事件
+      await expect(win.getByTestId('release-deploy-mode')).toHaveText('版本发布');
+      const onlineLine = win.getByTestId('release-online-time');
+      await expect(onlineLine).toContainText('2026-12-20');
+      await expect(onlineLine).not.toContainText('2026-12-22');
+
+      // 打开失败版本切换弹窗显示 amber 警告但允许勾选切换；打开无失败记录版本则不显示警告
+      await win.getByTestId(`release-row-${R3}`).getByTestId('release-switch-btn').click();
+      const dialog = win.getByTestId('release-switch-dialog');
+      await expect(dialog.getByTestId('switch-failure-warning')).toBeVisible();
+      await expect(dialog.getByTestId('switch-failure-warning')).toContainText('上次部署/健康检查未通过');
+      await dialog.getByTestId('switch-confirm-checkbox').check();
+      await expect(dialog.getByTestId('release-switch-confirm-btn')).toBeEnabled();
+      await dialog.getByRole('button', { name: '取消' }).click();
+
+      await win.getByTestId(`release-row-${R2}`).getByTestId('release-switch-btn').click();
+      await expect(dialog.getByTestId('switch-failure-warning')).toHaveCount(0);
+      await dialog.getByRole('button', { name: '取消' }).click();
+    } finally {
+      fs.writeFileSync(eventsPath, originalContent, 'utf8');
     }
   });
 });
