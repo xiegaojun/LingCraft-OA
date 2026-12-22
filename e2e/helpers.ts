@@ -792,12 +792,51 @@ export function flowNode(canvas: Locator, name: string): Locator {
   return canvas.locator(`[data-testid="flow-node"][data-node-name="${name}"]`);
 }
 
-/** 在设计器中连接两个节点（普通单向连线；连线创建后自动选中，可继续配置审批按钮名称/图标与抄送） */
-export async function connectFlowNodes(designWin: Locator, fromName: string, toName: string): Promise<void> {
+/**
+ * 通过节点锚点拖拽连线：从源节点第一个可见 `.lf-anchor`（LogicFlow 锚点圆圈）按住鼠标，
+ * 分多步拖到目标节点 bbox 中心后松开（LogicFlow 按落点最近锚点完成连接）。
+ * fromNode / toNode 可传节点 Locator 或节点名称（名称在 designWin 的 flow-canvas 内解析）。
+ * 连线创建后自动选中（右侧可直接编辑审批按钮名称/图标与抄送），并校验画布连线数 +1。
+ */
+export async function connectFlowNodesByAnchor(
+  designWin: Locator,
+  fromNode: Locator | string,
+  toNode: Locator | string,
+): Promise<void> {
   const canvas = designWin.getByTestId('flow-canvas');
-  await designWin.getByTestId('flow-palette-edge').click();
-  await flowNode(canvas, fromName).click();
-  await flowNode(canvas, toName).click();
+  const source = typeof fromNode === 'string' ? flowNode(canvas, fromNode) : fromNode;
+  const target = typeof toNode === 'string' ? flowNode(canvas, toNode) : toNode;
+  await expect(source).toBeVisible();
+  await expect(target).toBeVisible();
+
+  // 选中源节点使 LogicFlow 挂载其锚点（选中或悬停时渲染 .lf-anchor），避免拖拽移出节点后锚点卸载
+  await source.click();
+  const sourceAnchor = source.locator('.lf-anchor .lf-node-anchor').first();
+  await expect(sourceAnchor).toBeVisible();
+
+  const edgesBefore = await canvas.locator('.lf-edge').count();
+  const fromBox = await sourceAnchor.boundingBox();
+  const toBox = await target.boundingBox();
+  if (!fromBox || !toBox) throw new Error('源锚点或目标节点不可见，无法拖拽连线');
+  const startX = fromBox.x + fromBox.width / 2;
+  const startY = fromBox.y + fromBox.height / 2;
+  const endX = toBox.x + toBox.width / 2;
+  const endY = toBox.y + toBox.height / 2;
+
+  const page = designWin.page();
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + 12, startY, { steps: 3 });
+  await page.mouse.move(endX, endY, { steps: 12 });
+  // 等待 Preact 提交拖拽终点 state 与规则缓存后再松开鼠标，避免落点判定使用滞后坐标
+  await page.waitForTimeout(30);
+  await page.mouse.up();
+  await expect(canvas.locator('.lf-edge')).toHaveCount(edgesBefore + 1);
+}
+
+/** 在设计器中按节点名称锚点拖拽连接两个节点（连线创建后自动选中，可继续配置审批按钮名称/图标与抄送） */
+export async function connectFlowNodes(designWin: Locator, fromName: string, toName: string): Promise<void> {
+  await connectFlowNodesByAnchor(designWin, fromName, toName);
 }
 
 /** 在设计器中为刚创建（自动选中）的审批出线填写按钮名称并确认 */

@@ -27,8 +27,9 @@ import type {
 
 /**
  * 流程设计器（ADR-0013 流程 DSL v3）：基于 LogicFlow 画布（ADR-0004）。
- * - 左侧调色板仅提供「开始 / 审批 / 结束」三类节点（开始 1 个连出点、结束 1 个连入点）与「连线」工具
- *   （依次点击起点、终点节点连线，也可从节点锚点拖拽连线）；连线统一为普通单向箭头，取消退回线与边类型；
+ * - 左侧调色板仅提供「开始 / 审批 / 结束」三类节点（开始 1 个连出点、结束 1 个连入点），从节点锚点拖拽连线；
+ *   选中节点或连线后可按「删除选中」按钮或键盘 Delete / Backspace 删除（输入框编辑、设计器隐藏或未交互时不触发）；
+ *   连线统一为普通单向箭头，取消退回线与边类型；
  * - 审批节点每条出线即一个审批按钮：画布线上显示按钮名称；选中/点击连线在右侧面板编辑
  *   按钮名称（必填、节点内唯一）、按钮图标（可选）与抄送（成员/角色，可空）；
  * - 审批节点属性：节点名称、审批人类型（指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选）、多人审批方式（或签 / 会签）；
@@ -244,13 +245,14 @@ const saving = ref(false);
 const errorMessage = ref('');
 const hint = ref('');
 const canvasRef = ref<HTMLDivElement | null>(null);
+const rootRef = ref<HTMLDivElement | null>(null);
 const lfRef = shallowRef<LogicFlow | null>(null);
 
 const selectedNode = ref<SelectedNodeState | null>(null);
 const selectedEdge = ref<SelectedEdgeState | null>(null);
 const nodeNameDraft = ref('');
-const edgeMode = ref(false);
-const edgeSourceId = ref<string | null>(null);
+/** 指针最近是否在流程设计器内按下（用于避免切到其他窗口后键盘误删后台画布） */
+const pointerInsideDesigner = ref(false);
 
 let resizeObserver: ResizeObserver | null = null;
 
@@ -509,7 +511,7 @@ function applyEdgeCc(): void {
 
 function deleteSelected(): void {
   const lf = lfRef.value;
-  if (!lf) return;
+  if (!lf || saving.value) return;
   if (selectedNode.value) {
     lf.deleteNode(selectedNode.value.id);
     clearSelection();
@@ -517,69 +519,41 @@ function deleteSelected(): void {
   } else if (selectedEdge.value) {
     lf.deleteEdge(selectedEdge.value.id);
     clearSelection();
+    hint.value = '';
   }
 }
 
-function toggleEdgeMode(): void {
-  edgeMode.value = !edgeMode.value;
-  edgeSourceId.value = null;
-  clearSelection();
-  hint.value = edgeMode.value ? '连线模式：依次点击起点节点与终点节点' : '';
+/** 键盘删除守卫：非组合键、指针在设计器内按下、设计器窗口可见且焦点不在可编辑元素内 */
+function onDocumentKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+  if (!pointerInsideDesigner.value || saving.value) return;
+  if (!selectedNode.value && !selectedEdge.value) return;
+
+  const root = rootRef.value;
+  if (!root || !root.isConnected || root.getClientRects().length === 0) return;
+  const winEl = root.closest('.app-window');
+  if (winEl instanceof HTMLElement) {
+    const style = window.getComputedStyle(winEl);
+    if (style.display === 'none' || style.visibility === 'hidden' || winEl.getClientRects().length === 0) return;
+  }
+
+  const target = event.target;
+  if (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], .CodeMirror'))
+  ) {
+    return;
+  }
+
+  event.preventDefault();
+  deleteSelected();
 }
 
-/** 当前画布是否已存在从 sourceId 连出的出线 */
-function hasOutgoingEdge(lf: LogicFlow, sourceId: string): boolean {
-  return lf.graphModel.edges.some((edge) => edge.sourceNodeId === sourceId);
-}
-
-function handleEdgePick(nodeId: string): void {
-  const lf = lfRef.value;
-  if (!lf) return;
-  const clicked = lf.getNodeModelById(nodeId);
-  if (!clicked) return;
-  if (edgeSourceId.value === null) {
-    const type = lfTypeToNodeType(clicked.type);
-    if (type === 'end') {
-      hint.value = '结束节点不能有出线，请点击其它节点作为起点';
-      return;
-    }
-    if (type === 'start' && hasOutgoingEdge(lf, nodeId)) {
-      hint.value = '开始节点只能有一条出线，请点击其它节点作为起点';
-      return;
-    }
-    edgeSourceId.value = nodeId;
-    lf.clearSelectElements();
-    lf.selectElementById(nodeId);
-    hint.value = '连线模式：请点击终点节点';
-    return;
-  }
-  if (edgeSourceId.value === nodeId) {
-    hint.value = '连线不能连接节点自身，请点击另一个节点';
-    return;
-  }
-  const sourceNodeId = edgeSourceId.value;
-  const targetNodeId = nodeId;
-  const sourceModel = lf.getNodeModelById(sourceNodeId);
-  const sourceType = sourceModel ? lfTypeToNodeType(sourceModel.type) : null;
-  if (sourceType === 'end') {
-    hint.value = '结束节点不能有出线，请选择其它起点节点';
-    return;
-  }
-  if (sourceType === 'start' && hasOutgoingEdge(lf, sourceNodeId)) {
-    hint.value = '开始节点只能有一条出线';
-    return;
-  }
-  if (isDuplicateEdge(lf.graphModel as unknown as GraphLike, sourceNodeId, targetNodeId)) {
-    hint.value = '已存在相同连线，请选择其它节点';
-    return;
-  }
-  lf.clearSelectElements();
-  const created = lf.addEdge({ type: 'polyline', sourceNodeId, targetNodeId });
-  edgeMode.value = false;
-  edgeSourceId.value = null;
-  hint.value = '';
-  // 新建连线自动选中：右侧面板直接编辑审批按钮（名称/图标）与抄送
-  selectEdge(created.id);
+function onDocumentPointerDown(event: PointerEvent): void {
+  const root = rootRef.value;
+  pointerInsideDesigner.value = Boolean(root && event.target instanceof Node && root.contains(event.target));
 }
 
 function onDragStart(event: DragEvent, type: FlowNodeType): void {
@@ -588,11 +562,19 @@ function onDragStart(event: DragEvent, type: FlowNodeType): void {
   event.dataTransfer.effectAllowed = 'move';
 }
 
-function onDrop(event: DragEvent): void {
-  const lf = lfRef.value;
-  const rawType = event.dataTransfer?.getData(DRAG_MIME);
-  if (!lf || (rawType !== 'start' && rawType !== 'approval' && rawType !== 'end')) return;
+function onDragOver(event: DragEvent): void {
   event.preventDefault();
+  if (event.dataTransfer?.types.includes(DRAG_MIME)) {
+    event.dataTransfer.dropEffect = 'move';
+  }
+}
+
+function onDrop(event: DragEvent): void {
+  const rawType = event.dataTransfer?.getData(DRAG_MIME);
+  if (rawType !== 'start' && rawType !== 'approval' && rawType !== 'end') return;
+  event.preventDefault();
+  const lf = lfRef.value;
+  if (!lf) return;
   const point = lf.getPointByClient({ x: event.clientX, y: event.clientY }).canvasOverlayPosition;
   addNode(rawType, { x: Math.round(point.x), y: Math.round(point.y) });
 }
@@ -781,7 +763,8 @@ function readFlowTheme() {
     anchor: {
       stroke: signal,
       fill: cssToken('--lc-flow-anchor-fill'),
-      r: 4,
+      r: 5,
+      strokeWidth: 2,
       hover: { r: 8, fill: signal, fillOpacity: 0.35, stroke: signal },
     },
     anchorLine: { stroke: signal, strokeWidth: 2, strokeDasharray: '3,2' },
@@ -817,24 +800,22 @@ function initCanvas(): void {
   lf.register({ type: 'flow-approval', view: FlowApprovalView, model: FlowApprovalModel });
   lf.register({ type: 'flow-end', view: FlowEndView, model: FlowEndModel });
   lf.on('node:click', (args: { data: { id: string } }) => {
-    if (edgeMode.value) {
-      handleEdgePick(args.data.id);
-      return;
-    }
     selectNode(args.data.id);
   });
   lf.on('edge:click', (args: { data: { id: string } }) => {
-    if (edgeMode.value) return;
     selectEdge(args.data.id);
   });
   lf.on('blank:click', () => {
-    if (edgeMode.value) {
-      edgeSourceId.value = null;
-      hint.value = '连线模式：请点击起点节点';
-      lf.clearSelectElements();
-      return;
-    }
     clearSelection();
+  });
+  // 锚点拖拽连线创建成功：自动选中新连线，右侧面板直接编辑按钮名称/图标与抄送
+  lf.on('anchor:drop', (args: { edgeModel?: { id: string } }) => {
+    hint.value = '';
+    if (args.edgeModel) selectEdge(args.edgeModel.id);
+  });
+  // 自环 / 重复连线 / 开始节点多出一条出线等规则拦截：在调色板提示原因
+  lf.on('connection:not-allowed', (args: { msg?: string }) => {
+    hint.value = args.msg || '不允许添加连线';
   });
   lfRef.value = lf;
   // 必须先 render 挂载画布（空图也要 render 一次），之后 addNode/addEdge 才会响应式渲染
@@ -858,6 +839,8 @@ async function loadOptions(): Promise<void> {
 }
 
 onMounted(async () => {
+  document.addEventListener('keydown', onDocumentKeydown);
+  document.addEventListener('pointerdown', onDocumentPointerDown);
   await nextTick();
   initCanvas();
   const container = canvasRef.value;
@@ -904,6 +887,8 @@ function destroyCanvas(lf: LogicFlow | null): void {
 }
 
 onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onDocumentKeydown);
+  document.removeEventListener('pointerdown', onDocumentPointerDown);
   resizeObserver?.disconnect();
   resizeObserver = null;
   const lf = lfRef.value;
@@ -946,7 +931,7 @@ async function handleSave(): Promise<void> {
 </script>
 
 <template>
-  <div class="flow-designer" data-testid="flow-designer">
+  <div ref="rootRef" class="flow-designer" data-testid="flow-designer">
     <header class="designer-header">
       <el-input
         v-model="name"
@@ -1037,16 +1022,6 @@ async function handleSave(): Promise<void> {
         >
           结束
         </button>
-        <div class="palette-title">连线</div>
-        <button
-          type="button"
-          class="palette-item"
-          :class="{ 'palette-active': edgeMode }"
-          data-testid="flow-palette-edge"
-          @click="toggleEdgeMode"
-        >
-          {{ edgeMode ? '连线中…' : '连线' }}
-        </button>
         <el-button
           size="small"
           plain
@@ -1060,7 +1035,7 @@ async function handleSave(): Promise<void> {
         <p v-if="hint" class="palette-hint" data-testid="flow-designer-hint">{{ hint }}</p>
       </aside>
 
-      <div class="canvas-wrap" data-testid="flow-canvas-wrap" @dragover.prevent @drop="onDrop">
+      <div class="canvas-wrap" data-testid="flow-canvas-wrap" @dragover="onDragOver" @drop="onDrop">
         <div ref="canvasRef" class="canvas" data-testid="flow-canvas"></div>
       </div>
 
@@ -1228,8 +1203,8 @@ async function handleSave(): Promise<void> {
         <template v-else>
           <div class="config-title">属性配置</div>
           <p class="config-empty">
-            点击画布中的节点或连线进行配置；点击左侧调色板添加节点（开始 / 审批 /
-            结束），使用「连线」依次点击起点与终点节点连接。
+            点击画布中的节点或连线进行配置（选中后可按 Delete / Backspace 删除）；点击或拖拽左侧调色板添加节点（开始 /
+            审批 / 结束），从节点锚点拖拽到目标节点连接连线。
           </p>
         </template>
       </aside>
@@ -1339,13 +1314,6 @@ async function handleSave(): Promise<void> {
   border-color: var(--lc-signal);
 }
 
-.palette-item.palette-active {
-  border-color: var(--lc-signal);
-  background: var(--lc-signal-soft);
-  color: var(--lc-signal);
-  font-weight: 600;
-}
-
 .palette-delete {
   margin-top: 8px;
   width: 100%;
@@ -1372,6 +1340,19 @@ async function handleSave(): Promise<void> {
 .canvas {
   position: absolute;
   inset: 0;
+}
+
+/* 锚点连线入口：选中或悬停节点时圆点清晰可见，不改动锚点坐标定位 */
+.canvas :deep(.lf-anchor .lf-node-anchor) {
+  cursor: crosshair;
+  pointer-events: all;
+}
+
+.canvas :deep(.lf-node:hover .lf-anchor .lf-node-anchor),
+.canvas :deep(.lf-node-selected .lf-anchor .lf-node-anchor) {
+  fill: var(--lc-flow-anchor-fill);
+  stroke: var(--lc-signal);
+  stroke-width: 2px;
 }
 
 .config-panel {

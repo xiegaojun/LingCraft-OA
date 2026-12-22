@@ -18,6 +18,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #72 | 阿里云环境引导与上线验收 | 被 #68–#71 阻塞 |
 
 - #68 落地口径：主色 `light-*` 阶梯恢复真实色阶，新增 `--lc-signal-text`（浅 `#9c5800`）/`--lc-signal-soft-solid` 等令牌；`check-css-tokens.mjs` 新增裸色棘轮基线 `scripts/css-color-baseline.json`；资源管理器默认 `pageSize=50`（「文件管理」页签仍默认 10）；`desktopPrefs` 新增 `sortBy='custom'` 与 `customOrder`（`sys_user_setting.desktop_custom_order` JSON 列启动幂等补列）。
+- #70 落地口径：流程设计器移除左侧「连线」模式按钮及 `edgeMode` 死逻辑，统一为从节点锚点拖拽连线（`connectFlowNodesByAnchor` helper 真实鼠标拖拽锚点，连线创建后自动选中编辑按钮名，规则拦截原因写入 `flow-designer-hint`）；键盘 Delete/Backspace 复用 `deleteSelected()`，仅在根容器可见、`.app-window` 未隐藏/最小化、`pointerInsideDesigner` 为真且事件目标非输入框/可编辑区时拦截；调色板 `dragover` 显式 `dropEffect='move'`、`drop` 先 `preventDefault`。
 
 ## v3 实施（/implement-spec #44，已完成 22/22，2026-12-21 收尾）
 
