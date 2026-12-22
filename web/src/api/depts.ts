@@ -1,4 +1,4 @@
-import { request } from './http';
+import { request, TOKEN_STORAGE_KEY } from './http';
 import type { BasicDeptTreeNode, DeptItem, DeptOptions, DeptTreeNode } from '@/types/api';
 
 export interface DeptPayload {
@@ -36,22 +36,33 @@ export function fetchBasicDeptTree(): Promise<BasicDeptTreeNode[]> {
   });
 }
 
-let basicDeptTreePromise: Promise<BasicDeptTreeNode[]> | null = null;
+const BASIC_DEPT_TREE_CACHE_TTL_MS = 30_000;
 
-/** 会话内轻量部门树缓存 + 并发请求去重（失败自动清缓存以便重试；部门结构写操作后调用 invalidateDeptTreeCache 失效） */
+let basicDeptTreeCache: {
+  promise: Promise<BasicDeptTreeNode[]>;
+  tokenKey: string;
+  expiresAt: number;
+} | null = null;
+
+/** 按当前登录 token 隔离的短 TTL 轻量部门树缓存 + 并发请求去重（失败自动清缓存以便重试；部门写操作后立即失效） */
 export function fetchCachedBasicDeptTree(): Promise<BasicDeptTreeNode[]> {
-  if (!basicDeptTreePromise) {
-    basicDeptTreePromise = fetchBasicDeptTree().catch((error: unknown) => {
-      basicDeptTreePromise = null;
-      throw error;
-    });
+  const tokenKey = localStorage.getItem(TOKEN_STORAGE_KEY) ?? '';
+  if (basicDeptTreeCache && basicDeptTreeCache.tokenKey === tokenKey && Date.now() < basicDeptTreeCache.expiresAt) {
+    return basicDeptTreeCache.promise;
   }
-  return basicDeptTreePromise;
+  const promise = fetchBasicDeptTree().catch((error: unknown) => {
+    if (basicDeptTreeCache?.promise === promise) {
+      basicDeptTreeCache = null;
+    }
+    throw error;
+  });
+  basicDeptTreeCache = { promise, tokenKey, expiresAt: Date.now() + BASIC_DEPT_TREE_CACHE_TTL_MS };
+  return promise;
 }
 
 /** 使轻量部门树会话缓存失效（新增/编辑/删除/移动部门后调用） */
 export function invalidateDeptTreeCache(): void {
-  basicDeptTreePromise = null;
+  basicDeptTreeCache = null;
 }
 
 /** 组织架构候选项：用户列表（旧接口兼容保留；新负责人选择请用远程 UserPickerDialog） */

@@ -32,3 +32,8 @@ export async function rawQuery(
 export function rawQueryRows(result: RawQueryResult): Record<string, unknown>[] {
   return Array.isArray(result.rows) ? result.rows : [];
 }
+
+/** 生成 IN 子句的 `?, ?` 占位符列表（配合参数数组传值，不拼接用户输入） */
+export function inPlaceholders(values: readonly unknown[]): string {
+  return values.map(() => '?').join(', ');
+}

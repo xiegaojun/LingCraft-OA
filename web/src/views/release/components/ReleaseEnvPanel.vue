@@ -7,6 +7,7 @@ import {
   formatBytes,
   formatDateTime,
   formatGb,
+  latestDeployAttemptFailed,
   latestDeployEvent,
   metaBool,
   metaString,
@@ -83,15 +84,23 @@ const availableCount = computed(() => sortedVersions.value.filter((v) => !v.isCu
 const currentVersion = computed(() => props.overview?.versions.find((v) => v.isCurrent) ?? null);
 const currentId = computed(() => props.overview?.currentReleaseId ?? currentVersion.value?.id ?? null);
 const currentEvent = computed(() => latestDeployEvent(props.overview?.events ?? [], currentId.value));
-const currentBranch = computed(() => metaString(currentVersion.value?.meta ?? null, 'branch') || '—');
+const currentBranch = computed(
+  () =>
+    metaString(currentVersion.value?.meta ?? null, 'gitBranch') ||
+    metaString(currentVersion.value?.meta ?? null, 'branch') ||
+    '—',
+);
 const currentDirty = computed(() => metaBool(currentVersion.value?.meta ?? null, 'dirty'));
 
-const serviceBadgeText = computed(() => {
+const serviceBadge = computed<{ text: string; cls: string }>(() => {
   const s = props.overview?.serviceStatus;
-  if (!s) return '—';
-  if (s === 'active') return 'systemd active';
-  if (s === 'test-mode') return 'test-mode';
-  return `systemd ${s}`;
+  if (s === 'active') return { text: '运行中（active）', cls: 'green' };
+  if (s === 'inactive') return { text: '已停止', cls: 'amber' };
+  if (s === 'failed') return { text: '失败', cls: 'red' };
+  if (s === 'test-mode') return { text: '测试模式', cls: '' };
+  if (s === 'unreachable') return { text: '不可达', cls: '' };
+  if (!s || s === 'unknown') return { text: '未知', cls: '' };
+  return { text: s, cls: '' };
 });
 
 const stats = computed(() => props.overview?.serverStats ?? null);
@@ -130,6 +139,14 @@ const memSubText = computed(() => {
   if (!s || !s.loadavg?.length) return '负载 — · 单 worker 运行';
   return `负载 ${s.loadavg.map((n) => n.toFixed(2)).join(' / ')} · 单 worker 运行`;
 });
+const swapText = computed(() => {
+  const s = stats.value;
+  if (!s || s.swapTotalBytes === null || s.swapTotalBytes === undefined) return 'Swap 未采集（—）';
+  if (s.swapFreeBytes === null || s.swapFreeBytes === undefined) {
+    return `Swap 已用 — / ${formatBytes(s.swapTotalBytes)}`;
+  }
+  return `Swap 已用 ${formatBytes(Math.max(0, s.swapTotalBytes - s.swapFreeBytes))} / ${formatBytes(s.swapTotalBytes)}`;
+});
 
 const latestBackup = computed(() => props.overview?.backups?.[0] ?? null);
 const backupValueText = computed(() => {
@@ -161,6 +178,10 @@ function switchFirst(): void {
 
 function deployEventOf(row: ReleaseVersionItem) {
   return latestDeployEvent(props.overview?.events ?? [], row.id);
+}
+
+function failedBadgeOf(row: ReleaseVersionItem): boolean {
+  return !row.isCurrent && !row.packageDeleted && latestDeployAttemptFailed(props.overview?.events ?? [], row.id);
 }
 </script>
 
@@ -194,8 +215,8 @@ function deployEventOf(row: ReleaseVersionItem) {
         <div>
           <div class="rm-row">
             <span class="rm-text-3" style="font-size: 12px">当前运行版本</span>
-            <span class="rm-badge" :class="overview.serviceStatus === 'active' ? 'green' : ''">{{
-              serviceBadgeText
+            <span class="rm-badge" :class="serviceBadge.cls" data-testid="release-service-status-badge">{{
+              serviceBadge.text
             }}</span>
           </div>
           <div class="rm-version-big mono" data-testid="release-current-id">
@@ -213,11 +234,13 @@ function deployEventOf(row: ReleaseVersionItem) {
             构建时间：<b class="mono">{{ formatDateTime(currentVersion?.buildTime) }}</b>
           </div>
           <div>
-            部署方式：<b>{{ currentEvent ? actionLabel(currentEvent.action, currentEvent.actionLabel) : '—' }}</b>
+            部署方式：<b data-testid="release-deploy-mode">{{
+              currentEvent ? actionLabel(currentEvent.action, currentEvent.actionLabel) : '—'
+            }}</b>
             <span class="rm-text-2"> · {{ currentEvent?.operator || '—' }}</span>
           </div>
           <div>
-            上线时间：<b class="mono">{{ formatDateTime(currentEvent?.time) }}</b>
+            上线时间：<b class="mono" data-testid="release-online-time">{{ formatDateTime(currentEvent?.time) }}</b>
           </div>
           <div>
             访问域名：<b class="mono">{{ overview.domain || '—' }}</b>
@@ -275,10 +298,14 @@ function deployEventOf(row: ReleaseVersionItem) {
           <div class="k-val mono">{{ memValueText }}</div>
           <div class="rm-meter amber"><i :style="{ width: `${memUsedPct}%` }"></i></div>
           <div class="rm-subline">{{ memSubText }}</div>
+          <div class="rm-subline" data-testid="release-swap-text">{{ swapText }}</div>
         </div>
         <div class="rm-kpi">
           <div class="k-label">后端运行实例</div>
           <div class="k-val mono">127.0.0.1:{{ overview.backendPort }}</div>
+          <div class="rm-subline">
+            独立库 <b data-testid="release-db-name">{{ overview.dbName || '—' }}</b>
+          </div>
           <div class="rm-subline">独立实例与端口 · 状态 {{ overview.serviceStatus || '—' }}</div>
         </div>
         <div class="rm-kpi">
@@ -391,6 +418,9 @@ function deployEventOf(row: ReleaseVersionItem) {
                   <div v-if="row.isPrevious && !row.isCurrent" style="margin-top: 4px">
                     <span class="rm-badge amber">上一回退版本</span>
                   </div>
+                  <div v-if="failedBadgeOf(row)" style="margin-top: 4px">
+                    <span class="rm-badge red" data-testid="release-failed-badge">上次发布失败</span>
+                  </div>
                 </td>
                 <td>
                   <span class="mono rm-text-2">{{ shortGitSha(row.gitSha) }}</span>
@@ -412,6 +442,9 @@ function deployEventOf(row: ReleaseVersionItem) {
                 </td>
                 <td>
                   <div class="mono">{{ row.packageDeleted ? '—' : formatBytes(row.sizeBytes) }}</div>
+                  <div v-if="!row.packageDeleted && row.exclusiveBytes != null" class="rm-subline">
+                    独占占用 {{ formatBytes(row.exclusiveBytes) }}
+                  </div>
                 </td>
                 <td>
                   <div class="rm-row" style="gap: 2px; white-space: nowrap">

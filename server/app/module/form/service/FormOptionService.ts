@@ -1,5 +1,5 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
-import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
+import { inPlaceholders, rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { getUserOptionsVersion } from '../../../lib/user_options_version.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { DeptService, type BasicDeptTreeNode, type DeptTreeNode } from '../../dept/service/DeptService.ts';
@@ -58,8 +58,16 @@ export interface FormUserOptionsBundle {
   userTree: FormUserTreeNode[];
 }
 
-function inPlaceholders(values: readonly unknown[]): string {
-  return values.map(() => '?').join(', ');
+/** 单条 IN 查询的最大 ID 数（避免超大占位符列表拖慢解析与计划优化） */
+const USER_ID_CHUNK_SIZE = 500;
+
+/** 将 ID 列表按固定批大小切块（空列表返回空数组） */
+function chunkUserIds(ids: number[]): number[][] {
+  const chunks: number[][] = [];
+  for (let index = 0; index < ids.length; index += USER_ID_CHUNK_SIZE) {
+    chunks.push(ids.slice(index, index + USER_ID_CHUNK_SIZE));
+  }
+  return chunks;
 }
 
 /**
@@ -133,18 +141,31 @@ export class FormOptionService {
     const roleRows = rawQueryRows(await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_role` ORDER BY id ASC'));
     const roleNames = new Map(roleRows.map((row) => [Number(row.id), String(row.name)]));
 
-    // 仅拉取启用用户涉及的角色绑定（避免全量 user_role Bone，启用用户为空时直接跳过）
-    const enabledIdList = [...enabledIds];
-    const bindingRows =
-      enabledIdList.length === 0
-        ? []
-        : rawQueryRows(
-            await rawQuery(
-              this.SysUser,
-              `SELECT user_id, role_id FROM \`sys_user_role\` WHERE user_id IN (${inPlaceholders(enabledIdList)})`,
-              enabledIdList,
-            ),
-          );
+    // 仅拉取启用用户涉及的角色绑定与主部门关系（按 ≤500 ID 分块查询合并，避免超大 IN）
+    const idChunks = chunkUserIds([...enabledIds]);
+    const bindingRows: Array<Record<string, unknown>> = [];
+    const primaryDeptRows: Array<Record<string, unknown>> = [];
+    for (const chunk of idChunks) {
+      const placeholders = inPlaceholders(chunk);
+      bindingRows.push(
+        ...rawQueryRows(
+          await rawQuery(
+            this.SysUser,
+            `SELECT user_id, role_id FROM \`sys_user_role\` WHERE user_id IN (${placeholders})`,
+            chunk,
+          ),
+        ),
+      );
+      primaryDeptRows.push(
+        ...rawQueryRows(
+          await rawQuery(
+            this.SysUser,
+            `SELECT user_id, dept_id FROM \`sys_user_dept\` WHERE is_primary = 1 AND user_id IN (${placeholders})`,
+            chunk,
+          ),
+        ),
+      );
+    }
     const rolesByUser = new Map<number, number[]>();
     for (const row of bindingRows) {
       const userId = Number(row.user_id);
@@ -154,10 +175,22 @@ export class FormOptionService {
       }
       rolesByUser.set(userId, [...(rolesByUser.get(userId) ?? []), roleId]);
     }
+    const primaryLinkDeptByUser = new Map<number, number>();
+    for (const row of primaryDeptRows) {
+      const userId = Number(row.user_id);
+      const deptId = Number(row.dept_id);
+      if (Number.isInteger(userId) && Number.isInteger(deptId) && !primaryLinkDeptByUser.has(userId)) {
+        primaryLinkDeptByUser.set(userId, deptId);
+      }
+    }
 
     const users: FormUserOption[] = userRows.map((row) => {
       const id = Number(row.id);
-      const deptId = row.dept_id === null || row.dept_id === undefined ? null : Number(row.dept_id);
+      const legacyDeptId = row.dept_id === null || row.dept_id === undefined ? null : Number(row.dept_id);
+      const linkedPrimaryDeptId = primaryLinkDeptByUser.get(id);
+      // 主部门优先取关系表 is_primary=1（与 resolveUserDepts 一致），无有效关系主部门再回退 sys_user.dept_id
+      const deptId =
+        linkedPrimaryDeptId !== undefined && deptNames.has(linkedPrimaryDeptId) ? linkedPrimaryDeptId : legacyDeptId;
       const roleIds = [...new Set(rolesByUser.get(id) ?? [])].sort((a, b) => a - b);
       return {
         id,

@@ -143,33 +143,38 @@ function openEdit(dept: DeptTreeNode): void {
   form.parentId = dept.parentId ?? 0;
   form.sort = dept.sort;
   form.leaderIds = dept.leaderIds?.length ? [...dept.leaderIds] : dept.leaderId ? [dept.leaderId] : [];
-  const seed = new Map(leaderNameCache.value);
+  const seed = new Map(leaderBriefCache.value);
   (dept.leaderIds ?? []).forEach((id, index) => {
-    if (dept.leaderNames?.[index]) seed.set(id, dept.leaderNames[index]);
+    if (dept.leaderNames?.[index]) {
+      seed.set(id, { name: dept.leaderNames[index], status: seed.get(id)?.status });
+    }
   });
   if (dept.leaderId && dept.leaderName && !seed.has(dept.leaderId)) {
-    seed.set(dept.leaderId, dept.leaderName);
+    seed.set(dept.leaderId, { name: dept.leaderName });
   }
-  leaderNameCache.value = seed;
+  leaderBriefCache.value = seed;
   dialogVisible.value = true;
-  void fillMissingLeaderNames(form.leaderIds);
+  void loadLeaderBriefs(form.leaderIds);
 }
 
-// 负责人远程选择弹窗 + 姓名缓存（不依赖全量用户 options）
+// 负责人远程选择弹窗 + brief（姓名/状态）缓存（不依赖全量用户 options）
 const leaderDialogVisible = ref(false);
-const leaderNameCache = ref<Map<number, string>>(new Map());
+const leaderBriefCache = ref<Map<number, { name: string; status?: string }>>(new Map());
 const selectedLeaders = computed(() =>
-  form.leaderIds.map((id) => ({ id, name: leaderNameCache.value.get(id) ?? `用户 #${id}` })),
+  form.leaderIds.map((id) => {
+    const brief = leaderBriefCache.value.get(id);
+    return { id, name: brief?.name ?? `用户 #${id}`, status: brief?.status };
+  }),
 );
 
-async function fillMissingLeaderNames(ids: number[]): Promise<void> {
-  const missing = ids.filter((id) => !leaderNameCache.value.has(id));
-  if (missing.length === 0) return;
+async function loadLeaderBriefs(ids: number[]): Promise<void> {
+  const uniqueIds = [...new Set(ids)];
+  if (uniqueIds.length === 0) return;
   try {
-    const briefs = await fetchUserBriefs(missing);
-    const next = new Map(leaderNameCache.value);
-    for (const brief of briefs) next.set(brief.id, brief.name);
-    leaderNameCache.value = next;
+    const briefs = await fetchUserBriefs(uniqueIds);
+    const next = new Map(leaderBriefCache.value);
+    for (const brief of briefs) next.set(brief.id, { name: brief.name, status: brief.status });
+    leaderBriefCache.value = next;
   } catch {
     // 回填失败保留占位名称，不阻断部门表单其它字段编辑
   }
@@ -181,7 +186,7 @@ function openLeaderPicker(): void {
 
 function handleLeaderConfirm(ids: number[]): void {
   form.leaderIds = [...ids];
-  void fillMissingLeaderNames(ids);
+  void loadLeaderBriefs(ids);
 }
 
 function removeLeader(id: number): void {
@@ -472,10 +477,11 @@ async function handleNodeDrop(draggingNode: TreeNodeLike, dropNode: TreeNodeLike
                 closable
                 :disable-transitions="true"
                 class="picker-tag"
+                :class="{ 'is-disabled-leader': leader.status === 'disabled' }"
                 :data-testid="`org-form-leader-tag-${leader.id}`"
                 @close="removeLeader(leader.id)"
               >
-                {{ leader.name }}
+                {{ leader.name }}{{ leader.status === 'disabled' ? '（已停用）' : '' }}
               </el-tag>
             </template>
             <span v-else class="picker-placeholder">点击选择负责人（可多选）</span>

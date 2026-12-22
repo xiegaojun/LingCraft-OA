@@ -72,6 +72,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @lingcraft/server run test
         timeout-minutes: 30
+      - name: Run script tests (deploy/packager/CLI, isolated temp DB)
+        run: pnpm run test:scripts
+        timeout-minutes: 15
 
   e2e:
     name: E2E smoke tests (Seam B)

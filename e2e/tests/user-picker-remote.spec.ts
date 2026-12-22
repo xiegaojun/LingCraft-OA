@@ -140,6 +140,12 @@ test.describe('票 #69 切片 C2：选人统一远程虚拟选择、防卡死与
       fields: [
         { name: 'owner', label: '负责人', type: 'userSelect' },
         {
+          name: 'radio_member',
+          label: '圆点单选成员',
+          type: 'userPicker',
+          multiple: false,
+        },
+        {
           name: 'member',
           label: '成员选择',
           type: 'userPicker',
@@ -195,6 +201,24 @@ test.describe('票 #69 切片 C2：选人统一远程虚拟选择、防卡死与
     await pickRemoteUserSelect(page, runtimeWin.getByTestId('runtime-field-owner'), ['超级管理员']);
     await expect(runtimeWin.getByTestId('runtime-field-owner')).toContainText('超级管理员');
 
+    // 单选远程弹窗：直接点击选项内 .el-radio 圆圈只触发一次选中，confirm 返回该用户 id
+    await runtimeWin.getByTestId('runtime-field-radio_member').click();
+    const radioDialog = page.getByTestId('runtime-user-picker-dialog');
+    await expect(radioDialog).toBeVisible();
+    const radioSearchResp = page.waitForResponse(
+      (res) => res.url().includes('/api/users/search') && res.url().includes('keyword=') && res.status() === 200,
+    );
+    await radioDialog.getByTestId('runtime-user-picker-search').fill('remote_carry_zs');
+    await radioSearchResp;
+    const radioRow = radioDialog.getByTestId(`runtime-user-picker-option-${targetUser.id}`);
+    await expect(radioRow).toBeVisible();
+    await radioRow.locator('.el-radio').click();
+    await expect(radioRow).toHaveClass(/is-selected/);
+    await expect(radioDialog.getByTestId('runtime-user-picker-selected-count')).toHaveText('1');
+    await page.getByTestId('runtime-user-picker-confirm').click();
+    await expect(radioDialog).toBeHidden();
+    await expect(runtimeWin.getByTestId('runtime-field-radio_member')).toContainText('远程带出张三');
+
     // userPicker 远程弹窗：单选带出 name/phone/email/dept/roles/username 全部字段
     await pickRemoteUserDialogOptions(page, runtimeWin.getByTestId('runtime-field-member'), 'runtime-user-picker', [
       '远程带出张三',
@@ -225,6 +249,7 @@ test.describe('票 #69 切片 C2：选人统一远程虚拟选择、防卡死与
     expect(records.total).toBe(1);
     expect(records.list[0]).toMatchObject({
       owner: adminId,
+      radio_member: targetUser.id,
       member: targetUser.id,
       members: [adminId, targetUser.id],
       carry_name: '远程带出张三',

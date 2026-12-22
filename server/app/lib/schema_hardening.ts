@@ -602,8 +602,9 @@ export async function isCoreSchemaBroken(conn: SchemaQueryable): Promise<boolean
       `SELECT TABLE_NAME AS tableName, COLUMN_NAME AS columnName, DATA_TYPE AS dataType,
               CHARACTER_MAXIMUM_LENGTH AS charMaxLength, COLUMN_KEY AS columnKey, EXTRA AS extra
        FROM information_schema.COLUMNS
-       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('sys_user', 'sys_dept', 'sys_user_dept')
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${CORE_TABLES.map(() => '?').join(', ')})
          AND COLUMN_NAME IN ('id', 'created_at', 'updated_at', 'last_seen_at', 'password_hash')`,
+      [...CORE_TABLES],
     ),
   );
   const grouped = new Map<string, Record<string, Record<string, unknown>>>();
@@ -656,12 +657,16 @@ function targetIndexesForTable(table: CoreTableName, columns: Record<string, Col
 /** 幂等治理：预检硬错误直接抛错且不执行任何 DDL/DML；成功执行后返回前后预检报告与执行动作列表 */
 export async function applyCoreSchemaHardening(
   conn: SchemaQueryable,
-  options: { logger?: (message: string) => void } = {},
+  options: { logger?: (message: string) => void; beforeApply?: () => Promise<void> } = {},
 ): Promise<HardeningResult> {
   const log = (message: string) => options.logger?.(message);
   const before = await inspectCoreSchema(conn);
   if (before.hasHardErrors) {
     throw new Error(`[schema-hardening] 预检硬错误，已中止且未执行任何 DDL/DML：\n${before.hardErrors.join('\n')}`);
+  }
+  // 备份钩子只在只读预检确认无硬错误后执行，保证硬错误场景零备份文件、零 DDL/DML
+  if (options.beforeApply) {
+    await options.beforeApply();
   }
 
   const actions: string[] = [];
@@ -702,50 +707,58 @@ export async function applyCoreSchemaHardening(
       recordAction(`sys_user_dept: merged & removed ${userDept.duplicateRelationExtraRows} duplicate relation row(s)`);
     }
 
-    // 同一 user_id 多行 is_primary=1：优先保留匹配 sys_user.dept_id 的部门，否则最小 dept_id
+    // 主部门唯一性归一：多主取最小 dept_id；单主同步 sys_user.dept_id；无主部门时提升匹配的 sys_user.dept_id
     const userTable = before.tables.sys_user;
-    if (userDept.multiPrimaryUserCount > 0 && userTable?.exists && userTable.columns.dept_id) {
-      const usersToFix = rowsOf(
+    if (userTable?.exists && userTable.columns.dept_id) {
+      const candidateUsers = rowsOf(
         await conn.query(
           `SELECT u.\`id\` AS userId, u.\`dept_id\` AS userDeptId
            FROM \`sys_user\` u
-           INNER JOIN (
-             SELECT \`user_id\` FROM \`sys_user_dept\` WHERE \`is_primary\` = ?
-             GROUP BY \`user_id\` HAVING COUNT(*) > 1
-           ) p ON p.\`user_id\` = u.\`id\``,
-          [1],
+           WHERE EXISTS (SELECT 1 FROM \`sys_user_dept\` ud WHERE ud.\`user_id\` = u.\`id\`)`,
         ),
       );
+      let normalizedCount = 0;
       await runDmlTransaction(conn, async () => {
-        for (const row of usersToFix) {
+        for (const row of candidateUsers) {
           const userId = Number(row.userId);
           const userDeptId = row.userDeptId === null || row.userDeptId === undefined ? null : Number(row.userDeptId);
-          const allDeptRows = rowsOf(
-            await conn.query('SELECT `dept_id` AS deptId FROM `sys_user_dept` WHERE `user_id` = ?', [userId]),
-          );
-          const allDeptIds = allDeptRows.map((item) => Number(item.deptId));
-          const primaryRows = rowsOf(
+          const deptRows = rowsOf(
             await conn.query(
-              'SELECT `dept_id` AS deptId FROM `sys_user_dept` WHERE `user_id` = ? AND `is_primary` = ?',
-              [userId, 1],
+              'SELECT `dept_id` AS deptId, `is_primary` AS isPrimary FROM `sys_user_dept` WHERE `user_id` = ?',
+              [userId],
             ),
           );
-          const primaryDeptIds = primaryRows.map((item) => Number(item.deptId));
-          let chosenDeptId: number;
-          if (userDeptId !== null && allDeptIds.includes(userDeptId)) {
+          const allDeptIds = deptRows.map((item) => Number(item.deptId));
+          const primaryDeptIds = deptRows
+            .filter((item) => Number(item.isPrimary) === 1)
+            .map((item) => Number(item.deptId));
+          let chosenDeptId: number | null = null;
+          if (primaryDeptIds.length > 0) {
+            chosenDeptId = Math.min(...primaryDeptIds);
+          } else if (userDeptId !== null && allDeptIds.includes(userDeptId)) {
             chosenDeptId = userDeptId;
-          } else {
-            chosenDeptId = Math.min(...(primaryDeptIds.length > 0 ? primaryDeptIds : allDeptIds));
           }
-          await conn.query(
-            'UPDATE `sys_user_dept` SET `is_primary` = CASE WHEN `dept_id` = ? THEN ? ELSE ? END WHERE `user_id` = ?',
-            [chosenDeptId, 1, 0, userId],
-          );
-          await conn.query('UPDATE `sys_user` SET `dept_id` = ? WHERE `id` = ?', [chosenDeptId, userId]);
+          if (chosenDeptId === null) continue;
+          const flagsMatch =
+            primaryDeptIds.length === 1 &&
+            primaryDeptIds[0] === chosenDeptId &&
+            deptRows.every((item) => (Number(item.deptId) === chosenDeptId) === (Number(item.isPrimary) === 1));
+          const userDeptMatches = userDeptId === chosenDeptId;
+          if (flagsMatch && userDeptMatches) continue;
+          if (!flagsMatch) {
+            await conn.query(
+              'UPDATE `sys_user_dept` SET `is_primary` = CASE WHEN `dept_id` = ? THEN ? ELSE ? END WHERE `user_id` = ?',
+              [chosenDeptId, 1, 0, userId],
+            );
+          }
+          if (!userDeptMatches) {
+            await conn.query('UPDATE `sys_user` SET `dept_id` = ? WHERE `id` = ?', [chosenDeptId, userId]);
+          }
+          normalizedCount += 1;
         }
       });
-      if (usersToFix.length > 0) {
-        recordAction(`sys_user_dept: normalized multi-primary departments for ${usersToFix.length} user(s)`);
+      if (normalizedCount > 0) {
+        recordAction(`sys_user_dept: normalized primary department flags for ${normalizedCount} user(s)`);
       }
     }
   }
@@ -896,7 +909,10 @@ export async function backupDatabaseWithMysqldump(
   await fs.mkdir(backupDir, { recursive: true });
   const safeDbName = config.database.replace(/[^A-Za-z0-9_-]/g, '_');
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-  const filePath = path.resolve(backupDir, `${safeDbName}-harden-${stamp}-${process.pid}-${Date.now() % 100000}.sql`);
+  const filePath = path.resolve(
+    backupDir,
+    `schema-harden-${safeDbName}-${stamp}-${process.pid}-${Date.now() % 100000}.sql`,
+  );
 
   const runDump = (extraArgs: string[]): Promise<{ code: number | null; stderr: string }> =>
     new Promise((resolve, reject) => {
@@ -958,7 +974,31 @@ export async function backupDatabaseWithMysqldump(
     await fs.rm(filePath, { force: true });
     throw new Error('mysqldump 备份文件为空，已中止治理');
   }
+  // 仅轮转本工具按严格白名单命名生成的备份文件，最多保留最新 5 份；轮转失败不影响已完成的备份与治理
+  await rotateSchemaBackups(backupDir, safeDbName, 5).catch(() => undefined);
   return { filePath, sizeBytes: stat.size };
+}
+
+/** 仅清理 `schema-harden-<safeDb>-<14位时间戳>-<pid>-<rand>.sql` 白名单文件，按修改时间保留最新 keep 份 */
+export async function rotateSchemaBackups(backupDir: string, safeDbName: string, keep = 5): Promise<string[]> {
+  if (!/^[A-Za-z0-9_-]+$/.test(safeDbName)) {
+    throw new Error('非法的数据库备份名前缀');
+  }
+  const escapedDb = safeDbName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`^schema-harden-${escapedDb}-\\d{14}-\\d+-\\d+\\.sql$`);
+  const entries = (await fs.readdir(backupDir)).filter((name) => pattern.test(name));
+  const withStat: Array<{ name: string; mtimeMs: number }> = [];
+  for (const name of entries) {
+    const st = await fs.stat(path.join(backupDir, name));
+    withStat.push({ name, mtimeMs: st.mtimeMs });
+  }
+  withStat.sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
+  const removed: string[] = [];
+  for (const item of withStat.slice(Math.max(0, keep))) {
+    await fs.unlink(path.join(backupDir, item.name));
+    removed.push(item.name);
+  }
+  return removed;
 }
 
 /** 启动测试环境用库内临时备份表（保留原表结构定义 + 全量行），返回创建的备份表名列表 */

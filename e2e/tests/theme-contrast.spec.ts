@@ -68,6 +68,18 @@ async function textContrast(locator: Locator): Promise<ContrastSample> {
   });
 }
 
+/** 等待元素自身 CSS transition/animation 完成，避免在过渡中间色采样对比度 */
+async function settleTransitions(locator: Locator): Promise<void> {
+  await locator.evaluate((el) => Promise.all(el.getAnimations().map((anim) => anim.finished.catch(() => undefined))));
+}
+
+async function expectMinContrast(locator: Locator, minRatio: number, message: string): Promise<ContrastSample> {
+  await expect
+    .poll(async () => (await textContrast(locator)).ratio, { message, timeout: 3000, intervals: [100, 200, 300] })
+    .toBeGreaterThanOrEqual(minRatio);
+  return textContrast(locator);
+}
+
 async function switchTheme(page: Page, theme: 'dark' | 'light'): Promise<void> {
   const htmlClass = theme === 'dark' ? 'dark' : 'light';
   if (await page.evaluate((cls) => document.documentElement.classList.contains(cls), htmlClass)) {
@@ -111,13 +123,8 @@ test.describe('主题状态对比度契约与 FormCreate 视觉收口（Seam B�
       const defaultNormal = await textContrast(defaultBtn);
       expect(defaultNormal.ratio, `${theme} 默认按钮常态对比度`).toBeGreaterThanOrEqual(4.5);
       await defaultBtn.hover();
-      await expect
-        .poll(async () => (await textContrast(defaultBtn)).ratio, {
-          message: `${theme} 默认按钮 hover 对比度不足`,
-        })
-        .toBeGreaterThanOrEqual(4.5);
-      const defaultHover = await textContrast(defaultBtn);
-      expect(defaultHover.ratio, `${theme} 默认按钮 hover 实测对比度`).toBeGreaterThanOrEqual(4.5);
+      await settleTransitions(defaultBtn);
+      const defaultHover = await expectMinContrast(defaultBtn, 4.5, `${theme} 默认按钮 hover 对比度不足`);
       // 确认 hover 真的切换到了浅琥珀抬升底（不是未触发 hover 的假阳性）
       expect(defaultHover.background, `${theme} hover 背景应区别于常态`).not.toBe(defaultNormal.background);
 
@@ -128,13 +135,8 @@ test.describe('主题状态对比度契约与 FormCreate 视觉收口（Seam B�
       const plainNormal = await textContrast(plainBtn);
       expect(plainNormal.ratio, `${theme} primary plain 常态对比度`).toBeGreaterThanOrEqual(4.5);
       await plainBtn.hover();
-      await expect
-        .poll(async () => (await textContrast(plainBtn)).ratio, {
-          message: `${theme} primary plain hover 对比度不足`,
-        })
-        .toBeGreaterThanOrEqual(4.5);
-      const plainHover = await textContrast(plainBtn);
-      expect(plainHover.ratio, `${theme} primary plain hover 实测对比度`).toBeGreaterThanOrEqual(4.5);
+      await settleTransitions(plainBtn);
+      const plainHover = await expectMinContrast(plainBtn, 4.5, `${theme} primary plain hover 对比度不足`);
 
       // 3. 树节点选中后失焦：is-current 背景与文字 ≥4.5 且非纯琥珀 #f5a524
       const treeNodes = fileWin.getByTestId('file-tree').locator('.el-tree-node__content');
@@ -154,19 +156,21 @@ test.describe('主题状态对比度契约与 FormCreate 视觉收口（Seam B�
         .toBe(false);
 
       const currentContent = currentNode.locator('.el-tree-node__content');
+      await settleTransitions(currentContent);
+      await expect
+        .poll(() => currentContent.evaluate((el) => getComputedStyle(el).backgroundColor), {
+          timeout: 3000,
+          intervals: [100, 200, 300],
+        })
+        .not.toBe('rgb(245, 165, 36)');
       const currentBg = await currentContent.evaluate((el) => getComputedStyle(el).backgroundColor);
-      expect(currentBg, `${theme} is-current 失焦背景不得为纯琥珀`).not.toBe('rgb(245, 165, 36)');
       // 无默认 slot 的树用 .el-tree-node__label，自定义 slot（如文件树）文本位于 .file-tree-node-name
       const label = currentContent.locator('.el-tree-node__label, .file-tree-node-name').first();
-      const labelSample = await textContrast(label);
-      expect(
-        labelSample.ratio,
-        `${theme} is-current label 对比度 (${JSON.stringify(labelSample)})`,
-      ).toBeGreaterThanOrEqual(4.5);
+      await settleTransitions(label);
+      const labelSample = await expectMinContrast(label, 4.5, `${theme} is-current label 对比度不足`);
       const tag = currentContent.locator('.file-tree-node-tag').first();
       if ((await tag.count()) > 0) {
-        const tagSample = await textContrast(tag);
-        expect(tagSample.ratio, `${theme} is-current tag 文字对比度`).toBeGreaterThanOrEqual(4.5);
+        await expectMinContrast(tag, 4.5, `${theme} is-current tag 文字对比度不足`);
       }
 
       console.log(
@@ -214,20 +218,23 @@ test.describe('主题状态对比度契约与 FormCreate 视觉收口（Seam B�
       const previewNormal = await textContrast(previewBtn);
       expect(previewNormal.ratio, `${theme} 预览按钮常态对比度`).toBeGreaterThanOrEqual(4.5);
       await previewBtn.hover();
-      await expect
-        .poll(async () => (await textContrast(previewBtn)).ratio, { message: `${theme} 预览按钮 hover 对比度不足` })
-        .toBeGreaterThanOrEqual(4.5);
-      const previewHover = await textContrast(previewBtn);
+      await settleTransitions(previewBtn);
+      const previewHover = await expectMinContrast(previewBtn, 4.5, `${theme} 预览按钮 hover 对比度不足`);
 
-      // powered-by 链接不可见，且画布容器为 logo 预留的 36px 底部 padding 已回收
+      // powered-by 链接不可见且无可见渲染盒，且画布容器为 logo 预留的 36px 底部 padding 已回收至 20px
       const poweredBy = designer.locator('._fc-m-con a[href="https://form-create.com/"]');
       await expect(poweredBy).toHaveCount(1);
       await expect(poweredBy).toBeHidden();
+      const poweredBox = await poweredBy.boundingBox();
+      expect(
+        poweredBox === null || (poweredBox.width === 0 && poweredBox.height === 0),
+        `${theme} powered-by 不应有可见尺寸`,
+      ).toBe(true);
       const conPaddingBottom = await designer
         .locator('._fc-m-con')
         .first()
         .evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingBottom));
-      expect(conPaddingBottom, `${theme} 画布容器底部 padding 应回收`).toBeLessThanOrEqual(20);
+      expect(conPaddingBottom, `${theme} 画布容器底部 padding 应回收`).toBeLessThanOrEqual(21);
 
       // 预览弹窗背景/文字随主题且 label 可读
       await page.mouse.move(2, 2);

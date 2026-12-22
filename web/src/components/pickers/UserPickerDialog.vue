@@ -72,8 +72,17 @@ const emit = defineEmits<{
 const isRemote = computed(() => props.options === undefined);
 const excludeSet = computed(() => new Set(props.excludeIds));
 
-// ---------- 本地模式（保持原有行为） ----------
+// ---------- 本地模式（排除 excludeIds，并在回传时二次过滤） ----------
 const staticOptions = computed(() => (props.options ?? []).filter((option) => !excludeSet.value.has(option.id)));
+const staticSelectedIds = computed(() => props.selectedIds.filter((id) => !excludeSet.value.has(id)));
+
+function filterExcludedIds(ids: number[]): number[] {
+  return ids.filter((id) => !excludeSet.value.has(id));
+}
+
+function handleStaticConfirm(ids: number[]): void {
+  emit('confirm', filterExcludedIds(ids));
+}
 
 // ---------- 远程模式 ----------
 const keyword = ref('');
@@ -257,10 +266,7 @@ function close(): void {
 }
 
 function confirm(): void {
-  emit(
-    'confirm',
-    selectedList.value.map((item) => item.id),
-  );
+  emit('confirm', filterExcludedIds(selectedList.value.map((item) => item.id)));
   emit('update:modelValue', false);
 }
 
@@ -276,12 +282,12 @@ onBeforeUnmount(() => {
     :model-value="modelValue"
     :title="title"
     :options="staticOptions"
-    :selected-ids="selectedIds"
+    :selected-ids="staticSelectedIds"
     :multiple="multiple"
     :testid="testid"
     empty-text="暂无可选用户"
     @update:model-value="emit('update:modelValue', $event)"
-    @confirm="emit('confirm', $event)"
+    @confirm="handleStaticConfirm"
   />
   <el-dialog
     v-else
@@ -349,7 +355,7 @@ onBeforeUnmount(() => {
             :model-value="isSelected(option.id) ? option.id : null"
             :value="option.id"
             class="picker-radio"
-            @click.stop
+            @click.stop="toggleOption(option)"
           />
           <span class="picker-option-name">{{ option.name }}</span>
           <span v-if="option.disabled && isSelected(option.id)" class="picker-option-disabled">（已停用）</span>

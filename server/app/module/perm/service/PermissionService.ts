@@ -1,7 +1,7 @@
 import { AccessLevel, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { getRuntimeEnv, type RuntimeEnv } from '../../../lib/runtime_env.ts';
-import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
+import { inPlaceholders, rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { isSuperAdmin, type SysUser } from '../../auth/model/SysUser.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
@@ -12,9 +12,6 @@ import { SysUserRole } from '../../role/model/SysUserRole.ts';
 import { ViewDef } from '../../view/model/ViewDef.ts';
 import type { BuiltinAppButtonAction, BuiltinAppMenuCode } from '../lib/fixed_buttons.ts';
 
-function inPlaceholders(values: readonly unknown[]): string {
-  return values.map(() => '?').join(', ');
-}
 import { computeEffectiveButtonCodes, menuButtonCode } from './button_grants.ts';
 
 /** 用户权限：可访问菜单 id 集合、可访问内置菜单 code 集合与按钮权限码集合（所有角色权限的并集） */

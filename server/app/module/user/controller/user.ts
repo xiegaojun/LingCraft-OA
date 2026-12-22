@@ -96,7 +96,10 @@ export class UserController {
     });
     // 直接解析原始查询串收集全部重复 key（避免框架 query 解析只保留首个值），同时兼容逗号分隔
     const repeatedExcludeIds = new URL(ctx.url, 'http://localhost').searchParams.getAll('excludeIds');
-    const excludeIdList = parsePositiveIdListParam(repeatedExcludeIds, { errorMessage: 'excludeIds 参数不正确' });
+    const excludeIdList = parsePositiveIdListParam(repeatedExcludeIds, {
+      max: 200,
+      errorMessage: 'excludeIds 参数不正确（最多 200 个）',
+    });
     const excludeDept = parseIdFilter(excludeDeptId, '部门参数不正确');
     const statusValue = status === undefined || status === '' ? undefined : status;
     if (statusValue !== undefined && !['enabled', 'disabled', 'all'].includes(statusValue)) {

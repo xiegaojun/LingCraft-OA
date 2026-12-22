@@ -4,7 +4,7 @@ server {
     server_name __DOMAIN__;
 
     location ^~ /.well-known/acme-challenge/ {
-        root /var/www/letsencrypt;
+        root __WEB_ROOT__;
     }
 
     location / {

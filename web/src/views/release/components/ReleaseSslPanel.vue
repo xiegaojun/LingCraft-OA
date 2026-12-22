@@ -3,10 +3,13 @@ import { computed, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   applyReleaseSsl,
+  bootstrapReleaseServer,
   createReleaseServer,
   deleteReleaseBackups,
   downloadReleaseBackup,
   fetchReleaseDnsCheck,
+  fetchReleaseSslPrecheck,
+  renewReleaseSsl,
   runReleasePrecheck,
   testReleaseServerSsh,
   updateReleaseEnv,
@@ -37,6 +40,7 @@ const emit = defineEmits<{
   switchEnv: [envKey: ReleaseEnvKey];
   refresh: [];
   openRestore: [file: string];
+  taskStarted: [payload: { taskId: string; envKey: ReleaseEnvKey; title: string }];
 }>();
 
 const certMode = ref<ReleaseSslMode>('manual');
@@ -55,6 +59,21 @@ const appliedCertMeta = ref<ReleaseOverview['certMeta']>(null);
 const dnsLoading = ref(false);
 const dnsResult = ref<DnsCheckResult | null>(null);
 const dnsError = ref('');
+const renewLoading = ref(false);
+
+let sslPrecheckSeq = 0;
+async function loadInitialSslPrecheck(): Promise<void> {
+  const seq = ++sslPrecheckSeq;
+  const key = props.envKey;
+  try {
+    const res = await fetchReleaseSslPrecheck(key);
+    if (seq !== sslPrecheckSeq || key !== props.envKey) return;
+    dnsResult.value = res.dnsCheck;
+    if (!appliedCertMeta.value && res.certMeta) appliedCertMeta.value = res.certMeta;
+  } catch {
+    // 初始证书/DNS 预检获取失败静默降级，不阻塞页面（用户仍可手动触发 DNS 检查）
+  }
+}
 
 watch(
   () => props.envKey,
@@ -70,9 +89,18 @@ watch(
     appliedCertMeta.value = null;
     dnsResult.value = null;
     dnsError.value = '';
+    void loadInitialSslPrecheck();
   },
   { immediate: true },
 );
+
+const dnsHasExpectedTarget = computed(() =>
+  Boolean(dnsResult.value && (dnsResult.value.expectedHost != null || dnsResult.value.expectedIps.length > 0)),
+);
+const dnsBannerClass = computed(() => {
+  if (!dnsHasExpectedTarget.value) return '';
+  return dnsResult.value?.matched ? 'success' : 'warn';
+});
 
 const certMeta = computed(
   () => appliedCertMeta.value ?? props.overview?.certMeta ?? props.envSummary?.certMeta ?? null,
@@ -129,6 +157,28 @@ async function onApplySsl(): Promise<void> {
     sslError.value = err instanceof ApiError || err instanceof Error ? err.message : '证书应用失败';
   } finally {
     submittingSsl.value = false;
+  }
+}
+
+async function onRenewSsl(): Promise<void> {
+  if (renewLoading.value || submittingSsl.value) return;
+  renewLoading.value = true;
+  sslError.value = '';
+  sslSuccess.value = '';
+  try {
+    const trimmedDomain = domain.value.trim();
+    const res = await renewReleaseSsl({
+      envKey: props.envKey,
+      ...(trimmedDomain ? { domain: trimmedDomain } : {}),
+    });
+    if (res.certMeta) appliedCertMeta.value = res.certMeta;
+    sslSuccess.value = '证书续期已执行';
+    ElMessage.success('证书续期已执行');
+    emit('refresh');
+  } catch (err) {
+    sslError.value = err instanceof Error ? err.message : '证书续期失败';
+  } finally {
+    renewLoading.value = false;
   }
 }
 
@@ -304,7 +354,10 @@ watch(
   },
 );
 
+const canRunPrecheck = computed(() => !props.isDev || props.canConfigServer);
+
 async function onRunPrecheck(): Promise<void> {
+  if (!canRunPrecheck.value) return;
   precheckLoading.value = true;
   precheckError.value = '';
   try {
@@ -313,6 +366,45 @@ async function onRunPrecheck(): Promise<void> {
     precheckError.value = err instanceof Error ? err.message : '预检执行失败';
   } finally {
     precheckLoading.value = false;
+  }
+}
+
+// ---------- 服务器环境初始化 ----------
+const bootstrapLoading = ref(false);
+const bootstrapError = ref('');
+
+async function onBootstrapServer(): Promise<void> {
+  if (bootstrapLoading.value || !props.isDev || !props.canConfigServer) return;
+  bootstrapError.value = '';
+  const serverId = bindServerId.value ?? props.envSummary?.serverId ?? null;
+  if (!serverId) {
+    bootstrapError.value = '请先配置目标服务器 SSH 连接并绑定当前环境后再执行初始化';
+    ElMessage.warning('请先绑定服务器目标');
+    openServerDialog(null);
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      '将在目标服务器通过 SSH 执行环境初始化脚本（安装/检查 Node 22、MySQL、Nginx 与部署目录权限，耗时可能数分钟）。是否继续？',
+      '初始化服务器环境',
+      { type: 'warning', confirmButtonText: '继续初始化', cancelButtonText: '取消' },
+    );
+  } catch {
+    return;
+  }
+  bootstrapLoading.value = true;
+  try {
+    const { taskId } = await bootstrapReleaseServer({ envKey: props.envKey, serverId });
+    emit('taskStarted', {
+      taskId,
+      envKey: props.envKey,
+      title: `正在初始化${ENV_LABELS[props.envKey]}服务器环境`,
+    });
+  } catch (err) {
+    bootstrapError.value = err instanceof Error ? err.message : '发起服务器初始化失败';
+    ElMessage.error(bootstrapError.value);
+  } finally {
+    bootstrapLoading.value = false;
   }
 }
 
@@ -558,6 +650,16 @@ async function onDeleteBackup(file: string): Promise<void> {
                 {{ dnsLoading ? '解析检查中…' : 'DNS 解析检查' }}
               </button>
               <button
+                v-if="certMode === 'certbot' && canManageSsl"
+                type="button"
+                class="rm-btn"
+                data-testid="ssl-renew-btn"
+                :disabled="renewLoading || submittingSsl"
+                @click="onRenewSsl"
+              >
+                {{ renewLoading ? '正在执行续期…' : '续期证书' }}
+              </button>
+              <button
                 v-if="canManageSsl"
                 type="button"
                 class="rm-btn primary"
@@ -576,21 +678,24 @@ async function onDeleteBackup(file: string): Promise<void> {
           <div
             v-else-if="dnsResult"
             class="rm-banner"
-            :class="dnsResult.matched ? 'success' : 'warn'"
+            :class="dnsBannerClass"
             style="margin-top: 10px; margin-bottom: 0"
             data-testid="ssl-dns-result"
           >
-            <span>
-              域名 {{ dnsResult.domain }} 解析 IP：{{ dnsResult.resolvedIps.join(', ') || '无' }} · 期望指向：{{
-                dnsResult.expectedHost || dnsResult.expectedIps.join(', ') || '未绑定服务器'
+            <span v-if="!dnsHasExpectedTarget">
+              未配置目标公网 IP，仅展示解析结果：{{ dnsResult.resolvedIps.join(', ') || '解析失败' }}
+            </span>
+            <span v-else>
+              域名 {{ dnsResult.domain }} 解析 IP：{{ dnsResult.resolvedIps.join(', ') || '无' }} · 期望目标 IP：{{
+                dnsResult.expectedIps.join(', ') || dnsResult.expectedHost || '—'
               }}
-              <b>· {{ dnsResult.matched ? '已指向目标服务器' : '未匹配目标 IP（请核对 DNS 记录）' }}</b>
+              <b>· {{ dnsResult.matched ? 'DNS 解析已指向目标 IP' : '当前解析 IP 与目标 IP 不一致' }}</b>
             </span>
           </div>
         </div>
 
-        <div v-if="!sslOnly && canConfigServer">
-          <div class="rm-card" style="margin-bottom: 12px">
+        <div v-if="!sslOnly && isDev">
+          <div class="rm-card">
             <div class="rm-spread" style="margin-bottom: 8px">
               <span class="rm-strong">服务器连接与部署配置</span>
               <span class="rm-badge">仅开发环境可改</span>
@@ -628,13 +733,20 @@ async function onDeleteBackup(file: string): Promise<void> {
                   class="rm-input"
                   style="flex: 1"
                   data-testid="release-bind-server-select"
+                  :disabled="!canConfigServer"
                 >
                   <option :value="null">未绑定（本地目录模式）</option>
                   <option v-for="s in servers" :key="s.id" :value="s.id">
                     {{ s.name }}（{{ s.host }}:{{ s.sshPort }}）
                   </option>
                 </select>
-                <button type="button" class="rm-btn sm" :disabled="bindingSaving" @click="saveBinding">
+                <button
+                  v-if="canConfigServer"
+                  type="button"
+                  class="rm-btn sm"
+                  :disabled="bindingSaving"
+                  @click="saveBinding"
+                >
                   {{ bindingSaving ? '保存中…' : '保存绑定' }}
                 </button>
               </div>
@@ -649,89 +761,114 @@ async function onDeleteBackup(file: string): Promise<void> {
             >
               {{ sshTestResult.text }}
             </div>
+            <div
+              v-if="bootstrapError"
+              class="rm-banner danger"
+              style="margin-bottom: 8px"
+              data-testid="release-bootstrap-error"
+            >
+              {{ bootstrapError }}
+            </div>
             <div class="rm-row" style="flex-wrap: wrap">
-              <button type="button" class="rm-btn sm" :disabled="!boundServer" @click="openServerDialog(boundServer)">
-                编辑连接配置
-              </button>
-              <button
-                type="button"
-                class="rm-btn sm"
-                data-testid="release-test-ssh-btn"
-                :disabled="!boundServer || testingSsh"
-                @click="onTestSsh"
-              >
-                {{ testingSsh ? '测试连接中…' : '测试 SSH 连接' }}
-              </button>
-              <button
-                type="button"
-                class="rm-btn sm"
-                data-testid="release-new-server-btn"
-                @click="openServerDialog(null)"
-              >
-                新建服务器目标
-              </button>
+              <template v-if="canConfigServer">
+                <button type="button" class="rm-btn sm" :disabled="!boundServer" @click="openServerDialog(boundServer)">
+                  编辑连接配置
+                </button>
+                <button
+                  type="button"
+                  class="rm-btn sm"
+                  data-testid="release-test-ssh-btn"
+                  :disabled="!boundServer || testingSsh"
+                  @click="onTestSsh"
+                >
+                  {{ testingSsh ? '测试连接中…' : '测试 SSH 连接' }}
+                </button>
+                <button
+                  type="button"
+                  class="rm-btn sm"
+                  data-testid="release-new-server-btn"
+                  @click="openServerDialog(null)"
+                >
+                  新建服务器目标
+                </button>
+                <button
+                  type="button"
+                  class="rm-btn sm plain-primary"
+                  data-testid="release-bootstrap-btn"
+                  :disabled="bootstrapLoading"
+                  title="通过 SSH 在目标机执行 bootstrap-host.sh 环境初始化"
+                  @click="onBootstrapServer"
+                >
+                  {{ bootstrapLoading ? '正在发起初始化…' : '初始化服务器环境' }}
+                </button>
+              </template>
             </div>
           </div>
+        </div>
+      </div>
 
-          <div class="rm-card">
-            <div class="rm-spread" style="margin-bottom: 8px">
-              <span class="rm-strong">服务器基础环境与资源预检</span>
-              <span v-if="precheckResult" class="rm-badge" :class="precheckResult.ok ? 'green' : 'amber'">
-                {{ precheckResult.ok ? '全部通过' : '存在告警/失败项' }}
-              </span>
-              <span v-else class="rm-badge">尚未运行预检</span>
-            </div>
-            <div v-if="precheckResult" class="rm-precheck-list">
-              <div v-for="item in precheckResult.items" :key="item.key">
-                <span>
-                  <b
-                    :style="{
-                      color:
-                        item.level === 'ok'
-                          ? 'var(--lc-success-text)'
-                          : item.level === 'fail'
-                            ? 'var(--lc-danger)'
-                            : 'var(--lc-signal-text)',
-                    }"
-                  >
-                    {{ item.level === 'ok' ? '✓' : item.level === 'fail' ? '×' : '!' }}
-                  </b>
-                  {{ item.label }}
-                </span>
-                <b class="mono rm-text-2" style="font-weight: 500; text-align: right; font-size: 11.5px">{{
-                  item.detail
-                }}</b>
-              </div>
-            </div>
-            <div v-else class="rm-precheck-list">
-              <div>
-                <span>环境目标模式</span
-                ><b class="mono rm-text-2">{{ boundServer ? 'SSH 远端目标' : '本机文件系统目标' }}</b>
-              </div>
-              <div>
-                <span>绑定域名</span><b class="mono rm-text-2">{{ domain || '—' }}</b>
-              </div>
-              <div>
-                <span>后端端口</span
-                ><b class="mono rm-text-2">{{ overview?.backendPort ?? envSummary?.backendPort ?? '—' }}</b>
-              </div>
-              <div class="rm-subline">点击「运行环境预检」实时采集目标机 Node / Nginx / 磁盘 / 内存等真实状态</div>
-            </div>
-            <div v-if="precheckError" class="rm-banner danger" style="margin-top: 8px; margin-bottom: 0">
-              {{ precheckError }}
-            </div>
-            <div class="rm-row" style="margin-top: 10px">
-              <button
-                type="button"
-                class="rm-btn sm"
-                data-testid="release-precheck-btn"
-                :disabled="precheckLoading"
-                @click="onRunPrecheck"
+      <!-- 资源预检卡：开发服务器页与本机 SSL 页均可见（运行按钮权限按角色区分） -->
+      <div class="rm-card" style="margin-top: 12px" data-testid="release-precheck-card">
+        <div class="rm-spread" style="margin-bottom: 8px">
+          <span class="rm-strong">服务器基础环境与资源预检</span>
+          <span v-if="precheckResult" class="rm-badge" :class="precheckResult.ok ? 'green' : 'amber'">
+            {{ precheckResult.ok ? '预检完成（无失败项）' : '存在失败项' }}
+          </span>
+          <span v-else class="rm-badge">尚未运行预检</span>
+        </div>
+        <div v-if="precheckResult" class="rm-precheck-list">
+          <div v-for="item in precheckResult.items" :key="item.key">
+            <span>
+              <b
+                :style="{
+                  color:
+                    item.level === 'ok'
+                      ? 'var(--lc-success-text)'
+                      : item.level === 'fail'
+                        ? 'var(--lc-danger)'
+                        : 'var(--lc-signal-text)',
+                }"
               >
-                {{ precheckLoading ? '正在运行预检…' : precheckResult ? '重新运行预检' : '运行环境预检' }}
-              </button>
-            </div>
+                {{ item.level === 'ok' ? '✓' : item.level === 'fail' ? '✕' : '!' }}
+              </b>
+              {{ item.label }}
+            </span>
+            <b class="mono rm-text-2" style="font-weight: 500; text-align: right; font-size: 11.5px">{{
+              item.detail
+            }}</b>
           </div>
+        </div>
+        <div v-else class="rm-precheck-list">
+          <div class="rm-subline" data-testid="release-precheck-empty-tip">
+            尚未运行预检（将真实探测服务器组件与目录状态）
+          </div>
+          <div>
+            <span>环境目标模式</span
+            ><b class="mono rm-text-2">{{ isDev && boundServer ? 'SSH 远端目标' : '本机文件系统目标' }}</b>
+          </div>
+          <div>
+            <span>绑定域名</span><b class="mono rm-text-2">{{ domain || '—' }}</b>
+          </div>
+          <div>
+            <span>后端端口</span
+            ><b class="mono rm-text-2">{{ overview?.backendPort ?? envSummary?.backendPort ?? '—' }}</b>
+          </div>
+        </div>
+        <div v-if="precheckError" class="rm-banner danger" style="margin-top: 8px; margin-bottom: 0">
+          {{ precheckError }}
+        </div>
+        <div class="rm-row" style="margin-top: 10px">
+          <button
+            v-if="canRunPrecheck"
+            type="button"
+            class="rm-btn sm"
+            data-testid="release-precheck-btn"
+            :disabled="precheckLoading"
+            @click="onRunPrecheck"
+          >
+            {{ precheckLoading ? '正在运行预检…' : precheckResult ? '重新运行预检' : '运行预检' }}
+          </button>
+          <span v-else class="rm-muted" style="font-size: 12px">需服务器配置按钮权限运行远端预检</span>
         </div>
       </div>
 

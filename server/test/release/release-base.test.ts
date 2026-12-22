@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -34,6 +33,7 @@ interface VersionItem {
   packageDeleted: boolean;
   status: string;
   sizeBytes: number;
+  exclusiveBytes: number;
 }
 
 interface OverviewDto {
@@ -48,11 +48,14 @@ interface OverviewDto {
     diskFreeBytes: number | null;
     memTotalBytes: number;
     memUsedBytes: number;
+    swapTotalBytes: number | null;
+    swapFreeBytes: number | null;
   } | null;
   backups: Array<{ file: string; sizeBytes: number }>;
   domain: string;
   sslMode: string;
   certMeta: Record<string, unknown> | null;
+  dbName?: string | null;
 }
 
 describe('发布管理：内置菜单、固定按钮、服务器加密配置与只读台账（Seam A，development 角色）', () => {
@@ -106,7 +109,9 @@ describe('发布管理：内置菜单、固定按钮、服务器加密配置与�
 
   beforeAll(async () => {
     for (const key of envKeys) savedEnv[key] = process.env[key];
-    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-release-s2-'));
+    const cacheRoot = path.resolve(SERVER_DIR, '..', 'node_modules', '.cache');
+    fs.mkdirSync(cacheRoot, { recursive: true });
+    tempRoot = fs.mkdtempSync(path.join(cacheRoot, 'lc-release-s2-'));
     baseDir = path.join(tempRoot, 'base').replace(/\\/g, '/');
     stateRoot = path.join(tempRoot, 'state').replace(/\\/g, '/');
     process.env.LC_RUNTIME_ENV = 'development';
@@ -292,7 +297,8 @@ describe('发布管理：内置菜单、固定按钮、服务器加密配置与�
     const token = (await loginAs(app, 'release-viewer', 'viewer-pass-123')).token;
 
     expect((await app.httpRequest().get('/api/release/context').set(auth(token))).status).toBe(200);
-    expect((await app.httpRequest().get('/api/release/servers').set(auth(token))).status).toBe(200);
+    // GET /servers 需要 configServer 按钮 + development 角色：仅菜单权限返回 403
+    expect((await app.httpRequest().get('/api/release/servers').set(auth(token))).status).toBe(403);
     const overviewRes = await app.httpRequest().get('/api/release/overview?env=test').set(auth(token));
     expect(overviewRes.status).toBe(200);
     expect((await app.httpRequest().get('/api/release/aggregate-versions').set(auth(token))).status).toBe(200);
@@ -306,9 +312,10 @@ describe('发布管理：内置菜单、固定按钮、服务器加密配置与�
     expect(
       (await app.httpRequest().put('/api/release/envs/test').set(auth(token)).send({ backendPort: 7011 })).status,
     ).toBe(403);
+    // PUT envs 携带 domain/sslMode 一律 400 引导走 /ssl/apply（即使无 manageSsl 权限）
     expect(
       (await app.httpRequest().put('/api/release/envs/test').set(auth(token)).send({ domain: 'a.example.cn' })).status,
-    ).toBe(403);
+    ).toBe(400);
 
     // 无 release-manage 菜单权限的用户连只读接口也 403
     await resetRbacFixtures();
@@ -494,7 +501,15 @@ describe('发布管理：内置菜单、固定按钮、服务器加密配置与�
       .put('/api/release/envs/test')
       .set(auth(configToken))
       .send({ serverId: null, domain: 'should-not-save.example.cn' });
-    expect(mixedDenied.status).toBe(403);
+    expect(mixedDenied.status).toBe(400);
+    // 即便具备 configServer + manageSsl 的管理员调用 PUT domain 同样 400
+    const adminDomainPut = await app
+      .httpRequest()
+      .put('/api/release/envs/test')
+      .set(auth())
+      .send({ domain: 'admin-put.example.cn', sslMode: 'manual' });
+    expect(adminDomainPut.status).toBe(400);
+    expect(adminDomainPut.body.message).toContain('/api/release/ssl/apply');
     // 无 GET 单 env 路由要求，直接通过 context 验证
     const ctxAfterMixed = await app.httpRequest().get('/api/release/context').set(auth());
     const testEnvCtx = ctxAfterMixed.body.data.envs.find((e: { envKey: string }) => e.envKey === 'test');
@@ -525,10 +540,17 @@ describe('发布管理：内置菜单、固定按钮、服务器加密配置与�
     const r2 = data.versions.find((v) => v.id === '20261221-101010-bbbb222')!;
     expect(r2).toMatchObject({ isCurrent: true, isPrevious: false, packageDeleted: false, status: 'running' });
     expect(r2.sizeBytes).toBeGreaterThan(0);
+    expect(typeof r2.exclusiveBytes).toBe('number');
+    expect(r2.exclusiveBytes).toBeGreaterThan(0);
     const r1 = data.versions.find((v) => v.id === '20261220-101010-aaaa111')!;
     expect(r1.isPrevious).toBe(true);
     const deleted = data.versions.find((v) => v.id === '20261219-101010-dddd444')!;
     expect(deleted).toMatchObject({ packageDeleted: true, status: 'deleted', isCurrent: false });
+    expect(deleted.exclusiveBytes).toBe(0);
+    expect(data.serverStats).toHaveProperty('swapTotalBytes');
+    expect(data.serverStats).toHaveProperty('swapFreeBytes');
+    if (process.platform === 'linux') expect(typeof data.serverStats!.swapTotalBytes).toBe('number');
+    expect(typeof data.dbName).toBe('string');
 
     expect(data.events.length).toBe(3);
     expect(data.events[0].id).toBe('e-3');

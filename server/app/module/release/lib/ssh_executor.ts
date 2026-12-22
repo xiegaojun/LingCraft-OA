@@ -36,6 +36,8 @@ export interface SshRawOptions {
   stdoutFile?: string;
   timeoutMs?: number;
   maxOutputBytes?: number;
+  /** 为 true 时非 0 退出码不抛错，返回 { code, stdout, stderr } 供 wrapper 解析 JSON 错误契约 */
+  allowNonZero?: boolean;
 }
 
 interface PreparedSshClient {
@@ -54,7 +56,7 @@ export function shq(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-function sanitizeOutput(text: string, secret?: string | null): string {
+export function sanitizeOutput(text: string, secret?: string | null): string {
   let out = text;
   if (secret && secret.length >= 3) {
     out = out.split(secret).join('***');
@@ -304,7 +306,7 @@ export async function runSshRaw(target: SshConnectionTarget, options: SshRawOpti
           }
           const stdout = Buffer.concat(stdoutChunks).toString('utf8');
           const stderr = Buffer.concat(stderrChunks).toString('utf8');
-          if (code !== 0) {
+          if (code !== 0 && !options.allowNonZero) {
             const detail = sanitizeOutput(stderr || stdout, client.secret);
             reject(new ApiError(502, `SSH 执行失败（退出码 ${code ?? -1}）${detail ? `：${detail}` : ''}`));
             return;

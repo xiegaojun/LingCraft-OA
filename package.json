@@ -13,7 +13,7 @@
     "dev:web": "pnpm --filter @lingcraft/web run dev",
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
-    "test": "pnpm run test:server && pnpm run test:e2e",
+    "test": "pnpm run test:server && pnpm run test:scripts && pnpm run test:e2e",
     "test:server": "pnpm --filter @lingcraft/server run test",
     "test:file": "pnpm --filter @lingcraft/server run test",
     "test:auth": "pnpm --filter @lingcraft/server run test test/auth",
@@ -36,7 +36,8 @@
     "lint": "eslint . && node scripts/check-css-tokens.mjs",
     "check:tokens": "node scripts/check-css-tokens.mjs",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "test:scripts": "vitest run --config vitest.scripts.config.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -45,9 +46,11 @@
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-vue": "^10.13.0",
     "globals": "^17.15.0",
+    "mysql2": "^3.27.0",
     "prettier": "^3.10.3",
     "tar": "^8.1.12",
     "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2",
     "vue-eslint-parser": "^10.5.1"
   }
 }

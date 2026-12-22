@@ -25,7 +25,7 @@ import ReleaseDeleteDialog from './components/ReleaseDeleteDialog.vue';
 import ReleaseDetailDrawer from './components/ReleaseDetailDrawer.vue';
 import ReleaseRestoreDialog from './components/ReleaseRestoreDialog.vue';
 import ReleaseTaskView from './components/ReleaseTaskView.vue';
-import { ENV_LABELS } from './utils';
+import { ENV_LABELS, latestDeployAttemptFailed } from './utils';
 import './release.css';
 
 const props = defineProps<{
@@ -97,9 +97,14 @@ const currentEnvSummary = computed(() => context.value?.envs.find((e) => e.envKe
 
 async function loadContextAndServers(): Promise<void> {
   try {
-    const [ctx, serverList] = await Promise.all([fetchReleaseContext(), fetchReleaseServers()]);
+    const ctx = await fetchReleaseContext();
     context.value = ctx;
-    servers.value = serverList;
+    // GET /release/servers 仅 development 角色且持有 configServer 按钮权限可用；其余角色/权限绝不发起请求（避免 403 toast）
+    if (ctx.runtimeEnv === 'development' && menuId.value > 0 && auth.hasMenuButton(menuId.value, 'configServer')) {
+      servers.value = await fetchReleaseServers();
+    } else {
+      servers.value = [];
+    }
   } catch (err) {
     // context/servers 失败不覆盖 overview 区域错误；仅提示一次
     if (err instanceof Error && !loadError.value) ElMessage.error(err.message);
@@ -244,7 +249,9 @@ async function pollTaskOnce(): Promise<void> {
                 ? '版本发布完成'
                 : task.action === 'promote'
                   ? '跨机转推版本已部署完成'
-                  : '数据库恢复任务已完成';
+                  : task.action === 'bootstrap'
+                    ? '服务器环境初始化已完成'
+                    : '数据库恢复任务已完成';
           ElMessage.success(msg);
         } else {
           ElMessage.error(`任务失败：${task.error || '请查看任务日志'}`);
@@ -284,10 +291,8 @@ function onTaskStarted(payload: { taskId: string; envKey: ReleaseEnvKey; title: 
 
 function onTaskClose(): void {
   activeModal.value = null;
-  if (taskIsTerminal.value) {
-    stopTimers();
-    activeTaskMeta.value = null;
-  }
+  stopTimers();
+  activeTaskMeta.value = null;
   void loadOverview(viewEnvKey.value, true);
 }
 
@@ -395,6 +400,7 @@ onUnmounted(() => {
           }
         "
         @open-restore="onRestoreOpen"
+        @task-started="onTaskStarted"
       />
     </div>
 
@@ -414,6 +420,7 @@ onUnmounted(() => {
       :env-label="ENV_LABELS[viewEnvKey]"
       :overview="currentOverview"
       :target="switchTarget"
+      :target-had-failure="latestDeployAttemptFailed(currentOverview?.events ?? [], switchTarget.id)"
       @close="activeModal = null"
       @started="onTaskStarted"
     />

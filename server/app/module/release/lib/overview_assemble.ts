@@ -10,6 +10,7 @@ export interface EnvFacts {
     meta: Record<string, unknown> | null;
     version: Record<string, unknown> | null;
     sizeBytes: number;
+    exclusiveBytes?: number;
     mtime: string | null;
   }>;
   eventsText: string | null;
@@ -17,6 +18,10 @@ export interface EnvFacts {
   diskFreeBytes: number | null;
   memTotalBytes: number;
   memFreeBytes: number;
+  swapTotalBytes?: number | null;
+  swapFreeBytes?: number | null;
+  dbName?: string | null;
+  sslMeta?: Record<string, unknown> | null;
   loadavg: number[];
   serviceActive: string | null;
   backups: Array<{ file: string; sizeBytes: number; createdAt: string; mtime: string }>;
@@ -146,6 +151,7 @@ export function assembleOverview(envKey: string, facts: EnvFacts, row: SysDeploy
         buildTime,
         sha256: typeof d.meta?.sha256 === 'string' ? d.meta.sha256 : null,
         sizeBytes: d.sizeBytes,
+        exclusiveBytes: typeof d.exclusiveBytes === 'number' ? d.exclusiveBytes : d.sizeBytes,
         isCurrent: d.id === currentReleaseId,
         isPrevious: d.id === previousReleaseId,
         packageDeleted: false,
@@ -176,6 +182,7 @@ export function assembleOverview(envKey: string, facts: EnvFacts, row: SysDeploy
         buildTime: null,
         sha256: null,
         sizeBytes: 0,
+        exclusiveBytes: 0,
         isCurrent: false,
         isPrevious: false,
         packageDeleted: true,
@@ -192,6 +199,11 @@ export function assembleOverview(envKey: string, facts: EnvFacts, row: SysDeploy
 
   const diskTotal = facts.diskTotalBytes;
   const diskFree = facts.diskFreeBytes;
+  const sslMeta = facts.sslMeta && typeof facts.sslMeta === 'object' ? facts.sslMeta : null;
+  const sslDomain = sslMeta && typeof sslMeta.domain === 'string' && sslMeta.domain ? sslMeta.domain : null;
+  const rawSslMode = sslMeta ? (sslMeta.sslMode ?? sslMeta.mode) : null;
+  const sslModeValue = rawSslMode === 'manual' || rawSslMode === 'certbot' ? rawSslMode : null;
+  const baseExtra = toEnvSummaryDtoExtra(row);
   return {
     envKey,
     reachable: true as const,
@@ -206,10 +218,21 @@ export function assembleOverview(envKey: string, facts: EnvFacts, row: SysDeploy
       memTotalBytes: facts.memTotalBytes,
       memFreeBytes: facts.memFreeBytes,
       memUsedBytes: Math.max(0, facts.memTotalBytes - facts.memFreeBytes),
+      swapTotalBytes: typeof facts.swapTotalBytes === 'number' ? facts.swapTotalBytes : null,
+      swapFreeBytes: typeof facts.swapFreeBytes === 'number' ? facts.swapFreeBytes : null,
       loadavg: facts.loadavg,
     },
-    serviceStatus: releaseTestMode ? 'test-mode' : facts.serviceActive || (currentReleaseId ? 'active' : 'inactive'),
+    serviceStatus:
+      typeof facts.serviceActive === 'string' && facts.serviceActive.trim()
+        ? facts.serviceActive.trim()
+        : releaseTestMode
+          ? 'test-mode'
+          : 'unknown',
     backups: facts.backups,
-    ...toEnvSummaryDtoExtra(row),
+    ...baseExtra,
+    domain: sslDomain ?? baseExtra.domain,
+    sslMode: sslModeValue ?? baseExtra.sslMode,
+    certMeta: sslMeta ? { ...sslMeta } : baseExtra.certMeta,
+    dbName: typeof facts.dbName === 'string' && facts.dbName ? facts.dbName : null,
   };
 }

@@ -140,7 +140,13 @@ function confirm(): void {
             @click.stop
             @change="toggle(option.id)"
           />
-          <el-radio v-else :model-value="selected[0] ?? null" :value="option.id" class="picker-radio" @click.stop />
+          <el-radio
+            v-else
+            :model-value="selected[0] ?? null"
+            :value="option.id"
+            class="picker-radio"
+            @click.stop="toggle(option.id)"
+          />
           <span class="picker-option-name">{{ option.name }}</span>
           <span v-if="option.sub" class="picker-option-sub">{{ option.sub }}</span>
         </div>

@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp, queryRows, SERVER_DIR } from '../helpers/database.ts';
+import { closeTestApp, createTestApp, executeSql, queryRows, SERVER_DIR } from '../helpers/database.ts';
 
 const REPO_ROOT = path.resolve(SERVER_DIR, '..');
 const CACHE_ROOT = path.join(REPO_ROOT, 'node_modules', '.cache');
@@ -465,9 +465,51 @@ describe('发布管理：切换/互斥/物理删除写接口（Seam A developmen
     expect(certMetaText).not.toContain('BEGIN CERTIFICATE');
     expect(certMetaText).toContain('fingerprint');
 
-    const sslDir = path.join(stateRoot, 'test', 'ssl');
+    const sslDir = path.join(stateRoot, '.test-ssl', 'test');
     expect(fs.readFileSync(path.join(sslDir, 'fullchain.pem'), 'utf8')).toBe(certPem);
     expect(fs.readFileSync(path.join(sslDir, 'privkey.pem'), 'utf8')).toBe(keyPem);
+    const metaJson = JSON.parse(fs.readFileSync(path.join(stateRoot, 'test', 'ssl-meta.json'), 'utf8'));
+    expect(metaJson).toMatchObject({ domain: 'test.example.com', sslMode: 'manual' });
+    const ovSsl = await overview('test');
+    expect((ovSsl as unknown as { domain: string; certMeta: Record<string, unknown> }).domain).toBe('test.example.com');
+
+    // 剩余有效期 <24h 证书预检直接 400，不落证书文件
+    const shortCert = path.join(fixtureDir, 'short.pem');
+    const shortKey = path.join(fixtureDir, 'short.key');
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-keyout',
+        shortKey,
+        '-out',
+        shortCert,
+        '-days',
+        '1',
+        '-subj',
+        '/CN=test.example.com',
+        '-addext',
+        'subjectAltName=DNS:test.example.com',
+      ],
+      { timeout: 30_000, stdio: ['ignore', 'ignore', 'pipe'] },
+    );
+    const shortApply = await app
+      .httpRequest()
+      .post('/api/release/ssl/apply')
+      .set(auth())
+      .send({
+        envKey: 'test',
+        mode: 'manual',
+        domain: 'test.example.com',
+        certPem: fs.readFileSync(shortCert, 'utf8'),
+        keyPem: fs.readFileSync(shortKey, 'utf8'),
+      });
+    expect(shortApply.status).toBe(400);
+    expect(shortApply.body.message).toContain('24');
 
     const badDomain = await app.httpRequest().post('/api/release/ssl/apply').set(auth()).send({
       envKey: 'test',
@@ -546,6 +588,13 @@ describe('发布管理：切换/互斥/物理删除写接口（Seam A developmen
     expect(typeof precheck.body.data.ok).toBe('boolean');
     expect(precheck.body.data.items.length).toBeGreaterThanOrEqual(5);
     expect(precheck.body.data.items[0]).toHaveProperty('level');
+    const systemdItems = precheck.body.data.items.filter((i: { key: string }) => i.key.startsWith('systemd'));
+    expect(systemdItems.length).toBeGreaterThan(0);
+    for (const item of systemdItems) {
+      expect(item.level).toBe('warn');
+      expect(item.detail).toBe('测试模式未探测真实 systemd 服务');
+    }
+    expect(precheck.body.data.ok).toBe(precheck.body.data.items.every((i: { level: string }) => i.level !== 'fail'));
 
     expect(
       (
@@ -642,5 +691,171 @@ describe('发布管理：切换/互斥/物理删除写接口（Seam A developmen
           .set(auth(menuOnlyToken))
       ).status,
     ).toBe(403);
+    expect((await app.httpRequest().get('/api/release/servers').set(auth(menuOnlyToken))).status).toBe(403);
+    expect(
+      (await app.httpRequest().post('/api/release/ssl/renew').set(auth(menuOnlyToken)).send({ envKey: 'test' })).status,
+    ).toBe(403);
+    expect(
+      (await app.httpRequest().post('/api/release/bootstrap').set(auth(menuOnlyToken)).send({ envKey: 'test' })).status,
+    ).toBe(403);
+    expect((await app.httpRequest().get('/api/release/ssl/precheck?env=test').set(auth(menuOnlyToken))).status).toBe(
+      200,
+    );
   });
+
+  test('磁盘阈值与 packagePath 同步 400（不产生任务）、版本删除互斥 409 与任务磁盘权威', async () => {
+    const jobsBefore = await queryRows<{ c: number }>('SELECT COUNT(*) AS c FROM sys_deploy_job');
+    const prevMin = app.config.release.minFreeBytes;
+    try {
+      app.config.release.minFreeBytes = 10 ** 15;
+      const lowDisk = await app.httpRequest().post('/api/release/publish').set(auth()).send({ envKey: 'test' });
+      expect(lowDisk.status).toBe(400);
+      expect(lowDisk.body.message).toContain('磁盘剩余空间不足');
+    } finally {
+      app.config.release.minFreeBytes = prevMin;
+    }
+    const externalPkg = await app
+      .httpRequest()
+      .post('/api/release/publish')
+      .set(auth())
+      .send({ envKey: 'test', packagePath: 'C:/packages/demo.tar.gz' });
+    expect(externalPkg.status).toBe(400);
+    expect(externalPkg.body.message).toContain('packagePath');
+    const jobsAfter = await queryRows<{ c: number }>('SELECT COUNT(*) AS c FROM sys_deploy_job');
+    expect(Number(jobsAfter[0].c)).toBe(Number(jobsBefore[0].c));
+
+    // version-delete wrapper 活跃任务引用互斥 409
+    const lockTarget = 'rel-lock-del-01';
+    makeRelease('test', lockTarget);
+    const taskDir = path.join(stateRoot, 'test', 'tasks');
+    fs.mkdirSync(taskDir, { recursive: true });
+    const lockTaskFile = path.join(taskDir, 'task-del-lock-001.json');
+    fs.writeFileSync(
+      lockTaskFile,
+      JSON.stringify({
+        taskId: 'task-del-lock-001',
+        envKey: 'test',
+        action: 'switch',
+        status: 'running',
+        releaseId: lockTarget,
+        targetReleaseId: lockTarget,
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+    try {
+      const conflict = await app
+        .httpRequest()
+        .post('/api/release/versions/delete')
+        .set(auth())
+        .send({ envKey: 'test', releaseIds: [lockTarget] });
+      expect(conflict.status).toBe(409);
+      expect(fs.existsSync(path.join(baseDir, 'test', 'releases', lockTarget))).toBe(true);
+    } finally {
+      fs.rmSync(lockTaskFile, { force: true });
+    }
+    const okDel = await app
+      .httpRequest()
+      .post('/api/release/versions/delete')
+      .set(auth())
+      .send({ envKey: 'test', releaseIds: [lockTarget] });
+    expect(okDel.status, JSON.stringify(okDel.body)).toBe(200);
+    expect(okDel.body.data.deletedCount).toBe(1);
+
+    // GET /tasks/:taskId 磁盘 task JSON 优先于陈旧 DB，并顺带回写 DB；DB success 不被磁盘非 success 回退
+    const prioId = 'task-disk-prio-001';
+    await app.httpRequest().get(`/api/release/tasks/${prioId}?env=test`).set(auth()); // 404 不影响后续
+    fs.writeFileSync(
+      path.join(taskDir, `${prioId}.json`),
+      JSON.stringify({
+        taskId: prioId,
+        envKey: 'test',
+        action: 'switch',
+        status: 'success',
+        step: 'done',
+        progress: 100,
+        logs: ['disk success'],
+      }),
+    );
+    await executeSql(
+      "INSERT INTO sys_deploy_job (task_id, env_key, action, status, step, progress, operator, created_at, updated_at) VALUES (?, 'test', 'switch', 'running', 'apply', 50, 'admin', NOW(), NOW()) ON DUPLICATE KEY UPDATE status = 'running'",
+      [prioId],
+    );
+    const prioRes = await app.httpRequest().get(`/api/release/tasks/${prioId}?env=test`).set(auth());
+    expect(prioRes.status).toBe(200);
+    expect(prioRes.body.data.status).toBe('success');
+    const syncedRows = await queryRows<{ status: string }>('SELECT status FROM sys_deploy_job WHERE task_id = ?', [
+      prioId,
+    ]);
+    expect(syncedRows[0].status).toBe('success');
+
+    const noregId = 'task-noregress-001';
+    await executeSql(
+      "INSERT INTO sys_deploy_job (task_id, env_key, action, status, step, progress, operator, created_at, updated_at) VALUES (?, 'test', 'switch', 'success', 'done', 100, 'admin', NOW(), NOW())",
+      [noregId],
+    );
+    fs.writeFileSync(
+      path.join(taskDir, `${noregId}.json`),
+      JSON.stringify({
+        taskId: noregId,
+        envKey: 'test',
+        action: 'switch',
+        status: 'failed',
+        step: 'apply',
+        progress: 100,
+        error: 'stale failure',
+        logs: [],
+      }),
+    );
+    const noregRes = await app.httpRequest().get(`/api/release/tasks/${noregId}?env=test`).set(auth());
+    expect(noregRes.status).toBe(200);
+    const stillSuccess = await queryRows<{ status: string }>('SELECT status FROM sys_deploy_job WHERE task_id = ?', [
+      noregId,
+    ]);
+    expect(stillSuccess[0].status).toBe('success');
+  }, 60_000);
+
+  test('SSL renew/ssl-precheck/bootstrap 契约：测试模式续期 400、bootstrap 缺 serverId 400、测试模式模拟成功且 action 保留', async () => {
+    const renew = await app.httpRequest().post('/api/release/ssl/renew').set(auth()).send({
+      envKey: 'test',
+      domain: 'test.example.com',
+    });
+    expect(renew.status).toBe(400);
+
+    // 先确保 prod 解绑后缺 serverId 返回 400
+    await app.httpRequest().put('/api/release/envs/prod').set(auth()).send({ serverId: null });
+    const unbound = await app.httpRequest().post('/api/release/bootstrap').set(auth()).send({ envKey: 'prod' });
+    expect(unbound.status).toBe(400);
+    expect(unbound.body.message).toContain('请先配置目标服务器 SSH 连接');
+
+    const srv = await app.httpRequest().post('/api/release/servers').set(auth()).send({
+      name: 'bootstrap 测试目标',
+      host: '127.0.0.1',
+      sshPort: 1,
+      authType: 'password',
+      secret: 'not-used-in-test-mode',
+    });
+    expect(srv.status).toBe(200);
+    const serverId = srv.body.data.id as number;
+    try {
+      const boot = await app
+        .httpRequest()
+        .post('/api/release/bootstrap')
+        .set(auth())
+        .send({ envKey: 'test', serverId });
+      expect(boot.status, JSON.stringify(boot.body)).toBe(200);
+      const taskId = boot.body.data.taskId as string;
+      const task = (await waitTask('test', taskId, 40_000)) as { status: string; error?: string | null };
+      expect(task.status, JSON.stringify(task)).toBe('success');
+      const jobRows = await queryRows<{ action: string; status: string }>(
+        'SELECT action, status FROM sys_deploy_job WHERE task_id = ?',
+        [taskId],
+      );
+      expect(jobRows[0]).toMatchObject({ action: 'bootstrap', status: 'success' });
+      const rawTask = JSON.parse(fs.readFileSync(path.join(stateRoot, 'test', 'tasks', `${taskId}.json`), 'utf8'));
+      expect(rawTask.action).toBe('bootstrap');
+      expect(rawTask.summary?.testMode).toBe(true);
+    } finally {
+      await app.httpRequest().delete(`/api/release/servers/${serverId}`).set(auth());
+    }
+  }, 90_000);
 });

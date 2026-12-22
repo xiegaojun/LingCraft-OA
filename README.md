@@ -85,8 +85,9 @@ v3（Issue #44，#45–#66 共 22 票）已全部落地（合并记录、已知�
 | `pnpm format:check` | Prettier 格式检查（`pnpm format` 就地格式化；`.prettierignore` 排除文档/生成物） |
 | `pnpm test:server` | Seam A：Vitest + 真实 MySQL 测试库 `LingCraft-OA-test` 的 HTTP API 集成测试（每个测试文件清库后启动真实 Egg 应用） |
 | `pnpm test:file <path>` | 只跑指定测试文件/目录（如 `pnpm test:file test/flows`，参数原样传给 `vitest run`）；快捷别名 `pnpm test:flows`、`test:forms`、`test:views`、`test:auth`、`test:recycle`、`test:buttons`、`test:roles`、`test:menus`、`test:dashboards` 等（见 `package.json`） |
+| `pnpm test:scripts` | 不经 HTTP 的部署/打包/CLI 黑盒脚本测试（`scripts/test/**`）；MySQL 用例自建并在结束自动删除专用临时库 `LingCraft-OA-scripts-test`，不触碰开发库与 `LingCraft-OA-test` |
 | `pnpm test:e2e` | Seam B：Playwright 启动真实后端（7101，测试库）与前端构建产物（4273，`vite preview`）的冒烟测试；默认复用系统 Chrome |
-| `pnpm test` | 依次运行 `test:server` 与 `test:e2e` |
+| `pnpm test` | 依次运行 `test:server`、`test:scripts` 与 `test:e2e` |
 | `pnpm perf:bench -- --seed --database LingCraft-OA-bench` | 组织性能压测夹具灌入（强制目标库名以 `-bench`/`-test` 结尾，源库默认 `LingCraft-OA` 仅 SELECT 读取 1.19 万用户/551 部门/1.79 万关系，在目标库内做核心表结构治理并补 8 角色与约 2.8 万 user_role/授权夹具） |
 | `pnpm perf:bench -- --run --database LingCraft-OA-bench --port 7125 --out <json>` | 在独立端口/子进程与临时上传目录启动指向 bench 库的后端，分别用 admin 与绑定角色的普通用户测量 P50/P95、响应字节、并发 10 与 `performance_schema` 扫描行数差值，结束后按子进程 PID 关闭进程树并清理临时目录（报告不进 Git） |
 | `pnpm reset:test-db` | 清空测试库 `LingCraft-OA-test` 的全部表（拒绝操作非 `*-test` 库） |

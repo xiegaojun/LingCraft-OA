@@ -319,7 +319,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     expect(delAgain.status).toBe(404);
   });
 
-  test('设计器候选项：只返回未删除表单；含表单字段元数据、启用用户与角色（不再返回流程按钮目录）', async () => {
+  test('设计器候选项：只返回未删除表单与角色；users 保留兼容字段恒为空数组（不再返回流程按钮目录）', async () => {
     const form = await createForm('表单甲');
     const deletedForm = await createForm('表单乙');
     await withAuth(app.httpRequest().delete(`/api/forms/${deletedForm.id}`));
@@ -338,8 +338,8 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       ['reason', '请假事由', 'input'],
       ['days', '天数', 'number'],
     ]);
-    // 启用用户与角色候选项（admin 与 approver 均启用；用户以显示名返回）
-    expect(options.users.map((user) => user.name)).toEqual(expect.arrayContaining(['超级管理员', 'approver']));
+    // 设计器已改用远程用户选择器，不再全量下发启用用户；保留 users 字段兼容为 []
+    expect(options.users).toEqual([]);
     expect(options.roles).toEqual(expect.arrayContaining([{ id: role.id, name: '审批角色' }]));
     // 审批按钮由连线定义，不再存在独立的流程按钮目录候选项
     expect(options.buttons).toBeUndefined();

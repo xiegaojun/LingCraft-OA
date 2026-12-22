@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import dns from 'node:dns';
 import fs from 'node:fs';
@@ -13,18 +12,24 @@ import {
   appendEvent,
   assertDomain,
   assertEnvOperationScope,
+  assertWrapperOk,
   newTaskId,
   parseEnvKey,
+  readJsonObject,
   releaseEnvTaskLock,
-  toPosix,
+  runLocalWrapper,
+  runRemoteWrapper,
 } from '../lib/release_runtime.ts';
-import { runSsh, runSshNode, runSshRaw, shq, type SshConnectionTarget } from '../lib/ssh_executor.ts';
+import type { SshConnectionTarget } from '../lib/ssh_executor.ts';
 import { SysDeployEnv, type DeployEnvKey, type SslMode } from '../model/SysDeployEnv.ts';
 import { SysDeployServer } from '../model/SysDeployServer.ts';
+import { ReleaseActionService } from './ReleaseActionService.ts';
 import { ReleaseRegistryService } from './ReleaseRegistryService.ts';
 import { ReleaseServerService } from './ReleaseServerService.ts';
 
 const MAX_PEM_BYTES = 128 * 1024;
+const MIN_CERT_REMAINING_MS = 86_400_000;
+const SSL_WRAPPER_TIMEOUT_MS = 180_000;
 
 function leafCertificatePem(certPem: string): string {
   const match = certPem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/);
@@ -76,6 +81,9 @@ function parseAndValidateManualCert(certPem: unknown, keyPem: unknown, domain: s
   if (!Number.isFinite(validToMs) || validToMs <= nowMs) {
     throw new ApiError(400, '证书已过期');
   }
+  if (validToMs - nowMs < MIN_CERT_REMAINING_MS) {
+    throw new ApiError(400, '证书剩余有效期不足 24 小时，已拒绝应用');
+  }
 
   const meta = {
     subject: x509.subject,
@@ -119,6 +127,9 @@ export class ReleaseSslService {
   @Inject()
   private readonly releaseServerService: ReleaseServerService;
 
+  @Inject()
+  private readonly releaseActionService: ReleaseActionService;
+
   private async sshForServerId(serverId: number, ctx: Context): Promise<SshConnectionTarget | null> {
     const server = await SysDeployServer.findOne({ id: serverId });
     if (!server) return null;
@@ -137,6 +148,74 @@ export class ReleaseSslService {
     };
   }
 
+  /** 调用 R1 ssl-run.sh root wrapper（本机 bash / sudo，远端 SSH 固定命令），解析并校验 stdout JSON 契约 */
+  private async invokeSslWrapper(
+    envKey: DeployEnvKey,
+    isLocal: boolean,
+    ssh: SshConnectionTarget | null,
+    payload: Record<string, unknown>,
+    ctx: Context,
+  ): Promise<Record<string, unknown>> {
+    const cfg = ctx.app.config.release;
+    const result = isLocal
+      ? await runLocalWrapper({
+          wrapper: 'ssl-run.sh',
+          envKey,
+          payload,
+          testMode: cfg.releaseTestMode,
+          releaseBaseDir: cfg.releaseBaseDir,
+          releaseStateRoot: cfg.releaseStateRoot,
+          deployOpsDir: cfg.deployOpsDir || '/opt/lingcraft/ops',
+          timeoutMs: SSL_WRAPPER_TIMEOUT_MS,
+        })
+      : await runRemoteWrapper({
+          wrapper: 'ssl-run.sh',
+          envKey,
+          payload,
+          target: ssh!,
+          opsDir: cfg.deployOpsDir || '/opt/lingcraft/ops',
+          timeoutMs: SSL_WRAPPER_TIMEOUT_MS,
+        });
+    return assertWrapperOk(result, { remote: !isLocal, fallbackStatus: 400 });
+  }
+
+  private hostPublicIps(stateRoot: string, envKey: DeployEnvKey): string[] {
+    const ips = new Set<string>();
+    for (const file of [path.join(stateRoot, 'host-public-ip'), path.join(stateRoot, envKey, 'host-public-ip')]) {
+      try {
+        const text = fs.readFileSync(file, 'utf8');
+        for (const token of text.split(/[\s,]+/)) {
+          if (token && net.isIP(token)) ips.add(token);
+        }
+      } catch {
+        // 文件不存在忽略
+      }
+    }
+    return [...ips];
+  }
+
+  private async buildDnsCheck(domain: string, serverId: unknown, extraIps: string[] = [], timeoutMs = 2000) {
+    const expectedHost = await this.expectedHostForEnv(serverId as number | null | undefined);
+    const resolved = domain
+      ? await resolve4WithTimeout(domain, timeoutMs)
+      : { ips: [] as string[], error: '环境域名未配置' };
+    const hostIps =
+      expectedHost === null
+        ? []
+        : net.isIP(expectedHost)
+          ? [expectedHost]
+          : (await resolve4WithTimeout(expectedHost, timeoutMs)).ips;
+    const expectedIps = [...new Set([...hostIps, ...extraIps])];
+    return {
+      domain,
+      expectedHost,
+      expectedIps,
+      resolvedIps: resolved.ips,
+      matched: expectedIps.length > 0 && expectedIps.some((ip) => resolved.ips.includes(ip)),
+      ...('error' in resolved && resolved.error ? { error: resolved.error } : {}),
+    };
+  }
+
   async applySsl(input: unknown, ctx: Context) {
     const body = requireObject(input);
     const envKey = parseEnvKey(body.envKey);
@@ -148,9 +227,12 @@ export class ReleaseSslService {
     const mode: SslMode = body.mode;
     const startedAt = Date.now();
 
-    let manual: ReturnType<typeof parseAndValidateManualCert> | null = null;
+    if (body.email !== undefined && (typeof body.email !== 'string' || body.email.length > 200)) {
+      throw new ApiError(400, 'email 格式不正确');
+    }
     if (mode === 'manual') {
-      manual = parseAndValidateManualCert(body.certPem, body.keyPem, domain);
+      // 同步预检域名 SAN/公钥匹配/有效期 >=24h，提前拒绝不合格证书
+      parseAndValidateManualCert(body.certPem, body.keyPem, domain);
     } else if (ctx.app.config.release.releaseTestMode) {
       throw new ApiError(400, '测试模式不支持真实 Certbot 证书申请，请使用 manual 模式测试');
     }
@@ -158,8 +240,10 @@ export class ReleaseSslService {
     const cfg = ctx.app.config.release;
     const row = await this.releaseRegistryService.getEnvRow(envKey);
     const isLocal = this.releaseRegistryService.isLocalTarget(getRuntimeEnv(), envKey, row);
+    if (!isLocal && (row.serverId === null || row.serverId === undefined)) {
+      throw new ApiError(400, '环境未绑定 SSH 服务器');
+    }
 
-    // 环境互斥（避免并发修改 Nginx 配置，同时避开正在执行的切换任务）
     const lockToken = newTaskId();
     try {
       acquireEnvTaskLock(cfg.releaseStateRoot, envKey, lockToken);
@@ -169,7 +253,7 @@ export class ReleaseSslService {
 
     const operator = ctx.currentUser!.username;
     const appendSslEvent = (ok: boolean, note?: string) => {
-      if (isLocal) {
+      try {
         appendEvent(cfg.releaseStateRoot, envKey, {
           id: `ssl-${Date.now()}`,
           envKey,
@@ -184,68 +268,51 @@ export class ReleaseSslService {
           domain,
           ...(note ? { note: note.slice(0, 500) } : {}),
         });
+      } catch {
+        // 台账追加失败不覆盖接口主结果
       }
     };
 
     try {
-      let certMeta: Record<string, unknown> | null = manual ? manual.meta : null;
+      const ssh = !isLocal && row.serverId !== null ? await this.sshForServerId(Number(row.serverId), ctx) : null;
+      if (!isLocal && !ssh) throw new ApiError(400, '环境绑定的服务器不存在');
+      const payload: Record<string, unknown> = {
+        mode,
+        domain,
+        ...(mode === 'manual' ? { certPem: String(body.certPem), keyPem: String(body.keyPem) } : {}),
+        ...(body.email ? { email: String(body.email) } : {}),
+      };
+      const wrapperOut = await this.invokeSslWrapper(envKey, isLocal, ssh, payload, ctx);
+      const wrapperMeta = (
+        wrapperOut.sslMeta && typeof wrapperOut.sslMeta === 'object'
+          ? wrapperOut.sslMeta
+          : wrapperOut.meta && typeof wrapperOut.meta === 'object'
+            ? wrapperOut.meta
+            : null
+      ) as Record<string, unknown> | null;
+      const finalDomain = typeof wrapperOut.domain === 'string' && wrapperOut.domain ? wrapperOut.domain : domain;
+      const rawSslMode = wrapperOut.sslMode ?? wrapperMeta?.sslMode;
+      const finalSslMode: SslMode = rawSslMode === 'manual' || rawSslMode === 'certbot' ? rawSslMode : mode;
+      const finalMeta: Record<string, unknown> = {
+        ...(wrapperMeta || {}),
+        mode: finalSslMode,
+        sslMode: finalSslMode,
+        domain: finalDomain,
+        updatedAt: new Date().toISOString(),
+      };
+      await SysDeployEnv.update({ id: Number(row.id) }, {
+        domain: finalDomain,
+        sslMode: finalSslMode,
+        certMeta: finalMeta,
+      } as Parameters<typeof SysDeployEnv.update>[1]);
+      appendSslEvent(
+        true,
+        cfg.releaseTestMode && isLocal ? '测试模式由 wrapper 写入隔离 SSL 目录并生成 ssl-meta.json' : undefined,
+      );
 
-      if (cfg.releaseTestMode && isLocal) {
-        // 测试模式本机：写入临时 state 目录模拟证书目录，绝不触碰系统 /etc 与真实 Nginx
-        const sslDir = path.join(cfg.releaseStateRoot, envKey, 'ssl');
-        fs.mkdirSync(sslDir, { recursive: true });
-        if (mode === 'manual' && manual) {
-          const writeAtomic = (name: string, content: string, modeBits: number) => {
-            const full = path.join(sslDir, name);
-            const tmp = `${full}.${process.pid}.tmp`;
-            fs.writeFileSync(tmp, content, { encoding: 'utf8', mode: modeBits });
-            fs.renameSync(tmp, full);
-            try {
-              fs.chmodSync(full, modeBits);
-            } catch {
-              /* 忽略非关键异常 */
-            }
-          };
-          writeAtomic('fullchain.pem', body.certPem as string, 0o644);
-          writeAtomic('privkey.pem', body.keyPem as string, 0o600);
-        }
-      } else if (isLocal) {
-        certMeta = await this.applyLocalReal(envKey, mode, domain, body, row.backendPort, ctx);
-      } else {
-        if (row.serverId === null || row.serverId === undefined) throw new ApiError(400, '环境未绑定 SSH 服务器');
-        const ssh = await this.sshForServerId(Number(row.serverId), ctx);
-        if (!ssh) throw new ApiError(400, '环境绑定的服务器不存在');
-        certMeta = await this.applyRemoteReal(envKey, mode, domain, body, Number(row.backendPort), ssh, ctx);
-      }
-
-      const finalMeta = { ...(certMeta || {}), mode, updatedAt: new Date().toISOString() };
-      await SysDeployEnv.update({ id: Number(row.id) }, { domain, sslMode: mode, certMeta: finalMeta } as Parameters<
-        typeof SysDeployEnv.update
-      >[1]);
-      if (!(cfg.releaseTestMode && isLocal)) {
-        appendSslEvent(true);
-      } else {
-        appendSslEvent(true, '测试模式写入临时证书目录并模拟生效');
-      }
-
-      const expectedHost = await this.expectedHostForEnv(row.serverId);
-      let dnsCheck: Record<string, unknown> | null = null;
-      if (expectedHost) {
-        const resolved = await resolve4WithTimeout(domain, 2000);
-        const expectedIps = net.isIPv4(expectedHost)
-          ? [expectedHost]
-          : (await resolve4WithTimeout(expectedHost, 2000)).ips;
-        dnsCheck = {
-          domain,
-          expectedHost,
-          expectedIps,
-          resolvedIps: resolved.ips,
-          matched: expectedIps.length > 0 && expectedIps.some((ip) => resolved.ips.includes(ip)),
-          ...(resolved.error ? { error: resolved.error } : {}),
-        };
-      }
-
-      return { ok: true, certMeta: finalMeta, domain, sslMode: mode, dnsCheck };
+      const extraIps = isLocal ? this.hostPublicIps(cfg.releaseStateRoot, envKey) : [];
+      const dnsCheck = await this.buildDnsCheck(finalDomain, row.serverId, extraIps, 2000);
+      return { ok: true, certMeta: finalMeta, domain: finalDomain, sslMode: finalSslMode, dnsCheck };
     } catch (err) {
       appendSslEvent(false, (err as Error)?.message || 'SSL 应用失败');
       if (err instanceof ApiError) throw err;
@@ -255,147 +322,45 @@ export class ReleaseSslService {
     }
   }
 
-  private async runLocalSudoScript(
-    scriptPath: string,
-    args: string[],
-    extraEnv: Record<string, string>,
-  ): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
-      const child = spawn('sudo', ['-n', scriptPath, ...args], {
-        shell: false,
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, ...extraEnv },
-      });
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', (c: Buffer) => {
-        stdout = (stdout + c.toString('utf8')).slice(-64_000);
-      });
-      child.stderr.on('data', (c: Buffer) => {
-        stderr = (stderr + c.toString('utf8')).slice(-8_000);
-      });
-      child.on('error', (err) => reject(err));
-      child.on('close', (code) => {
-        if (code === 0) resolve(stdout);
-        else reject(new Error(stderr.trim().split(/\r?\n/).slice(-2).join(' ') || `脚本退出码 ${code}`));
-      });
-    });
-  }
-
-  private async applyLocalReal(
-    envKey: DeployEnvKey,
-    mode: SslMode,
-    domain: string,
-    body: Record<string, unknown>,
-    port: number,
-    ctx: Context,
-  ): Promise<Record<string, unknown> | null> {
+  /** POST /ssl/renew：通过 ssl-run.sh mode=renew 执行 Certbot 续期（测试模式由 wrapper 返回 400） */
+  async renewSsl(input: unknown, ctx: Context) {
+    const body = requireObject(input);
+    const envKey = parseEnvKey(body.envKey);
+    assertEnvOperationScope(envKey);
+    const row = await this.releaseRegistryService.getEnvRow(envKey);
+    const domain = assertDomain(body.domain !== undefined && body.domain !== '' ? body.domain : row.domain);
     const cfg = ctx.app.config.release;
-    const opsDir = (cfg.deployOpsDir || '/opt/lingcraft/ops').replace(/\/$/, '');
-    const scriptPath = `${opsDir}/server/ssl-apply.sh`;
-    const tmpDir = path.join(cfg.releaseStateRoot, envKey, `.ssl-input-${Date.now()}-${process.pid}`);
-    fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
-    try {
-      const args = [
-        '--env',
-        envKey,
-        '--domain',
-        domain,
-        '--mode',
-        mode,
-        '--port',
-        String(Number(port) || (envKey === 'prod' ? 7001 : 7002)),
-      ];
-      if (mode === 'manual') {
-        const certFile = path.join(tmpDir, 'upload-fullchain.pem');
-        const keyFile = path.join(tmpDir, 'upload-privkey.pem');
-        fs.writeFileSync(certFile, String(body.certPem), { mode: 0o600 });
-        fs.writeFileSync(keyFile, String(body.keyPem), { mode: 0o600 });
-        args.push('--cert-file', certFile, '--key-file', keyFile);
-      }
-      const stdout = await this.runLocalSudoScript(scriptPath, args, {
-        RELEASE_BASE_DIR: toPosix(cfg.releaseBaseDir),
-        RELEASE_TEST_MODE: 'false',
-      });
-      const line = stdout.trim().split(/\r?\n/).filter(Boolean).pop();
-      if (line) {
-        try {
-          const parsed = JSON.parse(line) as { meta?: Record<string, unknown> | null };
-          if (parsed.meta) return parsed.meta;
-        } catch {
-          /* 忽略非关键异常 */
-        }
-      }
-      return null;
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+    const isLocal = this.releaseRegistryService.isLocalTarget(getRuntimeEnv(), envKey, row);
+    if (!isLocal && (row.serverId === null || row.serverId === undefined)) {
+      throw new ApiError(400, '环境未绑定 SSH 服务器');
     }
-  }
 
-  private async applyRemoteReal(
-    envKey: DeployEnvKey,
-    mode: SslMode,
-    domain: string,
-    body: Record<string, unknown>,
-    port: number,
-    ssh: SshConnectionTarget,
-    ctx: Context,
-  ): Promise<Record<string, unknown> | null> {
-    const cfg = ctx.app.config.release;
-    const basePosix = toPosix(cfg.releaseBaseDir).replace(/\/$/, '');
-    const uploadDir = `${basePosix}/${envKey}/.ssl-input-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-    const remoteCert = `${uploadDir}/fullchain.pem`;
-    const remoteKey = `${uploadDir}/privkey.pem`;
-    const opsDir = (cfg.deployOpsDir || '/opt/lingcraft/ops').replace(/\/$/, '');
-    const remoteScript = `${opsDir}/server/ssl-apply.sh`;
-    const sudoBash = 'exec sudo -n "$@"\n';
+    const lockToken = newTaskId();
     try {
-      await runSshRaw(ssh, { remoteCommand: `umask 077; mkdir -p ${shq(uploadDir)}`, timeoutMs: 20_000 });
-      if (mode === 'manual') {
-        await runSshRaw(ssh, {
-          remoteCommand: `umask 077; cat > ${shq(remoteCert)}`,
-          stdin: String(body.certPem),
-          timeoutMs: 30_000,
-        });
-        await runSshRaw(ssh, {
-          remoteCommand: `umask 077; cat > ${shq(remoteKey)}`,
-          stdin: String(body.keyPem),
-          timeoutMs: 30_000,
-        });
-      }
-      const args = [
-        remoteScript,
-        '--env',
-        envKey,
-        '--domain',
+      acquireEnvTaskLock(cfg.releaseStateRoot, envKey, lockToken);
+    } catch {
+      throw new ApiError(409, '该环境已有正在执行的发布/切换或 SSL 任务');
+    }
+    try {
+      const ssh = !isLocal && row.serverId !== null ? await this.sshForServerId(Number(row.serverId), ctx) : null;
+      if (!isLocal && !ssh) throw new ApiError(400, '环境绑定的服务器不存在');
+      const wrapperOut = await this.invokeSslWrapper(envKey, isLocal, ssh, { mode: 'renew', domain }, ctx);
+      const wrapperMeta = (
+        wrapperOut.sslMeta && typeof wrapperOut.sslMeta === 'object'
+          ? wrapperOut.sslMeta
+          : wrapperOut.meta && typeof wrapperOut.meta === 'object'
+            ? wrapperOut.meta
+            : {}
+      ) as Record<string, unknown>;
+      const certMeta: Record<string, unknown> = { ...wrapperMeta, domain };
+      await SysDeployEnv.update({ id: Number(row.id) }, {
+        certMeta,
         domain,
-        '--mode',
-        mode,
-        '--port',
-        String(port > 0 ? port : envKey === 'prod' ? 7001 : 7002),
-      ];
-      if (mode === 'manual') args.push('--cert-file', remoteCert, '--key-file', remoteKey);
-      const result = await runSsh(ssh, { script: sudoBash, args, timeoutMs: 180_000 }).catch((err: unknown) => {
-        throw new ApiError(400, `远端 SSL helper 执行失败：${(err as Error).message}`);
-      });
-      const line = result.stdout.trim().split(/\r?\n/).filter(Boolean).pop();
-      if (line) {
-        try {
-          const parsed = JSON.parse(line) as { meta?: Record<string, unknown> | null };
-          if (parsed.meta) return parsed.meta;
-        } catch {
-          /* 忽略非关键异常 */
-        }
-      }
-      return null;
+        sslMode: 'certbot',
+      } as Parameters<typeof SysDeployEnv.update>[1]);
+      return { ok: true, certMeta };
     } finally {
-      // 无论成功失败都清理远端临时明文证书/私钥目录
-      await runSshNode(ssh, {
-        script: `try{require('node:fs').rmSync(process.argv[1],{recursive:true,force:true});}catch{}process.stdout.write('ok')`,
-        args: [uploadDir],
-        timeoutMs: 20_000,
-      }).catch(() => undefined);
+      releaseEnvTaskLock(envKey, lockToken);
     }
   }
 
@@ -405,35 +370,28 @@ export class ReleaseSslService {
     return server?.host || null;
   }
 
-  async dnsCheck(rawEnv: unknown) {
+  async dnsCheck(rawEnv: unknown, stateRoot?: string) {
     const envKey: DeployEnvKey = parseEnvKey(rawEnv);
     assertEnvOperationScope(envKey);
     const row = await this.releaseRegistryService.getEnvRow(envKey);
-    const expectedHost = await this.expectedHostForEnv(row.serverId);
-    if (!row.domain) {
-      return {
-        domain: '',
-        expectedHost,
-        expectedIps: [] as string[],
-        resolvedIps: [] as string[],
-        matched: false,
-        error: '环境域名未配置',
-      };
-    }
-    const resolved = await resolve4WithTimeout(row.domain, 5000);
-    const expectedIps =
-      expectedHost === null
-        ? []
-        : net.isIPv4(expectedHost)
-          ? [expectedHost]
-          : (await resolve4WithTimeout(expectedHost, 5000)).ips;
-    return {
-      domain: row.domain,
-      expectedHost,
-      expectedIps,
-      resolvedIps: resolved.ips,
-      matched: expectedIps.length > 0 && expectedIps.some((ip) => resolved.ips.includes(ip)),
-      ...(resolved.error ? { error: resolved.error } : {}),
-    };
+    const extraIps = stateRoot ? this.hostPublicIps(stateRoot, envKey) : [];
+    return this.buildDnsCheck(row.domain || '', row.serverId, extraIps, 5000);
+  }
+
+  /** GET /ssl/precheck：合并 DNS 检查、当前证书元数据与真实预检项 */
+  async sslPrecheck(rawEnv: unknown, ctx: Context) {
+    const envKey: DeployEnvKey = parseEnvKey(rawEnv);
+    assertEnvOperationScope(envKey);
+    const row = await this.releaseRegistryService.getEnvRow(envKey);
+    const cfg = ctx.app.config.release;
+    const runtimeEnv = getRuntimeEnv();
+    const isLocal = this.releaseRegistryService.isLocalTarget(runtimeEnv, envKey, row);
+    const dnsCheck = await this.dnsCheck(envKey, cfg.releaseStateRoot);
+    const certMeta = isLocal
+      ? readJsonObject(path.join(cfg.releaseStateRoot, envKey, 'ssl-meta.json')) ||
+        (row.certMeta as Record<string, unknown> | null)
+      : ((row.certMeta as Record<string, unknown> | null) ?? null);
+    const pre = await this.releaseActionService.precheck({ envKey }, ctx);
+    return { dnsCheck, certMeta: certMeta ?? null, items: pre.items };
   }
 }

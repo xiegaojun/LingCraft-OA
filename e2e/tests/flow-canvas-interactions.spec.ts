@@ -186,4 +186,50 @@ test.describe('流程设计器去连线模式与画布交互（Seam B）', () =>
     await expect(designWin).toBeVisible();
     await expect(nodes).toHaveCount(1);
   });
+
+  test('另一 .app-window 浮层被置前但本窗口未隐藏时 Delete 不删后台节点，恢复顶层后正常删除', async ({ page }) => {
+    const designWin = await openFreshDesigner(page);
+    const canvas = designWin.getByTestId('flow-canvas');
+    const nodes = canvas.locator('[data-testid="flow-node"]');
+    await designWin.getByTestId('flow-palette-approval').click();
+    await expect(nodes).toHaveCount(1);
+
+    await canvas.locator('[data-testid="flow-node"]').click();
+    await expect(designWin.getByTestId('flow-approver-select')).toBeVisible();
+
+    // 模拟另一个窗口被代码激活置前（更高 z-index 且仍可见），本设计器窗口保持 display 非 none
+    await page.evaluate(() => {
+      const winEls = Array.from(document.querySelectorAll<HTMLElement>('.app-window'));
+      const maxZ = Math.max(0, ...winEls.map((el) => Number.parseInt(getComputedStyle(el).zIndex || '0', 10) || 0));
+      const overlay = document.createElement('div');
+      overlay.className = 'app-window';
+      overlay.id = 'e2e-foreground-window-sim';
+      overlay.style.position = 'fixed';
+      overlay.style.left = '24px';
+      overlay.style.top = '24px';
+      overlay.style.width = '160px';
+      overlay.style.height = '100px';
+      overlay.style.zIndex = String(maxZ + 100);
+      overlay.style.pointerEvents = 'none';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '模拟前台窗口';
+      overlay.appendChild(btn);
+      document.body.appendChild(overlay);
+    });
+    await expect(page.locator('#e2e-foreground-window-sim')).toBeVisible();
+    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
+
+    await page.keyboard.press('Delete');
+    await page.keyboard.press('Backspace');
+    await expect(nodes).toHaveCount(1);
+
+    // 移除前台模拟浮层后设计器恢复最顶层，选中节点按 Delete 正常删除
+    await page.evaluate(() => document.getElementById('e2e-foreground-window-sim')?.remove());
+    await expect(page.locator('#e2e-foreground-window-sim')).toHaveCount(0);
+    await canvas.locator('[data-testid="flow-node"]').click();
+    await expect(designWin.getByTestId('flow-approver-select')).toBeVisible();
+    await page.keyboard.press('Delete');
+    await expect(nodes).toHaveCount(0);
+  });
 });

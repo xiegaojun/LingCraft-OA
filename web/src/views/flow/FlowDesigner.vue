@@ -523,7 +523,23 @@ function deleteSelected(): void {
   }
 }
 
-/** 键盘删除守卫：非组合键、指针在设计器内按下、设计器窗口可见且焦点不在可编辑元素内 */
+/** 本设计器所属 .app-window 是否为当前桌面 z-index 最顶层的可见窗口（非桌面窗口容器时退回现有守卫） */
+function isTopMostVisibleAppWindow(winEl: Element | null): boolean {
+  if (!(winEl instanceof HTMLElement)) return true;
+  const visibleWindows = Array.from(document.querySelectorAll('.app-window')).filter((el) => {
+    if (!(el instanceof HTMLElement)) return false;
+    const style = window.getComputedStyle(el);
+    return el.getClientRects().length > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+  });
+  const ownZ = Number.parseFloat(window.getComputedStyle(winEl).zIndex);
+  const zValues = visibleWindows
+    .map((el) => Number.parseFloat(window.getComputedStyle(el).zIndex))
+    .filter((z) => Number.isFinite(z));
+  if (!Number.isFinite(ownZ) || zValues.length === 0) return true;
+  return ownZ >= Math.max(...zValues) - 1;
+}
+
+/** 键盘删除守卫：非组合键、指针在设计器内按下、设计器窗口可见且位于最顶层、焦点不在可编辑元素内 */
 function onDocumentKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Delete' && event.key !== 'Backspace') return;
   if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
@@ -537,6 +553,7 @@ function onDocumentKeydown(event: KeyboardEvent): void {
     const style = window.getComputedStyle(winEl);
     if (style.display === 'none' || style.visibility === 'hidden' || winEl.getClientRects().length === 0) return;
   }
+  if (!isTopMostVisibleAppWindow(winEl)) return;
 
   const target = event.target;
   if (
@@ -556,13 +573,21 @@ function onDocumentPointerDown(event: PointerEvent): void {
   pointerInsideDesigner.value = Boolean(root && event.target instanceof Node && root.contains(event.target));
 }
 
+const draggingNodeType = ref<FlowNodeType | null>(null);
+
 function onDragStart(event: DragEvent, type: FlowNodeType): void {
   if (!event.dataTransfer) return;
+  draggingNodeType.value = type;
   event.dataTransfer.setData(DRAG_MIME, type);
   event.dataTransfer.effectAllowed = 'move';
 }
 
+function onDragEnd(): void {
+  draggingNodeType.value = null;
+}
+
 function onDragOver(event: DragEvent): void {
+  if (!draggingNodeType.value && !event.dataTransfer?.types.includes(DRAG_MIME)) return;
   event.preventDefault();
   if (event.dataTransfer?.types.includes(DRAG_MIME)) {
     event.dataTransfer.dropEffect = 'move';
@@ -573,6 +598,7 @@ function onDrop(event: DragEvent): void {
   const rawType = event.dataTransfer?.getData(DRAG_MIME);
   if (rawType !== 'start' && rawType !== 'approval' && rawType !== 'end') return;
   event.preventDefault();
+  draggingNodeType.value = null;
   const lf = lfRef.value;
   if (!lf) return;
   const point = lf.getPointByClient({ x: event.clientX, y: event.clientY }).canvasOverlayPosition;
@@ -998,6 +1024,7 @@ async function handleSave(): Promise<void> {
           draggable="true"
           data-testid="flow-palette-start"
           @dragstart="onDragStart($event, 'start')"
+          @dragend="onDragEnd"
           @click="addNode('start')"
         >
           开始
@@ -1008,6 +1035,7 @@ async function handleSave(): Promise<void> {
           draggable="true"
           data-testid="flow-palette-approval"
           @dragstart="onDragStart($event, 'approval')"
+          @dragend="onDragEnd"
           @click="addNode('approval')"
         >
           审批
@@ -1018,6 +1046,7 @@ async function handleSave(): Promise<void> {
           draggable="true"
           data-testid="flow-palette-end"
           @dragstart="onDragStart($event, 'end')"
+          @dragend="onDragEnd"
           @click="addNode('end')"
         >
           结束

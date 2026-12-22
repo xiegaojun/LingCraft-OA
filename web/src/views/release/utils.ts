@@ -50,11 +50,12 @@ export function metaString(meta: Record<string, unknown> | null, key: string): s
 
 const ACTION_LABELS: Record<string, string> = {
   publish: '新版本发布',
-  promote: '历史版本部署',
+  promote: '跨机转推部署',
   switch: '版本切换',
   delete: '物理删除',
   ssl: 'SSL 证书应用',
   'db-restore': '数据库恢复',
+  bootstrap: '服务器初始化',
 };
 
 export function actionLabel(action: string | undefined, rawLabel?: string): string {
@@ -63,16 +64,24 @@ export function actionLabel(action: string | undefined, rawLabel?: string): stri
   return ACTION_LABELS[action] ?? action;
 }
 
-/** 某版本最近一次发布/转推/切换事件（用于行内「最近部署方式与时间」与当前卡片） */
+const DEPLOY_ACTIONS = new Set(['publish', 'promote', 'switch']);
+
+/** 某版本最近一次「成功」发布/转推/切换事件（用于行内「最近部署方式与时间」与当前卡片上线信息） */
 export function latestDeployEvent(
   events: ReleaseEventItem[],
   releaseId: string | null | undefined,
 ): ReleaseEventItem | undefined {
   if (!releaseId) return undefined;
   return events.find(
-    (ev) =>
-      (ev.action === 'publish' || ev.action === 'promote' || ev.action === 'switch') && ev.releaseId === releaseId,
+    (ev) => ev.status === 'success' && DEPLOY_ACTIONS.has(String(ev.action)) && ev.releaseId === releaseId,
   );
+}
+
+/** 该版本最近一次发布/转推/切换尝试是否失败（events 按时间倒序，首个匹配事件即最近一次尝试） */
+export function latestDeployAttemptFailed(events: ReleaseEventItem[], releaseId: string | null | undefined): boolean {
+  if (!releaseId) return false;
+  const latest = events.find((ev) => DEPLOY_ACTIONS.has(String(ev.action)) && ev.releaseId === releaseId);
+  return latest?.status === 'failed';
 }
 
 /** 与某版本相关的台账事件（含删除事件的 releaseIds 数组） */

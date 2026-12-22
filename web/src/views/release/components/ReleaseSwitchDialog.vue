@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { switchReleaseVersion, type ReleaseEnvKey, type ReleaseOverview, type ReleaseVersionItem } from '@/api/release';
-import { actionLabel, formatDateTime, latestDeployEvent, shortGitSha } from '../utils';
+import { actionLabel, formatDateTime, latestDeployAttemptFailed, latestDeployEvent, shortGitSha } from '../utils';
 
 const props = defineProps<{
   envKey: ReleaseEnvKey;
   envLabel: string;
   overview: ReleaseOverview | null;
   target: ReleaseVersionItem;
+  targetHadFailure?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -21,6 +22,9 @@ const errorMsg = ref('');
 
 const currentRow = computed(() => props.overview?.versions.find((v) => v.isCurrent) ?? null);
 const currentEvent = computed(() => latestDeployEvent(props.overview?.events ?? [], props.overview?.currentReleaseId));
+const hadFailure = computed(
+  () => props.targetHadFailure ?? latestDeployAttemptFailed(props.overview?.events ?? [], props.target.id),
+);
 
 async function onConfirm(): Promise<void> {
   if (!confirmAck.value || submitting.value) return;
@@ -56,6 +60,9 @@ async function onConfirm(): Promise<void> {
         <button type="button" class="rm-modal-close" aria-label="关闭切换弹窗" @click="emit('close')">✕</button>
       </div>
       <div class="rm-modal-body">
+        <div v-if="hadFailure" class="rm-banner warn" style="margin-bottom: 10px" data-testid="switch-failure-warning">
+          该版本上次部署/健康检查未通过（当前版本已自动回退保护）。请确认已修复问题或了解风险后再切换。
+        </div>
         <div v-if="errorMsg" class="rm-banner danger" data-testid="release-switch-error">{{ errorMsg }}</div>
         <div class="rm-text-2" style="margin-bottom: 6px">
           将 {{ envLabel }} 当前运行程序直接切换到已留存版本包（不重新构建、不依赖开发机留存）：

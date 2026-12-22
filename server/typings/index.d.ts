@@ -22,6 +22,7 @@ declare module 'egg' {
       releaseBaseDir: string;
       releaseStateRoot: string;
       releaseTestMode: boolean;
+      minFreeBytes: number;
       deployOpsDir: string;
       deploySecretKey: string;
     };

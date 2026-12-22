@@ -4,6 +4,13 @@ import { parseRuntimeEnv } from '../app/lib/runtime_env.ts';
 
 /** 默认配置：所有可变的连接信息都可以通过环境变量覆盖 */
 export default defineConfigFactory((appInfo) => {
+  const runtimeEnv = parseRuntimeEnv(process.env.LC_RUNTIME_ENV);
+  const releaseTestMode = process.env.RELEASE_TEST_MODE === 'true';
+  const isTestRunner =
+    process.env.EGG_SERVER_ENV === 'unittest' || process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+  if (runtimeEnv === 'production' && releaseTestMode && !isTestRunner) {
+    throw new Error('生产运行角色禁止开启 RELEASE_TEST_MODE');
+  }
   const config = {
     // use for cookie sign key, should change to your own and keep security
     keys: appInfo.name + '_{{keys}}',
@@ -65,7 +72,7 @@ export default defineConfigFactory((appInfo) => {
 
     // auth 中间件配置：无需登录即可访问的 /api 路径
     auth: {
-      publicPaths: ['/api/auth/login', '/api/auth/logout'],
+      publicPaths: ['/api/auth/login', '/api/auth/logout', '/api/health'],
     },
 
     // 文件域本地磁盘存储目录（ADR-0007）：默认 server/uploads，可用 FILE_STORAGE_DIR 覆盖
@@ -75,10 +82,11 @@ export default defineConfigFactory((appInfo) => {
 
     // 发布管理与平台运行环境角色（LC_RUNTIME_ENV 非法值在 config 阶段直接抛错，防止角色配错误发布）
     release: {
-      runtimeEnv: parseRuntimeEnv(process.env.LC_RUNTIME_ENV),
+      runtimeEnv,
       releaseBaseDir: process.env.RELEASE_BASE_DIR || '/opt/lingcraft',
       releaseStateRoot: process.env.RELEASE_STATE_ROOT || '/var/lib/lingcraft',
-      releaseTestMode: process.env.RELEASE_TEST_MODE === 'true',
+      releaseTestMode,
+      minFreeBytes: Number(process.env.RELEASE_MIN_FREE_BYTES || 3 * 1024 * 1024 * 1024),
       deployOpsDir: process.env.DEPLOY_OPS_DIR || '/opt/lingcraft/ops',
       deploySecretKey: process.env.DEPLOY_SECRET_KEY || '',
     },

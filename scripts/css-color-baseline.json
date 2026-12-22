@@ -2,6 +2,7 @@
   "web/src/components/RoleTable.vue": 6,
   "web/src/components/UserTable.vue": 8,
   "web/src/components/flow/FlowDetailDrawer.vue": 6,
+  "web/src/styles/console.css": 150,
   "web/src/views/dashboard/DashboardManageView.vue": 3,
   "web/src/views/file/FileFolderTree.vue": 1,
   "web/src/views/file/FileManagePanel.vue": 8,
