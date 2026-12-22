@@ -16,6 +16,7 @@ interface DesktopPrefsBody {
   sortBy: string;
   viewMode: string;
   groups: DesktopGroupBody[];
+  customOrder: string[];
 }
 
 interface SettingsBody {
@@ -34,7 +35,7 @@ interface MenuItemBody {
 
 const DEFAULT_SETTINGS: SettingsBody = {
   theme: 'dark',
-  desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [] },
+  desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [], customOrder: [] },
   todoWidgetEnabled: true,
 };
 
@@ -118,7 +119,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(first.status).toBe(200);
     expect(first.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [] },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [], customOrder: [] },
       todoWidgetEnabled: false,
     });
 
@@ -126,7 +127,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(read.status).toBe(200);
     expect(read.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [] },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [], customOrder: [] },
       todoWidgetEnabled: false,
     });
 
@@ -135,7 +136,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(second.status).toBe(200);
     expect(second.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [] },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [], customOrder: [] },
       todoWidgetEnabled: false,
     });
 
@@ -144,7 +145,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(third.status).toBe(200);
     expect(third.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'small', groups: [] },
+      desktopPrefs: { sortBy: 'type', viewMode: 'small', groups: [], customOrder: [] },
       todoWidgetEnabled: false,
     });
 
@@ -153,14 +154,14 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(fourth.status).toBe(200);
     expect(fourth.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'small', groups: [] },
+      desktopPrefs: { sortBy: 'type', viewMode: 'small', groups: [], customOrder: [] },
       todoWidgetEnabled: false,
     });
 
     const finalRead = await getSettings(adminToken);
     expect(finalRead.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'small', groups: [] },
+      desktopPrefs: { sortBy: 'type', viewMode: 'small', groups: [], customOrder: [] },
       todoWidgetEnabled: false,
     });
   });
@@ -183,6 +184,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
           group({ id: 'group-admin', name: '系统管理', icon: 'Setting', iconType: 'element', sort: 20, menuIds: [3] }),
           group({ id: 'group-empty', name: '空分组', icon: IMAGE_URL, iconType: 'image', sort: 30, menuIds: [] }),
         ],
+        customOrder: [],
       },
       todoWidgetEnabled: true,
     });
@@ -199,6 +201,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
         sortBy: 'name',
         viewMode: 'large',
         groups: saved.body.data.desktopPrefs.groups,
+        customOrder: [],
       },
       todoWidgetEnabled: true,
     });
@@ -213,6 +216,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
       sortBy: 'name',
       viewMode: 'large',
       groups: [group({ id: 'group-only', name: '仅此一组', menuIds: [2] })],
+      customOrder: [],
     });
 
     // 空数组清空分组
@@ -346,7 +350,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     const invalidCases: Array<{ payload: unknown; message: string }> = [
       { payload: { theme: 'blue' }, message: '主题只能是 dark 或 light' },
       { payload: { theme: '' }, message: '主题只能是 dark 或 light' },
-      { payload: { desktopPrefs: { sortBy: 'size' } }, message: '图标排序只能是 default、name 或 type' },
+      { payload: { desktopPrefs: { sortBy: 'size' } }, message: '图标排序只能是 default、custom、name 或 type' },
       { payload: { desktopPrefs: { viewMode: 'grid' } }, message: '图标显示方式只能是 large 或 small' },
       { payload: { desktopPrefs: { viewMode: 'list' } }, message: '图标显示方式只能是 large 或 small' },
       { payload: { desktopPrefs: 'name' }, message: '请求参数格式错误' },
@@ -367,7 +371,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     const read = await getSettings(adminToken);
     expect(read.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [] },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [], customOrder: [] },
       todoWidgetEnabled: true,
     });
   });
@@ -385,7 +389,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(read.status).toBe(200);
     expect(read.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'name', viewMode: 'large', groups: [] },
+      desktopPrefs: { sortBy: 'name', viewMode: 'large', groups: [], customOrder: [] },
       todoWidgetEnabled: true,
     });
 
@@ -425,7 +429,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     expect(bobPut.status).toBe(200);
     expect(bobPut.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'large', groups: [] },
+      desktopPrefs: { sortBy: 'type', viewMode: 'large', groups: [], customOrder: [] },
       todoWidgetEnabled: false,
     });
 
@@ -433,7 +437,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     const adminGet = await getSettings(adminToken);
     expect(adminGet.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [] },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [], customOrder: [] },
       todoWidgetEnabled: false,
     });
 
@@ -441,7 +445,7 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     const bobRead = await getSettings(bobToken);
     expect(bobRead.body.data).toEqual({
       theme: 'dark',
-      desktopPrefs: { sortBy: 'type', viewMode: 'large', groups: [] },
+      desktopPrefs: { sortBy: 'type', viewMode: 'large', groups: [], customOrder: [] },
       todoWidgetEnabled: false,
     });
 
@@ -450,13 +454,13 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     const bobPutAgain = await putSettings({ theme: 'light', todoWidgetEnabled: true }, bobToken);
     expect(bobPutAgain.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'type', viewMode: 'large', groups: [] },
+      desktopPrefs: { sortBy: 'type', viewMode: 'large', groups: [], customOrder: [] },
       todoWidgetEnabled: true,
     });
     const adminFinal = await getSettings(adminToken);
     expect(adminFinal.body.data).toEqual({
       theme: 'light',
-      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [] },
+      desktopPrefs: { sortBy: 'name', viewMode: 'small', groups: [], customOrder: [] },
       todoWidgetEnabled: false,
     });
   });
@@ -487,5 +491,134 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
     const carolSettings = await getSettings(carolToken);
     expect(carolSettings.status).toBe(200);
     expect(carolSettings.body.data).toEqual(DEFAULT_SETTINGS);
+  });
+
+  test('桌面手动排序：sortBy=custom 与 customOrder 合法写入、部分更新合并与切回默认保留手动顺序', async () => {
+    const order = ['menu:12', 'group:g-office_1', 'menu:3'];
+    const saved = await putSettings(
+      { desktopPrefs: { sortBy: 'custom', customOrder: order, groups: [group({ id: 'g-office_1', menuIds: [12] })] } },
+      adminToken,
+    );
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.desktopPrefs).toEqual({
+      sortBy: 'custom',
+      viewMode: 'large',
+      groups: [group({ id: 'g-office_1', menuIds: [12] })],
+      customOrder: order,
+    });
+
+    // 持久化后重新 GET 读取一致
+    const read = await getSettings(adminToken);
+    expect(read.body.data).toEqual(saved.body.data);
+
+    // 单独传 customOrder（不传 sortBy）：保留当前 sortBy 与 groups
+    const nextOrder = ['menu:3', 'menu:999999999999999', 'group:other-group'];
+    const onlyOrder = await putSettings({ desktopPrefs: { customOrder: nextOrder } }, adminToken);
+    expect(onlyOrder.status).toBe(200);
+    expect(onlyOrder.body.data.desktopPrefs).toEqual({
+      sortBy: 'custom',
+      viewMode: 'large',
+      groups: [group({ id: 'g-office_1', menuIds: [12] })],
+      customOrder: nextOrder,
+    });
+
+    // 只传 sortBy='custom'：保留已存 customOrder
+    const onlySort = await putSettings({ desktopPrefs: { sortBy: 'custom' } }, adminToken);
+    expect(onlySort.status).toBe(200);
+    expect(onlySort.body.data.desktopPrefs.customOrder).toEqual(nextOrder);
+
+    // sortBy 非 custom 时传 customOrder 也允许保存；切回 default 不删除 customOrder
+    const backToDefault = await putSettings(
+      { desktopPrefs: { sortBy: 'default', customOrder: order }, theme: 'light' },
+      adminToken,
+    );
+    expect(backToDefault.status).toBe(200);
+    expect(backToDefault.body.data).toEqual({
+      theme: 'light',
+      desktopPrefs: {
+        sortBy: 'default',
+        viewMode: 'large',
+        groups: [group({ id: 'g-office_1', menuIds: [12] })],
+        customOrder: order,
+      },
+      todoWidgetEnabled: true,
+    });
+
+    // 同时提交 groups 与 customOrder（从分组拖出并插入顶层）：原子生效
+    const combined = await putSettings(
+      { desktopPrefs: { sortBy: 'custom', groups: [], customOrder: ['menu:12', 'group:g2'] } },
+      adminToken,
+    );
+    expect(combined.status).toBe(200);
+    expect(combined.body.data.desktopPrefs).toEqual({
+      sortBy: 'custom',
+      viewMode: 'large',
+      groups: [],
+      customOrder: ['menu:12', 'group:g2'],
+    });
+
+    // 未设置过的新用户仍返回 customOrder: []
+    const bobId = await createUser('bob-order', BOB_PASSWORD, '手动排序新用户');
+    expect(bobId).toBeGreaterThan(0);
+    const bobToken = (await loginAs(app, 'bob-order', BOB_PASSWORD)).token;
+    const bobGet = await getSettings(bobToken);
+    expect(bobGet.body.data.desktopPrefs.customOrder).toEqual([]);
+  });
+
+  test('桌面手动排序：customOrder 非法格式/重复元素/超长/非数组均返回 400 且不修改已保存偏好', async () => {
+    const saved = await putSettings(
+      { desktopPrefs: { sortBy: 'custom', customOrder: ['menu:1', 'group:g1'] } },
+      adminToken,
+    );
+    expect(saved.status).toBe(200);
+
+    const invalidOrders: unknown[] = [
+      'menu:1',
+      { key: 'menu:1' },
+      123,
+      null,
+      ['menu:0'],
+      ['menu:-1'],
+      ['menu:01'],
+      ['menu:abc'],
+      ['menu:1234567890123456'],
+      ['group:'],
+      ['group:has space'],
+      [`group:${'a'.repeat(65)}`],
+      ['other:1'],
+      [1],
+      [null],
+      ['menu:1', 'menu:1'],
+      ['group:g1', 'group:g1'],
+      Array.from({ length: 501 }, (_, i) => `menu:${i + 1}`),
+    ];
+    for (const customOrder of invalidOrders) {
+      const res = await putSettings({ desktopPrefs: { customOrder } }, adminToken);
+      expect(res.status, JSON.stringify(customOrder)?.slice(0, 80)).toBe(400);
+      expect(res.body.code).toBe(400);
+      expect(typeof res.body.message).toBe('string');
+      expect(res.body.message.length).toBeGreaterThan(0);
+      expect(res.body.data).toBeNull();
+    }
+
+    const read = await getSettings(adminToken);
+    expect(read.body.data).toEqual(saved.body.data);
+  });
+
+  test('数据库中旧 desktop_sort_by 非法值或 customOrder 损坏数据读取时容错回退', async () => {
+    const admin = await loginAsAdmin(app);
+    const adminId = admin.body.data.user.id;
+    await executeSql(
+      `INSERT INTO sys_user_setting (user_id, theme, desktop_sort_by, desktop_view_mode, todo_widget_enabled, desktop_custom_order, created_at, updated_at)
+       VALUES (?, 'dark', 'legacy-sort', 'list', 1, ?, NOW(), NOW())`,
+      [adminId, JSON.stringify(['menu:8', 'bad-key', 'menu:8', 'group:ok'])],
+    );
+    const read = await getSettings(admin.token);
+    expect(read.status).toBe(200);
+    expect(read.body.data).toEqual({
+      theme: 'dark',
+      desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [], customOrder: ['menu:8', 'group:ok'] },
+      todoWidgetEnabled: true,
+    });
   });
 });

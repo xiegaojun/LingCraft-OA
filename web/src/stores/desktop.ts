@@ -246,6 +246,8 @@ export const useDesktopStore = defineStore('desktop', () => {
   const viewMode = computed<ViewMode>(() => settings.desktopPrefs.viewMode);
   /** 当前用户的桌面个人分组（存于 desktopPrefs.groups） */
   const groups = computed<DesktopGroup[]>(() => settings.desktopPrefs.groups);
+  /** 桌面手动排序 key 顺序（存于 desktopPrefs.customOrder） */
+  const customOrder = computed<string[]>(() => settings.desktopPrefs.customOrder);
   const currentUserId = ref<number | null>(null);
   let zCounter = 0;
   let tabCounter = 0;
@@ -333,6 +335,7 @@ export const useDesktopStore = defineStore('desktop', () => {
   /**
    * 桌面网格项：顶层可见菜单（排除已归入分组的菜单）+ 桌面分组图标。
    * 排序：默认按排序值升序（同值菜单在前、分组在后，按 id 稳定排序）；
+   * 手动排序（custom）按 customOrder 索引优先，未列入的新可见项追加在后按默认排序；
    * 名称排序按名称（中文拼音）；类型排序按内容类型权重（分组与内置菜单同组为 0）。
    */
   const desktopItems = computed<DesktopItem[]>(() => {
@@ -357,7 +360,17 @@ export const useDesktopStore = defineStore('desktop', () => {
       if (a.kind === 'menu' && b.kind === 'menu') return a.menu.id - b.menu.id;
       return a.key.localeCompare(b.key);
     };
-    if (sortMode.value === 'name') {
+    if (sortMode.value === 'custom') {
+      const indexMap = new Map<string, number>();
+      customOrder.value.forEach((key, index) => {
+        if (!indexMap.has(key)) indexMap.set(key, index);
+      });
+      items.sort((a, b) => {
+        const ai = indexMap.get(a.key) ?? Number.MAX_SAFE_INTEGER;
+        const bi = indexMap.get(b.key) ?? Number.MAX_SAFE_INTEGER;
+        return ai - bi || byDefault(a, b);
+      });
+    } else if (sortMode.value === 'name') {
       items.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN') || byDefault(a, b));
     } else if (sortMode.value === 'type') {
       items.sort((a, b) => a.typeOrder - b.typeOrder || byDefault(a, b));
@@ -868,14 +881,56 @@ export const useDesktopStore = defineStore('desktop', () => {
     if (rect.height !== undefined) win.height = Math.max(WINDOW_MIN_HEIGHT, rect.height);
   }
 
-  /** 修改桌面图标排序方式：经设置服务保存到当前用户服务端偏好（乐观更新立即生效） */
-  function setSortMode(mode: SortMode): void {
-    void settings.updateDesktopPrefs({ sortBy: mode }).catch(() => undefined);
+  /** 修改桌面图标排序方式：经设置服务保存到当前用户服务端偏好（乐观更新立即生效，失败回滚并抛出由调用方提示） */
+  function setSortMode(mode: SortMode): Promise<void> {
+    return settings.updateDesktopPrefs({ sortBy: mode }).then(() => undefined);
   }
 
   /** 修改桌面图标显示方式：经设置服务保存到当前用户服务端偏好（乐观更新立即生效） */
   function setViewMode(mode: ViewMode): void {
     void settings.updateDesktopPrefs({ viewMode: mode }).catch(() => undefined);
+  }
+
+  /**
+   * 持久化桌面顶层手动顺序：自动把 sortBy 切为 custom，并合并一次提交可选的 groups 变更
+   * （如从分组拖出插入顶层时同时更新 groups 与 customOrder，避免连续两次 PUT 竞态）。
+   * 乐观更新由 settings store 负责回滚；失败抛出由调用方提示。
+   */
+  async function reorderDesktopItems(orderedTopLevelKeys: string[], nextGroups?: DesktopGroup[]): Promise<void> {
+    const mergedOrder: string[] = [];
+    const seen = new Set<string>();
+    for (const key of [...orderedTopLevelKeys, ...customOrder.value]) {
+      if (seen.has(key) || !/^(?:menu:[1-9][0-9]{0,14}|group:[A-Za-z0-9_-]{1,64})$/.test(key)) continue;
+      seen.add(key);
+      mergedOrder.push(key);
+    }
+    await settings.updateDesktopPrefs({
+      sortBy: 'custom',
+      customOrder: mergedOrder,
+      ...(nextGroups ? { groups: nextGroups.map(cloneDesktopGroup) } : {}),
+    });
+  }
+
+  /**
+   * 组内图标重排：menuIds 必须与组内现有 id 集合完全一致（无重复）才提交；
+   * 组内顺序由 menuIds 数组顺序决定，不受顶层 sortBy 影响。
+   */
+  async function reorderGroupMenus(groupId: string, menuIds: number[]): Promise<void> {
+    const group = groups.value.find((item) => item.id === groupId);
+    if (!group) return;
+    if (
+      menuIds.length !== group.menuIds.length ||
+      new Set(menuIds).size !== menuIds.length ||
+      menuIds.some((id) => !group.menuIds.includes(id))
+    ) {
+      return;
+    }
+    const unchanged = menuIds.every((id, index) => id === group.menuIds[index]);
+    if (unchanged) return;
+    const next = groups.value.map((item) =>
+      item.id === groupId ? { ...cloneDesktopGroup(item), menuIds: [...menuIds] } : cloneDesktopGroup(item),
+    );
+    await saveGroups(next);
   }
 
   return {
@@ -884,6 +939,7 @@ export const useDesktopStore = defineStore('desktop', () => {
     sortMode,
     viewMode,
     groups,
+    customOrder,
     groupedMenuIds,
     currentUserId,
     sortedMenus,
@@ -916,6 +972,8 @@ export const useDesktopStore = defineStore('desktop', () => {
     updateWindowRect,
     setSortMode,
     setViewMode,
+    reorderDesktopItems,
+    reorderGroupMenus,
     persist,
   };
 });

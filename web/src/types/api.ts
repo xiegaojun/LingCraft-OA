@@ -1694,8 +1694,8 @@ export interface ChangePasswordPayload {
 /** 界面主题：dark = 深色「玄岩」（默认）/ light = 浅色 */
 export type ThemeMode = 'dark' | 'light';
 
-/** 桌面图标排序方式：default（菜单排序值）/ name（名称）/ type（内容类型） */
-export type DesktopSortBy = 'default' | 'name' | 'type';
+/** 桌面图标排序方式：default（菜单排序值）/ custom（手动拖拽）/ name（名称）/ type（内容类型） */
+export type DesktopSortBy = 'default' | 'custom' | 'name' | 'type';
 
 /** 桌面图标显示方式：large（大图标）/ small（小图标） */
 export type DesktopViewMode = 'large' | 'small';
@@ -1714,11 +1714,12 @@ export interface DesktopGroup {
   menuIds: number[];
 }
 
-/** 桌面偏好（桌面图标排序与显示方式、个人分组） */
+/** 桌面偏好（桌面图标排序与显示方式、个人分组、手动排序 key 顺序） */
 export interface DesktopPrefs {
   sortBy: DesktopSortBy;
   viewMode: DesktopViewMode;
   groups: DesktopGroup[];
+  customOrder: string[];
 }
 
 /** 用户偏好设置（设置页与服务端 /api/settings；未设置过的字段返回默认值） */

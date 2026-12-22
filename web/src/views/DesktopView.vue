@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { ApiError } from '@/api/http';
 import { useAuthStore } from '@/stores/auth';
-import { menuKey, useDesktopStore } from '@/stores/desktop';
+import { menuKey, useDesktopStore, type DesktopItem } from '@/stores/desktop';
 import { useSettingsStore } from '@/stores/settings';
 import AppWindow from '@/components/desktop/AppWindow.vue';
 import DesktopTaskbar from '@/components/desktop/DesktopTaskbar.vue';
@@ -14,7 +14,17 @@ import DesktopGroupDialog from '@/components/desktop/DesktopGroupDialog.vue';
 import DesktopGroupPanel from '@/components/desktop/DesktopGroupPanel.vue';
 import TodoWidget from '@/components/desktop/TodoWidget.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
-import { hasMenuDrag, readDraggedMenuId, writeDraggedMenuId } from '@/utils/desktop-dnd';
+import {
+  DESKTOP_GROUP_DRAG_MIME,
+  clearActiveDesktopDrag,
+  getActiveDesktopDrag,
+  hasDesktopItemDrag,
+  hasMenuDrag,
+  readDraggedMenuId,
+  setActiveDesktopDrag,
+  writeDraggedGroupId,
+  writeDraggedMenuId,
+} from '@/utils/desktop-dnd';
 import { normalizeMenuIconType } from '@/utils/menu-icons';
 import type { DesktopGroup, MenuIconType, MenuItem } from '@/types/api';
 
@@ -34,6 +44,8 @@ const editingGroup = ref<DesktopGroup | null>(null);
 const panelGroupId = ref<string | null>(null);
 /** 拖拽应用悬停中的分组图标 id（拖放高亮） */
 const dropTargetGroupId = ref<string | null>(null);
+/** 顶层手动排序插入指示线目标：目标项 key 与插入侧（before=左缘 / after=右缘） */
+const dropIndicator = ref<{ key: string; side: 'before' | 'after' } | null>(null);
 
 const openMenuIds = computed(() => new Set(desktop.windows.map((win) => win.menuId)));
 /** 待办浮窗：仅当用户拥有工作台（flow-center）菜单权限且设置中开启待办浮窗时显示 */
@@ -82,7 +94,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     contextMenu.value = null;
     groupContextMenu.value = null;
-    dropTargetGroupId.value = null;
+    clearDragFeedback();
   }
 }
 
@@ -204,51 +216,154 @@ function onPanelRemove(menuId: number): void {
   void runGroupAction(desktop.removeMenuFromGroup(menuId, groupId), '移出分组失败，请稍后重试');
 }
 
-/** 开始拖拽应用图标（桌面顶层或分组面板内）：仅携带菜单 id，分组图标不可拖动（不支持嵌套） */
-function onMenuDragStart(event: DragEvent, menu: MenuItem): void {
-  writeDraggedMenuId(event, menu.id);
+function clearDragFeedback(): void {
+  dropTargetGroupId.value = null;
+  dropIndicator.value = null;
 }
 
-/** 拖拽应用悬停在分组图标上：允许放置并高亮 */
-function onGroupDragOver(event: DragEvent, group: DesktopGroup): void {
-  if (!hasMenuDrag(event)) return;
+function clearAllDragState(): void {
+  clearDragFeedback();
+  clearActiveDesktopDrag();
+}
+
+/** 桌面顶层菜单或分组图标开始拖拽：写入各自 MIME 与共享拖拽源信息（分组不可嵌套，但可参与顶层排序） */
+function onTopLevelDragStart(event: DragEvent, item: DesktopItem): void {
+  clearDragFeedback();
+  contextMenu.value = null;
+  if (item.kind === 'menu') {
+    writeDraggedMenuId(event, item.menu.id);
+    setActiveDesktopDrag({ kind: 'menu', key: item.key, menuId: item.menu.id, fromGroupId: null });
+  } else {
+    writeDraggedGroupId(event, item.group.id);
+    setActiveDesktopDrag({ kind: 'group', key: item.key, groupId: item.group.id, fromGroupId: null });
+  }
+}
+
+type ItemDropZone = 'group' | 'before' | 'after';
+
+/**
+ * 顶层落点区分：
+ * - 拖拽源为菜单且目标为分组图标、鼠标落在图标中间区域（横向 25%–75%、纵向 20%–80%）→ 加入分组；
+ * - 其余情况（普通菜单图标任意位置、分组图标左/右边缘区域、分组图标互拖）→ 按水平中心决定插前或插后重排。
+ */
+function computeItemDropZone(event: DragEvent, item: DesktopItem): ItemDropZone {
+  const current = event.currentTarget as HTMLElement | null;
+  const rect = current?.getBoundingClientRect();
+  const relX = rect && rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5;
+  const relY = rect && rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
+  const active = getActiveDesktopDrag();
+  const isMenuSource = active ? active.kind === 'menu' : hasMenuDrag(event);
+  if (item.kind === 'group' && isMenuSource && relX >= 0.25 && relX <= 0.75 && relY >= 0.2 && relY <= 0.8) {
+    return 'group';
+  }
+  return relX < 0.5 ? 'before' : 'after';
+}
+
+function onTopLevelDragOver(event: DragEvent, item: DesktopItem): void {
+  if (!hasDesktopItemDrag(event)) return;
   event.preventDefault();
+  event.stopPropagation();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-  dropTargetGroupId.value = group.id;
+  const zone = computeItemDropZone(event, item);
+  if (zone === 'group' && item.kind === 'group') {
+    dropTargetGroupId.value = item.group.id;
+    dropIndicator.value = null;
+  } else {
+    dropTargetGroupId.value = null;
+    dropIndicator.value = { key: item.key, side: zone === 'after' ? 'after' : 'before' };
+  }
 }
 
-function onGroupDragLeave(event: DragEvent, group: DesktopGroup): void {
+function onTopLevelDragLeave(event: DragEvent, item: DesktopItem): void {
   const current = event.currentTarget as HTMLElement | null;
   const related = event.relatedTarget as Node | null;
   if (current && related && current.contains(related)) return;
-  if (dropTargetGroupId.value === group.id) dropTargetGroupId.value = null;
+  if (item.kind === 'group' && dropTargetGroupId.value === item.group.id) dropTargetGroupId.value = null;
+  if (dropIndicator.value?.key === item.key) dropIndicator.value = null;
 }
 
-/** 应用拖到分组图标上：移入该分组（已属于其他分组时即移动，单归属） */
-function onGroupDrop(event: DragEvent, group: DesktopGroup): void {
-  if (!hasMenuDrag(event)) return;
+/** 从拖拽事件解析源 key（menu:<id> 或 group:<id>） */
+function resolveDraggedKey(event: DragEvent): string | null {
+  const active = getActiveDesktopDrag();
+  const menuId = readDraggedMenuId(event) ?? active?.menuId ?? null;
+  const isMenu = active ? active.kind === 'menu' : hasMenuDrag(event);
+  if (isMenu) return menuId !== null ? `menu:${menuId}` : null;
+  const groupId = active?.groupId ?? event.dataTransfer?.getData(DESKTOP_GROUP_DRAG_MIME) ?? '';
+  return groupId ? `group:${groupId}` : null;
+}
+
+/**
+ * 顶层重排持久化：计算新顶层 key 顺序；若源项原在分组内（如从分组面板拖出），
+ * 同步把其从分组 menuIds 移除，groups 与 customOrder/sortBy 合并为一次 PUT 提交。
+ */
+function commitTopLevelOrder(dragKey: string, targetKey: string | null, side: 'before' | 'after' | 'end'): void {
+  const currentKeys = desktop.desktopItems.map((item) => item.key);
+  const nextGroups = (() => {
+    if (!dragKey.startsWith('menu:')) return undefined;
+    const menuId = Number(dragKey.slice('menu:'.length));
+    if (!desktop.groups.some((group) => group.menuIds.includes(menuId))) return undefined;
+    return desktop.groups.map((group) => ({ ...group, menuIds: group.menuIds.filter((id) => id !== menuId) }));
+  })();
+  const baseKeys = currentKeys.filter((key) => key !== dragKey);
+  if (targetKey !== null && side !== 'end' && targetKey !== dragKey) {
+    const targetIndex = baseKeys.indexOf(targetKey);
+    if (targetIndex >= 0) {
+      const insertIndex = side === 'after' ? targetIndex + 1 : targetIndex;
+      const nextKeys = [...baseKeys.slice(0, insertIndex), dragKey, ...baseKeys.slice(insertIndex)];
+      void runGroupAction(desktop.reorderDesktopItems(nextKeys, nextGroups), '桌面排序保存失败，请稍后重试');
+      return;
+    }
+  }
+  void runGroupAction(desktop.reorderDesktopItems([...baseKeys, dragKey], nextGroups), '桌面排序保存失败，请稍后重试');
+}
+
+function onTopLevelDrop(event: DragEvent, item: DesktopItem): void {
+  if (!hasDesktopItemDrag(event)) return;
   event.preventDefault();
   event.stopPropagation();
-  dropTargetGroupId.value = null;
-  const menuId = readDraggedMenuId(event);
-  if (menuId === null) return;
-  void runGroupAction(desktop.moveMenuToGroup(menuId, group.id), '移入分组失败，请稍后重试');
+  const zone = computeItemDropZone(event, item);
+  const dragKey = resolveDraggedKey(event);
+  clearDragFeedback();
+  if (!dragKey || dragKey === item.key) {
+    clearActiveDesktopDrag();
+    return;
+  }
+  if (zone === 'group' && item.kind === 'group' && dragKey.startsWith('menu:')) {
+    const menuId = Number(dragKey.slice('menu:'.length));
+    void runGroupAction(desktop.moveMenuToGroup(menuId, item.group.id), '移入分组失败，请稍后重试');
+  } else {
+    commitTopLevelOrder(dragKey, item.key, zone === 'after' ? 'after' : 'before');
+  }
+  clearActiveDesktopDrag();
 }
 
 function onDesktopDragOver(event: DragEvent): void {
-  if (!hasMenuDrag(event)) return;
+  if (!hasDesktopItemDrag(event)) return;
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  // 冒泡到桌面空白区域（图标 dragover 已阻止冒泡）时清除图标上的插入指示线
+  clearDragFeedback();
 }
 
-/** 应用拖到桌面空白处：从所在分组移出回到桌面顶层（顶层应用本身不属于分组时无变化） */
+/** 拖到桌面空白区域末尾：源项追加到顶层顺序末尾；若原在分组内同时移出分组 */
 function onDesktopDrop(event: DragEvent): void {
-  if (!hasMenuDrag(event)) return;
+  if (!hasDesktopItemDrag(event)) return;
   event.preventDefault();
-  dropTargetGroupId.value = null;
-  const menuId = readDraggedMenuId(event);
-  if (menuId === null) return;
-  void runGroupAction(desktop.removeMenuFromGroup(menuId), '移出分组失败，请稍后重试');
+  const dragKey = resolveDraggedKey(event);
+  clearAllDragState();
+  if (!dragKey) return;
+  commitTopLevelOrder(dragKey, null, 'end');
+}
+
+function onDesktopDragEnd(): void {
+  clearAllDragState();
+}
+
+/** 分组面板组内拖拽换位：持久化 menuIds，失败提示并由 settings store 回滚 */
+function onPanelReorder(menuIds: number[]): void {
+  const groupId = panelGroupId.value;
+  if (!groupId) return;
+  void runGroupAction(desktop.reorderGroupMenus(groupId, menuIds), '组内排序保存失败，请稍后重试');
 }
 
 /** 桌面图标磁贴：图片图标不叠加色块底色（直接显示图片），文字与 Element 图标按序使用 tile-0..5 */
@@ -272,6 +387,7 @@ async function handleLogout(): Promise<void> {
     @contextmenu="onDesktopContextMenu"
     @dragover="onDesktopDragOver"
     @drop="onDesktopDrop"
+    @dragend="onDesktopDragEnd"
   >
     <div class="desktop-wallpaper" aria-hidden="true">
       <svg class="wallpaper-contour" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
@@ -304,14 +420,22 @@ async function handleLogout(): Promise<void> {
             v-if="item.kind === 'menu'"
             type="button"
             class="desktop-icon"
-            :class="{ 'has-window': openMenuIds.has(item.menu.id) }"
+            :class="{
+              'has-window': openMenuIds.has(item.menu.id),
+              'is-drop-before': dropIndicator?.key === item.key && dropIndicator.side === 'before',
+              'is-drop-after': dropIndicator?.key === item.key && dropIndicator.side === 'after',
+            }"
             :style="{ '--i': index }"
             :data-testid="`desktop-icon-${menuKey(item.menu)}`"
             :data-menu-code="menuKey(item.menu)"
             :data-menu-id="item.menu.id"
+            :data-drop-side="dropIndicator?.key === item.key ? dropIndicator.side : undefined"
             :title="item.menu.name"
             draggable="true"
-            @dragstart="onMenuDragStart($event, item.menu)"
+            @dragstart="onTopLevelDragStart($event, item)"
+            @dragover="onTopLevelDragOver($event, item)"
+            @dragleave="onTopLevelDragLeave($event, item)"
+            @drop="onTopLevelDrop($event, item)"
             @dblclick="onIconOpen(item.menu.id)"
             @keydown.enter.prevent="onIconOpen(item.menu.id)"
           >
@@ -325,14 +449,21 @@ async function handleLogout(): Promise<void> {
             v-else
             type="button"
             class="desktop-icon desktop-group-icon"
-            :class="{ 'is-drop-target': dropTargetGroupId === item.group.id }"
+            :class="{
+              'is-drop-target': dropTargetGroupId === item.group.id,
+              'is-drop-before': dropIndicator?.key === item.key && dropIndicator.side === 'before',
+              'is-drop-after': dropIndicator?.key === item.key && dropIndicator.side === 'after',
+            }"
             :style="{ '--i': index }"
             :data-testid="`desktop-group-${item.group.id}`"
             :data-group-id="item.group.id"
+            :data-drop-side="dropIndicator?.key === item.key ? dropIndicator.side : undefined"
             :title="item.group.name"
-            @dragover="onGroupDragOver($event, item.group)"
-            @dragleave="onGroupDragLeave($event, item.group)"
-            @drop="onGroupDrop($event, item.group)"
+            draggable="true"
+            @dragstart="onTopLevelDragStart($event, item)"
+            @dragover="onTopLevelDragOver($event, item)"
+            @dragleave="onTopLevelDragLeave($event, item)"
+            @drop="onTopLevelDrop($event, item)"
             @dblclick="openGroupPanel(item.group)"
             @keydown.enter.prevent="openGroupPanel(item.group)"
             @contextmenu.prevent.stop="openGroupContextMenu($event, item.group)"
@@ -396,6 +527,7 @@ async function handleLogout(): Promise<void> {
       @close="closeGroupPanel"
       @open="onPanelOpen"
       @remove="onPanelRemove"
+      @reorder="onPanelReorder"
     />
 
     <DesktopGroupDialog v-model="groupDialogVisible" :group="editingGroup" />

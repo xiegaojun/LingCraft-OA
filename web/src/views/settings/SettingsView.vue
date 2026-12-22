@@ -51,7 +51,7 @@ async function changeTheme(theme: ThemeMode): Promise<void> {
 }
 
 async function changeSortBy(value: unknown): Promise<void> {
-  if (value !== 'default' && value !== 'name' && value !== 'type') return;
+  if (value !== 'default' && value !== 'custom' && value !== 'name' && value !== 'type') return;
   if (settings.desktopPrefs.sortBy === value) return;
   try {
     await settings.updateDesktopPrefs({ sortBy: value as DesktopSortBy });
@@ -158,6 +158,7 @@ function openProfile(): void {
           @change="changeSortBy"
         >
           <el-option label="默认排序" value="default" />
+          <el-option label="手动排序（自定义）" value="custom" />
           <el-option label="按名称" value="name" />
           <el-option label="按内容类型" value="type" />
         </el-select>
