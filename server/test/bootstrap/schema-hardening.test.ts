@@ -4,7 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, test } from 'vitest';
 import { hashSync } from 'bcryptjs';
-import { SERVER_DIR, executeSql, queryRows, resetTestDatabase } from '../helpers/database.ts';
+import {
+  SERVER_DIR,
+  bootTestApp,
+  closeTestApp,
+  executeSql,
+  queryRows,
+  resetTestDatabase,
+} from '../helpers/database.ts';
+import { loginAsAdmin } from '../helpers/auth.ts';
 
 const CLI_PATH = path.join(SERVER_DIR, 'scripts', 'harden-schema.mjs');
 const TEST_DB = 'LingCraft-OA-test';
@@ -355,5 +363,57 @@ describe('核心表物理结构治理：CLI 预检与备份后治理（Seam A）
     expect(createdAtCol.dataType).toBe('varchar');
     const badTimeRows = await queryRows<{ total: number }>(`SELECT COUNT(*) AS total FROM sys_user`);
     expect(Number(badTimeRows[0].total)).toBe(5);
+  });
+
+  test('5. Egg willReady 启动安全网：自动备份并治理已存在的残缺表，迁移/种子/登录/接口正常且无备份表残留', async () => {
+    // boot 前在测试库造好无 PK/无自增/varchar 时间列的旧表（不先调 createTestApp，让启动安全网处理）
+    await createBrokenFixture();
+
+    const app = await bootTestApp();
+    try {
+      for (const table of ['sys_user', 'sys_dept', 'sys_user_dept']) {
+        const idCol = await columnInfo(table, 'id');
+        expect(idCol.dataType).toBe('bigint');
+        expect(idCol.extra).toContain('auto_increment');
+        expect(idCol.columnKey).toBe('PRI');
+      }
+      expect((await columnInfo('sys_user', 'created_at')).dataType).toBe('datetime');
+      expect(Number((await columnInfo('sys_user', 'password_hash')).charLength)).toBe(255);
+
+      // 用户/部门原 ID 与行数不变；迁移补插的关系行拿到正常自增 ID
+      const userIds = await queryRows<{ id: number }>('SELECT id FROM sys_user ORDER BY id');
+      expect(userIds.map((row) => Number(row.id))).toEqual([101, 102, 103, 104, 105]);
+      const deptIds = await queryRows<{ id: number }>('SELECT id FROM sys_dept ORDER BY id');
+      expect(deptIds.map((row) => Number(row.id))).toEqual([11, 12, 13]);
+
+      const preserved = await queryRows<{ id: number; is_primary: number }>(
+        'SELECT id, is_primary FROM sys_user_dept WHERE id IN (1001, 1002, 1004, 1005) ORDER BY id',
+      );
+      expect(preserved.map((row) => [Number(row.id), Number(row.is_primary)])).toEqual([
+        [1001, 1],
+        [1002, 0],
+        [1004, 1],
+        [1005, 0],
+      ]);
+      const allLinks = await queryRows<{ id: number }>('SELECT id FROM sys_user_dept');
+      expect(allLinks.every((row) => Number(row.id) > 0)).toBe(true);
+
+      // 正常成功路径不残留 _harden_bak_* 临时备份表
+      const backupTables = await queryRows(
+        `SELECT TABLE_NAME AS tableName FROM information_schema.TABLES
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE '_harden_bak_%'`,
+      );
+      expect(backupTables).toHaveLength(0);
+
+      // 登录与受保护用户列表接口正常（经真实 HTTP API）
+      const { token } = await loginAsAdmin(app);
+      const listRes = await app.httpRequest().get('/api/users').set('Authorization', `Bearer ${token}`);
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.code).toBe(0);
+      const listed = listRes.body.data.list as Array<{ id: number; username: string }>;
+      expect(listed.some((user) => Number(user.id) === 101 && user.username === 'admin')).toBe(true);
+    } finally {
+      await closeTestApp(app);
+    }
   });
 });
