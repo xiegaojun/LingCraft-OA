@@ -167,14 +167,14 @@ async function handleSubmit(): Promise<void> {
       class="editor-error"
       data-testid="role-form-error"
     />
-    <el-form label-width="96px" data-testid="role-form" @submit.prevent>
+    <el-form label-width="132px" data-testid="role-form" @submit.prevent>
       <el-form-item label="角色名称" required>
         <el-input v-model="form.name" placeholder="请输入角色名称" maxlength="64" data-testid="role-form-name" />
       </el-form-item>
       <el-form-item label="备注">
         <el-input v-model="form.remark" placeholder="选填" maxlength="255" data-testid="role-form-remark" />
       </el-form-item>
-      <el-form-item label="菜单与按钮权限">
+      <el-form-item label="菜单与按钮权限" class="grant-form-item">
         <div class="grant-section" data-testid="role-grant-options">
           <p v-if="grantTreeLoaded && grantTree.length === 0" class="grant-empty" data-testid="role-grant-empty">
             暂无可授权的菜单与按钮配置
@@ -245,11 +245,20 @@ async function handleSubmit(): Promise<void> {
   margin-bottom: 4px;
 }
 
+.grant-form-item :deep(.el-form-item__label) {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.grant-form-item :deep(.el-form-item__content) {
+  min-width: 0;
+}
+
 .grant-section {
+  box-sizing: border-box;
   width: 100%;
+  min-width: 0;
   min-height: 160px;
-  max-height: 420px;
-  overflow-y: auto;
   padding: 8px 10px;
   border: 1px solid var(--lc-border);
   border-radius: var(--lc-radius-lg);
@@ -257,22 +266,33 @@ async function handleSubmit(): Promise<void> {
 }
 
 .grant-tree {
+  width: 100%;
+  min-width: 0;
   background: transparent;
 }
 
 .grant-tree :deep(.el-tree-node__content) {
   height: auto;
   min-height: 28px;
+  min-width: 0;
   padding-top: 2px;
   padding-bottom: 2px;
 }
 
 .grant-tree-node {
-  display: inline-flex;
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 8px;
   min-width: 0;
+  max-width: 100%;
   line-height: 1.5;
+  white-space: normal;
+}
+
+.grant-button-node {
+  word-break: break-word;
 }
 
 .grant-menu-name {
@@ -309,8 +329,12 @@ async function handleSubmit(): Promise<void> {
 }
 
 .permission-code {
+  max-width: 100%;
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: 11px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
   color: var(--lc-text-2);
   background: var(--lc-surface-raised);
   border: 1px solid var(--lc-border);
@@ -319,7 +343,7 @@ async function handleSubmit(): Promise<void> {
 }
 
 .editor-hint {
-  margin: 0 0 0 96px;
+  margin: 0 0 0 132px;
   font-size: 12px;
   color: var(--lc-text-muted);
 }

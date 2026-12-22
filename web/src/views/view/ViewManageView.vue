@@ -9,6 +9,7 @@ import { usePagedList } from '@/composables/usePagedList';
 import { useAuthStore } from '@/stores/auth';
 import { useDesktopStore } from '@/stores/desktop';
 import type { MenuItem, ViewFormOption, ViewItem } from '@/types/api';
+import { estimateRowActionsWidth } from './view-format';
 
 /** 视图设计列表页：在「视图设计」内置菜单的窗口中渲染（table：搜索/数据源筛选/分页/勾选批量删除/新增/编辑/删除） */
 const props = defineProps<{
@@ -21,6 +22,12 @@ const auth = useAuthStore();
 const canAdd = computed(() => auth.hasMenuButton(props.menu.id, 'add'));
 const canEdit = computed(() => auth.hasMenuButton(props.menu.id, 'edit'));
 const canDelete = computed(() => auth.hasMenuButton(props.menu.id, 'delete'));
+const rowActionsWidth = computed(() =>
+  estimateRowActionsWidth([
+    ...(canEdit.value ? [{ label: '编辑' }] : []),
+    ...(canDelete.value ? [{ label: '删除' }] : []),
+  ]),
+);
 /** 数据源（目标表单）筛选：'' 表示全部 */
 const filterFormId = ref<number | ''>('');
 const formOptions = ref<ViewFormOption[]>([]);
@@ -250,7 +257,7 @@ function sourceLabel(view: ViewItem): string {
           <template #default="{ row }">{{ row.pageSize }}</template>
         </el-table-column>
         <el-table-column prop="updatedAt" label="更新时间" width="158" show-overflow-tooltip />
-        <el-table-column v-if="canEdit || canDelete" label="操作" width="130" align="center" fixed="right">
+        <el-table-column v-if="canEdit || canDelete" label="操作" :width="rowActionsWidth" align="center" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
               <el-button
@@ -305,5 +312,15 @@ function sourceLabel(view: ViewItem): string {
 
 .manage-filter {
   width: 170px;
+}
+
+.view-manage-page .row-actions {
+  gap: 8px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.view-manage-page .row-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 </style>

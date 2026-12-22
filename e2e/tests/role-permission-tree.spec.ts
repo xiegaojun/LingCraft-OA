@@ -77,6 +77,30 @@ test.describe('角色管理子标签与内置应用按钮显隐（Seam B 冒烟�
     await expect(roleWin.getByTestId('role-form')).toBeVisible();
     await expect(roleWin.getByTestId('role-grant-tree')).toBeVisible();
 
+    // 「菜单与按钮权限」label 单行不换行；权限区无固定 max-height 内部滚动且宽度铺满、无横向溢出
+    const grantFormItem = roleWin.locator('.el-form-item', { hasText: '菜单与按钮权限' });
+    const grantLabel = grantFormItem.locator('.el-form-item__label');
+    const labelTextHeight = await grantLabel.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getBoundingClientRect().height;
+    });
+    expect(labelTextHeight).toBeLessThan(28);
+    await expect.poll(() => grantLabel.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe('nowrap');
+    const grantSection = roleWin.getByTestId('role-grant-options');
+    await expect.poll(() => grantSection.evaluate((el) => getComputedStyle(el).maxHeight)).toBe('none');
+    const grantLayout = await grantFormItem.evaluate((item) => {
+      const content = item.querySelector('.el-form-item__content')!;
+      const section = item.querySelector('.grant-section')!;
+      return {
+        sectionWidth: section.getBoundingClientRect().width,
+        contentWidth: content.getBoundingClientRect().width,
+        overflowX: section.scrollWidth - section.clientWidth,
+      };
+    });
+    expect(grantLayout.sectionWidth).toBeGreaterThan(grantLayout.contentWidth - 2);
+    expect(grantLayout.overflowX).toBeLessThanOrEqual(2);
+
     // 权限树聚合内置应用固定按钮：应用管理 3 个按钮、角色管理 3 个按钮；设置/工作台无按钮；无按钮管理应用
     const appNode = page.getByTestId(roleGrantMenuTestId(appManage.menuId));
     await expect(appNode).toBeVisible();
