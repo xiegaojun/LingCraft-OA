@@ -29,6 +29,7 @@
     "test:settings": "pnpm --filter @lingcraft/server run test test/settings",
     "test:roles": "pnpm --filter @lingcraft/server run test test/roles",
     "test:users": "pnpm --filter @lingcraft/server run test test/users",
+    "perf:bench": "pnpm --filter @lingcraft/server run perf:bench",
     "test:views": "pnpm --filter @lingcraft/server run test test/views",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
     "reset:test-db": "pnpm --filter @lingcraft/server run db:reset:test",
