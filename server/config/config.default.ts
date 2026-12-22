@@ -65,7 +65,7 @@ export default defineConfigFactory((appInfo) => {
 
     // auth 中间件配置：无需登录即可访问的 /api 路径
     auth: {
-      publicPaths: ['/api/auth/login', '/api/auth/logout'],
+      publicPaths: ['/api/auth/login', '/api/auth/logout', '/api/health'],
     },
 
     // 文件域本地磁盘存储目录（ADR-0007）：默认 server/uploads，可用 FILE_STORAGE_DIR 覆盖

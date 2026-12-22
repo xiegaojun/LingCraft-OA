@@ -2,15 +2,25 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, test } from 'vitest';
+import { gzipSync } from 'node:zlib';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { buildRelease } from '../../scripts/release-packager.mjs';
 import { parseCertificatePem } from '../../../deploy/server/ssl-cert-meta.mjs';
+import { computeReleaseDiskStats, dedupeReleaseFiles } from '../../../deploy/server/dedupe-release.mjs';
 
 const repoRoot = path.resolve(process.cwd(), '..');
-const releaseApplyScript = path.join(repoRoot, 'deploy', 'server', 'release-apply.sh');
-const sslApplyScript = path.join(repoRoot, 'deploy', 'server', 'ssl-apply.sh');
-const certMetaScript = path.join(repoRoot, 'deploy', 'server', 'ssl-cert-meta.mjs');
-const dbRestoreScript = path.join(repoRoot, 'deploy', 'server', 'db-restore.sh');
+const serverDir = path.join(repoRoot, 'deploy', 'server');
+const releaseApplyScript = path.join(serverDir, 'release-apply.sh');
+const sslApplyScript = path.join(serverDir, 'ssl-apply.sh');
+const certMetaScript = path.join(serverDir, 'ssl-cert-meta.mjs');
+const dbRestoreScript = path.join(serverDir, 'db-restore.sh');
+const localSwitchScript = path.join(serverDir, 'local-switch.sh');
+const versionDeleteScript = path.join(serverDir, 'version-delete.sh');
+const sslRunScript = path.join(serverDir, 'ssl-run.sh');
+const dbRestoreRunScript = path.join(serverDir, 'db-restore-run.sh');
+const dedupeScript = path.join(serverDir, 'dedupe-release.mjs');
+const startProdScript = path.join(repoRoot, 'server', 'scripts', 'start-prod.mjs');
+const packagerScript = path.join(repoRoot, 'server', 'scripts', 'release-packager.mjs');
 
 const tempDirs: string[] = [];
 
@@ -25,12 +35,17 @@ function slash(p: string): string {
   return p.replace(/\\/g, '/');
 }
 
-function runScript(scriptPath: string, args: string[], extraEnv: Record<string, string> = {}) {
+function runScript(scriptPath: string, args: string[], extraEnv: Record<string, string> = {}, input?: string) {
   return spawnSync('bash', [slash(scriptPath), ...args], {
     encoding: 'utf8',
     timeout: 60_000,
+    input: input === undefined ? undefined : input,
     env: { ...process.env, ...extraEnv },
   });
+}
+
+function sleepMs(ms: number) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 function createFakeRelease(releasesDir: string, releaseId: string, htmlTag: string, assetName: string) {
@@ -58,19 +73,70 @@ function createFakeRelease(releasesDir: string, releaseId: string, htmlTag: stri
   return dir;
 }
 
+function removeTreeSync(target: string) {
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(target);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw err;
+  }
+  if (st.isDirectory() && !st.isSymbolicLink()) {
+    for (const entry of fs.readdirSync(target)) removeTreeSync(path.join(target, entry));
+    fs.rmdirSync(target);
+  } else {
+    try {
+      fs.unlinkSync(target);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'EPERM' || code === 'EISDIR') fs.rmdirSync(target);
+      else throw err;
+    }
+  }
+}
+
 afterEach(() => {
   while (tempDirs.length) {
     const dir = tempDirs.pop()!;
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removeTreeSync(dir);
   }
 });
 
 describe('部署辅助脚本与打包模块（Seam A 轻量测试）', () => {
-  test('bash -n 语法检查与打包模块导出', () => {
-    for (const script of [releaseApplyScript, sslApplyScript, dbRestoreScript]) {
+  test('bash -n 语法检查、零通配符 sudoers 与打包模块导出', () => {
+    const scripts = [
+      releaseApplyScript,
+      sslApplyScript,
+      dbRestoreScript,
+      localSwitchScript,
+      versionDeleteScript,
+      sslRunScript,
+      dbRestoreRunScript,
+      path.join(serverDir, 'bootstrap-host.sh'),
+      path.join(serverDir, 'ensure-env-databases.sh'),
+      path.join(serverDir, 'ops-common.sh'),
+    ];
+    for (const script of scripts) {
       const res = spawnSync('bash', ['-n', slash(script)], { encoding: 'utf8' });
-      expect(res.status, res.stderr).toBe(0);
+      expect(res.status, `${path.basename(script)}: ${res.stderr}`).toBe(0);
     }
+    const sudoers = fs.readFileSync(path.join(serverDir, 'sudoers-lingcraft'), 'utf8');
+    const nonComment = sudoers
+      .split(/\r?\n/)
+      .filter((l) => !l.trim().startsWith('#'))
+      .join('\n');
+    expect(nonComment).not.toContain('*');
+    expect(nonComment).toContain('lingcraft-app ALL=(root) NOPASSWD:');
+    expect(nonComment).toContain('lingcraft-deploy ALL=(root) NOPASSWD:');
+    for (const helper of ['local-switch.sh', 'version-delete.sh', 'ssl-run.sh', 'db-restore-run.sh']) {
+      expect(nonComment).toContain(`/opt/lingcraft/ops/${helper} --env test`);
+      expect(nonComment).toContain(`/opt/lingcraft/ops/${helper} --env prod`);
+    }
+    expect(nonComment).not.toContain('systemd-run');
+    expect(nonComment).not.toContain('systemctl');
+
+    // 打包器顶层不得静态 import 根 devDependency 'tar'（惰性动态加载）
+    expect(fs.readFileSync(packagerScript, 'utf8')).not.toContain("from 'tar'");
     expect(typeof buildRelease).toBe('function');
   });
 
@@ -190,6 +256,9 @@ describe('部署辅助脚本与打包模块（Seam A 轻量测试）', () => {
     expect(allEvents).toHaveLength(4);
     expect(allEvents[3].status).toBe('failed');
     expect(allEvents[3].previousReleaseId).toBe('rel-aaaa1111');
+    // 失败事件 releaseId 记录尝试失败的目标版本，实际回退版本写 rolledBackToReleaseId
+    expect(allEvents[3].releaseId).toBe('rel-bbbb2222');
+    expect(allEvents[3].rolledBackToReleaseId).toBe('rel-aaaa1111');
 
     // 路径穿越 releaseId 直接拒绝
     const r4 = runScript(
@@ -238,6 +307,7 @@ describe('部署辅助脚本与打包模块（Seam A 轻量测试）', () => {
     const env: Record<string, string> = {
       RELEASE_TEST_MODE: 'true',
       RELEASE_BASE_DIR: slash(path.join(work, 'base')),
+      RELEASE_STATE_ROOT: slash(path.join(work, 'state-root')),
       SSL_BASE_DIR: slash(sslBase),
       NGINX_CONF_DIR: slash(nginxConfDir),
     };
@@ -347,5 +417,333 @@ describe('部署辅助脚本与打包模块（Seam A 轻量测试）', () => {
     expect(cliMeta.daysLeft).toBeGreaterThanOrEqual(28);
     const directMeta = parseCertificatePem(fs.readFileSync(certPem));
     expect(directMeta.fingerprint256).toBe(cliMeta.fingerprint256);
+
+    // ssl-apply 成功后已把非敏感事实元数据落到 <stateRoot>/<env>/ssl-meta.json
+    const prodSslMeta = JSON.parse(fs.readFileSync(path.join(work, 'state-root', 'prod', 'ssl-meta.json'), 'utf8'));
+    expect(prodSslMeta.domain).toBe(domain);
+    expect(prodSslMeta.mode).toBe('manual');
+    expect(prodSslMeta.fingerprint).toBeTruthy();
+
+    // ssl-run.sh root wrapper：stdin 直接传 PEM，不写命令行，成功返回 sslMeta 对象
+    const okWrap = runScript(
+      sslRunScript,
+      ['--env', 'prod'],
+      env,
+      JSON.stringify({
+        mode: 'manual',
+        domain,
+        certPem: fs.readFileSync(certPem, 'utf8'),
+        keyPem: fs.readFileSync(keyPem, 'utf8'),
+      }),
+    );
+    expect(okWrap.status, okWrap.stderr).toBe(0);
+    const wrapBody = JSON.parse(okWrap.stdout.trim().split('\n').pop()!);
+    expect(wrapBody.ok).toBe(true);
+    expect(wrapBody.sslMeta.domain).toBe(domain);
+    expect(okWrap.stdout).not.toContain('PRIVATE KEY');
+
+    const badWrap = runScript(
+      sslRunScript,
+      ['--env', 'prod'],
+      env,
+      JSON.stringify({
+        mode: 'manual',
+        domain: 'wrong.example.com',
+        certPem: fs.readFileSync(certPem, 'utf8'),
+        keyPem: fs.readFileSync(keyPem, 'utf8'),
+      }),
+    );
+    expect(badWrap.status).not.toBe(0);
+    expect(JSON.parse(badWrap.stdout.trim().split('\n').pop()!).ok).toBe(false);
+
+    // wrapper 额外拒绝命令行多余参数
+    const extraArg = runScript(sslRunScript, ['--env', 'prod', '--domain', domain], env, '{}');
+    expect(extraArg.status).not.toBe(0);
   }, 120_000);
+
+  test('version-delete.sh：整批原子预检、当前版本/软链/台账只读拒绝、成功写 delete 事件', () => {
+    const baseDir = makeTempDir('lc-vdel-base-');
+    const stateRoot = makeTempDir('lc-vdel-state-');
+    const releasesDir = path.join(baseDir, 'test', 'releases');
+    const curId = 'rel-cur-0001';
+    const delA = 'rel-del-0001';
+    const delB = 'rel-del-0002';
+    createFakeRelease(releasesDir, curId, 'cur', 'a.js');
+    createFakeRelease(releasesDir, delA, 'delA', 'b.js');
+    createFakeRelease(releasesDir, delB, 'delB', 'c.js');
+    fs.symlinkSync(
+      path.join(releasesDir, curId),
+      path.join(baseDir, 'test', 'current'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+
+    const sentinel = path.join(path.dirname(baseDir), `lc-sentinel-${path.basename(baseDir)}`);
+    tempDirs.push(sentinel);
+    fs.mkdirSync(sentinel, { recursive: true });
+    fs.writeFileSync(path.join(sentinel, 'keep.txt'), 'sentinel');
+    fs.symlinkSync(sentinel, path.join(releasesDir, 'rel-link-001'), process.platform === 'win32' ? 'junction' : 'dir');
+
+    const stateDir = path.join(stateRoot, 'test');
+    fs.mkdirSync(path.join(stateDir, 'tasks'), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'events.jsonl'), '');
+    const env = {
+      RELEASE_TEST_MODE: 'true',
+      RELEASE_BASE_DIR: slash(baseDir),
+      RELEASE_STATE_ROOT: slash(stateRoot),
+    };
+
+    // 软链接版本拒绝且外部哨兵目录不受影响
+    const linkRes = runScript(
+      versionDeleteScript,
+      ['--env', 'test'],
+      env,
+      JSON.stringify({ releaseIds: ['rel-link-001'] }),
+    );
+    expect(linkRes.status).not.toBe(0);
+    expect(fs.existsSync(path.join(sentinel, 'keep.txt'))).toBe(true);
+
+    // 含当前版本整批拒绝，其它待删目录也不删
+    const mixed = runScript(versionDeleteScript, ['--env', 'test'], env, JSON.stringify({ releaseIds: [delA, curId] }));
+    expect(mixed.status).not.toBe(0);
+    expect(JSON.parse(mixed.stdout.trim()).ok).toBe(false);
+    expect(fs.existsSync(path.join(releasesDir, delA))).toBe(true);
+
+    // events.jsonl 只读不可写 -> 在删任何目录前退出
+    const evFile = path.join(stateDir, 'events.jsonl');
+    fs.chmodSync(evFile, 0o444);
+    try {
+      const ro = runScript(versionDeleteScript, ['--env', 'test'], env, JSON.stringify({ releaseIds: [delA] }));
+      expect(ro.status).not.toBe(0);
+      expect(JSON.parse(ro.stdout.trim()).error).toContain('台账不可写');
+      expect(fs.existsSync(path.join(releasesDir, delA))).toBe(true);
+    } finally {
+      fs.chmodSync(evFile, 0o660);
+    }
+
+    // 进行中任务引用保护（30 分钟内 running）
+    fs.writeFileSync(
+      path.join(stateDir, 'tasks', 'task-busy-001.json'),
+      JSON.stringify({ status: 'running', targetReleaseId: delB, updatedAt: new Date().toISOString() }),
+    );
+    const busy = runScript(versionDeleteScript, ['--env', 'test'], env, JSON.stringify({ releaseIds: [delB] }));
+    expect(busy.status).not.toBe(0);
+    expect(fs.existsSync(path.join(releasesDir, delB))).toBe(true);
+    fs.writeFileSync(
+      path.join(stateDir, 'tasks', 'task-busy-001.json'),
+      JSON.stringify({ status: 'success', targetReleaseId: delB, updatedAt: new Date().toISOString() }),
+    );
+
+    // 正常删除 delA：物理目录消失并写 delete 事件
+    const ok = runScript(
+      versionDeleteScript,
+      ['--env', 'test'],
+      env,
+      JSON.stringify({ releaseIds: [delA], operator: 'tester' }),
+    );
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(JSON.parse(ok.stdout.trim()).deletedCount).toBe(1);
+    expect(fs.existsSync(path.join(releasesDir, delA))).toBe(false);
+    const events = fs
+      .readFileSync(evFile, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+    expect(events.at(-1)).toMatchObject({
+      action: 'delete',
+      status: 'success',
+      releaseIds: [delA],
+      operator: 'tester',
+    });
+  }, 60_000);
+
+  test('release-apply 失败 trap 与磁盘兜底 + local-switch.sh 测试模式真实调起子进程到终态', () => {
+    const baseDir = makeTempDir('lc-lsw-base-');
+    const stateRoot = makeTempDir('lc-lsw-state-');
+    const releasesDir = path.join(baseDir, 'test', 'releases');
+    createFakeRelease(releasesDir, 'rel-base-001', 'base-one', 'b1.js');
+    createFakeRelease(releasesDir, 'rel-next-002', 'next-two', 'n2.js');
+    const env = {
+      RELEASE_TEST_MODE: 'true',
+      RELEASE_BASE_DIR: slash(baseDir),
+      RELEASE_STATE_ROOT: slash(stateRoot),
+      RELEASE_HEALTH_TIMEOUT_SECONDS: '3',
+    };
+    const stateDir = path.join(stateRoot, 'test');
+    const tasksDir = path.join(stateDir, 'tasks');
+
+    // 不存在目标版本：非 0 退出且 task JSON 明确 failed（绝不永久 pending）
+    const miss = runScript(
+      releaseApplyScript,
+      ['--env', 'test', '--release-id', 'rel-miss-999', '--task-id', 'task-miss-0001'],
+      env,
+    );
+    expect(miss.status).not.toBe(0);
+    expect(JSON.parse(fs.readFileSync(path.join(tasksDir, 'task-miss-0001.json'), 'utf8')).status).toBe('failed');
+
+    // 磁盘阈值拦截分支：超大最小剩余字节阈值 -> failed 且不切换
+    const disk = runScript(
+      releaseApplyScript,
+      ['--env', 'test', '--release-id', 'rel-base-001', '--task-id', 'task-disk-0001'],
+      { ...env, RELEASE_MIN_FREE_BYTES: '999999999999999999' },
+    );
+    expect(disk.status).not.toBe(0);
+    const diskTask = JSON.parse(fs.readFileSync(path.join(tasksDir, 'task-disk-0001.json'), 'utf8'));
+    expect(diskTask.status).toBe('failed');
+    expect(diskTask.error).toContain('磁盘剩余空间不足');
+
+    // local-switch.sh wrapper：命令行仅 --env test，业务参数走 stdin JSON，后台子进程切到终态
+    const wrap = runScript(
+      localSwitchScript,
+      ['--env', 'test'],
+      env,
+      JSON.stringify({ action: 'switch', releaseId: 'rel-next-002', taskId: 'task-wrap-0001', operator: 'wrap-admin' }),
+    );
+    expect(wrap.status, wrap.stderr).toBe(0);
+    expect(JSON.parse(wrap.stdout.trim()).ok).toBe(true);
+
+    const taskFile = path.join(tasksDir, 'task-wrap-0001.json');
+    const deadline = Date.now() + 20_000;
+    let task: { status?: string } = {};
+    while (Date.now() < deadline) {
+      if (fs.existsSync(taskFile)) {
+        try {
+          task = JSON.parse(fs.readFileSync(taskFile, 'utf8'));
+        } catch {
+          task = {};
+        }
+        if (task.status === 'success' || task.status === 'failed') break;
+      }
+      sleepMs(200);
+    }
+    expect(task.status).toBe('success');
+    expect(fs.realpathSync(path.join(baseDir, 'test', 'current'))).toBe(
+      fs.realpathSync(path.join(releasesDir, 'rel-next-002')),
+    );
+  }, 90_000);
+
+  test('db-restore-run.sh 测试模式：stdin JSON 异步执行到 success 且生成模拟安全快照', async () => {
+    const baseDir = makeTempDir('lc-dbrest-base-');
+    const stateRoot = makeTempDir('lc-dbrest-state-');
+    const backupsDir = path.join(baseDir, 'test', 'backups');
+    fs.mkdirSync(backupsDir, { recursive: true });
+    fs.writeFileSync(path.join(backupsDir, 'manual-backup.sql.gz'), gzipSync(Buffer.from('SELECT 1;\n')));
+    const env = {
+      RELEASE_TEST_MODE: 'true',
+      RELEASE_BASE_DIR: slash(baseDir),
+      RELEASE_STATE_ROOT: slash(stateRoot),
+    };
+    const taskId = 'task-dbrest-0001';
+    const res = runScript(
+      dbRestoreRunScript,
+      ['--env', 'test'],
+      env,
+      JSON.stringify({ backupFile: 'manual-backup.sql.gz', taskId, operator: 'restore-op' }),
+    );
+    expect(res.status, res.stderr).toBe(0);
+    expect(JSON.parse(res.stdout.trim())).toMatchObject({ ok: true, taskId, mode: 'detached-spawn' });
+
+    const stateDir = path.join(stateRoot, 'test');
+    const taskFile = path.join(stateDir, 'tasks', `${taskId}.json`);
+    let task: { status?: string } = {};
+    await vi.waitFor(
+      () => {
+        task = JSON.parse(fs.readFileSync(taskFile, 'utf8'));
+        expect(task.status === 'success' || task.status === 'failed').toBe(true);
+      },
+      { timeout: 20_000, interval: 200 },
+    );
+    expect(task.status).toBe('success');
+    const events = fs
+      .readFileSync(path.join(stateDir, 'events.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+    expect(events.at(-1)).toMatchObject({ action: 'db-restore', status: 'success', operator: 'restore-op' });
+    expect(fs.existsSync(events.at(-1).backupFile)).toBe(true);
+
+    // 路径穿越与非法库文件名拒绝且不启动子进程
+    const bad = runScript(
+      dbRestoreRunScript,
+      ['--env', 'test'],
+      env,
+      JSON.stringify({ backupFile: '../escape.sql.gz', taskId: 'task-dbrest-bad1' }),
+    );
+    expect(bad.status).not.toBe(0);
+    expect(JSON.parse(bad.stdout.trim()).status).toBe(400);
+  }, 60_000);
+
+  test('dedupe-release.mjs：跨版本同内容硬链接、独占字节统计与删除一侧后另一侧完好', () => {
+    const root = makeTempDir('lc-dedupe-');
+    const releasesDir = path.join(root, 'releases');
+    const v1 = 'rel-dedup-001';
+    const v2 = 'rel-dedup-002';
+    const shared = Buffer.alloc(64 * 1024, 7);
+    for (const [id, uniqueSize] of [
+      [v1, 111],
+      [v2, 222],
+    ] as const) {
+      const dir = path.join(releasesDir, id);
+      fs.mkdirSync(path.join(dir, '.egg'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'shared.bin'), shared);
+      fs.writeFileSync(path.join(dir, 'unique.bin'), Buffer.alloc(uniqueSize, 3));
+      fs.writeFileSync(path.join(dir, '.egg', 'manifest.json'), 'ignored-egg-file');
+    }
+
+    const cliOut = execFileSync(
+      process.execPath,
+      [slash(dedupeScript), '--env', 'test', '--release-id', v2, '--releases-dir', slash(releasesDir)],
+      { encoding: 'utf8' },
+    );
+    expect(JSON.parse(cliOut).ok).toBe(true);
+
+    const f1 = path.join(releasesDir, v1, 'shared.bin');
+    const f2 = path.join(releasesDir, v2, 'shared.bin');
+    expect(fs.statSync(f1).ino).toBe(fs.statSync(f2).ino);
+    expect(fs.statSync(f1).nlink).toBe(2);
+    expect(fs.statSync(path.join(releasesDir, v1, 'unique.bin')).ino).not.toBe(
+      fs.statSync(path.join(releasesDir, v2, 'unique.bin')).ino,
+    );
+    // .egg 跳过不参与硬链接去重
+    expect(fs.statSync(path.join(releasesDir, v1, '.egg', 'manifest.json')).nlink).toBe(1);
+
+    const stats = computeReleaseDiskStats(releasesDir);
+    const item1 = stats.byRelease.find((r) => r.releaseId === v1)!;
+    const item2 = stats.byRelease.find((r) => r.releaseId === v2)!;
+    expect(item1.exclusiveBytes).toBe(111);
+    expect(item2.exclusiveBytes).toBe(222);
+    expect(item1.sharedBytes).toBe(64 * 1024);
+    expect(item2.sharedBytes).toBe(64 * 1024);
+    expect(stats.totals.physicalUniqueBytes).toBe(111 + 222 + 64 * 1024);
+
+    removeTreeSync(path.join(releasesDir, v1));
+    expect(fs.readFileSync(f2).equals(shared)).toBe(true);
+
+    // 直接函数接口同样可用
+    const again = dedupeReleaseFiles(releasesDir, v2);
+    expect(again.linkedFiles).toBe(0);
+  }, 60_000);
+
+  test('start-prod.mjs --gen-manifest-only 只生成 manifest 后退出不监听端口', async () => {
+    const dir = makeTempDir('lc-manifest-');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'lc-mini-manifest', type: 'module' }));
+    fs.writeFileSync(path.join(dir, 'app.js'), 'export default class AppBootHook {}\n');
+    const res = spawnSync(process.execPath, [startProdScript, '--base-dir', dir, '--gen-manifest-only'], {
+      encoding: 'utf8',
+      timeout: 60_000,
+      env: { ...process.env, HOME: dir, USERPROFILE: dir },
+    });
+    expect(res.status, `${res.stderr}\n${res.stdout}`).toBe(0);
+    expect(res.stdout).not.toContain('[start-prod] listening on');
+    expect(fs.existsSync(path.join(dir, '.egg', 'manifest.json'))).toBe(true);
+
+    // --skip-build 复用产物时 releaseId 不一致直接拒绝，绝不覆写制造错配（C17）
+    fs.mkdirSync(path.join(dir, 'web', 'dist'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'web', 'dist', 'version.json'),
+      JSON.stringify({ releaseId: 'rel-embedded-1', buildTime: new Date().toISOString() }),
+    );
+    await expect(buildRelease({ projectRoot: dir, build: false, releaseId: 'rel-mismatch-99' })).rejects.toThrow(
+      /skip-build 产物内嵌 releaseId/,
+    );
+  }, 90_000);
 });

@@ -18,6 +18,13 @@ describe('认证：登录（Seam A）', () => {
     await deleteNonBuiltinUsers();
   });
 
+  test('GET /api/health 无需登录返回 200 且确认数据库可用', async () => {
+    const res = await app.httpRequest().get('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.body.code).toBe(0);
+    expect(res.body.data).toEqual({ status: 'ok', db: true });
+  });
+
   test('admin/123456 登录成功，签发 24h JWT 并返回当前用户（内置超管）', async () => {
     const res = await app.httpRequest().post('/api/auth/login').send({ username: 'admin', password: '123456' });
 
