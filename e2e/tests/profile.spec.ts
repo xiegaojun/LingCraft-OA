@@ -16,7 +16,7 @@ import {
 
 /**
  * 个人中心用例后清理测试数据：删除非内置用户、全部角色与测试期间创建的部门（非「总部」），
- * 清理文件域数据并恢复 admin 默认头像，保证基线（仅 admin、13 个内置菜单与「总部」）不被破坏。
+ * 清理文件域数据并恢复 admin 默认头像，保证基线（仅 admin、14 个内置菜单与「总部」）不被破坏。
  */
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { users: true, roles: true, depts: true });

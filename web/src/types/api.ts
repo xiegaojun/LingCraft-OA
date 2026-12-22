@@ -32,6 +32,8 @@ export interface UserInfo {
   menuCodes: string[];
   /** 按钮权限码集合：所有角色按钮权限的并集（admin 为全部按钮权限码） */
   buttonCodes: string[];
+  /** 平台运行环境角色（LC_RUNTIME_ENV；可选字段兼容旧 fixture） */
+  runtimeEnv?: 'development' | 'test' | 'production';
 }
 
 export interface LoginResult {

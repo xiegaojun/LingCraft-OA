@@ -371,7 +371,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     // 应用管理（app-manage）
     const listMenus = await withAuth(app.httpRequest().get('/api/menus?pageSize=100'), appAdmin.token);
     expect(listMenus.status).toBe(200);
-    expect((listMenus.body.data as { list: MenuItemBody[] }).list.length).toBe(13);
+    expect((listMenus.body.data as { list: MenuItemBody[] }).list.length).toBe(14);
     const menuRes = await withAuth(app.httpRequest().post('/api/menus'), appAdmin.token).send({
       name: '外链菜单',
       icon: '🔗',
@@ -498,7 +498,7 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     const grantOptions = await withAuth(app.httpRequest().get('/api/roles/grant-options'), roleAdmin.token);
     expect(grantOptions.status).toBe(200);
     expect(grantOptions.body.data.menus.map((menu: MenuItemBody) => menu.name)).toContain('订单管理');
-    expect(grantOptions.body.data.menus).toHaveLength(14);
+    expect(grantOptions.body.data.menus).toHaveLength(15);
     expect(grantOptions.body.data.buttons).toBeUndefined();
 
     // 用户管理候选项：部门树 + 角色列表
@@ -563,6 +563,6 @@ describe('系统管理菜单级权限校验：403 拒绝、按菜单授权放行
     }
     const me = await withAuth(app.httpRequest().get('/api/auth/me'));
     expect(me.body.data).toMatchObject({ isSuperAdmin: true });
-    expect((me.body.data.menuCodes as string[]).length).toBe(13);
+    expect((me.body.data.menuCodes as string[]).length).toBe(14);
   });
 });

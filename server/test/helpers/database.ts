@@ -157,7 +157,7 @@ export async function deleteNonBuiltinUsers(): Promise<void> {
 
 /**
  * 清理 RBAC 夹具：清空角色、角色-菜单/按钮授权、用户-角色关联，并删除非内置用户、非内置按钮与非内置菜单；
- * 保留 13 个内置菜单、admin、内置按钮定义（标准按钮 + 内置应用固定按钮定义）及其内置菜单固定按钮配置。
+ * 保留 14 个内置菜单、admin、内置按钮定义（标准按钮 + 内置应用固定按钮定义）及其内置菜单固定按钮配置。
  */
 export async function resetRbacFixtures(): Promise<void> {
   await executeSql('DELETE FROM sys_user_role');

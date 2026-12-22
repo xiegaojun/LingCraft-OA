@@ -103,6 +103,13 @@ const EXPECTED_FIXED_BUTTONS: Record<string, Array<{ action: string; name: strin
     { action: 'restore', name: '恢复' },
     { action: 'purge', name: '彻底删除' },
   ],
+  'release-manage': [
+    { action: 'publish', name: '发布' },
+    { action: 'switchVersion', name: '版本切换' },
+    { action: 'deleteVersion', name: '物理删除' },
+    { action: 'manageSsl', name: 'SSL 配置' },
+    { action: 'configServer', name: '服务器配置' },
+  ],
   profile: [
     { action: 'saveProfile', name: '保存资料' },
     { action: 'changePassword', name: '修改密码' },
