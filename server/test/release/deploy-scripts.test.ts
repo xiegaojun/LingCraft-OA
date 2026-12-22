@@ -10,6 +10,7 @@ const repoRoot = path.resolve(process.cwd(), '..');
 const releaseApplyScript = path.join(repoRoot, 'deploy', 'server', 'release-apply.sh');
 const sslApplyScript = path.join(repoRoot, 'deploy', 'server', 'ssl-apply.sh');
 const certMetaScript = path.join(repoRoot, 'deploy', 'server', 'ssl-cert-meta.mjs');
+const dbRestoreScript = path.join(repoRoot, 'deploy', 'server', 'db-restore.sh');
 
 const tempDirs: string[] = [];
 
@@ -66,7 +67,7 @@ afterEach(() => {
 
 describe('部署辅助脚本与打包模块（Seam A 轻量测试）', () => {
   test('bash -n 语法检查与打包模块导出', () => {
-    for (const script of [releaseApplyScript, sslApplyScript]) {
+    for (const script of [releaseApplyScript, sslApplyScript, dbRestoreScript]) {
       const res = spawnSync('bash', ['-n', slash(script)], { encoding: 'utf8' });
       expect(res.status, res.stderr).toBe(0);
     }
