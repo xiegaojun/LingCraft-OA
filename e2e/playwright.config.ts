@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
+import { RELEASE_BASE_DIR, RELEASE_DEPLOY_SECRET_KEY, RELEASE_STATE_ROOT } from './release-fixtures';
 
 const e2eDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(e2eDir, '..');
@@ -54,6 +55,12 @@ export default defineConfig({
         LINGCRAFT_E2E: '1',
         // E2E 上传文件隔离到临时目录，不污染仓库工作区
         FILE_STORAGE_DIR: process.env.FILE_STORAGE_DIR || path.join(os.tmpdir(), 'lingcraft-oa-e2e-uploads'),
+        // 发布管理 E2E：测试模式 + development 角色，发布/状态目录指向 node_modules/.cache 下纯 ASCII 临时目录
+        LC_RUNTIME_ENV: 'development',
+        RELEASE_TEST_MODE: 'true',
+        RELEASE_BASE_DIR,
+        RELEASE_STATE_ROOT,
+        DEPLOY_SECRET_KEY: process.env.DEPLOY_SECRET_KEY || RELEASE_DEPLOY_SECRET_KEY,
       },
     },
     {
