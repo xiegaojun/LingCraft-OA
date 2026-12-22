@@ -149,13 +149,13 @@ test.describe('主题状态对比度契约与 FormCreate 视觉收口（Seam B�
       await expect
         .poll(() =>
           currentNode.evaluate((el) => {
-            const content = el.querySelector('.el-tree-node__content');
+            const content = el.querySelector(':scope > .el-tree-node__content');
             return content ? content.contains(document.activeElement) : false;
           }),
         )
         .toBe(false);
 
-      const currentContent = currentNode.locator('.el-tree-node__content');
+      const currentContent = currentNode.locator(':scope > .el-tree-node__content');
       await settleTransitions(currentContent);
       await expect
         .poll(() => currentContent.evaluate((el) => getComputedStyle(el).backgroundColor), {
