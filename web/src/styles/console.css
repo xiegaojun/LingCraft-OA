@@ -1271,6 +1271,12 @@ html:not(.dark) ._fd-preview-code {
   color: var(--lc-text);
 }
 
+/* 回收上游为 powered-by 预留的 36px 底部 padding（高于库内 ._fc-m-con 及后加载同优先级规则的特异度） */
+html.dark body ._fc-m-con,
+html:not(.dark) body ._fc-m-con {
+  padding-bottom: 20px;
+}
+
 /* 隐藏画布容器内上游 powered-by 品牌链接：内联 style 含 display/width/height/visibility/opacity !important，
  * 除 display:none !important 外叠加 max-width/max-height 归零使其真实渲染盒为 0（Playwright 判定不可见） */
 html.dark body ._fc-m-con a[href='https://form-create.com/'],

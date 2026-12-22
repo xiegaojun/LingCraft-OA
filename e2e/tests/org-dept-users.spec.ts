@@ -5,6 +5,7 @@ import {
   apiGet,
   apiGetAllPages,
   apiPost,
+  apiPut,
   cleanupTestData,
   createUserWithPermissions,
   fixedButtonConfigId,
@@ -363,7 +364,7 @@ test.describe('组织架构部门成员与远程负责人选择（票 #69，Seam
     await deptNode.getByTestId('org-node-edit').click();
     await expect(page.getByTestId('org-form')).toBeVisible();
     await expect(page.getByTestId(`org-form-leader-tag-${initLeader.id}`)).toHaveText('初始负责人');
-    await expect(page.getByTestId(`org-form-leader-tag-${offLeader.id}`)).toHaveText('停用负责人');
+    await expect(page.getByTestId(`org-form-leader-tag-${offLeader.id}`)).toHaveText('停用负责人（已停用）');
 
     await page.getByTestId('org-form-leader').click();
     const picker = page.getByTestId('org-leader-picker-dialog');
@@ -387,8 +388,16 @@ test.describe('组织架构部门成员与远程负责人选择（票 #69，Seam
     const cand1Id = Number((await cand1Row.getAttribute('data-testid'))?.split('-').pop());
     await cand1Row.click();
     await expect(picker.getByTestId('org-leader-picker-selected-count')).toHaveText('3');
+    const page2Resp = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/users/search') &&
+        new URL(res.url()).searchParams.get('page') === '2' &&
+        res.status() === 200,
+    );
     await gotoPickerPage(page, 'org-leader-picker', 2);
+    await page2Resp;
     const cand2Row = picker.locator('.picker-option').first();
+    await expect(cand2Row).not.toHaveAttribute('data-testid', `org-leader-picker-option-${cand1Id}`);
     const cand2Id = Number((await cand2Row.getAttribute('data-testid'))?.split('-').pop());
     await cand2Row.click();
     await expect(picker.getByTestId('org-leader-picker-selected-count')).toHaveText('4');
@@ -437,5 +446,46 @@ test.describe('组织架构部门成员与远程负责人选择（票 #69，Seam
 
     // 组织架构首屏、负责人选择与保存均未请求全量 /api/depts/options
     expect(heavyDeptOptionUrls).toEqual([]);
+  });
+
+  test('启用用户设为负责人后停用：编辑部门弹窗负责人标签显示「已停用」，启用用户标签不标注', async ({
+    page,
+    request,
+  }) => {
+    const { token } = await adminSession(request);
+    const tree = (await apiGet(request, token, '/api/depts/tree')) as Array<{ id: number; name: string }>;
+    const rootId = tree.find((node) => node.name === '总部')!.id;
+    const laterDisabled = (await apiPost(request, token, '/api/users', {
+      username: 'leader_disable_later',
+      name: '后停用负责人',
+      password: 'leader-pass-3',
+    })) as { id: number };
+    const activeLeader = (await apiPost(request, token, '/api/users', {
+      username: 'leader_keep_active',
+      name: '在岗负责人',
+      password: 'leader-pass-4',
+    })) as { id: number };
+    const dept = (await apiPost(request, token, '/api/depts', {
+      name: '负责人状态联动部',
+      parentId: rootId,
+      leaderIds: [laterDisabled.id, activeLeader.id],
+    })) as { id: number };
+
+    await apiPut(request, token, `/api/users/${laterDisabled.id}`, { status: 'disabled' });
+
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'org-manage');
+    const deptNode = deptNodes(win).filter({ hasText: dept.name });
+    await expect(deptNode).toBeVisible();
+    await deptNode.getByTestId('org-node-edit').click();
+    await expect(page.getByTestId('org-form')).toBeVisible();
+    await expect(page.getByTestId(`org-form-leader-tag-${laterDisabled.id}`)).toHaveText('后停用负责人（已停用）');
+    await expect(page.getByTestId(`org-form-leader-tag-${activeLeader.id}`)).toHaveText('在岗负责人');
+
+    // 移除停用标签逻辑不变
+    await page.getByTestId(`org-form-leader-tag-${laterDisabled.id}`).locator('.el-tag__close').click();
+    await expect(page.getByTestId(`org-form-leader-tag-${laterDisabled.id}`)).toHaveCount(0);
+    await page.getByTestId('org-form-cancel').click();
+    await expect(page.getByTestId('org-form')).toBeHidden();
   });
 });

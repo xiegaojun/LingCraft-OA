@@ -64,6 +64,8 @@ export default class AppBootHook implements ILifecycleBoot {
   }
 
   async willReady(): Promise<void> {
+    // metadataOnly 仅用于离线生成 manifest：跳过 DB 连接/建表/种子迁移等运行期钩子（此时 ORM configDidLoad 不执行）
+    if ((this.app.options as { metadataOnly?: boolean } | undefined)?.metadataOnly) return;
     // 票 #69：已存在的导入旧表若缺 PK/自增或时间列仍是 varchar，必须在 ensureLegacy*Columns、realm.sync
     // 与写入型迁移（migrateLegacyUserDepts 等）之前完成安全治理；健康库/空库仅 1 次 information_schema 快查即跳过。
     await this.ensureCoreSchemaHardened();
