@@ -17,6 +17,7 @@ export type BuiltinAppMenuCode =
   | 'dashboard-design'
   | 'file-manage'
   | 'recycle-bin'
+  | 'release-manage'
   | 'profile';
 
 /** 内置应用固定按钮动作键（有效权限码 `menu:<menuId>:<动作键>`） */
@@ -34,7 +35,12 @@ export type BuiltinAppButtonAction =
   | 'restore'
   | 'purge'
   | 'saveProfile'
-  | 'changePassword';
+  | 'changePassword'
+  | 'publish'
+  | 'switchVersion'
+  | 'deleteVersion'
+  | 'manageSsl'
+  | 'configServer';
 
 /** 内置应用固定按钮（代码定义，启动时幂等同步为菜单按钮配置，不可增删改） */
 export interface BuiltinAppFixedButton {
@@ -148,6 +154,17 @@ export const BUILTIN_APP_BUTTONS: readonly BuiltinAppFixedButtonCatalog[] = [
     buttons: [
       { action: 'restore', name: '恢复', icon: 'RefreshLeft' },
       { action: 'purge', name: '彻底删除', icon: 'DeleteFilled' },
+    ],
+  },
+  {
+    menuCode: 'release-manage',
+    name: '发布管理',
+    buttons: [
+      { action: 'publish', name: '发布', icon: 'Promotion' },
+      { action: 'switchVersion', name: '版本切换', icon: 'RefreshLeft' },
+      { action: 'deleteVersion', name: '物理删除', icon: 'DeleteFilled' },
+      { action: 'manageSsl', name: 'SSL 配置', icon: 'Lock' },
+      { action: 'configServer', name: '服务器配置', icon: 'Setting' },
     ],
   },
   {

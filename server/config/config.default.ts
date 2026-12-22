@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { defineConfigFactory, type Context, type PartialEggConfig } from 'egg';
+import { parseRuntimeEnv } from '../app/lib/runtime_env.ts';
 
 /** 默认配置：所有可变的连接信息都可以通过环境变量覆盖 */
 export default defineConfigFactory((appInfo) => {
@@ -70,6 +71,16 @@ export default defineConfigFactory((appInfo) => {
     // 文件域本地磁盘存储目录（ADR-0007）：默认 server/uploads，可用 FILE_STORAGE_DIR 覆盖
     fileStorage: {
       dir: process.env.FILE_STORAGE_DIR || path.join(appInfo.baseDir, 'uploads'),
+    },
+
+    // 发布管理与平台运行环境角色（LC_RUNTIME_ENV 非法值在 config 阶段直接抛错，防止角色配错误发布）
+    release: {
+      runtimeEnv: parseRuntimeEnv(process.env.LC_RUNTIME_ENV),
+      releaseBaseDir: process.env.RELEASE_BASE_DIR || '/opt/lingcraft',
+      releaseStateRoot: process.env.RELEASE_STATE_ROOT || '/var/lib/lingcraft',
+      releaseTestMode: process.env.RELEASE_TEST_MODE === 'true',
+      deployOpsDir: process.env.DEPLOY_OPS_DIR || '/opt/lingcraft/ops',
+      deploySecretKey: process.env.DEPLOY_SECRET_KEY || '',
     },
   } as PartialEggConfig;
 

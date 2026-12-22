@@ -21,18 +21,22 @@ export interface BuiltinMenuSeed {
   name: string;
   icon: string;
   sort: number;
+  /** 图标来源类型，缺省 text */
+  iconType?: MenuIconType;
 }
 
 /**
- * 13 个内置菜单（GLOSSARY: 菜单是桌面上的一个应用图标；内置菜单不可删除）。
+ * 14 个内置菜单（GLOSSARY: 菜单是桌面上的一个应用图标；内置菜单不可删除）。
  * sort 按 10 递增，方便后续在任意两个内置菜单之间插入自定义菜单。
- * v3 起移除「按钮管理」（button-manage）内置应用，新增「回收站」（recycle-bin，票 #55）。
+ * v3 起移除「按钮管理」（button-manage）内置应用，新增「回收站」（recycle-bin，票 #55）；
+ * v4 新增「发布管理」（release-manage，票 #71，sort=50）。
  */
 export const BUILTIN_MENUS: readonly BuiltinMenuSeed[] = [
   { code: 'app-manage', name: '应用管理', icon: '🧩', sort: 10 },
   { code: 'user-manage', name: '用户管理', icon: '👤', sort: 20 },
   { code: 'org-manage', name: '组织架构', icon: '🏢', sort: 30 },
   { code: 'role-manage', name: '角色管理', icon: '🛡️', sort: 40 },
+  { code: 'release-manage', name: '发布管理', icon: 'Promotion', sort: 50, iconType: 'element' },
   { code: 'profile', name: '个人中心', icon: '😊', sort: 60 },
   { code: 'form-design', name: '表单设计', icon: '📝', sort: 70 },
   { code: 'view-design', name: '视图设计', icon: '📋', sort: 80 },

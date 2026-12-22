@@ -1,5 +1,6 @@
 import { AccessLevel, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { getRuntimeEnv, type RuntimeEnv } from '../../../lib/runtime_env.ts';
 import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { isSuperAdmin, type SysUser } from '../../auth/model/SysUser.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
@@ -171,6 +172,41 @@ export class PermissionService {
     }
     const accessible = await this.getAccessibleMenuIds(user);
     return accessible !== null && accessible.has(Number(menu.id));
+  }
+
+  /** 「发布管理」菜单权限（内置 code release-manage；admin 按菜单权限模型绕过） */
+  async assertReleaseMenuPermission(user: SysUser): Promise<void> {
+    await this.assertMenuCode(user, 'release-manage');
+  }
+
+  /** 「发布管理」固定按钮权限（共享内置应用按钮断言入口，非 admin 同时校验菜单权限与按钮权限码） */
+  async assertReleaseButtonPermission(
+    user: SysUser,
+    action: 'publish' | 'switchVersion' | 'deleteVersion' | 'manageSsl' | 'configServer',
+  ): Promise<void> {
+    await this.assertBuiltinAppButtonPermission(user, 'release-manage', action);
+  }
+
+  /**
+   * 「发布管理」环境角色硬校验（LC_RUNTIME_ENV 必须在 allowedRoles 内）：
+   * admin 不豁免，不满足抛 ApiError(403, ...)。
+   */
+  async assertReleaseRuntimeRole(user: SysUser, allowedRoles: RuntimeEnv[], message?: string): Promise<void> {
+    void user;
+    const runtimeEnv = getRuntimeEnv();
+    if (allowedRoles.includes(runtimeEnv)) {
+      return;
+    }
+    const defaultMessages: Record<RuntimeEnv, string> = {
+      development: '仅开发环境实例可执行该操作',
+      test: '仅测试环境实例可执行该操作',
+      production: '仅生产环境实例可执行该操作',
+    };
+    const fallback =
+      allowedRoles.length === 1
+        ? defaultMessages[allowedRoles[0]]
+        : `仅${allowedRoles.join(' / ')}环境实例可执行该操作`;
+    throw new ApiError(403, message ?? fallback);
   }
 
   /** 校验用户拥有指定系统菜单的菜单权限；缺失时抛出 403 */

@@ -16,6 +16,15 @@ declare module 'egg' {
     fileStorage: {
       dir: string;
     };
+    /** 发布管理配置（票 #71，LC_RUNTIME_ENV 与 RELEASE_* 环境变量） */
+    release: {
+      runtimeEnv: 'development' | 'test' | 'production';
+      releaseBaseDir: string;
+      releaseStateRoot: string;
+      releaseTestMode: boolean;
+      deployOpsDir: string;
+      deploySecretKey: string;
+    };
   }
 
   interface Context {
