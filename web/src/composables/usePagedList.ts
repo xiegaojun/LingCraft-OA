@@ -23,11 +23,15 @@ interface SelectionTableHandle {
 export function usePagedList<T extends { id: number }>(
   fetchPage: (query: PagedListQuery) => Promise<ListPage<T>>,
   errorMessage: string,
+  options?: { initialPageSize?: number },
 ) {
   const items = ref([]) as Ref<T[]>;
   const total = ref(0);
   const page = ref(1);
-  const pageSize = ref<number>(DEFAULT_LIST_PAGE_SIZE);
+  const initialPageSize = options?.initialPageSize ?? DEFAULT_LIST_PAGE_SIZE;
+  const pageSize = ref<number>(
+    (LIST_PAGE_SIZES as readonly number[]).includes(initialPageSize) ? initialPageSize : DEFAULT_LIST_PAGE_SIZE,
+  );
   /** 输入框绑定的关键字（点击搜索/回车后才生效） */
   const keywordInput = ref('');
   /** 已生效的关键字 */
