@@ -6,6 +6,7 @@ import {
   cleanupFileData,
   loginAsAdmin,
   openWindowByIcon,
+  pickPageSize,
   pickSelectOption,
   toastOf,
 } from '../helpers';
@@ -70,14 +71,14 @@ async function uploadFileApi(
   folderId: number,
   name: string,
   mimeType: string,
-  content: string,
+  content: string | Buffer,
 ): Promise<FileFixture> {
   const res = await request.post('/api/files/upload', {
     headers: { Authorization: `Bearer ${token}` },
     multipart: {
       source: 'file',
       folderId: String(folderId),
-      files: { name, mimeType, buffer: Buffer.from(content) },
+      files: { name, mimeType, buffer: Buffer.isBuffer(content) ? content : Buffer.from(content) },
     },
   });
   expect(res.ok(), `upload ${name}`).toBeTruthy();
@@ -457,12 +458,14 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(panel2.getByTestId('explorer-file-path')).toContainText('项目夹 / 子夹');
     await panel2.getByTestId('explorer-search-exit-btn').click();
     await expect(panel2.getByTestId('explorer-search-banner')).toHaveCount(0);
-    // 资源管理器全局搜索同样分页（默认 10/页），切页后仍展示所在文件夹路径
+    // 资源管理器全局搜索默认 50/页（11 个文件同页展示），切换为 10 条/页后切页仍展示所在文件夹路径
     await panel2.getByTestId('explorer-search-input').fill('批量');
     await panel2.getByTestId('explorer-search-btn').click();
     await expect(panel2.getByTestId('explorer-search-banner')).toContainText('批量');
-    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(10);
+    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(11);
     await expect(panel2.getByTestId('explorer-total')).toContainText('共 11 个文件');
+    await pickPageSize(page, panel2.getByTestId('explorer-pagination'), 10);
+    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(10);
     await panel2.getByTestId('explorer-pagination').locator('.el-pager li').filter({ hasText: /^2$/ }).click();
     await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(1);
     await expect(panel2.getByTestId('explorer-file-path')).toContainText('报销夹');
@@ -522,6 +525,8 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     expect(names[0]).toBe('子夹');
     expect(names.slice(1).sort()).toEqual(['照片.png', '笔记.txt'].sort());
     await expect(explorerFile(panel2, '照片.png')).toHaveAttribute('data-file-icon', 'image');
+    // 非真实图片字节加载失败后回退为原类型图标（保留 data-file-icon="image"）
+    await expect.poll(() => explorerFile(panel2, '照片.png').getByTestId('explorer-image-thumb').count()).toBe(0);
     await expect(explorerFile(panel2, '笔记.txt')).toHaveAttribute('data-file-icon', 'text');
 
     // 双击子文件夹进入：面包屑逐级累加，空目录显示空态
@@ -780,5 +785,105 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(page.getByTestId('explorer-ctx-upload')).toHaveClass(/is-disabled/);
     await page.getByTestId('explorer-ctx-upload').click();
     await expect(toastOf(page, '归档文件夹只读，请选择或新建用户文件夹后上传')).toBeVisible();
+  });
+
+  test('资源管理器默认分页 50（文件管理仍 10）、图片缩略图加载与双击/右键大图预览', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const token = await adminToken(request);
+    const folder = await createFolderApi(request, token, '图库夹');
+    // 1x1 真实有效 PNG（红色像素）
+    const pngBuffer = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    await uploadFileApi(request, token, folder.id, '预览甲.png', 'image/png', pngBuffer);
+    await uploadFileApi(request, token, folder.id, '预览乙.png', 'image/png', pngBuffer);
+    await uploadFileApi(request, token, folder.id, '说明.txt', 'text/plain', 'not an image');
+
+    const explorerInitialRequest = page.waitForRequest((req) => {
+      const url = new URL(req.url());
+      return url.pathname === '/api/files' && url.searchParams.get('folderId') === 'root';
+    });
+    const manageInitialRequest = page.waitForRequest((req) => {
+      const url = new URL(req.url());
+      return (
+        url.pathname === '/api/files' &&
+        url.searchParams.get('folderId') !== null &&
+        url.searchParams.get('folderId') !== 'root'
+      );
+    });
+
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'file-manage');
+    const [explorerReq, manageReq] = await Promise.all([explorerInitialRequest, manageInitialRequest]);
+    expect(new URL(explorerReq.url()).searchParams.get('pageSize')).toBe('50');
+    expect(new URL(manageReq.url()).searchParams.get('pageSize')).toBe('10');
+
+    const panel1 = tabPanel(win, 'manage');
+    const panel2 = tabPanel(win, 'explorer');
+    await expect(panel1.getByTestId('file-pagination').locator('.el-pagination__sizes')).toContainText('10');
+    await win.getByTestId('file-page-tab-explorer').click();
+    await expect(panel2.getByTestId('explorer-pagination').locator('.el-pagination__sizes')).toContainText('50');
+
+    await folderNode(panel2, '图库夹').click();
+    const itemA = explorerFile(panel2, '预览甲.png');
+    const itemB = explorerFile(panel2, '预览乙.png');
+    const thumbA = itemA.getByTestId('explorer-image-thumb');
+    await expect(thumbA).toBeVisible();
+    await expect.poll(() => thumbA.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    await expect(itemB.getByTestId('explorer-image-thumb')).toBeVisible();
+    // 非图片文件不渲染缩略图 img，仍显示类型图标
+    await expect(explorerFile(panel2, '说明.txt').getByTestId('explorer-image-thumb')).toHaveCount(0);
+    await expect(explorerFile(panel2, '说明.txt').locator('.el-icon')).toBeVisible();
+
+    const previewDialog = page.getByTestId('file-image-preview-dialog');
+    // 单击图片只选中，不弹预览
+    await itemA.click();
+    await expect(itemA).toHaveAttribute('data-selected', 'true');
+    await expect(previewDialog).toBeHidden();
+
+    // 双击打开大图预览：放大后按当前页顺序切换相邻图片重置缩放，首/末边界按钮禁用；Esc 关闭
+    const imageNames = await panel2
+      .locator('[data-testid="explorer-file-item"][data-file-icon="image"]')
+      .evaluateAll((els) => els.map((el) => el.getAttribute('data-file-name')));
+    await itemA.dblclick();
+    await expect(previewDialog).toBeVisible();
+    await expect(previewDialog).toContainText('预览甲.png');
+    await expect(previewDialog.getByTestId('file-image-preview-zoom')).toHaveText('100%');
+    await previewDialog.getByTestId('file-image-preview-zoom-in').click();
+    await expect(previewDialog.getByTestId('file-image-preview-zoom')).toHaveText('125%');
+    const indexA = imageNames.indexOf('预览甲.png');
+    if (indexA < imageNames.length - 1) {
+      await previewDialog.getByTestId('file-image-preview-next').click();
+      await expect(previewDialog).toContainText(String(imageNames[indexA + 1]));
+      await expect(previewDialog.getByTestId('file-image-preview-next')).toBeDisabled();
+      await expect(previewDialog.getByTestId('file-image-preview-prev')).toBeEnabled();
+    } else {
+      await previewDialog.getByTestId('file-image-preview-prev').click();
+      await expect(previewDialog).toContainText(String(imageNames[indexA - 1]));
+      await expect(previewDialog.getByTestId('file-image-preview-prev')).toBeDisabled();
+      await expect(previewDialog.getByTestId('file-image-preview-next')).toBeEnabled();
+    }
+    await expect(previewDialog.getByTestId('file-image-preview-zoom')).toHaveText('100%');
+    await page.keyboard.press('Escape');
+    await expect(previewDialog).toBeHidden();
+
+    // 右键菜单「预览」打开，弹层内下载与关闭按钮可用；非图片右键菜单无「预览」
+    await itemB.click({ button: 'right' });
+    await expect(page.getByTestId('explorer-context-menu')).toBeVisible();
+    await page.getByTestId('explorer-ctx-preview').click();
+    await expect(previewDialog).toBeVisible();
+    await expect(previewDialog).toContainText('预览乙.png');
+    const downloadPromise = page.waitForEvent('download');
+    await previewDialog.getByTestId('file-image-preview-download').click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe('预览乙.png');
+    await previewDialog.locator('.el-dialog__close').click();
+    await expect(previewDialog).toBeHidden();
+
+    await explorerFile(panel2, '说明.txt').click({ button: 'right' });
+    await expect(page.getByTestId('explorer-context-menu')).toBeVisible();
+    await expect(page.getByTestId('explorer-ctx-download')).toBeVisible();
+    await expect(page.getByTestId('explorer-ctx-preview')).toHaveCount(0);
   });
 });

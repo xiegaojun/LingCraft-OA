@@ -288,9 +288,12 @@ export default class AppBootHook implements ILifecycleBoot {
       return;
     }
     const existing = new Set(rows.map((row) => String(Object.values(row)[0]).toLowerCase()));
-    if (!existing.has('desktop_groups')) {
-      await realm.query('ALTER TABLE `sys_user_setting` ADD COLUMN `desktop_groups` JSON NULL');
-      this.app.logger.info('[bootstrap] added missing sys_user_setting column: desktop_groups');
+    const additions: string[] = [];
+    if (!existing.has('desktop_groups')) additions.push('ADD COLUMN `desktop_groups` JSON NULL');
+    if (!existing.has('desktop_custom_order')) additions.push('ADD COLUMN `desktop_custom_order` JSON NULL');
+    if (additions.length > 0) {
+      await realm.query(`ALTER TABLE \`sys_user_setting\` ${additions.join(', ')}`);
+      this.app.logger.info('[bootstrap] added missing sys_user_setting columns: %s', additions.join(', '));
     }
   }
 

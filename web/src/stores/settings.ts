@@ -17,13 +17,14 @@ export const SETTINGS_STORAGE_KEY = 'lingcraft_oa_settings';
 
 export const DEFAULT_SETTINGS: Readonly<UserSettings> = {
   theme: 'dark',
-  desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [] },
+  desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [], customOrder: [] },
   todoWidgetEnabled: true,
 };
 
 const THEMES: readonly ThemeMode[] = ['dark', 'light'];
-const SORT_MODES: readonly DesktopSortBy[] = ['default', 'name', 'type'];
+const SORT_MODES: readonly DesktopSortBy[] = ['default', 'custom', 'name', 'type'];
 const VIEW_MODES: readonly DesktopViewMode[] = ['large', 'small'];
+const CUSTOM_ORDER_KEY_PATTERN = /^(?:menu:[1-9][0-9]{0,14}|group:[A-Za-z0-9_-]{1,64})$/;
 
 function defaultSettings(): UserSettings {
   return {
@@ -32,6 +33,7 @@ function defaultSettings(): UserSettings {
       sortBy: DEFAULT_SETTINGS.desktopPrefs.sortBy,
       viewMode: DEFAULT_SETTINGS.desktopPrefs.viewMode,
       groups: [],
+      customOrder: [],
     },
     todoWidgetEnabled: DEFAULT_SETTINGS.todoWidgetEnabled,
   };
@@ -42,9 +44,28 @@ export function cloneDesktopGroup(group: DesktopGroup): DesktopGroup {
   return { ...group, menuIds: [...group.menuIds] };
 }
 
-/** 克隆桌面偏好（深拷贝分组列表） */
+/** 克隆桌面偏好（深拷贝分组列表与手动排序数组） */
 export function cloneDesktopPrefs(prefs: DesktopPrefs): DesktopPrefs {
-  return { sortBy: prefs.sortBy, viewMode: prefs.viewMode, groups: prefs.groups.map(cloneDesktopGroup) };
+  return {
+    sortBy: prefs.sortBy,
+    viewMode: prefs.viewMode,
+    groups: prefs.groups.map(cloneDesktopGroup),
+    customOrder: [...(prefs.customOrder ?? [])],
+  };
+}
+
+/** 规范化手动排序 key 列表：过滤非法格式并去重（来源：localStorage 缓存或接口响应） */
+export function normalizeCustomOrder(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const item of input) {
+    if (typeof item !== 'string' || !CUSTOM_ORDER_KEY_PATTERN.test(item) || seen.has(item)) continue;
+    seen.add(item);
+    result.push(item);
+    if (result.length >= 500) break;
+  }
+  return result;
 }
 
 /** 规范化桌面分组列表（来源：localStorage 缓存 / 接口响应）：跳过非法条目，标识与菜单归属去重 */
@@ -103,6 +124,7 @@ export function normalizeSettings(input: unknown): UserSettings {
       result.desktopPrefs.viewMode = prefs.viewMode as DesktopViewMode;
     }
     result.desktopPrefs.groups = normalizeDesktopGroups(prefs.groups);
+    result.desktopPrefs.customOrder = normalizeCustomOrder(prefs.customOrder);
   }
   if (typeof source.todoWidgetEnabled === 'boolean') {
     result.todoWidgetEnabled = source.todoWidgetEnabled;
@@ -203,6 +225,7 @@ export const useSettingsStore = defineStore('settings', () => {
         sortBy: nextPrefs.sortBy ?? previous.desktopPrefs.sortBy,
         viewMode: nextPrefs.viewMode ?? previous.desktopPrefs.viewMode,
         groups: nextPrefs.groups ?? previous.desktopPrefs.groups,
+        customOrder: nextPrefs.customOrder ?? previous.desktopPrefs.customOrder,
       }),
       todoWidgetEnabled: payload.todoWidgetEnabled ?? previous.todoWidgetEnabled,
     };

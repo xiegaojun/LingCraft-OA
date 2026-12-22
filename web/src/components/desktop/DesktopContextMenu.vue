@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { ElMessage } from 'element-plus';
+import { ApiError } from '@/api/http';
 import { useDesktopStore, type SortMode, type ViewMode } from '@/stores/desktop';
 
 const props = defineProps<{
@@ -20,7 +22,7 @@ const appManageMenu = computed(() => store.menus.find((menu) => menu.code === 'a
 
 const menuStyle = computed(() => {
   const width = 216;
-  const height = 272;
+  const height = 340;
   const left = Math.max(8, Math.min(props.x, window.innerWidth - width - 8));
   const top = Math.max(8, Math.min(props.y, window.innerHeight - height - 8));
   return { left: `${left}px`, top: `${top}px` };
@@ -33,7 +35,9 @@ function handleRefresh(): void {
 }
 
 function applySort(mode: SortMode): void {
-  store.setSortMode(mode);
+  void store.setSortMode(mode).catch((error: unknown) => {
+    ElMessage.error(error instanceof ApiError ? error.message : '排序方式保存失败，请稍后重试');
+  });
   emit('close');
 }
 
@@ -81,6 +85,30 @@ function addGroup(): void {
       <span>排序方式</span>
       <span class="ctx-arrow" aria-hidden="true">▸</span>
       <div v-show="openSub === 'sort'" class="ctx-submenu" role="menu" data-testid="ctx-sort-submenu">
+        <div
+          class="ctx-item ctx-option"
+          :class="{ 'is-checked': store.sortMode === 'default' }"
+          role="menuitemradio"
+          :aria-checked="store.sortMode === 'default'"
+          data-testid="ctx-sort-default"
+          @mouseenter="openSub = 'sort'"
+          @click.stop="applySort('default')"
+        >
+          <span class="ctx-check" aria-hidden="true">{{ store.sortMode === 'default' ? '✓' : '' }}</span>
+          <span>默认排序</span>
+        </div>
+        <div
+          class="ctx-item ctx-option"
+          :class="{ 'is-checked': store.sortMode === 'custom' }"
+          role="menuitemradio"
+          :aria-checked="store.sortMode === 'custom'"
+          data-testid="ctx-sort-custom"
+          @mouseenter="openSub = 'sort'"
+          @click.stop="applySort('custom')"
+        >
+          <span class="ctx-check" aria-hidden="true">{{ store.sortMode === 'custom' ? '✓' : '' }}</span>
+          <span>手动排序</span>
+        </div>
         <div
           class="ctx-item ctx-option"
           :class="{ 'is-checked': store.sortMode === 'name' }"

@@ -2,13 +2,14 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import MenuIcon from '@/components/MenuIcon.vue';
 import { menuKey } from '@/stores/desktop';
-import { writeDraggedMenuId } from '@/utils/desktop-dnd';
+import { clearActiveDesktopDrag, setActiveDesktopDrag, writeDraggedMenuId } from '@/utils/desktop-dnd';
 import { normalizeMenuIconType } from '@/utils/menu-icons';
 import type { DesktopGroup, MenuItem } from '@/types/api';
 
 /**
  * 桌面分组面板：双击分组图标打开，显示组内可见应用（已按权限过滤）；
- * 双击应用打开窗口；应用可拖出面板（回到桌面顶层）、拖到其他分组图标（移动）或右键「移出分组」。
+ * 双击应用打开窗口；组内图标可拖拽换位重排 menuIds；应用可拖出面板（回到桌面顶层）、
+ * 拖到其他分组图标（移动）或右键「移出分组」。
  */
 const props = defineProps<{
   group: DesktopGroup;
@@ -19,9 +20,13 @@ const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'open', menuId: number): void;
   (e: 'remove', menuId: number): void;
+  (e: 'reorder', menuIds: number[]): void;
 }>();
 
 const ctxMenu = ref<{ x: number; y: number; menu: MenuItem } | null>(null);
+/** 面板内拖拽换位状态：记录源菜单 id 与悬停目标菜单 id / 插入侧（before / after） */
+const internalDragMenuId = ref<number | null>(null);
+const reorderTarget = ref<{ menuId: number; side: 'before' | 'after' } | null>(null);
 
 const ctxStyle = computed(() => {
   if (!ctxMenu.value) return {};
@@ -39,7 +44,64 @@ function glyphClass(iconType: unknown, index: number): string {
 
 function onAppDragStart(event: DragEvent, menu: MenuItem): void {
   ctxMenu.value = null;
+  internalDragMenuId.value = menu.id;
+  reorderTarget.value = null;
   writeDraggedMenuId(event, menu.id);
+  setActiveDesktopDrag({ kind: 'menu', key: `menu:${menu.id}`, menuId: menu.id, fromGroupId: props.group.id });
+}
+
+function relativeX(event: DragEvent): number {
+  const current = event.currentTarget as HTMLElement | null;
+  const rect = current?.getBoundingClientRect();
+  if (!rect || rect.width <= 0) return 0.5;
+  return (event.clientX - rect.left) / rect.width;
+}
+
+function onAppDragOver(event: DragEvent, targetMenu: MenuItem): void {
+  if (internalDragMenuId.value === null) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  reorderTarget.value = {
+    menuId: targetMenu.id,
+    side: relativeX(event) < 0.5 ? 'before' : 'after',
+  };
+}
+
+function onAppDragLeave(targetMenu: MenuItem): void {
+  if (reorderTarget.value?.menuId === targetMenu.id) reorderTarget.value = null;
+}
+
+/** 组内落点换位：插到目标图标前/后，同时把无权可见隐藏的菜单 id 保留在原槽位 */
+function onAppDrop(event: DragEvent, targetMenu: MenuItem): void {
+  if (internalDragMenuId.value === null) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const sourceId = internalDragMenuId.value;
+  const side = relativeX(event) < 0.5 ? 'before' : 'after';
+  clearInternalDrag();
+  if (sourceId === targetMenu.id) return;
+
+  const visibleIds = props.menus.map((menu) => menu.id);
+  const visibleSet = new Set(visibleIds);
+  if (!visibleSet.has(sourceId) || !visibleSet.has(targetMenu.id)) return;
+  const without = visibleIds.filter((id) => id !== sourceId);
+  const targetIndex = without.indexOf(targetMenu.id);
+  const insertIndex = targetIndex + (side === 'after' ? 1 : 0);
+  const nextVisible = [...without.slice(0, insertIndex), sourceId, ...without.slice(insertIndex)];
+  let cursor = 0;
+  const nextFull = props.group.menuIds.map((id) => (visibleSet.has(id) ? nextVisible[cursor++] : id));
+  emit('reorder', nextFull);
+}
+
+function clearInternalDrag(): void {
+  internalDragMenuId.value = null;
+  reorderTarget.value = null;
+}
+
+function onAppDragEnd(): void {
+  clearInternalDrag();
+  clearActiveDesktopDrag();
 }
 
 function openContextMenu(event: MouseEvent, menu: MenuItem): void {
@@ -110,11 +172,21 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown)
         :key="menu.id"
         type="button"
         class="desktop-group-app"
+        :class="{
+          'is-dragging': internalDragMenuId === menu.id,
+          'is-drop-before': reorderTarget?.menuId === menu.id && reorderTarget.side === 'before',
+          'is-drop-after': reorderTarget?.menuId === menu.id && reorderTarget.side === 'after',
+        }"
         :data-testid="`group-panel-icon-${menuKey(menu)}`"
         :data-menu-id="menu.id"
+        :data-reorder-side="reorderTarget?.menuId === menu.id ? reorderTarget.side : undefined"
         :title="menu.name"
         draggable="true"
         @dragstart="onAppDragStart($event, menu)"
+        @dragover="onAppDragOver($event, menu)"
+        @dragleave="onAppDragLeave(menu)"
+        @drop="onAppDrop($event, menu)"
+        @dragend="onAppDragEnd"
         @dblclick="emit('open', menu.id)"
         @keydown.enter.prevent="emit('open', menu.id)"
         @contextmenu.prevent.stop="openContextMenu($event, menu)"
@@ -252,6 +324,18 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown)
 .desktop-group-app:hover {
   background: var(--lc-surface-sunken);
   border-color: var(--lc-border-strong);
+}
+
+.desktop-group-app.is-dragging {
+  opacity: 0.5;
+}
+
+.desktop-group-app.is-drop-before {
+  box-shadow: -3px 0 0 0 var(--lc-signal);
+}
+
+.desktop-group-app.is-drop-after {
+  box-shadow: 3px 0 0 0 var(--lc-signal);
 }
 
 .desktop-group-app:focus-visible {

@@ -48,10 +48,17 @@ html.dark {
   /* 条码/二维码扫码头：深色主题下仍保持深码浅底，保证扫码对比度 */
   --lc-code-dark: #0b0e14;
   --lc-code-light: #ffffff;
+  --lc-code-keyword: #7dd3fc;
+  --lc-code-string: #86efac;
+  --lc-code-comment: #9aa7b8;
+  --lc-code-number: #fdba74;
+  --lc-code-def: var(--lc-signal);
   --lc-brand: var(--desktop-brand);
   --lc-signal: var(--desktop-signal);
   --lc-signal-rgb: 245, 165, 36;
   --lc-signal-soft: rgba(245, 165, 36, 0.14);
+  --lc-signal-text: #f5a524;
+  --lc-signal-soft-solid: #3a332a;
   --lc-signal-ring: rgba(245, 165, 36, 0.2);
   --lc-success: #34d399;
   --lc-warning: #f5a524;
@@ -169,10 +176,17 @@ html:not(.dark) {
   /* 条码/二维码扫码头：浅色主题与深色主题共用深码浅底 */
   --lc-code-dark: #0b0e14;
   --lc-code-light: #ffffff;
+  --lc-code-keyword: #1d4ed8;
+  --lc-code-string: #166534;
+  --lc-code-comment: #5c5648;
+  --lc-code-number: #92400e;
+  --lc-code-def: var(--lc-signal-text);
   --lc-brand: var(--desktop-brand);
   --lc-signal: var(--desktop-signal);
   --lc-signal-rgb: 245, 165, 36;
   --lc-signal-soft: rgba(245, 165, 36, 0.18);
+  --lc-signal-text: #9c5800;
+  --lc-signal-soft-solid: #f9e8cb;
   --lc-signal-ring: rgba(245, 165, 36, 0.28);
   --lc-success: #1f7a4d;
   --lc-warning: #f5a524;
@@ -409,6 +423,27 @@ html:not(.dark) {
   background: var(--desktop-surface-raised);
   border-color: var(--desktop-border-strong);
   transform: translateY(-3px);
+}
+
+/* 桌面手动排序插入位置指示线：2-3px 琥珀竖线，绝对定位于目标项左缘/右缘 */
+.desktop-icon.is-drop-before::after,
+.desktop-icon.is-drop-after::after {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 3px;
+  content: '';
+  background: var(--lc-signal);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.desktop-icon.is-drop-before::after {
+  left: -7px;
+}
+
+.desktop-icon.is-drop-after::after {
+  right: -7px;
 }
 
 .desktop-icon:focus-visible {

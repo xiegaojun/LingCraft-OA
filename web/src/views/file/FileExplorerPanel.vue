@@ -18,6 +18,7 @@ import { fetchFiles, searchFiles } from '@/api/files';
 import ListPagination from '@/components/ListPagination.vue';
 import { usePagedList } from '@/composables/usePagedList';
 import FileFolderTree from './FileFolderTree.vue';
+import FileImagePreviewDialog from './FileImagePreviewDialog.vue';
 import FileOperationDialogs from './FileOperationDialogs.vue';
 import { findFolder, folderPathNodes } from './file-utils';
 import { FILE_BROWSER_KEY, useFileBrowser } from './useFileBrowser';
@@ -64,6 +65,15 @@ interface ExplorerContextMenu {
   sortOpen: boolean;
 }
 
+const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'svg', 'ico'];
+
+/** 图片文件判定：MIME 以 image/ 开头优先，其次按扩展名 */
+function isImageFile(file: FileItem): boolean {
+  const mime = (file.mime || '').toLowerCase();
+  const ext = file.name.toLowerCase().split('.').pop() ?? '';
+  return mime.startsWith('image/') || IMAGE_EXTENSIONS.includes(ext);
+}
+
 function fileIconMeta(file: FileItem): FileIconMeta {
   const mime = file.mime.toLowerCase();
   const ext = file.name.toLowerCase().split('.').pop() ?? '';
@@ -100,6 +110,10 @@ const sortMode = ref<ExplorerSort>('date');
 const selection = ref<ExplorerSelection>(null);
 const uploadInputRef = ref<HTMLInputElement | null>(null);
 const contextMenu = ref<ExplorerContextMenu | null>(null);
+/** 缩略图加载失败的文件 id（回退显示原类型图标） */
+const failedThumbIds = ref<Set<number>>(new Set());
+const previewVisible = ref(false);
+const previewFileId = ref<number | null>(null);
 
 const contextMenuStyle = computed(() => {
   const menu = contextMenu.value;
@@ -222,35 +236,41 @@ const {
   reset,
   handlePageChange,
   handlePageSizeChange,
-} = usePagedList<FileItem>((query) => {
-  if (searchMode.value === 'global') {
-    return searchFiles({
-      page: query.page,
-      pageSize: query.pageSize,
-      keyword: query.keyword,
-      sort: sortMode.value,
-    });
-  }
-  if (currentDirId.value === null) {
-    // 虚拟根「根目录」：展示根目录文件（原文件夹被删除后经回收站恢复的文件，folderId 为空）
+} = usePagedList<FileItem>(
+  (query) => {
+    if (searchMode.value === 'global') {
+      return searchFiles({
+        page: query.page,
+        pageSize: query.pageSize,
+        keyword: query.keyword,
+        sort: sortMode.value,
+      });
+    }
+    if (currentDirId.value === null) {
+      // 虚拟根「根目录」：展示根目录文件（原文件夹被删除后经回收站恢复的文件，folderId 为空）
+      return fetchFiles({
+        page: query.page,
+        pageSize: query.pageSize,
+        keyword: query.keyword,
+        folderId: 'root',
+        sort: sortMode.value,
+      });
+    }
     return fetchFiles({
       page: query.page,
       pageSize: query.pageSize,
       keyword: query.keyword,
-      folderId: 'root',
+      folderId: currentDirId.value,
       sort: sortMode.value,
     });
-  }
-  return fetchFiles({
-    page: query.page,
-    pageSize: query.pageSize,
-    keyword: query.keyword,
-    folderId: currentDirId.value,
-    sort: sortMode.value,
-  });
-}, '文件加载失败，请稍后重试');
+  },
+  '文件加载失败，请稍后重试',
+  { initialPageSize: 50 },
+);
 
 const fileEntries = computed(() => files.value.map((file) => ({ file, icon: fileIconMeta(file) })));
+/** 当前页已加载图片列表（供大图预览上一张/下一张导航） */
+const previewImages = computed(() => files.value.filter(isImageFile));
 
 const selectedFile = computed(() => (selection.value?.type === 'file' ? selection.value.file : null));
 const selectedFolderItem = computed(() => (selection.value?.type === 'folder' ? selection.value.folder : null));
@@ -300,6 +320,25 @@ function selectFolder(folder: FileFolderNode): void {
 
 function selectFile(file: FileItem): void {
   selection.value = { type: 'file', file };
+}
+
+function handleThumbError(fileId: number): void {
+  failedThumbIds.value = new Set(failedThumbIds.value).add(fileId);
+}
+
+function openImagePreview(file: FileItem): void {
+  if (!isImageFile(file)) {
+    return;
+  }
+  closeContextMenu();
+  previewFileId.value = file.id;
+  previewVisible.value = true;
+}
+
+function handleFileDblClick(file: FileItem): void {
+  if (isImageFile(file)) {
+    openImagePreview(file);
+  }
 }
 
 function clearSelection(): void {
@@ -494,6 +533,14 @@ function handleCtxCopy(): void {
   }
   closeContextMenu();
   void handleCopy(target.file);
+}
+
+function handleCtxPreview(): void {
+  const target = contextMenu.value?.target;
+  if (target?.type !== 'file') {
+    return;
+  }
+  openImagePreview(target.file);
 }
 
 function handleCtxDownload(): void {
@@ -910,10 +957,20 @@ defineExpose({ refresh });
                 :data-file-icon="entry.icon.kind"
                 :data-selected="isFileSelected(entry.file) ? 'true' : 'false'"
                 @click.stop="selectFile(entry.file)"
+                @dblclick.stop="handleFileDblClick(entry.file)"
                 @contextmenu.prevent.stop="openFileContextMenu($event, entry.file)"
               >
                 <span class="explorer-item-icon" :class="`is-${entry.icon.kind}`">
-                  <el-icon :size="42"><component :is="entry.icon.icon" /></el-icon>
+                  <img
+                    v-if="isImageFile(entry.file) && !failedThumbIds.has(entry.file.id)"
+                    :src="entry.file.url"
+                    :alt="entry.file.name"
+                    loading="lazy"
+                    class="explorer-thumb"
+                    data-testid="explorer-image-thumb"
+                    @error="handleThumbError(entry.file.id)"
+                  />
+                  <el-icon v-else :size="42"><component :is="entry.icon.icon" /></el-icon>
                 </span>
                 <span class="explorer-item-name" data-testid="explorer-item-name">{{ entry.file.name }}</span>
                 <span v-if="isGlobalSearch" class="explorer-item-location" data-testid="explorer-file-path">
@@ -976,6 +1033,15 @@ defineExpose({ refresh });
           </template>
         </template>
         <template v-else-if="contextMenu.target.type === 'file'">
+          <div
+            v-if="isImageFile(contextMenu.target.file)"
+            class="ctx-item"
+            role="menuitem"
+            data-testid="explorer-ctx-preview"
+            @click="handleCtxPreview"
+          >
+            预览
+          </div>
           <div class="ctx-item" role="menuitem" data-testid="explorer-ctx-copy" @click="handleCtxCopy">
             复制访问地址
           </div>
@@ -1066,6 +1132,12 @@ defineExpose({ refresh });
       </div>
     </Teleport>
 
+    <FileImagePreviewDialog
+      v-model="previewVisible"
+      v-model:current-id="previewFileId"
+      :images="previewImages"
+      @download="handleDownload"
+    />
     <FileOperationDialogs />
   </div>
 </template>
@@ -1295,8 +1367,18 @@ defineExpose({ refresh });
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 48px;
+  width: 64px;
+  height: 56px;
   color: var(--lc-text-3);
+}
+
+.explorer-thumb {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius);
+  background: var(--lc-surface-raised);
 }
 
 .explorer-item-icon.is-folder {

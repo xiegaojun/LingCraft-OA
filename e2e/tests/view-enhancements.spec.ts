@@ -462,6 +462,127 @@ test.describe('视图增强（Seam B）：设计器显式关联/字段全量/搜
     await expect(page.getByTestId('window')).toHaveCount(0);
   });
 
+  test('运行时与管理列表：操作列宽度按可见行按钮自适应，长中文自定义行按钮不被裁切', async ({ page, request }) => {
+    test.setTimeout(150_000);
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '行宽自适应表单',
+      tableName: 'e2e_ve_row_width',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    })) as { id: number };
+    await apiPost(request, token, `/api/forms/${form.id}/records`, { title: '行宽样本' });
+    const catalogMap = await catalog(request, token);
+    const editDef = catalogMap.get('action:edit')!;
+    const deleteDef = catalogMap.get('action:delete')!;
+    const viewDef = catalogMap.get('action:view')!;
+    const customScript = 'function onClick($inject) { $inject.api.message("ok"); }';
+
+    const view = (await apiPost(request, token, '/api/views', {
+      name: '行宽自适应视图',
+      formId: form.id,
+      columns: [{ field: 'title' }],
+      buttons: [
+        { buttonId: editDef.id, label: '编辑', position: 'row', visible: true, sort: 10 },
+        { buttonId: viewDef.id, label: '查看', position: 'row', visible: true, sort: 20 },
+        { buttonId: deleteDef.id, label: '删除', position: 'row', visible: true, sort: 30 },
+        {
+          action: null,
+          key: 'exportDetail',
+          label: '批量导出所选数据明细表',
+          icon: 'Printer',
+          position: 'row',
+          visible: true,
+          sort: 40,
+          events: { click: customScript },
+        },
+        {
+          action: null,
+          key: 'markFollow',
+          label: '标记为重点跟进客户',
+          icon: '',
+          position: 'row',
+          visible: true,
+          sort: 50,
+          events: { click: customScript },
+        },
+      ],
+    })) as { id: number };
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '行宽自适应台账',
+      icon: '📐',
+      sort: 95,
+      contentType: 'view',
+      target: view.id,
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+    await page.locator(`.desktop-icon[data-menu-id="${menu.id}"]`).dblclick();
+    const viewWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(viewWin.getByTestId('view-runtime-view')).toBeVisible();
+    await viewWin.getByTestId('window-maximize').click();
+
+    const firstRow = viewWin.getByTestId('view-runtime-table').locator('.el-table__body tbody tr').first();
+    await expect(firstRow.locator('.row-actions .el-button')).toHaveCount(5);
+    const fit = await firstRow.evaluate((row) => {
+      const actions = row.querySelector('.row-actions')!;
+      const cell = actions.parentElement!;
+      const td = cell.parentElement as HTMLTableCellElement;
+      const cellBox = cell.getBoundingClientRect();
+      const tdBox = td.getBoundingClientRect();
+      const buttons = Array.from(actions.querySelectorAll<HTMLElement>('.el-button'));
+      return {
+        cellWidth: tdBox.width,
+        cellScrollOverflow: cell.scrollWidth - cell.clientWidth,
+        actionsRightDelta: actions.getBoundingClientRect().right - cellBox.right,
+        buttons: buttons.map((btn) => ({
+          rightDelta: btn.getBoundingClientRect().right - cellBox.right,
+          marginLeft: getComputedStyle(btn).marginLeft,
+        })),
+      };
+    });
+    expect(fit.cellWidth).toBeGreaterThan(180);
+    expect(fit.cellScrollOverflow).toBeLessThanOrEqual(2);
+    expect(fit.actionsRightDelta).toBeLessThanOrEqual(2);
+    for (const [index, button] of fit.buttons.entries()) {
+      expect(button.rightDelta).toBeLessThanOrEqual(2);
+      if (index > 0) {
+        expect(button.marginLeft).toBe('0px');
+      }
+    }
+
+    // 视图管理列表：操作列不再写死 130 导致相邻 margin 叠加裁切
+    await viewWin.getByTestId('window-close').click();
+    await expect(viewWin).toHaveCount(0);
+    await page.getByTestId('desktop-icon-view-design').dblclick();
+    const manageWin = page.locator('[data-testid="window"][data-menu-code="view-design"]');
+    await expect(manageWin.getByTestId('view-manage-page')).toBeVisible();
+    const manageRow = manageWin
+      .getByTestId('view-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '行宽自适应视图' })
+      .first();
+    await expect(manageRow.getByTestId('view-edit-btn')).toBeVisible();
+    const manageFit = await manageRow.getByTestId('view-edit-btn').evaluate((editBtn) => {
+      const actions = editBtn.closest('.row-actions')!;
+      const cell = actions.parentElement!;
+      const td = cell.parentElement as HTMLTableCellElement;
+      const cellBox = cell.getBoundingClientRect();
+      return {
+        cellWidth: td.getBoundingClientRect().width,
+        cellScrollOverflow: cell.scrollWidth - cell.clientWidth,
+        maxRightDelta: Math.max(
+          ...Array.from(actions.querySelectorAll<HTMLElement>('.el-button')).map(
+            (btn) => btn.getBoundingClientRect().right - cellBox.right,
+          ),
+        ),
+      };
+    });
+    expect(manageFit.cellWidth).toBeGreaterThanOrEqual(110);
+    expect(manageFit.cellScrollOverflow).toBeLessThanOrEqual(2);
+    expect(manageFit.maxRightDelta).toBeLessThanOrEqual(2);
+    await manageWin.getByTestId('window-close').click();
+  });
+
   test('运行时选择模式：单选显示单选列且仅能选一行；无模式不显示选择列与已选统计', async ({ page, request }) => {
     test.setTimeout(150_000);
     const { token } = await adminSession(request);

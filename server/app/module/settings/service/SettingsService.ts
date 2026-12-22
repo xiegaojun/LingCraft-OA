@@ -8,8 +8,8 @@ import { SysUserSetting } from '../model/SysUserSetting.ts';
 
 /** 界面主题：dark = 深色「玄岩」（默认）/ light = 浅色 */
 export type ThemeMode = 'dark' | 'light';
-/** 桌面图标排序方式：default（菜单排序值）/ name（名称）/ type（内容类型） */
-export type DesktopSortBy = 'default' | 'name' | 'type';
+/** 桌面图标排序方式：default（菜单排序值）/ custom（手动拖拽）/ name（名称）/ type（内容类型） */
+export type DesktopSortBy = 'default' | 'custom' | 'name' | 'type';
 /** 桌面图标显示方式：large（大图标）/ small（小图标）；旧偏好 list 读取时回退大图标 */
 export type DesktopViewMode = 'large' | 'small';
 /** 图标来源类型：text=文字/emoji；element=Element Plus 图标名；image=文件域图片直链 */
@@ -28,11 +28,12 @@ export interface DesktopGroup {
   menuIds: number[];
 }
 
-/** 桌面偏好（桌面图标排序与显示方式、个人分组） */
+/** 桌面偏好（桌面图标排序与显示方式、个人分组、手动排序顺序） */
 export interface DesktopPrefs {
   sortBy: DesktopSortBy;
   viewMode: DesktopViewMode;
   groups: DesktopGroup[];
+  customOrder: string[];
 }
 
 /** 用户偏好设置（未设置过的字段返回默认值） */
@@ -43,11 +44,16 @@ export interface UserSettings {
 }
 
 export const DEFAULT_THEME: ThemeMode = 'dark';
-export const DEFAULT_DESKTOP_PREFS: Readonly<DesktopPrefs> = { sortBy: 'default', viewMode: 'large', groups: [] };
+export const DEFAULT_DESKTOP_PREFS: Readonly<DesktopPrefs> = {
+  sortBy: 'default',
+  viewMode: 'large',
+  groups: [],
+  customOrder: [],
+};
 export const DEFAULT_TODO_WIDGET_ENABLED = true;
 
 const THEME_MODES: readonly ThemeMode[] = ['dark', 'light'];
-const DESKTOP_SORT_MODES: readonly DesktopSortBy[] = ['default', 'name', 'type'];
+const DESKTOP_SORT_MODES: readonly DesktopSortBy[] = ['default', 'custom', 'name', 'type'];
 const DESKTOP_VIEW_MODES: readonly DesktopViewMode[] = ['large', 'small'];
 const DESKTOP_ICON_TYPES: readonly DesktopIconType[] = ['text', 'element', 'image'];
 const GROUP_ID_MAX_LENGTH = 64;
@@ -56,11 +62,14 @@ const GROUP_ICON_MAX_LENGTH = 64;
 const GROUP_SORT_MIN = -2147483648;
 const GROUP_SORT_MAX = 2147483647;
 const GROUP_IMAGE_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** 桌面手动排序 key：menu:<正整数（≤15 位）> 或 group:<1-64 位字母数字/下划线/连字符> */
+const CUSTOM_ORDER_ITEM_PATTERN = /^(?:menu:[1-9][0-9]{0,14}|group:[A-Za-z0-9_-]{1,64})$/;
+const CUSTOM_ORDER_MAX_LENGTH = 500;
 
 function defaultSettings(): UserSettings {
   return {
     theme: DEFAULT_THEME,
-    desktopPrefs: { ...DEFAULT_DESKTOP_PREFS, groups: [] },
+    desktopPrefs: { ...DEFAULT_DESKTOP_PREFS, groups: [], customOrder: [] },
     todoWidgetEnabled: DEFAULT_TODO_WIDGET_ENABLED,
   };
 }
@@ -76,7 +85,30 @@ function parseSortBy(value: unknown): DesktopSortBy {
   if (typeof value === 'string' && (DESKTOP_SORT_MODES as readonly string[]).includes(value)) {
     return value as DesktopSortBy;
   }
-  throw new ApiError(400, '图标排序只能是 default、name 或 type');
+  throw new ApiError(400, '图标排序只能是 default、custom、name 或 type');
+}
+
+/** 校验手动排序 key 数组：字符串数组、长度 ≤500、格式合法且不重复（允许暂不可见/已删除菜单的旧 key） */
+function parseCustomOrder(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    throw new ApiError(400, '桌面排序参数不正确：customOrder 必须是字符串数组');
+  }
+  if (value.length > CUSTOM_ORDER_MAX_LENGTH) {
+    throw new ApiError(400, `桌面排序参数不正确：customOrder 不能超过 ${CUSTOM_ORDER_MAX_LENGTH} 项`);
+  }
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string' || !CUSTOM_ORDER_ITEM_PATTERN.test(item)) {
+      throw new ApiError(400, '桌面排序参数不正确：customOrder 仅支持 menu:<正整数> 或 group:<合法标识>');
+    }
+    if (seen.has(item)) {
+      throw new ApiError(400, '桌面排序参数不正确：customOrder 不能包含重复项');
+    }
+    seen.add(item);
+    result.push(item);
+  }
+  return result;
 }
 
 function parseViewMode(value: unknown): DesktopViewMode {
@@ -245,6 +277,7 @@ export class SettingsService {
         sortBy: current.desktopPrefs.sortBy,
         viewMode: current.desktopPrefs.viewMode,
         groups: current.desktopPrefs.groups.map((group) => ({ ...group, menuIds: [...group.menuIds] })),
+        customOrder: [...current.desktopPrefs.customOrder],
       },
       todoWidgetEnabled: current.todoWidgetEnabled,
     };
@@ -262,6 +295,9 @@ export class SettingsService {
       if ('groups' in prefs) {
         next.desktopPrefs.groups = parseGroups(prefs.groups);
       }
+      if ('customOrder' in prefs) {
+        next.desktopPrefs.customOrder = parseCustomOrder(prefs.customOrder);
+      }
     }
     if ('todoWidgetEnabled' in payload) {
       next.todoWidgetEnabled = parseTodoWidgetEnabled(payload.todoWidgetEnabled);
@@ -276,6 +312,7 @@ export class SettingsService {
       desktopSortBy: settings.desktopPrefs.sortBy,
       desktopViewMode: settings.desktopPrefs.viewMode,
       desktopGroups: settings.desktopPrefs.groups,
+      desktopCustomOrder: settings.desktopPrefs.customOrder,
       todoWidgetEnabled: settings.todoWidgetEnabled,
     };
     const existing = await this.SysUserSetting.findOne({ userId });
@@ -317,8 +354,26 @@ export class SettingsService {
       : DEFAULT_DESKTOP_PREFS.viewMode;
     return {
       theme,
-      desktopPrefs: { sortBy, viewMode, groups: this.normalizeStoredGroups(row.desktopGroups) },
+      desktopPrefs: {
+        sortBy,
+        viewMode,
+        groups: this.normalizeStoredGroups(row.desktopGroups),
+        customOrder: this.normalizeStoredCustomOrder(row.desktopCustomOrder),
+      },
       todoWidgetEnabled: Boolean(row.todoWidgetEnabled),
     };
+  }
+
+  /** 容错读取数据库中的手动排序顺序：非数组回退 []，非法 key 与重复 key 丢弃 */
+  private normalizeStoredCustomOrder(raw: unknown): string[] {
+    const result: string[] = [];
+    const seen = new Set<string>();
+    for (const item of readJsonArray<unknown>(raw)) {
+      if (typeof item !== 'string' || !CUSTOM_ORDER_ITEM_PATTERN.test(item) || seen.has(item)) continue;
+      seen.add(item);
+      result.push(item);
+      if (result.length >= CUSTOM_ORDER_MAX_LENGTH) break;
+    }
+    return result;
   }
 }

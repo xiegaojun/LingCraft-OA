@@ -90,3 +90,31 @@ export function formatViewCell(
       return formatPlainCell(raw);
   }
 }
+
+export interface RowActionWidthButton {
+  label: string;
+  icon?: string | null;
+}
+
+/**
+ * 估算行操作列所需像素宽度（纯函数）：按可见按钮文字长度（中文全角约 13px、半角约 8px）、图标、
+ * link 按钮左右内边距与按钮间距累加，再加单元格左右 padding（24px）与安全余量，下限 110px，不设上限。
+ */
+export function estimateRowActionsWidth(buttons: ReadonlyArray<RowActionWidthButton>): number {
+  const minWidth = 110;
+  if (buttons.length === 0) {
+    return minWidth;
+  }
+  const buttonGap = 8;
+  const cellPaddingAndSafety = 40;
+  const buttonsTotal = buttons.reduce((sum, button) => {
+    const textWidth = Array.from(button.label).reduce(
+      (width, char) => width + (char.codePointAt(0)! > 0xff ? 13 : 8),
+      0,
+    );
+    const iconAllowance = button.icon ? 24 : 0;
+    const buttonPadding = 16;
+    return sum + textWidth + iconAllowance + buttonPadding;
+  }, 0);
+  return Math.max(minWidth, Math.ceil(buttonsTotal + buttonGap * (buttons.length - 1) + cellPaddingAndSafety));
+}

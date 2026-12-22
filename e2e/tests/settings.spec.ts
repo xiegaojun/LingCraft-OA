@@ -14,13 +14,18 @@ import {
 
 interface SettingsResponse {
   theme: 'dark' | 'light';
-  desktopPrefs: { sortBy: 'default' | 'name' | 'type'; viewMode: 'large' | 'small'; groups: unknown[] };
+  desktopPrefs: {
+    sortBy: 'default' | 'custom' | 'name' | 'type';
+    viewMode: 'large' | 'small';
+    groups: unknown[];
+    customOrder: string[];
+  };
   todoWidgetEnabled: boolean;
 }
 
 const DEFAULT_SETTINGS = {
   theme: 'dark',
-  desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [] },
+  desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [], customOrder: [] },
   todoWidgetEnabled: true,
 };
 

@@ -183,7 +183,7 @@ test.describe('双主题（深色玄岩 / 浅色）（Seam B）', () => {
     expect(await hasClass(page, 'dark')).toBe(false);
   });
 
-  test('Element Plus 主色令牌（--el-color-primary 及派生色）在深/浅主题均映射为琥珀 --lc-signal，主按钮无蓝色回归', async ({
+  test('Element Plus 实心主色为琥珀 --lc-signal 且派生阶梯为真实色阶（ADR-0016），主按钮无蓝色回归', async ({
     page,
   }) => {
     await loginAsAdmin(page);
@@ -216,18 +216,20 @@ test.describe('双主题（深色玄岩 / 浅色）（Seam B）', () => {
     const expectAmberPrimary = async (label: string): Promise<void> => {
       const tokens = await primaryTokens();
       expect(tokens['--lc-signal'], `${label} --lc-signal`).toBe('#f5a524');
-      const derived = [
-        '--el-color-primary',
+      // 实心主色仍为琥珀；派生 light-* 为独立浅阶色（不折叠回主色），dark-2 为更亮填充
+      expect(tokens['--el-color-primary'], `${label} --el-color-primary`).toBe(tokens['--lc-signal']);
+      const tints = [
         '--el-color-primary-light-3',
         '--el-color-primary-light-5',
         '--el-color-primary-light-7',
         '--el-color-primary-light-8',
         '--el-color-primary-light-9',
-        '--el-color-primary-dark-2',
-      ];
-      for (const name of derived) {
-        expect(tokens[name], `${label} ${name}`).toBe(tokens['--lc-signal']);
+      ].map((name) => tokens[name]);
+      expect(new Set(tints).size, `${label} light-* 阶梯互不相同`).toBe(tints.length);
+      for (const tint of tints) {
+        expect(tint, `${label} light-* 不得折叠为实心主色`).not.toBe(tokens['--lc-signal']);
       }
+      expect(tokens['--el-color-primary-dark-2']).not.toBe(tokens['--lc-signal']);
       expect(tokens['--el-color-primary-rgb'], `${label} --el-color-primary-rgb`).toBe('245, 165, 36');
       const colors = await buttonColors();
       expect(colors.background, `${label} primary button background`).toBe('rgb(245, 165, 36)');
@@ -237,7 +239,7 @@ test.describe('双主题（深色玄岩 / 浅色）（Seam B）', () => {
 
     await expectAmberPrimary('dark');
 
-    // 切换浅色：主色与派生色同样映射为 --lc-signal（琥珀），主按钮保持琥珀
+    // 切换浅色：实心主色保持琥珀，light-* 切换为浅琥珀色阶，主按钮保持琥珀
     await win.getByTestId('settings-theme-light').click();
     await expect.poll(() => hasClass(page, 'light')).toBe(true);
     await expectAmberPrimary('light');

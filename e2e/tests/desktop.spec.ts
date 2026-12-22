@@ -26,7 +26,7 @@ test.afterEach(async ({ request }) => {
   const token = await adminToken(request);
   await apiPut(request, token, '/api/settings', {
     theme: 'dark',
-    desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [] },
+    desktopPrefs: { sortBy: 'default', viewMode: 'large', groups: [], customOrder: [] },
     todoWidgetEnabled: true,
   });
 });
@@ -388,6 +388,18 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(windowFor(page, 'app-manage')).toBeVisible();
     await windowFor(page, 'app-manage').getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);
+
+    // 排序方式子菜单包含默认/手动/名称/类型四项
+    await rightClickBlankDesktop(page);
+    await page.getByTestId('ctx-sort').hover();
+    await expect(page.getByTestId('ctx-sort-submenu').getByRole('menuitemradio')).toHaveCount(4);
+    await expect(page.getByTestId('ctx-sort-default')).toContainText('默认排序');
+    await expect(page.getByTestId('ctx-sort-default')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('ctx-sort-custom')).toContainText('手动排序');
+    await expect(page.getByTestId('ctx-sort-name')).toContainText('名称');
+    await expect(page.getByTestId('ctx-sort-type')).toContainText('类型');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('desktop-context-menu')).toBeHidden();
 
     // 排序方式：按名称
     await rightClickBlankDesktop(page);
@@ -1130,17 +1142,22 @@ test.describe('桌面分组（Seam B）', () => {
     // 已归入分组的应用不在桌面顶层显示
     await expect(page.getByTestId(`desktop-icon-menu-${menu.id}`)).toHaveCount(0);
 
-    // 右键分组图标：打开 / 编辑 / 删除；分组图标不可拖动（不支持嵌套）
+    // 右键分组图标：打开 / 编辑 / 删除；分组图标可拖动参与顶层排序（draggable=true）但不支持嵌套入其他分组
     await group.click({ button: 'right' });
     const groupMenu = page.getByTestId('desktop-group-context-menu');
     await expect(groupMenu).toBeVisible();
     await expect(groupMenu).toContainText('打开');
     await expect(groupMenu).toContainText('编辑');
     await expect(groupMenu).toContainText('删除');
-    await expect(group).not.toHaveAttribute('draggable', 'true');
+    await expect(group).toHaveAttribute('draggable', 'true');
     const beforeNesting = await storedGroups(request);
     await group.dragTo(page.getByTestId('desktop-group-g-other'));
     expect(await storedGroups(request)).toEqual(beforeNesting);
+    // 手动拖动分组会自动切为 custom 排序；切回「默认排序」以便后续按菜单 sort 断言
+    await rightClickBlankDesktop(page);
+    await page.getByTestId('ctx-sort').hover();
+    await page.getByTestId('ctx-sort-default').click();
+    await expect(page.getByTestId('desktop')).toHaveAttribute('data-sort-mode', 'default');
     await expect(groupMenu).toBeHidden();
 
     // 右键「打开」：显示分组面板与组内应用

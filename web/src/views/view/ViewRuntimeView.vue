@@ -32,7 +32,7 @@ import type {
 import { executeEventScript } from '@/utils/event-script';
 import { executeUserScript } from '@/utils/script-runner';
 import { resolveActionMenuId } from '@/views/form/action-menu-context';
-import { formatViewCell } from './view-format';
+import { estimateRowActionsWidth, formatViewCell } from './view-format';
 import { DEFAULT_VIEW_PAGE_SIZE, OPERATOR_LABELS, isListOperator, isValuelessOperator } from './view-rules';
 import { buildViewScriptApi, buildViewScriptCtx } from './view-script-api';
 
@@ -143,6 +143,8 @@ const rowButtons = computed(() =>
     (button) => button.position === 'row' && button.action !== 'add' && !(isApi.value && button.type === 'standard'),
   ),
 );
+/** 操作列宽度按当前可见行按钮自适应（不设硬上限；按钮过宽时由 el-table 横向滚动承接） */
+const rowActionsWidth = computed(() => estimateRowActionsWidth(rowButtons.value));
 /** 组合/API 视图存在导入按钮时禁用并展示提示 */
 const showImportDisabledHint = computed(
   () =>
@@ -1133,7 +1135,13 @@ onUnmounted(() => {
             <span :data-testid="`view-cell-${column.field}`">{{ formatCell(column, row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="rowButtons.length > 0" label="操作" width="180" align="center" fixed="right">
+        <el-table-column
+          v-if="rowButtons.length > 0"
+          label="操作"
+          :width="rowActionsWidth"
+          align="center"
+          fixed="right"
+        >
           <template #default="{ row }">
             <div class="row-actions">
               <el-button
@@ -1286,6 +1294,18 @@ onUnmounted(() => {
 
 .view-custom-button-icon {
   margin-right: 4px;
+}
+
+.view-runtime .row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.view-runtime .row-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .search-form {

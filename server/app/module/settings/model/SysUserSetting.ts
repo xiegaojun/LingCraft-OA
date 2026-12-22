@@ -33,6 +33,10 @@ export class SysUserSetting extends Bone {
   @Attribute(DataTypes.JSON, { allowNull: true })
   declare desktopGroups: unknown;
 
+  /** 桌面手动排序 key 列表（string[] JSON：menu:<id> / group:<id>；旧行/缺失为 NULL，读取回退空数组） */
+  @Attribute(DataTypes.JSON, { allowNull: true })
+  declare desktopCustomOrder: unknown;
+
   /** 待办浮窗显示开关（默认开启） */
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })
   declare todoWidgetEnabled: boolean;

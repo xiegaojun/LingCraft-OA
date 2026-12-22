@@ -160,70 +160,98 @@ function handleCancel(): void {
 .event-config {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .event-config-hint {
   margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius);
+  background: var(--lc-surface-raised);
   font-size: 12px;
-  line-height: 1.6;
-  color: var(--lc-text-muted);
+  line-height: 1.65;
+  color: var(--lc-text-2);
 }
 
 .event-config-hint code {
-  padding: 1px 4px;
-  border-radius: 4px;
+  padding: 1px 5px;
+  border-radius: var(--lc-radius-sm);
   background: var(--lc-surface-sunken);
-  color: var(--lc-text);
+  color: var(--lc-signal-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 .event-config-body {
   display: flex;
-  gap: 12px;
-  min-height: 280px;
+  gap: 14px;
+  min-height: 300px;
 }
 
 .event-config-list {
   flex: none;
-  width: 160px;
+  width: 172px;
   margin: 0;
   padding: 6px;
   list-style: none;
   border: 1px solid var(--lc-border);
   border-radius: var(--lc-radius-lg);
-  background: var(--lc-surface);
+  background: var(--lc-surface-sunken);
 }
 
 .event-config-item {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
   width: 100%;
-  padding: 7px 8px;
+  padding: 8px 10px;
   border: 1px solid transparent;
+  border-left: 3px solid transparent;
   border-radius: var(--lc-radius-sm);
   background: transparent;
-  color: var(--lc-text);
+  color: var(--lc-text-2);
   font-size: 13px;
   text-align: left;
   cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.event-config-item:hover {
+  background: var(--lc-surface-raised);
+  color: var(--lc-text);
 }
 
 .event-config-item.active {
-  border-color: var(--lc-signal);
-  background: var(--lc-surface-sunken);
+  border-color: var(--lc-border);
+  border-left-color: var(--lc-signal);
+  background: var(--lc-signal-soft-solid);
+  color: var(--lc-text);
+}
+
+.event-config-item-label {
+  font-weight: 500;
+}
+
+.event-config-item.active .event-config-item-label {
+  font-weight: 600;
 }
 
 .event-config-item-fn {
   font-size: 11px;
-  color: var(--lc-text-muted);
+  color: var(--lc-text-3);
+}
+
+.event-config-item.active .event-config-item-fn {
+  color: var(--lc-signal-text);
 }
 
 .event-config-editor-pane {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -231,18 +259,30 @@ function handleCancel(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 24px;
 }
 
 .event-config-editor-title {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--lc-text);
 }
 
 .event-config-editor :deep(textarea) {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: 12.5px;
+  line-height: 1.65;
+  background: var(--lc-surface-sunken);
+}
+
+.event-config-dialog :deep(.el-dialog__footer) {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.event-config-dialog :deep(.el-dialog__footer .el-button + .el-button) {
+  margin-left: 0;
 }
 
 .event-config-error {
