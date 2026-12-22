@@ -258,3 +258,96 @@ manual openssl 校验步骤（全部通过才动线上文件）：
 - ESM 导出：`parseCertificatePem(pem: string | Buffer, now?: Date): CertMeta` 与 `readCertificateMeta(certPath: string, now?: Date): CertMeta`。
 - CLI：`node ssl-cert-meta.mjs <cert.pem>` -> stdout 输出格式化 JSON。
 - `CertMeta` 字段：`{ subject, issuer, validFrom, validTo, expireAt, daysLeft, fingerprint256, fingerprint, serialNumber, updatedAt }`；其中 `expireAt = validToDate.toISOString()`，`daysLeft = Math.ceil((validToMs - nowMs)/86400000)`（已过期为负数），`fingerprint256` 与 `fingerprint` 均为 `cert.fingerprint256`（`AA:BB:...` 大写冒号分隔）。后端可把它持久化到 `sys_deploy_env.certMeta`（只存元数据，绝不存私钥）。
+
+## 8. 切片 2「发布管理」只读/配置接口契约与执行模式（切片 3/4 共同遵守）
+
+### 8.1 权限与环境角色（`PermissionService` 共享入口）
+
+- `assertReleaseMenuPermission(user)`：`assertMenuCode(user, 'release-manage')`（admin 绕过菜单码）。
+- `assertReleaseButtonPermission(user, action)`：`action ∈ publish | switchVersion | deleteVersion | manageSsl | configServer`，内部走 `assertBuiltinAppButtonPermission(user, 'release-manage', action)`（非 admin 同时校验菜单权限与 `menu:<menuId>:<action>`；admin 绕过按钮码）。
+- `assertReleaseRuntimeRole(user, allowedRoles, message?)`：硬校验 `LC_RUNTIME_ENV` 在 `allowedRoles` 内，**admin 不豁免**，不满足抛 403。
+- `/api/auth/login` 的 `user` 与 `GET /api/auth/me` 均含 `runtimeEnv: 'development'|'test'|'production'`。
+- `GET /api/release/aggregate-versions`：菜单权限 + 仅 `development` 角色（本机角色即使 admin 也 403）。
+
+### 8.2 本机/远端读取模式判定（`ReleaseRegistryService.isLocalTarget`）
+
+满足任一条件即**本机文件系统模式**（直接读写本机 `RELEASE_BASE_DIR` / `RELEASE_STATE_ROOT`）：
+1. `runtimeEnv !== 'development'` 且请求 `envKey` 等于本机环境（`production`→`prod`、`test`→`test`）；
+2. `sys_deploy_env.serverId` 为 `NULL`（未绑定 SSH 远端目标，开发环境本地目录联调/测试模式）。
+
+其余（`development` 角色且 `sys_deploy_env.serverId` 非空）为 **SSH 远端模式**：通过 `lib/ssh_executor.ts` 在本机 spawn OpenSSH 客户端（`shell: false`），向远端固定 `bash -s` 脚本（stdin 传入固定脚本，`shq` 转义白名单 argv 参数 `envKey` / `taskId`）调用远端 `node --input-type=commonjs -e` 只读采集脚本读取同样目录结构、`df -B1 --output=size,avail`、内存与 `systemctl is-active`，stdout 单行紧凑 JSON 返回后端组装。
+
+`overview` 与聚合接口中**单环境 SSH 失败或目录读取异常统一降级为 HTTP 200 + `{ code: 0, data: { envKey, reachable: false, message, currentReleaseId: null, previousReleaseId: null, versions: [], events: [], serverStats: null, serviceStatus: 'unreachable', backups: [], domain, sslMode, backendPort, certMeta } }`**，不整页 500。`tasks/:taskId` 本机/远端 task JSON 与本地 `sys_deploy_job` 均无匹配时返回 404。
+
+### 8.3 表与加密
+
+- `sys_deploy_server`：`id, name(64), host(255), ssh_port(默认22), username(默认lingcraft-deploy), auth_type(password|key，默认key), secret_enc(TEXT nullable), remark(255，默认''), created_at, updated_at`。
+  - `secret_enc`：AES-256-GCM，key = `sha256(DEPLOY_SECRET_KEY || JWT_SECRET).digest()`，12 字节随机 IV，格式 `base64url(iv).base64url(tag).base64url(cipher)`（3 段点分隔）。`DEPLOY_SECRET_KEY` 留空时用 `JWT_SECRET` 并仅 warn 一次。
+  - **任何接口响应 DTO 绝不包含 `secretEnc` / 密码 / 私钥原文**，只返回 `hasSecret` 与 `secretStatus`（`'已设置' | '未设置'`）。
+- `sys_deploy_env`：`env_key('test'|'prod'，唯一), server_id(nullable), domain, backend_port(test 7002/prod 7001), ssl_mode('certbot'|'manual'), cert_meta(JSON nullable，绝不存私钥), maintenance_mode(bool), created_at, updated_at`。启动幂等种子两行，默认域名 `test.lingcraft.xiegaojun.cn` / `lingcraft.xiegaojun.cn`。
+- `sys_deploy_job`：`id, task_id(80，唯一), env_key(16), action(32), release_id(80 nullable), target_release_id(80 nullable), status(20), step(64 nullable), progress(int 默认0), log_text(TEXT nullable，仅留最近约200行), error(1024 nullable), operator(64 nullable), created_at, updated_at, finished_at(nullable)`。切片 3 写接口创建与更新台账；切片 2 只读任务查询合并该表与 `<stateRoot>/<env>/tasks/<taskId>.json`（文件字段优先于 DB 字段，附加 `job` 字段为 DB 台账摘要）。
+
+### 8.4 接口路径、请求与响应 `data` 结构
+
+统一响应信封 `{ code, message, data }`（成功 `code=0`）。所有路径均需 `release-manage` 菜单权限。
+
+- `GET /api/release/context`：`{ runtimeEnv, currentEnvKey: 'prod'|'test'|null, envs: [EnvSummary, EnvSummary] }`（固定 test、prod 顺序）。
+  `EnvSummary = { envKey, serverId: number|null, domain, backendPort, sslMode, certMeta: object|null, maintenanceMode, updatedAt }`。
+- `GET /api/release/servers`：`ServerDto[]`（数组，非分页）：
+  `ServerDto = { id, name, host, sshPort, username, authType: 'password'|'key', hasSecret, secretStatus: '已设置'|'未设置', remark, createdAt, updatedAt }`。
+- `POST /api/release/servers`（`configServer` + 仅 `development`）：body `{ name, host, sshPort?, username?, authType?, secret?, remark? }`。
+  - 校验：`name` trim 后 1–64；`host` 匹配 `^[A-Za-z0-9][A-Za-z0-9.:-]{0,254}$`（首字符字母数字、非 `-`，禁空白/分号/引号）；`sshPort` 整数 1–65535；`username` 匹配 `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`；`authType` `password|key`；`secret` ≤32KB。
+- `PUT /api/release/servers/:id`（`configServer` + 仅 `development`）：部分更新；`secret` 未传或空串保留原凭据，非空重新加密；`clearSecret: true` 清除凭据。
+- `DELETE /api/release/servers/:id`（`configServer` + 仅 `development`）：若被 `sys_deploy_env.serverId` 引用返回 400「请先解除环境目标绑定」，否则删除并 `data: null`。
+- `POST /api/release/servers/:id/test-ssh`（`configServer` + 仅 `development`）：固定只读脚本 `printf 'ok\n'`，成功 `{ ok: true, message: 'SSH 连接成功', latencyMs }`；失败抛 502（stderr 已脱敏，不含密码/私钥）。
+- `PUT /api/release/envs/:envKey`（`envKey` 仅 `test|prod`）：
+  - 含 `serverId`/`backendPort`：`configServer` + 仅 `development`；`serverId` 为 null 或已存在的 `sys_deploy_server.id`；`backendPort` 整数 1–65535 且不得与另一环境端口相同（冲突 400）。
+  - 含 `domain`/`sslMode`：`manageSsl`；`development` 可改 test/prod，`test`/`production` 本机角色只能改本机 envKey（跨环境 403）。`domain` 为 `''` 或严格 FQDN（`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$`，≤253，禁端口/下划线/空白/斜杠/分号）；`sslMode` `certbot|manual`。
+  - 两组同时提交时对两组权限分别校验，任一失败整批拒绝不写库。成功返回 `EnvSummary`。**本接口只保存非敏感字段，不在切片 2 触发远端证书应用；切片 3 另提供 SSL apply/renew/precheck 接口。**
+- `GET /api/release/overview?env=test|prod`（`env` 非法 400；本机角色跨环境 403；缺省开发角色 `test`、本机角色本机 envKey）：`data`：
+
+```ts
+{
+  envKey: 'test' | 'prod',
+  reachable: boolean,
+  message?: string,                    // reachable=false 时的错误摘要
+  currentReleaseId: string | null,     // current 软链 realpath basename
+  previousReleaseId: string | null,    // state.json.previousReleaseId 优先，否则最近成功 publish/promote/switch 事件的 previousReleaseId
+  versions: Array<{
+    id: string,
+    meta: Record<string, unknown> | null,      // release-meta.json
+    version: Record<string, unknown> | null,   // web/version.json
+    remark: string | null,
+    gitSha: string | null,
+    buildTime: string | null,
+    sha256: string | null,                    // meta.sha256（内容清单 hash）
+    sizeBytes: number,                        // 目录实际字节数（30s + meta mtime 缓存）
+    isCurrent: boolean,
+    isPrevious: boolean,
+    packageDeleted: boolean,                  // true = 已物理删除占位行（不在磁盘上，由 delete 事件台账保留）
+    status: 'running' | 'available' | 'deleted',
+    updatedAt: string | null,
+  }>,                                  // 在盘版本按 id 倒序在前，已删除占位项追加在后
+  events: Array<Record<string, unknown> & { packageDeleted: boolean }>, // events.jsonl 按 time 倒序最多 200 条（坏行跳过）；事件 releaseId 不在磁盘时 packageDeleted=true
+  serverStats: {
+    diskTotalBytes: number | null,
+    diskFreeBytes: number | null,
+    diskUsedBytes: number | null,
+    memTotalBytes: number,
+    memFreeBytes: number,
+    memUsedBytes: number,
+    loadavg: number[],
+  } | null,                            // 本机 df 不可用时 disk* 为 null（前端显示「—」，不伪造数值）
+  serviceStatus: string,               // releaseTestMode 时 'test-mode'，否则 systemctl is-active 或 active/inactive；离线为 'unreachable'
+  backups: Array<{ file: string, sizeBytes: number, createdAt: string, mtime: string }>, // backups 下 *.sql / *.sql.gz，mtime 倒序
+  domain: string,
+  sslMode: 'certbot' | 'manual',
+  backendPort: number,
+  certMeta: Record<string, unknown> | null,   // sys_deploy_env.cert_meta（证书元数据）
+}
+```
+
+- `GET /api/release/aggregate-versions`（仅 `development` 角色）：并发读取 test/prod 后合并 `versions` 并集（按 id 倒序）：
+  `{ testReachable: boolean, prodReachable: boolean, versions: Array<{ id, meta: object|null, inTest: boolean, inProd: boolean, currentInTest: boolean, currentInProd: boolean, packageDeletedOnTest: boolean, packageDeletedOnProd: boolean }> }`。
+  其中 `inTest`/`inProd` 表示该环境磁盘上存在可用包（未物理删除）；`packageDeletedOnTest`/`OnProd` 仅在该环境台账已知但包已删除占位时为 true。
+- `GET /api/release/tasks/:taskId?env=test|prod`：`taskId` 须匹配 `^[A-Za-z0-9._-]{1,80}$` 且不含 `..`（否则 400 防路径穿越）；环境范围规则同 `overview`。合并返回 `{ taskId, envKey?, action?, status?, step?, progress?, logs?, error?, finishedAt?, ...taskJsonFields, job: JobSummary|null }`；DB 与目标 task 文件均不存在返回 404。
