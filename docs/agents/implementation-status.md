@@ -4,6 +4,21 @@ LingCraft-OA 的 `/implement-spec` 收尾交接（更新于 2026-12-21；v3 收�
 Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已全部实现、合并进集成分支并关闭**。
 集成分支：`feat/lingcraft-oa-v1`（已推送 origin）。`main` 仍是 Initial commit，收尾时再合（`/pr` 或合入 `main`）。
 
+## v4 实施（Spec #67：主题/性能/流程画布/发布管理与阿里云上线）
+
+- 规格与决策：`docs/specs/v4/`（00–05）、ADR-0014/0015/0016、修订 ADR-0006 派生色折叠口径、高保真原型与截图 `docs/design/v4-release-manage/`（基线提交 `76ef559`）。
+- 子票与合并记录（串行 worktree 实施合并到本地 `feat/lingcraft-oa-v1`，未 push / 未合 main）：
+
+| 票 | 内容 | 状态 / 合并提交 |
+|---|---|---|
+| #68 | 主题令牌阶梯与对比度护栏、FormCreate 暗色 label/事件弹窗/powered-by、角色权限 label/树、视图操作列自适应、资源管理器默认 50 与图片缩略图/预览、桌面手动拖拽排序 | 已合并 `75f0a9c`（合并后 typecheck/lint/format/build、Seam A settings 13 + bootstrap 10、Seam B 27 项通过） |
+| #69 | 核心表结构治理、组织用户性能、部门成员模型与全局用户选择组件 | 待实施 |
+| #70 | 流程设计器去连线模式、键盘删除与画布拖拽体验 | 被 #69 阻塞 |
+| #71 | 生产运行基座与发布管理内置应用 | 待实施 |
+| #72 | 阿里云环境引导与上线验收 | 被 #68–#71 阻塞 |
+
+- #68 落地口径：主色 `light-*` 阶梯恢复真实色阶，新增 `--lc-signal-text`（浅 `#9c5800`）/`--lc-signal-soft-solid` 等令牌；`check-css-tokens.mjs` 新增裸色棘轮基线 `scripts/css-color-baseline.json`；资源管理器默认 `pageSize=50`（「文件管理」页签仍默认 10）；`desktopPrefs` 新增 `sortBy='custom'` 与 `customOrder`（`sys_user_setting.desktop_custom_order` JSON 列启动幂等补列）。
+
 ## v3 实施（/implement-spec #44，已完成 22/22，2026-12-21 收尾）
 
 - Spec：Issue #44（按钮与权限重构、表单/流程/视图/看板设计升级、桌面分组与回收站）；子票 **#45–#66（22 张）**，均为 #44 原生 sub-issue、`ready-for-agent`、原生 blocked-by。
