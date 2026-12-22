@@ -1,5 +1,5 @@
 import fsp from 'node:fs/promises';
-import { compare, hashSync } from 'bcryptjs';
+import { compare, hash } from 'bcryptjs';
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { IMAGE_MAX_BYTES, IMAGE_MIME_TYPES } from '../../../lib/image_upload.ts';
@@ -124,7 +124,7 @@ export class ProfileService {
     if (!matched) {
       throw new ApiError(400, '原密码不正确');
     }
-    await this.SysUser.update({ id: fresh.id }, { passwordHash: hashSync(newPassword, BCRYPT_ROUNDS) });
+    await this.SysUser.update({ id: fresh.id }, { passwordHash: await hash(newPassword, BCRYPT_ROUNDS) });
   }
 
   /**

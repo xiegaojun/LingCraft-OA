@@ -1,7 +1,8 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
+import { getUserOptionsVersion } from '../../../lib/user_options_version.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
-import { DeptService, type DeptTreeNode } from '../../dept/service/DeptService.ts';
+import { DeptService, type BasicDeptTreeNode, type DeptTreeNode } from '../../dept/service/DeptService.ts';
 import { deriveRecordTitle } from '../lib/record-title.ts';
 import { quoteIdentifier } from '../lib/schema.ts';
 import { FormDef } from '../model/FormDef.ts';
@@ -48,6 +49,18 @@ export interface FormRoleOption {
 }
 
 const RELATION_OPTIONS_LIMIT = 100;
+/** 用户候选项进程内缓存 TTL（毫秒）；写操作同时递增版本号立即失效 */
+const USER_OPTIONS_CACHE_TTL_MS = 15_000;
+
+/** 表单用户候选项一次加载结果（扁平 users + 部门分组树 userTree） */
+export interface FormUserOptionsBundle {
+  users: FormUserOption[];
+  userTree: FormUserTreeNode[];
+}
+
+function inPlaceholders(values: readonly unknown[]): string {
+  return values.map(() => '?').join(', ');
+}
 
 /**
  * 表单运行时选项服务（业务组件下拉数据源）：
@@ -68,17 +81,70 @@ export class FormOptionService {
   @Inject()
   private readonly FormDef: typeof FormDef;
 
+  private userOptionsCache: {
+    version: number;
+    expiresAt: number;
+    promise: Promise<FormUserOptionsBundle>;
+  } | null = null;
+
+  /**
+   * 表单用户候选项一次组装（扁平 users + 部门分组 userTree 共享同一次启用用户查询与轻量部门树）：
+   * 全部走 `model: null` 原始 SQL 只读必要列（不查 password_hash、不实例化 Bone），
+   * 缓存 TTL 15s 且校验全局版本号；用户/部门写操作 bump 版本后立即重算。
+   */
+  async listUserOptionsBundle(): Promise<FormUserOptionsBundle> {
+    const version = getUserOptionsVersion();
+    const now = Date.now();
+    const cached = this.userOptionsCache;
+    if (cached && cached.version === version && cached.expiresAt > now) {
+      return cached.promise;
+    }
+    const promise = this.buildUserOptionsBundle();
+    this.userOptionsCache = { version, expiresAt: now + USER_OPTIONS_CACHE_TTL_MS, promise };
+    promise.catch(() => {
+      if (this.userOptionsCache?.promise === promise) {
+        this.userOptionsCache = null;
+      }
+    });
+    return promise;
+  }
+
   /** 启用用户候选项（按 id 升序；含带出字段所需的账号/手机/邮箱/所属部门/角色/状态，不含密码） */
   async listEnabledUsers(): Promise<FormUserOption[]> {
-    const users = (await this.SysUser.find().order('id', 'asc')).filter((user) => user.status === 'enabled');
-    if (users.length === 0) {
-      return [];
-    }
+    return (await this.listUserOptionsBundle()).users;
+  }
+
+  /** 用户选择树候选项（部门分组 + 启用用户叶子，与扁平列表共享一次计算） */
+  async listUserTree(): Promise<FormUserTreeNode[]> {
+    return (await this.listUserOptionsBundle()).userTree;
+  }
+
+  private async buildUserOptionsBundle(): Promise<FormUserOptionsBundle> {
+    const userRows = rawQueryRows(
+      await rawQuery(
+        this.SysUser,
+        'SELECT id, name, username, phone, email, dept_id, status FROM `sys_user` WHERE status = ? ORDER BY id ASC',
+        ['enabled'],
+      ),
+    );
+    const enabledIds = new Set(userRows.map((row) => Number(row.id)));
     const deptRows = rawQueryRows(await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_dept` ORDER BY id ASC'));
     const deptNames = new Map(deptRows.map((row) => [Number(row.id), String(row.name)]));
     const roleRows = rawQueryRows(await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_role` ORDER BY id ASC'));
     const roleNames = new Map(roleRows.map((row) => [Number(row.id), String(row.name)]));
-    const bindingRows = rawQueryRows(await rawQuery(this.FormDef, 'SELECT user_id, role_id FROM `sys_user_role`'));
+
+    // 仅拉取启用用户涉及的角色绑定（避免全量 user_role Bone，启用用户为空时直接跳过）
+    const enabledIdList = [...enabledIds];
+    const bindingRows =
+      enabledIdList.length === 0
+        ? []
+        : rawQueryRows(
+            await rawQuery(
+              this.SysUser,
+              `SELECT user_id, role_id FROM \`sys_user_role\` WHERE user_id IN (${inPlaceholders(enabledIdList)})`,
+              enabledIdList,
+            ),
+          );
     const rolesByUser = new Map<number, number[]>();
     for (const row of bindingRows) {
       const userId = Number(row.user_id);
@@ -88,41 +154,35 @@ export class FormOptionService {
       }
       rolesByUser.set(userId, [...(rolesByUser.get(userId) ?? []), roleId]);
     }
-    return users.map((user) => {
-      const id = Number(user.id);
-      const deptId = user.deptId === null || user.deptId === undefined ? null : Number(user.deptId);
+
+    const users: FormUserOption[] = userRows.map((row) => {
+      const id = Number(row.id);
+      const deptId = row.dept_id === null || row.dept_id === undefined ? null : Number(row.dept_id);
       const roleIds = [...new Set(rolesByUser.get(id) ?? [])].sort((a, b) => a - b);
       return {
         id,
-        name: user.name,
-        username: user.username,
-        phone: user.phone ?? null,
-        email: user.email ?? null,
+        name: String(row.name),
+        username: String(row.username),
+        phone: row.phone === null || row.phone === undefined ? null : String(row.phone),
+        email: row.email === null || row.email === undefined ? null : String(row.email),
         deptId,
         deptName: deptId === null ? null : (deptNames.get(deptId) ?? null),
         roleIds,
         roleNames: roleIds
           .map((roleId) => roleNames.get(roleId))
           .filter((name): name is string => typeof name === 'string'),
-        status: user.status,
+        status: String(row.status),
       };
     });
-  }
 
-  /**
-   * 用户选择树候选项：按部门树分组的启用用户（部门节点不可选，用户叶子可选）；
-   * 未归属部门（或部门已不存在）的启用用户归入「未分配部门」分组。
-   */
-  async listUserTree(): Promise<FormUserTreeNode[]> {
-    const depts = await this.deptService.getDeptTree();
-    const users = (await this.SysUser.find().order('id', 'asc')).filter((user) => user.status === 'enabled');
+    // 轻量部门树（不再调带负责人/用户计数与全量用户的 getDeptTree，也不重复查用户）
+    const depts = await this.deptService.getBasicDeptTree();
     const usersByDept = new Map<number, Array<{ id: number; name: string }>>();
     for (const user of users) {
-      if (user.deptId === null || user.deptId === undefined) {
+      if (user.deptId === null) {
         continue;
       }
-      const deptId = Number(user.deptId);
-      usersByDept.set(deptId, [...(usersByDept.get(deptId) ?? []), { id: Number(user.id), name: user.name }]);
+      usersByDept.set(user.deptId, [...(usersByDept.get(user.deptId) ?? []), { id: user.id, name: user.name }]);
     }
     const placed = new Set<number>();
     const toUserLeaf = (user: { id: number; name: string }): FormUserTreeNode => ({
@@ -131,7 +191,7 @@ export class FormOptionService {
       name: user.name,
       isUser: true,
     });
-    const toDeptNode = (dept: DeptTreeNode): FormUserTreeNode => {
+    const toDeptNode = (dept: BasicDeptTreeNode): FormUserTreeNode => {
       const own = usersByDept.get(dept.id) ?? [];
       for (const user of own) {
         placed.add(user.id);
@@ -142,22 +202,22 @@ export class FormOptionService {
         name: dept.name,
         isUser: false,
         disabled: true,
-        children: [...(dept.children ?? []).map(toDeptNode), ...own.map(toUserLeaf)],
+        children: [...dept.children.map(toDeptNode), ...own.map(toUserLeaf)],
       };
     };
-    const tree = depts.map(toDeptNode);
-    const unplaced = users.filter((user) => !placed.has(Number(user.id)));
+    const userTree = depts.map(toDeptNode);
+    const unplaced = users.filter((user) => !placed.has(user.id));
     if (unplaced.length > 0) {
-      tree.push({
+      userTree.push({
         key: 'd-unassigned',
         value: 0,
         name: '未分配部门',
         isUser: false,
         disabled: true,
-        children: unplaced.map((user) => toUserLeaf({ id: Number(user.id), name: user.name })),
+        children: unplaced.map((user) => toUserLeaf({ id: user.id, name: user.name })),
       });
     }
-    return tree;
+    return { users, userTree };
   }
 
   /** 部门树候选项（根部门数组，子部门按排序值升序） */

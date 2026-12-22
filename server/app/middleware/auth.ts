@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import type { Application, Context, Next } from 'egg';
 import { sendError } from '../lib/api_response.ts';
 import { verifyAccessToken, type JwtConfig } from '../lib/jwt.ts';
+import { needsLastSeenRefresh } from '../lib/last_seen.ts';
 import { SysUser } from '../module/auth/model/SysUser.ts';
 
 export interface AuthMiddlewareOptions {
@@ -19,6 +20,8 @@ const BEARER_TOKEN_PATTERN = /^Bearer\s+(\S+)$/i;
 export default function authMiddleware(options: AuthMiddlewareOptions, app: Application) {
   const publicPaths = new Set(options?.publicPaths ?? []);
   const jwtConfig: JwtConfig = app.config.jwt;
+  // 仅在写库在途期间去重并发请求，写库完成后即移除（不跨请求缓存状态）
+  const lastSeenInflight = new Set<number>();
 
   return async function auth(ctx: Context, next: Next): Promise<void> {
     const isApiRequest = ctx.path === '/api' || ctx.path.startsWith('/api/');
@@ -59,8 +62,18 @@ export default function authMiddleware(options: AuthMiddlewareOptions, app: Appl
     }
 
     ctx.currentUser = user;
-    // 受保护请求刷新最近认证时间（用于用户管理「是否在线」列）
-    await SysUser.update({ id: user.id }, { lastSeenAt: new Date() });
+    // 受保护请求按需刷新最近认证时间（用于用户管理「是否在线」列）：
+    // 仅当 last_seen_at 为空或距今 >=60s 才按主键 UPDATE，加在途去重防并发写风暴；写失败只告警不阻断请求
+    if (needsLastSeenRefresh(user.lastSeenAt) && !lastSeenInflight.has(userId)) {
+      lastSeenInflight.add(userId);
+      try {
+        await SysUser.update({ id: user.id }, { lastSeenAt: new Date() });
+      } catch (error) {
+        ctx.logger.warn('[auth] refresh last_seen_at failed for user %d: %s', userId, (error as Error).message);
+      } finally {
+        lastSeenInflight.delete(userId);
+      }
+    }
     await next();
   };
 }

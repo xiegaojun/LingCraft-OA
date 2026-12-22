@@ -1,5 +1,6 @@
 import { AccessLevel, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { isSuperAdmin, type SysUser } from '../../auth/model/SysUser.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
 import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
@@ -9,6 +10,10 @@ import { SysRoleMenu } from '../../role/model/SysRoleMenu.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
 import { ViewDef } from '../../view/model/ViewDef.ts';
 import type { BuiltinAppButtonAction, BuiltinAppMenuCode } from '../lib/fixed_buttons.ts';
+
+function inPlaceholders(values: readonly unknown[]): string {
+  return values.map(() => '?').join(', ');
+}
 import { computeEffectiveButtonCodes, menuButtonCode } from './button_grants.ts';
 
 /** 用户权限：可访问菜单 id 集合、可访问内置菜单 code 集合与按钮权限码集合（所有角色权限的并集） */
@@ -25,10 +30,12 @@ export interface UserPermissions {
  */
 @SingletonProto({ accessLevel: AccessLevel.PUBLIC })
 export class PermissionService {
-  /** 用户拥有的角色 id 列表 */
+  /** 用户拥有的角色 id 列表（按 user_id 参数化精确查询） */
   async getUserRoleIds(userId: number): Promise<number[]> {
-    const links = await SysUserRole.find({ userId });
-    return links.map((link) => Number(link.roleId));
+    const rows = rawQueryRows(
+      await rawQuery(SysUserRole, 'SELECT role_id FROM `sys_user_role` WHERE user_id = ?', [userId]),
+    );
+    return rows.map((row) => Number(row.role_id));
   }
 
   /**
@@ -39,9 +46,9 @@ export class PermissionService {
    * - 内置超管 admin 返回全部菜单与全部按钮定义权限码。
    */
   async getUserPermissions(user: SysUser): Promise<UserPermissions> {
-    const menus = await SysMenu.find().order('sort', 'asc').order('id', 'asc');
-    const buttons = await SysButton.find().order('id', 'asc');
     if (isSuperAdmin(user)) {
+      const menus = await SysMenu.find().order('sort', 'asc').order('id', 'asc');
+      const buttons = await SysButton.find().order('id', 'asc');
       const configs = await SysMenuButton.find();
       const effectiveCodes = computeEffectiveButtonCodes(configs, [], buttons, menus);
       return {
@@ -53,32 +60,79 @@ export class PermissionService {
 
     const roleIds = new Set(await this.getUserRoleIds(Number(user.id)));
     if (roleIds.size === 0) {
+      // 无角色直接返回空权限，0 次角色菜单/按钮/菜单按钮查询
       return { menuIds: [], menuCodes: [], buttonCodes: [] };
     }
 
-    const roleMenuLinks = await SysRoleMenu.find();
-    const grantedMenuIds = new Set(
-      roleMenuLinks.filter((link) => roleIds.has(Number(link.roleId))).map((link) => Number(link.menuId)),
+    // 按用户 roleIds 参数化 IN 精确过滤授权关系（实时查询，角色授权变更立即生效，无缓存脏读）
+    const roleIdList = [...roleIds];
+    const roleLinkPlaceholders = inPlaceholders(roleIdList);
+    const roleMenuRows = rawQueryRows(
+      await rawQuery(
+        SysRoleMenu,
+        `SELECT role_id, menu_id FROM \`sys_role_menu\` WHERE role_id IN (${roleLinkPlaceholders})`,
+        roleIdList,
+      ),
     );
-    const visibleMenus = menus.filter((menu) => grantedMenuIds.has(Number(menu.id)));
+    const grantedMenuIds = new Set(roleMenuRows.map((row) => Number(row.menu_id)));
 
-    const roleButtonLinks = await SysRoleButton.find();
+    const roleButtonRows = rawQueryRows(
+      await rawQuery(
+        SysRoleButton,
+        `SELECT role_id, button_id, config_id FROM \`sys_role_button\` WHERE role_id IN (${roleLinkPlaceholders})`,
+        roleIdList,
+      ),
+    );
     const grantedConfigIds = new Set<number>();
     const legacyButtonIds = new Set<number>();
-    for (const link of roleButtonLinks) {
-      if (!roleIds.has(Number(link.roleId))) {
-        continue;
-      }
-      if (link.configId !== null && link.configId !== undefined) {
-        grantedConfigIds.add(Number(link.configId));
+    for (const link of roleButtonRows) {
+      if (link.config_id !== null && link.config_id !== undefined) {
+        grantedConfigIds.add(Number(link.config_id));
       } else {
-        legacyButtonIds.add(Number(link.buttonId));
+        legacyButtonIds.add(Number(link.button_id));
       }
     }
-    const grantedConfigs =
-      grantedConfigIds.size === 0
+
+    const configIdList = [...grantedConfigIds];
+    const configRows =
+      configIdList.length === 0
         ? []
-        : (await SysMenuButton.find()).filter((config) => grantedConfigIds.has(Number(config.id)));
+        : rawQueryRows(
+            await rawQuery(
+              SysMenuButton,
+              `SELECT id, owner_type, owner_id, button_id FROM \`sys_menu_button\` WHERE id IN (${inPlaceholders(configIdList)})`,
+              configIdList,
+            ),
+          );
+    const grantedConfigs = configRows.map(
+      (row) =>
+        ({
+          id: Number(row.id),
+          ownerType: String(row.owner_type),
+          ownerId: Number(row.owner_id),
+          buttonId: Number(row.button_id),
+        }) as unknown as SysMenuButton,
+    );
+
+    // 菜单与按钮定义为小型目录表；按钮目录按已授权 config/遗留 buttonIds 精确 IN 查询
+    const menus = await SysMenu.find().order('sort', 'asc').order('id', 'asc');
+    const neededButtonIds = new Set<number>([...legacyButtonIds]);
+    for (const config of grantedConfigs) neededButtonIds.add(Number(config.buttonId));
+    const neededButtonIdList = [...neededButtonIds];
+    const buttonRows =
+      neededButtonIdList.length === 0
+        ? []
+        : rawQueryRows(
+            await rawQuery(
+              SysButton,
+              `SELECT id, code, type FROM \`sys_button\` WHERE id IN (${inPlaceholders(neededButtonIdList)})`,
+              neededButtonIdList,
+            ),
+          );
+    const buttons = buttonRows.map(
+      (row) => ({ id: Number(row.id), code: String(row.code), type: String(row.type) }) as unknown as SysButton,
+    );
+    const visibleMenus = menus.filter((menu) => grantedMenuIds.has(Number(menu.id)));
     const buttonCodes = computeEffectiveButtonCodes(grantedConfigs, [...legacyButtonIds], buttons, menus);
 
     return {
@@ -170,11 +224,16 @@ export class PermissionService {
       return;
     }
     const permissions = await this.getUserPermissions(user);
-    const menus = await SysMenu.find();
-    const userMenu = menus.find((menu) => menu.code === 'user-manage');
+    const menuRows = rawQueryRows(
+      await rawQuery(SysMenu, 'SELECT id, code, name FROM `sys_menu` WHERE code IN (?, ?)', [
+        'user-manage',
+        'org-manage',
+      ]),
+    );
+    const userMenu = menuRows.find((menu) => menu.code === 'user-manage');
     const userMenuId = userMenu ? Number(userMenu.id) : null;
     const hasUserManageMenu = userMenuId !== null && permissions.menuIds.includes(userMenuId);
-    const orgMenu = menus.find((menu) => menu.code === 'org-manage');
+    const orgMenu = menuRows.find((menu) => menu.code === 'org-manage');
     const orgMenuId = orgMenu ? Number(orgMenu.id) : null;
     const hasOrgUser =
       orgMenuId !== null &&

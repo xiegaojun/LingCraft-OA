@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { hashSync } from 'bcryptjs';
+import { hash } from 'bcryptjs';
 import mysql from 'mysql2/promise';
 import type { Application, ILifecycleBoot } from 'egg';
 import {
@@ -593,7 +593,7 @@ export default class AppBootHook implements ILifecycleBoot {
       await SysUser.create({
         username: DEFAULT_ADMIN_USERNAME,
         name: '超级管理员',
-        passwordHash: hashSync(DEFAULT_ADMIN_PASSWORD, BCRYPT_ROUNDS),
+        passwordHash: await hash(DEFAULT_ADMIN_PASSWORD, BCRYPT_ROUNDS),
         status: 'enabled',
         isBuiltin: true,
       });

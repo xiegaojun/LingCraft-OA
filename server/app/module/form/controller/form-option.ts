@@ -23,10 +23,7 @@ export class FormOptionController {
 
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/users' })
   async users(): Promise<ApiEnvelope<{ users: FormUserOption[]; userTree: FormUserTreeNode[] }>> {
-    return success({
-      users: await this.formOptionService.listEnabledUsers(),
-      userTree: await this.formOptionService.listUserTree(),
-    });
+    return success(await this.formOptionService.listUserOptionsBundle());
   }
 
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/depts' })
