@@ -115,6 +115,15 @@ export interface DeptTreeNode extends DeptItem {
   children: DeptTreeNode[];
 }
 
+/** 轻量部门树节点：仅基础结构字段，供用户表单部门选择与部门下拉使用 */
+export interface BasicDeptTreeNode {
+  id: number;
+  name: string;
+  parentId: number | null;
+  sort: number;
+  children: BasicDeptTreeNode[];
+}
+
 /** 用户（GLOSSARY: 系统账号，归属一个或多个部门、至多一个主部门；内置账号 admin 是超级管理员） */
 export interface UserItem {
   id: number;
@@ -215,9 +224,9 @@ export interface RoleGrantOptions {
   menus: MenuItem[];
 }
 
-/** 用户管理候选项：部门树与角色列表 */
+/** 用户管理候选项：轻量部门树与角色列表 */
 export interface UserOptions {
-  depts: DeptTreeNode[];
+  depts: BasicDeptTreeNode[];
   roles: RoleOption[];
 }
 

@@ -2,10 +2,12 @@
 import { computed, ref, watch } from 'vue';
 import DOMPurify from 'dompurify';
 import DeptPickerDialog from '@/components/pickers/DeptPickerDialog.vue';
+import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
 import RolePickerDialog from '@/components/pickers/RolePickerDialog.vue';
 import UserPickerDialog from '@/components/pickers/UserPickerDialog.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
 import { uploadFormFieldFile } from '@/api/forms';
+import { fetchUserBriefs, type UserBriefDetail } from '@/api/users';
 import { useAuthStore } from '@/stores/auth';
 import type {
   ButtonItem,
@@ -18,8 +20,6 @@ import type {
   FormFlex2LayoutNode,
   FormFlexLayoutNode,
   FormLayoutNode,
-  FormUserOption,
-  FormUserTreeNode,
   RoleOption,
 } from '@/types/api';
 import { resolveButtonDisplay } from './form-buttons';
@@ -41,7 +41,7 @@ import type { TdtPoint } from './tianditu';
 
 /**
  * 表单运行时布局递归渲染：按规范化 schema 渲染字段控件（Element Plus）与布局容器（分组/分栏/标签页）。
- * 业务组件：用户选择（按部门分组的树形选择，部门分组节点不可选、仅用户叶子可选）、部门选择（部门树选择）、
+ * 业务组件：用户选择（远程虚拟选择下拉）、部门选择（部门树选择）、
  * 弹窗选择器（userPicker/deptPicker/rolePicker：点击触发器打开弹窗选择，单选存 ID / 多选存 ID 数组，显示名称回显）、
  * 关联表单（目标表单记录下拉）、流水号（只读展示）。
  */
@@ -414,32 +414,24 @@ function withFallback(base: PickOption[], fieldName: string, fallbackPrefix: str
   return [...base, { id: value, label: display ? display : `${fallbackPrefix} #${value}` }];
 }
 
-/** 用户选择树节点值字段映射：树节点唯一键用 key（部门 d-<id> / 用户 u-<id>），选中值为用户 id（value） */
-const USER_TREE_PROPS = { value: 'value', label: 'name', children: 'children', disabled: 'disabled' };
-
-function containsUser(nodes: FormUserTreeNode[], id: number): boolean {
-  for (const node of nodes) {
-    if (node.isUser && node.value === id) {
-      return true;
-    }
-    if (node.children && containsUser(node.children, id)) {
-      return true;
-    }
+function userSelectModel(fieldName: string): number | number[] | null {
+  const value = props.values[fieldName];
+  if (props.fields[fieldName]?.multiple === true) {
+    return Array.isArray(value) ? value.map(Number).filter((id) => Number.isInteger(id) && id > 0) : [];
   }
-  return false;
+  return currentId(fieldName);
 }
 
-/** 用户选择树：已选用户不在候选中（如已停用/已删除）时追加回显叶子，优先显示服务端解析的名称 */
-function userTree(fieldName: string): FormUserTreeNode[] {
-  const value = currentId(fieldName);
-  if (value === null || containsUser(props.options.userTree, value)) {
-    return props.options.userTree;
+function handleUserSelectChange(fieldName: string, value: number | number[] | null): void {
+  if (props.fields[fieldName]?.multiple === true) {
+    const next = Array.isArray(value) ? value : [];
+    setFieldValue(fieldName, next);
+    props.fieldChangeHandler?.(fieldName, next);
+    return;
   }
-  const display = props.displays[fieldName];
-  return [
-    ...props.options.userTree,
-    { key: `u-fallback-${value}`, value, name: display ? display : `用户 #${value}`, isUser: true },
-  ];
+  const next = typeof value === 'number' && value > 0 ? value : undefined;
+  setFieldValue(fieldName, next);
+  props.fieldChangeHandler?.(fieldName, next);
 }
 
 function relationOptions(fieldName: string): PickOption[] {
@@ -671,14 +663,21 @@ function findDeptNameById(nodes: DeptTreeNode[], id: number): string | null {
   return null;
 }
 
-function pickerOptionName(field: FormField, id: number): string {
-  if (field.type === 'userPicker') {
-    return props.options.users.find((user) => user.id === id)?.name ?? `用户 #${id}`;
-  }
+function nonUserPickerOptionName(field: FormField, id: number): string {
   if (field.type === 'deptPicker') {
     return findDeptNameById(props.options.depts, id) ?? `部门 #${id}`;
   }
   return props.options.roles.find((role) => role.id === id)?.name ?? `角色 #${id}`;
+}
+
+interface UserCarrySource {
+  name: string;
+  username: string;
+  phone?: string | null;
+  email?: string | null;
+  deptName: string | null;
+  roleNames?: string[];
+  status: string;
 }
 
 /** 写入当前表单值（values 为运行时表单的响应式对象） */
@@ -713,7 +712,7 @@ function findByDept(nodes: DeptTreeNode[], id: number): DeptTreeNode | null {
   return null;
 }
 
-function userCarryValue(user: FormUserOption, source: string): string {
+function userCarryValue(user: UserCarrySource, source: string): string {
   switch (source) {
     case 'name':
       return user.name ?? '';
@@ -762,9 +761,9 @@ function roleCarryValue(role: RoleOption, source: string): string {
   return '';
 }
 
-function carryValueOf(field: FormField, id: number, source: string): string {
+function carryValueOf(field: FormField, id: number, source: string, briefById: Map<number, UserBriefDetail>): string {
   if (field.type === 'userPicker') {
-    const user = props.options.users.find((item) => item.id === id);
+    const user = briefById.get(id);
     return user ? userCarryValue(user, source) : '';
   }
   if (field.type === 'deptPicker') {
@@ -789,7 +788,7 @@ function coerceCarryValue(field: FormField, text: string): unknown {
   return text;
 }
 
-function applyCarryOver(field: FormField, ids: number[]): void {
+function applyCarryOver(field: FormField, ids: number[], briefById: Map<number, UserBriefDetail>): void {
   const mappings = field.carryOver;
   if (!mappings || mappings.length === 0) {
     return;
@@ -800,34 +799,46 @@ function applyCarryOver(field: FormField, ids: number[]): void {
       continue;
     }
     const text = ids
-      .map((id) => carryValueOf(field, id, mapping.source))
+      .map((id) => carryValueOf(field, id, mapping.source, briefById))
       .filter((value) => value !== '')
       .join(',');
     setFieldValue(mapping.target, coerceCarryValue(targetField, text));
   }
 }
 
-function handlePickerConfirm(ids: number[]): void {
+async function handlePickerConfirm(ids: number[]): Promise<void> {
   const field = activePickerField.value;
   if (!field) {
     return;
   }
+  const isUser = field.type === 'userPicker';
+  let briefById = new Map<number, UserBriefDetail>();
+  if (isUser && ids.length > 0) {
+    try {
+      const briefs = await fetchUserBriefs(ids);
+      briefById = new Map(briefs.map((item) => [item.id, item]));
+    } catch {
+      briefById = new Map();
+    }
+  }
+  const nameOf = (id: number): string =>
+    isUser ? (briefById.get(id)?.name ?? `用户 #${id}`) : nonUserPickerOptionName(field, id);
   if (pickerMultiple(field)) {
     setFieldValue(field.name, [...ids]);
-    setFieldDisplay(field.name, ids.length > 0 ? ids.map((id) => pickerOptionName(field, id)).join('、') : null);
-    applyCarryOver(field, ids);
+    setFieldDisplay(field.name, ids.length > 0 ? ids.map(nameOf).join('、') : null);
+    applyCarryOver(field, ids, briefById);
     props.fieldChangeHandler?.(field.name, [...ids]);
   } else {
     const id = ids[0];
     if (typeof id === 'number' && id > 0) {
       setFieldValue(field.name, id);
-      setFieldDisplay(field.name, pickerOptionName(field, id));
-      applyCarryOver(field, [id]);
+      setFieldDisplay(field.name, nameOf(id));
+      applyCarryOver(field, [id], briefById);
       props.fieldChangeHandler?.(field.name, id);
     } else {
       setFieldValue(field.name, undefined);
       setFieldDisplay(field.name, null);
-      applyCarryOver(field, []);
+      applyCarryOver(field, [], briefById);
       props.fieldChangeHandler?.(field.name, undefined);
     }
   }
@@ -984,21 +995,14 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
       />
-      <el-tree-select
+      <RemoteUserSelect
         v-else-if="fields[node.name].type === 'userSelect'"
-        v-model="values[node.name] as number | undefined"
-        :data="userTree(node.name)"
-        node-key="key"
-        :props="USER_TREE_PROPS"
-        check-strictly
-        default-expand-all
-        :render-after-expand="false"
-        filterable
-        clearable
+        :model-value="userSelectModel(node.name)"
+        :multiple="fields[node.name].multiple === true"
         :disabled="fieldIsDisabled(node.name)"
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
-        :data-testid="`runtime-field-${node.name}`"
-        @change="fieldChangeHandler?.(node.name, $event)"
+        :testid="`runtime-field-${node.name}`"
+        @change="handleUserSelectChange(node.name, $event)"
       />
       <el-tree-select
         v-else-if="fields[node.name].type === 'deptSelect'"
@@ -1609,7 +1613,6 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
     v-if="activePickerField && activePickerField.type === 'userPicker'"
     v-model="pickerVisible"
     :title="`选择${activePickerField.label}`"
-    :options="options.users"
     :selected-ids="pickerSelectedIds()"
     :multiple="pickerMultiple(activePickerField)"
     testid="runtime-user-picker"

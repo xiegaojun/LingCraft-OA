@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { createDept, deleteDept, fetchDeptOptions, fetchDeptTree, moveDept, updateDept } from '@/api/depts';
+import { createDept, deleteDept, fetchDeptTree, invalidateDeptTreeCache, moveDept, updateDept } from '@/api/depts';
 import { ApiError } from '@/api/http';
+import { fetchUserBriefs } from '@/api/users';
 import { useAuthStore } from '@/stores/auth';
 import UserPickerDialog from '@/components/pickers/UserPickerDialog.vue';
-import type { DeptTreeNode, DeptUserOption, MenuItem } from '@/types/api';
+import type { DeptTreeNode, MenuItem } from '@/types/api';
 import DeptUsersDialog from './DeptUsersDialog.vue';
 
 /** 组织架构页面：在「组织架构」内置菜单的窗口中渲染，维护多级部门树（多负责人、拖拽调整上级/排序）；操作按钮按固定按钮权限显隐 */
@@ -46,23 +47,30 @@ function flattenDepts(nodes: DeptTreeNode[], depth = 0, out: FlatDept[] = []): F
 }
 
 const deptTree = ref<DeptTreeNode[]>([]);
-const users = ref<DeptUserOption[]>([]);
 const loading = ref(false);
 const loadError = ref('');
 
 const flatDepts = computed<FlatDept[]>(() => flattenDepts(deptTree.value));
 
+/** 首屏与结构变更只拉部门树（SQL 聚合 userCount/负责人），不再请求 /depts/options 下载全量用户 */
 async function load(): Promise<void> {
   loading.value = true;
   loadError.value = '';
   try {
-    const [tree, options] = await Promise.all([fetchDeptTree(), fetchDeptOptions()]);
-    deptTree.value = tree;
-    users.value = options.users;
+    deptTree.value = await fetchDeptTree();
   } catch (error) {
     loadError.value = error instanceof ApiError ? error.message : '组织架构加载失败，请稍后重试';
   } finally {
     loading.value = false;
+  }
+}
+
+/** 部门成员变更后只轻量刷新部门树计数，不设置整页 loading、不触碰已打开的部门用户弹窗 */
+async function refreshDeptTreeOnly(): Promise<void> {
+  try {
+    deptTree.value = await fetchDeptTree();
+  } catch {
+    // 成员列表已在弹窗内刷新；树计数下次刷新页面时再同步
   }
 }
 
@@ -135,20 +143,37 @@ function openEdit(dept: DeptTreeNode): void {
   form.parentId = dept.parentId ?? 0;
   form.sort = dept.sort;
   form.leaderIds = dept.leaderIds?.length ? [...dept.leaderIds] : dept.leaderId ? [dept.leaderId] : [];
+  const seed = new Map(leaderNameCache.value);
+  (dept.leaderIds ?? []).forEach((id, index) => {
+    if (dept.leaderNames?.[index]) seed.set(id, dept.leaderNames[index]);
+  });
+  if (dept.leaderId && dept.leaderName && !seed.has(dept.leaderId)) {
+    seed.set(dept.leaderId, dept.leaderName);
+  }
+  leaderNameCache.value = seed;
   dialogVisible.value = true;
+  void fillMissingLeaderNames(form.leaderIds);
 }
 
-// 负责人弹窗多选（复用用户选择弹窗）
+// 负责人远程选择弹窗 + 姓名缓存（不依赖全量用户 options）
 const leaderDialogVisible = ref(false);
-const leaderPickerOptions = computed(() =>
-  users.value.map((user) => ({
-    id: user.id,
-    name: user.name,
-    sub: `${user.username}${user.status === 'disabled' ? '（停用）' : ''}`,
-  })),
+const leaderNameCache = ref<Map<number, string>>(new Map());
+const selectedLeaders = computed(() =>
+  form.leaderIds.map((id) => ({ id, name: leaderNameCache.value.get(id) ?? `用户 #${id}` })),
 );
-const leaderNameById = computed(() => new Map(users.value.map((user) => [user.id, user.name])));
-const selectedLeaderNames = computed(() => form.leaderIds.map((id) => leaderNameById.value.get(id) ?? `用户 #${id}`));
+
+async function fillMissingLeaderNames(ids: number[]): Promise<void> {
+  const missing = ids.filter((id) => !leaderNameCache.value.has(id));
+  if (missing.length === 0) return;
+  try {
+    const briefs = await fetchUserBriefs(missing);
+    const next = new Map(leaderNameCache.value);
+    for (const brief of briefs) next.set(brief.id, brief.name);
+    leaderNameCache.value = next;
+  } catch {
+    // 回填失败保留占位名称，不阻断部门表单其它字段编辑
+  }
+}
 
 function openLeaderPicker(): void {
   leaderDialogVisible.value = true;
@@ -156,6 +181,11 @@ function openLeaderPicker(): void {
 
 function handleLeaderConfirm(ids: number[]): void {
   form.leaderIds = [...ids];
+  void fillMissingLeaderNames(ids);
+}
+
+function removeLeader(id: number): void {
+  form.leaderIds = form.leaderIds.filter((item) => item !== id);
 }
 
 async function handleSubmit(): Promise<void> {
@@ -183,6 +213,7 @@ async function handleSubmit(): Promise<void> {
       ElMessage.success('部门已保存');
     }
     dialogVisible.value = false;
+    invalidateDeptTreeCache();
     await load();
   } catch (error) {
     formError.value = error instanceof ApiError ? error.message : '保存失败，请稍后重试';
@@ -206,6 +237,7 @@ async function handleDelete(dept: DeptTreeNode): Promise<void> {
   try {
     await deleteDept(dept.id);
     ElMessage.success('部门已删除');
+    invalidateDeptTreeCache();
     await load();
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
@@ -293,6 +325,7 @@ async function handleNodeDrop(draggingNode: TreeNodeLike, dropNode: TreeNodeLike
   try {
     await moveDept(draggingId, target);
     ElMessage.success('部门已移动');
+    invalidateDeptTreeCache();
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '移动失败，请稍后重试');
   } finally {
@@ -430,9 +463,19 @@ async function handleNodeDrop(draggingNode: TreeNodeLike, dropNode: TreeNodeLike
         </el-form-item>
         <el-form-item label="负责人">
           <div class="picker-trigger" data-testid="org-form-leader" @click="openLeaderPicker">
-            <template v-if="selectedLeaderNames.length > 0">
-              <el-tag v-for="name in selectedLeaderNames" :key="name" size="small" type="info" class="picker-tag">
-                {{ name }}
+            <template v-if="selectedLeaders.length > 0">
+              <el-tag
+                v-for="leader in selectedLeaders"
+                :key="leader.id"
+                size="small"
+                type="info"
+                closable
+                :disable-transitions="true"
+                class="picker-tag"
+                :data-testid="`org-form-leader-tag-${leader.id}`"
+                @close="removeLeader(leader.id)"
+              >
+                {{ leader.name }}
               </el-tag>
             </template>
             <span v-else class="picker-placeholder">点击选择负责人（可多选）</span>
@@ -451,14 +494,14 @@ async function handleNodeDrop(draggingNode: TreeNodeLike, dropNode: TreeNodeLike
     <UserPickerDialog
       v-model="leaderDialogVisible"
       title="选择部门负责人（可多选）"
-      :options="leaderPickerOptions"
       :selected-ids="form.leaderIds"
       :multiple="true"
+      :disable-disabled="true"
       testid="org-leader-picker"
       @confirm="handleLeaderConfirm"
     />
 
-    <DeptUsersDialog v-model="usersDialogVisible" :dept="usersDept" @changed="load" />
+    <DeptUsersDialog v-model="usersDialogVisible" :dept="usersDept" @changed="refreshDeptTreeOnly" />
   </div>
 </template>
 

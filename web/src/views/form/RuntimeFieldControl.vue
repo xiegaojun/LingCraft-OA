@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import DeptPickerDialog from '@/components/pickers/DeptPickerDialog.vue';
+import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
 import RolePickerDialog from '@/components/pickers/RolePickerDialog.vue';
 import UserPickerDialog from '@/components/pickers/UserPickerDialog.vue';
-import type { DeptTreeNode, FormField, FormUserOption, FormUserTreeNode, RoleOption } from '@/types/api';
+import { fetchUserBriefs, type UserBriefDetail } from '@/api/users';
+import type { DeptTreeNode, FormField, RoleOption } from '@/types/api';
 import { cityOptions } from './china-area';
 import RuntimeDataSelect from './RuntimeDataSelect.vue';
 import RuntimeDataTable from './RuntimeDataTable.vue';
@@ -66,30 +68,22 @@ function withFallback(base: PickOption[], name: string, fallbackPrefix: string):
   return [...base, { id: value, label: display ? display : `${fallbackPrefix} #${value}` }];
 }
 
-const USER_TREE_PROPS = { value: 'value', label: 'name', children: 'children', disabled: 'disabled' };
-
-function containsUser(nodes: FormUserTreeNode[], id: number): boolean {
-  for (const node of nodes) {
-    if (node.isUser && node.value === id) {
-      return true;
-    }
-    if (node.children && containsUser(node.children, id)) {
-      return true;
-    }
+const userSelectMultiple = computed(() => field.value?.multiple === true);
+const userSelectModel = computed<number | number[] | null>(() => {
+  if (userSelectMultiple.value) {
+    return Array.isArray(props.modelValue)
+      ? props.modelValue.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
   }
-  return false;
-}
+  return currentId();
+});
 
-function userTree(): FormUserTreeNode[] {
-  const value = currentId();
-  if (value === null || containsUser(ctx.options.userTree, value)) {
-    return ctx.options.userTree;
+function handleUserSelectUpdate(value: number | number[] | null): void {
+  if (userSelectMultiple.value) {
+    emitValue(Array.isArray(value) ? value : []);
+  } else {
+    emitValue(typeof value === 'number' && value > 0 ? value : undefined);
   }
-  const display = ctx.displays[props.fieldName];
-  return [
-    ...ctx.options.userTree,
-    { key: `u-fallback-${value}`, value, name: display ? display : `用户 #${value}`, isUser: true },
-  ];
 }
 
 function relationOptions(): PickOption[] {
@@ -207,14 +201,21 @@ function findDeptNameById(nodes: DeptTreeNode[], id: number): string | null {
   return null;
 }
 
-function pickerOptionName(target: FormField, id: number): string {
-  if (target.type === 'userPicker') {
-    return ctx.options.users.find((user) => user.id === id)?.name ?? `用户 #${id}`;
-  }
+function nonUserPickerOptionName(target: FormField, id: number): string {
   if (target.type === 'deptPicker') {
     return findDeptNameById(ctx.options.depts, id) ?? `部门 #${id}`;
   }
   return ctx.options.roles.find((role) => role.id === id)?.name ?? `角色 #${id}`;
+}
+
+interface UserCarrySource {
+  name: string;
+  username: string;
+  phone?: string | null;
+  email?: string | null;
+  deptName: string | null;
+  roleNames?: string[];
+  status: string;
 }
 
 function findByDept(nodes: DeptTreeNode[], id: number): DeptTreeNode | null {
@@ -226,7 +227,7 @@ function findByDept(nodes: DeptTreeNode[], id: number): DeptTreeNode | null {
   return null;
 }
 
-function userCarryValue(user: FormUserOption, source: string): string {
+function userCarryValue(user: UserCarrySource, source: string): string {
   switch (source) {
     case 'name':
       return user.name ?? '';
@@ -271,9 +272,14 @@ function roleCarryValue(role: RoleOption, source: string): string {
   return '';
 }
 
-function carryValueOf(sourceField: FormField, id: number, source: string): string {
+function carryValueOf(
+  sourceField: FormField,
+  id: number,
+  source: string,
+  briefById: Map<number, UserBriefDetail>,
+): string {
   if (sourceField.type === 'userPicker') {
-    const user = ctx.options.users.find((item) => item.id === id);
+    const user = briefById.get(id);
     return user ? userCarryValue(user, source) : '';
   }
   if (sourceField.type === 'deptPicker') {
@@ -297,38 +303,50 @@ function coerceCarryValue(targetField: FormField, text: string): unknown {
   return text;
 }
 
-function applyCarryOver(sourceField: FormField, ids: number[]): void {
+function applyCarryOver(sourceField: FormField, ids: number[], briefById: Map<number, UserBriefDetail>): void {
   const mappings = sourceField.carryOver;
   if (!mappings || mappings.length === 0) return;
   for (const mapping of mappings) {
     const targetField = ctx.fields.value[mapping.target];
     if (!targetField) continue;
     const text = ids
-      .map((id) => carryValueOf(sourceField, id, mapping.source))
+      .map((id) => carryValueOf(sourceField, id, mapping.source, briefById))
       .filter((value) => value !== '')
       .join(',');
     ctx.setValue(mapping.target, coerceCarryValue(targetField, text));
   }
 }
 
-function handlePickerConfirm(ids: number[]): void {
+async function handlePickerConfirm(ids: number[]): Promise<void> {
   const target = field.value;
   if (!target) return;
+  const isUser = target.type === 'userPicker';
+  let briefById = new Map<number, UserBriefDetail>();
+  if (isUser && ids.length > 0) {
+    try {
+      const briefs = await fetchUserBriefs(ids);
+      briefById = new Map(briefs.map((item) => [item.id, item]));
+    } catch {
+      briefById = new Map();
+    }
+  }
+  const nameOf = (id: number): string =>
+    isUser ? (briefById.get(id)?.name ?? `用户 #${id}`) : nonUserPickerOptionName(target, id);
   if (pickerMultiple(target)) {
     const next = [...ids];
     emitValue(next);
-    ctx.setDisplay(target.name, ids.length > 0 ? ids.map((id) => pickerOptionName(target, id)).join('、') : null);
-    applyCarryOver(target, ids);
+    ctx.setDisplay(target.name, ids.length > 0 ? ids.map(nameOf).join('、') : null);
+    applyCarryOver(target, ids, briefById);
   } else {
     const id = ids[0];
     if (typeof id === 'number' && id > 0) {
       emitValue(id);
-      ctx.setDisplay(target.name, pickerOptionName(target, id));
-      applyCarryOver(target, [id]);
+      ctx.setDisplay(target.name, nameOf(id));
+      applyCarryOver(target, [id], briefById);
     } else {
       emitValue(undefined);
       ctx.setDisplay(target.name, null);
-      applyCarryOver(target, []);
+      applyCarryOver(target, [], briefById);
     }
   }
 }
@@ -348,21 +366,14 @@ const stringArrayModelValue = computed<string[] | undefined>(() =>
 
 <template>
   <div v-if="field" class="lc-runtime-field" :class="`lc-runtime-field--${type}`" @click="clickHandler?.($event)">
-    <el-tree-select
+    <RemoteUserSelect
       v-if="type === 'lcUserSelect'"
-      :model-value="numberModelValue"
-      :data="userTree()"
-      node-key="key"
-      :props="USER_TREE_PROPS"
-      check-strictly
-      default-expand-all
-      :render-after-expand="false"
-      filterable
-      clearable
+      :model-value="userSelectModel"
+      :multiple="userSelectMultiple"
       :disabled="isDisabled"
       :placeholder="placeholderOf(field, `请选择${field.label}`)"
-      :data-testid="testid"
-      @update:model-value="emitValue"
+      :testid="testid"
+      @update:model-value="handleUserSelectUpdate"
     />
     <el-tree-select
       v-else-if="type === 'lcDeptSelect'"
@@ -483,7 +494,6 @@ const stringArrayModelValue = computed<string[] | undefined>(() =>
       v-if="field.type === 'userPicker'"
       v-model="pickerVisible"
       :title="`选择${field.label}`"
-      :options="ctx.options.users"
       :selected-ids="pickerSelectedIds(field)"
       :multiple="pickerMultiple(field)"
       testid="runtime-user-picker"

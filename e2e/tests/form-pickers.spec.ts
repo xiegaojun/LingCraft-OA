@@ -10,6 +10,7 @@ import {
   fillRight,
   loginAsAdmin,
   pickPageSize,
+  pickRemoteUserDialogOptions,
   rightItem,
   windowFor,
 } from '../helpers';
@@ -148,22 +149,17 @@ test.describe('弹窗选择器业务组件：设计器配置 → 运行时弹窗
     await runtimeWin.getByTestId('window-maximize').click();
     await expect(runtimeWin.getByTestId('runtime-form-name')).toHaveText('弹窗选择器测试单');
 
-    // 负责人（单选用户）：弹窗用户列表选「张三」
-    await runtimeWin.getByTestId('runtime-field-owner').click();
-    const userDialog = page.getByTestId('runtime-user-picker-dialog');
-    await expect(userDialog).toBeVisible();
-    await userDialog.locator('[data-testid^="runtime-user-picker-option-"]').filter({ hasText: '张三' }).click();
-    await page.getByTestId('runtime-user-picker-confirm').click();
-    await expect(userDialog).toBeHidden();
+    // 负责人（单选用户）：远程用户弹窗搜索并选「张三」
+    await pickRemoteUserDialogOptions(page, runtimeWin.getByTestId('runtime-field-owner'), 'runtime-user-picker', [
+      '张三',
+    ]);
     await expect(runtimeWin.getByTestId('runtime-field-owner')).toContainText('张三');
 
-    // 成员（多选用户）：弹窗用户列表选「超级管理员」「张三」
-    await runtimeWin.getByTestId('runtime-field-members').click();
-    await expect(userDialog).toBeVisible();
-    await userDialog.locator('[data-testid^="runtime-user-picker-option-"]').filter({ hasText: '超级管理员' }).click();
-    await userDialog.locator('[data-testid^="runtime-user-picker-option-"]').filter({ hasText: '张三' }).click();
-    await page.getByTestId('runtime-user-picker-confirm').click();
-    await expect(userDialog).toBeHidden();
+    // 成员（多选用户）：远程用户弹窗搜索并选「超级管理员」「张三」
+    await pickRemoteUserDialogOptions(page, runtimeWin.getByTestId('runtime-field-members'), 'runtime-user-picker', [
+      '超级管理员',
+      '张三',
+    ]);
     await expect(runtimeWin.getByTestId('runtime-field-members')).toContainText('超级管理员、张三');
 
     // 所属部门（单选部门树）：弹窗树选「研发部」

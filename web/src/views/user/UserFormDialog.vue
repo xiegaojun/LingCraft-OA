@@ -2,18 +2,19 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { ApiError } from '@/api/http';
-import { createUser, fetchUserOptions, updateUser } from '@/api/users';
+import { createUser, updateUser } from '@/api/users';
+import { fetchCachedBasicDeptTree } from '@/api/depts';
 import DeptPickerDialog from '@/components/pickers/DeptPickerDialog.vue';
 import RoleTablePickerDialog from '@/components/pickers/RoleTablePickerDialog.vue';
 import type { RoleSelection } from '@/components/RoleTable.vue';
-import type { DeptTreeNode, UserItem } from '@/types/api';
+import type { BasicDeptTreeNode, UserItem } from '@/types/api';
 import { isValidIdCard } from '@/utils/idcard';
 import { nameToPinyin } from '@/utils/pinyin';
 
 /**
- * 用户表单弹窗（用户管理新增/编辑与组织架构部门用户弹窗新增共用，票 #49）：
- * 选角色为弹窗内嵌全局 RoleTable（多选勾选同步回填）；部门弹窗多选 + 主部门选择；
- * 新增时输入姓名自动填充账号拼音（仅未手动修改时联动）；组织架构部门用户弹窗通过 prefillDeptId 预填主部门。
+ * 用户表单弹窗（用户管理新增/编辑使用）：
+ * 选角色为弹窗内嵌角色选择弹窗；部门弹窗多选 + 主部门选择（轻量部门树走会话缓存，OrgManageView 部门变更时失效）；
+ * 新增时输入姓名自动填充账号拼音（仅未手动修改时联动）；可通过 prefillDeptId 预填主部门。
  */
 const props = withDefaults(
   defineProps<{
@@ -34,7 +35,7 @@ const emit = defineEmits<{
   (e: 'saved', user: UserItem, mode: 'create' | 'edit'): void;
 }>();
 
-const deptTree = ref<DeptTreeNode[]>([]);
+const deptTree = ref<BasicDeptTreeNode[]>([]);
 const formError = ref('');
 const saving = ref(false);
 /** 账号是否被手动修改过：仅未手动修改时随姓名拼音联动 */
@@ -67,7 +68,7 @@ const dialogTitle = computed(() => (isEdit.value ? '编辑用户' : '新增用�
 /** 部门 id → 名称（含全部层级） */
 const deptNameById = computed<Map<number, string>>(() => {
   const map = new Map<number, string>();
-  const walk = (nodes: DeptTreeNode[]): void => {
+  const walk = (nodes: BasicDeptTreeNode[]): void => {
     for (const node of nodes) {
       map.set(node.id, node.name);
       walk(node.children ?? []);
@@ -79,8 +80,7 @@ const deptNameById = computed<Map<number, string>>(() => {
 
 async function loadDeptOptions(): Promise<void> {
   try {
-    const options = await fetchUserOptions();
-    deptTree.value = options.depts;
+    deptTree.value = await fetchCachedBasicDeptTree();
   } catch {
     // 部门候选项加载失败不阻断表单编辑；部门名称回退为「部门 #id」
   }

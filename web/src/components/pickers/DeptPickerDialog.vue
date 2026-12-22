@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import type { DeptTreeNode } from '@/types/api';
+
+/** 部门选择树最小节点结构（兼容完整 DeptTreeNode 与轻量 BasicDeptTreeNode） */
+export interface DeptPickerTreeNode {
+  id: number;
+  name: string;
+  children?: DeptPickerTreeNode[];
+}
 
 /**
  * 部门树选择弹窗（deptPicker 业务组件 / 用户管理分配部门复用）：
@@ -10,7 +16,7 @@ import type { DeptTreeNode } from '@/types/api';
 const props = withDefaults(
   defineProps<{
     modelValue: boolean;
-    tree: DeptTreeNode[];
+    tree: DeptPickerTreeNode[];
     selectedIds?: number[];
     multiple?: boolean;
     title?: string;
@@ -45,7 +51,7 @@ watch(
   },
 );
 
-function handleNodeClick(data: DeptTreeNode): void {
+function handleNodeClick(data: DeptPickerTreeNode): void {
   if (!props.multiple) {
     selected.value = [data.id];
   }

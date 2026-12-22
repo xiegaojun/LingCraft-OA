@@ -2,10 +2,10 @@
 import { computed, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { approveTask, fetchFlowDetail, rejectTask, transferTask } from '@/api/flows';
-import { fetchFormUserOptions } from '@/api/forms';
 import { ApiError } from '@/api/http';
+import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
 import { elementIconComponent } from '@/utils/menu-icons';
-import type { FlowActionButton, FlowDetail, FlowRejectButton, FormUserOption } from '@/types/api';
+import type { FlowActionButton, FlowDetail, FlowRejectButton } from '@/types/api';
 import {
   flowHistoryActionText,
   flowMultiModeLabel,
@@ -58,8 +58,6 @@ const comment = ref('');
 const approving = ref(false);
 const rejecting = ref(false);
 const transferring = ref(false);
-/** 转交目标用户候选项（启用用户）与选中值 */
-const transferUsers = ref<FormUserOption[]>([]);
 const transferUserId = ref<number | null>(null);
 
 const historyRows = computed(() => detail.value?.history ?? []);
@@ -116,16 +114,6 @@ const canApprove = computed(() => {
   return true;
 });
 
-/** 加载转交目标用户候选项（启用用户，仅首次打开待办详情时请求） */
-async function ensureTransferUsers(): Promise<void> {
-  if (transferUsers.value.length > 0) return;
-  try {
-    transferUsers.value = await fetchFormUserOptions();
-  } catch {
-    transferUsers.value = [];
-  }
-}
-
 async function loadDetail(instanceId: number): Promise<void> {
   detailLoading.value = true;
   detailError.value = '';
@@ -146,9 +134,6 @@ watch(
     comment.value = '';
     transferUserId.value = null;
     detailError.value = '';
-    if (taskId !== null) {
-      void ensureTransferUsers();
-    }
     void loadDetail(instanceId);
   },
   { immediate: true },
@@ -406,16 +391,13 @@ function onClosed(): void {
           />
           <div class="approve-row">
             <span class="approve-label">转交给</span>
-            <el-select
+            <RemoteUserSelect
               v-model="transferUserId"
               size="small"
               class="approve-select"
-              filterable
               placeholder="选择接收人"
-              data-testid="flow-transfer-user-select"
-            >
-              <el-option v-for="user in transferUsers" :key="user.id" :label="user.name" :value="user.id" />
-            </el-select>
+              testid="flow-transfer-user-select"
+            />
           </div>
           <div v-if="actionButtons.length > 0" class="approve-actions" data-testid="flow-action-buttons">
             <el-button

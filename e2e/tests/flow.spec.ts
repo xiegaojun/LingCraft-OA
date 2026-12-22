@@ -25,12 +25,14 @@ test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { users: true, roles: true, menus: true, views: true, flows: true, forms: true });
 });
 
-/** 多选下拉：点开后点选可见选项（多选不自动收起），再按 Esc 收起下拉 */
+/** 多选下拉：点开后点选可见选项（多选不自动收起），再按 Esc 收起下拉（el-select-v2 过滤词非空需两次 Esc） */
 async function pickMultiOption(page: Page, trigger: Locator, optionText: string | RegExp): Promise<void> {
   await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
   await trigger.click();
   await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
-  await page.keyboard.press('Escape');
+  for (let attempt = 0; attempt < 3 && (await page.locator('.el-select-dropdown:visible').count()) > 0; attempt += 1) {
+    await page.keyboard.press('Escape');
+  }
   await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
 }
 

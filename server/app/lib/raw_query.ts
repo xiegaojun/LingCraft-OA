@@ -15,10 +15,15 @@ interface RawQueryable {
   query: (sql: string, values?: Literal[] | QueryOptions, opts?: QueryOptions) => Promise<unknown>;
 }
 
-/** 执行原始参数化 SQL，返回驱动结果（空结果归一为 {}） */
-export async function rawQuery(realm: RawQueryable, sql: string, params: unknown[] = []): Promise<RawQueryResult> {
+/** 执行原始参数化 SQL，返回驱动结果（空结果归一为 {}）；传入 connection 时在指定事务连接上执行 */
+export async function rawQuery(
+  realm: RawQueryable,
+  sql: string,
+  params: unknown[] = [],
+  connection?: unknown,
+): Promise<RawQueryResult> {
   // model: null 关闭 Leoric 行实例化（由 leoric 补丁透传给驱动，不在 QueryOptions 类型声明中）
-  const options = { model: null } as unknown as QueryOptions;
+  const options = { model: null, ...(connection ? { connection } : {}) } as unknown as QueryOptions;
   const result = (await realm.query(sql, params as Literal[], options)) as RawQueryResult | null;
   return result ?? {};
 }

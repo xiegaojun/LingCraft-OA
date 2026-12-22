@@ -1,5 +1,16 @@
-import { hashSync } from 'bcryptjs';
+import os from 'node:os';
+import path from 'node:path';
+import { hash } from 'bcryptjs';
+import mysql from 'mysql2/promise';
 import type { Application, ILifecycleBoot } from 'egg';
+import {
+  applyCoreSchemaHardening,
+  backupCoreTablesInDatabase,
+  backupDatabaseWithMysqldump,
+  dropHardeningBackupTables,
+  isCoreSchemaBroken,
+  type SchemaQueryable,
+} from './app/lib/schema_hardening.ts';
 import {
   BCRYPT_ROUNDS,
   DEFAULT_ADMIN_PASSWORD,
@@ -51,6 +62,10 @@ export default class AppBootHook implements ILifecycleBoot {
   }
 
   async willReady(): Promise<void> {
+    // 票 #69：已存在的导入旧表若缺 PK/自增或时间列仍是 varchar，必须在 ensureLegacy*Columns、realm.sync
+    // 与写入型迁移（migrateLegacyUserDepts 等）之前完成安全治理；健康库/空库仅 1 次 information_schema 快查即跳过。
+    await this.ensureCoreSchemaHardened();
+
     // orm-plugin 已在 didLoad 阶段完成模型注册与连接
     const realm = this.app.leoricRegister.getOrCreateRealm(undefined);
     await this.ensureLegacyUserColumns(realm);
@@ -116,6 +131,67 @@ export default class AppBootHook implements ILifecycleBoot {
       this.app.logger.info('[bootstrap] cleaned %d migrated legacy custom button(s)', legacyButtonCleanup.removed);
     }
     await this.seedFileRootFolders();
+  }
+
+  /**
+   * 核心表物理结构启动安全网（票 #69 切片 A）：
+   * - 快查 isCoreSchemaBroken 未命中时立即返回（不建临时表、不跑 mysqldump）；
+   * - unittest 环境用库内 `_harden_bak_*` 临时备份表，治理成功后删除（失败保留以便恢复）；
+   * - 非 unittest 环境先 mysqldump 到 SCHEMA_BACKUP_DIR || os.tmpdir()/lingcraft-schema-backups，非空备份成功后才治理。
+   */
+  private async ensureCoreSchemaHardened(): Promise<void> {
+    const orm = this.app.config.orm as unknown as {
+      host: string;
+      port: number | string;
+      user: string;
+      password: string;
+      database: string;
+    };
+    const dbConfig = {
+      host: orm.host,
+      port: Number(orm.port || 3306),
+      user: orm.user,
+      password: orm.password,
+      database: orm.database,
+    };
+    const connection = await mysql.createConnection({
+      ...dbConfig,
+      charset: 'utf8mb4_unicode_ci',
+      allowPublicKeyRetrieval: true,
+    });
+    const queryable = connection as unknown as SchemaQueryable;
+    try {
+      if (!(await isCoreSchemaBroken(queryable))) {
+        return;
+      }
+
+      const logger = (message: string) => this.app.logger.info('[bootstrap][schema-hardening] %s', message);
+      const isUnittest = this.app.config.env === 'unittest' || process.env.NODE_ENV === 'unittest';
+      if (isUnittest) {
+        const backupTables = await backupCoreTablesInDatabase(queryable);
+        let succeeded = false;
+        try {
+          await applyCoreSchemaHardening(queryable, { logger });
+          succeeded = true;
+        } finally {
+          if (succeeded) {
+            await dropHardeningBackupTables(queryable, backupTables);
+          }
+        }
+      } else {
+        const backupDir = process.env.SCHEMA_BACKUP_DIR || path.join(os.tmpdir(), 'lingcraft-schema-backups');
+        const backup = await backupDatabaseWithMysqldump(dbConfig, backupDir);
+        this.app.logger.info(
+          '[bootstrap] schema hardening mysqldump backup: %s (%d bytes)',
+          backup.filePath,
+          backup.sizeBytes,
+        );
+        await applyCoreSchemaHardening(queryable, { logger });
+      }
+      this.app.logger.info('[bootstrap] core schema hardening completed');
+    } finally {
+      await connection.end();
+    }
   }
 
   /**
@@ -517,7 +593,7 @@ export default class AppBootHook implements ILifecycleBoot {
       await SysUser.create({
         username: DEFAULT_ADMIN_USERNAME,
         name: '超级管理员',
-        passwordHash: hashSync(DEFAULT_ADMIN_PASSWORD, BCRYPT_ROUNDS),
+        passwordHash: await hash(DEFAULT_ADMIN_PASSWORD, BCRYPT_ROUNDS),
         status: 'enabled',
         isBuiltin: true,
       });

@@ -1,4 +1,4 @@
-import { computed, ref, type Ref } from 'vue';
+import { computed, getCurrentScope, onScopeDispose, ref, type Ref } from 'vue';
 import { ApiError } from '@/api/http';
 import type { ListPage } from '@/types/api';
 
@@ -18,10 +18,10 @@ interface SelectionTableHandle {
 
 /**
  * 管理列表通用状态：名称搜索（输入框 + 已应用关键字）、分页、加载/错误、勾选与批量删除后的刷新。
- * 模块可额外维护自己的筛选条件（如所属菜单、数据源表单），在 fetchPage 闭包中读取，并在 reset 回调中清空。
+ * fetchPage 可选接收第二个参数 AbortSignal；每次 load 会 abort 上一次请求并用递增序号忽略过期响应，防快速切换乱序覆盖。
  */
 export function usePagedList<T extends { id: number }>(
-  fetchPage: (query: PagedListQuery) => Promise<ListPage<T>>,
+  fetchPage: (query: PagedListQuery, signal?: AbortSignal) => Promise<ListPage<T>>,
   errorMessage: string,
   options?: { initialPageSize?: number },
 ) {
@@ -43,6 +43,16 @@ export function usePagedList<T extends { id: number }>(
   const selectedCount = computed(() => selectedRows.value.length);
   const selectedIds = computed(() => selectedRows.value.map((row) => row.id));
 
+  let activeController: AbortController | null = null;
+  let requestSeq = 0;
+
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      requestSeq += 1;
+      activeController?.abort();
+    });
+  }
+
   /** 表格实例设置函数（模板 `:ref="setTableRef"`），用于批量删除/刷新后清空表格内部勾选态 */
   function setTableRef(instance: unknown): void {
     tableRef.value = (instance as SelectionTableHandle | null) ?? null;
@@ -55,19 +65,35 @@ export function usePagedList<T extends { id: number }>(
   }
 
   async function load(): Promise<void> {
+    activeController?.abort();
+    const controller = new AbortController();
+    activeController = controller;
+    const seq = ++requestSeq;
     loading.value = true;
     loadError.value = '';
     try {
-      const result = await fetchPage({ keyword: keyword.value, page: page.value, pageSize: pageSize.value });
+      const result = await fetchPage(
+        { keyword: keyword.value, page: page.value, pageSize: pageSize.value },
+        controller.signal,
+      );
+      if (seq !== requestSeq || controller.signal.aborted) {
+        return;
+      }
       items.value = result.list;
       total.value = result.total;
       page.value = result.page;
       pageSize.value = result.pageSize;
       clearSelection();
     } catch (error) {
+      // 主动取消与过期请求不写错误态（拦截器会把 axios CanceledError 包成 ApiError，故以 signal/seq 为准）
+      if (seq !== requestSeq || controller.signal.aborted) {
+        return;
+      }
       loadError.value = error instanceof ApiError ? error.message : errorMessage;
     } finally {
-      loading.value = false;
+      if (seq === requestSeq) {
+        loading.value = false;
+      }
     }
   }
 

@@ -9,7 +9,6 @@ import {
   fetchFormDeptOptions,
   fetchFormRecordOptions,
   fetchFormRoleOptions,
-  fetchFormUserOptionData,
   fetchRecord,
   updateRecord,
 } from '@/api/forms';
@@ -17,6 +16,7 @@ import { fetchBoundFlows, submitApproval } from '@/api/flows';
 import { fetchButtonDefinitions } from '@/api/buttons';
 import { ApiError } from '@/api/http';
 import MenuIcon from '@/components/MenuIcon.vue';
+import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
 import { useAuthStore } from '@/stores/auth';
 import { ROOT_TAB_ID, useDesktopStore } from '@/stores/desktop';
 import {
@@ -754,25 +754,21 @@ function fillFromRecord(record: Record<string, unknown>): void {
   applyValuesToEngine(next);
 }
 
-/** 按表单中的业务组件字段加载运行时候选项：启用用户、部门树、角色列表、关联表单目标记录 */
+/** 按表单中的业务组件字段加载运行时候选项：部门树、角色列表、关联表单目标记录（用户一律走远程分页选择，不再下载全量） */
 async function loadOptions(loadedForm: FormItem): Promise<void> {
   const fields = loadedForm.fields.filter((field) => !field.hidden);
-  const hasUser = fields.some((field) => field.type === 'userSelect' || field.type === 'userPicker');
-  // 绑定流程含「发起人自选」节点时，提交审批前需要启用用户候选项选人
-  const needsApproverUsers = boundFlows.value.some((flow) => flow.initiatorSelectNodes.length > 0);
   const hasDept = fields.some((field) => field.type === 'deptSelect' || field.type === 'deptPicker');
   const hasRole = fields.some((field) => field.type === 'rolePicker');
   const relationFields = fields.filter(
     (field) => field.type === 'relation' && typeof field.targetFormId === 'number' && field.targetFormId > 0,
   );
-  const [userData, depts, roles, ...relationLists] = await Promise.all([
-    hasUser || needsApproverUsers ? fetchFormUserOptionData() : Promise.resolve({ users: [], userTree: [] }),
+  const [depts, roles, ...relationLists] = await Promise.all([
     hasDept ? fetchFormDeptOptions() : Promise.resolve([]),
     hasRole ? fetchFormRoleOptions() : Promise.resolve([]),
     ...relationFields.map((field) => fetchFormRecordOptions(field.targetFormId as number)),
   ]);
-  options.users = userData.users;
-  options.userTree = userData.userTree;
+  options.users = [];
+  options.userTree = [];
   options.depts = depts;
   options.roles = roles;
   options.relations = {};
@@ -1491,19 +1487,15 @@ provide(FORM_RUNTIME_KEY, {
               <el-option v-for="flow in boundFlows" :key="flow.id" :label="flow.name" :value="flow.id" />
             </el-select>
             <template v-for="node in initiatorSelectNodes" :key="node.nodeId">
-              <el-select
+              <RemoteUserSelect
                 v-model="approverSelections[node.nodeId]"
                 class="runtime-approver-select"
-                size="default"
                 multiple
-                filterable
                 collapse-tags
                 collapse-tags-tooltip
                 :placeholder="`为「${node.nodeName}」选择审批人`"
-                :data-testid="`runtime-approver-select-${node.nodeId}`"
-              >
-                <el-option v-for="user in options.users" :key="user.id" :label="user.name" :value="user.id" />
-              </el-select>
+                :testid="`runtime-approver-select-${node.nodeId}`"
+              />
             </template>
             <el-button
               v-if="submitActionEntry"

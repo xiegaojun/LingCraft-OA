@@ -13,6 +13,7 @@ import {
   fillRight,
   loginAsAdmin,
   openDesignerFormConfig,
+  pickRemoteUserDialogOptions,
   rightItem,
   windowFor,
 } from '../helpers';
@@ -407,21 +408,16 @@ test.describe('表单设计增强（#32）：隐藏域与带出字段（Seam B�
     await expect(runtimeWin.getByTestId('runtime-field-hidden_value')).toHaveCount(0);
 
     // 单选用户选择器：选中带出张三 → 手机带出写入普通字段（响应式更新），姓名写入隐藏域
-    const userDialog = page.getByTestId('runtime-user-picker-dialog');
-    await runtimeWin.getByTestId('runtime-field-owner').click();
-    await expect(userDialog).toBeVisible();
-    await userDialog.locator('[data-testid^="runtime-user-picker-option-"]').filter({ hasText: '带出张三' }).click();
-    await page.getByTestId('runtime-user-picker-confirm').click();
-    await expect(userDialog).toBeHidden();
+    await pickRemoteUserDialogOptions(page, runtimeWin.getByTestId('runtime-field-owner'), 'runtime-user-picker', [
+      '带出张三',
+    ]);
     await expect(runtimeWin.getByTestId('runtime-field-title')).toHaveValue('13900002222');
 
     // 多选用户选择器：选两个用户 → 姓名以英文逗号分隔写入目标字段
-    await runtimeWin.getByTestId('runtime-field-members').click();
-    await expect(userDialog).toBeVisible();
-    await userDialog.locator('[data-testid^="runtime-user-picker-option-"]').filter({ hasText: '超级管理员' }).click();
-    await userDialog.locator('[data-testid^="runtime-user-picker-option-"]').filter({ hasText: '带出张三' }).click();
-    await page.getByTestId('runtime-user-picker-confirm').click();
-    await expect(userDialog).toBeHidden();
+    await pickRemoteUserDialogOptions(page, runtimeWin.getByTestId('runtime-field-members'), 'runtime-user-picker', [
+      '超级管理员',
+      '带出张三',
+    ]);
     await expect(runtimeWin.getByTestId('runtime-field-title')).toHaveValue('超级管理员,带出张三');
 
     // 保存 → 后端记录带出值与隐藏域值
