@@ -5,6 +5,7 @@
  * 用法：
  *   node scripts/start-prod.mjs [--base-dir <dir>] [--force-manifest]
  *   node scripts/start-prod.mjs --gen-manifest [--base-dir <dir>]   # 只生成生产 manifest 后退出
+ *   node scripts/start-prod.mjs --gen-manifest-only [--base-dir <dir>] # 同上（部署脚本预生成 manifest 用）
  *
  * 环境变量：PORT 控制监听端口（默认 config cluster.listen.port 或 7001），EGG_SERVER_ENV 强制为 prod，
  * 业务代码始终以 baseDir 真实路径（realpath）加载，避免经 current 软链接启动时 manifest 路径混用。
@@ -36,7 +37,7 @@ function parseArgs(argv) {
       options.baseDir = arg.slice('--base-dir='.length);
     } else if (arg === '--force-manifest') {
       options.forceManifest = true;
-    } else if (arg === '--gen-manifest') {
+    } else if (arg === '--gen-manifest' || arg === '--gen-manifest-only') {
       options.genManifest = true;
     } else {
       throw new Error(`未知参数: ${arg}`);
@@ -174,17 +175,23 @@ async function main() {
   const shutdown = async () => {
     if (closing) return;
     closing = true;
-    const hardTimer = setTimeout(() => process.exit(0), 9000);
+    const hardTimer = setTimeout(() => process.exit(1), 9000);
     hardTimer.unref();
     try {
-      await new Promise((resolve) => server.close(resolve));
+      const serverClosed = new Promise((resolve) => server.close(() => resolve(undefined)));
+      // 立即断开 keep-alive 长连接，不能等 server.close 回调之后才调（否则必然拖到 9s 强杀）
       server.closeAllConnections?.();
-      await app.close();
-    } catch (err) {
-      process.stderr.write(`[start-prod] 优雅退出异常: ${err?.message || err}\n`);
-    } finally {
+      await serverClosed;
+      await Promise.race([
+        app.close(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('app.close 超时')), 5000)),
+      ]);
       clearTimeout(hardTimer);
       process.exit(0);
+    } catch (err) {
+      process.stderr.write(`[start-prod] 优雅退出异常: ${err?.message || err}\n`);
+      clearTimeout(hardTimer);
+      process.exit(1);
     }
   };
   process.on('SIGTERM', () => void shutdown());

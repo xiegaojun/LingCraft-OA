@@ -40,3 +40,4 @@ export interface BuildReleaseResult {
 }
 
 export function buildRelease(options?: BuildReleaseOptions): Promise<BuildReleaseResult>;
+export function removePathSync(target: string): void;

@@ -1,5 +1,8 @@
 /**
- * LingCraft-OA 自包含发布包构建器（纯 ESM，开发机本地/发布服务调用，目标机零安装）。
+ * LingCraft-OA 自包含发布包构建器（纯 ESM，仅在开发机源仓库运行，绝不拷入生产包）。
+ *
+ * 注意：本模块依赖根 devDependency `tar`（动态惰性加载），调用方必须在开发机源仓库内运行，
+ * 使用动态 file URL import（不要在生产后端静态 import 本文件）。
  *
  * 用法：
  *   import { buildRelease } from './release-packager.mjs';
@@ -11,7 +14,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { create as tarCreate } from 'tar';
+
+async function makeTarball(tarballPath, cwd, entries) {
+  const { create: tarCreate } = await import('tar');
+  await tarCreate({ gzip: true, file: tarballPath, cwd, portable: true, noPax: true }, entries);
+}
 
 const RELEASE_ID_RE = /^[A-Za-z0-9._-]{8,80}$/;
 const FORBIDDEN_NODE_MODULES = ['vitest', 'typescript', '@eggjs/bin', 'egg-bin', '@eggjs/mock', 'vue', 'vite'];
@@ -126,18 +133,18 @@ function pruneStageNodeModules(stageNmDir, prodNames) {
   for (const entry of fs.readdirSync(stageNmDir)) {
     const full = path.join(stageNmDir, entry);
     if (entry.startsWith('.')) {
-      fs.rmSync(full, { recursive: true, force: true });
+      removePathSync(full);
       continue;
     }
     if (entry.startsWith('@')) {
       for (const sub of fs.readdirSync(full)) {
         if (!prodNames.has(`${entry}/${sub}`)) {
-          fs.rmSync(path.join(full, sub), { recursive: true, force: true });
+          removePathSync(path.join(full, sub));
         }
       }
-      if (fs.readdirSync(full).length === 0) fs.rmSync(full, { recursive: true, force: true });
+      if (fs.readdirSync(full).length === 0) removePathSync(full);
     } else if (!prodNames.has(entry)) {
-      fs.rmSync(full, { recursive: true, force: true });
+      removePathSync(full);
     }
   }
 }
@@ -182,6 +189,9 @@ function verifyServerPackage(pkgServerDir) {
   }
   if (modulePkgCount < 15) {
     throw new Error(`tegg 模块 package.json 数量不足: ${modulePkgCount}（预期 >=15）`);
+  }
+  if (fs.existsSync(path.join(pkgServerDir, 'scripts', 'release-packager.mjs'))) {
+    throw new Error('生产包内禁止包含仅开发机使用的 release-packager.mjs');
   }
 
   for (const sub of ['app', 'config']) {
@@ -234,6 +244,34 @@ function writeJson(filePath, value) {
   fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
 }
 
+/** 同步递归删除（不跟随软链接/junction），规避部分 Windows + Node 24 环境 fs.rmSync 静默不删的问题 */
+export function removePathSync(target) {
+  let st;
+  try {
+    st = fs.lstatSync(target);
+  } catch (err) {
+    if (err?.code === 'ENOENT') return;
+    throw err;
+  }
+  if (st.isDirectory() && !st.isSymbolicLink()) {
+    for (const entry of fs.readdirSync(target)) removePathSync(path.join(target, entry));
+    fs.rmdirSync(target);
+  } else {
+    try {
+      fs.unlinkSync(target);
+    } catch (err) {
+      if (err?.code === 'EPERM' || err?.code === 'EISDIR') {
+        try {
+          fs.chmodSync(target, 0o666);
+          fs.unlinkSync(target);
+        } catch {
+          fs.rmdirSync(target);
+        }
+      } else throw err;
+    }
+  }
+}
+
 /**
  * 构建自包含发布包。
  *
@@ -252,7 +290,25 @@ export async function buildRelease(options = {}) {
   const build = options.build !== false;
   const buildTime = new Date().toISOString();
   const { gitSha, dirty } = readGitInfo(projectRoot);
-  const releaseId = assertReleaseId(options.releaseId || formatDefaultReleaseId(new Date(buildTime), gitSha));
+  const distVersionPath = path.join(projectRoot, 'web', 'dist', 'version.json');
+  let releaseId;
+  if (build) {
+    releaseId = assertReleaseId(options.releaseId || formatDefaultReleaseId(new Date(buildTime), gitSha));
+  } else {
+    let distVersion;
+    try {
+      distVersion = JSON.parse(fs.readFileSync(distVersionPath, 'utf8'));
+    } catch {
+      throw new Error('--skip-build 缺少 web/dist/version.json，请先执行 pnpm build');
+    }
+    const embeddedReleaseId = assertReleaseId(distVersion?.releaseId);
+    if (options.releaseId && options.releaseId !== embeddedReleaseId) {
+      throw new Error(
+        `--skip-build 产物内嵌 releaseId (${embeddedReleaseId}) 与指定 releaseId (${options.releaseId}) 不一致，请重新构建`,
+      );
+    }
+    releaseId = embeddedReleaseId;
+  }
   const rootPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
   const serverPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'server', 'package.json'), 'utf8'));
   const version = rootPkg.version || serverPkg.version || '0.1.0';
@@ -266,26 +322,41 @@ export async function buildRelease(options = {}) {
   );
   fs.mkdirSync(workDir, { recursive: true });
 
-  if (build || !fs.existsSync(path.join(projectRoot, 'server', 'dist', 'app.js'))) {
+  if (build) {
     runProcess('pnpm', ['build'], {
       cwd: projectRoot,
       env: { ...process.env, VITE_APP_RELEASE_ID: releaseId },
       timeoutMs: 900_000,
     });
   }
+  if (!fs.existsSync(path.join(projectRoot, 'server', 'dist', 'app.js'))) {
+    throw new Error(`后端编译产物不存在: ${path.join(projectRoot, 'server', 'dist', 'app.js')}`);
+  }
+  const distVersion = JSON.parse(fs.readFileSync(distVersionPath, 'utf8'));
+  if (distVersion.releaseId !== releaseId) {
+    throw new Error(
+      `构建产物 version.json releaseId (${distVersion.releaseId}) 与目标 releaseId (${releaseId}) 不一致`,
+    );
+  }
 
   const pkgDir = path.join(workDir, 'pkg');
-  fs.rmSync(pkgDir, { recursive: true, force: true });
+  removePathSync(pkgDir);
   const pkgWebDir = path.join(pkgDir, 'web');
   const pkgServerDir = path.join(pkgDir, 'server');
   fs.mkdirSync(pkgServerDir, { recursive: true });
 
-  // 1. 前端产物 + version.json
+  // 1. 前端产物 + version.json（以 Vite 插件生成的 dist/version.json 为准，绝不改写仓库 web/dist）
   fs.cpSync(path.join(projectRoot, 'web', 'dist'), pkgWebDir, { recursive: true });
-  const versionJson = { releaseId, version, gitSha, dirty, buildTime, remark };
+  const versionJson = {
+    ...distVersion,
+    releaseId: distVersion.releaseId,
+    version,
+    gitSha: distVersion.gitSha || gitSha,
+    dirty,
+    buildTime: distVersion.buildTime || buildTime,
+    remark,
+  };
   writeJson(path.join(pkgWebDir, 'version.json'), versionJson);
-  // 同步写一份到仓库 web/dist/version.json 供本地构建产物核对
-  writeJson(path.join(projectRoot, 'web', 'dist', 'version.json'), versionJson);
 
   // 2. 后端编译产物 + package.json + start-prod.mjs + 非 TS 资产
   fs.cpSync(path.join(projectRoot, 'server', 'dist'), pkgServerDir, { recursive: true });
@@ -318,7 +389,7 @@ export async function buildRelease(options = {}) {
   // 4. 干净暂存目录安装纯生产依赖（hoisted 扁平真实目录，后按服务端生产闭包剪枝）
   const prodNames = collectServerProdPackageNames(projectRoot);
   const stageDir = path.join(workDir, 'stage-install');
-  fs.rmSync(stageDir, { recursive: true, force: true });
+  removePathSync(stageDir);
   fs.mkdirSync(path.join(stageDir, 'server'), { recursive: true });
   for (const file of ['package.json', 'pnpm-lock.yaml']) {
     fs.copyFileSync(path.join(projectRoot, file), path.join(stageDir, file));
@@ -361,7 +432,7 @@ export async function buildRelease(options = {}) {
   const tarEntries = ['web', 'server', 'release-meta.json'];
   if (fs.existsSync(pkgDeployDir)) tarEntries.push('deploy');
   const tarballPath = path.join(workDir, `${releaseId}.tar.gz`);
-  await tarCreate({ gzip: true, file: tarballPath, cwd: pkgDir, portable: true, noPax: true }, tarEntries);
+  await makeTarball(tarballPath, pkgDir, tarEntries);
   const sha256 = await hashFileSha256(tarballPath);
   const sizeBytes = fs.statSync(tarballPath).size;
 
@@ -374,7 +445,7 @@ export async function buildRelease(options = {}) {
   const cleanup = async () => {
     if (cleaned) return;
     cleaned = true;
-    fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removePathSync(workDir);
   };
 
   return { releaseId, releaseDir: pkgDir, tarballPath, sizeBytes, sha256, meta, workDir, cleanup };

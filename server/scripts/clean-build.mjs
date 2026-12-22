@@ -7,5 +7,5 @@ import { fileURLToPath } from 'node:url';
 
 const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = path.join(serverDir, 'dist');
-fs.rmSync(distDir, { recursive: true, force: true });
+await fs.promises.rm(distDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 console.log(`[clean-build] removed ${distDir}`);

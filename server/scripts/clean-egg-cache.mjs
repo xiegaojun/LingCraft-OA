@@ -8,5 +8,5 @@ import { fileURLToPath } from 'node:url';
 
 const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const eggCacheDir = path.join(serverDir, '.egg');
-fs.rmSync(eggCacheDir, { recursive: true, force: true });
+await fs.promises.rm(eggCacheDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 console.log(`[clean-egg-cache] removed ${eggCacheDir}`);
