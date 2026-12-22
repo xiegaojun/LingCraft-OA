@@ -1,0 +1,22 @@
+[Unit]
+Description=LingCraft-OA (__ENV_KEY__)
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lingcraft-app
+Group=lingcraft-app
+WorkingDirectory=/opt/lingcraft/__ENV_KEY__/current/server
+EnvironmentFile=/etc/lingcraft/__ENV_KEY__.env
+Environment=HOME=/var/lib/lingcraft/__ENV_KEY__
+Environment=NODE_OPTIONS=--max-old-space-size=384
+ExecStart=/usr/bin/node /opt/lingcraft/__ENV_KEY__/current/server/scripts/start-prod.mjs --base-dir /opt/lingcraft/__ENV_KEY__/current/server
+Restart=on-failure
+RestartSec=3
+MemoryMax=700M
+NoNewPrivileges=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
