@@ -4,7 +4,15 @@
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TEMPLATE_FILE="${SSL_TEMPLATE_FILE:-$SCRIPT_DIR/../nginx/lingcraft-env-ssl.conf.template}"
+if [ -z "${SSL_TEMPLATE_FILE:-}" ]; then
+  if [ -f "$SCRIPT_DIR/nginx/lingcraft-env-ssl.conf.template" ]; then
+    TEMPLATE_FILE="$SCRIPT_DIR/nginx/lingcraft-env-ssl.conf.template"
+  else
+    TEMPLATE_FILE="$SCRIPT_DIR/../nginx/lingcraft-env-ssl.conf.template"
+  fi
+else
+  TEMPLATE_FILE="$SSL_TEMPLATE_FILE"
+fi
 
 ENV_KEY=""
 DOMAIN=""
@@ -87,7 +95,6 @@ fi
 SSL_BASE_DIR="${SSL_BASE_DIR:-/etc/nginx/ssl}"
 NGINX_CONF_DIR="${NGINX_CONF_DIR:-/etc/nginx/conf.d}"
 LETSENCRYPT_LIVE_DIR="${LETSENCRYPT_LIVE_DIR:-/etc/letsencrypt/live}"
-LETSENCRYPT_WEBROOT="${LETSENCRYPT_WEBROOT:-/var/www/letsencrypt}"
 BASE_ROOT="${RELEASE_BASE_DIR:-/opt/lingcraft}"
 for p in "$SSL_BASE_DIR" "$NGINX_CONF_DIR" "$LETSENCRYPT_LIVE_DIR" "$BASE_ROOT"; do
   if [[ ! "$p" =~ ^(/|[A-Za-z]:/) ]]; then
@@ -98,6 +105,9 @@ done
 SSL_ENV_DIR="$SSL_BASE_DIR/$ENV_KEY"
 CONF_PATH="$NGINX_CONF_DIR/lingcraft-${ENV_KEY}.conf"
 WEB_ROOT="$BASE_ROOT/$ENV_KEY/web-static"
+LETSENCRYPT_WEBROOT="${LETSENCRYPT_WEBROOT:-$WEB_ROOT}"
+STATE_DIR="${RELEASE_STATE_ROOT:-/var/lib/lingcraft}/$ENV_KEY"
+SSL_META_FILE="$STATE_DIR/ssl-meta.json"
 TEST_MODE="${RELEASE_TEST_MODE:-false}"
 
 if [ ! -f "$TEMPLATE_FILE" ]; then
@@ -205,9 +215,9 @@ else
   if [ "$TEST_MODE" != "true" ]; then
     mkdir -p "$LETSENCRYPT_WEBROOT"
     if [ -f "$SSL_CERT_PATH" ]; then
-      certbot renew --cert-name "$DOMAIN" --non-interactive
+      certbot renew --cert-name "$DOMAIN" --non-interactive --deploy-hook "systemctl reload nginx"
     else
-      CERTBOT_ARGS=(certonly --webroot -w "$LETSENCRYPT_WEBROOT" -d "$DOMAIN" --non-interactive --agree-tos)
+      CERTBOT_ARGS=(certonly --webroot -w "$LETSENCRYPT_WEBROOT" -d "$DOMAIN" --non-interactive --agree-tos --deploy-hook "systemctl reload nginx")
       if [ -n "$EMAIL" ]; then CERTBOT_ARGS+=(-m "$EMAIL"); else CERTBOT_ARGS+=(--register-unsafely-without-email); fi
       certbot "${CERTBOT_ARGS[@]}"
     fi
@@ -256,12 +266,25 @@ else
   if ! systemctl reload nginx; then
     on_ssl_error "systemctl reload nginx 失败"
   fi
-  http_code="$(curl -k -s -o /dev/null -w '%{http_code}' --max-time 15 --resolve "${DOMAIN}:443:127.0.0.1" "https://${DOMAIN}/" 2>/dev/null || true)"
+  # 必须真实验证 TLS 证书链与域名（绝不使用 -k），并测本机 443 监听
+  http_code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 --resolve "${DOMAIN}:443:127.0.0.1" "https://${DOMAIN}/" 2>/dev/null || true)"
+  if [ "$MODE" = "manual" ] && [[ ! "$http_code" =~ ^(200|204|301|302|307|308)$ ]]; then
+    # 自签/私有 CA 证书用刚写入的证书链作为 CA 再验一次（公网 CA 走上面系统默认信任库）
+    http_code="$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$SSL_CERT_PATH" --max-time 15 --resolve "${DOMAIN}:443:127.0.0.1" "https://${DOMAIN}/" 2>/dev/null || true)"
+  fi
   case "$http_code" in
-    200|204|301|302|307|308|401|403|404) ;;
-    *) on_ssl_error "HTTPS 响应校验失败（HTTP=$http_code）" ;;
+    200|204|301|302|307|308) ;;
+    *) on_ssl_error "本机 HTTPS 证书/域名验证或响应校验失败（HTTP=$http_code）" ;;
+  esac
+
+  # 外网可达性仅作记录（安全组/防火墙未放通时不判失败，但必须写入 warning/note）
+  EXT_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "https://${DOMAIN}/" 2>/dev/null || true)"
+  case "$EXT_CODE" in
+    200|204|301|302|307|308) EXTERNAL_WARNING="" ;;
+    *) EXTERNAL_WARNING="本机 HTTPS 与证书验证已通过，但外网 https://${DOMAIN}/ 探测返回 HTTP=${EXT_CODE:-000}（请检查安全组/公网解析）" ;;
   esac
 fi
+EXTERNAL_WARNING="${EXTERNAL_WARNING:-}"
 
 # 成功后清理后端上传的临时明文证书/私钥副本
 if [ "$MODE" = "manual" ]; then
@@ -271,9 +294,12 @@ trap - ERR
 
 CERT_NODE="$(to_node_path "$SSL_CERT_PATH")"
 META_SCRIPT_NODE="$(to_node_path "$SCRIPT_DIR/ssl-cert-meta.mjs")"
-CERT_NODE="$CERT_NODE" META_SCRIPT_NODE="$META_SCRIPT_NODE" DOMAIN="$DOMAIN" ENV_KEY="$ENV_KEY" MODE="$MODE" \
+META_OUT_NODE="$(to_node_path "$SSL_META_FILE")"
+CERT_NODE="$CERT_NODE" META_SCRIPT_NODE="$META_SCRIPT_NODE" META_OUT_NODE="$META_OUT_NODE" DOMAIN="$DOMAIN" \
+ENV_KEY="$ENV_KEY" MODE="$MODE" EXTERNAL_WARNING="$EXTERNAL_WARNING" \
 node --input-type=module -e '
   import fs from "node:fs";
+  import path from "node:path";
   import { pathToFileURL } from "node:url";
   const certPath = process.env.CERT_NODE;
   let meta = null;
@@ -281,5 +307,34 @@ node --input-type=module -e '
     const { readCertificateMeta } = await import(pathToFileURL(process.env.META_SCRIPT_NODE).href);
     meta = readCertificateMeta(certPath);
   }
-  process.stdout.write(JSON.stringify({ ok: true, envKey: process.env.ENV_KEY, mode: process.env.MODE, domain: process.env.DOMAIN, sslCert: certPath, meta }) + "\n");
+  const now = new Date().toISOString();
+  const sslMeta = {
+    domain: process.env.DOMAIN,
+    mode: process.env.MODE,
+    sslMode: process.env.MODE,
+    subject: meta?.subject ?? null,
+    issuer: meta?.issuer ?? null,
+    validFrom: meta?.validFrom ?? null,
+    validTo: meta?.validTo ?? null,
+    expireAt: meta?.expireAt ?? null,
+    daysLeft: meta?.daysLeft ?? null,
+    fingerprint: meta?.fingerprint ?? null,
+    fingerprint256: meta?.fingerprint256 ?? null,
+    serialNumber: meta?.serialNumber ?? null,
+    updatedAt: meta?.updatedAt || now,
+  };
+  const outFile = process.env.META_OUT_NODE;
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
+  const tmp = `${outFile}.tmp.${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(sslMeta, null, 2), { encoding: "utf8", mode: 0o660 });
+  fs.renameSync(tmp, outFile);
+  try { fs.chmodSync(outFile, 0o660); } catch {}
+  const result = { ok: true, envKey: process.env.ENV_KEY, mode: process.env.MODE, sslMode: process.env.MODE, domain: process.env.DOMAIN, sslCert: certPath, meta, sslMeta, sslMetaPath: outFile };
+  if (process.env.EXTERNAL_WARNING) { result.warning = process.env.EXTERNAL_WARNING; result.note = process.env.EXTERNAL_WARNING; }
+  process.stdout.write(JSON.stringify(result) + "\n");
 '
+
+if [ "$TEST_MODE" != "true" ] && getent group lingcraft-app >/dev/null 2>&1; then
+  chown root:lingcraft-app "$SSL_META_FILE" 2>/dev/null || true
+  chmod 0660 "$SSL_META_FILE" 2>/dev/null || true
+fi

@@ -7,7 +7,7 @@ server {
     client_max_body_size 50m;
 
     location ^~ /.well-known/acme-challenge/ {
-        root /var/www/letsencrypt;
+        root __WEB_ROOT__;
     }
 
     location = /version.json {
