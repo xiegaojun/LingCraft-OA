@@ -43,12 +43,17 @@ export interface UserSearchItem {
   status: UserStatus;
 }
 
-/** 用户按 ID 简要回显项（含停用用户） */
+/** 用户按 ID 简要回显项（含停用用户与弹窗选择器带出字段；绝不含密码哈希/身份证） */
 export interface UserBriefItem {
   id: number;
   name: string;
   username: string;
+  phone: string | null;
+  email: string | null;
+  /** 主部门 id（与 FormUserOption.deptId 口径一致） */
+  deptId: number | null;
   deptName: string | null;
+  roleNames: string[];
   status: UserStatus;
 }
 
@@ -439,13 +444,15 @@ export class UserService {
     const rows = rawQueryRows(
       await rawQuery(
         this.SysUser,
-        `SELECT id, name, username, dept_id, status FROM \`sys_user\` WHERE id IN (${inPlaceholders(ids)})`,
+        `SELECT id, name, username, dept_id, phone, email, status FROM \`sys_user\` WHERE id IN (${inPlaceholders(ids)})`,
         ids,
       ),
     ).map((row) => ({
       id: Number(row.id),
       name: String(row.name),
       username: String(row.username),
+      phone: row.phone === null || row.phone === undefined ? null : String(row.phone),
+      email: row.email === null || row.email === undefined ? null : String(row.email),
       deptId: row.dept_id === null || row.dept_id === undefined ? null : Number(row.dept_id),
       status: row.status as UserStatus,
     }));
@@ -455,13 +462,18 @@ export class UserService {
       return [];
     }
     const deptContext = await this.loadDeptContextForUsers(ordered);
+    const roleNamesByUserId = await this.loadRoleNamesByUserIds(ids);
     return ordered.map((row) => {
       const { primaryDeptId } = this.resolveUserDepts(row, deptContext.deptLinksByUser, deptContext.deptNames);
       return {
         id: row.id,
         name: row.name,
         username: row.username,
+        phone: row.phone,
+        email: row.email,
+        deptId: primaryDeptId,
         deptName: primaryDeptId === null ? null : (deptContext.deptNames.get(primaryDeptId) ?? null),
+        roleNames: roleNamesByUserId.get(row.id) ?? [],
         status: row.status,
       };
     });
@@ -851,6 +863,47 @@ export class UserService {
       `INSERT INTO \`sys_user_role\` (user_id, role_id, created_at, updated_at) VALUES ${valuesSql}`,
       params,
     );
+  }
+
+  /** 精确查询指定用户集合的角色名称（按 role_id 升序，供 brief 带出字段使用） */
+  private async loadRoleNamesByUserIds(userIds: number[]): Promise<Map<number, string[]>> {
+    const result = new Map<number, string[]>();
+    if (userIds.length === 0) return result;
+    const roleLinks = rawQueryRows(
+      await rawQuery(
+        this.SysUserRole,
+        `SELECT user_id, role_id FROM \`sys_user_role\` WHERE user_id IN (${inPlaceholders(userIds)})`,
+        userIds,
+      ),
+    );
+    const roleIdsByUser = new Map<number, number[]>();
+    const candidateRoleIds = new Set<number>();
+    for (const link of roleLinks) {
+      const userId = Number(link.user_id);
+      const roleId = Number(link.role_id);
+      const list = roleIdsByUser.get(userId) ?? [];
+      list.push(roleId);
+      roleIdsByUser.set(userId, list);
+      candidateRoleIds.add(roleId);
+    }
+    const roleIdList = [...candidateRoleIds];
+    if (roleIdList.length === 0) return result;
+    const roleRows = rawQueryRows(
+      await rawQuery(
+        this.SysRole,
+        `SELECT id, name FROM \`sys_role\` WHERE id IN (${inPlaceholders(roleIdList)})`,
+        roleIdList,
+      ),
+    );
+    const roleNameById = new Map<number, string>(roleRows.map((row) => [Number(row.id), String(row.name)]));
+    for (const [userId, roleIds] of roleIdsByUser) {
+      const names = roleIds
+        .filter((roleId) => roleNameById.has(roleId))
+        .sort((a, b) => a - b)
+        .map((roleId) => roleNameById.get(roleId)!);
+      result.set(userId, names);
+    }
+    return result;
   }
 
   /** 仅加载指定用户集合相关的部门关系与涉及部门名称（绝不全量扫部门关系或用户） */

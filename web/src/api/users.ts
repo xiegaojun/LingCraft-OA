@@ -95,8 +95,16 @@ export function searchUsers(query: UserSearchQuery = {}, signal?: AbortSignal): 
   });
 }
 
-/** 按 ID 批量获取用户简要回显（含停用用户；自动按 200 个一批分片并发） */
-export async function fetchUserBriefs(ids: number[], signal?: AbortSignal): Promise<UserBriefItem[]> {
+/** 用户简要回显 + userPicker 带出字段（phone/email/deptId/roleNames；绝不含密码哈希） */
+export interface UserBriefDetail extends UserBriefItem {
+  phone: string | null;
+  email: string | null;
+  deptId: number | null;
+  roleNames: string[];
+}
+
+/** 按 ID 批量获取用户简要回显（含停用用户与带出字段；自动按 200 个一批分片并发） */
+export async function fetchUserBriefs(ids: number[], signal?: AbortSignal): Promise<UserBriefDetail[]> {
   const uniqueIds = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))];
   if (uniqueIds.length === 0) {
     return [];
@@ -107,7 +115,7 @@ export async function fetchUserBriefs(ids: number[], signal?: AbortSignal): Prom
   }
   const pages = await Promise.all(
     chunks.map((chunk) =>
-      request<UserBriefItem[]>({
+      request<UserBriefDetail[]>({
         url: '/users/brief',
         method: 'GET',
         params: { ids: chunk.join(',') },

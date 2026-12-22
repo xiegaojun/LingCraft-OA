@@ -16,7 +16,11 @@ interface BriefItem {
   id: number;
   name: string;
   username: string;
+  phone: string | null;
+  email: string | null;
+  deptId: number | null;
   deptName: string | null;
+  roleNames: string[];
   status: string;
 }
 
@@ -184,9 +188,19 @@ describe('用户远程选择器、详情与 SQL 分页（票 #69 切片 B，Seam
     expect(bodyText).not.toContain('email');
   });
 
-  test('GET /api/users/brief：回显含停用用户、空 ids、非法与超过 200 上限、仅登录可访问', async () => {
+  test('GET /api/users/brief：回显含停用用户与带出字段、空 ids、非法与超过 200 上限、仅登录可访问', async () => {
     const { token: plainToken } = await createPlainUserToken();
-    const enabled = await createUser({ username: 'brief-enabled', name: '启用回显', deptId: deptAId });
+    const roleRes = await withAuth(app.httpRequest().post('/api/roles')).send({ name: '简报回显角色' });
+    expect(roleRes.status).toBe(200);
+    const roleId = roleRes.body.data.id as number;
+    const enabled = await createUser({
+      username: 'brief-enabled',
+      name: '启用回显',
+      deptId: deptAId,
+      phone: '13812345678',
+      email: 'brief-enabled@example.com',
+      roleIds: [roleId],
+    });
     const disabled = await createUser({
       username: 'brief-disabled',
       name: '停用回显',
@@ -203,9 +217,24 @@ describe('用户远程选择器、详情与 SQL 分页（票 #69 切片 B，Seam
     const items = res.body.data as BriefItem[];
     const disabledItem = items.find((entry) => entry.id === disabled.id)!;
     expect(disabledItem).toMatchObject({ username: 'brief-disabled', status: 'disabled', deptName: '选择器二部' });
+    const enabledItem = items.find((entry) => entry.id === enabled.id)!;
+    expect(enabledItem).toMatchObject({
+      name: '启用回显',
+      phone: '13812345678',
+      email: 'brief-enabled@example.com',
+      deptId: deptAId,
+      deptName: '选择器一部',
+      roleNames: ['简报回显角色'],
+      status: 'enabled',
+    });
     for (const entry of items) {
-      expect(Object.keys(entry).sort()).toEqual(['deptName', 'id', 'name', 'status', 'username'].sort());
+      expect(Object.keys(entry).sort()).toEqual(
+        ['deptId', 'deptName', 'email', 'id', 'name', 'phone', 'roleNames', 'status', 'username'].sort(),
+      );
     }
+    const briefText = JSON.stringify(res.body.data);
+    expect(briefText).not.toContain('password');
+    expect(briefText).not.toContain('idCard');
 
     const empty = await app.httpRequest().get('/api/users/brief?ids=').set('Authorization', `Bearer ${plainToken}`);
     expect(empty.status).toBe(200);
