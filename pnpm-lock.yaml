@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  leoric@2.16.0: edce3538f3b2781c2cef9cb9b895a22c89c5706621e1e01c086ce990574a8238
+  leoric@2.16.0: 6b80c20a5a1ae9781605e550f95e330e3cc4073fbe2ebe16664590fa80c99bf9
 
 importers:
 
@@ -67,7 +67,7 @@ importers:
         version: 9.0.3
       leoric:
         specifier: ^2.16.0
-        version: 2.16.0(patch_hash=edce3538f3b2781c2cef9cb9b895a22c89c5706621e1e01c086ce990574a8238)(mysql2@3.27.0(@types/node@24.19.5))(supports-color@8.1.1)
+        version: 2.16.0(patch_hash=6b80c20a5a1ae9781605e550f95e330e3cc4073fbe2ebe16664590fa80c99bf9)(mysql2@3.27.0(@types/node@24.19.5))(supports-color@8.1.1)
       mysql2:
         specifier: ^3.27.0
         version: 3.27.0(@types/node@24.19.5)
@@ -6252,7 +6252,7 @@ snapshots:
       '@eggjs/tegg-runtime': 4.1.0(egg@4.2.0(@types/node@24.19.5)(chokidar@3.6.0)(mysql2@3.27.0(@types/node@24.19.5))(supports-color@8.1.1)(zod@3.25.76))(supports-color@8.1.1)(zod@3.25.76)
       '@eggjs/tegg-types': 4.1.0(egg@4.2.0(@types/node@24.19.5)(chokidar@3.6.0)(mysql2@3.27.0(@types/node@24.19.5))(supports-color@8.1.1)(zod@3.25.76))(supports-color@8.1.1)(zod@3.25.76)
       egg: 4.2.0(@types/node@24.19.5)(chokidar@3.6.0)(mysql2@3.27.0(@types/node@24.19.5))(supports-color@8.1.1)(zod@3.25.76)
-      leoric: 2.16.0(patch_hash=edce3538f3b2781c2cef9cb9b895a22c89c5706621e1e01c086ce990574a8238)(mysql2@3.27.0(@types/node@24.19.5))(supports-color@8.1.1)
+      leoric: 2.16.0(patch_hash=6b80c20a5a1ae9781605e550f95e330e3cc4073fbe2ebe16664590fa80c99bf9)(mysql2@3.27.0(@types/node@24.19.5))(supports-color@8.1.1)
       sdk-base: 5.0.1
     transitivePeerDependencies:
       - '@cfworker/json-schema'
@@ -9790,7 +9790,7 @@ snapshots:
     dependencies:
       readable-stream: 2.3.8
 
-  leoric@2.16.0(patch_hash=edce3538f3b2781c2cef9cb9b895a22c89c5706621e1e01c086ce990574a8238)(mysql2@3.27.0(@types/node@24.19.5))(supports-color@8.1.1):
+  leoric@2.16.0(patch_hash=6b80c20a5a1ae9781605e550f95e330e3cc4073fbe2ebe16664590fa80c99bf9)(mysql2@3.27.0(@types/node@24.19.5))(supports-color@8.1.1):
     dependencies:
       dayjs: 1.11.23
       debug: 3.2.7(supports-color@8.1.1)
