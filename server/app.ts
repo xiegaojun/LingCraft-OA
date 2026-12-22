@@ -140,7 +140,7 @@ export default class AppBootHook implements ILifecycleBoot {
    * - 非 unittest 环境先 mysqldump 到 SCHEMA_BACKUP_DIR || os.tmpdir()/lingcraft-schema-backups，非空备份成功后才治理。
    */
   private async ensureCoreSchemaHardened(): Promise<void> {
-    const orm = this.app.config.orm as {
+    const orm = this.app.config.orm as unknown as {
       host: string;
       port: number | string;
       user: string;
