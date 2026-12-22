@@ -882,3 +882,75 @@ export function toastOf(page: Page, text: string): Locator {
 export function runtimeFormItem(runtimeWin: Locator, field: string): Locator {
   return runtimeWin.locator(`.el-form-item:has([data-testid="runtime-field-${field}"])`);
 }
+
+function escapeRegExpText(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * 远程虚拟用户下拉（RemoteUserSelect / el-select-v2）选择：
+ * 点开下拉后按姓名远程搜索并点击选项（label 固定以姓名开头，用 ^姓名 前缀正则精确匹配，避免「张三」误点「带出张三」）。
+ * multiple=true 时在同一展开下拉内连续选完多人再按 Esc 收起；单选点击后自动收起并兜底 Esc。
+ */
+export async function pickRemoteUserSelect(
+  page: Page,
+  trigger: Locator,
+  names: Array<string | RegExp>,
+  options: { multiple?: boolean } = {},
+): Promise<void> {
+  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
+  await trigger.click();
+  const input = trigger.locator('input.el-select__input').first();
+  for (const name of names) {
+    const matcher = typeof name === 'string' ? new RegExp(`^${escapeRegExpText(name)}`) : name;
+    if (typeof name === 'string') {
+      await input.fill(name);
+    }
+    const option = page
+      .locator('.el-select-dropdown:visible .el-select-dropdown__item:visible')
+      .filter({ hasText: matcher })
+      .first();
+    await expect(option).toBeVisible();
+    await option.click();
+    if (!options.multiple) break;
+  }
+  // el-select-v2 在 filter 输入非空时第一次 Esc 仅清空搜索词，第二次才收起弹层
+  for (let attempt = 0; attempt < 3 && (await page.locator('.el-select-dropdown:visible').count()) > 0; attempt += 1) {
+    await page.keyboard.press('Escape');
+  }
+  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
+}
+
+/**
+ * 远程分页用户选择弹窗（UserPickerDialog 远程模式）选择：
+ * 依次在搜索框输入姓名 → 等当次 /api/users/search 响应 → 点精确匹配姓名的候选行 → 确定。
+ */
+export async function pickRemoteUserDialogOptions(
+  page: Page,
+  trigger: Locator,
+  prefix: string,
+  names: string[],
+): Promise<void> {
+  await trigger.click();
+  const dialog = page.getByTestId(`${prefix}-dialog`);
+  await expect(dialog).toBeVisible();
+  const searchInput = dialog.getByTestId(`${prefix}-search`);
+  for (const name of names) {
+    const responsePromise = page.waitForResponse(
+      (response) =>
+        response.url().includes('/api/users/search') &&
+        response.url().includes('keyword=') &&
+        response.status() === 200,
+    );
+    await searchInput.fill(name);
+    await responsePromise;
+    const row = dialog
+      .locator(`[data-testid^="${prefix}-option-"]`)
+      .filter({ has: page.locator('.picker-option-name', { hasText: new RegExp(`^${escapeRegExpText(name)}$`) }) })
+      .first();
+    await expect(row).toBeVisible();
+    await row.click();
+  }
+  await page.getByTestId(`${prefix}-confirm`).click();
+  await expect(dialog).toBeHidden();
+}

@@ -273,7 +273,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - E2E/测试偶发：Seam A 高负载下偶发 `HookTimeoutError: Hook timed out in 60000ms`（Egg 启动慢）→ 单独重跑该文件即过（非产品 bug）；`roles.spec.ts` 曾有一次点击未生效 flake（复跑通过）。
 - 新增 tegg 模块后 `server/.egg` 缓存不失效：`pretest` 已清；E2E 前 `pnpm --dir server run clean`。
 - `pnpm install --frozen-lockfile` 若报 `ERR_PNPM_IGNORED_BUILDS`（core-js-pure）→ 已在 `pnpm-workspace.yaml` 的 allowBuilds 配 `core-js-pure: false`。
-- 改版后 `form.spec.ts` 的设计器调色板用点击添加（`clickPaletteItem`）而非鼠标拖拽（任务栏改版后窗口变高、拖拽落点不稳）；`form-business.spec.ts` 仍用自带拖拽 helper；运行时用户/部门选择均为 `el-tree-select`（E2E 点击 `.el-tree-node__content`，切换两个树形弹层前先等待前一个弹层收起）。
+- 改版后 `form.spec.ts` 的设计器调色板用点击添加（`clickPaletteItem`）而非鼠标拖拽（任务栏改版后窗口变高、拖拽落点不稳）；`form-business.spec.ts` 仍用自带拖拽 helper；票 #69 C2 起运行时用户选择/发起人自选、流程审批人/抄送人/转交、视图搜索 user 控件均为 `RemoteUserSelect`（`el-select-v2`，多选 filter 词非空时需两次 Esc 或点击外部收起），`userPicker` 为远程分页弹窗（E2E 共享 helper：`pickRemoteUserSelect` / `pickRemoteUserDialogOptions`，弹窗候选先搜索姓名再点行）；部门选择仍为 `el-tree-select`（点击 `.el-tree-node__content`，切换弹层前先等前一个弹层收起）。
 - 若本机有 `pnpm dev` 在跑（7001/5173），测试仍用 7101/4273 与测试库，互不影响；合并/清理前留意不要杀掉用户进程。
 - 外链嵌入的跨域检测限制见 README「已知限制」。
 - v2 前端依赖（`vxe-table`/`vxe-pc-ui`、`china-area-data`、`mermaid`、`marked`、`dompurify`、`qrcode`、`jsbarcode`）已写入 `web/package.json` 与 `pnpm-lock.yaml`；改依赖后需重新 `pnpm install --frozen-lockfile`。
