@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs';
 import {
   HTTPBody,
   HTTPContext,
@@ -14,6 +15,9 @@ import { requireObject } from '../../../lib/validation.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { ReleaseRegistryService } from '../service/ReleaseRegistryService.ts';
 import { ReleaseServerService } from '../service/ReleaseServerService.ts';
+import { ReleaseActionService } from '../service/ReleaseActionService.ts';
+import { ReleaseSslService } from '../service/ReleaseSslService.ts';
+import { assertEnvOperationScope, parseEnvKey } from '../lib/release_runtime.ts';
 import type { DeployEnvKey } from '../model/SysDeployEnv.ts';
 
 function parseEnvKeyParam(raw: string): DeployEnvKey {
@@ -38,6 +42,12 @@ export class ReleaseController {
 
   @Inject()
   private readonly releaseRegistryService: ReleaseRegistryService;
+
+  @Inject()
+  private readonly releaseActionService: ReleaseActionService;
+
+  @Inject()
+  private readonly releaseSslService: ReleaseSslService;
 
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/context' })
   async context(@HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
@@ -178,11 +188,116 @@ export class ReleaseController {
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<unknown>> {
     await this.permissionService.assertReleaseMenuPermission(ctx.currentUser!);
-    const envKey = this.releaseRegistryService.resolveReadableEnv(rawEnv, ctx.app.config.release.runtimeEnv);
+    let effectiveEnv: string | undefined = rawEnv;
+    if (rawEnv === undefined || rawEnv === '') {
+      const jobEnv = await this.releaseActionService.findJobEnvKey(taskId);
+      if (jobEnv) effectiveEnv = jobEnv;
+    }
+    const envKey = this.releaseRegistryService.resolveReadableEnv(effectiveEnv, ctx.app.config.release.runtimeEnv);
     const task = await this.releaseRegistryService.getTask(envKey, taskId, ctx);
     if (!task) {
       throw new ApiError(404, '任务不存在');
     }
     return success(task);
+  }
+
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/switch' })
+  async switchVersion(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
+    const user = ctx.currentUser!;
+    await this.permissionService.assertReleaseMenuPermission(user);
+    await this.permissionService.assertReleaseButtonPermission(user, 'switchVersion');
+    return success(await this.releaseActionService.switchVersion(body, ctx));
+  }
+
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/publish' })
+  async publish(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
+    const user = ctx.currentUser!;
+    await this.permissionService.assertReleaseMenuPermission(user);
+    await this.permissionService.assertReleaseButtonPermission(user, 'publish');
+    await this.permissionService.assertReleaseRuntimeRole(user, ['development'], '仅开发环境实例可执行本地构建发布');
+    return success(await this.releaseActionService.publish(body, ctx));
+  }
+
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/promote' })
+  async promote(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
+    const user = ctx.currentUser!;
+    await this.permissionService.assertReleaseMenuPermission(user);
+    await this.permissionService.assertReleaseButtonPermission(user, 'publish');
+    await this.permissionService.assertReleaseRuntimeRole(user, ['development'], '仅开发环境实例可执行跨机转推');
+    return success(await this.releaseActionService.promote(body, ctx));
+  }
+
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/versions/delete' })
+  async deleteVersions(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
+    const user = ctx.currentUser!;
+    await this.permissionService.assertReleaseMenuPermission(user);
+    await this.permissionService.assertReleaseButtonPermission(user, 'deleteVersion');
+    return success(await this.releaseActionService.deleteVersions(body, ctx));
+  }
+
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/ssl/apply' })
+  async applySsl(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
+    const user = ctx.currentUser!;
+    await this.permissionService.assertReleaseMenuPermission(user);
+    await this.permissionService.assertReleaseButtonPermission(user, 'manageSsl');
+    return success(await this.releaseSslService.applySsl(body, ctx));
+  }
+
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/ssl/dns-check' })
+  async dnsCheck(
+    @HTTPQuery({ name: 'env' }) rawEnv: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<unknown>> {
+    await this.permissionService.assertReleaseMenuPermission(ctx.currentUser!);
+    return success(await this.releaseSslService.dnsCheck(rawEnv));
+  }
+
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/precheck' })
+  async precheck(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
+    const user = ctx.currentUser!;
+    await this.permissionService.assertReleaseMenuPermission(user);
+    await this.permissionService.assertReleaseButtonPermission(user, 'configServer');
+    await this.permissionService.assertReleaseRuntimeRole(user, ['development'], '仅开发环境实例可执行远端服务器预检');
+    return success(await this.releaseActionService.precheck(body, ctx));
+  }
+
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/backups/download' })
+  async downloadBackup(
+    @HTTPQuery({ name: 'env' }) rawEnv: string | undefined,
+    @HTTPQuery({ name: 'file' }) rawFile: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<void> {
+    const user = ctx.currentUser!;
+    await this.permissionService.assertReleaseMenuPermission(user);
+    await this.permissionService.assertReleaseButtonPermission(user, 'manageSsl');
+    const envKey = parseEnvKey(rawEnv);
+    assertEnvOperationScope(envKey);
+    const backup = await this.releaseActionService.prepareBackupDownload(envKey, rawFile, ctx);
+    ctx.set('Content-Type', backup.file.endsWith('.gz') ? 'application/gzip' : 'application/octet-stream');
+    ctx.set('Content-Disposition', `attachment; filename="${backup.file}"`);
+    ctx.set('X-Content-Type-Options', 'nosniff');
+    if (backup.sizeBytes !== null && backup.sizeBytes >= 0) ctx.set('Content-Length', String(backup.sizeBytes));
+    if (backup.localPath) {
+      ctx.body = createReadStream(backup.localPath);
+    } else if (backup.remotePath) {
+      ctx.body = await this.releaseActionService.openBackupStream(envKey, backup.remotePath, ctx);
+    }
+  }
+
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/backups/delete' })
+  async deleteBackups(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
+    const user = ctx.currentUser!;
+    await this.permissionService.assertReleaseMenuPermission(user);
+    await this.permissionService.assertReleaseButtonPermission(user, 'manageSsl');
+    return success(await this.releaseActionService.deleteBackups(body, ctx));
+  }
+
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/db/restore' })
+  async restoreDatabase(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
+    const user = ctx.currentUser!;
+    await this.permissionService.assertReleaseMenuPermission(user);
+    await this.permissionService.assertReleaseButtonPermission(user, 'configServer');
+    await this.permissionService.assertReleaseRuntimeRole(user, ['development'], '仅开发环境实例可发起数据库恢复');
+    return success(await this.releaseActionService.restoreDatabase(body, ctx));
   }
 }

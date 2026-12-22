@@ -10,6 +10,7 @@ import { getRuntimeEnv, type RuntimeEnv } from '../../../lib/runtime_env.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { assembleOverview, readCertMetaObject, toEnvSummaryDto, type EnvFacts } from '../lib/overview_assemble.ts';
 import { runSsh } from '../lib/ssh_executor.ts';
+import { releaseEnvTaskLock, syncJobFromTask } from '../lib/release_runtime.ts';
 import { SysDeployEnv, type DeployEnvKey, type SslMode } from '../model/SysDeployEnv.ts';
 import { SysDeployJob } from '../model/SysDeployJob.ts';
 import { SysDeployServer } from '../model/SysDeployServer.ts';
@@ -533,6 +534,13 @@ export class ReleaseRegistryService {
 
     if (!fileTask && !matchedJob) {
       return null;
+    }
+    // 磁盘 task JSON 为实时权威：优先返回，并顺带回写 sys_deploy_job 防重启后陈旧 DB 状态残留
+    if (fileTask && (!fileTask.envKey || fileTask.envKey === envKey)) {
+      await syncJobFromTask({ ...fileTask, taskId }).catch(() => undefined);
+      if (fileTask.status === 'success' || fileTask.status === 'failed') {
+        releaseEnvTaskLock(envKey, taskId);
+      }
     }
     const jobDto = matchedJob
       ? {

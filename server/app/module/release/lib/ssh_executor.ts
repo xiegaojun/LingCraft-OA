@@ -1,7 +1,8 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { Readable } from 'node:stream';
 import { ApiError } from '../../../lib/api_response.ts';
 
 /** SSH 目标连接信息（secret 为已解密的密码或私钥明文，仅存在于内存与子进程 env / 临时私钥文件） */
@@ -26,6 +27,23 @@ export interface SshRunResult {
   code: number;
   stdout: string;
   stderr: string;
+}
+
+export interface SshRawOptions {
+  /** 固定远端命令字符串；任何动态部分必须由调用方先 shq 或经白名单正则校验 */
+  remoteCommand: string;
+  stdin?: Buffer | string | Readable;
+  stdoutFile?: string;
+  timeoutMs?: number;
+  maxOutputBytes?: number;
+}
+
+interface PreparedSshClient {
+  bin: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  secret: string;
+  cleanup: () => Promise<void>;
 }
 
 const SAFE_HOST_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.:-]{0,254}$/;
@@ -64,16 +82,7 @@ function resolveSshBin(authType: 'password' | 'key'): { bin: string; nativeWindo
   return { bin: 'ssh', nativeWindows: false };
 }
 
-/**
- * 纯 Node child_process.spawn(shell:false) 执行本机 OpenSSH `ssh`：
- * - 防注入：host/username 二次白名单正则校验且首字符非 `-`、端口强制整数，目标以 user@host 位置参数置于选项之后；
- * - 密码认证：临时 askpass 脚本仅输出子进程 env `LC_SSH_PASS`（跨平台 Node 读 env 无 cmd `%`/`&` 展开问题）：
- *   原生 Windows OpenSSH 配 `askpass.cmd` + `askpass.js`，Git Bash/POSIX 配 `askpass.sh`；
- *   密码模式用 `BatchMode=no` + `NumberOfPasswordPrompts=1` + `SSH_ASKPASS_REQUIRE=force`（BatchMode=yes 会禁用 askpass）；
- * - 密钥认证：私钥写入临时文件（0600）经 `-i` 传入 + `BatchMode=yes`；
- * - 临时目录用完在 finally 强制清理；非 0 退出抛 ApiError(502) 且 stderr 先脱敏。
- */
-export async function runSsh(target: SshConnectionTarget, options: SshRunOptions): Promise<SshRunResult> {
+async function prepareSshClient(target: SshConnectionTarget, remoteCommand: string): Promise<PreparedSshClient> {
   if (!SAFE_HOST_PATTERN.test(target.host) || !SAFE_USER_PATTERN.test(target.username)) {
     throw new ApiError(400, 'SSH 目标主机或账号格式不合法');
   }
@@ -81,25 +90,23 @@ export async function runSsh(target: SshConnectionTarget, options: SshRunOptions
     throw new ApiError(400, 'SSH 端口不合法');
   }
 
-  const timeoutMs = options.timeoutMs ?? 30_000;
-  const maxOutputBytes = options.maxOutputBytes ?? 1024 * 1024;
   const { bin, nativeWindows } = resolveSshBin(target.authType);
   const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'lc-ssh-'));
   const secret = target.secret ?? '';
 
-  try {
-    const args: string[] = [
-      '-o',
-      target.authType === 'password' ? 'BatchMode=no' : 'BatchMode=yes',
-      '-o',
-      'ConnectTimeout=10',
-      '-o',
-      'StrictHostKeyChecking=accept-new',
-      '-p',
-      String(target.sshPort),
-    ];
-    const env: NodeJS.ProcessEnv = { ...process.env };
+  const args: string[] = [
+    '-o',
+    target.authType === 'password' ? 'BatchMode=no' : 'BatchMode=yes',
+    '-o',
+    'ConnectTimeout=10',
+    '-o',
+    'StrictHostKeyChecking=accept-new',
+    '-p',
+    String(target.sshPort),
+  ];
+  const env: NodeJS.ProcessEnv = { ...process.env };
 
+  try {
     if (target.authType === 'password') {
       const jsPath = path.join(tmpDir, 'askpass.js');
       await fs.promises.writeFile(jsPath, "process.stdout.write((process.env.LC_SSH_PASS || '') + '\\n');\n", {
@@ -130,21 +137,47 @@ export async function runSsh(target: SshConnectionTarget, options: SshRunOptions
       args.push('-i', keyPath);
     }
 
-    const remoteCommand =
-      options.args && options.args.length > 0
-        ? `bash -s -- ${options.args.map((arg) => shq(arg)).join(' ')}`
-        : 'bash -s';
     args.push(`${target.username}@${target.host}`, remoteCommand);
+    return {
+      bin,
+      args,
+      env,
+      secret,
+      cleanup: async () => {
+        await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+      },
+    };
+  } catch (err) {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+    throw err;
+  }
+}
 
+function spawnSshClient(client: PreparedSshClient): ChildProcessWithoutNullStreams {
+  return spawn(client.bin, client.args, {
+    shell: false,
+    env: client.env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+}
+
+/**
+ * 纯 Node child_process.spawn(shell:false) 执行本机 OpenSSH `ssh`：
+ * 密码经临时 SSH_ASKPASS + 子进程 env 传递；密钥写临时 0600 文件；用完清理；非 0 退出抛 ApiError(502)。
+ */
+export async function runSsh(target: SshConnectionTarget, options: SshRunOptions): Promise<SshRunResult> {
+  const remoteCommand =
+    options.args && options.args.length > 0 ? `bash -s -- ${options.args.map((arg) => shq(arg)).join(' ')}` : 'bash -s';
+  const client = await prepareSshClient(target, remoteCommand);
+  const timeoutMs = options.timeoutMs ?? 30_000;
+  const maxOutputBytes = options.maxOutputBytes ?? 1024 * 1024;
+
+  try {
     return await new Promise<SshRunResult>((resolve, reject) => {
       let settled = false;
       let timedOut = false;
-      const child = spawn(bin, args, {
-        shell: false,
-        env,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
+      const child = spawnSshClient(client);
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
       let stdoutBytes = 0;
@@ -171,7 +204,7 @@ export async function runSsh(target: SshConnectionTarget, options: SshRunOptions
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        reject(new ApiError(502, `SSH 客户端启动失败：${sanitizeOutput(err.message, secret)}`));
+        reject(new ApiError(502, `SSH 客户端启动失败：${sanitizeOutput(err.message, client.secret)}`));
       });
       child.on('close', (code) => {
         if (settled) return;
@@ -184,7 +217,7 @@ export async function runSsh(target: SshConnectionTarget, options: SshRunOptions
           return;
         }
         if (code !== 0) {
-          const detail = sanitizeOutput(stderr || stdout, secret);
+          const detail = sanitizeOutput(stderr || stdout, client.secret);
           reject(new ApiError(502, `SSH 执行失败（退出码 ${code ?? -1}）${detail ? `：${detail}` : ''}`));
           return;
         }
@@ -198,6 +231,148 @@ export async function runSsh(target: SshConnectionTarget, options: SshRunOptions
       child.stdin.end();
     });
   } finally {
-    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+    await client.cleanup();
   }
+}
+
+/**
+ * 执行固定远端命令并支持独立 stdin（Buffer/string/ReadStream）或 stdout 落临时文件。
+ * 仅内部使用：remoteCommand 的固定部分由代码写死，动态路径/参数必须用 shq 或白名单值。
+ */
+export async function runSshRaw(target: SshConnectionTarget, options: SshRawOptions): Promise<SshRunResult> {
+  const client = await prepareSshClient(target, options.remoteCommand);
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  const maxOutputBytes = options.maxOutputBytes ?? 4 * 1024 * 1024;
+
+  try {
+    return await new Promise<SshRunResult>((resolve, reject) => {
+      let settled = false;
+      let timedOut = false;
+      const child = spawnSshClient(client);
+      const stdoutChunks: Buffer[] = [];
+      const stderrChunks: Buffer[] = [];
+      let stdoutBytes = 0;
+      let stderrBytes = 0;
+      let fileStream: fs.WriteStream | null = null;
+
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill('SIGKILL');
+      }, timeoutMs);
+
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fileStream?.destroy();
+        reject(err);
+      };
+
+      if (options.stdoutFile) {
+        fs.mkdirSync(path.dirname(options.stdoutFile), { recursive: true });
+        fileStream = fs.createWriteStream(options.stdoutFile);
+        fileStream.on('error', (err) => {
+          child.kill('SIGKILL');
+          fail(err);
+        });
+        child.stdout.pipe(fileStream);
+      } else {
+        child.stdout.on('data', (chunk: Buffer) => {
+          if (stdoutBytes < maxOutputBytes) {
+            stdoutChunks.push(chunk.subarray(0, maxOutputBytes - stdoutBytes));
+            stdoutBytes += chunk.length;
+          }
+        });
+      }
+      child.stderr.on('data', (chunk: Buffer) => {
+        if (stderrBytes < maxOutputBytes) {
+          stderrChunks.push(chunk.subarray(0, maxOutputBytes - stderrBytes));
+          stderrBytes += chunk.length;
+        }
+      });
+      child.on('error', (err) => {
+        fail(new ApiError(502, `SSH 客户端启动失败：${sanitizeOutput(err.message, client.secret)}`));
+      });
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const finish = () => {
+          if (timedOut) {
+            reject(new ApiError(502, `SSH 连接或执行超时（${Math.round(timeoutMs / 1000)}s）`));
+            return;
+          }
+          const stdout = Buffer.concat(stdoutChunks).toString('utf8');
+          const stderr = Buffer.concat(stderrChunks).toString('utf8');
+          if (code !== 0) {
+            const detail = sanitizeOutput(stderr || stdout, client.secret);
+            reject(new ApiError(502, `SSH 执行失败（退出码 ${code ?? -1}）${detail ? `：${detail}` : ''}`));
+            return;
+          }
+          resolve({ code: code ?? 0, stdout, stderr });
+        };
+        if (fileStream) fileStream.end(finish);
+        else finish();
+      });
+
+      child.stdin.on('error', () => {
+        // 对端提前关闭 stdin（例如校验失败）时忽略 EPIPE
+      });
+      if (options.stdin !== undefined && options.stdin !== null) {
+        if (typeof options.stdin === 'string' || Buffer.isBuffer(options.stdin)) {
+          child.stdin.end(options.stdin);
+        } else {
+          options.stdin.on('error', (err) => {
+            child.kill('SIGKILL');
+            fail(err);
+          });
+          options.stdin.pipe(child.stdin);
+        }
+      } else {
+        child.stdin.end();
+      }
+    });
+  } finally {
+    await client.cleanup();
+  }
+}
+
+/** 在远端直接运行固定 node -e 脚本（argv 位置参数 + 可选 stdin JSON 数据），参数不经远端 shell 拼接 */
+export async function runSshNode(
+  target: SshConnectionTarget,
+  options: { script: string; args?: string[]; input?: string | Buffer; timeoutMs?: number },
+): Promise<SshRunResult> {
+  const argText = options.args?.length ? ` ${options.args.map((a) => shq(a)).join(' ')}` : '';
+  return runSshRaw(target, {
+    remoteCommand: `node --input-type=commonjs -e ${shq(options.script)} --${argText}`,
+    stdin: options.input,
+    timeoutMs: options.timeoutMs ?? 30_000,
+  });
+}
+
+/** 打开远端命令 stdout 流（用于备份经 SSH `cat` 流式下载）；done 在流结束后清理临时凭据 */
+export async function openSshStream(
+  target: SshConnectionTarget,
+  remoteCommand: string,
+): Promise<{ stream: NodeJS.ReadableStream; done: Promise<void> }> {
+  const client = await prepareSshClient(target, remoteCommand);
+  const child = spawnSshClient(client);
+  child.stderr.resume();
+  child.stdin.end();
+  const done = new Promise<void>((resolve, reject) => {
+    child.on('error', (err) => {
+      reject(new ApiError(502, `SSH 下载失败：${sanitizeOutput(err.message, client.secret)}`));
+    });
+    child.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new ApiError(502, `SSH 下载中断（退出码 ${code ?? -1}）`));
+    });
+  });
+  void done
+    .catch(() => undefined)
+    .finally(() => {
+      void client.cleanup();
+    });
+  child.stdout.on('error', () => child.kill('SIGKILL'));
+  return { stream: child.stdout, done };
 }

@@ -316,8 +316,9 @@ on_error() {
   fi
 
   LAST_ERROR="$msg"
-  update_task "rollback" 100 "failed" "任务失败: $msg" 1 1 "$msg" || true
+  # 先落台账事件再写终态任务 JSON：前端一旦轮询到终态，overview 事件与回退结果必然已可见
   append_event "failed" "$msg" "$after_release" || true
+  update_task "rollback" 100 "failed" "任务失败: $msg" 1 1 "$msg" || true
   exit "$code"
 }
 trap 'on_error "$?" "${LAST_ERROR:-命令执行失败}"' ERR
@@ -493,8 +494,8 @@ if ! wait_healthy; then
 fi
 update_task "health" 85 "running" "健康检查通过" 0 0 ""
 
-# 7. 终态写入
-update_task "done" 100 "success" "任务完成" 1 0 ""
+# 7. 终态写入（先提交台账事件，再写 success 终态任务文件作为提交标记）
 append_event "success" "" "$RELEASE_ID"
+update_task "done" 100 "success" "任务完成" 1 0 ""
 echo "[release-apply] 成功: env=$ENV_KEY releaseId=$RELEASE_ID taskId=$TASK_ID"
 exit 0
