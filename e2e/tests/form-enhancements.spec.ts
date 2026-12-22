@@ -8,6 +8,7 @@ import {
   cleanupTestData,
   clickDesignerToolbar,
   clickPaletteItem,
+  connectFlowNodesByAnchor,
   createApprovalFlowFixture,
   fillControl,
   fillRight,
@@ -243,12 +244,8 @@ test.describe('表单设计增强（#32）：表单设置绑定流程（Seam B�
     await page.locator('.el-select-dropdown__item:visible', { hasText: '审批人甲' }).first().click();
     await page.keyboard.press('Escape');
     await flowDesigner.getByTestId('flow-palette-end').click();
-    await flowDesigner.getByTestId('flow-palette-edge').click();
-    await nodeNamed('开始').click();
-    await nodeNamed('审批').click();
-    await flowDesigner.getByTestId('flow-palette-edge').click();
-    await nodeNamed('审批').click();
-    await nodeNamed('结束').click();
+    await connectFlowNodesByAnchor(flowDesigner, nodeNamed('开始'), nodeNamed('审批'));
+    await connectFlowNodesByAnchor(flowDesigner, nodeNamed('审批'), nodeNamed('结束'));
     // v3：审批节点每条出线即审批按钮（必填按钮名称）
     await expect(flowDesigner.getByTestId('flow-edge-button-name')).toBeVisible();
     await fillControl(flowDesigner.getByTestId('flow-edge-button-name'), '同意');

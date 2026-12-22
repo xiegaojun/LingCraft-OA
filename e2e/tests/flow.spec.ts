@@ -176,10 +176,11 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
     await expect(designWin.getByTestId('window-tab')).toContainText('新建流程');
     await expect(designWin.getByTestId('flow-designer')).toBeVisible();
 
-    // 调色板仅提供 开始/审批/结束 三类节点与 连线（无抄送/条件分支/退回线）
+    // 调色板仅提供 开始/审批/结束 三类节点（无「连线」模式按钮、无抄送/条件分支/退回线）
     await expect(designWin.getByTestId('flow-palette-start')).toBeVisible();
     await expect(designWin.getByTestId('flow-palette-approval')).toBeVisible();
     await expect(designWin.getByTestId('flow-palette-end')).toBeVisible();
+    await expect(designWin.getByTestId('flow-palette-edge')).toHaveCount(0);
     await expect(designWin.getByTestId('flow-palette-cc')).toHaveCount(0);
     await expect(designWin.getByTestId('flow-palette-condition')).toHaveCount(0);
     await expect(designWin.getByTestId('flow-palette-return-edge')).toHaveCount(0);
@@ -420,12 +421,26 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
     await fillEdgeButtonName(designWin, '同意');
     await expect(canvas.locator('.lf-edge .lf-element-text', { hasText: '同意' })).toBeVisible();
 
-    // 4. 自环拦截：连线模式依次点击同一节点，提示不能连接节点自身
-    await designWin.getByTestId('flow-palette-edge').click();
-    await nodeNamed('审批').click();
-    await nodeNamed('审批').click();
+    // 4. 自环拦截：从审批节点锚点拖回自身，提示不能连接节点自身且不新增连线
+    const approvalNodeLoc = nodeNamed('审批');
+    await approvalNodeLoc.click();
+    const selfAnchor = approvalNodeLoc.locator('.lf-anchor .lf-node-anchor').first();
+    await expect(selfAnchor).toBeVisible();
+    const selfAnchorBox = (await selfAnchor.boundingBox())!;
+    const selfNodeBox = (await approvalNodeLoc.boundingBox())!;
+    await page.mouse.move(selfAnchorBox.x + selfAnchorBox.width / 2, selfAnchorBox.y + selfAnchorBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(selfAnchorBox.x + selfAnchorBox.width / 2 + 12, selfAnchorBox.y + selfAnchorBox.height / 2, {
+      steps: 3,
+    });
+    // 落点略向下偏移使最近目标锚点不同于首个源锚点（源锚点与目标锚点同 id 时 LogicFlow 跳过规则计算）
+    await page.mouse.move(selfNodeBox.x + selfNodeBox.width / 2, selfNodeBox.y + selfNodeBox.height / 2 + 12, {
+      steps: 10,
+    });
+    await page.waitForTimeout(30);
+    await page.mouse.up();
     await expect(designWin.getByTestId('flow-designer-hint')).toContainText('不能连接节点自身');
-    await designWin.getByTestId('flow-palette-edge').click(); // 退出连线模式
+    await expect(canvas.locator('.lf-edge')).toHaveCount(2);
 
     // 5. 不可达结束/不可达节点：新增审批2 并连到结束，但开始节点无法到达审批2
     await designWin.getByTestId('flow-palette-approval').click();
