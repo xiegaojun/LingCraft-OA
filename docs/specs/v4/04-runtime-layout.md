@@ -90,7 +90,7 @@
 
 ### `<pkg>/release-meta.json`（位于解压后的版本根目录）
 
-字段：`releaseId`、`version`、`gitSha`、`dirty`、`buildTime`、`remark`、`sha256`、`sizeBytes`、`createdBy?`。
+字段：`releaseId`、`version`、`gitSha`、`gitBranch`（打包时 `git rev-parse --abbrev-ref HEAD` 分支名，失败回退 `'unknown'`）、`dirty`、`buildTime`、`remark`、`sha256`、`sizeBytes`、`createdBy?`。
 
 - `release-meta.json.sha256`：解压目录**内容清单摘要**——对除 `release-meta.json` 自身以外全部文件，取 POSIX 相对路径排序后拼接 `` `${relPath}\t${fileSha256Hex}\n` ``，对该字符串做 SHA-256。`release-apply.sh` 校验元数据字段齐全时不重算全量依赖 hash（避免切换时数秒卡顿），远端 SHA-256 归档校验由发布/上传步骤在解压前完成。
 - `release-meta.json.sizeBytes`：上述参与计算的解压文件总字节数（不是 tar.gz 大小）。

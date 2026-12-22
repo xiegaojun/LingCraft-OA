@@ -62,8 +62,6 @@ export interface ReleaseServerPayload {
 export interface ReleaseEnvUpdatePayload {
   serverId?: number | null;
   backendPort?: number;
-  domain?: string;
-  sslMode?: ReleaseSslMode;
 }
 
 export interface ReleaseVersionItem {
@@ -75,6 +73,7 @@ export interface ReleaseVersionItem {
   buildTime: string | null;
   sha256: string | null;
   sizeBytes: number;
+  exclusiveBytes?: number | null;
   isCurrent: boolean;
   isPrevious: boolean;
   packageDeleted: boolean;
@@ -108,6 +107,8 @@ export interface ReleaseServerStats {
   memFreeBytes: number;
   memUsedBytes: number;
   loadavg: number[];
+  swapTotalBytes?: number | null;
+  swapFreeBytes?: number | null;
 }
 
 export interface ReleaseBackupItem {
@@ -132,6 +133,7 @@ export interface ReleaseOverview {
   sslMode: ReleaseSslMode;
   backendPort: number;
   certMeta: CertMeta | null;
+  dbName?: string | null;
 }
 
 export interface ReleaseAggregateItem {
@@ -198,6 +200,12 @@ export interface ApplySslResult {
   domain: string;
   sslMode: ReleaseSslMode;
   dnsCheck: DnsCheckResult | null;
+}
+
+export interface SslPrecheckResult {
+  dnsCheck: DnsCheckResult;
+  certMeta: CertMeta | null;
+  items: PrecheckResult['items'];
 }
 
 export function fetchReleaseContext(): Promise<ReleaseContext> {
@@ -313,6 +321,34 @@ export function runReleasePrecheck(envKey: ReleaseEnvKey): Promise<PrecheckResul
     data: { envKey },
     timeout: 60000,
   });
+}
+
+export function renewReleaseSsl(body: {
+  envKey: ReleaseEnvKey;
+  domain?: string;
+}): Promise<{ ok: boolean; certMeta: CertMeta }> {
+  return request<{ ok: boolean; certMeta: CertMeta }>({
+    url: '/release/ssl/renew',
+    method: 'POST',
+    data: body,
+    timeout: 120000,
+  });
+}
+
+export function fetchReleaseSslPrecheck(envKey: ReleaseEnvKey): Promise<SslPrecheckResult> {
+  return request<SslPrecheckResult>({
+    url: '/release/ssl/precheck',
+    method: 'GET',
+    params: { env: envKey },
+    timeout: 60000,
+  });
+}
+
+export function bootstrapReleaseServer(body: {
+  envKey: ReleaseEnvKey;
+  serverId?: number;
+}): Promise<{ taskId: string }> {
+  return request<{ taskId: string }>({ url: '/release/bootstrap', method: 'POST', data: body, timeout: 30000 });
 }
 
 /** 备份下载必须走带 JWT Authorization 请求头的 blob 请求（window.open 不带请求头会 401） */

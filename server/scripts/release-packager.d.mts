@@ -13,6 +13,7 @@ export interface ReleaseMeta extends ReleaseVersionJson {
   /** 解压目录文件总字节数（不含 release-meta.json） */
   sizeBytes: number;
   createdBy?: string;
+  gitBranch?: string;
 }
 
 export interface BuildReleaseOptions {

@@ -28,6 +28,14 @@ const list = computed(() => {
     .filter((v): v is NonNullable<typeof v> => Boolean(v && !v.isCurrent && !v.packageDeleted));
 });
 
+const exclusiveSumText = computed(() => {
+  if (list.value.length === 0 || list.value.some((v) => v.exclusiveBytes === null || v.exclusiveBytes === undefined)) {
+    return '—';
+  }
+  return formatBytes(list.value.reduce((sum, v) => sum + Number(v.exclusiveBytes), 0));
+});
+const diskFreeText = computed(() => formatBytes(props.overview?.serverStats?.diskFreeBytes ?? null));
+
 async function onConfirm(): Promise<void> {
   if (!deleteAck.value || submitting.value || list.value.length === 0) return;
   submitting.value = true;
@@ -57,8 +65,8 @@ async function onConfirm(): Promise<void> {
       </div>
       <div class="rm-modal-body">
         <div class="rm-banner danger">
-          <b>永久删除警告</b>：以下版本目录将从 {{ envLabel }} 服务器磁盘物理删除（不可恢复）。数据库、上传文件、SSL
-          证书与数据库备份不受影响，历史部署台账保留。
+          <b>永久删除警告</b>：将永久删除所选版本目录（不影响数据库、上传文件、SSL
+          证书与备份）。跨版本硬链接共享的文件在仍有其他版本引用时保留磁盘数据。删除后历史部署台账保留。
         </div>
         <div v-if="errorMsg" class="rm-banner danger" data-testid="release-delete-error">{{ errorMsg }}</div>
         <div class="rm-card" style="padding: 4px 10px; margin-bottom: 10px" data-testid="release-delete-list">
@@ -81,7 +89,12 @@ async function onConfirm(): Promise<void> {
           class="rm-kv-grid"
           style="grid-template-columns: 1fr; background: var(--lc-surface-raised); padding: 10px; border-radius: 8px"
         >
-          <div>释放空间说明：<b>释放所选版本目录占用空间，硬链接共享部分不受影响</b></div>
+          <div>
+            预计释放独占文件空间：<b class="mono" data-testid="release-delete-exclusive-sum">{{ exclusiveSumText }}</b>
+          </div>
+          <div>
+            当前磁盘可用：<b class="mono">{{ diskFreeText }}</b>
+          </div>
           <div>
             当前运行版本保护：<b class="rm-signal-text">运行中版本已锁定不可删</b> · 台账保留策略：<b
               >永久保留并标记「包已物理删除」</b

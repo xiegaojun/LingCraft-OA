@@ -66,8 +66,9 @@ function readGitInfo(projectRoot) {
     }
   };
   const gitSha = runGit(['rev-parse', '--short', 'HEAD']) || 'unknown';
+  const gitBranch = runGit(['rev-parse', '--abbrev-ref', 'HEAD']) || 'unknown';
   const statusOut = runGit(['status', '--porcelain']);
-  return { gitSha, dirty: Boolean(statusOut) };
+  return { gitSha, gitBranch, dirty: Boolean(statusOut) };
 }
 
 function formatDefaultReleaseId(now, gitSha) {
@@ -289,7 +290,7 @@ export async function buildRelease(options = {}) {
   const projectRoot = path.resolve(options.projectRoot || scriptRepoRoot);
   const build = options.build !== false;
   const buildTime = new Date().toISOString();
-  const { gitSha, dirty } = readGitInfo(projectRoot);
+  const { gitSha, gitBranch, dirty } = readGitInfo(projectRoot);
   const distVersionPath = path.join(projectRoot, 'web', 'dist', 'version.json');
   let releaseId;
   if (build) {
@@ -420,6 +421,7 @@ export async function buildRelease(options = {}) {
     releaseId,
     version,
     gitSha,
+    gitBranch,
     dirty,
     buildTime,
     remark,

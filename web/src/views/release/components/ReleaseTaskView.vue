@@ -33,75 +33,71 @@ interface StepView {
   state: 'done' | 'doing' | 'failed' | 'pending';
 }
 
+// step 编码与后端 ReleaseActionService.ts、release-apply.sh、db-restore.sh 实际写入值一一对应
 const PIPELINES: Record<string, Array<[string, string]>> = {
   publish: [
     ['build', '本地构建前后端并预装纯生产依赖'],
-    ['package', '生成不可变版本包（含 version.json 与 SHA-256）'],
+    ['package', '生成自包含版本包（含元数据与 SHA-256）'],
     ['upload', '上传版本包到目标环境并校验完整性'],
+    ['init', '初始化目标部署与磁盘空间校验'],
     ['backup', '备份目标数据库（mysqldump）'],
-    ['switch', '原子切换 current 软链接并重启服务'],
-    ['restart', '重启本环境后端服务'],
-    ['health', 'HTTP 健康检查与版本核验'],
-    ['done', '更新部署台账并完成'],
+    ['preflight', '预生成清单、去重与运行目录权限预检'],
+    ['switch', '切换版本软链接与静态入口'],
+    ['restart', '重启后端服务'],
+    ['health', '健康检查'],
+    ['done', '完成'],
   ],
   promote: [
     ['transfer', '跨机传输版本包并校验 SHA-256'],
-    ['preflight', '目标机运行目录预检'],
+    ['init', '初始化目标部署与磁盘空间校验'],
     ['backup', '备份目标数据库（mysqldump）'],
-    ['switch', '原子切换 current 软链接并重启服务'],
-    ['health', 'HTTP 健康检查与版本核验'],
-    ['done', '更新部署台账并完成'],
+    ['preflight', '预生成清单、去重与运行目录权限预检'],
+    ['switch', '切换版本软链接与静态入口'],
+    ['restart', '重启后端服务'],
+    ['health', '健康检查'],
+    ['done', '完成'],
   ],
   switch: [
-    ['init', '校验目标版本包目录与元数据'],
+    ['init', '初始化目标部署与磁盘空间校验'],
     ['backup', '备份当前数据库（保留最近 20 份）'],
-    ['preflight', '运行目录与权限预检'],
-    ['switch', '原子切换 current 软链接与静态入口'],
-    ['restart', '重启本环境后端服务'],
-    ['health', '健康检查与版本核验'],
-    ['done', '更新部署台账并完成'],
+    ['preflight', '预生成清单、去重与运行目录权限预检'],
+    ['switch', '切换版本软链接与静态入口'],
+    ['restart', '重启后端服务'],
+    ['health', '健康检查'],
+    ['done', '完成'],
   ],
   'db-restore': [
-    ['init', '校验备份文件与确认域名'],
-    ['snapshot', '生成恢复前安全快照'],
+    ['precheck', '校验备份文件与连接参数预检'],
+    ['maintenance', '进入维护窗口并停止业务服务'],
+    ['backup', '生成恢复前安全快照'],
     ['restore', '导入数据库备份快照'],
+    ['restart', '重新启动业务服务'],
     ['health', '健康检查与恢复核验'],
-    ['done', '记录台账并完成'],
+    ['done', '完成'],
+  ],
+  bootstrap: [
+    ['check', '服务器环境初始化检查'],
+    ['upload', '上传初始化脚本与部署配置包'],
+    ['apply', '执行服务器环境初始化脚本（Node/MySQL/Nginx/目录权限）'],
+    ['done', '完成'],
   ],
 };
 
 const steps = computed<StepView[]>(() => {
   const t = props.task;
   if (!t) return [];
-  const rawSteps = t['steps'];
-  if (Array.isArray(rawSteps) && rawSteps.length > 0) {
-    return rawSteps.map((item, i) => {
-      const obj = (item ?? {}) as Record<string, unknown>;
-      const label = String(obj.label || obj.title || obj.name || `步骤 ${i + 1}`);
-      const st = String(obj.status || obj.state || 'pending');
-      return {
-        key: String(obj.key || i),
-        label,
-        state:
-          st === 'done' || st === 'success'
-            ? 'done'
-            : st === 'doing' || st === 'running'
-              ? 'doing'
-              : st === 'failed'
-                ? 'failed'
-                : 'pending',
-      };
-    });
-  }
   const defs = (PIPELINES[String(t.action || '')] ?? PIPELINES.switch).map(([key, label]) => ({ key, label }));
   const currentKey = String(t.step || 'init');
   let idx = defs.findIndex((d) => d.key === currentKey);
   if (idx === -1) {
-    if (t.status !== 'success') {
-      defs.push({ key: currentKey, label: `当前阶段：${currentKey}` });
-      idx = defs.length - 1;
+    // 未知 step（如自动回退 rollback）绝不追加到末尾；按 progress 百分比估算所在阶段索引
+    if (currentKey === 'rollback') {
+      idx = Math.max(
+        0,
+        defs.findIndex((d) => d.key === 'health'),
+      );
     } else {
-      idx = defs.length - 1;
+      idx = Math.min(defs.length - 1, Math.floor((progress.value / 100) * defs.length));
     }
   }
   return defs.map((d, i) => {
@@ -111,6 +107,16 @@ const steps = computed<StepView[]>(() => {
     else if (i === idx) state = t.status === 'failed' ? 'failed' : 'doing';
     return { ...d, state };
   });
+});
+
+const isRemoteTimeout = computed(() => {
+  const jobErr = props.task?.job && typeof props.task.job['error'] === 'string' ? String(props.task.job['error']) : '';
+  const err = `${props.task?.error || ''}\n${jobErr}`;
+  return (
+    err.includes('REMOTE_TIMEOUT_ERROR') ||
+    err.includes('等待远端终态超时') ||
+    (err.includes('远端') && err.includes('超时'))
+  );
 });
 
 const logLines = computed<string[]>(() => {
@@ -167,6 +173,13 @@ watch(
             <span class="rm-banner-icon">✓</span>
             <span><b>任务已完成</b> · 版本状态与部署台账已刷新，可点击下方按钮关闭。</span>
           </div>
+          <div v-else-if="isRemoteTimeout" class="rm-banner warn" data-testid="task-remote-timeout-banner">
+            <span class="rm-banner-icon">!</span>
+            <span>
+              <b>远端任务状态获取超时，目标机任务可能仍在执行。请先登录服务器核实，勿立即重试。</b>
+              <div class="rm-subline" style="margin-top: 4px">{{ task.error || '等待远端终态超时' }}</div>
+            </span>
+          </div>
           <div v-else-if="task.status === 'failed'" class="rm-banner danger" data-testid="task-failed-banner">
             <span class="rm-banner-icon">!</span>
             <span>
@@ -207,7 +220,7 @@ watch(
                 class="s-ico"
                 :style="s.state === 'failed' ? 'background: var(--lc-danger-bg); color: var(--lc-danger)' : ''"
               >
-                {{ s.state === 'done' ? '✓' : s.state === 'failed' ? '×' : i + 1 }}
+                {{ s.state === 'done' ? '✓' : s.state === 'failed' ? '✕' : i + 1 }}
               </div>
               <div style="flex: 1">{{ s.label }}</div>
               <span class="rm-subline mono">
@@ -229,7 +242,16 @@ watch(
         <span class="rm-muted" style="font-size: 11.5px">可安全收起弹窗，任务由后端与独立系统任务继续执行</span>
         <div class="rm-row">
           <button
-            v-if="!isTerminal"
+            v-if="isRemoteTimeout"
+            type="button"
+            class="rm-btn"
+            data-testid="task-timeout-close-btn"
+            @click="emit('close')"
+          >
+            关闭
+          </button>
+          <button
+            v-if="!isTerminal && !isRemoteTimeout"
             type="button"
             class="rm-btn"
             data-testid="task-minimize-btn"
@@ -238,10 +260,10 @@ watch(
             后台继续（收起）
           </button>
           <button v-else type="button" class="rm-btn primary" data-testid="task-close-btn" @click="emit('close')">
-            关闭并刷新列表
+            {{ isRemoteTimeout ? '关闭' : '关闭并刷新列表' }}
           </button>
           <button
-            v-if="!isTerminal"
+            v-if="!isTerminal && !isRemoteTimeout"
             type="button"
             class="rm-btn plain-primary"
             data-testid="task-close-running-btn"
