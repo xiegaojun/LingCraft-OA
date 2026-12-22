@@ -52,6 +52,41 @@ export interface DeptUserOption {
   status: string;
 }
 
+/** 批量添加部门成员结果：addedCount 为新增关系数（含历史 dept_id 关系补行），userCount 为部门最新成员数 */
+export interface AddDeptMembersResult {
+  deptId: number;
+  userCount: number;
+  addedCount: number;
+}
+
+/** 批量移除部门成员结果：removedCount 为实际解除关系的用户数，userCount 为部门最新成员数 */
+export interface RemoveDeptMembersResult {
+  deptId: number;
+  userCount: number;
+  removedCount: number;
+}
+
+const MEMBER_IDS_MAX = 500;
+
+/** 部门成员批量操作 userIds：非空数组、安全正整数、单次不超过 500 个，去重后返回 */
+function parseMemberUserIds(input: unknown): number[] {
+  const payload = requireObject(input);
+  if (!Array.isArray(payload.userIds) || payload.userIds.length === 0) {
+    throw new ApiError(400, 'userIds 不能为空');
+  }
+  if (payload.userIds.length > MEMBER_IDS_MAX) {
+    throw new ApiError(400, `userIds 一次最多 ${MEMBER_IDS_MAX} 个`);
+  }
+  const ids = new Set<number>();
+  for (const item of payload.userIds) {
+    if (typeof item !== 'number' || !Number.isSafeInteger(item) || item <= 0) {
+      throw new ApiError(400, 'userIds 必须全部为正整数');
+    }
+    ids.add(item);
+  }
+  return [...ids];
+}
+
 const NAME_MAX_LENGTH = 64;
 const SORT_MIN = -2147483648;
 const SORT_MAX = 2147483647;
@@ -364,6 +399,311 @@ export class DeptService {
     await this.SysDept.update({ id: dept.id }, { parentId, sort: movedSort });
     bumpUserOptionsVersion();
     return this.getDeptItemOrThrow(deptId);
+  }
+
+  /**
+   * 批量添加部门成员（事务原子）：只新增尚未存在的关系，绝不改变用户已有主部门；
+   * 原本无任何部门（关系与 sys_user.dept_id 均为空）的用户把本部门设为主部门并同步 dept_id。
+   */
+  async addDeptMembers(rawId: unknown, input: unknown): Promise<AddDeptMembersResult> {
+    const dept = await this.findDeptOrThrow(rawId);
+    const deptId = Number(dept.id);
+    const userIds = parseMemberUserIds(input);
+    const placeholders = inPlaceholders(userIds);
+
+    const addedCount = await this.SysUserDept.transaction(async ({ connection }) => {
+      const userRows = rawQueryRows(
+        await rawQuery(
+          this.SysUser,
+          `SELECT id, dept_id FROM \`sys_user\` WHERE id IN (${placeholders}) FOR UPDATE`,
+          userIds,
+          connection,
+        ),
+      );
+      if (userRows.length !== userIds.length) {
+        const existingIds = new Set(userRows.map((row) => Number(row.id)));
+        const missingIds = userIds.filter((id) => !existingIds.has(id));
+        throw new ApiError(400, `部分用户不存在（ID：${missingIds.join(', ')}）`);
+      }
+
+      const linkRows = rawQueryRows(
+        await rawQuery(
+          this.SysUserDept,
+          `SELECT user_id, dept_id, is_primary FROM \`sys_user_dept\` WHERE user_id IN (${placeholders})`,
+          userIds,
+          connection,
+        ),
+      );
+      const linkDeptIdsByUser = new Map<number, Set<number>>();
+      const primaryLinkByUser = new Map<number, number>();
+      for (const row of linkRows) {
+        const userId = Number(row.user_id);
+        const linkedDeptId = Number(row.dept_id);
+        const set = linkDeptIdsByUser.get(userId) ?? new Set<number>();
+        set.add(linkedDeptId);
+        linkDeptIdsByUser.set(userId, set);
+        if (Number(row.is_primary) === 1) {
+          primaryLinkByUser.set(userId, linkedDeptId);
+        }
+      }
+
+      const legacyIds = userRows
+        .map((row) => nullableId(row.dept_id as bigint | null))
+        .filter((id): id is number => id !== null && id !== deptId);
+      const validLegacyDeptIds = new Set<number>();
+      if (legacyIds.length > 0) {
+        const uniqueLegacyIds = [...new Set(legacyIds)];
+        const legacyDeptRows = rawQueryRows(
+          await rawQuery(
+            this.SysDept,
+            `SELECT id FROM \`sys_dept\` WHERE id IN (${inPlaceholders(uniqueLegacyIds)})`,
+            uniqueLegacyIds,
+            connection,
+          ),
+        );
+        for (const row of legacyDeptRows) validLegacyDeptIds.add(Number(row.id));
+      }
+
+      const toInsert: Array<{ userId: number; deptId: number; isPrimary: boolean }> = [];
+      const promoteUserIds: number[] = [];
+      let targetAddedCount = 0;
+      for (const row of userRows) {
+        const userId = Number(row.id);
+        const rawLegacyDeptId = nullableId(row.dept_id as bigint | null);
+        const legacyDeptId =
+          rawLegacyDeptId === null || (rawLegacyDeptId !== deptId && !validLegacyDeptIds.has(rawLegacyDeptId))
+            ? null
+            : rawLegacyDeptId;
+        const linked = linkDeptIdsByUser.get(userId) ?? new Set<number>();
+        // 历史 sys_user.dept_id 有值但缺关系行时补齐关系，保证 is_primary 与 sys_user.dept_id 一致
+        if (legacyDeptId !== null && legacyDeptId !== deptId && !linked.has(legacyDeptId)) {
+          toInsert.push({ userId, deptId: legacyDeptId, isPrimary: !primaryLinkByUser.has(userId) });
+        }
+        if (linked.has(deptId)) {
+          continue;
+        }
+        if (legacyDeptId === deptId) {
+          toInsert.push({ userId, deptId, isPrimary: !primaryLinkByUser.has(userId) });
+          targetAddedCount += 1;
+        } else {
+          const makePrimary = linked.size === 0 && legacyDeptId === null;
+          toInsert.push({ userId, deptId, isPrimary: makePrimary });
+          targetAddedCount += 1;
+          if (makePrimary) promoteUserIds.push(userId);
+        }
+      }
+
+      if (toInsert.length > 0) {
+        const valuesSql = toInsert.map(() => '(?, ?, ?, NOW(), NOW())').join(', ');
+        const params: unknown[] = [];
+        for (const item of toInsert) params.push(item.userId, item.deptId, item.isPrimary ? 1 : 0);
+        await rawQuery(
+          this.SysUserDept,
+          `INSERT INTO \`sys_user_dept\` (user_id, dept_id, is_primary, created_at, updated_at) VALUES ${valuesSql}`,
+          params,
+          connection,
+        );
+      }
+      if (promoteUserIds.length > 0) {
+        await rawQuery(
+          this.SysUser,
+          `UPDATE \`sys_user\` SET \`dept_id\` = ?, \`updated_at\` = NOW() WHERE \`id\` IN (${inPlaceholders(promoteUserIds)})`,
+          [deptId, ...promoteUserIds],
+          connection,
+        );
+      }
+      return targetAddedCount;
+    });
+
+    bumpUserOptionsVersion();
+    const counts = await this.countUsersByDept([deptId]);
+    return { deptId, userCount: counts.get(deptId) ?? 0, addedCount };
+  }
+
+  /**
+   * 批量移除部门成员（事务原子，绝不删除 sys_user 或角色关系）：只删本部门关系并清理指向本部门的遗留 dept_id；
+   * 主部门失效时按剩余部门 sort ASC, id ASC 递补并同步 is_primary 与 sys_user.dept_id，无剩余部门则置 null。
+   */
+  async removeDeptMembers(rawId: unknown, input: unknown): Promise<RemoveDeptMembersResult> {
+    const dept = await this.findDeptOrThrow(rawId);
+    const deptId = Number(dept.id);
+    const userIds = parseMemberUserIds(input);
+    const placeholders = inPlaceholders(userIds);
+
+    const removedCount = await this.SysUserDept.transaction(async ({ connection }) => {
+      const userRows = rawQueryRows(
+        await rawQuery(
+          this.SysUser,
+          `SELECT id, dept_id FROM \`sys_user\` WHERE id IN (${placeholders}) FOR UPDATE`,
+          userIds,
+          connection,
+        ),
+      );
+      if (userRows.length !== userIds.length) {
+        const existingIds = new Set(userRows.map((row) => Number(row.id)));
+        const missingIds = userIds.filter((id) => !existingIds.has(id));
+        throw new ApiError(400, `部分用户不存在（ID：${missingIds.join(', ')}）`);
+      }
+
+      const beforeLinks = rawQueryRows(
+        await rawQuery(
+          this.SysUserDept,
+          `SELECT user_id, dept_id FROM \`sys_user_dept\` WHERE user_id IN (${placeholders})`,
+          userIds,
+          connection,
+        ),
+      );
+      const beforeDeptSetByUser = new Map<number, Set<number>>();
+      for (const row of beforeLinks) {
+        const userId = Number(row.user_id);
+        const set = beforeDeptSetByUser.get(userId) ?? new Set<number>();
+        set.add(Number(row.dept_id));
+        beforeDeptSetByUser.set(userId, set);
+      }
+      let removedUsers = 0;
+      for (const row of userRows) {
+        const userId = Number(row.id);
+        const legacyDeptId = nullableId(row.dept_id as bigint | null);
+        if (beforeDeptSetByUser.get(userId)?.has(deptId) || legacyDeptId === deptId) {
+          removedUsers += 1;
+        }
+      }
+
+      await rawQuery(
+        this.SysUserDept,
+        `DELETE FROM \`sys_user_dept\` WHERE \`dept_id\` = ? AND \`user_id\` IN (${placeholders})`,
+        [deptId, ...userIds],
+        connection,
+      );
+
+      const remainLinks = rawQueryRows(
+        await rawQuery(
+          this.SysUserDept,
+          `SELECT user_id, dept_id, is_primary FROM \`sys_user_dept\` WHERE user_id IN (${placeholders})`,
+          userIds,
+          connection,
+        ),
+      );
+      const remainByUser = new Map<number, Array<{ deptId: number; isPrimary: boolean }>>();
+      const candidateDeptIds = new Set<number>();
+      for (const row of remainLinks) {
+        const userId = Number(row.user_id);
+        const linkedDeptId = Number(row.dept_id);
+        const list = remainByUser.get(userId) ?? [];
+        list.push({ deptId: linkedDeptId, isPrimary: Number(row.is_primary) === 1 });
+        remainByUser.set(userId, list);
+        candidateDeptIds.add(linkedDeptId);
+      }
+
+      const legacyDeptIdByUser = new Map<number, number | null>();
+      for (const row of userRows) {
+        const userId = Number(row.id);
+        const legacyDeptId = nullableId(row.dept_id as bigint | null);
+        legacyDeptIdByUser.set(userId, legacyDeptId);
+        if (legacyDeptId !== null && legacyDeptId !== deptId) candidateDeptIds.add(legacyDeptId);
+      }
+
+      const orderedDeptIds: number[] = [];
+      const validDeptIds = new Set<number>();
+      if (candidateDeptIds.size > 0) {
+        const allCandidateIds = [...candidateDeptIds];
+        const deptRows = rawQueryRows(
+          await rawQuery(
+            this.SysDept,
+            `SELECT id FROM \`sys_dept\` WHERE id IN (${inPlaceholders(allCandidateIds)}) ORDER BY \`sort\` ASC, \`id\` ASC`,
+            allCandidateIds,
+            connection,
+          ),
+        );
+        for (const row of deptRows) {
+          const id = Number(row.id);
+          orderedDeptIds.push(id);
+          validDeptIds.add(id);
+        }
+      }
+
+      const recomputeUserIds: number[] = [];
+      const chosenPrimaryByUser = new Map<number, number>();
+      for (const row of userRows) {
+        const userId = Number(row.id);
+        const legacyDeptId = legacyDeptIdByUser.get(userId) ?? null;
+        const remaining = (remainByUser.get(userId) ?? []).map((item) => item.deptId);
+        const remainingSet = new Set(remaining);
+        if (legacyDeptId !== null && legacyDeptId !== deptId && validDeptIds.has(legacyDeptId)) {
+          remainingSet.add(legacyDeptId);
+        }
+        const currentPrimaryLink = (remainByUser.get(userId) ?? []).find((item) => item.isPrimary)?.deptId;
+        if (
+          currentPrimaryLink !== undefined &&
+          remainingSet.has(currentPrimaryLink) &&
+          legacyDeptId === currentPrimaryLink
+        ) {
+          continue;
+        }
+        recomputeUserIds.push(userId);
+        const nextPrimary = orderedDeptIds.find((id) => remainingSet.has(id));
+        if (nextPrimary !== undefined) chosenPrimaryByUser.set(userId, nextPrimary);
+      }
+
+      if (recomputeUserIds.length > 0) {
+        await rawQuery(
+          this.SysUserDept,
+          `UPDATE \`sys_user_dept\` SET \`is_primary\` = 0, \`updated_at\` = NOW() WHERE \`user_id\` IN (${inPlaceholders(recomputeUserIds)})`,
+          recomputeUserIds,
+          connection,
+        );
+        if (chosenPrimaryByUser.size > 0) {
+          const orSql: string[] = [];
+          const pairParams: unknown[] = [];
+          for (const [userId, primaryDeptId] of chosenPrimaryByUser) {
+            orSql.push('(`user_id` = ? AND `dept_id` = ?)');
+            pairParams.push(userId, primaryDeptId);
+          }
+          await rawQuery(
+            this.SysUserDept,
+            `UPDATE \`sys_user_dept\` SET \`is_primary\` = 1, \`updated_at\` = NOW() WHERE ${orSql.join(' OR ')}`,
+            pairParams,
+            connection,
+          );
+        }
+        const nonNullUserIds: number[] = [];
+        const caseSql: string[] = [];
+        const caseParams: unknown[] = [];
+        const nullUserIds: number[] = [];
+        for (const userId of recomputeUserIds) {
+          const primaryDeptId = chosenPrimaryByUser.get(userId);
+          if (primaryDeptId !== undefined) {
+            nonNullUserIds.push(userId);
+            caseSql.push('WHEN ? THEN ?');
+            caseParams.push(userId, primaryDeptId);
+          } else {
+            nullUserIds.push(userId);
+          }
+        }
+        if (nonNullUserIds.length > 0) {
+          await rawQuery(
+            this.SysUser,
+            `UPDATE \`sys_user\` SET \`dept_id\` = CASE \`id\` ${caseSql.join(' ')} END, \`updated_at\` = NOW() WHERE \`id\` IN (${inPlaceholders(nonNullUserIds)})`,
+            [...caseParams, ...nonNullUserIds],
+            connection,
+          );
+        }
+        if (nullUserIds.length > 0) {
+          await rawQuery(
+            this.SysUser,
+            `UPDATE \`sys_user\` SET \`dept_id\` = NULL, \`updated_at\` = NOW() WHERE \`id\` IN (${inPlaceholders(nullUserIds)})`,
+            nullUserIds,
+            connection,
+          );
+        }
+      }
+
+      return removedUsers;
+    });
+
+    bumpUserOptionsVersion();
+    const counts = await this.countUsersByDept([deptId]);
+    return { deptId, userCount: counts.get(deptId) ?? 0, removedCount };
   }
 
   /** 删除部门：存在子部门或用户（按用户-部门关系表或旧 dept_id）时拒绝删除；成功时清理关系记录 */

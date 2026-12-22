@@ -263,6 +263,15 @@ export class PermissionService {
   }
 
   /**
+   * 部门成员关系读取/添加/移除权限（admin 绕过）：
+   * 严格为组织架构菜单权限（org-manage）+ 组织架构固定按钮「用户」（menu:<orgMenuId>:user），
+   * 不要求用户管理的 add/delete 按钮权限；用户管理菜单权限也不能兜底成员写权限。
+   */
+  async assertDepartmentMembershipPermission(user: SysUser): Promise<void> {
+    await this.assertBuiltinAppButtonPermission(user, 'org-manage', 'user');
+  }
+
+  /**
    * 校验用户可读取表单定义：拥有「表单设计」菜单权限（form-design），
    * 拥有指向该表单的表单类菜单权限（表单运行时打开表单窗口按定义渲染），
    * 或拥有指向某视图（该视图数据源为该表单）的视图类菜单权限（视图运行时打开主表单窗口）。

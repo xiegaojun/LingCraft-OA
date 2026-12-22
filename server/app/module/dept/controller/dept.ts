@@ -13,10 +13,12 @@ import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import {
   DeptService,
+  type AddDeptMembersResult,
   type BasicDeptTreeNode,
   type DeptItem,
   type DeptTreeNode,
   type DeptUserOption,
+  type RemoveDeptMembersResult,
 } from '../service/DeptService.ts';
 
 /** 组织架构候选项：用户列表（设置部门负责人时选择） */
@@ -27,7 +29,7 @@ export interface DeptOptions {
 /**
  * 组织架构（部门）接口（/api 前缀，统一响应 { code, message, data }）。
  * 需登录且拥有「组织架构」菜单权限（org-manage）；写接口另需对应固定按钮权限
- * （add / edit / delete）；（「用户」按钮供组织架构用户弹窗按权限显隐/后续接口校验）；
+ * （add / edit / delete；部门成员批量添加/移除仅需固定按钮「用户」user，不再要求用户管理按钮权限）；
  * 内置超管 admin 绕过。
  */
 @HTTPController({ path: '/api/depts' })
@@ -94,6 +96,28 @@ export class DeptController {
   ): Promise<ApiEnvelope<DeptItem>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'org-manage', 'edit');
     return success(await this.deptService.moveDept(id, body));
+  }
+
+  /** 批量添加部门成员（只加成员关系不改已有主部门；需组织架构菜单 + 固定按钮「用户」，admin 绕过） */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/:id/members' })
+  async addMembers(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<AddDeptMembersResult>> {
+    await this.permissionService.assertDepartmentMembershipPermission(ctx.currentUser!);
+    return success(await this.deptService.addDeptMembers(id, body));
+  }
+
+  /** 批量移除部门成员（只解除成员关系不删账号，必要时递补/清空主部门；需组织架构菜单 + 固定按钮「用户」） */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/:id/members/remove' })
+  async removeMembers(
+    @HTTPParam({ name: 'id' }) id: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<RemoveDeptMembersResult>> {
+    await this.permissionService.assertDepartmentMembershipPermission(ctx.currentUser!);
+    return success(await this.deptService.removeDeptMembers(id, body));
   }
 
   /** 删除部门（需组织架构删除按钮权限；存在子部门或用户时拒绝） */

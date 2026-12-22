@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, watch } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import { removeDeptMembers } from '@/api/depts';
 import { ApiError } from '@/api/http';
 import { batchDeleteUsers, deleteUser, fetchUsers } from '@/api/users';
 import ListPagination from '@/components/ListPagination.vue';
@@ -9,16 +10,15 @@ import { usePagedList } from '@/composables/usePagedList';
 import type { UserItem } from '@/types/api';
 
 /**
- * 全局用户表格（用户管理页与组织架构部门用户弹窗共用，票 #49）：
- * 列与用户管理一致（勾选、姓名、账号、部门、角色、手机、身份证号、状态、是否在线、操作）。
+ * 全局用户表格（用户管理页与组织架构部门用户弹窗共用）：
  * - mode=manage：用户管理页，支持批量删除与完整行操作（编辑/启用停用/重置密码/删除），按用户管理固定按钮权限显隐；
- * - mode=dept：组织架构部门用户弹窗，按部门过滤用户（主部门或任一所属部门为该部门，含兼任部门），
- *   行操作仅保留「删除」（按用户管理删除权限控制显隐，服务端校验），隐藏批量删除与勾选；
- *   操作后通过 deleted 事件通知父组件刷新部门用户数。
+ * - mode=dept：组织架构部门成员列表，按部门过滤用户（含兼任），顶部按钮为「添加用户」（emit create 由父弹窗打开成员选择器），
+ *   行操作仅保留「移除」（仅解除部门成员关系、绝不删除账号，emit deleted 通知父弹窗轻量刷新部门计数），隐藏勾选与批量删除；
+ *   dept 模式下 canAdd / canDelete 分别由部门成员管理权限（org:user）驱动。
  */
 const props = withDefaults(
   defineProps<{
-    /** data-testid 前缀：表格 `${testid}-table`、新增 `${testid}-create-btn` 等 */
+    /** data-testid 前缀：表格 `${testid}-table`、新增 `${testid}-create-btn`（dept 模式为 `${testid}-add-btn`）等 */
     testid?: string;
     /** manage=用户管理页；dept=组织架构部门用户弹窗 */
     mode?: 'manage' | 'dept';
@@ -70,13 +70,18 @@ const {
   clearSelection,
   reloadAfterBatchDelete,
 } = usePagedList<UserItem>(
-  (query) =>
-    fetchUsers({
-      ...query,
-      deptId: props.mode === 'dept' ? (props.deptId ?? undefined) : undefined,
-    }),
+  (query, signal) =>
+    fetchUsers(
+      {
+        ...query,
+        deptId: props.mode === 'dept' ? (props.deptId ?? undefined) : undefined,
+      },
+      signal,
+    ),
   '用户加载失败，请稍后重试',
 );
+
+const removingMember = ref(false);
 
 onMounted(() => {
   void load();
@@ -113,7 +118,7 @@ function handleResetPassword(user: UserItem): void {
 }
 
 async function handleDelete(user: UserItem): Promise<void> {
-  if (user.isSuperAdmin) {
+  if (props.mode !== 'manage' || user.isSuperAdmin) {
     return;
   }
   try {
@@ -132,6 +137,37 @@ async function handleDelete(user: UserItem): Promise<void> {
     await load();
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '删除失败，请稍后重试');
+  }
+}
+
+/** 部门成员模式「移除」：仅解除当前部门关系，绝不删除用户账号 */
+async function handleRemoveMember(user: UserItem): Promise<void> {
+  if (props.mode !== 'dept' || props.deptId === null || removingMember.value) {
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(`将「${user.name}」移出当前部门？仅解除部门所属关系，不会删除用户账号`, '移除部门成员', {
+      type: 'warning',
+      confirmButtonText: '移除',
+      cancelButtonText: '取消',
+    });
+  } catch {
+    return;
+  }
+  removingMember.value = true;
+  try {
+    await removeDeptMembers(props.deptId, [user.id]);
+    ElMessage.success('已移出当前部门');
+    emit('deleted', user);
+    if (users.value.length <= 1 && page.value > 1) {
+      handlePageChange(page.value - 1);
+    } else {
+      await load();
+    }
+  } catch (error) {
+    ElMessage.error(error instanceof ApiError ? error.message : '移出部门失败，请稍后重试');
+  } finally {
+    removingMember.value = false;
   }
 }
 
@@ -197,13 +233,22 @@ defineExpose({
           批量删除
         </el-button>
         <el-button
-          v-if="canAdd"
+          v-if="mode === 'manage' && canAdd"
           type="primary"
           size="small"
           :data-testid="`${testid}-create-btn`"
           @click="handleCreate"
         >
           新增用户
+        </el-button>
+        <el-button
+          v-if="mode === 'dept' && canAdd"
+          type="primary"
+          size="small"
+          :data-testid="`${testid}-add-btn`"
+          @click="handleCreate"
+        >
+          添加用户
         </el-button>
       </div>
     </header>
@@ -345,7 +390,7 @@ defineExpose({
                 </el-button>
               </template>
               <el-button
-                v-if="canDelete"
+                v-if="mode === 'manage' && canDelete"
                 size="small"
                 link
                 type="danger"
@@ -355,6 +400,16 @@ defineExpose({
                 @click="handleDelete(row)"
               >
                 删除
+              </el-button>
+              <el-button
+                v-if="mode === 'dept' && canDelete"
+                size="small"
+                link
+                type="danger"
+                :data-testid="`${testid}-remove-btn`"
+                @click="handleRemoveMember(row)"
+              >
+                移除
               </el-button>
             </div>
           </template>
