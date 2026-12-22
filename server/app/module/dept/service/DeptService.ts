@@ -1,6 +1,6 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
-import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
+import { inPlaceholders, rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { bumpUserOptionsVersion } from '../../../lib/user_options_version.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
@@ -38,10 +38,6 @@ export interface BasicDeptTreeNode {
   parentId: number | null;
   sort: number;
   children: BasicDeptTreeNode[];
-}
-
-function inPlaceholders(values: readonly unknown[]): string {
-  return values.map(() => '?').join(', ');
 }
 
 /** 组织架构候选项：用户列表（设置部门负责人时选择） */
@@ -385,18 +381,26 @@ export class DeptService {
         sortChanges.push({ id: Number(sibling.id), sort: nextSort });
       }
     }
-    if (sortChanges.length > 0) {
-      const caseWhen = sortChanges.map(() => 'WHEN ? THEN ?').join(' ');
-      const caseParams: unknown[] = [];
-      for (const change of sortChanges) caseParams.push(change.id, change.sort);
-      const ids = sortChanges.map((change) => change.id);
+    await this.SysDept.transaction(async ({ connection }) => {
+      if (sortChanges.length > 0) {
+        const caseWhen = sortChanges.map(() => 'WHEN ? THEN ?').join(' ');
+        const caseParams: unknown[] = [];
+        for (const change of sortChanges) caseParams.push(change.id, change.sort);
+        const ids = sortChanges.map((change) => change.id);
+        await rawQuery(
+          this.SysDept,
+          `UPDATE \`sys_dept\` SET \`sort\` = CASE \`id\` ${caseWhen} END, \`updated_at\` = NOW() WHERE \`id\` IN (${inPlaceholders(ids)})`,
+          [...caseParams, ...ids],
+          connection,
+        );
+      }
       await rawQuery(
         this.SysDept,
-        `UPDATE \`sys_dept\` SET \`sort\` = CASE \`id\` ${caseWhen} END WHERE \`id\` IN (${inPlaceholders(ids)})`,
-        [...caseParams, ...ids],
+        'UPDATE `sys_dept` SET `parent_id` = ?, `sort` = ?, `updated_at` = NOW() WHERE `id` = ?',
+        [parentId, movedSort, deptId],
+        connection,
       );
-    }
-    await this.SysDept.update({ id: dept.id }, { parentId, sort: movedSort });
+    });
     bumpUserOptionsVersion();
     return this.getDeptItemOrThrow(deptId);
   }
