@@ -9,16 +9,18 @@ import {
   Inject,
   type Context,
 } from 'egg';
-import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
+import { ApiError, success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { parseIdFilter, parseListQuery, type ListPage } from '../../../lib/list_query.ts';
-import { DeptService, type DeptTreeNode } from '../../dept/service/DeptService.ts';
+import { parsePositiveIdListParam } from '../../../lib/validation.ts';
+import { DeptService, type BasicDeptTreeNode } from '../../dept/service/DeptService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { RoleService, type RoleOption } from '../../role/service/RoleService.ts';
-import { UserService, type UserItem } from '../service/UserService.ts';
+import { UserService, type UserBriefItem, type UserItem, type UserSearchItem } from '../service/UserService.ts';
+import type { UserStatus } from '../../auth/model/SysUser.ts';
 
-/** 用户管理候选项：部门树（分配部门）与角色列表（分配角色） */
+/** 用户管理候选项：轻量部门树（id/name/parentId/sort/children）与角色列表（分配角色） */
 export interface UserOptions {
-  depts: DeptTreeNode[];
+  depts: BasicDeptTreeNode[];
   roles: RoleOption[];
 }
 
@@ -64,12 +66,63 @@ export class UserController {
     );
   }
 
-  /** 用户管理候选项：部门树 + 角色列表（无需组织架构/角色管理权限；组织架构·用户弹窗新增用户表单同样需要） */
+  /** 用户管理候选项：轻量部门树 + 角色列表（无需组织架构/角色管理权限；组织架构·用户弹窗新增用户表单同样需要） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/options' })
   async options(@HTTPContext() ctx: Context): Promise<ApiEnvelope<UserOptions>> {
     await this.permissionService.assertUserManageOrOrgUserPermission(ctx.currentUser!, 'read');
-    const [depts, roles] = await Promise.all([this.deptService.getDeptTree(), this.roleService.listRoleOptions()]);
+    const [depts, roles] = await Promise.all([this.deptService.getBasicDeptTree(), this.roleService.listRoleOptions()]);
     return success({ depts, roles });
+  }
+
+  /**
+   * 全局用户选择器远程搜索（仅需登录，不要求用户管理/组织架构菜单权限）：
+   * 默认只返回启用用户与精简字段；page 默认 1、pageSize 默认 20（10/20/50/100），
+   * 支持 keyword、excludeIds（逗号分隔或重复参数）、excludeDeptId 与可选 status=enabled|disabled|all。
+   * 固定路径声明在 `/:id` 之前，避免被动态详情路由拦截。
+   */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/search' })
+  async search(
+    @HTTPQuery({ name: 'page' }) page: string | undefined,
+    @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
+    @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPQuery({ name: 'excludeDeptId' }) excludeDeptId: string | undefined,
+    @HTTPQuery({ name: 'status' }) status: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<ListPage<UserSearchItem>>> {
+    const listQuery = parseListQuery({
+      page,
+      pageSize: pageSize === undefined || pageSize === '' ? 20 : pageSize,
+      keyword,
+    });
+    // 直接解析原始查询串收集全部重复 key（避免框架 query 解析只保留首个值），同时兼容逗号分隔
+    const repeatedExcludeIds = new URL(ctx.url, 'http://localhost').searchParams.getAll('excludeIds');
+    const excludeIdList = parsePositiveIdListParam(repeatedExcludeIds, { errorMessage: 'excludeIds 参数不正确' });
+    const excludeDept = parseIdFilter(excludeDeptId, '部门参数不正确');
+    const statusValue = status === undefined || status === '' ? undefined : status;
+    if (statusValue !== undefined && !['enabled', 'disabled', 'all'].includes(statusValue)) {
+      throw new ApiError(400, '用户状态不合法');
+    }
+    return success(
+      await this.userService.searchUsers({
+        ...listQuery,
+        excludeIds: excludeIdList,
+        excludeDeptId: excludeDept,
+        status: statusValue as UserStatus | 'all' | undefined,
+      }),
+    );
+  }
+
+  /** 按 ID 简要回显用户（仅需登录；含停用用户，上限 200，空 ids 返回 []） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/brief' })
+  async brief(@HTTPQuery({ name: 'ids' }) ids: string | undefined): Promise<ApiEnvelope<UserBriefItem[]>> {
+    return success(await this.userService.listUsersBrief(ids));
+  }
+
+  /** 单用户详情（权限与用户列表一致：user-manage 菜单或 org-manage + org:user） */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id' })
+  async detail(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<UserItem>> {
+    await this.permissionService.assertUserManageOrOrgUserPermission(ctx.currentUser!, 'read');
+    return success(await this.userService.getUserDetail(id));
   }
 
   /** 新增用户（可同时分配多个角色；需用户管理新增按钮权限或组织架构·用户按钮权限） */

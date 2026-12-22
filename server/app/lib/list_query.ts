@@ -65,6 +65,14 @@ export function parseListQuery(raw: { page?: unknown; pageSize?: unknown; keywor
   return { page, pageSize, keyword };
 }
 
+/**
+ * 将 keyword 转为字面包含匹配用的 SQL LIKE 参数（不含首尾 %，由调用方拼接 `'%' + escape + '%'`）。
+ * 配合 `LIKE ? ESCAPE '!'` 使用：转义 `!`、`%`、`_`，保留反斜杠字面量（自定义 ESCAPE 下反斜杠不再是默认转义符）。
+ */
+export function escapeLikeLiteral(value: string): string {
+  return value.split('!').join('!!').split('%').join('!%').split('_').join('!_');
+}
+
 /** 对已过滤排序的完整列表按查询参数切片，`total` 为过滤后的总条数 */
 export function paginate<T>(items: T[], query: Pick<ListQuery, 'page' | 'pageSize'>): ListPage<T> {
   const start = (query.page - 1) * query.pageSize;

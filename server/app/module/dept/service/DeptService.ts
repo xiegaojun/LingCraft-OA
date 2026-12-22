@@ -1,5 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
+import { bumpUserOptionsVersion } from '../../../lib/user_options_version.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysUserDept } from '../model/SysUserDept.ts';
@@ -27,6 +29,19 @@ export interface DeptItem {
 /** 部门树节点：children 为下级部门（按排序值升序，同值按 id 升序） */
 export interface DeptTreeNode extends DeptItem {
   children: DeptTreeNode[];
+}
+
+/** 轻量部门树节点：供用户表单/下拉树使用，不查负责人姓名与用户数 */
+export interface BasicDeptTreeNode {
+  id: number;
+  name: string;
+  parentId: number | null;
+  sort: number;
+  children: BasicDeptTreeNode[];
+}
+
+function inPlaceholders(values: readonly unknown[]): string {
+  return values.map(() => '?').join(', ');
 }
 
 /** 组织架构候选项：用户列表（设置部门负责人时选择） */
@@ -119,37 +134,77 @@ export class DeptService {
    * 每个节点附带负责人姓名与直属用户数（按用户-部门关系统计，多部门用户计入其全部所属部门）。
    */
   async getDeptTree(): Promise<DeptTreeNode[]> {
-    const depts = await this.SysDept.find().order('sort', 'asc').order('id', 'asc');
-    const users = await this.SysUser.find();
-    const userNames = new Map<number, string>();
-    for (const user of users) {
-      userNames.set(Number(user.id), user.name);
-    }
-    const userCounts = await this.countUsersByDept(depts.map((dept) => Number(dept.id)));
+    const depts = rawQueryRows(
+      await rawQuery(
+        this.SysDept,
+        'SELECT id, name, parent_id, sort, leader_id FROM `sys_dept` ORDER BY sort ASC, id ASC',
+      ),
+    ).map((row) => ({
+      id: Number(row.id),
+      name: String(row.name),
+      parentId: row.parent_id === null || row.parent_id === undefined ? null : Number(row.parent_id),
+      sort: Number(row.sort),
+      leaderId: row.leader_id === null || row.leader_id === undefined ? null : Number(row.leader_id),
+    }));
     const leadersByDept = await this.loadLeadersByDept();
+    const candidateLeaderIds = new Set<number>();
+    for (const ids of leadersByDept.values()) {
+      for (const id of ids) candidateLeaderIds.add(id);
+    }
+    for (const dept of depts) {
+      if (dept.leaderId !== null) candidateLeaderIds.add(dept.leaderId);
+    }
+    const userNames = await this.loadUserNamesByIds([...candidateLeaderIds]);
+    const userCounts = await this.countUsersByDept(depts.map((dept) => dept.id));
 
     const nodeMap = new Map<number, DeptTreeNode>();
     for (const dept of depts) {
-      const id = Number(dept.id);
       const leaderIds = this.resolveLeaderIds(dept, leadersByDept, userNames);
       const leaderId = leaderIds[0] ?? null;
-      nodeMap.set(id, {
-        id,
+      nodeMap.set(dept.id, {
+        id: dept.id,
         name: dept.name,
-        parentId: nullableId(dept.parentId),
-        sort: Number(dept.sort),
+        parentId: dept.parentId,
+        sort: dept.sort,
         leaderId,
         leaderName: leaderId === null ? null : (userNames.get(leaderId) ?? null),
         leaderIds,
         leaderNames: leaderIds.map((leader) => userNames.get(leader)!),
-        userCount: userCounts.get(id) ?? 0,
+        userCount: userCounts.get(dept.id) ?? 0,
         children: [],
       });
     }
 
     const roots: DeptTreeNode[] = [];
     for (const dept of depts) {
-      const node = nodeMap.get(Number(dept.id))!;
+      const node = nodeMap.get(dept.id)!;
+      const parent = node.parentId === null ? undefined : nodeMap.get(node.parentId);
+      if (parent) {
+        parent.children.push(node);
+      } else {
+        roots.push(node);
+      }
+    }
+    return roots;
+  }
+
+  /** 轻量部门树（仅 id/name/parentId/sort/children，单条 SQL 查部门表，不查用户） */
+  async getBasicDeptTree(): Promise<BasicDeptTreeNode[]> {
+    const depts = rawQueryRows(
+      await rawQuery(this.SysDept, 'SELECT id, name, parent_id, sort FROM `sys_dept` ORDER BY sort ASC, id ASC'),
+    );
+    const nodeMap = new Map<number, BasicDeptTreeNode>();
+    for (const dept of depts) {
+      nodeMap.set(Number(dept.id), {
+        id: Number(dept.id),
+        name: String(dept.name),
+        parentId: nullableId(dept.parent_id as bigint | null),
+        sort: Number(dept.sort),
+        children: [],
+      });
+    }
+    const roots: BasicDeptTreeNode[] = [];
+    for (const node of nodeMap.values()) {
       const parent = node.parentId === null ? undefined : nodeMap.get(node.parentId);
       if (parent) {
         parent.children.push(node);
@@ -162,12 +217,14 @@ export class DeptService {
 
   /** 组织架构候选项：全部用户（按 id 升序；供设置部门负责人选择，无需用户管理权限） */
   async listUserOptions(): Promise<DeptUserOption[]> {
-    const users = await this.SysUser.find().order('id', 'asc');
+    const users = rawQueryRows(
+      await rawQuery(this.SysUser, 'SELECT id, name, username, status FROM `sys_user` ORDER BY id ASC'),
+    );
     return users.map((user) => ({
       id: Number(user.id),
-      name: user.name,
-      username: user.username,
-      status: user.status,
+      name: String(user.name),
+      username: String(user.username),
+      status: String(user.status),
     }));
   }
 
@@ -190,6 +247,7 @@ export class DeptService {
     if (leaderIds.length > 0) {
       await this.replaceDeptLeaders(Number(dept.id), leaderIds);
     }
+    bumpUserOptionsVersion();
     return this.getDeptItemOrThrow(Number(dept.id));
   }
 
@@ -240,6 +298,7 @@ export class DeptService {
     if (nextLeaderIds !== null) {
       await this.replaceDeptLeaders(deptId, nextLeaderIds);
     }
+    bumpUserOptionsVersion();
     return this.getDeptItemOrThrow(deptId);
   }
 
@@ -279,6 +338,7 @@ export class DeptService {
     const insertIndex = position === null ? siblings.length : Math.min(position, siblings.length);
     siblings.splice(insertIndex, 0, dept);
     let movedSort = Number(dept.sort);
+    const sortChanges: Array<{ id: number; sort: number }> = [];
     for (let index = 0; index < siblings.length; index += 1) {
       const sibling = siblings[index];
       const nextSort = (index + 1) * 10;
@@ -287,10 +347,22 @@ export class DeptService {
         continue;
       }
       if (Number(sibling.sort) !== nextSort) {
-        await this.SysDept.update({ id: sibling.id }, { sort: nextSort });
+        sortChanges.push({ id: Number(sibling.id), sort: nextSort });
       }
     }
+    if (sortChanges.length > 0) {
+      const caseWhen = sortChanges.map(() => 'WHEN ? THEN ?').join(' ');
+      const caseParams: unknown[] = [];
+      for (const change of sortChanges) caseParams.push(change.id, change.sort);
+      const ids = sortChanges.map((change) => change.id);
+      await rawQuery(
+        this.SysDept,
+        `UPDATE \`sys_dept\` SET \`sort\` = CASE \`id\` ${caseWhen} END WHERE \`id\` IN (${inPlaceholders(ids)})`,
+        [...caseParams, ...ids],
+      );
+    }
     await this.SysDept.update({ id: dept.id }, { parentId, sort: movedSort });
+    bumpUserOptionsVersion();
     return this.getDeptItemOrThrow(deptId);
   }
 
@@ -310,30 +382,29 @@ export class DeptService {
     await this.SysUserDept.remove({ deptId }, true);
     await this.SysDeptLeader.remove({ deptId }, true);
     await dept.remove(true);
+    bumpUserOptionsVersion();
   }
 
-  /** 各部门直属用户数（按用户-部门关系统计；无关系记录的用户回退旧 sys_user.dept_id） */
+  /** 各部门直属用户数（按用户-部门关系统计；无任何关系记录的用户回退旧 sys_user.dept_id），SQL 聚合 */
   private async countUsersByDept(deptIds: number[]): Promise<Map<number, number>> {
-    const counts = new Map<number, number>();
+    const rows = rawQueryRows(
+      await rawQuery(
+        this.SysUserDept,
+        `SELECT t.dept_id AS dept_id, COUNT(*) AS n FROM (
+           SELECT ud.dept_id AS dept_id, ud.user_id AS user_id FROM \`sys_user_dept\` ud
+           UNION ALL
+           SELECT u.dept_id AS dept_id, u.id AS user_id FROM \`sys_user\` u
+           WHERE u.dept_id IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM \`sys_user_dept\` ud_any WHERE ud_any.user_id = u.id)
+         ) t GROUP BY t.dept_id`,
+      ),
+    );
     const deptSet = new Set(deptIds);
-    const links = await this.SysUserDept.find();
-    const linkedUsers = new Set<number>();
-    for (const link of links) {
-      const userId = Number(link.userId);
-      const deptId = Number(link.deptId);
-      linkedUsers.add(userId);
+    const counts = new Map<number, number>();
+    for (const row of rows) {
+      const deptId = Number(row.dept_id);
       if (deptSet.has(deptId)) {
-        counts.set(deptId, (counts.get(deptId) ?? 0) + 1);
-      }
-    }
-    const users = await this.SysUser.find();
-    for (const user of users) {
-      if (linkedUsers.has(Number(user.id))) {
-        continue;
-      }
-      const legacy = nullableId(user.deptId);
-      if (legacy !== null && deptSet.has(legacy)) {
-        counts.set(legacy, (counts.get(legacy) ?? 0) + 1);
+        counts.set(deptId, Number(row.n));
       }
     }
     return counts;
@@ -356,9 +427,12 @@ export class DeptService {
     if (!dept) {
       throw new ApiError(404, '部门不存在');
     }
-    const users = await this.SysUser.find();
-    const userNames = new Map(users.map((user) => [Number(user.id), user.name]));
-    const leaderIds = this.resolveLeaderIds(dept, await this.loadLeadersByDept(), userNames);
+    const leadersByDept = await this.loadLeadersByDept(id);
+    const candidateLeaderIds = new Set<number>(leadersByDept.get(id) ?? []);
+    const legacyLeaderId = nullableId(dept.leaderId);
+    if (legacyLeaderId !== null) candidateLeaderIds.add(legacyLeaderId);
+    const userNames = await this.loadUserNamesByIds([...candidateLeaderIds]);
+    const leaderIds = this.resolveLeaderIds(dept, leadersByDept, userNames);
     const leaderId = leaderIds[0] ?? null;
     const userCounts = await this.countUsersByDept([id]);
     return {
@@ -374,18 +448,24 @@ export class DeptService {
     };
   }
 
-  /** 加载全部部门-负责人关系（deptId → 升序用户 id 列表） */
-  private async loadLeadersByDept(): Promise<Map<number, number[]>> {
-    const rows = await this.SysDeptLeader.find();
+  /** 加载部门-负责人关系（可按单部门精确过滤；deptId → 升序用户 id 列表） */
+  private async loadLeadersByDept(deptId?: number): Promise<Map<number, number[]>> {
+    const rows = rawQueryRows(
+      deptId === undefined
+        ? await rawQuery(this.SysDeptLeader, 'SELECT dept_id, user_id FROM `sys_dept_leader`')
+        : await rawQuery(this.SysDeptLeader, 'SELECT dept_id, user_id FROM `sys_dept_leader` WHERE dept_id = ?', [
+            deptId,
+          ]),
+    );
     const map = new Map<number, number[]>();
     for (const row of rows) {
-      const deptId = Number(row.deptId);
-      const list = map.get(deptId) ?? [];
-      const userId = Number(row.userId);
+      const rowDeptId = Number(row.dept_id);
+      const list = map.get(rowDeptId) ?? [];
+      const userId = Number(row.user_id);
       if (!list.includes(userId)) {
         list.push(userId);
       }
-      map.set(deptId, list);
+      map.set(rowDeptId, list);
     }
     for (const list of map.values()) {
       list.sort((a, b) => a - b);
@@ -393,9 +473,25 @@ export class DeptService {
     return map;
   }
 
+  /** 按候选负责人 ID 集合精确查询姓名（IN 参数化，空集合不查库） */
+  private async loadUserNamesByIds(userIds: number[]): Promise<Map<number, string>> {
+    const uniqueIds = [...new Set(userIds)];
+    if (uniqueIds.length === 0) {
+      return new Map();
+    }
+    const rows = rawQueryRows(
+      await rawQuery(
+        this.SysUser,
+        `SELECT id, name FROM \`sys_user\` WHERE id IN (${inPlaceholders(uniqueIds)})`,
+        uniqueIds,
+      ),
+    );
+    return new Map(rows.map((row) => [Number(row.id), String(row.name)]));
+  }
+
   /** 解析部门负责人集合：优先关系表；无关系记录时回退旧 sys_dept.leader_id；过滤已不存在的用户 */
   private resolveLeaderIds(
-    dept: SysDept,
+    dept: { id: number | bigint; leaderId: number | bigint | null },
     leadersByDept: Map<number, number[]>,
     userNames: Map<number, string>,
   ): number[] {
@@ -407,24 +503,36 @@ export class DeptService {
     return legacy !== null && userNames.has(legacy) ? [legacy] : [];
   }
 
-  /** 校验负责人 id 均存在 */
+  /** 校验负责人 id 均存在（IN 精确查） */
   private async validateLeaderIds(leaderIds: number[]): Promise<void> {
     if (leaderIds.length === 0) {
       return;
     }
-    const users = await this.SysUser.find();
-    const existing = new Set(users.map((user) => Number(user.id)));
+    const rows = rawQueryRows(
+      await rawQuery(this.SysUser, `SELECT id FROM \`sys_user\` WHERE id IN (${inPlaceholders(leaderIds)})`, leaderIds),
+    );
+    const existing = new Set(rows.map((row) => Number(row.id)));
     if (leaderIds.some((id) => !existing.has(id))) {
       throw new ApiError(400, '负责人不存在');
     }
   }
 
-  /** 整体替换部门-负责人关系（先清空旧关系再写入） */
+  /** 整体替换部门-负责人关系（先清空旧关系再单条多行批量参数化 INSERT） */
   private async replaceDeptLeaders(deptId: number, leaderIds: number[]): Promise<void> {
     await this.SysDeptLeader.remove({ deptId }, true);
-    for (const userId of leaderIds) {
-      await this.SysDeptLeader.create({ deptId, userId });
+    if (leaderIds.length === 0) {
+      return;
     }
+    const valuesSql = leaderIds.map(() => '(?, ?, NOW(), NOW())').join(', ');
+    const params: unknown[] = [];
+    for (const userId of leaderIds) {
+      params.push(deptId, userId);
+    }
+    await rawQuery(
+      this.SysDeptLeader,
+      `INSERT INTO \`sys_dept_leader\` (dept_id, user_id, created_at, updated_at) VALUES ${valuesSql}`,
+      params,
+    );
   }
 
   /** 沿新上级的祖先链上溯：若遇到当前部门，说明新上级是其下级（会成环） */

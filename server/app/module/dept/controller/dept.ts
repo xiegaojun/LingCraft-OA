@@ -5,12 +5,19 @@ import {
   HTTPMethod,
   HTTPMethodEnum,
   HTTPParam,
+  HTTPQuery,
   Inject,
   type Context,
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
-import { DeptService, type DeptItem, type DeptTreeNode, type DeptUserOption } from '../service/DeptService.ts';
+import {
+  DeptService,
+  type BasicDeptTreeNode,
+  type DeptItem,
+  type DeptTreeNode,
+  type DeptUserOption,
+} from '../service/DeptService.ts';
 
 /** 组织架构候选项：用户列表（设置部门负责人时选择） */
 export interface DeptOptions {
@@ -31,9 +38,24 @@ export class DeptController {
   @Inject()
   private readonly permissionService: PermissionService;
 
-  /** 部门树（根部门数组，子部门按排序值升序） */
+  /**
+   * 部门树（根部门数组，子部门按排序值升序）；
+   * `?basic=1` 返回轻量树（仅 id/name/parentId/sort/children），具备 org-manage 或 user-manage 菜单权限即可读取。
+   */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/tree' })
-  async tree(@HTTPContext() ctx: Context): Promise<ApiEnvelope<DeptTreeNode[]>> {
+  async tree(
+    @HTTPQuery({ name: 'basic' }) basic: string | undefined,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<DeptTreeNode[] | BasicDeptTreeNode[]>> {
+    if (basic === '1') {
+      const allowed =
+        (await this.permissionService.canAccessMenuCode(ctx.currentUser!, 'org-manage')) ||
+        (await this.permissionService.canAccessMenuCode(ctx.currentUser!, 'user-manage'));
+      if (!allowed) {
+        await this.permissionService.assertMenuCode(ctx.currentUser!, 'org-manage');
+      }
+      return success(await this.deptService.getBasicDeptTree());
+    }
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'org-manage');
     return success(await this.deptService.getDeptTree());
   }

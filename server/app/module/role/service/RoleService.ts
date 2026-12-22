@@ -2,6 +2,7 @@ import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
+import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { SysButton, type ButtonPosition, type ButtonType } from '../../button/model/SysButton.ts';
 import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
@@ -434,9 +435,33 @@ export class RoleService {
     if (roles.length === 0) {
       return [];
     }
-    const roleMenuLinks = await this.SysRoleMenu.find();
-    const roleButtonLinks = await this.SysRoleButton.find();
-    const userLinks = await this.SysUserRole.find();
+    const roleIds = roles.map((role) => Number(role.id));
+    const placeholders = roleIds.map(() => '?').join(', ');
+    const roleMenuLinks = rawQueryRows(
+      await rawQuery(
+        this.SysRoleMenu,
+        `SELECT role_id, menu_id FROM \`sys_role_menu\` WHERE role_id IN (${placeholders})`,
+        roleIds,
+      ),
+    ).map((row) => ({ roleId: Number(row.role_id), menuId: Number(row.menu_id) }));
+    const roleButtonLinks = rawQueryRows(
+      await rawQuery(
+        this.SysRoleButton,
+        `SELECT role_id, button_id, config_id FROM \`sys_role_button\` WHERE role_id IN (${placeholders})`,
+        roleIds,
+      ),
+    ).map((row) => ({
+      roleId: Number(row.role_id),
+      buttonId: Number(row.button_id),
+      configId: row.config_id === null || row.config_id === undefined ? null : Number(row.config_id),
+    }));
+    const userCountRows = rawQueryRows(
+      await rawQuery(
+        this.SysUserRole,
+        `SELECT role_id, COUNT(*) AS n FROM \`sys_user_role\` WHERE role_id IN (${placeholders}) GROUP BY role_id`,
+        roleIds,
+      ),
+    );
 
     const menuIdsByRole = new Map<number, number[]>();
     for (const link of roleMenuLinks) {
@@ -459,9 +484,8 @@ export class RoleService {
       }
     }
     const userCountByRole = new Map<number, number>();
-    for (const link of userLinks) {
-      const roleId = Number(link.roleId);
-      userCountByRole.set(roleId, (userCountByRole.get(roleId) ?? 0) + 1);
+    for (const row of userCountRows) {
+      userCountByRole.set(Number(row.role_id), Number(row.n));
     }
 
     return roles.map((role) => {
