@@ -13,7 +13,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 |---|---|---|
 | #68 | 主题令牌阶梯与对比度护栏、FormCreate 暗色 label/事件弹窗/powered-by、角色权限 label/树、视图操作列自适应、资源管理器默认 50 与图片缩略图/预览、桌面手动拖拽排序 | 已合并 `75f0a9c`（合并后 typecheck/lint/format/build、Seam A settings 13 + bootstrap 10、Seam B 27 项通过） |
 | #69 | 核心表结构治理、组织用户性能、部门成员模型与全局用户选择组件 | 已合并 `fefdad6`（分支树全量验证：typecheck/lint/format/build、Seam A 314 项与 depts/users/bootstrap/auth 等、Seam B 15 spec/52 唯一用例通过；合并后 typecheck 通过） |
-| #70 | 流程设计器去连线模式、键盘删除与画布拖拽体验 | 已合并 `2a45610`（分支 `4a90ed1`：Seam A flows 50、Seam B 6 spec 24 项通过，审批拖入渲染 28.7ms） |
+| #70 | 流程设计器去连线模式、键盘删除与画布拖拽体验 | 已合并 `61c418a`（分支 `4a90ed1`：Seam A flows 50、Seam B 6 spec 24 项通过，审批拖入渲染 28.7ms） |
 | #71 | 生产运行基座与发布管理内置应用 | 实施中 |
 | #72 | 阿里云环境引导与上线验收 | 被 #68–#71 阻塞 |
 
