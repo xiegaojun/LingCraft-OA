@@ -5,19 +5,39 @@
  *    （CSS 声明 `--lc-x:` 或内联样式对象键 `'--lc-x':`）；
  * 2) web/src/styles/desktop.css 的 html.dark 与 html:not(.dark) 两块中声明的 --lc-* / --desktop-*
  *    令牌集合必须完全一致（新增令牌须同时提供深浅两套值）；
- * 3) 裸色棘轮（ADR-0016）：除令牌定义文件 desktop.css 与 console.css 外，统计 web/src 下 .vue/.css/.ts
- *    的 hex 与 rgb()/rgba() 裸色数，逐文件不得超过 scripts/css-color-baseline.json 记录值，
- *    未列入基线的新文件裸色数必须为 0。基线只降不升，可用 `--update-baseline` 在清理后收紧快照。
+ * 3) 裸色棘轮（ADR-0016）：仅纯令牌定义文件 desktop.css 豁免；console.css 与其余 .vue/.css/.ts
+ *    一并统计 hex 与 rgb()/rgba() 裸色数（含 `--foo: rgba(...)` 自定义属性值，防止绕过），
+ *    逐文件不得超过 scripts/css-color-baseline.json 记录值，未列入基线的新文件裸色数必须为 0。
+ *    基线只降不升：`--update-baseline` 在清理后收紧快照，若任一文件计数高于原基线则拒绝写文件并非 0 退出。
+ *
+ * CLI 参数：
+ *   --update-baseline   仅在不超原基线时收紧写入基线（0 裸色文件不写入条目）
+ *   --root <dir>        指定扫描根（默认 <repo>/web/src）
+ *   --baseline <file>   指定基线 JSON 文件（默认 scripts/css-color-baseline.json）
+ *   --skip-theme-check  跳过 --lc-* 定义与 desktop.css 深浅成对检查（仅供最小裸色 fixture 黑盒测试使用）
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const webSrcDir = path.join(repoRoot, 'web', 'src');
+
+function optionValue(flag) {
+  const index = process.argv.indexOf(flag);
+  return index === -1 ? undefined : process.argv[index + 1];
+}
+
+const rootOption = optionValue('--root');
+const baselineOption = optionValue('--baseline');
+const updateBaseline = process.argv.includes('--update-baseline');
+const skipThemeCheck = process.argv.includes('--skip-theme-check');
+
+const webSrcDir = rootOption ? path.resolve(rootOption) : path.join(repoRoot, 'web', 'src');
 const desktopCssPath = path.join(webSrcDir, 'styles', 'desktop.css');
-const colorBaselinePath = path.join(repoRoot, 'scripts', 'css-color-baseline.json');
-const COLOR_EXEMPT_FILES = new Set(['web/src/styles/desktop.css', 'web/src/styles/console.css']);
+const colorBaselinePath = baselineOption
+  ? path.resolve(baselineOption)
+  : path.join(repoRoot, 'scripts', 'css-color-baseline.json');
+const COLOR_EXEMPT_FILES = new Set(['web/src/styles/desktop.css']);
 const SOURCE_EXT = /\.(vue|css|ts)$/;
 
 const DECL_RE = /(--lc-[A-Za-z0-9-]+)\s*:/g;
@@ -27,7 +47,6 @@ const CSS_TOKEN_REF_RE = /cssToken\(\s*['"](--lc-[A-Za-z0-9-]+)['"]\s*\)/g;
 const THEME_TOKEN_RE = /(--(?:lc|desktop)-[A-Za-z0-9-]+)\s*:/g;
 const HEX_COLOR_RE = /(?<![\w#])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![0-9a-fA-F])/g;
 const RGB_LITERAL_RE = /rgba?\(\s*[\d.][^)]*\)/gi;
-const CUSTOM_PROP_DECL_RE = /--[A-Za-z0-9-]+\s*:[^;{}]*;/g;
 
 function stripComments(text) {
   const blankKeepLines = (match) => match.replace(/[^\n]/g, ' ');
@@ -53,6 +72,11 @@ function lineOf(text, index) {
 
 function relative(file) {
   return path.relative(repoRoot, file).split(path.sep).join('/');
+}
+
+/** 扫描文件在基线中的键（固定为 web/src/<相对路径>，自定义 --root 时键格式保持一致） */
+function relKey(file) {
+  return `web/src/${path.relative(webSrcDir, file).split(path.sep).join('/')}`;
 }
 
 function collectMatches(regex, text) {
@@ -127,27 +151,28 @@ for (const file of files) {
   for (const ref of collectMatches(CSS_TOKEN_REF_RE, text)) references.push({ ...ref, file });
 }
 
-for (const ref of references) {
-  if (!definitions.has(ref.token)) {
-    errors.push(`${relative(ref.file)}:${ref.line} 引用了未定义的令牌 ${ref.token}`);
+if (!skipThemeCheck) {
+  for (const ref of references) {
+    if (!definitions.has(ref.token)) {
+      errors.push(`${relKey(ref.file)}:${ref.line} 引用了未定义的令牌 ${ref.token}`);
+    }
   }
 }
 
-const parity = checkDesktopThemeParity(errors);
+const parity = skipThemeCheck ? null : checkDesktopThemeParity(errors);
 
 function countBareColors(text, relPath) {
   if (COLOR_EXEMPT_FILES.has(relPath)) return 0;
   const clean = stripComments(text);
   const hexCount = (clean.match(HEX_COLOR_RE) ?? []).length;
-  // 非变量定义的 rgb()/rgba() 字面量（排除 --foo: rgba(...) 形式的令牌/变量声明）
-  const withoutVarDecls = clean.replace(CUSTOM_PROP_DECL_RE, '');
-  const rgbCount = (withoutVarDecls.match(RGB_LITERAL_RE) ?? []).length;
+  // rgb()/rgba() 字面量全部计入（包括 --foo: rgba(...) 自定义属性声明中的值）
+  const rgbCount = (clean.match(RGB_LITERAL_RE) ?? []).length;
   return hexCount + rgbCount;
 }
 
 const bareColors = {};
 for (const file of files) {
-  const rel = relative(file);
+  const rel = relKey(file);
   const count = countBareColors(fs.readFileSync(file, 'utf8'), rel);
   if (count > 0) bareColors[rel] = count;
 }
@@ -158,18 +183,23 @@ const sortedBareColors = Object.fromEntries(
     .map((key) => [key, bareColors[key]]),
 );
 
-if (process.argv.includes('--update-baseline')) {
-  fs.writeFileSync(colorBaselinePath, `${JSON.stringify(sortedBareColors, null, 2)}\n`, 'utf8');
-  console.log(`已更新裸色基线 ${relative(colorBaselinePath)}：${Object.keys(sortedBareColors).length} 个文件。`);
+const oldBaseline = fs.existsSync(colorBaselinePath) ? JSON.parse(fs.readFileSync(colorBaselinePath, 'utf8')) : {};
+
+if (updateBaseline) {
+  for (const [rel, count] of Object.entries(sortedBareColors)) {
+    const allowed = oldBaseline[rel] ?? 0;
+    if (count > allowed) {
+      errors.push(`${rel}: 新裸色数 ${count} 高于原基线 ${allowed}（基线只降不升，拒绝 --update-baseline 写入）`);
+    }
+  }
 } else {
   if (!fs.existsSync(colorBaselinePath)) {
     errors.push(
       `缺少裸色基线文件 ${relative(colorBaselinePath)}，请先运行 node scripts/check-css-tokens.mjs --update-baseline`,
     );
   } else {
-    const baseline = JSON.parse(fs.readFileSync(colorBaselinePath, 'utf8'));
     for (const [rel, count] of Object.entries(sortedBareColors)) {
-      const allowed = baseline[rel] ?? 0;
+      const allowed = oldBaseline[rel] ?? 0;
       if (count > allowed) {
         errors.push(
           `${rel}: 裸色值 ${count} 处超过基线 ${allowed} 处（业务文件请使用 --lc-* 令牌；未列入基线的文件必须为 0）`,
@@ -185,8 +215,15 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-const baselineNote = process.argv.includes('--update-baseline') ? '基线已写入' : '裸色棘轮未超基线';
+if (updateBaseline) {
+  fs.mkdirSync(path.dirname(colorBaselinePath), { recursive: true });
+  fs.writeFileSync(colorBaselinePath, `${JSON.stringify(sortedBareColors, null, 2)}\n`, 'utf8');
+}
+
+const baselineNote = updateBaseline ? '基线已收紧写入' : '裸色棘轮未超基线';
+const themeNote = parity
+  ? `desktop.css 深浅令牌各 ${parity.dark} 个且一致`
+  : '已按 --skip-theme-check 跳过主题令牌检查';
 console.log(
-  `CSS 令牌检查通过：${files.length} 个源文件、${references.length} 处 --lc-* 引用均有定义；` +
-    `desktop.css 深浅令牌各 ${parity.dark} 个且一致；${baselineNote}。`,
+  `CSS 令牌检查通过：${files.length} 个源文件、${references.length} 处 --lc-* 引用均有定义；${themeNote}；${baselineNote}。`,
 );
