@@ -23,6 +23,20 @@ const dedupeScript = path.join(serverDir, 'dedupe-release.mjs');
 const startProdScript = path.join(repoRoot, 'server', 'scripts', 'start-prod.mjs');
 const packagerScript = path.join(repoRoot, 'server', 'scripts', 'release-packager.mjs');
 
+test('所有 deploy 下文本文件均无 CR（LF 行尾，防 Linux sudoers/template 解析失败）', () => {
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(p);
+      else {
+        const content = fs.readFileSync(p);
+        expect(content.includes(13), `${p} 含 CR 字节`).toBe(false);
+      }
+    }
+  };
+  walk(path.join(repoRoot, 'deploy'));
+});
+
 const tempDirs = [];
 
 function makeTempDir(prefix) {

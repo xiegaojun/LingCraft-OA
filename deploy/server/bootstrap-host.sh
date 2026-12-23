@@ -122,7 +122,7 @@ if ! node_version_ok; then
   ln -sfn "$NODE_HOME/bin/node" /usr/bin/node
   ln -sfn "$NODE_HOME/bin/npm" /usr/bin/npm
   ln -sfn "$NODE_HOME/bin/npx" /usr/bin/npx
-  if [ -x "$NODE_HOME/bin/corepack" ]; then "$NODE_HOME/bin/corepack" enable || true; fi
+  if [ -x "$NODE_HOME/bin/corepack" ]; then PATH="$NODE_HOME/bin:$PATH" "$NODE_HOME/bin/corepack" enable || true; fi
   hash -r || true
 fi
 if ! node_version_ok; then
