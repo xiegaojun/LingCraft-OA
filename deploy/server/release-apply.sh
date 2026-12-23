@@ -520,8 +520,9 @@ if [ -f "$SCRIPT_DIR/dedupe-release.mjs" ]; then
   fi
 fi
 if [ "$TEST_MODE" != "true" ] && getent group lingcraft-app >/dev/null 2>&1; then
-  # 版本代码统一 root:root 只读属主，只有 .egg / run / logs 归业务账号可写
-  chown -R root:root "$RELEASE_DIR" 2>/dev/null || true
+  # 版本代码统一 root:lingcraft-app 只读属主并保证业务组可进入所有目录，只有 .egg / run / logs 归业务账号可写
+  chown -R root:lingcraft-app "$RELEASE_DIR" 2>/dev/null || true
+  chmod -R u+rwX,go+rX "$RELEASE_DIR" 2>/dev/null || true
   if [ -d "$RELEASE_DIR/server" ]; then
     mkdir -p "$RELEASE_DIR/server/.egg" "$RELEASE_DIR/server/run" "$RELEASE_DIR/server/logs"
     chown -R lingcraft-app:lingcraft-app "$RELEASE_DIR/server/.egg" "$RELEASE_DIR/server/run" "$RELEASE_DIR/server/logs" 2>/dev/null || true
