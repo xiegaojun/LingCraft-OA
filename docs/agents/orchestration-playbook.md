@@ -6,8 +6,11 @@
 
 1. 建 worktree：`git worktree add <WT_ROOT>/ticket-NN -b ticket/NN-slug feat/lingcraft-oa-v1`（建完在 worktree 里跑一次 `pnpm install --frozen-lockfile`）。
 2. **串行前台启动实施子代理**（fresh context；模板见 §8.1；不要后台并发——skill 默认的并发策略在本仓库不适用）：prompt 指向 `gh issue view NN` + `GLOSSARY.md` + 相关 ADR + 现有代码/README；只按该票改动；不得 push / 改 issue / 直接合并；完成前 `git merge feat/lingcraft-oa-v1` 并解决冲突。
-3. **串行前台启动合并子代理**（主仓库，模板见 §8.3）：`git merge --no-ff ticket/NN-slug`，解冲突，复跑受影响的校验（见 §4）；不得 push。
-4. 编排者回填 `docs/agents/implementation-status.md`（合并提交号/验证状态/取舍）+ `gh issue comment` + `gh issue close` → 推进到下一个 frontier；清理该票 worktree 与已合并分支（§6）。
+3. **串行前台启动合并子代理**（主仓库，模板见 §8.3）：`git merge --no-ff ticket/NN-slug`，有冲突则解冲突并 `git commit` 完成合并，复跑受影响的校验（见 §4）；不改 `implementation-status.md`、不关 issue、不 push。若冲突发生在主仓工作区，处理完并提交后保证 `git status` 干净。
+4. **编排者统一用 `scripts/orchestrate/merge-ticket.mjs` 收尾合并与关票**（脚本用 `execFileSync`/`execSync` 逐步失败即非零退出，SHA 只取自 `git rev-parse` 并核验双父合并提交，绝不 push）：
+   - 子代理已完成 merge（无冲突或已解冲突提交）时：`node scripts/orchestrate/merge-ticket.mjs --use-current-merge --branch ticket/NN-slug --base feat/lingcraft-oa-v1 --status-note "- #NN ... 合并提交 \`<mergeSha>\`" --status-anchor "<状态表中该票行子串>" --check "<收尾快检命令>" --ticket NN --close`（`--status-note` 以 `-` 开头原样插入锚点行之后；脚本自动替换 `<mergeSha>`/`<shortSha>`）。也可不带 `--status-anchor` 改为追加到状态文档末尾。
+   - 无冲突、想一次完成 merge+回填+关票时，去掉 `--use-current-merge` 让脚本自己执行 `git merge --no-ff`。
+   - 脚本顺序固定为：主仓干净校验 → 合并或核验当前合并提交 → 跑全部 `--check` → 回填并**单独 commit** `implementation-status.md` → 再确认工作区干净 → 调 `gh issue comment` / `gh issue close`（自动补 `HTTPS_PROXY=http://127.0.0.1:7890`，可用环境变量覆盖；`GH_BIN` 可指定 gh 路径）。因此每次收尾后主仓工作区保持干净，不会把未提交的状态文档带进下一张票的 merge。完成后再清理该票 worktree 与已合并分支（§6）。
 5. 全部票完成后：集成分支跑 `/code-review`（固定点 = 本轮 spec 的实施基线 commit），修复合并后才 `/pr` 或合入 `main` / push。
 
 所有 worktree 共用同一个 MySQL 测试库与 E2E 端口，**票之间串行**：不要并行跑两个实施/合并子代理（编排者等当前子代理返回后再起下一个）。
@@ -42,7 +45,7 @@
 - 新增依赖时：`pnpm-lock.yaml` 已随实现提交、`pnpm install --frozen-lockfile` 通过；lockfile 冲突时以 `pnpm install` 重新生成后提交，不要手改。
 - 涉及补丁/构建配置时留意 `pnpm-workspace.yaml`：`patchedDependencies`（`patches/leoric@2.16.0.patch`，mysql2 选项透传）、`allowBuilds`（`core-js-pure: false` 防 `ERR_PNPM_IGNORED_BUILDS`）、`minimumReleaseAgeExclude`。
 - 合并后复跑：`pnpm typecheck`、`pnpm lint`（含 CSS 令牌检查）、`pnpm format:check`、`pnpm build`、受影响的 Seam A area、Seam B（有 UI 改动时）。
-- 合并提交用 `--no-ff`，把合并提交号回填 `docs/agents/implementation-status.md`。
+- 合并提交用 `--no-ff`；合并提交号回填 `implementation-status.md` 与关票由编排者经 `node scripts/orchestrate/merge-ticket.mjs`（必要时 `--use-current-merge`）一次完成，不手工拼多行 bash 串联 `merge` 与 `gh issue close`（防止 merge 中止后后续行仍继续执行误关票）。
 
 ## 6. Windows worktree 清理快速路径
 
@@ -64,10 +67,10 @@ git branch -D ticket/NN-slug   # 已合并的票分支
 
 ### 8.1 实施子代理
 
-你是 LingCraft-OA v3 票 #<NN> 的**实施子代理**。只做这一张票，完成后向编排者报告。
+你是 LingCraft-OA 票 #<NN> 的**实施子代理**。只做这一张票，完成后向编排者报告。
 
 - 工作区：`<WT_ROOT>/ticket-<NN>`（分支 `ticket/<NN>-<slug>`，基于集成分支 `feat/lingcraft-oa-v1`，node_modules 已装好）。开始先 `git status` / `git log --oneline -1` 确认基于集成分支；若不是，`git reset --hard feat/lingcraft-oa-v1`。所有改动只在此 worktree；**不得** push、改/关 GitHub issue、直接合并到 `feat/lingcraft-oa-v1`、动 worktree 之外的文件。
-- 先读（按需，不要整读 spec）：票 #<NN> 全文（`gh issue view <NN>` 或快照文件）、`GLOSSARY.md`、`CODING_STANDARDS.md`（必读）、相关 ADR（<列出>）、`README.md` 相关段落、`docs/agents/implementation-status.md` 的 v3 段（不要回退已完成票）。相关代码/测试：<列出 3–6 个文件/目录>。
+- 先读（按需，不要整读 spec）：票 #<NN> 全文（`gh issue view <NN>` 或快照文件）、`GLOSSARY.md`、`CODING_STANDARDS.md`（必读）、相关 ADR（<列出>）、`README.md` 相关段落、`docs/agents/implementation-status.md` 中本票所属版本的段落（默认最新版本段，不要回退已完成票）。相关代码/测试：<列出 3–6 个文件/目录>。
 - 工作方式：动手前调用 Skill 工具 `tdd`；按纵向切片推进，每片变绿即 commit（conventional commit：`feat(<area>): ...` / `test(e2e): ...` 等）；只改本票范围。Token 纪律与长命令规则见 `docs/agents/orchestration-playbook.md` §3–§4；预算与检查点见 §2（约 30 轮内首片提交；约 200 轮前跑一次 `pnpm typecheck` + 受影响测试并提交；预留约 40 轮收尾）。
 - 收尾（只做一次）：`pnpm typecheck`、`pnpm lint`（含 CSS 令牌检查）、`pnpm format:check`、`pnpm build`、受影响 Seam A area 与 Seam B 定向 spec；完成前 `git merge feat/lingcraft-oa-v1`；`git status` 干净且所有改动已提交。
 - 报告（≤250 字，中文）：提交列表（hash + 一句话）、跑了哪些测试及结果、已知偏差/未覆盖点。
@@ -78,4 +81,4 @@ git branch -D ticket/NN-slug   # 已合并的票分支
 
 ### 8.3 合并子代理
 
-你是票 #<NN> 的**合并子代理**。主仓库 `<REPO>`，分支 `feat/lingcraft-oa-v1`（应干净）。合并 `ticket/<NN>-<slug>`（提交 <hash 列表>）：`git merge --no-ff ticket/<NN>-<slug> -m "Merge branch 'ticket/<NN>-<slug>' into feat/lingcraft-oa-v1"`，有冲突则解冲突；复跑 `pnpm typecheck` / `lint` / `build` / `format:check`、受影响 Seam A area、受影响 Seam B spec（见 §4–§5；失败先分类 测试适配 vs 产品 bug）；**不得** push、改/关 issue、删分支/worktree；**不要**更新 `implementation-status.md`（由编排者回填）。报告（≤200 字）：合并提交 hash、是否解冲突、复跑命令与结果、遗留问题。
+你是票 #<NN> 的**合并子代理**。主仓库 `<REPO>`，分支 `feat/lingcraft-oa-v1`（应干净）。合并 `ticket/<NN>-<slug>`（提交 <hash 列表>）：`git merge --no-ff ticket/<NN>-<slug> -m "Merge branch 'ticket/<NN>-<slug>' into feat/lingcraft-oa-v1"`，有冲突则解冲突；复跑 `pnpm typecheck` / `lint` / `build` / `format:check`、受影响 Seam A area、受影响 Seam B spec（见 §4–§5；失败先分类 测试适配 vs 产品 bug）；**不得** push、改/关 issue、删分支/worktree；**不要**更新 `implementation-status.md`（由编排者用 `merge-ticket.mjs --use-current-merge` 回填并单独提交），**不要**关 issue；结束时保证主仓 `git status` 干净，并用 `git rev-parse HEAD` 取真实合并提交号。报告（≤200 字）：真实合并提交 hash（`git rev-parse HEAD` 原值）、是否解冲突、复跑命令与结果、遗留问题。

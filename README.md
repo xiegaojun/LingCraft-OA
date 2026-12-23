@@ -80,7 +80,7 @@ v3（Issue #44，#45–#66 共 22 票）已全部落地（合并记录、已知�
 | --- | --- |
 | `pnpm typecheck` | 两个包的 TypeScript 类型检查 |
 | `pnpm build` | 构建 `server`（`tsc -p tsconfig.build.json` → `server/dist`，不污染源码目录，可与测试并行/先后执行）与 `web`（`vue-tsc` + `vite build` → `web/dist`） |
-| `pnpm lint` | ESLint 检查全仓（`eslint.config.mjs`：TypeScript + Vue + Prettier 兼容）+ CSS 令牌检查（`scripts/check-css-tokens.mjs`：`web/src` 中 `var(--lc-*)` / 静态 `cssToken('--lc-*')` 引用须有定义，`desktop.css` 的 `html.dark` 与 `html:not(.dark)` 令牌须成对一致） |
+| `pnpm lint` | ESLint 检查全仓（`eslint.config.mjs`：TypeScript + Vue + Prettier 兼容，含 `server/app/**` 禁静态导入 `scripts/**` 或 `tar` 的生产边界规则）+ CSS 令牌检查（`scripts/check-css-tokens.mjs`）+ 部署文件机械检查（`scripts/check-deploy-files.mjs`：`deploy/**` 零 CR、sudoers 零通配符、systemd `NoNewPrivileges=false`） |
 | `pnpm check:tokens` | 只跑 CSS 令牌检查（`pnpm lint` 已包含） |
 | `pnpm format:check` | Prettier 格式检查（`pnpm format` 就地格式化；`.prettierignore` 排除文档/生成物） |
 | `pnpm test:server` | Seam A：Vitest + 真实 MySQL 测试库 `LingCraft-OA-test` 的 HTTP API 集成测试（每个测试文件清库后启动真实 Egg 应用） |
@@ -92,7 +92,9 @@ v3（Issue #44，#45–#66 共 22 票）已全部落地（合并记录、已知�
 | `pnpm perf:bench -- --run --database LingCraft-OA-bench --port 7125 --out <json>` | 在独立端口/子进程与临时上传目录启动指向 bench 库的后端，分别用 admin 与绑定角色的普通用户测量 P50/P95、响应字节、并发 10 与 `performance_schema` 扫描行数差值，结束后按子进程 PID 关闭进程树并清理临时目录（报告不进 Git） |
 | `pnpm reset:test-db` | 清空测试库 `LingCraft-OA-test` 的全部表（拒绝操作非 `*-test` 库） |
 | `pnpm --filter @lingcraft/server run clean` | 删除 `server/dist` 及旧版 `tsc` 就地生成的编译产物（`pretest` 另行清理 `server/.egg` 缓存） |
-| `pnpm --filter @lingcraft/server run release:build -- --out-dir <dir>` | 构建自包含发布包（前端 `dist` 内嵌 releaseId + `version.json`、后端编译 JS 与模块 `package.json`、hoisted 纯生产 `node_modules`、deploy 脚本），输出 `<releaseId>.tar.gz` 与 SHA-256 并清理中间目录；详见 `docs/specs/v4/04-runtime-layout.md` |
+| `pnpm --filter @lingcraft/server run release:build -- --out-dir <dir>` | 构建自包含发布包（先清空 `server/dist` 并跑 `pnpm typecheck` + `pnpm build` 写入源码摘要戳；前端 `dist` 内嵌 releaseId + `version.json`、后端编译 JS 与模块 `package.json`、hoisted 纯生产 `node_modules`、deploy 脚本），输出 `<releaseId>.tar.gz` 与 SHA-256 并清理中间目录；`--skip-build` 也会核对后端源码摘要与 releaseId，拒绝复用构建后改过源码的旧产物；详见 `docs/specs/v4/04-runtime-layout.md` |
+
+`pnpm install` 的 `prepare` 会自动安装秒级 pre-commit 钩子（`scripts/install-git-hooks.mjs`：检查 deploy 文件、CSS 令牌与暂存 JS/TS/Vue 文件的 ESLint，不连数据库；已有外部钩子时不覆盖）。多票合并到集成分支与关票统一用 `node scripts/orchestrate/merge-ticket.mjs`（见 `docs/agents/orchestration-playbook.md` §1）。
 
 > E2E 默认使用系统 Chrome（`PLAYWRIGHT_CHANNEL` 可覆盖，如 `msedge`）；如需使用 Playwright 自带 Chromium（先 `pnpm exec playwright install chromium`），将 `PLAYWRIGHT_CHANNEL` 设为空串。`pnpm build` 与 server 测试可先后/同时执行（构建产物在 `server/dist`，不再就地生成 `.js`）。
 

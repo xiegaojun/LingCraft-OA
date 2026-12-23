@@ -78,5 +78,24 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'off',
     },
   },
+  {
+    name: 'lingcraft/server-release-boundary',
+    files: ['server/app/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/scripts/**', 'tar', 'tar/*'],
+              allowTypeImports: true,
+              message:
+                '生产运行代码不得静态 import scripts/ 打包/CLI 脚本或 tar；打包器在开发任务内经源码路径动态 import，类型引用用 import type。',
+            },
+          ],
+        },
+      ],
+    },
+  },
   eslintConfigPrettier,
 );

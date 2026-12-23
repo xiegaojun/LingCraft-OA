@@ -273,28 +273,86 @@ export function removePathSync(target) {
   }
 }
 
+const BUILD_META_FILENAME = '.build-meta.json';
+
+/** 计算后端 TS 源码（app.ts、app/**、config/**、tsconfig*.json）内容摘要，用于识别构建后源码变动 */
+export function computeServerSourceDigest(projectRoot) {
+  const hash = crypto.createHash('sha256');
+  const files = [];
+  const walkTs = (dir) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkTs(full);
+      else if (entry.isFile() && entry.name.endsWith('.ts')) files.push(full);
+    }
+  };
+  const appTs = path.join(projectRoot, 'server', 'app.ts');
+  if (fs.existsSync(appTs)) files.push(appTs);
+  walkTs(path.join(projectRoot, 'server', 'app'));
+  walkTs(path.join(projectRoot, 'server', 'config'));
+  const serverDir = path.join(projectRoot, 'server');
+  if (fs.existsSync(serverDir)) {
+    for (const name of fs.readdirSync(serverDir)) {
+      if (/^tsconfig.*\.json$/.test(name)) files.push(path.join(serverDir, name));
+    }
+  }
+  files.sort();
+  for (const file of files) {
+    const rel = path.relative(projectRoot, file).replace(/\\/g, '/');
+    hash.update(rel);
+    hash.update('\0');
+    hash.update(crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'));
+    hash.update('\n');
+  }
+  return hash.digest('hex');
+}
+
+/** 校验 server/dist 完整且与当前后端源码一致（拒绝 --skip-build 复用构建后已改动的旧产物） */
+export function assertServerBuildFresh(projectRoot) {
+  const serverDistDir = path.join(projectRoot, 'server', 'dist');
+  if (!fs.existsSync(path.join(serverDistDir, 'app.js'))) {
+    throw new Error(`后端编译产物不存在: ${path.join(serverDistDir, 'app.js')}`);
+  }
+  let meta;
+  try {
+    meta = JSON.parse(fs.readFileSync(path.join(serverDistDir, BUILD_META_FILENAME), 'utf8'));
+  } catch {
+    meta = null;
+  }
+  if (!meta || meta.sourceDigest !== computeServerSourceDigest(projectRoot)) {
+    throw new Error(
+      `--skip-build 后端产物与当前源码不一致（缺少 ${BUILD_META_FILENAME} 或构建后修改过 server 源码），请去掉 --skip-build 重新构建`,
+    );
+  }
+  return meta;
+}
+
 /**
  * 构建自包含发布包。
  *
  * @param {object} options
  * @param {string} [options.projectRoot] 仓库根目录（默认本文件上三级目录）
- * @param {string} [options.workDir] 中间工作目录（默认 os.tmpdir()/lc-release-*）
+ * @param {string} [options.workDir] 中间工作目录（默认 <projectRoot>/node_modules/.cache/lc-release-*）
  * @param {string} [options.releaseId] 版本标识（默认 YYYYMMDD-HHmmss-<gitShortSha>）
  * @param {string} [options.remark] 发布备注
- * @param {boolean} [options.build=true] 是否执行 pnpm build（false 复用现有 web/dist 与 server/dist）
+ * @param {boolean} [options.build=true] 是否执行 pnpm typecheck + 干净 pnpm build（false 复用已核验源码摘要的 web/dist 与 server/dist）
  * @param {string} [options.outDir] 指定后把 <releaseId>.tar.gz 复制到该目录
  * @param {string} [options.createdBy] 触发人（可选元数据）
+ * @param {typeof runProcess} [options.runCommand] 命令执行器（仅脚本测试注入假构建用，业务代码不传）
  */
-export async function buildRelease(options = {}) {
-  const scriptRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-  const projectRoot = path.resolve(options.projectRoot || scriptRepoRoot);
-  const build = options.build !== false;
+/**
+ * 执行（或核验）本次发布的构建产物：干净清空 server/dist → typecheck → build → 写源码摘要戳，
+ * 或 --skip-build 时核验既有 server/dist 源码摘要与 releaseId 一致。
+ */
+export function prepareReleaseBuild({ projectRoot, releaseId: requestedId, build = true, runCommand = runProcess }) {
   const buildTime = new Date().toISOString();
-  const { gitSha, gitBranch, dirty } = readGitInfo(projectRoot);
+  const { gitSha } = readGitInfo(projectRoot);
   const distVersionPath = path.join(projectRoot, 'web', 'dist', 'version.json');
+  const serverDistDir = path.join(projectRoot, 'server', 'dist');
   let releaseId;
   if (build) {
-    releaseId = assertReleaseId(options.releaseId || formatDefaultReleaseId(new Date(buildTime), gitSha));
+    releaseId = assertReleaseId(requestedId || formatDefaultReleaseId(new Date(buildTime), gitSha));
   } else {
     let distVersion;
     try {
@@ -303,13 +361,56 @@ export async function buildRelease(options = {}) {
       throw new Error('--skip-build 缺少 web/dist/version.json，请先执行 pnpm build');
     }
     const embeddedReleaseId = assertReleaseId(distVersion?.releaseId);
-    if (options.releaseId && options.releaseId !== embeddedReleaseId) {
+    if (requestedId && requestedId !== embeddedReleaseId) {
       throw new Error(
-        `--skip-build 产物内嵌 releaseId (${embeddedReleaseId}) 与指定 releaseId (${options.releaseId}) 不一致，请重新构建`,
+        `--skip-build 产物内嵌 releaseId (${embeddedReleaseId}) 与指定 releaseId (${requestedId}) 不一致，请重新构建`,
       );
     }
     releaseId = embeddedReleaseId;
   }
+
+  if (build) {
+    const preSourceDigest = computeServerSourceDigest(projectRoot);
+    removePathSync(serverDistDir);
+    const buildEnv = { ...process.env, VITE_APP_RELEASE_ID: releaseId };
+    runCommand('pnpm', ['typecheck'], { cwd: projectRoot, env: buildEnv, timeoutMs: 600_000 });
+    runCommand('pnpm', ['build'], { cwd: projectRoot, env: buildEnv, timeoutMs: 900_000 });
+    const postSourceDigest = computeServerSourceDigest(projectRoot);
+    if (postSourceDigest !== preSourceDigest) {
+      throw new Error('构建期间后端源码发生变动，请重新触发打包');
+    }
+    if (!fs.existsSync(path.join(serverDistDir, 'app.js'))) {
+      throw new Error(`后端编译产物不存在: ${path.join(serverDistDir, 'app.js')}`);
+    }
+    writeJson(path.join(serverDistDir, BUILD_META_FILENAME), {
+      releaseId,
+      sourceDigest: postSourceDigest,
+      builtAt: new Date().toISOString(),
+    });
+  }
+  const distVersion = JSON.parse(fs.readFileSync(distVersionPath, 'utf8'));
+  if (distVersion.releaseId !== releaseId) {
+    throw new Error(
+      `构建产物 version.json releaseId (${distVersion.releaseId}) 与目标 releaseId (${releaseId}) 不一致`,
+    );
+  }
+  assertServerBuildFresh(projectRoot);
+  return { releaseId, buildTime, distVersion };
+}
+
+export async function buildRelease(options = {}) {
+  const scriptRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const projectRoot = path.resolve(options.projectRoot || scriptRepoRoot);
+  const build = options.build !== false;
+  const { gitSha, gitBranch, dirty } = readGitInfo(projectRoot);
+  const { releaseId, distVersion } = prepareReleaseBuild({
+    projectRoot,
+    releaseId: options.releaseId,
+    build,
+    runCommand: options.runCommand,
+  });
+  const buildTime = distVersion.buildTime || new Date().toISOString();
+
   const rootPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
   const serverPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'server', 'package.json'), 'utf8'));
   const version = rootPkg.version || serverPkg.version || '0.1.0';
@@ -322,23 +423,7 @@ export async function buildRelease(options = {}) {
     options.workDir || (await fs.promises.mkdtemp(path.join(defaultCacheRoot, 'lc-release-'))),
   );
   fs.mkdirSync(workDir, { recursive: true });
-
-  if (build) {
-    runProcess('pnpm', ['build'], {
-      cwd: projectRoot,
-      env: { ...process.env, VITE_APP_RELEASE_ID: releaseId },
-      timeoutMs: 900_000,
-    });
-  }
-  if (!fs.existsSync(path.join(projectRoot, 'server', 'dist', 'app.js'))) {
-    throw new Error(`后端编译产物不存在: ${path.join(projectRoot, 'server', 'dist', 'app.js')}`);
-  }
-  const distVersion = JSON.parse(fs.readFileSync(distVersionPath, 'utf8'));
-  if (distVersion.releaseId !== releaseId) {
-    throw new Error(
-      `构建产物 version.json releaseId (${distVersion.releaseId}) 与目标 releaseId (${releaseId}) 不一致`,
-    );
-  }
+  const serverDistDir = path.join(projectRoot, 'server', 'dist');
 
   const pkgDir = path.join(workDir, 'pkg');
   removePathSync(pkgDir);
@@ -360,7 +445,8 @@ export async function buildRelease(options = {}) {
   writeJson(path.join(pkgWebDir, 'version.json'), versionJson);
 
   // 2. 后端编译产物 + package.json + start-prod.mjs + 非 TS 资产
-  fs.cpSync(path.join(projectRoot, 'server', 'dist'), pkgServerDir, { recursive: true });
+  fs.cpSync(serverDistDir, pkgServerDir, { recursive: true });
+  removePathSync(path.join(pkgServerDir, BUILD_META_FILENAME));
   const pkgServerPkgJson = {
     name: serverPkg.name,
     version: serverPkg.version,

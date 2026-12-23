@@ -5,7 +5,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { buildRelease } from '../../server/scripts/release-packager.mjs';
+import {
+  assertServerBuildFresh,
+  buildRelease,
+  computeServerSourceDigest,
+  prepareReleaseBuild,
+} from '../../server/scripts/release-packager.mjs';
+import { checkDeployFiles } from '../../scripts/check-deploy-files.mjs';
 import { parseCertificatePem } from '../../deploy/server/ssl-cert-meta.mjs';
 import { computeReleaseDiskStats, dedupeReleaseFiles } from '../../deploy/server/dedupe-release.mjs';
 
@@ -23,18 +29,48 @@ const dedupeScript = path.join(serverDir, 'dedupe-release.mjs');
 const startProdScript = path.join(repoRoot, 'server', 'scripts', 'start-prod.mjs');
 const packagerScript = path.join(repoRoot, 'server', 'scripts', 'release-packager.mjs');
 
-test('所有 deploy 下文本文件均无 CR（LF 行尾，防 Linux sudoers/template 解析失败）', () => {
-  const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const p = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(p);
-      else {
-        const content = fs.readFileSync(p);
-        expect(content.includes(13), `${p} 含 CR 字节`).toBe(false);
-      }
-    }
+test('ESLint 生产边界：server/app 静态 import scripts/tar 报错，import type 放行', async () => {
+  const { ESLint } = await import('eslint');
+  const eslint = new ESLint({ cwd: repoRoot });
+  const bad = await eslint.lintText(
+    "import { buildRelease } from '../../scripts/release-packager.mjs';\nimport tar from 'tar';\nexport { buildRelease, tar };\n",
+    { filePath: path.join(repoRoot, 'server', 'app', '__boundary_probe__.ts') },
+  );
+  const restricted = bad[0].messages.filter((m) => m.ruleId === '@typescript-eslint/no-restricted-imports');
+  expect(restricted).toHaveLength(2);
+
+  const typeOnly = await eslint.lintText(
+    "import type { BuildReleaseResult } from '../../../../scripts/release-packager.mjs';\nexport type T = BuildReleaseResult;\n",
+    { filePath: path.join(repoRoot, 'server', 'app', '__boundary_probe__.ts') },
+  );
+  expect(typeOnly[0].messages.filter((m) => m.ruleId === '@typescript-eslint/no-restricted-imports')).toEqual([]);
+});
+
+test('checkDeployFiles：当前仓库通过，CR/通配符/NoNewPrivileges 违规均变红', () => {
+  expect(checkDeployFiles(repoRoot)).toEqual([]);
+
+  const fixture = makeTempDir('lc-deploy-check-');
+  const writeFixture = (rel, content) => {
+    const full = path.join(fixture, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
   };
-  walk(path.join(repoRoot, 'deploy'));
+  writeFixture('.gitattributes', 'deploy/** text eol=lf\n');
+  writeFixture(
+    'deploy/server/sudoers-lingcraft',
+    'lingcraft-app ALL=(root) NOPASSWD: /opt/lingcraft/ops/local-switch.sh --env test\nlingcraft-deploy ALL=(root) NOPASSWD: /opt/lingcraft/ops/local-switch.sh --env test\n',
+  );
+  writeFixture('deploy/systemd/lingcraft-env.service.template', 'NoNewPrivileges=false\n');
+  writeFixture('deploy/server/ops-common.sh', 'echo ok\n');
+  expect(checkDeployFiles(fixture)).toEqual([]);
+
+  writeFixture('deploy/server/ops-common.sh', 'echo ok\r\n');
+  writeFixture('deploy/server/sudoers-lingcraft', 'lingcraft-app ALL=(root) NOPASSWD: *\n');
+  writeFixture('deploy/systemd/lingcraft-env.service.template', 'NoNewPrivileges=true\n');
+  const problems = checkDeployFiles(fixture).join('\n');
+  expect(problems).toContain('含 CR 字节');
+  expect(problems).toContain('含通配符 *');
+  expect(problems).toContain('NoNewPrivileges=false');
 });
 
 const tempDirs = [];
@@ -788,4 +824,84 @@ describe('部署辅助脚本与打包模块（脚本黑盒测试）', () => {
     await expect(buildRelease({ projectRoot: dir, build: false })).rejects.toThrow(/后端编译产物不存在/);
     expect(fs.readFileSync(versionPath, 'utf8')).toBe(rawVersion);
   }, 30_000);
+
+  function makeBuildFixture(releaseId = 'rel-fresh-0001') {
+    const dir = makeTempDir('lc-fresh-build-');
+    fs.mkdirSync(path.join(dir, 'server', 'app', 'module'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'web', 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'lc-fresh', version: '0.1.0' }));
+    fs.writeFileSync(path.join(dir, 'server', 'app', 'module', 'sample.ts'), 'export const value: string = "v1";\n');
+    fs.writeFileSync(path.join(dir, 'server', 'tsconfig.build.json'), '{"compilerOptions":{"outDir":"dist"}}');
+    fs.writeFileSync(
+      path.join(dir, 'web', 'dist', 'version.json'),
+      JSON.stringify({ releaseId, buildTime: new Date().toISOString() }),
+    );
+    return { dir, releaseId };
+  }
+
+  test('prepareReleaseBuild build:true 先清空旧 server/dist、先 typecheck 后 build 并写入源码摘要戳', async () => {
+    const { dir, releaseId } = makeBuildFixture();
+    const distDir = path.join(dir, 'server', 'dist');
+    fs.mkdirSync(distDir, { recursive: true });
+    fs.writeFileSync(path.join(distDir, 'stale-removed-module.js'), 'console.log("stale");\n');
+
+    const calls = [];
+    const fakeRun = (cmd, args) => {
+      expect(cmd).toBe('pnpm');
+      expect(fs.existsSync(path.join(distDir, 'stale-removed-module.js'))).toBe(false);
+      calls.push(args[0]);
+      if (args[0] === 'build') {
+        fs.mkdirSync(path.join(distDir, 'app', 'module'), { recursive: true });
+        fs.writeFileSync(path.join(distDir, 'app.js'), 'export default 1;\n');
+        fs.writeFileSync(path.join(distDir, 'app', 'module', 'sample.js'), 'export const value = "v1";\n');
+      }
+    };
+
+    const out = prepareReleaseBuild({ projectRoot: dir, releaseId, build: true, runCommand: fakeRun });
+    expect(out.releaseId).toBe(releaseId);
+    expect(calls).toEqual(['typecheck', 'build']);
+    expect(fs.existsSync(path.join(distDir, 'stale-removed-module.js'))).toBe(false);
+    expect(assertServerBuildFresh(dir).releaseId).toBe(releaseId);
+
+    // 构建后修改任一后端 .ts 源码：--skip-build 直接拒绝，恢复后重新放行
+    const srcFile = path.join(dir, 'server', 'app', 'module', 'sample.ts');
+    fs.writeFileSync(srcFile, 'export const value: string = "v2";\n');
+    expect(computeServerSourceDigest(dir)).not.toBe(
+      JSON.parse(fs.readFileSync(path.join(distDir, '.build-meta.json'), 'utf8')).sourceDigest,
+    );
+    expect(() => prepareReleaseBuild({ projectRoot: dir, build: false })).toThrow(/后端产物与当前源码不一致/);
+    await expect(buildRelease({ projectRoot: dir, build: false })).rejects.toThrow(/后端产物与当前源码不一致/);
+
+    // 缺构建摘要戳的旧 dist 也拒绝
+    fs.writeFileSync(srcFile, 'export const value: string = "v1";\n');
+    expect(() => assertServerBuildFresh(dir)).not.toThrow();
+    fs.unlinkSync(path.join(distDir, '.build-meta.json'));
+    expect(() => assertServerBuildFresh(dir)).toThrow(/缺少 .build-meta.json/);
+  });
+
+  test('prepareReleaseBuild 拒绝构建期间源码变动与 tsc 未产出新 app.js 的情况', () => {
+    const { dir, releaseId } = makeBuildFixture();
+    const mutateDuringBuild = (cmd, args) => {
+      if (args[0] === 'build') {
+        fs.writeFileSync(
+          path.join(dir, 'server', 'app', 'module', 'sample.ts'),
+          'export const value: string = "mutated";\n',
+        );
+        fs.mkdirSync(path.join(dir, 'server', 'dist'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'server', 'dist', 'app.js'), 'export default 1;\n');
+      }
+    };
+    expect(() =>
+      prepareReleaseBuild({ projectRoot: dir, releaseId, build: true, runCommand: mutateDuringBuild }),
+    ).toThrow(/构建期间后端源码发生变动/);
+
+    const noEmitRun = (cmd, args) => {
+      if (args[0] === 'build') {
+        fs.writeFileSync(path.join(dir, 'web', 'dist', 'version.json'), JSON.stringify({ releaseId }));
+      }
+    };
+    expect(() => prepareReleaseBuild({ projectRoot: dir, releaseId, build: true, runCommand: noEmitRun })).toThrow(
+      /后端编译产物不存在/,
+    );
+  });
 });

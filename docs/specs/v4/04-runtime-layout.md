@@ -788,3 +788,26 @@ lingcraft-deploy ALL=(root) NOPASSWD: LC_OPS_LOCAL_SWITCH, LC_OPS_VERSION_DELETE
    - 只有到达远端轮询截止时间（switch 15 分钟，publish/promote/db-restore 30 分钟）仍无法确认终态时，本地台账才置为 `failed` 且 `error` 为固定文案 `'等待远端终态超时，目标机任务可能仍在运行，请登录服务器核实'`。前端遇到该错误文案时应提示用户先登录目标服务器核实实际运行状态，**不要直接诱导重试发布/切换**。
 9. **版本删除行为**：`POST /versions/delete` 与发布/切换共享环境互斥锁，冲突返回 409「该环境已有正在执行的发布/切换任务」或 wrapper 的进行中任务冲突（409，例如所选版本被 30 分钟内活跃任务引用）；响应仍为 `{ deletedCount, envKey }`。前端在发布/切换进行中禁用删除按钮并处理 409 提示。
 10. **运行角色与测试模式护栏**：生产角色（`LC_RUNTIME_ENV=production`）非测试运行器下配置 `RELEASE_TEST_MODE=true` 会在 config 阶段直接抛错拒绝启动；后端 `minFreeBytes` 每次请求动态读取 `app.config.release.minFreeBytes`。
+
+---
+
+## 12. Windows 开发机远程运维守则
+
+本守则适用于在 Windows 开发机上进行自包含打包发布、跨机提升、远端 wrapper 调用、SSL 证书运维与临时验收隧道搭建。SSH 连接、wrapper 与布局契约见 §10。
+
+1. **远端脚本经 stdin 或临时文件传输，参数与路径按目标机环境解析**：
+   - 含正则/反斜杠的远端 Node 脚本一律调用 `server/app/module/release/lib/ssh_executor.ts` 的 `runSshNode`（内部走 SSH stdin；附带 `input` 数据时写远端 0600 `.cjs` 临时文件并在 `process.argv` 预置参数），业务侧只传固定 wrapper 命令（`sudo -n <wrapper> --env test|prod`），业务 JSON 走 stdin。
+   - 目标机上的解包、拷贝与 `releases/<id>` 路径一律使用目标机配置 `remoteReleaseBaseDir`（环境变量 `REMOTE_RELEASE_BASE_DIR`，默认 `/opt/lingcraft`）与 `remoteReleaseStateRoot`（`REMOTE_RELEASE_STATE_ROOT`，默认 `/var/lib/lingcraft`）；本机 `releaseBaseDir` / `releaseStateRoot` 只用于本机磁盘操作。
+2. **本机打包与归档目录放在仓库或纯 ASCII 路径下**：
+   - 打包器默认中间工作目录位于 `<projectRoot>/node_modules/.cache/lc-release-*`（避开含中文用户名的系统 `%TEMP%`，如 `C:\Users\<中文名>\AppData\Local\Temp`）；手工构造临时构建/复制目录时也放在 `D:/workbench/...` 这类纯 ASCII 路径下。
+   - 每次正式打包前打包器会自动清空 `server/dist`、执行 `pnpm typecheck` 与 `pnpm build` 并写入源码摘要戳；只有在确认源码自上次构建后零改动时才使用 `--skip-build`（打包器会核对摘要戳，改动过源码会直接拒绝）。
+3. **本机临时脚本写成 `.mjs` 文件再执行，避免命令行内联正则**：
+   - 含正则、反斜杠或多行逻辑的临时 Node 脚本，用文件写入工具写成纯 ASCII 路径下的 `.mjs` 文件，再运行 `node <绝对路径>`；不在 bash 双引号里用 `node -e "..."` 拼接正则表达式（bash/MSYS 多层转义会吃掉反斜杠）。
+   - 本地 `tar` 命令传 `cwd` 与 `path.basename(...)`（或 `-C <dir> <name>`），`-f` 参数传纯文件名，避免 `D:` 被 tar 当成远程主机名（`Cannot connect to D:`）。
+4. **Windows SSH 密钥登录使用 MSYS `ssh.exe`**：
+   - Windows 原生 OpenSSH 在私钥文件 ACL 含继承权限或其他用户可读时会直接拒绝使用该私钥；遇到 `Permissions are too open` 或密钥被拒时，设置环境变量 `SSH_BIN` 指向 Git 自带的 MSYS ssh（例如 `D:/CodeTool/Git/usr/bin/ssh.exe`），或将私钥放在 ACL 仅当前用户可读的目录。`ssh_executor.ts` 会优先读取 `process.env.SSH_BIN`。
+5. **临时隧道与本地预览进程精确登记、用后精确回收**：
+   - 本地验收用的 SSH 端口转发（如把本地 443/18443 映射到远端 443/18443）和临时本地管理实例（如临时端口 7020）在启动时记录 PID 与监听端口。
+   - 用完按记录的 PID 精确停止对应进程树，再用 `netstat -ano` 确认对应端口无残留监听；本机用户原有的开发服务（如 5173、7001 上的 `pnpm dev`）不动。需要域名 + 真实证书验收且域名尚未备案时，使用带 `--host-resolver-rules=MAP <domain> 127.0.0.1` 的浏览器配合本地转发走原生 TLS 校验，不改服务器证书或 Nginx 绕过备案拦截配置。
+6. **公网域名访问遵守 ICP 备案规则**：
+   - 中国大陆 ECS 绑定未备案域名时，80 端口会被机房侧拦截（`Server: Beaver` 403），443 端口 TLS 握手按 SNI 被重置。遇到该现象先核实备案状态，引导用户在阿里云完成 ICP 备案；应用侧证书签发/续期使用 lego 的 **TLS-ALPN-01**（443 端口，命令必须带 `--email` 与 `--accept-tos`），不依赖 80 端口 HTTP-01。
