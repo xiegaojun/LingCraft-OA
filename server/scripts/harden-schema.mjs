@@ -21,7 +21,7 @@ function readOptionValue(argv, flag) {
 }
 
 function main() {
-  const argv = process.argv.slice(2);
+  const argv = process.argv.slice(2).filter((arg) => arg !== '--');
   if (argv.includes('--help') || argv.includes('-h')) {
     process.stdout.write(
       [

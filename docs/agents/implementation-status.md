@@ -15,7 +15,10 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #69 | 核心表结构治理、组织用户性能、部门成员模型与全局用户选择组件 | 已合并 `fefdad6`（分支树全量验证：typecheck/lint/format/build、Seam A 314 项与 depts/users/bootstrap/auth 等、Seam B 15 spec/52 唯一用例通过；合并后 typecheck 通过） |
 | #70 | 流程设计器去连线模式、键盘删除与画布拖拽体验 | 已合并 `61c418a`（分支 `4a90ed1`：Seam A flows 50、Seam B 6 spec 24 项通过，审批拖入渲染 28.7ms） |
 | #71 | 生产运行基座与发布管理内置应用 | 已合并 `18cc096`（分支 `901553c`：Seam A release 23 / bootstrap 15、Seam B release-manage 5 与菜单/桌面/主题/流程相关回归通过；合并后 typecheck 通过） |
-| #72 | 阿里云环境引导与上线验收 | 评审与全量回归后执行 |
+| #72 | 阿里云环境引导与上线验收 | 实施中（评审修复已合并 `aab4ce8`，随后测试定位器/CLI 参数小修提交） |
+
+- **v4 评审与全量验证记录（合并前）**：`review/v4-fixes` 完成两轴评审全部 P0/P1 修复（包内打包器惰性解耦与生产模块零打包器/tar 依赖、wrapper root 执行与零通配符 sudoers、跨版本硬链接去重与独占字节统计、远端轮询容错不误写 failed、磁盘 <3GB 后端拦截、真实预检与 `/api/health` 探活、DB 恢复停服导入 utf8mb4 与失败保底重启、schema 预检先于备份+备份轮转 5 份+7 表快查、用户/批量删除/移动事务原子性、选人边界与缓存隔离、测试 seam 纯净与 `test:scripts`、裸色棘轮防绕过、流程顶层窗口键盘守卫）。合并后全量验证：typecheck/lint/format/build 全过；`test:scripts` 3 文件 19 用例全过；Seam A **95 个测试文件全部通过**；Seam B 全量 159 过 + 1 例因树父节点子孙 `.el-tree-node__content` 匹配导致 strict-mode 冲突，修为 `:scope >` 后与 `file.spec.ts` 连跑 10 项通过（对比度 4.79–15.54 均 ≥4.5）。含发布模块自包含包实测：解包独立目录、空 `-test` 库、`RELEASE_TEST_MODE=false` 首次启动 7.18s 登录成功，`/auth/me`、`/api/health`、`/api/release/context`、`/api/release/overview` 全部 200 `code=0`。
+- **本地开发库结构治理已执行（2026-12-23）**：先出示预检报告与首份备份，再经 `db:harden --apply` 自带新备份后执行。治理前后 `sys_user` 11,925（distinct id 11,925）、`sys_dept` 551、`sys_user_dept` 17,937 完全一致，硬错误与非法时间为 0，备份位于 `D:\workbench\backups\lingcraft\`（仓库外）。
 
 - #68 落地口径：主色 `light-*` 阶梯恢复真实色阶，新增 `--lc-signal-text`（浅 `#9c5800`）/`--lc-signal-soft-solid` 等令牌；`check-css-tokens.mjs` 新增裸色棘轮基线 `scripts/css-color-baseline.json`；资源管理器默认 `pageSize=50`（「文件管理」页签仍默认 10）；`desktopPrefs` 新增 `sortBy='custom'` 与 `customOrder`（`sys_user_setting.desktop_custom_order` JSON 列启动幂等补列）。
 - #70 落地口径：流程设计器移除左侧「连线」模式按钮及 `edgeMode` 死逻辑，统一为从节点锚点拖拽连线（`connectFlowNodesByAnchor` helper 真实鼠标拖拽锚点，连线创建后自动选中编辑按钮名，规则拦截原因写入 `flow-designer-hint`）；键盘 Delete/Backspace 复用 `deleteSelected()`，仅在根容器可见、`.app-window` 未隐藏/最小化、`pointerInsideDesigner` 为真且事件目标非输入框/可编辑区时拦截；调色板 `dragover` 显式 `dropEffect='move'`、`drop` 先 `preventDefault`。
