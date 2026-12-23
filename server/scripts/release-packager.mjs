@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 async function makeTarball(tarballPath, cwd, entries) {
   const { create: tarCreate } = await import('tar');
@@ -539,4 +539,39 @@ export async function buildRelease(options = {}) {
   };
 
   return { releaseId, releaseDir: pkgDir, tarballPath, sizeBytes, sha256, meta, workDir, cleanup };
+}
+
+async function runCli(argv) {
+  const opts = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const next = () => {
+      const v = argv[i + 1];
+      if (v === undefined) throw new Error(`${argv[i]} 缺少参数值`);
+      i += 1;
+      return v;
+    };
+    if (argv[i] === '--work-dir') opts.workDir = next();
+    else if (argv[i] === '--remark') opts.remark = next();
+    else if (argv[i] === '--created-by') opts.createdBy = next();
+    else if (argv[i] === '--project-root') opts.projectRoot = next();
+    else throw new Error(`未知参数: ${argv[i]}`);
+  }
+  if (!opts.workDir) throw new Error('必须指定 --work-dir');
+  const result = await buildRelease(opts);
+  writeJson(path.join(opts.workDir, 'build-result.json'), {
+    releaseId: result.releaseId,
+    releaseDir: result.releaseDir,
+    tarballPath: result.tarballPath,
+    sizeBytes: result.sizeBytes,
+    sha256: result.sha256,
+    meta: result.meta,
+    workDir: result.workDir,
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  runCli(process.argv.slice(2)).catch((err) => {
+    process.stderr.write(`${err?.stack || err}\n`);
+    process.exitCode = 1;
+  });
 }

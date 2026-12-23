@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { AccessLevel, Inject, SingletonProto, type Context } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { getRuntimeEnv } from '../../../lib/runtime_env.ts';
@@ -728,6 +727,99 @@ catch { process.stdout.write(''); }
     return { taskId };
   }
 
+  private async buildReleaseInChild(
+    projectRoot: string,
+    workDir: string,
+    remark: string,
+    operator: string,
+  ): Promise<BuildReleaseResult> {
+    const scriptPath = path.join(projectRoot, 'server', 'scripts', 'release-packager.mjs');
+    const logPath = path.join(workDir, 'build.log');
+    const resultPath = path.join(workDir, 'build-result.json');
+    const logFd = fs.openSync(logPath, 'w');
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(
+        process.execPath,
+        [
+          scriptPath,
+          '--work-dir',
+          workDir,
+          '--project-root',
+          projectRoot,
+          '--remark',
+          remark,
+          '--created-by',
+          operator,
+        ],
+        {
+          cwd: projectRoot,
+          shell: false,
+          windowsHide: true,
+          stdio: ['ignore', logFd, logFd],
+        },
+      );
+    } finally {
+      fs.closeSync(logFd);
+    }
+    trackChildProcess(child);
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (child.pid) {
+          const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+          killer.unref();
+        } else {
+          child.kill('SIGKILL');
+        }
+        reject(new Error('本地构建自包含发布包子进程超时（45 分钟）'));
+      }, 45 * 60_000);
+      child.once('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.once('close', (code, signal) => {
+        clearTimeout(timer);
+        if (code === 0) resolve();
+        else reject(new Error(`构建子进程异常退出（code=${code}, signal=${signal}）`));
+      });
+    }).catch((err) => {
+      const tail = this.readBuildLogTail(logPath);
+      throw new Error(`${(err as Error)?.message || String(err)}${tail ? `\n构建日志末尾：\n${tail}` : ''}`);
+    });
+
+    const result = JSON.parse(fs.readFileSync(resultPath, 'utf8')) as Omit<BuildReleaseResult, 'cleanup'>;
+    if (!result || typeof result.releaseId !== 'string' || typeof result.sha256 !== 'string') {
+      throw new Error('构建子进程未返回有效 build-result.json');
+    }
+    return {
+      ...result,
+      cleanup: async () => {
+        fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+      },
+    };
+  }
+
+  private readBuildLogTail(logPath: string, maxBytes = 4096): string {
+    try {
+      const st = fs.statSync(logPath);
+      const len = Math.min(st.size, maxBytes);
+      const fd = fs.openSync(logPath, 'r');
+      try {
+        const buf = Buffer.alloc(len);
+        fs.readSync(fd, buf, 0, len, st.size - len);
+        return buf.toString('utf8').trim();
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      return '';
+    }
+  }
+
   private async runPublishBackground(
     target: TargetContext,
     taskId: string,
@@ -750,17 +842,8 @@ catch { process.stdout.write(''); }
         { status: 'running', step: 'build', progress: 5, targetReleaseId: null },
         '开始本地构建自包含发布包（pnpm build + 生产依赖预装）',
       );
-      // 仅开发机后台发布任务动态加载构建器，生产后端进程不加载 build 脚本
-      const packagerUrl = pathToFileURL(path.join(projectRoot, 'server', 'scripts', 'release-packager.mjs')).href;
-      const packager = (await import(/* @vite-ignore */ packagerUrl)) as {
-        buildRelease: (opts: {
-          projectRoot?: string;
-          workDir?: string;
-          remark?: string;
-          createdBy?: string;
-        }) => Promise<BuildReleaseResult>;
-      };
-      built = await packager.buildRelease({ projectRoot, workDir, remark, createdBy: operator });
+      // 构建在独立子进程运行：避免 spawnSync 阻塞 Egg worker 事件循环（触发 watcher 超时/worker 重载杀掉任务）
+      built = await this.buildReleaseInChild(projectRoot, workDir, remark, operator);
       releaseId = built.releaseId;
       await this.reportTask(
         target,
