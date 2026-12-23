@@ -1,8 +1,11 @@
+import os from 'node:os';
+import path from 'node:path';
 import { defineConfig } from 'egg';
 
-// 发布管理相关配置（release.runtimeEnv / releaseBaseDir / releaseStateRoot / releaseTestMode / deployOpsDir / deploySecretKey）
-// 统一由 config.default.ts 读取环境变量：LC_RUNTIME_ENV、RELEASE_BASE_DIR、RELEASE_STATE_ROOT、RELEASE_TEST_MODE、
-// DEPLOY_OPS_DIR、DEPLOY_SECRET_KEY（生产由 /etc/lingcraft/<env>.env 注入，RELEASE_TEST_MODE 必须为 false）。
+// 生产由 systemd 的 LogsDirectory/RuntimeDirectory 预建并授权 LOG_DIR/RUN_DIR；缺省回退到系统可写临时目录（避免用户家目录 /nonexistent）。
 export default defineConfig({
-  // 生产环境
+  logger: {
+    dir: process.env.LOG_DIR || path.join(os.tmpdir(), 'lingcraft-oa-prod-logs'),
+  },
+  rundir: process.env.RUN_DIR || path.join(os.tmpdir(), 'lingcraft-oa-prod-run'),
 });
