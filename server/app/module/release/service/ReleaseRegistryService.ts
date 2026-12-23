@@ -8,15 +8,12 @@ import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
 import { getRuntimeEnv, type RuntimeEnv } from '../../../lib/runtime_env.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { assembleOverview, readCertMetaObject, toEnvSummaryDto, type EnvFacts } from '../lib/overview_assemble.ts';
-import { runSsh } from '../lib/ssh_executor.ts';
+import { runSshNode } from '../lib/ssh_executor.ts';
 import { DEFAULT_ENV_SEEDS, releaseEnvTaskLock, syncJobFromTask, TASK_ID_PATTERN } from '../lib/release_runtime.ts';
 import { SysDeployEnv, type DeployEnvKey } from '../model/SysDeployEnv.ts';
 import { SysDeployJob } from '../model/SysDeployJob.ts';
 import { SysDeployServer } from '../model/SysDeployServer.ts';
 import { ReleaseServerService } from './ReleaseServerService.ts';
-
-/** 固定远端只读采集 bash 脚本（无用户参数拼接，仅通过 shq 传入白名单参数） */
-const REMOTE_COLLECT_BASH = 'set -euo pipefail\nnode --input-type=commonjs -e "$1" "${@:2}"\n';
 
 /**
  * 远端 node 事实采集脚本（常量字符串；envKey 经 argv 传入并二次校验）。
@@ -416,7 +413,7 @@ export class ReleaseRegistryService {
         ctx.app.config.jwt.secret,
         ctx.app.logger,
       );
-      const result = await runSsh(
+      const result = await runSshNode(
         {
           host: server.host,
           sshPort: Number(server.sshPort),
@@ -424,7 +421,7 @@ export class ReleaseRegistryService {
           authType: server.authType,
           secret,
         },
-        { script: REMOTE_COLLECT_BASH, args: [REMOTE_FACTS_NODE_SCRIPT, envKey], timeoutMs: 30_000 },
+        { script: REMOTE_FACTS_NODE_SCRIPT, args: [envKey], timeoutMs: 30_000 },
       );
       const facts = JSON.parse(result.stdout.trim()) as EnvFacts;
       if (!facts || !Array.isArray(facts.dirs)) {
@@ -546,7 +543,7 @@ export class ReleaseRegistryService {
             ctx.app.config.jwt.secret,
             ctx.app.logger,
           );
-          const result = await runSsh(
+          const result = await runSshNode(
             {
               host: server.host,
               sshPort: Number(server.sshPort),
@@ -555,8 +552,8 @@ export class ReleaseRegistryService {
               secret,
             },
             {
-              script: REMOTE_COLLECT_BASH,
-              args: [REMOTE_TASK_NODE_SCRIPT, envKey, taskId],
+              script: REMOTE_TASK_NODE_SCRIPT,
+              args: [envKey, taskId],
               timeoutMs: 20_000,
             },
           );

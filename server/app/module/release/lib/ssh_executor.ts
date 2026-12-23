@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -339,17 +340,46 @@ export async function runSshRaw(target: SshConnectionTarget, options: SshRawOpti
   }
 }
 
-/** 在远端直接运行固定 node -e 脚本（argv 位置参数 + 可选 stdin JSON 数据），参数不经远端 shell 拼接 */
+/**
+ * 在远端运行固定 Node 脚本（可选 args 与 stdin JSON 数据）。
+ * 脚本内容只通过 SSH 原始 stdin/临时文件传输，绝不放进 argv，避免 Windows/MSYS 命令行解析吃掉正则反斜杠；
+ * 通过 prelude 注入 process.argv[1..] 保持调用方原有的 argv 下标约定。
+ */
 export async function runSshNode(
   target: SshConnectionTarget,
   options: { script: string; args?: string[]; input?: string | Buffer; timeoutMs?: number },
 ): Promise<SshRunResult> {
-  const argText = options.args?.length ? ` ${options.args.map((a) => shq(a)).join(' ')}` : '';
-  return runSshRaw(target, {
-    remoteCommand: `node --input-type=commonjs -e ${shq(options.script)} --${argText}`,
-    stdin: options.input,
-    timeoutMs: options.timeoutMs ?? 30_000,
+  const argsJson = JSON.stringify(options.args ?? []).replace(/</g, '\\u003c');
+  const body = `process.argv.splice(1, 0, ...${argsJson});\n${options.script}`;
+  const timeoutMs = options.timeoutMs ?? 30_000;
+
+  if (options.input === undefined || options.input === null || options.input === '') {
+    return runSshRaw(target, {
+      remoteCommand: 'node --input-type=commonjs',
+      stdin: body,
+      timeoutMs,
+    });
+  }
+
+  const rand = crypto.randomBytes(12).toString('hex');
+  const remoteTmp = `/tmp/.lc-node-${rand}.cjs`;
+  await runSshRaw(target, {
+    remoteCommand: `cat > ${shq(remoteTmp)} && chmod 600 ${shq(remoteTmp)}`,
+    stdin: body,
+    timeoutMs: 30_000,
   });
+  try {
+    return await runSshRaw(target, {
+      remoteCommand: `node ${shq(remoteTmp)}`,
+      stdin: options.input,
+      timeoutMs,
+    });
+  } finally {
+    await runSshRaw(target, {
+      remoteCommand: `rm -f -- ${shq(remoteTmp)}`,
+      timeoutMs: 15_000,
+    }).catch(() => undefined);
+  }
 }
 
 /** 打开远端命令 stdout 流（用于备份经 SSH `cat` 流式下载）；done 在流结束后清理临时凭据 */
