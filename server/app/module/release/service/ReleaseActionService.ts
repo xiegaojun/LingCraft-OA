@@ -232,7 +232,7 @@ export class ReleaseActionService {
     if (target.isLocal) return checkLocalReleaseDir(ctx.app.config.release.releaseBaseDir, target.envKey, releaseId);
     const result = await runSshNode(target.ssh!, {
       script: REMOTE_RELEASE_INFO_NODE,
-      args: [ctx.app.config.release.releaseBaseDir, target.envKey, releaseId],
+      args: [ctx.app.config.release.remoteReleaseBaseDir || '/opt/lingcraft', target.envKey, releaseId],
       timeoutMs: 20_000,
     });
     return Boolean(JSON.parse(result.stdout.trim() || '{}').exists);
@@ -407,7 +407,13 @@ export class ReleaseActionService {
 
     const body = await this.callWrapper(target, 'local-switch.sh', payload, ctx, 120_000);
     const unitName = typeof body.unit === 'string' && body.unit ? body.unit : undefined;
-    const task = await this.pollRemoteTask(target, cfg.releaseStateRoot, opts.taskId, deadlineMs, unitName);
+    const task = await this.pollRemoteTask(
+      target,
+      cfg.remoteReleaseStateRoot || '/var/lib/lingcraft',
+      opts.taskId,
+      deadlineMs,
+      unitName,
+    );
     if (task.status !== 'success') {
       throw new Error(String(task.error || '远端切换任务未成功完成'));
     }
@@ -622,7 +628,7 @@ while (dir && !fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirna
 try { const st = fs.statfsSync(dir || '/'); process.stdout.write(String(Number(st.bavail) * Number(st.bsize))); }
 catch { process.stdout.write(''); }
 `,
-        args: [cfg.releaseBaseDir],
+        args: [cfg.remoteReleaseBaseDir || '/opt/lingcraft'],
         timeoutMs: 20_000,
       }).catch(() => null);
       const text = r?.stdout.trim() || '';
@@ -780,7 +786,8 @@ catch { process.stdout.write(''); }
           fs.rmSync(tmpDir, { recursive: true, force: true });
         }
       } else {
-        const basePosix = cfg.releaseBaseDir.replace(/\\/g, '/').replace(/\/$/, '');
+        const remoteBaseDir = (cfg.remoteReleaseBaseDir || '/opt/lingcraft').replace(/\\/g, '/').replace(/\/$/, '');
+        const basePosix = remoteBaseDir;
         const incomingDir = `${basePosix}/incoming`;
         const incoming = `${incomingDir}/${taskId}.tar.gz`;
         await this.reportTask(
@@ -802,7 +809,7 @@ catch { process.stdout.write(''); }
           });
           await runSshNode(target.ssh!, {
             script: REMOTE_INSTALL_TARBALL_NODE,
-            args: [cfg.releaseBaseDir, target.envKey, taskId, releaseId, built.sha256],
+            args: [cfg.remoteReleaseBaseDir || '/opt/lingcraft', target.envKey, taskId, releaseId, built.sha256],
             timeoutMs: 5 * 60_000,
           });
         } finally {
@@ -965,7 +972,7 @@ catch { process.stdout.write(''); }
       ) {
         await runSshNode(target.ssh!, {
           script: REMOTE_COPY_RELEASE_NODE,
-          args: [cfg.releaseBaseDir, source.envKey, target.envKey, releaseId, taskId],
+          args: [cfg.remoteReleaseBaseDir || '/opt/lingcraft', source.envKey, target.envKey, releaseId, taskId],
           timeoutMs: 5 * 60_000,
         });
       } else {
@@ -975,7 +982,7 @@ catch { process.stdout.write(''); }
         const workDir = path.join(projectRoot, 'node_modules', '.cache', 'lc-deploy-jobs', taskId);
         fs.mkdirSync(workDir, { recursive: true });
         const localTar = path.join(workDir, `${releaseId}.tar.gz`);
-        const basePosix = cfg.releaseBaseDir.replace(/\\/g, '/').replace(/\/$/, '');
+        const basePosix = (cfg.remoteReleaseBaseDir || '/opt/lingcraft').replace(/\\/g, '/').replace(/\/$/, '');
         const srcReleasesDir = `${basePosix}/${source.envKey}/releases/${releaseId}`;
         const targetIncomingDir = `${basePosix}/incoming`;
         const targetIncoming = `${targetIncomingDir}/${taskId}.tar.gz`;
@@ -1004,7 +1011,7 @@ catch { process.stdout.write(''); }
           });
           await runSshNode(target.ssh!, {
             script: REMOTE_INSTALL_TARBALL_NODE,
-            args: [cfg.releaseBaseDir, target.envKey, taskId, releaseId, localSha],
+            args: [cfg.remoteReleaseBaseDir || '/opt/lingcraft', target.envKey, taskId, releaseId, localSha],
             timeoutMs: 5 * 60_000,
           });
           packageSha256 = localSha;
@@ -1073,7 +1080,7 @@ catch { process.stdout.write(''); }
       const result = await runSshNode(target.ssh!, {
         script: REMOTE_PRECHECK_NODE,
         args: [
-          cfg.releaseBaseDir,
+          cfg.remoteReleaseBaseDir || '/opt/lingcraft',
           envKey,
           (cfg.deployOpsDir || '/opt/lingcraft/ops').replace(/\/$/, ''),
           String(target.row.backendPort || 7001),
@@ -1108,7 +1115,7 @@ catch { process.stdout.write(''); }
       }
       return { target, file, localPath: full, remotePath: null as string | null, sizeBytes: st.size };
     }
-    const remotePath = `${cfg.releaseBaseDir.replace(/\\/g, '/').replace(/\/$/, '')}/${envKey}/backups/${file}`;
+    const remotePath = `${(cfg.remoteReleaseBaseDir || '/opt/lingcraft').replace(/\\/g, '/').replace(/\/$/, '')}/${envKey}/backups/${file}`;
     const result = await runSshRaw(target.ssh!, {
       remoteCommand: `test -f ${shq(remotePath)} && stat -c %s ${shq(remotePath)}`,
       timeoutMs: 20_000,
@@ -1154,7 +1161,7 @@ catch { process.stdout.write(''); }
     if (!target.isLocal) {
       const result = await runSshNode(target.ssh!, {
         script: REMOTE_DELETE_BACKUPS_NODE,
-        args: [cfg.releaseBaseDir, envKey],
+        args: [cfg.remoteReleaseBaseDir || '/opt/lingcraft', envKey],
         input: JSON.stringify({ files }),
         timeoutMs: 30_000,
       });
@@ -1271,7 +1278,13 @@ catch { process.stdout.write(''); }
 
       const body = await this.callWrapper(target, 'db-restore-run.sh', payload, ctx, 120_000);
       const unitName = typeof body.unit === 'string' && body.unit ? body.unit : undefined;
-      const task = await this.pollRemoteTask(target, cfg.releaseStateRoot, taskId, PUBLISH_TASK_DEADLINE_MS, unitName);
+      const task = await this.pollRemoteTask(
+        target,
+        cfg.remoteReleaseStateRoot || '/var/lib/lingcraft',
+        taskId,
+        PUBLISH_TASK_DEADLINE_MS,
+        unitName,
+      );
       if (task.status !== 'success') throw new Error(String(task.error || '远端数据库恢复未成功'));
     } catch (err) {
       const message = (err as Error)?.message || String(err);
@@ -1382,13 +1395,14 @@ catch { process.stdout.write(''); }
   private runLocalCommand(
     command: string,
     args: string[],
-    opts: { env?: NodeJS.ProcessEnv; timeoutMs: number },
+    opts: { env?: NodeJS.ProcessEnv; timeoutMs: number; cwd?: string },
   ): Promise<{ code: number; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
       let child;
       try {
         child = spawn(command, args, {
           shell: false,
+          cwd: opts.cwd,
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe'],
           env: opts.env ? { ...process.env, ...opts.env } : process.env,
@@ -1496,9 +1510,14 @@ catch { process.stdout.write(''); }
         { action: 'bootstrap', step: 'upload', progress: 25 },
         '打包 deploy/ 源码目录准备上传目标服务器',
       );
-      const tarRes = await this.runLocalCommand('tar', ['-czf', toPosix(archive), '-C', toPosix(deployDir), '.'], {
-        timeoutMs: 120_000,
-      });
+      const tarRes = await this.runLocalCommand(
+        'tar',
+        ['-czf', path.basename(archive), '-C', toPosix(deployDir), '.'],
+        {
+          cwd: path.dirname(archive),
+          timeoutMs: 120_000,
+        },
+      );
       if (tarRes.code !== 0 || !fs.existsSync(archive)) {
         throw new Error(`打包 deploy 目录失败：${tarRes.stderr || tarRes.code}`);
       }
@@ -1553,7 +1572,8 @@ catch { process.stdout.write(''); }
       } else {
         const extractDir = path.join(localWork, 'root');
         fs.mkdirSync(extractDir, { recursive: true });
-        const untar = await this.runLocalCommand('tar', ['-xzf', toPosix(archive), '-C', toPosix(extractDir)], {
+        const untar = await this.runLocalCommand('tar', ['-xzf', path.basename(archive), '-C', toPosix(extractDir)], {
+          cwd: path.dirname(archive),
           timeoutMs: 60_000,
         });
         if (untar.code !== 0) throw new Error(`本地解压 deploy 失败：${untar.stderr}`);

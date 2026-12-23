@@ -20,6 +20,8 @@ declare module 'egg' {
     release: {
       runtimeEnv: 'development' | 'test' | 'production';
       releaseBaseDir: string;
+      remoteReleaseBaseDir?: string;
+      remoteReleaseStateRoot?: string;
       releaseStateRoot: string;
       releaseTestMode: boolean;
       minFreeBytes: number;

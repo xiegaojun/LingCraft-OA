@@ -84,6 +84,8 @@ export default defineConfigFactory((appInfo) => {
     release: {
       runtimeEnv,
       releaseBaseDir: process.env.RELEASE_BASE_DIR || '/opt/lingcraft',
+      remoteReleaseBaseDir: process.env.REMOTE_RELEASE_BASE_DIR || '/opt/lingcraft',
+      remoteReleaseStateRoot: process.env.REMOTE_RELEASE_STATE_ROOT || '/var/lib/lingcraft',
       releaseStateRoot: process.env.RELEASE_STATE_ROOT || '/var/lib/lingcraft',
       releaseTestMode,
       minFreeBytes: Number(process.env.RELEASE_MIN_FREE_BYTES || 3 * 1024 * 1024 * 1024),
