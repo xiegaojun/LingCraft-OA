@@ -1,25 +1,27 @@
 <script setup lang="ts">
+import { defineAsyncComponent } from 'vue';
 import type { MenuItem } from '@/types/api';
 import type { WindowParams } from '@/stores/desktop';
 import PlaceholderView from './PlaceholderView.vue';
 import ExternalLinkView from './ExternalLinkView.vue';
-import MenuManageView from '@/views/menu/MenuManageView.vue';
-import OrgManageView from '@/views/org/OrgManageView.vue';
-import RoleManageView from '@/views/role/RoleManageView.vue';
-import UserManageView from '@/views/user/UserManageView.vue';
-import FormManageView from '@/views/form/FormManageView.vue';
-import FormRuntimeView from '@/views/form/FormRuntimeView.vue';
-import ViewManageView from '@/views/view/ViewManageView.vue';
-import ViewRuntimeView from '@/views/view/ViewRuntimeView.vue';
-import DashboardManageView from '@/views/dashboard/DashboardManageView.vue';
-import DashboardRuntimeView from '@/views/dashboard/DashboardRuntimeView.vue';
-import FlowManageView from '@/views/flow/FlowManageView.vue';
-import FlowCenterView from '@/views/flow/FlowCenterView.vue';
-import ProfileView from '@/views/profile/ProfileView.vue';
-import FileManageView from '@/views/file/FileManageView.vue';
-import RecycleBinView from '@/views/recycle/RecycleBinView.vue';
-import ReleaseManageView from '@/views/release/ReleaseManageView.vue';
-import SettingsView from '@/views/settings/SettingsView.vue';
+
+const MenuManageView = defineAsyncComponent(() => import('@/views/menu/MenuManageView.vue'));
+const OrgManageView = defineAsyncComponent(() => import('@/views/org/OrgManageView.vue'));
+const RoleManageView = defineAsyncComponent(() => import('@/views/role/RoleManageView.vue'));
+const UserManageView = defineAsyncComponent(() => import('@/views/user/UserManageView.vue'));
+const FormManageView = defineAsyncComponent(() => import('@/views/form/FormManageView.vue'));
+const FormRuntimeView = defineAsyncComponent(() => import('@/views/form/FormRuntimeView.vue'));
+const ViewManageView = defineAsyncComponent(() => import('@/views/view/ViewManageView.vue'));
+const ViewRuntimeView = defineAsyncComponent(() => import('@/views/view/ViewRuntimeView.vue'));
+const DashboardManageView = defineAsyncComponent(() => import('@/views/dashboard/DashboardManageView.vue'));
+const DashboardRuntimeView = defineAsyncComponent(() => import('@/views/dashboard/DashboardRuntimeView.vue'));
+const FlowManageView = defineAsyncComponent(() => import('@/views/flow/FlowManageView.vue'));
+const FlowCenterView = defineAsyncComponent(() => import('@/views/flow/FlowCenterView.vue'));
+const ProfileView = defineAsyncComponent(() => import('@/views/profile/ProfileView.vue'));
+const FileManageView = defineAsyncComponent(() => import('@/views/file/FileManageView.vue'));
+const RecycleBinView = defineAsyncComponent(() => import('@/views/recycle/RecycleBinView.vue'));
+const ReleaseManageView = defineAsyncComponent(() => import('@/views/release/ReleaseManageView.vue'));
+const SettingsView = defineAsyncComponent(() => import('@/views/settings/SettingsView.vue'));
 
 /**
  * 窗口内容入口：按内置菜单 code 与内容类型渲染对应页面。
