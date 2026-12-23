@@ -958,7 +958,7 @@ catch { process.stdout.write(''); }
     }
   }
 
-  /** POST /promote（控制器已校验 publish 按钮 + development 角色） */
+  /** POST /promote（控制器已校验 publish 按钮 + development/test 角色；测试角色仅允许 test→prod） */
   async promote(input: unknown, ctx: Context) {
     const body = requireObject(input);
     const sourceEnv = parseEnvKey(body.sourceEnv, 'sourceEnv 仅支持 test 或 prod');
@@ -966,6 +966,14 @@ catch { process.stdout.write(''); }
     if (sourceEnv === targetEnv) throw new ApiError(400, '源环境与目标环境不能相同');
     const releaseId = assertReleaseId(body.releaseId);
     if (body.confirmNoDbRollback !== true) throw new ApiError(400, '请确认数据库不随版本自动回滚');
+
+    const runtimeEnv = getRuntimeEnv();
+    if (runtimeEnv === 'production') {
+      throw new ApiError(403, '仅开发环境或测试环境实例可执行版本包转推');
+    }
+    if (runtimeEnv === 'test' && (sourceEnv !== 'test' || targetEnv !== 'prod')) {
+      throw new ApiError(403, '测试环境实例仅允许将本机版本包推送到生产环境');
+    }
 
     const source = await this.targetContext(sourceEnv, ctx);
     const target = await this.targetContext(targetEnv, ctx);
@@ -1033,27 +1041,47 @@ catch { process.stdout.write(''); }
           '目标环境已留存该版本包，跳过传输直接切换',
         );
       } else if (source.isLocal && target.isLocal) {
-        const srcDir = path.join(cfg.releaseBaseDir, source.envKey, 'releases', releaseId);
-        const destDir = path.join(cfg.releaseBaseDir, target.envKey, 'releases', releaseId);
-        const tmpDir = path.join(cfg.releaseBaseDir, target.envKey, 'releases', `.tmp-${taskId}`);
-        fs.rmSync(tmpDir, { recursive: true, force: true });
-        const skipRuntime = (from: string) => {
-          const rel = path.relative(srcDir, from).replace(/\\/g, '/');
-          return !['server/.egg', 'server/logs', 'server/run'].some((r) => rel === r || rel.startsWith(r + '/'));
-        };
-        try {
-          fs.cpSync(srcDir, tmpDir, { recursive: true, dereference: true, filter: skipRuntime });
-          fs.renameSync(tmpDir, destDir);
-        } finally {
+        if (getRuntimeEnv() === 'test') {
+          // 测试环境与生产环境同机：经受控 root wrapper 安装（排除运行期目录、原子 rename），不直接写目标 releases
+          const installed = await this.callWrapper(
+            target,
+            'promote-install.sh',
+            { sourceEnv: source.envKey, releaseId, operator: operator.slice(0, 120) },
+            ctx,
+            5 * 60_000,
+          );
+          await this.reportTask(
+            target,
+            cfg.releaseStateRoot,
+            taskId,
+            { progress: 60 },
+            installed.alreadyExists === true
+              ? '目标环境已留存该版本包，跳过安装直接切换'
+              : '已通过受控安装 wrapper 将版本包安装到生产环境（校验源目录并排除运行期目录）',
+          );
+        } else {
+          const srcDir = path.join(cfg.releaseBaseDir, source.envKey, 'releases', releaseId);
+          const destDir = path.join(cfg.releaseBaseDir, target.envKey, 'releases', releaseId);
+          const tmpDir = path.join(cfg.releaseBaseDir, target.envKey, 'releases', `.tmp-${taskId}`);
           fs.rmSync(tmpDir, { recursive: true, force: true });
+          const skipRuntime = (from: string) => {
+            const rel = path.relative(srcDir, from).replace(/\\/g, '/');
+            return !['server/.egg', 'server/logs', 'server/run'].some((r) => rel === r || rel.startsWith(r + '/'));
+          };
+          try {
+            fs.cpSync(srcDir, tmpDir, { recursive: true, dereference: true, filter: skipRuntime });
+            fs.renameSync(tmpDir, destDir);
+          } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+          }
+          await this.reportTask(
+            target,
+            cfg.releaseStateRoot,
+            taskId,
+            { progress: 60 },
+            '本地目录间复制完成（保留原 release-meta.json 与内容 hash）',
+          );
         }
-        await this.reportTask(
-          target,
-          cfg.releaseStateRoot,
-          taskId,
-          { progress: 60 },
-          '本地目录间复制完成（保留原 release-meta.json 与内容 hash）',
-        );
       } else if (
         source.server &&
         target.server &&
@@ -1408,6 +1436,13 @@ catch { process.stdout.write(''); }
     const job = await SysDeployJob.findOne({ taskId });
     if (!job || (job.envKey !== 'test' && job.envKey !== 'prod')) return null;
     return job.envKey;
+  }
+
+  /** 测试环境实例仅可读取其自身发起的生产推送任务（用于任务进度轮询） */
+  async isOwnedTestPushTask(taskId: string): Promise<boolean> {
+    if (!TASK_ID_PATTERN.test(taskId) || taskId.includes('..')) return false;
+    const job = await SysDeployJob.findOne({ taskId, envKey: 'prod', action: 'promote' });
+    return Boolean(job);
   }
 
   /** POST /bootstrap：仅 development + configServer；异步初始化目标服务器（测试模式仅只读探测） */

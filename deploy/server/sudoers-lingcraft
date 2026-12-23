@@ -6,6 +6,7 @@ Cmnd_Alias LC_OPS_LOCAL_SWITCH = /opt/lingcraft/ops/local-switch.sh --env test, 
 Cmnd_Alias LC_OPS_VERSION_DELETE = /opt/lingcraft/ops/version-delete.sh --env test, /opt/lingcraft/ops/version-delete.sh --env prod
 Cmnd_Alias LC_OPS_SSL_RUN = /opt/lingcraft/ops/ssl-run.sh --env test, /opt/lingcraft/ops/ssl-run.sh --env prod
 Cmnd_Alias LC_OPS_DB_RESTORE_RUN = /opt/lingcraft/ops/db-restore-run.sh --env test, /opt/lingcraft/ops/db-restore-run.sh --env prod
+Cmnd_Alias LC_OPS_PROMOTE_INSTALL = /opt/lingcraft/ops/promote-install.sh --env prod
 
-lingcraft-app ALL=(root) NOPASSWD: LC_OPS_LOCAL_SWITCH, LC_OPS_VERSION_DELETE, LC_OPS_SSL_RUN, LC_OPS_DB_RESTORE_RUN
+lingcraft-app ALL=(root) NOPASSWD: LC_OPS_LOCAL_SWITCH, LC_OPS_VERSION_DELETE, LC_OPS_SSL_RUN, LC_OPS_DB_RESTORE_RUN, LC_OPS_PROMOTE_INSTALL
 lingcraft-deploy ALL=(root) NOPASSWD: LC_OPS_LOCAL_SWITCH, LC_OPS_VERSION_DELETE, LC_OPS_SSL_RUN, LC_OPS_DB_RESTORE_RUN

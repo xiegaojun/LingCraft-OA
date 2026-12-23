@@ -363,9 +363,9 @@ manual openssl 校验步骤（全部通过才动线上文件）：
 - 路径前缀 `/api/release`，所有接口先校验 `release-manage` 菜单权限（`assertReleaseMenuPermission`），再按下表校验固定按钮权限（`assertReleaseButtonPermission`）与环境角色/范围硬校验（admin 不豁免环境角色限制）。
 - 统一响应信封 `{ code, message, data }`，成功 `code=0`（HTTP 200）。同步参数错误返回 HTTP 400 / `code=400`；权限或环境角色拒绝 403；环境已有进行中任务 409；任务或备份不存在 404；内部未预期错误 500（不外泄堆栈）。
 - **`releaseId` / `taskId` 统一正则**：`^[A-Za-z0-9][A-Za-z0-9._-]{7,79}$`（`TASK_ID_PATTERN`，长度 8–80，首字符字母数字）且不得包含 `..`、`/`、`\`。与 `release-apply.sh` 及各 root wrapper 参数白名单一致。
-- **本机角色范围**：`runtimeEnv === 'test'` 只能操作 `envKey === 'test'`，`runtimeEnv === 'production'` 只能操作 `envKey === 'prod'`，跨环境一律 **403**（包括只读任务接口的跨环境 env）。`development` 可操作 test/prod（发布/转推/恢复/预检还额外限定仅 `development`）。
+- **本机角色范围**：`runtimeEnv === 'test'` 只能操作 `envKey === 'test'`，`runtimeEnv === 'production'` 只能操作 `envKey === 'prod'`，跨环境一律 **403**。唯一例外（ADR-0017「推送生产」）：`test` 角色持有 `publish` 按钮权限时可调用 `POST /promote`，且仅允许 `sourceEnv: 'test', targetEnv: 'prod'`；并可读取 `GET /tasks/:taskId?env=prod`（仅限本实例 `sys_deploy_job` 中存在同 `taskId`、`envKey: 'prod'`、`action: 'promote'` 记录的任务，其余生产任务与生产概览/版本列表/台账/备份/写操作仍 403）。`development` 可操作 test/prod（发布/恢复/预检额外限定仅 `development`）。
 - **本机目标 vs 远端 SSH 目标**：沿用第 8.2 节 `isLocalTarget`——本机角色且 `envKey` 为本机环境，或 `sys_deploy_env.serverId` 为 NULL 时为**本地文件系统目标**；`development` 角色且 `serverId != null` 为 **SSH 远端目标**。
-- **异步任务接口约定**：`/switch`、`/publish`、`/promote`、`/db/restore` 完成同步参数校验、目标包存在性检查与互斥锁登记后立即返回 `data: { taskId: string }`，不在 HTTP 请求内等待构建或切换完成。前端轮询 `GET /api/release/tasks/:taskId?env=<目标envKey>`（建议显式传 `env`；省略 `env` 时后端会按本地 `sys_deploy_job` 反查目标环境，本机角色仍受本机范围 403 限制）。建议每 1.5–2s 轮询，`status === 'success' | 'failed'` 停止；目标机重启断连期间静默重试。
+- **异步任务接口约定**：`/switch`、`/publish`、`/promote`、`/db/restore` 完成同步参数校验、目标包存在性检查与互斥锁登记后立即返回 `data: { taskId: string }`，不在 HTTP 请求内等待构建或切换完成。前端轮询 `GET /api/release/tasks/:taskId?env=<目标envKey>`（建议显式传 `env`；省略 `env` 时后端会按本地 `sys_deploy_job` 反查目标环境，本机角色仍受本机范围 403 限制；测试角色推送生产产生的 `promote` 任务按 `env=prod` 轮询属上述 ADR-0017 例外）。建议每 1.5–2s 轮询，`status === 'success' | 'failed'` 停止；目标机重启断连期间静默重试。
 - `GET /tasks/:taskId` 返回合并对象：`{ taskId, envKey, action, status, step, progress, logs: string[], error: string|null, fromReleaseId?, targetReleaseId?, startedAt?, updatedAt?, finishedAt?, backupFile?, packageSha256?, job: JobSummary|null }`。磁盘/远端 `tasks/<taskId>.json` 字段覆盖本地 DB 行同名字段，并在读取时顺带回写 `sys_deploy_job`（不回退已为 `success` 的 DB 行）；任务 JSON 到达终态时后端同时释放内存互斥锁。`action` 取值 `'publish' | 'promote' | 'switch' | 'db-restore' | 'bootstrap'`；`status` 为 `'pending' | 'running' | 'success' | 'failed'`；`progress` 为 0–100 整数；`logs` 为字符串数组（构建阶段后端写中文进度行，切换脚本写带时间戳步骤行）。
 
 ### 9.2 接口总表与请求/响应 `data`
@@ -374,7 +374,7 @@ manual openssl 校验步骤（全部通过才动线上文件）：
 | --- | --- | --- | --- | --- |
 | `POST /api/release/switch` | `switchVersion` | development 可 test/prod；test/production 仅本机 envKey | JSON `{ envKey, releaseId, confirmNoDbRollback: true }` | `{ taskId }` |
 | `POST /api/release/publish` | `publish` | **仅 `development`**（admin 不豁免） | JSON `{ envKey, remark?: string }`（remark trim 后 ≤120，默认 `''`） | `{ taskId }` |
-| `POST /api/release/promote` | `publish` | **仅 `development`**（admin 不豁免） | JSON `{ sourceEnv: 'test'|'prod', targetEnv: 'test'|'prod', releaseId, confirmNoDbRollback: true }` | `{ taskId }` |
+| `POST /api/release/promote` | `publish` | development 可 test/prod；**test 仅允许 `sourceEnv: 'test', targetEnv: 'prod'`**（ADR-0017）；production 403 | JSON `{ sourceEnv: 'test'|'prod', targetEnv: 'test'|'prod', releaseId, confirmNoDbRollback: true }` | `{ taskId }` |
 | `POST /api/release/versions/delete` | `deleteVersion` | development 可 test/prod；test/production 仅本机 envKey | JSON `{ envKey, releaseIds: string[] }`（1–100 个，不可重复） | `{ deletedCount: number, envKey }` |
 | `POST /api/release/ssl/apply` | `manageSsl` | development 可 test/prod；test/production 仅本机 envKey（本机角色**允许**调本接口） | JSON `{ envKey, mode: 'certbot'|'manual', domain, certPem?, keyPem? }` | `{ ok: true, certMeta, domain, sslMode, dnsCheck }` |
 | `GET /api/release/ssl/dns-check` | 无（仅需菜单权限） | development 可查 test/prod；test/production 仅本机 envKey | query `?env=test|prod`（必填） | `{ domain, expectedHost: string|null, expectedIps: string[], resolvedIps: string[], matched: boolean, error?: string }` |
@@ -401,9 +401,10 @@ manual openssl 校验步骤（全部通过才动线上文件）：
    - 本地目标：把 `built.releaseDir` 复制到 `releases/.tmp-<taskId>` 后原子 rename 为 `releases/<releaseId>`（同名不可变目录已存在则任务 failed，不覆盖）；随后调用 `local-switch.sh` wrapper `{ action: 'publish', releaseId, taskId, operator }` 完成备份/切链/重启/健康检查/回退。
    - 远端目标：tar.gz 经 SSH stdin 流上传到 `<releaseBase>/incoming/<taskId>.tar.gz`，远端固定 Node 脚本校验 SHA-256 与归档安全后解到 `releases/.tmp-<taskId>` 再 rename（脚本内清理 incoming tar，后端 `finally` 另以部署账号 `runSshRaw` 执行 `rm -f -- <incoming>` 兜底，`allowNonZero: true` 不判失败），再调远端 `local-switch.sh`。
    - 无论成功或失败，`finally` 均执行 `built?.cleanup?.()`（异常吞掉）并删除任务 `workDir`（父目录为空时一并删除），**开发机不残留 `.tar.gz` 归档库**。`remark` 超长、envKey 非法同步 400，不建后台任务。
-3. **`promote`**：
+3. **`promote`**（含 ADR-0017 测试环境推送生产）：
    - `sourceEnv === targetEnv` 400；`confirmNoDbRollback !== true` 400；源环境无此未删包 400；目标环境互斥冲突 409。
-   - 不重新编译，不改写源 `release-meta.json`。目标已存在同名包时跳过传输直接以 `action: 'promote'` 走目标切换流程。两端均本地时 `fs.cpSync(..., { dereference: true })` 复制目录到 `.tmp-<taskId>` 后 rename。两端远端且为同一物理服务器（同 `serverId` 或同 host:sshPort）时远端直接 `fs.cpSync`；不同远端服务器时源机 `tar -czf - -C <srcReleaseDir> .` 拉流到开发机任务专用临时目录再流式上传目标机，远端脚本校验 tar SHA-256 一致后解压，并在 `finally` 立即删除开发机临时 tar 与远端 `.incoming` 包（开发机只存在瞬时中转文件，绝不建归档库）。台账/事件 `action: 'promote'`。
+   - 环境角色：`development` 按原规则转推；`test` 仅允许 `sourceEnv: 'test', targetEnv: 'prod'`，其它组合 403「测试环境实例仅允许将本机版本包推送到生产环境」；`production` 403（控制器与服务层双重校验，admin 不豁免）。
+   - 不重新编译，不改写源 `release-meta.json`。目标已存在同名包时跳过传输直接以 `action: 'promote'` 走目标切换流程。`development` 且两端均本地时 `fs.cpSync(..., { dereference: true })` 复制目录到 `.tmp-<taskId>` 后 rename。**`test` 角色同机推送**（源 test → 目标 prod 均为本机目标）由同步 root wrapper `promote-install.sh --env prod`（stdin `{ sourceEnv: 'test', releaseId, operator }`，见 §10.11）校验源目录并排除 `server/.egg`、`server/logs`、`server/run` 后原子安装到 `prod/releases/<id>`，随后调用 `local-switch.sh --env prod` 执行既有的生产库备份/切链/重启/健康检查/失败自动回滚与台账记录（任务 `action: 'promote'`，台账标签沿用「跨机转推」）。两端远端且为同一物理服务器（同 `serverId` 或同 host:sshPort）时远端直接 `fs.cpSync`；不同远端服务器时源机 `tar -czf - -C <srcReleaseDir> .` 拉流到开发机任务专用临时目录再流式上传目标机，远端脚本校验 tar SHA-256 一致后解压，并在 `finally` 立即删除开发机临时 tar 与远端 `.incoming` 包（开发机只存在瞬时中转文件，绝不建归档库）。台账/事件 `action: 'promote'`。
 4. **`versions/delete`**（评审后统一走 `version-delete.sh` wrapper + 环境互斥锁）：
    - 非数组/空数组/>100/重复/非法 id 400；本机目标后端先做轻量检查（目录存在、非软链、`realpath` 在 `releases/` 内、非 `current` 版本）→ 400「部分版本目录不存在」或「当前运行版本 xxx 不可删除」。
    - **与发布/切换共享 `acquireEnvTaskLock` 环境互斥锁**（冲突 409，`finally` 释放）。后端**绝不**在 Node 进程内 `fs.rmSync` 版本目录，也不拼远端删除脚本。
@@ -438,10 +439,10 @@ manual openssl 校验步骤（全部通过才动线上文件）：
 
 > 本节旧版「后端直接 `sudo -n systemd-run` / 直接调 `release-apply.sh`、`ssl-apply.sh`、`db-restore.sh` / 通配符 sudoers / `ops/server/` 子目录」**全部废止**，一律按 **§10** 扁平布局 `/opt/lingcraft/ops/<wrapper>` 与四个 root wrapper 执行。
 
-- **唯一调用入口**：后端所有 switch / publish / promote 版本切换、版本删除、SSL 应用与续期、数据库恢复分别且只能调用 `local-switch.sh`、`version-delete.sh`、`ssl-run.sh`、`db-restore-run.sh`。后端代码中不出现直接 `spawn('sudo', ['-n', 'systemd-run', ...])`，不出现对版本目录的 `fs.rmSync`，不出现远端版本删除 `node -e` 脚本。
+- **唯一调用入口**：后端所有 switch / publish / promote 版本切换、版本删除、SSL 应用与续期、数据库恢复分别且只能调用 `local-switch.sh`、`version-delete.sh`、`ssl-run.sh`、`db-restore-run.sh`（测试角色推送生产的版本包安装另经 `promote-install.sh --env prod`，见 §10.11）。后端代码中不出现直接 `spawn('sudo', ['-n', 'systemd-run', ...])`，不出现对版本目录的 `fs.rmSync`，不出现远端版本删除 `node -e` 脚本。
 - **本机 wrapper 调用**：`releaseTestMode=true` 用 `spawn('bash', [resolveLocalWrapperScript(wrapper), '--env', envKey], { shell: false, env })`（env 带 `RELEASE_BASE_DIR`、`RELEASE_STATE_ROOT`、`RELEASE_TEST_MODE: 'true'`、`RELEASE_HEALTH_TIMEOUT_SECONDS: '5'`；`ssl-run.sh` 另默认 `SSL_BASE_DIR=<stateRoot>/.test-ssl`、`NGINX_CONF_DIR=<stateRoot>/.test-nginx`、`LETSENCRYPT_LIVE_DIR=<stateRoot>/.test-le`）；`releaseTestMode=false` 用 `sudo -n <deployOpsDir>/<wrapper> --env <envKey>`。业务参数只经 stdin JSON 传入。
 - **远端 wrapper 调用**：SSH 远端固定命令 `sudo -n <opsDir>/<wrapper> --env <test|prod>`（`opsDir` 路径经 `shq` 转义，`envKey` 仅字面量 `test`/`prod`），JSON 写 stdin；wrapper 非 0 退出也正常收集 stdout/stderr 后按 JSON 错误映射，不当作 SSH 通道异常。
-- **同步 wrapper**：`version-delete.sh`（后端等待 60s）与 `ssl-run.sh`（后端等待 180s）同步等到 wrapper 退出并解析 stdout 最后一行 JSON。
+- **同步 wrapper**：`version-delete.sh`（后端等待 60s）、`ssl-run.sh`（后端等待 180s）与 `promote-install.sh`（后端等待 300s）同步等到 wrapper 退出并解析 stdout 最后一行 JSON。
 - **异步 wrapper**：`local-switch.sh` 与 `db-restore-run.sh` 后端先预写本地 `pending` task JSON，再调用 wrapper（超时 120s）；wrapper 非 0 退出或返回 `{ ok: false }` 时按 `body.status`（409/400/500）或退出码（3→409、2→400）抛 `ApiError` 并走本地失败收敛，**绝不盲目轮询**。wrapper 成功后轮询**本地** `<stateRoot>/<env>/tasks/<taskId>.json`（`pollLocalTaskToTerminal`）到终态：单次读取/JSON 解析瞬时错误 try/catch 跳过，每 2–3s 一次；`switch` 截止 15 分钟，`publish`/`promote`/`db-restore` 截止 30 分钟；截止时后端把本地任务标为 `failed` 并释放环境锁。
 - **远端异步轮询 `pollRemoteTask`（C5/C3 修订）**：
   - 每次通过 SSH 只读 `tasks/<taskId>.json`；SSH 失败、超时、非 0 退出、stdout 为空、JSON 解析失败全部 try/catch 视为**瞬时抖动**，绝不中途抛出，**绝不把远端 task JSON 写成 failed**，绝不改写远端任务文件。
@@ -457,14 +458,14 @@ manual openssl 校验步骤（全部通过才动线上文件）：
 
 ### 10.1 统一设计原则
 
-1. **零通配符 sudoers**：`sudo` 执行的 wrapper 命令行**只接受固定两个参数 `--env <test|prod>`**（四个 root wrapper 的 `argv` 长度必须恰好为 3：`[script, '--env', env]`，否则立即 stdout 输出 `{ ok: false, status: 400, error }` 并以退出码 `2` 结束）。sudoers 中写死完整命令字面量，不含任何 `*`。
+1. **零通配符 sudoers**：`sudo` 执行的 wrapper 命令行**只接受固定两个参数 `--env <test|prod>`**（五个 root wrapper 的 `argv` 长度必须恰好为 3：`[script, '--env', env]`，否则立即 stdout 输出 `{ ok: false, status: 400, error }` 并以退出码 `2` 结束）。sudoers 中写死完整命令字面量，不含任何 `*`。
 2. **业务参数只走 stdin JSON**：wrapper 把 stdin 原样读入临时文件后用 Node `JSON.parse` 严格校验字段、正则、长度与枚举；**绝不**把业务字符串拼进 shell 命令、`eval` 或 `node -e` 源码。`operator` 仅作为数据字段透传（长度 ≤128 字符，默认取 `LC_OPERATOR` 环境变量或 `'system'`）。
 3. **脱离业务/SSH 会话执行**：真实模式下 `local-switch.sh` 与 `db-restore-run.sh` 内部以 root 身份直接调用 `/usr/bin/systemd-run`（不再需要业务账号持有 `systemd-run` 或 `systemctl` sudo 权限）；`wrapper` 本身已是 root（由 `sudo` 或远端 `root` 执行），内部调 `systemctl` 无需再 `sudo`。
 4. **互斥与权限闭环**：
    - 切换/发布脚本 `release-apply.sh`、数据库恢复 `db-restore.sh` 用 `flock` 对 `<state>/<env>/switch.lock` 加独占锁（`flock -w 60`）。
    - `version-delete.sh` 用 `flock -n` 对同一 `switch.lock` 加非阻塞锁（冲突退出码 `3`、stdout `status: 409`）。
    - 状态目录 `<RELEASE_STATE_ROOT>/<env>` 与 `tasks/` 目录属主 `root:lingcraft-app`、权限 `2770`（setgid 继承组）；`tasks/*.json`、`events.jsonl`、`ssl-meta.json` 权限 `0660` 组 `lingcraft-app`。`lingcraft-app` 与 `lingcraft-deploy` 都在 `lingcraft-app` 组内，因此**两个账号直接读 task/event/ssl-meta 文件都不需要 sudo**；所有写 state 操作均由 root wrapper/helper 完成。Linux 下进程需重新登录 SSH 会话或重启 `lingcraft-app` 服务以刷新新增 supplementary group 组成员关系。
-5. **路径常量与测试覆盖变量**（四个 wrapper 与底层脚本一致）：
+5. **路径常量与测试覆盖变量**（各 wrapper 与底层脚本一致）：
    - `RELEASE_BASE_DIR` 默认 `/opt/lingcraft`
    - `RELEASE_STATE_ROOT` 默认 `/var/lib/lingcraft`
    - `RELEASE_MIN_FREE_BYTES` 默认 `3221225472`（3 GiB）
@@ -483,6 +484,7 @@ manual openssl 校验步骤（全部通过才动线上文件）：
 ├── version-delete.sh              # root wrapper（sudoers 白名单）
 ├── ssl-run.sh                     # root wrapper（sudoers 白名单）
 ├── db-restore-run.sh              # root wrapper（sudoers 白名单）
+├── promote-install.sh             # root wrapper（sudoers 白名单，仅 --env prod / lingcraft-app，测试推送生产安装，§10.11）
 ├── release-apply.sh               # 由 local-switch.sh 在 systemd 单元/测试子进程中调用（不进 sudoers）
 ├── db-restore.sh                  # 由 db-restore-run.sh 调用（不进 sudoers）
 ├── ssl-apply.sh                   # 由 ssl-run.sh 调用（不进 sudoers）
@@ -692,15 +694,16 @@ stdout JSON：
 
 ### 10.8 精确 `sudoers-lingcraft`（`/etc/sudoers.d/lingcraft-release`）
 
-文件位于 `deploy/server/sudoers-lingcraft`，除注释外**完全不含 `*`**，同时授权 `lingcraft-app` 与 `lingcraft-deploy`：
+文件位于 `deploy/server/sudoers-lingcraft`，除注释外**完全不含 `*`**，同时授权 `lingcraft-app` 与 `lingcraft-deploy`（其中 `promote-install.sh` 仅授予 `lingcraft-app`）：
 
 ```sudoers
 Cmnd_Alias LC_OPS_LOCAL_SWITCH = /opt/lingcraft/ops/local-switch.sh --env test, /opt/lingcraft/ops/local-switch.sh --env prod
 Cmnd_Alias LC_OPS_VERSION_DELETE = /opt/lingcraft/ops/version-delete.sh --env test, /opt/lingcraft/ops/version-delete.sh --env prod
 Cmnd_Alias LC_OPS_SSL_RUN = /opt/lingcraft/ops/ssl-run.sh --env test, /opt/lingcraft/ops/ssl-run.sh --env prod
 Cmnd_Alias LC_OPS_DB_RESTORE_RUN = /opt/lingcraft/ops/db-restore-run.sh --env test, /opt/lingcraft/ops/db-restore-run.sh --env prod
+Cmnd_Alias LC_OPS_PROMOTE_INSTALL = /opt/lingcraft/ops/promote-install.sh --env prod
 
-lingcraft-app ALL=(root) NOPASSWD: LC_OPS_LOCAL_SWITCH, LC_OPS_VERSION_DELETE, LC_OPS_SSL_RUN, LC_OPS_DB_RESTORE_RUN
+lingcraft-app ALL=(root) NOPASSWD: LC_OPS_LOCAL_SWITCH, LC_OPS_VERSION_DELETE, LC_OPS_SSL_RUN, LC_OPS_DB_RESTORE_RUN, LC_OPS_PROMOTE_INSTALL
 lingcraft-deploy ALL=(root) NOPASSWD: LC_OPS_LOCAL_SWITCH, LC_OPS_VERSION_DELETE, LC_OPS_SSL_RUN, LC_OPS_DB_RESTORE_RUN
 ```
 
@@ -754,6 +757,16 @@ lingcraft-deploy ALL=(root) NOPASSWD: LC_OPS_LOCAL_SWITCH, LC_OPS_VERSION_DELETE
    - 幂等：创建 utf8mb4_unicode_ci 数据库、 `'user'@'localhost'` 与 `'user'@'127.0.0.1'` 用户并仅 GRANT 该库的 DML/常规 DDL（`SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, REFERENCES, CREATE TEMPORARY TABLES, LOCK TABLES`）。若用户已存在且 `rotatePassword !== true` 则**不 ALTER 密码**（若 env 文件已有 `MYSQL_PASSWORD` 则沿用以保证一致），仅当 `rotatePassword === true` 或新建时写入新密码。
    - 通过 mysql **stdin 传 SQL**（不拼 `-e` argv 泄露密码），密码通过 `MYSQL_PWD` env 传给 mysqladmin/mysql 子进程；**stdout/stderr 绝不打印任何密码**。把 `MYSQL_HOST=127.0.0.1`、`MYSQL_PORT=3306`、`MYSQL_DATABASE`、`MYSQL_USER`、`MYSQL_PASSWORD`、`FILE_STORAGE_DIR=/srv/lingcraft/<env>/uploads` 原子合并进 `/etc/lingcraft/<env>.env`（`root:lingcraft-app` `0640`，保留原有 `PORT`/`JWT_SECRET` 等键）。
    - 成功 stdout：`{ "ok": true, "envKey", "database", "user", "envFile", "passwordRotated": boolean }`（exit `0`）；失败 stdout `{ "ok": false, "status": 400|500, "error": "<不含密码原因>" }` 且 exit 非 0。
+
+### 10.11 测试环境推送生产版本包安装 wrapper（`promote-install.sh --env prod`，ADR-0017）
+
+- **用途**：测试环境角色（`LC_RUNTIME_ENV=test`）将本机测试服务器留存的版本包原样安装到同机生产环境 `releases/`；只用于同机部署（测试与生产在同一台服务器，各自独立目录/库/端口/服务）。`lingcraft-app` 对生产 `releases/` 只读，因此安装动作必须由本 root wrapper 执行。
+- **命令行**：严格 `--env <test|prod>`（`lc_op_parse_env_only`，其余参数 exit 2）；sudoers 只放行 `/opt/lingcraft/ops/promote-install.sh --env prod` 且仅授予 `lingcraft-app`（零通配符，见 §10.8）。
+- **stdin JSON**：`{ "sourceEnv": "test", "releaseId": "<id>", "operator"?: "<name>" }`；`sourceEnv` 必须为 `test` 且与 `--env` 不同，否则 400（仅允许 `test → prod`）；`releaseId` 匹配统一正则且不含 `..`。
+- **幂等与校验**：目标 `releases/<releaseId>` 若已存在且为 `releases/` 直下真实目录，直接 stdout `{ ok: true, alreadyExists: true, releaseId, sourceEnv, targetEnv }`；否则校验源目录 `lstat` 为真实目录（拒绝软链接）、`realpath` 父目录等于源 `releases/` 的 `realpath`、`release-meta.json.releaseId` 匹配，且 `web/index.html` 与 `web/version.json` 存在。
+- **安装方式**：复制到 `<base>/prod/releases/.tmp-install-<releaseId>-<pid>`（`dereference: true`，排除 `server/.egg`、`server/logs`、`server/run`），再次确认目标不存在后原子 `rename` 为 `releases/<releaseId>`（权限 `2750`）；失败清理临时目录并 500。不触碰数据库、备份、SSL、上传目录与台账；去重与权限收敛由随后 `local-switch.sh --env prod` 调起的 `release-apply.sh` preflight 统一完成。
+- **stdout**：成功 `{ ok: true, alreadyExists: boolean, releaseId, sourceEnv, targetEnv }`；失败 `{ ok: false, status: 400|500, error }` 且退出码非 0。
+- **bootstrap**：`bootstrap-host.sh` 的 ops 安装清单与 `--check` 的 `opsScripts` 汇总包含 `promote-install.sh`；更新后需重新执行服务器初始化（bootstrap）才会在目标服务器生效。
 
 ---
 

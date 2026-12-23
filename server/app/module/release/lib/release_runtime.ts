@@ -366,7 +366,8 @@ function collectTail(chunks: Buffer[], incoming: Buffer, maxBytes: number): { ne
   return { next: chunks, bytes };
 }
 
-export type OpsWrapperName = 'local-switch.sh' | 'version-delete.sh' | 'ssl-run.sh' | 'db-restore-run.sh';
+export type OpsWrapperName =
+  'local-switch.sh' | 'version-delete.sh' | 'ssl-run.sh' | 'db-restore-run.sh' | 'promote-install.sh';
 
 export interface WrapperRunResult {
   code: number;

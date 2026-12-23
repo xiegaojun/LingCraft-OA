@@ -77,7 +77,7 @@ if [ "$MODE" = "check" ]; then
       nginx: { installed: hasCmd("nginx") },
       certbot: { installed: hasCmd("certbot") },
       sudoers: { exists: sudoersExists, valid: sudoersValid },
-      opsScripts: ["local-switch.sh", "version-delete.sh", "ssl-run.sh", "db-restore-run.sh", "release-apply.sh", "dedupe-release.mjs"].map((n) => ({ name: n, exists: fs.existsSync(`${e.LC_CHECK_OPS}/${n}`) })),
+      opsScripts: ["local-switch.sh", "version-delete.sh", "ssl-run.sh", "db-restore-run.sh", "promote-install.sh", "release-apply.sh", "dedupe-release.mjs"].map((n) => ({ name: n, exists: fs.existsSync(`${e.LC_CHECK_OPS}/${n}`) })),
       hostPublicIpFile: { path: e.LC_CHECK_IP_FILE, exists: fs.existsSync(e.LC_CHECK_IP_FILE) },
       directories: dirs,
     };
@@ -212,7 +212,7 @@ EOF
 sysctl --system >/dev/null 2>&1 || sysctl -w vm.swappiness=10 >/dev/null 2>&1 || true
 
 # 6. 安装 ops 脚本与模板（扁平安装到 /opt/lingcraft/ops，模板在 ops/nginx 与 ops/systemd）
-for f in ops-common.sh release-apply.sh local-switch.sh version-delete.sh ssl-apply.sh ssl-run.sh db-restore.sh db-restore-run.sh; do
+for f in ops-common.sh release-apply.sh local-switch.sh version-delete.sh ssl-apply.sh ssl-run.sh db-restore.sh db-restore-run.sh promote-install.sh; do
   if [ ! -f "$SRC_SERVER_DIR/$f" ]; then echo "[bootstrap] 缺少脚本 $SRC_SERVER_DIR/$f" >&2; exit 1; fi
   install -o root -g root -m 0755 "$SRC_SERVER_DIR/$f" "$OPS_DIR/$f"
 done

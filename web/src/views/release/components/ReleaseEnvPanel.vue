@@ -23,11 +23,13 @@ const props = defineProps<{
   canPublish: boolean;
   canSwitch: boolean;
   canDelete: boolean;
+  canPushToProd: boolean;
 }>();
 
 const emit = defineEmits<{
   refresh: [];
   openPublish: [mode: 'new' | 'existing'];
+  openPushProd: [];
   openSwitch: [target?: ReleaseVersionItem];
   openDelete: [ids: string[]];
   openDetail: [row: ReleaseVersionItem];
@@ -195,7 +197,11 @@ function failedBadgeOf(row: ReleaseVersionItem): boolean {
     </div>
     <div v-else class="rm-banner warn">
       <span class="rm-banner-icon rm-signal-text">!</span>
-      <span
+      <span v-if="envKey === 'test'"
+        >当前为测试环境本机视角：可查看与切换本机服务器留存的版本包、配置 SSL
+        证书，并可将本机留存版本包推送到生产环境；不可构建新程序包（环境角色硬限制）。</span
+      >
+      <span v-else
         >当前为{{ envLabel }}本机视角：仅查看与切换本机服务器留存的版本包、配置 SSL
         证书；不可构建或跨机发布新版本（环境角色硬限制）。</span
       >
@@ -272,8 +278,18 @@ function failedBadgeOf(row: ReleaseVersionItem): boolean {
               部署已有版本包（跨机转推）
             </button>
           </template>
-          <template v-else-if="canSwitch">
+          <template v-else>
             <button
+              v-if="canPushToProd"
+              type="button"
+              class="rm-btn primary"
+              data-testid="release-push-prod-btn"
+              @click="emit('openPushProd')"
+            >
+              推送到生产环境
+            </button>
+            <button
+              v-if="canSwitch"
               type="button"
               class="rm-btn plain-primary"
               data-testid="release-switch-first-btn"
@@ -281,7 +297,10 @@ function failedBadgeOf(row: ReleaseVersionItem): boolean {
             >
               切换到指定版本
             </button>
-            <div class="rm-subline" style="text-align: center">在本机已留存版本中安全切换</div>
+            <div v-if="canPushToProd" class="rm-subline" style="text-align: center">
+              将测试环境留存版本包原样部署并切换到生产环境
+            </div>
+            <div v-else-if="canSwitch" class="rm-subline" style="text-align: center">在本机已留存版本中安全切换</div>
           </template>
         </div>
       </div>

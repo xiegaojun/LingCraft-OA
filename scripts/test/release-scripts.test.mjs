@@ -23,6 +23,7 @@ const certMetaScript = path.join(serverDir, 'ssl-cert-meta.mjs');
 const dbRestoreScript = path.join(serverDir, 'db-restore.sh');
 const localSwitchScript = path.join(serverDir, 'local-switch.sh');
 const versionDeleteScript = path.join(serverDir, 'version-delete.sh');
+const promoteInstallScript = path.join(serverDir, 'promote-install.sh');
 const sslRunScript = path.join(serverDir, 'ssl-run.sh');
 const dbRestoreRunScript = path.join(serverDir, 'db-restore-run.sh');
 const dedupeScript = path.join(serverDir, 'dedupe-release.mjs');
@@ -161,6 +162,7 @@ describe('部署辅助脚本与打包模块（脚本黑盒测试）', () => {
       dbRestoreScript,
       localSwitchScript,
       versionDeleteScript,
+      promoteInstallScript,
       sslRunScript,
       dbRestoreRunScript,
       path.join(serverDir, 'bootstrap-host.sh'),
@@ -183,6 +185,8 @@ describe('部署辅助脚本与打包模块（脚本黑盒测试）', () => {
       expect(nonComment).toContain(`/opt/lingcraft/ops/${helper} --env test`);
       expect(nonComment).toContain(`/opt/lingcraft/ops/${helper} --env prod`);
     }
+    expect(nonComment).toContain('/opt/lingcraft/ops/promote-install.sh --env prod');
+    expect(nonComment).not.toContain('/opt/lingcraft/ops/promote-install.sh --env test');
     expect(nonComment).not.toContain('systemd-run');
     expect(nonComment).not.toContain('systemctl');
 
@@ -605,6 +609,96 @@ describe('部署辅助脚本与打包模块（脚本黑盒测试）', () => {
       releaseIds: [delA],
       operator: 'tester',
     });
+  }, 60_000);
+
+  test('promote-install.sh：仅允许 test→prod 原子安装、排除运行期目录、幂等与软链/越界拒绝', () => {
+    const baseDir = makeTempDir('lc-promote-base-');
+    const stateRoot = makeTempDir('lc-promote-state-');
+    const testReleases = path.join(baseDir, 'test', 'releases');
+    const prodReleases = path.join(baseDir, 'prod', 'releases');
+    fs.mkdirSync(prodReleases, { recursive: true });
+
+    const relId = 'rel-push-0001';
+    const src = createFakeRelease(testReleases, relId, 'push-one', 'p.js');
+    fs.mkdirSync(path.join(src, 'server', '.egg'), { recursive: true });
+    fs.writeFileSync(path.join(src, 'server', '.egg', 'manifest.json'), '{}');
+    fs.mkdirSync(path.join(src, 'server', 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(src, 'server', 'logs', 'runtime.log'), 'log');
+    fs.mkdirSync(path.join(src, 'server', 'run'), { recursive: true });
+    fs.writeFileSync(path.join(src, 'server', 'run', 'pid'), '123');
+    fs.writeFileSync(path.join(src, 'server', 'app.js'), 'console.log("app");\n');
+
+    createFakeRelease(testReleases, 'rel-badmeta-01', 'bad', 'x.js');
+    fs.writeFileSync(
+      path.join(testReleases, 'rel-badmeta-01', 'release-meta.json'),
+      JSON.stringify({ releaseId: 'rel-other-999' }),
+    );
+
+    const sentinel = path.join(path.dirname(baseDir), `lc-promote-sentinel-${path.basename(baseDir)}`);
+    tempDirs.push(sentinel);
+    fs.mkdirSync(sentinel, { recursive: true });
+    fs.writeFileSync(path.join(sentinel, 'keep.txt'), 'sentinel');
+    fs.symlinkSync(
+      sentinel,
+      path.join(testReleases, 'rel-link-0001'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+
+    const env = {
+      RELEASE_TEST_MODE: 'true',
+      RELEASE_BASE_DIR: slash(baseDir),
+      RELEASE_STATE_ROOT: slash(stateRoot),
+    };
+    const install = (targetEnv, body) =>
+      runScript(promoteInstallScript, ['--env', targetEnv], env, JSON.stringify(body));
+
+    // 首次安装成功：复制全部运行资产但排除 .egg/logs/run
+    const first = install('prod', { sourceEnv: 'test', releaseId: relId, operator: 'tester' });
+    expect(first.status, first.stderr + first.stdout).toBe(0);
+    const firstBody = JSON.parse(first.stdout.trim());
+    expect(firstBody).toMatchObject({ ok: true, alreadyExists: false, releaseId: relId });
+    const dest = path.join(prodReleases, relId);
+    expect(fs.existsSync(path.join(dest, 'release-meta.json'))).toBe(true);
+    expect(fs.existsSync(path.join(dest, 'web', 'index.html'))).toBe(true);
+    expect(fs.existsSync(path.join(dest, 'server', 'app.js'))).toBe(true);
+    expect(fs.existsSync(path.join(dest, 'server', '.egg'))).toBe(false);
+    expect(fs.existsSync(path.join(dest, 'server', 'logs'))).toBe(false);
+    expect(fs.existsSync(path.join(dest, 'server', 'run'))).toBe(false);
+
+    // 目标已存在同版本 -> 幂等返回 alreadyExists
+    const again = install('prod', { sourceEnv: 'test', releaseId: relId });
+    expect(again.status).toBe(0);
+    expect(JSON.parse(again.stdout.trim())).toMatchObject({ ok: true, alreadyExists: true });
+
+    // 源软链拒绝且外部哨兵不受影响
+    const link = install('prod', { sourceEnv: 'test', releaseId: 'rel-link-0001' });
+    expect(link.status).not.toBe(0);
+    expect(JSON.parse(link.stdout.trim()).ok).toBe(false);
+    expect(fs.existsSync(path.join(sentinel, 'keep.txt'))).toBe(true);
+    expect(fs.existsSync(path.join(prodReleases, 'rel-link-0001'))).toBe(false);
+
+    // 元数据 releaseId 不匹配、源不存在、路径穿越、同环境、反向环境均拒绝
+    for (const [targetEnv, body] of [
+      ['prod', { sourceEnv: 'test', releaseId: 'rel-badmeta-01' }],
+      ['prod', { sourceEnv: 'test', releaseId: 'rel-missing-01' }],
+      ['prod', { sourceEnv: 'test', releaseId: '../escape-99' }],
+      ['prod', { sourceEnv: 'prod', releaseId: relId }],
+      ['test', { sourceEnv: 'test', releaseId: relId }],
+      ['test', { sourceEnv: 'prod', releaseId: relId }],
+    ]) {
+      const bad = install(targetEnv, body);
+      expect(bad.status, `${targetEnv} ${JSON.stringify(body)}`).not.toBe(0);
+      expect(JSON.parse(bad.stdout.trim()).ok).toBe(false);
+    }
+
+    // 命令行参数严格为 --env <test|prod>，多余参数 exit 2
+    const extraArg = runScript(
+      promoteInstallScript,
+      ['--env', 'prod', '--source', 'test'],
+      env,
+      JSON.stringify({ sourceEnv: 'test', releaseId: relId }),
+    );
+    expect(extraArg.status).toBe(2);
   }, 60_000);
 
   test('release-apply 失败 trap 与磁盘兜底 + local-switch.sh 测试模式真实调起子进程到终态', () => {

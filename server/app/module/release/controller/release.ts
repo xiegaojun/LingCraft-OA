@@ -194,7 +194,19 @@ export class ReleaseController {
       const jobEnv = await this.releaseActionService.findJobEnvKey(taskId);
       if (jobEnv) effectiveEnv = jobEnv;
     }
-    const envKey = this.releaseRegistryService.resolveReadableEnv(effectiveEnv, ctx.app.config.release.runtimeEnv);
+    const runtimeEnv = ctx.app.config.release.runtimeEnv;
+    if (runtimeEnv === 'test' && effectiveEnv === 'prod') {
+      // 测试环境实例仅可轮询其自身发起的生产推送任务，其它生产任务仍 403
+      if (!(await this.releaseActionService.isOwnedTestPushTask(taskId))) {
+        throw new ApiError(403, '当前实例角色仅允许访问本机对应环境的数据');
+      }
+      const task = await this.releaseRegistryService.getTask('prod', taskId, ctx);
+      if (!task) {
+        throw new ApiError(404, '任务不存在');
+      }
+      return success(task);
+    }
+    const envKey = this.releaseRegistryService.resolveReadableEnv(effectiveEnv, runtimeEnv);
     const task = await this.releaseRegistryService.getTask(envKey, taskId, ctx);
     if (!task) {
       throw new ApiError(404, '任务不存在');
@@ -224,7 +236,11 @@ export class ReleaseController {
     const user = ctx.currentUser!;
     await this.permissionService.assertReleaseMenuPermission(user);
     await this.permissionService.assertReleaseButtonPermission(user, 'publish');
-    await this.permissionService.assertReleaseRuntimeRole(user, ['development'], '仅开发环境实例可执行跨机转推');
+    await this.permissionService.assertReleaseRuntimeRole(
+      user,
+      ['development', 'test'],
+      '仅开发环境或测试环境实例可执行版本包转推',
+    );
     return success(await this.releaseActionService.promote(body, ctx));
   }
 

@@ -20,6 +20,7 @@ import type { MenuItem } from '@/types/api';
 import ReleaseEnvPanel from './components/ReleaseEnvPanel.vue';
 import ReleaseSslPanel from './components/ReleaseSslPanel.vue';
 import ReleasePublishDialog from './components/ReleasePublishDialog.vue';
+import ReleasePushProdDialog from './components/ReleasePushProdDialog.vue';
 import ReleaseSwitchDialog from './components/ReleaseSwitchDialog.vue';
 import ReleaseDeleteDialog from './components/ReleaseDeleteDialog.vue';
 import ReleaseDetailDrawer from './components/ReleaseDetailDrawer.vue';
@@ -44,7 +45,11 @@ const isDev = computed(() => runtimeEnv.value === 'development');
 const localEnvKey = computed<ReleaseEnvKey>(() => (runtimeEnv.value === 'production' ? 'prod' : 'test'));
 
 const canPublish = computed(() => menuId.value > 0 && isDev.value && auth.hasMenuButton(menuId.value, 'publish'));
+const canPushToProd = computed(
+  () => menuId.value > 0 && runtimeEnv.value === 'test' && auth.hasMenuButton(menuId.value, 'publish'),
+);
 const canSwitch = computed(() => menuId.value > 0 && auth.hasMenuButton(menuId.value, 'switchVersion'));
+const prodEnvSummary = computed(() => context.value?.envs.find((e) => e.envKey === 'prod') ?? null);
 const canDelete = computed(() => menuId.value > 0 && auth.hasMenuButton(menuId.value, 'deleteVersion'));
 const canManageSsl = computed(() => menuId.value > 0 && auth.hasMenuButton(menuId.value, 'manageSsl'));
 const canConfigServer = computed(
@@ -143,7 +148,7 @@ onMounted(() => {
 });
 
 // ---------- 弹窗状态 ----------
-type ModalKind = 'publish' | 'switch' | 'delete' | 'task' | 'detail' | 'restore' | null;
+type ModalKind = 'publish' | 'pushProd' | 'switch' | 'delete' | 'task' | 'detail' | 'restore' | null;
 const activeModal = ref<ModalKind>(null);
 const publishInitialMode = ref<'new' | 'existing'>('new');
 const switchTarget = ref<ReleaseVersionItem | null>(null);
@@ -154,6 +159,10 @@ const restoreFile = ref('');
 function openPublish(mode: 'new' | 'existing'): void {
   publishInitialMode.value = mode;
   activeModal.value = 'publish';
+}
+
+function openPushProd(): void {
+  activeModal.value = 'pushProd';
 }
 
 function openSwitch(target?: ReleaseVersionItem): void {
@@ -238,7 +247,12 @@ async function pollTaskOnce(): Promise<void> {
     taskError.value = '';
     if (task.status === 'success' || task.status === 'failed') {
       stopTimers();
-      void loadOverview(meta.envKey, true);
+      // 测试角色不可读生产概览：推送结束后刷新本机（测试）概览即可
+      if (isDev.value || meta.envKey === localEnvKey.value) {
+        void loadOverview(meta.envKey, true);
+      } else {
+        void loadOverview(viewEnvKey.value, true);
+      }
       void loadContextAndServers();
       if (notifyOnTerminal.value) {
         if (task.status === 'success') {
@@ -248,7 +262,9 @@ async function pollTaskOnce(): Promise<void> {
               : task.action === 'publish'
                 ? '版本发布完成'
                 : task.action === 'promote'
-                  ? '跨机转推版本已部署完成'
+                  ? runtimeEnv.value === 'test'
+                    ? '版本已推送到生产环境并切换完成'
+                    : '跨机转推版本已部署完成'
                   : task.action === 'bootstrap'
                     ? '服务器环境初始化已完成'
                     : '数据库恢复任务已完成';
@@ -375,8 +391,10 @@ onUnmounted(() => {
         :can-publish="canPublish"
         :can-switch="canSwitch"
         :can-delete="canDelete"
+        :can-push-to-prod="canPushToProd"
         @refresh="loadOverview(viewEnvKey)"
         @open-publish="openPublish"
+        @open-push-prod="openPushProd"
         @open-switch="openSwitch"
         @open-delete="openDelete"
         @open-detail="openDetail"
@@ -410,6 +428,14 @@ onUnmounted(() => {
       :default-target="viewEnvKey"
       :envs="context?.envs ?? []"
       :can-publish="canPublish"
+      @close="activeModal = null"
+      @started="onTaskStarted"
+    />
+
+    <ReleasePushProdDialog
+      v-if="activeModal === 'pushProd'"
+      :overview="currentOverview"
+      :prod-env="prodEnvSummary"
       @close="activeModal = null"
       @started="onTaskStarted"
     />
