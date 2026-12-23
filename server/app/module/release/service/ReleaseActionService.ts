@@ -954,7 +954,7 @@ catch { process.stdout.write(''); }
         const destDir = path.join(cfg.releaseBaseDir, target.envKey, 'releases', releaseId);
         const tmpDir = path.join(cfg.releaseBaseDir, target.envKey, 'releases', `.tmp-${taskId}`);
         fs.rmSync(tmpDir, { recursive: true, force: true });
-        const skipRuntime = (from) => {
+        const skipRuntime = (from: string) => {
           const rel = path.relative(srcDir, from).replace(/\\/g, '/');
           return !['server/.egg', 'server/logs', 'server/run'].some((r) => rel === r || rel.startsWith(r + '/'));
         };
