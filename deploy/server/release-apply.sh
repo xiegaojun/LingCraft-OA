@@ -490,7 +490,7 @@ else
     on_error 1 "MYSQL_DATABASE 未配置或格式非法（仅允许字母数字下划线且不以 - 开头）"
   fi
   TMP_BACKUP="${BACKUP_FILE_PATH}.tmp"
-  DUMP_ARGS=(--host="$MYSQL_HOST_V" --port="$MYSQL_PORT_V" --user="$MYSQL_USER_V" --single-transaction --skip-lock-tables --default-character-set=utf8mb4 --hex-blob)
+  DUMP_ARGS=(--host="$MYSQL_HOST_V" --port="$MYSQL_PORT_V" --user="$MYSQL_USER_V" --single-transaction --skip-lock-tables --no-tablespaces --default-character-set=utf8mb4 --hex-blob)
   if ! ( set -o pipefail; MYSQL_PWD="$MYSQL_PWD_V" mysqldump "${DUMP_ARGS[@]}" --column-statistics=0 "$MYSQL_DB_V" | gzip -c > "$TMP_BACKUP" ); then
     if ! ( set -o pipefail; MYSQL_PWD="$MYSQL_PWD_V" mysqldump "${DUMP_ARGS[@]}" "$MYSQL_DB_V" | gzip -c > "$TMP_BACKUP" ); then
       rm -f "$TMP_BACKUP"

@@ -279,7 +279,7 @@ write_task "running" "maintenance" 15 "" "业务服务已停止（硬停写窗�
 # 2. 恢复前安全快照（停服后进行，快照一致且无新业务写入）
 SNAPSHOT_PATH="$BACKUP_DIR/db-${ENV_KEY}-$(date -u +%Y%m%d%H%M%S)-pre-${TASK_ID}.sql.gz"
 write_task "running" "backup" 20 "" "开始导出恢复前安全快照"
-DUMP_ARGS=(--host="$MYSQL_HOST_V" --port="$MYSQL_PORT_V" --user="$MYSQL_USER_V" --single-transaction --skip-lock-tables --default-character-set=utf8mb4 --hex-blob)
+DUMP_ARGS=(--host="$MYSQL_HOST_V" --port="$MYSQL_PORT_V" --user="$MYSQL_USER_V" --single-transaction --skip-lock-tables --no-tablespaces --default-character-set=utf8mb4 --hex-blob)
 if ! ( set -o pipefail; MYSQL_PWD="$MYSQL_PWD_V" mysqldump "${DUMP_ARGS[@]}" --column-statistics=0 "$MYSQL_DB_V" | gzip -c > "$SNAPSHOT_PATH.tmp" ); then
   if ! ( set -o pipefail; MYSQL_PWD="$MYSQL_PWD_V" mysqldump "${DUMP_ARGS[@]}" "$MYSQL_DB_V" | gzip -c > "$SNAPSHOT_PATH.tmp" ); then
     rm -f -- "$SNAPSHOT_PATH.tmp"

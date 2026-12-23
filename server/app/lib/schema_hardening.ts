@@ -924,6 +924,7 @@ export async function backupDatabaseWithMysqldump(
         '--protocol=TCP',
         '--single-transaction',
         '--skip-lock-tables',
+        '--no-tablespaces',
         '--hex-blob',
         '--default-character-set=utf8mb4',
         ...extraArgs,
