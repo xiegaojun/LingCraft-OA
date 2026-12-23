@@ -378,6 +378,8 @@ export async function buildRelease(options = {}) {
     path.join(pkgServerDir, 'scripts', 'start-prod.mjs'),
   );
   copyNonTsAssets(path.join(projectRoot, 'server', 'app'), path.join(pkgServerDir, 'app'));
+  // @eggjs/static 中间件在 app/public 不存在时会尝试运行时 mkdir；预建空目录避免只读版本目录下 EACCES
+  fs.mkdirSync(path.join(pkgServerDir, 'app', 'public'), { recursive: true });
   copyNonTsAssets(path.join(projectRoot, 'server', 'config'), path.join(pkgServerDir, 'config'));
 
   // 3. 随包携带 deploy/ 运维脚本与模板
