@@ -127,8 +127,12 @@ const tmp = path.join(baseDir, targetEnv, 'releases', '.tmp-' + taskId);
 if (!fs.existsSync(path.join(src, 'release-meta.json'))) throw new Error('源版本不存在');
 if (fs.existsSync(dest)) { process.stdout.write(JSON.stringify({ skipped: true })); process.exit(0); }
 try {
+  const skipRuntime = (s) => {
+    const rel = path.relative(src, s).replace(/\\\\/g, '/');
+    return !(rel === 'server/.egg' || rel.startsWith('server/.egg/') || rel === 'server/logs' || rel.startsWith('server/logs/') || rel === 'server/run' || rel.startsWith('server/run/'));
+  };
   fs.rmSync(tmp, { recursive: true, force: true });
-  fs.cpSync(src, tmp, { recursive: true, dereference: true });
+  fs.cpSync(src, tmp, { recursive: true, dereference: true, filter: skipRuntime });
   fs.renameSync(tmp, dest);
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 process.stdout.write(JSON.stringify({ ok: true }));
@@ -950,8 +954,12 @@ catch { process.stdout.write(''); }
         const destDir = path.join(cfg.releaseBaseDir, target.envKey, 'releases', releaseId);
         const tmpDir = path.join(cfg.releaseBaseDir, target.envKey, 'releases', `.tmp-${taskId}`);
         fs.rmSync(tmpDir, { recursive: true, force: true });
+        const skipRuntime = (from) => {
+          const rel = path.relative(srcDir, from).replace(/\\/g, '/');
+          return !['server/.egg', 'server/logs', 'server/run'].some((r) => rel === r || rel.startsWith(r + '/'));
+        };
         try {
-          fs.cpSync(srcDir, tmpDir, { recursive: true, dereference: true });
+          fs.cpSync(srcDir, tmpDir, { recursive: true, dereference: true, filter: skipRuntime });
           fs.renameSync(tmpDir, destDir);
         } finally {
           fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -988,7 +996,7 @@ catch { process.stdout.write(''); }
         const targetIncoming = `${targetIncomingDir}/${taskId}.tar.gz`;
         try {
           await runSshRaw(source.ssh!, {
-            remoteCommand: `tar -czf - -C ${shq(srcReleasesDir)} .`,
+            remoteCommand: `tar --exclude=./server/.egg --exclude=./server/logs --exclude=./server/run -czf - -C ${shq(srcReleasesDir)} .`,
             stdoutFile: localTar,
             timeoutMs: 10 * 60_000,
           });
