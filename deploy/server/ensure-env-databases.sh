@@ -99,13 +99,20 @@ LC_TMP_JSON="$TMP_JSON" LC_ENV_KEY="$ENV_KEY" LC_ENV_FILE="${LC_ENV_FILE:-/etc/l
     "FLUSH PRIVILEGES;",
   ];
   // 多条语句通过 stdin 送入 mysql（不经 -e argv，减少进程列表暴露面）
-  const sqlRun = spawnSync(mysqlArgs[0], [...mysqlArgs.slice(1)], {
+  const sqlRun = spawnSync("mysql", mysqlArgs, {
     env: rootEnv,
     input: statements.join("\n") + "\n",
     encoding: "utf8",
     timeout: 60_000,
   });
-  if (sqlRun.status !== 0) fail(500, "MySQL 建库/授权失败");
+  if (sqlRun.status !== 0) {
+    const errSummary = String(sqlRun.stderr || sqlRun.error?.message || "")
+      .split("\n")
+      .filter((line) => line && !line.includes("Using a password"))
+      .slice(0, 3)
+      .join(" ");
+    fail(500, `MySQL 建库/授权失败：${errSummary}`);
+  }
 
   kv.set("MYSQL_HOST", "127.0.0.1");
   kv.set("MYSQL_PORT", "3306");
