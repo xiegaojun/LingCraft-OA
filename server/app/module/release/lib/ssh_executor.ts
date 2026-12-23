@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -69,20 +69,38 @@ export function sanitizeOutput(text: string, secret?: string | null): string {
 }
 
 /**
- * 选择 ssh 可执行文件：
- * - 优先环境变量 SSH_BIN；
- * - Windows 密码认证优先系统原生 OpenSSH（C:\Windows\System32\OpenSSH\ssh.exe，原生支持 .cmd SSH_ASKPASS）；
- * - 其余回退 PATH 中的 ssh（开发 Windows Git Bash 环境下 Git ssh 也支持 POSIX .sh askpass）。
+ * 选择 ssh 可执行文件及是否 Windows 原生 OpenSSH：
+ * - 优先环境变量 SSH_BIN；nativeWindows 按实际二进制路径判定（System32/OpenSSH 为原生，Git MSYS 路径不算原生），
+ *   避免把 MSYS ssh 配成 .cmd askpass 或把原生 OpenSSH 配成 .sh askpass；
+ * - Windows 默认显式使用系统原生 OpenSSH（System32\OpenSSH\ssh.exe），避免 PATH 中 'ssh' 解析不确定。
  */
-function resolveSshBin(authType: 'password' | 'key'): { bin: string; nativeWindows: boolean } {
-  if (process.env.SSH_BIN) {
-    return { bin: process.env.SSH_BIN, nativeWindows: process.platform === 'win32' };
-  }
+function resolveSshBin(_authType: 'password' | 'key'): { bin: string; nativeWindows: boolean } {
   const systemSsh = 'C:\\Windows\\System32\\OpenSSH\\ssh.exe';
-  if (process.platform === 'win32' && authType === 'password' && fs.existsSync(systemSsh)) {
+  if (process.env.SSH_BIN) {
+    const bin = process.env.SSH_BIN;
+    const nativeWindows =
+      process.platform === 'win32' && /(?:system32|syswow64)[/\\]openssh[/\\]ssh(?:\.exe)?$/i.test(bin);
+    return { bin, nativeWindows };
+  }
+  if (process.platform === 'win32' && fs.existsSync(systemSsh)) {
     return { bin: systemSsh, nativeWindows: true };
   }
   return { bin: 'ssh', nativeWindows: false };
+}
+
+/** 原生 OpenSSH 在含非 ASCII 字符（如中文用户名）的临时路径下 CreateProcessW 启动 askpass 会失败，Windows 优先用 C:\Windows\Temp */
+function resolveSshTempRoot(): string {
+  if (process.env.LC_SSH_TEMP_DIR) return process.env.LC_SSH_TEMP_DIR;
+  if (process.platform === 'win32') {
+    const asciiTemp = 'C:\\Windows\\Temp';
+    try {
+      fs.accessSync(asciiTemp, fs.constants.W_OK);
+      return asciiTemp;
+    } catch {
+      // 不可写时回退 os.tmpdir()
+    }
+  }
+  return os.tmpdir();
 }
 
 async function prepareSshClient(target: SshConnectionTarget, remoteCommand: string): Promise<PreparedSshClient> {
@@ -94,7 +112,7 @@ async function prepareSshClient(target: SshConnectionTarget, remoteCommand: stri
   }
 
   const { bin, nativeWindows } = resolveSshBin(target.authType);
-  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'lc-ssh-'));
+  const tmpDir = await fs.promises.mkdtemp(path.join(resolveSshTempRoot(), 'lc-ssh-'));
   const secret = target.secret ?? '';
 
   const args: string[] = [
@@ -137,6 +155,16 @@ async function prepareSshClient(target: SshConnectionTarget, remoteCommand: stri
     } else if (secret.trim()) {
       const keyPath = path.join(tmpDir, 'id_deploy_key');
       await fs.promises.writeFile(keyPath, secret, { mode: 0o600 });
+      if (nativeWindows) {
+        try {
+          execFileSync('icacls', [keyPath, '/inheritance:r', '/grant:r', `${os.userInfo().username}:(F)`], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+        } catch {
+          // ACL 收紧失败时由原生 ssh 的权限检查给出明确报错
+        }
+      }
       args.push('-i', keyPath);
     }
 

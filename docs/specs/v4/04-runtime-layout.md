@@ -804,8 +804,10 @@ lingcraft-deploy ALL=(root) NOPASSWD: LC_OPS_LOCAL_SWITCH, LC_OPS_VERSION_DELETE
 3. **本机临时脚本写成 `.mjs` 文件再执行，避免命令行内联正则**：
    - 含正则、反斜杠或多行逻辑的临时 Node 脚本，用文件写入工具写成纯 ASCII 路径下的 `.mjs` 文件，再运行 `node <绝对路径>`；不在 bash 双引号里用 `node -e "..."` 拼接正则表达式（bash/MSYS 多层转义会吃掉反斜杠）。
    - 本地 `tar` 命令传 `cwd` 与 `path.basename(...)`（或 `-C <dir> <name>`），`-f` 参数传纯文件名，避免 `D:` 被 tar 当成远程主机名（`Cannot connect to D:`）。
-4. **Windows SSH 密钥登录使用 MSYS `ssh.exe`**：
-   - Windows 原生 OpenSSH 在私钥文件 ACL 含继承权限或其他用户可读时会直接拒绝使用该私钥；遇到 `Permissions are too open` 或密钥被拒时，设置环境变量 `SSH_BIN` 指向 Git 自带的 MSYS ssh（例如 `D:/CodeTool/Git/usr/bin/ssh.exe`），或将私钥放在 ACL 仅当前用户可读的目录。`ssh_executor.ts` 会优先读取 `process.env.SSH_BIN`。
+4. **Windows SSH 凭据临时目录与 ACL（`ssh_executor.ts` 已内置处理）**：
+   - Windows 原生 OpenSSH（`C:\Windows\System32\OpenSSH\ssh.exe`）在含中文等非 ASCII 字符的临时路径（如 `C:\Users\谢高帅\AppData\Local\Temp`）下启动 `SSH_ASKPASS` 会报 `CreateProcessW failed error:2 / posix_spawnp: No such file or directory`。`ssh_executor.ts` 在 Windows 上默认把 askpass 与临时私钥目录建在纯 ASCII 的 `C:\Windows\Temp`（可用环境变量 `LC_SSH_TEMP_DIR` 指定其他纯 ASCII 目录），并对临时私钥自动执行 `icacls /inheritance:r` 收紧权限，原生 ssh 的密钥与密码认证均无需手工设 `SSH_BIN`。
+   - 如需改用 Git MSYS ssh，仍可设 `SSH_BIN`（例如 `D:/CodeTool/Git/usr/bin/ssh.exe`）；`ssh_executor` 会按二进制实际路径判定是否为原生 OpenSSH 来选择 `.cmd` 或 `.sh` askpass 格式，不会把 MSYS ssh 与 `.cmd` 混配。
+   - 服务器日常发布连接应使用低权限账号 `lingcraft-deploy` + 密钥认证（非 root + 密码）；本地开发若出现 `root@... Permission denied` 或 askpass 错误，先在「发布管理 → 服务器配置」确认账号/认证方式未被改错，再测试 SSH。
 5. **临时隧道与本地预览进程精确登记、用后精确回收**：
    - 本地验收用的 SSH 端口转发（如把本地 443/18443 映射到远端 443/18443）和临时本地管理实例（如临时端口 7020）在启动时记录 PID 与监听端口。
    - 用完按记录的 PID 精确停止对应进程树，再用 `netstat -ano` 确认对应端口无残留监听；本机用户原有的开发服务（如 5173、7001 上的 `pnpm dev`）不动。需要域名 + 真实证书验收且域名尚未备案时，使用带 `--host-resolver-rules=MAP <domain> 127.0.0.1` 的浏览器配合本地转发走原生 TLS 校验，不改服务器证书或 Nginx 绕过备案拦截配置。
