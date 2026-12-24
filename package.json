@@ -8,6 +8,7 @@
     "node": ">=22.18.0"
   },
   "scripts": {
+    "predev": "node scripts/kill-dev-ports.mjs",
     "dev": "pnpm -r --parallel --stream --filter @lingcraft/server --filter @lingcraft/web run dev",
     "dev:server": "pnpm --filter @lingcraft/server run dev",
     "dev:web": "pnpm --filter @lingcraft/web run dev",
