@@ -1,0 +1,27 @@
+[Unit]
+Description=LingCraft-OA (__ENV_KEY__)
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lingcraft-app
+Group=lingcraft-app
+WorkingDirectory=/opt/lingcraft/__ENV_KEY__/current/server
+EnvironmentFile=/etc/lingcraft/__ENV_KEY__.env
+Environment=HOME=/var/lib/lingcraft/__ENV_KEY__
+Environment=NODE_OPTIONS=--max-old-space-size=384
+Environment=LOG_DIR=/var/log/lingcraft/__ENV_KEY__
+Environment=RUN_DIR=/run/lingcraft-__ENV_KEY__
+LogsDirectory=lingcraft/__ENV_KEY__
+RuntimeDirectory=lingcraft-__ENV_KEY__
+ExecStart=/usr/bin/node /opt/lingcraft/__ENV_KEY__/current/server/scripts/start-prod.mjs --base-dir /opt/lingcraft/__ENV_KEY__/current/server
+Restart=on-failure
+RestartSec=3
+MemoryMax=700M
+# 不启用 NoNewPrivileges：业务进程需经 sudo 执行零通配符精确白名单 wrapper（local-switch/ssl-run/version-delete/db-restore-run）
+NoNewPrivileges=false
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

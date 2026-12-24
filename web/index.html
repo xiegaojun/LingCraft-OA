@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LingCraft-OA</title>
+    <script>
+      // 启动前按本地缓存的用户偏好应用主题类（默认深色），避免刷新时主题闪烁；键名与 stores/settings.ts 保持一致
+      (function () {
+        var theme = 'dark';
+        try {
+          var raw = localStorage.getItem('lingcraft_oa_settings');
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && parsed.theme === 'light') theme = 'light';
+          }
+        } catch (e) {}
+        var root = document.documentElement;
+        root.classList.toggle('dark', theme === 'dark');
+        root.classList.toggle('light', theme === 'light');
+        root.dataset.theme = theme;
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

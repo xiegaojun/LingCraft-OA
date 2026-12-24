@@ -1,0 +1,1589 @@
+<script setup lang="ts">
+import { computed, onMounted, provide, reactive, ref, watch, type Component } from 'vue';
+import { useRoute } from 'vue-router';
+import FormCreate from '@form-create/element-ui';
+import { ElMessage } from 'element-plus';
+import {
+  createRecord,
+  fetchForm,
+  fetchFormDeptOptions,
+  fetchFormRecordOptions,
+  fetchFormRoleOptions,
+  fetchRecord,
+  updateRecord,
+} from '@/api/forms';
+import { fetchBoundFlows, submitApproval } from '@/api/flows';
+import { fetchButtonDefinitions } from '@/api/buttons';
+import { ApiError } from '@/api/http';
+import MenuIcon from '@/components/MenuIcon.vue';
+import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
+import { useAuthStore } from '@/stores/auth';
+import { ROOT_TAB_ID, useDesktopStore } from '@/stores/desktop';
+import {
+  isBusinessFieldType,
+  type BoundFlowOption,
+  type ButtonItem,
+  type FormButtonLayoutNode,
+  type FormButtonStyle,
+  type FormField,
+  type FormItem,
+  type FormRecordItem,
+  type FormRelationRecordOption,
+  type FormRuleNode,
+  type FormSettings,
+  type MenuItem,
+} from '@/types/api';
+import { recordFlowStatusLabel } from '@/views/flow/flow-format';
+import { executeUserScript } from '@/utils/script-runner';
+import { evaluateFormula } from '@/utils/formula';
+import { isFieldHiddenByControl } from './field-control';
+import { ROW_TABLE_FIELD_TYPES } from './form-schema';
+import {
+  FORM_STANDARD_ACTION_LABELS,
+  collectFooterButtonNodes,
+  customButtonCode,
+  menuButtonCode,
+  resolveButtonDisplay,
+  standardButtonAction,
+  type RuntimeButtonDisplay,
+} from './form-buttons';
+import { eventScriptToFnX } from '@/utils/event-script';
+import { buildFormScriptApi, buildFormScriptCtx } from './form-script-api';
+import { resolveActionMenuId } from './action-menu-context';
+import { createEmptyRuntimeOptions, type RuntimeFieldOptions } from './runtime-options';
+import {
+  FORM_RUNTIME_KEY,
+  type FormRuntimeContext,
+  type RuntimeScriptExtra,
+  type RuntimeState,
+} from './runtime-context';
+import { buildRuntimeOption, buildRuntimeRules } from './runtime-rules';
+import { registerRuntimeFormComponents } from './runtime-components';
+import './runtime-form.css';
+
+/**
+ * 表单运行时页面（#59）：由 @form-create/element-ui 渲染服务端规范化后的 rule JSON 与 option；
+ * 原生组件直接由 form-create 渲染，LingCraft 自定义组件（业务/高级字段、子表单/表格表单族、展示/图表/
+ * 审批记录/按钮、布局容器等）注册为 form-create 自定义组件（runtime-components.ts）。
+ * 表单外壳保留：窗口/标签上下文、加载/错误/提交结果处理、保存/草稿/提交审批/重置按钮、按钮权限与
+ * X-Menu-Id、保存/提交后关闭子标签并通知父刷新、审批期间只读、视图查看只读、自动最大化后的完整交互。
+ * 写记录（新增/更新）请求头必须携带 X-Menu-Id 指定操作入口菜单：表单菜单窗口（根标签）用当前表单菜单 id，
+ * 由视图运行时打开的表单子标签（标签参数带 permissionMenuId）用打开它的视图菜单 id；
+ * 提交审批：已保存记录且表单绑定流程时，且当前窗口菜单具备 menu:<menuId>:submit 按钮权限（admin 始终具备）
+ * 才显示「提交审批」（多流程时可选择其一），审批期间（flowStatus = pending）表单字段只读；
+ * 记录被驳回（rejected）或已撤回（withdrawn）时可继续编辑并重新提交审批（创建新流程实例）。
+ */
+const props = defineProps<{
+  menu: MenuItem;
+  /** 标签参数指定的记录 id：null 为新增；undefined 时回退读取路由 query.recordId */
+  recordId?: number | null;
+  /** 发起操作的视图菜单 id（按钮权限校验用 X-Menu-Id）；为空时写记录不携带该请求头 */
+  permissionMenuId?: number | null;
+  /** 提交审批使用的表单菜单 id（工作台草稿子标签携带）：提交审批 X-Menu-Id 与 submit 按钮权限校验用 */
+  submitMenuId?: number | null;
+  /** 所属窗口的菜单 id（标签上下文内事件按窗口隔离；缺省用当前菜单 id） */
+  windowMenuId?: number;
+  /** 承载本页面的标签页 id（根标签不可关闭；缺省视为根标签） */
+  tabId?: string;
+  /** 只读查看模式（视图「查看」行操作）：禁用输入并隐藏保存/重置/提交/脚本动作按钮 */
+  readOnly?: boolean;
+}>();
+
+interface FormCreateApi {
+  form: Record<string, unknown>;
+  formData: () => Record<string, unknown>;
+  getValue: (field: string) => unknown;
+  setValue: (fieldOrData: string | Record<string, unknown>, value?: unknown) => void;
+  coverValue: (data: Record<string, unknown>) => void;
+  refresh: () => void;
+  validate: () => Promise<unknown>;
+}
+
+interface FnXFunction {
+  (inject: Record<string, unknown>): Promise<unknown> | unknown;
+}
+
+type AsyncFnX = new (...args: string[]) => FnXFunction;
+const AsyncFnXConstructor = Object.getPrototypeOf(async function () {
+  /* 仅用于取得 AsyncFunction 构造器（与旧脚本执行器一致，支持顶层 await） */
+}).constructor as AsyncFnX;
+
+registerRuntimeFormComponents();
+const FormCreateComponent = FormCreate as unknown as Component;
+
+const route = useRoute();
+const auth = useAuthStore();
+const desktop = useDesktopStore();
+
+const loading = ref(true);
+const loadError = ref('');
+const errorMessage = ref('');
+const savedTip = ref('');
+const saving = ref(false);
+const form = ref<FormItem | null>(null);
+const activeRecordId = ref<number | null>(null);
+
+/** 表单级配置（标签位置/宽度、尺寸、必填星号、提交/重置按钮、表单事件）；历史数据缺失时按默认值 */
+const formSettings = computed<FormSettings>(() => {
+  const stored = form.value?.settings;
+  return {
+    labelPosition: stored?.labelPosition ?? 'top',
+    labelWidth: stored?.labelWidth ?? '',
+    size: stored?.size ?? 'default',
+    hideRequiredAsterisk: stored?.hideRequiredAsterisk ?? false,
+    submitButton: { visible: stored?.submitButton?.visible ?? true, text: stored?.submitButton?.text ?? '' },
+    resetButton: { visible: stored?.resetButton?.visible ?? true, text: stored?.resetButton?.text ?? '' },
+    events: stored?.events,
+  };
+});
+/** form-create 表单值（v-model 双向同步；初始值为字段默认值或编辑记录回显值） */
+const formData = ref<Record<string, unknown>>({});
+/** form-create api（校验/取值/赋值/覆盖值） */
+const fapi = ref<FormCreateApi | null>(null);
+/** 业务组件候选项（用户/部门树/关联表单记录），按表单字段按需加载 */
+const options = reactive<RuntimeFieldOptions>(createEmptyRuntimeOptions());
+/** 业务组件回显名称：记录响应中的 <列名>Name（用户/部门）或 <列名>Title（关联表单） */
+const displays = reactive<Record<string, string | null>>({});
+/** 表单绑定的可用流程（提交审批选择用；含发起人自选节点） */
+const boundFlows = ref<BoundFlowOption[]>([]);
+/** 多流程时选择的流程 id */
+const selectedFlowId = ref<number | null>(null);
+/** 发起人自选节点的选人结果：{ [nodeId]: userId[] } */
+const approverSelections = reactive<Record<string, number[]>>({});
+/** 当前记录的流程状态：none / pending / approved / rejected / withdrawn；仅 pending 时表单只读 */
+const activeFlowStatus = ref('none');
+const activeFlowInstanceId = ref<number | null>(null);
+const submittingApproval = ref(false);
+/** 全局按钮目录按 id 索引（按钮业务组件按按钮定义解析名称/图标/类型/脚本；加载失败时不渲染按钮节点） */
+const buttonCatalog = ref<Record<number, ButtonItem>>({});
+
+/** 暴露给 form-create 自定义组件的运行时上下文（响应式状态 + 表单动作 + 字段读模型） */
+const runtimeState = reactive<RuntimeState>({
+  formId: null,
+  recordId: null,
+  flowInstanceId: null,
+  readOnly: false,
+  values: {},
+});
+
+/** 表单状态标签颜色：审批中警示、已通过成功、已驳回危险、已撤回中性 */
+const flowStatusTagType = computed<'warning' | 'success' | 'danger' | 'info'>(() => {
+  if (activeFlowStatus.value === 'pending') return 'warning';
+  if (activeFlowStatus.value === 'approved') return 'success';
+  if (activeFlowStatus.value === 'rejected') return 'danger';
+  return 'info';
+});
+/** 记录被驳回或已撤回：可修改后重新提交审批 */
+const canResubmitAfterReturn = computed(
+  () =>
+    activeRecordId.value !== null && (activeFlowStatus.value === 'rejected' || activeFlowStatus.value === 'withdrawn'),
+);
+
+/** 当前待提交的流程（单流程自动选中；多流程取下拉所选） */
+const selectedFlow = computed<BoundFlowOption | null>(() => {
+  if (boundFlows.value.length === 1) return boundFlows.value[0];
+  return boundFlows.value.find((flow) => flow.id === selectedFlowId.value) ?? null;
+});
+
+/** 待提交流程中的「发起人自选」审批节点（提交前需为每个节点选择审批人） */
+const initiatorSelectNodes = computed(() => selectedFlow.value?.initiatorSelectNodes ?? []);
+
+const formId = computed(() => {
+  const parsed = Number(props.menu.target);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+});
+
+/** 审批期间（pending）或视图「查看」只读模式：禁用输入、隐藏保存/重置与提交审批 */
+const isReadOnly = computed(() => activeFlowStatus.value === 'pending' || props.readOnly === true);
+/** 记录模式标签：查看（只读）/ 编辑 / 新增 */
+const runtimeModeLabel = computed(() => {
+  if (props.readOnly === true) return '查看记录';
+  return activeRecordId.value ? '编辑记录' : '新增记录';
+});
+/** 启用草稿：显示「保存草稿」按钮（跳过前端必填校验，后端以 draft 参数保存 flow_status=none 记录） */
+const draftEnabled = computed(() => form.value?.draftEnabled === true);
+/** 合并保存与提交：隐藏单独「保存」按钮，提交按钮一步保存并发起审批 */
+const mergeSaveSubmit = computed(() => form.value?.mergeSaveSubmit === true);
+
+/**
+ * 提交审批时携带的菜单 id：显式标签参数 submitMenuId（工作台草稿子标签）优先；表单菜单运行时为菜单 id；
+ * 非真实菜单窗口（如视图打开的表单子标签）不带。
+ */
+const effectiveSubmitMenuId = computed<number | undefined>(() => {
+  const explicit = props.submitMenuId;
+  if (typeof explicit === 'number' && Number.isInteger(explicit) && explicit > 0) {
+    return explicit;
+  }
+  return props.menu.id > 0 ? props.menu.id : undefined;
+});
+
+/** 写记录（新增/更新）请求头 X-Menu-Id：视图打开的表单子标签用视图菜单 id，否则用当前表单菜单 id */
+const actionMenuId = computed<number | null>(() => {
+  const permissionMenuId = props.permissionMenuId;
+  if (typeof permissionMenuId === 'number' && Number.isInteger(permissionMenuId) && permissionMenuId > 0) {
+    return permissionMenuId;
+  }
+  return props.menu.id > 0 ? props.menu.id : null;
+});
+
+/**
+ * 「提交审批」按钮显隐：按有效提交菜单 id 计算按钮权限码 menu:<menuId>:submit（auth store 中 admin 始终为真）；
+ * 无 submit 菜单上下文时仅超管可提交（后端 admin 绕过 X-Menu-Id 校验）；无该按钮权限时不显示提交审批按钮。
+ */
+const canSubmitApproval = computed<boolean>(() => {
+  const menuId = effectiveSubmitMenuId.value;
+  if (menuId === undefined) {
+    return auth.user?.isSuperAdmin === true;
+  }
+  return auth.hasButton(menuButtonCode(menuId, 'submit'));
+});
+
+/** 所属窗口菜单 id 与标签页 id：用于标签上下文内关闭自身并通知同窗口父列表刷新 */
+const tabContext = computed(() => ({
+  menuId: props.windowMenuId ?? props.menu.id,
+  tabId: props.tabId ?? ROOT_TAB_ID,
+}));
+
+/** 按钮有效权限码所属窗口菜单 id（标准按钮 menu:<menuId>:<action>；与 X-Menu-Id 上下文一致） */
+const renderMenuId = computed<number>(() => props.windowMenuId ?? props.menu.id);
+
+/**
+ * 表单内联自定义按钮（表单级 buttons 与 lcButton 内联节点）的授权菜单上下文：
+ * 表单内联自定义按钮配置（ownerType=form）的有效权限码只按指向该表单的表单菜单解析
+ * （`menu:<formMenuId>:custom:<key>`）；从视图入口/工作台草稿打开表单时窗口菜单不是表单菜单，
+ * 不能直接拿窗口菜单 id 当按钮权限上下文，优先使用表单详情返回的 formMenuIds。
+ * 表单没有任何表单菜单时普通用户没有按钮授权上下文（隐藏）；超管沿用窗口菜单 id 保持按钮可见（hasButton 恒真）。
+ */
+const customButtonMenuIds = computed<number[]>(() => {
+  const ids = form.value?.formMenuIds ?? [];
+  if (ids.length > 0) {
+    return [...ids];
+  }
+  return auth.user?.isSuperAdmin === true ? [renderMenuId.value] : [];
+});
+
+/** 表单内联自定义按钮的有效权限码：按表单菜单上下文逐个校验 menu:<formMenuId>:custom:<key>，未授权返回 null */
+function formCustomButtonCode(key: string): string | null {
+  const code =
+    customButtonMenuIds.value.map((menuId) => customButtonCode(menuId, key)).find((item) => auth.hasButton(item)) ??
+    null;
+  return code;
+}
+
+/** 表单底部位置（formFooter）的按钮布局节点及其运行时展示（无权限/定义隐藏时过滤） */
+const footerButtonEntries = computed<Array<{ node: FormButtonLayoutNode; display: RuntimeButtonDisplay }>>(() => {
+  const nodes = collectFooterButtonNodes(form.value?.layout ?? []);
+  const entries: Array<{ node: FormButtonLayoutNode; display: RuntimeButtonDisplay }> = [];
+  for (const node of nodes) {
+    const display = resolveButtonDisplay(
+      node,
+      buttonCatalog.value,
+      renderMenuId.value,
+      (code) => auth.hasButton(code),
+      customButtonMenuIds.value,
+    );
+    if (display) {
+      entries.push({ node, display });
+    }
+  }
+  return entries;
+});
+
+function elButtonType(style: FormButtonStyle): 'primary' | 'success' | 'warning' | 'danger' | 'info' | undefined {
+  return style === 'default' ? undefined : style;
+}
+
+interface RuntimeActionEntry {
+  key: string;
+  action: string | null;
+  testId: string;
+  label: string;
+  icon: string;
+  style: FormButtonStyle;
+  custom: boolean;
+  buttonId: number;
+  script: string | null;
+}
+
+/**
+ * 表单按钮配置 → 运行时动作按钮（按配置排序；过滤定义/本地隐藏、按权限、草稿与合并保存提交开关协调）：
+ * - 内联自定义按钮（key）：权限码 menu:<menuId>:custom:<key>，点击执行事件脚本（function onClick($inject)）；
+ * - 旧目录自定义按钮引用（兼容）：按定义权限码显示并执行其 JS 脚本；
+ * - 标准按钮走内置语义（save/saveDraft/submit），合并保存与提交开启时隐藏单独保存按钮；启用草稿开启时才显示保存草稿。
+ */
+const actionEntries = computed<RuntimeActionEntry[]>(() => {
+  const formValue = form.value;
+  if (!formValue) return [];
+  const configs = [...(formValue.buttons ?? [])].sort((a, b) => a.sort - b.sort);
+  const entries: RuntimeActionEntry[] = [];
+  for (const config of configs) {
+    if (config.visible === false) continue;
+    if (config.key) {
+      if (!formCustomButtonCode(config.key)) continue;
+      entries.push({
+        key: `custom:${config.key}`,
+        action: null,
+        testId: `runtime-action-button-custom-${config.key}`,
+        label: config.label || '自定义按钮',
+        icon: config.icon || '',
+        style: (config.buttonStyle ?? 'default') as FormButtonStyle,
+        custom: true,
+        buttonId: 0,
+        script: config.events?.click ?? null,
+      });
+      continue;
+    }
+    if (config.action) {
+      const action = config.action;
+      if (action === 'save') {
+        if (mergeSaveSubmit.value || formSettings.value.submitButton.visible === false) continue;
+        entries.push({
+          key: 'save',
+          action,
+          testId: 'runtime-submit',
+          label: formSettings.value.submitButton.text || config.label || FORM_STANDARD_ACTION_LABELS.save,
+          icon: config.icon || '',
+          style: 'primary',
+          custom: false,
+          buttonId: 0,
+          script: null,
+        });
+      } else if (action === 'saveDraft') {
+        if (!draftEnabled.value) continue;
+        entries.push({
+          key: 'saveDraft',
+          action,
+          testId: 'runtime-save-draft',
+          label: config.label || FORM_STANDARD_ACTION_LABELS.saveDraft,
+          icon: config.icon || '',
+          style: 'default',
+          custom: false,
+          buttonId: 0,
+          script: null,
+        });
+      } else if (action === 'submit') {
+        if (!showApprovalControls.value) continue;
+        entries.push({
+          key: 'submit',
+          action,
+          testId: 'runtime-submit-approval',
+          label:
+            (mergeSaveSubmit.value && formSettings.value.submitButton.text) ||
+            config.label ||
+            (mergeSaveSubmit.value ? FORM_STANDARD_ACTION_LABELS.submit : '提交审批'),
+          icon: config.icon || '',
+          style: 'warning',
+          custom: false,
+          buttonId: 0,
+          script: null,
+        });
+      }
+      continue;
+    }
+    const def = buttonCatalog.value[config.buttonId];
+    if (!def || def.visible === false) continue;
+    const icon = config.icon || def.icon || '';
+    if (def.type === 'custom') {
+      if (!auth.hasButton(def.code)) continue;
+      entries.push({
+        key: `custom:${def.id}`,
+        action: null,
+        testId: `runtime-action-button-${def.id}`,
+        label: config.label || def.name,
+        icon,
+        style: 'default',
+        custom: true,
+        buttonId: def.id,
+        script: def.script ?? null,
+      });
+      continue;
+    }
+    const action = standardButtonAction(def);
+    if (action === 'save') {
+      if (mergeSaveSubmit.value || formSettings.value.submitButton.visible === false) continue;
+      entries.push({
+        key: 'save',
+        action,
+        testId: 'runtime-submit',
+        label: formSettings.value.submitButton.text || config.label || def.name,
+        icon,
+        style: 'primary',
+        custom: false,
+        buttonId: def.id,
+        script: null,
+      });
+    } else if (action === 'saveDraft') {
+      if (!draftEnabled.value) continue;
+      entries.push({
+        key: 'saveDraft',
+        action,
+        testId: 'runtime-save-draft',
+        label: config.label || def.name,
+        icon,
+        style: 'default',
+        custom: false,
+        buttonId: def.id,
+        script: null,
+      });
+    } else if (action === 'submit') {
+      if (!showApprovalControls.value) continue;
+      entries.push({
+        key: 'submit',
+        action,
+        testId: 'runtime-submit-approval',
+        label:
+          (mergeSaveSubmit.value && formSettings.value.submitButton.text) ||
+          config.label ||
+          (mergeSaveSubmit.value ? def.name : '提交审批'),
+        icon,
+        style: 'warning',
+        custom: false,
+        buttonId: def.id,
+        script: null,
+      });
+    }
+  }
+  return entries;
+});
+
+const actionEntriesBeforeSubmit = computed(() => actionEntries.value.filter((entry) => entry.action !== 'submit'));
+const submitActionEntry = computed(() => actionEntries.value.find((entry) => entry.action === 'submit') ?? null);
+
+async function handleActionEntryClick(entry: RuntimeActionEntry): Promise<void> {
+  if (entry.custom) {
+    if (entry.script && entry.script.trim()) {
+      await runScript(entry.script, `按钮「${entry.label}」`);
+    }
+    return;
+  }
+  if (entry.action === 'save') {
+    await handleSubmit();
+  } else if (entry.action === 'saveDraft') {
+    await handleSaveDraft();
+  } else if (entry.action === 'submit') {
+    await handleSubmitWithApproval();
+  }
+}
+
+/** 可见字段（排除隐藏/停用字段）：运行时不显示、不接受输入；历史数据仍保留在后端 */
+const visibleFields = computed<FormField[]>(() => (form.value?.fields ?? []).filter((field) => !field.hidden));
+
+const fieldMap = computed<Record<string, FormField>>(() => {
+  const map: Record<string, FormField> = {};
+  for (const field of visibleFields.value) {
+    map[field.name] = field;
+  }
+  return map;
+});
+
+/** 当前表单值快照（优先取 form-create 引擎值，未挂载时取本地值） */
+function currentValues(): Record<string, unknown> {
+  const api = fapi.value;
+  if (api) {
+    return api.formData() as Record<string, unknown>;
+  }
+  return formData.value;
+}
+
+/** 写入单个字段值（脚本 api.setValue / 带出字段复用）：字段须存在于当前可编辑字段 */
+function setRuntimeValue(field: string, value: unknown): void {
+  if (!Object.prototype.hasOwnProperty.call(fieldMap.value, field)) {
+    throw new Error(`字段「${field}」不存在或已隐藏`);
+  }
+  const api = fapi.value;
+  if (api) {
+    api.setValue(field, value);
+    api.refresh();
+  } else {
+    formData.value = { ...formData.value, [field]: value };
+  }
+}
+
+/** 字段联动显隐：control.show 不满足时隐藏（保存入参同步跳过） */
+function isFieldVisible(name: string): boolean {
+  const field = fieldMap.value[name];
+  if (!field) return false;
+  return !isFieldHiddenByControl(field, currentValues());
+}
+
+/** 计算字段：按公式（安全白名单求值器）随字段值变化重算，结果写回表单值 */
+let recomputingComputed = false;
+
+function coerceComputedValue(field: FormField, raw: unknown): unknown {
+  switch (field.type) {
+    case 'number':
+    case 'rate':
+    case 'slider': {
+      const num = Number(raw);
+      return Number.isFinite(num) ? num : undefined;
+    }
+    case 'switch':
+      return Boolean(raw);
+    case 'input':
+    case 'textarea':
+    case 'password':
+    case 'colorPicker':
+    case 'date':
+    case 'datetime':
+    case 'time':
+    case 'radio':
+    case 'select':
+    case 'treeSelect':
+    case 'hidden':
+      return raw === undefined || raw === null ? undefined : String(raw);
+    default:
+      return raw;
+  }
+}
+
+/**
+ * 重算计算字段：scopeSource 提供时写回该普通对象（初始化/重置阶段），
+ * 否则通过 form-create api.setValue 批量写回表单引擎（触发联动/校验/值同步）。
+ */
+function recomputeComputedFields(scopeSource?: Record<string, unknown>): void {
+  if (recomputingComputed) return;
+  const computedFields = visibleFields.value.filter(
+    (field) => typeof field.computed === 'string' && field.computed.trim() !== '',
+  );
+  if (computedFields.length === 0) return;
+  recomputingComputed = true;
+  try {
+    const scope: Record<string, unknown> = { ...(scopeSource ?? currentValues()) };
+    const updates: Record<string, unknown> = {};
+    for (const field of computedFields) {
+      const result = evaluateFormula(field.computed as string, scope);
+      const next = coerceComputedValue(field, result);
+      if (scope[field.name] !== next) {
+        scope[field.name] = next;
+        if (scopeSource) {
+          scopeSource[field.name] = next;
+        } else {
+          updates[field.name] = next;
+        }
+      }
+    }
+    if (!scopeSource && Object.keys(updates).length > 0) {
+      const api = fapi.value;
+      if (api) {
+        api.setValue(updates);
+        api.refresh();
+      } else {
+        formData.value = { ...formData.value, ...updates };
+      }
+    }
+  } finally {
+    recomputingComputed = false;
+  }
+}
+
+watch(
+  formData,
+  () => {
+    recomputeComputedFields();
+  },
+  { deep: true },
+);
+
+function targetRecordId(): number | null {
+  if (props.recordId !== undefined) {
+    return typeof props.recordId === 'number' && Number.isInteger(props.recordId) && props.recordId > 0
+      ? props.recordId
+      : null;
+  }
+  const raw = route.query.recordId;
+  const text = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof text !== 'string' || !/^\d+$/.test(text)) {
+    return null;
+  }
+  const id = Number(text);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+function defaultToInputValue(field: FormField): unknown {
+  const value = field.defaultValue;
+  if (isBusinessFieldType(field.type)) {
+    return undefined;
+  }
+  if (field.type === 'switch') {
+    return value === true;
+  }
+  if (
+    field.type === 'checkbox' ||
+    field.type === 'multiSelect' ||
+    field.type === 'transfer' ||
+    field.type === 'tree' ||
+    field.type === 'upload'
+  ) {
+    return Array.isArray(value) ? [...value] : [];
+  }
+  if (field.type === 'dateRange' || field.type === 'timeRange' || field.type === 'cascader') {
+    return Array.isArray(value) && value.length > 0 ? [...value] : undefined;
+  }
+  if (field.type === 'userPicker' || field.type === 'deptPicker') {
+    return field.multiple ? [] : undefined;
+  }
+  if (field.type === 'subform' || ROW_TABLE_FIELD_TYPES.includes(field.type)) {
+    return [];
+  }
+  if (field.type === 'city' || field.type === 'tdtMap') {
+    return undefined;
+  }
+  if (field.type === 'dataTable' || field.type === 'vxeTable') {
+    return [];
+  }
+  if (field.type === 'dataSelect') {
+    return field.multiple ? [] : undefined;
+  }
+  if (field.type === 'autoId') {
+    // 编号生成：新增记录时自动生成唯一编号（前缀可选）；编辑记录回显时由记录值覆盖
+    const prefix = field.serialPrefix ? `${field.serialPrefix}-` : '';
+    const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+    return `${prefix}${Date.now().toString(36).toUpperCase()}${suffix}`.slice(0, 64);
+  }
+  if (field.type === 'number' || field.type === 'rate' || field.type === 'slider') {
+    return typeof value === 'number' || typeof value === 'string' ? value : undefined;
+  }
+  if (value === null || value === undefined) {
+    return undefined;
+  }
+  if (Array.isArray(value)) {
+    return value.join(',');
+  }
+  return value;
+}
+
+/** 将完整表单值集合写入 form-create 引擎（coverValue 覆盖所有字段，缺失字段置 undefined） */
+function applyValuesToEngine(next: Record<string, unknown>): void {
+  const api = fapi.value;
+  if (api) {
+    api.coverValue(next);
+    api.refresh();
+  }
+  formData.value = { ...next };
+}
+
+/** 重置表单：新增/编辑均回到字段默认值（与旧运行时一致），并重算公式、清空回显名称 */
+function resetValues(): void {
+  if (!form.value) return;
+  const next: Record<string, unknown> = {};
+  for (const field of visibleFields.value) {
+    next[field.name] = defaultToInputValue(field);
+  }
+  for (const key of Object.keys(displays)) {
+    delete displays[key];
+  }
+  savedTip.value = '';
+  recomputeComputedFields(next);
+  applyValuesToEngine(next);
+}
+
+function fillFromRecord(record: Record<string, unknown>): void {
+  if (!form.value) return;
+  const next: Record<string, unknown> = {};
+  for (const field of visibleFields.value) {
+    const raw = record[field.name];
+    if (field.type === 'userSelect' || field.type === 'deptSelect' || field.type === 'relation') {
+      next[field.name] = typeof raw === 'number' && raw > 0 ? raw : undefined;
+      const displayKey = field.type === 'relation' ? `${field.name}Title` : `${field.name}Name`;
+      const display = record[displayKey];
+      displays[field.name] = typeof display === 'string' && display !== '' ? display : null;
+    } else if (field.type === 'userPicker' || field.type === 'deptPicker' || field.type === 'rolePicker') {
+      const multiple = field.type === 'rolePicker' || field.multiple === true;
+      if (multiple) {
+        next[field.name] = Array.isArray(raw)
+          ? raw.map((item) => Number(item)).filter((id) => Number.isInteger(id) && id > 0)
+          : [];
+        const names = record[`${field.name}Names`];
+        displays[field.name] =
+          Array.isArray(names) && names.length > 0 ? names.map((name) => String(name)).join('、') : null;
+      } else {
+        next[field.name] = typeof raw === 'number' && raw > 0 ? raw : undefined;
+        const display = record[`${field.name}Name`];
+        displays[field.name] = typeof display === 'string' && display !== '' ? display : null;
+      }
+    } else if (field.type === 'serial') {
+      next[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
+    } else if (field.type === 'city') {
+      next[field.name] = Array.isArray(raw) && raw.length > 0 ? raw.map((item) => String(item)) : undefined;
+    } else if (field.type === 'tdtMap') {
+      next[field.name] =
+        raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : undefined;
+    } else if (field.type === 'dataSelect') {
+      if (field.multiple) {
+        next[field.name] = Array.isArray(raw) ? raw.map((item) => String(item)) : [];
+      } else {
+        next[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
+      }
+    } else if (field.type === 'dataTable' || field.type === 'vxeTable') {
+      next[field.name] = Array.isArray(raw)
+        ? raw.filter((item): item is string | number => typeof item === 'string' || typeof item === 'number')
+        : [];
+    } else if (field.type === 'subform' || ROW_TABLE_FIELD_TYPES.includes(field.type)) {
+      next[field.name] = Array.isArray(raw) ? cloneTableRows(raw) : [];
+    } else if (field.type === 'switch') {
+      next[field.name] = raw === true;
+    } else if (field.type === 'checkbox' || field.type === 'multiSelect') {
+      next[field.name] = Array.isArray(raw) ? [...(raw as string[])] : [];
+    } else if (field.type === 'transfer' || field.type === 'tree') {
+      next[field.name] = Array.isArray(raw) ? raw.map((item) => String(item)) : [];
+    } else if (field.type === 'upload') {
+      next[field.name] = Array.isArray(raw)
+        ? raw
+            .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+            .map((item) => ({ ...item }))
+        : [];
+    } else if (field.type === 'dateRange' || field.type === 'timeRange' || field.type === 'cascader') {
+      next[field.name] = Array.isArray(raw) && raw.length > 0 ? [...raw] : undefined;
+    } else if (field.type === 'number' || field.type === 'rate' || field.type === 'slider') {
+      const numeric = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+      next[field.name] = Number.isFinite(numeric) ? numeric : undefined;
+    } else if (
+      field.type === 'colorPicker' ||
+      field.type === 'time' ||
+      field.type === 'treeSelect' ||
+      field.type === 'richText' ||
+      field.type === 'signaturePad' ||
+      field.type === 'password'
+    ) {
+      next[field.name] = typeof raw === 'string' && raw !== '' ? raw : undefined;
+    } else {
+      next[field.name] = raw === null || raw === undefined ? undefined : raw;
+    }
+  }
+  recomputeComputedFields(next);
+  applyValuesToEngine(next);
+}
+
+/** 按表单中的业务组件字段加载运行时候选项：部门树、角色列表、关联表单目标记录（用户一律走远程分页选择，不再下载全量） */
+async function loadOptions(loadedForm: FormItem): Promise<void> {
+  const fields = loadedForm.fields.filter((field) => !field.hidden);
+  const hasDept = fields.some((field) => field.type === 'deptSelect' || field.type === 'deptPicker');
+  const hasRole = fields.some((field) => field.type === 'rolePicker');
+  const relationFields = fields.filter(
+    (field) => field.type === 'relation' && typeof field.targetFormId === 'number' && field.targetFormId > 0,
+  );
+  const [depts, roles, ...relationLists] = await Promise.all([
+    hasDept ? fetchFormDeptOptions() : Promise.resolve([]),
+    hasRole ? fetchFormRoleOptions() : Promise.resolve([]),
+    ...relationFields.map((field) => fetchFormRecordOptions(field.targetFormId as number)),
+  ]);
+  options.users = [];
+  options.userTree = [];
+  options.depts = depts;
+  options.roles = roles;
+  options.relations = {};
+  relationFields.forEach((field, index) => {
+    options.relations[field.name] = relationLists[index] as FormRelationRecordOption[];
+  });
+}
+
+async function load(): Promise<void> {
+  loading.value = true;
+  loadError.value = '';
+  errorMessage.value = '';
+  savedTip.value = '';
+  try {
+    if (!formId.value) {
+      throw new Error('该菜单未绑定目标表单');
+    }
+    const loadedForm = await fetchForm(formId.value);
+    form.value = loadedForm;
+    rebuildRuntimeRule(loadedForm);
+    resetValues();
+    activeFlowStatus.value = 'none';
+    activeFlowInstanceId.value = null;
+    try {
+      const buttons = await fetchButtonDefinitions();
+      buttonCatalog.value = Object.fromEntries(buttons.map((button) => [button.id, button]));
+    } catch {
+      buttonCatalog.value = {};
+    }
+    try {
+      boundFlows.value = await fetchBoundFlows(formId.value);
+      selectedFlowId.value = boundFlows.value.length === 1 ? boundFlows.value[0].id : null;
+    } catch {
+      boundFlows.value = [];
+    }
+    try {
+      await loadOptions(loadedForm);
+    } catch (error) {
+      errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '选项加载失败';
+    }
+    const requestedRecordId = targetRecordId();
+    activeRecordId.value = null;
+    if (requestedRecordId !== null) {
+      try {
+        const record = await fetchRecord(formId.value, requestedRecordId);
+        fillFromRecord(record);
+        activeRecordId.value = requestedRecordId;
+        activeFlowStatus.value = typeof record.flowStatus === 'string' ? record.flowStatus : 'none';
+        activeFlowInstanceId.value = record.flowInstanceId ?? null;
+      } catch (error) {
+        errorMessage.value = error instanceof ApiError ? error.message : '记录加载失败';
+      }
+    }
+  } catch (error) {
+    loadError.value = error instanceof ApiError || error instanceof Error ? error.message : '表单加载失败，请稍后重试';
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(() => {
+  void load();
+});
+
+/** 表格表单行深拷贝（拷贝行对象与嵌套子表 nestedRows 数组，避免编辑污染记录回显） */
+function cloneTableRows(raw: unknown[]): Array<Record<string, unknown>> {
+  return raw.map((row) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) {
+      return {};
+    }
+    const source = row as Record<string, unknown>;
+    const copy: Record<string, unknown> = { ...source };
+    if (Array.isArray(source.nestedRows)) {
+      copy.nestedRows = source.nestedRows.map((nested) =>
+        nested && typeof nested === 'object' && !Array.isArray(nested)
+          ? { ...(nested as Record<string, unknown>) }
+          : {},
+      );
+    }
+    return copy;
+  });
+}
+
+function buildPayload(): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+  const source = currentValues();
+  for (const field of visibleFields.value) {
+    const raw = source[field.name];
+    if (field.type === 'serial') {
+      // 流水号由后端生成/维护，不随提交发送
+      continue;
+    } else if (!isFieldVisible(field.name)) {
+      // 联动隐藏字段不提交（必填校验与保存入参同步跳过）
+      continue;
+    } else if (field.type === 'subform' || ROW_TABLE_FIELD_TYPES.includes(field.type)) {
+      let rows = Array.isArray(raw) ? cloneTableRows(raw) : [];
+      if (field.type === 'infiniteTableForm') {
+        // 无限行表格：去掉末尾的空白追加行，仅保存有内容的行
+        const isEmptyRow = (row: Record<string, unknown>): boolean =>
+          (field.subFields ?? []).every((sub) => {
+            const value = row[sub.name];
+            if (value === undefined || value === null || value === '') return true;
+            return Array.isArray(value) && value.length === 0;
+          });
+        while (rows.length > 0 && isEmptyRow(rows[rows.length - 1])) {
+          rows = rows.slice(0, -1);
+        }
+      }
+      payload[field.name] = rows;
+    } else if (field.type === 'userSelect' || field.type === 'deptSelect' || field.type === 'relation') {
+      payload[field.name] = typeof raw === 'number' && raw > 0 ? raw : null;
+    } else if (field.type === 'userPicker' || field.type === 'deptPicker' || field.type === 'rolePicker') {
+      if (field.type === 'rolePicker' || field.multiple === true) {
+        payload[field.name] = Array.isArray(raw) ? [...raw] : [];
+      } else {
+        payload[field.name] = typeof raw === 'number' && raw > 0 ? raw : null;
+      }
+    } else if (field.type === 'checkbox' || field.type === 'multiSelect') {
+      payload[field.name] = Array.isArray(raw) ? raw : [];
+    } else if (field.type === 'transfer' || field.type === 'tree') {
+      payload[field.name] = Array.isArray(raw) ? raw.map((item) => String(item)) : [];
+    } else if (field.type === 'upload') {
+      payload[field.name] = Array.isArray(raw) ? raw.map((item) => ({ ...(item as Record<string, unknown>) })) : [];
+    } else if (field.type === 'dateRange' || field.type === 'timeRange' || field.type === 'cascader') {
+      payload[field.name] = Array.isArray(raw) ? [...raw] : [];
+    } else if (field.type === 'city') {
+      payload[field.name] = Array.isArray(raw) ? [...raw] : [];
+    } else if (field.type === 'tdtMap') {
+      payload[field.name] = raw && typeof raw === 'object' ? { ...(raw as Record<string, unknown>) } : null;
+    } else if (field.type === 'dataSelect') {
+      if (field.multiple) {
+        payload[field.name] = Array.isArray(raw) ? [...raw] : [];
+      } else {
+        payload[field.name] = typeof raw === 'string' && raw !== '' ? raw : null;
+      }
+    } else if (field.type === 'dataTable' || field.type === 'vxeTable') {
+      payload[field.name] = Array.isArray(raw) ? [...raw] : [];
+    } else if (field.type === 'switch') {
+      payload[field.name] = Boolean(raw);
+    } else if (field.type === 'number' || field.type === 'rate' || field.type === 'slider') {
+      const numeric = typeof raw === 'number' ? raw : Number(raw);
+      payload[field.name] =
+        typeof raw !== 'undefined' && raw !== null && raw !== '' && Number.isFinite(numeric) ? numeric : null;
+    } else if (raw === undefined || raw === null || raw === '') {
+      payload[field.name] = null;
+    } else {
+      payload[field.name] = raw;
+    }
+  }
+  return payload;
+}
+
+/**
+ * 保存记录（新增或更新）：默认做前端必填/规则校验（form-create api.validate → el-form）；草稿（draft）跳过前端校验。
+ * 成功返回保存后的记录（供脚本 api.submit / api.saveDraft 返回），失败返回 undefined 并展示错误提示。
+ */
+async function handleSubmit(
+  options: { validate?: boolean; draft?: boolean; completeTab?: boolean } = {},
+): Promise<FormRecordItem | undefined> {
+  if (!form.value || !formId.value || saving.value) return undefined;
+  errorMessage.value = '';
+  savedTip.value = '';
+  if (options.validate !== false) {
+    const api = fapi.value;
+    if (api) {
+      const valid = await api
+        .validate()
+        .then(() => true)
+        .catch(() => false);
+      if (!valid) return undefined;
+    }
+  }
+  saving.value = true;
+  try {
+    const payload = buildPayload();
+    const draft = options.draft === true;
+    const actionOptions =
+      actionMenuId.value !== null || draft
+        ? { menuId: actionMenuId.value ?? undefined, draft: draft || undefined }
+        : undefined;
+    const saved = activeRecordId.value
+      ? await updateRecord(formId.value, activeRecordId.value, payload, actionOptions)
+      : await createRecord(formId.value, payload, actionOptions);
+    activeRecordId.value = saved.id;
+    activeFlowStatus.value = saved.flowStatus;
+    activeFlowInstanceId.value = saved.flowInstanceId;
+    // 以保存后的记录回填：流水号生成结果与业务组件回显名称（<列名>Name / <列名>Title）立即生效
+    fillFromRecord(saved as Record<string, unknown>);
+    savedTip.value = `${draft ? '草稿已保存' : '保存成功'}（记录 ID：${saved.id}）`;
+    ElMessage.success(draft ? '草稿已保存' : '保存成功');
+    // 表单事件 onSubmit：保存成功后执行（复用用户脚本执行器与 api/ctx；失败仅提示不撤销已保存记录）
+    await runFormEvent('onSubmit');
+    // 标签上下文内联动：关闭对应子标签（根标签不关闭）并通知同窗口父列表刷新（同一表单的数据变更）
+    if (options.completeTab !== false) {
+      desktop.completeTab(tabContext.value.menuId, tabContext.value.tabId, {
+        formId: formId.value,
+        recordId: saved.id,
+      });
+    }
+    return saved;
+  } catch (error) {
+    errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '保存失败，请稍后重试';
+    return undefined;
+  } finally {
+    saving.value = false;
+  }
+}
+
+/** 分步表单（stepForm）：下一步前校验当前步骤已挂载字段（未挂载步骤不参与校验） */
+async function validateStepFields(): Promise<boolean> {
+  const api = fapi.value;
+  if (!api) return true;
+  const valid = await api
+    .validate()
+    .then(() => true)
+    .catch(() => false);
+  return valid === true;
+}
+
+/** 保存草稿：跳过前端必填校验，后端按 draft 保存（flow_status 保持 none） */
+async function handleSaveDraft(): Promise<FormRecordItem | undefined> {
+  return handleSubmit({ validate: false, draft: true });
+}
+
+function handleReset(): void {
+  resetValues();
+  void runFormEvent('onReset');
+}
+
+/**
+ * 脚本内 openForm(target, params?)：在当前窗口内打开表单子标签（目标可为表单 id；params.recordId 为编辑记录）。
+ * 写记录入口菜单（permissionMenuId）按目标表单解析：优先 params.permissionMenuId，其次沿用当前入口菜单（同表单且具备写权限），
+ * 再按当前用户菜单找指向目标表单的表单菜单或具备 add/edit 按钮权限的视图菜单，都没有传 null 由服务端按权限自然拒绝
+ * （不再把当前菜单 id 错当目标表单的入口菜单）。
+ */
+async function openFormFromScript(rawTarget: unknown, rawParams?: unknown): Promise<void> {
+  const targetId = typeof rawTarget === 'number' ? rawTarget : Number(String(rawTarget ?? '').trim());
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    throw new Error('openForm 需要合法的目标表单 ID');
+  }
+  const params = rawParams && typeof rawParams === 'object' ? (rawParams as Record<string, unknown>) : {};
+  const rawRecordId = params.recordId;
+  const recordId =
+    typeof rawRecordId === 'number' && Number.isInteger(rawRecordId) && rawRecordId > 0 ? rawRecordId : null;
+  const targetForm = form.value && form.value.id === targetId ? form.value : await fetchForm(targetId);
+  const permissionMenuId = await resolveActionMenuId({
+    menus: desktop.menus,
+    targetFormId: targetId,
+    editing: recordId !== null,
+    explicitPermissionMenuId: params.permissionMenuId,
+    currentMenuId: actionMenuId.value,
+    hasButton: (code) => auth.hasButton(code),
+  });
+  desktop.openFormTab(renderMenuId.value, targetId, targetForm.name, {
+    recordId,
+    permissionMenuId,
+  });
+}
+
+/**
+ * 脚本内 openView(target, params?)：按视图对应的桌面菜单打开视图窗口（当前用户可见菜单内查找）。
+ * params 与 openForm 一致按窗口参数传递：`recordId`（打开视图并直接进入该记录的编辑子标签）、
+ * `readOnly`（为 true 时只读查看该记录；仅在 recordId 存在时生效）；其余参数忽略。
+ */
+function openViewFromScript(rawTarget: unknown, rawParams?: unknown): void {
+  const targetViewId = typeof rawTarget === 'number' ? rawTarget : Number(String(rawTarget ?? '').trim());
+  if (!Number.isInteger(targetViewId) || targetViewId <= 0) {
+    throw new Error('openView 需要合法的目标视图 ID');
+  }
+  const menu = desktop.menus.find((item) => item.contentType === 'view' && Number(item.target) === targetViewId);
+  if (!menu) {
+    throw new Error(`未找到目标视图（ID：${targetViewId}）对应的桌面菜单`);
+  }
+  const params = rawParams && typeof rawParams === 'object' ? (rawParams as Record<string, unknown>) : {};
+  const rawRecordId = params.recordId;
+  const recordId =
+    typeof rawRecordId === 'number' && Number.isInteger(rawRecordId) && rawRecordId > 0 ? rawRecordId : null;
+  if (recordId === null) {
+    desktop.openMenu(menu.id);
+    return;
+  }
+  desktop.openMenu(menu.id, { recordId, readOnly: params.readOnly === true });
+}
+
+/** 执行 `$FNX:` 函数脚本（rule on / option 表单事件）：注入 LingCraft api/ctx + self/args（与 form-create 契约一致） */
+async function executeFnXScript(
+  script: string,
+  api: Record<string, unknown>,
+  ctx: Readonly<Record<string, unknown>>,
+  label: string,
+  extra: RuntimeScriptExtra,
+): Promise<boolean> {
+  const text = script.trim();
+  const body = text.startsWith('$FNX:') ? text.slice('$FNX:'.length) : text;
+  try {
+    const fn = new AsyncFnXConstructor('$inject', body);
+    await fn({
+      api,
+      ctx,
+      self: extra.self,
+      args: extra.args ?? [],
+    });
+    return true;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    ElMessage.error({ message: `${label}执行失败：${detail}`, duration: 5000 });
+    return false;
+  }
+}
+
+/** 执行用户脚本（按钮脚本 / 组件事件脚本 / `$FNX:` 规则事件 / 表单事件共用同一执行器与表单 api、只读 ctx） */
+async function runScript(script: string, label: string, extra: RuntimeScriptExtra = {}): Promise<boolean> {
+  const api = buildFormScriptApi({
+    menuId: renderMenuId.value,
+    recordId: activeRecordId.value,
+    user: auth.user,
+    getValues: () => ({ ...currentValues() }),
+    getValue: (field: string) => {
+      const engine = fapi.value;
+      if (engine) return engine.getValue(field);
+      return formData.value[field];
+    },
+    setValue: (field: string, value: unknown) => setRuntimeValue(field, value),
+    submit: () => handleSubmit(),
+    saveDraft: () => handleSaveDraft(),
+    reset: () => handleReset(),
+    openForm: (target, params) => openFormFromScript(target, params),
+    openView: (target, params) => openViewFromScript(target, params),
+  });
+  const scriptCtx = buildFormScriptCtx({
+    menuId: renderMenuId.value,
+    recordId: activeRecordId.value,
+    user: auth.user,
+  });
+  if (script.trim().startsWith('$FNX:')) {
+    return executeFnXScript(script, api, scriptCtx, label, extra);
+  }
+  // 事件函数源码（function onClick($inject){...} / async）→ $FNX 函数体执行
+  if (/^\s*(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\(\s*\$inject\s*\)\s*\{[\s\S]*\}\s*$/.test(script.trim())) {
+    return executeFnXScript(eventScriptToFnX(script), api, scriptCtx, label, extra);
+  }
+  // 旧派生读模型脚本（fnxToLegacyScript）：(async function($inject){ ... }).call(this, { api, ctx });
+  const legacyFnX = /^\(async function\(\$inject\)\{\n([\s\S]*)\n\}\)\.call\(this, \{ api, ctx \}\);?$/.exec(
+    script.trim(),
+  );
+  if (legacyFnX) {
+    return executeFnXScript(`$FNX:${legacyFnX[1]}`, api, scriptCtx, label, extra);
+  }
+  const result = await executeUserScript(script, api, scriptCtx, { label });
+  return result.ok;
+}
+
+/** 表单级事件（onSubmit/onReset）：优先 option 的 `$FNX:` 脚本，旧 settings.events 脚本体兜底；防重入 */
+let formEventRunning = false;
+
+const runtimeFormEvents = computed(
+  () => buildRuntimeOption({ option: form.value?.option, settings: formSettings.value }).events,
+);
+
+async function runFormEvent(name: 'onSubmit' | 'onReset'): Promise<void> {
+  if (formEventRunning) return;
+  const scripts = runtimeFormEvents.value[name];
+  if (!scripts.length) return;
+  formEventRunning = true;
+  try {
+    for (const script of scripts) {
+      await runScript(script, `表单「${name}」事件`);
+    }
+  } finally {
+    formEventRunning = false;
+  }
+}
+
+/**
+ * 运行时规则（服务端 rule JSON 预处理后的 form-create rule；字段元数据用于必填/样式/默认值/可见性）。
+ * 使用 ref 保存（Vue 深度响应式包装），使 form-create 内部 watcher（值/联动/校验）随 rule.value 变化触发。
+ */
+const runtimeRule = ref<FormRuleNode[]>([]);
+
+function rebuildRuntimeRule(loaded: FormItem): void {
+  runtimeRule.value = buildRuntimeRules({
+    rule: loaded.rule ?? [],
+    fields: loaded.fields ?? [],
+    bridge: {
+      runScript: (script: string, label: string, extra?: RuntimeScriptExtra) => runScript(script, label, extra),
+    },
+  });
+}
+
+/** 运行时 option（form-create 表单配置：标签位置/宽度/尺寸/必填星号/校验提示；隐藏原生提交/重置按钮） */
+const runtimeOption = computed<Record<string, unknown>>(
+  () => buildRuntimeOption({ option: form.value?.option, settings: formSettings.value }).option,
+);
+
+/** 提交（提交审批）按钮显隐：有绑定流程且具备 submit 按钮权限；合并保存与提交时未保存的新记录也显示 */
+const showApprovalControls = computed(
+  () =>
+    !isReadOnly.value &&
+    boundFlows.value.length > 0 &&
+    canSubmitApproval.value &&
+    (activeRecordId.value !== null || mergeSaveSubmit.value),
+);
+
+/**
+ * 提交（提交审批）：合并保存与提交开启时先保存（含必填校验）再发起审批（一步完成）；
+ * 未开启时沿用 v1 语义：已有记录且表单绑定流程时提交审批，否则按保存处理。
+ */
+async function handleSubmitWithApproval(): Promise<void> {
+  if (mergeSaveSubmit.value) {
+    const willSubmit = boundFlows.value.length > 0 && canSubmitApproval.value;
+    const saved = await handleSubmit({ completeTab: !willSubmit });
+    if (!saved) return;
+    if (willSubmit) {
+      await handleSubmitApproval();
+    }
+    return;
+  }
+  if (activeRecordId.value !== null && boundFlows.value.length > 0 && canSubmitApproval.value) {
+    await handleSubmitApproval();
+  } else {
+    await handleSubmit();
+  }
+}
+
+/** 标准按钮内置语义（按表单运行时上下文）：保存 / 保存草稿 / 提交 / 重置 */
+async function runStandardFormAction(action: string | null, label: string): Promise<void> {
+  switch (action) {
+    case 'save':
+      await handleSubmit();
+      break;
+    case 'saveDraft':
+      await handleSaveDraft();
+      break;
+    case 'submit':
+      await handleSubmitWithApproval();
+      break;
+    case 'reset':
+      handleReset();
+      break;
+    default:
+      ElMessage.warning(`表单暂不支持标准按钮动作「${action ?? label}」`);
+  }
+}
+
+/** 按钮业务组件点击（底部动作区节点）：标准动作走内置语义，内联自定义按钮执行点击事件脚本，旧目录自定义按钮执行定义脚本 */
+async function handleLayoutButtonClick(node: FormButtonLayoutNode): Promise<void> {
+  const display = resolveButtonDisplay(
+    node,
+    buttonCatalog.value,
+    renderMenuId.value,
+    (code) => auth.hasButton(code),
+    customButtonMenuIds.value,
+  );
+  if (!display) {
+    return;
+  }
+  const clickScript = node.events?.click;
+  if (display.button) {
+    // 旧按钮目录引用（兼容 v2）：标准按钮走内置语义 / 自定义按钮执行定义脚本，然后执行节点点击事件
+    if (display.custom) {
+      if (display.script && display.script.trim()) {
+        await runScript(display.script, `按钮「${display.label}」`);
+      }
+    } else {
+      await runStandardFormAction(display.action, display.label);
+    }
+    if (clickScript && clickScript.trim()) {
+      await runScript(clickScript, `按钮「${display.label}」点击事件`);
+    }
+    return;
+  }
+  if (display.key) {
+    // 内联自定义按钮：点击事件为 rule on.click（或节点事件）脚本
+    if (clickScript && clickScript.trim()) {
+      await runScript(clickScript, `按钮「${display.label}」点击事件`);
+    } else {
+      ElMessage.info('该按钮未配置点击事件');
+    }
+    return;
+  }
+  // 内联标准动作按钮
+  await runStandardFormAction(display.action, display.label);
+  if (clickScript && clickScript.trim()) {
+    await runScript(clickScript, `按钮「${display.label}」点击事件`);
+  }
+}
+
+/** 提交审批：创建流程实例并回写记录 flow_status = pending、flow_instance_id；提交后表单只读 */
+async function handleSubmitApproval(): Promise<void> {
+  if (!formId.value || activeRecordId.value === null || submittingApproval.value) return;
+  errorMessage.value = '';
+  savedTip.value = '';
+  const flowId = boundFlows.value.length > 1 ? selectedFlowId.value : (boundFlows.value[0]?.id ?? null);
+  if (flowId === null) {
+    errorMessage.value = '请选择要提交的流程';
+    return;
+  }
+  // 发起人自选节点：提交前必须为每个节点选择至少一名审批人
+  const approverSelectionsPayload: Record<string, number[]> = {};
+  for (const node of initiatorSelectNodes.value) {
+    const ids = (approverSelections[node.nodeId] ?? []).filter((id) => Number.isInteger(id) && id > 0);
+    if (ids.length === 0) {
+      errorMessage.value = `审批节点「${node.nodeName}」为发起人自选，请选择审批人`;
+      return;
+    }
+    approverSelectionsPayload[node.nodeId] = ids;
+  }
+  submittingApproval.value = true;
+  try {
+    const instance = await submitApproval(formId.value, activeRecordId.value, {
+      flowId,
+      menuId: effectiveSubmitMenuId.value ?? null,
+      approverSelections: initiatorSelectNodes.value.length > 0 ? approverSelectionsPayload : undefined,
+    });
+    activeFlowStatus.value = 'pending';
+    activeFlowInstanceId.value = instance.id;
+    savedTip.value = `已提交审批（流程实例 ID：${instance.id}）`;
+    ElMessage.success('已提交审批');
+    // 标签上下文内联动：关闭对应子标签（根标签不关闭）并通知同窗口父列表刷新
+    desktop.completeTab(tabContext.value.menuId, tabContext.value.tabId, {
+      formId: formId.value,
+      recordId: activeRecordId.value,
+    });
+  } catch (error) {
+    errorMessage.value =
+      error instanceof ApiError || error instanceof Error ? error.message : '提交审批失败，请稍后重试';
+  } finally {
+    submittingApproval.value = false;
+  }
+}
+
+// ---------- 运行时上下文（provide 给 form-create 渲染的自定义组件） ----------
+watch(
+  () => formId.value,
+  (value) => {
+    runtimeState.formId = value;
+  },
+  { immediate: true },
+);
+watch(
+  () => activeRecordId.value,
+  (value) => {
+    runtimeState.recordId = value;
+  },
+  { immediate: true },
+);
+watch(
+  () => activeFlowInstanceId.value,
+  (value) => {
+    runtimeState.flowInstanceId = value;
+  },
+  { immediate: true },
+);
+watch(
+  () => isReadOnly.value,
+  (value) => {
+    runtimeState.readOnly = value;
+  },
+  { immediate: true },
+);
+watch(
+  formData,
+  (value) => {
+    runtimeState.values = value;
+  },
+  { immediate: true },
+);
+
+provide(FORM_RUNTIME_KEY, {
+  state: runtimeState,
+  fields: fieldMap,
+  options,
+  displays,
+  buttons: buttonCatalog,
+  buttonMenuId: renderMenuId,
+  customButtonMenuIds,
+  hasButton: (code: string) => auth.hasButton(code),
+  setValue: (name: string, value: unknown) => setRuntimeValue(name, value),
+  setDisplay: (name: string, value: string | null) => {
+    displays[name] = value;
+  },
+  runScript: (script: string, label: string, extra?: RuntimeScriptExtra) => runScript(script, label, extra),
+  runStandardAction: (action: string | null, label: string) => runStandardFormAction(action, label),
+  validateCurrent: () => validateStepFields(),
+  submitWithApproval: () => handleSubmitWithApproval(),
+} as FormRuntimeContext);
+</script>
+
+<template>
+  <div class="form-runtime" data-testid="form-runtime-view" :data-form-id="formId ?? ''">
+    <div v-if="loading" class="runtime-loading" data-testid="runtime-loading">加载中…</div>
+    <div v-else-if="loadError" class="runtime-load-error" data-testid="runtime-load-error">
+      <p>{{ loadError }}</p>
+      <el-button size="small" type="primary" @click="load">重新加载</el-button>
+    </div>
+    <template v-else-if="form">
+      <header class="runtime-header">
+        <strong class="runtime-form-name" data-testid="runtime-form-name">{{ form.name }}</strong>
+        <el-tag size="small" :type="activeRecordId ? 'warning' : 'success'" data-testid="runtime-mode">
+          {{ runtimeModeLabel }}
+        </el-tag>
+        <span v-if="activeRecordId" class="runtime-record-id" data-testid="runtime-record-id"
+          >记录 ID：{{ activeRecordId }}</span
+        >
+        <el-tag
+          v-if="activeRecordId && activeFlowStatus !== 'none'"
+          size="small"
+          :type="flowStatusTagType"
+          data-testid="runtime-flow-status"
+          :data-flow-status="activeFlowStatus"
+        >
+          {{ recordFlowStatusLabel(activeFlowStatus) }}
+        </el-tag>
+        <span v-if="activeFlowInstanceId" class="runtime-record-id" data-testid="runtime-flow-instance-id">
+          流程实例 ID：{{ activeFlowInstanceId }}
+        </span>
+      </header>
+
+      <el-alert
+        v-if="errorMessage"
+        :title="errorMessage"
+        type="error"
+        show-icon
+        :closable="false"
+        class="runtime-alert"
+        data-testid="runtime-form-error"
+      />
+      <el-alert
+        v-if="savedTip"
+        :title="savedTip"
+        type="success"
+        show-icon
+        :closable="false"
+        class="runtime-alert"
+        data-testid="runtime-save-success"
+      />
+      <el-alert
+        v-if="isReadOnly"
+        :title="
+          props.readOnly === true
+            ? '查看模式：仅可查看记录内容，不可修改'
+            : '记录正在审批中，表单字段只读，审批通过后可继续编辑'
+        "
+        type="warning"
+        show-icon
+        :closable="false"
+        class="runtime-alert"
+        :data-testid="props.readOnly === true ? 'runtime-view-readonly-tip' : 'runtime-readonly-tip'"
+      />
+      <el-alert
+        v-if="canResubmitAfterReturn"
+        :title="
+          activeFlowStatus === 'rejected'
+            ? '审批已被驳回，可修改表单后重新提交审批'
+            : '审批已撤回，可修改表单后重新提交审批'
+        "
+        type="info"
+        show-icon
+        :closable="false"
+        class="runtime-alert"
+        data-testid="runtime-resubmit-tip"
+      />
+
+      <div class="runtime-form" data-testid="form-runtime-form">
+        <component
+          :is="FormCreateComponent"
+          v-model="formData"
+          v-model:api="fapi"
+          :rule="runtimeRule"
+          :option="runtimeOption"
+          :disabled="isReadOnly"
+        />
+        <div class="runtime-actions">
+          <template v-if="!isReadOnly">
+            <el-button
+              v-for="(entry, index) in footerButtonEntries"
+              :key="index"
+              :type="elButtonType(entry.display.buttonStyle)"
+              :data-testid="`runtime-button-${entry.display.testId}`"
+              :data-button-id="entry.node.buttonId"
+              @click="handleLayoutButtonClick(entry.node)"
+            >
+              <MenuIcon
+                v-if="entry.display.icon"
+                :icon="entry.display.icon"
+                icon-type="element"
+                class="runtime-button-icon"
+              />
+              <span>{{ entry.display.label }}</span>
+            </el-button>
+            <el-button
+              v-for="entry in actionEntriesBeforeSubmit"
+              :key="entry.key"
+              :type="elButtonType(entry.style)"
+              :loading="entry.action === 'save' || entry.action === 'saveDraft' ? saving : undefined"
+              :data-testid="entry.testId"
+              :data-button-id="entry.buttonId"
+              @click="handleActionEntryClick(entry)"
+            >
+              <MenuIcon v-if="entry.icon" :icon="entry.icon" icon-type="element" class="runtime-button-icon" />
+              <span>{{ entry.label }}</span>
+            </el-button>
+            <el-button v-if="formSettings.resetButton.visible" data-testid="runtime-reset-button" @click="handleReset">
+              {{ formSettings.resetButton.text || '重置' }}
+            </el-button>
+          </template>
+          <template v-if="showApprovalControls">
+            <el-select
+              v-if="boundFlows.length > 1"
+              v-model="selectedFlowId"
+              class="runtime-flow-select"
+              size="default"
+              placeholder="选择流程"
+              data-testid="runtime-flow-select"
+            >
+              <el-option v-for="flow in boundFlows" :key="flow.id" :label="flow.name" :value="flow.id" />
+            </el-select>
+            <template v-for="node in initiatorSelectNodes" :key="node.nodeId">
+              <RemoteUserSelect
+                v-model="approverSelections[node.nodeId]"
+                class="runtime-approver-select"
+                multiple
+                collapse-tags
+                collapse-tags-tooltip
+                :placeholder="`为「${node.nodeName}」选择审批人`"
+                :testid="`runtime-approver-select-${node.nodeId}`"
+              />
+            </template>
+            <el-button
+              v-if="submitActionEntry"
+              :type="elButtonType(submitActionEntry.style)"
+              :loading="submittingApproval"
+              :data-testid="submitActionEntry.testId"
+              :data-button-id="submitActionEntry.buttonId"
+              @click="handleActionEntryClick(submitActionEntry)"
+            >
+              <MenuIcon
+                v-if="submitActionEntry.icon"
+                :icon="submitActionEntry.icon"
+                icon-type="element"
+                class="runtime-button-icon"
+              />
+              <span>{{ submitActionEntry.label }}</span>
+            </el-button>
+          </template>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.form-runtime {
+  padding: 14px 18px 22px;
+  user-select: text;
+}
+
+.runtime-loading,
+.runtime-load-error {
+  padding: 24px 8px;
+  font-size: 13px;
+  color: var(--lc-text-muted);
+}
+
+.runtime-load-error p {
+  margin: 0 0 10px;
+  color: var(--lc-danger);
+}
+
+.runtime-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.runtime-form-name {
+  font-size: 15px;
+  color: var(--lc-text);
+}
+
+.runtime-record-id {
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}
+
+.runtime-alert {
+  margin-bottom: 12px;
+}
+
+.runtime-form {
+  max-width: 760px;
+  padding: 16px 18px 18px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-lg);
+  background: var(--lc-surface);
+}
+
+.runtime-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.runtime-button-icon {
+  margin-right: 4px;
+}
+
+.runtime-flow-select {
+  width: 180px;
+}
+
+.runtime-approver-select {
+  width: 220px;
+}
+</style>

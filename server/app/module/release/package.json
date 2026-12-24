@@ -1,0 +1,7 @@
+{
+  "name": "release",
+  "type": "module",
+  "eggModule": {
+    "name": "release"
+  }
+}

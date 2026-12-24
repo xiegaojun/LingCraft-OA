@@ -1,0 +1,12 @@
+packages:
+  - server
+  - web
+minimumReleaseAgeExclude:
+  - '@vue/language-core@3.4.2'
+  - vite@8.4.4
+  - vue-tsc@3.4.2
+allowBuilds:
+  core-js-pure: false
+  esbuild: true
+patchedDependencies:
+  leoric@2.16.0: patches/leoric@2.16.0.patch

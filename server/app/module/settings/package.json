@@ -1,0 +1,7 @@
+{
+  "name": "settings",
+  "type": "module",
+  "eggModule": {
+    "name": "settings"
+  }
+}

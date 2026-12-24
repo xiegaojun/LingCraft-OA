@@ -1,0 +1,364 @@
+:root {
+  color-scheme: light;
+  font-family:
+    'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei',
+    system-ui,
+    -apple-system,
+    sans-serif;
+  color: var(--lc-panel-text);
+  background-color: var(--lc-bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+/* ---------- 登录页（玄岩 · 哑光分屏） ---------- */
+
+.login-page {
+  display: flex;
+  min-height: 100%;
+  background: var(--lc-bg);
+}
+
+.login-brand {
+  position: relative;
+  flex: 0 0 54%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 56px 60px;
+  overflow: hidden;
+  color: var(--lc-text);
+  background: var(--lc-bg);
+}
+
+.login-contour {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.7;
+}
+
+.login-contour g {
+  stroke: var(--lc-contour);
+}
+
+.login-brand-inner {
+  position: relative;
+  max-width: 440px;
+}
+
+.login-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 13px;
+  background: var(--lc-brand);
+  color: var(--lc-brand-ink);
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+.login-wordmark {
+  margin: 22px 0 0;
+  font-size: 44px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: var(--lc-on-brand);
+}
+
+.login-tagline {
+  margin: 10px 0 0;
+  font-size: 16px;
+  color: var(--lc-text-3);
+}
+
+.login-features {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 30px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.login-features li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--lc-text-2);
+}
+
+.login-fi {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  font-size: 17px;
+  color: var(--lc-ink);
+}
+
+.login-fi.fi-amber {
+  background: var(--lc-signal);
+}
+
+.login-fi.fi-emerald {
+  background: var(--lc-success);
+}
+
+.login-fi.fi-violet {
+  background: var(--lc-violet);
+}
+
+.login-mock {
+  margin-top: 38px;
+  width: 330px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--lc-surface);
+  border: 1px solid var(--lc-border);
+  box-shadow: var(--lc-shadow-window);
+}
+
+.login-mock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--lc-text-2);
+  background: var(--lc-surface-bar);
+  border-bottom: 1px solid var(--lc-border);
+}
+
+.login-mock-bar i {
+  font-style: normal;
+  color: var(--lc-signal);
+}
+
+.login-mock-body {
+  padding: 16px;
+}
+
+.login-mock-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.login-mock-row i {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--lc-border);
+}
+
+.login-mock-row i:first-child {
+  background: var(--lc-border-strong);
+}
+
+.login-mock-btn {
+  width: fit-content;
+  margin-top: 4px;
+  padding: 7px 20px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--lc-ink);
+  background: var(--lc-signal);
+}
+
+.login-foot {
+  position: absolute;
+  left: 60px;
+  bottom: 24px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--lc-text-faint);
+}
+
+.login-panel {
+  /* 登录页右栏固定浅色面板：局部覆盖 Element Plus 变量，深色主题下输入框仍保持浅色高对比 */
+  --el-text-color-primary: var(--lc-panel-ink);
+  --el-text-color-regular: var(--lc-panel-text);
+  --el-text-color-secondary: var(--lc-panel-label);
+  --el-text-color-placeholder: var(--lc-panel-border-hover);
+  --el-text-color-disabled: var(--lc-panel-border);
+  --el-fill-color-blank: var(--lc-panel-surface);
+  --el-bg-color: var(--lc-panel-surface);
+  --el-bg-color-overlay: var(--lc-panel-surface);
+  --el-border-color: var(--lc-panel-border);
+  --el-border-color-light: var(--lc-panel-border);
+  /* 登录页输入框始终为浅色面板：自动填充覆盖令牌同步使用面板色（深色主题下也不变暗） */
+  --lc-autofill-bg: var(--lc-panel-surface);
+  --lc-autofill-text: var(--lc-panel-ink);
+  --lc-autofill-caret: var(--lc-panel-ink);
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 40px;
+  background: var(--lc-panel-bg);
+}
+
+.login-form-box {
+  width: 100%;
+  max-width: 380px;
+}
+
+.login-title {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 800;
+  color: var(--lc-panel-ink);
+}
+
+.login-sub {
+  margin: 8px 0 30px;
+  font-size: 14px;
+  color: var(--lc-text-faint);
+}
+
+.login-error {
+  margin-bottom: 16px;
+}
+
+.login-page .login-panel .el-form-item__label {
+  font-weight: 700;
+  color: var(--lc-panel-label);
+}
+
+.login-panel .el-input__wrapper {
+  padding: 4px 14px;
+  border-radius: 10px;
+  background: var(--lc-panel-surface);
+  box-shadow: 0 0 0 1px var(--lc-panel-border) inset;
+  transition: box-shadow 0.14s ease;
+}
+
+.login-panel .el-input__wrapper:hover {
+  box-shadow: 0 0 0 1px var(--lc-panel-border-hover) inset;
+}
+
+.login-panel .el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 2px var(--lc-signal) inset;
+}
+
+/*
+ * 修复浏览器自动填充的黄色/蓝色底色（共享覆盖，替换原仅限 .login-panel 的写法）：
+ * 深浅主题跟随 --lc-autofill-bg / --lc-autofill-text / --lc-autofill-caret 令牌
+ * （:root 为登录页浅色面板默认，html.dark 为控制台深色主题）。
+ */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-text-fill-color: var(--lc-autofill-text);
+  -webkit-box-shadow: 0 0 0 1000px var(--lc-autofill-bg) inset;
+  caret-color: var(--lc-autofill-caret);
+  transition: background-color 99999s ease-out;
+}
+
+/* 修复浏览器自动填充背景（Firefox/标准 :autofill） */
+input:autofill,
+input:autofill:hover,
+input:autofill:focus {
+  -webkit-text-fill-color: var(--lc-autofill-text);
+  -webkit-box-shadow: 0 0 0 1000px var(--lc-autofill-bg) inset;
+  box-shadow: 0 0 0 1000px var(--lc-autofill-bg) inset;
+  caret-color: var(--lc-autofill-caret);
+  transition: background-color 99999s ease-out;
+}
+
+.login-submit.el-button {
+  width: 100%;
+  height: 46px;
+  margin-top: 6px;
+  border: none;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--lc-brand-ink);
+  background: var(--lc-brand);
+  transition:
+    filter 0.14s ease,
+    transform 0.14s ease;
+}
+
+.login-submit.el-button:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  color: var(--lc-brand-ink);
+}
+
+.login-hint {
+  margin: 20px 0 0;
+  font-size: 12px;
+  color: var(--lc-text-3);
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .login-brand {
+    display: none;
+  }
+}
+
+/* ---------- 登录页入场动效 ---------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .login-logo,
+  .login-wordmark,
+  .login-tagline,
+  .login-features,
+  .login-mock {
+    animation: login-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .login-logo {
+    animation-delay: 0.05s;
+  }
+  .login-wordmark {
+    animation-delay: 0.12s;
+  }
+  .login-tagline {
+    animation-delay: 0.2s;
+  }
+  .login-features {
+    animation-delay: 0.28s;
+  }
+  .login-mock {
+    animation-delay: 0.36s;
+  }
+
+  .login-form-box {
+    animation: login-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.15s backwards;
+  }
+}
+
+@keyframes login-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

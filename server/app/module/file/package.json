@@ -1,0 +1,7 @@
+{
+  "name": "file",
+  "type": "module",
+  "eggModule": {
+    "name": "file"
+  }
+}

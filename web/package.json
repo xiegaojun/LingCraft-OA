@@ -1,0 +1,48 @@
+{
+  "name": "@lingcraft/web",
+  "private": true,
+  "version": "0.1.0",
+  "description": "LingCraft-OA frontend (Vue 3 + TypeScript + Vite + Pinia + Vue Router + Element Plus)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "2.3.2",
+    "@form-create/designer": "3.6.0",
+    "@form-create/element-ui": "3.3.6",
+    "@logicflow/core": "2.0.14",
+    "@logicflow/extension": "2.0.14",
+    "axios": "^1.22.0",
+    "china-area-data": "^5.0.1",
+    "dompurify": "^3.5.1",
+    "echarts": "^6.1.0",
+    "element-plus": "^2.14.9",
+    "grid-layout-plus": "^1.1.1",
+    "jsbarcode": "^3.12.3",
+    "marked": "17.0.6",
+    "mermaid": "^13.0.0",
+    "pinia": "^4.1.0",
+    "pinyin-pro": "^3.29.5",
+    "qrcode": "^1.5.4",
+    "vue": "^3.5.47",
+    "vue-router": "^5.7.1",
+    "vxe-pc-ui": "^4.21.30",
+    "vxe-table": "^4.24.17"
+  },
+  "devDependencies": {
+    "@types/jsbarcode": "^3.12.3",
+    "@types/node": "^24.0.0",
+    "@types/qrcode": "^1.5.6",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.4",
+    "vue-tsc": "^3.4.2"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

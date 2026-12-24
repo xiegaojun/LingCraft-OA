@@ -1,0 +1,1765 @@
+/* ---------- 桌面壳（玄岩 · 哑光控制台，实体无玻璃） ---------- */
+
+:root {
+  --taskbar-height: 52px;
+  /* 常量令牌（深浅主题共用）：圆角与登录页右栏固定浅色面板 */
+  --lc-radius-sm: 6px;
+  --lc-radius: 8px;
+  --lc-radius-lg: 10px;
+  --lc-panel-bg: #f4f5f7;
+  --lc-panel-surface: #ffffff;
+  --lc-panel-ink: #10141b;
+  --lc-panel-text: #1f2937;
+  --lc-panel-label: #2c3542;
+  --lc-panel-border: #cdd6e2;
+  --lc-panel-border-hover: #9fb0c8;
+}
+
+/* ---------- 深色「玄岩」（默认主题）语义令牌 ---------- */
+html.dark {
+  color-scheme: dark;
+  /* 桌面壳 */
+  --desktop-bg: #10141b;
+  --desktop-surface: #1b212b;
+  --desktop-surface-raised: #232b37;
+  --desktop-border: #2c3542;
+  --desktop-border-strong: #3d4859;
+  --desktop-brand: #22d3ee;
+  --desktop-signal: #f5a524;
+  --desktop-text: #e6ebf2;
+  --desktop-muted: #8b97a8;
+
+  /* 控制台语义令牌（玄岩 · 哑光）：bg 窗口内容底，surface 卡片/输入/表格，raised 悬浮/表头/弹窗，sunken 凹槽/画布 */
+  --lc-bg: var(--desktop-bg);
+  --lc-surface: var(--desktop-surface);
+  --lc-surface-raised: var(--desktop-surface-raised);
+  --lc-surface-sunken: #0f131a;
+  --lc-surface-bar: #161b24;
+  --lc-border: var(--desktop-border);
+  --lc-border-strong: var(--desktop-border-strong);
+  --lc-text: var(--desktop-text);
+  --lc-text-2: #cdd6e2;
+  --lc-text-3: #9fb0c8;
+  --lc-text-muted: var(--desktop-muted);
+  --lc-text-faint: #6b7686;
+  --lc-text-strong: #ffffff;
+  --lc-ink: #0b0e14;
+  --lc-ink-muted: rgba(11, 14, 20, 0.55);
+  /* 条码/二维码扫码头：深色主题下仍保持深码浅底，保证扫码对比度 */
+  --lc-code-dark: #0b0e14;
+  --lc-code-light: #ffffff;
+  --lc-code-keyword: #7dd3fc;
+  --lc-code-string: #86efac;
+  --lc-code-comment: #9aa7b8;
+  --lc-code-number: #fdba74;
+  --lc-code-def: var(--lc-signal);
+  --lc-brand: var(--desktop-brand);
+  --lc-signal: var(--desktop-signal);
+  --lc-signal-rgb: 245, 165, 36;
+  --lc-signal-soft: rgba(245, 165, 36, 0.14);
+  --lc-signal-text: #f5a524;
+  --lc-signal-soft-solid: #3a332a;
+  --lc-signal-ring: rgba(245, 165, 36, 0.2);
+  --lc-success: #34d399;
+  --lc-warning: #f5a524;
+  --lc-danger: #f87171;
+  --lc-danger-strong: #7f1d1d;
+  --lc-danger-fill: #ef4444;
+  --lc-on-danger: #ffffff;
+  --lc-info: #8b97a8;
+  --lc-danger-bg: #2a1a1e;
+  --lc-danger-border: #7f1d1d;
+  --lc-danger-text: #fecaca;
+  --lc-success-soft: rgba(52, 211, 153, 0.12);
+  --lc-success-border: rgba(52, 211, 153, 0.4);
+  --lc-success-text: #6ee7b7;
+  /* 阴影 / 覆盖层 / 装饰 */
+  --lc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --lc-shadow-pop: 0 18px 44px rgba(0, 0, 0, 0.55);
+  --lc-shadow-window: 0 24px 60px rgba(0, 0, 0, 0.55);
+  --lc-shadow-sub: 0 14px 34px rgba(0, 0, 0, 0.5);
+  --lc-shadow-brand: 0 4px 12px rgba(34, 211, 238, 0.3);
+  --lc-shadow-avatar: inset 0 -2px 0 rgba(0, 0, 0, 0.25), 0 4px 10px rgba(0, 0, 0, 0.35);
+  --lc-hover-overlay: rgba(255, 255, 255, 0.1);
+  /* 待办浮窗表面：色值 alpha 半透明（无 backdrop-filter 模糊） */
+  --lc-widget-bg: rgba(23, 29, 39, 0.86);
+  --lc-contour: #2a3342;
+  --lc-loading-mask: rgba(16, 20, 27, 0.72);
+  --lc-table-fixed-left: inset 10px 0 10px -10px rgba(0, 0, 0, 0.5);
+  --lc-table-fixed-right: inset -10px 0 10px -10px rgba(0, 0, 0, 0.5);
+  /* 浏览器自动填充背景覆盖（控制台深色） */
+  --lc-autofill-bg: var(--lc-surface);
+  --lc-autofill-text: var(--lc-text);
+  --lc-autofill-caret: var(--lc-text);
+  /* 品牌侧反白文字（登录页品牌侧）/ 点缀色 / 头像 */
+  --lc-on-brand: #ffffff;
+  /* 品牌填充块上的前景色（logo/头像/登录按钮/任务栏品牌标） */
+  --lc-brand-ink: #0b0e14;
+  --lc-violet: #a78bfa;
+  --lc-orange: #fb923c;
+  --lc-indigo: #818cf8;
+  --lc-avatar-text: #ffffff;
+  --lc-avatar-1: #b45309;
+  --lc-avatar-2: #0f766e;
+  --lc-avatar-3: #1d4ed8;
+  --lc-avatar-4: #7c3aed;
+  --lc-avatar-5: #be123c;
+  --lc-avatar-6: #4d7c0f;
+  --lc-avatar-7: #0369a1;
+  --lc-avatar-8: #a21caf;
+  /* 图表 JS 调色板（ECharts 画布无法读 CSS 变量；DashboardChart 读取这些令牌并随主题重绘） */
+  --lc-chart-1: #f5a524;
+  --lc-chart-2: #34d399;
+  --lc-chart-3: #a78bfa;
+  --lc-chart-4: #f87171;
+  --lc-chart-5: #fb923c;
+  --lc-chart-6: #818cf8;
+  --lc-chart-7: #facc15;
+  --lc-chart-8: #e879f9;
+  --lc-chart-text: #9fb0c8;
+  --lc-chart-text-strong: #cdd6e2;
+  --lc-chart-grid: #232b37;
+  --lc-chart-axis: #2c3542;
+  --lc-chart-tooltip-bg: #232b37;
+  --lc-chart-tooltip-border: #3d4859;
+  --lc-chart-tooltip-text: #e6ebf2;
+  /* 流程画布 JS 调色板（LogicFlow 节点/连线读取这些令牌并随主题重绘） */
+  --lc-flow-start-fill: #12261f;
+  --lc-flow-start-stroke: #34d399;
+  --lc-flow-start-text: #6ee7b7;
+  --lc-flow-approval-fill: #2e2415;
+  --lc-flow-approval-stroke: #f5a524;
+  --lc-flow-approval-text: #fcd34d;
+  --lc-flow-cc-fill: #1f1b34;
+  --lc-flow-cc-stroke: #a78bfa;
+  --lc-flow-cc-text: #c4b5fd;
+  --lc-flow-condition-fill: #1a2436;
+  --lc-flow-condition-stroke: #818cf8;
+  --lc-flow-condition-text: #c7d2fe;
+  --lc-flow-end-fill: #2a1a1e;
+  --lc-flow-end-stroke: #f87171;
+  --lc-flow-return-stroke: #ff7b7b;
+  --lc-flow-end-text: #fecaca;
+  --lc-flow-grid: #2c3542;
+  --lc-flow-edge: #5b6b80;
+  --lc-flow-anchor-fill: #10141b;
+}
+
+/* ---------- 浅色主题语义令牌「暖石纸白 · 经典哑光」（与深色共用同一组 --lc-* 名称，实体哑光、crisp 1px 描边） ---------- */
+html:not(.dark) {
+  color-scheme: light;
+  --desktop-bg: #ece6d9;
+  --desktop-surface: #faf7f0;
+  --desktop-surface-raised: #f3eee2;
+  --desktop-border: #d3c9b6;
+  --desktop-border-strong: #a79b84;
+  --desktop-brand: #0e7490;
+  --desktop-signal: #f5a524;
+  --desktop-text: #2a251c;
+  --desktop-muted: #7d7462;
+
+  --lc-bg: var(--desktop-bg);
+  --lc-surface: var(--desktop-surface);
+  --lc-surface-raised: var(--desktop-surface-raised);
+  --lc-surface-sunken: #e4ddcd;
+  --lc-surface-bar: #f3eee2;
+  --lc-border: var(--desktop-border);
+  --lc-border-strong: var(--desktop-border-strong);
+  --lc-text: var(--desktop-text);
+  --lc-text-2: #4c4538;
+  --lc-text-3: #665d4d;
+  --lc-text-muted: var(--desktop-muted);
+  --lc-text-faint: #9d9380;
+  --lc-text-strong: #1f1a12;
+  --lc-ink: #1c1914;
+  --lc-ink-muted: rgba(28, 25, 20, 0.55);
+  /* 条码/二维码扫码头：浅色主题与深色主题共用深码浅底 */
+  --lc-code-dark: #0b0e14;
+  --lc-code-light: #ffffff;
+  --lc-code-keyword: #1d4ed8;
+  --lc-code-string: #166534;
+  --lc-code-comment: #5c5648;
+  --lc-code-number: #92400e;
+  --lc-code-def: var(--lc-signal-text);
+  --lc-brand: var(--desktop-brand);
+  --lc-signal: var(--desktop-signal);
+  --lc-signal-rgb: 245, 165, 36;
+  --lc-signal-soft: rgba(245, 165, 36, 0.18);
+  --lc-signal-text: #9c5800;
+  --lc-signal-soft-solid: #f9e8cb;
+  --lc-signal-ring: rgba(245, 165, 36, 0.28);
+  --lc-success: #1f7a4d;
+  --lc-warning: #f5a524;
+  --lc-danger: #b4382e;
+  --lc-danger-strong: #8f2a22;
+  --lc-danger-fill: #b4382e;
+  --lc-on-danger: #ffffff;
+  --lc-info: #7d7462;
+  --lc-danger-bg: #f5e1dd;
+  --lc-danger-border: #e0b8b1;
+  --lc-danger-text: #9a2f26;
+  --lc-success-soft: rgba(31, 122, 77, 0.12);
+  --lc-success-border: rgba(31, 122, 77, 0.35);
+  --lc-success-text: #1a6a42;
+  --lc-shadow-sm: 0 1px 2px rgba(42, 37, 28, 0.08);
+  --lc-shadow-pop: 0 18px 44px rgba(42, 37, 28, 0.18);
+  --lc-shadow-window: 0 24px 60px rgba(42, 37, 28, 0.22);
+  --lc-shadow-sub: 0 14px 34px rgba(42, 37, 28, 0.16);
+  --lc-shadow-brand: 0 4px 12px rgba(14, 116, 144, 0.25);
+  --lc-shadow-avatar: inset 0 -2px 0 rgba(42, 37, 28, 0.16), 0 4px 10px rgba(42, 37, 28, 0.2);
+  --lc-hover-overlay: rgba(42, 37, 28, 0.06);
+  /* 待办浮窗表面：色值 alpha 半透明（无 backdrop-filter 模糊） */
+  --lc-widget-bg: rgba(250, 247, 240, 0.88);
+  --lc-contour: #d8cebb;
+  --lc-loading-mask: rgba(236, 230, 217, 0.72);
+  --lc-table-fixed-left: inset 10px 0 10px -10px rgba(42, 37, 28, 0.12);
+  --lc-table-fixed-right: inset -10px 0 10px -10px rgba(42, 37, 28, 0.12);
+  --lc-autofill-bg: var(--lc-surface);
+  --lc-autofill-text: var(--lc-text);
+  --lc-autofill-caret: var(--lc-text);
+  --lc-on-brand: #1c1914;
+  --lc-brand-ink: #ffffff;
+  --lc-violet: #7c3aed;
+  --lc-orange: #b45309;
+  --lc-indigo: #4f46e5;
+  --lc-avatar-text: #ffffff;
+  --lc-avatar-1: #b45309;
+  --lc-avatar-2: #0f766e;
+  --lc-avatar-3: #1d4ed8;
+  --lc-avatar-4: #7c3aed;
+  --lc-avatar-5: #be123c;
+  --lc-avatar-6: #4d7c0f;
+  --lc-avatar-7: #0369a1;
+  --lc-avatar-8: #a21caf;
+  --lc-chart-1: #d97706;
+  --lc-chart-2: #3f7d5a;
+  --lc-chart-3: #7c3aed;
+  --lc-chart-4: #b4382e;
+  --lc-chart-5: #c2410c;
+  --lc-chart-6: #4f46e5;
+  --lc-chart-7: #ca8a04;
+  --lc-chart-8: #a21caf;
+  --lc-chart-text: #665d4d;
+  --lc-chart-text-strong: #3a342a;
+  --lc-chart-grid: #e7e0d0;
+  --lc-chart-axis: #d3c9b6;
+  --lc-chart-tooltip-bg: #faf7f0;
+  --lc-chart-tooltip-border: #d3c9b6;
+  --lc-chart-tooltip-text: #2a251c;
+  --lc-flow-start-fill: #e1eee4;
+  --lc-flow-start-stroke: #1f7a4d;
+  --lc-flow-start-text: #1a6a42;
+  --lc-flow-approval-fill: #f8ecd2;
+  --lc-flow-approval-stroke: #c9860f;
+  --lc-flow-approval-text: #8a5a06;
+  --lc-flow-cc-fill: #efe8fb;
+  --lc-flow-cc-stroke: #7c3aed;
+  --lc-flow-cc-text: #6d28d9;
+  --lc-flow-condition-fill: #e9ecfb;
+  --lc-flow-condition-stroke: #4f46e5;
+  --lc-flow-condition-text: #3730a3;
+  --lc-flow-end-fill: #f5e1dd;
+  --lc-flow-end-stroke: #b4382e;
+  --lc-flow-return-stroke: #8f2a22;
+  --lc-flow-end-text: #9a2f26;
+  --lc-flow-grid: #d3c9b6;
+  --lc-flow-edge: #7d7462;
+  --lc-flow-anchor-fill: #faf7f0;
+}
+
+.desktop-shell {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  min-width: 1280px;
+  /* clip 而非 hidden：避免 overflow:hidden 仍可作为滚动容器被聚焦/scrollIntoView 横向滚动导致最大化窗口左移 */
+  overflow: clip;
+  user-select: none;
+  background: var(--desktop-bg);
+}
+
+.desktop-wallpaper {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--desktop-bg);
+}
+
+.wallpaper-contour {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.6;
+}
+
+.wallpaper-contour g {
+  stroke: var(--lc-contour);
+}
+
+.wallpaper-hatch {
+  position: absolute;
+  right: -120px;
+  top: -120px;
+  width: 420px;
+  height: 420px;
+  background: repeating-linear-gradient(45deg, var(--desktop-surface) 0 2px, transparent 2px 12px);
+  border-radius: 50%;
+  opacity: 0.5;
+}
+
+/* ---------- 桌面图标区 ---------- */
+
+.desktop-surface {
+  position: absolute;
+  inset: 0 0 var(--taskbar-height) 0;
+  z-index: 1;
+  padding: 26px;
+  overflow: hidden;
+}
+
+/* 显示待办浮窗时为桌面右上角浮窗预留空间（浮窗宽 300 + 右边距 16 + 间距 16），图标不被浮窗遮挡 */
+.desktop-surface.has-todo-widget {
+  padding-right: 332px;
+}
+
+.desktop-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 96px);
+  gap: 12px 10px;
+  align-content: start;
+  justify-content: start;
+}
+
+.desktop-empty {
+  color: var(--desktop-muted);
+  font-size: 13px;
+}
+
+/* 桌面加载动效（登录进入桌面与右键刷新共用）：覆盖桌面图标区 */
+.desktop-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  background: var(--desktop-bg);
+}
+
+.desktop-loading-spinner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+}
+
+.desktop-loading-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--desktop-border-strong);
+  border-top-color: var(--desktop-signal);
+  border-right-color: var(--desktop-signal);
+}
+
+.desktop-loading-dot {
+  width: 5px;
+  height: 5px;
+  margin: 0 2px;
+  border-radius: 50%;
+  background: var(--desktop-signal);
+}
+
+.desktop-loading-text {
+  font-size: 13px;
+  letter-spacing: 0.5px;
+  color: var(--desktop-muted);
+}
+
+.desktop-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+  padding: 12px 16px;
+  border-radius: 10px;
+  color: var(--lc-danger-text);
+  font-size: 13px;
+  background: var(--lc-danger-bg);
+  border: 1px solid var(--lc-danger-border);
+}
+
+.desktop-error p {
+  margin: 0;
+}
+
+.desktop-icon {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 96px;
+  padding: 12px 4px 12px;
+  border: 1px solid var(--desktop-border);
+  border-radius: 12px;
+  background: var(--desktop-surface);
+  color: var(--desktop-text);
+  font: inherit;
+  cursor: default;
+  outline: none;
+  transition:
+    transform 0.14s ease,
+    background 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.desktop-icon:hover {
+  background: var(--desktop-surface-raised);
+  border-color: var(--desktop-border-strong);
+  transform: translateY(-3px);
+}
+
+/* 桌面手动排序插入位置指示线：2-3px 琥珀竖线，绝对定位于目标项左缘/右缘 */
+.desktop-icon.is-drop-before::after,
+.desktop-icon.is-drop-after::after {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 3px;
+  content: '';
+  background: var(--lc-signal);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.desktop-icon.is-drop-before::after {
+  left: -7px;
+}
+
+.desktop-icon.is-drop-after::after {
+  right: -7px;
+}
+
+.desktop-icon:focus-visible {
+  background: var(--desktop-surface-raised);
+  border-color: var(--desktop-border-strong);
+  outline: 2px solid var(--desktop-signal);
+  outline-offset: 2px;
+}
+
+.desktop-icon-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 11px;
+  font-size: 25px;
+  line-height: 1;
+  color: var(--lc-ink);
+}
+
+/* 图标磁贴配色（青/蓝系仅留给品牌填充） */
+.desktop-icon-glyph.tile-0 {
+  background: var(--lc-signal);
+}
+
+.desktop-icon-glyph.tile-1 {
+  background: var(--lc-success);
+}
+
+.desktop-icon-glyph.tile-2 {
+  background: var(--lc-danger);
+}
+
+.desktop-icon-glyph.tile-3 {
+  background: var(--lc-violet);
+}
+
+.desktop-icon-glyph.tile-4 {
+  background: var(--lc-orange);
+}
+
+.desktop-icon-glyph.tile-5 {
+  background: var(--lc-indigo);
+}
+
+/* 图片图标：桌面不叠加磁贴色块底色，图片铺满磁贴尺寸并沿用同一圆角（大 48px/r11、小 34px/r9） */
+.desktop-icon-glyph.is-image {
+  background: transparent;
+}
+
+.desktop-icon-glyph.is-image .lc-menu-icon-image {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+/* 浅色主题磁贴：暖纸风格深色磁贴 + 反白字（不引入青蓝系；保持 tile-0..5 的顺序语义） */
+html:not(.dark) .desktop-icon-glyph {
+  color: #fbf8ef;
+}
+
+html:not(.dark) .desktop-icon-glyph.tile-0 {
+  background: #b45309;
+}
+
+html:not(.dark) .desktop-icon-glyph.tile-1 {
+  background: #3f7d5a;
+}
+
+html:not(.dark) .desktop-icon-glyph.tile-2 {
+  background: #7c3aed;
+}
+
+html:not(.dark) .desktop-icon-glyph.tile-3 {
+  background: #9d4b3c;
+}
+
+html:not(.dark) .desktop-icon-glyph.tile-4 {
+  background: #4f5d75;
+}
+
+html:not(.dark) .desktop-icon-glyph.tile-5 {
+  background: #8a6d1f;
+}
+
+.desktop-icon-label {
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 1.25;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 已打开窗口的图标：底部琥珀色状态点（替代刺眼描边） */
+.desktop-icon-dot {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--desktop-signal);
+  transform: translateX(-50%) scale(0);
+  transition: transform 0.14s ease;
+}
+
+.desktop-icon.has-window .desktop-icon-dot {
+  transform: translateX(-50%) scale(1);
+}
+
+/* 桌面分组图标：容器类图标，右上角显示组内应用数量；拖拽应用悬停时高亮可放置 */
+.desktop-group-icon.is-drop-target {
+  border-color: var(--desktop-signal);
+  background: var(--lc-signal-soft);
+}
+
+.desktop-group-count {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--desktop-border-strong);
+  color: var(--desktop-text);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
+/* 小图标显示方式 */
+.desktop-icons.view-small {
+  grid-template-columns: repeat(auto-fill, 76px);
+  gap: 6px;
+}
+
+.view-small .desktop-icon {
+  width: 76px;
+  padding: 8px 2px 10px;
+  gap: 5px;
+}
+
+.view-small .desktop-icon-glyph {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  font-size: 18px;
+}
+
+.view-small .desktop-icon-label {
+  font-size: 11px;
+}
+
+/* ---------- 窗口层（实体不透明） ---------- */
+
+.desktop-windows {
+  position: absolute;
+  inset: 0 0 var(--taskbar-height) 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.app-window {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  pointer-events: auto;
+  border-radius: 12px;
+  color: var(--lc-text);
+  background: var(--lc-bg);
+  border: 1px solid var(--desktop-border);
+  box-shadow: var(--lc-shadow-window);
+}
+
+.app-window.is-maximized {
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.app-window-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 40px;
+  padding: 0 8px 0 12px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  background: var(--desktop-surface);
+  border-bottom: 1px solid var(--desktop-border);
+  color: var(--desktop-text);
+}
+
+.app-window-titlebar:active {
+  cursor: grabbing;
+}
+
+.app-window-titlebar.has-tabs {
+  gap: 6px;
+  padding: 0 8px;
+}
+
+.app-window.is-maximized .app-window-titlebar {
+  cursor: default;
+}
+
+.app-window-icon {
+  flex: none;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.app-window-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-window-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  cursor: default;
+}
+
+.app-window-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--lc-text-3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.app-window-action:hover {
+  background: var(--lc-hover-overlay);
+}
+
+.app-window-action-icon {
+  display: block;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.app-window-action.is-close:hover {
+  background: var(--lc-danger-fill);
+  color: var(--lc-on-danger);
+}
+
+/* 标签栏并入标题栏同一行（仅出现子标签时显示）：标签区可横向滚动，空余区域随标题栏拖拽窗口 */
+.app-window-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  padding: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: transparent;
+  scrollbar-width: none;
+}
+
+.app-window-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.app-window-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 200px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--lc-text-3);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.app-window-tab:hover {
+  background: var(--lc-hover-overlay);
+  color: var(--lc-text);
+}
+
+.app-window-tab.is-active {
+  color: var(--lc-text);
+  background: var(--lc-bg);
+  border-color: var(--desktop-border);
+  box-shadow: inset 0 2px 0 var(--lc-signal);
+}
+
+.app-window-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-window-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.app-window-tab-close:hover {
+  background: var(--lc-hover-overlay);
+  color: var(--lc-danger);
+}
+
+.app-window-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  color: var(--lc-text);
+  background: var(--lc-bg);
+  scrollbar-width: thin;
+  scrollbar-color: var(--desktop-border-strong) transparent;
+}
+
+.app-window-tab-panel {
+  height: 100%;
+  min-height: 0;
+}
+
+.app-window-body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.app-window-body::-webkit-scrollbar-thumb {
+  background: var(--desktop-border-strong);
+  border-radius: 4px;
+}
+
+.app-window-body::-webkit-scrollbar-thumb:hover {
+  background: var(--desktop-signal);
+}
+
+/* 8 向缩放手柄 */
+.resize-handle {
+  position: absolute;
+  z-index: 3;
+  touch-action: none;
+}
+
+.resize-n {
+  top: 0;
+  left: 10px;
+  right: 10px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.resize-s {
+  bottom: 0;
+  left: 10px;
+  right: 10px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.resize-e {
+  right: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.resize-w {
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.resize-ne {
+  top: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nesw-resize;
+}
+
+.resize-nw {
+  top: 0;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+
+.resize-se {
+  bottom: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+
+.resize-sw {
+  bottom: 0;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nesw-resize;
+}
+
+/* ---------- 占位页面 ---------- */
+
+.menu-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 28px 32px;
+  user-select: text;
+}
+
+.menu-placeholder-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--lc-text);
+}
+
+.menu-placeholder-desc,
+.menu-placeholder-meta {
+  margin: 0;
+  font-size: 13px;
+  color: var(--lc-text-muted);
+}
+
+.menu-placeholder-meta {
+  font-size: 12px;
+  color: var(--lc-text-faint);
+}
+
+.menu-placeholder-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--lc-text-2);
+}
+
+/* ---------- 底部任务栏（含应用搜索） ---------- */
+
+.desktop-taskbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--taskbar-height);
+  padding: 0 14px;
+  background: var(--lc-surface-bar);
+  border-top: 1px solid var(--desktop-border);
+}
+
+.taskbar-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--desktop-brand);
+  color: var(--lc-brand-ink);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  box-shadow: var(--lc-shadow-brand);
+}
+
+.taskbar-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  width: 250px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--lc-surface-sunken);
+  border: 1px solid var(--desktop-border);
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.taskbar-search:focus-within {
+  border-color: var(--desktop-border-strong);
+  box-shadow: inset 0 -2px 0 var(--desktop-signal);
+}
+
+.taskbar-search-icon {
+  font-size: 16px;
+  color: var(--desktop-muted);
+}
+
+.taskbar-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--desktop-text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.taskbar-search-input::placeholder {
+  color: var(--lc-text-faint);
+}
+
+.taskbar-search-kbd {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--desktop-border);
+  background: var(--desktop-surface);
+  color: var(--desktop-muted);
+  font-size: 11px;
+  font-family: inherit;
+}
+
+.taskbar-tasks {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--desktop-border) transparent;
+}
+
+.taskbar-tasks::-webkit-scrollbar {
+  height: 4px;
+}
+
+.taskbar-tasks::-webkit-scrollbar-thumb {
+  background: var(--desktop-border);
+  border-radius: 2px;
+}
+
+.taskbar-tasks::-webkit-scrollbar-thumb:hover {
+  background: var(--desktop-signal);
+}
+
+.task-item-wrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+
+.task-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  height: 36px;
+  padding: 0 26px 0 13px;
+  border: 1px solid var(--desktop-border);
+  border-radius: 9px;
+  background: var(--desktop-surface);
+  color: var(--lc-text-2);
+  font: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.task-item:hover {
+  background: var(--desktop-surface-raised);
+  border-color: var(--desktop-border-strong);
+  color: var(--lc-text-strong);
+}
+
+.task-item.is-active {
+  background: var(--desktop-surface-raised);
+  border-color: var(--desktop-border-strong);
+  color: var(--lc-text-strong);
+}
+
+/* 活动窗口：居中短琥珀指示条（替代整圈青色描边） */
+.task-item.is-active::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  width: 56%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--desktop-signal);
+  transform: translateX(-50%);
+}
+
+.task-item.is-minimized {
+  opacity: 0.55;
+}
+
+.task-item-icon {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.task-item-close {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--desktop-muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.12s ease,
+    background 0.12s ease,
+    color 0.12s ease;
+}
+
+.task-item-close svg {
+  display: block;
+  width: 10px;
+  height: 10px;
+}
+
+.task-item-wrap:hover .task-item-close,
+.task-item-wrap:focus-within .task-item-close,
+.task-item-close:focus-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.task-item-close:hover {
+  background: var(--lc-danger-strong);
+  color: var(--lc-on-danger);
+}
+
+.taskbar-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.taskbar-clock {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+  color: var(--desktop-text);
+  text-align: right;
+}
+
+.taskbar-clock strong {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.taskbar-clock span {
+  font-size: 10px;
+  color: var(--desktop-muted);
+}
+
+.taskbar-divider {
+  width: 1px;
+  height: 26px;
+  background: var(--desktop-border);
+}
+
+.taskbar-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--desktop-brand);
+  color: var(--lc-brand-ink);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.taskbar-avatar-image {
+  display: block;
+  object-fit: cover;
+  overflow: hidden;
+  background: var(--lc-surface-raised);
+}
+
+.taskbar-username {
+  font-size: 12px;
+  color: var(--lc-text-2);
+  white-space: nowrap;
+}
+
+.taskbar-logout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--desktop-border);
+  border-radius: 8px;
+  background: var(--desktop-surface);
+  color: var(--lc-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.taskbar-logout:hover {
+  background: var(--lc-danger-strong);
+  border-color: var(--lc-danger);
+  color: var(--lc-on-danger);
+}
+
+.taskbar-logout-icon {
+  display: block;
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+/* ---------- 应用搜索结果面板 ---------- */
+
+.desktop-search-panel {
+  position: absolute;
+  left: 14px;
+  bottom: calc(100% + 10px);
+  z-index: 40;
+  width: 340px;
+  max-height: 380px;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--desktop-surface);
+  border: 1px solid var(--desktop-border);
+  box-shadow: var(--lc-shadow-window);
+  overflow: hidden;
+}
+
+.search-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  color: var(--desktop-muted);
+  border-bottom: 1px solid var(--desktop-border);
+}
+
+.search-count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--lc-surface-sunken);
+  color: var(--desktop-signal);
+  font-weight: 700;
+}
+
+.search-list {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--desktop-border-strong) transparent;
+}
+
+.search-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.search-list::-webkit-scrollbar-thumb {
+  background: var(--desktop-border-strong);
+  border-radius: 3px;
+}
+
+.search-list::-webkit-scrollbar-thumb:hover {
+  background: var(--desktop-signal);
+}
+
+.search-none {
+  padding: 22px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--desktop-muted);
+}
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-left: 3px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--desktop-text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.search-row.is-active {
+  background: var(--desktop-surface-raised);
+  border-left-color: var(--desktop-signal);
+}
+
+.search-ico {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--lc-surface-sunken);
+  font-size: 16px;
+}
+
+.search-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.search-type {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: var(--lc-ink);
+  background: var(--desktop-signal);
+  font-weight: 700;
+}
+
+.search-foot {
+  padding: 8px 10px 4px;
+  font-size: 10.5px;
+  color: var(--lc-text-faint);
+  border-top: 1px solid var(--desktop-border);
+}
+
+/* ---------- 桌面右键菜单（实体不透明） ---------- */
+
+.desktop-context-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 200px;
+  padding: 6px;
+  border-radius: 12px;
+  color: var(--desktop-text);
+  font-size: 13px;
+  background: var(--desktop-surface);
+  border: 1px solid var(--desktop-border);
+  box-shadow: var(--lc-shadow-pop);
+  user-select: none;
+}
+
+.ctx-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ctx-item:hover,
+.ctx-item.is-open {
+  background: var(--lc-signal-soft);
+}
+
+.ctx-item.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ctx-item.is-checked {
+  color: var(--desktop-signal);
+  font-weight: 600;
+}
+
+.ctx-arrow {
+  font-size: 11px;
+  color: var(--desktop-muted);
+}
+
+.ctx-option {
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.ctx-check {
+  display: inline-block;
+  width: 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--desktop-signal);
+}
+
+.ctx-divider {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--desktop-border);
+}
+
+.ctx-submenu {
+  position: absolute;
+  top: -6px;
+  left: calc(100% + 4px);
+  min-width: 132px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--desktop-surface);
+  border: 1px solid var(--desktop-border);
+  box-shadow: var(--lc-shadow-sub);
+  z-index: 1;
+}
+
+/* ---------- 动效（入场 / 反馈 / 环境呼吸） ---------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .wallpaper-hatch {
+    animation: hatch-drift 26s ease-in-out infinite alternate;
+  }
+
+  .desktop-icon {
+    animation: icon-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+    animation-delay: calc(var(--i, 0) * 0.03s);
+  }
+
+  .desktop-taskbar {
+    animation: bar-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .app-window {
+    animation: window-in 0.18s ease-out;
+  }
+
+  .desktop-search-panel {
+    animation: panel-in 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .desktop-context-menu {
+    animation: panel-in 0.12s ease-out;
+  }
+
+  .desktop-loading-ring {
+    animation: desktop-loading-spin 0.9s linear infinite;
+  }
+
+  .desktop-loading-dot {
+    animation: desktop-loading-pulse 1.1s ease-in-out infinite;
+  }
+
+  .desktop-loading-dot:nth-child(3) {
+    animation-delay: 0.16s;
+  }
+
+  .desktop-loading-dot:nth-child(4) {
+    animation-delay: 0.32s;
+  }
+}
+
+@keyframes hatch-drift {
+  from {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  to {
+    transform: translate3d(-40px, 30px, 0) rotate(8deg);
+  }
+}
+
+@keyframes icon-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ---------- 待办浮窗（桌面右上角常驻；半透明实体表面，无 backdrop-filter） ---------- */
+
+.todo-widget {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  /* 桌面层：位于图标/加载遮罩（1/2）之上、窗口层（.desktop-windows z-index:10）之下，
+     窗口最大化或移到右上角时由窗口覆盖，不遮挡也不拦截标题栏按钮点击 */
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  width: 300px;
+  max-height: calc(100vh - var(--taskbar-height) - 32px);
+  overflow: hidden;
+  color: var(--lc-text);
+  font-size: 13px;
+  background: var(--lc-widget-bg);
+  border: 1px solid var(--lc-border-strong);
+  border-radius: var(--lc-radius-lg);
+  box-shadow: var(--lc-shadow-sub);
+  user-select: none;
+  animation: panel-in 0.16s ease-out;
+}
+
+.todo-widget-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 9px 10px 9px 12px;
+  border-bottom: 1px solid var(--lc-border);
+}
+
+.todo-widget-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lc-text);
+}
+
+.todo-widget-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--lc-ink);
+  background: var(--lc-signal);
+}
+
+.todo-widget-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  border-radius: var(--lc-radius-sm);
+  color: var(--lc-text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.todo-widget-refresh:hover:not(:disabled) {
+  color: var(--lc-text);
+  background: var(--lc-hover-overlay);
+}
+
+.todo-widget-refresh:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.todo-widget-refresh svg {
+  width: 14px;
+  height: 14px;
+}
+
+.todo-widget-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 7px 12px;
+  font-size: 12px;
+  color: var(--lc-danger-text);
+  background: var(--lc-danger-bg);
+  border-bottom: 1px solid var(--lc-danger-border);
+}
+
+.todo-widget-error-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.todo-widget-retry {
+  flex: none;
+  padding: 0;
+  border: none;
+  color: var(--lc-danger-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  background: transparent;
+  cursor: pointer;
+}
+
+.todo-widget-loading,
+.todo-widget-empty {
+  padding: 14px 12px;
+  color: var(--lc-text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.todo-widget-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.todo-widget-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--lc-radius);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+}
+
+.todo-widget-item:hover {
+  background: var(--lc-hover-overlay);
+  border-color: var(--lc-border);
+}
+
+.todo-widget-item:focus-visible {
+  outline: none;
+  border-color: var(--lc-signal);
+  box-shadow: 0 0 0 2px var(--lc-signal-ring);
+}
+
+.todo-widget-item-title {
+  overflow: hidden;
+  color: var(--lc-text);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-widget-item-meta {
+  overflow: hidden;
+  color: var(--lc-text-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-widget-item-sub {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  color: var(--lc-text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.todo-widget-toggle {
+  flex: none;
+  padding: 7px 12px;
+  border: none;
+  border-top: 1px solid var(--lc-border);
+  color: var(--lc-text-3);
+  font-size: 12px;
+  text-align: center;
+  background: transparent;
+  cursor: pointer;
+}
+
+.todo-widget-toggle:hover {
+  color: var(--lc-text);
+  background: var(--lc-hover-overlay);
+}
+
+/* 仅透明度变化，避免影响窗口几何测量 */
+@keyframes window-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes desktop-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes desktop-loading-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}

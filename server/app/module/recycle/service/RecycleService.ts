@@ -1,0 +1,404 @@
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { AccessLevel, SingletonProto } from 'egg';
+import { ApiError } from '../../../lib/api_response.ts';
+import { paginate, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
+import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
+import { buildFolderPath } from '../../file/lib/folder-path.ts';
+import { SysFile } from '../../file/model/SysFile.ts';
+import { SysFileFolder } from '../../file/model/SysFileFolder.ts';
+import { deriveRecordTitle } from '../../form/lib/record-title.ts';
+import { IDENTIFIER_PATTERN, quoteIdentifier } from '../../form/lib/schema.ts';
+import { formatDateTime } from '../../form/lib/time.ts';
+import { FormDef } from '../../form/model/FormDef.ts';
+
+/** 回收站数据页签条目：当前账号删除的一条表单业务记录（含草稿记录） */
+export interface RecycleRecordItem {
+  formId: number;
+  formName: string;
+  recordId: number;
+  /** 记录标识：按关联表单标题推导规则（首字段文本/选项/数字日期/流水号，缺省「记录 #<id>」） */
+  recordTitle: string;
+  deletedAt: string | null;
+}
+
+/** 回收站文件页签条目：当前账号删除的一个文件 */
+export interface RecycleFileItem {
+  id: number;
+  name: string;
+  size: number;
+  mime: string;
+  /** 原文件夹仍存在时为原文件夹 id；原文件夹已删除（恢复时回到根目录）时为 null */
+  folderId: number | null;
+  folderName: string;
+  /** 原文件夹路径（从根到所在文件夹）；原文件夹已删除时为空数组 */
+  folderPath: string[];
+  deletedAt: string | null;
+}
+
+export interface RecycleRestoreResult {
+  restored: number;
+}
+
+export interface RecyclePurgeResult {
+  purged: number;
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parsePositiveId(raw: unknown): number | null {
+  const text = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.trim() : '';
+  if (!/^\d+$/.test(text)) {
+    return null;
+  }
+  const value = Number(text);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+/** 业务表不存在（旧库残留 form_def 元数据等）：调用方按空结果/不存在处理 */
+function isMissingTableError(error: unknown): boolean {
+  const errno = (error as { errno?: unknown }).errno;
+  const code = (error as { code?: unknown }).code;
+  return errno === 1146 || code === 'ER_NO_SUCH_TABLE';
+}
+
+/**
+ * 解析物理文件绝对路径（彻底删除文件时清理磁盘文件）：
+ * storageKey 必须为文件域随机 UUID 且解析结果必须直接位于文件存储目录内（防目录穿越）；不满足返回 null。
+ */
+export function resolveStoragePath(storageDir: string, storageKey: string): string | null {
+  if (!UUID_PATTERN.test(storageKey)) {
+    return null;
+  }
+  const rootDir = path.resolve(storageDir);
+  const absPath = path.resolve(rootDir, storageKey);
+  if (path.dirname(absPath) !== rootDir) {
+    return null;
+  }
+  return absPath;
+}
+
+/**
+ * 回收站服务（GLOSSARY: 回收站是内置应用，展示并管理当前用户本人删除的表单业务记录与文件）：
+ * - 按删除人隔离：仅列出/操作 deleted_by 为当前账号的软删记录与文件（admin 同样只看自己删除的）；
+ * - 恢复：业务记录置 is_deleted = 0 并清空 deleted_by/deleted_at；文件同上，原文件夹已删除则回到根目录（folder_id 置空）；
+ * - 彻底删除：业务记录物理 DELETE 业务表行；文件删除 sys_file 行并删除磁盘物理文件（仅限文件存储目录内的 UUID 文件）；
+ * - 系统配置实体（用户/角色/部门/菜单/表单/视图/流程/看板/文件夹本身）不进入回收站。
+ */
+@SingletonProto({ accessLevel: AccessLevel.PUBLIC })
+export class RecycleService {
+  /** 数据页签分页列表：当前账号删除的全部表单业务记录（跨表单、含草稿），按删除时间倒序 */
+  async listRecords(userId: number, query: ListQuery): Promise<ListPage<RecycleRecordItem>> {
+    const forms = await FormDef.find();
+    const entries: Array<{ item: RecycleRecordItem; time: number }> = [];
+    for (const form of forms) {
+      const tableName = String(form.tableName ?? '');
+      if (!IDENTIFIER_PATTERN.test(tableName)) {
+        continue;
+      }
+      let rows: Record<string, unknown>[];
+      try {
+        const result = await rawQuery(
+          FormDef,
+          `SELECT * FROM ${quoteIdentifier(tableName)} WHERE is_deleted = 1 AND deleted_by = ?`,
+          [userId],
+        );
+        rows = rawQueryRows(result);
+      } catch (error) {
+        if (isMissingTableError(error)) {
+          continue;
+        }
+        throw error;
+      }
+      if (rows.length === 0) {
+        continue;
+      }
+      const fields = Array.isArray(form.fields) ? form.fields : [];
+      const formId = Number(form.id);
+      const formName = String(form.name ?? '');
+      for (const row of rows) {
+        const recordId = Number(row.id);
+        const rawDeletedAt = row.deleted_at;
+        const time =
+          rawDeletedAt instanceof Date ? rawDeletedAt.getTime() : Date.parse(String(rawDeletedAt ?? '')) || 0;
+        entries.push({
+          item: {
+            formId,
+            formName,
+            recordId,
+            recordTitle: deriveRecordTitle(fields, row, recordId),
+            deletedAt: formatDateTime(rawDeletedAt),
+          },
+          time,
+        });
+      }
+    }
+    entries.sort((a, b) => b.time - a.time || b.item.recordId - a.item.recordId);
+    return paginate(
+      entries.map((entry) => entry.item),
+      query,
+    );
+  }
+
+  /** 恢复当前账号删除的单条业务记录（取消软删并清空删除标记）；非本人删除或不存在返回 404 */
+  async restoreRecord(rawFormId: unknown, rawRecordId: unknown, userId: number): Promise<void> {
+    const form = await this.requireRecordForm(rawFormId);
+    const recordId = parsePositiveId(rawRecordId);
+    if (recordId === null) {
+      throw new ApiError(404, '记录不存在');
+    }
+    const affected = await this.runRecordWrite(
+      `UPDATE ${quoteIdentifier(form.tableName)} SET is_deleted = 0, deleted_by = NULL, deleted_at = NULL, updated_by = ?, updated_at = NOW() WHERE id = ? AND is_deleted = 1 AND deleted_by = ?`,
+      [userId, recordId, userId],
+    );
+    if (affected === 0) {
+      throw new ApiError(404, '记录不存在');
+    }
+  }
+
+  /** 彻底删除当前账号删除的单条业务记录（物理 DELETE 业务表行）；非本人删除或不存在返回 404 */
+  async purgeRecord(rawFormId: unknown, rawRecordId: unknown, userId: number): Promise<void> {
+    const form = await this.requireRecordForm(rawFormId);
+    const recordId = parsePositiveId(rawRecordId);
+    if (recordId === null) {
+      throw new ApiError(404, '记录不存在');
+    }
+    const affected = await this.runRecordWrite(
+      `DELETE FROM ${quoteIdentifier(form.tableName)} WHERE id = ? AND is_deleted = 1 AND deleted_by = ?`,
+      [recordId, userId],
+    );
+    if (affected === 0) {
+      throw new ApiError(404, '记录不存在');
+    }
+  }
+
+  /** 全部恢复：当前账号删除的全部表单业务记录（跨表单）取消软删并清空删除标记 */
+  async restoreAllRecords(userId: number): Promise<RecycleRestoreResult> {
+    const forms = await FormDef.find();
+    let restored = 0;
+    for (const form of forms) {
+      const tableName = String(form.tableName ?? '');
+      if (!IDENTIFIER_PATTERN.test(tableName)) {
+        continue;
+      }
+      try {
+        const result = await rawQuery(
+          FormDef,
+          `UPDATE ${quoteIdentifier(tableName)} SET is_deleted = 0, deleted_by = NULL, deleted_at = NULL, updated_by = ?, updated_at = NOW() WHERE is_deleted = 1 AND deleted_by = ?`,
+          [userId, userId],
+        );
+        restored += Number(result.affectedRows ?? 0);
+      } catch (error) {
+        if (isMissingTableError(error)) {
+          continue;
+        }
+        throw error;
+      }
+    }
+    return { restored };
+  }
+
+  /** 全部彻底删除：物理 DELETE 当前账号删除的全部表单业务记录（跨表单） */
+  async purgeAllRecords(userId: number): Promise<RecyclePurgeResult> {
+    const forms = await FormDef.find();
+    let purged = 0;
+    for (const form of forms) {
+      const tableName = String(form.tableName ?? '');
+      if (!IDENTIFIER_PATTERN.test(tableName)) {
+        continue;
+      }
+      try {
+        const result = await rawQuery(
+          FormDef,
+          `DELETE FROM ${quoteIdentifier(tableName)} WHERE is_deleted = 1 AND deleted_by = ?`,
+          [userId],
+        );
+        purged += Number(result.affectedRows ?? 0);
+      } catch (error) {
+        if (isMissingTableError(error)) {
+          continue;
+        }
+        throw error;
+      }
+    }
+    return { purged };
+  }
+
+  /** 文件页签分页列表：当前账号删除的全部文件，按删除时间倒序；含原文件夹路径（原文件夹已删除时为空） */
+  async listFiles(userId: number, query: ListQuery): Promise<ListPage<RecycleFileItem>> {
+    const countResult = await rawQuery(
+      SysFile,
+      'SELECT COUNT(*) AS total FROM `sys_file` WHERE `is_deleted` = 1 AND `deleted_by` = ?',
+      [userId],
+    );
+    const total = Number(rawQueryRows(countResult)[0]?.total ?? 0);
+    const offset = (query.page - 1) * query.pageSize;
+    const result = await rawQuery(
+      SysFile,
+      `SELECT id, name, size, mime, folder_id, deleted_at FROM \`sys_file\`
+       WHERE is_deleted = 1 AND deleted_by = ?
+       ORDER BY deleted_at DESC, id DESC
+       LIMIT ? OFFSET ?`,
+      [userId, query.pageSize, offset],
+    );
+    const folders = await SysFileFolder.find();
+    const foldersById = new Map(folders.map((folder) => [Number(folder.id), folder]));
+    const list = rawQueryRows(result).map((row) => this.rowToRecycleFile(row, foldersById));
+    return { list, total, page: query.page, pageSize: query.pageSize };
+  }
+
+  /** 恢复当前账号删除的单个文件：取消软删并清空删除标记；原文件夹已删除（或不存在）则回到根目录（folder_id 置空） */
+  async restoreFile(rawId: unknown, userId: number): Promise<void> {
+    const row = await this.requireDeletedFile(rawId, userId);
+    const nextFolderId = await this.existingFolderId(row.folder_id);
+    await rawQuery(
+      SysFile,
+      'UPDATE `sys_file` SET `is_deleted` = 0, `deleted_by` = NULL, `deleted_at` = NULL, `folder_id` = ?, `updated_at` = NOW() WHERE `id` = ? AND `is_deleted` = 1 AND `deleted_by` = ?',
+      [nextFolderId, Number(row.id), userId],
+    );
+  }
+
+  /** 全部恢复：当前账号删除的全部文件取消软删并清空删除标记；原文件夹不存在者回到根目录 */
+  async restoreAllFiles(userId: number): Promise<RecycleRestoreResult> {
+    const rows = rawQueryRows(
+      await rawQuery(SysFile, 'SELECT `id`, `folder_id` FROM `sys_file` WHERE `is_deleted` = 1 AND `deleted_by` = ?', [
+        userId,
+      ]),
+    );
+    const folders = await SysFileFolder.find();
+    const folderIds = new Set(folders.map((folder) => Number(folder.id)));
+    let restored = 0;
+    for (const row of rows) {
+      const rawFolderId = row.folder_id === null || row.folder_id === undefined ? null : Number(row.folder_id);
+      const nextFolderId = rawFolderId !== null && folderIds.has(rawFolderId) ? rawFolderId : null;
+      const result = await rawQuery(
+        SysFile,
+        'UPDATE `sys_file` SET `is_deleted` = 0, `deleted_by` = NULL, `deleted_at` = NULL, `folder_id` = ?, `updated_at` = NOW() WHERE `id` = ? AND `is_deleted` = 1 AND `deleted_by` = ?',
+        [nextFolderId, Number(row.id), userId],
+      );
+      restored += Number(result.affectedRows ?? 0);
+    }
+    return { restored };
+  }
+
+  /** 彻底删除当前账号删除的单个文件：删除 sys_file 行并删除磁盘物理文件（仅文件存储目录内的 UUID 文件） */
+  async purgeFile(rawId: unknown, userId: number, storageDir: string): Promise<void> {
+    const row = await this.requireDeletedFile(rawId, userId);
+    const absPath = resolveStoragePath(storageDir, String(row.storage_key ?? ''));
+    if (absPath !== null) {
+      try {
+        await fsp.rm(absPath, { force: true });
+      } catch {
+        throw new ApiError(500, '删除文件失败，请稍后重试');
+      }
+    }
+    await rawQuery(SysFile, 'DELETE FROM `sys_file` WHERE `id` = ? AND `is_deleted` = 1 AND `deleted_by` = ?', [
+      Number(row.id),
+      userId,
+    ]);
+  }
+
+  /** 全部彻底删除：逐个删除当前账号删除的文件的 sys_file 行与磁盘物理文件（物理文件删除失败者保留元数据行以便重试） */
+  async purgeAllFiles(userId: number, storageDir: string): Promise<RecyclePurgeResult> {
+    const rows = rawQueryRows(
+      await rawQuery(
+        SysFile,
+        'SELECT `id`, `storage_key` FROM `sys_file` WHERE `is_deleted` = 1 AND `deleted_by` = ?',
+        [userId],
+      ),
+    );
+    let purged = 0;
+    for (const row of rows) {
+      const absPath = resolveStoragePath(storageDir, String(row.storage_key ?? ''));
+      if (absPath !== null) {
+        try {
+          await fsp.rm(absPath, { force: true });
+        } catch {
+          continue;
+        }
+      }
+      const result = await rawQuery(
+        SysFile,
+        'DELETE FROM `sys_file` WHERE `id` = ? AND `is_deleted` = 1 AND `deleted_by` = ?',
+        [Number(row.id), userId],
+      );
+      purged += Number(result.affectedRows ?? 0);
+    }
+    return { purged };
+  }
+
+  /** 按 id 查找当前账号删除的文件（删除人为他人或不存在/未删除一律 404） */
+  private async requireDeletedFile(rawId: unknown, userId: number): Promise<Record<string, unknown>> {
+    const fileId = parsePositiveId(rawId);
+    if (fileId === null) {
+      throw new ApiError(404, '文件不存在');
+    }
+    const rows = rawQueryRows(
+      await rawQuery(
+        SysFile,
+        'SELECT `id`, `folder_id`, `storage_key` FROM `sys_file` WHERE `id` = ? AND `is_deleted` = 1 AND `deleted_by` = ? LIMIT 1',
+        [fileId, userId],
+      ),
+    );
+    if (rows.length === 0) {
+      throw new ApiError(404, '文件不存在');
+    }
+    return rows[0];
+  }
+
+  /** 原文件夹存在则返回其 id，否则返回 null（恢复时回到根目录） */
+  private async existingFolderId(raw: unknown): Promise<number | null> {
+    if (raw === null || raw === undefined) {
+      return null;
+    }
+    const folderId = Number(raw);
+    if (!Number.isSafeInteger(folderId) || folderId <= 0) {
+      return null;
+    }
+    const folder = await SysFileFolder.findOne({ id: folderId });
+    return folder ? folderId : null;
+  }
+
+  private rowToRecycleFile(row: Record<string, unknown>, foldersById: Map<number, SysFileFolder>): RecycleFileItem {
+    const rawFolderId = row.folder_id === null || row.folder_id === undefined ? null : Number(row.folder_id);
+    const folder = rawFolderId === null ? undefined : foldersById.get(rawFolderId);
+    const folderId = folder ? rawFolderId : null;
+    return {
+      id: Number(row.id),
+      name: String(row.name),
+      size: Number(row.size),
+      mime: String(row.mime),
+      folderId,
+      folderName: folder?.name ?? '',
+      folderPath: buildFolderPath(folderId, foldersById),
+      deletedAt: formatDateTime(row.deleted_at),
+    };
+  }
+
+  /** 单条记录写操作（恢复/彻底删除）的所属表单解析：表单不存在或表名非法一律 404 */
+  private async requireRecordForm(rawFormId: unknown): Promise<{ id: number; tableName: string }> {
+    const formId = parsePositiveId(rawFormId);
+    if (formId === null) {
+      throw new ApiError(404, '记录不存在');
+    }
+    const form = await FormDef.findOne({ id: formId });
+    const tableName = form ? String(form.tableName ?? '') : '';
+    if (!form || !IDENTIFIER_PATTERN.test(tableName)) {
+      throw new ApiError(404, '记录不存在');
+    }
+    return { id: formId, tableName };
+  }
+
+  /** 执行单条记录写操作并返回受影响行数（业务表缺失按 404 处理） */
+  private async runRecordWrite(sql: string, params: unknown[]): Promise<number> {
+    try {
+      const result = await rawQuery(FormDef, sql, params);
+      return Number(result.affectedRows ?? 0);
+    } catch (error) {
+      if (isMissingTableError(error)) {
+        throw new ApiError(404, '记录不存在');
+      }
+      throw error;
+    }
+  }
+}

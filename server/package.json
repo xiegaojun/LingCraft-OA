@@ -1,0 +1,47 @@
+{
+  "name": "@lingcraft/server",
+  "private": true,
+  "version": "0.1.0",
+  "description": "LingCraft-OA backend (Egg 4 + tegg + TypeScript)",
+  "type": "module",
+  "scripts": {
+    "predev": "tsc -b --clean",
+    "dev": "egg-bin dev",
+    "start": "node scripts/start-prod.mjs",
+    "release:build": "node ../scripts/release/build-release.mjs",
+    "pretest": "tsc -b --clean && node scripts/clean-egg-cache.mjs",
+    "test": "cross-env NODE_OPTIONS=\"--import @oxc-node/core/register\" vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "clean": "tsc -b --clean && node scripts/clean-build.mjs",
+    "db:reset:test": "node scripts/reset-test-db.mjs",
+    "db:harden": "node scripts/harden-schema.mjs",
+    "perf:bench": "node scripts/perf-bench.mjs"
+  },
+  "dependencies": {
+    "@eggjs/cors": "4.1.0",
+    "@eggjs/orm-decorator": "4.1.0",
+    "@eggjs/orm-plugin": "4.1.0",
+    "@eggjs/tracer": "4.1.0",
+    "bcryptjs": "^3.0.3",
+    "egg": "4.2.0",
+    "exceljs": "^4.4.0",
+    "jsonwebtoken": "^9.0.3",
+    "leoric": "^2.16.0",
+    "mysql2": "^3.27.0"
+  },
+  "devDependencies": {
+    "@eggjs/bin": "8.1.0",
+    "@eggjs/mock": "7.1.0",
+    "@eggjs/tsconfig": "3.2.0",
+    "@oxc-node/core": "^1.0.4",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^24.0.0",
+    "cross-env": "^10.1.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

@@ -1,0 +1,12 @@
+# LingCraft-OA 发布管理零通配符精确 sudoers（安装到 /etc/sudoers.d/lingcraft-release，权限 0440）
+# 只允许固定 wrapper 绝对路径 + 固定 --env test / --env prod 字面量；所有业务参数走 stdin JSON。
+# wrapper 内部自己以 root 调 systemd-run / systemctl，两个账号均不需要任何 systemctl / systemd-run 直接 sudo 权限。
+
+Cmnd_Alias LC_OPS_LOCAL_SWITCH = /opt/lingcraft/ops/local-switch.sh --env test, /opt/lingcraft/ops/local-switch.sh --env prod
+Cmnd_Alias LC_OPS_VERSION_DELETE = /opt/lingcraft/ops/version-delete.sh --env test, /opt/lingcraft/ops/version-delete.sh --env prod
+Cmnd_Alias LC_OPS_SSL_RUN = /opt/lingcraft/ops/ssl-run.sh --env test, /opt/lingcraft/ops/ssl-run.sh --env prod
+Cmnd_Alias LC_OPS_DB_RESTORE_RUN = /opt/lingcraft/ops/db-restore-run.sh --env test, /opt/lingcraft/ops/db-restore-run.sh --env prod
+Cmnd_Alias LC_OPS_PROMOTE_INSTALL = /opt/lingcraft/ops/promote-install.sh --env prod
+
+lingcraft-app ALL=(root) NOPASSWD: LC_OPS_LOCAL_SWITCH, LC_OPS_VERSION_DELETE, LC_OPS_SSL_RUN, LC_OPS_DB_RESTORE_RUN, LC_OPS_PROMOTE_INSTALL
+lingcraft-deploy ALL=(root) NOPASSWD: LC_OPS_LOCAL_SWITCH, LC_OPS_VERSION_DELETE, LC_OPS_SSL_RUN, LC_OPS_DB_RESTORE_RUN
