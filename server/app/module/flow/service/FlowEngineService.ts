@@ -2093,9 +2093,7 @@ export class FlowEngineService {
   }
 
   /** 用户关联行（用户-角色 / 用户-部门）→ 对应启用用户 id 列表（按关联行顺序去重） */
-  private async enabledUsersOfLinks(
-    links: Array<{ userId: bigint | number | null }>,
-  ): Promise<number[]> {
+  private async enabledUsersOfLinks(links: Array<{ userId: bigint | number | null }>): Promise<number[]> {
     const users = await SysUser.find();
     const byId = new Map(users.map((item) => [Number(item.id), item]));
     const result: number[] = [];

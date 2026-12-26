@@ -203,7 +203,11 @@ describe('审批/抄送「指定组织」（Seam A）', () => {
     expect((await fx.updateUser(disabledUser.id, { status: 'disabled' })).status).toBe(200);
 
     const applicant = await setupApplicant(form.id);
-    const record = await fx.createRecord(form.id, { reason: '事假', days: 1 }, { token: applicant.token, menuId: applicant.menuId });
+    const record = await fx.createRecord(
+      form.id,
+      { reason: '事假', days: 1 },
+      { token: applicant.token, menuId: applicant.menuId },
+    );
 
     for (const dept of [emptyDept, parent, disabledOnly]) {
       const flow = await fx.createFlow({
@@ -407,16 +411,21 @@ describe('审批/抄送「指定组织」（Seam A）', () => {
 
     await fx.createFlow({ name: '组织抄送空成员', formId: form.id, definition: definition([dept.id]) });
     const applicant = await setupApplicant(form.id);
-    const record = await fx.createRecord(form.id, { reason: '合同用印', days: 1 }, { token: applicant.token, menuId: applicant.menuId });
+    const record = await fx.createRecord(
+      form.id,
+      { reason: '合同用印', days: 1 },
+      { token: applicant.token, menuId: applicant.menuId },
+    );
     const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: applicant.menuId });
     expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
     const instance = submitted.body.data.instance as FlowInstanceBody;
     const approverToken = await fx.login('approver1');
     const taskId = ((await fx.flowCenterGet('/todo', approverToken)).body.data.list[0] as { taskId: number }).taskId;
     expect((await fx.approve(taskId, { token: approverToken })).status).toBe(200);
-    const ccRows = await queryRows<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM flow_cc_record WHERE instance_id = ?', [
-      instance.id,
-    ]);
+    const ccRows = await queryRows<{ cnt: number }>(
+      'SELECT COUNT(*) AS cnt FROM flow_cc_record WHERE instance_id = ?',
+      [instance.id],
+    );
     expect(Number(ccRows[0].cnt)).toBe(0);
 
     // 抄送部门不存在 → 保存被拒（角色抄送同口径：须为存在的角色/部门）
@@ -430,7 +439,11 @@ describe('审批/抄送「指定组织」（Seam A）', () => {
 
     // 保存后部门被删除 → 提交时抄送配置失效阻断
     const tempDept = await fx.createDept('待删除抄送部门');
-    const missing = await fx.createFlow({ name: '抄送不存在部门', formId: form.id, definition: definition([tempDept.id]) });
+    const missing = await fx.createFlow({
+      name: '抄送不存在部门',
+      formId: form.id,
+      definition: definition([tempDept.id]),
+    });
     expect((await fx.del(`/api/depts/${tempDept.id}`)).status).toBe(200);
     const record2 = await fx.createRecord(
       form.id,

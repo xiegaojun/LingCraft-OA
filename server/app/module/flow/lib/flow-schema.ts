@@ -52,9 +52,7 @@ export type ApproverConfig =
 
 /** 抄送人配置（可辨识联合：指定成员 / 指定角色 / 指定组织[部门直属启用成员]） */
 export type CcConfig =
-  | { type: 'user'; userIds: number[] }
-  | { type: 'role'; roleIds: number[] }
-  | { type: 'dept'; deptIds: number[] };
+  { type: 'user'; userIds: number[] } | { type: 'role'; roleIds: number[] } | { type: 'dept'; deptIds: number[] };
 
 export interface FlowNodeBase {
   id: string;

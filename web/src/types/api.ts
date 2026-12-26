@@ -1134,9 +1134,7 @@ export type LegacyFlowNodeType = 'cc' | 'condition';
 
 /** 抄送配置（可辨识联合；v3 用于连线抄送 cc，旧版用于抄送节点）：指定成员（user）/ 指定角色（role，该角色下所有启用用户）/ 指定组织（dept，所选部门直属启用成员，不含子部门） */
 export type CcConfig =
-  | { type: 'user'; userIds: number[] }
-  | { type: 'role'; roleIds: number[] }
-  | { type: 'dept'; deptIds: number[] };
+  { type: 'user'; userIds: number[] } | { type: 'role'; roleIds: number[] } | { type: 'dept'; deptIds: number[] };
 
 /**
  * 审批人配置（可辨识联合）：指定成员（user）/ 指定角色（role，该角色下所有启用用户）/
