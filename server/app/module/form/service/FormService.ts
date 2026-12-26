@@ -68,10 +68,8 @@ export interface FormItem {
   rule: FormRuleNode[];
   /** 表单级 form-create option（安全 JSON 配置，默认 {}） */
   option: FormRuleOption;
-  /** 启用草稿开关：运行时可保存 flow_status=none 的草稿（跳过必填校验） */
+  /** 启用草稿开关：绑定流程的表单新建时先保存草稿（新建表单默认开启） */
   draftEnabled: boolean;
-  /** 合并保存与提交开关：运行时不显示单独保存按钮，提交按钮一步保存并发起审批 */
-  mergeSaveSubmit: boolean;
   /** 表单按钮配置（未配置时返回默认配置：提交/保存/保存草稿） */
   buttons: FormButtonConfig[];
   /** 表单级配置（标签位置/宽度、尺寸、必填星号、提交/重置按钮、表单事件） */
@@ -191,8 +189,7 @@ export class FormService {
     this.assertCarryOverTargets(fields);
     this.assertFieldControls(fields);
     await this.ensureSerialCounter(fields);
-    const draftEnabled = parseBooleanFlag(payload.draftEnabled, '启用草稿') ?? false;
-    const mergeSaveSubmit = parseBooleanFlag(payload.mergeSaveSubmit, '合并保存与提交') ?? false;
+    const draftEnabled = parseBooleanFlag(payload.draftEnabled, '启用草稿') ?? true;
     const buttons = await this.parseFormButtons(payload.buttons, reservedKeys);
     const inlineEntries = collectFormInlineButtons(
       (buttons ?? []) as unknown as Array<Record<string, unknown>>,
@@ -211,7 +208,6 @@ export class FormService {
         layout,
         rule: ruleBundle,
         draftEnabled,
-        mergeSaveSubmit,
         buttons,
         settings,
         isDeleted: false,
@@ -259,7 +255,6 @@ export class FormService {
       layout?: FormLayoutNode[];
       rule?: FormRuleBundle;
       draftEnabled?: boolean;
-      mergeSaveSubmit?: boolean;
       buttons?: FormButtonConfig[] | null;
       settings?: FormSettings;
     } = {};
@@ -270,10 +265,6 @@ export class FormService {
     const draftEnabled = parseBooleanFlag(payload.draftEnabled, '启用草稿');
     if (draftEnabled !== null) {
       changes.draftEnabled = draftEnabled;
-    }
-    const mergeSaveSubmit = parseBooleanFlag(payload.mergeSaveSubmit, '合并保存与提交');
-    if (mergeSaveSubmit !== null) {
-      changes.mergeSaveSubmit = mergeSaveSubmit;
     }
     const buttonsProvided = 'buttons' in payload;
     const rawButtons = payload.buttons;
@@ -445,7 +436,6 @@ export class FormService {
       rule: bundle.rule,
       option: bundle.option,
       draftEnabled: form.draftEnabled === true || Number(form.draftEnabled) === 1,
-      mergeSaveSubmit: form.mergeSaveSubmit === true || Number(form.mergeSaveSubmit) === 1,
       buttons: stored ?? defaultButtons,
       settings: this.readSettings(form),
       createdAt: formatDateTime(form.createdAt),
