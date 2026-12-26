@@ -411,6 +411,22 @@ export class FormService {
     return form;
   }
 
+  /**
+   * 按 id 取表单定义（含已软删）：回收站读取已删除记录用——回收站数据页签按全部表单（含已软删定义）列出已删记录，
+   * 表单定义被软删后其已删记录仍需可查看；id 非法或表单不存在统一返回 404「记录不存在」（不向回收站接口暴露表单是否存在）。
+   */
+  async getFormIncludingDeleted(rawId: unknown): Promise<FormDef> {
+    const id = typeof rawId === 'number' ? rawId : Number(rawId);
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new ApiError(404, '记录不存在');
+    }
+    const form = await this.FormDef.findOne({ id });
+    if (!form) {
+      throw new ApiError(404, '记录不存在');
+    }
+    return form;
+  }
+
   toFormItem(form: FormDef, defaultButtons: FormButtonConfig[] = []): FormItem {
     const stored = this.readButtons(form);
     const fields = this.readFields(form);
