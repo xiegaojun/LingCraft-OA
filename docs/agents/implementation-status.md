@@ -31,6 +31,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - #84 回收站应用名列 + 查看已删记录 合并提交 `58517746f85b3e328be19da32abf222650ecb03b`（数据页签新增应用名列：contentType=form + target=formId 的菜单名，多菜单逗号分隔、无菜单显示 —；新增 GET /api/recycle/records/:formId/:recordId 只读读取已删记录，SQL 层 is_deleted=1 AND deleted_by=当前用户 隔离、admin 不豁免、未删/他人/不存在一律 404；回收站窗口内开表单只读子标签，无流程按钮不可编辑；Seam A recycle 15/15、Seam B recycle-bin 7/7、静态四项全绿。待确认：应用名是否需扩展计入引用该表单的视图菜单）
 | #85 | 发布管理：环境数据同步 | 已拆分为 #93 / #94（伞票） |
 | #86 | 开发环境存量数据清理 | 待实施（#95 依赖它，优先派发） |
+- #86 开发环境存量清理 合并提交 `f08d0a0298c6ec314f3f1ac1656e77c6d3ae4751`（受控幂等脚本 server/scripts/clean-dev-legacy.mjs + runner，入口 pnpm --filter @lingcraft/server run db:clean:dev；守卫：LC_RUNTIME_ENV=development、test 库名默认拒绝、必须 --apply、执行前 mysqldump 快照失败即中止零改动；清理表单业务表行 + 视图/表单/流程按钮 icon 置空 + 表单定义移除 lcUserSelect/lcDeptSelect（不 DROP 物理列）+ 流程运行数据五表子先父后清空（flow_approval_record/cc_record/route/task/instance），flow_def 定义与 serial_counter 保留；脚本测试 7/7、typecheck/lint/build 全绿。**已对开发库 LingCraft-OA 执行（2026-12-26，用户确认）**：业务行删除 2、废弃字段移除 1、流程运行数据 0、icon 置空 0，剩余待清理全 0；保留表单定义 3 / 视图定义 2 / sys_file 4 / sys_button 32；快照 `schema-harden-LingCraft-OA-20261226102920-23200-60645.sql`（3.7MB，脚本默认写临时目录，已复制到 `D:/workbench/backups/lingcraft/`））
 | #87 | E1 表单运行时：宽度自适应 + 入口语义 | 待实施（拆分自 #78） |
 | #88 | E2 表单运行时：草稿矩阵重构 | 待实施（拆分自 #78，依赖 #87） |
 | #89 | F1 审批备注：节点开关 + 弹窗输入 | 待实施（拆分自 #79） |
@@ -41,6 +42,8 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #94 | L2 数据同步：前端按钮/权限/强确认 | 待实施（拆分自 #85，依赖 #93） |
 | #95 | G1 表单设计器：暗色label + 按钮无icon + 废弃组件 | 待实施（拆分自 #80，依赖 #86） |
 | #96 | G2 表单设计器：画布真实渲染 + 样例数据 | 待实施（拆分自 #80） |
+| #97 | K2 回收站应用名扩展计入视图菜单 | 待实施（#84 跟进，用户决策 B） |
+- #97 回收站应用名计入视图菜单 合并提交 `76ba6b060e2c6a3ba2e28c50c7a552a57d8dd4d8`（RecycleService.loadAppNamesByFormId 合并表单菜单与 contentType=view 且数据源包含该表单的视图菜单：single 主表单、join 主表单+显式 joins、api 不计入；软删视图与损坏 joins 排除；按菜单 id 升序逗号分隔、无菜单显示 —；#84 固定的仅表单菜单用例已改写，Seam A recycle 17、Seam B recycle-bin 7、静态四项全绿。已知：按视图声明数据源计入，未复核被关联表单是否已软删（可能多计）；看板菜单未计入）
 
 ## v4 实施（Spec #67：主题/性能/流程画布/发布管理与阿里云上线）
 
