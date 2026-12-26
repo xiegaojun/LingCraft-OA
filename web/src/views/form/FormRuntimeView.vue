@@ -1564,11 +1564,7 @@ async function handleSubmitWithApproval(): Promise<void> {
     return;
   }
   // 绑定字段为空时在保存前阻断提交并提示（不产生无审批人的记录保存）
-  const boundError = validateBoundInitiatorFields(
-    boundInitiatorNodes.value,
-    form.value?.fields ?? [],
-    currentValues(),
-  );
+  const boundError = validateBoundInitiatorFields(boundInitiatorNodes.value, form.value?.fields ?? [], currentValues());
   if (boundError) {
     errorMessage.value = boundError;
     savedTip.value = '';
@@ -1652,11 +1648,7 @@ async function handleSubmitApproval(): Promise<void> {
     errorMessage.value = '请选择要提交的流程';
     return;
   }
-  const boundError = validateBoundInitiatorFields(
-    boundInitiatorNodes.value,
-    form.value?.fields ?? [],
-    currentValues(),
-  );
+  const boundError = validateBoundInitiatorFields(boundInitiatorNodes.value, form.value?.fields ?? [], currentValues());
   if (boundError) {
     errorMessage.value = boundError;
     return;

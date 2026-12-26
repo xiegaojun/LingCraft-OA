@@ -288,9 +288,7 @@ const forms = ref<FlowFormOption[]>([]);
 const roles = ref<FlowRoleOption[]>([]);
 const depts = ref<BasicDeptTreeNode[]>([]);
 /** 当前绑定表单（表单上下文优先，否则取顶部表单下拉） */
-const boundFormId = computed<number | null>(() =>
-  props.contextForm ? props.contextForm.formId : formId.value,
-);
+const boundFormId = computed<number | null>(() => (props.contextForm ? props.contextForm.formId : formId.value));
 const boundFormFields = computed<FormField[]>(() => {
   const id = boundFormId.value;
   if (id === null) return [];
@@ -823,11 +821,7 @@ function validateFlow(
   if (outgoing(end.id).length > 0) return '结束节点不能有出线';
   for (const node of approvals) {
     const approver = node.approver;
-    if (
-      node.type === 'approval' &&
-      approver?.type === 'initiatorSelect' &&
-      approver.initiatorField
-    ) {
+    if (node.type === 'approval' && approver?.type === 'initiatorSelect' && approver.initiatorField) {
       const fieldName = approver.initiatorField;
       const field = fields.find((item) => item.name === fieldName);
       if (!field) return `审批节点「${node.name}」绑定的表单字段不存在：${fieldName}`;

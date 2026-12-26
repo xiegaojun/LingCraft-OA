@@ -118,7 +118,10 @@ test.describe('发起人自选绑定表单用户字段（票 #92，Seam B）', (
     expect(new Set(optionTexts)).toEqual(new Set(['审批人', '会签审批人']));
     expect(optionTexts).not.toContain('标题');
     expect(optionTexts).not.toContain('部门');
-    await dropdown.locator('.el-select-dropdown__item').filter({ hasText: /^审批人$/ }).click();
+    await dropdown
+      .locator('.el-select-dropdown__item')
+      .filter({ hasText: /^审批人$/ })
+      .click();
     await expect(fieldSelect).toContainText('审批人');
 
     await designWin.getByTestId('flow-palette-end').click();

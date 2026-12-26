@@ -164,7 +164,10 @@ describe('发起人自选绑定表单用户字段（Seam A）', () => {
     const flowBound = await fx.createFlow({
       name: '绑定审批',
       formId: listForm.id,
-      definition: approverDefinition({ type: 'initiatorSelect', initiatorField: 'approvers' }, { nodeName: '自选审批' }),
+      definition: approverDefinition(
+        { type: 'initiatorSelect', initiatorField: 'approvers' },
+        { nodeName: '自选审批' },
+      ),
     });
     const flowUnbound = await fx.createFlow({
       name: '手动审批',
@@ -259,7 +262,9 @@ describe('发起人自选绑定表单用户字段（Seam A）', () => {
       type: 'user',
       userIds: expect.arrayContaining([user1.id, user2.id]),
     });
-    expect((snapshot.nodes.find((node) => node.id === 'approve_1')?.approver as { userIds: number[] }).userIds).toHaveLength(2);
+    expect(
+      (snapshot.nodes.find((node) => node.id === 'approve_1')?.approver as { userIds: number[] }).userIds,
+    ).toHaveLength(2);
 
     const token1 = await fx.login('approver1');
     const token2 = await fx.login('approver2');

@@ -2026,14 +2026,15 @@ export class FlowEngineService {
         return [leaderId];
       }
       case 'initiatorSelect': {
-        if (node.approver.initiatorField) {
+        const initiatorField = node.approver.initiatorField;
+        if (initiatorField) {
           if (!recordContext) {
-            throw new ApiError(400, `审批节点「${node.name}」绑定的表单字段无法解析：${node.approver.initiatorField}`);
+            throw new ApiError(400, `审批节点「${node.name}」绑定的表单字段无法解析：${initiatorField}`);
           }
-          const ids = this.boundInitiatorFieldIds(node, node.approver.initiatorField, recordContext);
+          const ids = this.boundInitiatorFieldIds(node, initiatorField, recordContext);
           if (ids.length === 0) {
-            const field = recordContext.fields.find((item) => item.name === node.approver.initiatorField);
-            const label = field?.label ?? node.approver.initiatorField;
+            const field = recordContext.fields.find((item) => item.name === initiatorField);
+            const label = field?.label ?? initiatorField;
             throw new ApiError(400, `审批节点「${node.name}」绑定的表单字段「${label}」为空，请选择审批人`);
           }
           return this.assertEnabledUsers(node, ids);
