@@ -878,6 +878,11 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
   }) => {
     test.setTimeout(180_000);
     const { token, adminId } = await adminSession(request);
+    // 其它 spec 可能遗留 admin 的在途待办（软删流程保留在途属设计行为）：取当前待办总数为基线做相对断言
+    const todoBaseline = (await apiGet(request, token, '/api/flow-center/todo?page=1&pageSize=10')) as {
+      total: number;
+    };
+    const expectedTodoPageRows = Math.min(todoBaseline.total + 12, 20);
     const fixture = await createApprovalFlowFixture(request, token, {
       formName: '工作台偏好表单',
       tableName: 'e2e_flow_center_prefs',
@@ -896,13 +901,13 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     const todoRows = todoTable.locator('.el-table__body tbody tr');
     await expect(todoRows).toHaveCount(10);
 
-    // 我的待办：拖拽「流程名称」列 +80 → 本地列宽覆盖默认 min-width；pageSize 20 → 首页 12 行
+    // 我的待办：拖拽「流程名称」列 +80 → 本地列宽覆盖默认 min-width；pageSize 20 → 展示全部（基线+12，≤20）
     const todoBefore = await tableColumnWidth(todoTable, '流程名称');
     await resizeTableColumn(page, todoTable, '流程名称', 80);
     const todoDragged = await tableColumnWidth(todoTable, '流程名称');
     expect(todoDragged).toBeGreaterThan(todoBefore + 50);
     await pickPageSize(page, win.getByTestId('flow-todo-pagination'), 20);
-    await expect(todoRows).toHaveCount(12);
+    await expect(todoRows).toHaveCount(expectedTodoPageRows);
 
     // 草稿页签：pageSize 仍是默认 10（页签之间互不影响），各自拖拽自己的列
     await win.getByTestId('flow-tab-drafts').click();
@@ -916,7 +921,7 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
 
     // 切回我的待办：pageSize 与列宽保持本页签的偏好
     await win.getByTestId('flow-tab-todo').click();
-    await expect(todoRows).toHaveCount(12);
+    await expect(todoRows).toHaveCount(expectedTodoPageRows);
     const todoKept = await tableColumnWidth(todoTable, '流程名称');
     expect(Math.abs(todoKept - todoDragged)).toBeLessThan(10);
 
@@ -925,7 +930,7 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     await page.reload();
     const win2 = await openWorkbench(page);
     const todoTable2 = win2.getByTestId('flow-todo-table');
-    await expect(todoTable2.locator('.el-table__body tbody tr')).toHaveCount(12);
+    await expect(todoTable2.locator('.el-table__body tbody tr')).toHaveCount(expectedTodoPageRows);
     await expect(win2.getByTestId('flow-todo-pagination').locator('.el-pagination__sizes')).toContainText('20');
     const todoRestored = await tableColumnWidth(todoTable2, '流程名称');
     expect(Math.abs(todoRestored - todoDragged)).toBeLessThan(10);

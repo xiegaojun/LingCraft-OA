@@ -37,10 +37,13 @@ export async function resetTestDatabase(): Promise<void> {
       `CREATE DATABASE IF NOT EXISTS \`${TEST_DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
     );
     await connection.query(`USE \`${TEST_DB_NAME}\``);
-    const [rows] = await connection.query('SHOW TABLES');
+    // SHOW FULL TABLES 同时列出 VIEW：先 DROP VIEW 再 DROP TABLE（残留 VIEW 会让后续 mysqldump 报 1356）
+    const [rows] = await connection.query('SHOW FULL TABLES');
     for (const row of rows as Record<string, string>[]) {
-      const table = String(Object.values(row)[0]);
-      await connection.query(`DROP TABLE IF EXISTS \`${table.replace(/`/g, '``')}\``);
+      const values = Object.values(row);
+      const name = String(values[0]).replace(/`/g, '``');
+      const isView = String(values[1] ?? '').toUpperCase() === 'VIEW';
+      await connection.query(`DROP ${isView ? 'VIEW' : 'TABLE'} IF EXISTS \`${name}\``);
     }
   } finally {
     await connection.end();

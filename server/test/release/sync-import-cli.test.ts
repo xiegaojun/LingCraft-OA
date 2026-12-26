@@ -119,6 +119,13 @@ describe('发布管理：#101 本机覆盖导入执行器（守卫 / 计划 / �
   let backupDir = '';
 
   beforeAll(async () => {
+    // 自给自足：不依赖其它测试文件遗留的 schema
+    await executeSql('CREATE TABLE IF NOT EXISTS `sys_user` (id INT PRIMARY KEY)');
+    await executeSql(
+      'CREATE TABLE IF NOT EXISTS `sys_deploy_server` (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(64), host VARCHAR(255), ssh_port INT, username VARCHAR(64), auth_type VARCHAR(32), secret_enc TEXT, remark VARCHAR(255), created_at DATETIME, updated_at DATETIME)',
+    );
+    await executeSql('CREATE TABLE IF NOT EXISTS `sys_deploy_env` (id INT PRIMARY KEY)');
+    await executeSql('CREATE TABLE IF NOT EXISTS `sys_deploy_job` (id INT PRIMARY KEY)');
     await executeSql(`DROP VIEW IF EXISTS \`${probeView}\``);
     await executeSql(`DROP TABLE IF EXISTS \`${probeTable}\``);
     await executeSql(`CREATE TABLE \`${probeTable}\` (id INT PRIMARY KEY, note VARCHAR(32))`);

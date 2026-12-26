@@ -8,7 +8,7 @@ import {
   clickDesignerToolbar,
   fillRight,
   loginAsAdmin,
-  pickRemoteUserSelect,
+  pickRemoteUserDialogOptions,
   rightItem,
   runtimeFormItem,
   windowFor,
@@ -76,7 +76,7 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
 
     // 调色板含四类业务组件
     const paletteLabels = await designer.locator('._fc-l-item').allInnerTexts();
-    for (const label of ['用户选择', '部门选择', '关联表单', '流水号']) {
+    for (const label of ['用户选择器', '部门选择器', '关联表单', '流水号']) {
       expect(paletteLabels).toContain(label);
     }
 
@@ -85,13 +85,13 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
     await fillRight(designer, '字段 ID', 'title');
     await fillRight(designer, '字段名称', '单据标题');
 
-    // 用户选择
-    await dragPaletteItem(page, designer, '用户选择');
+    // 用户选择器（全局弹窗）
+    await dragPaletteItem(page, designer, '用户选择器');
     await fillRight(designer, '字段 ID', 'applicant');
     await fillRight(designer, '字段名称', '申请人');
 
-    // 部门选择
-    await dragPaletteItem(page, designer, '部门选择');
+    // 部门选择器（全局弹窗）
+    await dragPaletteItem(page, designer, '部门选择器');
     await fillRight(designer, '字段 ID', 'dept');
     await fillRight(designer, '字段名称', '所属部门');
 
@@ -147,8 +147,8 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
     expect(savedForm!.tableName).toBe('e2e_biz_form');
     expect(savedForm!.fields.map((field) => `${field.name}:${field.type}`)).toEqual([
       'title:input',
-      'applicant:userSelect',
-      'dept:deptSelect',
+      'applicant:userPicker',
+      'dept:deptPicker',
       'related:relation',
       'serial_no:serial',
     ]);
@@ -186,14 +186,19 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
 
     // 填写：标题 + 选择启用用户（admin）+ 部门树选择（总部）+ 关联表单记录（客户甲）
     await runtimeWin.getByTestId('runtime-field-title').fill('业务单据一');
-    // 用户选择为远程虚拟选择（RemoteUserSelect）：搜索并点选用户选项
-    await pickRemoteUserSelect(page, runtimeWin.getByTestId('runtime-field-applicant'), ['超级管理员']);
+    // 用户选择器（全局用户弹窗）：搜索并点选用户
+    await pickRemoteUserDialogOptions(page, runtimeWin.getByTestId('runtime-field-applicant'), 'runtime-user-picker', [
+      '超级管理员',
+    ]);
     await expect(runtimeFormItem(runtimeWin, 'applicant')).toContainText('超级管理员');
-    // 等待用户选择弹层收起（部门选择同为树形选择，避免两个弹层的树节点同时可见）
-    await expect(page.locator('.el-select__popper:visible')).toHaveCount(0);
 
+    // 部门选择器（全局部门弹窗树）：选择「总部」
     await runtimeWin.getByTestId('runtime-field-dept').click();
-    await page.locator('.el-select__popper:visible .el-tree-node__content', { hasText: '总部' }).first().click();
+    const deptDialog = page.getByTestId('runtime-dept-picker-dialog');
+    await expect(deptDialog).toBeVisible();
+    await deptDialog.locator('.dept-tree-row').filter({ hasText: '总部' }).first().click();
+    await page.getByTestId('runtime-dept-picker-confirm').click();
+    await expect(deptDialog).toBeHidden();
     await expect(runtimeFormItem(runtimeWin, 'dept')).toContainText('总部');
 
     await runtimeWin.getByTestId('runtime-field-related').click();
@@ -289,8 +294,8 @@ test.describe('表单业务组件：设计器配置 → 运行时选择保存 �
     const afterEdit = (await apiGet(request, token, `/api/forms/${savedForm!.id}`)) as { fields: SavedField[] };
     expect(afterEdit.fields.map((field) => `${field.name}:${field.type}`)).toEqual([
       'title:input',
-      'applicant:userSelect',
-      'dept:deptSelect',
+      'applicant:userPicker',
+      'dept:deptPicker',
       'related:relation',
       'serial_no:serial',
     ]);

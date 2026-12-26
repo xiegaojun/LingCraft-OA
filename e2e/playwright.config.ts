@@ -24,6 +24,8 @@ const channel = process.env.PLAYWRIGHT_CHANNEL ?? 'chrome';
 
 export default defineConfig({
   testDir: './tests',
+  // 专用环境角色 spec 由各自 config 驱动（test:e2e:test-role / test:e2e:prod-role），默认运行排除
+  testIgnore: /release-(test|prod)-role\.spec\.ts/,
   outputDir: './test-results',
   timeout: 45_000,
   expect: { timeout: 10_000 },
