@@ -35,6 +35,7 @@ export {
   findStartNode,
   findNode,
   approverUserIdsOf,
+  commentEnabledOf,
   ccRecipientUserIdsOf,
   isLegacyFlowDefinition,
   isV3FlowDefinition,

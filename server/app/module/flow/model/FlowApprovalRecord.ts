@@ -5,7 +5,7 @@ import { Bone, DataTypes } from 'leoric';
 export type FlowApprovalAction = 'approve' | 'reject' | 'transfer' | 'withdraw';
 
 /**
- * 审批历史记录（流程详情展示：节点、操作人、动作、意见、时间）。
+ * 审批历史记录（流程详情展示：节点、操作人、动作、审批备注、时间）。
  * 每次处理审批任务追加一条不可变记录。
  *
  * 注意：属性必须使用 `declare`（不能是 ES class field），否则会遮蔽 Leoric 的属性访问器。

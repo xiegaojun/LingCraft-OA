@@ -33,7 +33,7 @@ export class FlowTask extends Bone {
   @Attribute(DataTypes.STRING(16), { allowNull: false })
   declare status: FlowTaskStatus;
 
-  /** 审批意见 / 驳回意见 / 转交备注（处理任务时可选填写） */
+  /** 审批备注（同意 / 退回 / 转交处理任务时随动作落库；节点未启用审批备注时为 null） */
   @Attribute(DataTypes.TEXT, { allowNull: true })
   declare comment: string | null;
 
