@@ -258,8 +258,12 @@ describe('设置：用户偏好读写、校验与用户隔离（Seam A）', () =
         message: '分组名称不能超过 64 个字符',
       },
       {
-        payload: { desktopPrefs: { groups: [group({ iconType: 'svg' as unknown as string })] } },
+        payload: { desktopPrefs: { groups: [group({ iconType: 'video' as unknown as string })] } },
         message: '不支持的图标类型',
+      },
+      {
+        payload: { desktopPrefs: { groups: [group({ iconType: 'svg', icon: '🧰' })] } },
+        message: '不存在的扁平彩色图标：🧰',
       },
       { payload: { desktopPrefs: { groups: [group({ icon: '' })] } }, message: '请输入分组图标' },
       {

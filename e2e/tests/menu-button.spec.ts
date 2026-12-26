@@ -75,6 +75,8 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     await expect(page.getByTestId('menu-form-target')).toHaveCount(0);
     await expect(page.getByTestId('menu-form').locator('text=内置（不可修改）')).toBeVisible();
     await page.getByTestId('menu-form-name').fill('应用管理X');
+    // 内置菜单种子图标为 svg 类型；改文字图标需先切换到「文字」类型（文本输入仅该类型渲染）
+    await page.getByTestId('menu-form-icon-type').getByText('文字', { exact: true }).click();
     await page.getByTestId('menu-form-icon').fill('🧱');
     await page.getByTestId('menu-form-submit').click();
     await expect(page.getByTestId('menu-form')).toBeHidden();
@@ -82,11 +84,14 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     // 桌面图标同步更新
     await expect(page.getByTestId('desktop-icon-app-manage').getByTestId('desktop-icon-label')).toHaveText('应用管理X');
 
-    // 还原内置菜单名称/图标，避免影响其它用例
+    // 还原内置菜单名称/图标（恢复初始 svg 类型与 app 图标），避免影响其它用例
     await rows.filter({ hasText: '应用管理X' }).getByTestId('menu-edit-btn').click();
     await expect(page.getByTestId('menu-form')).toBeVisible();
     await page.getByTestId('menu-form-name').fill('应用管理');
-    await page.getByTestId('menu-form-icon').fill('🧩');
+    await page.getByTestId('menu-form-icon-type').getByText('扁平彩色图标', { exact: true }).click();
+    await page.getByTestId('menu-form-icon-svg-trigger').click();
+    await expect(page.getByTestId('menu-form-icon-svg-panel')).toBeVisible();
+    await page.getByTestId('svg-icon-option-app').click();
     await page.getByTestId('menu-form-submit').click();
     await expect(page.getByTestId('menu-form')).toBeHidden();
     await expect(page.getByTestId('desktop-icon-app-manage').getByTestId('desktop-icon-label')).toHaveText('应用管理');
