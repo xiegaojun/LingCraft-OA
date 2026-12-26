@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { approveTask, fetchFlowDetail, rejectTask, transferTask } from '@/api/flows';
 import { ApiError } from '@/api/http';
+import ApprovalCommentDialog from '@/components/flow/ApprovalCommentDialog.vue';
 import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import { elementIconComponent } from '@/utils/menu-icons';
 import type { FlowActionButton, FlowDetail, FlowRejectButton } from '@/types/api';
@@ -56,8 +57,7 @@ const detailError = ref('');
 const detail = ref<FlowDetail | null>(null);
 /** 当前可处理的待办任务 id（打开时取自 taskId；处理成功后置空） */
 const activeTaskId = ref<number | null>(null);
-/** 审批备注弹窗：草稿（0/500）、显隐与待执行动作（确认/跳过后执行；关闭弹窗=取消不执行） */
-const commentDraft = ref('');
+/** 审批备注弹窗：显隐与待执行动作（确认/跳过后执行；关闭弹窗=取消不执行） */
 const commentDialogVisible = ref(false);
 const pendingAction = ref<PendingAction | null>(null);
 const approving = ref(false);
@@ -148,7 +148,6 @@ watch(
   ([open, instanceId, taskId]) => {
     if (!open || instanceId === null) return;
     activeTaskId.value = taskId;
-    commentDraft.value = '';
     pendingAction.value = null;
     commentDialogVisible.value = false;
     transferUserId.value = null;
@@ -157,6 +156,13 @@ watch(
   },
   { immediate: true },
 );
+
+/** 审批备注弹窗关闭（× / ESC）= 取消待执行动作，不触发审批 */
+watch(commentDialogVisible, (visible) => {
+  if (!visible) {
+    pendingAction.value = null;
+  }
+});
 
 /** 审批按钮是否显示目标节点后缀：多个按钮或退回发起人（指向开始节点）时提示流转去向 */
 function showTargetSuffix(button: FlowActionButton): boolean {
@@ -179,13 +185,12 @@ function requestAction(action: PendingAction): void {
     return;
   }
   pendingAction.value = action;
-  commentDraft.value = '';
   commentDialogVisible.value = true;
 }
 
 /** 弹窗「确认」：携带填写的审批备注执行（留空等同跳过） */
-function confirmComment(): void {
-  void submitPendingAction(commentDraft.value);
+function confirmComment(rawComment: string): void {
+  void submitPendingAction(rawComment);
 }
 
 /** 弹窗「跳过」：不带审批备注直接执行 */
@@ -200,15 +205,6 @@ async function submitPendingAction(rawComment: string | null): Promise<void> {
   commentDialogVisible.value = false;
   const text = rawComment && rawComment.trim() ? rawComment.trim() : null;
   await runAction(action, text);
-}
-
-/** 弹窗显隐变化：关闭（× / ESC）视为取消待执行动作，不触发审批 */
-function onCommentDialogVisibleChange(value: boolean): void {
-  commentDialogVisible.value = value;
-  if (!value) {
-    pendingAction.value = null;
-    commentDraft.value = '';
-  }
 }
 
 async function runAction(action: PendingAction, comment: string | null): Promise<void> {
@@ -527,42 +523,13 @@ function onClosed(): void {
   </el-drawer>
 
   <!-- 审批备注输入弹窗（节点开启「启用审批备注」时点击审批按钮/退回按钮/转交先弹出；关闭=取消不执行） -->
-  <el-dialog
-    :model-value="commentDialogVisible"
-    title="填写审批备注"
-    width="480px"
-    append-to-body
-    destroy-on-close
-    :close-on-click-modal="false"
-    @update:model-value="onCommentDialogVisibleChange"
-  >
-    <div class="comment-dialog-body" data-testid="flow-comment-dialog">
-      <div class="comment-dialog-context">
-        <span>节点：{{ detail?.instance.currentNodeName || '—' }}</span>
-        <el-tag v-if="pendingActionLabel" size="small" type="success">{{ pendingActionLabel }}</el-tag>
-      </div>
-      <div class="comment-dialog-label-row">
-        <span>审批备注</span>
-        <span>选填 · 最多 500 字</span>
-      </div>
-      <el-input
-        v-model="commentDraft"
-        type="textarea"
-        :rows="4"
-        maxlength="500"
-        show-word-limit
-        placeholder="请输入审批备注（可跳过），说明同意依据、退回原因或需补充的材料…"
-        data-testid="flow-comment-input"
-      />
-    </div>
-    <template #footer>
-      <div class="comment-dialog-footer">
-        <span class="comment-dialog-note">跳过则不写入审批备注</span>
-        <el-button data-testid="flow-comment-skip" @click="skipComment">跳过</el-button>
-        <el-button type="primary" data-testid="flow-comment-confirm" @click="confirmComment">确认</el-button>
-      </div>
-    </template>
-  </el-dialog>
+  <ApprovalCommentDialog
+    v-model="commentDialogVisible"
+    :node-name="detail?.instance.currentNodeName"
+    :action-label="pendingActionLabel"
+    @confirm="confirmComment"
+    @skip="skipComment"
+  />
 </template>
 
 <style scoped>
@@ -694,40 +661,5 @@ function onClosed(): void {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-}
-
-.comment-dialog-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.comment-dialog-context {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--lc-text-3);
-}
-
-.comment-dialog-label-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  font-size: 12px;
-  color: var(--lc-text-muted);
-}
-
-.comment-dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.comment-dialog-note {
-  margin-right: auto;
-  font-size: 12px;
-  color: var(--lc-text-muted);
 }
 </style>

@@ -362,4 +362,115 @@ test.describe('视图入口语义（#87 F3，Seam B）', () => {
     await expect(detailPane.getByTestId('runtime-submit')).toHaveCount(0);
     await expect(detailPane.getByTestId('runtime-reset-button')).toHaveCount(0);
   });
+
+  test('详情（待办审批人）：显示当前节点出线审批按钮；开启审批备注先弹备注框（可跳过/可填写/关闭取消）', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const scenario = await seedScenario(request, token, {
+      prefix: 't87appr',
+      tableName: 'e2e_t87_approve',
+      sort: 304,
+      commentEnabled: true,
+    });
+    const skipRecord = await submitNewRecord(request, scenario, '备注跳过单');
+    const commentRecord = await submitNewRecord(request, scenario, '备注填写单');
+
+    await loginAs(page, scenario.approver.username, scenario.approver.password);
+    const { viewWin, row } = await openViewRow(page, scenario.viewMenuId, '备注跳过单');
+    await row.getByTestId('view-cell-title').dblclick();
+    const detailPane = viewWin.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+    await expect(detailPane.getByTestId('runtime-mode')).toHaveText('查看记录');
+    await expect(detailPane.getByTestId('runtime-field-title')).toBeDisabled();
+
+    // 当前待办审批人：按当前节点出线生成审批按钮（不受按钮权限控制），无发起人撤回/重新提交按钮
+    const flowActions = detailPane.getByTestId('runtime-flow-actions');
+    await expect(flowActions).toBeVisible();
+    const actionButtons = flowActions.getByTestId('runtime-flow-action-btn');
+    await expect(actionButtons).toHaveCount(2);
+    await expect(actionButtons.filter({ hasText: '同意' })).toHaveCount(1);
+    await expect(actionButtons.filter({ hasText: '退回修改' })).toHaveCount(1);
+    await expect(detailPane.getByTestId('runtime-flow-withdraw-btn')).toHaveCount(0);
+    await expect(detailPane.getByTestId('runtime-flow-resubmit-btn')).toHaveCount(0);
+    await expect(page.getByTestId('flow-comment-dialog')).toHaveCount(0);
+
+    // 开启审批备注：点击审批按钮先弹备注框（0/500 计数），弹窗打开时动作尚未执行
+    await actionButtons.filter({ hasText: '同意' }).click();
+    const dialog = page.getByTestId('flow-comment-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('部门审批');
+    await expect(dialog).toContainText('同意');
+    await expect(dialog).toContainText(/0\s*\/\s*500/);
+    interface DetailBody {
+      instance: { id: number; status: string };
+      history: Array<{ action: string; comment: string | null; buttonLabel?: string | null }>;
+    }
+    const beforeSkip = await requestData<DetailBody>(
+      request,
+      'GET',
+      `/api/flow-center/instances/${skipRecord.instanceId}`,
+      { token },
+    );
+    expect(beforeSkip.instance.status).toBe('running');
+    expect(beforeSkip.history).toHaveLength(0);
+
+    // 留空「跳过」：动作照常执行，不写入审批备注
+    await page.getByTestId('flow-comment-skip').click();
+    await expect(dialog).toBeHidden();
+    await expect(detailPane.getByTestId('runtime-save-success')).toContainText('审批已通过');
+    const afterSkip = await requestData<DetailBody>(
+      request,
+      'GET',
+      `/api/flow-center/instances/${skipRecord.instanceId}`,
+      { token },
+    );
+    expect(afterSkip.instance.status).toBe('approved');
+    expect(afterSkip.history[0]).toMatchObject({ action: 'approve', comment: null });
+    await expect(flowActions).toHaveCount(0);
+
+    // 回到列表，双击另一条记录进入详情；触发「退回修改」后关闭弹窗（ESC）= 取消不执行
+    await viewWin.getByTestId('window-tab-root').click();
+    const commentRow = viewWin
+      .getByTestId('view-runtime-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '备注填写单' });
+    await commentRow.getByTestId('view-cell-title').dblclick();
+    const secondPane = viewWin.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+    const secondActions = secondPane.getByTestId('runtime-flow-actions');
+    await expect(secondActions.getByTestId('runtime-flow-action-btn')).toHaveCount(2);
+    await secondActions.getByTestId('runtime-flow-action-btn').filter({ hasText: '退回修改' }).click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('退回修改');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    const afterCancel = await requestData<DetailBody>(
+      request,
+      'GET',
+      `/api/flow-center/instances/${commentRecord.instanceId}`,
+      { token },
+    );
+    expect(afterCancel.instance.status).toBe('running');
+    expect(afterCancel.history).toHaveLength(0);
+
+    // 再次点击并填写审批备注确认：沿出线流转到开始节点（退回发起人置已驳回），备注落库
+    await secondActions.getByTestId('runtime-flow-action-btn').filter({ hasText: '退回修改' }).click();
+    await expect(dialog).toBeVisible();
+    const commentInput = dialog.getByTestId('flow-comment-input');
+    await commentInput.fill('材料不全，请补充');
+    await expect(dialog).toContainText(/8\s*\/\s*500/);
+    await page.getByTestId('flow-comment-confirm').click();
+    await expect(dialog).toBeHidden();
+    await expect(secondPane.getByTestId('runtime-save-success')).toContainText('已退回发起人');
+    const afterComment = await requestData<DetailBody>(
+      request,
+      'GET',
+      `/api/flow-center/instances/${commentRecord.instanceId}`,
+      { token },
+    );
+    expect(afterComment.instance.status).toBe('rejected');
+    expect(afterComment.history[0]).toMatchObject({ comment: '材料不全，请补充' });
+    await expect(secondActions).toHaveCount(0);
+  });
 });

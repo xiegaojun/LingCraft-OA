@@ -12,18 +12,22 @@ import {
   fetchRecord,
   updateRecord,
 } from '@/api/forms';
-import { fetchBoundFlows, submitApproval } from '@/api/flows';
+import { approveTask, fetchBoundFlows, fetchRecordFlowDetail, submitApproval } from '@/api/flows';
 import { fetchButtonDefinitions } from '@/api/buttons';
 import { fetchDeletedRecycleRecord } from '@/api/recycle';
 import { ApiError } from '@/api/http';
 import MenuIcon from '@/components/MenuIcon.vue';
+import ApprovalCommentDialog from '@/components/flow/ApprovalCommentDialog.vue';
 import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import { useAuthStore } from '@/stores/auth';
 import { ROOT_TAB_ID, useDesktopStore } from '@/stores/desktop';
+import { elementIconComponent } from '@/utils/menu-icons';
 import {
   isBusinessFieldType,
   type BoundFlowOption,
   type ButtonItem,
+  type FlowActionButton,
+  type FlowDetail,
   type FormButtonLayoutNode,
   type FormButtonStyle,
   type FormField,
@@ -167,6 +171,13 @@ const activeFlowInstanceId = ref<number | null>(null);
 const submittingApproval = ref(false);
 /** 全局按钮目录按 id 索引（按钮业务组件按按钮定义解析名称/图标/类型/脚本；加载失败时不渲染按钮节点） */
 const buttonCatalog = ref<Record<number, ButtonItem>>({});
+/** 只读详情模式下的流程详情（票 #87：按当前用户身份显示流程按钮与审批按钮） */
+const flowDetail = ref<FlowDetail | null>(null);
+const flowActionError = ref('');
+const flowActionBusy = ref(false);
+/** 审批备注弹窗（节点开启审批备注时点击审批按钮先弹窗，留空可跳过） */
+const commentDialogVisible = ref(false);
+const pendingApproveButton = ref<FlowActionButton | null>(null);
 
 /** 暴露给 form-create 自定义组件的运行时上下文（响应式状态 + 表单动作 + 字段读模型） */
 const runtimeState = reactive<RuntimeState>({
@@ -190,6 +201,46 @@ const canResubmitAfterReturn = computed(
   () =>
     activeRecordId.value !== null && (activeFlowStatus.value === 'rejected' || activeFlowStatus.value === 'withdrawn'),
 );
+
+/** 只读详情入口（视图查看/双击行；不含回收站已删记录查看与视图编辑入口） */
+const isDetailEntry = computed(() => props.readOnly === true && props.deleted !== true);
+/** 详情当前节点出线生成的审批按钮（仅显示 visible 按钮） */
+const detailFlowActionButtons = computed<FlowActionButton[]>(() => {
+  const list = flowDetail.value?.actionButtons;
+  if (!Array.isArray(list)) return [];
+  return list.filter((button) => button.visible);
+});
+/** 当前用户是否为当前待办审批人（实例审批中 + 存在本人待处理任务且停留在当前节点） */
+const pendingApproveTask = computed(() => {
+  const detail = flowDetail.value;
+  const userId = auth.user?.id;
+  if (!isDetailEntry.value || !detail || typeof userId !== 'number') return null;
+  if (detail.instance.status !== 'running') return null;
+  return (
+    detail.tasks.find(
+      (task) =>
+        task.status === 'pending' &&
+        task.nodeId === detail.instance.currentNodeId &&
+        Number(task.assigneeId) === Number(userId),
+    ) ?? null
+  );
+});
+/** 当前审批节点是否启用审批备注 */
+const detailFlowCommentEnabled = computed(() => flowDetail.value?.commentEnabled === true);
+/** 详情流程按钮区：待办审批人显示当前节点出线审批按钮 */
+const showDetailApproveActions = computed(
+  () => pendingApproveTask.value !== null && detailFlowActionButtons.value.length > 0,
+);
+const showDetailFlowActions = computed(() => isDetailEntry.value && showDetailApproveActions.value);
+const pendingApproveActionLabel = computed(() => {
+  const button = pendingApproveButton.value;
+  return button ? button.label || button.name : '';
+});
+
+/** 审批按钮是否显示目标节点后缀：多个按钮或退回发起人（指向开始节点）时提示流转去向 */
+function showDetailTargetSuffix(button: FlowActionButton): boolean {
+  return Boolean(button.targetNodeName) && (detailFlowActionButtons.value.length > 1 || button.targetNodeType === 'start');
+}
 
 /** 当前待提交的流程（单流程自动选中；多流程取下拉所选） */
 const selectedFlow = computed<BoundFlowOption | null>(() => {
@@ -827,6 +878,10 @@ async function load(): Promise<void> {
     resetValues();
     activeFlowStatus.value = 'none';
     activeFlowInstanceId.value = null;
+    flowDetail.value = null;
+    flowActionError.value = '';
+    pendingApproveButton.value = null;
+    commentDialogVisible.value = false;
     try {
       const buttons = await fetchButtonDefinitions();
       buttonCatalog.value = Object.fromEntries(buttons.map((button) => [button.id, button]));
@@ -857,6 +912,9 @@ async function load(): Promise<void> {
         activeRecordId.value = requestedRecordId;
         activeFlowStatus.value = typeof record.flowStatus === 'string' ? record.flowStatus : 'none';
         activeFlowInstanceId.value = record.flowInstanceId ?? null;
+        if (isDetailEntry.value) {
+          await loadDetailFlow();
+        }
       } catch (error) {
         errorMessage.value = error instanceof ApiError ? error.message : '记录加载失败';
       }
@@ -871,6 +929,92 @@ async function load(): Promise<void> {
 onMounted(() => {
   void load();
 });
+
+/** 只读详情：按当前记录加载流程详情（发起人/待办审批人身份与当前节点出线审批按钮） */
+async function loadDetailFlow(): Promise<void> {
+  if (!isDetailEntry.value || !formId.value || activeRecordId.value === null) {
+    flowDetail.value = null;
+    return;
+  }
+  flowActionError.value = '';
+  try {
+    flowDetail.value = await fetchRecordFlowDetail(formId.value, activeRecordId.value);
+  } catch (error) {
+    flowDetail.value = null;
+    flowActionError.value = error instanceof ApiError || error instanceof Error ? error.message : '流程信息加载失败';
+  }
+}
+
+/** 详情流程动作成功后的统一刷新：更新记录流程状态/实例与流程详情，并提示结果 */
+async function refreshDetailFlowAfterAction(message: string): Promise<void> {
+  savedTip.value = message;
+  ElMessage.success(message);
+  if (!isDetailEntry.value || !formId.value || activeRecordId.value === null) return;
+  try {
+    const record = await fetchRecord(formId.value, activeRecordId.value);
+    activeFlowStatus.value = typeof record.flowStatus === 'string' ? record.flowStatus : 'none';
+    activeFlowInstanceId.value = record.flowInstanceId ?? null;
+    flowDetail.value = await fetchRecordFlowDetail(formId.value, activeRecordId.value);
+  } catch (error) {
+    flowActionError.value =
+      error instanceof ApiError || error instanceof Error ? error.message : '流程信息刷新失败，请稍后重试';
+  }
+}
+
+/** 点击详情审批按钮：节点开启审批备注时先弹备注框（留空可跳过），未开启时直接执行 */
+function requestDetailApprove(button: FlowActionButton): void {
+  if (!pendingApproveTask.value || flowActionBusy.value) return;
+  flowActionError.value = '';
+  if (!detailFlowCommentEnabled.value) {
+    void runDetailApprove(button, null);
+    return;
+  }
+  pendingApproveButton.value = button;
+  commentDialogVisible.value = true;
+}
+
+function confirmDetailComment(comment: string): void {
+  const button = pendingApproveButton.value;
+  pendingApproveButton.value = null;
+  commentDialogVisible.value = false;
+  if (!button) return;
+  const text = comment.trim() ? comment.trim() : null;
+  void runDetailApprove(button, text);
+}
+
+function skipDetailComment(): void {
+  const button = pendingApproveButton.value;
+  pendingApproveButton.value = null;
+  commentDialogVisible.value = false;
+  if (button) void runDetailApprove(button, null);
+}
+
+watch(commentDialogVisible, (visible) => {
+  if (!visible) pendingApproveButton.value = null;
+});
+
+/** 执行详情审批动作：沿所点审批按钮对应出线流转（approveTask 携带 edgeId 与审批备注） */
+async function runDetailApprove(button: FlowActionButton, comment: string | null): Promise<void> {
+  const task = pendingApproveTask.value;
+  if (!task || flowActionBusy.value) return;
+  flowActionBusy.value = true;
+  flowActionError.value = '';
+  try {
+    await approveTask(task.id, comment ?? undefined, button.edgeId || null);
+    let message = '审批已提交';
+    if (button.targetNodeType === 'start') {
+      message = '已退回发起人';
+    } else if (button.targetNodeType === 'end') {
+      message = '审批已通过';
+    }
+    await refreshDetailFlowAfterAction(message);
+  } catch (error) {
+    flowActionError.value =
+      error instanceof ApiError || error instanceof Error ? error.message : '审批处理失败，请稍后重试';
+  } finally {
+    flowActionBusy.value = false;
+  }
+}
 
 /** 表格表单行深拷贝（拷贝行对象与嵌套子表 nestedRows 数组，避免编辑污染记录回显） */
 function cloneTableRows(raw: unknown[]): Array<Record<string, unknown>> {
@@ -1442,6 +1586,15 @@ provide(FORM_RUNTIME_KEY, {
         data-testid="runtime-form-error"
       />
       <el-alert
+        v-if="flowActionError"
+        :title="flowActionError"
+        type="error"
+        show-icon
+        :closable="false"
+        class="runtime-alert"
+        data-testid="runtime-flow-action-error"
+      />
+      <el-alert
         v-if="savedTip"
         :title="savedTip"
         type="success"
@@ -1482,6 +1635,27 @@ provide(FORM_RUNTIME_KEY, {
           :option="runtimeOption"
           :disabled="isReadOnly"
         />
+        <div v-if="showDetailFlowActions" class="runtime-flow-actions" data-testid="runtime-flow-actions">
+          <el-button
+            v-for="(button, index) in detailFlowActionButtons"
+            :key="`runtime-flow-action-${button.edgeId}-${index}`"
+            :type="button.targetNodeType === 'start' ? 'danger' : 'primary'"
+            :plain="button.targetNodeType === 'start'"
+            :loading="flowActionBusy"
+            :title="button.targetNodeName ? `流转至：${button.targetNodeName}` : undefined"
+            data-testid="runtime-flow-action-btn"
+            :data-edge-id="button.edgeId"
+            :data-target-node-id="button.targetNodeId"
+            :data-target-node-type="button.targetNodeType"
+            @click="requestDetailApprove(button)"
+          >
+            <el-icon v-if="button.icon" class="runtime-button-icon">
+              <component :is="elementIconComponent(button.icon)" />
+            </el-icon>
+            <span>{{ button.label || button.name }}</span>
+            <span v-if="showDetailTargetSuffix(button)" class="runtime-flow-target">→ {{ button.targetNodeName }}</span>
+          </el-button>
+        </div>
         <div class="runtime-actions">
           <template v-if="!isReadOnly">
             <el-button
@@ -1557,6 +1731,14 @@ provide(FORM_RUNTIME_KEY, {
         </div>
       </div>
     </template>
+
+    <ApprovalCommentDialog
+      v-model="commentDialogVisible"
+      :node-name="flowDetail?.instance.currentNodeName"
+      :action-label="pendingApproveActionLabel"
+      @confirm="confirmDetailComment"
+      @skip="skipDetailComment"
+    />
   </div>
 </template>
 
@@ -1607,6 +1789,20 @@ provide(FORM_RUNTIME_KEY, {
   border: 1px solid var(--lc-border);
   border-radius: var(--lc-radius-lg);
   background: var(--lc-surface);
+}
+
+.runtime-flow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.runtime-flow-target {
+  margin-left: 4px;
+  font-size: 11px;
+  opacity: 0.85;
 }
 
 .runtime-actions {
