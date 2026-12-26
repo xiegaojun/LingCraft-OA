@@ -1792,6 +1792,8 @@ export interface RecycleRecordItem {
   recordId: number;
   /** 记录标识（按表单标题推导规则：首字段文本/选项/数字日期/流水号，缺省「记录 #<id>」） */
   recordTitle: string;
+  /** 应用名：引用该表单的菜单名（按菜单 id 升序；无菜单引用时为空数组，界面显示「—」） */
+  appNames: string[];
   deletedAt: string | null;
 }
 

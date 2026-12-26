@@ -14,6 +14,7 @@ import {
 } from '@/api/forms';
 import { fetchBoundFlows, submitApproval } from '@/api/flows';
 import { fetchButtonDefinitions } from '@/api/buttons';
+import { fetchDeletedRecycleRecord } from '@/api/recycle';
 import { ApiError } from '@/api/http';
 import MenuIcon from '@/components/MenuIcon.vue';
 import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
@@ -87,6 +88,11 @@ const props = defineProps<{
   tabId?: string;
   /** 只读查看模式（视图「查看」行操作）：禁用输入并隐藏保存/重置/提交/脚本动作按钮 */
   readOnly?: boolean;
+  /**
+   * 已删除记录只读查看（回收站「查看」，票 #84）：记录经回收站已删记录接口读取（仍按删除人隔离），
+   * 始终只读（无流程按钮、不可编辑、不可保存）。
+   */
+  deleted?: boolean;
 }>();
 
 interface FormCreateApi {
@@ -193,12 +199,25 @@ const formId = computed(() => {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 });
 
-/** 审批期间（pending）或视图「查看」只读模式：禁用输入、隐藏保存/重置与提交审批 */
-const isReadOnly = computed(() => activeFlowStatus.value === 'pending' || props.readOnly === true);
+/** 审批期间（pending）、视图「查看」只读模式或回收站已删记录查看：禁用输入、隐藏保存/重置与提交审批 */
+const isReadOnly = computed(
+  () => activeFlowStatus.value === 'pending' || props.readOnly === true || props.deleted === true,
+);
 /** 记录模式标签：查看（只读）/ 编辑 / 新增 */
 const runtimeModeLabel = computed(() => {
-  if (props.readOnly === true) return '查看记录';
+  if (props.readOnly === true || props.deleted === true) return '查看记录';
   return activeRecordId.value ? '编辑记录' : '新增记录';
+});
+/** 只读提示文案与 testid：回收站已删记录 / 视图查看 / 审批中只读 */
+const readOnlyTip = computed(() => {
+  if (props.deleted === true) return '回收站查看模式：记录已删除，仅可查看内容，不可修改';
+  if (props.readOnly === true) return '查看模式：仅可查看记录内容，不可修改';
+  return '记录正在审批中，表单字段只读，审批通过后可继续编辑';
+});
+const readOnlyTipTestId = computed(() => {
+  if (props.deleted === true) return 'runtime-deleted-readonly-tip';
+  if (props.readOnly === true) return 'runtime-view-readonly-tip';
+  return 'runtime-readonly-tip';
 });
 /** 启用草稿：显示「保存草稿」按钮（跳过前端必填校验，后端以 draft 参数保存 flow_status=none 记录） */
 const draftEnabled = computed(() => form.value?.draftEnabled === true);
@@ -813,7 +832,11 @@ async function load(): Promise<void> {
     activeRecordId.value = null;
     if (requestedRecordId !== null) {
       try {
-        const record = await fetchRecord(formId.value, requestedRecordId);
+        // 回收站「查看」已删记录：走回收站已删记录读取接口（按删除人隔离），其余入口读在库记录
+        const record =
+          props.deleted === true
+            ? await fetchDeletedRecycleRecord(formId.value, requestedRecordId)
+            : await fetchRecord(formId.value, requestedRecordId);
         fillFromRecord(record);
         activeRecordId.value = requestedRecordId;
         activeFlowStatus.value = typeof record.flowStatus === 'string' ? record.flowStatus : 'none';
@@ -1407,16 +1430,12 @@ provide(FORM_RUNTIME_KEY, {
       />
       <el-alert
         v-if="isReadOnly"
-        :title="
-          props.readOnly === true
-            ? '查看模式：仅可查看记录内容，不可修改'
-            : '记录正在审批中，表单字段只读，审批通过后可继续编辑'
-        "
+        :title="readOnlyTip"
         type="warning"
         show-icon
         :closable="false"
         class="runtime-alert"
-        :data-testid="props.readOnly === true ? 'runtime-view-readonly-tip' : 'runtime-readonly-tip'"
+        :data-testid="readOnlyTipTestId"
       />
       <el-alert
         v-if="canResubmitAfterReturn"
