@@ -13,6 +13,7 @@ import {
 import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
 import FlowDetailDrawer from '@/components/flow/FlowDetailDrawer.vue';
+import { DEFAULT_LIST_PAGE_SIZE, useTablePrefs, type TablePrefsHandle } from '@/composables/useTablePrefs';
 import { useDesktopStore } from '@/stores/desktop';
 import type {
   FlowCcItem,
@@ -33,6 +34,7 @@ import { flowActionLabel, flowStatusLabel } from './flow-format';
  *   切换页签保留搜索词并按当前搜索词重新查询；
  * - 五个页签均为服务端分页（默认每页 10 条，可选 10/20/50/100，统一分页组件与 `{ list, total, page, pageSize }` 形状），
  *   页签标题显示过滤后的总条数；处理待办/撤回/删除草稿等操作后刷新当前页与计数（当前页越界时回到最后一页）；
+ *   各页签表格的列宽拖拽与每页条数按「用户 + 表身份」本地记忆（`builtin:flow-center:<tab>`，票 #98），页签之间互不影响；
  * - 流程详情抽屉展示业务数据（只读）、审批进度、任务处理状态与审批历史；
  * - 待办任务可同意、驳回（可选退回线指向的更早节点或开始节点）或转交其他启用用户；节点开启「启用审批备注」时点击按钮先弹备注输入框；
  * - 发起人可在「我发起的」中撤回审批中的实例，被驳回/已撤回的实例可「重新提交」（打开表单窗口编辑记录后重新提交审批）；
@@ -58,18 +60,30 @@ interface TabPage<T> {
   pageSize: number;
 }
 
-function emptyTabPage<T>(): TabPage<T> {
-  return { list: [], total: 0, page: 1, pageSize: 10 };
+/**
+ * 五个页签各自的表格本地偏好（票 #98 补 #75 覆盖缺口）：列宽拖拽与 pageSize 按「用户 + 表身份」
+ * 记忆（`builtin:flow-center:<tab>`），页签之间互不影响。
+ */
+const tablePrefs: Record<CenterTab, TablePrefsHandle> = {
+  todo: useTablePrefs('builtin:flow-center:todo'),
+  done: useTablePrefs('builtin:flow-center:done'),
+  started: useTablePrefs('builtin:flow-center:started'),
+  cc: useTablePrefs('builtin:flow-center:cc'),
+  drafts: useTablePrefs('builtin:flow-center:drafts'),
+};
+
+function emptyTabPage<T>(tab: CenterTab): TabPage<T> {
+  return { list: [], total: 0, page: 1, pageSize: tablePrefs[tab].getPageSize(DEFAULT_LIST_PAGE_SIZE) };
 }
 
 const activeTab = ref<CenterTab>('todo');
 const loading = ref(false);
 const loadError = ref('');
-const todoTab = reactive<TabPage<FlowTodoItem>>(emptyTabPage<FlowTodoItem>());
-const doneTab = reactive<TabPage<FlowDoneItem>>(emptyTabPage<FlowDoneItem>());
-const startedTab = reactive<TabPage<FlowInstanceItem>>(emptyTabPage<FlowInstanceItem>());
-const ccTab = reactive<TabPage<FlowCcItem>>(emptyTabPage<FlowCcItem>());
-const draftsTab = reactive<TabPage<FlowDraftItem>>(emptyTabPage<FlowDraftItem>());
+const todoTab = reactive<TabPage<FlowTodoItem>>(emptyTabPage<FlowTodoItem>('todo'));
+const doneTab = reactive<TabPage<FlowDoneItem>>(emptyTabPage<FlowDoneItem>('done'));
+const startedTab = reactive<TabPage<FlowInstanceItem>>(emptyTabPage<FlowInstanceItem>('started'));
+const ccTab = reactive<TabPage<FlowCcItem>>(emptyTabPage<FlowCcItem>('cc'));
+const draftsTab = reactive<TabPage<FlowDraftItem>>(emptyTabPage<FlowDraftItem>('drafts'));
 
 /** 顶部搜索词：作用于当前页签列表，切换页签保留并重新查询 */
 const keyword = ref('');
@@ -248,6 +262,7 @@ function handlePageChange(tab: CenterTab, page: number): void {
 function handlePageSizeChange(tab: CenterTab, size: number): void {
   const state = pageStateOf(tab);
   state.pageSize = size;
+  tablePrefs[tab].savePageSize(size);
   state.page = 1;
   void loadTab(tab);
 }
@@ -393,14 +408,46 @@ onBeforeUnmount(() => {
           border
           empty-text="暂无待办任务"
           data-testid="flow-todo-table"
+          @header-dragend="tablePrefs.todo.handleHeaderDragend"
         >
-          <el-table-column prop="flowName" label="流程名称" min-width="120" show-overflow-tooltip />
-          <el-table-column label="业务记录" min-width="150" show-overflow-tooltip>
+          <el-table-column
+            prop="flowName"
+            column-key="flowName"
+            label="流程名称"
+            :width="tablePrefs.todo.columnWidth('flowName')"
+            :min-width="tablePrefs.todo.columnWidth('flowName') ? undefined : 120"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            column-key="recordTitle"
+            label="业务记录"
+            :width="tablePrefs.todo.columnWidth('recordTitle')"
+            :min-width="tablePrefs.todo.columnWidth('recordTitle') ? undefined : 150"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ recordTitleOf(row.formName, row.recordTitle) }}</template>
           </el-table-column>
-          <el-table-column prop="nodeName" label="当前节点" width="110" show-overflow-tooltip />
-          <el-table-column prop="initiatorName" label="发起人" width="90" show-overflow-tooltip />
-          <el-table-column prop="startedAt" label="发起时间" width="150" show-overflow-tooltip />
+          <el-table-column
+            prop="nodeName"
+            column-key="nodeName"
+            label="当前节点"
+            :width="tablePrefs.todo.columnWidth('nodeName') ?? 110"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            prop="initiatorName"
+            column-key="initiatorName"
+            label="发起人"
+            :width="tablePrefs.todo.columnWidth('initiatorName') ?? 90"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            prop="startedAt"
+            column-key="startedAt"
+            label="发起时间"
+            :width="tablePrefs.todo.columnWidth('startedAt') ?? 150"
+            show-overflow-tooltip
+          />
           <el-table-column label="操作" width="110" align="center" fixed="right">
             <template #default="{ row }">
               <el-button
@@ -439,19 +486,56 @@ onBeforeUnmount(() => {
           border
           empty-text="暂无已办任务"
           data-testid="flow-done-table"
+          @header-dragend="tablePrefs.done.handleHeaderDragend"
         >
-          <el-table-column prop="flowName" label="流程名称" min-width="120" show-overflow-tooltip />
-          <el-table-column label="业务记录" min-width="150" show-overflow-tooltip>
+          <el-table-column
+            prop="flowName"
+            column-key="flowName"
+            label="流程名称"
+            :width="tablePrefs.done.columnWidth('flowName')"
+            :min-width="tablePrefs.done.columnWidth('flowName') ? undefined : 120"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            column-key="recordTitle"
+            label="业务记录"
+            :width="tablePrefs.done.columnWidth('recordTitle')"
+            :min-width="tablePrefs.done.columnWidth('recordTitle') ? undefined : 150"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ recordTitleOf(row.formName, row.recordTitle) }}</template>
           </el-table-column>
-          <el-table-column prop="nodeName" label="审批节点" width="110" show-overflow-tooltip />
-          <el-table-column label="处理结果" width="80" align="center">
+          <el-table-column
+            prop="nodeName"
+            column-key="nodeName"
+            label="审批节点"
+            :width="tablePrefs.done.columnWidth('nodeName') ?? 110"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            column-key="action"
+            label="处理结果"
+            :width="tablePrefs.done.columnWidth('action') ?? 80"
+            align="center"
+          >
             <template #default="{ row }">{{ flowActionLabel(row.action) }}</template>
           </el-table-column>
-          <el-table-column label="审批备注" min-width="130" show-overflow-tooltip>
+          <el-table-column
+            column-key="comment"
+            label="审批备注"
+            :width="tablePrefs.done.columnWidth('comment')"
+            :min-width="tablePrefs.done.columnWidth('comment') ? undefined : 130"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ row.comment || '—' }}</template>
           </el-table-column>
-          <el-table-column prop="completedAt" label="处理时间" width="150" show-overflow-tooltip />
+          <el-table-column
+            prop="completedAt"
+            column-key="completedAt"
+            label="处理时间"
+            :width="tablePrefs.done.columnWidth('completedAt') ?? 150"
+            show-overflow-tooltip
+          />
           <el-table-column label="操作" width="100" align="center" fixed="right">
             <template #default="{ row }">
               <el-button
@@ -490,23 +574,58 @@ onBeforeUnmount(() => {
           border
           empty-text="暂无发起的流程"
           data-testid="flow-started-table"
+          @header-dragend="tablePrefs.started.handleHeaderDragend"
         >
-          <el-table-column prop="flowName" label="流程名称" min-width="120" show-overflow-tooltip />
-          <el-table-column label="业务记录" min-width="150" show-overflow-tooltip>
+          <el-table-column
+            prop="flowName"
+            column-key="flowName"
+            label="流程名称"
+            :width="tablePrefs.started.columnWidth('flowName')"
+            :min-width="tablePrefs.started.columnWidth('flowName') ? undefined : 120"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            column-key="recordTitle"
+            label="业务记录"
+            :width="tablePrefs.started.columnWidth('recordTitle')"
+            :min-width="tablePrefs.started.columnWidth('recordTitle') ? undefined : 150"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ recordTitleOf(row.formName, row.recordTitle) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="90" align="center">
+          <el-table-column
+            column-key="status"
+            label="状态"
+            :width="tablePrefs.started.columnWidth('status') ?? 90"
+            align="center"
+          >
             <template #default="{ row }">
               <el-tag size="small" :type="statusTagType(row.status)" data-testid="flow-started-status">
                 {{ flowStatusLabel(row.status) }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="当前节点" width="110" show-overflow-tooltip>
+          <el-table-column
+            column-key="currentNodeName"
+            label="当前节点"
+            :width="tablePrefs.started.columnWidth('currentNodeName') ?? 110"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ row.currentNodeName || '—' }}</template>
           </el-table-column>
-          <el-table-column prop="startedAt" label="发起时间" width="150" show-overflow-tooltip />
-          <el-table-column label="完成时间" width="150" show-overflow-tooltip>
+          <el-table-column
+            prop="startedAt"
+            column-key="startedAt"
+            label="发起时间"
+            :width="tablePrefs.started.columnWidth('startedAt') ?? 150"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            column-key="finishedAt"
+            label="完成时间"
+            :width="tablePrefs.started.columnWidth('finishedAt') ?? 150"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ row.finishedAt || '—' }}</template>
           </el-table-column>
           <el-table-column label="操作" width="210" align="center" fixed="right">
@@ -568,14 +687,46 @@ onBeforeUnmount(() => {
           border
           empty-text="暂无抄送记录"
           data-testid="flow-cc-table"
+          @header-dragend="tablePrefs.cc.handleHeaderDragend"
         >
-          <el-table-column prop="flowName" label="流程名称" min-width="120" show-overflow-tooltip />
-          <el-table-column label="业务记录" min-width="150" show-overflow-tooltip>
+          <el-table-column
+            prop="flowName"
+            column-key="flowName"
+            label="流程名称"
+            :width="tablePrefs.cc.columnWidth('flowName')"
+            :min-width="tablePrefs.cc.columnWidth('flowName') ? undefined : 120"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            column-key="recordTitle"
+            label="业务记录"
+            :width="tablePrefs.cc.columnWidth('recordTitle')"
+            :min-width="tablePrefs.cc.columnWidth('recordTitle') ? undefined : 150"
+            show-overflow-tooltip
+          >
             <template #default="{ row }">{{ recordTitleOf(row.formName, row.recordTitle) }}</template>
           </el-table-column>
-          <el-table-column prop="nodeName" label="抄送节点" width="110" show-overflow-tooltip />
-          <el-table-column prop="initiatorName" label="发起人" width="90" show-overflow-tooltip />
-          <el-table-column prop="createdAt" label="抄送时间" width="150" show-overflow-tooltip />
+          <el-table-column
+            prop="nodeName"
+            column-key="nodeName"
+            label="抄送节点"
+            :width="tablePrefs.cc.columnWidth('nodeName') ?? 110"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            prop="initiatorName"
+            column-key="initiatorName"
+            label="发起人"
+            :width="tablePrefs.cc.columnWidth('initiatorName') ?? 90"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            prop="createdAt"
+            column-key="createdAt"
+            label="抄送时间"
+            :width="tablePrefs.cc.columnWidth('createdAt') ?? 150"
+            show-overflow-tooltip
+          />
           <el-table-column label="操作" width="100" align="center" fixed="right">
             <template #default="{ row }">
               <el-button
@@ -614,11 +765,38 @@ onBeforeUnmount(() => {
           border
           empty-text="暂无草稿"
           data-testid="flow-drafts-table"
+          @header-dragend="tablePrefs.drafts.handleHeaderDragend"
         >
-          <el-table-column prop="recordTitle" label="标题" min-width="160" show-overflow-tooltip />
-          <el-table-column prop="formName" label="表单名" min-width="130" show-overflow-tooltip />
-          <el-table-column prop="createdAt" label="创建时间" width="150" show-overflow-tooltip />
-          <el-table-column prop="updatedAt" label="更新时间" width="150" show-overflow-tooltip />
+          <el-table-column
+            prop="recordTitle"
+            column-key="recordTitle"
+            label="标题"
+            :width="tablePrefs.drafts.columnWidth('recordTitle')"
+            :min-width="tablePrefs.drafts.columnWidth('recordTitle') ? undefined : 160"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            prop="formName"
+            column-key="formName"
+            label="表单名"
+            :width="tablePrefs.drafts.columnWidth('formName')"
+            :min-width="tablePrefs.drafts.columnWidth('formName') ? undefined : 130"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            prop="createdAt"
+            column-key="createdAt"
+            label="创建时间"
+            :width="tablePrefs.drafts.columnWidth('createdAt') ?? 150"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            prop="updatedAt"
+            column-key="updatedAt"
+            label="更新时间"
+            :width="tablePrefs.drafts.columnWidth('updatedAt') ?? 150"
+            show-overflow-tooltip
+          />
           <el-table-column label="操作" width="150" align="center" fixed="right">
             <template #default="{ row }">
               <el-button size="small" link type="primary" data-testid="flow-draft-edit-btn" @click="openDraft(row)">

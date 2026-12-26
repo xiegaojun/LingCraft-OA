@@ -1047,7 +1047,9 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     });
     expect(otherRecordRes.status, JSON.stringify(otherRecordRes.body)).toBe(200);
     const otherRecord = otherRecordRes.body.data as { id: number };
-    const otherDelete = await withAuth(app.httpRequest().delete(`/api/forms/${otherForm.id}/records/${otherRecord.id}`));
+    const otherDelete = await withAuth(
+      app.httpRequest().delete(`/api/forms/${otherForm.id}/records/${otherRecord.id}`),
+    );
     expect(otherDelete.status, JSON.stringify(otherDelete.body)).toBe(200);
 
     // 没有任何已删记录的表单：任何账号都读不到定义
@@ -1083,10 +1085,7 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     const record = await withAuth(app.httpRequest().get(`/api/recycle/records/${formId}/${adminRecord.id}`));
     expect(record.status).toBe(200);
     expect(record.body.data).toMatchObject({ id: adminRecord.id, title: '管理员已删记录' });
-    const bobOwn = await withAuth(
-      app.httpRequest().get(`/api/recycle/records/${formId}/${bobRecord.id}`),
-      bob.token,
-    );
+    const bobOwn = await withAuth(app.httpRequest().get(`/api/recycle/records/${formId}/${bobRecord.id}`), bob.token);
     expect(bobOwn.status).toBe(200);
 
     // 按删除人隔离：bob 在另一表单下没有本人已删记录 → 404（不泄漏他人表单定义），admin 本人可读
