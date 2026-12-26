@@ -12,9 +12,11 @@
  *   - 必须显式 --apply 才真正执行，否则只打印计划；
  *   - --apply 前先 mysqldump 全量快照（--no-tablespaces / utf8mb4），快照失败即中止（零改动）。
  *
- * 清理：清空所有表单业务表数据行；置空视图/表单按钮与流程连线按钮 icon（不动 sys_button 目录）；
+ * 清理：清空所有表单业务表数据行；清空与业务记录关联的流程运行数据（flow_instance / flow_task /
+ * flow_route / flow_approval_record / flow_cc_record，不动 flow_def 定义）；
+ * 置空视图/表单按钮与流程连线按钮 icon（不动 sys_button 目录）；
  * 从表单定义 JSON 移除已废弃的 lcUserSelect / lcDeptSelect 字段（不 DROP 物理列）。
- * 保留：表单/视图/流程定义、用户/角色/菜单、sys_file 记录与磁盘文件。
+ * 保留：表单/视图/流程定义、用户/角色/菜单、sys_file 记录与磁盘文件、serial_counter 流水号计数。
  */
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';

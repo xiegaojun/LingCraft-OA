@@ -11,9 +11,12 @@ import { backupDatabaseWithMysqldump, type MysqlConnectionConfig } from '../app/
  * 1. 清空所有表单业务表的数据行（按 form_def 动态遍历；定义本身不动、物理列不 DROP）；
  * 2. 置空按钮 icon 配置：视图按钮（view_def.buttons）、表单按钮（form_def.buttons 与布局/rule 内按钮节点）、
  *    流程连线按钮（flow_def.definition.edges[].button.icon）；不动系统标准按钮目录 sys_button；
- * 3. 从表单定义 JSON（fields / layout / rule）移除已废弃的 lcUserSelect / lcDeptSelect 字段。
+ * 3. 从表单定义 JSON（fields / layout / rule）移除已废弃的 lcUserSelect / lcDeptSelect 字段；
+ * 4. 清空与业务记录关联的流程运行数据（实例 / 审批任务 / 审批历史 / 抄送记录 / 条件路由），
+ *    避免工作台「我的待办 / 我的已办 / 我发起的 / 抄送我的」指向已不存在的记录。
  *
- * 保留：表单/视图/流程定义本身、用户/角色/菜单、sys_file 记录与磁盘文件（脚本不触碰文件系统，仅写备份目录）。
+ * 保留：表单/视图/流程定义本身（含节点与连线配置）、用户/角色/菜单、sys_file 记录与磁盘文件
+ * （脚本不触碰文件系统，仅写备份目录）、sys_button 目录、serial_counter 流水号计数。
  *
  * 守卫：LC_RUNTIME_ENV 必须为 development；库名匹配 *-test 或 lingcraft-oa-v<N>-t<NN> 时默认拒绝
  * （仅隔离验证可显式 --allow-isolated-test-db）；必须 --apply 才真正执行，否则只打印计划；
@@ -44,12 +47,21 @@ const PROTECTED_TABLES: ReadonlySet<string> = new Set([
   'flow_def',
   'dashboard_def',
   'serial_counter',
-  'flow_instance',
-  'flow_task',
-  'flow_route',
+]);
+
+/**
+ * 与业务记录关联的流程运行数据表（按依赖顺序：先子表后实例表）。
+ * 实例表 flow_instance 被 task / route / approval_record / cc_record 以 instanceId 引用，
+ * approval_record 另以 taskId 引用 flow_task；库里无物理外键，仍按先子后父删除。
+ * 流程定义 flow_def（节点/连线配置）不在此列，必须保留。
+ */
+const FLOW_RUNTIME_TABLES: readonly string[] = [
   'flow_approval_record',
   'flow_cc_record',
-]);
+  'flow_route',
+  'flow_task',
+  'flow_instance',
+];
 
 /** 清理必需的元数据表（缺任一张即拒绝执行，避免半清理） */
 const REQUIRED_TABLES: readonly string[] = ['form_def', 'view_def', 'flow_def'];
@@ -92,6 +104,7 @@ interface SkippedItem {
 
 interface Plan {
   businessTables: BusinessTablePlan[];
+  flowRuntime: Array<{ tableName: string; rows: number }>;
   updates: RowUpdate[];
   icons: {
     viewButtons: number;
@@ -107,7 +120,7 @@ interface Plan {
   };
   skipped: SkippedItem[];
   untouchedTables: string[];
-  totals: { businessRows: number; icons: number; deprecatedFields: number };
+  totals: { businessRows: number; flowRuntimeRows: number; icons: number; deprecatedFields: number };
 }
 
 function parseArgs(argv: string[]): CliArgs {
@@ -384,15 +397,25 @@ async function readSnapshot(conn: mysql.Connection, database: string): Promise<D
 async function buildPlan(conn: mysql.Connection, snapshot: DefinitionSnapshot): Promise<Plan> {
   const plan: Plan = {
     businessTables: [],
+    flowRuntime: [],
     updates: [],
     icons: { viewButtons: 0, formButtons: 0, formLayoutButtons: 0, flowEdgeButtons: 0, total: 0 },
     deprecated: { fieldsRemoved: 0, nodesRemoved: 0, forms: [] },
     skipped: [],
     untouchedTables: [],
-    totals: { businessRows: 0, icons: 0, deprecatedFields: 0 },
+    totals: { businessRows: 0, flowRuntimeRows: 0, icons: 0, deprecatedFields: 0 },
   };
 
   const knownBusinessTables = new Set<string>();
+
+  // ④ 流程运行数据（先子表后实例表；仅统计存在的表，缺表不报错）
+  for (const tableName of FLOW_RUNTIME_TABLES) {
+    if (!snapshot.tables.has(tableName)) {
+      continue;
+    }
+    const rows = await queryCount(conn, `SELECT COUNT(*) FROM ${quoteIdentifier(tableName)}`);
+    plan.flowRuntime.push({ tableName, rows });
+  }
 
   for (const form of snapshot.forms) {
     const formId = readNumber(form.id);
@@ -407,13 +430,16 @@ async function buildPlan(conn: mysql.Connection, snapshot: DefinitionSnapshot): 
       });
     } else if (
       PROTECTED_TABLES.has(tableName) ||
+      FLOW_RUNTIME_TABLES.includes(tableName) ||
       tableName.startsWith('sys_') ||
       tableName.startsWith('_harden_bak_')
     ) {
       plan.skipped.push({
         scope: 'business-table',
         detail: `form_def#${formId}（${formName}）table_name="${tableName}"`,
-        reason: '命中受保护的系统/元数据表',
+        reason: FLOW_RUNTIME_TABLES.includes(tableName)
+          ? '流程运行数据表（由流程运行数据清理统一处理）'
+          : '命中受保护的系统/元数据表',
       });
     } else if (!snapshot.tables.has(tableName.toLowerCase())) {
       plan.skipped.push({
@@ -579,6 +605,7 @@ async function buildPlan(conn: mysql.Connection, snapshot: DefinitionSnapshot): 
     plan.icons.viewButtons + plan.icons.formButtons + plan.icons.formLayoutButtons + plan.icons.flowEdgeButtons;
   plan.totals = {
     businessRows: plan.businessTables.reduce((sum, item) => sum + item.rows, 0),
+    flowRuntimeRows: plan.flowRuntime.reduce((sum, item) => sum + item.rows, 0),
     icons: plan.icons.total,
     deprecatedFields: plan.deprecated.fieldsRemoved,
   };
@@ -588,6 +615,7 @@ async function buildPlan(conn: mysql.Connection, snapshot: DefinitionSnapshot): 
 function summarizePlan(plan: Plan): Record<string, unknown> {
   return {
     businessTables: plan.businessTables,
+    flowRuntime: plan.flowRuntime,
     icons: plan.icons,
     deprecated: plan.deprecated,
     skipped: plan.skipped,
@@ -602,9 +630,14 @@ function printHumanSummary(
   plan: Plan,
   counts: DefinitionSnapshot['counts'],
 ): void {
+  const flowRuntimeDetail =
+    plan.flowRuntime.length > 0
+      ? plan.flowRuntime.map((item) => `${item.tableName}=${item.rows}`).join('、')
+      : '（无流程运行数据表）';
   const lines = [
     `${LOG} 模式：${mode === 'apply' ? '执行（--apply）' : '仅计划（未传 --apply，不改库）'}；目标库：${database}`,
     `${LOG} 待清空业务表 ${plan.businessTables.length} 张 / 共 ${plan.totals.businessRows} 行；` +
+      `待清空流程运行数据 ${plan.totals.flowRuntimeRows} 行（${flowRuntimeDetail}）；` +
       `待置空 icon ${plan.totals.icons} 个（视图 ${plan.icons.viewButtons} / 表单 ${plan.icons.formButtons} / 表单节点 ${plan.icons.formLayoutButtons} / 流程连线 ${plan.icons.flowEdgeButtons}）；` +
       `待移除废弃字段 ${plan.totals.deprecatedFields} 个（关联节点 ${plan.deprecated.nodesRemoved} 个）`,
     `${LOG} 保留：表单定义 ${counts.formDefs} / 视图定义 ${counts.viewDefs} / 流程定义 ${counts.flowDefs} / sys_file ${counts.sysFiles} / sys_button ${counts.sysButtons}`,
@@ -700,9 +733,15 @@ async function main(): Promise<number> {
     process.stderr.write(`${LOG} mysqldump 快照完成：${backup.filePath}（${backup.sizeBytes} bytes）\n`);
 
     let businessRowsDeleted = 0;
+    let flowRuntimeRowsDeleted = 0;
     const updatedRows = { form_def: 0, view_def: 0, flow_def: 0 };
     await connection.beginTransaction();
     try {
+      // ④ 流程运行数据：按先子表后实例表的依赖顺序删除（flow_def 定义与连线配置不动）
+      for (const table of plan.flowRuntime) {
+        const [result] = await connection.query(`DELETE FROM ${quoteIdentifier(table.tableName)}`);
+        flowRuntimeRowsDeleted += readNumber((result as { affectedRows?: unknown }).affectedRows);
+      }
       for (const table of plan.businessTables) {
         const [result] = await connection.query(`DELETE FROM ${quoteIdentifier(table.tableName)}`);
         businessRowsDeleted += readNumber((result as { affectedRows?: unknown }).affectedRows);
@@ -723,8 +762,10 @@ async function main(): Promise<number> {
     const afterSnapshot = await readSnapshot(connection, config.database);
     const afterPlan = await buildPlan(connection, afterSnapshot);
     process.stderr.write(
-      `${LOG} 清理完成：业务行删除 ${businessRowsDeleted}；icon 置空 ${plan.totals.icons}；废弃字段移除 ${plan.totals.deprecatedFields}；` +
-        `剩余待清理（应为 0）：业务行 ${afterPlan.totals.businessRows} / icon ${afterPlan.totals.icons} / 废弃字段 ${afterPlan.totals.deprecatedFields}\n`,
+      `${LOG} 清理完成：业务行删除 ${businessRowsDeleted}；流程运行数据删除 ${flowRuntimeRowsDeleted}；` +
+        `icon 置空 ${plan.totals.icons}；废弃字段移除 ${plan.totals.deprecatedFields}；` +
+        `剩余待清理（应为 0）：业务行 ${afterPlan.totals.businessRows} / 流程运行数据 ${afterPlan.totals.flowRuntimeRows} / ` +
+        `icon ${afterPlan.totals.icons} / 废弃字段 ${afterPlan.totals.deprecatedFields}\n`,
     );
     process.stdout.write(
       `${JSON.stringify(
@@ -736,6 +777,7 @@ async function main(): Promise<number> {
           before: summarizePlan(plan),
           applied: {
             businessRowsDeleted,
+            flowRuntimeRowsDeleted,
             iconsCleared: plan.totals.icons,
             deprecatedFieldsRemoved: plan.totals.deprecatedFields,
             deprecatedNodesRemoved: plan.deprecated.nodesRemoved,
