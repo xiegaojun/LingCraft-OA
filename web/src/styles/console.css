@@ -1506,3 +1506,113 @@ html:not(.dark) body ._fc-m-con a[href='https://form-create.com/'] {
   color: var(--lc-signal-text);
   font-weight: 600;
 }
+
+/* ---- 审批记录组件画布占位（#90）：禁用态 miniature 步骤条（样例 docs/design/v5-samples/approval-record.html） ---- */
+:root .lc-ar-mini {
+  padding: 8px;
+  border: 1px solid var(--lc-brand);
+  border-radius: var(--lc-radius);
+  background: var(--lc-surface);
+  cursor: not-allowed;
+}
+
+:root .lc-ar-mini-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 7px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--lc-border);
+}
+
+:root .lc-ar-mini-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--lc-text-2);
+}
+
+:root .lc-ar-mini-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 19px;
+  padding: 0 6px;
+  border: 1px solid var(--lc-brand-border);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-brand-soft);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--lc-brand);
+}
+
+:root .lc-ar-mini-badge.is-muted {
+  border-color: var(--lc-border-strong);
+  background: var(--lc-surface-raised);
+  color: var(--lc-text-2);
+}
+
+:root .lc-ar-mini-steps {
+  padding: 8px 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-surface-raised);
+}
+
+:root .lc-ar-mini-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  min-height: 25px;
+  font-size: 10.5px;
+  color: var(--lc-text-3);
+}
+
+:root .lc-ar-mini-step:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 18px;
+  left: 6px;
+  width: 1.5px;
+  height: 15px;
+  background: var(--lc-border-strong);
+}
+
+:root .lc-ar-mini-dot {
+  position: relative;
+  z-index: 1;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--lc-border-strong);
+  border-radius: 50%;
+  background: var(--lc-surface);
+}
+
+:root .lc-ar-mini-dot.is-done {
+  border-color: var(--lc-success);
+  background: var(--lc-success);
+}
+
+:root .lc-ar-mini-dot.is-current {
+  border-color: var(--lc-signal);
+  background: var(--lc-signal);
+  box-shadow: 0 0 0 2px var(--lc-signal-soft);
+}
+
+:root .lc-ar-mini-step b {
+  font-weight: 500;
+  color: var(--lc-text-2);
+}
+
+:root .lc-ar-mini-tag {
+  font-size: 9.5px;
+  color: var(--lc-text-3);
+}
+
+:root .lc-ar-mini-foot {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 7px;
+  font-size: 10px;
+  color: var(--lc-text-3);
+}
