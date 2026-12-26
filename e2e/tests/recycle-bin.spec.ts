@@ -742,4 +742,80 @@ test.describe('回收站（Seam B 冒烟）', () => {
     });
     expect(own.ok()).toBeTruthy();
   });
+
+  test('数据页签「查看」（票 #98）：表单定义被软删后仍可开已删记录只读详情，定义读取按删除人隔离', async ({
+    page,
+    request,
+  }) => {
+    const { token: adminToken } = await adminSession(request);
+    const form = await createFormApi(request, adminToken, 'E2E软删定义表单');
+    const formMenu = await createFormMenuApi(request, adminToken, form.id, 'E2E软删定义入口');
+    const recycleMenuId = await menuIdByCode(request, adminToken, 'recycle-bin');
+    const recycleButtons = [
+      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'restore'),
+      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'purge'),
+    ];
+    const other = await createUserWithPermissions(request, adminToken, {
+      username: 'recycle-softdel-other',
+      name: '他人',
+      password: 'other-pass-1',
+      roleName: 'E2E软删定义他人',
+      menuIds: [formMenu.id, recycleMenuId],
+      buttonConfigIds: recycleButtons,
+    });
+    const otherToken = await loginToken(request, other.username, other.password);
+    // 仅回收站菜单权限、在该表单下没有本人已删记录的账号（定义读取应 404）
+    const bystander = await createUserWithPermissions(request, adminToken, {
+      username: 'recycle-softdel-bystander',
+      name: '旁观者',
+      password: 'bystander-pass-1',
+      roleName: 'E2E软删定义旁观',
+      menuIds: [recycleMenuId],
+      buttonConfigIds: recycleButtons,
+    });
+    const bystanderToken = await loginToken(request, bystander.username, bystander.password);
+
+    const record = await createRecordApi(request, adminToken, form.id, '软删定义记录');
+    await deleteRecordApi(request, adminToken, form.id, record.id);
+    const otherRecord = await createRecordApi(request, otherToken, form.id, '他人软删定义记录', formMenu.id);
+    await deleteRecordApi(request, otherToken, form.id, otherRecord.id, formMenu.id);
+
+    // 软删表单定义（仅元数据软删，业务表保留）：普通定义接口对软删定义 404
+    await apiDelete(request, adminToken, `/api/forms/${form.id}`);
+    const plain = await request.get(`/api/forms/${form.id}`, { headers: { Authorization: `Bearer ${adminToken}` } });
+    expect(plain.status()).toBe(404);
+
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'recycle-bin');
+    const panel = win.getByTestId('recycle-records-panel');
+    const row = panel.locator('.el-table__body tbody tr').filter({ hasText: '软删定义记录' });
+    await expect(row).toBeVisible();
+    await row.getByTestId('recycle-record-view-btn').click();
+
+    // 回收站窗口内开「查看」子标签：定义走含软删的回收站接口，渲染只读详情
+    await expect(win.getByTestId('window-tab')).toContainText('查看：E2E软删定义表单');
+    const detail = win.getByTestId('form-runtime-view');
+    await expect(detail).toBeVisible();
+    await expect(detail.getByTestId('runtime-deleted-readonly-tip')).toBeVisible();
+    await expect(detail.locator('.runtime-form input').first()).toHaveValue('软删定义记录');
+    await expect(detail.locator('.runtime-form input:not([disabled])')).toHaveCount(0);
+    await expect(detail.getByTestId('runtime-submit')).toHaveCount(0);
+
+    // 非超管（有回收站菜单权限 + 本人已删记录）读定义不再 403；无本人已删记录者 404（不泄漏他人表单定义）
+    const otherDefinition = await request.get(`/api/recycle/forms/${form.id}`, {
+      headers: { Authorization: `Bearer ${otherToken}` },
+    });
+    expect(otherDefinition.status()).toBe(200);
+    const bystanderDefinition = await request.get(`/api/recycle/forms/${form.id}`, {
+      headers: { Authorization: `Bearer ${bystanderToken}` },
+    });
+    expect(bystanderDefinition.status()).toBe(404);
+
+    // 隔离不回归：他人删除的记录列表不可见、读取接口对 admin 同样 404
+    await expect(panel.getByText('他人软删定义记录')).toHaveCount(0);
+    const leaked = await request.get(`/api/recycle/records/${form.id}/${otherRecord.id}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    expect(leaked.status()).toBe(404);
+  });
 });

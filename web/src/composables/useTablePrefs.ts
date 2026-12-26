@@ -95,14 +95,24 @@ export function useTablePrefs(tableKey: string | null | (() => string | null)) {
     { immediate: true },
   );
 
-  /** 写入当前用户偏好映射（存储不可用时静默忽略，不影响当前会话） */
+  /**
+   * 写入当前用户偏好映射（存储不可用时静默忽略，不影响当前会话）。
+   * 同一存储键可能被多个句柄共用（同一页面的多张表各持一个 tableKey）：
+   * 先读回磁盘最新快照再合并本表条目，避免后写入的句柄用挂载时的旧快照覆盖其它表已保存的偏好。
+   */
   function persist(): void {
     const key = storageKey.value;
     if (!key) {
       return;
     }
     try {
-      localStorage.setItem(key, JSON.stringify(prefsMap.value));
+      const latest = readPrefsMap(key);
+      const tableKey = resolvedKey.value;
+      const own = tableKey ? prefsMap.value[tableKey] : undefined;
+      if (tableKey && own) {
+        latest[tableKey] = own;
+      }
+      localStorage.setItem(key, JSON.stringify(latest));
     } catch {
       // 隐私模式/配额满：忽略，本次会话内仍按内存偏好生效
     }

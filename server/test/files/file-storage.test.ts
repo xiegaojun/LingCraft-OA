@@ -211,4 +211,50 @@ describe('文件域：上传、日期归档、本地磁盘存储与 UUID 直链�
     expect(pngDirect.status).toBe(200);
     expect(pngDirect.headers['content-type']).toBe('image/png');
   });
+
+  test('直链编码探测：GBK 可解码校验——UTF-16 / 二进制 text/* 不误标 gbk，判不出则保持原响应头', async () => {
+    // UTF-16LE（带 BOM）：GBK 解码器不报错但语义完全不对，不得误标 gbk
+    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('中文测试 utf-16', 'utf16le')]);
+    // UTF-16BE（带 BOM）
+    const utf16be = Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from('中文测试', 'utf16le').swap16()]);
+    // 二进制（非法 GBK 序列：0x81/0x82 后跟非法尾字节）+ NUL：判不出编码
+    const binary = Buffer.from([0x00, 0x01, 0x02, 0x81, 0x30, 0x82, 0x31, 0x7f]);
+    // 合法 GBK 仍标 gbk（回归）；超大 GBK 文本头部截断在双字节字符中间时仍标 gbk
+    // （前置 1 个 ASCII 字节使 64KB 探测窗口恰好停在 GBK 首字节上）
+    const gbk = Buffer.from([0xd6, 0xd0, 0xce, 0xc4, 0xb2, 0xe2, 0xca, 0xd4]);
+    const largeGbk = Buffer.concat([Buffer.from('A'), ...Array.from({ length: 40_000 }, () => gbk)]);
+
+    const undecidable = [utf16, utf16be, binary];
+    for (const [index, content] of undecidable.entries()) {
+      const uploaded = await uploadRequest(adminToken)
+        .field('source', 'system')
+        .attach('files', content, { filename: `undecidable-${index}.txt`, contentType: 'text/plain' });
+      expect(uploaded.status).toBe(200);
+      const file = (uploaded.body.data as FileItemBody[])[0];
+
+      const direct = await app.httpRequest().get(file.url).buffer(true).parse(binaryParser);
+      expect(direct.status).toBe(200);
+      // 判不出编码：不补 charset，保持原始 mime 与响应头语义
+      expect(direct.headers['content-type']).toBe('text/plain');
+      expect(direct.headers['content-disposition']).toContain('inline');
+      expect(direct.headers['x-content-type-options']).toBe('nosniff');
+      expect(Buffer.compare(direct.body as Buffer, content)).toBe(0);
+    }
+
+    const gbkUploaded = await uploadRequest(adminToken)
+      .field('source', 'system')
+      .attach('files', gbk, { filename: 'gbk-still.txt', contentType: 'text/plain' })
+      .attach('files', largeGbk, { filename: 'gbk-large.txt', contentType: 'text/plain' });
+    expect(gbkUploaded.status).toBe(200);
+    const [gbkFile, largeGbkFile] = gbkUploaded.body.data as FileItemBody[];
+
+    const gbkDirect = await app.httpRequest().get(gbkFile.url).buffer(true).parse(binaryParser);
+    expect(gbkDirect.status).toBe(200);
+    expect(gbkDirect.headers['content-type']).toBe('text/plain; charset=gbk');
+
+    const largeGbkDirect = await app.httpRequest().get(largeGbkFile.url).buffer(true).parse(binaryParser);
+    expect(largeGbkDirect.status).toBe(200);
+    expect(largeGbkDirect.headers['content-type']).toBe('text/plain; charset=gbk');
+    expect(Buffer.compare(largeGbkDirect.body as Buffer, largeGbk)).toBe(0);
+  });
 });

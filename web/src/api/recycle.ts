@@ -1,5 +1,6 @@
 import { request } from './http';
 import type {
+  FormItem,
   FormRecordItem,
   ListPage,
   RecycleFileItem,
@@ -30,6 +31,18 @@ export function fetchRecycleRecords(params: RecycleListQuery): Promise<ListPage<
 export function fetchDeletedRecycleRecord(formId: number, recordId: number): Promise<FormRecordItem> {
   return request<FormRecordItem>({
     url: `/recycle/records/${formId}/${recordId}`,
+    method: 'GET',
+  });
+}
+
+/**
+ * 回收站：已删记录「查看」用的表单定义（票 #98），含已软删的表单定义——
+ * 普通定义接口 `/forms/:id` 对软删定义 404、对无表单设计/表单菜单权限的账号 403，无法渲染已删记录详情。
+ * 隔离口径不放宽：仅当当前账号在该表单下有本人删除的软删记录时可读，否则 404。
+ */
+export function fetchRecycleFormDefinition(formId: number): Promise<FormItem> {
+  return request<FormItem>({
+    url: `/recycle/forms/${formId}`,
     method: 'GET',
   });
 }

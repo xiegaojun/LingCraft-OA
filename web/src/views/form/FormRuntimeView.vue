@@ -14,7 +14,7 @@ import {
 } from '@/api/forms';
 import { fetchBoundFlows, submitApproval } from '@/api/flows';
 import { fetchButtonDefinitions } from '@/api/buttons';
-import { fetchDeletedRecycleRecord } from '@/api/recycle';
+import { fetchDeletedRecycleRecord, fetchRecycleFormDefinition } from '@/api/recycle';
 import { ApiError } from '@/api/http';
 import MenuIcon from '@/components/MenuIcon.vue';
 import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
@@ -90,7 +90,7 @@ const props = defineProps<{
   readOnly?: boolean;
   /**
    * 已删除记录只读查看（回收站「查看」，票 #84）：记录经回收站已删记录接口读取（仍按删除人隔离），
-   * 始终只读（无流程按钮、不可编辑、不可保存）。
+   * 始终只读（无流程按钮、不可编辑、不可保存）；表单定义同样走回收站含软删的读取接口（票 #98）。
    */
   deleted?: boolean;
 }>();
@@ -805,7 +805,10 @@ async function load(): Promise<void> {
     if (!formId.value) {
       throw new Error('该菜单未绑定目标表单');
     }
-    const loadedForm = await fetchForm(formId.value);
+    // 回收站「查看」已删记录：定义走回收站含软删的读取接口（表单定义被软删后普通定义接口 404、
+    // 非超管无表单权限还会 403），其余入口读在库定义
+    const loadedForm =
+      props.deleted === true ? await fetchRecycleFormDefinition(formId.value) : await fetchForm(formId.value);
     form.value = loadedForm;
     rebuildRuntimeRule(loadedForm);
     resetValues();
@@ -817,16 +820,25 @@ async function load(): Promise<void> {
     } catch {
       buttonCatalog.value = {};
     }
-    try {
-      boundFlows.value = await fetchBoundFlows(formId.value);
-      selectedFlowId.value = boundFlows.value.length === 1 ? boundFlows.value[0].id : null;
-    } catch {
+    // 已删记录只读查看不显示任何流程按钮，无需拉取绑定流程（表单定义软删后该接口也不保证可用）
+    if (props.deleted !== true) {
+      try {
+        boundFlows.value = await fetchBoundFlows(formId.value);
+        selectedFlowId.value = boundFlows.value.length === 1 ? boundFlows.value[0].id : null;
+      } catch {
+        boundFlows.value = [];
+      }
+    } else {
       boundFlows.value = [];
+      selectedFlowId.value = null;
     }
     try {
       await loadOptions(loadedForm);
     } catch (error) {
-      errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '选项加载失败';
+      // 已删记录只读查看：关联目标表单可能已软删导致候选项读取失败，字段值与回显名称随记录返回，不阻断查看
+      if (props.deleted !== true) {
+        errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '选项加载失败';
+      }
     }
     const requestedRecordId = targetRecordId();
     activeRecordId.value = null;
