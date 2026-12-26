@@ -6,12 +6,14 @@ export const TOKEN_STORAGE_KEY = 'lingcraft_oa_token';
 export class ApiError extends Error {
   readonly status: number;
   readonly code: number;
+  readonly data: unknown;
 
-  constructor(status: number, code: number, message: string) {
+  constructor(status: number, code: number, message: string, data?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -46,7 +48,9 @@ instance.interceptors.response.use(
       if (envelope.code === 401) {
         handleUnauthorized();
       }
-      return Promise.reject(new ApiError(response.status, envelope.code, envelope.message || '请求失败'));
+      return Promise.reject(
+        new ApiError(response.status, envelope.code, envelope.message || '请求失败', envelope.data),
+      );
     }
     return response;
   },
@@ -67,7 +71,7 @@ instance.interceptors.response.use(
     if (status === 401 || code === 401) {
       handleUnauthorized();
     }
-    return Promise.reject(new ApiError(status, code, message));
+    return Promise.reject(new ApiError(status, code, message, envelope?.data));
   },
 );
 

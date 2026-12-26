@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { ElMessageBox } from 'element-plus';
 import { ApiError } from '@/api/http';
+import { fetchReleaseTask } from '@/api/release';
 import { useAuthStore } from '@/stores/auth';
+import { clearPendingSyncNotice, readPendingSyncNotice, type PendingSyncNotice } from '@/utils/syncPending';
 
 const route = useRoute();
 const router = useRouter();
@@ -14,6 +17,34 @@ const form = reactive({
 });
 const submitting = ref(false);
 const errorMessage = ref('');
+const pendingSync = ref<PendingSyncNotice | null>(readPendingSyncNotice());
+
+async function showPendingSyncResult(pending: PendingSyncNotice): Promise<void> {
+  let title = '环境数据同步完成';
+  let message = `已从${pending.sourceLabel}同步整库数据（任务 ${pending.taskId}）。整库已替换，请用源环境账号重新登录；请核对业务数据与上传文件。`;
+  let type: 'success' | 'error' = 'success';
+  try {
+    const task = await fetchReleaseTask(pending.taskId, pending.envKey);
+    if (task.status === 'failed') {
+      title = '环境数据同步未完成';
+      type = 'error';
+      message = `从${pending.sourceLabel}同步数据未成功：${task.error || '请查看任务日志'}。请核对本机数据与安全快照后重试。`;
+    } else {
+      const hint = task.syncResult?.completionHint?.trim();
+      message = `已从${pending.sourceLabel}同步整库数据（任务 ${pending.taskId}）。${
+        hint || '整库已替换，请用源环境账号重新登录；请核对业务数据与上传文件。'
+      }`;
+    }
+  } catch {
+    // 重新登录的账号可能无发布管理菜单权限，无法读取任务详情时展示通用完成提示
+  }
+  clearPendingSyncNotice();
+  void ElMessageBox.alert(message, title, {
+    confirmButtonText: '我知道了',
+    type,
+    closeOnClickModal: false,
+  }).catch(() => undefined);
+}
 
 async function handleSubmit(): Promise<void> {
   if (submitting.value) {
@@ -32,7 +63,10 @@ async function handleSubmit(): Promise<void> {
       typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/')
         ? route.query.redirect
         : '/desktop';
+    const pendingNotice = pendingSync.value;
+    if (pendingNotice) pendingSync.value = null;
     await router.replace(redirect);
+    if (pendingNotice) void showPendingSyncResult(pendingNotice);
   } catch (error) {
     errorMessage.value = error instanceof ApiError ? error.message : '登录失败，请稍后重试';
   } finally {
@@ -85,6 +119,17 @@ async function handleSubmit(): Promise<void> {
       <div class="login-form-box">
         <h2 class="login-title">欢迎回来</h2>
         <p class="login-sub">登录后进入你的工作桌面</p>
+
+        <el-alert
+          v-if="pendingSync"
+          :title="`整库已替换，请用源环境账号重新登录`"
+          :description="`已从${pendingSync.sourceLabel}同步整库数据到本机，请使用${pendingSync.sourceLabel}账号重新登录；登录后将展示同步结果与后续操作提示。`"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="login-error"
+          data-testid="login-sync-relogin-banner"
+        />
 
         <el-alert
           v-if="errorMessage"

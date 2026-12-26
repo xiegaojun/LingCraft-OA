@@ -1457,10 +1457,10 @@ catch { process.stdout.write(''); }
   }
 
   /** 供控制器未传 env 时根据本地 job 反查环境 */
-  async findJobEnvKey(taskId: string): Promise<DeployEnvKey | null> {
+  async findJobEnvKey(taskId: string): Promise<TaskEnvKey | null> {
     if (!TASK_ID_PATTERN.test(taskId) || taskId.includes('..')) return null;
     const job = await SysDeployJob.findOne({ taskId });
-    if (!job || (job.envKey !== 'test' && job.envKey !== 'prod')) return null;
+    if (!job || (job.envKey !== 'dev' && job.envKey !== 'test' && job.envKey !== 'prod')) return null;
     return job.envKey;
   }
 

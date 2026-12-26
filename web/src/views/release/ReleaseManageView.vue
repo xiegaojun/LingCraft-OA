@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
   fetchReleaseContext,
@@ -11,11 +12,14 @@ import {
   type ReleaseOverview,
   type ReleaseServerDto,
   type ReleaseTask,
+  type ReleaseTaskEnvKey,
   type ReleaseVersionItem,
 } from '@/api/release';
+import { fetchHealth } from '@/api/health';
 import { ApiError } from '@/api/http';
 import { useAuthStore } from '@/stores/auth';
 import { useDesktopStore } from '@/stores/desktop';
+import { writePendingSyncNotice } from '@/utils/syncPending';
 import type { MenuItem } from '@/types/api';
 import ReleaseEnvPanel from './components/ReleaseEnvPanel.vue';
 import ReleaseSslPanel from './components/ReleaseSslPanel.vue';
@@ -25,6 +29,8 @@ import ReleaseSwitchDialog from './components/ReleaseSwitchDialog.vue';
 import ReleaseDeleteDialog from './components/ReleaseDeleteDialog.vue';
 import ReleaseDetailDrawer from './components/ReleaseDetailDrawer.vue';
 import ReleaseRestoreDialog from './components/ReleaseRestoreDialog.vue';
+import ReleaseSyncDialog from './components/ReleaseSyncDialog.vue';
+import ReleaseMaintenanceOverlay from './components/ReleaseMaintenanceOverlay.vue';
 import ReleaseTaskView from './components/ReleaseTaskView.vue';
 import { ENV_LABELS, latestDeployAttemptFailed } from './utils';
 import './release.css';
@@ -33,6 +39,7 @@ const props = defineProps<{
   menu?: MenuItem;
 }>();
 
+const router = useRouter();
 const auth = useAuthStore();
 const desktop = useDesktopStore();
 
@@ -55,6 +62,13 @@ const canManageSsl = computed(() => menuId.value > 0 && auth.hasMenuButton(menuI
 const canConfigServer = computed(
   () => menuId.value > 0 && isDev.value && auth.hasMenuButton(menuId.value, 'configServer'),
 );
+// 同步按钮：固定按钮权限 syncData + 前端口径环境角色限制（admin 不豁免角色；生产环境不展示）
+const canSyncData = computed(() => menuId.value > 0 && auth.hasMenuButton(menuId.value, 'syncData'));
+const canSyncTest = computed(() => canSyncData.value && runtimeEnv.value === 'development');
+const canSyncProd = computed(
+  () => canSyncData.value && (runtimeEnv.value === 'development' || runtimeEnv.value === 'test'),
+);
+const syncTargetEnv = computed<ReleaseTaskEnvKey>(() => (runtimeEnv.value === 'test' ? 'test' : 'dev'));
 
 const rolePillText = computed(() => {
   if (runtimeEnv.value === 'production') return '当前实例：生产环境 · production';
@@ -148,13 +162,19 @@ onMounted(() => {
 });
 
 // ---------- 弹窗状态 ----------
-type ModalKind = 'publish' | 'pushProd' | 'switch' | 'delete' | 'task' | 'detail' | 'restore' | null;
+type ModalKind = 'publish' | 'pushProd' | 'switch' | 'delete' | 'task' | 'detail' | 'restore' | 'sync' | null;
 const activeModal = ref<ModalKind>(null);
 const publishInitialMode = ref<'new' | 'existing'>('new');
 const switchTarget = ref<ReleaseVersionItem | null>(null);
 const deleteIds = ref<string[]>([]);
 const detailRow = ref<ReleaseVersionItem | null>(null);
 const restoreFile = ref('');
+const syncSourceEnv = ref<ReleaseEnvKey>('test');
+
+function openSync(sourceEnv: ReleaseEnvKey): void {
+  syncSourceEnv.value = sourceEnv;
+  activeModal.value = 'sync';
+}
 
 function openPublish(mode: 'new' | 'existing'): void {
   publishInitialMode.value = mode;
@@ -194,8 +214,15 @@ function onRestoreOpen(file: string): void {
 // ---------- 统一任务轮询器（弹窗收起后继续轮询） ----------
 interface ActiveTaskMeta {
   taskId: string;
-  envKey: ReleaseEnvKey;
+  envKey: ReleaseTaskEnvKey;
   title: string;
+  sourceEnv?: ReleaseEnvKey;
+}
+
+interface SyncMaintenanceState {
+  message: string;
+  taskId: string;
+  progress: number;
 }
 
 const activeTaskMeta = ref<ActiveTaskMeta | null>(null);
@@ -204,9 +231,15 @@ const taskError = ref('');
 const notifyOnTerminal = ref(true);
 const taskStartMs = ref(Date.now());
 const nowMs = ref(Date.now());
+const maintenanceState = ref<SyncMaintenanceState | null>(null);
+const maintenanceHealthError = ref('');
 let pollTimer: number | undefined;
 let clockTimer: number | undefined;
+let healthTimer: number | undefined;
 let pollingInFlight = false;
+let healthInFlight = false;
+let healthEpoch = 0;
+let maintenanceActive = false;
 
 const taskIsTerminal = computed(() => taskData.value?.status === 'success' || taskData.value?.status === 'failed');
 const taskStripVisible = computed(
@@ -225,6 +258,23 @@ const taskElapsedText = computed(() => {
   return `${h}:${m}:${s}`;
 });
 
+function startClock(): void {
+  if (clockTimer !== undefined) return;
+  nowMs.value = Date.now();
+  clockTimer = window.setInterval(() => {
+    nowMs.value = Date.now();
+  }, 1000);
+}
+
+function stopHealthPolling(): void {
+  healthEpoch += 1;
+  healthInFlight = false;
+  if (healthTimer !== undefined) {
+    window.clearInterval(healthTimer);
+    healthTimer = undefined;
+  }
+}
+
 function stopTimers(): void {
   if (pollTimer !== undefined) {
     window.clearInterval(pollTimer);
@@ -234,11 +284,94 @@ function stopTimers(): void {
     window.clearInterval(clockTimer);
     clockTimer = undefined;
   }
+  stopHealthPolling();
+}
+
+function maintenanceFromError(err: unknown): { message?: string; taskId?: string | null } | null {
+  if (!(err instanceof ApiError) || err.status !== 503) return null;
+  const payload = err.data && typeof err.data === 'object' ? (err.data as { maintenance?: unknown }) : null;
+  const raw = payload?.maintenance;
+  if (!raw || typeof raw !== 'object') return null;
+  const info = raw as { active?: unknown; message?: unknown; taskId?: unknown };
+  if (info.active === false) return null;
+  return {
+    message: typeof info.message === 'string' ? info.message : undefined,
+    taskId: typeof info.taskId === 'string' ? info.taskId : null,
+  };
+}
+
+/** 同步完成/维护结束：落盘待展示结果标记 → 清除本地登录态 → 强制回登录页重新登录 */
+function forceReloginAfterSync(meta: ActiveTaskMeta): void {
+  const sourceEnv: ReleaseEnvKey = meta.sourceEnv ?? 'test';
+  writePendingSyncNotice({
+    taskId: meta.taskId,
+    envKey: meta.envKey,
+    sourceEnv,
+    sourceLabel: ENV_LABELS[sourceEnv],
+    createdAt: Date.now(),
+  });
+  stopTimers();
+  maintenanceActive = false;
+  maintenanceState.value = null;
+  maintenanceHealthError.value = '';
+  activeTaskMeta.value = null;
+  taskData.value = null;
+  activeModal.value = null;
+  auth.clearAuth();
+  void router.replace({ name: 'login', query: { reason: 'sync' } });
+}
+
+async function pollHealthOnce(meta: ActiveTaskMeta, epoch: number): Promise<void> {
+  if (healthInFlight || epoch !== healthEpoch) return;
+  healthInFlight = true;
+  try {
+    const health = await fetchHealth();
+    if (epoch !== healthEpoch) return;
+    maintenanceHealthError.value = '';
+    if (health.status === 'maintenance') {
+      const nextMessage = health.maintenance?.message?.trim();
+      if (nextMessage && maintenanceState.value) {
+        maintenanceState.value = { ...maintenanceState.value, message: nextMessage };
+      }
+      return;
+    }
+    stopHealthPolling();
+    maintenanceActive = false;
+    forceReloginAfterSync(meta);
+  } catch (err) {
+    if (epoch !== healthEpoch) return;
+    maintenanceHealthError.value = err instanceof Error ? err.message : '健康检查请求失败';
+  } finally {
+    if (epoch === healthEpoch) healthInFlight = false;
+  }
+}
+
+function startHealthPolling(meta: ActiveTaskMeta): void {
+  stopHealthPolling();
+  const epoch = healthEpoch;
+  void pollHealthOnce(meta, epoch);
+  healthTimer = window.setInterval(() => void pollHealthOnce(meta, epoch), 1000);
+}
+
+/** 任务轮询收到 503（维护闸门）或健康检查为 maintenance 时：停止任务轮询、切健康轮询并展示全局遮罩 */
+function beginMaintenanceMode(meta: ActiveTaskMeta, info: { message?: string; taskId?: string | null } | null): void {
+  if (maintenanceActive) return;
+  maintenanceActive = true;
+  stopTimers();
+  maintenanceState.value = {
+    message: info?.message || '环境数据同步中，系统维护中，请稍候',
+    taskId: info?.taskId || meta.taskId,
+    progress: taskData.value?.progress ?? 0,
+  };
+  maintenanceHealthError.value = '';
+  taskError.value = '';
+  startClock();
+  startHealthPolling(meta);
 }
 
 async function pollTaskOnce(): Promise<void> {
   const meta = activeTaskMeta.value;
-  if (!meta || pollingInFlight) return;
+  if (!meta || pollingInFlight || maintenanceActive) return;
   pollingInFlight = true;
   try {
     const task = await fetchReleaseTask(meta.taskId, meta.envKey);
@@ -247,13 +380,18 @@ async function pollTaskOnce(): Promise<void> {
     taskError.value = '';
     if (task.status === 'success' || task.status === 'failed') {
       stopTimers();
+      if (task.action === 'sync' && task.status === 'success' && task.syncResult?.reloginRequired !== false) {
+        forceReloginAfterSync(meta);
+        return;
+      }
+      const envForOverview: ReleaseEnvKey = meta.envKey === 'dev' ? viewEnvKey.value : meta.envKey;
       // 测试角色不可读生产概览：推送结束后刷新本机（测试）概览即可
-      if (isDev.value || meta.envKey === localEnvKey.value) {
-        void loadOverview(meta.envKey, true);
+      if (isDev.value || envForOverview === localEnvKey.value) {
+        void loadOverview(envForOverview, true);
       } else {
         void loadOverview(viewEnvKey.value, true);
       }
-      void loadContextAndServers();
+      if (task.action !== 'sync') void loadContextAndServers();
       if (notifyOnTerminal.value) {
         if (task.status === 'success') {
           const msg =
@@ -267,15 +405,25 @@ async function pollTaskOnce(): Promise<void> {
                     : '跨机转推版本已部署完成'
                   : task.action === 'bootstrap'
                     ? '服务器环境初始化已完成'
-                    : '数据库恢复任务已完成';
+                    : task.action === 'sync'
+                      ? '环境数据同步已完成'
+                      : '数据库恢复任务已完成';
           ElMessage.success(msg);
         } else {
-          ElMessage.error(`任务失败：${task.error || '请查看任务日志'}`);
+          ElMessage.error(
+            task.action === 'sync'
+              ? `环境数据同步失败：${task.error || '请查看任务日志'}`
+              : `任务失败：${task.error || '请查看任务日志'}`,
+          );
         }
       }
     }
   } catch (err) {
     if (activeTaskMeta.value?.taskId !== meta.taskId) return;
+    if (err instanceof ApiError && err.status === 503) {
+      beginMaintenanceMode(meta, maintenanceFromError(err));
+      return;
+    }
     taskError.value = err instanceof Error ? err.message : '读取任务进度失败';
     if (err instanceof ApiError && (err.status === 400 || err.status === 403 || err.status === 404)) {
       stopTimers();
@@ -292,16 +440,18 @@ function beginTask(meta: ActiveTaskMeta, options: { notify: boolean }): void {
   taskError.value = '';
   notifyOnTerminal.value = options.notify;
   taskStartMs.value = Date.now();
-  nowMs.value = Date.now();
+  startClock();
   void pollTaskOnce();
   pollTimer = window.setInterval(() => void pollTaskOnce(), 1800);
-  clockTimer = window.setInterval(() => {
-    nowMs.value = Date.now();
-  }, 1000);
   activeModal.value = 'task';
 }
 
-function onTaskStarted(payload: { taskId: string; envKey: ReleaseEnvKey; title: string }): void {
+function onTaskStarted(payload: {
+  taskId: string;
+  envKey: ReleaseTaskEnvKey;
+  title: string;
+  sourceEnv?: ReleaseEnvKey;
+}): void {
   beginTask(payload, { notify: true });
 }
 
@@ -335,9 +485,31 @@ onUnmounted(() => {
           <h2>发布管理</h2>
           <div class="rm-sub">平台代码版本发布 · 版本切换与回退 · SSL 证书运维（不覆盖业务数据库）</div>
         </div>
-        <span class="rm-role-pill" data-testid="release-runtime-env">
-          <i class="rm-dot" :class="{ amber: !isDev }"></i>{{ rolePillText }}
-        </span>
+        <div class="rm-heading-actions">
+          <span class="rm-role-pill" data-testid="release-runtime-env">
+            <i class="rm-dot" :class="{ amber: !isDev }"></i>{{ rolePillText }}
+          </span>
+          <button
+            v-if="canSyncTest"
+            type="button"
+            class="rm-btn"
+            data-testid="release-sync-test-btn"
+            title="从测试环境整库覆盖同步到本机（高危）"
+            @click="openSync('test')"
+          >
+            同步测试环境数据
+          </button>
+          <button
+            v-if="canSyncProd"
+            type="button"
+            class="rm-btn danger-plain"
+            data-testid="release-sync-prod-btn"
+            title="从生产环境整库覆盖同步到本机（高危）"
+            @click="openSync('prod')"
+          >
+            同步生产环境数据
+          </button>
+        </div>
       </div>
       <div class="rm-tabs" role="tablist" aria-label="发布管理页签">
         <button
@@ -485,14 +657,32 @@ onUnmounted(() => {
       @started="onTaskStarted"
     />
 
+    <ReleaseSyncDialog
+      v-if="activeModal === 'sync'"
+      :source-env="syncSourceEnv"
+      :target-env="syncTargetEnv"
+      @close="activeModal = null"
+      @started="onTaskStarted"
+    />
+
     <ReleaseTaskView
       v-if="activeModal === 'task'"
       :task="taskData"
       :title="activeTaskMeta?.title || '任务进度'"
       :task-error="taskError"
       :elapsed-text="taskElapsedText"
+      :source-env="activeTaskMeta?.sourceEnv"
       @minimize="activeModal = null"
       @close="onTaskClose"
+    />
+
+    <ReleaseMaintenanceOverlay
+      v-if="maintenanceState"
+      :message="maintenanceState.message"
+      :task-id="maintenanceState.taskId"
+      :progress="maintenanceState.progress"
+      :elapsed-text="taskElapsedText"
+      :health-error="maintenanceHealthError"
     />
   </div>
 </template>
