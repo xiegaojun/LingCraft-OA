@@ -22,7 +22,8 @@ const connectionOptions = {
 };
 
 function assertTestDatabase(name: string): void {
-  if (!/-test$/i.test(name)) {
+  // 与 scripts/reset-test-db.mjs 口径一致：*-test 后缀，或并行波次按票隔离库 lingcraft-oa-v<N>-t<NN>
+  if (!/-test$/i.test(name) && !/^lingcraft-oa-v\d+-t\d+$/i.test(name)) {
     throw new Error(`[test-db] refusing to use non-test database "${name}"`);
   }
 }
