@@ -49,7 +49,7 @@ export default defineConfig({
       timeout: 120_000,
       env: {
         ...process.env,
-        MYSQL_DATABASE: 'LingCraft-OA-test',
+        MYSQL_DATABASE: process.env.MYSQL_DATABASE_TEST || 'LingCraft-OA-test',
         JWT_SECRET: process.env.JWT_SECRET || 'lingcraft-oa-e2e-secret',
         // 关闭文件监听触发的 worker 重载（见 server/config/config.local.ts），避免 Windows fs.watch 误报导致测试服务重启
         LINGCRAFT_E2E: '1',

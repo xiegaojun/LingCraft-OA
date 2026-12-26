@@ -148,7 +148,7 @@ test.describe('组织架构部门成员与远程负责人选择（票 #69，Seam
     await fillPickerKeyword(page, 'dept-member-picker', 'lisi');
     await expect(picker.getByTestId('dept-member-picker-empty')).toBeVisible();
     await fillPickerKeyword(page, 'dept-member-picker', 'cross-pick');
-    await expect(picker.locator('.picker-option')).toHaveCount(20);
+    await expect(picker.locator('.picker-option')).toHaveCount(10);
     await expect(picker.getByTestId('dept-member-picker-pagination')).toContainText('25');
 
     // 第 1 页选第 1 项、第 2 页选第 1 项（不依赖并发建档的自增 ID 顺序），已选标签跨页保留为 2
@@ -157,7 +157,7 @@ test.describe('组织架构部门成员与远程负责人选择（票 #69，Seam
     await firstPageFirst.click();
     await expect(picker.getByTestId('dept-member-picker-selected-count')).toHaveText('1');
     await gotoPickerPage(page, 'dept-member-picker', 2);
-    await expect(picker.locator('.picker-option')).toHaveCount(5);
+    await expect(picker.locator('.picker-option')).toHaveCount(10);
     const secondPageFirst = picker.locator('.picker-option').first();
     const secondPickedId = Number((await secondPageFirst.getAttribute('data-testid'))?.split('-').pop());
     expect(secondPickedId).not.toBe(firstPickedId);
@@ -383,7 +383,7 @@ test.describe('组织架构部门成员与远程负责人选择（票 #69，Seam
 
     // 跨页新选 2 人（已选保留），再在弹窗已选标签区移除 1 个停用已选
     await fillPickerKeyword(page, 'org-leader-picker', '负责候选');
-    await expect(picker.locator('.picker-option')).toHaveCount(20);
+    await expect(picker.locator('.picker-option')).toHaveCount(10);
     const cand1Row = picker.locator('.picker-option').first();
     const cand1Id = Number((await cand1Row.getAttribute('data-testid'))?.split('-').pop());
     await cand1Row.click();
