@@ -30,6 +30,7 @@ const {
   total,
   page,
   pageSize,
+  tablePrefs,
   keywordInput,
   loading,
   loadError,
@@ -44,7 +45,9 @@ const {
   handleSelectionChange,
   clearSelection,
   reloadAfterBatchDelete,
-} = usePagedList<FormItem>((query) => fetchForms(query), '表单加载失败，请稍后重试');
+} = usePagedList<FormItem>((query) => fetchForms(query), '表单加载失败，请稍后重试', {
+  tableKey: 'builtin:form-design',
+});
 
 let unsubscribeSaved: (() => void) | null = null;
 
@@ -175,19 +178,50 @@ async function handleBatchDelete(): Promise<void> {
         empty-text="暂无匹配的表单"
         data-testid="form-table"
         @selection-change="handleSelectionChange"
+        @header-dragend="tablePrefs.handleHeaderDragend"
       >
         <el-table-column v-if="canDelete" type="selection" width="44" />
-        <el-table-column prop="id" label="ID" width="64" align="center" />
-        <el-table-column prop="name" label="表单名称" min-width="140" show-overflow-tooltip />
-        <el-table-column label="业务表名" min-width="150" show-overflow-tooltip>
+        <el-table-column
+          prop="id"
+          column-key="id"
+          label="ID"
+          :width="tablePrefs.columnWidth('id') ?? 64"
+          align="center"
+        />
+        <el-table-column
+          prop="name"
+          column-key="name"
+          label="表单名称"
+          :width="tablePrefs.columnWidth('name')"
+          :min-width="tablePrefs.columnWidth('name') ? undefined : 140"
+          show-overflow-tooltip
+        />
+        <el-table-column
+          column-key="tableName"
+          label="业务表名"
+          :width="tablePrefs.columnWidth('tableName')"
+          :min-width="tablePrefs.columnWidth('tableName') ? undefined : 150"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <code class="form-table-name">{{ row.tableName }}</code>
           </template>
         </el-table-column>
-        <el-table-column label="字段数" width="80" align="center">
+        <el-table-column
+          column-key="fieldCount"
+          label="字段数"
+          :width="tablePrefs.columnWidth('fieldCount') ?? 80"
+          align="center"
+        >
           <template #default="{ row }">{{ row.fields.length }}</template>
         </el-table-column>
-        <el-table-column prop="updatedAt" label="更新时间" width="158" show-overflow-tooltip />
+        <el-table-column
+          prop="updatedAt"
+          column-key="updatedAt"
+          label="更新时间"
+          :width="tablePrefs.columnWidth('updatedAt') ?? 158"
+          show-overflow-tooltip
+        />
         <el-table-column v-if="canEdit || canDelete" label="操作" width="130" align="center" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">

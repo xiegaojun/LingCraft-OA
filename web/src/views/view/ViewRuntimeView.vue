@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { deleteRecord, fetchForm, fetchFormDeptOptions, fetchFormRecordOptions } from '@/api/forms';
 import { ApiError } from '@/api/http';
 import { exportView, fetchView, fetchViewData, fetchViewRuntimeButtons, importView } from '@/api/views';
+import { useTablePrefs } from '@/composables/useTablePrefs';
 import MenuIcon from '@/components/MenuIcon.vue';
 import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
 import { useAuthStore } from '@/stores/auth';
@@ -87,6 +88,9 @@ const viewId = computed(() => {
   const parsed = Number(props.menu.target);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 });
+
+/** 表格本地偏好：按「用户 + 视图身份（view:<viewId>）」持久化列宽与 pageSize，本地列宽覆盖设计器配置 */
+const tablePrefs = useTablePrefs(() => (viewId.value !== null ? `view:${viewId.value}` : null));
 
 const fieldMap = computed<Record<string, FormField>>(() => {
   const map: Record<string, FormField> = {};
@@ -365,7 +369,7 @@ async function load(): Promise<void> {
     view.value = loadedView;
     form.value = loadedForm;
     page.value = 1;
-    pageSize.value = loadedView.pageSize;
+    pageSize.value = tablePrefs.getPageSize(loadedView.pageSize);
     appliedFilters.value = [];
     resetSearchValues();
     await loadSearchOptions(loadedView);
@@ -419,6 +423,7 @@ function handlePageChange(nextPage: number): void {
 
 function handlePageSizeChange(nextSize: number): void {
   pageSize.value = nextSize;
+  tablePrefs.savePageSize(nextSize);
   page.value = 1;
   void loadData();
 }
@@ -1084,6 +1089,7 @@ onUnmounted(() => {
         :empty-text="dataLoading ? '加载中…' : '暂无数据'"
         data-testid="view-runtime-table"
         @selection-change="handleSelectionChange"
+        @header-dragend="tablePrefs.handleHeaderDragend"
       >
         <el-table-column v-if="multiSelection" type="selection" width="44" fixed="left" />
         <el-table-column v-else-if="selectionEnabled" width="44" align="center" fixed="left">
@@ -1100,9 +1106,10 @@ onUnmounted(() => {
         <el-table-column
           v-for="column in visibleColumns"
           :key="column.field"
+          :column-key="column.field"
           :label="columnTitle(column)"
-          :width="column.width ?? undefined"
-          :min-width="column.width ? undefined : 120"
+          :width="tablePrefs.columnWidth(column.field) ?? column.width ?? undefined"
+          :min-width="(tablePrefs.columnWidth(column.field) ?? column.width) ? undefined : 120"
           show-overflow-tooltip
         >
           <template #default="{ row }">

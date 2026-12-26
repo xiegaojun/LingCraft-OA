@@ -68,6 +68,7 @@ const {
   total,
   page,
   pageSize,
+  tablePrefs,
   keywordInput,
   loading,
   loadError,
@@ -82,7 +83,10 @@ const {
   handleSelectionChange: handlePagedSelectionChange,
   clearSelection,
   reloadAfterBatchDelete,
-} = usePagedList<RoleItem>((query) => fetchRoles(query), '角色加载失败，请稍后重试');
+} = usePagedList<RoleItem>((query) => fetchRoles(query), '角色加载失败，请稍后重试', {
+  // 稳定表身份：角色管理列表与选角色弹窗各自独立记忆
+  tableKey: props.mode === 'pick' ? 'builtin:role-pick' : 'builtin:role-manage',
+});
 
 // ---------- 勾选（batch：批量删除；pick：选角色同步） ----------
 
@@ -321,6 +325,7 @@ onMounted(() => {
         empty-text="暂无匹配的角色"
         :data-testid="`${testid}-table`"
         @selection-change="handleTableSelectionChange"
+        @header-dragend="tablePrefs.handleHeaderDragend"
       >
         <el-table-column
           v-if="mode === 'pick' || canDelete"
@@ -328,28 +333,55 @@ onMounted(() => {
           width="44"
           :selectable="isRoleSelectable"
         />
-        <el-table-column label="角色名称" min-width="130" show-overflow-tooltip>
+        <el-table-column
+          column-key="name"
+          label="角色名称"
+          :width="tablePrefs.columnWidth('name')"
+          :min-width="tablePrefs.columnWidth('name') ? undefined : 130"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span class="role-name">{{ row.name }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="备注" min-width="150" show-overflow-tooltip>
+        <el-table-column
+          column-key="remark"
+          label="备注"
+          :width="tablePrefs.columnWidth('remark')"
+          :min-width="tablePrefs.columnWidth('remark') ? undefined : 150"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span v-if="row.remark">{{ row.remark }}</span>
             <span v-else class="role-empty-cell">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="菜单权限" width="100" align="center">
+        <el-table-column
+          column-key="menus"
+          label="菜单权限"
+          :width="tablePrefs.columnWidth('menus') ?? 100"
+          align="center"
+        >
           <template #default="{ row }">
             <span :data-testid="`${testid}-menu-count`">{{ row.menuIds.length }} 个菜单</span>
           </template>
         </el-table-column>
-        <el-table-column label="按钮权限" width="100" align="center">
+        <el-table-column
+          column-key="buttons"
+          label="按钮权限"
+          :width="tablePrefs.columnWidth('buttons') ?? 100"
+          align="center"
+        >
           <template #default="{ row }">
             <span :data-testid="`${testid}-button-count`">{{ row.buttonConfigIds.length }} 个按钮</span>
           </template>
         </el-table-column>
-        <el-table-column label="引用用户" width="84" align="center">
+        <el-table-column
+          column-key="users"
+          label="引用用户"
+          :width="tablePrefs.columnWidth('users') ?? 84"
+          align="center"
+        >
           <template #default="{ row }">
             <span
               :data-testid="`${testid}-user-count`"

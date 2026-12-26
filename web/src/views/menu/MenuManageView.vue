@@ -44,6 +44,7 @@ const {
   total,
   page,
   pageSize,
+  tablePrefs,
   keywordInput,
   loading,
   loadError,
@@ -58,7 +59,9 @@ const {
   handleSelectionChange,
   clearSelection,
   reloadAfterBatchDelete,
-} = usePagedList<MenuItem>((query) => fetchMenus(query), '菜单加载失败，请稍后重试');
+} = usePagedList<MenuItem>((query) => fetchMenus(query), '菜单加载失败，请稍后重试', {
+  tableKey: 'builtin:app-manage',
+});
 
 /** 内置菜单不可删除，禁用勾选 */
 function isMenuSelectable(row: MenuItem): boolean {
@@ -384,23 +387,48 @@ async function handleBatchDelete(): Promise<void> {
         empty-text="暂无匹配的菜单"
         data-testid="menu-table"
         @selection-change="handleSelectionChange"
+        @header-dragend="tablePrefs.handleHeaderDragend"
       >
         <el-table-column v-if="canDelete" type="selection" width="44" :selectable="isMenuSelectable" />
-        <el-table-column label="图标" width="64" align="center">
+        <el-table-column column-key="icon" label="图标" :width="tablePrefs.columnWidth('icon') ?? 64" align="center">
           <template #default="{ row }">
             <span class="menu-icon-cell"><MenuIcon :icon="row.icon" :icon-type="row.iconType" /></span>
           </template>
         </el-table-column>
-        <el-table-column prop="name" label="名称" min-width="120" show-overflow-tooltip />
-        <el-table-column prop="sort" label="排序" width="70" align="center" />
-        <el-table-column label="内容类型" width="92" align="center">
+        <el-table-column
+          prop="name"
+          column-key="name"
+          label="名称"
+          :width="tablePrefs.columnWidth('name')"
+          :min-width="tablePrefs.columnWidth('name') ? undefined : 120"
+          show-overflow-tooltip
+        />
+        <el-table-column
+          prop="sort"
+          column-key="sort"
+          label="排序"
+          :width="tablePrefs.columnWidth('sort') ?? 70"
+          align="center"
+        />
+        <el-table-column
+          column-key="contentType"
+          label="内容类型"
+          :width="tablePrefs.columnWidth('contentType') ?? 92"
+          align="center"
+        >
           <template #default="{ row }">
             <el-tag size="small" :type="row.isBuiltin ? 'info' : 'success'">{{
               menuContentTypeLabel(row.contentType)
             }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="目标" min-width="160" show-overflow-tooltip>
+        <el-table-column
+          column-key="target"
+          label="目标"
+          :width="tablePrefs.columnWidth('target')"
+          :min-width="tablePrefs.columnWidth('target') ? undefined : 160"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span v-if="row.contentType === 'form'" class="menu-target-cell">
               表单：{{ row.targetName || `#${row.target}` }}
@@ -415,7 +443,12 @@ async function handleBatchDelete(): Promise<void> {
             <span v-else class="menu-target-empty">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="来源" width="76" align="center">
+        <el-table-column
+          column-key="source"
+          label="来源"
+          :width="tablePrefs.columnWidth('source') ?? 76"
+          align="center"
+        >
           <template #default="{ row }">
             <span
               :class="row.isBuiltin ? 'menu-origin-builtin' : 'menu-origin-custom'"
