@@ -244,6 +244,19 @@ export class ReleaseController {
     return success(await this.releaseActionService.promote(body, ctx));
   }
 
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/sync' })
+  async sync(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
+    const user = ctx.currentUser!;
+    await this.permissionService.assertReleaseMenuPermission(user);
+    await this.permissionService.assertReleaseButtonPermission(user, 'syncData');
+    await this.permissionService.assertReleaseRuntimeRole(
+      user,
+      ['development', 'test'],
+      '仅开发环境或测试环境实例可执行环境数据同步',
+    );
+    return success(await this.releaseActionService.sync(body, ctx));
+  }
+
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/versions/delete' })
   async deleteVersions(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
     const user = ctx.currentUser!;
