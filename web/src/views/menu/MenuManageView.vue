@@ -14,6 +14,7 @@ import {
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
 import ElementIconPicker from '@/components/ElementIconPicker.vue';
+import SvgIconPicker from '@/components/SvgIconPicker.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
 import { usePagedList } from '@/composables/usePagedList';
 import { useAuthStore } from '@/stores/auth';
@@ -492,6 +493,7 @@ async function handleBatchDelete(): Promise<void> {
           <el-radio-group v-model="form.iconType" data-testid="menu-form-icon-type" @change="handleIconTypeChange">
             <el-radio-button value="text">文字</el-radio-button>
             <el-radio-button value="element">Element 图标</el-radio-button>
+            <el-radio-button value="svg">扁平彩色图标</el-radio-button>
             <el-radio-button value="image">上传图片</el-radio-button>
           </el-radio-group>
         </el-form-item>
@@ -505,6 +507,7 @@ async function handleBatchDelete(): Promise<void> {
               data-testid="menu-form-icon"
             />
             <ElementIconPicker v-else-if="form.iconType === 'element'" v-model="form.icon" />
+            <SvgIconPicker v-else-if="form.iconType === 'svg'" v-model="form.icon" />
             <div v-else class="menu-icon-upload-row">
               <el-upload
                 class="menu-icon-upload"
