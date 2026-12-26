@@ -230,8 +230,8 @@ describe('发布管理：内置菜单、固定按钮、服务器加密配置与�
       isBuiltin: true,
       contentType: 'builtin',
       sort: 50,
-      iconType: 'element',
-      icon: 'Promotion',
+      iconType: 'svg',
+      icon: 'release',
     });
 
     const delRes = await app.httpRequest().delete(`/api/menus/${releaseMenu.id}`).set(auth());
