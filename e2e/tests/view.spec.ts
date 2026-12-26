@@ -522,7 +522,7 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await expect(rows.first()).toContainText('有权限编辑记录');
   });
 
-  test('视图编辑子标签内提交审批成功后自动关闭子标签并刷新父列表', async ({ page, request }) => {
+  test('视图编辑子标签为纯保存：无流程按钮，保存成功后自动关闭子标签并刷新父列表', async ({ page, request }) => {
     test.setTimeout(90_000);
     const { token } = await adminSession(request);
     const form = (await apiPost(request, token, '/api/forms', {
@@ -576,32 +576,36 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('待提交记录');
 
-    // 编辑子标签内提交审批（表单已绑定流程）：成功后子标签自动关闭回根标签，父列表刷新
+    // 编辑入口=纯保存（#87 F3）：不显示流程按钮；保存成功后子标签自动关闭回根标签，父列表刷新
     await rows.first().getByTestId('view-row-edit-btn').click();
     const editTab = viewWin.getByTestId('window-tab');
     await expect(editTab).toHaveCount(1);
     await expect(editTab).toContainText('编辑：审批单');
     const editPane = viewWin.getByTestId('form-runtime-view');
     await expect(editPane.getByTestId('runtime-mode')).toHaveText('编辑记录');
-    await expect(editPane.getByTestId('runtime-submit-approval')).toBeVisible();
+    await expect(editPane.getByTestId('runtime-submit-approval')).toHaveCount(0);
+    await expect(editPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
+    await expect(editPane.getByTestId('runtime-field-title')).toBeEnabled();
+    await editPane.getByTestId('runtime-field-title').fill('编辑后记录');
     const listReload = page.waitForResponse(
       (response) => response.url().includes(`/api/views/${view.id}/data`) && response.request().method() === 'GET',
     );
-    await editPane.getByTestId('runtime-submit-approval').click();
+    await editPane.getByTestId('runtime-submit').click();
     await listReload;
     await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
     await expect(viewWin.getByTestId('form-runtime-view')).toHaveCount(0);
     await expect(viewWin.getByTestId('window-tabs')).toHaveCount(0);
     await expect(viewWin.getByTestId('window-titlebar')).toBeVisible();
     await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('编辑后记录');
 
     interface RecordItem {
+      title: string;
       flowStatus: string;
       flowInstanceId: number | null;
     }
     const records = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as { list: RecordItem[] };
     expect(records.list).toHaveLength(1);
-    expect(records.list[0].flowStatus).toBe('pending');
-    expect(records.list[0].flowInstanceId).toBeGreaterThan(0);
+    expect(records.list[0]).toMatchObject({ title: '编辑后记录', flowStatus: 'none', flowInstanceId: null });
   });
 });

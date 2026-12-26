@@ -253,7 +253,7 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     expect(ghostForm.status).toBe(404);
   });
 
-  test('审批期间表单字段只读：pending 记录不可更新/删除，审批通过后恢复可编辑', async () => {
+  test('审批期间允许编辑但不可删除：pending 记录可更新（由编辑入口按钮权限控制），删除仍被拒绝', async () => {
     const form = await fx.createForm();
     const approver = await fx.createUser('approver1');
     await fx.grantMenus(approver.id, ['flow-center']);
@@ -274,16 +274,16 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     expect(submitted.status).toBe(200);
     const instance = submitted.body.data.instance as FlowInstanceBody;
 
-    // 审批期间（pending）：更新被拒绝
-    const blockedUpdate = await fx.updateRecord(
+    // 审批期间（pending）：允许更新（#87 F3：编辑入口纯保存，由入口按钮权限控制）
+    const allowedPendingUpdate = await fx.updateRecord(
       form.id,
       record.id,
-      { reason: '改事由' },
+      { reason: '审批中改事由' },
       { token: applicant.token, menuId: formMenu.id },
     );
-    expect(blockedUpdate.status).toBe(400);
-    expect(blockedUpdate.body.message).toContain('只读');
-    expect((await fx.getRecord(form.id, record.id, applicant.token)).reason).toBe('年假');
+    expect(allowedPendingUpdate.status).toBe(200);
+    expect((allowedPendingUpdate.body.data as Record<string, unknown>).reason).toBe('审批中改事由');
+    expect((await fx.getRecord(form.id, record.id, applicant.token)).reason).toBe('审批中改事由');
 
     // 审批期间（pending）：删除被拒绝
     const blockedDelete = await fx.deleteRecord(form.id, record.id, { token: applicant.token, menuId: formMenu.id });

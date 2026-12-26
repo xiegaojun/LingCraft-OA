@@ -59,6 +59,8 @@ export interface WindowParams {
   submitMenuId?: number | null;
   /** 只读查看（视图「查看」行操作打开的表单子标签：禁用输入、隐藏保存/重置/提交） */
   readOnly?: boolean | null;
+  /** 视图「编辑」入口（openEdit，票 #87）：纯保存、隐藏流程按钮；审批中记录仍可编辑 */
+  viewEdit?: boolean | null;
   /** 已删除记录（回收站「查看」打开的表单子标签：按回收站已删记录读取接口回显，仅可查看） */
   deleted?: boolean | null;
 }
@@ -799,14 +801,15 @@ export const useDesktopStore = defineStore('desktop', () => {
     };
     const editing = typeof params.recordId === 'number' && params.recordId > 0;
     const readOnly = params.readOnly === true;
+    const viewEdit = params.viewEdit === true;
     const deleted = params.deleted === true;
     const title = readOnly ? `查看：${formName}` : editing ? `编辑：${formName}` : `新增：${formName}`;
     pushTab(win, {
       kind: 'form',
       title,
-      key: `form:${formId}:${params.recordId ?? 'new'}:${params.permissionMenuId ?? ''}${readOnly ? ':view' : ''}${
-        deleted ? ':deleted' : ''
-      }`,
+      key: `form:${formId}:${params.recordId ?? 'new'}:${params.permissionMenuId ?? ''}${
+        readOnly ? ':view' : ''
+      }${viewEdit ? ':edit' : ''}${deleted ? ':deleted' : ''}`,
       menu: tabMenu,
       params: { ...params },
     });

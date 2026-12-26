@@ -800,10 +800,7 @@ export class FormRecordService {
     const recordId = parseRecordId(rawRecordId);
     const payload = requireRecordPayload(input);
     const existingRow = await this.findRecordRowOrThrow(meta, recordId);
-    // 审批期间表单字段只读：记录处于 pending 时拒绝更新；审批通过或被驳回（rejected）/ 已撤回（withdrawn）后可编辑并重新提交审批
-    if (String(existingRow.flow_status ?? 'none') === 'pending') {
-      throw new ApiError(400, '记录正在审批中，审批期间表单字段只读，不可修改');
-    }
+    // 审批期间允许编辑（#87 F3：编辑入口纯保存，不再锁定字段；是否可编辑由入口按钮权限控制，删除仍受审批中限制）
 
     const sets: string[] = [];
     const params: unknown[] = [];

@@ -394,6 +394,7 @@ async function load(): Promise<void> {
         recordId: targetRecordId,
         permissionMenuId: props.menu.id,
         readOnly: props.readOnly === true,
+        viewEdit: props.readOnly !== true,
       });
     }
   } catch (error) {
@@ -445,6 +446,7 @@ function openEdit(record: FormRecordItem): void {
   desktop.openFormTab(props.menu.id, view.value.formId, form.value.name, {
     recordId: record.id,
     permissionMenuId: props.menu.id,
+    viewEdit: true,
   });
 }
 

@@ -611,6 +611,7 @@ export const RuntimeButtonNode = defineComponent({
       if (props.position === 'formFooter') return null;
       const current = display.value;
       if (!current || ctx.state.readOnly) return null;
+      if (ctx.state.hideFlowSubmit && current.action === 'submit') return null;
       const children: Array<VNode | string> = [];
       if (current.icon) {
         children.push(h(MenuIcon as never, { icon: current.icon, iconType: 'element', class: 'runtime-button-icon' }));
