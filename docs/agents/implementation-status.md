@@ -34,7 +34,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - #86 开发环境存量清理 合并提交 `f08d0a0298c6ec314f3f1ac1656e77c6d3ae4751`（受控幂等脚本 server/scripts/clean-dev-legacy.mjs + runner，入口 pnpm --filter @lingcraft/server run db:clean:dev；守卫：LC_RUNTIME_ENV=development、test 库名默认拒绝、必须 --apply、执行前 mysqldump 快照失败即中止零改动；清理表单业务表行 + 视图/表单/流程按钮 icon 置空 + 表单定义移除 lcUserSelect/lcDeptSelect（不 DROP 物理列）+ 流程运行数据五表子先父后清空（flow_approval_record/cc_record/route/task/instance），flow_def 定义与 serial_counter 保留；脚本测试 7/7、typecheck/lint/build 全绿。**已对开发库 LingCraft-OA 执行（2026-12-26，用户确认）**：业务行删除 2、废弃字段移除 1、流程运行数据 0、icon 置空 0，剩余待清理全 0；保留表单定义 3 / 视图定义 2 / sys_file 4 / sys_button 32；快照 `schema-harden-LingCraft-OA-20261226102920-23200-60645.sql`（3.7MB，脚本默认写临时目录，已复制到 `D:/workbench/backups/lingcraft/`））
 | #87 | E1 表单运行时：宽度自适应 + 入口语义 | 已合并 `d840712` |
 - #87 表单运行时入口语义 合并提交 `d8407122c6f42ff313d8194f8d93a4e476671b0a`（去掉 .runtime-form max-width:760px 随内容区自适应；编辑入口纯保存无流程按钮，服务端移除审批中更新限制（审批中可编辑靠按钮权限）；查看/双击只读详情按身份显示：待办审批人→节点出线审批按钮（开启备注先弹共用 ApprovalCommentDialog）、发起人审批中→撤回、已驳回/已撤回→重新提交、其他人只读；e2e flow-runtime-entry 4 + view 3、test:flows 58、静态四项全绿。已知：非视图的表单菜单根入口保持原提交审批与审批中只读（草稿矩阵见 #88）；发起人自选重新提交 UI 未 e2e；README 与 #91 段落冲突已合并两侧语义）
-| #88 | E2 表单运行时：草稿矩阵重构 | 待实施（依赖 #87 已解除） |
+| #88 | E2 表单运行时：草稿矩阵重构 | 已合并 `bfdb5e5` |
 - #88 草稿矩阵重构 合并提交 `bfdb5e52a705cf39cd6882840379871541cf9a7c`（删除 mergeSaveSubmit（前后端+配置面板+测试）；draftEnabled 新建默认 true，存量 mergeSaveSubmit=true 幂等迁移为 draftEnabled=true（bootstrap）；按钮矩阵：开启草稿新建仅保存、保存后当前标签原地转详情、草稿详情=保存+提交；关闭草稿新建仅提交；无流程仅保存；表单菜单根入口一并纳入；e2e form-draft-matrix + form + user-picker-remote + workbench/enhancements 定向、test:forms 113、静态四项全绿；顺带修 #95 遗留 form.spec 调色板与 user-picker-remote userSelect 断言）
 | #89 | F1 审批备注：节点开关 + 弹窗输入 | 已合并 `63acf2b` |
 - #89 审批备注 合并提交 `63acf2ba3416f44a5f35a050d591cd148bf49c1d`（FlowNode 新增 commentEnabled：缺省关/旧定义与在途快照兼容/非法值 400；设计器节点面板开关；审批/退回/转交在开关开启时先弹「填写审批备注」0/500 可跳过、关闭时直接执行；术语统一「审批备注」；Seam A flows 55 用例含新 flow-comment 5 例、Seam B 新 spec 3 + flow/flow-buttons/todo-widget/workbench 全绿、静态四项全绿。已知：审批按钮组仅在 FlowDetailDrawer（工作台+待办浮窗）渲染，FormRuntimeView 只有提交审批；服务端不拦截「开关关闭却带 comment」的请求（开关只控 UI 弹窗））
@@ -54,18 +54,20 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - #98 评审修复 合并提交 `cbe6d6322372be9a039d32920d0a98ae1b31fc16`（P1：新增 GET /api/recycle/forms/:formId 含软删定义读取接口，仅当该表单下有本人已删记录才返回否则 404，deleted_by 隔离未放宽，deleted 模式改走该接口；P2：text_charset 补 charset 前做 GBK 可解码校验，判不出不补；P2：工作台五页签接 useTablePrefs('builtin:flow-center:<tab>') 并列宽/pageSize 记忆，persist 改为读回最新快照再合并；Seam A recycle 18 + files 21 + forms 113、Seam B 新增 2 用例、静态四项全绿。已知限制：ViewService 菜单侧 v1 遗留配置行空 icon 仍回退目录图标（按「仅改视图侧」界定））
 | #99 | L1-A 数据同步：权限与只读骨架 | 已合并 `2cd9280` |
 - #99 数据同步权限与只读骨架 合并提交 `2cd928044c0ff2be9a06063e3d3c614854720240`（`syncData` 固定按钮 + assertReleaseButtonPermission 联合类型；`POST /api/release/sync`：菜单权限→syncData 按钮权限→环境角色 [development, test]（admin 不豁免）→方向矩阵（dev←test|prod、test←prod、prod 403）→创建 pending 任务返回 taskId（无执行器）；新增开发环境任务命名空间与心跳；release-sync.test.ts 6 例 + test/release 27 + roles + buttons 全绿；顺带修 #76 遗留 release-base 内置菜单图标断言。已知：反向仅能由源环境表达；骨架无执行器任务停留 pending；GET /tasks/:taskId 未覆盖 dev 命名空间；心跳未 Seam A 覆盖；仓库无 test:release 脚本）
-| #100 | L1-B 数据同步：源端只读拉取 | 待实施（依赖 #99 已解除） |
+| #100 | L1-B 数据同步：源端只读拉取 | 已合并 `ab49efd` |
 - #100 数据同步源端只读拉取 合并提交 `ab49efd5c24f88c90f8ba1ec86d54701f15a2374`（sync_pull.ts：远端只读脚本经 stdin/runSshNode 读 /etc/lingcraft/<env>.env → mysqldump --ignore-table 排除 sys_deploy_server/env/job → gzip 流式回传；uploads tar-over-SSH + stdoutFile；落本地临时区 + 大小/SHA-256 校验；密码只走子进程 MYSQL_PWD 不落日志；ReleaseActionService 接线；新增 release-sync-pull 两测试 9 例、release 42 例全绿、静态四项全绿。**测试环境真机只读验证成立**：lingcraft-deploy 免 sudo 读 test.env + mysqldump + uploads tar 均成功，未触碰生产 → 无需 93-D root wrapper；源库对象探测结果见票。未覆盖：仅拉取未导入（#101）；GET /tasks/:taskId 未覆盖 dev（#99 遗留））
-| #101 | L1-C 数据同步：本机覆盖导入 + 维护态 | 待实施（依赖 #99/#100） |
+| #101 | L1-C 数据同步：本机覆盖导入 + 维护态 | 已合并 `c2026cc` |
+- #101 数据同步本机覆盖导入+维护态 合并提交 `c2026cc243b5cdacab812bcdeb2911f8c0dbb856`（进程内维护闸门中间件（/api/* 503，/api/health 放行）；sync_import 核心（守卫 fail-closed、导入前 backupDatabaseWithMysqldump 失败零改动、SET FOREIGN_KEY_CHECKS=0 下 DROP 非排除表（保留 sys_deploy_server/env/job 三表）、导入、uploads 先清空再解包）；sync-import CLI + db:align 对齐 CLI + 启动引导抽取；ReleaseActionService 串起 #99 骨架/#100 拉取/本票导入；test/release 12 文件 57 例、静态四项全绿。已知：Linux systemd 停→快照→导入→启→health 的 root wrapper/sudoers 编排未实现（现走进程内维护态 + 对齐 + 提示重启确认 health，与 ADR-0018 实施口径中「不碰生产 sudoers」一致）；前端遮罩/强登在 #94）
+- #101 数据同步本机覆盖导入+维护态：`server/app/module/release/lib/sync_import.ts` 核心（产物 gzip/tar 路径校验 → mysqldump 快照失败零改动 → uploads 先清空再解包 → DROP 非排除表/视图 → 导入 → 三表行数复核）、CLI `scripts/sync-import-runner.ts`/`sync-import.mjs` + `db:sync:import`、独立对齐 CLI `db:align`（`align-schema-runner.ts`，复用 `app/lib/app_bootstrap.ts` 的 AppBootstrap，`refreshModelSchema` 清 Leoric 同步缓存）、进程内维护闸门 `app/lib/maintenance_state.ts` + `middleware/maintenance.ts`（仅 `/api/health` 放行，其余 `/api/*` 503 + Retry-After）、`ReleaseActionService.runSyncBackground` 串起 #100 拉取 → 维护态 → 覆盖导入 → 进程内 schema 对齐 → 解除维护态与 `syncResult` 完成提示；新增 `release-maintenance-gate`/`sync-import-cli`/`align-schema-cli`/`release-sync-pull-flow` 测试（隔离库）。**已知未覆盖**：Linux 测试机 systemd stop → 快照 → 导入 → start → `/api/health` 的 root wrapper/sudoers 编排未在本票实现（发布包不含 scripts；本票按 ADR-0018 在进程内维护态完成导入与 schema 对齐，测试环境提示重启测试服务并确认 `/api/health`），待后续运维票/确认；前端遮罩与强制重登在 #94；`GET /tasks/:taskId` 尚未覆盖 `dev` 命名空间。
 - #97 回收站应用名计入视图菜单 合并提交 `76ba6b060e2c6a3ba2e28c50c7a552a57d8dd4d8`（RecycleService.loadAppNamesByFormId 合并表单菜单与 contentType=view 且数据源包含该表单的视图菜单：single 主表单、join 主表单+显式 joins、api 不计入；软删视图与损坏 joins 排除；按菜单 id 升序逗号分隔、无菜单显示 —；#84 固定的仅表单菜单用例已改写，Seam A recycle 17、Seam B recycle-bin 7、静态四项全绿。已知：按视图声明数据源计入，未复核被关联表单是否已软删（可能多计）；看板菜单未计入）
 
 - **v5 两轴评审（代码审查员）已出结论**：P0 清理脚本环境守卫 fail-open 已修（`a9aff04`：必须显式 `LC_RUNTIME_ENV=development`、`MYSQL_HOST` 仅本机否则需 `--allow-remote`，脚本测试 9/9）；P1 回收站「查看」对已软删表单定义的记录失效 + P2 txt 编码可解码校验、工作台页签表格本地化 → 跟进票 #98；已知限制：菜单侧 v1 遗留配置行空 icon 仍回退目录图标（按「仅改视图侧」界定）。已核实无问题：动态 SQL 全参数化、`deleted_by` 隔离与权限无绕过、`window.open` 带 `noopener,noreferrer`、表偏好键含 userId、Seam A/B 无内部接口 mock、新增令牌深浅两套齐全、RemoteUserSelect 无残留引用。
 
 ## v5 进行中交接（账号切换快照 2026-12-26）
 
-- 集成分支 `feat/lingcraft-oa-v1`，v5 基线 `a98b116`。已合并并关票：#74/#75/#76/#77/#81/#83/#84/#86/#89/#90/#91/#95/#97/#98/#99（各票合并提交与注记见上表及行下注记）。
+- 集成分支 `feat/lingcraft-oa-v1`，v5 基线 `a98b116`。已合并并关票：#74/#75/#76/#77/#81/#83/#84/#86/#88/#89/#90/#91/#95/#97/#98/#99/#100/#101（各票合并提交与注记见上表及行下注记）。
 - 两轴评审（代码审查员）已出结论：P0 清理脚本守卫 fail-open 已修（`a9aff04`，脚本测试 9/9）；P1/P2 已由 #98 合并关票；`ViewService` 菜单侧 v1 遗留配置行空 icon 回退记为已知限制。
-- 数据同步：#93 预研结论见 #93 评论；4 个实施决策已写入 ADR-0018 实施口径；拆为 #99（骨架）/ #100（源端只读拉取）/ #101（本机覆盖导入+维护态），#94 前端等 #101。
+- 数据同步：#93 预研结论见 #93 评论；4 个实施决策已写入 ADR-0018 实施口径；拆为 #99 / #100 / #101，三者均已合并；#94 前端已解锁。
 - 开发库 `LingCraft-OA` 存量清理已执行（2026-12-26，用户确认）：业务行删除 2、废弃字段移除 1；快照 `schema-harden-LingCraft-OA-20261226102920-23200-60645.sql` 已复制到 `D:/workbench/backups/lingcraft/`。
 
 - **v5 回归验证（测试工程师，验证时 tip a103c6c）**：Seam A 401/402、目标 18 个 Seam B spec 91 例全过、全量 Seam B 174/177、`test:scripts` 36/36。2 个确定性失败为 #76 遗留测试适配（settings 桌面分组图标类型用例、menu-button 编辑内置菜单图标），已修并验证（settings 13/13、menu-button 3/3）；另 2 个桌面排序用例仅全量串行时出现、单独重跑不复现（抖动/偏好残留，待后续排查）。
@@ -76,7 +78,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 ### 待派队列（按序）
 
-#88（依赖 #87，草稿矩阵）→ #100（依赖 #99，源端只读拉取，含无 sudo 真机验证）→ #101（依赖 #99/#100，本机覆盖导入+维护态）→ #94（依赖 #101，前端按钮/权限/强确认）→ #92（发起人自选绑字段）→ #96（画布真实渲染）。
+#92（发起人自选绑字段，进行中）→ #94（数据同步前端：按钮/权限/强确认/维护遮罩/强制重登）→ #96（画布真实渲染 + 样例数据）。
 
 ### 接手要点（踩过的坑）
 
