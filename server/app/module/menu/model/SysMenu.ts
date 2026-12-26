@@ -12,9 +12,10 @@ export type MenuContentType = 'builtin' | 'external' | 'form' | 'view' | 'dashbo
  * 菜单图标来源类型：
  * - text：文字/emoji（缺省，兼容旧数据）
  * - element：Element Plus 图标名（见 server/app/lib/element-icons.ts 白名单）
+ * - svg：扁平彩色应用图标键（见 server/app/lib/svg-icons.ts 白名单，v5 票 #76）
  * - image：文件域图片直链（/files/<uuid>）
  */
-export type MenuIconType = 'text' | 'element' | 'image';
+export type MenuIconType = 'text' | 'element' | 'svg' | 'image';
 
 export interface BuiltinMenuSeed {
   code: string;
@@ -30,23 +31,47 @@ export interface BuiltinMenuSeed {
  * sort 按 10 递增，方便后续在任意两个内置菜单之间插入自定义菜单。
  * v3 起移除「按钮管理」（button-manage）内置应用，新增「回收站」（recycle-bin，票 #55）；
  * v4 新增「发布管理」（release-manage，票 #71，sort=50）。
+ * v5（票 #76）起默认图标改用扁平彩色应用图标（iconType=svg，键名见 svg-icons.ts 白名单，
+ * 造型/色板对齐样例 docs/design/v5-samples/icons.html）；存量 emoji 种子经启动迁移升级。
  */
 export const BUILTIN_MENUS: readonly BuiltinMenuSeed[] = [
-  { code: 'app-manage', name: '应用管理', icon: '🧩', sort: 10 },
-  { code: 'user-manage', name: '用户管理', icon: '👤', sort: 20 },
-  { code: 'org-manage', name: '组织架构', icon: '🏢', sort: 30 },
-  { code: 'role-manage', name: '角色管理', icon: '🛡️', sort: 40 },
-  { code: 'release-manage', name: '发布管理', icon: 'Promotion', sort: 50, iconType: 'element' },
-  { code: 'profile', name: '个人中心', icon: '😊', sort: 60 },
-  { code: 'form-design', name: '表单设计', icon: '📝', sort: 70 },
-  { code: 'view-design', name: '视图设计', icon: '📋', sort: 80 },
-  { code: 'flow-design', name: '流程设计', icon: '🔀', sort: 90 },
-  { code: 'dashboard-design', name: '看板设计', icon: '📊', sort: 100 },
-  { code: 'flow-center', name: '工作台', icon: '📥', sort: 110 },
-  { code: 'file-manage', name: '文件管理', icon: '📁', sort: 120 },
-  { code: 'settings', name: '设置', icon: '⚙️', sort: 130 },
-  { code: 'recycle-bin', name: '回收站', icon: '🗑️', sort: 140 },
+  { code: 'app-manage', name: '应用管理', icon: 'app', sort: 10, iconType: 'svg' },
+  { code: 'user-manage', name: '用户管理', icon: 'user', sort: 20, iconType: 'svg' },
+  { code: 'org-manage', name: '组织架构', icon: 'org', sort: 30, iconType: 'svg' },
+  { code: 'role-manage', name: '角色管理', icon: 'role', sort: 40, iconType: 'svg' },
+  { code: 'release-manage', name: '发布管理', icon: 'release', sort: 50, iconType: 'svg' },
+  { code: 'profile', name: '个人中心', icon: 'profile', sort: 60, iconType: 'svg' },
+  { code: 'form-design', name: '表单设计', icon: 'form', sort: 70, iconType: 'svg' },
+  { code: 'view-design', name: '视图设计', icon: 'view', sort: 80, iconType: 'svg' },
+  { code: 'flow-design', name: '流程设计', icon: 'flow', sort: 90, iconType: 'svg' },
+  { code: 'dashboard-design', name: '看板设计', icon: 'kanban', sort: 100, iconType: 'svg' },
+  { code: 'flow-center', name: '工作台', icon: 'workbench', sort: 110, iconType: 'svg' },
+  { code: 'file-manage', name: '文件管理', icon: 'file', sort: 120, iconType: 'svg' },
+  { code: 'settings', name: '设置', icon: 'setting', sort: 130, iconType: 'svg' },
+  { code: 'recycle-bin', name: '回收站', icon: 'trash', sort: 140, iconType: 'svg' },
 ];
+
+/**
+ * 内置菜单旧默认图标（v5 票 #76 启动迁移用）：仅当库中图标仍等于旧默认种子（emoji/Element）时
+ * 更新为新扁平彩色图标（iconType=svg）；管理员自定义过的图标（非旧默认值）保持不变（不覆盖用户改图标）。
+ * 迁移幂等：升级后图标为 svg 键，不再匹配旧默认值，重复启动不会再次改写。
+ */
+export const LEGACY_BUILTIN_MENU_ICONS: Readonly<Record<string, { icon: string; iconType: MenuIconType }>> = {
+  'app-manage': { icon: '🧩', iconType: 'text' },
+  'user-manage': { icon: '👤', iconType: 'text' },
+  'org-manage': { icon: '🏢', iconType: 'text' },
+  'role-manage': { icon: '🛡️', iconType: 'text' },
+  'release-manage': { icon: 'Promotion', iconType: 'element' },
+  profile: { icon: '😊', iconType: 'text' },
+  'form-design': { icon: '📝', iconType: 'text' },
+  'view-design': { icon: '📋', iconType: 'text' },
+  'flow-design': { icon: '🔀', iconType: 'text' },
+  'dashboard-design': { icon: '📊', iconType: 'text' },
+  'flow-center': { icon: '📥', iconType: 'text' },
+  'file-manage': { icon: '📁', iconType: 'text' },
+  settings: { icon: '⚙️', iconType: 'text' },
+  'recycle-bin': { icon: '🗑️', iconType: 'text' },
+};
 
 /**
  * 内置菜单旧默认名称（启动迁移用）：仅当库中名称仍等于旧默认名时更新为新默认名，

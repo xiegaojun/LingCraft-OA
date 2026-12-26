@@ -37,9 +37,16 @@ const ctxStyle = computed(() => {
   return { left: `${left}px`, top: `${top}px` };
 });
 
-/** 图标磁贴：图片图标无底色，文字/Element 图标按序使用 tile-0..5（与桌面图标一致） */
+/** 图标磁贴：图片/扁平彩色 SVG 图标自带底板无底色，文字/Element 图标按序使用 tile-0..5（与桌面图标一致） */
 function glyphClass(iconType: unknown, index: number): string {
-  return normalizeMenuIconType(iconType) === 'image' ? 'is-image' : `tile-${index % 6}`;
+  const type = normalizeMenuIconType(iconType);
+  if (type === 'image') {
+    return 'is-image';
+  }
+  if (type === 'svg') {
+    return 'is-svg';
+  }
+  return `tile-${index % 6}`;
 }
 
 function onAppDragStart(event: DragEvent, menu: MenuItem): void {

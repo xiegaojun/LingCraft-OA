@@ -41,7 +41,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      // 真实 Egg 后端 + 真实 MySQL 测试库 LingCraft-OA-test（启动前先清空测试库）
+      // 真实 Egg 后端 + 真实 MySQL 测试库（默认 LingCraft-OA-test，MYSQL_DATABASE_TEST 可覆盖以隔离并行 worktree；启动前先清空测试库）
       // 先 clean 掉构建产物（server/dist 与旧版 `tsc` 就地生成的 .js），避免 egg-bin dev 加载到过期/重复文件
       command: `pnpm --dir "${serverDir}" run clean && pnpm --dir "${serverDir}" run db:reset:test && pnpm --dir "${serverDir}" exec egg-bin dev --port ${serverPort}`,
       url: `http://127.0.0.1:${serverPort}/api/auth/me`,

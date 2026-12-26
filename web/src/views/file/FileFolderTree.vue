@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue';
 import { ElTree } from 'element-plus';
+import FileTypeIcon from './FileTypeIcon.vue';
 import type { FileFolderNode } from '@/types/api';
 
 /**
@@ -58,6 +59,7 @@ function nodeClick(data: unknown): void {
           :data-folder-name="data.name"
           :data-folder-kind="data.kind"
         >
+          <FileTypeIcon kind="folder" :size="16" />
           <span class="file-tree-node-name">{{ data.name }}</span>
           <span v-if="data.readonly" class="file-tree-node-tag">只读</span>
         </span>

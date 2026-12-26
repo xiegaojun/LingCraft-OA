@@ -4,6 +4,7 @@ import { ElMessage, type UploadRequestOptions } from 'element-plus';
 import { ApiError } from '@/api/http';
 import { uploadMenuIcon } from '@/api/menus';
 import ElementIconPicker from '@/components/ElementIconPicker.vue';
+import SvgIconPicker from '@/components/SvgIconPicker.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
 import { useDesktopStore } from '@/stores/desktop';
 import { MENU_ICON_IMAGE_MAX_BYTES, MENU_ICON_IMAGE_TYPES, normalizeMenuIconType } from '@/utils/menu-icons';
@@ -173,6 +174,7 @@ async function handleSubmit(): Promise<void> {
         <el-radio-group v-model="form.iconType" data-testid="group-form-icon-type" @change="handleIconTypeChange">
           <el-radio-button value="text">文字</el-radio-button>
           <el-radio-button value="element">Element 图标</el-radio-button>
+          <el-radio-button value="svg">扁平彩色图标</el-radio-button>
           <el-radio-button value="image">上传图片</el-radio-button>
         </el-radio-group>
       </el-form-item>
@@ -186,6 +188,7 @@ async function handleSubmit(): Promise<void> {
             data-testid="group-form-icon"
           />
           <ElementIconPicker v-else-if="form.iconType === 'element'" v-model="form.icon" testid-prefix="group-form" />
+          <SvgIconPicker v-else-if="form.iconType === 'svg'" v-model="form.icon" testid-prefix="group-form" />
           <div v-else class="group-icon-upload-row">
             <el-upload
               class="group-icon-upload"

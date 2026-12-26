@@ -6,6 +6,7 @@ import ListPagination from '@/components/ListPagination.vue';
 import { usePagedList } from '@/composables/usePagedList';
 import FileFolderTree from './FileFolderTree.vue';
 import FileOperationDialogs from './FileOperationDialogs.vue';
+import FileTypeIcon from './FileTypeIcon.vue';
 import { findFolder, folderPathNodes, formatFileSize } from './file-utils';
 import { FILE_BROWSER_KEY, useFileBrowser } from './useFileBrowser';
 import type { FileFolderNode, FileItem, MenuItem } from '@/types/api';
@@ -364,7 +365,10 @@ async function handleUploadChange(event: Event): Promise<void> {
               show-overflow-tooltip
             >
               <template #default="{ row }">
-                <span class="file-name" data-testid="file-name">{{ row.name }}</span>
+                <span class="file-name-cell">
+                  <FileTypeIcon :name="row.name" :mime="row.mime" :size="20" />
+                  <span class="file-name" data-testid="file-name">{{ row.name }}</span>
+                </span>
               </template>
             </el-table-column>
             <el-table-column
@@ -633,9 +637,19 @@ async function handleUploadChange(event: Event): Promise<void> {
   color: var(--lc-text-muted);
 }
 
+.file-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .file-name {
   font-weight: 600;
   color: var(--lc-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .file-mime {

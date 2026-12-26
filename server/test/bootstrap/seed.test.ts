@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
-import { bootTestApp, closeTestApp, queryRows, resetTestDatabase } from '../helpers/database.ts';
+import { bootTestApp, closeTestApp, queryRows, resetTestDatabase, TEST_DB_NAME } from '../helpers/database.ts';
 
 interface SysUserRow {
   id: number;
@@ -127,9 +127,11 @@ describe('启动引导：空库自动建表与种子（Seam A）', () => {
     );
   });
 
-  test('测试环境连接的是独立测试库 LingCraft-OA-test，而非开发库', async () => {
-    expect(app.config.orm.database.toLowerCase()).toBe('lingcraft-oa-test');
+  test('测试环境连接的是独立测试库（MYSQL_DATABASE_TEST 配置，默认 LingCraft-OA-test），而非开发库', async () => {
+    expect(app.config.orm.database.toLowerCase()).toBe(TEST_DB_NAME.toLowerCase());
     const [row] = await queryRows<{ db: string }>('SELECT DATABASE() AS db');
-    expect(row.db.toLowerCase()).toBe('lingcraft-oa-test');
+    expect(row.db.toLowerCase()).toBe(TEST_DB_NAME.toLowerCase());
+    // 与 server/test/helpers/database.ts 守卫同口径：*-test 后缀或并行波次按票隔离库
+    expect(TEST_DB_NAME.toLowerCase()).toMatch(/-test$|^lingcraft-oa-v\d+-t\d+$/);
   });
 });
