@@ -1501,7 +1501,8 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
         ],
       );
       expect(buttons[0]).toMatchObject({
-        icon: 'Cpu',
+        // 视图侧按钮配置 icon 为空串 = 真无图标，不回退按钮目录默认图标（#81）
+        icon: '',
         script: 'api.refresh();',
         buttonId: batchRun.id,
         source: 'view',
@@ -1545,6 +1546,66 @@ describe('视图增强：显式 JOIN 配置、全量字段、搜索控件与按�
       const badMenu = await withAuth(app.httpRequest().get(`/api/views/${view.id}/buttons?menuId=abc`));
       expect(badMenu.status).toBe(400);
       expect(badMenu.body.message).toContain('菜单 ID 不合法');
+    });
+
+    test('视图按钮空图标=真无图标（不回退按钮目录默认图标）；菜单侧配置行仍取目录值', async () => {
+      const form = await createForm('无图标表单', [{ name: 'title', label: '标题', type: 'input', required: true }]);
+      const catalog = await catalogButtons();
+      const addDef = catalog.get('action:add')!;
+      const exportDef = catalog.get('action:export')!;
+      const importDef = catalog.get('action:import')!;
+      // 前置：按钮目录本身带默认图标，回退逻辑若存在会被观察到
+      expect(addDef.icon).not.toBe('');
+      expect(exportDef.icon).not.toBe('');
+
+      const view = await createViewOk({
+        name: '无图标视图',
+        formId: form,
+        buttons: [
+          { action: 'add', label: '', icon: '', position: 'toolbar', visible: true, sort: 10 },
+          { action: 'edit', label: '', icon: 'EditPen', position: 'row', visible: true, sort: 20 },
+          { action: 'view', label: '', icon: '', position: 'row', visible: true, sort: 30 },
+        ],
+      });
+      const menuRes = await createMenu({
+        name: '无图标台账',
+        icon: '📋',
+        sort: 92,
+        contentType: 'view',
+        target: view.id,
+      });
+      expect(menuRes.status, JSON.stringify(menuRes.body)).toBe(200);
+      const menuId = (menuRes.body.data as { id: number }).id;
+
+      // 视图级配置行（ownerType=view）同属视图侧：未配置图标同样为真无图标
+      await insertLegacyButtonConfig({
+        ownerType: 'view',
+        ownerId: view.id,
+        buttonId: importDef.id,
+        label: '导入',
+        position: 'toolbar',
+        visible: true,
+        sort: 40,
+      });
+      // 菜单侧配置行（ownerType=menu）不在本票范围：未配置图标仍取按钮目录值
+      await insertLegacyButtonConfig({
+        ownerType: 'menu',
+        ownerId: menuId,
+        buttonId: exportDef.id,
+        label: '导出',
+        position: 'toolbar',
+        visible: true,
+        sort: 50,
+      });
+
+      const buttons = await runtimeButtons(view.id, menuId);
+      expect(buttons.map((button) => [button.action, button.source, button.icon])).toEqual([
+        ['add', 'view', ''],
+        ['edit', 'view', 'EditPen'],
+        ['view', 'view', ''],
+        ['import', 'view', ''],
+        ['export', 'menu', exportDef.icon],
+      ]);
     });
 
     test('运行时按钮按当前用户权限过滤：标准按钮 menu:<menuId>:<动作>、自定义按钮 code（含不可见与无权限过滤）', async () => {
