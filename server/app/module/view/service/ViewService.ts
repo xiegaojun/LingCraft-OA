@@ -1455,12 +1455,15 @@ export class ViewService {
         ? (config.position as ButtonPosition)
         : fallbackPosition;
       const code = effectiveButtonCode(def, menuId);
+      // 图标：视图侧按钮（视图设计器配置与视图级配置行 ownerType=view）空图标即真无图标，不回退按钮目录默认图标（#81）；
+      // 菜单侧配置行（ownerType=menu）沿用「未配置取目录值」口径，不在本票范围。
+      const icon = config.source === 'view' ? (config.icon ?? '') : config.icon || def.icon || '';
       items.push({
         configId: config.configId,
         buttonId: config.buttonId,
         key: null,
         label: config.label || def.name,
-        icon: config.icon || def.icon || '',
+        icon,
         code,
         type: def.type === 'standard' ? 'standard' : 'custom',
         action,
