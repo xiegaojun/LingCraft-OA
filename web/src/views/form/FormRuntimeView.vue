@@ -401,7 +401,8 @@ const actionEntries = computed<RuntimeActionEntry[]>(() => {
     }
     const def = buttonCatalog.value[config.buttonId];
     if (!def || def.visible === false) continue;
-    const icon = config.icon || def.icon || '';
+    // 表单按钮 icon 为空 = 真无图标（不回退按钮目录默认图标）
+    const icon = config.icon || '';
     if (def.type === 'custom') {
       if (!auth.hasButton(def.code)) continue;
       entries.push({

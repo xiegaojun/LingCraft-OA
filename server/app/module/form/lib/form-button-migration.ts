@@ -163,7 +163,8 @@ export async function migrateLegacyFormButtons(): Promise<FormButtonMigrationRes
       const labelText = typeof source.label === 'string' ? source.label.trim() : '';
       const label = (labelText || (def.name ?? '').trim() || '自定义按钮').slice(0, 64);
       const iconText = typeof source.icon === 'string' ? source.icon.trim() : '';
-      const icon = (iconText || (def.icon ?? '').trim()).slice(0, 64);
+      // 表单按钮 icon 为空 = 真无图标（不回退按钮定义图标）：迁移只保留表单显式配置的图标
+      const icon = iconText.slice(0, 64);
       const position = positionOf(source.position, positionOf(def.position, defaultPosition));
       const sort = typeof source.sort === 'number' && Number.isFinite(source.sort) ? Math.trunc(source.sort) : 0;
       const key = nextInlineButtonKey(def.code || `form_${oldButtonId}`, usedKeys);

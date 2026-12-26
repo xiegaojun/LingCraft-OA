@@ -709,7 +709,8 @@ export class FormService {
         const key = uniqueCustomButtonKey(def.code || `form_${def.id}`, new Set([...reservedKeys, ...seenKeys]));
         seenKeys.add(key);
         const resolvedLabel = label || def.name || '自定义按钮';
-        const resolvedIcon = icon || def.icon || '';
+        // 表单按钮 icon 为空 = 真无图标（不回退按钮定义图标）
+        const resolvedIcon = icon;
         let position: FormButtonPosition = 'formFooter';
         if (entry.position !== undefined && entry.position !== null && entry.position !== '') {
           if (
