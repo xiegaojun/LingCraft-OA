@@ -167,6 +167,101 @@ async function createFixture() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
+  // 流程运行数据表（与业务记录关联；flow_def 定义不动）
+  await executeSql(`
+    CREATE TABLE \`flow_instance\` (
+      \`id\` bigint NOT NULL AUTO_INCREMENT,
+      \`flow_id\` bigint NOT NULL,
+      \`flow_name\` varchar(64) NOT NULL,
+      \`form_id\` bigint NOT NULL,
+      \`form_name\` varchar(64) NOT NULL,
+      \`record_id\` bigint NOT NULL,
+      \`record_title\` varchar(255) NOT NULL,
+      \`definition\` text NOT NULL,
+      \`status\` varchar(16) NOT NULL,
+      \`current_node_id\` varchar(64) NULL,
+      \`initiator_id\` bigint NOT NULL,
+      \`started_at\` datetime NOT NULL,
+      \`finished_at\` datetime NULL,
+      \`created_at\` datetime NOT NULL,
+      \`updated_at\` datetime NOT NULL,
+      PRIMARY KEY (\`id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await executeSql(`
+    CREATE TABLE \`flow_task\` (
+      \`id\` bigint NOT NULL AUTO_INCREMENT,
+      \`instance_id\` bigint NOT NULL,
+      \`node_id\` varchar(64) NOT NULL,
+      \`node_name\` varchar(64) NOT NULL,
+      \`assignee_id\` bigint NOT NULL,
+      \`status\` varchar(16) NOT NULL,
+      \`comment\` text NULL,
+      \`created_at\` datetime NOT NULL,
+      \`completed_at\` datetime NULL,
+      PRIMARY KEY (\`id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await executeSql(`
+    CREATE TABLE \`flow_route\` (
+      \`id\` bigint NOT NULL AUTO_INCREMENT,
+      \`instance_id\` bigint NOT NULL,
+      \`node_id\` varchar(64) NOT NULL,
+      \`edge_id\` varchar(64) NOT NULL,
+      \`target_node_id\` varchar(64) NOT NULL,
+      \`created_at\` datetime NOT NULL,
+      PRIMARY KEY (\`id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await executeSql(`
+    CREATE TABLE \`flow_approval_record\` (
+      \`id\` bigint NOT NULL AUTO_INCREMENT,
+      \`instance_id\` bigint NOT NULL,
+      \`node_id\` varchar(64) NOT NULL,
+      \`node_name\` varchar(64) NOT NULL,
+      \`task_id\` bigint NULL,
+      \`operator_id\` bigint NOT NULL,
+      \`action\` varchar(16) NOT NULL,
+      \`comment\` text NULL,
+      \`target_node_id\` varchar(64) NULL,
+      \`target_node_name\` varchar(64) NULL,
+      \`target_user_id\` bigint NULL,
+      \`button_id\` bigint NULL,
+      \`button_code\` varchar(128) NULL,
+      \`button_label\` varchar(64) NULL,
+      \`created_at\` datetime NOT NULL,
+      PRIMARY KEY (\`id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await executeSql(`
+    CREATE TABLE \`flow_cc_record\` (
+      \`id\` bigint NOT NULL AUTO_INCREMENT,
+      \`instance_id\` bigint NOT NULL,
+      \`node_id\` varchar(64) NOT NULL,
+      \`node_name\` varchar(64) NOT NULL,
+      \`recipient_id\` bigint NOT NULL,
+      \`created_at\` datetime NOT NULL,
+      PRIMARY KEY (\`id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  // 流水号计数：不在本票清理范围，必须保持不动
+  await executeSql(`
+    CREATE TABLE \`serial_counter\` (
+      \`form_id\` bigint NOT NULL,
+      \`field_name\` varchar(64) NOT NULL,
+      \`counter_date\` varchar(8) NOT NULL,
+      \`current_value\` bigint NOT NULL,
+      \`created_at\` datetime NOT NULL,
+      \`updated_at\` datetime NOT NULL,
+      PRIMARY KEY (\`form_id\`, \`field_name\`, \`counter_date\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await executeSql(
+    'INSERT INTO `serial_counter` (`form_id`,`field_name`,`counter_date`,`current_value`,`created_at`,`updated_at`) VALUES (?,?,?,?,NOW(),NOW())',
+    [1, 'serial_no', '20261226', 7],
+  );
+
   // 业务表：lc_form_1 含已废弃字段的物理列（清理后列必须仍在），lc_form_2 属软删表单，lc_form_orphan 无表单定义
   for (const table of ['lc_form_1', 'lc_form_2', 'lc_form_orphan']) {
     await executeSql(`
@@ -350,16 +445,115 @@ async function createFixture() {
       );
     }
   }
+
+  // 流程运行数据：2 个实例（1 个审批中、1 个已通过）+ 任务/路由/审批历史/抄送记录
+  await executeSql(
+    'INSERT INTO `flow_instance` (`id`,`flow_id`,`flow_name`,`form_id`,`form_name`,`record_id`,`record_title`,`definition`,`status`,`current_node_id`,`initiator_id`,`started_at`,`created_at`,`updated_at`) VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW(),NOW(),NOW()), (?,?,?,?,?,?,?,?,?,?,?,NOW(),NOW(),NOW())',
+    [
+      1,
+      1,
+      '含图标流程',
+      1,
+      '含废弃字段表单',
+      1,
+      'lc_form_1-1',
+      JSON.stringify(flowDefinition),
+      'running',
+      'approve',
+      101,
+      2,
+      1,
+      '含图标流程',
+      1,
+      '含废弃字段表单',
+      2,
+      'lc_form_1-2',
+      JSON.stringify(flowDefinition),
+      'approved',
+      null,
+      102,
+    ],
+  );
+  await executeSql(
+    'INSERT INTO `flow_task` (`id`,`instance_id`,`node_id`,`node_name`,`assignee_id`,`status`,`created_at`) VALUES (?,?,?,?,?,?,NOW()), (?,?,?,?,?,?,NOW()), (?,?,?,?,?,?,NOW())',
+    [
+      1,
+      1,
+      'approve',
+      '审批',
+      201,
+      'pending',
+      2,
+      1,
+      'approve',
+      '审批',
+      202,
+      'pending',
+      3,
+      2,
+      'approve',
+      '审批',
+      201,
+      'approved',
+    ],
+  );
+  await executeSql(
+    'INSERT INTO `flow_route` (`id`,`instance_id`,`node_id`,`edge_id`,`target_node_id`,`created_at`) VALUES (?,?,?,?,?,NOW()), (?,?,?,?,?,NOW())',
+    [1, 1, 'start', 'e1', 'approve', 2, 2, 'start', 'e1', 'approve'],
+  );
+  await executeSql(
+    'INSERT INTO `flow_approval_record` (`id`,`instance_id`,`node_id`,`node_name`,`task_id`,`operator_id`,`action`,`comment`,`button_code`,`button_label`,`created_at`) VALUES (?,?,?,?,?,?,?,?,?,?,NOW()), (?,?,?,?,?,?,?,?,?,?,NOW()), (?,?,?,?,?,?,?,?,?,?,NOW())',
+    [
+      1,
+      1,
+      'start',
+      '开始',
+      null,
+      101,
+      'approve',
+      null,
+      'action:submit',
+      '提交',
+      2,
+      2,
+      'approve',
+      '审批',
+      3,
+      201,
+      'approve',
+      '同意',
+      'action:approve',
+      '同意',
+      3,
+      2,
+      'approve',
+      '审批',
+      3,
+      201,
+      'transfer',
+      '转交',
+      'action:transfer',
+      '转交',
+    ],
+  );
+  await executeSql(
+    'INSERT INTO `flow_cc_record` (`id`,`instance_id`,`node_id`,`node_name`,`recipient_id`,`created_at`) VALUES (?,?,?,?,?,NOW()), (?,?,?,?,?,NOW())',
+    [1, 1, 'approve', '审批', 301, 2, 2, 'approve', '审批', 302],
+  );
 }
 
 async function readDefinitionSnapshot() {
-  const [forms, views, flows, files, buttons, form1Columns] = await Promise.all([
+  const [forms, views, flows, files, buttons, form1Columns, flowRuntime, serialCounters] = await Promise.all([
     queryRows('SELECT `id`,`fields`,`layout`,`rule`,`buttons` FROM `form_def` ORDER BY `id`'),
     queryRows('SELECT `id`,`buttons` FROM `view_def` ORDER BY `id`'),
     queryRows('SELECT `id`,`definition` FROM `flow_def` ORDER BY `id`'),
     queryRows('SELECT `id`,`storage_key` FROM `sys_file` ORDER BY `id`'),
     queryRows('SELECT `id`,`icon` FROM `sys_button` ORDER BY `id`'),
     queryRows('SHOW COLUMNS FROM `lc_form_1`'),
+    queryRows(
+      "SELECT 'flow_instance' AS t, COUNT(*) AS n FROM `flow_instance` UNION ALL SELECT 'flow_task', COUNT(*) FROM `flow_task` UNION ALL SELECT 'flow_route', COUNT(*) FROM `flow_route` UNION ALL SELECT 'flow_approval_record', COUNT(*) FROM `flow_approval_record` UNION ALL SELECT 'flow_cc_record', COUNT(*) FROM `flow_cc_record`",
+    ),
+    queryRows('SELECT `form_id`,`field_name`,`counter_date`,`current_value` FROM `serial_counter` ORDER BY `form_id`'),
   ]);
   return {
     forms: JSON.stringify(forms),
@@ -368,6 +562,8 @@ async function readDefinitionSnapshot() {
     files: JSON.stringify(files),
     buttons: JSON.stringify(buttons),
     form1Columns: form1Columns.map((row) => String(row.Field)),
+    flowRuntime: JSON.stringify(flowRuntime),
+    serialCounters: JSON.stringify(serialCounters),
   };
 }
 
@@ -426,6 +622,7 @@ describe('clean-dev-legacy（票 #86 开发环境存量清理）', () => {
     expect(output.mode).toBe('plan');
     expect(output.database).toBe(TEST_DB);
     expect(output.plan.totals.businessRows).toBe(5);
+    expect(output.plan.totals.flowRuntimeRows).toBe(12);
     expect(output.plan.totals.deprecatedFields).toBe(2);
     expect(output.plan.icons).toMatchObject({
       viewButtons: 1,
@@ -435,9 +632,17 @@ describe('clean-dev-legacy（票 #86 开发环境存量清理）', () => {
       total: 6,
     });
     expect(output.plan.businessTables.map((item) => item.tableName)).toEqual(['lc_form_1', 'lc_form_2']);
+    expect(output.plan.flowRuntime).toEqual([
+      { tableName: 'flow_approval_record', rows: 3 },
+      { tableName: 'flow_cc_record', rows: 2 },
+      { tableName: 'flow_route', rows: 2 },
+      { tableName: 'flow_task', rows: 3 },
+      { tableName: 'flow_instance', rows: 2 },
+    ]);
     expect(output.plan.untouchedTables).toEqual(['lc_form_orphan']);
     expect(await readDefinitionSnapshot()).toEqual(before);
     expect(await countRows('lc_form_1')).toBe(3);
+    expect(await countRows('flow_task')).toBe(3);
   });
 
   test('4. 库名缺省取 MYSQL_DATABASE（与现有脚本一致）', async () => {
@@ -460,9 +665,15 @@ describe('clean-dev-legacy（票 #86 开发环境存量清理）', () => {
     const output = parseJsonOutput(result.stdout);
     expect(output.mode).toBe('apply');
     expect(output.applied.businessRowsDeleted).toBe(5);
+    expect(output.applied.flowRuntimeRowsDeleted).toBe(12);
     expect(output.applied.iconsCleared).toBe(6);
     expect(output.applied.deprecatedFieldsRemoved).toBe(2);
-    expect(output.after.totals).toEqual({ businessRows: 0, icons: 0, deprecatedFields: 0 });
+    expect(output.after.totals).toEqual({
+      businessRows: 0,
+      flowRuntimeRows: 0,
+      icons: 0,
+      deprecatedFields: 0,
+    });
 
     // 安全快照：非空 .sql，含建表与数据
     const files = (await fs.readdir(backupDir)).filter((name) => name.endsWith('.sql'));
@@ -502,13 +713,24 @@ describe('clean-dev-legacy（票 #86 开发环境存量清理）', () => {
     const columns = await queryRows('SHOW COLUMNS FROM `lc_form_1`');
     expect(columns.map((row) => String(row.Field))).toEqual(expect.arrayContaining(['owner', 'dept']));
 
-    // ④ 保留：定义行、sys_file、sys_button 目录
+    // ④ 流程运行数据清空（实例 / 任务 / 路由 / 审批历史 / 抄送），流程定义保留
+    for (const table of ['flow_instance', 'flow_task', 'flow_route', 'flow_approval_record', 'flow_cc_record']) {
+      expect(await countRows(table)).toBe(0);
+    }
+    const [flowDefRow] = await queryRows('SELECT `definition` FROM `flow_def` WHERE `id` = 1');
+    const definition = JSON.parse(flowDefRow.definition);
+    expect(definition.nodes.map((node) => node.type)).toEqual(['start', 'approval', 'end']);
+    expect(definition.edges.map((edge) => edge.button?.name ?? null)).toEqual([null, '同意', '驳回']);
+
+    // ⑤ 保留：定义行、sys_file、sys_button 目录、serial_counter
     expect(await countRows('form_def')).toBe(2);
     expect(await countRows('view_def')).toBe(2);
     expect(await countRows('flow_def')).toBe(1);
     expect(await countRows('sys_file')).toBe(2);
     const catalog = await queryRows('SELECT `icon` FROM `sys_button` ORDER BY `id`');
     expect(catalog.map((row) => row.icon)).toEqual(['Plus', 'Edit']);
+    const counters = await queryRows('SELECT `form_id`,`field_name`,`current_value` FROM `serial_counter`');
+    expect(counters).toEqual([{ form_id: 1, field_name: 'serial_no', current_value: 7 }]);
 
     // 软删表单（无废弃字段、无按钮配置）保持原样
     const [form2] = await queryRows('SELECT `fields`,`layout`,`rule`,`buttons` FROM `form_def` WHERE `id` = 2');
@@ -542,13 +764,20 @@ describe('clean-dev-legacy（票 #86 开发环境存量清理）', () => {
     const output = parseJsonOutput(second.stdout);
     expect(output.applied).toMatchObject({
       businessRowsDeleted: 0,
+      flowRuntimeRowsDeleted: 0,
       iconsCleared: 0,
       deprecatedFieldsRemoved: 0,
       deprecatedNodesRemoved: 0,
       updatedRows: { form_def: 0, view_def: 0, flow_def: 0 },
     });
-    expect(output.after.totals).toEqual({ businessRows: 0, icons: 0, deprecatedFields: 0 });
+    expect(output.after.totals).toEqual({
+      businessRows: 0,
+      flowRuntimeRows: 0,
+      icons: 0,
+      deprecatedFields: 0,
+    });
     expect(await readDefinitionSnapshot()).toEqual(afterFirst);
+    expect(await countRows('flow_instance')).toBe(0);
   });
 
   test('7. 安全快照失败即中止：零改动', async () => {
@@ -567,5 +796,6 @@ describe('clean-dev-legacy（票 #86 开发环境存量清理）', () => {
     expect(result.stderr).toContain('安全快照失败');
     expect(await readDefinitionSnapshot()).toEqual(before);
     expect(await countRows('lc_form_1')).toBe(3);
+    expect(await countRows('flow_instance')).toBe(2);
   });
 });
