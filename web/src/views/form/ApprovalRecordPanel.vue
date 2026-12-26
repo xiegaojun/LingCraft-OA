@@ -129,6 +129,7 @@ watch(
 const APPROVER_SOURCE_LABELS: Record<string, string> = {
   user: '指定成员',
   role: '角色',
+  dept: '指定组织',
   deptLeader: '发起人部门负责人',
   initiatorSelect: '发起人自选',
 };

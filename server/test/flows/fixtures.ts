@@ -35,8 +35,8 @@ export interface FlowNodeBody {
   name: string;
   x: number;
   y: number;
-  approver?: { type: string; userIds?: number[]; roleIds?: number[] };
-  recipients?: { type: string; userIds?: number[]; roleIds?: number[] };
+  approver?: { type: string; userIds?: number[]; roleIds?: number[]; deptIds?: number[] };
+  recipients?: { type: string; userIds?: number[]; roleIds?: number[]; deptIds?: number[] };
   multiMode?: string;
 }
 
@@ -52,8 +52,8 @@ export interface FlowEdgeBody {
   targetNodeId: string;
   /** v3 审批按钮配置：名称必填（节点内唯一）、图标可选 */
   button?: { name: string; icon?: string | null } | Record<string, unknown> | null;
-  /** v3 连线抄送配置（可空，指定成员或角色） */
-  cc?: { type: string; userIds?: number[]; roleIds?: number[] } | null;
+  /** v3 连线抄送配置（可空，指定成员/角色/组织） */
+  cc?: { type: string; userIds?: number[]; roleIds?: number[]; deptIds?: number[] } | null;
   /** 旧版 DSL（仅供旧定义拒绝/在途实例兼容用例）：条件 */
   condition?: FlowConditionBody | null;
   /** 旧版 DSL：连线类型 normal / return */

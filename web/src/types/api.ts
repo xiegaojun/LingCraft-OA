@@ -1132,16 +1132,21 @@ export type FlowNodeType = 'start' | 'approval' | 'end';
 /** 旧版 DSL 节点类型（仅供在途实例快照与旧定义展示兼容）：抄送 / 条件分支 */
 export type LegacyFlowNodeType = 'cc' | 'condition';
 
-/** 抄送配置（可辨识联合；v3 用于连线抄送 cc，旧版用于抄送节点）：指定成员（user）/ 指定角色（role，该角色下所有启用用户） */
-export type CcConfig = { type: 'user'; userIds: number[] } | { type: 'role'; roleIds: number[] };
+/** 抄送配置（可辨识联合；v3 用于连线抄送 cc，旧版用于抄送节点）：指定成员（user）/ 指定角色（role，该角色下所有启用用户）/ 指定组织（dept，所选部门直属启用成员，不含子部门） */
+export type CcConfig =
+  | { type: 'user'; userIds: number[] }
+  | { type: 'role'; roleIds: number[] }
+  | { type: 'dept'; deptIds: number[] };
 
 /**
  * 审批人配置（可辨识联合）：指定成员（user）/ 指定角色（role，该角色下所有启用用户）/
- * 发起人部门负责人（deptLeader）/ 发起人自选（initiatorSelect，提交时选人）。
+ * 指定组织（dept，所选部门直属启用成员，不含子部门）/ 发起人部门负责人（deptLeader）/
+ * 发起人自选（initiatorSelect，提交时选人）。
  */
 export type ApproverConfig =
   | { type: 'user'; userIds: number[] }
   | { type: 'role'; roleIds: number[] }
+  | { type: 'dept'; deptIds: number[] }
   | { type: 'deptLeader' }
   | { type: 'initiatorSelect' };
 
@@ -1254,11 +1259,12 @@ export interface FlowRoleOption {
   name: string;
 }
 
-/** 流程设计器候选项：表单（含字段）、启用用户与角色（审批按钮由连线定义，不再有独立按钮目录） */
+/** 流程设计器候选项：表单（含字段）、启用用户、角色与部门树（审批按钮由连线定义，不再有独立按钮目录） */
 export interface FlowDesignerOptions {
   forms: FlowFormOption[];
   users: FormUserOption[];
   roles: FlowRoleOption[];
+  depts: BasicDeptTreeNode[];
 }
 
 /** 表单绑定的可用流程（表单运行时「提交审批」选择用；含发起人自选节点） */
@@ -1448,7 +1454,7 @@ export interface FlowNodePreview {
   nextNodeId: string | null;
   nextNodeName: string | null;
   /** 审批人来源类型；非审批节点与已完成节点为 null */
-  approverSource: 'user' | 'role' | 'deptLeader' | 'initiatorSelect' | null;
+  approverSource: 'user' | 'role' | 'dept' | 'deptLeader' | 'initiatorSelect' | null;
   /** 来源名称（角色名；其余来源为空数组） */
   sourceNames: string[];
   /** 预解析出的审批人名单（未来节点；无法解析时为空数组） */
