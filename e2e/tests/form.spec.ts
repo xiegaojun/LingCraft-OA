@@ -115,8 +115,6 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '间距',
       '卡片',
       '折叠面板',
-      '用户选择',
-      '部门选择',
       '用户选择器',
       '部门选择器',
       '角色选择器',
@@ -196,7 +194,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     for (const label of ['多行文本', '数字', '日期', '单选', '多选', '下拉单选', '开关', '评分']) {
       await clickPaletteItem(designer, label);
     }
-    await clickPaletteItem(designer, '用户选择');
+    await clickPaletteItem(designer, '用户选择器');
     await clickPaletteItem(designer, '流水号');
     await fillRight(designer, '流水号前缀', 'SQ');
 
@@ -215,7 +213,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '下拉单选',
       '开关',
       '评分',
-      '用户选择',
+      '用户选择器',
       '流水号',
       '分组',
       '选项卡',
@@ -284,11 +282,11 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
         'serial',
         'switch',
         'textarea',
-        'userSelect',
+        'userPicker',
       ].sort(),
     );
     expect(savedForm!.layout.map((node) => node.type)).toEqual(expect.arrayContaining(['group', 'grid', 'tabs']));
-    expect(savedForm!.rule.some((node) => node.type === 'lcUserSelect')).toBe(true);
+    expect(savedForm!.rule.some((node) => node.type === 'lcUserPicker')).toBe(true);
     expect(savedForm!.rule.some((node) => node.type === 'lcSerial')).toBe(true);
     await designWin.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);
