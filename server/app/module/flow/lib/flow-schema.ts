@@ -48,7 +48,7 @@ export type ApproverConfig =
   | { type: 'role'; roleIds: number[] }
   | { type: 'dept'; deptIds: number[] }
   | { type: 'deptLeader' }
-  | { type: 'initiatorSelect' };
+  | { type: 'initiatorSelect'; initiatorField?: string };
 
 /** 抄送人配置（可辨识联合：指定成员 / 指定角色 / 指定组织[部门直属启用成员]） */
 export type CcConfig =
@@ -203,11 +203,34 @@ function normalizeApprover(raw: unknown, nodeName: string): ApproverConfig {
       return { type: 'dept', deptIds: positiveIntList(raw.deptIds, prefix, '审批部门') };
     case 'deptLeader':
       return { type: 'deptLeader' };
-    case 'initiatorSelect':
-      return { type: 'initiatorSelect' };
+    case 'initiatorSelect': {
+      const field = normalizeInitiatorField(raw.initiatorField, nodeName);
+      return field ? { type: 'initiatorSelect', initiatorField: field } : { type: 'initiatorSelect' };
+    }
     default:
       throw new ApiError(400, `审批节点「${nodeName}」的审批人类型不合法：${String(type)}`);
   }
+}
+
+/**
+ * 发起人自选绑定表单字段规范化（可选，缺省/空白视为未绑定）：
+ * 仅接受字符串且长度不超过 64，其它类型或超长返回 400。
+ */
+function normalizeInitiatorField(raw: unknown, nodeName: string): string | undefined {
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+  if (typeof raw !== 'string') {
+    throw new ApiError(400, `审批节点「${nodeName}」的发起人自选绑定字段必须是字符串`);
+  }
+  const field = raw.trim();
+  if (field === '') {
+    return undefined;
+  }
+  if (field.length > 64) {
+    throw new ApiError(400, `审批节点「${nodeName}」的发起人自选绑定字段过长（最多 64 个字符）`);
+  }
+  return field;
 }
 
 /**

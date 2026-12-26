@@ -77,7 +77,7 @@ export interface FlowDesignerOptions {
 export interface BoundFlowOption {
   id: number;
   name: string;
-  initiatorSelectNodes: Array<{ nodeId: string; nodeName: string }>;
+  initiatorSelectNodes: Array<{ nodeId: string; nodeName: string; initiatorField: string | null }>;
 }
 
 const MAX_FLOW_NAME_LENGTH = 64;
@@ -266,10 +266,19 @@ export class FlowDefService {
   }
 
   /** 流程定义中「发起人自选」审批节点列表（按定义中的节点顺序） */
-  private initiatorSelectNodesOf(definition: StoredFlowDefinition): Array<{ nodeId: string; nodeName: string }> {
+  private initiatorSelectNodesOf(
+    definition: StoredFlowDefinition,
+  ): Array<{ nodeId: string; nodeName: string; initiatorField: string | null }> {
     return (definition.nodes ?? [])
       .filter((node) => node.type === 'approval' && node.approver?.type === 'initiatorSelect')
-      .map((node) => ({ nodeId: node.id, nodeName: node.name }));
+      .map((node) => ({
+        nodeId: node.id,
+        nodeName: node.name,
+        initiatorField:
+          node.type === 'approval' && node.approver.type === 'initiatorSelect'
+            ? (node.approver.initiatorField ?? null)
+            : null,
+      }));
   }
 
   /** 新建流程：校验并规范化 → 落库，保存即生效 */
@@ -350,6 +359,7 @@ export class FlowDefService {
     const formId = parseFormIdValue(payload.formId);
     const form = await this.findActiveForm(formId);
     const definition = normalizeFlowDefinition(payload.definition);
+    await this.assertInitiatorFields(definition.nodes, this.formService.toFormItem(form).fields);
     await this.assertApproversExist(definition.nodes);
     await this.assertEdgeCcRecipientsExist(definition);
     return { name, formId: Number(form.id), definition };
@@ -397,6 +407,25 @@ export class FlowDefService {
         if (!user || user.status !== 'enabled') {
           throw new ApiError(400, `连线「${edge.id}」的抄送人不存在或已停用：${userId}`);
         }
+      }
+    }
+  }
+
+  /** 发起人自选绑定字段校验：须存在于绑定表单且为用户弹窗选择器（userPicker，单选或多选） */
+  private assertInitiatorFields(nodes: FlowNode[], fields: FormField[]): void {
+    for (const node of nodes) {
+      if (node.type !== 'approval' || node.approver.type !== 'initiatorSelect') continue;
+      const fieldName = node.approver.initiatorField;
+      if (!fieldName) continue;
+      const field = fields.find((item) => item.name === fieldName);
+      if (!field) {
+        throw new ApiError(400, `审批节点「${node.name}」绑定的表单字段不存在：${fieldName}`);
+      }
+      if (field.type !== 'userPicker') {
+        throw new ApiError(
+          400,
+          `审批节点「${node.name}」绑定的表单字段「${field.label}」必须为用户弹窗选择器（userPicker）字段`,
+        );
       }
     }
   }
