@@ -63,6 +63,8 @@ interface RecycleRecordBody {
   recordId: number;
   recordTitle: string;
   deletedAt: string | null;
+  /** 引用该表单的菜单名（按菜单 id 升序；无菜单引用时为空数组） */
+  appNames: string[];
 }
 
 interface RecycleRecordListBody {
@@ -780,5 +782,125 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
       backFile.id,
     ]);
     expect(Number(backRows[0].folder_id)).toBe(keepFolder.id);
+  });
+
+  test('数据页签应用名：关联引用该表单的表单菜单名（多菜单全部返回、无菜单引用为空数组；视图菜单不计入）', async () => {
+    // beforeEach 夹具：表单「报销单」+ 表单菜单「报销单入口」（formMenuId）
+    const secondMenuRes = await withAuth(app.httpRequest().post('/api/menus')).send({
+      name: '报销单入口二',
+      icon: '📝',
+      sort: 201,
+      contentType: 'form',
+      target: formId,
+    });
+    expect(secondMenuRes.status, JSON.stringify(secondMenuRes.body)).toBe(200);
+    const secondMenuId = (secondMenuRes.body.data as MenuItemBody).id;
+    expect(secondMenuId).toBeGreaterThan(formMenuId);
+
+    // 没有任何菜单引用的第二个表单
+    const orphanFormRes = await withAuth(app.httpRequest().post('/api/forms')).send({
+      name: '无菜单表单',
+      tableName: 'recycle_no_menu',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    });
+    expect(orphanFormRes.status, JSON.stringify(orphanFormRes.body)).toBe(200);
+    const orphanForm = orphanFormRes.body.data as FormItemBody;
+
+    // 指向同一表单的视图菜单（target 为视图 id）：按 contentType=form 口径不计入应用名
+    const viewRes = await withAuth(app.httpRequest().post('/api/views')).send({ name: '报销单视图', formId });
+    expect(viewRes.status, JSON.stringify(viewRes.body)).toBe(200);
+    const viewId = (viewRes.body.data as { id: number }).id;
+    const viewMenuRes = await withAuth(app.httpRequest().post('/api/menus')).send({
+      name: '报销单视图入口',
+      icon: '📋',
+      sort: 202,
+      contentType: 'view',
+      target: viewId,
+    });
+    expect(viewMenuRes.status, JSON.stringify(viewMenuRes.body)).toBe(200);
+
+    const record = await createRecordAs(adminToken, { title: '应用名记录', applicant: '管理员' });
+    await deleteRecordAs(adminToken, record.id);
+    // admin 无需 X-Menu-Id 即可为无菜单表单写记录（超管绕过按钮权限校验）
+    const orphanCreate = await withAuth(app.httpRequest().post(`/api/forms/${orphanForm.id}/records`)).send({
+      title: '无菜单记录',
+    });
+    expect(orphanCreate.status, JSON.stringify(orphanCreate.body)).toBe(200);
+    const orphanRecordId = (orphanCreate.body.data as { id: number }).id;
+    const orphanDelete = await withAuth(
+      app.httpRequest().delete(`/api/forms/${orphanForm.id}/records/${orphanRecordId}`),
+    );
+    expect(orphanDelete.status, JSON.stringify(orphanDelete.body)).toBe(200);
+
+    const list = await getRecycleRecords(adminToken);
+    // 记录 id 在各业务表内独立自增，须按 表单 + 记录 id 定位条目
+    const item = list.list.find((entry) => entry.formId === formId && entry.recordId === record.id);
+    expect(item, '本人删除的记录应在回收站列表中').toBeDefined();
+    expect(item!.appNames).toEqual(['报销单入口', '报销单入口二']);
+
+    const orphanItem = list.list.find((entry) => entry.formId === orphanForm.id && entry.recordId === orphanRecordId);
+    expect(orphanItem, '无菜单表单的记录应在回收站列表中').toBeDefined();
+    expect(orphanItem!.formName).toBe('无菜单表单');
+    expect(orphanItem!.appNames).toEqual([]);
+
+    // 视图菜单名不计入任何表单的应用名
+    expect(list.list.every((entry) => !entry.appNames.includes('报销单视图入口'))).toBe(true);
+  });
+
+  test('已删除记录读取接口：按删除人隔离（admin 不豁免），未删除/他人删除/不存在一律 404', async () => {
+    const bob = await createFormRecycleUser('bob');
+    // 其他回收站操作员（有菜单与全部按钮，但没有删除过任何记录）
+    const operatorRole = await createRole('回收站读取员', [recycleMenuId], [restoreConfigId, purgeConfigId]);
+    const operator = await createUserAndLogin('operator', [operatorRole]);
+
+    const adminRecord = await createRecordAs(adminToken, { title: '管理员已删记录', applicant: '管理员' });
+    await deleteRecordAs(adminToken, adminRecord.id);
+    const bobRecord = await createRecordAs(bob.token, { title: '鲍勃已删记录', applicant: '鲍勃' });
+    await deleteRecordAs(bob.token, bobRecord.id);
+    const active = await createRecordAs(adminToken, { title: '在库记录' });
+
+    const read = (token: string, targetFormId: number | string, recordId: number | string) =>
+      withAuth(app.httpRequest().get(`/api/recycle/records/${targetFormId}/${recordId}`), token);
+
+    // 删除人本人可读：字段值与系统字段完整
+    const own = await read(adminToken, formId, adminRecord.id);
+    expect(own.status, JSON.stringify(own.body)).toBe(200);
+    expect(own.body.data).toMatchObject({
+      id: adminRecord.id,
+      title: '管理员已删记录',
+      applicant: '管理员',
+      flowStatus: 'none',
+    });
+
+    // admin 读不到他人删除的记录（admin 不豁免）；其他回收站用户同样读不到他人删除的记录
+    const otherForAdmin = await read(adminToken, formId, bobRecord.id);
+    expect(otherForAdmin.status).toBe(404);
+    const otherForOperator = await read(operator.token, formId, adminRecord.id);
+    expect(otherForOperator.status).toBe(404);
+    const otherForBob = await read(bob.token, formId, adminRecord.id);
+    expect(otherForBob.status).toBe(404);
+    const bobOwn = await read(bob.token, formId, bobRecord.id);
+    expect(bobOwn.status).toBe(200);
+    expect(bobOwn.body.data).toMatchObject({ id: bobRecord.id, title: '鲍勃已删记录' });
+
+    // 未删除记录、不存在的记录、非法 id 与不存在的表单：404
+    expect((await read(adminToken, formId, active.id)).status).toBe(404);
+    expect((await read(adminToken, formId, 999999)).status).toBe(404);
+    expect((await read(adminToken, formId, 'abc')).status).toBe(404);
+    expect((await read(adminToken, 999999, adminRecord.id)).status).toBe(404);
+
+    // 权限：未登录 401；无回收站菜单权限 403（读已删记录不需要按钮权限）
+    expect((await app.httpRequest().get(`/api/recycle/records/${formId}/${adminRecord.id}`)).status).toBe(401);
+    const formOnlyRole = await createRole('仅表单填报读取', [formMenuId]);
+    const formOnly = await createUserAndLogin('perm-form-read', [formOnlyRole]);
+    expect((await read(formOnly.token, formId, adminRecord.id)).status).toBe(403);
+
+    // 恢复后记录回到原表单、不再属于回收站：读取 404
+    const restored = await withAuth(
+      app.httpRequest().post(`/api/recycle/records/${formId}/${adminRecord.id}/restore`),
+      adminToken,
+    );
+    expect(restored.status).toBe(200);
+    expect((await read(adminToken, formId, adminRecord.id)).status).toBe(404);
   });
 });

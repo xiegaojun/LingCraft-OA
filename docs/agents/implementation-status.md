@@ -28,6 +28,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #83 | 文件管理（双击直链新标签 + txt编码修复） | 实施中（会话派发，隔离 t83） |
 - #83 文件双击直链 + txt 编码 合并提交 `5d28759809e51603c93dad8ebcffd816f7b6586e`（新增 server/app/lib/text_charset.ts：text/* 直链按文件头探测补 charset，UTF-8 BOM/合法→utf-8 否则 gbk，读取时探测故存量文件生效；文件管理表格行与资源管理器图标双击改 window.open 新标签开直链，右键预览保留、文件夹双击仍进入；Seam A files 20/20、Seam B file 10/10、静态四项全绿。已知限制：UTF-16 BOM 文本仍回退 gbk、仅探测前 64KB、未做 GBK 可解码性校验）
 | #84 | 回收站（应用名列 + 查看已删记录详情） | 实施中（会话派发，隔离 t84） |
+- #84 回收站应用名列 + 查看已删记录 合并提交 `58517746f85b3e328be19da32abf222650ecb03b`（数据页签新增应用名列：contentType=form + target=formId 的菜单名，多菜单逗号分隔、无菜单显示 —；新增 GET /api/recycle/records/:formId/:recordId 只读读取已删记录，SQL 层 is_deleted=1 AND deleted_by=当前用户 隔离、admin 不豁免、未删/他人/不存在一律 404；回收站窗口内开表单只读子标签，无流程按钮不可编辑；Seam A recycle 15/15、Seam B recycle-bin 7/7、静态四项全绿。待确认：应用名是否需扩展计入引用该表单的视图菜单）
 | #85 | 发布管理：环境数据同步 | 已拆分为 #93 / #94（伞票） |
 | #86 | 开发环境存量数据清理 | 待实施（#95 依赖它，优先派发） |
 | #87 | E1 表单运行时：宽度自适应 + 入口语义 | 待实施（拆分自 #78） |

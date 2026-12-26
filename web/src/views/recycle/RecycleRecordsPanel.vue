@@ -12,12 +12,14 @@ import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
 import { DEFAULT_LIST_PAGE_SIZE, useTablePrefs } from '@/composables/useTablePrefs';
 import { useAuthStore } from '@/stores/auth';
+import { useDesktopStore } from '@/stores/desktop';
 import type { MenuItem, RecycleRecordItem } from '@/types/api';
 import { doubleConfirm } from './recycle-confirm';
 
 /**
  * 回收站「数据」页签：只展示当前登录账号自己删除的表单业务记录（含草稿，admin 同样只看自己删除的）。
- * 列表列为表单名、记录标识、删除时间；行操作 恢复 / 彻底删除 按固定按钮权限 menu:<menuId>:restore|purge 显隐；
+ * 列表列为表单名、记录标识、应用名、删除时间；行操作 查看 / 恢复 / 彻底删除，
+ * 其中 恢复 / 彻底删除 按固定按钮权限 menu:<menuId>:restore|purge 显隐，查看 只读打开回收站窗口内详情子标签（票 #84）；
  * 顶部 全部恢复 / 全部删除 为强二次确认；分页默认每页 10 条。
  */
 const props = defineProps<{
@@ -25,6 +27,7 @@ const props = defineProps<{
 }>();
 
 const auth = useAuthStore();
+const desktop = useDesktopStore();
 const canRestore = computed(() => auth.hasMenuButton(props.menu.id, 'restore'));
 const canPurge = computed(() => auth.hasMenuButton(props.menu.id, 'purge'));
 
@@ -87,6 +90,20 @@ async function reloadAfterRemove(removed: number): Promise<void> {
     page.value -= 1;
   }
   await load();
+}
+
+/** 应用名展示：多个引用菜单逗号分隔全部，无菜单引用显示「—」 */
+function appNameText(row: RecycleRecordItem): string {
+  return row.appNames.length > 0 ? row.appNames.join(',') : '—';
+}
+
+/** 查看：在回收站窗口内开只读详情子标签（复用表单运行时只读态：不可编辑、不可保存、无流程按钮） */
+function handleView(row: RecycleRecordItem): void {
+  desktop.openFormTab(props.menu.id, row.formId, row.formName, {
+    recordId: row.recordId,
+    readOnly: true,
+    deleted: true,
+  });
 }
 
 async function handleRestore(row: RecycleRecordItem): Promise<void> {
@@ -248,6 +265,18 @@ async function handlePurgeAll(): Promise<void> {
           </template>
         </el-table-column>
         <el-table-column
+          column-key="appName"
+          label="应用名"
+          :width="tablePrefs.columnWidth('appName')"
+          :min-width="tablePrefs.columnWidth('appName') ? undefined : 160"
+          show-overflow-tooltip
+        >
+          <!-- 本列用 v-slot:default 写法：#default 简写会被裸色棘轮误判为 #defa 十六进制色值（scripts/check-css-tokens.mjs） -->
+          <template v-slot:default="{ row }">
+            <span data-testid="recycle-record-app-name">{{ appNameText(row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column
           column-key="deletedAt"
           label="删除时间"
           :width="tablePrefs.columnWidth('deletedAt') ?? 180"
@@ -257,9 +286,18 @@ async function handlePurgeAll(): Promise<void> {
             <span data-testid="recycle-record-deleted-at">{{ row.deletedAt ?? '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="160" align="center" fixed="right">
+        <el-table-column label="操作" width="200" align="center" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
+              <el-button
+                size="small"
+                link
+                type="primary"
+                data-testid="recycle-record-view-btn"
+                @click="handleView(row)"
+              >
+                查看
+              </el-button>
               <el-button
                 v-if="canRestore"
                 size="small"
