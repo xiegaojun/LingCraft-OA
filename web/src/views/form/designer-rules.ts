@@ -22,7 +22,7 @@ import { DISPLAY_NODE_LABELS, DISPLAY_NODE_NAMES, type DisplayNodeKind } from '.
 /**
  * @form-create/designer 定制配置（#58 原生设计器重做）：
  * - 左侧组件栏 = 官方原生 40 项（基础/子表单/辅助/布局组件） + LingCraft 业务/高级/数据/布局/图表/Mermaid/弹层/展示/模板组件；
- * - 自定义组件按 T13 契约输出规范 type（lcUserSelect、lcFlex、lcLineChart 等）与合规 props；
+ * - 自定义组件按 T13 契约输出规范 type（lcUserPicker、lcFlex、lcLineChart 等）与合规 props；
  * - 右侧组件页签 = 原生 属性/校验/样式/事件/联动/自定义属性 + LingCraft 扩展面板；
  * - 右侧表单页签 = 原生 option 配置 + 内嵌 LingCraft 表单级配置（见 FormConfigPanel）。
  */
@@ -169,22 +169,6 @@ function businessSelectRule(
   };
 }
 
-const userSelectDragRule = businessSelectRule(
-  'lcUserSelect',
-  '用户选择',
-  'user',
-  () => ({}),
-  () => placeholderProps(),
-);
-
-const deptSelectDragRule = businessSelectRule(
-  'lcDeptSelect',
-  '部门选择',
-  'dept',
-  () => ({}),
-  () => placeholderProps(),
-);
-
 const userPickerDragRule = businessSelectRule(
   'lcUserPicker',
   '用户选择器',
@@ -206,7 +190,8 @@ const rolePickerDragRule = businessSelectRule(
   '角色选择器',
   'roles',
   () => ({ multiple: true }),
-  () => [],
+  // 角色默认多选，可配置为单选（与用户/部门选择器同一弹窗家族）
+  () => [{ type: 'switch', field: 'multiple', title: '多选', value: true }],
 );
 
 const relationDragRule = businessSelectRule(
@@ -1385,8 +1370,6 @@ designerStatic.addDragRule([
   ...layoutTemplateDragRules,
   lcButtonDragRule,
   approvalRecordDragRule,
-  userSelectDragRule,
-  deptSelectDragRule,
   userPickerDragRule,
   deptPickerDragRule,
   rolePickerDragRule,
@@ -1470,8 +1453,6 @@ function makePlaceholder(type: string, label: string, container: boolean, isFiel
 }
 
 const CUSTOM_FIELD_LABELS: Record<string, string> = {
-  lcUserSelect: '用户选择',
-  lcDeptSelect: '部门选择',
   lcUserPicker: '用户选择器',
   lcDeptPicker: '部门选择器',
   lcRolePicker: '角色选择器',
@@ -1615,8 +1596,6 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
     name: 'business',
     title: '业务组件',
     list: [
-      { name: 'lcUserSelect', label: '用户选择', icon: 'icon-select' },
-      { name: 'lcDeptSelect', label: '部门选择', icon: 'icon-select' },
       { name: 'lcUserPicker', label: '用户选择器', icon: 'icon-select' },
       { name: 'lcDeptPicker', label: '部门选择器', icon: 'icon-select' },
       { name: 'lcRolePicker', label: '角色选择器', icon: 'icon-select' },
@@ -1908,8 +1887,6 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
 };
 
 for (const [name, prefix] of Object.entries({
-  lcUserSelect: 'user',
-  lcDeptSelect: 'dept',
   lcUserPicker: 'users',
   lcDeptPicker: 'depts',
   lcRolePicker: 'roles',

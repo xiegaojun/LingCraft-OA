@@ -522,7 +522,8 @@ function ruleToLegacyField(rule: FormRuleNode): Record<string, unknown> {
     }
     case 'lcRolePicker':
       legacyType = 'rolePicker';
-      extra = { multiple: true };
+      // 角色默认多选，可显式配置为单选
+      extra = { multiple: props.multiple !== false };
       if (Array.isArray(props.carryOver)) {
         extra.carryOver = props.carryOver;
       }

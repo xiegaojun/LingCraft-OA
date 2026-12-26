@@ -189,7 +189,8 @@ function convertImportValue(field: FormField, raw: unknown): unknown {
       if (typeof raw === 'string' && raw.trim() === '') {
         return undefined;
       }
-      if (field.multiple || field.type === 'rolePicker') {
+      // 角色默认多选（显式 multiple=false 为单选）；用户/部门默认单选
+      if (field.type === 'rolePicker' ? field.multiple !== false : field.multiple === true) {
         const tokens = splitTokens(raw);
         return tokens === undefined ? raw : tokens;
       }

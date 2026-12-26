@@ -213,8 +213,6 @@ const ATOMIC_RULE_TYPES = new Set([
 
 /** 业务组件拖拽规则标识（_fc_drag_tag / _fc_drag_tag 缺失时回退读取 props.lcBizType）→ 字段类型 */
 const BUSINESS_TAG_TYPES: Record<string, FormFieldType> = {
-  lcUserSelect: 'userSelect',
-  lcDeptSelect: 'deptSelect',
   lcUserPicker: 'userPicker',
   lcDeptPicker: 'deptPicker',
   lcRolePicker: 'rolePicker',
@@ -1457,20 +1455,6 @@ function fieldToRule(field: FormField): DesignerRule {
         _fc_drag_tag: 'switch',
         props: { ...props, activeValue: true, inactiveValue: false },
       };
-    case 'userSelect':
-      return {
-        ...base,
-        type: 'select',
-        _fc_drag_tag: 'lcUserSelect',
-        props: { ...props, lcBizType: 'userSelect' },
-      };
-    case 'deptSelect':
-      return {
-        ...base,
-        type: 'select',
-        _fc_drag_tag: 'lcDeptSelect',
-        props: { ...props, lcBizType: 'deptSelect' },
-      };
     case 'userPicker':
       return {
         ...base,
@@ -1490,7 +1474,8 @@ function fieldToRule(field: FormField): DesignerRule {
         ...base,
         type: 'select',
         _fc_drag_tag: 'lcRolePicker',
-        props: { ...props, lcBizType: 'rolePicker', multiple: true },
+        // 角色默认多选，可显式配置为单选（历史字段缺 multiple 时按多选）
+        props: { ...props, lcBizType: 'rolePicker', multiple: field.multiple !== false },
       };
     case 'relation':
       return {

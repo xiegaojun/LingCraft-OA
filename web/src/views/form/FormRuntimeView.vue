@@ -708,7 +708,8 @@ function fillFromRecord(record: Record<string, unknown>): void {
       const display = record[displayKey];
       displays[field.name] = typeof display === 'string' && display !== '' ? display : null;
     } else if (field.type === 'userPicker' || field.type === 'deptPicker' || field.type === 'rolePicker') {
-      const multiple = field.type === 'rolePicker' || field.multiple === true;
+      // 用户/部门默认单选；角色默认多选（显式 multiple=false 为单选）
+      const multiple = field.type === 'rolePicker' ? field.multiple !== false : field.multiple === true;
       if (multiple) {
         next[field.name] = Array.isArray(raw)
           ? raw.map((item) => Number(item)).filter((id) => Number.isInteger(id) && id > 0)
@@ -905,7 +906,8 @@ function buildPayload(): Record<string, unknown> {
     } else if (field.type === 'userSelect' || field.type === 'deptSelect' || field.type === 'relation') {
       payload[field.name] = typeof raw === 'number' && raw > 0 ? raw : null;
     } else if (field.type === 'userPicker' || field.type === 'deptPicker' || field.type === 'rolePicker') {
-      if (field.type === 'rolePicker' || field.multiple === true) {
+      // 用户/部门默认单选；角色默认多选（显式 multiple=false 为单选）
+      if (field.type === 'rolePicker' ? field.multiple !== false : field.multiple === true) {
         payload[field.name] = Array.isArray(raw) ? [...raw] : [];
       } else {
         payload[field.name] = typeof raw === 'number' && raw > 0 ? raw : null;
