@@ -18,7 +18,9 @@ import {
 
 /**
  * 流程详情抽屉（工作台与桌面待办浮窗共用）：展示流程基本信息、审批进度、任务处理状态、
- * 业务数据（只读）与审批历史；从待办打开时可填写意见后点击审批按钮组或转交。
+ * 业务数据（只读）与审批历史；从待办打开时可点击审批按钮组或转交处理。
+ * 审批备注为节点级开关（详情 commentEnabled）：开启时点击任一审批按钮/退回按钮/转交先弹出备注输入框
+ * （0/500 计数，可留空「跳过」或填写后「确认」，关闭弹窗=取消不执行）；关闭时点击直接执行不弹窗。
  * v3 实例：审批按钮组 = 当前节点全部出线快照（按钮名称/图标/目标节点），点击任一按钮沿对应出线流转
  * （指向结束=通过；指向更早审批节点=回到该节点；指向开始节点=退回发起人）；按钮不受按钮权限控制。
  * 旧版在途实例：继续展示退回按钮组（退回线）与转交。
@@ -54,7 +56,10 @@ const detailError = ref('');
 const detail = ref<FlowDetail | null>(null);
 /** 当前可处理的待办任务 id（打开时取自 taskId；处理成功后置空） */
 const activeTaskId = ref<number | null>(null);
-const comment = ref('');
+/** 审批备注弹窗：草稿（0/500）、显隐与待执行动作（确认/跳过后执行；关闭弹窗=取消不执行） */
+const commentDraft = ref('');
+const commentDialogVisible = ref(false);
+const pendingAction = ref<PendingAction | null>(null);
 const approving = ref(false);
 const rejecting = ref(false);
 const transferring = ref(false);
@@ -113,6 +118,18 @@ const canApprove = computed(() => {
   if (props.pendingTaskIds && !props.pendingTaskIds.includes(activeTaskId.value)) return false;
   return true;
 });
+/** 当前审批节点是否启用审批备注（节点级开关，默认关；旧响应缺字段时按关处理） */
+const commentEnabled = computed(() => detail.value?.commentEnabled === true);
+/** 待执行的审批动作（弹窗确认/跳过后执行） */
+type PendingAction =
+  { kind: 'approve'; button: FlowActionButton } | { kind: 'reject'; button: FlowRejectButton } | { kind: 'transfer' };
+/** 弹窗上下文：触发动作的按钮名称（转交为「转交」） */
+const pendingActionLabel = computed(() => {
+  const action = pendingAction.value;
+  if (!action) return '';
+  if (action.kind === 'transfer') return '转交';
+  return action.button.label || (action.kind === 'approve' ? action.button.name : '');
+});
 
 async function loadDetail(instanceId: number): Promise<void> {
   detailLoading.value = true;
@@ -131,7 +148,9 @@ watch(
   ([open, instanceId, taskId]) => {
     if (!open || instanceId === null) return;
     activeTaskId.value = taskId;
-    comment.value = '';
+    commentDraft.value = '';
+    pendingAction.value = null;
+    commentDialogVisible.value = false;
     transferUserId.value = null;
     detailError.value = '';
     void loadDetail(instanceId);
@@ -144,67 +163,115 @@ function showTargetSuffix(button: FlowActionButton): boolean {
   return Boolean(button.targetNodeName) && (actionButtons.value.length > 1 || button.targetNodeType === 'start');
 }
 
-/** 点击审批按钮：沿该按钮对应的出线流转（edgeId 为空时后端按单出线/旧版默认处理） */
-async function handleApprove(button: FlowActionButton): Promise<void> {
-  if (activeTaskId.value === null || approving.value) return;
-  approving.value = true;
-  detailError.value = '';
-  try {
-    await approveTask(activeTaskId.value, comment.value, button.edgeId || null);
-    activeTaskId.value = null;
-    // 按目标节点语义提示与刷新：指向开始节点=退回发起人；指向结束节点=通过完成；其余=提交/回到审批节点
-    if (button.targetNodeType === 'start') {
-      ElMessage.success('已退回发起人');
-      emit('processed', 'reject');
-    } else if (button.targetNodeType === 'end') {
-      ElMessage.success('审批已通过');
-      emit('processed', 'approve');
-    } else {
-      ElMessage.success('审批已提交');
-      emit('processed', 'approve');
-    }
-    visible.value = false;
-  } catch (error) {
-    detailError.value =
-      error instanceof ApiError || error instanceof Error ? error.message : '审批处理失败，请稍后重试';
-  } finally {
-    approving.value = false;
-  }
-}
-
-/** 点击退回按钮：退回到该按钮对应退回线的目标节点（默认「驳回」退回默认目标） */
-async function handleReject(button: FlowRejectButton): Promise<void> {
-  if (activeTaskId.value === null || rejecting.value) return;
-  rejecting.value = true;
-  detailError.value = '';
-  try {
-    await rejectTask(activeTaskId.value, {
-      comment: comment.value,
-      targetNodeId: button.targetNodeId || null,
-      edgeId: button.edgeId ?? null,
-    });
-    ElMessage.success('审批已驳回');
-    activeTaskId.value = null;
-    emit('processed', 'reject');
-    visible.value = false;
-  } catch (error) {
-    detailError.value = error instanceof ApiError || error instanceof Error ? error.message : '驳回失败，请稍后重试';
-  } finally {
-    rejecting.value = false;
-  }
-}
-
-/** 转交：把当前待办交给所选启用用户 */
-async function handleTransfer(): Promise<void> {
-  if (activeTaskId.value === null || transferring.value) return;
-  if (transferUserId.value === null) {
+/**
+ * 审批动作统一入口（审批按钮 / 退回按钮 / 转交）：
+ * 节点未启用审批备注时直接执行（与既有行为一致，不弹窗）；
+ * 启用时先弹出审批备注输入框，确认（携带备注）或跳过（不带备注）后继续执行，关闭弹窗则取消不执行。
+ */
+function requestAction(action: PendingAction): void {
+  if (activeTaskId.value === null) return;
+  if (action.kind === 'transfer' && transferUserId.value === null) {
     detailError.value = '请选择转交目标用户';
     return;
   }
-  transferring.value = true;
+  if (!commentEnabled.value) {
+    void runAction(action, null);
+    return;
+  }
+  pendingAction.value = action;
+  commentDraft.value = '';
+  commentDialogVisible.value = true;
+}
+
+/** 弹窗「确认」：携带填写的审批备注执行（留空等同跳过） */
+function confirmComment(): void {
+  void submitPendingAction(commentDraft.value);
+}
+
+/** 弹窗「跳过」：不带审批备注直接执行 */
+function skipComment(): void {
+  void submitPendingAction(null);
+}
+
+async function submitPendingAction(rawComment: string | null): Promise<void> {
+  const action = pendingAction.value;
+  if (!action) return;
+  pendingAction.value = null;
+  commentDialogVisible.value = false;
+  const text = rawComment && rawComment.trim() ? rawComment.trim() : null;
+  await runAction(action, text);
+}
+
+/** 弹窗显隐变化：关闭（× / ESC）视为取消待执行动作，不触发审批 */
+function onCommentDialogVisibleChange(value: boolean): void {
+  commentDialogVisible.value = value;
+  if (!value) {
+    pendingAction.value = null;
+    commentDraft.value = '';
+  }
+}
+
+async function runAction(action: PendingAction, comment: string | null): Promise<void> {
+  if (activeTaskId.value === null) return;
   detailError.value = '';
+  if (action.kind === 'approve') {
+    if (approving.value) return;
+    approving.value = true;
+    try {
+      const button = action.button;
+      // 沿该按钮对应的出线流转（edgeId 为空时后端按单出线/旧版默认处理）
+      await approveTask(activeTaskId.value, comment ?? undefined, button.edgeId || null);
+      activeTaskId.value = null;
+      // 按目标节点语义提示与刷新：指向开始节点=退回发起人；指向结束节点=通过完成；其余=提交/回到审批节点
+      if (button.targetNodeType === 'start') {
+        ElMessage.success('已退回发起人');
+        emit('processed', 'reject');
+      } else if (button.targetNodeType === 'end') {
+        ElMessage.success('审批已通过');
+        emit('processed', 'approve');
+      } else {
+        ElMessage.success('审批已提交');
+        emit('processed', 'approve');
+      }
+      visible.value = false;
+    } catch (error) {
+      detailError.value =
+        error instanceof ApiError || error instanceof Error ? error.message : '审批处理失败，请稍后重试';
+    } finally {
+      approving.value = false;
+    }
+    return;
+  }
+  if (action.kind === 'reject') {
+    if (rejecting.value) return;
+    rejecting.value = true;
+    try {
+      const button = action.button;
+      // 退回到该按钮对应退回线的目标节点（默认「驳回」退回默认目标）
+      await rejectTask(activeTaskId.value, {
+        comment: comment ?? undefined,
+        targetNodeId: button.targetNodeId || null,
+        edgeId: button.edgeId ?? null,
+      });
+      ElMessage.success('审批已驳回');
+      activeTaskId.value = null;
+      emit('processed', 'reject');
+      visible.value = false;
+    } catch (error) {
+      detailError.value = error instanceof ApiError || error instanceof Error ? error.message : '驳回失败，请稍后重试';
+    } finally {
+      rejecting.value = false;
+    }
+    return;
+  }
+  if (transferring.value) return;
+  transferring.value = true;
   try {
-    await transferTask(activeTaskId.value, { targetUserId: transferUserId.value, comment: comment.value });
+    // 转交：把当前待办交给所选启用用户
+    await transferTask(activeTaskId.value, {
+      targetUserId: transferUserId.value as number,
+      comment: comment ?? undefined,
+    });
     ElMessage.success('审批已转交');
     activeTaskId.value = null;
     emit('processed', 'transfer');
@@ -333,7 +400,7 @@ function onClosed(): void {
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="审批意见" min-width="96" show-overflow-tooltip>
+            <el-table-column label="审批备注" min-width="96" show-overflow-tooltip>
               <template #default="{ row }">{{ row.comment || '—' }}</template>
             </el-table-column>
             <el-table-column label="处理时间" width="136" show-overflow-tooltip>
@@ -372,7 +439,7 @@ function onClosed(): void {
                 <span data-testid="flow-history-action">{{ flowHistoryActionText(row) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="审批意见" min-width="100" show-overflow-tooltip>
+            <el-table-column label="审批备注" min-width="100" show-overflow-tooltip>
               <template #default="{ row }">{{ row.comment || '—' }}</template>
             </el-table-column>
             <el-table-column prop="createdAt" label="时间" width="132" show-overflow-tooltip />
@@ -381,14 +448,6 @@ function onClosed(): void {
 
         <section v-if="canApprove" class="detail-section approve-section" data-testid="flow-approve-panel">
           <h4 class="section-title">审批处理</h4>
-          <el-input
-            v-model="comment"
-            type="textarea"
-            :rows="2"
-            maxlength="500"
-            placeholder="审批意见（可选）"
-            data-testid="flow-approve-comment"
-          />
           <div class="approve-row">
             <span class="approve-label">转交给</span>
             <UserPickerTrigger
@@ -412,7 +471,7 @@ function onClosed(): void {
               :data-edge-id="button.edgeId"
               :data-target-node-id="button.targetNodeId"
               :data-target-node-type="button.targetNodeType"
-              @click="handleApprove(button)"
+              @click="requestAction({ kind: 'approve', button })"
             >
               <el-icon v-if="button.icon" class="btn-icon">
                 <component :is="elementIconComponent(button.icon)" />
@@ -433,7 +492,7 @@ function onClosed(): void {
               :data-testid="rejectButtons.length === 1 ? 'flow-reject-submit' : 'flow-reject-btn'"
               :data-edge-id="button.edgeId ?? ''"
               :data-target-node-id="button.targetNodeId"
-              @click="handleReject(button)"
+              @click="requestAction({ kind: 'reject', button })"
             >
               <el-icon v-if="button.icon" class="btn-icon">
                 <component :is="elementIconComponent(button.icon)" />
@@ -446,7 +505,7 @@ function onClosed(): void {
               size="small"
               :loading="transferring"
               data-testid="flow-transfer-submit"
-              @click="handleTransfer"
+              @click="requestAction({ kind: 'transfer' })"
             >
               转交
             </el-button>
@@ -457,7 +516,7 @@ function onClosed(): void {
               size="small"
               :loading="transferring"
               data-testid="flow-transfer-submit"
-              @click="handleTransfer"
+              @click="requestAction({ kind: 'transfer' })"
             >
               转交
             </el-button>
@@ -466,6 +525,44 @@ function onClosed(): void {
       </template>
     </div>
   </el-drawer>
+
+  <!-- 审批备注输入弹窗（节点开启「启用审批备注」时点击审批按钮/退回按钮/转交先弹出；关闭=取消不执行） -->
+  <el-dialog
+    :model-value="commentDialogVisible"
+    title="填写审批备注"
+    width="480px"
+    append-to-body
+    destroy-on-close
+    :close-on-click-modal="false"
+    @update:model-value="onCommentDialogVisibleChange"
+  >
+    <div class="comment-dialog-body" data-testid="flow-comment-dialog">
+      <div class="comment-dialog-context">
+        <span>节点：{{ detail?.instance.currentNodeName || '—' }}</span>
+        <el-tag v-if="pendingActionLabel" size="small" type="success">{{ pendingActionLabel }}</el-tag>
+      </div>
+      <div class="comment-dialog-label-row">
+        <span>审批备注</span>
+        <span>选填 · 最多 500 字</span>
+      </div>
+      <el-input
+        v-model="commentDraft"
+        type="textarea"
+        :rows="4"
+        maxlength="500"
+        show-word-limit
+        placeholder="请输入审批备注（可跳过），说明同意依据、退回原因或需补充的材料…"
+        data-testid="flow-comment-input"
+      />
+    </div>
+    <template #footer>
+      <div class="comment-dialog-footer">
+        <span class="comment-dialog-note">跳过则不写入审批备注</span>
+        <el-button data-testid="flow-comment-skip" @click="skipComment">跳过</el-button>
+        <el-button type="primary" data-testid="flow-comment-confirm" @click="confirmComment">确认</el-button>
+      </div>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
@@ -597,5 +694,40 @@ function onClosed(): void {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.comment-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.comment-dialog-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--lc-text-3);
+}
+
+.comment-dialog-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}
+
+.comment-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.comment-dialog-note {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--lc-text-muted);
 }
 </style>

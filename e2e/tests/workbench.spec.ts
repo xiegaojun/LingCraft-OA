@@ -786,7 +786,6 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
       .click();
     const drawer = page.getByTestId('flow-detail');
     await expect(drawer).toBeVisible();
-    await drawer.getByTestId('flow-approve-comment').fill('同意');
     await drawer.getByTestId('flow-approve-submit').click();
     await expect(drawer).toBeHidden();
     await expect(win.getByTestId('flow-tab-todo')).toContainText('我的待办（11）');

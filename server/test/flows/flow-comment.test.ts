@@ -193,8 +193,7 @@ describe('审批备注：节点级开关与备注落库（Seam A）', () => {
       ctx.instance.id,
     ]);
 
-    const detail = (await fx.flowCenterGet(`/instances/${ctx.instance.id}`, ctx.approverToken)).body
-      .data as DetailBody;
+    const detail = (await fx.flowCenterGet(`/instances/${ctx.instance.id}`, ctx.approverToken)).body.data as DetailBody;
     expect(detail.commentEnabled).toBe(false);
 
     // 仍可正常流转（不携带备注）
