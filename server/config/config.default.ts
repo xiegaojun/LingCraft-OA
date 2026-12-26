@@ -15,8 +15,8 @@ export default defineConfigFactory((appInfo) => {
     // use for cookie sign key, should change to your own and keep security
     keys: appInfo.name + '_{{keys}}',
 
-    // 全局中间件：统一错误响应在最外层，其次是 JWT 鉴权
-    middleware: ['errorHandler', 'auth'] as string[],
+    // 全局中间件：统一错误响应在最外层，其次维护闸门（维护态不进入鉴权查库），最后 JWT 鉴权
+    middleware: ['errorHandler', 'maintenance', 'auth'] as string[],
 
     // 前后端分离 + Authorization 头（ADR-0001）：不使用 Cookie / Session / CSRF
     security: {
