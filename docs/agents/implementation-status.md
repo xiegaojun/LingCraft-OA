@@ -31,6 +31,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - #84 回收站应用名列 + 查看已删记录 合并提交 `58517746f85b3e328be19da32abf222650ecb03b`（数据页签新增应用名列：contentType=form + target=formId 的菜单名，多菜单逗号分隔、无菜单显示 —；新增 GET /api/recycle/records/:formId/:recordId 只读读取已删记录，SQL 层 is_deleted=1 AND deleted_by=当前用户 隔离、admin 不豁免、未删/他人/不存在一律 404；回收站窗口内开表单只读子标签，无流程按钮不可编辑；Seam A recycle 15/15、Seam B recycle-bin 7/7、静态四项全绿。待确认：应用名是否需扩展计入引用该表单的视图菜单）
 | #85 | 发布管理：环境数据同步 | 已拆分为 #93 / #94（伞票） |
 | #86 | 开发环境存量数据清理 | 待实施（#95 依赖它，优先派发） |
+- #86 开发环境存量清理 合并提交 `f08d0a0298c6ec314f3f1ac1656e77c6d3ae4751`（受控幂等脚本 server/scripts/clean-dev-legacy.mjs + runner，入口 pnpm --filter @lingcraft/server run db:clean:dev；守卫：LC_RUNTIME_ENV=development、test 库名默认拒绝、必须 --apply、执行前 mysqldump 快照失败即中止零改动；清理表单业务表行 + 视图/表单/流程按钮 icon 置空 + 表单定义移除 lcUserSelect/lcDeptSelect（不 DROP 物理列）+ 流程运行数据五表子先父后清空（flow_approval_record/cc_record/route/task/instance），flow_def 定义与 serial_counter 保留；脚本测试 7/7、typecheck/lint/build 全绿。**尚未对开发库执行**，待用户确认后另行执行）
 | #87 | E1 表单运行时：宽度自适应 + 入口语义 | 待实施（拆分自 #78） |
 | #88 | E2 表单运行时：草稿矩阵重构 | 待实施（拆分自 #78，依赖 #87） |
 | #89 | F1 审批备注：节点开关 + 弹窗输入 | 待实施（拆分自 #79） |
