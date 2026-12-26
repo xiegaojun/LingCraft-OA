@@ -541,9 +541,11 @@ test.describe('表单设计增强（#32）：审批记录业务组件（Seam B�
     await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('已提交审批');
     await expect(runtimeWin.getByTestId('approval-record-status')).toHaveText('审批中');
     await expect(runtimeWin.getByTestId('approval-record-flow-name')).toHaveText('审批记录测试流程');
-    const progressItems = runtimeWin.getByTestId('approval-record-progress-item');
-    await expect(progressItems.filter({ hasText: '记录审批' })).toHaveAttribute('data-status', 'current');
-    await expect(runtimeWin.getByTestId('approval-record-history')).toContainText('暂无审批记录');
+    const progressItems = runtimeWin.getByTestId('approval-record-step');
+    await expect(progressItems).toHaveCount(3);
+    await expect(
+      runtimeWin.locator('[data-testid="approval-record-step"][data-status="current"]'),
+    ).toHaveAttribute('data-node-name', '记录审批');
 
     // ---------- 4. 审批人同意 → 重新打开记录展示已通过与同意历史 ----------
     const todo = (await apiGet(request, token, '/api/flow-center/todo')) as {
@@ -556,12 +558,12 @@ test.describe('表单设计增强（#32）：审批记录业务组件（Seam B�
     await page.goto(`/desktop?recordId=${recordId}`);
     const restoredWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
     await expect(restoredWin.getByTestId('approval-record-status')).toHaveText('已通过');
-    await expect(
-      restoredWin.getByTestId('approval-record-progress-item').filter({ hasText: '记录审批' }),
-    ).toHaveAttribute('data-status', 'done');
-    const history = restoredWin.getByTestId('approval-record-history');
-    await expect(history).toContainText('同意');
-    await expect(history).toContainText('同意通过');
+    const doneStep = restoredWin
+      .locator('[data-testid="approval-record-step"][data-status="done"]')
+      .filter({ hasText: '记录审批' });
+    await expect(doneStep).toHaveCount(1);
+    await expect(doneStep.getByTestId('approval-record-step-action')).toHaveText('同意');
+    await expect(doneStep.getByTestId('approval-record-step-comment')).toContainText('同意通过');
   });
 });
 
