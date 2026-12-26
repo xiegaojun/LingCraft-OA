@@ -37,6 +37,7 @@ const {
   total,
   page,
   pageSize,
+  tablePrefs,
   keywordInput,
   loading,
   loadError,
@@ -54,6 +55,7 @@ const {
 } = usePagedList<ViewItem>(
   (query) => fetchViews(filterFormId.value === '' ? query : { ...query, formId: filterFormId.value }),
   '视图加载失败，请稍后重试',
+  { tableKey: 'builtin:view-design' },
 );
 
 async function loadOptions(): Promise<void> {
@@ -238,25 +240,66 @@ function sourceLabel(view: ViewItem): string {
         empty-text="暂无视图，点击「新增视图」创建"
         data-testid="view-table"
         @selection-change="handleSelectionChange"
+        @header-dragend="tablePrefs.handleHeaderDragend"
       >
         <el-table-column v-if="canDelete" type="selection" width="44" />
-        <el-table-column prop="id" label="ID" width="64" align="center" />
-        <el-table-column prop="name" label="视图名称" min-width="140" show-overflow-tooltip />
-        <el-table-column label="数据源" min-width="140" show-overflow-tooltip>
+        <el-table-column
+          prop="id"
+          column-key="id"
+          label="ID"
+          :width="tablePrefs.columnWidth('id') ?? 64"
+          align="center"
+        />
+        <el-table-column
+          prop="name"
+          column-key="name"
+          label="视图名称"
+          :width="tablePrefs.columnWidth('name')"
+          :min-width="tablePrefs.columnWidth('name') ? undefined : 140"
+          show-overflow-tooltip
+        />
+        <el-table-column
+          column-key="source"
+          label="数据源"
+          :width="tablePrefs.columnWidth('source')"
+          :min-width="tablePrefs.columnWidth('source') ? undefined : 140"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span>{{ sourceLabel(row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="显示列数" width="90" align="center">
+        <el-table-column
+          column-key="columnCount"
+          label="显示列数"
+          :width="tablePrefs.columnWidth('columnCount') ?? 90"
+          align="center"
+        >
           <template #default="{ row }">{{ visibleColumnCount(row) }}</template>
         </el-table-column>
-        <el-table-column label="搜索项" width="80" align="center">
+        <el-table-column
+          column-key="searchCount"
+          label="搜索项"
+          :width="tablePrefs.columnWidth('searchCount') ?? 80"
+          align="center"
+        >
           <template #default="{ row }">{{ row.searchItems.length }}</template>
         </el-table-column>
-        <el-table-column label="分页大小" width="90" align="center">
+        <el-table-column
+          column-key="pageSize"
+          label="分页大小"
+          :width="tablePrefs.columnWidth('pageSize') ?? 90"
+          align="center"
+        >
           <template #default="{ row }">{{ row.pageSize }}</template>
         </el-table-column>
-        <el-table-column prop="updatedAt" label="更新时间" width="158" show-overflow-tooltip />
+        <el-table-column
+          prop="updatedAt"
+          column-key="updatedAt"
+          label="更新时间"
+          :width="tablePrefs.columnWidth('updatedAt') ?? 158"
+          show-overflow-tooltip
+        />
         <el-table-column v-if="canEdit || canDelete" label="操作" :width="rowActionsWidth" align="center" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">

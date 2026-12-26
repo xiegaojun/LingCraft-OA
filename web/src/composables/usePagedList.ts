@@ -1,10 +1,15 @@
 import { computed, getCurrentScope, onScopeDispose, ref, type Ref } from 'vue';
 import { ApiError } from '@/api/http';
+import {
+  useTablePrefs,
+  LIST_PAGE_SIZES,
+  DEFAULT_LIST_PAGE_SIZE,
+  type TablePrefsHandle,
+} from '@/composables/useTablePrefs';
 import type { ListPage } from '@/types/api';
 
-/** 每页条数选项（与服务端允许值一致） */
-export const LIST_PAGE_SIZES = [10, 20, 50, 100] as const;
-export const DEFAULT_LIST_PAGE_SIZE = 10;
+// 每页条数常量 canonical 定义在 useTablePrefs（持久化层），此处 re-export 保持既有引用不变
+export { LIST_PAGE_SIZES, DEFAULT_LIST_PAGE_SIZE };
 
 export interface PagedListQuery {
   keyword: string;
@@ -23,15 +28,18 @@ interface SelectionTableHandle {
 export function usePagedList<T extends { id: number }>(
   fetchPage: (query: PagedListQuery, signal?: AbortSignal) => Promise<ListPage<T>>,
   errorMessage: string,
-  options?: { initialPageSize?: number },
+  options?: { initialPageSize?: number; tableKey?: string },
 ) {
   const items = ref([]) as Ref<T[]>;
   const total = ref(0);
   const page = ref(1);
+  /** 表格本地偏好（列宽 + pageSize）：传入稳定 tableKey 时按「用户 + 表身份」持久化，否则不持久化 */
+  const tablePrefs: TablePrefsHandle = useTablePrefs(options?.tableKey ?? null);
   const initialPageSize = options?.initialPageSize ?? DEFAULT_LIST_PAGE_SIZE;
-  const pageSize = ref<number>(
-    (LIST_PAGE_SIZES as readonly number[]).includes(initialPageSize) ? initialPageSize : DEFAULT_LIST_PAGE_SIZE,
-  );
+  const validatedInitial = (LIST_PAGE_SIZES as readonly number[]).includes(initialPageSize)
+    ? initialPageSize
+    : DEFAULT_LIST_PAGE_SIZE;
+  const pageSize = ref<number>(tablePrefs.getPageSize(validatedInitial));
   /** 输入框绑定的关键字（点击搜索/回车后才生效） */
   const keywordInput = ref('');
   /** 已生效的关键字 */
@@ -120,6 +128,7 @@ export function usePagedList<T extends { id: number }>(
 
   function handlePageSizeChange(nextSize: number): void {
     pageSize.value = nextSize;
+    tablePrefs.savePageSize(nextSize);
     page.value = 1;
     void load();
   }
@@ -142,6 +151,7 @@ export function usePagedList<T extends { id: number }>(
     total,
     page,
     pageSize,
+    tablePrefs,
     keywordInput,
     keyword,
     loading,

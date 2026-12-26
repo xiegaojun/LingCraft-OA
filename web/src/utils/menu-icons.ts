@@ -25,5 +25,5 @@ export function elementIconComponent(name: string): Component | null {
 
 /** 兼容旧数据：缺失/非法 iconType 一律按 text 处理 */
 export function normalizeMenuIconType(value: unknown): MenuIconType {
-  return value === 'element' || value === 'image' ? value : 'text';
+  return value === 'element' || value === 'svg' || value === 'image' ? value : 'text';
 }

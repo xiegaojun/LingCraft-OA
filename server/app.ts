@@ -22,6 +22,7 @@ import { SysDeptLeader } from './app/module/dept/model/SysDeptLeader.ts';
 import { SysUserDept } from './app/module/dept/model/SysUserDept.ts';
 import {
   BUILTIN_MENUS,
+  LEGACY_BUILTIN_MENU_ICONS,
   LEGACY_BUILTIN_MENU_NAMES,
   REMOVED_BUILTIN_MENU_CODES,
   SysMenu,
@@ -831,6 +832,8 @@ export default class AppBootHook implements ILifecycleBoot {
    * 按 code 幂等补齐内置菜单：缺失才创建；
    * 改名迁移（#38）：内置菜单名称仍为旧默认名时更新为新默认名（如 flow-center「流程中心」→「工作台」），
    * 管理员自定义过的名称（非旧默认名）保持不变。
+   * 图标迁移（#76）：内置菜单图标仍为旧默认 emoji/Element 种子时升级为扁平彩色图标（iconType=svg），
+   * 管理员自定义过的图标（非旧默认值）保持不变；迁移幂等（升级后不再匹配旧默认值）。
    */
   private async seedBuiltinMenus(): Promise<void> {
     const existing = await SysMenu.find();
@@ -839,6 +842,7 @@ export default class AppBootHook implements ILifecycleBoot {
     );
     let seeded = 0;
     let renamed = 0;
+    let iconMigrated = 0;
     for (const builtin of BUILTIN_MENUS) {
       const current = existingByCode.get(builtin.code);
       if (current) {
@@ -846,6 +850,17 @@ export default class AppBootHook implements ILifecycleBoot {
         if (legacyName !== undefined && current.name === legacyName && current.name !== builtin.name) {
           await SysMenu.update({ id: current.id }, { name: builtin.name });
           renamed += 1;
+        }
+        const legacyIcon = LEGACY_BUILTIN_MENU_ICONS[builtin.code];
+        const nextIconType = builtin.iconType ?? 'text';
+        if (
+          legacyIcon !== undefined &&
+          current.icon === legacyIcon.icon &&
+          (current.iconType || 'text') === legacyIcon.iconType &&
+          (current.icon !== builtin.icon || (current.iconType || 'text') !== nextIconType)
+        ) {
+          await SysMenu.update({ id: current.id }, { icon: builtin.icon, iconType: nextIconType });
+          iconMigrated += 1;
         }
         continue;
       }
@@ -866,6 +881,9 @@ export default class AppBootHook implements ILifecycleBoot {
     }
     if (renamed > 0) {
       this.app.logger.info('[bootstrap] renamed %d built-in menu(s)', renamed);
+    }
+    if (iconMigrated > 0) {
+      this.app.logger.info('[bootstrap] migrated %d built-in menu icon(s) to flat svg', iconMigrated);
     }
   }
 

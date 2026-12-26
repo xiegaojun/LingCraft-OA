@@ -448,12 +448,14 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
     test('内置菜单可修改名称/图标/排序，但不可修改内容类型与目标', async () => {
       const builtin = (await listMenus()).find((menu) => menu.code === 'app-manage')!;
 
-      const updated = await updateMenu(builtin.id, { name: '应用中心', icon: '🧱', sort: 5 });
+      // 内置菜单种子图标已是 svg 类型；改图标须声明 iconType（前端保存始终携带）
+      const updated = await updateMenu(builtin.id, { name: '应用中心', icon: '🧱', iconType: 'text', sort: 5 });
       expect(updated.status).toBe(200);
       expect(updated.body.data).toMatchObject({
         id: builtin.id,
         name: '应用中心',
         icon: '🧱',
+        iconType: 'text',
         sort: 5,
         contentType: 'builtin',
         target: null,

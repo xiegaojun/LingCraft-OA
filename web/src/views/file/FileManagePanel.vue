@@ -6,6 +6,7 @@ import ListPagination from '@/components/ListPagination.vue';
 import { usePagedList } from '@/composables/usePagedList';
 import FileFolderTree from './FileFolderTree.vue';
 import FileOperationDialogs from './FileOperationDialogs.vue';
+import FileTypeIcon from './FileTypeIcon.vue';
 import { findFolder, folderPathNodes, formatFileSize } from './file-utils';
 import { FILE_BROWSER_KEY, useFileBrowser } from './useFileBrowser';
 import type { FileFolderNode, FileItem, MenuItem } from '@/types/api';
@@ -98,6 +99,7 @@ const {
   total,
   page,
   pageSize,
+  tablePrefs,
   keywordInput,
   keyword,
   loading,
@@ -118,6 +120,7 @@ const {
           folderId: selectedFolderId.value ?? undefined,
         }),
   '文件加载失败，请稍后重试',
+  { tableKey: 'builtin:file-manage:list' },
 );
 
 /** 当前文件夹内搜索（保留原有行为） */
@@ -352,36 +355,75 @@ async function handleUploadChange(event: Event): Promise<void> {
             border
             :empty-text="isGlobalSearch ? '未找到匹配的文件' : '当前文件夹暂无文件'"
             data-testid="file-table"
+            @header-dragend="tablePrefs.handleHeaderDragend"
           >
-            <el-table-column label="名称" min-width="180" show-overflow-tooltip>
+            <el-table-column
+              column-key="name"
+              label="名称"
+              :width="tablePrefs.columnWidth('name')"
+              :min-width="tablePrefs.columnWidth('name') ? undefined : 180"
+              show-overflow-tooltip
+            >
               <template #default="{ row }">
-                <span class="file-name" data-testid="file-name">{{ row.name }}</span>
+                <span class="file-name-cell">
+                  <FileTypeIcon :name="row.name" :mime="row.mime" :size="20" />
+                  <span class="file-name" data-testid="file-name">{{ row.name }}</span>
+                </span>
               </template>
             </el-table-column>
-            <el-table-column v-if="isGlobalSearch" label="所在文件夹" min-width="160" show-overflow-tooltip>
+            <el-table-column
+              v-if="isGlobalSearch"
+              column-key="folderPath"
+              label="所在文件夹"
+              :width="tablePrefs.columnWidth('folderPath')"
+              :min-width="tablePrefs.columnWidth('folderPath') ? undefined : 160"
+              show-overflow-tooltip
+            >
               <template #default="{ row }">
                 <span class="file-folder-path" data-testid="file-folder-path">
                   {{ row.folderPath.length > 0 ? row.folderPath.join(' / ') : row.folderName }}
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="大小" width="96" align="right">
+            <el-table-column column-key="size" label="大小" :width="tablePrefs.columnWidth('size') ?? 96" align="right">
               <template #default="{ row }">{{ formatFileSize(row.size) }}</template>
             </el-table-column>
-            <el-table-column label="类型" min-width="120" show-overflow-tooltip>
+            <el-table-column
+              column-key="mime"
+              label="类型"
+              :width="tablePrefs.columnWidth('mime')"
+              :min-width="tablePrefs.columnWidth('mime') ? undefined : 120"
+              show-overflow-tooltip
+            >
               <template #default="{ row }">
                 <span class="file-mime">{{ row.mime }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="来源" width="92" align="center">
+            <el-table-column
+              column-key="source"
+              label="来源"
+              :width="tablePrefs.columnWidth('source') ?? 92"
+              align="center"
+            >
               <template #default="{ row }">
                 <el-tag size="small" type="info">{{ sourceLabel(row.source) }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="上传人" min-width="96" show-overflow-tooltip>
+            <el-table-column
+              column-key="uploader"
+              label="上传人"
+              :width="tablePrefs.columnWidth('uploader')"
+              :min-width="tablePrefs.columnWidth('uploader') ? undefined : 96"
+              show-overflow-tooltip
+            >
               <template #default="{ row }">{{ row.uploaderName ?? '—' }}</template>
             </el-table-column>
-            <el-table-column label="时间" width="152" show-overflow-tooltip>
+            <el-table-column
+              column-key="createdAt"
+              label="时间"
+              :width="tablePrefs.columnWidth('createdAt') ?? 152"
+              show-overflow-tooltip
+            >
               <template #default="{ row }">{{ row.createdAt ?? '—' }}</template>
             </el-table-column>
             <el-table-column label="操作" width="300" align="center" fixed="right">
@@ -595,9 +637,19 @@ async function handleUploadChange(event: Event): Promise<void> {
   color: var(--lc-text-muted);
 }
 
+.file-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .file-name {
   font-weight: 600;
   color: var(--lc-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .file-mime {

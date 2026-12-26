@@ -367,9 +367,16 @@ function onPanelReorder(menuIds: number[]): void {
   void runGroupAction(desktop.reorderGroupMenus(groupId, menuIds), '组内排序保存失败，请稍后重试');
 }
 
-/** 桌面图标磁贴：图片图标不叠加色块底色（直接显示图片），文字与 Element 图标按序使用 tile-0..5 */
+/** 桌面图标磁贴：图片/扁平彩色 SVG 图标自带底板不叠加色块底色，文字与 Element 图标按序使用 tile-0..5 */
 function glyphTileClass(item: { iconType: MenuIconType }, index: number): string {
-  return normalizeMenuIconType(item.iconType) === 'image' ? 'is-image' : `tile-${index % 6}`;
+  const iconType = normalizeMenuIconType(item.iconType);
+  if (iconType === 'image') {
+    return 'is-image';
+  }
+  if (iconType === 'svg') {
+    return 'is-svg';
+  }
+  return `tile-${index % 6}`;
 }
 
 async function handleLogout(): Promise<void> {

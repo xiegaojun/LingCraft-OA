@@ -33,6 +33,7 @@ const {
   total,
   page,
   pageSize,
+  tablePrefs,
   keywordInput,
   loading,
   loadError,
@@ -50,6 +51,7 @@ const {
 } = usePagedList<FlowItem>(
   (query) => fetchFlows(filterFormId.value === '' ? query : { ...query, formId: filterFormId.value }),
   '流程加载失败，请稍后重试',
+  { tableKey: 'builtin:flow-design' },
 );
 
 async function loadOptions(): Promise<void> {
@@ -227,10 +229,24 @@ function formLabel(flow: FlowItem): string {
         empty-text="暂无流程，点击「新增流程」创建"
         data-testid="flow-table"
         @selection-change="handleSelectionChange"
+        @header-dragend="tablePrefs.handleHeaderDragend"
       >
         <el-table-column v-if="canDelete" type="selection" width="44" />
-        <el-table-column prop="id" label="ID" width="64" align="center" />
-        <el-table-column prop="name" label="流程名称" min-width="160" show-overflow-tooltip>
+        <el-table-column
+          prop="id"
+          column-key="id"
+          label="ID"
+          :width="tablePrefs.columnWidth('id') ?? 64"
+          align="center"
+        />
+        <el-table-column
+          prop="name"
+          column-key="name"
+          label="流程名称"
+          :width="tablePrefs.columnWidth('name')"
+          :min-width="tablePrefs.columnWidth('name') ? undefined : 160"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span>{{ row.name }}</span>
             <el-tag
@@ -245,20 +261,42 @@ function formLabel(flow: FlowItem): string {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="绑定表单" min-width="140" show-overflow-tooltip>
+        <el-table-column
+          column-key="form"
+          label="绑定表单"
+          :width="tablePrefs.columnWidth('form')"
+          :min-width="tablePrefs.columnWidth('form') ? undefined : 140"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span>{{ formLabel(row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="节点数" width="80" align="center">
+        <el-table-column
+          column-key="nodeCount"
+          label="节点数"
+          :width="tablePrefs.columnWidth('nodeCount') ?? 80"
+          align="center"
+        >
           <template #default="{ row }">{{ row.definition.nodes.length }}</template>
         </el-table-column>
-        <el-table-column label="审批节点" width="90" align="center">
+        <el-table-column
+          column-key="approvalCount"
+          label="审批节点"
+          :width="tablePrefs.columnWidth('approvalCount') ?? 90"
+          align="center"
+        >
           <template #default="{ row }">
             {{ row.definition.nodes.filter((node: { type: string }) => node.type === 'approval').length }}
           </template>
         </el-table-column>
-        <el-table-column prop="updatedAt" label="更新时间" width="158" show-overflow-tooltip />
+        <el-table-column
+          prop="updatedAt"
+          column-key="updatedAt"
+          label="更新时间"
+          :width="tablePrefs.columnWidth('updatedAt') ?? 158"
+          show-overflow-tooltip
+        />
         <el-table-column v-if="canEdit || canDelete" label="操作" width="130" align="center" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
