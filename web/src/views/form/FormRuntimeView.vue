@@ -12,7 +12,13 @@ import {
   fetchRecord,
   updateRecord,
 } from '@/api/forms';
-import { approveTask, fetchBoundFlows, fetchRecordFlowDetail, submitApproval } from '@/api/flows';
+import {
+  approveTask,
+  fetchBoundFlows,
+  fetchRecordFlowDetail,
+  submitApproval,
+  withdrawInstance,
+} from '@/api/flows';
 import { fetchButtonDefinitions } from '@/api/buttons';
 import { fetchDeletedRecycleRecord } from '@/api/recycle';
 import { ApiError } from '@/api/http';
@@ -227,11 +233,65 @@ const pendingApproveTask = computed(() => {
 });
 /** 当前审批节点是否启用审批备注 */
 const detailFlowCommentEnabled = computed(() => flowDetail.value?.commentEnabled === true);
-/** 详情流程按钮区：待办审批人显示当前节点出线审批按钮 */
+/** 当前用户是否为流程发起人 */
+const isFlowInitiator = computed(() => {
+  const detail = flowDetail.value;
+  const userId = auth.user?.id;
+  if (!isDetailEntry.value || !detail || typeof userId !== 'number') return false;
+  return Number(detail.instance.initiatorId) === Number(userId);
+});
+/** 发起人：审批中可撤回；已驳回/已撤回可重新提交 */
+const showDetailWithdrawAction = computed(
+  () => isFlowInitiator.value && flowDetail.value?.instance.status === 'running',
+);
+const showDetailResubmitAction = computed(() => {
+  const status = flowDetail.value?.instance.status;
+  return isFlowInitiator.value && (status === 'rejected' || status === 'withdrawn');
+});
+/** 重新提交沿用原流程；若流程含发起人自选节点则需在详情选择审批人 */
+const resubmitFlowNodes = computed(() => {
+  const detail = flowDetail.value;
+  if (!showDetailResubmitAction.value || !detail) return [];
+  return boundFlows.value.find((flow) => flow.id === detail.instance.flowId)?.initiatorSelectNodes ?? [];
+});
+/**
+ * 重新提交使用的提交入口菜单 id（X-Menu-Id 与 submit 按钮权限校验）：
+ * 优先标签显式 submitMenuId / 可访问的表单菜单 / 当前视图入口菜单中具备 submit 按钮权限者；
+ * 都没有时回退可访问入口菜单（由服务端按权限自然拒绝，不绕过校验）。
+ */
+const resubmitSubmitMenuId = computed<number | null>(() => {
+  if (!form.value || !formId.value) return null;
+  const accessibleMenus = desktop.menus;
+  const accessibleIds = new Set(accessibleMenus.map((menu) => Number(menu.id)));
+  const formMenuIds = new Set<number>(form.value.formMenuIds ?? []);
+  for (const menu of accessibleMenus) {
+    if (menu.contentType === 'form' && Number(menu.target) === formId.value) {
+      formMenuIds.add(Number(menu.id));
+    }
+  }
+  const candidates: number[] = [];
+  if (typeof props.submitMenuId === 'number' && props.submitMenuId > 0) candidates.push(props.submitMenuId);
+  candidates.push(...formMenuIds);
+  if (typeof props.permissionMenuId === 'number' && props.permissionMenuId > 0) {
+    candidates.push(props.permissionMenuId);
+  }
+  const seen = new Set<number>();
+  for (const id of candidates) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (accessibleIds.has(id) && auth.hasButton(menuButtonCode(id, 'submit'))) {
+      return id;
+    }
+  }
+  return candidates.find((id) => accessibleIds.has(id)) ?? props.permissionMenuId ?? null;
+});
+/** 详情流程按钮区：待办审批人显示当前节点出线审批按钮；发起人显示撤回/重新提交 */
 const showDetailApproveActions = computed(
   () => pendingApproveTask.value !== null && detailFlowActionButtons.value.length > 0,
 );
-const showDetailFlowActions = computed(() => isDetailEntry.value && showDetailApproveActions.value);
+const showDetailFlowActions = computed(
+  () => isDetailEntry.value && (showDetailApproveActions.value || showDetailWithdrawAction.value || showDetailResubmitAction.value),
+);
 const pendingApproveActionLabel = computed(() => {
   const button = pendingApproveButton.value;
   return button ? button.label || button.name : '';
@@ -1016,6 +1076,53 @@ async function runDetailApprove(button: FlowActionButton, comment: string | null
   }
 }
 
+/** 发起人撤回审批中的流程实例：实例与记录变为已撤回，详情按钮切换为「重新提交」 */
+async function handleDetailWithdraw(): Promise<void> {
+  const detail = flowDetail.value;
+  if (!detail || flowActionBusy.value) return;
+  flowActionBusy.value = true;
+  flowActionError.value = '';
+  try {
+    await withdrawInstance(detail.instance.id);
+    await refreshDetailFlowAfterAction('流程已撤回');
+  } catch (error) {
+    flowActionError.value =
+      error instanceof ApiError || error instanceof Error ? error.message : '撤回失败，请稍后重试';
+  } finally {
+    flowActionBusy.value = false;
+  }
+}
+
+/** 发起人重新提交已驳回/已撤回的记录：沿原流程创建新流程实例（需具备 submit 入口按钮权限） */
+async function handleDetailResubmit(): Promise<void> {
+  const detail = flowDetail.value;
+  if (!detail || !formId.value || activeRecordId.value === null || flowActionBusy.value) return;
+  flowActionError.value = '';
+  const selections: Record<string, number[]> = {};
+  for (const node of resubmitFlowNodes.value) {
+    const ids = (approverSelections[node.nodeId] ?? []).filter((id) => Number.isInteger(id) && id > 0);
+    if (ids.length === 0) {
+      flowActionError.value = `审批节点「${node.nodeName}」为发起人自选，请选择审批人`;
+      return;
+    }
+    selections[node.nodeId] = ids;
+  }
+  flowActionBusy.value = true;
+  try {
+    const instance = await submitApproval(formId.value, activeRecordId.value, {
+      flowId: detail.instance.flowId,
+      menuId: resubmitSubmitMenuId.value ?? null,
+      approverSelections: resubmitFlowNodes.value.length > 0 ? selections : undefined,
+    });
+    await refreshDetailFlowAfterAction(`已重新提交审批（流程实例 ID：${instance.id}）`);
+  } catch (error) {
+    flowActionError.value =
+      error instanceof ApiError || error instanceof Error ? error.message : '重新提交失败，请稍后重试';
+  } finally {
+    flowActionBusy.value = false;
+  }
+}
+
 /** 表格表单行深拷贝（拷贝行对象与嵌套子表 nestedRows 数组，避免编辑污染记录回显） */
 function cloneTableRows(raw: unknown[]): Array<Record<string, unknown>> {
   return raw.map((row) => {
@@ -1636,25 +1743,57 @@ provide(FORM_RUNTIME_KEY, {
           :disabled="isReadOnly"
         />
         <div v-if="showDetailFlowActions" class="runtime-flow-actions" data-testid="runtime-flow-actions">
+          <template v-if="showDetailApproveActions">
+            <el-button
+              v-for="(button, index) in detailFlowActionButtons"
+              :key="`runtime-flow-action-${button.edgeId}-${index}`"
+              :type="button.targetNodeType === 'start' ? 'danger' : 'primary'"
+              :plain="button.targetNodeType === 'start'"
+              :loading="flowActionBusy"
+              :title="button.targetNodeName ? `流转至：${button.targetNodeName}` : undefined"
+              data-testid="runtime-flow-action-btn"
+              :data-edge-id="button.edgeId"
+              :data-target-node-id="button.targetNodeId"
+              :data-target-node-type="button.targetNodeType"
+              @click="requestDetailApprove(button)"
+            >
+              <el-icon v-if="button.icon" class="runtime-button-icon">
+                <component :is="elementIconComponent(button.icon)" />
+              </el-icon>
+              <span>{{ button.label || button.name }}</span>
+              <span v-if="showDetailTargetSuffix(button)" class="runtime-flow-target">→ {{ button.targetNodeName }}</span>
+            </el-button>
+          </template>
           <el-button
-            v-for="(button, index) in detailFlowActionButtons"
-            :key="`runtime-flow-action-${button.edgeId}-${index}`"
-            :type="button.targetNodeType === 'start' ? 'danger' : 'primary'"
-            :plain="button.targetNodeType === 'start'"
+            v-if="showDetailWithdrawAction"
+            type="danger"
+            plain
             :loading="flowActionBusy"
-            :title="button.targetNodeName ? `流转至：${button.targetNodeName}` : undefined"
-            data-testid="runtime-flow-action-btn"
-            :data-edge-id="button.edgeId"
-            :data-target-node-id="button.targetNodeId"
-            :data-target-node-type="button.targetNodeType"
-            @click="requestDetailApprove(button)"
+            data-testid="runtime-flow-withdraw-btn"
+            @click="handleDetailWithdraw"
           >
-            <el-icon v-if="button.icon" class="runtime-button-icon">
-              <component :is="elementIconComponent(button.icon)" />
-            </el-icon>
-            <span>{{ button.label || button.name }}</span>
-            <span v-if="showDetailTargetSuffix(button)" class="runtime-flow-target">→ {{ button.targetNodeName }}</span>
+            撤回
           </el-button>
+          <template v-if="showDetailResubmitAction">
+            <template v-for="node in resubmitFlowNodes" :key="`runtime-resubmit-node-${node.nodeId}`">
+              <UserPickerTrigger
+                v-model="approverSelections[node.nodeId]"
+                class="runtime-approver-select"
+                multiple
+                :dialog-title="`为「${node.nodeName}」选择审批人`"
+                :placeholder="`为「${node.nodeName}」选择审批人`"
+                :testid="`runtime-resubmit-approver-select-${node.nodeId}`"
+              />
+            </template>
+            <el-button
+              type="warning"
+              :loading="flowActionBusy"
+              data-testid="runtime-flow-resubmit-btn"
+              @click="handleDetailResubmit"
+            >
+              重新提交
+            </el-button>
+          </template>
         </div>
         <div class="runtime-actions">
           <template v-if="!isReadOnly">

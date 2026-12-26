@@ -473,4 +473,182 @@ test.describe('视图入口语义（#87 F3，Seam B）', () => {
     expect(afterComment.history[0]).toMatchObject({ comment: '材料不全，请补充' });
     await expect(secondActions).toHaveCount(0);
   });
+
+  test('详情按身份按钮矩阵：发起人审批中撤回/已驳回重新提交、审批人出线审批按钮、抄送人/无关人纯只读无流程按钮', async ({
+    browser,
+    request,
+  }) => {
+    test.setTimeout(240_000);
+    const { token } = await adminSession(request);
+    const scenario = await seedScenario(request, token, {
+      prefix: 't87matrix',
+      tableName: 'e2e_t87_matrix',
+      sort: 306,
+    });
+    const { recordId, instanceId } = await submitNewRecord(request, scenario, '身份矩阵单');
+
+    interface DetailBody {
+      instance: { id: number; status: string };
+      history: Array<{ action: string }>;
+    }
+    interface RecordBody {
+      title: string;
+      flowStatus: string;
+      flowInstanceId: number | null;
+    }
+    const detailOf = async (id: number): Promise<DetailBody> =>
+      requestData<DetailBody>(request, 'GET', `/api/flow-center/instances/${id}`, { token });
+
+    const openDetail = async (
+      page: Page,
+      user: TestUser,
+    ): Promise<{ viewWin: Locator; detailPane: Locator }> => {
+      await loginAs(page, user.username, user.password);
+      const { viewWin, row } = await openViewRow(page, scenario.viewMenuId, '身份矩阵单');
+      await row.getByTestId('view-cell-title').dblclick();
+      const detailPane = viewWin.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+      await expect(detailPane.getByTestId('runtime-mode')).toHaveText('查看记录');
+      await expect(detailPane.getByTestId('runtime-field-title')).toBeDisabled();
+      await expect(detailPane.getByTestId('runtime-submit')).toHaveCount(0);
+      await expect(detailPane.getByTestId('runtime-reset-button')).toHaveCount(0);
+      return { viewWin, detailPane };
+    };
+
+    const reopenDetail = async (viewWin: Locator): Promise<Locator> => {
+      await viewWin.getByTestId('window-refresh').click();
+      const row = viewWin
+        .getByTestId('view-runtime-table')
+        .locator('.el-table__body tbody tr')
+        .filter({ hasText: '身份矩阵单' });
+      await expect(row).toHaveCount(1);
+      await row.getByTestId('view-cell-title').dblclick();
+      const pane = viewWin.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+      await expect(pane.getByTestId('runtime-mode')).toHaveText('查看记录');
+      return pane;
+    };
+
+    const outsiderContext = await browser.newContext();
+    const ccContext = await browser.newContext();
+    const initiatorContext = await browser.newContext();
+    const approverContext = await browser.newContext();
+    try {
+      // 无关人员：纯只读，无任何流程按钮
+      const outsiderPage = await outsiderContext.newPage();
+      const outsider = await openDetail(outsiderPage, scenario.outsider);
+      await expect(outsider.detailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
+      await expect(outsider.detailPane.getByTestId('runtime-flow-withdraw-btn')).toHaveCount(0);
+      await expect(outsider.detailPane.getByTestId('runtime-flow-resubmit-btn')).toHaveCount(0);
+
+      // 抄送人（开始节点出线抄送）：同样无任何流程按钮
+      const ccPage = await ccContext.newPage();
+      const ccDetail = await openDetail(ccPage, scenario.cc);
+      await expect(ccDetail.detailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
+      await expect(ccDetail.detailPane.getByTestId('runtime-flow-withdraw-btn')).toHaveCount(0);
+      await expect(ccDetail.detailPane.getByTestId('runtime-flow-resubmit-btn')).toHaveCount(0);
+
+      // 发起人：审批中只显示「撤回」
+      const initiatorPage = await initiatorContext.newPage();
+      const initiator = await openDetail(initiatorPage, scenario.initiator);
+      await expect(initiator.detailPane.getByTestId('runtime-flow-withdraw-btn')).toBeVisible();
+      await expect(initiator.detailPane.getByTestId('runtime-flow-resubmit-btn')).toHaveCount(0);
+      await expect(initiator.detailPane.getByTestId('runtime-flow-action-btn')).toHaveCount(0);
+
+      // 撤回：实例与记录变为已撤回，发起人详情按钮切换为「重新提交」
+      await initiator.detailPane.getByTestId('runtime-flow-withdraw-btn').click();
+      await expect(initiator.detailPane.getByTestId('runtime-save-success')).toContainText('流程已撤回');
+      await expect(initiator.detailPane.getByTestId('runtime-flow-resubmit-btn')).toBeVisible();
+      await expect(initiator.detailPane.getByTestId('runtime-flow-withdraw-btn')).toHaveCount(0);
+      const withdrawnDetail = await detailOf(instanceId);
+      expect(withdrawnDetail.instance.status).toBe('withdrawn');
+      const withdrawnRecord = await requestData<RecordBody>(
+        request,
+        'GET',
+        `/api/forms/${scenario.formId}/records/${recordId}`,
+        { token },
+      );
+      expect(withdrawnRecord.flowStatus).toBe('withdrawn');
+
+      // 重新提交：创建新的审批中流程实例，按钮切回「撤回」
+      await initiator.detailPane.getByTestId('runtime-flow-resubmit-btn').click();
+      await expect(initiator.detailPane.getByTestId('runtime-save-success')).toContainText('已重新提交审批');
+      await expect(initiator.detailPane.getByTestId('runtime-flow-withdraw-btn')).toBeVisible();
+      await expect(initiator.detailPane.getByTestId('runtime-flow-resubmit-btn')).toHaveCount(0);
+      const resubmittedRecord = await requestData<RecordBody>(
+        request,
+        'GET',
+        `/api/forms/${scenario.formId}/records/${recordId}`,
+        { token },
+      );
+      expect(resubmittedRecord.flowStatus).toBe('pending');
+      expect(resubmittedRecord.flowInstanceId).toBeGreaterThan(instanceId);
+      const resubmittedDetail = await detailOf(resubmittedRecord.flowInstanceId as number);
+      expect(resubmittedDetail.instance.status).toBe('running');
+      expect(resubmittedDetail.history).toHaveLength(0);
+
+      // 待办审批人：显示当前节点出线审批按钮；节点未开启审批备注时点击直接执行不弹窗
+      const approverPage = await approverContext.newPage();
+      const approver = await openDetail(approverPage, scenario.approver);
+      const actions = approver.detailPane.getByTestId('runtime-flow-actions');
+      await expect(actions.getByTestId('runtime-flow-action-btn')).toHaveCount(2);
+      await expect(approver.detailPane.getByTestId('runtime-flow-withdraw-btn')).toHaveCount(0);
+      await expect(approver.detailPane.getByTestId('runtime-flow-resubmit-btn')).toHaveCount(0);
+
+      // 审批人点击「退回修改」→ 退回发起人（已驳回），审批按钮消失
+      await actions.getByTestId('runtime-flow-action-btn').filter({ hasText: '退回修改' }).click();
+      await expect(approverPage.getByTestId('flow-comment-dialog')).toHaveCount(0);
+      await expect(approver.detailPane.getByTestId('runtime-save-success')).toContainText('已退回发起人');
+      await expect(actions).toHaveCount(0);
+      const rejectedDetail = await detailOf(resubmittedRecord.flowInstanceId as number);
+      expect(rejectedDetail.instance.status).toBe('rejected');
+
+      // 发起人：已驳回 → 显示「重新提交」，点击后重新进入审批中（新实例）
+      const rejectedPane = await reopenDetail(initiator.viewWin);
+      await expect(rejectedPane.getByTestId('runtime-flow-resubmit-btn')).toBeVisible();
+      await expect(rejectedPane.getByTestId('runtime-flow-withdraw-btn')).toHaveCount(0);
+      await expect(rejectedPane.getByTestId('runtime-flow-action-btn')).toHaveCount(0);
+      await rejectedPane.getByTestId('runtime-flow-resubmit-btn').click();
+      await expect(rejectedPane.getByTestId('runtime-save-success')).toContainText('已重新提交审批');
+      await expect(rejectedPane.getByTestId('runtime-flow-withdraw-btn')).toBeVisible();
+      await expect(rejectedPane.getByTestId('runtime-flow-resubmit-btn')).toHaveCount(0);
+      const secondResubmitted = await requestData<RecordBody>(
+        request,
+        'GET',
+        `/api/forms/${scenario.formId}/records/${recordId}`,
+        { token },
+      );
+      expect(secondResubmitted.flowStatus).toBe('pending');
+      const secondInstanceId = secondResubmitted.flowInstanceId as number;
+      expect(secondInstanceId).toBeGreaterThan(resubmittedRecord.flowInstanceId as number);
+      expect((await detailOf(secondInstanceId)).instance.status).toBe('running');
+
+      // 审批人再次打开详情点击「同意」→ 审批通过（结束节点），审批按钮消失
+      const refreshedApproverPane = await reopenDetail(approver.viewWin);
+      const refreshedActions = refreshedApproverPane.getByTestId('runtime-flow-actions');
+      await expect(refreshedActions.getByTestId('runtime-flow-action-btn')).toHaveCount(2);
+      await refreshedActions.getByTestId('runtime-flow-action-btn').filter({ hasText: '同意' }).click();
+      await expect(approverPage.getByTestId('flow-comment-dialog')).toHaveCount(0);
+      await expect(refreshedApproverPane.getByTestId('runtime-save-success')).toContainText('审批已通过');
+      await expect(refreshedActions).toHaveCount(0);
+      const approvedDetail = await detailOf(secondInstanceId);
+      expect(approvedDetail.instance.status).toBe('approved');
+      const approvedRecord = await requestData<RecordBody>(
+        request,
+        'GET',
+        `/api/forms/${scenario.formId}/records/${recordId}`,
+        { token },
+      );
+      expect(approvedRecord.flowStatus).toBe('approved');
+
+      // 已通过后发起人详情无任何流程按钮
+      const refreshedDetail = await reopenDetail(initiator.viewWin);
+      await expect(refreshedDetail.getByTestId('runtime-flow-actions')).toHaveCount(0);
+      await expect(refreshedDetail.getByTestId('runtime-flow-withdraw-btn')).toHaveCount(0);
+      await expect(refreshedDetail.getByTestId('runtime-flow-resubmit-btn')).toHaveCount(0);
+    } finally {
+      await outsiderContext.close();
+      await ccContext.close();
+      await initiatorContext.close();
+      await approverContext.close();
+    }
+  });
 });
