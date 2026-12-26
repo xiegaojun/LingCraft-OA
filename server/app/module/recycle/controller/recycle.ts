@@ -10,6 +10,7 @@ import {
 } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { parseListQuery, type ListPage } from '../../../lib/list_query.ts';
+import type { FormRecordItem } from '../../form/service/FormRecordService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import {
   RecycleService,
@@ -24,7 +25,8 @@ import {
  * - 内置应用「回收站」（菜单 code recycle-bin）读接口需回收站菜单权限；
  * - 写接口按固定按钮权限校验（admin 绕过）：恢复 menu:<menuId>:restore、彻底删除 menu:<menuId>:purge；
  * - 全部接口均按当前登录账号隔离（只列出/操作本人删除的记录与文件，admin 同样只看自己删除的）。
- * 数据页签（表单业务记录）：GET /records、POST /records/:formId/:recordId/restore、DELETE /records/:formId/:recordId、
+ * 数据页签（表单业务记录）：GET /records、GET /records/:formId/:recordId（票 #84：查看已删记录只读详情）、
+ *   POST /records/:formId/:recordId/restore、DELETE /records/:formId/:recordId、
  *   POST /records/restore-all、POST /records/purge-all。
  * 文件页签（文件）：GET /files、POST /files/:id/restore、DELETE /files/:id、
  *   POST /files/restore-all、POST /files/purge-all。
@@ -47,6 +49,20 @@ export class RecycleController {
     await this.assertMenu(ctx);
     const userId = Number(ctx.currentUser!.id);
     return success(await this.recycleService.listRecords(userId, parseListQuery({ page, pageSize })));
+  }
+
+  /**
+   * 已删除记录详情（票 #84 数据页签「查看」只读详情）：
+   * 需回收站菜单权限；仍按 deleted_by = 当前账号隔离（admin 不豁免），未删除/他人删除/不存在一律 404。
+   */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/records/:formId/:recordId' })
+  async recordDetail(
+    @HTTPParam({ name: 'formId' }) formId: string,
+    @HTTPParam({ name: 'recordId' }) recordId: string,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<FormRecordItem>> {
+    await this.assertMenu(ctx);
+    return success(await this.recycleService.getDeletedRecord(formId, recordId, Number(ctx.currentUser!.id)));
   }
 
   /** 恢复单条业务记录（需恢复按钮权限） */

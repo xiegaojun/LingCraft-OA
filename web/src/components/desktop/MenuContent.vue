@@ -79,6 +79,7 @@ defineProps<{
     :window-menu-id="windowMenuId"
     :tab-id="tabId"
     :read-only="params?.readOnly === true"
+    :deleted="params?.deleted === true"
   />
   <ViewRuntimeView
     v-else-if="menu.contentType === 'view'"

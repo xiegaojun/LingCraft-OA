@@ -1,7 +1,8 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { AccessLevel, SingletonProto } from 'egg';
+import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { isMissingTableError } from '../../../lib/db_errors.ts';
 import { paginate, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { buildFolderPath } from '../../file/lib/folder-path.ts';
@@ -11,6 +12,8 @@ import { deriveRecordTitle } from '../../form/lib/record-title.ts';
 import { IDENTIFIER_PATTERN, quoteIdentifier } from '../../form/lib/schema.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
+import { FormRecordService, type FormRecordItem } from '../../form/service/FormRecordService.ts';
+import { SysMenu } from '../../menu/model/SysMenu.ts';
 
 /** 回收站数据页签条目：当前账号删除的一条表单业务记录（含草稿记录） */
 export interface RecycleRecordItem {
@@ -19,6 +22,11 @@ export interface RecycleRecordItem {
   recordId: number;
   /** 记录标识：按关联表单标题推导规则（首字段文本/选项/数字日期/流水号，缺省「记录 #<id>」） */
   recordTitle: string;
+  /**
+   * 应用名：引用该表单的菜单名（contentType=form 且 target 为该表单 id；按菜单 id 升序，多个菜单全部返回）。
+   * 无任何菜单引用时为空数组（前端显示「—」）。
+   */
+  appNames: string[];
   deletedAt: string | null;
 }
 
@@ -55,13 +63,6 @@ function parsePositiveId(raw: unknown): number | null {
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-/** 业务表不存在（旧库残留 form_def 元数据等）：调用方按空结果/不存在处理 */
-function isMissingTableError(error: unknown): boolean {
-  const errno = (error as { errno?: unknown }).errno;
-  const code = (error as { code?: unknown }).code;
-  return errno === 1146 || code === 'ER_NO_SUCH_TABLE';
-}
-
 /**
  * 解析物理文件绝对路径（彻底删除文件时清理磁盘文件）：
  * storageKey 必须为文件域随机 UUID 且解析结果必须直接位于文件存储目录内（防目录穿越）；不满足返回 null。
@@ -87,9 +88,13 @@ export function resolveStoragePath(storageDir: string, storageKey: string): stri
  */
 @SingletonProto({ accessLevel: AccessLevel.PUBLIC })
 export class RecycleService {
+  @Inject()
+  private readonly formRecordService: FormRecordService;
+
   /** 数据页签分页列表：当前账号删除的全部表单业务记录（跨表单、含草稿），按删除时间倒序 */
   async listRecords(userId: number, query: ListQuery): Promise<ListPage<RecycleRecordItem>> {
     const forms = await FormDef.find();
+    const appNamesByFormId = await this.loadAppNamesByFormId();
     const entries: Array<{ item: RecycleRecordItem; time: number }> = [];
     for (const form of forms) {
       const tableName = String(form.tableName ?? '');
@@ -116,6 +121,7 @@ export class RecycleService {
       const fields = Array.isArray(form.fields) ? form.fields : [];
       const formId = Number(form.id);
       const formName = String(form.name ?? '');
+      const appNames = appNamesByFormId.get(formId) ?? [];
       for (const row of rows) {
         const recordId = Number(row.id);
         const rawDeletedAt = row.deleted_at;
@@ -127,6 +133,7 @@ export class RecycleService {
             formName,
             recordId,
             recordTitle: deriveRecordTitle(fields, row, recordId),
+            appNames,
             deletedAt: formatDateTime(rawDeletedAt),
           },
           time,
@@ -138,6 +145,35 @@ export class RecycleService {
       entries.map((entry) => entry.item),
       query,
     );
+  }
+
+  /**
+   * 已删除记录详情（数据页签「查看」只读详情）：
+   * 仅返回当前账号本人删除的软删记录（is_deleted = 1 且 deleted_by = 当前账号，admin 不豁免）；
+   * 未删除、他人删除或不存在一律 404，不泄漏他人删除的记录。字段值与系统字段解析复用表单记录服务。
+   */
+  async getDeletedRecord(rawFormId: unknown, rawRecordId: unknown, userId: number): Promise<FormRecordItem> {
+    return this.formRecordService.getDeletedRecord(rawFormId, rawRecordId, userId);
+  }
+
+  /**
+   * 引用各表单的菜单名（应用名）：contentType=form 且 target 为该表单 id 的全部菜单，按菜单 id 升序；
+   * 视图/看板/外链菜单的 target 是视图/看板 id 或 URL，不计入（避免 target 数值巧合误关联）。
+   */
+  private async loadAppNamesByFormId(): Promise<Map<number, string[]>> {
+    const menus = await SysMenu.find();
+    const byFormId = new Map<number, string[]>();
+    const formMenus = menus
+      .filter((menu) => menu.contentType === 'form' && menu.target !== null && menu.target !== undefined)
+      .map((menu) => ({ id: Number(menu.id), name: String(menu.name ?? ''), target: Number(menu.target) }))
+      .filter((menu) => Number.isInteger(menu.target) && menu.target > 0)
+      .sort((a, b) => a.id - b.id);
+    for (const menu of formMenus) {
+      const names = byFormId.get(menu.target) ?? [];
+      names.push(menu.name);
+      byFormId.set(menu.target, names);
+    }
+    return byFormId;
   }
 
   /** 恢复当前账号删除的单条业务记录（取消软删并清空删除标记）；非本人删除或不存在返回 404 */

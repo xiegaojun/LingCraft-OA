@@ -614,4 +614,103 @@ test.describe('回收站（Seam B 冒烟）', () => {
     await expect(adminWin.getByTestId('recycle-files-restore-all-btn')).toBeVisible();
     await expect(adminWin.getByTestId('recycle-files-purge-all-btn')).toBeVisible();
   });
+
+  test('数据页签应用名列（票 #84）：多菜单引用逗号分隔全部、无菜单引用显示 —，文件页签不加该列', async ({
+    page,
+    request,
+  }) => {
+    const { token: adminToken } = await adminSession(request);
+    const form = await createFormApi(request, adminToken, 'E2E应用名表单');
+    await createFormMenuApi(request, adminToken, form.id, 'E2E应用甲');
+    await createFormMenuApi(request, adminToken, form.id, 'E2E应用乙');
+    const orphanForm = await createFormApi(request, adminToken, 'E2E无菜单表单');
+
+    const record = await createRecordApi(request, adminToken, form.id, '应用名记录');
+    await deleteRecordApi(request, adminToken, form.id, record.id);
+    const orphanRecord = await createRecordApi(request, adminToken, orphanForm.id, '无菜单记录');
+    await deleteRecordApi(request, adminToken, orphanForm.id, orphanRecord.id);
+
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'recycle-bin');
+    const panel = win.getByTestId('recycle-records-panel');
+    await expect(panel.locator('.el-table__header')).toContainText('应用名');
+
+    const rows = panel.locator('.el-table__body tbody tr');
+    const row = rows.filter({ hasText: '应用名记录' });
+    await expect(row.getByTestId('recycle-record-app-name')).toHaveText('E2E应用甲,E2E应用乙');
+    const orphanRow = rows.filter({ hasText: '无菜单记录' });
+    await expect(orphanRow.getByTestId('recycle-record-app-name')).toHaveText('—');
+
+    // 文件页签不加应用名列
+    await win.getByTestId('recycle-tab-files').click();
+    const filesPanel = win.getByTestId('recycle-files-panel');
+    await expect(filesPanel).toBeVisible();
+    await expect(filesPanel.locator('.el-table__header')).not.toContainText('应用名');
+  });
+
+  test('数据页签「查看」（票 #84）：回收站窗口内开只读详情标签（无流程按钮、不可编辑、不可保存），不泄漏他人删除的记录', async ({
+    page,
+    request,
+  }) => {
+    const { token: adminToken } = await adminSession(request);
+    const form = await createFormApi(request, adminToken, 'E2E查看表单');
+    const formMenu = await createFormMenuApi(request, adminToken, form.id, 'E2E查看表单入口');
+    const recycleMenuId = await menuIdByCode(request, adminToken, 'recycle-bin');
+    const recycleButtons = [
+      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'restore'),
+      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'purge'),
+    ];
+    const other = await createUserWithPermissions(request, adminToken, {
+      username: 'recycle-view-other',
+      name: '他人',
+      password: 'other-pass-1',
+      roleName: 'E2E他人查看回收站',
+      menuIds: [formMenu.id, recycleMenuId],
+      buttonConfigIds: recycleButtons,
+    });
+    const otherToken = await loginToken(request, other.username, other.password);
+
+    const record = await createRecordApi(request, adminToken, form.id, '查看用记录');
+    await deleteRecordApi(request, adminToken, form.id, record.id);
+    const otherRecord = await createRecordApi(request, otherToken, form.id, '他人删除的记录', formMenu.id);
+    await deleteRecordApi(request, otherToken, form.id, otherRecord.id, formMenu.id);
+
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'recycle-bin');
+    const panel = win.getByTestId('recycle-records-panel');
+    const row = panel.locator('.el-table__body tbody tr').filter({ hasText: '查看用记录' });
+    await row.getByTestId('recycle-record-view-btn').click();
+
+    // 回收站窗口内出现「查看」子标签并渲染表单运行时只读详情
+    await expect(win.getByTestId('window-tab')).toContainText('查看：E2E查看表单');
+    const detail = win.getByTestId('form-runtime-view');
+    await expect(detail).toBeVisible();
+    await expect(detail.getByTestId('runtime-deleted-readonly-tip')).toBeVisible();
+    await expect(detail.getByTestId('runtime-record-id')).toContainText(String(record.id));
+    // 已删记录字段值回显（回收站读取接口），输入控件全部禁用
+    await expect(detail.locator('.runtime-form input').first()).toHaveValue('查看用记录');
+    await expect(detail.locator('.runtime-form input:not([disabled])')).toHaveCount(0);
+    // 无保存/草稿/重置按钮，也无流程按钮（提交审批、流程选择、审批人选择）
+    await expect(detail.getByTestId('runtime-submit')).toHaveCount(0);
+    await expect(detail.getByTestId('runtime-save-draft')).toHaveCount(0);
+    await expect(detail.getByTestId('runtime-reset-button')).toHaveCount(0);
+    await expect(detail.getByTestId('runtime-submit-approval')).toHaveCount(0);
+    await expect(detail.getByTestId('runtime-flow-select')).toHaveCount(0);
+
+    // 关闭子标签回到回收站列表
+    await win.getByTestId('window-tab-close').click();
+    await expect(panel).toBeVisible();
+    await expect(win.getByTestId('window-tab')).toHaveCount(0);
+
+    // 他人删除的记录：列表不可见，读取接口对 admin 同样 404（不豁免）
+    await expect(panel.getByText('他人删除的记录')).toHaveCount(0);
+    const leaked = await request.get(`/api/recycle/records/${form.id}/${otherRecord.id}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    expect(leaked.status()).toBe(404);
+    const own = await request.get(`/api/recycle/records/${form.id}/${record.id}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    expect(own.ok()).toBeTruthy();
+  });
 });

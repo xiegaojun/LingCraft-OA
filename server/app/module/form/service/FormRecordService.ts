@@ -1,10 +1,12 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isFieldHiddenByControl } from '../../../lib/condition_value.ts';
+import { isMissingTableError } from '../../../lib/db_errors.ts';
 import { rawQuery, type RawQueryResult } from '../../../lib/raw_query.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import {
+  IDENTIFIER_PATTERN,
   isFieldValueEmpty,
   normalizeFieldValue,
   quoteIdentifier,
@@ -523,6 +525,38 @@ export class FormRecordService {
     const recordId = parseRecordId(rawRecordId);
     const row = await this.findRecordRowOrThrow(meta, recordId);
     const [record] = await this.rowsToRecords(meta, [row]);
+    return record;
+  }
+
+  /**
+   * 已删除记录详情（回收站「查看」只读详情）：
+   * 仅返回 is_deleted = 1 且 deleted_by 为指定账号的记录；未删除、他人删除或不存在一律 404（不泄漏他人删除的记录）。
+   * 表单定义允许已软删（回收站数据页签按全部表单列出已删记录）；业务表缺失按 404 处理。
+   */
+  async getDeletedRecord(rawFormId: unknown, rawRecordId: unknown, userId: number): Promise<FormRecordItem> {
+    const form = await this.formService.getFormIncludingDeleted(rawFormId);
+    const meta = this.formService.toFormItem(form);
+    if (!IDENTIFIER_PATTERN.test(meta.tableName)) {
+      throw new ApiError(404, '记录不存在');
+    }
+    const recordId = parseRecordId(rawRecordId);
+    let rows: Record<string, unknown>[];
+    try {
+      const result = await this.query(
+        `SELECT * FROM ${quoteIdentifier(meta.tableName)} WHERE id = ? AND is_deleted = 1 AND deleted_by = ? LIMIT 1`,
+        [recordId, userId],
+      );
+      rows = this.expectRows(result);
+    } catch (error) {
+      if (isMissingTableError(error)) {
+        throw new ApiError(404, '记录不存在');
+      }
+      throw error;
+    }
+    if (rows.length === 0) {
+      throw new ApiError(404, '记录不存在');
+    }
+    const [record] = await this.rowsToRecords(meta, rows);
     return record;
   }
 

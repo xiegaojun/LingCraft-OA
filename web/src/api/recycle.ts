@@ -1,5 +1,6 @@
 import { request } from './http';
 import type {
+  FormRecordItem,
   ListPage,
   RecycleFileItem,
   RecyclePurgeResult,
@@ -19,6 +20,17 @@ export function fetchRecycleRecords(params: RecycleListQuery): Promise<ListPage<
     url: '/recycle/records',
     method: 'GET',
     params,
+  });
+}
+
+/**
+ * 回收站：已删除记录详情（「查看」只读详情标签用；票 #84）。
+ * 仅当前账号本人删除的软删记录可读，未删除/他人删除/不存在返回 404。
+ */
+export function fetchDeletedRecycleRecord(formId: number, recordId: number): Promise<FormRecordItem> {
+  return request<FormRecordItem>({
+    url: `/recycle/records/${formId}/${recordId}`,
+    method: 'GET',
   });
 }
 
