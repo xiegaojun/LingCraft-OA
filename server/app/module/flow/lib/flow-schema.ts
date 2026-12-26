@@ -10,7 +10,7 @@ import { isElementIconName } from '../../../lib/element-icons.ts';
  * - 节点仅支持 start（开始）/ approval（审批）/ end（结束）；抄送节点与条件分支节点已删除；
  * - 开始节点有且仅有一条出线；结束节点无出线（单连入锚点）；审批节点至少一条出线；
  * - 连线统一为普通单向箭头，审批节点的每条出线绑定一个审批按钮（button：名称必填且同一节点内唯一，图标可选）；
- * - 连线可选配置抄送（cc：指定成员 / 指定角色），沿该线流转时为解析后的收件人生成抄送记录（不阻塞）；
+ * - 连线可选配置抄送（cc：指定成员 / 指定角色 / 指定组织），沿该线流转时为解析后的收件人生成抄送记录（不阻塞）；
  * - 禁止自环、允许成环；全部节点从开始节点可达，且每个节点都能沿出线到达结束节点；
  * - 运行时按目标节点语义流转：目标结束 = 通过完成；目标更早审批节点 = 回到该节点重新审批（历史保留）；
  *   目标开始节点 = 退回发起人（实例置已驳回，可重新提交）。
@@ -42,15 +42,17 @@ export interface FlowCondition {
 /** 多人审批方式：or = 或签（任一审批人同意即通过，默认）；and = 会签（全部审批人同意才通过） */
 export type MultiMode = 'or' | 'and';
 
-/** 审批人配置（可辨识联合：指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选） */
+/** 审批人配置（可辨识联合：指定成员 / 指定角色 / 指定组织[部门直属启用成员] / 发起人部门负责人 / 发起人自选） */
 export type ApproverConfig =
   | { type: 'user'; userIds: number[] }
   | { type: 'role'; roleIds: number[] }
+  | { type: 'dept'; deptIds: number[] }
   | { type: 'deptLeader' }
   | { type: 'initiatorSelect' };
 
-/** 抄送人配置（可辨识联合：指定成员 / 指定角色） */
-export type CcConfig = { type: 'user'; userIds: number[] } | { type: 'role'; roleIds: number[] };
+/** 抄送人配置（可辨识联合：指定成员 / 指定角色 / 指定组织[部门直属启用成员]） */
+export type CcConfig =
+  { type: 'user'; userIds: number[] } | { type: 'role'; roleIds: number[] } | { type: 'dept'; deptIds: number[] };
 
 export interface FlowNodeBase {
   id: string;
@@ -184,7 +186,7 @@ function positiveIntList(raw: unknown, prefix: string, label: string): number[] 
   return ids;
 }
 
-/** 审批人配置规范化：指定成员（user；兼容旧版 users）/ 指定角色 / 发起人部门负责人 / 发起人自选 */
+/** 审批人配置规范化：指定成员（user；兼容旧版 users）/ 指定角色 / 指定组织 / 发起人部门负责人 / 发起人自选 */
 function normalizeApprover(raw: unknown, nodeName: string): ApproverConfig {
   const prefix = `审批节点「${nodeName}」`;
   if (!isPlainObject(raw)) {
@@ -197,6 +199,8 @@ function normalizeApprover(raw: unknown, nodeName: string): ApproverConfig {
       return { type: 'user', userIds: positiveIntList(raw.userIds, prefix, '审批人') };
     case 'role':
       return { type: 'role', roleIds: positiveIntList(raw.roleIds, prefix, '审批角色') };
+    case 'dept':
+      return { type: 'dept', deptIds: positiveIntList(raw.deptIds, prefix, '审批部门') };
     case 'deptLeader':
       return { type: 'deptLeader' };
     case 'initiatorSelect':
@@ -362,7 +366,7 @@ function normalizeEdgeButton(raw: unknown, edgeId: string): FlowEdgeButton | und
   return { name, icon };
 }
 
-/** 规范化 v3 连线抄送配置：可空；指定成员（user；兼容旧版 users）/ 指定角色 */
+/** 规范化 v3 连线抄送配置：可空；指定成员（user；兼容旧版 users）/ 指定角色 / 指定组织 */
 function normalizeEdgeCc(raw: unknown, edgeId: string): CcConfig | undefined {
   if (raw === undefined || raw === null) {
     return undefined;
@@ -377,6 +381,8 @@ function normalizeEdgeCc(raw: unknown, edgeId: string): CcConfig | undefined {
       return { type: 'user', userIds: positiveIntList(raw.userIds, `连线「${edgeId}」`, '抄送人') };
     case 'role':
       return { type: 'role', roleIds: positiveIntList(raw.roleIds, `连线「${edgeId}」`, '抄送角色') };
+    case 'dept':
+      return { type: 'dept', deptIds: positiveIntList(raw.deptIds, `连线「${edgeId}」`, '抄送部门') };
     default:
       throw new ApiError(400, `连线「${edgeId}」的抄送人类型不合法：${String(type)}`);
   }
@@ -442,7 +448,7 @@ function normalizeEdges(raw: unknown): RawFlowEdge[] {
  * - 旧定义（version 1 / 含抄送/条件节点、退回线、连线条件、旧按钮目录配置）拒绝并提示按新模型重新设计；
  * - 节点：仅 start / approval / end，ID 唯一，名称必填，坐标合法；审批节点含审批人配置与多人审批方式（缺省 or）；
  * - 连线：ID 唯一、起止节点存在、不得自环/重复；审批节点的每条出线必须绑定按钮（名称必填且节点内唯一、图标可选）；
- *   连线可配置抄送（指定成员/角色）；开始节点出线可省略按钮；
+ *   连线可配置抄送（指定成员/角色/组织）；开始节点出线可省略按钮；
  * - 图：开始/结束各 1 个，至少 1 个审批节点；开始节点有且仅有一条出线；结束节点无出线且至少一条入线；
  *   每个审批节点至少一条出线；全部节点从开始节点可达；允许成环但每个节点都能到达结束节点；禁止自环。
  */

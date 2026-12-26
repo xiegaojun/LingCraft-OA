@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { ElMessage } from 'element-plus';
-import LogicFlow, { CircleNode, CircleNodeModel, RectNode, RectNodeModel } from '@logicflow/core';
+import LogicFlow, {
+  CircleNode,
+  CircleNodeModel,
+  PolylineEdge,
+  PolylineEdgeModel,
+  RectNode,
+  RectNodeModel,
+  h,
+} from '@logicflow/core';
 import '@logicflow/core/es/style/index.css';
 import ElementIconPicker from '@/components/ElementIconPicker.vue';
+import DeptPickerTrigger from '@/components/pickers/DeptPickerTrigger.vue';
 import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import RolePickerTrigger from '@/components/pickers/RolePickerTrigger.vue';
 import { createFlow, fetchFlowDesignerOptions, updateFlow } from '@/api/flows';
@@ -12,6 +21,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { cssToken } from '@/utils/theme-tokens';
 import type {
   ApproverConfig,
+  BasicDeptTreeNode,
   CcConfig,
   FlowDefinition,
   FlowDesignerContext,
@@ -32,8 +42,8 @@ import type {
  *   选中节点或连线后可按「删除选中」按钮或键盘 Delete / Backspace 删除（输入框编辑、设计器隐藏或未交互时不触发）；
  *   连线统一为普通单向箭头，取消退回线与边类型；
  * - 审批节点每条出线即一个审批按钮：画布线上显示按钮名称；选中/点击连线在右侧面板编辑
- *   按钮名称（必填、节点内唯一）、按钮图标（可选）与抄送（成员/角色，可空）；
- * - 审批节点属性：节点名称、审批人类型（指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选）、多人审批方式（或签 / 会签）、审批备注开关（默认关）；
+ *   按钮名称（必填、节点内唯一）、按钮图标（可选）与抄送（成员/角色/组织，可空）；
+ * - 审批节点属性：节点名称、审批人类型（指定成员 / 指定角色 / 指定组织 / 发起人部门负责人 / 发起人自选）、多人审批方式（或签 / 会签）、审批备注开关（默认关）；
  * - 保存前做本地校验（按钮重名、缺失出线、不可达结束、自环等）并在设计器顶部提示；
  *   通过后提交流程名称、绑定表单与 v3 JSON DSL；
  * - 旧流程定义（非 v3 DSL）打开时提示需按新模型重新设计，画布不载入旧定义。
@@ -213,6 +223,33 @@ class FlowEndModel extends CircleNodeModel {
 }
 class FlowEndView extends CircleNode {}
 
+/**
+ * 流程连线（单向箭头，ADR-0013）：基于 polyline 去掉 LogicFlow 默认起点箭头，仅保留终点实心箭头。
+ * - 模型：箭头样式强制 startArrowType = 'none'，终点保持 solid；
+ * - 视图：描边路径不输出 marker-start 属性，仅引用终点 marker（起点不绘制箭头）。
+ */
+class FlowEdgeModel extends PolylineEdgeModel {
+  getArrowStyle() {
+    const style = super.getArrowStyle();
+    return { ...style, startArrowType: 'none' as const, endArrowType: 'solid' as const };
+  }
+}
+class FlowEdgeView extends PolylineEdge {
+  getStartArrow() {
+    return null;
+  }
+  getEdge() {
+    const model = this.props.model;
+    const style = model.getEdgeStyle();
+    return h('polyline', {
+      points: model.points,
+      ...style,
+      fill: 'none',
+      markerEnd: model.arrowConfig?.markerEnd,
+    });
+  }
+}
+
 interface SelectedNodeState {
   id: string;
   type: FlowNodeType;
@@ -220,6 +257,7 @@ interface SelectedNodeState {
   approverType: ApproverType;
   approverUserIds: number[];
   approverRoleIds: number[];
+  approverDeptIds: number[];
   multiMode: MultiMode;
   /** 是否启用审批备注（节点级开关，默认关） */
   commentEnabled: boolean;
@@ -234,16 +272,18 @@ interface SelectedEdgeState {
   /** 审批按钮名称草稿（必填）与图标（可选 Element 图标名，空串表示无图标） */
   buttonName: string;
   buttonIcon: string;
-  /** 连线抄送草稿（可空）：指定成员 / 指定角色与选中项 */
-  ccType: 'user' | 'role';
+  /** 连线抄送草稿（可空）：指定成员 / 指定角色 / 指定组织与选中项 */
+  ccType: 'user' | 'role' | 'dept';
   ccUserIds: number[];
   ccRoleIds: number[];
+  ccDeptIds: number[];
 }
 
 const name = ref(props.flow?.name ?? '');
 const formId = ref<number | null>(props.flow?.formId ?? props.contextForm?.formId ?? null);
 const forms = ref<FlowFormOption[]>([]);
 const roles = ref<FlowRoleOption[]>([]);
+const depts = ref<BasicDeptTreeNode[]>([]);
 const saving = ref(false);
 const errorMessage = ref('');
 const hint = ref('');
@@ -292,12 +332,13 @@ function readApproverState(
   approverType: ApproverType;
   approverUserIds: number[];
   approverRoleIds: number[];
+  approverDeptIds: number[];
   multiMode: MultiMode;
   commentEnabled: boolean;
 } {
   const config =
     rawApprover && typeof rawApprover === 'object'
-      ? (rawApprover as { type?: unknown; userIds?: unknown; roleIds?: unknown })
+      ? (rawApprover as { type?: unknown; userIds?: unknown; roleIds?: unknown; deptIds?: unknown })
       : null;
   const type = config?.type;
   // 兼容旧版定义别名 users → user；multiMode 旧别名 any → or、all → and（缺省 or 或签）
@@ -305,6 +346,7 @@ function readApproverState(
   const approverType: ApproverType =
     normalizedType === 'user' ||
     normalizedType === 'role' ||
+    normalizedType === 'dept' ||
     normalizedType === 'deptLeader' ||
     normalizedType === 'initiatorSelect'
       ? normalizedType
@@ -313,6 +355,7 @@ function readApproverState(
     approverType,
     approverUserIds: toPositiveIds(config?.userIds),
     approverRoleIds: toPositiveIds(config?.roleIds),
+    approverDeptIds: toPositiveIds(config?.deptIds),
     multiMode: rawMultiMode === 'and' || rawMultiMode === 'all' ? 'and' : 'or',
     // 审批备注开关：仅 true 视为开启（旧定义缺字段=关）
     commentEnabled: rawCommentEnabled === true,
@@ -323,6 +366,7 @@ function buildApproverPayload(node: {
   approverType: ApproverType;
   approverUserIds: number[];
   approverRoleIds: number[];
+  approverDeptIds: number[];
 }): ApproverConfig {
   if (node.approverType === 'user') {
     return { type: 'user', userIds: dedupeIds(node.approverUserIds) };
@@ -330,29 +374,41 @@ function buildApproverPayload(node: {
   if (node.approverType === 'role') {
     return { type: 'role', roleIds: dedupeIds(node.approverRoleIds) };
   }
+  if (node.approverType === 'dept') {
+    return { type: 'dept', deptIds: dedupeIds(node.approverDeptIds) };
+  }
   return { type: node.approverType };
 }
 
-/** 读取连线抄送配置（指定成员 / 指定角色；可空） */
+/** 读取连线抄送配置（指定成员 / 指定角色 / 指定组织；可空） */
 function readCcState(raw: unknown): {
-  ccType: 'user' | 'role';
+  ccType: 'user' | 'role' | 'dept';
   ccUserIds: number[];
   ccRoleIds: number[];
+  ccDeptIds: number[];
 } {
   const config =
-    raw && typeof raw === 'object' ? (raw as { type?: unknown; userIds?: unknown; roleIds?: unknown }) : null;
+    raw && typeof raw === 'object'
+      ? (raw as { type?: unknown; userIds?: unknown; roleIds?: unknown; deptIds?: unknown })
+      : null;
+  const ccType: 'user' | 'role' | 'dept' = config?.type === 'role' ? 'role' : config?.type === 'dept' ? 'dept' : 'user';
   return {
-    ccType: config?.type === 'role' ? 'role' : 'user',
+    ccType,
     ccUserIds: toPositiveIds(config?.userIds),
     ccRoleIds: toPositiveIds(config?.roleIds),
+    ccDeptIds: toPositiveIds(config?.deptIds),
   };
 }
 
-/** 由抄送草稿构造提交给后端的连线抄送配置（未选任何成员/角色返回 null，表示不抄送） */
+/** 由抄送草稿构造提交给后端的连线抄送配置（未选任何成员/角色/部门返回 null，表示不抄送） */
 function buildCcPayload(edge: SelectedEdgeState): CcConfig | null {
   if (edge.ccType === 'role') {
     const roleIds = dedupeIds(edge.ccRoleIds);
     return roleIds.length > 0 ? { type: 'role', roleIds } : null;
+  }
+  if (edge.ccType === 'dept') {
+    const deptIds = dedupeIds(edge.ccDeptIds);
+    return deptIds.length > 0 ? { type: 'dept', deptIds } : null;
   }
   const userIds = dedupeIds(edge.ccUserIds);
   return userIds.length > 0 ? { type: 'user', userIds } : null;
@@ -481,6 +537,7 @@ function applyApproverConfig(): void {
   if (!lf || !current || current.type !== 'approval') return;
   current.approverUserIds = dedupeIds(current.approverUserIds);
   current.approverRoleIds = dedupeIds(current.approverRoleIds);
+  current.approverDeptIds = dedupeIds(current.approverDeptIds);
   lf.setProperties(current.id, {
     approver: buildApproverPayload(current),
     multiMode: current.multiMode === 'and' ? 'and' : 'or',
@@ -642,7 +699,7 @@ function definitionToGraphData(definition: FlowDefinition | null | undefined) {
     });
   const edges = (definition?.edges ?? []).map((edge) => ({
     id: edge.id,
-    type: 'polyline',
+    type: 'flow-edge',
     sourceNodeId: edge.sourceNodeId,
     targetNodeId: edge.targetNodeId,
     text: edge.button?.name ?? '',
@@ -825,7 +882,7 @@ function initCanvas(): void {
     container,
     // 哑光控制台画布：点状网格 + 主题画布底（底色由 console.css 的 .lf-graph 兜底）
     grid: readFlowGrid(),
-    edgeType: 'polyline',
+    edgeType: 'flow-edge',
     stopScrollGraph: true,
     stopZoomGraph: true,
     adjustEdge: false,
@@ -837,6 +894,7 @@ function initCanvas(): void {
   lf.register({ type: 'flow-start', view: FlowStartView, model: FlowStartModel });
   lf.register({ type: 'flow-approval', view: FlowApprovalView, model: FlowApprovalModel });
   lf.register({ type: 'flow-end', view: FlowEndView, model: FlowEndModel });
+  lf.register('flow-edge', () => ({ view: FlowEdgeView, model: FlowEdgeModel }));
   lf.on('node:click', (args: { data: { id: string } }) => {
     selectNode(args.data.id);
   });
@@ -871,6 +929,7 @@ async function loadOptions(): Promise<void> {
     const options = await fetchFlowDesignerOptions();
     forms.value = options.forms;
     roles.value = options.roles;
+    depts.value = options.depts ?? [];
   } catch (error) {
     errorMessage.value = error instanceof ApiError ? error.message : '流程设计候选项加载失败';
   }
@@ -1102,6 +1161,7 @@ async function handleSave(): Promise<void> {
             >
               <el-option label="指定成员" value="user" />
               <el-option label="指定角色" value="role" />
+              <el-option label="指定组织" value="dept" />
               <el-option label="发起人部门负责人" value="deptLeader" />
               <el-option label="发起人自选" value="initiatorSelect" />
             </el-select>
@@ -1125,6 +1185,18 @@ async function handleSave(): Promise<void> {
                 dialog-title="选择审批角色"
                 placeholder="选择角色"
                 testid="flow-approver-role-select"
+                @change="applyApproverConfig"
+              />
+            </template>
+            <template v-else-if="selectedNode.approverType === 'dept'">
+              <div class="field-label">指定组织（所选部门直属启用成员，不含子部门）</div>
+              <DeptPickerTrigger
+                v-model="selectedNode.approverDeptIds"
+                :tree="depts"
+                multiple
+                dialog-title="选择审批部门"
+                placeholder="选择部门（可多选）"
+                testid="flow-approver-dept-select"
                 @change="applyApproverConfig"
               />
             </template>
@@ -1215,6 +1287,7 @@ async function handleSave(): Promise<void> {
           <el-select v-model="selectedEdge.ccType" size="small" data-testid="flow-edge-cc-type" @change="applyEdgeCc">
             <el-option label="指定成员" value="user" />
             <el-option label="指定角色" value="role" />
+            <el-option label="指定组织" value="dept" />
           </el-select>
           <template v-if="selectedEdge.ccType === 'user'">
             <UserPickerTrigger
@@ -1226,7 +1299,7 @@ async function handleSave(): Promise<void> {
               @change="applyEdgeCc"
             />
           </template>
-          <template v-else>
+          <template v-else-if="selectedEdge.ccType === 'role'">
             <RolePickerTrigger
               v-model="selectedEdge.ccRoleIds"
               :options="roles"
@@ -1237,7 +1310,20 @@ async function handleSave(): Promise<void> {
               @change="applyEdgeCc"
             />
           </template>
-          <p class="config-empty">沿该线流转时为抄送人（角色按启用用户解析）生成抄送记录，不阻塞审批。</p>
+          <template v-else>
+            <DeptPickerTrigger
+              v-model="selectedEdge.ccDeptIds"
+              :tree="depts"
+              multiple
+              dialog-title="选择抄送部门"
+              placeholder="选择抄送部门（可空，可多选）"
+              testid="flow-edge-cc-dept-select"
+              @change="applyEdgeCc"
+            />
+          </template>
+          <p class="config-empty">
+            沿该线流转时为抄送人（角色按启用用户、组织按所选部门直属启用成员解析，不含子部门）生成抄送记录，不阻塞审批。
+          </p>
           <el-button
             size="small"
             plain

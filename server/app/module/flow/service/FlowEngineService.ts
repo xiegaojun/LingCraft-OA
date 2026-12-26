@@ -4,6 +4,7 @@ import { paginate, type ListPage, type ListQuery } from '../../../lib/list_query
 import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
+import { SysUserDept } from '../../dept/model/SysUserDept.ts';
 import { deriveRecordTitle } from '../../form/lib/record-title.ts';
 import { quoteIdentifier, type FormField } from '../../form/lib/schema.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
@@ -196,9 +197,9 @@ export interface FlowNodePreview {
   /** 主路径下一节点（该节点第一条出线的目标） */
   nextNodeId: string | null;
   nextNodeName: string | null;
-  /** 审批人来源类型（指定成员 / 角色 / 发起人部门负责人 / 发起人自选）；非审批节点与已完成节点为 null */
-  approverSource: 'user' | 'role' | 'deptLeader' | 'initiatorSelect' | null;
-  /** 来源名称（角色名；其余来源为空数组） */
+  /** 审批人来源类型（指定成员 / 角色 / 指定组织 / 发起人部门负责人 / 发起人自选）；非审批节点与已完成节点为 null */
+  approverSource: 'user' | 'role' | 'dept' | 'deptLeader' | 'initiatorSelect' | null;
+  /** 来源名称（角色名或部门名；其余来源为空数组） */
   sourceNames: string[];
   /** 预解析出的审批人名单（未来节点；无法解析时为空数组） */
   approvers: Array<{ userId: number; name: string }>;
@@ -452,6 +453,9 @@ export class FlowEngineService {
 
   @Inject()
   private readonly SysDept: typeof SysDept;
+
+  @Inject()
+  private readonly SysUserDept: typeof SysUserDept;
 
   @Inject()
   private readonly SysButton: typeof SysButton;
@@ -1910,9 +1914,10 @@ export class FlowEngineService {
   }
 
   /**
-   * 提交时解析审批人与连线抄送（v3）：指定角色 → 该角色下所有启用用户；部门负责人 → 发起人所属部门负责人；
-   * 发起人自选 → 提交入参 approverSelections[nodeId]。解析结果写入实例快照（审批人统一为指定成员 user；连线抄送统一为 user 快照）。
-   * 任一审批节点无法解析（缺失负责人 / 未选人 / 用户停用 / 角色无启用用户）时阻断提交并给出明确提示。
+   * 提交时解析审批人与连线抄送（v3）：指定角色 → 该角色下所有启用用户；指定组织 → 所选部门直属启用成员（不含子部门）；
+   * 部门负责人 → 发起人所属部门负责人；发起人自选 → 提交入参 approverSelections[nodeId]。
+   * 解析结果写入实例快照（审批人统一为指定成员 user；连线抄送统一为 user 快照）。
+   * 任一审批节点无法解析（缺失负责人 / 未选人 / 用户停用 / 角色无启用用户 / 所选部门无启用直属成员）时阻断提交并给出明确提示。
    */
   private async resolveApproversForSubmit(
     definition: FlowDefinition,
@@ -1951,12 +1956,18 @@ export class FlowEngineService {
   /**
    * 连线抄送解析（不阻塞）：写入实例快照的抄送统一为指定成员（user）。
    * - 指定成员 → 其中存在且启用的用户（已停用/不存在的成员跳过，不阻断流转）；
-   * - 指定角色 → 角色下所有启用用户（角色不存在视为配置失效，阻断提交）；无启用用户时为空（不生成记录）。
+   * - 指定角色 → 角色下所有启用用户（角色不存在视为配置失效，阻断提交）；无启用用户时为空（不生成记录）；
+   * - 指定组织 → 所选部门直属启用成员（不含子部门；部门不存在视为配置失效，阻断提交）；无启用成员时为空。
    */
   private async resolveEdgeCc(edge: FlowEdge): Promise<CcConfig | null> {
     const cc = edge.cc;
     if (!cc) {
       return null;
+    }
+    if (cc.type === 'dept') {
+      await this.assertDeptsExist(cc.deptIds, `连线「${edge.id}」的抄送`);
+      const userIds = await this.enabledDirectMemberIdsOfDepts(cc.deptIds);
+      return userIds.length > 0 ? { type: 'user', userIds } : null;
     }
     if (cc.type === 'role') {
       for (const roleId of cc.roleIds) {
@@ -1992,6 +2003,14 @@ export class FlowEngineService {
         const enabled = await this.enabledUsersOfRoles(node);
         if (enabled.length === 0) {
           throw new ApiError(400, `审批节点「${node.name}」的角色下没有启用的用户`);
+        }
+        return enabled;
+      }
+      case 'dept': {
+        await this.assertDeptsExist(node.approver.deptIds, `审批节点「${node.name}」的`);
+        const enabled = await this.enabledDirectMemberIdsOfDepts(node.approver.deptIds);
+        if (enabled.length === 0) {
+          throw new ApiError(400, `审批节点「${node.name}」的所选部门下没有启用的直属成员`);
         }
         return enabled;
       }
@@ -2052,6 +2071,30 @@ export class FlowEngineService {
     const links = (await this.SysUserRole.find())
       .filter((link) => roleIds.includes(Number(link.roleId)))
       .sort((a, b) => Number(a.id) - Number(b.id));
+    return this.enabledUsersOfLinks(links);
+  }
+
+  /** 校验部门 id 均存在（不存在视为配置失效：审批/抄送节点与连线共用） */
+  private async assertDeptsExist(deptIdsInput: number[], prefix: string): Promise<void> {
+    for (const deptId of deptIdsInput) {
+      const dept = await this.SysDept.findOne({ id: deptId });
+      if (!dept) {
+        throw new ApiError(400, `${prefix}部门不存在：${deptId}`);
+      }
+    }
+  }
+
+  /** 给定部门 id 列表 → 直属启用成员（不含子部门；按用户-部门关联 id 升序并去重） */
+  private async enabledDirectMemberIdsOfDepts(deptIdsInput: number[]): Promise<number[]> {
+    const deptIds = deptIdsInput.map((deptId) => Number(deptId));
+    const links = (await this.SysUserDept.find())
+      .filter((link) => deptIds.includes(Number(link.deptId)))
+      .sort((a, b) => Number(a.id) - Number(b.id));
+    return this.enabledUsersOfLinks(links);
+  }
+
+  /** 用户关联行（用户-角色 / 用户-部门）→ 对应启用用户 id 列表（按关联行顺序去重） */
+  private async enabledUsersOfLinks(links: Array<{ userId: bigint | number | null }>): Promise<number[]> {
     const users = await SysUser.find();
     const byId = new Map(users.map((item) => [Number(item.id), item]));
     const result: number[] = [];
@@ -2366,7 +2409,7 @@ export class FlowEngineService {
     return null;
   }
 
-  /** 未来节点审批人预解析：按来源类型标注，角色展开为启用用户名单，发起人自选标注「提交时指定」 */
+  /** 未来节点审批人预解析：按来源类型标注，角色/指定组织展开为来源名称与启用成员名单，发起人自选标注「提交时指定」 */
   private async fillApproverPreview(
     preview: FlowNodePreview,
     node: FlowApprovalNode,
@@ -2380,6 +2423,9 @@ export class FlowEngineService {
     }
     if (approver.type === 'role') {
       preview.sourceNames = await this.roleNamesOf(approver.roleIds);
+    }
+    if (approver.type === 'dept') {
+      preview.sourceNames = await this.deptNamesOf(approver.deptIds);
     }
     try {
       const initiator = await SysUser.findOne({ id: initiatorId });
@@ -2402,6 +2448,18 @@ export class FlowEngineService {
       const role = await this.SysRole.findOne({ id: Number(roleId) });
       if (role) {
         names.push(role.name);
+      }
+    }
+    return names;
+  }
+
+  /** 部门 id 列表 → 部门名（缺失的部门跳过；只读预览不抛错） */
+  private async deptNamesOf(deptIds: number[]): Promise<string[]> {
+    const names: string[] = [];
+    for (const deptId of deptIds) {
+      const dept = await this.SysDept.findOne({ id: Number(deptId) });
+      if (dept) {
+        names.push(dept.name);
       }
     }
     return names;

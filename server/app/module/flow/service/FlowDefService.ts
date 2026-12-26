@@ -2,6 +2,8 @@ import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
+import { SysDept } from '../../dept/model/SysDept.ts';
+import { DeptService, type BasicDeptTreeNode } from '../../dept/service/DeptService.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { FormService } from '../../form/service/FormService.ts';
@@ -62,11 +64,13 @@ export interface FlowRoleOption {
   name: string;
 }
 
-/** 流程设计器候选项（表单含字段、启用用户与角色；审批按钮由连线定义，不再有独立流程按钮目录） */
+/** 流程设计器候选项（表单含字段、启用用户、角色与部门树；审批按钮由连线定义，不再有独立流程按钮目录） */
 export interface FlowDesignerOptions {
   forms: FlowFormOption[];
   users: FlowUserOption[];
   roles: FlowRoleOption[];
+  /** 轻量部门树（供审批/抄送「指定组织」全局部门弹窗选择） */
+  depts: BasicDeptTreeNode[];
 }
 
 /** 表单绑定的可用流程（表单运行时「提交审批」选择用；含发起人自选节点供运行时选人） */
@@ -126,6 +130,12 @@ export class FlowDefService {
   @Inject()
   private readonly SysRole: typeof SysRole;
 
+  @Inject()
+  private readonly SysDept: typeof SysDept;
+
+  @Inject()
+  private readonly deptService: DeptService;
+
   /**
    * 流程设计列表（统一分页形状，排除已软删，按 id 升序）：
    * `keyword` 按流程名称模糊搜索（忽略大小写与首尾空白）；`formId` 按绑定表单（数据源）筛选
@@ -163,7 +173,7 @@ export class FlowDefService {
       }));
   }
 
-  /** 设计器候选项：未删除表单（含字段）与角色；users 保留兼容字段恒为空数组（设计器已改用远程用户选择器） */
+  /** 设计器候选项：未删除表单（含字段）、角色与部门树；users 保留兼容字段恒为空数组（设计器已改用远程用户选择器） */
   async listDesignerOptions(): Promise<FlowDesignerOptions> {
     const forms = await this.listFormOptions();
     const users: Array<{ id: number; name: string }> = [];
@@ -171,7 +181,8 @@ export class FlowDefService {
       id: Number(role.id),
       name: role.name,
     }));
-    return { forms, users, roles };
+    const depts = await this.deptService.getBasicDeptTree();
+    return { forms, users, roles, depts };
   }
 
   /** 表单绑定的可用流程（未删除且绑定该表单，按 id 升序）；表单不存在或已软删返回 404 */
@@ -356,11 +367,20 @@ export class FlowDefService {
     return form;
   }
 
-  /** 连线抄送配置校验：指定成员须存在且启用；指定角色须存在 */
+  /** 连线抄送配置校验：指定成员须存在且启用；指定角色须存在；指定组织须为存在的部门 */
   private async assertEdgeCcRecipientsExist(definition: FlowDefinition): Promise<void> {
     for (const edge of definition.edges) {
       const cc = edge.cc;
       if (!cc) {
+        continue;
+      }
+      if (cc.type === 'dept') {
+        for (const deptId of cc.deptIds) {
+          const dept = await this.SysDept.findOne({ id: deptId });
+          if (!dept) {
+            throw new ApiError(400, `连线「${edge.id}」的抄送部门不存在：${deptId}`);
+          }
+        }
         continue;
       }
       if (cc.type === 'role') {
@@ -381,10 +401,19 @@ export class FlowDefService {
     }
   }
 
-  /** 审批节点审批人配置校验：指定成员须存在且启用；指定角色须存在 */
+  /** 审批节点审批人配置校验：指定成员须存在且启用；指定角色/指定组织须为存在的角色/部门 */
   private async assertApproversExist(nodes: FlowNode[]): Promise<void> {
     for (const node of nodes) {
       if (node.type !== 'approval') continue;
+      if (node.approver.type === 'dept') {
+        for (const deptId of node.approver.deptIds) {
+          const dept = await this.SysDept.findOne({ id: deptId });
+          if (!dept) {
+            throw new ApiError(400, `审批节点「${node.name}」的部门不存在：${deptId}`);
+          }
+        }
+        continue;
+      }
       if (node.approver.type === 'role') {
         for (const roleId of node.approver.roleIds) {
           const role = await this.SysRole.findOne({ id: roleId });
