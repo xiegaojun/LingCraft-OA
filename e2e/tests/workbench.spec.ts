@@ -14,6 +14,8 @@ import {
   menuIdByCode,
   openWindowByIcon,
   pickPageSize,
+  resizeTableColumn,
+  tableColumnWidth,
   windowFor,
 } from '../helpers';
 
@@ -868,5 +870,71 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     await win.getByTestId('flow-tab-todo').click();
     await expect(win.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
     await expect(todoTable).toContainText('暂无待办任务');
+  });
+
+  test('五个页签表格本地偏好（票 #98 补 #75 覆盖缺口）：列宽拖拽与 pageSize 按页签独立记忆并在刷新后恢复', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { token, adminId } = await adminSession(request);
+    const fixture = await createApprovalFlowFixture(request, token, {
+      formName: '工作台偏好表单',
+      tableName: 'e2e_flow_center_prefs',
+      flowName: '工作台偏好流程',
+      approverIds: [adminId],
+    });
+    // 12 条待办（提交审批后审批节点指派给 admin）+ 12 条草稿：两个页签都超过默认每页 10 条
+    for (let index = 1; index <= 12; index += 1) {
+      await fixture.submit(`偏好待办${index}`);
+      await createDraftApi(request, token, fixture.formId, { title: `偏好草稿${index}` });
+    }
+
+    await loginAsAdmin(page);
+    const win = await openWorkbench(page);
+    const todoTable = win.getByTestId('flow-todo-table');
+    const todoRows = todoTable.locator('.el-table__body tbody tr');
+    await expect(todoRows).toHaveCount(10);
+
+    // 我的待办：拖拽「流程名称」列 +80 → 本地列宽覆盖默认 min-width；pageSize 20 → 首页 12 行
+    const todoBefore = await tableColumnWidth(todoTable, '流程名称');
+    await resizeTableColumn(page, todoTable, '流程名称', 80);
+    const todoDragged = await tableColumnWidth(todoTable, '流程名称');
+    expect(todoDragged).toBeGreaterThan(todoBefore + 50);
+    await pickPageSize(page, win.getByTestId('flow-todo-pagination'), 20);
+    await expect(todoRows).toHaveCount(12);
+
+    // 草稿页签：pageSize 仍是默认 10（页签之间互不影响），各自拖拽自己的列
+    await win.getByTestId('flow-tab-drafts').click();
+    const draftsTable = win.getByTestId('flow-drafts-table');
+    await expect(draftsTable.locator('.el-table__body tbody tr')).toHaveCount(10);
+    await expect(win.getByTestId('flow-drafts-pagination').locator('.el-pagination__sizes')).toContainText('10');
+    const draftsBefore = await tableColumnWidth(draftsTable, '标题');
+    await resizeTableColumn(page, draftsTable, '标题', 60);
+    const draftsDragged = await tableColumnWidth(draftsTable, '标题');
+    expect(draftsDragged).toBeGreaterThan(draftsBefore + 40);
+
+    // 切回我的待办：pageSize 与列宽保持本页签的偏好
+    await win.getByTestId('flow-tab-todo').click();
+    await expect(todoRows).toHaveCount(12);
+    const todoKept = await tableColumnWidth(todoTable, '流程名称');
+    expect(Math.abs(todoKept - todoDragged)).toBeLessThan(10);
+
+    // 关闭窗口后刷新重新打开：两个页签各自从本地恢复（列宽与 pageSize 都不串）
+    await win.getByTestId('window-close').click();
+    await page.reload();
+    const win2 = await openWorkbench(page);
+    const todoTable2 = win2.getByTestId('flow-todo-table');
+    await expect(todoTable2.locator('.el-table__body tbody tr')).toHaveCount(12);
+    await expect(win2.getByTestId('flow-todo-pagination').locator('.el-pagination__sizes')).toContainText('20');
+    const todoRestored = await tableColumnWidth(todoTable2, '流程名称');
+    expect(Math.abs(todoRestored - todoDragged)).toBeLessThan(10);
+
+    await win2.getByTestId('flow-tab-drafts').click();
+    const draftsTable2 = win2.getByTestId('flow-drafts-table');
+    await expect(draftsTable2.locator('.el-table__body tbody tr')).toHaveCount(10);
+    await expect(win2.getByTestId('flow-drafts-pagination').locator('.el-pagination__sizes')).toContainText('10');
+    const draftsRestored = await tableColumnWidth(draftsTable2, '标题');
+    expect(Math.abs(draftsRestored - draftsDragged)).toBeLessThan(10);
   });
 });

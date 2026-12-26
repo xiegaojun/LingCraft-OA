@@ -1398,6 +1398,58 @@ designerStatic.addDragRule([
 
 // ---------------- 自定义组件画布/预览占位组件 ----------------
 
+/**
+ * 审批记录组件的画布占位（#90）：禁用态 miniature 步骤条，静态渲染不请求接口
+ * （外观事实来源 docs/design/v5-samples/approval-record.html 的「表单设计器画布 · 组件占位预览」）。
+ */
+const APPROVAL_RECORD_MINI_STEPS: Array<{ name: string; tag: string; state: 'done' | 'current' | 'future' }> = [
+  { name: '发起申请', tag: '已提交', state: 'done' },
+  { name: '部门负责人审批', tag: '或签', state: 'done' },
+  { name: '分管副总审批', tag: '当前节点', state: 'current' },
+  { name: '财务复核', tag: '会签', state: 'future' },
+];
+
+const ApprovalRecordMiniPreview = defineComponent({
+  name: 'LcDesignerApprovalRecordPreview',
+  inheritAttrs: false,
+  props: {
+    title: { type: String, default: '审批记录' },
+  },
+  setup(props) {
+    return () =>
+      h(
+        'div',
+        {
+          class: 'lc-ar-mini',
+          'data-testid': 'designer-approval-record-preview',
+          'aria-disabled': 'true',
+        },
+        [
+          h('div', { class: 'lc-ar-mini-head' }, [
+            h('span', { class: 'lc-ar-mini-title' }, props.title),
+            h('span', { class: 'lc-ar-mini-badge' }, '业务组件'),
+            h('span', { class: 'lc-ar-mini-badge is-muted' }, '禁用态预览'),
+          ]),
+          h(
+            'div',
+            { class: 'lc-ar-mini-steps', 'aria-label': '审批记录迷你步骤条' },
+            APPROVAL_RECORD_MINI_STEPS.map((step) =>
+              h('div', { class: 'lc-ar-mini-step', 'data-testid': 'designer-approval-record-step' }, [
+                h('span', { class: `lc-ar-mini-dot is-${step.state}` }),
+                h('b', null, step.name),
+                h('span', { class: 'lc-ar-mini-tag' }, step.tag),
+              ]),
+            ),
+          ),
+          h('div', { class: 'lc-ar-mini-foot' }, [
+            h('span', null, '静态占位 · 不请求接口'),
+            h('span', null, '运行时绑定最新流程实例'),
+          ]),
+        ],
+      );
+  },
+});
+
 /** 画布与原生预览共用的自定义组件占位渲染（容器渲染子插槽，字段/展示节点渲染只读占位） */
 function makePlaceholder(type: string, label: string, container: boolean, isField: boolean) {
   return defineComponent({
@@ -1442,6 +1494,9 @@ function makePlaceholder(type: string, label: string, container: boolean, isFiel
         if (type === 'lcButton') {
           const elButton = resolveComponent('el-button');
           return h(elButton as never, { size: 'small', disabled: true }, () => titleText);
+        }
+        if (type === 'lcApprovalRecord') {
+          return h(ApprovalRecordMiniPreview as never, { title: titleText });
         }
         return h('div', { class: 'lc-fc-custom lc-fc-placeholder', 'data-lc-type': type }, [
           h('span', { class: 'lc-fc-custom-badge' }, label),

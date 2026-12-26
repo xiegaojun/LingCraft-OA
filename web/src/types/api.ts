@@ -1436,6 +1436,27 @@ export interface FlowRejectButton {
   visible: boolean;
 }
 
+/**
+ * 审批记录步骤条的节点预览：按主路径节点给出出线分支数与未来节点审批人预解析（只读）。
+ * 预解析按流程定义进行；解析失败只给 unresolvedReason 说明文案。
+ */
+export interface FlowNodePreview {
+  nodeId: string;
+  /** 该节点出线条数（>1 即多分支，标注「按审批结果流转」；只预览主路径） */
+  outEdgeCount: number;
+  /** 主路径下一节点（该节点第一条出线的目标） */
+  nextNodeId: string | null;
+  nextNodeName: string | null;
+  /** 审批人来源类型；非审批节点与已完成节点为 null */
+  approverSource: 'user' | 'role' | 'deptLeader' | 'initiatorSelect' | null;
+  /** 来源名称（角色名；其余来源为空数组） */
+  sourceNames: string[];
+  /** 预解析出的审批人名单（未来节点；无法解析时为空数组） */
+  approvers: Array<{ userId: number; name: string }>;
+  /** 无法预解析时的说明（如「提交时指定」）；可解析为 null */
+  unresolvedReason: string | null;
+}
+
 /** 流程详情：实例 + 业务记录（只读）+ 字段元数据 + 进度 + 审批历史 + 任务处理状态 + 驳回目标 + 按钮组 */
 export interface FlowDetail {
   instance: FlowInstanceItem;
@@ -1452,6 +1473,8 @@ export interface FlowDetail {
   rejectButtons: FlowRejectButton[];
   /** 当前审批节点是否启用审批备注（节点级开关，默认关；开启时点击审批按钮先弹备注输入框；无当前审批节点为 false） */
   commentEnabled: boolean;
+  /** 审批记录步骤条用的节点预览（旧版在途实例为空数组） */
+  nodePreviews: FlowNodePreview[];
 }
 
 /**

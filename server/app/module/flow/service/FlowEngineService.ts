@@ -185,6 +185,27 @@ export interface FlowProgressItem {
   multiMode: 'or' | 'and' | null;
 }
 
+/**
+ * 审批记录步骤条的节点预览（#90）：按主路径节点给出出线分支数与未来节点审批人预解析（只读、不阻塞流转）。
+ * 预解析按流程定义（当前已发布定义优先，缺失时回退实例快照）；解析失败只给说明文案，绝不抛错。
+ */
+export interface FlowNodePreview {
+  nodeId: string;
+  /** 该节点出线条数（>1 即多分支，界面标注「按审批结果流转」；只预览主路径） */
+  outEdgeCount: number;
+  /** 主路径下一节点（该节点第一条出线的目标） */
+  nextNodeId: string | null;
+  nextNodeName: string | null;
+  /** 审批人来源类型（指定成员 / 角色 / 发起人部门负责人 / 发起人自选）；非审批节点与已完成节点为 null */
+  approverSource: 'user' | 'role' | 'deptLeader' | 'initiatorSelect' | null;
+  /** 来源名称（角色名；其余来源为空数组） */
+  sourceNames: string[];
+  /** 预解析出的审批人名单（未来节点；无法解析时为空数组） */
+  approvers: Array<{ userId: number; name: string }>;
+  /** 无法预解析时的说明（如「提交时指定」）；可解析为 null */
+  unresolvedReason: string | null;
+}
+
 /** 待办详情中的审批按钮（v3：审批节点出线快照——名称/图标/目标；旧版在途实例：按钮目录绑定按钮） */
 export interface FlowActionButton {
   edgeId: string;
@@ -233,6 +254,8 @@ export interface FlowDetail {
    * 无当前审批节点（实例已结束）或旧定义/在途旧快照缺字段时为 false。
    */
   commentEnabled: boolean;
+  /** 审批记录步骤条用的节点预览（主路径分支数 + 未来节点审批人预解析；旧版在途实例为空数组） */
+  nodePreviews: FlowNodePreview[];
 }
 
 const MAX_COMMENT_LENGTH = 500;
@@ -1851,6 +1874,7 @@ export class FlowEngineService {
       actionButtons,
       rejectButtons,
       commentEnabled,
+      nodePreviews: await this.buildNodePreviews(instance, progress),
     };
   }
 
@@ -2282,6 +2306,105 @@ export class FlowEngineService {
         multiMode: node.type === 'approval' ? multiModeOf(node) : null,
       };
     });
+  }
+
+  /**
+   * 审批记录步骤条节点预览（#90）：只读预解析，任何解析失败都降级为说明文案，绝不让详情接口报错。
+   * 节点范围与进度一致（主路径）；只为未来节点（pending）预解析审批人——当前节点用任务列表、已完成节点用审批历史。
+   */
+  private async buildNodePreviews(instance: FlowInstance, progress: FlowProgressItem[]): Promise<FlowNodePreview[]> {
+    const definition = await this.previewDefinitionOf(instance);
+    if (!definition) {
+      return [];
+    }
+    const nodeById = new Map(definition.nodes.map((node) => [node.id, node]));
+    const previews: FlowNodePreview[] = [];
+    for (const item of progress) {
+      const outEdges = definition.edges.filter((edge) => edge.sourceNodeId === item.nodeId);
+      const next = outEdges.length > 0 ? nodeById.get(outEdges[0].targetNodeId) : undefined;
+      const preview: FlowNodePreview = {
+        nodeId: item.nodeId,
+        outEdgeCount: outEdges.length,
+        nextNodeId: next?.id ?? null,
+        nextNodeName: next?.name ?? null,
+        approverSource: null,
+        sourceNames: [],
+        approvers: [],
+        unresolvedReason: null,
+      };
+      const node = nodeById.get(item.nodeId);
+      if (node && node.type === 'approval' && item.status === 'pending') {
+        await this.fillApproverPreview(preview, node, Number(instance.initiatorId));
+      }
+      previews.push(preview);
+    }
+    return previews;
+  }
+
+  /**
+   * 预览用流程定义：当前已发布的 v3 定义优先（流程改过后未来节点预览随之更新），定义缺失 / 不合法时回退实例快照；
+   * 两者都不是可用的 v3 定义（旧版在途实例）时返回 null（不预览）。
+   */
+  private async previewDefinitionOf(instance: FlowInstance): Promise<FlowDefinition | null> {
+    const candidates: unknown[] = [];
+    const flow = await this.FlowDef.findOne({ id: Number(instance.flowId) });
+    if (flow && !flow.isDeleted) {
+      candidates.push(flow.definition);
+    }
+    candidates.push(instance.definition);
+    for (const raw of candidates) {
+      const stored = readStoredDefinition(raw);
+      if (!isV3FlowDefinition(stored)) {
+        continue;
+      }
+      try {
+        return normalizeFlowDefinition(stored);
+      } catch {
+        // 定义已不合法（如旧数据缺字段）：回退下一个候选
+      }
+    }
+    return null;
+  }
+
+  /** 未来节点审批人预解析：按来源类型标注，角色展开为启用用户名单，发起人自选标注「提交时指定」 */
+  private async fillApproverPreview(
+    preview: FlowNodePreview,
+    node: FlowApprovalNode,
+    initiatorId: number,
+  ): Promise<void> {
+    const approver = node.approver;
+    preview.approverSource = approver.type;
+    if (approver.type === 'initiatorSelect') {
+      preview.unresolvedReason = '提交时指定';
+      return;
+    }
+    if (approver.type === 'role') {
+      preview.sourceNames = await this.roleNamesOf(approver.roleIds);
+    }
+    try {
+      const initiator = await SysUser.findOne({ id: initiatorId });
+      if (!initiator) {
+        throw new ApiError(400, '发起人不存在，无法预解析审批人');
+      }
+      const userIds = await this.resolveNodeApprovers(node, undefined, initiator);
+      const names = await this.loadUserNames(userIds);
+      preview.approvers = userIds.map((userId) => ({ userId, name: names.get(userId) ?? `#${userId}` }));
+    } catch (error) {
+      preview.approvers = [];
+      preview.unresolvedReason = error instanceof ApiError ? error.message : '审批人待流转时确定';
+    }
+  }
+
+  /** 角色 id 列表 → 角色名（缺失的角色跳过；只读预览不抛错） */
+  private async roleNamesOf(roleIds: number[]): Promise<string[]> {
+    const names: string[] = [];
+    for (const roleId of roleIds) {
+      const role = await this.SysRole.findOne({ id: Number(roleId) });
+      if (role) {
+        names.push(role.name);
+      }
+    }
+    return names;
   }
 
   /**

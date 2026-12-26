@@ -37,14 +37,50 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #89 | F1 审批备注：节点开关 + 弹窗输入 | 待实施（拆分自 #79） |
 - #89 审批备注 合并提交 `63acf2ba3416f44a5f35a050d591cd148bf49c1d`（FlowNode 新增 commentEnabled：缺省关/旧定义与在途快照兼容/非法值 400；设计器节点面板开关；审批/退回/转交在开关开启时先弹「填写审批备注」0/500 可跳过、关闭时直接执行；术语统一「审批备注」；Seam A flows 55 用例含新 flow-comment 5 例、Seam B 新 spec 3 + flow/flow-buttons/todo-widget/workbench 全绿、静态四项全绿。已知：审批按钮组仅在 FlowDetailDrawer（工作台+待办浮窗）渲染，FormRuntimeView 只有提交审批；服务端不拦截「开关关闭却带 comment」的请求（开关只控 UI 弹窗））
 | #90 | F2 审批记录步骤条重设计 | 待实施（拆分自 #79） |
+- #90 审批记录步骤条重设计 合并提交 `ce51422162f034e4062c3fd92cd6272d42af034c`（流程详情追加只读 nodePreviews：未来节点审批人预解析 + 出线分支数；ApprovalRecordPanel 改纵向步骤条四态（已完成/当前待审批+或签会签/未来主路径预览/空态）+ 多分支标注；设计器仅改 lcApprovalRecord 占位为 miniature 步骤条；Seam A flows 58 用例（新 3）、Seam B 新 spec 2 + form-enhancements 8、静态四项全绿。已知：完成/退回圆点用语义 soft 底+描边以守对比度契约；未来预解析优先当前定义、缺失回退实例快照（发起后改流程预览可能与快照不一致）；旧在途实例无预览显示「审批人待流转时确定」；Seam B 未覆盖发起人自选「提交时指定」UI 与转交目标行）
 | #91 | I1 流程：单向箭头 + 组织抄送/审批 | 待实施（拆分自 #82） |
 | #92 | I2 流程：发起人自选绑定表单字段 | 待实施（拆分自 #82） |
-| #93 | L1 数据同步：后端任务与运维脚本 | 待实施（拆分自 #85） |
+| #93 | L1 数据同步：后端任务与运维脚本 | 已拆分为 #99 / #100 / #101（伞票；预研结论见 #93 评论） |
 | #94 | L2 数据同步：前端按钮/权限/强确认 | 待实施（拆分自 #85，依赖 #93） |
 | #95 | G1 表单设计器：暗色label + 按钮无icon + 废弃组件 | 待实施（拆分自 #80，依赖 #86） |
 | #96 | G2 表单设计器：画布真实渲染 + 样例数据 | 待实施（拆分自 #80） |
 | #97 | K2 回收站应用名扩展计入视图菜单 | 待实施（#84 跟进，用户决策 B） |
+| #98 | R1 评审修复：软删表单定义记录可查看 + 工作台表格本地化 + txt 编码可解码校验 | 待实施（两轴评审发现） |
+- #98 评审修复 合并提交 `cbe6d6322372be9a039d32920d0a98ae1b31fc16`（P1：新增 GET /api/recycle/forms/:formId 含软删定义读取接口，仅当该表单下有本人已删记录才返回否则 404，deleted_by 隔离未放宽，deleted 模式改走该接口；P2：text_charset 补 charset 前做 GBK 可解码校验，判不出不补；P2：工作台五页签接 useTablePrefs('builtin:flow-center:<tab>') 并列宽/pageSize 记忆，persist 改为读回最新快照再合并；Seam A recycle 18 + files 21 + forms 113、Seam B 新增 2 用例、静态四项全绿。已知限制：ViewService 菜单侧 v1 遗留配置行空 icon 仍回退目录图标（按「仅改视图侧」界定））
+| #99 | L1-A 数据同步：权限与只读骨架 | 待实施（拆分自 #93） |
+| #100 | L1-B 数据同步：源端只读拉取 | 待实施（拆分自 #93，依赖 #99） |
+| #101 | L1-C 数据同步：本机覆盖导入 + 维护态 | 待实施（拆分自 #93，依赖 #99/#100） |
 - #97 回收站应用名计入视图菜单 合并提交 `76ba6b060e2c6a3ba2e28c50c7a552a57d8dd4d8`（RecycleService.loadAppNamesByFormId 合并表单菜单与 contentType=view 且数据源包含该表单的视图菜单：single 主表单、join 主表单+显式 joins、api 不计入；软删视图与损坏 joins 排除；按菜单 id 升序逗号分隔、无菜单显示 —；#84 固定的仅表单菜单用例已改写，Seam A recycle 17、Seam B recycle-bin 7、静态四项全绿。已知：按视图声明数据源计入，未复核被关联表单是否已软删（可能多计）；看板菜单未计入）
+
+- **v5 两轴评审（代码审查员）已出结论**：P0 清理脚本环境守卫 fail-open 已修（`a9aff04`：必须显式 `LC_RUNTIME_ENV=development`、`MYSQL_HOST` 仅本机否则需 `--allow-remote`，脚本测试 9/9）；P1 回收站「查看」对已软删表单定义的记录失效 + P2 txt 编码可解码校验、工作台页签表格本地化 → 跟进票 #98；已知限制：菜单侧 v1 遗留配置行空 icon 仍回退目录图标（按「仅改视图侧」界定）。已核实无问题：动态 SQL 全参数化、`deleted_by` 隔离与权限无绕过、`window.open` 带 `noopener,noreferrer`、表偏好键含 userId、Seam A/B 无内部接口 mock、新增令牌深浅两套齐全、RemoteUserSelect 无残留引用。
+
+## v5 进行中交接（账号切换快照 2026-12-26）
+
+- 集成分支 `feat/lingcraft-oa-v1`，v5 基线 `a98b116`。已合并并关票：#74/#75/#76/#77/#81/#83/#84/#86/#89/#90/#97/#98（各票合并提交与注记见上表及行下注记）。
+- 两轴评审（代码审查员）已出结论：P0 清理脚本守卫 fail-open 已修（`a9aff04`，脚本测试 9/9）；P1/P2 已由 #98 合并关票；`ViewService` 菜单侧 v1 遗留配置行空 icon 回退记为已知限制。
+- 数据同步：#93 预研结论见 #93 评论；4 个实施决策已写入 ADR-0018 实施口径；拆为 #99（骨架）/ #100（源端只读拉取）/ #101（本机覆盖导入+维护态），#94 前端等 #101。
+- 开发库 `LingCraft-OA` 存量清理已执行（2026-12-26，用户确认）：业务行删除 2、废弃字段移除 1；快照 `schema-harden-LingCraft-OA-20261226102920-23200-60645.sql` 已复制到 `D:/workbench/backups/lingcraft/`。
+
+### 切换账号时在跑（尚未合并；工作树在 `D:/workbench/OA/LingCraft-OA-wt/`）
+
+| 票 | 工作树 | 分支 | 隔离库 / 端口 | 任务 |
+|---|---|---|---|---|
+| #95 | ticket-95 | ticket/95-form-designer-cleanup | `lingcraft-oa-v5-t95` / 7120-4290 | 表单设计器：暗色 label + 按钮无 icon + 废弃组件移除 |
+| #99 | ticket-99 | ticket/99-sync-skeleton | `lingcraft-oa-v5-t91` / 7124-4294 | 数据同步权限与只读骨架 |
+| #87 | ticket-87 | ticket/87-form-runtime-entry | `lingcraft-oa-v5-t87` / 7125-4295 | 表单运行时宽度 + 入口语义 |
+| #91 | ticket-91 | ticket/91-flow-org-cc-approval | `lingcraft-oa-v5-t191` / 7126-4296 | 流程单向箭头 + 组织抄送/审批 |
+| 回归验证（只读） | ticket-98 | ticket/98-v5-regression | `lingcraft-oa-v5-t98` / 7121-4291 | 测试工程师：Seam A/B 回归，不改代码 |
+
+### 待派队列（按序）
+
+#88（依赖 #87，草稿矩阵）→ #100（依赖 #99，源端只读拉取，含无 sudo 真机验证）→ #101（依赖 #99/#100，本机覆盖导入+维护态）→ #94（依赖 #101，前端按钮/权限/强确认）→ #92（发起人自选绑字段）→ #96（画布真实渲染）。
+
+### 接手要点（踩过的坑）
+
+- 合并收尾用 `node scripts/orchestrate/merge-ticket.mjs`；`--check` 在 Windows 经 cmd 执行，**不能带 POSIX 环境变量前缀**（需 bash 另跑，或写成 `set VAR=..&& cmd`），否则误判失败。
+- 连续创建会话时**每批最多 2 个并逐个确认 running**；同一时刻发起 5 个会在启动瞬间全部失败。
+- 每个在跑票的测试必须带自己的隔离 env；禁止 `pnpm dev`（kill-dev-ports 会误杀其它票）。
+- 待用户确认的小口径：#89 中「节点关闭审批备注时服务端是否拒绝带 comment 的请求」（现状：只控 UI、服务端放行）。
 
 ## v4 实施（Spec #67：主题/性能/流程画布/发布管理与阿里云上线）
 

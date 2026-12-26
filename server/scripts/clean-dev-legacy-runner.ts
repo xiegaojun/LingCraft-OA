@@ -71,6 +71,7 @@ type Row = Record<string, unknown>;
 interface CliArgs {
   apply: boolean;
   allowIsolatedTestDb: boolean;
+  allowRemote: boolean;
   database?: string;
   backupDir?: string;
 }
@@ -124,7 +125,7 @@ interface Plan {
 }
 
 function parseArgs(argv: string[]): CliArgs {
-  const result: CliArgs = { apply: false, allowIsolatedTestDb: false };
+  const result: CliArgs = { apply: false, allowIsolatedTestDb: false, allowRemote: false };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     const next = (): string => {
@@ -141,6 +142,9 @@ function parseArgs(argv: string[]): CliArgs {
         break;
       case '--allow-isolated-test-db':
         result.allowIsolatedTestDb = true;
+        break;
+      case '--allow-remote':
+        result.allowRemote = true;
         break;
       case '--database':
         result.database = next();
@@ -654,15 +658,31 @@ function printHumanSummary(
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
 
+  // fail-closed：必须显式声明 LC_RUNTIME_ENV=development；未设置/空值不再回退为 development
+  // （parseRuntimeEnv 对空值回退 development，生产机登录 shell 未导出该变量时会被放行）
+  const rawRuntimeEnv = process.env.LC_RUNTIME_ENV;
+  if (rawRuntimeEnv === undefined || rawRuntimeEnv.trim() === '') {
+    process.stderr.write(
+      `${LOG} 拒绝执行：未显式设置 LC_RUNTIME_ENV=development（fail-closed：未设置或空值不再回退为 development）。\n`,
+    );
+    return 2;
+  }
   let runtimeEnv: string;
   try {
-    runtimeEnv = parseRuntimeEnv(process.env.LC_RUNTIME_ENV);
+    runtimeEnv = parseRuntimeEnv(rawRuntimeEnv);
   } catch (error) {
     process.stderr.write(`${LOG} 拒绝执行：${(error as Error).message}\n`);
     return 2;
   }
   if (runtimeEnv !== 'development') {
     process.stderr.write(`${LOG} 拒绝执行：LC_RUNTIME_ENV="${runtimeEnv}"，本脚本仅允许 development 运行环境角色。\n`);
+    return 2;
+  }
+
+  const host = process.env.MYSQL_HOST || '127.0.0.1';
+  const isLocalHost = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  if (!isLocalHost && !args.allowRemote) {
+    process.stderr.write(`${LOG} 拒绝执行：MYSQL_HOST="${host}" 非本机；如确需跨机清理请显式传 --allow-remote。\n`);
     return 2;
   }
 
@@ -681,7 +701,7 @@ async function main(): Promise<number> {
   }
 
   const config: MysqlConnectionConfig = {
-    host: process.env.MYSQL_HOST || '127.0.0.1',
+    host,
     port: Number(process.env.MYSQL_PORT || 3306),
     user: process.env.MYSQL_USER || 'root',
     password: process.env.MYSQL_PASSWORD || '123456',
