@@ -187,7 +187,7 @@ export function writeJsonAtomic(filePath: string, data: Record<string, unknown>)
   fs.renameSync(tmp, filePath);
 }
 
-export function appendEvent(stateRoot: string, envKey: DeployEnvKey, event: Record<string, unknown>): void {
+export function appendEvent(stateRoot: string, envKey: TaskEnvKey, event: Record<string, unknown>): void {
   const filePath = path.join(stateRoot, envKey, 'events.jsonl');
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.appendFileSync(filePath, `${JSON.stringify({ time: new Date().toISOString(), ...event })}\n`, 'utf8');

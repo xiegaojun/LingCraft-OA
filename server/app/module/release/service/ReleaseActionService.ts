@@ -38,11 +38,30 @@ import {
   toPosix,
   trackChildProcess,
   type OpsWrapperName,
+  type TaskEnvKey,
   updateLocalTask,
   writeJsonAtomic,
 } from '../lib/release_runtime.ts';
 import { collectLocalPrecheckItems, REMOTE_PRECHECK_NODE } from '../lib/precheck_items.ts';
 import { openSshStream, runSsh, runSshNode, runSshRaw, shq, type SshConnectionTarget } from '../lib/ssh_executor.ts';
+import {
+  assertSafeStorageDir,
+  describeDefinerImpact,
+  parseSyncSourceInfoOutput,
+  pullLocalTarToFile,
+  REMOTE_DUMP_DB_NODE,
+  REMOTE_SOURCE_INFO_NODE,
+  runLocalNodeScript,
+  SYNC_ARTIFACT_DB_FILE,
+  SYNC_ARTIFACT_UPLOADS_FILE,
+  SYNC_EXCLUDED_TABLES,
+  SYNC_MANIFEST_FILE,
+  SYNC_PULL_TIMEOUT_MS,
+  SYNC_SOURCE_INFO_TIMEOUT_MS,
+  syncStagingDir,
+  syncStagingPaths,
+  verifyStagedGzipArtifact,
+} from '../lib/sync_pull.ts';
 import { ReleaseRegistryService } from './ReleaseRegistryService.ts';
 import { ReleaseServerService } from './ReleaseServerService.ts';
 import { SysDeployJob } from '../model/SysDeployJob.ts';
@@ -481,14 +500,14 @@ export class ReleaseActionService {
     ctx: Context,
     taskId: string,
     meta: {
-      envKey: DeployEnvKey;
-      action: 'publish' | 'promote' | 'switch' | 'db-restore' | 'bootstrap';
+      envKey: TaskEnvKey;
+      action: 'publish' | 'promote' | 'switch' | 'db-restore' | 'bootstrap' | 'sync';
       targetReleaseId: string | null;
       operator: string;
       packageSha256?: string;
     },
     message: string,
-    target: { envKey: DeployEnvKey; isLocal: boolean },
+    target: { envKey: TaskEnvKey; isLocal: boolean },
   ) {
     const cfg = ctx.app.config.release;
     if (!target.isLocal) {
@@ -550,6 +569,7 @@ export class ReleaseActionService {
       ssl: 'SSL 配置',
       'db-restore': '数据库恢复',
       bootstrap: '服务器初始化',
+      sync: '环境数据同步',
     };
     return labels[action] || action;
   }
@@ -1450,7 +1470,8 @@ catch { process.stdout.write(''); }
 
   /**
    * POST /sync（控制器已校验 syncData 按钮 + development/test 角色；本方法再校验方向）：
-   * 目标恒为本机命名空间（development 为 dev），源环境必须是本机角色的上游；本票只建任务台账，传输与导入由 #100 / #101 实现。
+   * 目标恒为本机命名空间（development 为 dev），源环境必须是本机角色的上游；
+   * #100 接管为后台源端只读拉取（落地本机临时区并校验，不导入；导入由 #101 实现）。
    */
   async sync(input: unknown, ctx: Context) {
     const body = requireObject(input);
@@ -1480,10 +1501,213 @@ catch { process.stdout.write(''); }
       releaseEnvTaskLock(targetEnv, taskId);
       throw err;
     }
-    // 骨架无执行器：台账与磁盘互斥标记就绪后释放内存锁（磁盘任务文件继续互斥），执行器由 #100 / #101 接管并持有至终态
-    releaseEnvTaskLock(targetEnv, taskId);
-    startTaskHeartbeat(cfg.releaseStateRoot, targetEnv, taskId);
+    const stopHeartbeat = startTaskHeartbeat(cfg.releaseStateRoot, targetEnv, taskId);
+    const operator = ctx.currentUser!.username;
+    void this.runSyncPullBackground({ sourceEnv, targetEnv, taskId, operator, ctx })
+      .catch((err) => {
+        ctx.logger.error('[release] 同步后台任务异常: %s', err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        stopHeartbeat();
+        releaseEnvTaskLock(targetEnv, taskId);
+      });
     return { taskId, sourceEnv, targetEnv };
+  }
+
+  /** 后台执行源端只读拉取：环境预检/对象探测 → uploads tar → mysqldump → 落盘校验/清单 → 终态 */
+  private async runSyncPullBackground(opts: {
+    sourceEnv: DeployEnvKey;
+    targetEnv: TaskEnvKey;
+    taskId: string;
+    operator: string;
+    ctx: Context;
+  }): Promise<void> {
+    const cfg = opts.ctx.app.config.release;
+    const stateRoot = cfg.releaseStateRoot;
+    const targetRef = { envKey: opts.targetEnv, isLocal: true };
+    const stagingDir = syncStagingDir(stateRoot, opts.targetEnv, opts.taskId);
+    const paths = syncStagingPaths(stagingDir);
+    const startedMs = Date.now();
+    try {
+      await this.reportTask(
+        targetRef,
+        stateRoot,
+        opts.taskId,
+        { status: 'running', step: 'precheck', progress: 5 },
+        `开始环境数据同步（源端只读拉取，仅落地本机临时区，不导入）：源环境 ${opts.sourceEnv}`,
+      );
+      const source = await this.targetContext(opts.sourceEnv, opts.ctx);
+      const isRemote = Boolean(source.ssh);
+      if (!isRemote && !source.isLocal) throw new Error('无法确定源环境执行方式');
+
+      await fs.promises.rm(stagingDir, { recursive: true, force: true });
+      await fs.promises.mkdir(stagingDir, { recursive: true });
+
+      const metaResult = isRemote
+        ? await runSshNode(source.ssh!, {
+            script: REMOTE_SOURCE_INFO_NODE,
+            args: [opts.sourceEnv],
+            timeoutMs: SYNC_SOURCE_INFO_TIMEOUT_MS,
+          })
+        : await runLocalNodeScript({
+            script: REMOTE_SOURCE_INFO_NODE,
+            args: [opts.sourceEnv],
+            timeoutMs: SYNC_SOURCE_INFO_TIMEOUT_MS,
+          });
+      const info = parseSyncSourceInfoOutput(metaResult.stdout, { remote: isRemote });
+      const storageDir = assertSafeStorageDir(info.fileStorageDir, { remote: isRemote });
+      const definerNotes = describeDefinerImpact(info.objects);
+      const objSummary = `trigger ${info.objects.triggers} / view ${info.objects.views} / procedure ${info.objects.procedures} / function ${info.objects.functions} / event ${info.objects.events}`;
+      await this.reportTask(
+        targetRef,
+        stateRoot,
+        opts.taskId,
+        { step: 'files', progress: 20 },
+        `源端预检完成（${isRemote ? 'SSH' : '本机'}，源库 ${info.database}）：${objSummary}${info.objectsError ? `；对象探测失败：${info.objectsError}` : ''}`,
+      );
+      if (definerNotes.length > 0) {
+        await this.reportTask(targetRef, stateRoot, opts.taskId, {}, definerNotes.join('；'));
+      }
+
+      if (isRemote) {
+        await runSshRaw(source.ssh!, {
+          remoteCommand: `tar -czf - -C ${shq(storageDir)} .`,
+          stdoutFile: paths.uploadsFile,
+          timeoutMs: SYNC_PULL_TIMEOUT_MS,
+        });
+      } else {
+        await pullLocalTarToFile(storageDir, paths.uploadsFile, SYNC_PULL_TIMEOUT_MS);
+      }
+      const uploadsInfo = await verifyStagedGzipArtifact(paths.uploadsFile);
+      await this.reportTask(
+        targetRef,
+        stateRoot,
+        opts.taskId,
+        { step: 'db', progress: 50 },
+        `上传文件归档已拉取并校验（${SYNC_ARTIFACT_UPLOADS_FILE}）：${uploadsInfo.sizeBytes} 字节，SHA-256 ${uploadsInfo.sha256.slice(0, 16)}…`,
+      );
+
+      if (isRemote) {
+        await runSshNode(source.ssh!, {
+          script: REMOTE_DUMP_DB_NODE,
+          args: [opts.sourceEnv],
+          stdoutFile: paths.dbFile,
+          timeoutMs: SYNC_PULL_TIMEOUT_MS,
+        });
+      } else {
+        await runLocalNodeScript({
+          script: REMOTE_DUMP_DB_NODE,
+          args: [opts.sourceEnv],
+          stdoutFile: paths.dbFile,
+          timeoutMs: SYNC_PULL_TIMEOUT_MS,
+        });
+      }
+      const dbInfo = await verifyStagedGzipArtifact(paths.dbFile);
+      await this.reportTask(
+        targetRef,
+        stateRoot,
+        opts.taskId,
+        { step: 'verify', progress: 85 },
+        `数据库只读导出已拉取并校验（${SYNC_ARTIFACT_DB_FILE}，已排除 ${SYNC_EXCLUDED_TABLES.join(' / ')}）：${dbInfo.sizeBytes} 字节，SHA-256 ${dbInfo.sha256.slice(0, 16)}…`,
+      );
+
+      const manifest: Record<string, unknown> = {
+        version: 1,
+        taskId: opts.taskId,
+        sourceEnv: opts.sourceEnv,
+        targetEnv: opts.targetEnv,
+        createdAt: new Date().toISOString(),
+        db: {
+          file: SYNC_ARTIFACT_DB_FILE,
+          sizeBytes: dbInfo.sizeBytes,
+          sha256: dbInfo.sha256,
+          uncompressedBytes: dbInfo.uncompressedBytes,
+          excludedTables: [...SYNC_EXCLUDED_TABLES],
+        },
+        uploads: {
+          file: SYNC_ARTIFACT_UPLOADS_FILE,
+          sizeBytes: uploadsInfo.sizeBytes,
+          sha256: uploadsInfo.sha256,
+          uncompressedBytes: uploadsInfo.uncompressedBytes,
+        },
+        source: {
+          database: info.database,
+          fileStorageDir: storageDir,
+          objects: info.objects,
+          objectsError: info.objectsError,
+          definerNotes,
+        },
+      };
+      writeJsonAtomic(paths.manifestFile, manifest);
+      // 按清单期望值回读复核一次，保证 #101 可直接信任 manifest（大小/SHA-256/gzip 完整性）
+      await verifyStagedGzipArtifact(paths.uploadsFile, {
+        sizeBytes: uploadsInfo.sizeBytes,
+        sha256: uploadsInfo.sha256,
+      });
+      await verifyStagedGzipArtifact(paths.dbFile, { sizeBytes: dbInfo.sizeBytes, sha256: dbInfo.sha256 });
+
+      const finishedAt = new Date().toISOString();
+      await updateLocalTask(
+        stateRoot,
+        opts.targetEnv,
+        opts.taskId,
+        {
+          status: 'success',
+          step: 'done',
+          progress: 100,
+          error: null,
+          finishedAt,
+          syncResult: {
+            manifestFile: SYNC_MANIFEST_FILE,
+            db: {
+              file: SYNC_ARTIFACT_DB_FILE,
+              sizeBytes: dbInfo.sizeBytes,
+              sha256: dbInfo.sha256,
+              uncompressedBytes: dbInfo.uncompressedBytes,
+            },
+            uploads: {
+              file: SYNC_ARTIFACT_UPLOADS_FILE,
+              sizeBytes: uploadsInfo.sizeBytes,
+              sha256: uploadsInfo.sha256,
+              uncompressedBytes: uploadsInfo.uncompressedBytes,
+            },
+            sourceObjects: info.objects,
+            definerNotes,
+          },
+        },
+        `源端只读拉取完成（未导入）：${SYNC_ARTIFACT_UPLOADS_FILE}、${SYNC_ARTIFACT_DB_FILE} 已落地本机临时区并通过大小/SHA-256 校验`,
+      );
+      appendEvent(stateRoot, opts.targetEnv, {
+        id: `${opts.taskId}-success-${Date.now()}`,
+        envKey: opts.targetEnv,
+        action: 'sync',
+        actionLabel: this.actionLabel('sync'),
+        releaseId: null,
+        previousReleaseId: null,
+        operator: opts.operator.slice(0, 64),
+        status: 'success',
+        durationMs: Date.now() - startedMs,
+        backupFile: null,
+        packageSha256: null,
+        note: `源环境 ${opts.sourceEnv} 数据已拉取至本机临时区（未导入）`,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      await fs.promises.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+      await this.ensureFailedTask(
+        opts.ctx,
+        opts.taskId,
+        {
+          envKey: opts.targetEnv,
+          action: 'sync',
+          targetReleaseId: null,
+          operator: opts.operator,
+        },
+        message,
+        targetRef,
+      ).catch(() => undefined);
+      opts.ctx.logger.warn('[release] 同步拉取失败（task=%s）：%s', opts.taskId, message.slice(0, 300));
+    }
   }
 
   /** POST /bootstrap：仅 development + configServer；异步初始化目标服务器（测试模式仅只读探测） */
@@ -1847,7 +2071,7 @@ catch { process.stdout.write(''); }
 
   /** 更新任务进度：本机写 task JSON 并同步 DB；远端仅更新本地 sys_deploy_job（避免本地陈旧 task 文件触发磁盘锁） */
   async reportTask(
-    target: { envKey: DeployEnvKey; isLocal: boolean },
+    target: { envKey: TaskEnvKey; isLocal: boolean },
     stateRoot: string,
     taskId: string,
     patch: Record<string, unknown>,
