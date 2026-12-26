@@ -501,6 +501,16 @@ html:not(.dark) {
   border-radius: inherit;
 }
 
+/* 扁平彩色 SVG 图标：自带纯色圆角方砖底板，桌面不叠加磁贴色块，SVG 铺满磁贴尺寸（大 48px、小 34px） */
+.desktop-icon-glyph.is-svg {
+  background: transparent;
+}
+
+.desktop-icon-glyph.is-svg .lc-menu-icon-svg {
+  width: 100%;
+  height: 100%;
+}
+
 /* 浅色主题磁贴：暖纸风格深色磁贴 + 反白字（不引入青蓝系；保持 tile-0..5 的顺序语义） */
 html:not(.dark) .desktop-icon-glyph {
   color: #fbf8ef;

@@ -1,6 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isElementIconName } from '../../../lib/element-icons.ts';
+import { isSvgIconName } from '../../../lib/svg-icons.ts';
 import { readJsonArray } from '../../../lib/json.ts';
 import { isPlainObject, requireObject } from '../../../lib/validation.ts';
 import type { SysUser } from '../../auth/model/SysUser.ts';
@@ -12,8 +13,8 @@ export type ThemeMode = 'dark' | 'light';
 export type DesktopSortBy = 'default' | 'custom' | 'name' | 'type';
 /** 桌面图标显示方式：large（大图标）/ small（小图标）；旧偏好 list 读取时回退大图标 */
 export type DesktopViewMode = 'large' | 'small';
-/** 图标来源类型：text=文字/emoji；element=Element Plus 图标名；image=文件域图片直链 */
-export type DesktopIconType = 'text' | 'element' | 'image';
+/** 图标来源类型：text=文字/emoji；element=Element Plus 图标名；svg=扁平彩色应用图标键；image=文件域图片直链 */
+export type DesktopIconType = 'text' | 'element' | 'svg' | 'image';
 
 /**
  * 桌面分组（GLOSSARY: 桌面分组）：用户个人的桌面收纳分组，只影响本人桌面，不改变菜单与权限。
@@ -55,7 +56,7 @@ export const DEFAULT_TODO_WIDGET_ENABLED = true;
 const THEME_MODES: readonly ThemeMode[] = ['dark', 'light'];
 const DESKTOP_SORT_MODES: readonly DesktopSortBy[] = ['default', 'custom', 'name', 'type'];
 const DESKTOP_VIEW_MODES: readonly DesktopViewMode[] = ['large', 'small'];
-const DESKTOP_ICON_TYPES: readonly DesktopIconType[] = ['text', 'element', 'image'];
+const DESKTOP_ICON_TYPES: readonly DesktopIconType[] = ['text', 'element', 'svg', 'image'];
 const GROUP_ID_MAX_LENGTH = 64;
 const GROUP_NAME_MAX_LENGTH = 64;
 const GROUP_ICON_MAX_LENGTH = 64;
@@ -154,7 +155,7 @@ function parseGroupIconType(value: unknown): DesktopIconType {
   throw new ApiError(400, '不支持的图标类型');
 }
 
-/** 按图标类型校验分组图标：text=文字/emoji；element=Element Plus 图标名；image=文件域图片直链 /files/<uuid> */
+/** 按图标类型校验分组图标：text=文字/emoji；element=Element Plus 图标名；svg=扁平彩色应用图标键；image=文件域图片直链 /files/<uuid> */
 function parseGroupIcon(iconType: DesktopIconType, value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {
     throw new ApiError(400, '请输入分组图标');
@@ -163,6 +164,12 @@ function parseGroupIcon(iconType: DesktopIconType, value: unknown): string {
   if (iconType === 'element') {
     if (!isElementIconName(icon)) {
       throw new ApiError(400, `不存在的 Element 图标：${icon}`);
+    }
+    return icon;
+  }
+  if (iconType === 'svg') {
+    if (!isSvgIconName(icon)) {
+      throw new ApiError(400, `不存在的扁平彩色图标：${icon}`);
     }
     return icon;
   }

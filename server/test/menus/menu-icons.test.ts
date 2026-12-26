@@ -162,7 +162,7 @@ describe('菜单图标三来源：字段校验、存读与图片上传约束（S
   });
 
   test('非法 iconType 与不存在的 Element 图标名被拒绝（400）', async () => {
-    const badType = await createMenu({ name: '非法类型', icon: '🔗', iconType: 'svg' });
+    const badType = await createMenu({ name: '非法类型', icon: '🔗', iconType: 'emoji' });
     expect(badType.status).toBe(400);
 
     const badElement = await createMenu({ name: '非法图标', icon: 'NotARealElementIcon', iconType: 'element' });
@@ -251,17 +251,59 @@ describe('菜单图标三来源：字段校验、存读与图片上传约束（S
     expect(String(oversize.body.message)).toContain('2MB');
   });
 
-  test('内置菜单默认图标类型（发布管理为 element Promotion，其余为 text）', async () => {
+  test('内置菜单默认图标为扁平彩色 SVG（iconType=svg，键名对齐样例 14 应用）', async () => {
     const menus = await listMenus();
     const builtins = menus.filter((menu) => menu.isBuiltin);
     expect(builtins).toHaveLength(14);
+    const expectedIcons: Record<string, string> = {
+      'app-manage': 'app',
+      'user-manage': 'user',
+      'org-manage': 'org',
+      'role-manage': 'role',
+      'release-manage': 'release',
+      profile: 'profile',
+      'form-design': 'form',
+      'view-design': 'view',
+      'flow-design': 'flow',
+      'dashboard-design': 'kanban',
+      'flow-center': 'workbench',
+      'file-manage': 'file',
+      settings: 'setting',
+      'recycle-bin': 'trash',
+    };
     for (const builtin of builtins) {
-      if (builtin.code === 'release-manage') {
-        expect(builtin.iconType).toBe('element');
-        expect(builtin.icon).toBe('Promotion');
-      } else {
-        expect(builtin.iconType).toBe('text');
-      }
+      expect(builtin.iconType).toBe('svg');
+      expect(builtin.icon).toBe(expectedIcons[builtin.code as string]);
     }
+  });
+
+  test('扁平彩色 SVG 图标可创建/编辑并按 svg 类型回显；非法图标键被拒绝（400）', async () => {
+    const created = await createMenu({ name: 'SVG 图标菜单', icon: 'kanban', iconType: 'svg' });
+    expect(created.status).toBe(200);
+    expect(created.body.data).toMatchObject({ icon: 'kanban', iconType: 'svg' });
+    const menuId = (created.body.data as MenuItemBody).id;
+
+    const mineRes = await withAuth(app.httpRequest().get('/api/menus/mine'));
+    expect(mineRes.status).toBe(200);
+    const mine = mineRes.body.data as MenuItemBody[];
+    expect(mine.find((menu) => menu.name === 'SVG 图标菜单')).toMatchObject({ icon: 'kanban', iconType: 'svg' });
+
+    const badKey = await createMenu({ name: '非法 SVG 键', icon: 'not-a-real-svg-icon', iconType: 'svg' });
+    expect(badKey.status).toBe(400);
+    expect(String(badKey.body.message)).toContain('扁平彩色');
+
+    const emptyKey = await createMenu({ name: '空 SVG 键', icon: '', iconType: 'svg' });
+    expect(emptyKey.status).toBe(400);
+
+    // 切换为 svg 类型并提供合法键
+    const toSvg = await withAuth(app.httpRequest().put(`/api/menus/${menuId}`)).send({ icon: 'flow', iconType: 'svg' });
+    expect(toSvg.status).toBe(200);
+    expect(toSvg.body.data).toMatchObject({ icon: 'flow', iconType: 'svg' });
+
+    // 仅切换 iconType=svg 但现有图标键非法 → 400
+    const textMenu = await createMenu({ name: '文字转 SVG', icon: '🧭', iconType: 'text' });
+    const textId = (textMenu.body.data as MenuItemBody).id;
+    const invalidSwitch = await withAuth(app.httpRequest().put(`/api/menus/${textId}`)).send({ iconType: 'svg' });
+    expect(invalidSwitch.status).toBe(400);
   });
 });

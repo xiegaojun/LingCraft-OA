@@ -1,6 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isElementIconName } from '../../../lib/element-icons.ts';
+import { isSvgIconName } from '../../../lib/svg-icons.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { STANDARD_BUTTONS, SysButton } from '../../button/model/SysButton.ts';
@@ -72,12 +73,12 @@ function parseIcon(value: unknown): string {
 
 /** 读取旧数据/旧客户端的图标类型：缺失或非法值一律按 text 兼容 */
 function normalizeIconType(value: unknown): MenuIconType {
-  return value === 'element' || value === 'image' ? value : 'text';
+  return value === 'element' || value === 'svg' || value === 'image' ? value : 'text';
 }
 
-/** 解析入参图标类型：仅接受 text / element / image */
+/** 解析入参图标类型：仅接受 text / element / svg / image */
 function parseIconType(value: unknown): MenuIconType {
-  if (value === 'text' || value === 'element' || value === 'image') {
+  if (value === 'text' || value === 'element' || value === 'svg' || value === 'image') {
     return value;
   }
   throw new ApiError(400, '不支持的图标类型');
@@ -376,12 +377,19 @@ export class MenuService {
     await this.SysMenu.remove({ id }, true);
   }
 
-  /** 按图标来源类型校验并规范化菜单图标：text=文字/emoji；element=Element Plus 图标名；image=文件域图片直链 */
+  /** 按图标来源类型校验并规范化菜单图标：text=文字/emoji；element=Element Plus 图标名；svg=扁平彩色应用图标键；image=文件域图片直链 */
   private async parseIconForType(iconType: MenuIconType, value: unknown): Promise<string> {
     if (iconType === 'element') {
       const name = parseIcon(value);
       if (!isElementIconName(name)) {
         throw new ApiError(400, `不存在的 Element 图标：${name}`);
+      }
+      return name;
+    }
+    if (iconType === 'svg') {
+      const name = parseIcon(value);
+      if (!isSvgIconName(name)) {
+        throw new ApiError(400, `不存在的扁平彩色图标：${name}`);
       }
       return name;
     }
