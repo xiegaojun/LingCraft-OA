@@ -44,7 +44,10 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #95 | G1 表单设计器：暗色label + 按钮无icon + 废弃组件 | 待实施（拆分自 #80，依赖 #86） |
 | #96 | G2 表单设计器：画布真实渲染 + 样例数据 | 待实施（拆分自 #80） |
 | #97 | K2 回收站应用名扩展计入视图菜单 | 待实施（#84 跟进，用户决策 B） |
+| #98 | R1 评审修复：软删表单定义记录可查看 + 工作台表格本地化 + txt 编码可解码校验 | 待实施（两轴评审发现） |
 - #97 回收站应用名计入视图菜单 合并提交 `76ba6b060e2c6a3ba2e28c50c7a552a57d8dd4d8`（RecycleService.loadAppNamesByFormId 合并表单菜单与 contentType=view 且数据源包含该表单的视图菜单：single 主表单、join 主表单+显式 joins、api 不计入；软删视图与损坏 joins 排除；按菜单 id 升序逗号分隔、无菜单显示 —；#84 固定的仅表单菜单用例已改写，Seam A recycle 17、Seam B recycle-bin 7、静态四项全绿。已知：按视图声明数据源计入，未复核被关联表单是否已软删（可能多计）；看板菜单未计入）
+
+- **v5 两轴评审（代码审查员）已出结论**：P0 清理脚本环境守卫 fail-open 已修（`a9aff04`：必须显式 `LC_RUNTIME_ENV=development`、`MYSQL_HOST` 仅本机否则需 `--allow-remote`，脚本测试 9/9）；P1 回收站「查看」对已软删表单定义的记录失效 + P2 txt 编码可解码校验、工作台页签表格本地化 → 跟进票 #98；已知限制：菜单侧 v1 遗留配置行空 icon 仍回退目录图标（按「仅改视图侧」界定）。已核实无问题：动态 SQL 全参数化、`deleted_by` 隔离与权限无绕过、`window.open` 带 `noopener,noreferrer`、表偏好键含 userId、Seam A/B 无内部接口 mock、新增令牌深浅两套齐全、RemoteUserSelect 无残留引用。
 
 ## v4 实施（Spec #67：主题/性能/流程画布/发布管理与阿里云上线）
 
