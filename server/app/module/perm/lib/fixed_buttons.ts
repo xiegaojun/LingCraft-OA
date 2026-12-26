@@ -40,7 +40,8 @@ export type BuiltinAppButtonAction =
   | 'switchVersion'
   | 'deleteVersion'
   | 'manageSsl'
-  | 'configServer';
+  | 'configServer'
+  | 'syncData';
 
 /** 内置应用固定按钮（代码定义，启动时幂等同步为菜单按钮配置，不可增删改） */
 export interface BuiltinAppFixedButton {
@@ -165,6 +166,7 @@ export const BUILTIN_APP_BUTTONS: readonly BuiltinAppFixedButtonCatalog[] = [
       { action: 'deleteVersion', name: '物理删除', icon: 'DeleteFilled' },
       { action: 'manageSsl', name: 'SSL 配置', icon: 'Lock' },
       { action: 'configServer', name: '服务器配置', icon: 'Setting' },
+      { action: 'syncData', name: '同步环境数据', icon: 'Download' },
     ],
   },
   {

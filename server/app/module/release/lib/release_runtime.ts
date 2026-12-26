@@ -17,7 +17,10 @@ export const DOMAIN_PATTERN =
 
 export const TASK_STALE_MS = 30 * 60 * 1000;
 
-const activeEnvTasks = new Map<DeployEnvKey, string>();
+/** 任务台账与互斥命名空间键：部署环境 test/prod + 环境数据同步另立的开发环境命名空间 dev */
+export type TaskEnvKey = DeployEnvKey | 'dev';
+
+const activeEnvTasks = new Map<TaskEnvKey, string>();
 const liveChildren = new Set<ChildProcess>();
 let activeLocalBuildTaskId: string | null = null;
 
@@ -42,6 +45,33 @@ export function assertEnvOperationScope(envKey: DeployEnvKey, runtimeEnv: Runtim
   if (localKey && envKey !== localKey) {
     throw new ApiError(403, '本机环境角色仅允许操作本机对应环境');
   }
+}
+
+/** 环境数据同步的目标命名空间（本机）：development 无 DeployEnvKey，另立 dev 以免借用源环境 envKey 锁住远端环境 */
+export function syncTaskEnvKeyOf(runtimeEnv: RuntimeEnv = getRuntimeEnv()): TaskEnvKey {
+  if (runtimeEnv === 'production') return 'prod';
+  if (runtimeEnv === 'test') return 'test';
+  return 'dev';
+}
+
+/** 同步方向矩阵（ADR-0018）：数据只允许向下流动（生产→测试→开发），源环境必须是本机角色的上游 */
+const SYNC_SOURCE_ENVS: Record<RuntimeEnv, readonly DeployEnvKey[]> = {
+  development: ['test', 'prod'],
+  test: ['prod'],
+  production: [],
+};
+
+export function assertSyncDirection(sourceEnv: DeployEnvKey, runtimeEnv: RuntimeEnv = getRuntimeEnv()): void {
+  if (SYNC_SOURCE_ENVS[runtimeEnv].includes(sourceEnv)) {
+    return;
+  }
+  if (runtimeEnv === 'production') {
+    throw new ApiError(403, '生产环境实例不可发起环境数据同步');
+  }
+  if (runtimeEnv === 'test') {
+    throw new ApiError(403, '测试环境实例仅允许从生产环境同步数据');
+  }
+  throw new ApiError(403, '仅允许从上游环境同步数据到本机');
 }
 
 export function assertReleaseId(value: unknown, message = '版本标识格式不正确'): string {
@@ -137,7 +167,7 @@ export function newTaskId(): string {
   return `task-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
-export function taskFilePath(stateRoot: string, envKey: DeployEnvKey, taskId: string): string {
+export function taskFilePath(stateRoot: string, envKey: TaskEnvKey, taskId: string): string {
   return path.join(stateRoot, envKey, 'tasks', `${taskId}.json`);
 }
 
@@ -163,7 +193,7 @@ export function appendEvent(stateRoot: string, envKey: DeployEnvKey, event: Reco
   fs.appendFileSync(filePath, `${JSON.stringify({ time: new Date().toISOString(), ...event })}\n`, 'utf8');
 }
 
-export function listFreshRunningTasks(stateRoot: string, envKey: DeployEnvKey): Array<Record<string, unknown>> {
+export function listFreshRunningTasks(stateRoot: string, envKey: TaskEnvKey): Array<Record<string, unknown>> {
   const dir = path.join(stateRoot, envKey, 'tasks');
   const out: Array<Record<string, unknown>> = [];
   let entries: fs.Dirent[];
@@ -191,29 +221,34 @@ export function listFreshRunningTasks(stateRoot: string, envKey: DeployEnvKey): 
   return out;
 }
 
-export function isMemoryEnvLocked(envKey: DeployEnvKey, excludeTaskId?: string): boolean {
+export function isMemoryEnvLocked(envKey: TaskEnvKey, excludeTaskId?: string): boolean {
   const running = activeEnvTasks.get(envKey);
   return Boolean(running && running !== excludeTaskId);
 }
 
 /** 同步检查内存 Map + 磁盘新鲜 running/pending 任务并登记内存锁（调用点之间不得有 await） */
-export function acquireEnvTaskLock(stateRoot: string, envKey: DeployEnvKey, taskId: string): void {
+export function acquireEnvTaskLock(
+  stateRoot: string,
+  envKey: TaskEnvKey,
+  taskId: string,
+  conflictMessage = '该环境已有正在执行的发布/切换任务',
+): void {
   const inMemory = activeEnvTasks.get(envKey);
   if (inMemory && inMemory !== taskId) {
-    throw new ApiError(409, '该环境已有正在执行的发布/切换任务');
+    throw new ApiError(409, conflictMessage);
   }
   const runningOnDisk = listFreshRunningTasks(stateRoot, envKey).filter((t) => t.taskId !== taskId);
   if (runningOnDisk.length > 0) {
-    throw new ApiError(409, '该环境已有正在执行的发布/切换任务');
+    throw new ApiError(409, conflictMessage);
   }
   activeEnvTasks.set(envKey, taskId);
 }
 
-export function releaseEnvTaskLock(envKey: DeployEnvKey, taskId: string): void {
+export function releaseEnvTaskLock(envKey: TaskEnvKey, taskId: string): void {
   if (activeEnvTasks.get(envKey) === taskId) activeEnvTasks.delete(envKey);
 }
 
-export function getActiveEnvTaskId(envKey: DeployEnvKey): string | undefined {
+export function getActiveEnvTaskId(envKey: TaskEnvKey): string | undefined {
   return activeEnvTasks.get(envKey);
 }
 
@@ -272,7 +307,7 @@ export async function syncJobFromTask(task: Record<string, unknown>): Promise<vo
 
 export async function createJobRecord(input: {
   taskId: string;
-  envKey: DeployEnvKey;
+  envKey: TaskEnvKey;
   action: string;
   releaseId: string | null;
   targetReleaseId: string | null;
@@ -296,7 +331,7 @@ export async function createJobRecord(input: {
 
 export function buildInitialTaskJson(input: {
   taskId: string;
-  envKey: DeployEnvKey;
+  envKey: TaskEnvKey;
   action: string;
   targetReleaseId: string | null;
   logs?: string[];
@@ -323,7 +358,7 @@ export function buildInitialTaskJson(input: {
 
 export async function updateLocalTask(
   stateRoot: string,
-  envKey: DeployEnvKey,
+  envKey: TaskEnvKey,
   taskId: string,
   patch: Record<string, unknown>,
   logLine?: string,
@@ -348,6 +383,27 @@ export async function updateLocalTask(
     // DB 暂时不可用时磁盘任务文件仍为权威，不中断执行
   }
   return next;
+}
+
+export const SYNC_TASK_HEARTBEAT_MS = 60_000;
+
+/** 周期刷新任务文件 updatedAt，避免大库/大文件同步被判陈旧；任务进入终态或任务文件消失后自动停止 */
+export function startTaskHeartbeat(
+  stateRoot: string,
+  envKey: TaskEnvKey,
+  taskId: string,
+  intervalMs = SYNC_TASK_HEARTBEAT_MS,
+): () => void {
+  const timer = setInterval(() => {
+    const task = readJsonObject(taskFilePath(stateRoot, envKey, taskId));
+    if (!task || task.status === 'success' || task.status === 'failed') {
+      clearInterval(timer);
+      return;
+    }
+    void updateLocalTask(stateRoot, envKey, taskId, {}).catch(() => undefined);
+  }, intervalMs);
+  timer.unref();
+  return () => clearInterval(timer);
 }
 
 export function trackChildProcess(child: ChildProcess): void {

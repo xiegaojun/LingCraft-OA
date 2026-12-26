@@ -179,7 +179,7 @@ export class PermissionService {
   /** 「发布管理」固定按钮权限（共享内置应用按钮断言入口，非 admin 同时校验菜单权限与按钮权限码） */
   async assertReleaseButtonPermission(
     user: SysUser,
-    action: 'publish' | 'switchVersion' | 'deleteVersion' | 'manageSsl' | 'configServer',
+    action: 'publish' | 'switchVersion' | 'deleteVersion' | 'manageSsl' | 'configServer' | 'syncData',
   ): Promise<void> {
     await this.assertBuiltinAppButtonPermission(user, 'release-manage', action);
   }

@@ -14,6 +14,7 @@ import {
   assertBackupFileName,
   assertEnvOperationScope,
   assertReleaseId,
+  assertSyncDirection,
   assertWrapperOk,
   buildInitialTaskJson,
   createJobRecord,
@@ -28,8 +29,10 @@ import {
   REMOTE_TIMEOUT_ERROR,
   runLocalWrapper,
   runRemoteWrapper,
+  startTaskHeartbeat,
   SWITCH_TASK_DEADLINE_MS,
   syncJobFromTask,
+  syncTaskEnvKeyOf,
   TASK_ID_PATTERN,
   taskFilePath,
   toPosix,
@@ -1443,6 +1446,44 @@ catch { process.stdout.write(''); }
     if (!TASK_ID_PATTERN.test(taskId) || taskId.includes('..')) return false;
     const job = await SysDeployJob.findOne({ taskId, envKey: 'prod', action: 'promote' });
     return Boolean(job);
+  }
+
+  /**
+   * POST /sync（控制器已校验 syncData 按钮 + development/test 角色；本方法再校验方向）：
+   * 目标恒为本机命名空间（development 为 dev），源环境必须是本机角色的上游；本票只建任务台账，传输与导入由 #100 / #101 实现。
+   */
+  async sync(input: unknown, ctx: Context) {
+    const body = requireObject(input);
+    const sourceEnv = parseEnvKey(body.sourceEnv, 'sourceEnv 仅支持 test 或 prod');
+    const runtimeEnv = getRuntimeEnv();
+    assertSyncDirection(sourceEnv, runtimeEnv);
+    const targetEnv = syncTaskEnvKeyOf(runtimeEnv);
+
+    const cfg = ctx.app.config.release;
+    const taskId = newTaskId();
+    acquireEnvTaskLock(cfg.releaseStateRoot, targetEnv, taskId, '本机已有正在执行的同步任务');
+    try {
+      writeJsonAtomic(
+        taskFilePath(cfg.releaseStateRoot, targetEnv, taskId),
+        buildInitialTaskJson({ taskId, envKey: targetEnv, action: 'sync', targetReleaseId: null }),
+      );
+      await createJobRecord({
+        taskId,
+        envKey: targetEnv,
+        action: 'sync',
+        releaseId: null,
+        targetReleaseId: null,
+        operator: ctx.currentUser!.username,
+      });
+    } catch (err) {
+      fs.rmSync(taskFilePath(cfg.releaseStateRoot, targetEnv, taskId), { force: true });
+      releaseEnvTaskLock(targetEnv, taskId);
+      throw err;
+    }
+    // 骨架无执行器：台账与磁盘互斥标记就绪后释放内存锁（磁盘任务文件继续互斥），执行器由 #100 / #101 接管并持有至终态
+    releaseEnvTaskLock(targetEnv, taskId);
+    startTaskHeartbeat(cfg.releaseStateRoot, targetEnv, taskId);
+    return { taskId, sourceEnv, targetEnv };
   }
 
   /** POST /bootstrap：仅 development + configServer；异步初始化目标服务器（测试模式仅只读探测） */

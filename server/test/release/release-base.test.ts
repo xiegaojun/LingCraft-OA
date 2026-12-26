@@ -6,7 +6,7 @@ import type { MockApplication } from '@eggjs/mock';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, queryRows, resetRbacFixtures, SERVER_DIR } from '../helpers/database.ts';
 
-const RELEASE_ACTIONS = ['publish', 'switchVersion', 'deleteVersion', 'manageSsl', 'configServer'] as const;
+const RELEASE_ACTIONS = ['publish', 'switchVersion', 'deleteVersion', 'manageSsl', 'configServer', 'syncData'] as const;
 
 interface FixedButtonNode {
   code: string;
@@ -219,7 +219,7 @@ describe('发布管理：内置菜单、固定按钮、服务器加密配置与�
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
-  test('第 14 个内置菜单与 5 个固定按钮：种子、不可删除、权限码与 /api/auth/me runtimeEnv', async () => {
+  test('第 14 个内置菜单与 6 个固定按钮：种子、不可删除、权限码与 /api/auth/me runtimeEnv', async () => {
     expect(releaseMenuId).toBeGreaterThan(0);
     const mineRes = await app.httpRequest().get('/api/menus/mine').set(auth());
     expect(mineRes.status).toBe(200);
