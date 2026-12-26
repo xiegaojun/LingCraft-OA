@@ -849,7 +849,9 @@ function pickerText(field: FormField): string {
   return typeof display === 'string' && display !== '' ? display : '';
 }
 
-const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id: role.id, name: role.name })));
+const rolePickerOptions = computed(() =>
+  props.options.roles.map((role) => ({ id: role.id, name: role.name, remark: role.remark ?? undefined })),
+);
 </script>
 
 <template>
@@ -1634,6 +1636,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
     :title="`选择${activePickerField.label}`"
     :options="rolePickerOptions"
     :selected-ids="pickerSelectedIds()"
+    :multiple="pickerMultiple(activePickerField)"
     testid="runtime-role-picker"
     @confirm="handlePickerConfirm"
   />

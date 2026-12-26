@@ -772,7 +772,7 @@ export async function pickDeptDialogOptions(
   const dialog = page.getByTestId(`${prefix}-dialog`);
   await expect(dialog).toBeVisible();
   for (const name of deptNames) {
-    await dialog.locator('.el-tree-node__content').filter({ hasText: name }).first().click();
+    await dialog.locator('.dept-tree-row').filter({ hasText: name }).first().click();
   }
   await page.getByTestId(`${prefix}-confirm`).click();
   await expect(dialog).toBeHidden();

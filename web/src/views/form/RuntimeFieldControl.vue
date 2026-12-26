@@ -356,7 +356,9 @@ function pickerText(target: FormField): string {
   return typeof display === 'string' && display !== '' ? display : '';
 }
 
-const rolePickerOptions = computed(() => ctx.options.roles.map((role) => ({ id: role.id, name: role.name })));
+const rolePickerOptions = computed(() =>
+  ctx.options.roles.map((role) => ({ id: role.id, name: role.name, remark: role.remark ?? undefined })),
+);
 const numberModelValue = computed(() => (typeof props.modelValue === 'number' ? props.modelValue : undefined));
 const stringModelValue = computed(() => (typeof props.modelValue === 'string' ? props.modelValue : undefined));
 const stringArrayModelValue = computed<string[] | undefined>(() =>
@@ -515,6 +517,7 @@ const stringArrayModelValue = computed<string[] | undefined>(() =>
       :title="`选择${field.label}`"
       :options="rolePickerOptions"
       :selected-ids="pickerSelectedIds(field)"
+      :multiple="pickerMultiple(field)"
       testid="runtime-role-picker"
       @confirm="handlePickerConfirm"
     />
