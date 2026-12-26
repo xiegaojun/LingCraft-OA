@@ -4,11 +4,13 @@ import {
   apiGet,
   apiGetList,
   apiPost,
+  apiPut,
   cleanupTestData,
   connectFlowNodes,
   fillEdgeButtonName,
   flowNode,
   loginAsAdmin,
+  loginToken,
   openFlowDesignWindow,
   pickFrom,
   pickRemoteUserDialogOptions,
@@ -27,8 +29,8 @@ test.afterEach(async ({ request }) => {
   });
 });
 
-test.describe('票 #69 切片 C2：选人统一远程虚拟选择、防卡死与带出回归（Seam B）', () => {
-  test('流程设计器审批人 RemoteUserSelect：挂载 <2s、下拉走远程分页且 DOM 有界、选人写入 DSL 保存成功', async ({
+test.describe('选人统一全局弹窗触发器与远程选择、防卡死与带出回归（票 #69/#77，Seam B）', () => {
+  test('流程设计器审批人全局弹窗触发器：挂载 <2s、弹窗走远程分页且 DOM 有界、选人写入 DSL 保存成功', async ({
     page,
     request,
   }) => {
@@ -54,44 +56,45 @@ test.describe('票 #69 切片 C2：选人统一远程虚拟选择、防卡死与
     await designWin.getByTestId('flow-name-input').fill('远程审批人防卡死流程');
     await pickFrom(page, designWin.getByTestId('flow-form-select'), '远程选人流程表单');
 
-    // 审批人控件必须为远程虚拟选择器，挂载本身不渲染上万个 option
+    // 审批人控件必须为全局弹窗触发器（票 #77），挂载本身不拉取候选
     const t0 = await page.evaluate(() => performance.now());
     await designWin.getByTestId('flow-palette-approval').click();
     const approverSelect = designWin.getByTestId('flow-approver-select');
     await expect(approverSelect).toBeVisible();
     const mountElapsed = await page.evaluate((start) => performance.now() - start, t0);
     expect(mountElapsed, `审批节点配置挂载耗时 ${mountElapsed.toFixed(0)}ms`).toBeLessThan(2000);
-    await expect(approverSelect).toHaveClass(/remote-user-select/);
+    await expect(approverSelect).toHaveClass(/user-picker-trigger/);
     console.log(`[票69-C2] 审批节点配置挂载耗时: ${mountElapsed.toFixed(1)}ms`);
 
-    // 展开下拉必须走 /api/users/search 分页接口，且可见 option DOM < 300
+    // 点开触发器必须走 /api/users/search 分页接口，且候选行 DOM 有界（当页 ≤ pageSize）
     const searchResponsePromise = page.waitForResponse(
       (res) => res.url().includes('/api/users/search') && res.status() === 200,
     );
     await approverSelect.click();
     await searchResponsePromise;
-    const visibleOptions = page.locator('.el-select-dropdown:visible .el-select-dropdown__item:visible');
-    await expect(visibleOptions.first()).toBeVisible();
-    const visibleOptionCount = await visibleOptions.count();
-    expect(visibleOptionCount).toBeLessThan(300);
-    console.log(`[票69-C2] 下拉可见 option DOM 数: ${visibleOptionCount}`);
+    const approverDialog = page.getByTestId('flow-approver-select-picker-dialog');
+    await expect(approverDialog).toBeVisible();
+    const visibleRows = approverDialog.locator('tr.picker-option');
+    await expect(visibleRows.first()).toBeVisible();
+    const visibleRowCount = await visibleRows.count();
+    expect(visibleRowCount).toBeLessThan(300);
+    console.log(`[票69-C2] 弹窗当页候选行 DOM 数: ${visibleRowCount}`);
 
-    // 远程搜索指定审批人并选中
-    await approverSelect.locator('input.el-select__input').first().fill('远程审批员甲');
-    const targetOption = page
-      .locator('.el-select-dropdown:visible .el-select-dropdown__item:visible')
-      .filter({ hasText: /^远程审批员甲/ })
+    // 远程搜索指定审批人并选中，确定回传写入触发器标签
+    const keywordResponsePromise = page.waitForResponse(
+      (res) => res.url().includes('/api/users/search') && res.url().includes('keyword=') && res.status() === 200,
+    );
+    await approverDialog.getByTestId('flow-approver-select-picker-search').fill('远程审批员甲');
+    await keywordResponsePromise;
+    const targetRow = approverDialog
+      .locator('[data-testid^="flow-approver-select-picker-option-"]')
+      .filter({ has: page.locator('.picker-option-name', { hasText: /^远程审批员甲$/ }) })
       .first();
-    await expect(targetOption).toBeVisible();
-    await targetOption.click();
-    for (
-      let attempt = 0;
-      attempt < 3 && (await page.locator('.el-select-dropdown:visible').count()) > 0;
-      attempt += 1
-    ) {
-      await page.keyboard.press('Escape');
-    }
-    await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
+    await expect(targetRow).toBeVisible();
+    await targetRow.click();
+    await page.getByTestId('flow-approver-select-picker-confirm').click();
+    await expect(approverDialog).toBeHidden();
+    await expect(approverSelect).toContainText('远程审批员甲');
 
     await designWin.getByTestId('flow-palette-start').click();
     await designWin.getByTestId('flow-palette-end').click();
@@ -196,8 +199,8 @@ test.describe('票 #69 切片 C2：选人统一远程虚拟选择、防卡死与
     const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
     await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
 
-    // userSelect 改 RemoteUserSelect 并正常保存 id
-    await expect(runtimeWin.getByTestId('runtime-field-owner')).toHaveClass(/remote-user-select/);
+    // userSelect 改全局弹窗触发器并正常保存 id
+    await expect(runtimeWin.getByTestId('runtime-field-owner')).toHaveClass(/user-picker-trigger/);
     await pickRemoteUserSelect(page, runtimeWin.getByTestId('runtime-field-owner'), ['超级管理员']);
     await expect(runtimeWin.getByTestId('runtime-field-owner')).toContainText('超级管理员');
 
@@ -258,7 +261,7 @@ test.describe('票 #69 切片 C2：选人统一远程虚拟选择、防卡死与
     });
   });
 
-  test('视图搜索 user 控件改 RemoteUserSelect：保持单值筛选参数格式与结果过滤正确', async ({ page, request }) => {
+  test('视图搜索 user 控件改全局弹窗触发器：保持单值筛选参数格式与结果过滤正确', async ({ page, request }) => {
     test.setTimeout(120_000);
     const { token } = await adminSession(request);
     const userA = (await apiPost(request, token, '/api/users', {
@@ -309,7 +312,7 @@ test.describe('票 #69 切片 C2：选人统一远程虚拟选择、防卡死与
     await expect(runtimeWin.getByTestId('view-runtime-table')).toContainText('乙的记录');
 
     const userSearchControl = runtimeWin.getByTestId('view-search-user-owner');
-    await expect(userSearchControl).toHaveClass(/remote-user-select/);
+    await expect(userSearchControl).toHaveClass(/user-picker-trigger/);
     await pickRemoteUserSelect(page, userSearchControl, ['视图负责人甲']);
 
     const dataRequestPromise = page.waitForRequest(
@@ -323,5 +326,74 @@ test.describe('票 #69 切片 C2：选人统一远程虚拟选择、防卡死与
     expect(filters).toContainEqual({ field: 'owner', operator: 'eq', value: userA.id });
     await expect(runtimeWin.getByTestId('view-runtime-table')).toContainText('甲的记录');
     await expect(runtimeWin.getByTestId('view-runtime-table')).not.toContainText('乙的记录');
+  });
+
+  test('提交时发起人自选：全局弹窗触发器选审批人后提交，待办按自选结果生成（票 #77）', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const { token } = await adminSession(request);
+    const approver = (await apiPost(request, token, '/api/users', {
+      username: 't77_initiator_ap',
+      name: '自选审批员',
+      password: 'pick-pass-123',
+    })) as { id: number };
+    expect(approver.id).toBeGreaterThan(0);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '发起人自选表单',
+      tableName: 'e2e_t77_initiator_form',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    })) as { id: number };
+    // 合并保存与提交：新记录即显示审批控件（含发起人自选触发器）
+    await apiPut(request, token, `/api/forms/${form.id}`, { mergeSaveSubmit: true });
+    await apiPost(request, token, '/api/flows', {
+      name: '发起人自选流程',
+      formId: form.id,
+      definition: {
+        version: 3,
+        nodes: [
+          { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+          { id: 'approve_1', type: 'approval', name: '审批', x: 320, y: 160, approver: { type: 'initiatorSelect' } },
+          { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
+        ],
+        edges: [
+          { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意' } },
+        ],
+      },
+    });
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '发起人自选表单菜单',
+      icon: '📝',
+      sort: 262,
+      contentType: 'form',
+      target: String(form.id),
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+    await page.goto('/desktop');
+    const menuIcon = page.locator(`.desktop-icon[data-menu-id="${menu.id}"]`);
+    await expect(menuIcon).toBeVisible();
+    await menuIcon.dispatchEvent('dblclick');
+    const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
+
+    // 发起人自选节点渲染为「触发器 + 已选标签」，点开全局表格化弹窗选人
+    const trigger = runtimeWin.getByTestId('runtime-approver-select-approve_1');
+    await expect(trigger).toBeVisible();
+    await expect(trigger).toHaveClass(/user-picker-trigger/);
+    await runtimeWin.getByTestId('runtime-field-title').fill('发起人自选记录');
+    await pickRemoteUserSelect(page, trigger, ['自选审批员'], { multiple: true });
+    await expect(trigger).toContainText('自选审批员');
+
+    await runtimeWin.getByTestId('runtime-submit-approval').click();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('已提交审批');
+
+    // 自选审批员的待办按选人结果生成（节点 approve_1）
+    const approverToken = await loginToken(request, 't77_initiator_ap', 'pick-pass-123');
+    const todos = (await apiGet(request, approverToken, '/api/flow-center/todo')) as {
+      list: Array<{ formName: string; nodeId: string }>;
+      total: number;
+    };
+    expect(todos.total).toBe(1);
+    expect(todos.list[0]).toMatchObject({ formName: '发起人自选表单', nodeId: 'approve_1' });
   });
 });

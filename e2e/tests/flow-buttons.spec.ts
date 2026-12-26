@@ -14,6 +14,8 @@ import {
   menuIdByCode,
   openFlowDesignWindow,
   pickFrom,
+  pickDialogOptions,
+  pickRemoteUserSelect,
   windowFor,
 } from '../helpers';
 
@@ -21,17 +23,6 @@ import {
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { users: true, roles: true, menus: true, views: true, flows: true, forms: true });
 });
-
-/** 多选下拉：点开后点选可见选项（多选不自动收起），再按 Esc 收起下拉（el-select-v2 过滤词非空需两次 Esc） */
-async function pickMultiOption(page: Page, trigger: Locator, optionText: string | RegExp): Promise<void> {
-  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
-  await trigger.click();
-  await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
-  for (let attempt = 0; attempt < 3 && (await page.locator('.el-select-dropdown:visible').count()) > 0; attempt += 1) {
-    await page.keyboard.press('Escape');
-  }
-  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
-}
 
 async function createUser(
   request: APIRequestContext,
@@ -211,10 +202,10 @@ test.describe('流程按钮 v3：设计器出线按钮/抄送配置与待办按�
     await expect(nodeNamed('开始')).toBeVisible();
     await designWin.getByTestId('flow-palette-approval').click();
     await expect(nodeNamed('审批')).toBeVisible();
-    await pickMultiOption(page, designWin.getByTestId('flow-approver-select'), '审批人一');
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['审批人一'], { multiple: true });
     await designWin.getByTestId('flow-palette-approval').click();
     await expect(nodeNamed('审批2')).toBeVisible();
-    await pickMultiOption(page, designWin.getByTestId('flow-approver-select'), '审批人二');
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['审批人二'], { multiple: true });
     await designWin.getByTestId('flow-palette-end').click();
     await expect(nodeNamed('结束')).toBeVisible();
 
@@ -229,7 +220,9 @@ test.describe('流程按钮 v3：设计器出线按钮/抄送配置与待办按�
     await expect(page.getByTestId('flow-edge-button-icon-element-panel')).toBeVisible();
     await page.getByTestId('element-icon-option-Star').click();
     await expect(designWin.getByTestId('flow-edge-button-icon-element-trigger')).toContainText('Star');
-    await pickMultiOption(page, designWin.getByTestId('flow-edge-cc-user-select'), '抄送接收人');
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-edge-cc-user-select'), ['抄送接收人'], {
+      multiple: true,
+    });
 
     // 出线 3：审批 → 结束（按钮「直接归档」）
     await connectFlowNodes(designWin, '审批', '结束');
@@ -243,7 +236,12 @@ test.describe('流程按钮 v3：设计器出线按钮/抄送配置与待办按�
     await connectFlowNodes(designWin, '审批2', '审批');
     await fillEdgeButtonName(designWin, '退回部门');
     await pickFrom(page, designWin.getByTestId('flow-edge-cc-type'), '指定角色');
-    await pickMultiOption(page, designWin.getByTestId('flow-edge-cc-role-select'), '抄送角色');
+    await pickDialogOptions(
+      page,
+      designWin.getByTestId('flow-edge-cc-role-select'),
+      'flow-edge-cc-role-select-picker',
+      ['抄送角色'],
+    );
 
     // 出线 6：审批2 → 开始（按钮「退回发起人」；指向开始节点=退回发起人）
     await connectFlowNodes(designWin, '审批2', '开始');

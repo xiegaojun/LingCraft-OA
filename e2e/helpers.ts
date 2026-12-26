@@ -927,9 +927,9 @@ function escapeRegExpText(text: string): string {
 }
 
 /**
- * 远程虚拟用户下拉（RemoteUserSelect / el-select-v2）选择：
- * 点开下拉后按姓名远程搜索并点击选项（label 固定以姓名开头，用 ^姓名 前缀正则精确匹配，避免「张三」误点「带出张三」）。
- * multiple=true 时在同一展开下拉内连续选完多人再按 Esc 收起；单选点击后自动收起并兜底 Esc。
+ * 全局用户选择触发器（UserPickerTrigger，票 #77 替代 RemoteUserSelect 内联下拉）：
+ * 点触发器打开共壳弹窗 → 依次搜索姓名并点选候选行 → 确定回传。
+ * prefix 由触发器 data-testid 推导（弹窗前缀为 `${testid}-picker`）；multiple=true 时逐个搜索加选。
  */
 export async function pickRemoteUserSelect(
   page: Page,
@@ -937,27 +937,34 @@ export async function pickRemoteUserSelect(
   names: Array<string | RegExp>,
   options: { multiple?: boolean } = {},
 ): Promise<void> {
-  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
+  const testid = (await trigger.getAttribute('data-testid')) ?? 'user-picker-trigger';
+  const prefix = `${testid}-picker`;
   await trigger.click();
-  const input = trigger.locator('input.el-select__input').first();
+  const dialog = page.getByTestId(`${prefix}-dialog`);
+  await expect(dialog).toBeVisible();
+  const searchInput = dialog.getByTestId(`${prefix}-search`);
   for (const name of names) {
-    const matcher = typeof name === 'string' ? new RegExp(`^${escapeRegExpText(name)}`) : name;
     if (typeof name === 'string') {
-      await input.fill(name);
+      const responsePromise = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/users/search') &&
+          response.url().includes('keyword=') &&
+          response.status() === 200,
+      );
+      await searchInput.fill(name);
+      await responsePromise;
     }
-    const option = page
-      .locator('.el-select-dropdown:visible .el-select-dropdown__item:visible')
-      .filter({ hasText: matcher })
+    const matcher = typeof name === 'string' ? new RegExp(`^${escapeRegExpText(name)}$`) : name;
+    const row = dialog
+      .locator(`[data-testid^="${prefix}-option-"]`)
+      .filter({ has: page.locator('.picker-option-name', { hasText: matcher }) })
       .first();
-    await expect(option).toBeVisible();
-    await option.click();
+    await expect(row).toBeVisible();
+    await row.click();
     if (!options.multiple) break;
   }
-  // el-select-v2 在 filter 输入非空时第一次 Esc 仅清空搜索词，第二次才收起弹层
-  for (let attempt = 0; attempt < 3 && (await page.locator('.el-select-dropdown:visible').count()) > 0; attempt += 1) {
-    await page.keyboard.press('Escape');
-  }
-  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
+  await page.getByTestId(`${prefix}-confirm`).click();
+  await expect(dialog).toBeHidden();
 }
 
 /**

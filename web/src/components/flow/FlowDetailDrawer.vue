@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { approveTask, fetchFlowDetail, rejectTask, transferTask } from '@/api/flows';
 import { ApiError } from '@/api/http';
-import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
+import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import { elementIconComponent } from '@/utils/menu-icons';
 import type { FlowActionButton, FlowDetail, FlowRejectButton } from '@/types/api';
 import {
@@ -391,10 +391,10 @@ function onClosed(): void {
           />
           <div class="approve-row">
             <span class="approve-label">转交给</span>
-            <RemoteUserSelect
+            <UserPickerTrigger
               v-model="transferUserId"
-              size="small"
               class="approve-select"
+              dialog-title="选择转交接收人"
               placeholder="选择接收人"
               testid="flow-transfer-user-select"
             />

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import DeptPickerDialog from '@/components/pickers/DeptPickerDialog.vue';
-import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
+import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import RolePickerDialog from '@/components/pickers/RolePickerDialog.vue';
 import UserPickerDialog from '@/components/pickers/UserPickerDialog.vue';
 import { fetchUserBriefs, type UserBriefDetail } from '@/api/users';
@@ -368,12 +368,13 @@ const stringArrayModelValue = computed<string[] | undefined>(() =>
 
 <template>
   <div v-if="field" class="lc-runtime-field" :class="`lc-runtime-field--${type}`" @click="clickHandler?.($event)">
-    <RemoteUserSelect
+    <UserPickerTrigger
       v-if="type === 'lcUserSelect'"
       :model-value="userSelectModel"
       :multiple="userSelectMultiple"
       :disabled="isDisabled"
       :placeholder="placeholderOf(field, `请选择${field.label}`)"
+      :dialog-title="`选择${field.label}`"
       :testid="testid"
       @update:model-value="handleUserSelectUpdate"
     />

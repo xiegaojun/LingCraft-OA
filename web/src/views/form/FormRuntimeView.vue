@@ -16,7 +16,7 @@ import { fetchBoundFlows, submitApproval } from '@/api/flows';
 import { fetchButtonDefinitions } from '@/api/buttons';
 import { ApiError } from '@/api/http';
 import MenuIcon from '@/components/MenuIcon.vue';
-import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
+import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import { useAuthStore } from '@/stores/auth';
 import { ROOT_TAB_ID, useDesktopStore } from '@/stores/desktop';
 import {
@@ -1487,12 +1487,11 @@ provide(FORM_RUNTIME_KEY, {
               <el-option v-for="flow in boundFlows" :key="flow.id" :label="flow.name" :value="flow.id" />
             </el-select>
             <template v-for="node in initiatorSelectNodes" :key="node.nodeId">
-              <RemoteUserSelect
+              <UserPickerTrigger
                 v-model="approverSelections[node.nodeId]"
                 class="runtime-approver-select"
                 multiple
-                collapse-tags
-                collapse-tags-tooltip
+                :dialog-title="`为「${node.nodeName}」选择审批人`"
                 :placeholder="`为「${node.nodeName}」选择审批人`"
                 :testid="`runtime-approver-select-${node.nodeId}`"
               />
