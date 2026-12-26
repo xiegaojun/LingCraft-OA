@@ -213,7 +213,8 @@ function buttonConfigIconOf(config: ViewButtonConfig): string {
   if (isInlineCustomButton(config)) {
     return 'Element 图标名';
   }
-  return standardOptionOf(config)?.icon || buttonDefinitionOf(config.buttonId)?.icon || '默认图标';
+  // 视图按钮图标为空即真无图标（运行时不回退按钮目录默认图标，#81），占位符不再提示目录图标名
+  return '留空则无图标';
 }
 
 function buttonConfigCodeOf(config: ViewButtonConfig): string {
