@@ -54,6 +54,34 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 - **v5 两轴评审（代码审查员）已出结论**：P0 清理脚本环境守卫 fail-open 已修（`a9aff04`：必须显式 `LC_RUNTIME_ENV=development`、`MYSQL_HOST` 仅本机否则需 `--allow-remote`，脚本测试 9/9）；P1 回收站「查看」对已软删表单定义的记录失效 + P2 txt 编码可解码校验、工作台页签表格本地化 → 跟进票 #98；已知限制：菜单侧 v1 遗留配置行空 icon 仍回退目录图标（按「仅改视图侧」界定）。已核实无问题：动态 SQL 全参数化、`deleted_by` 隔离与权限无绕过、`window.open` 带 `noopener,noreferrer`、表偏好键含 userId、Seam A/B 无内部接口 mock、新增令牌深浅两套齐全、RemoteUserSelect 无残留引用。
 
+## v5 进行中交接（账号切换快照 2026-12-26）
+
+- 集成分支 `feat/lingcraft-oa-v1`，v5 基线 `a98b116`。已合并并关票：#74/#75/#76/#77/#81/#83/#84/#86/#89/#90/#97/#98（各票合并提交与注记见上表及行下注记）。
+- 两轴评审（代码审查员）已出结论：P0 清理脚本守卫 fail-open 已修（`a9aff04`，脚本测试 9/9）；P1/P2 已由 #98 合并关票；`ViewService` 菜单侧 v1 遗留配置行空 icon 回退记为已知限制。
+- 数据同步：#93 预研结论见 #93 评论；4 个实施决策已写入 ADR-0018 实施口径；拆为 #99（骨架）/ #100（源端只读拉取）/ #101（本机覆盖导入+维护态），#94 前端等 #101。
+- 开发库 `LingCraft-OA` 存量清理已执行（2026-12-26，用户确认）：业务行删除 2、废弃字段移除 1；快照 `schema-harden-LingCraft-OA-20261226102920-23200-60645.sql` 已复制到 `D:/workbench/backups/lingcraft/`。
+
+### 切换账号时在跑（尚未合并；工作树在 `D:/workbench/OA/LingCraft-OA-wt/`）
+
+| 票 | 工作树 | 分支 | 隔离库 / 端口 | 任务 |
+|---|---|---|---|---|
+| #95 | ticket-95 | ticket/95-form-designer-cleanup | `lingcraft-oa-v5-t95` / 7120-4290 | 表单设计器：暗色 label + 按钮无 icon + 废弃组件移除 |
+| #99 | ticket-99 | ticket/99-sync-skeleton | `lingcraft-oa-v5-t91` / 7124-4294 | 数据同步权限与只读骨架 |
+| #87 | ticket-87 | ticket/87-form-runtime-entry | `lingcraft-oa-v5-t87` / 7125-4295 | 表单运行时宽度 + 入口语义 |
+| #91 | ticket-91 | ticket/91-flow-org-cc-approval | `lingcraft-oa-v5-t191` / 7126-4296 | 流程单向箭头 + 组织抄送/审批 |
+| 回归验证（只读） | ticket-98 | ticket/98-v5-regression | `lingcraft-oa-v5-t98` / 7121-4291 | 测试工程师：Seam A/B 回归，不改代码 |
+
+### 待派队列（按序）
+
+#88（依赖 #87，草稿矩阵）→ #100（依赖 #99，源端只读拉取，含无 sudo 真机验证）→ #101（依赖 #99/#100，本机覆盖导入+维护态）→ #94（依赖 #101，前端按钮/权限/强确认）→ #92（发起人自选绑字段）→ #96（画布真实渲染）。
+
+### 接手要点（踩过的坑）
+
+- 合并收尾用 `node scripts/orchestrate/merge-ticket.mjs`；`--check` 在 Windows 经 cmd 执行，**不能带 POSIX 环境变量前缀**（需 bash 另跑，或写成 `set VAR=..&& cmd`），否则误判失败。
+- 连续创建会话时**每批最多 2 个并逐个确认 running**；同一时刻发起 5 个会在启动瞬间全部失败。
+- 每个在跑票的测试必须带自己的隔离 env；禁止 `pnpm dev`（kill-dev-ports 会误杀其它票）。
+- 待用户确认的小口径：#89 中「节点关闭审批备注时服务端是否拒绝带 comment 的请求」（现状：只控 UI、服务端放行）。
+
 ## v4 实施（Spec #67：主题/性能/流程画布/发布管理与阿里云上线）
 
 - 规格与决策：`docs/specs/v4/`（00–05）、ADR-0014/0015/0016、修订 ADR-0006 派生色折叠口径、高保真原型与截图 `docs/design/v4-release-manage/`（基线提交 `76ef559`）。
