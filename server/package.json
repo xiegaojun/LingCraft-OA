@@ -18,7 +18,8 @@
     "db:harden": "node scripts/harden-schema.mjs",
     "db:clean:dev": "node scripts/clean-dev-legacy.mjs",
     "db:sync:import": "node scripts/sync-import.mjs",
-    "perf:bench": "node scripts/perf-bench.mjs"
+    "perf:bench": "node scripts/perf-bench.mjs",
+    "db:align": "node scripts/align-schema.mjs"
   },
   "dependencies": {
     "@eggjs/cors": "4.1.0",
