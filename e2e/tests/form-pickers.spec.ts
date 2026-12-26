@@ -166,7 +166,7 @@ test.describe('弹窗选择器业务组件：设计器配置 → 运行时弹窗
     await runtimeWin.getByTestId('runtime-field-own_dept').click();
     const deptDialog = page.getByTestId('runtime-dept-picker-dialog');
     await expect(deptDialog).toBeVisible();
-    await deptDialog.locator('.el-tree-node__content').filter({ hasText: '研发部' }).click();
+    await deptDialog.locator('.dept-tree-row').filter({ hasText: '研发部' }).click();
     await page.getByTestId('runtime-dept-picker-confirm').click();
     await expect(deptDialog).toBeHidden();
     await expect(runtimeWin.getByTestId('runtime-field-own_dept')).toContainText('研发部');
@@ -174,8 +174,8 @@ test.describe('弹窗选择器业务组件：设计器配置 → 运行时弹窗
     // 协作部门（多选部门树）：勾选「总部」「研发部」
     await runtimeWin.getByTestId('runtime-field-depts').click();
     await expect(deptDialog).toBeVisible();
-    await deptDialog.locator('.el-tree-node__content').filter({ hasText: '总部' }).click();
-    await deptDialog.locator('.el-tree-node__content').filter({ hasText: '研发部' }).click();
+    await deptDialog.locator('.dept-tree-row').filter({ hasText: '总部' }).click();
+    await deptDialog.locator('.dept-tree-row').filter({ hasText: '研发部' }).click();
     await page.getByTestId('runtime-dept-picker-confirm').click();
     await expect(deptDialog).toBeHidden();
     await expect(runtimeWin.getByTestId('runtime-field-depts')).toContainText('总部、研发部');

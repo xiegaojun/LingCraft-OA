@@ -85,6 +85,12 @@ html.dark {
   --lc-widget-bg: rgba(23, 29, 39, 0.86);
   --lc-contour: #2a3342;
   --lc-loading-mask: rgba(16, 20, 27, 0.72);
+  /* 统一全局选择弹窗（picker.html 确认稿）：遮罩 / 品牌与紫罗兰软底 */
+  --lc-picker-mask: rgba(16, 20, 27, 0.72);
+  --lc-brand-soft: #12303a;
+  --lc-brand-border: #22515e;
+  --lc-violet-soft: #28223e;
+  --lc-violet-border: #483d70;
   --lc-table-fixed-left: inset 10px 0 10px -10px rgba(0, 0, 0, 0.5);
   --lc-table-fixed-right: inset -10px 0 10px -10px rgba(0, 0, 0, 0.5);
   /* 浏览器自动填充背景覆盖（控制台深色） */
@@ -212,6 +218,12 @@ html:not(.dark) {
   --lc-widget-bg: rgba(250, 247, 240, 0.88);
   --lc-contour: #d8cebb;
   --lc-loading-mask: rgba(236, 230, 217, 0.72);
+  /* 统一全局选择弹窗（picker.html 确认稿）：遮罩 / 品牌与紫罗兰软底 */
+  --lc-picker-mask: rgba(42, 37, 28, 0.48);
+  --lc-brand-soft: #e2f2f5;
+  --lc-brand-border: #b4d8df;
+  --lc-violet-soft: #eee9fb;
+  --lc-violet-border: #d2c5f2;
   --lc-table-fixed-left: inset 10px 0 10px -10px rgba(42, 37, 28, 0.12);
   --lc-table-fixed-right: inset -10px 0 10px -10px rgba(42, 37, 28, 0.12);
   --lc-autofill-bg: var(--lc-surface);

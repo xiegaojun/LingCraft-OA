@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import DOMPurify from 'dompurify';
 import DeptPickerDialog from '@/components/pickers/DeptPickerDialog.vue';
-import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
+import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import RolePickerDialog from '@/components/pickers/RolePickerDialog.vue';
 import UserPickerDialog from '@/components/pickers/UserPickerDialog.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
@@ -849,7 +849,9 @@ function pickerText(field: FormField): string {
   return typeof display === 'string' && display !== '' ? display : '';
 }
 
-const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id: role.id, name: role.name })));
+const rolePickerOptions = computed(() =>
+  props.options.roles.map((role) => ({ id: role.id, name: role.name, remark: role.remark ?? undefined })),
+);
 </script>
 
 <template>
@@ -995,12 +997,13 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
         :data-testid="`runtime-field-${node.name}`"
         @change="fieldChangeHandler?.(node.name, $event)"
       />
-      <RemoteUserSelect
+      <UserPickerTrigger
         v-else-if="fields[node.name].type === 'userSelect'"
         :model-value="userSelectModel(node.name)"
         :multiple="fields[node.name].multiple === true"
         :disabled="fieldIsDisabled(node.name)"
         :placeholder="placeholderOf(fields[node.name], `请选择${fields[node.name].label}`)"
+        :dialog-title="`选择${fields[node.name].label}`"
         :testid="`runtime-field-${node.name}`"
         @change="handleUserSelectChange(node.name, $event)"
       />
@@ -1634,6 +1637,7 @@ const rolePickerOptions = computed(() => props.options.roles.map((role) => ({ id
     :title="`选择${activePickerField.label}`"
     :options="rolePickerOptions"
     :selected-ids="pickerSelectedIds()"
+    :multiple="pickerMultiple(activePickerField)"
     testid="runtime-role-picker"
     @confirm="handlePickerConfirm"
   />

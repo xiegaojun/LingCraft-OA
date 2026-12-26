@@ -457,6 +457,27 @@ html:not(.dark)
   border-top: 1px solid var(--lc-border);
 }
 
+/* 统一全局选择弹窗外壳（票 #77，picker.html 确认稿）：960px 共壳，
+   标题栏/搜索区/已选区/内容区/底部由 PickerShell 自绘，隐藏 el-dialog 默认头与内边距 */
+.el-overlay.picker-shell-modal {
+  background-color: var(--lc-picker-mask);
+}
+
+.el-overlay.picker-shell-modal .el-dialog {
+  padding: 0;
+  border-color: var(--lc-border-strong);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.el-overlay.picker-shell-modal .el-dialog__header {
+  display: none;
+}
+
+.el-overlay.picker-shell-modal .el-dialog__body {
+  padding: 0;
+}
+
 :root .el-message-box {
   background: var(--lc-surface-raised);
   border: 1px solid var(--lc-border);

@@ -9,6 +9,7 @@ interface PickerItem {
   username: string;
   deptName: string | null;
   primaryDeptId: number | null;
+  roleNames: string[];
   status: string;
 }
 
@@ -111,8 +112,9 @@ describe('用户远程选择器、详情与 SQL 分页（票 #69 切片 B，Seam
 
     for (const item of first.body.data.list as PickerItem[]) {
       expect(Object.keys(item).sort()).toEqual(
-        ['deptName', 'id', 'name', 'primaryDeptId', 'status', 'username'].sort(),
+        ['deptName', 'id', 'name', 'primaryDeptId', 'roleNames', 'status', 'username'].sort(),
       );
+      expect(item.roleNames).toEqual([]);
       expect(item.status).toBe('enabled');
       expect(item.username).not.toBe('search-disabled-user');
     }
@@ -131,7 +133,15 @@ describe('用户远程选择器、详情与 SQL 分页（票 #69 切片 B，Seam
 
   test('GET /api/users/search：keyword、excludeIds（逗号与重复参数）、excludeDeptId 排除兼任成员、精简字段无敏感信息', async () => {
     const { token: plainToken } = await createPlainUserToken();
-    const u1 = await createUser({ username: 'picker-kw-alpha', name: '选人张三', deptId: deptAId });
+    const searchRoleRes = await withAuth(app.httpRequest().post('/api/roles')).send({ name: '搜索带出角色' });
+    expect(searchRoleRes.status).toBe(200);
+    const searchRoleId = searchRoleRes.body.data.id as number;
+    const u1 = await createUser({
+      username: 'picker-kw-alpha',
+      name: '选人张三',
+      deptId: deptAId,
+      roleIds: [searchRoleId],
+    });
     const u2 = await createUser({
       username: 'picker-kw-beta',
       name: '选人张四',
@@ -151,6 +161,9 @@ describe('用户远程选择器、详情与 SQL 分页（票 #69 切片 B，Seam
     const item = kw.body.data.list.find((entry: PickerItem) => entry.id === u1.id) as PickerItem;
     expect(item.deptName).toBe('选择器一部');
     expect(item.primaryDeptId).toBe(deptAId);
+    expect(item.roleNames).toEqual(['搜索带出角色']);
+    const noRoleItem = kw.body.data.list.find((entry: PickerItem) => entry.id === u2.id) as PickerItem;
+    expect(noRoleItem.roleNames).toEqual([]);
 
     const excluded = await app
       .httpRequest()

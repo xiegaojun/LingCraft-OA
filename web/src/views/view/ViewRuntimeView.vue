@@ -6,7 +6,7 @@ import { ApiError } from '@/api/http';
 import { exportView, fetchView, fetchViewData, fetchViewRuntimeButtons, importView } from '@/api/views';
 import { useTablePrefs } from '@/composables/useTablePrefs';
 import MenuIcon from '@/components/MenuIcon.vue';
-import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
+import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useDesktopStore, type TabSavedDetail } from '@/stores/desktop';
 import type {
@@ -1007,10 +1007,9 @@ onUnmounted(() => {
               :value="option.value"
             />
           </el-select>
-          <RemoteUserSelect
+          <UserPickerTrigger
             v-else-if="item.control === 'user'"
             v-model="searchValues[index]"
-            size="small"
             placeholder="请选择用户"
             class="search-control"
             :testid="`view-search-user-${item.field}`"

@@ -52,6 +52,8 @@ export interface UserSearchItem {
   username: string;
   deptName: string | null;
   primaryDeptId: number | null;
+  /** 角色名称集合（表格化选择弹窗「角色」列） */
+  roleNames: string[];
   status: UserStatus;
 }
 

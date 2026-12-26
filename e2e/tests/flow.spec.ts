@@ -17,6 +17,7 @@ import {
   menuIdByCode,
   openFlowDesignWindow,
   pickFrom,
+  pickRemoteUserSelect,
   windowFor,
 } from '../helpers';
 
@@ -24,17 +25,6 @@ import {
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { users: true, roles: true, menus: true, views: true, flows: true, forms: true });
 });
-
-/** 多选下拉：点开后点选可见选项（多选不自动收起），再按 Esc 收起下拉（el-select-v2 过滤词非空需两次 Esc） */
-async function pickMultiOption(page: Page, trigger: Locator, optionText: string | RegExp): Promise<void> {
-  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
-  await trigger.click();
-  await page.locator('.el-select-dropdown__item:visible', { hasText: optionText }).first().click();
-  for (let attempt = 0; attempt < 3 && (await page.locator('.el-select-dropdown:visible').count()) > 0; attempt += 1) {
-    await page.keyboard.press('Escape');
-  }
-  await expect(page.locator('.el-select-dropdown:visible')).toHaveCount(0);
-}
 
 /** 以 admin 打开流程设计窗口、最大化并进入新建流程设计器 */
 async function openCreateDesigner(page: Page): Promise<Locator> {
@@ -198,9 +188,7 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
     await expect(nodeNamed('审批')).toBeVisible();
     // 审批节点配置审批人（指定成员）：新建的审批节点处于选中状态
     await expect(designWin.getByTestId('flow-approver-select')).toBeVisible();
-    await designWin.getByTestId('flow-approver-select').click();
-    await page.locator('.el-select-dropdown__item:visible', { hasText: '审批人一' }).first().click();
-    await page.keyboard.press('Escape');
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['审批人一'], { multiple: true });
     await designWin.getByTestId('flow-palette-end').click();
     await expect(nodeNamed('结束')).toBeVisible();
 
@@ -398,7 +386,7 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
     const nodeNamed = (name: string): Locator => flowNode(canvas, name);
     await designWin.getByTestId('flow-palette-start').click();
     await designWin.getByTestId('flow-palette-approval').click();
-    await pickMultiOption(page, designWin.getByTestId('flow-approver-select'), '超级管理员');
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['超级管理员'], { multiple: true });
     await designWin.getByTestId('flow-palette-end').click();
     await expect(nodeNamed('开始')).toBeVisible();
     await expect(nodeNamed('审批')).toBeVisible();
@@ -445,7 +433,7 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
     // 5. 不可达结束/不可达节点：新增审批2 并连到结束，但开始节点无法到达审批2
     await designWin.getByTestId('flow-palette-approval').click();
     await expect(nodeNamed('审批2')).toBeVisible();
-    await pickMultiOption(page, designWin.getByTestId('flow-approver-select'), '超级管理员');
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['超级管理员'], { multiple: true });
     await connectFlowNodes(designWin, '审批2', '结束');
     await fillEdgeButtonName(designWin, '同意2');
     await designWin.getByTestId('flow-save-btn').click();
@@ -533,13 +521,13 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
     await expect(nodeNamed('审批')).toBeVisible();
     await fillControl(designWin.getByTestId('flow-node-name-input'), '部门审批');
     await expect(nodeNamed('部门审批')).toBeVisible();
-    await pickMultiOption(page, designWin.getByTestId('flow-approver-select'), '审批人一');
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['审批人一'], { multiple: true });
     // 审批节点二：新增后自动选中（默认名「审批」），改名「总监审批」并指定审批人二
     await designWin.getByTestId('flow-palette-approval').click();
     await expect(canvas.locator('[data-testid="flow-node"][data-node-type="approval"]')).toHaveCount(2);
     await fillControl(designWin.getByTestId('flow-node-name-input'), '总监审批');
     await expect(nodeNamed('总监审批')).toBeVisible();
-    await pickMultiOption(page, designWin.getByTestId('flow-approver-select'), '审批人二');
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['审批人二'], { multiple: true });
     await designWin.getByTestId('flow-palette-end').click();
     await expect(nodeNamed('结束')).toBeVisible();
 
@@ -551,7 +539,9 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
     await connectFlowNodes(designWin, '部门审批', '总监审批');
     await fillEdgeButtonName(designWin, '转总监审批');
     await expect(designWin.getByTestId('flow-edge-cc-type')).toBeVisible();
-    await pickMultiOption(page, designWin.getByTestId('flow-edge-cc-user-select'), '抄送接收人');
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-edge-cc-user-select'), ['抄送接收人'], {
+      multiple: true,
+    });
 
     // 部门审批 → 结束：按钮「直接归档」
     await connectFlowNodes(designWin, '部门审批', '结束');
@@ -903,9 +893,7 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
     // 审批节点指定审批人（内置超管），满足后端保存校验
     await nodeNamed('审批').click();
     await expect(designWin.getByTestId('flow-approver-select')).toBeVisible();
-    await designWin.getByTestId('flow-approver-select').click();
-    await page.locator('.el-select-dropdown__item:visible', { hasText: '超级管理员' }).first().click();
-    await page.keyboard.press('Escape');
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['超级管理员'], { multiple: true });
     await connectFlowNodes(designWin, '开始', '审批');
     await connectFlowNodes(designWin, '审批', '结束');
     await fillEdgeButtonName(designWin, '同意');

@@ -40,6 +40,8 @@ export interface UserSearchItem {
   username: string;
   deptName: string | null;
   primaryDeptId: number | null;
+  /** 角色名称集合（按 role_id 升序，供表格化选择弹窗「角色」列展示） */
+  roleNames: string[];
   status: UserStatus;
 }
 
@@ -414,6 +416,7 @@ export class UserService {
     const rowById = new Map(rows.map((row) => [row.id, row]));
     const ordered = userIds.map((id) => rowById.get(id)!).filter(Boolean);
     const deptContext = await this.loadDeptContextForUsers(ordered);
+    const roleNamesByUserId = await this.loadRoleNamesByUserIds(userIds);
     return {
       list: ordered.map((row) => {
         const { primaryDeptId } = this.resolveUserDepts(row, deptContext.deptLinksByUser, deptContext.deptNames);
@@ -423,6 +426,7 @@ export class UserService {
           username: row.username,
           deptName: primaryDeptId === null ? null : (deptContext.deptNames.get(primaryDeptId) ?? null),
           primaryDeptId,
+          roleNames: roleNamesByUserId.get(row.id) ?? [],
           status: row.status,
         };
       }),
