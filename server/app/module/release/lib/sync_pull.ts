@@ -364,41 +364,42 @@ export async function verifyStagedGzipArtifact(
     throw new Error(`文件大小校验不一致（期望 ${expected.sizeBytes} 字节，实际 ${stat.size} 字节）`);
   }
 
-  const result = await new Promise<{ sizeBytes: number; sha256: string; uncompressedBytes: number }>((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const src = fs.createReadStream(filePath);
-    const gunzip = zlib.createGunzip();
-    let size = 0;
-    let uncompressed = 0;
-    let settled = false;
-    const fail = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      src.destroy();
-      gunzip.destroy();
-      reject(err);
-    };
-    src.on('data', (chunk: Buffer) => {
-      size += chunk.length;
-      hash.update(chunk);
-    });
-    src.on('error', (err) => fail(new Error(`读取同步产物失败：${err.message}`)));
-    gunzip.on('data', (chunk: Buffer) => {
-      uncompressed += chunk.length;
-    });
-    gunzip.on('error', (err) => fail(new Error(`gzip 完整性校验失败：${err.message}`)));
-    src.pipe(gunzip);
-    gunzip.on('end', () => {
-      if (settled) return;
-      settled = true;
-      resolve({ sizeBytes: size, sha256: hash.digest('hex'), uncompressedBytes: uncompressed });
-    });
-  });
+  const result = await new Promise<{ sizeBytes: number; sha256: string; uncompressedBytes: number }>(
+    (resolve, reject) => {
+      const hash = crypto.createHash('sha256');
+      const src = fs.createReadStream(filePath);
+      const gunzip = zlib.createGunzip();
+      let size = 0;
+      let uncompressed = 0;
+      let settled = false;
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        src.destroy();
+        gunzip.destroy();
+        reject(err);
+      };
+      src.on('data', (chunk: Buffer | string) => {
+        const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+        size += buf.length;
+        hash.update(buf);
+      });
+      src.on('error', (err) => fail(new Error(`读取同步产物失败：${err.message}`)));
+      gunzip.on('data', (chunk: Buffer | string) => {
+        uncompressed += typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.length;
+      });
+      gunzip.on('error', (err) => fail(new Error(`gzip 完整性校验失败：${err.message}`)));
+      src.pipe(gunzip);
+      gunzip.on('end', () => {
+        if (settled) return;
+        settled = true;
+        resolve({ sizeBytes: size, sha256: hash.digest('hex'), uncompressedBytes: uncompressed });
+      });
+    },
+  );
 
   if (expected?.sha256 !== undefined && expected.sha256.toLowerCase() !== result.sha256) {
-    throw new Error(
-      `SHA-256 校验不一致（期望 ${expected.sha256.slice(0, 16)}…，实际 ${result.sha256.slice(0, 16)}…）`,
-    );
+    throw new Error(`SHA-256 校验不一致（期望 ${expected.sha256.slice(0, 16)}…，实际 ${result.sha256.slice(0, 16)}…）`);
   }
   if (result.uncompressedBytes <= 0) throw new Error(`解压后内容为空：${baseName}`);
   return result;

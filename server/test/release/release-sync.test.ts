@@ -9,7 +9,14 @@ function authHeader(token: string) {
   return { Authorization: `Bearer ${token}` };
 }
 
-const ENV_KEYS = ['LC_RUNTIME_ENV', 'RELEASE_BASE_DIR', 'RELEASE_STATE_ROOT', 'RELEASE_TEST_MODE', 'DEPLOY_SECRET_KEY'];
+const ENV_KEYS = [
+  'LC_RUNTIME_ENV',
+  'RELEASE_BASE_DIR',
+  'RELEASE_STATE_ROOT',
+  'RELEASE_TEST_MODE',
+  'DEPLOY_SECRET_KEY',
+  'LC_SYNC_ENV_FILE',
+];
 
 /** 同步任务命名空间（development 另立 dev，不借用源环境 envKey 以免锁住远端环境） */
 const SYNC_NAMESPACES = ['dev', 'test', 'prod'] as const;
@@ -29,6 +36,8 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
     process.env.RELEASE_STATE_ROOT = stateRoot;
     process.env.RELEASE_TEST_MODE = 'true';
     process.env.DEPLOY_SECRET_KEY = 'sync-skeleton-test-deploy-secret';
+    // 后台拉取会尝试按源环境 env 文件本地读取；指向不存在路径让无源配置的用例确定性失败并释放锁
+    process.env.LC_SYNC_ENV_FILE = path.join(tempRoot, 'missing-source.env').replace(/\\/g, '/');
   });
 
   afterAll(() => {
@@ -39,16 +48,42 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
-  /** 各用例间清理同步任务台账（磁盘任务文件 + sys_deploy_job），避免上一条用例的占位任务挡住下一条 */
+  /** 各用例间清理同步任务台账（磁盘任务文件 + sys_deploy_job），避免上一条用例的任务挡住下一条 */
   async function clearSyncTasks(): Promise<void> {
     for (const envKey of SYNC_NAMESPACES) {
       fs.rmSync(path.join(stateRoot, envKey, 'tasks'), { recursive: true, force: true });
+      fs.rmSync(path.join(stateRoot, envKey, 'sync'), { recursive: true, force: true });
+      fs.rmSync(path.join(stateRoot, envKey, 'events.jsonl'), { force: true });
     }
     await executeSql("DELETE FROM sys_deploy_job WHERE action = 'sync'");
   }
 
   function taskFile(envKey: string, taskId: string): string {
     return path.join(stateRoot, envKey, 'tasks', `${taskId}.json`);
+  }
+
+  async function waitTaskTerminal(
+    envKey: string,
+    taskId: string,
+    timeoutMs = 15_000,
+  ): Promise<Record<string, unknown>> {
+    const file = taskFile(envKey, taskId);
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const task = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+        if (task.status === 'success' || task.status === 'failed') {
+          const jobs = await queryRows<{ status: string }>('SELECT status FROM sys_deploy_job WHERE task_id = ?', [
+            taskId,
+          ]);
+          if (jobs[0]?.status === task.status) return task;
+        }
+      } catch {
+        // 任务文件/台账尚未写入，继续轮询
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`等待同步任务终态超时：${taskId}`);
   }
 
   describe('development 角色', () => {
@@ -134,6 +169,7 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
         .send({ sourceEnv: 'test' });
       expect(allowed.status, JSON.stringify(allowed.body)).toBe(200);
       expect(typeof allowed.body.data.taskId).toBe('string');
+      await waitTaskTerminal('dev', allowed.body.data.taskId);
     });
 
     test('方向矩阵：开发环境可从测试与生产同步，非法源环境 400', async () => {
@@ -143,6 +179,7 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
         expect(res.status, `${sourceEnv}: ${JSON.stringify(res.body)}`).toBe(200);
         expect(res.body.data).toMatchObject({ sourceEnv, targetEnv: 'dev' });
         expect(typeof res.body.data.taskId).toBe('string');
+        await waitTaskTerminal('dev', res.body.data.taskId);
       }
 
       for (const bad of [{}, { sourceEnv: 'development' }, { sourceEnv: 'dev' }, { sourceEnv: 1 }]) {
@@ -151,7 +188,7 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
       }
     });
 
-    test('任务台账：任务落在 dev 命名空间且不写源环境命名空间', async () => {
+    test('任务台账：任务落在 dev 命名空间且不写源环境命名空间，失败终态回写 DB', async () => {
       await clearSyncTasks();
       const res = await app
         .httpRequest()
@@ -163,8 +200,10 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
 
       const file = taskFile('dev', taskId);
       expect(fs.existsSync(file)).toBe(true);
-      const task = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
-      expect(task).toMatchObject({ taskId, envKey: 'dev', action: 'sync', status: 'pending' });
+      const task = await waitTaskTerminal('dev', taskId);
+      expect(task).toMatchObject({ taskId, envKey: 'dev', action: 'sync', status: 'failed' });
+      expect(String(task.error || '')).toContain('missing-source.env');
+      expect((task.logs as string[]).join('\n')).toContain('开始环境数据同步');
       expect(fs.existsSync(taskFile('test', taskId))).toBe(false);
       expect(fs.existsSync(taskFile('prod', taskId))).toBe(false);
 
@@ -173,7 +212,7 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
         [taskId],
       );
       expect(jobs).toHaveLength(1);
-      expect(jobs[0]).toMatchObject({ env_key: 'dev', action: 'sync', status: 'pending', operator: 'admin' });
+      expect(jobs[0]).toMatchObject({ env_key: 'dev', action: 'sync', status: 'failed', operator: 'admin' });
     });
 
     test('互斥：本机已有进行中的同步任务或并发提交时 409', async () => {
@@ -202,6 +241,8 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
         app.httpRequest().post('/api/release/sync').set(authHeader(adminToken)).send({ sourceEnv: 'prod' }),
       ]);
       expect([first.status, second.status].sort()).toEqual([200, 409]);
+      const winner = first.status === 200 ? first : second;
+      await waitTaskTerminal('dev', winner.body.data.taskId as string);
     });
   });
 
@@ -229,6 +270,7 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
       expect(res.status, JSON.stringify(res.body)).toBe(200);
       expect(res.body.data).toMatchObject({ sourceEnv: 'prod', targetEnv: 'test' });
       expect(fs.existsSync(taskFile('test', res.body.data.taskId))).toBe(true);
+      await waitTaskTerminal('test', res.body.data.taskId);
 
       const reverse = await app
         .httpRequest()

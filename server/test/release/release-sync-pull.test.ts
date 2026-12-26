@@ -222,9 +222,7 @@ describe('环境数据同步源端只读拉取：脚本/白名单/排除三表/�
     await expect(verifyStagedGzipArtifact(goodFile, { sizeBytes: gzBytes.length + 1 })).rejects.toThrow(
       /大小校验不一致/,
     );
-    await expect(verifyStagedGzipArtifact(goodFile, { sha256: '0'.repeat(64) })).rejects.toThrow(
-      /SHA-256 校验不一致/,
-    );
+    await expect(verifyStagedGzipArtifact(goodFile, { sha256: '0'.repeat(64) })).rejects.toThrow(/SHA-256 校验不一致/);
     await expect(verifyStagedGzipArtifact(path.join(tempRoot, 'missing.sql.gz'))).rejects.toThrow(/不存在/);
 
     const emptyFile = path.join(tempRoot, 'empty.sql.gz');
