@@ -149,6 +149,8 @@ test.describe('表格列宽与 pageSize 本地化（Seam B 定向）', () => {
 
     // 用户乙登录：无本地偏好 → 金额列回退设计器 120、pageSize 回退默认 10（首页 10 行）
     await page.getByTestId('logout').click();
+    // 登出接口未完成时 goto('/') 会因 token 仍在被重定向回 /desktop，等待登出落地
+    await page.waitForURL(/\/login(\?.*)?$/, { timeout: 30_000 });
     await loginAs(page, userB.username, userB.password);
     const bWin = await openViewWindow(page, menuId);
     const bTable = bWin.getByTestId('view-runtime-table');
@@ -168,6 +170,8 @@ test.describe('表格列宽与 pageSize 本地化（Seam B 定向）', () => {
 
     // admin 重新登录：自己的 pageSize 20 与列宽 200 未被乙污染
     await page.getByTestId('logout').click();
+    // 登出接口未完成时 goto('/') 会因 token 仍在被重定向回 /desktop，等待登出落地
+    await page.waitForURL(/\/login(\?.*)?$/, { timeout: 30_000 });
     await loginAsAdmin(page);
     const adminWin2 = await openViewWindow(page, menuId);
     const adminTable2 = adminWin2.getByTestId('view-runtime-table');
