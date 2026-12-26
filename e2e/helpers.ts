@@ -1009,12 +1009,7 @@ export async function tableColumnWidth(table: Locator, headerText: string): Prom
  * 拖拽 el-table 某列表头右边缘改变列宽（border 表格支持表头拖拽）。
  * 注意：el-table 默认不允许拖拽最后一列，目标列须非末列（如视图运行时末列为操作列/状态列）。
  */
-export async function resizeTableColumn(
-  page: Page,
-  table: Locator,
-  headerText: string,
-  dx: number,
-): Promise<void> {
+export async function resizeTableColumn(page: Page, table: Locator, headerText: string, dx: number): Promise<void> {
   const th = table.locator('.el-table__header th').filter({ hasText: headerText }).first();
   await expect(th).toBeVisible();
   const box = await th.boundingBox();

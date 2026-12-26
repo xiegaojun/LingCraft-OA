@@ -30,10 +30,11 @@ const auth = useAuthStore();
 const canRestore = computed(() => auth.hasMenuButton(props.menu.id, 'restore'));
 const canPurge = computed(() => auth.hasMenuButton(props.menu.id, 'purge'));
 
-const { items, total, page, pageSize, loading, loadError, load, handlePageChange, handlePageSizeChange } =
+const { items, total, page, pageSize, tablePrefs, loading, loadError, load, handlePageChange, handlePageSizeChange } =
   usePagedList<RecycleFileItem>(
     (query) => fetchRecycleFiles({ page: query.page, pageSize: query.pageSize }),
     '回收站文件加载失败，请稍后重试',
+    { tableKey: 'builtin:recycle-bin:files' },
   );
 
 onMounted(() => {
@@ -194,23 +195,41 @@ async function handlePurgeAll(): Promise<void> {
         border
         empty-text="回收站暂无已删除的文件"
         data-testid="recycle-files-table"
+        @header-dragend="tablePrefs.handleHeaderDragend"
       >
-        <el-table-column label="名称" min-width="180" show-overflow-tooltip>
+        <el-table-column
+          column-key="name"
+          label="名称"
+          :width="tablePrefs.columnWidth('name')"
+          :min-width="tablePrefs.columnWidth('name') ? undefined : 180"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span class="recycle-file-name" data-testid="recycle-file-name">{{ row.name }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="原文件夹路径" min-width="180" show-overflow-tooltip>
+        <el-table-column
+          column-key="folderPath"
+          label="原文件夹路径"
+          :width="tablePrefs.columnWidth('folderPath')"
+          :min-width="tablePrefs.columnWidth('folderPath') ? undefined : 180"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span class="recycle-folder-path" data-testid="recycle-file-folder-path">{{ folderPathText(row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="大小" width="100" align="right">
+        <el-table-column column-key="size" label="大小" :width="tablePrefs.columnWidth('size') ?? 100" align="right">
           <template #default="{ row }">
             <span data-testid="recycle-file-size">{{ formatFileSize(row.size) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="删除时间" width="180" show-overflow-tooltip>
+        <el-table-column
+          column-key="deletedAt"
+          label="删除时间"
+          :width="tablePrefs.columnWidth('deletedAt') ?? 180"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span data-testid="recycle-file-deleted-at">{{ row.deletedAt ?? '—' }}</span>
           </template>

@@ -2,11 +2,13 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 import {
   adminSession,
   apiGet,
+  apiGetList,
   apiPost,
   cleanupTestData,
   createUserWithPermissions,
   loginAs,
   loginAsAdmin,
+  openWindowByIcon,
   pickPageSize,
   resizeTableColumn,
   tableColumnWidth,
@@ -174,5 +176,54 @@ test.describe('表格列宽与 pageSize 本地化（Seam B 定向）', () => {
     const adminWidth2 = await tableColumnWidth(adminTable2, '金额');
     expect(Math.abs(adminWidth2 - adminWidth)).toBeLessThan(10);
     expect(adminWidth2).toBeGreaterThan(150);
+  });
+
+  test('内置用户管理列表：列宽拖拽与 pageSize 持久化恢复，且与其它内置列表各自独立', async ({ page, request }) => {
+    test.setTimeout(150_000);
+    const { token } = await adminSession(request);
+    // 12 个额外用户，确保总数 > 10（pageSize 10 首页 10 行，20 首页展示全部）
+    for (let index = 1; index <= 12; index += 1) {
+      await apiPost(request, token, '/api/users', {
+        username: `prefs_list_u${index}`,
+        name: `列表用户${index}`,
+        password: '123456',
+        roleIds: [],
+      });
+    }
+    const total = (await apiGetList<{ id: number }>(request, token, '/api/users')).length;
+    expect(total).toBeGreaterThan(10);
+    const expectedRows = Math.min(total, 20);
+
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'user-manage');
+    await win.getByTestId('window-maximize').click();
+    const table = win.getByTestId('user-table');
+    const rows = table.locator('.el-table__body tbody tr');
+    await expect(rows).toHaveCount(10); // 默认 pageSize 10
+
+    // 拖拽姓名列 +60 → 本地列宽覆盖默认 min-width
+    const beforeWidth = await tableColumnWidth(table, '姓名');
+    await resizeTableColumn(page, table, '姓名', 60);
+    const draggedWidth = await tableColumnWidth(table, '姓名');
+    expect(draggedWidth).toBeGreaterThan(beforeWidth + 40);
+
+    // pageSize 20 → 首页展示全部（≤20）
+    await pickPageSize(page, win.getByTestId('user-pagination'), 20);
+    await expect(rows).toHaveCount(expectedRows);
+
+    // 刷新后重新打开：列宽与 pageSize 从本地恢复
+    await win.getByTestId('window-close').click();
+    await page.reload();
+    const win2 = await openWindowByIcon(page, 'user-manage');
+    await win2.getByTestId('window-maximize').click();
+    const table2 = win2.getByTestId('user-table');
+    await expect(table2.locator('.el-table__body tbody tr')).toHaveCount(expectedRows);
+    const restoredWidth = await tableColumnWidth(table2, '姓名');
+    expect(Math.abs(restoredWidth - draggedWidth)).toBeLessThan(10);
+
+    // 每表独立记忆：角色管理列表 pageSize 仍为默认 10，未受用户管理 20 影响
+    await win2.getByTestId('window-close').click();
+    const roleWin = await openWindowByIcon(page, 'role-manage');
+    await expect(roleWin.getByTestId('role-pagination').locator('.el-pagination__sizes')).toContainText('10');
   });
 });

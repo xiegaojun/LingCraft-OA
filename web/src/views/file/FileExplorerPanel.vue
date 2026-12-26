@@ -265,7 +265,7 @@ const {
     });
   },
   '文件加载失败，请稍后重试',
-  { initialPageSize: 50 },
+  { initialPageSize: 50, tableKey: 'builtin:file-manage:explorer' },
 );
 
 const fileEntries = computed(() => files.value.map((file) => ({ file, icon: fileIconMeta(file) })));

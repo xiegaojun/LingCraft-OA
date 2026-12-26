@@ -10,7 +10,7 @@ import {
 } from '@/api/recycle';
 import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
-import { DEFAULT_LIST_PAGE_SIZE } from '@/composables/usePagedList';
+import { DEFAULT_LIST_PAGE_SIZE, useTablePrefs } from '@/composables/useTablePrefs';
 import { useAuthStore } from '@/stores/auth';
 import type { MenuItem, RecycleRecordItem } from '@/types/api';
 import { doubleConfirm } from './recycle-confirm';
@@ -31,7 +31,9 @@ const canPurge = computed(() => auth.hasMenuButton(props.menu.id, 'purge'));
 const items = ref<RecycleRecordItem[]>([]);
 const total = ref(0);
 const page = ref(1);
-const pageSize = ref<number>(DEFAULT_LIST_PAGE_SIZE);
+/** 表格本地偏好：回收站数据页签按「用户 + 表身份」记忆列宽与 pageSize */
+const tablePrefs = useTablePrefs('builtin:recycle-bin:records');
+const pageSize = ref<number>(tablePrefs.getPageSize(DEFAULT_LIST_PAGE_SIZE));
 const loading = ref(false);
 const loadError = ref('');
 
@@ -63,6 +65,7 @@ function handlePageChange(nextPage: number): void {
 
 function handlePageSizeChange(nextSize: number): void {
   pageSize.value = nextSize;
+  tablePrefs.savePageSize(nextSize);
   page.value = 1;
   void load();
 }
@@ -220,18 +223,36 @@ async function handlePurgeAll(): Promise<void> {
         border
         empty-text="回收站暂无已删除的数据"
         data-testid="recycle-records-table"
+        @header-dragend="tablePrefs.handleHeaderDragend"
       >
-        <el-table-column label="表单名" min-width="160" show-overflow-tooltip>
+        <el-table-column
+          column-key="formName"
+          label="表单名"
+          :width="tablePrefs.columnWidth('formName')"
+          :min-width="tablePrefs.columnWidth('formName') ? undefined : 160"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span class="recycle-form-name" data-testid="recycle-record-form-name">{{ row.formName }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="记录标识" min-width="200" show-overflow-tooltip>
+        <el-table-column
+          column-key="recordTitle"
+          label="记录标识"
+          :width="tablePrefs.columnWidth('recordTitle')"
+          :min-width="tablePrefs.columnWidth('recordTitle') ? undefined : 200"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span data-testid="recycle-record-title">{{ row.recordTitle }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="删除时间" width="180" show-overflow-tooltip>
+        <el-table-column
+          column-key="deletedAt"
+          label="删除时间"
+          :width="tablePrefs.columnWidth('deletedAt') ?? 180"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span data-testid="recycle-record-deleted-at">{{ row.deletedAt ?? '—' }}</span>
           </template>
