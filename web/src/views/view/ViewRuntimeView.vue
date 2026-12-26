@@ -460,6 +460,42 @@ function openView(record: FormRecordItem): void {
   });
 }
 
+/** 勾选单元格（多选复选框列 / 单选 radio 列）选择器：用于双击冲突处理 */
+const SELECTION_CELL_SELECTOR = '.el-table-column--selection, .view-row-radio, .el-checkbox, .el-radio';
+/** 行双击不打开详情的区域：勾选单元格与行操作按钮（行按钮自身点击语义优先） */
+const ROW_DBLCLICK_IGNORE_SELECTOR = `${SELECTION_CELL_SELECTOR}, .row-actions, button, a, input`;
+
+/**
+ * 双击的第二次点击落在勾选单元格内时拦截（捕获阶段先于 Element Plus 勾选控件），
+ * 避免双击触发两次勾选/取消勾选（#81）；单击与数据单元格点击不受影响。
+ */
+function handleTableClickCapture(event: MouseEvent): void {
+  if (event.detail < 2) {
+    return;
+  }
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  if (!target?.closest('[data-testid="view-runtime-table"]')) {
+    return;
+  }
+  if (!target.closest(SELECTION_CELL_SELECTOR)) {
+    return;
+  }
+  event.stopPropagation();
+  event.preventDefault();
+}
+
+/** 行双击：打开该记录的查看（只读）详情（沿用查看行操作语义）；勾选单元格与行操作按钮内的双击不触发 */
+function handleRowDblClick(row: FormRecordItem, column: { type?: string } | null, event: MouseEvent): void {
+  const target = event?.target instanceof HTMLElement ? event.target : null;
+  if (target?.closest(ROW_DBLCLICK_IGNORE_SELECTOR)) {
+    return;
+  }
+  if (column?.type === 'selection') {
+    return;
+  }
+  openView(row);
+}
+
 async function handleDelete(record: FormRecordItem): Promise<void> {
   if (!view.value || view.value.formId === null) {
     return;
@@ -843,6 +879,7 @@ onUnmounted(() => {
     data-testid="view-runtime-view"
     :data-view-id="viewId ?? ''"
     :data-source-type="view?.sourceType ?? ''"
+    @click.capture="handleTableClickCapture"
   >
     <div v-if="loading" class="runtime-loading" data-testid="view-runtime-loading">加载中…</div>
     <div v-else-if="loadError" class="runtime-load-error" data-testid="view-runtime-load-error">
@@ -1089,6 +1126,7 @@ onUnmounted(() => {
         :empty-text="dataLoading ? '加载中…' : '暂无数据'"
         data-testid="view-runtime-table"
         @selection-change="handleSelectionChange"
+        @row-dblclick="handleRowDblClick"
         @header-dragend="tablePrefs.handleHeaderDragend"
       >
         <el-table-column v-if="multiSelection" type="selection" width="44" fixed="left" />

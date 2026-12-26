@@ -102,3 +102,54 @@ test.describe('视图按钮无 icon（#81 V1）', () => {
     await expect(rowEditButtons.locator('.view-custom-button-icon')).toHaveCount(3);
   });
 });
+
+test.describe('数据行双击进详情（#81 V2）', () => {
+  test('双击数据行打开只读详情且不改动勾选；双击勾选单元格不打开详情且只勾选一次', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const { token } = await adminSession(request);
+    const { menuId } = await seedView(request, token, {
+      tableName: 'e2e_v81_dbl',
+      viewName: '双击视图',
+      menuName: '双击台账',
+      sort: 98,
+      buttons: [
+        { action: 'add', label: '新增', icon: '', position: 'toolbar', visible: true, sort: 10 },
+        { action: 'view', label: '查看', icon: '', position: 'row', visible: true, sort: 20 },
+      ],
+    });
+
+    await loginAsAdmin(page);
+    await page.locator(`.desktop-icon[data-menu-id="${menuId}"]`).dblclick();
+    const viewWin = page.locator(`[data-testid="window"][data-menu-id="${menuId}"]`);
+    await expect(viewWin.getByTestId('view-runtime-view')).toBeVisible();
+    await viewWin.getByTestId('window-maximize').click();
+
+    const rows = viewWin.getByTestId('view-runtime-table').locator('.el-table__body tbody tr');
+    await expect(rows).toHaveCount(3);
+    const summary = viewWin.getByTestId('view-selection-summary');
+    await expect(summary).toContainText('已选 0 项');
+
+    // 单击勾选「双击甲」
+    await rows.filter({ hasText: '双击甲' }).locator('.el-checkbox').click();
+    await expect(summary).toContainText('已选 1 项');
+
+    // 双击「双击乙」勾选单元格：只勾选一次（不触发两次勾选/取消勾选），且不打开详情
+    await rows.filter({ hasText: '双击乙' }).locator('.el-checkbox').dblclick();
+    await expect(summary).toContainText('已选 2 项');
+    await expect(viewWin.getByTestId('form-runtime-view')).toHaveCount(0);
+
+    // 双击「双击丙」数据单元格：打开该记录的只读详情
+    await rows.filter({ hasText: '双击丙' }).getByTestId('view-cell-title').dblclick();
+    const formPane = viewWin.getByTestId('form-runtime-view');
+    await expect(formPane).toBeVisible();
+    await expect(formPane.getByTestId('runtime-mode')).toHaveText('查看记录');
+    await expect(formPane.getByTestId('runtime-view-readonly-tip')).toBeVisible();
+    await expect(formPane.getByTestId('runtime-field-title')).toBeDisabled();
+    await expect(formPane.getByTestId('runtime-field-title')).toHaveValue('双击丙');
+    await expect(formPane.getByTestId('runtime-submit')).toHaveCount(0);
+
+    // 回到列表：双击数据行未改动勾选
+    await viewWin.getByTestId('window-tab-root').click();
+    await expect(summary).toContainText('已选 2 项');
+  });
+});
