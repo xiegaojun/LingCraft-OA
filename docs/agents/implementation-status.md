@@ -261,7 +261,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - **标准保存/草稿按钮权限**：不按 `menu:<menuId>:save|saveDraft` 权限码过滤（兼容 v1 非管理员保存；写记录仍校验入口菜单/按钮权限），README 已说明。
 - **文本类运算符**：保留 v1 文本比较运算符（gt/gte/lt/lte/between）且新配置同样可用，为旧配置超集（README 已更新措辞，避免「仅旧配置」误导）。
 - **旧桌面偏好**：旧 localStorage 桌面偏好不迁移，回退默认值。
-- **`submitButton` 语义**：`visible=false` 隐藏标准「保存」按钮，`text` 覆盖保存按钮文案并在开启合并保存与提交时作为提交按钮文案（README 已说明）。
+- **`submitButton` 语义**：`visible=false` 隐藏标准「保存」按钮，`text` 覆盖保存按钮文案（提交按钮沿用按钮配置/默认「提交」；#88 已移除合并保存提交）。
 - **审批记录接口**：`GET /api/flows/records/:formId/:recordId/detail` 仅需登录（与表单记录运行时读取规则一致，不额外校验菜单/按钮权限）。
 - **Mermaid 源码**：服务端不解析语法，仅保存与安全 JSON 校验，非法源码由前端显示错误态。
 
