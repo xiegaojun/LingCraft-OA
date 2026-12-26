@@ -242,12 +242,16 @@ const showDetailResubmitAction = computed(() => {
   const status = flowDetail.value?.instance.status;
   return isFlowInitiator.value && (status === 'rejected' || status === 'withdrawn');
 });
-/** 重新提交沿用原流程；若流程含发起人自选节点则需在详情选择审批人 */
+/** 重新提交沿用原流程；若流程含未绑定字段的发起人自选节点则需在详情选择审批人 */
 const resubmitFlowNodes = computed(() => {
   const detail = flowDetail.value;
   if (!showDetailResubmitAction.value || !detail) return [];
   return boundFlows.value.find((flow) => flow.id === detail.instance.flowId)?.initiatorSelectNodes ?? [];
 });
+/** 重新提交：需手动选人的节点（未绑定表单字段） */
+const manualResubmitNodes = computed(() => resubmitFlowNodes.value.filter((node) => !node.initiatorField));
+/** 重新提交：绑定表单字段的节点（取记录字段值为审批人，不再手动选择） */
+const boundResubmitNodes = computed(() => resubmitFlowNodes.value.filter((node) => Boolean(node.initiatorField)));
 /**
  * 重新提交使用的提交入口菜单 id（X-Menu-Id 与 submit 按钮权限校验）：
  * 优先标签显式 submitMenuId / 可访问的表单菜单 / 当前视图入口菜单中具备 submit 按钮权限者；
@@ -306,8 +310,12 @@ const selectedFlow = computed<BoundFlowOption | null>(() => {
   return boundFlows.value.find((flow) => flow.id === selectedFlowId.value) ?? null;
 });
 
-/** 待提交流程中的「发起人自选」审批节点（提交前需为每个节点选择审批人） */
+/** 待提交流程中的「发起人自选」审批节点（未绑定字段的提交前需手动选择审批人；绑定字段的取表单字段值） */
 const initiatorSelectNodes = computed(() => selectedFlow.value?.initiatorSelectNodes ?? []);
+/** 发起人自选：需手动选人的节点（未绑定表单字段） */
+const manualInitiatorNodes = computed(() => initiatorSelectNodes.value.filter((node) => !node.initiatorField));
+/** 发起人自选：绑定表单字段的节点（取提交时字段值为审批人，不再弹手动选择） */
+const boundInitiatorNodes = computed(() => initiatorSelectNodes.value.filter((node) => Boolean(node.initiatorField)));
 
 const formId = computed(() => {
   const parsed = Number(props.menu.target);
@@ -618,6 +626,42 @@ function currentValues(): Record<string, unknown> {
     return api.formData() as Record<string, unknown>;
   }
   return formData.value;
+}
+
+/** 绑定字段的审批人 ID：单选取单个数字 ID，多选展开数组并去重 */
+function boundInitiatorFieldIds(field: FormField, source: Record<string, unknown>): number[] {
+  const raw = source[field.name];
+  const ids: number[] = [];
+  const push = (value: unknown): void => {
+    if (value === null || value === undefined || value === '') return;
+    const id = Number(value);
+    if (Number.isInteger(id) && id > 0 && !ids.includes(id)) ids.push(id);
+  };
+  if (field.multiple === true) {
+    if (Array.isArray(raw)) raw.forEach(push);
+    return ids;
+  }
+  push(raw);
+  return ids;
+}
+
+/** 校验发起人自选绑定字段（提交/重新提交前）：字段存在且为 userPicker，且取值非空 */
+function validateBoundInitiatorFields(
+  nodes: Array<{ nodeId: string; nodeName: string; initiatorField: string | null }>,
+  fields: FormField[],
+  source: Record<string, unknown>,
+): string | null {
+  for (const node of nodes) {
+    if (!node.initiatorField) continue;
+    const field = fields.find((item) => item.name === node.initiatorField);
+    if (!field || field.type !== 'userPicker') {
+      return `审批节点「${node.nodeName}」绑定的表单字段不存在或不是用户弹窗选择器：${node.initiatorField}`;
+    }
+    if (boundInitiatorFieldIds(field, source).length === 0) {
+      return `审批节点「${node.nodeName}」绑定的表单字段「${field.label}」为空，请选择审批人`;
+    }
+  }
+  return null;
 }
 
 /** 写入单个字段值（脚本 api.setValue / 带出字段复用）：字段须存在于当前可编辑字段 */
@@ -1100,8 +1144,17 @@ async function handleDetailResubmit(): Promise<void> {
   const detail = flowDetail.value;
   if (!detail || !formId.value || activeRecordId.value === null || flowActionBusy.value) return;
   flowActionError.value = '';
+  const boundError = validateBoundInitiatorFields(
+    boundResubmitNodes.value,
+    form.value?.fields ?? [],
+    (detail.record ?? {}) as Record<string, unknown>,
+  );
+  if (boundError) {
+    flowActionError.value = boundError;
+    return;
+  }
   const selections: Record<string, number[]> = {};
-  for (const node of resubmitFlowNodes.value) {
+  for (const node of manualResubmitNodes.value) {
     const ids = (approverSelections[node.nodeId] ?? []).filter((id) => Number.isInteger(id) && id > 0);
     if (ids.length === 0) {
       flowActionError.value = `审批节点「${node.nodeName}」为发起人自选，请选择审批人`;
@@ -1114,7 +1167,7 @@ async function handleDetailResubmit(): Promise<void> {
     const instance = await submitApproval(formId.value, activeRecordId.value, {
       flowId: detail.instance.flowId,
       menuId: resubmitSubmitMenuId.value ?? null,
-      approverSelections: resubmitFlowNodes.value.length > 0 ? selections : undefined,
+      approverSelections: manualResubmitNodes.value.length > 0 ? selections : undefined,
     });
     await refreshDetailFlowAfterAction(`已重新提交审批（流程实例 ID：${instance.id}）`);
   } catch (error) {
@@ -1510,6 +1563,13 @@ async function handleSubmitWithApproval(): Promise<void> {
     await handleSubmit();
     return;
   }
+  // 绑定字段为空时在保存前阻断提交并提示（不产生无审批人的记录保存）
+  const boundError = validateBoundInitiatorFields(boundInitiatorNodes.value, form.value?.fields ?? [], currentValues());
+  if (boundError) {
+    errorMessage.value = boundError;
+    savedTip.value = '';
+    return;
+  }
   const saved = await handleSubmit({ validate: true, draft: false, completeTab: false });
   if (!saved) return;
   await handleSubmitApproval();
@@ -1588,9 +1648,14 @@ async function handleSubmitApproval(): Promise<void> {
     errorMessage.value = '请选择要提交的流程';
     return;
   }
-  // 发起人自选节点：提交前必须为每个节点选择至少一名审批人
+  const boundError = validateBoundInitiatorFields(boundInitiatorNodes.value, form.value?.fields ?? [], currentValues());
+  if (boundError) {
+    errorMessage.value = boundError;
+    return;
+  }
+  // 发起人自选节点（未绑定字段）：提交前必须为每个节点选择至少一名审批人
   const approverSelectionsPayload: Record<string, number[]> = {};
-  for (const node of initiatorSelectNodes.value) {
+  for (const node of manualInitiatorNodes.value) {
     const ids = (approverSelections[node.nodeId] ?? []).filter((id) => Number.isInteger(id) && id > 0);
     if (ids.length === 0) {
       errorMessage.value = `审批节点「${node.nodeName}」为发起人自选，请选择审批人`;
@@ -1603,7 +1668,7 @@ async function handleSubmitApproval(): Promise<void> {
     const instance = await submitApproval(formId.value, activeRecordId.value, {
       flowId,
       menuId: effectiveSubmitMenuId.value ?? null,
-      approverSelections: initiatorSelectNodes.value.length > 0 ? approverSelectionsPayload : undefined,
+      approverSelections: manualInitiatorNodes.value.length > 0 ? approverSelectionsPayload : undefined,
     });
     activeFlowStatus.value = 'pending';
     activeFlowInstanceId.value = instance.id;
@@ -1803,7 +1868,7 @@ provide(FORM_RUNTIME_KEY, {
             撤回
           </el-button>
           <template v-if="showDetailResubmitAction">
-            <template v-for="node in resubmitFlowNodes" :key="`runtime-resubmit-node-${node.nodeId}`">
+            <template v-for="node in manualResubmitNodes" :key="`runtime-resubmit-node-${node.nodeId}`">
               <UserPickerTrigger
                 v-model="approverSelections[node.nodeId]"
                 class="runtime-approver-select"
@@ -1868,7 +1933,7 @@ provide(FORM_RUNTIME_KEY, {
             >
               <el-option v-for="flow in boundFlows" :key="flow.id" :label="flow.name" :value="flow.id" />
             </el-select>
-            <template v-for="node in initiatorSelectNodes" :key="node.nodeId">
+            <template v-for="node in manualInitiatorNodes" :key="node.nodeId">
               <UserPickerTrigger
                 v-model="approverSelections[node.nodeId]"
                 class="runtime-approver-select"

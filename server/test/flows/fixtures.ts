@@ -35,7 +35,13 @@ export interface FlowNodeBody {
   name: string;
   x: number;
   y: number;
-  approver?: { type: string; userIds?: number[]; roleIds?: number[]; deptIds?: number[] };
+  approver?: {
+    type: string;
+    userIds?: number[];
+    roleIds?: number[];
+    deptIds?: number[];
+    initiatorField?: string;
+  };
   recipients?: { type: string; userIds?: number[]; roleIds?: number[]; deptIds?: number[] };
   multiMode?: string;
 }

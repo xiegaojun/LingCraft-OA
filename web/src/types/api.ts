@@ -1137,14 +1137,14 @@ export type CcConfig =
 /**
  * 审批人配置（可辨识联合）：指定成员（user）/ 指定角色（role，该角色下所有启用用户）/
  * 指定组织（dept，所选部门直属启用成员，不含子部门）/ 发起人部门负责人（deptLeader）/
- * 发起人自选（initiatorSelect，提交时选人）。
+ * 发起人自选（initiatorSelect，提交时选人；可选绑定当前表单的用户弹窗选择器字段，绑定后取提交时字段值为审批人）。
  */
 export type ApproverConfig =
   | { type: 'user'; userIds: number[] }
   | { type: 'role'; roleIds: number[] }
   | { type: 'dept'; deptIds: number[] }
   | { type: 'deptLeader' }
-  | { type: 'initiatorSelect' };
+  | { type: 'initiatorSelect'; initiatorField?: string };
 
 /** 多人审批方式：or 或签（任一同意即通过，默认）/ and 会签（全部同意才通过） */
 export type MultiMode = 'or' | 'and';
@@ -1267,7 +1267,7 @@ export interface FlowDesignerOptions {
 export interface BoundFlowOption {
   id: number;
   name: string;
-  initiatorSelectNodes: Array<{ nodeId: string; nodeName: string }>;
+  initiatorSelectNodes: Array<{ nodeId: string; nodeName: string; initiatorField: string | null }>;
 }
 
 /** 流程实例状态：running 审批中 / approved 已通过 / rejected 已驳回（退回发起人）/ withdrawn 已撤回 */

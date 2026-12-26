@@ -178,7 +178,11 @@ describe('审批人类型：角色 / 部门负责人 / 发起人自选（Seam A�
     const bound = await fx.get(`/api/flows/bound?formId=${form.id}`);
     expect(bound.status).toBe(200);
     expect(bound.body.data.flows).toEqual([
-      { id: flow.id, name: '自选审批', initiatorSelectNodes: [{ nodeId: 'approve_1', nodeName: '自选审批' }] },
+      {
+        id: flow.id,
+        name: '自选审批',
+        initiatorSelectNodes: [{ nodeId: 'approve_1', nodeName: '自选审批', initiatorField: null }],
+      },
     ]);
 
     const menu = applicant.menuId;
