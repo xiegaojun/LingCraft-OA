@@ -34,6 +34,7 @@
     "test:views": "pnpm --filter @lingcraft/server run test test/views",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
     "test:e2e:test-role": "playwright test --config e2e/playwright.test-role.config.ts",
+    "test:e2e:prod-role": "playwright test --config e2e/playwright.prod-role.config.ts",
     "reset:test-db": "pnpm --filter @lingcraft/server run db:reset:test",
     "lint": "eslint . && node scripts/check-css-tokens.mjs && node scripts/check-deploy-files.mjs",
     "prepare": "node scripts/install-git-hooks.mjs",

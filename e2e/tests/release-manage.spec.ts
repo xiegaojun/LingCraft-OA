@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import zlib from 'node:zlib';
 import { expect, test } from '@playwright/test';
+import mysql from 'mysql2/promise';
 import {
   adminToken,
   apiDelete,
@@ -17,7 +18,13 @@ import {
   openWindowByIcon,
   type CleanupOptions,
 } from '../helpers';
-import { RELEASE_BASE_DIR, RELEASE_E2E_ROOT, RELEASE_STATE_ROOT } from '../release-fixtures';
+import {
+  RELEASE_BASE_DIR,
+  RELEASE_E2E_ROOT,
+  RELEASE_STATE_ROOT,
+  RELEASE_SYNC_ENV_FILE,
+  RELEASE_UPLOADS_DIR,
+} from '../release-fixtures';
 
 const R1 = 'rel-e2e-000001';
 const R2 = 'rel-e2e-000002';
@@ -198,6 +205,9 @@ test.describe('发布管理：完整界面、真实 API、权限显隐与 SSL �
 
     await expect(win.getByRole('heading', { name: '发布管理' })).toBeVisible();
     await expect(win.getByTestId('release-runtime-env')).toContainText('当前实例：开发环境 · development');
+    // 开发角色展示两个同步入口（权限码 syncData 默认授予 admin）
+    await expect(win.getByTestId('release-sync-test-btn')).toBeVisible();
+    await expect(win.getByTestId('release-sync-prod-btn')).toBeVisible();
     for (const label of ['测试环境', '生产环境', '服务器与证书']) {
       await expect(win.getByRole('tab', { name: new RegExp(label) })).toBeVisible();
     }
@@ -409,6 +419,8 @@ test.describe('发布管理：完整界面、真实 API、权限显隐与 SSL �
     await expect(win.getByTestId(`release-row-${R1}`)).toContainText('运行中');
     await expect(win.getByTestId('release-publish-btn')).toHaveCount(0);
     await expect(win.getByTestId('release-promote-btn')).toHaveCount(0);
+    await expect(win.getByTestId('release-sync-test-btn')).toHaveCount(0);
+    await expect(win.getByTestId('release-sync-prod-btn')).toHaveCount(0);
     await expect(win.getByTestId('release-switch-btn')).toHaveCount(0);
     await expect(win.getByTestId('release-switch-first-btn')).toHaveCount(0);
     await expect(win.getByTestId('release-batch-delete-btn')).toHaveCount(0);
@@ -719,6 +731,162 @@ test.describe('发布管理：完整界面、真实 API、权限显隐与 SSL �
       await dialog.getByRole('button', { name: '取消' }).click();
     } finally {
       fs.writeFileSync(eventsPath, originalContent, 'utf8');
+    }
+  });
+
+  test('9. 环境数据同步：源环境名强确认、真实同步维护遮罩/停止任务轮询/健康轮询、强制重登与登录后结果提示', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const dbName = process.env.MYSQL_DATABASE_TEST || 'LingCraft-OA-test';
+    if (!(dbName === 'LingCraft-OA-test' || /-test$/i.test(dbName) || /-t\d+$/i.test(dbName))) {
+      throw new Error(`拒绝在非隔离测试库执行同步 E2E：${dbName}`);
+    }
+    const mysqlConfig = {
+      host: process.env.MYSQL_HOST || '127.0.0.1',
+      port: Number(process.env.MYSQL_PORT || 3306),
+      user: process.env.MYSQL_USER || 'root',
+      password: process.env.MYSQL_PASSWORD || '123456',
+      database: dbName,
+    };
+    const uploadsDir = (process.env.FILE_STORAGE_DIR || RELEASE_UPLOADS_DIR).replace(/\\/g, '/');
+    fs.mkdirSync(uploadsDir, { recursive: true });
+    fs.mkdirSync(path.dirname(RELEASE_SYNC_ENV_FILE), { recursive: true });
+    fs.writeFileSync(
+      RELEASE_SYNC_ENV_FILE,
+      [
+        `MYSQL_HOST=${mysqlConfig.host}`,
+        `MYSQL_PORT=${mysqlConfig.port}`,
+        `MYSQL_USER=${mysqlConfig.user}`,
+        `MYSQL_PASSWORD=${mysqlConfig.password}`,
+        `MYSQL_DATABASE=${dbName}`,
+        `FILE_STORAGE_DIR=${uploadsDir}`,
+      ].join('\n') + '\n',
+      'utf8',
+    );
+
+    const adminConn = await mysql.createConnection(mysqlConfig);
+    try {
+      // 写入大表拉长真实覆盖导入的维护窗口，确保前端轮询能命中 503 维护态并验证遮罩期间停止任务轮询
+      await adminConn.query('DROP TABLE IF EXISTS e2e_sync_bloat');
+      await adminConn.query(
+        'CREATE TABLE e2e_sync_bloat (id INT PRIMARY KEY, payload LONGTEXT NOT NULL) ENGINE=InnoDB',
+      );
+      const payload = 's'.repeat(20 * 1024);
+      const totalRows = 3000;
+      const batchSize = 100;
+      for (let start = 0; start < totalRows; start += batchSize) {
+        const placeholders: string[] = [];
+        const params: unknown[] = [];
+        for (let i = 0; i < batchSize; i += 1) {
+          placeholders.push('(?, ?)');
+          params.push(start + i + 1, payload);
+        }
+        await adminConn.query(`INSERT INTO e2e_sync_bloat (id, payload) VALUES ${placeholders.join(',')}`, params);
+      }
+      const [bloatBefore] = await adminConn.query('SELECT COUNT(*) AS c FROM e2e_sync_bloat');
+      expect(Number((bloatBefore as Array<{ c: number }>)[0].c)).toBe(totalRows);
+
+      await loginAsAdmin(page);
+      const win = await openReleaseWindow(page);
+      await expect(win.getByTestId('release-sync-test-btn')).toBeVisible();
+      await expect(win.getByTestId('release-sync-prod-btn')).toBeVisible();
+
+      const taskPolls: string[] = [];
+      const healthPolls: string[] = [];
+      page.on('request', (req) => {
+        const url = req.url();
+        if (url.includes('/api/release/tasks/')) taskPolls.push(url);
+        if (url.includes('/api/health')) healthPolls.push(url);
+      });
+
+      await win.getByTestId('release-sync-test-btn').click();
+      const dialog = win.getByTestId('release-sync-dialog');
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toContainText('同步测试环境数据到本机');
+      await expect(dialog).toContainText('sys_deploy_server');
+      await expect(dialog).toContainText('sys_deploy_job');
+      await expect(dialog).toContainText('程序版本');
+      const confirmBtn = dialog.getByTestId('sync-confirm-btn');
+      const confirmInput = dialog.getByTestId('sync-confirm-env-input');
+      await expect(confirmBtn).toBeDisabled();
+      await confirmInput.fill('生产环境');
+      await expect(confirmBtn).toBeDisabled();
+      await confirmInput.fill('测试环境');
+      await expect(confirmBtn).toBeEnabled();
+
+      const syncRespPromise = page.waitForResponse(
+        (r) => r.url().includes('/api/release/sync') && r.request().method() === 'POST',
+      );
+      await confirmBtn.click();
+      const syncResp = await syncRespPromise;
+      expect(syncResp.status()).toBe(200);
+      const syncData = (await syncResp.json()).data as { taskId: string; sourceEnv: string; targetEnv: string };
+      const taskId = syncData.taskId;
+      expect(syncData).toMatchObject({ sourceEnv: 'test', targetEnv: 'dev' });
+
+      const taskDialog = win.getByTestId('release-task-dialog');
+      await expect(taskDialog).toBeVisible({ timeout: 15_000 });
+      await expect(taskDialog).toContainText('正在从测试环境同步环境数据');
+      await expect(taskDialog.getByTestId('sync-maintenance-hint')).toBeVisible();
+      await expect(taskDialog.getByTestId('task-steps')).toContainText('进入维护态');
+
+      // 任务轮询命中 503 维护态后进入全局维护遮罩（dev 命名空间任务查询 env=dev）
+      const overlay = page.getByTestId('sync-maintenance-overlay');
+      await expect(overlay).toBeVisible({ timeout: 45_000 });
+      await expect(overlay).toContainText('系统维护中');
+      await expect(overlay).toContainText(taskId);
+      await expect(overlay).toContainText('请用源环境账号重新登录');
+      await page.waitForTimeout(300);
+      const taskPollCountAtMaintenance = taskPolls.length;
+      const healthCountAtMaintenance = healthPolls.length;
+      expect(taskPolls.some((url) => url.includes('env=dev'))).toBe(true);
+      await page.waitForTimeout(2500);
+      expect(taskPolls.length).toBe(taskPollCountAtMaintenance);
+      expect(healthPolls.length).toBeGreaterThan(healthCountAtMaintenance);
+
+      // /api/health 恢复 ok 后清除本地登录态并强制跳转登录页
+      await expect(page).toHaveURL(/\/login/, { timeout: 90_000 });
+      const banner = page.getByTestId('login-sync-relogin-banner');
+      await expect(banner).toBeVisible();
+      await expect(banner).toContainText('整库已替换，请用源环境账号重新登录');
+      expect(await page.evaluate(() => localStorage.getItem('lingcraft_oa_token'))).toBeNull();
+
+      await page.getByTestId('login-username').fill('admin');
+      await page.getByTestId('login-password').fill('123456');
+      await page.getByTestId('login-submit').click();
+      await expect(page).toHaveURL(/\/desktop$/);
+      const resultBox = page.locator('.el-message-box');
+      await expect(resultBox).toBeVisible({ timeout: 15_000 });
+      await expect(resultBox).toContainText('环境数据同步完成');
+      await expect(resultBox).toContainText('测试环境');
+      await expect(resultBox).toContainText('使用源环境账号重新登录');
+      await resultBox.getByRole('button', { name: '我知道了' }).click();
+      expect(await page.evaluate(() => localStorage.getItem('lingcraft_oa_sync_pending'))).toBeNull();
+
+      // 任务文件、排除三表保留与真实导入结果核对
+      const taskFile = JSON.parse(
+        fs.readFileSync(path.join(RELEASE_STATE_ROOT, 'dev', 'tasks', `${taskId}.json`), 'utf8'),
+      ) as { status: string; action: string; envKey: string; syncResult?: Record<string, unknown> };
+      expect(taskFile).toMatchObject({ taskId, envKey: 'dev', action: 'sync', status: 'success' });
+      expect(taskFile.syncResult).toMatchObject({ reloginRequired: true, maintenanceCleared: true });
+      expect(String(taskFile.syncResult?.completionHint || '')).toContain('重新登录');
+      const [jobRows] = await adminConn.query('SELECT env_key, action, status FROM sys_deploy_job WHERE task_id = ?', [
+        taskId,
+      ]);
+      expect(jobRows).toEqual([{ env_key: 'dev', action: 'sync', status: 'success' }]);
+      const [bloatAfter] = await adminConn.query('SELECT COUNT(*) AS c FROM e2e_sync_bloat');
+      expect(Number((bloatAfter as Array<{ c: number }>)[0].c)).toBe(totalRows);
+
+      const token = await adminToken(request);
+      expect(
+        (await apiGet(request, token, `/api/release/tasks/${taskId}?env=dev`)) as Record<string, unknown>,
+      ).toMatchObject({ taskId, envKey: 'dev', action: 'sync', status: 'success' });
+    } finally {
+      await adminConn.query('DROP TABLE IF EXISTS e2e_sync_bloat').catch(() => undefined);
+      await adminConn.end().catch(() => undefined);
+      fs.rmSync(RELEASE_SYNC_ENV_FILE, { force: true });
     }
   });
 });

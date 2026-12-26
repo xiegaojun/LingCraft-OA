@@ -195,6 +195,17 @@ export class ReleaseController {
       if (jobEnv) effectiveEnv = jobEnv;
     }
     const runtimeEnv = ctx.app.config.release.runtimeEnv;
+    if (effectiveEnv === 'dev') {
+      // dev 命名空间仅属于开发环境实例；其它角色（含 admin）一律 403
+      if (runtimeEnv !== 'development') {
+        throw new ApiError(403, '当前实例角色仅允许访问本机对应环境的数据');
+      }
+      const task = await this.releaseRegistryService.getTask('dev', taskId, ctx);
+      if (!task) {
+        throw new ApiError(404, '任务不存在');
+      }
+      return success(task);
+    }
     if (runtimeEnv === 'test' && effectiveEnv === 'prod') {
       // 测试环境实例仅可轮询其自身发起的生产推送任务，其它生产任务仍 403
       if (!(await this.releaseActionService.isOwnedTestPushTask(taskId))) {

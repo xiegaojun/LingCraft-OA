@@ -1,8 +1,14 @@
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
-import { RELEASE_BASE_DIR, RELEASE_DEPLOY_SECRET_KEY, RELEASE_STATE_ROOT } from './release-fixtures';
+import {
+  RELEASE_BASE_DIR,
+  RELEASE_DEPLOY_SECRET_KEY,
+  RELEASE_STATE_ROOT,
+  RELEASE_SYNC_BACKUP_DIR,
+  RELEASE_SYNC_ENV_FILE,
+  RELEASE_UPLOADS_DIR,
+} from './release-fixtures';
 
 const e2eDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(e2eDir, '..');
@@ -55,13 +61,16 @@ export default defineConfig({
         JWT_SECRET: process.env.JWT_SECRET || 'lingcraft-oa-e2e-secret',
         // 关闭文件监听触发的 worker 重载（见 server/config/config.local.ts），避免 Windows fs.watch 误报导致测试服务重启
         LINGCRAFT_E2E: '1',
-        // E2E 上传文件隔离到临时目录，不污染仓库工作区
-        FILE_STORAGE_DIR: process.env.FILE_STORAGE_DIR || path.join(os.tmpdir(), 'lingcraft-oa-e2e-uploads'),
+        // E2E 上传文件隔离到临时目录，不污染仓库工作区（默认放当前 worktree 的 E2E 缓存目录）
+        FILE_STORAGE_DIR: process.env.FILE_STORAGE_DIR || RELEASE_UPLOADS_DIR,
         // 发布管理 E2E：测试模式 + development 角色，发布/状态目录指向 node_modules/.cache 下纯 ASCII 临时目录
         LC_RUNTIME_ENV: 'development',
         RELEASE_TEST_MODE: 'true',
         RELEASE_BASE_DIR,
         RELEASE_STATE_ROOT,
+        // 环境数据同步 E2E：源环境 env 文件（默认不存在使其它用例快速失败，同步用例运行时写入）与安全快照目录隔离
+        LC_SYNC_ENV_FILE: RELEASE_SYNC_ENV_FILE,
+        SYNC_IMPORT_BACKUP_DIR: RELEASE_SYNC_BACKUP_DIR,
         DEPLOY_SECRET_KEY: process.env.DEPLOY_SECRET_KEY || RELEASE_DEPLOY_SECRET_KEY,
       },
     },

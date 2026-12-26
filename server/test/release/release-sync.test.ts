@@ -215,6 +215,33 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
       expect(jobs[0]).toMatchObject({ env_key: 'dev', action: 'sync', status: 'failed', operator: 'admin' });
     });
 
+    test('任务查询：GET /tasks/:taskId 支持 dev 命名空间（显式 env=dev 与缺省 env 反查）', async () => {
+      await clearSyncTasks();
+      const res = await app
+        .httpRequest()
+        .post('/api/release/sync')
+        .set(authHeader(adminToken))
+        .send({ sourceEnv: 'test' });
+      expect(res.status).toBe(200);
+      const taskId = res.body.data.taskId as string;
+      await waitTaskTerminal('dev', taskId);
+
+      const withEnv = await app.httpRequest().get(`/api/release/tasks/${taskId}?env=dev`).set(authHeader(adminToken));
+      expect(withEnv.status, JSON.stringify(withEnv.body)).toBe(200);
+      expect(withEnv.body.data).toMatchObject({ taskId, envKey: 'dev', action: 'sync', status: 'failed' });
+      expect(Array.isArray(withEnv.body.data.logs)).toBe(true);
+
+      const withoutEnv = await app.httpRequest().get(`/api/release/tasks/${taskId}`).set(authHeader(adminToken));
+      expect(withoutEnv.status, JSON.stringify(withoutEnv.body)).toBe(200);
+      expect(withoutEnv.body.data).toMatchObject({ taskId, envKey: 'dev', action: 'sync' });
+
+      const missing = await app
+        .httpRequest()
+        .get('/api/release/tasks/task-missing-dev0001?env=dev')
+        .set(authHeader(adminToken));
+      expect(missing.status).toBe(404);
+    });
+
     test('互斥：本机已有进行中的同步任务或并发提交时 409', async () => {
       await clearSyncTasks();
       fs.mkdirSync(path.join(stateRoot, 'dev', 'tasks'), { recursive: true });
@@ -280,6 +307,14 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
       expect(reverse.status).toBe(403);
       expect(reverse.body.message).toContain('生产');
     });
+
+    test('任务查询：测试角色访问 dev 命名空间任务 403', async () => {
+      const res = await app
+        .httpRequest()
+        .get('/api/release/tasks/task-anything-0001?env=dev')
+        .set(authHeader(adminToken));
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+    });
   });
 
   describe('production 角色', () => {
@@ -303,6 +338,14 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
         expect(res.status, sourceEnv).toBe(403);
       }
       expect(fs.existsSync(path.join(stateRoot, 'prod', 'tasks'))).toBe(false);
+    });
+
+    test('任务查询：生产角色访问 dev 命名空间任务 403', async () => {
+      const res = await app
+        .httpRequest()
+        .get('/api/release/tasks/task-anything-0001?env=dev')
+        .set(authHeader(adminToken));
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
     });
   });
 });

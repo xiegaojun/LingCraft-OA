@@ -9,7 +9,13 @@ import { getRuntimeEnv, type RuntimeEnv } from '../../../lib/runtime_env.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { assembleOverview, readCertMetaObject, toEnvSummaryDto, type EnvFacts } from '../lib/overview_assemble.ts';
 import { runSshNode } from '../lib/ssh_executor.ts';
-import { DEFAULT_ENV_SEEDS, releaseEnvTaskLock, syncJobFromTask, TASK_ID_PATTERN } from '../lib/release_runtime.ts';
+import {
+  DEFAULT_ENV_SEEDS,
+  releaseEnvTaskLock,
+  syncJobFromTask,
+  TASK_ID_PATTERN,
+  type TaskEnvKey,
+} from '../lib/release_runtime.ts';
 import { SysDeployEnv, type DeployEnvKey } from '../model/SysDeployEnv.ts';
 import { SysDeployJob } from '../model/SysDeployJob.ts';
 import { SysDeployServer } from '../model/SysDeployServer.ts';
@@ -520,20 +526,21 @@ export class ReleaseRegistryService {
   }
 
   /** 合并查询本地 sys_deploy_job 与目标环境 tasks/<taskId>.json；两者均无返回 null（控制器转 404） */
-  async getTask(envKey: DeployEnvKey, taskId: string, ctx: Context) {
+  async getTask(envKey: TaskEnvKey, taskId: string, ctx: Context) {
     if (!TASK_ID_PATTERN.test(taskId) || taskId.includes('..')) {
       throw new ApiError(400, '任务 ID 格式不正确');
     }
     const runtimeEnv = ctx.app.config.release.runtimeEnv as RuntimeEnv;
-    const envRow = await this.getEnvRow(envKey);
+    const isDevNamespace = envKey === 'dev';
+    const envRow = isDevNamespace ? null : await this.getEnvRow(envKey);
     const job = await SysDeployJob.findOne({ taskId });
     let matchedJob = job && job.envKey === envKey ? job : null;
 
     let fileTask: Record<string, unknown> | null = null;
-    if (this.isLocalTarget(runtimeEnv, envKey, envRow)) {
+    if (isDevNamespace || this.isLocalTarget(runtimeEnv, envKey, envRow!)) {
       const filePath = path.join(ctx.app.config.release.releaseStateRoot, envKey, 'tasks', `${taskId}.json`);
       fileTask = readJsonObjectFile(filePath);
-    } else if (envRow.serverId !== null && envRow.serverId !== undefined) {
+    } else if (envRow && envRow.serverId !== null && envRow.serverId !== undefined) {
       const server = await SysDeployServer.findOne({ id: Number(envRow.serverId) });
       if (server) {
         try {
