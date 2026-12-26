@@ -14,6 +14,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #74 | 桌面窗口最小化状态持久化 | 实施中 |
 - #74 桌面窗口最小化持久化 合并提交 `684ab290698161b3e03007f4d181f6857b2e7062`（desktop.spec 21 用例、typecheck/lint/format/build 通过；minimized 纳入 localStorage，刷新恢复最小化态）
 | #75 | 表格列宽拖拽与分页 pageSize 本地化 | 待实施 |
+- #75 表格列宽拖拽与分页 pageSize 本地化 合并提交 `8e0226e9a674726800218f71b5f73295494e7035`（useTablePrefs + 视图运行时与十余内置列表接入；修正登出竞态与拖拽静默失效后 table-prefs.spec 连跑两轮 3/3 通过；typecheck/lint/format/build 通过）
 | #76 | 扁平彩色图标体系（内置应用 + 文件类型） | 待实施 |
 | #77 | 全局选择器统一升级（表格化弹窗 + 全入口替换） | 待实施 |
 | #78 | 表单运行时重构（宽度自适应 + 入口语义 + 草稿矩阵） | 待实施 |
