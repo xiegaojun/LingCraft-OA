@@ -7,10 +7,12 @@ import {
   apiPut,
   cleanupTestData,
   connectFlowNodes,
+  createUserWithPermissions,
   fillEdgeButtonName,
   flowNode,
   loginAsAdmin,
   loginToken,
+  menuIdByCode,
   openFlowDesignWindow,
   pickFrom,
   pickRemoteUserDialogOptions,
@@ -331,11 +333,14 @@ test.describe('选人统一全局弹窗触发器与远程选择、防卡死与�
   test('提交时发起人自选：全局弹窗触发器选审批人后提交，待办按自选结果生成（票 #77）', async ({ page, request }) => {
     test.setTimeout(120_000);
     const { token } = await adminSession(request);
-    const approver = (await apiPost(request, token, '/api/users', {
+    // 自选审批人需「工作台」菜单权限才能读自己的待办（/api/flow-center/* 校验内置菜单 flow-center）
+    const approver = await createUserWithPermissions(request, token, {
       username: 't77_initiator_ap',
       name: '自选审批员',
       password: 'pick-pass-123',
-    })) as { id: number };
+      roleName: '自选审批员角色',
+      menuIds: [await menuIdByCode(request, token, 'flow-center')],
+    });
     expect(approver.id).toBeGreaterThan(0);
     const form = (await apiPost(request, token, '/api/forms', {
       name: '发起人自选表单',
@@ -388,7 +393,7 @@ test.describe('选人统一全局弹窗触发器与远程选择、防卡死与�
     await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('已提交审批');
 
     // 自选审批员的待办按选人结果生成（节点 approve_1）
-    const approverToken = await loginToken(request, 't77_initiator_ap', 'pick-pass-123');
+    const approverToken = await loginToken(request, approver.username, approver.password);
     const todos = (await apiGet(request, approverToken, '/api/flow-center/todo')) as {
       list: Array<{ formName: string; nodeId: string }>;
       total: number;

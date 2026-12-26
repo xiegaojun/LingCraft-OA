@@ -44,11 +44,13 @@ async function fillPickerKeyword(
   prefix: string,
   keyword: string,
 ): Promise<void> {
-  const input = page
-    .getByTestId(`${prefix}-dialog`)
-    .locator('input:not([type="checkbox"]):not([type="radio"])')
-    .first();
-  await input.fill(keyword);
+  // 票 #77 起共壳弹窗的搜索为 300ms 防抖 + 服务端分页：必须等当次 /api/users/search 响应落地后再断言，
+  // 否则条数断言可能命中上一批（未过滤）候选——未过滤首页同样是 10 行，会假通过并读到错误的行 id。
+  const responsePromise = page.waitForResponse(
+    (res) => res.url().includes('/api/users/search') && res.url().includes('keyword=') && res.status() === 200,
+  );
+  await page.getByTestId(`${prefix}-search`).fill(keyword);
+  await responsePromise;
 }
 
 async function gotoPickerPage(
