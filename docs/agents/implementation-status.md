@@ -46,11 +46,11 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - #92 发起人自选绑定表单字段 合并提交 `ee87d49ee70b1e1c7cd55f831fbfdd5ef9582634`（v3 DSL initiatorSelect 新增可选 initiatorField（缺省=未绑定兼容旧定义）；保存校验字段存在且类型 userPicker（非法 400）；提交时绑定字段取提交瞬间字段值（多选展全部 ID 去重）作审批人快照、空值 400 阻断；未绑定保留 approverSelections 手动选人；设计器字段下拉 + 运行时绑定节点不渲染手动选人；新增 flow-initiator-field.test.ts 5 + e2e flow-initiator-field.spec.ts、Seam A flows 69 例、静态四项全绿（首轮 test:flows 偶发失败，重跑 15 文件 69 例全绿）、静态四项全绿。已知：保存不校验字段隐藏状态；重新提交绑定路径与编辑已有绑定流程未专门 e2e）
 - #92 发起人自选绑定表单字段 提交 `c824f61` / `cbb8f72` / `beb04fd` / `7035665`（v3 DSL `initiatorSelect` 新增可选 `initiatorField`，缺省/空白=未绑定兼容旧定义；保存校验绑定字段存在且类型为 `userPicker`（非法 400），`/api/flows/bound` 返回 `initiatorSelectNodes[].initiatorField`；提交时绑定字段取提交瞬间字段值（多选展开全部所选 ID 去重）作为审批人写入实例快照，空值 400 阻断并提示，未绑定保持 `approverSelections` 手动选择；设计器审批人类型「发起人自选」显示绑定表单 userPicker 字段下拉并序列化/本地校验；运行时绑定节点不渲染手动选人、提交前校验字段非空，重新提交同口径；新增 flow-initiator-field.test.ts 5 + e2e flow-initiator-field.spec.ts、Seam A flows 15 文件 69 例、既有 #77 手动发起人自选 e2e 回归、静态四项全绿。已知：保存校验仅要求字段存在且类型为 userPicker（不校验字段隐藏状态）；重新提交绑定字段路径未新增 e2e；设计器编辑已有绑定流程未新增 e2e）
 | #93 | L1 数据同步：后端任务与运维脚本 | 已拆分为 #99 / #100 / #101（伞票；预研结论见 #93 评论） |
-| #94 | L2 数据同步：前端按钮/权限/强确认 | 待实施（依赖 #101） |
+| #94 | L2 数据同步：前端按钮/权限/强确认 | 已合并 `199177d` |
 - #94 数据同步前端 合并提交 `199177d5032392f07e731805ee26db9887f5841c`（发布管理按环境角色显示同步按钮（开发：同步测试/生产环境数据；测试：同步生产环境数据；生产隐藏）+ menu:<menuId>:syncData 权限 + 强确认弹窗（输入源环境名）；同步中维护遮罩 + 停止任务轮询 + 轮询 /api/health 恢复后强制重新登录（登录页提示用源环境账号重登）；新增 health api、syncPending、ReleaseSyncDialog/ReleaseMaintenanceOverlay；后端补齐 GET /tasks/:taskId 的 dev 命名空间；新增 test:e2e:prod-role 脚本；test/release 60 例、release-manage 9 + test-role 3 + prod-role 1 通过、静态四项全绿）
 | #95 | G1 表单设计器：暗色label + 按钮无icon + 废弃组件 | 已合并 `52ccf20` |
 - #95 表单设计器清理 合并提交 `52ccf207e1c7dc911423901bb5daecb0667187bf`（F1 样式区 label 写死色收口 `--lc-text-2`；F7 表单按钮/布局节点/旧目录转内联/审批连线按钮去图标回退（视图侧与内置固定按钮未动）；F8 web 侧彻底移除 lcUserSelect/lcDeptSelect（服务端保留历史类型容忍以兼容 #86 脚本与旧数据），角色选择器默认多选可配单选；Seam A forms 113/buttons 7/flows 55/views 62、Seam B theme-contrast+form-flow-button-no-icon+form-designer-cleanup+form-pickers、静态四项全绿。已知：视图/看板搜索控件 rolePicker→multiSelect 未按 multiple 调整（单选角色字段筛选仍多选）；FlowDetailDrawer 兜底按钮真实后端不可触发未 e2e）
-| #96 | G2 表单设计器：画布真实渲染 + 样例数据 | 待实施 |
+| #96 | G2 表单设计器：画布真实渲染 + 样例数据 | 已合并 `798796c` |
 - #96 表单设计器画布真实渲染 + 样例数据 合并提交 `798796c8f2eb5c587e2abc9a6f0e0601d8dbcf08`（新增 designer-preview.ts/.css：业务组件在画布按真实效果渲染 + 样例数据（子表单/表格表单样例行、选择器样例选中项、图表/展示类/布局容器真实渲染），画布仍只可选中配置不可编辑；审批记录保持 #90 miniature 步骤条；敏感/不可预览类型（音视频、无地址 iframe）用禁用外壳/空白占位，非法配置显示错误回退；新 e2e form-canvas-preview 4 例 + form/form-designer-cleanup/form-enhancements/form-charts/form-display/pro/flow-approval-record/theme-contrast 回归 29 例、静态四项全绿。已知：重开已保存弹窗时右侧标题不回填旧值（既有 rule.title 归一化行为））
 | #97 | K2 回收站应用名扩展计入视图菜单 | 已合并 `76ba6b0` |
 | #98 | R1 评审修复：软删表单定义记录可查看 + 工作台表格本地化 + txt 编码可解码校验 | 已合并 `cbe6d63` |
@@ -68,20 +68,20 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 ## v5 进行中交接（账号切换快照 2026-12-26）
 
-- 集成分支 `feat/lingcraft-oa-v1`，v5 基线 `a98b116`。已合并并关票：#74/#75/#76/#77/#81/#83/#84/#86/#88/#89/#90/#91/#92/#95/#97/#98/#99/#100/#101（各票合并提交与注记见上表及行下注记）。
+- 集成分支 `feat/lingcraft-oa-v1`，v5 基线 `a98b116`。已合并并关票：#74/#75/#76/#77/#81/#83/#84/#86/#88/#89/#90/#91/#92/#94/#95/#96/#97/#98/#99/#100/#101（各票合并提交与注记见上表及行下注记），v5 Spec #73 全部 31 张子票收官。
 - 两轴评审（代码审查员）已出结论：P0 清理脚本守卫 fail-open 已修（`a9aff04`，脚本测试 9/9）；P1/P2 已由 #98 合并关票；`ViewService` 菜单侧 v1 遗留配置行空 icon 回退记为已知限制。
 - 数据同步：#93 预研结论见 #93 评论；4 个实施决策已写入 ADR-0018 实施口径；拆为 #99 / #100 / #101，三者均已合并；#94 前端已解锁。
 - 开发库 `LingCraft-OA` 存量清理已执行（2026-12-26，用户确认）：业务行删除 2、废弃字段移除 1；快照 `schema-harden-LingCraft-OA-20261226102920-23200-60645.sql` 已复制到 `D:/workbench/backups/lingcraft/`。
 
 - **v5 回归验证（测试工程师，验证时 tip a103c6c）**：Seam A 401/402、目标 18 个 Seam B spec 91 例全过、全量 Seam B 174/177、`test:scripts` 36/36。2 个确定性失败为 #76 遗留测试适配（settings 桌面分组图标类型用例、menu-button 编辑内置菜单图标），已修并验证（settings 13/13、menu-button 3/3）；另 2 个桌面排序用例仅全量串行时出现、单独重跑不复现（抖动/偏好残留，待后续排查）。
 
-### 切换账号时状态（2026-12-26 收尾）
+### 收尾状态（2026-12-26 全部收官）
 
-无正在运行的会话、无未合并分支改动；全部已合并票见上表，工作树目录 `D:/workbench/OA/LingCraft-OA-wt/` 可清理。
+v5 全部子票已合并关票；无正在运行的会话、无未合并分支改动；工作树目录 `D:/workbench/OA/LingCraft-OA-wt/` 可清理。注：#96 的 GitHub 关票因 gh API EOF 暂未完成（合并提交 798796c 已在本地），网络恢复后补 comment+close。
 
-### 待派队列（按序）
+### 待派队列
 
-#94（数据同步前端：按钮/权限/强确认/维护遮罩/强制重登，进行中）→ #96（画布真实渲染 + 样例数据，最后一张）。
+已清空（v5 全部子票已合并关票）。可选后续见「接手要点」最后一条。
 
 ### 接手要点（踩过的坑）
 
