@@ -43,6 +43,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #93 | L1 数据同步：后端任务与运维脚本 | 已拆分为 #99 / #100 / #101（伞票；预研结论见 #93 评论） |
 | #94 | L2 数据同步：前端按钮/权限/强确认 | 待实施（拆分自 #85，依赖 #93） |
 | #95 | G1 表单设计器：暗色label + 按钮无icon + 废弃组件 | 待实施（拆分自 #80，依赖 #86） |
+- #95 表单设计器清理 合并提交 `52ccf207e1c7dc911423901bb5daecb0667187bf`（F1 样式区 label 写死色收口 `--lc-text-2`；F7 表单按钮/布局节点/旧目录转内联/审批连线按钮去图标回退（视图侧与内置固定按钮未动）；F8 web 侧彻底移除 lcUserSelect/lcDeptSelect（服务端保留历史类型容忍以兼容 #86 脚本与旧数据），角色选择器默认多选可配单选；Seam A forms 113/buttons 7/flows 55/views 62、Seam B theme-contrast+form-flow-button-no-icon+form-designer-cleanup+form-pickers、静态四项全绿。已知：视图/看板搜索控件 rolePicker→multiSelect 未按 multiple 调整（单选角色字段筛选仍多选）；FlowDetailDrawer 兜底按钮真实后端不可触发未 e2e）
 | #96 | G2 表单设计器：画布真实渲染 + 样例数据 | 待实施（拆分自 #80） |
 | #97 | K2 回收站应用名扩展计入视图菜单 | 待实施（#84 跟进，用户决策 B） |
 | #98 | R1 评审修复：软删表单定义记录可查看 + 工作台表格本地化 + txt 编码可解码校验 | 待实施（两轴评审发现） |
