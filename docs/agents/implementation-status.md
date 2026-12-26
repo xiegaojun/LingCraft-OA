@@ -18,6 +18,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #76 | 扁平彩色图标体系（内置应用 + 文件类型） | 待实施 |
 - #76 扁平彩色图标体系 合并提交 `d7323ec4bc6cea7c0d8651f55d1c0f30a36a6390`（svg 注册表 + MenuIcon svg 类型 + 内置种子 svg 化与启动幂等迁移 + 菜单/分组图标选择器 + 文件彩色折角纸与双色文件夹；Seam A bootstrap 12 + menus 39、Seam B svg-icons/file 12 全过；附带对齐 Seam A 测试库守卫与两处测试口径到隔离库/svg 类型）
 | #77 | 全局选择器统一升级（表格化弹窗 + 全入口替换） | 待实施 |
+- #77 全局选择器统一 合并提交 `8c5320ff01b2c8f55d25ef59b15f0e808a8d62e1`（两阶段：首任子代理额度耗尽截断 → WIP 检查点 0535374 → 续做完成；表格化 UserPickerDialog + Role/Dept 共用 960px PickerShell + 可配单/多选 + 流程设计器/提交自选/表单字段入口全部换为触发器→全局弹窗，RemoteUserSelect 退役且无引用残留；Seam A depts 20 + users 44、Seam B 27/27、typecheck/lint/format/build 全绿）
 | #78 | 表单运行时重构（宽度自适应 + 入口语义 + 草稿矩阵） | 待实施 |
 | #79 | 审批备注开关 + 审批记录步骤条重设计 | 待实施 |
 | #80 | 表单设计器（暗色label + 画布真实渲染 + 按钮无icon + 废弃组件清理） | 待实施（依赖 #77） |
