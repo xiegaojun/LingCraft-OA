@@ -375,7 +375,14 @@ export async function runSshRaw(target: SshConnectionTarget, options: SshRawOpti
  */
 export async function runSshNode(
   target: SshConnectionTarget,
-  options: { script: string; args?: string[]; input?: string | Buffer; timeoutMs?: number },
+  options: {
+    script: string;
+    args?: string[];
+    input?: string | Buffer;
+    timeoutMs?: number;
+    /** 大输出（如只读 dump 流）直接落盘，不进入 stdout 内存缓冲 */
+    stdoutFile?: string;
+  },
 ): Promise<SshRunResult> {
   const argsJson = JSON.stringify(options.args ?? []).replace(/</g, '\\u003c');
   const body = `process.argv.splice(1, 0, ...${argsJson});\n${options.script}`;
@@ -386,6 +393,7 @@ export async function runSshNode(
       remoteCommand: 'node --input-type=commonjs',
       stdin: body,
       timeoutMs,
+      stdoutFile: options.stdoutFile,
     });
   }
 
@@ -401,6 +409,7 @@ export async function runSshNode(
       remoteCommand: `node ${shq(remoteTmp)}`,
       stdin: options.input,
       timeoutMs,
+      stdoutFile: options.stdoutFile,
     });
   } finally {
     await runSshRaw(target, {
