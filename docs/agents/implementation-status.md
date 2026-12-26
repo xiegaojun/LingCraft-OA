@@ -25,35 +25,35 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #81 | 视图设计器（按钮无icon + 行双击进详情） | 已合并 `8bbcd1d` |
 - #81 视图按钮无 icon + 行双击详情 合并提交 `8bbcd1ddf7950457046392f093995fce6033d8ae`（服务端 ViewService 视图侧空 icon 不再回退目录默认图标，表单侧留给 #78；数据行双击开只读详情并拦截勾选单元格二次勾选；Seam A views/buttons 69、Seam B 新 spec 2 + 既有 view 13、typecheck/lint/format/build 全绿）
 | #82 | 流程设计器（单向箭头 + 组织抄送/审批 + 发起人自选字段绑定） | 已拆分为 #91 / #92（伞票） |
-| #83 | 文件管理（双击直链新标签 + txt编码修复） | 实施中（会话派发，隔离 t83） |
+| #83 | 文件管理（双击直链新标签 + txt编码修复） | 已合并 `5d28759` |
 - #83 文件双击直链 + txt 编码 合并提交 `5d28759809e51603c93dad8ebcffd816f7b6586e`（新增 server/app/lib/text_charset.ts：text/* 直链按文件头探测补 charset，UTF-8 BOM/合法→utf-8 否则 gbk，读取时探测故存量文件生效；文件管理表格行与资源管理器图标双击改 window.open 新标签开直链，右键预览保留、文件夹双击仍进入；Seam A files 20/20、Seam B file 10/10、静态四项全绿。已知限制：UTF-16 BOM 文本仍回退 gbk、仅探测前 64KB、未做 GBK 可解码性校验）
-| #84 | 回收站（应用名列 + 查看已删记录详情） | 实施中（会话派发，隔离 t84） |
+| #84 | 回收站（应用名列 + 查看已删记录详情） | 已合并 `5851774` |
 - #84 回收站应用名列 + 查看已删记录 合并提交 `58517746f85b3e328be19da32abf222650ecb03b`（数据页签新增应用名列：contentType=form + target=formId 的菜单名，多菜单逗号分隔、无菜单显示 —；新增 GET /api/recycle/records/:formId/:recordId 只读读取已删记录，SQL 层 is_deleted=1 AND deleted_by=当前用户 隔离、admin 不豁免、未删/他人/不存在一律 404；回收站窗口内开表单只读子标签，无流程按钮不可编辑；Seam A recycle 15/15、Seam B recycle-bin 7/7、静态四项全绿。待确认：应用名是否需扩展计入引用该表单的视图菜单）
 | #85 | 发布管理：环境数据同步 | 已拆分为 #93 / #94（伞票） |
-| #86 | 开发环境存量数据清理 | 待实施（#95 依赖它，优先派发） |
+| #86 | 开发环境存量数据清理 | 已合并 `f08d0a0` |
 - #86 开发环境存量清理 合并提交 `f08d0a0298c6ec314f3f1ac1656e77c6d3ae4751`（受控幂等脚本 server/scripts/clean-dev-legacy.mjs + runner，入口 pnpm --filter @lingcraft/server run db:clean:dev；守卫：LC_RUNTIME_ENV=development、test 库名默认拒绝、必须 --apply、执行前 mysqldump 快照失败即中止零改动；清理表单业务表行 + 视图/表单/流程按钮 icon 置空 + 表单定义移除 lcUserSelect/lcDeptSelect（不 DROP 物理列）+ 流程运行数据五表子先父后清空（flow_approval_record/cc_record/route/task/instance），flow_def 定义与 serial_counter 保留；脚本测试 7/7、typecheck/lint/build 全绿。**已对开发库 LingCraft-OA 执行（2026-12-26，用户确认）**：业务行删除 2、废弃字段移除 1、流程运行数据 0、icon 置空 0，剩余待清理全 0；保留表单定义 3 / 视图定义 2 / sys_file 4 / sys_button 32；快照 `schema-harden-LingCraft-OA-20261226102920-23200-60645.sql`（3.7MB，脚本默认写临时目录，已复制到 `D:/workbench/backups/lingcraft/`））
-| #87 | E1 表单运行时：宽度自适应 + 入口语义 | 待实施（拆分自 #78） |
+| #87 | E1 表单运行时：宽度自适应 + 入口语义 | 已合并 `d840712` |
 - #87 表单运行时入口语义 合并提交 `d8407122c6f42ff313d8194f8d93a4e476671b0a`（去掉 .runtime-form max-width:760px 随内容区自适应；编辑入口纯保存无流程按钮，服务端移除审批中更新限制（审批中可编辑靠按钮权限）；查看/双击只读详情按身份显示：待办审批人→节点出线审批按钮（开启备注先弹共用 ApprovalCommentDialog）、发起人审批中→撤回、已驳回/已撤回→重新提交、其他人只读；e2e flow-runtime-entry 4 + view 3、test:flows 58、静态四项全绿。已知：非视图的表单菜单根入口保持原提交审批与审批中只读（草稿矩阵见 #88）；发起人自选重新提交 UI 未 e2e；README 与 #91 段落冲突已合并两侧语义）
-| #88 | E2 表单运行时：草稿矩阵重构 | 待实施（拆分自 #78，依赖 #87） |
-| #89 | F1 审批备注：节点开关 + 弹窗输入 | 待实施（拆分自 #79） |
+| #88 | E2 表单运行时：草稿矩阵重构 | 待实施（依赖 #87 已解除） |
+| #89 | F1 审批备注：节点开关 + 弹窗输入 | 已合并 `63acf2b` |
 - #89 审批备注 合并提交 `63acf2ba3416f44a5f35a050d591cd148bf49c1d`（FlowNode 新增 commentEnabled：缺省关/旧定义与在途快照兼容/非法值 400；设计器节点面板开关；审批/退回/转交在开关开启时先弹「填写审批备注」0/500 可跳过、关闭时直接执行；术语统一「审批备注」；Seam A flows 55 用例含新 flow-comment 5 例、Seam B 新 spec 3 + flow/flow-buttons/todo-widget/workbench 全绿、静态四项全绿。已知：审批按钮组仅在 FlowDetailDrawer（工作台+待办浮窗）渲染，FormRuntimeView 只有提交审批；服务端不拦截「开关关闭却带 comment」的请求（开关只控 UI 弹窗））
-| #90 | F2 审批记录步骤条重设计 | 待实施（拆分自 #79） |
+| #90 | F2 审批记录步骤条重设计 | 已合并 `ce51422` |
 - #90 审批记录步骤条重设计 合并提交 `ce51422162f034e4062c3fd92cd6272d42af034c`（流程详情追加只读 nodePreviews：未来节点审批人预解析 + 出线分支数；ApprovalRecordPanel 改纵向步骤条四态（已完成/当前待审批+或签会签/未来主路径预览/空态）+ 多分支标注；设计器仅改 lcApprovalRecord 占位为 miniature 步骤条；Seam A flows 58 用例（新 3）、Seam B 新 spec 2 + form-enhancements 8、静态四项全绿。已知：完成/退回圆点用语义 soft 底+描边以守对比度契约；未来预解析优先当前定义、缺失回退实例快照（发起后改流程预览可能与快照不一致）；旧在途实例无预览显示「审批人待流转时确定」；Seam B 未覆盖发起人自选「提交时指定」UI 与转交目标行）
-| #91 | I1 流程：单向箭头 + 组织抄送/审批 | 待实施（拆分自 #82） |
+| #91 | I1 流程：单向箭头 + 组织抄送/审批 | 已合并 `36da0ab` |
 - #91 流程单向箭头 + 组织抄送/审批 合并提交 `36da0ab18bdb70232157683270c3e0d0436b4c9e`（连线改单向箭头（去 LogicFlow 起点 marker）；抄送/审批新增「指定组织」：全局 DeptPickerTrigger 可多选部门，取所选部门直属启用成员，抄送与角色展开口径一致在提交/流转瞬间快照，不含子部门；审批指定组织走或签/会签，空部门提交时阻断；新增 flow-org.test.ts 6 + e2e flow-org.spec.ts、Seam A flows 64、Seam B flow 相关 6 spec 17 例、静态四项全绿。已知：空部门仅提交时阻断（保存仅校验部门存在）；未含发起人自选字段绑定（#92））
-| #92 | I2 流程：发起人自选绑定表单字段 | 待实施（拆分自 #82） |
+| #92 | I2 流程：发起人自选绑定表单字段 | 待实施（#91 已解除依赖） |
 | #93 | L1 数据同步：后端任务与运维脚本 | 已拆分为 #99 / #100 / #101（伞票；预研结论见 #93 评论） |
-| #94 | L2 数据同步：前端按钮/权限/强确认 | 待实施（拆分自 #85，依赖 #93） |
-| #95 | G1 表单设计器：暗色label + 按钮无icon + 废弃组件 | 待实施（拆分自 #80，依赖 #86） |
+| #94 | L2 数据同步：前端按钮/权限/强确认 | 待实施（依赖 #101） |
+| #95 | G1 表单设计器：暗色label + 按钮无icon + 废弃组件 | 已合并 `52ccf20` |
 - #95 表单设计器清理 合并提交 `52ccf207e1c7dc911423901bb5daecb0667187bf`（F1 样式区 label 写死色收口 `--lc-text-2`；F7 表单按钮/布局节点/旧目录转内联/审批连线按钮去图标回退（视图侧与内置固定按钮未动）；F8 web 侧彻底移除 lcUserSelect/lcDeptSelect（服务端保留历史类型容忍以兼容 #86 脚本与旧数据），角色选择器默认多选可配单选；Seam A forms 113/buttons 7/flows 55/views 62、Seam B theme-contrast+form-flow-button-no-icon+form-designer-cleanup+form-pickers、静态四项全绿。已知：视图/看板搜索控件 rolePicker→multiSelect 未按 multiple 调整（单选角色字段筛选仍多选）；FlowDetailDrawer 兜底按钮真实后端不可触发未 e2e）
-| #96 | G2 表单设计器：画布真实渲染 + 样例数据 | 待实施（拆分自 #80） |
-| #97 | K2 回收站应用名扩展计入视图菜单 | 待实施（#84 跟进，用户决策 B） |
-| #98 | R1 评审修复：软删表单定义记录可查看 + 工作台表格本地化 + txt 编码可解码校验 | 待实施（两轴评审发现） |
+| #96 | G2 表单设计器：画布真实渲染 + 样例数据 | 待实施 |
+| #97 | K2 回收站应用名扩展计入视图菜单 | 已合并 `76ba6b0` |
+| #98 | R1 评审修复：软删表单定义记录可查看 + 工作台表格本地化 + txt 编码可解码校验 | 已合并 `cbe6d63` |
 - #98 评审修复 合并提交 `cbe6d6322372be9a039d32920d0a98ae1b31fc16`（P1：新增 GET /api/recycle/forms/:formId 含软删定义读取接口，仅当该表单下有本人已删记录才返回否则 404，deleted_by 隔离未放宽，deleted 模式改走该接口；P2：text_charset 补 charset 前做 GBK 可解码校验，判不出不补；P2：工作台五页签接 useTablePrefs('builtin:flow-center:<tab>') 并列宽/pageSize 记忆，persist 改为读回最新快照再合并；Seam A recycle 18 + files 21 + forms 113、Seam B 新增 2 用例、静态四项全绿。已知限制：ViewService 菜单侧 v1 遗留配置行空 icon 仍回退目录图标（按「仅改视图侧」界定））
-| #99 | L1-A 数据同步：权限与只读骨架 | 待实施（拆分自 #93） |
+| #99 | L1-A 数据同步：权限与只读骨架 | 已合并 `2cd9280` |
 - #99 数据同步权限与只读骨架 合并提交 `2cd928044c0ff2be9a06063e3d3c614854720240`（`syncData` 固定按钮 + assertReleaseButtonPermission 联合类型；`POST /api/release/sync`：菜单权限→syncData 按钮权限→环境角色 [development, test]（admin 不豁免）→方向矩阵（dev←test|prod、test←prod、prod 403）→创建 pending 任务返回 taskId（无执行器）；新增开发环境任务命名空间与心跳；release-sync.test.ts 6 例 + test/release 27 + roles + buttons 全绿；顺带修 #76 遗留 release-base 内置菜单图标断言。已知：反向仅能由源环境表达；骨架无执行器任务停留 pending；GET /tasks/:taskId 未覆盖 dev 命名空间；心跳未 Seam A 覆盖；仓库无 test:release 脚本）
-| #100 | L1-B 数据同步：源端只读拉取 | 待实施（拆分自 #93，依赖 #99） |
-| #101 | L1-C 数据同步：本机覆盖导入 + 维护态 | 待实施（拆分自 #93，依赖 #99/#100） |
+| #100 | L1-B 数据同步：源端只读拉取 | 待实施（依赖 #99 已解除） |
+| #101 | L1-C 数据同步：本机覆盖导入 + 维护态 | 待实施（依赖 #99/#100） |
 - #97 回收站应用名计入视图菜单 合并提交 `76ba6b060e2c6a3ba2e28c50c7a552a57d8dd4d8`（RecycleService.loadAppNamesByFormId 合并表单菜单与 contentType=view 且数据源包含该表单的视图菜单：single 主表单、join 主表单+显式 joins、api 不计入；软删视图与损坏 joins 排除；按菜单 id 升序逗号分隔、无菜单显示 —；#84 固定的仅表单菜单用例已改写，Seam A recycle 17、Seam B recycle-bin 7、静态四项全绿。已知：按视图声明数据源计入，未复核被关联表单是否已软删（可能多计）；看板菜单未计入）
 
 - **v5 两轴评审（代码审查员）已出结论**：P0 清理脚本环境守卫 fail-open 已修（`a9aff04`：必须显式 `LC_RUNTIME_ENV=development`、`MYSQL_HOST` 仅本机否则需 `--allow-remote`，脚本测试 9/9）；P1 回收站「查看」对已软删表单定义的记录失效 + P2 txt 编码可解码校验、工作台页签表格本地化 → 跟进票 #98；已知限制：菜单侧 v1 遗留配置行空 icon 仍回退目录图标（按「仅改视图侧」界定）。已核实无问题：动态 SQL 全参数化、`deleted_by` 隔离与权限无绕过、`window.open` 带 `noopener,noreferrer`、表偏好键含 userId、Seam A/B 无内部接口 mock、新增令牌深浅两套齐全、RemoteUserSelect 无残留引用。
@@ -67,11 +67,9 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 - **v5 回归验证（测试工程师，验证时 tip a103c6c）**：Seam A 401/402、目标 18 个 Seam B spec 91 例全过、全量 Seam B 174/177、`test:scripts` 36/36。2 个确定性失败为 #76 遗留测试适配（settings 桌面分组图标类型用例、menu-button 编辑内置菜单图标），已修并验证（settings 13/13、menu-button 3/3）；另 2 个桌面排序用例仅全量串行时出现、单独重跑不复现（抖动/偏好残留，待后续排查）。
 
-### 切换账号时在跑（尚未合并；工作树在 `D:/workbench/OA/LingCraft-OA-wt/`）
+### 切换账号时状态（2026-12-26 收尾）
 
-| 票 | 工作树 | 分支 | 隔离库 / 端口 | 任务 |
-|---|---|---|---|---|
-| #87 | ticket-87 | ticket/87-form-runtime-entry | `lingcraft-oa-v5-t87` / 7125-4295 | 表单运行时宽度 + 入口语义 |
+无正在运行的会话、无未合并分支改动；全部已合并票见上表，工作树目录 `D:/workbench/OA/LingCraft-OA-wt/` 可清理。
 
 ### 待派队列（按序）
 
