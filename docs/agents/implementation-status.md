@@ -49,6 +49,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #98 | R1 评审修复：软删表单定义记录可查看 + 工作台表格本地化 + txt 编码可解码校验 | 待实施（两轴评审发现） |
 - #98 评审修复 合并提交 `cbe6d6322372be9a039d32920d0a98ae1b31fc16`（P1：新增 GET /api/recycle/forms/:formId 含软删定义读取接口，仅当该表单下有本人已删记录才返回否则 404，deleted_by 隔离未放宽，deleted 模式改走该接口；P2：text_charset 补 charset 前做 GBK 可解码校验，判不出不补；P2：工作台五页签接 useTablePrefs('builtin:flow-center:<tab>') 并列宽/pageSize 记忆，persist 改为读回最新快照再合并；Seam A recycle 18 + files 21 + forms 113、Seam B 新增 2 用例、静态四项全绿。已知限制：ViewService 菜单侧 v1 遗留配置行空 icon 仍回退目录图标（按「仅改视图侧」界定））
 | #99 | L1-A 数据同步：权限与只读骨架 | 待实施（拆分自 #93） |
+- #99 数据同步权限与只读骨架 合并提交 `2cd928044c0ff2be9a06063e3d3c614854720240`（`syncData` 固定按钮 + assertReleaseButtonPermission 联合类型；`POST /api/release/sync`：菜单权限→syncData 按钮权限→环境角色 [development, test]（admin 不豁免）→方向矩阵（dev←test|prod、test←prod、prod 403）→创建 pending 任务返回 taskId（无执行器）；新增开发环境任务命名空间与心跳；release-sync.test.ts 6 例 + test/release 27 + roles + buttons 全绿；顺带修 #76 遗留 release-base 内置菜单图标断言。已知：反向仅能由源环境表达；骨架无执行器任务停留 pending；GET /tasks/:taskId 未覆盖 dev 命名空间；心跳未 Seam A 覆盖；仓库无 test:release 脚本）
 | #100 | L1-B 数据同步：源端只读拉取 | 待实施（拆分自 #93，依赖 #99） |
 | #101 | L1-C 数据同步：本机覆盖导入 + 维护态 | 待实施（拆分自 #93，依赖 #99/#100） |
 - #97 回收站应用名计入视图菜单 合并提交 `76ba6b060e2c6a3ba2e28c50c7a552a57d8dd4d8`（RecycleService.loadAppNamesByFormId 合并表单菜单与 contentType=view 且数据源包含该表单的视图菜单：single 主表单、join 主表单+显式 joins、api 不计入；软删视图与损坏 joins 排除；按菜单 id 升序逗号分隔、无菜单显示 —；#84 固定的仅表单菜单用例已改写，Seam A recycle 17、Seam B recycle-bin 7、静态四项全绿。已知：按视图声明数据源计入，未复核被关联表单是否已软删（可能多计）；看板菜单未计入）
