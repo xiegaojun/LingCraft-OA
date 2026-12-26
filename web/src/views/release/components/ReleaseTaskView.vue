@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import type { ReleaseTask } from '@/api/release';
+import type { ReleaseEnvKey, ReleaseTask } from '@/api/release';
+import { ENV_LABELS } from '../utils';
 
 const props = defineProps<{
   task: ReleaseTask | null;
   title: string;
   taskError: string;
   elapsedText: string;
+  sourceEnv?: ReleaseEnvKey;
 }>();
 
 const emit = defineEmits<{
@@ -81,7 +83,19 @@ const PIPELINES: Record<string, Array<[string, string]>> = {
     ['apply', '执行服务器环境初始化脚本（Node/MySQL/Nginx/目录权限）'],
     ['done', '完成'],
   ],
+  sync: [
+    ['precheck', '同步前预检与源端对象探测'],
+    ['files', '拉取并校验上传文件归档'],
+    ['db', '只读导出并校验源库快照'],
+    ['verify', '产物与清单回读校验'],
+    ['maintenance', '进入维护态并停止业务访问'],
+    ['import', '本机覆盖导入（保留部署三表）'],
+    ['align', '进程内 schema 对齐'],
+    ['done', '完成'],
+  ],
 };
+
+const isSyncTask = computed(() => props.task?.action === 'sync');
 
 const steps = computed<StepView[]>(() => {
   const t = props.task;
@@ -169,9 +183,19 @@ watch(
           {{ taskError }}
         </div>
         <template v-if="task">
+          <div v-if="isSyncTask && !isTerminal" class="rm-banner warn" data-testid="sync-maintenance-hint">
+            <span class="rm-banner-icon">!</span>
+            <span>
+              同步进入覆盖导入时会短暂进入维护态：页面将展示维护遮罩、暂停任务轮询并改轮询 <b>/api/health</b>；
+              维护结束后自动清除登录态，整库已替换，请用源环境账号重新登录。
+            </span>
+          </div>
           <div v-if="task.status === 'success'" class="rm-banner success" data-testid="task-success-banner">
             <span class="rm-banner-icon">✓</span>
-            <span><b>任务已完成</b> · 版本状态与部署台账已刷新，可点击下方按钮关闭。</span>
+            <span v-if="isSyncTask">
+              <b>环境数据同步已完成</b> · 整库已替换，请用源环境账号重新登录；覆盖前安全快照已生成。
+            </span>
+            <span v-else><b>任务已完成</b> · 版本状态与部署台账已刷新，可点击下方按钮关闭。</span>
           </div>
           <div v-else-if="isRemoteTimeout" class="rm-banner warn" data-testid="task-remote-timeout-banner">
             <span class="rm-banner-icon">!</span>
@@ -199,10 +223,14 @@ watch(
           </div>
           <div class="rm-subline" style="margin-top: 4px">
             目标版本
-            <b class="mono">{{
+            <b v-if="!isSyncTask" class="mono">{{
               task.targetReleaseId || task.releaseId || task.job?.targetReleaseId || task.job?.releaseId || '—'
             }}</b>
+            <b v-else>不涉及版本变更（程序版本保持不变）</b>
             · 当前阶段 <span class="mono">{{ task.step || 'init' }}</span>
+            <template v-if="isSyncTask && sourceEnv">
+              · 源环境 <b>{{ ENV_LABELS[sourceEnv] }}</b></template
+            >
           </div>
           <div class="rm-progress" :class="status === 'success' ? 'success' : status === 'failed' ? 'failed' : ''">
             <i :style="{ width: `${status === 'success' ? 100 : progress}%` }"></i>

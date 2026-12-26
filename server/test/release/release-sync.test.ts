@@ -226,10 +226,7 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
       const taskId = res.body.data.taskId as string;
       await waitTaskTerminal('dev', taskId);
 
-      const withEnv = await app
-        .httpRequest()
-        .get(`/api/release/tasks/${taskId}?env=dev`)
-        .set(authHeader(adminToken));
+      const withEnv = await app.httpRequest().get(`/api/release/tasks/${taskId}?env=dev`).set(authHeader(adminToken));
       expect(withEnv.status, JSON.stringify(withEnv.body)).toBe(200);
       expect(withEnv.body.data).toMatchObject({ taskId, envKey: 'dev', action: 'sync', status: 'failed' });
       expect(Array.isArray(withEnv.body.data.logs)).toBe(true);

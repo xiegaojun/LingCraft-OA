@@ -56,6 +56,7 @@ const ACTION_LABELS: Record<string, string> = {
   ssl: 'SSL 证书应用',
   'db-restore': '数据库恢复',
   bootstrap: '服务器初始化',
+  sync: '环境数据同步',
 };
 
 export function actionLabel(action: string | undefined, rawLabel?: string): string {

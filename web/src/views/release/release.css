@@ -39,6 +39,13 @@
   font-size: 12px;
   color: var(--lc-text-muted);
 }
+.rm-heading-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .rm-role-pill {
   display: inline-flex;
   align-items: center;
@@ -863,6 +870,82 @@ textarea.rm-input {
   text-align: center;
   color: var(--lc-text-muted);
   font-size: 13px;
+}
+
+/* 环境数据同步维护遮罩（Teleport 到 body，覆盖整个视口） */
+.rm-maintenance-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  background: var(--lc-loading-mask);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.rm-maintenance-card {
+  width: 520px;
+  max-width: 100%;
+  padding: 26px 28px 22px;
+  border-radius: 12px;
+  background: var(--lc-surface);
+  border: 1px solid var(--lc-border-strong);
+  box-shadow: var(--lc-shadow-pop);
+  color: var(--lc-text);
+  text-align: center;
+}
+.rm-maintenance-card h3 {
+  margin: 14px 0 8px;
+  font-size: 17px;
+  font-weight: 700;
+}
+.rm-maintenance-spinner {
+  width: 38px;
+  height: 38px;
+  margin: 0 auto;
+  border-radius: 50%;
+  border: 3px solid var(--lc-surface-sunken);
+  border-top-color: var(--lc-signal);
+  animation: rm-spin 0.9s linear infinite;
+}
+@keyframes rm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.rm-maintenance-msg {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--lc-text-2);
+}
+.rm-maintenance-card .rm-progress {
+  margin: 10px 0 12px;
+}
+.rm-maintenance-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--lc-text-muted);
+  margin-bottom: 12px;
+}
+.rm-maintenance-tip {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--lc-text-3);
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--lc-surface-raised);
+  border: 1px solid var(--lc-border);
+}
+.rm-maintenance-warn {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--lc-danger);
+  text-align: left;
 }
 
 @container (max-width: 980px) {

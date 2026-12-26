@@ -167,6 +167,32 @@ test.describe('发布管理：测试环境视角推送生产（Seam B）', () =>
     await expect(panel.locator('.rm-banner.warn')).toContainText('并可将本机留存版本包推送到生产环境');
     await expect(win.getByTestId('release-publish-btn')).toHaveCount(0);
     await expect(win.getByTestId('release-promote-btn')).toHaveCount(0);
+    // 测试角色仅可「同步生产环境数据」，不展示「同步测试环境数据」
+    let syncPosts = 0;
+    page.on('request', (req) => {
+      if (req.url().includes('/api/release/sync') && req.method() === 'POST') syncPosts += 1;
+    });
+    const syncProdBtn = win.getByTestId('release-sync-prod-btn');
+    await expect(syncProdBtn).toBeVisible();
+    await expect(win.getByTestId('release-sync-test-btn')).toHaveCount(0);
+    await syncProdBtn.click();
+    const syncDialog = win.getByTestId('release-sync-dialog');
+    await expect(syncDialog).toBeVisible();
+    await expect(syncDialog).toContainText('生产环境');
+    await expect(syncDialog).toContainText('sys_deploy_server');
+    await expect(syncDialog).toContainText('程序版本');
+    const syncConfirm = syncDialog.getByTestId('sync-confirm-btn');
+    const syncInput = syncDialog.getByTestId('sync-confirm-env-input');
+    await expect(syncConfirm).toBeDisabled();
+    await syncInput.fill('测试环境');
+    await expect(syncConfirm).toBeDisabled();
+    await syncInput.fill('生产环境');
+    await expect(syncConfirm).toBeEnabled();
+    await syncInput.fill('');
+    await expect(syncConfirm).toBeDisabled();
+    await syncDialog.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(syncDialog).toHaveCount(0);
+    expect(syncPosts).toBe(0);
     await expect(win.getByTestId('release-current-id')).toHaveText(TEST_CUR);
     await expect(win.getByTestId(`release-row-${TEST_PUSH}`)).toContainText('可切换');
 
@@ -282,6 +308,8 @@ test.describe('发布管理：测试环境视角推送生产（Seam B）', () =>
     const win = await openReleaseWindow(page);
     await expect(win.getByTestId('release-runtime-env')).toContainText('当前实例：测试环境 · test');
     await expect(win.getByTestId('release-push-prod-btn')).toHaveCount(0);
+    await expect(win.getByTestId('release-sync-prod-btn')).toHaveCount(0);
+    await expect(win.getByTestId('release-sync-test-btn')).toHaveCount(0);
     await expect(win.getByTestId('release-publish-btn')).toHaveCount(0);
     await expect(win.getByTestId('release-promote-btn')).toHaveCount(0);
     await expect(win.getByTestId('release-switch-first-btn')).toHaveCount(0);
@@ -299,5 +327,10 @@ test.describe('发布管理：测试环境视角推送生产（Seam B）', () =>
         confirmNoDbRollback: true,
       }),
     ).toBe(403);
+    const syncDenied = await request.post('/api/release/sync', {
+      headers: { Authorization: `Bearer ${userToken}` },
+      data: { sourceEnv: 'prod' },
+    });
+    expect(syncDenied.status()).toBe(403);
   });
 });

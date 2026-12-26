@@ -1,6 +1,8 @@
 import { request, requestBlob } from './http';
 
 export type ReleaseEnvKey = 'test' | 'prod';
+/** 同步任务落盘命名空间：开发环境为 dev，测试环境为 test */
+export type ReleaseTaskEnvKey = ReleaseEnvKey | 'dev';
 export type ReleaseRuntimeEnv = 'development' | 'test' | 'production';
 export type ReleaseSslMode = 'certbot' | 'manual';
 
@@ -153,9 +155,23 @@ export interface ReleaseAggregate {
   versions: ReleaseAggregateItem[];
 }
 
+export interface ReleaseSyncResult {
+  manifestFile?: string;
+  db?: { file: string; sizeBytes: number; sha256: string; uncompressedBytes?: number };
+  uploads?: { file: string; sizeBytes: number; sha256: string; uncompressedBytes?: number };
+  sourceObjects?: { triggers: number; views: number; procedures: number; functions: number; events: number };
+  definerNotes?: string[];
+  import?: Record<string, unknown>;
+  maintenanceCleared?: boolean;
+  reloginRequired?: boolean;
+  restartRequired?: boolean;
+  runtimeEnv?: ReleaseRuntimeEnv;
+  completionHint?: string;
+}
+
 export interface ReleaseTask {
   taskId: string;
-  envKey?: ReleaseEnvKey;
+  envKey?: ReleaseTaskEnvKey;
   action?: string;
   status?: 'pending' | 'running' | 'success' | 'failed';
   step?: string;
@@ -168,6 +184,7 @@ export interface ReleaseTask {
   startedAt?: string;
   updatedAt?: string;
   finishedAt?: string | null;
+  syncResult?: ReleaseSyncResult;
   job?: {
     releaseId?: string | null;
     targetReleaseId?: string | null;
@@ -253,11 +270,22 @@ export function fetchReleaseAggregateVersions(): Promise<ReleaseAggregate> {
   return request<ReleaseAggregate>({ url: '/release/aggregate-versions', method: 'GET', timeout: 30000 });
 }
 
-export function fetchReleaseTask(taskId: string, envKey: ReleaseEnvKey): Promise<ReleaseTask> {
+export function fetchReleaseTask(taskId: string, envKey: ReleaseTaskEnvKey): Promise<ReleaseTask> {
   return request<ReleaseTask>({
     url: `/release/tasks/${encodeURIComponent(taskId)}`,
     method: 'GET',
     params: { env: envKey },
+    timeout: 30000,
+  });
+}
+
+export function syncReleaseData(body: {
+  sourceEnv: ReleaseEnvKey;
+}): Promise<{ taskId: string; sourceEnv: ReleaseEnvKey; targetEnv: ReleaseTaskEnvKey }> {
+  return request<{ taskId: string; sourceEnv: ReleaseEnvKey; targetEnv: ReleaseTaskEnvKey }>({
+    url: '/release/sync',
+    method: 'POST',
+    data: body,
     timeout: 30000,
   });
 }
