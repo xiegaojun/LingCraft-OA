@@ -24,7 +24,8 @@ const ICON_PATHS = {
   check: 'M5 12.5l4.2 4.2L19 7',
   back: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
   clock: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7v5l3 2',
-  branch: 'M6 3a2 2 0 1 0 0 4a2 2 0 1 0 0-4M18 4a2 2 0 1 0 0 4a2 2 0 1 0 0-4M6 17a2 2 0 1 0 0 4a2 2 0 1 0 0-4M6 7v10M18 8c0 5-12 3-12 9',
+  branch:
+    'M6 3a2 2 0 1 0 0 4a2 2 0 1 0 0-4M18 4a2 2 0 1 0 0 4a2 2 0 1 0 0-4M6 17a2 2 0 1 0 0 4a2 2 0 1 0 0-4M6 7v10M18 8c0 5-12 3-12 9',
   flag: 'M5 21V4M5 4h13l-2.5 4.5L18 13H5',
   userPlus: 'M10 4.8a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0-6.4M4 20c.6-3.8 2.6-5.5 6-5.5s5.4 1.7 6 5.5M19 8v6M16 11h6',
 } as const;
@@ -152,7 +153,9 @@ function branchHintOf(preview: FlowNodePreview | undefined): string {
   return `出线 ${preview.outEdgeCount} 条 · 按审批结果流转（仅预览主路径${next}）`;
 }
 
-function emptyStep(base: Partial<RecordStep> & Pick<RecordStep, 'key' | 'kind' | 'status' | 'nodeId' | 'nodeName'>): RecordStep {
+function emptyStep(
+  base: Partial<RecordStep> & Pick<RecordStep, 'key' | 'kind' | 'status' | 'nodeId' | 'nodeName'>,
+): RecordStep {
   return {
     tags: [],
     sub: '',
@@ -174,7 +177,12 @@ function emptyStep(base: Partial<RecordStep> & Pick<RecordStep, 'key' | 'kind' |
   };
 }
 
-function historyStep(item: FlowHistoryItem, round: number, roundTotal: number, node: FlowProgressItem | undefined): RecordStep {
+function historyStep(
+  item: FlowHistoryItem,
+  round: number,
+  roundTotal: number,
+  node: FlowProgressItem | undefined,
+): RecordStep {
   const tags: StepTag[] = [];
   const mode = multiModeTag(node);
   if (mode) {
@@ -258,11 +266,7 @@ const steps = computed<RecordStep[]>(() => {
     }));
     const pendingNames = people.filter((person) => !person.done).map((person) => person.name);
     const stackPending =
-      people.length === 0
-        ? ''
-        : pendingNames.length === 0
-          ? '全部已处理'
-          : `当前待${pendingNames.join('、')}签署`;
+      people.length === 0 ? '' : pendingNames.length === 0 ? '全部已处理' : `当前待${pendingNames.join('、')}签署`;
     result.push(
       emptyStep({
         key: `current-${nodeId}`,
@@ -274,7 +278,8 @@ const steps = computed<RecordStep[]>(() => {
         time: '待审批',
         people,
         stackPending,
-        multiProgress: mode?.text === '会签' ? { done: people.filter((person) => person.done).length, total: people.length } : null,
+        multiProgress:
+          mode?.text === '会签' ? { done: people.filter((person) => person.done).length, total: people.length } : null,
         branchHint: branchHintOf(previewById.get(nodeId)),
       }),
     );
@@ -406,15 +411,24 @@ function progressPercent(step: RecordStep): string {
       >
         <div class="ar-rail">
           <span class="ar-dot" :class="dotClass(step)">
-            <ArIcon v-if="step.status === 'done'" :name="step.actionTag?.tone === 'danger' ? 'back' : 'check'" :size="12" />
+            <ArIcon
+              v-if="step.status === 'done'"
+              :name="step.actionTag?.tone === 'danger' ? 'back' : 'check'"
+              :size="12"
+            />
           </span>
         </div>
 
-        <article class="ar-card" :class="{ 'is-current': step.status === 'current', 'is-future': step.status === 'future' }">
+        <article
+          class="ar-card"
+          :class="{ 'is-current': step.status === 'current', 'is-future': step.status === 'future' }"
+        >
           <div class="ar-head">
             <div class="ar-title-wrap">
               <h4 class="ar-step-title">{{ step.nodeName }}</h4>
-              <span v-for="tag in step.tags" :key="tag.text" class="ar-tag" :class="`tone-${tag.tone}`">{{ tag.text }}</span>
+              <span v-for="tag in step.tags" :key="tag.text" class="ar-tag" :class="`tone-${tag.tone}`">{{
+                tag.text
+              }}</span>
               <span v-if="step.sub" class="ar-sub">{{ step.sub }}</span>
             </div>
             <span class="ar-time">
@@ -425,7 +439,9 @@ function progressPercent(step: RecordStep): string {
 
           <!-- 已完成：审批人头像 + 姓名、动作（按钮名语义色）、审批备注、时间 -->
           <div v-if="step.kind === 'submit' || step.kind === 'history'" class="ar-actor">
-            <span class="ar-avatar" :style="{ background: avatarColor(step.actorName) }">{{ avatarInitial(step.actorName) }}</span>
+            <span class="ar-avatar" :style="{ background: avatarColor(step.actorName) }">{{
+              avatarInitial(step.actorName)
+            }}</span>
             <span class="ar-actor-name">{{ step.actorName }}</span>
             <span class="ar-spacer"></span>
             <span
@@ -493,7 +509,9 @@ function progressPercent(step: RecordStep): string {
                   avatarInitial(person.name)
                 }}</span>
                 <span class="ar-chip-name">{{ person.name }}</span>
-                <span class="ar-tag" :class="person.done ? 'tone-success' : 'tone-warning'">{{ person.statusText }}</span>
+                <span class="ar-tag" :class="person.done ? 'tone-success' : 'tone-warning'">{{
+                  person.statusText
+                }}</span>
                 <span v-if="person.time" class="ar-chip-time">{{ person.time }}</span>
               </span>
             </div>

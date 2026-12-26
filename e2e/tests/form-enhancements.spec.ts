@@ -543,9 +543,10 @@ test.describe('表单设计增强（#32）：审批记录业务组件（Seam B�
     await expect(runtimeWin.getByTestId('approval-record-flow-name')).toHaveText('审批记录测试流程');
     const progressItems = runtimeWin.getByTestId('approval-record-step');
     await expect(progressItems).toHaveCount(3);
-    await expect(
-      runtimeWin.locator('[data-testid="approval-record-step"][data-status="current"]'),
-    ).toHaveAttribute('data-node-name', '记录审批');
+    await expect(runtimeWin.locator('[data-testid="approval-record-step"][data-status="current"]')).toHaveAttribute(
+      'data-node-name',
+      '记录审批',
+    );
 
     // ---------- 4. 审批人同意 → 重新打开记录展示已通过与同意历史 ----------
     const todo = (await apiGet(request, token, '/api/flow-center/todo')) as {
