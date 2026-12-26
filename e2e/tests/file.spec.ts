@@ -854,7 +854,7 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(toastOf(page, '归档文件夹只读，请选择或新建用户文件夹后上传')).toBeVisible();
   });
 
-  test('资源管理器默认分页 50（文件管理仍 10）、图片缩略图加载与双击/右键大图预览', async ({ page, request }) => {
+  test('资源管理器默认分页 50（文件管理仍 10）、图片缩略图加载与右键大图预览', async ({ page, request }) => {
     test.setTimeout(120_000);
     const token = await adminToken(request);
     const folder = await createFolderApi(request, token, '图库夹');
@@ -913,11 +913,13 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(itemA).toHaveAttribute('data-selected', 'true');
     await expect(previewDialog).toBeHidden();
 
-    // 双击打开大图预览：放大后按当前页顺序切换相邻图片重置缩放，首/末边界按钮禁用；Esc 关闭
+    // 右键「预览」打开大图预览：放大后按当前页顺序切换相邻图片重置缩放，首/末边界按钮禁用；Esc 关闭
     const imageNames = await panel2
       .locator('[data-testid="explorer-file-item"][data-file-icon="image"]')
       .evaluateAll((els) => els.map((el) => el.getAttribute('data-file-name')));
-    await itemA.dblclick();
+    await itemA.click({ button: 'right' });
+    await expect(page.getByTestId('explorer-context-menu')).toBeVisible();
+    await page.getByTestId('explorer-ctx-preview').click();
     await expect(previewDialog).toBeVisible();
     await expect(previewDialog).toContainText('预览甲.png');
     await expect(previewDialog.getByTestId('file-image-preview-zoom')).toHaveText('100%');
@@ -956,5 +958,67 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(page.getByTestId('explorer-context-menu')).toBeVisible();
     await expect(page.getByTestId('explorer-ctx-download')).toBeVisible();
     await expect(page.getByTestId('explorer-ctx-preview')).toHaveCount(0);
+  });
+
+  test('双击文件（文件管理列表行 / 资源管理器图标）在浏览器新标签打开直链，图片不再弹站内预览、右键预览仍可用、文件夹双击仍进入', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const token = await adminToken(request);
+    const folder = await createFolderApi(request, token, '双击夹');
+    const child = await createFolderApi(request, token, '双击子夹', folder.id);
+    const pngBuffer = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const image = await uploadFileApi(request, token, folder.id, '双击图.png', 'image/png', pngBuffer);
+    const text = await uploadFileApi(request, token, folder.id, '双击文.txt', 'text/plain', 'hello dblclick');
+
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'file-manage');
+    const origin = new URL(page.url()).origin;
+    const panel1 = tabPanel(win, 'manage');
+    const panel2 = tabPanel(win, 'explorer');
+    const previewDialog = page.getByTestId('file-image-preview-dialog');
+
+    // 文件管理列表：双击文件行 → 浏览器新标签打开直链
+    await folderNode(panel1, '双击夹').click();
+    const textRow = panel1.locator('.el-table__row', { hasText: '双击文.txt' });
+    await expect(textRow).toBeVisible();
+    const [managePopup] = await Promise.all([
+      page.context().waitForEvent('page'),
+      textRow.getByTestId('file-name').dblclick(),
+    ]);
+    await managePopup.waitForLoadState('domcontentloaded');
+    expect(managePopup.url()).toBe(`${origin}${text.url}`);
+    await managePopup.close();
+
+    // 资源管理器：双击文件图标 → 新标签打开直链（图片同样如此，不再弹站内预览弹窗）
+    await win.getByTestId('file-page-tab-explorer').click();
+    await folderNode(panel2, '双击夹').click();
+    await expect(explorerFile(panel2, '双击图.png')).toBeVisible();
+    const [explorerPopup] = await Promise.all([
+      page.context().waitForEvent('page'),
+      explorerFile(panel2, '双击图.png').dblclick(),
+    ]);
+    await explorerPopup.waitForLoadState('domcontentloaded');
+    expect(explorerPopup.url()).toBe(`${origin}${image.url}`);
+    await expect(previewDialog).toBeHidden();
+    await explorerPopup.close();
+
+    // 站内预览入口保留在右键菜单
+    await explorerFile(panel2, '双击图.png').click({ button: 'right' });
+    await expect(page.getByTestId('explorer-context-menu')).toBeVisible();
+    await page.getByTestId('explorer-ctx-preview').click();
+    await expect(previewDialog).toBeVisible();
+    await expect(previewDialog).toContainText('双击图.png');
+    await previewDialog.locator('.el-dialog__close').click();
+    await expect(previewDialog).toBeHidden();
+
+    // 文件夹双击行为不变：进入文件夹
+    await explorerFolder(panel2, '双击子夹').dblclick();
+    await expect(explorerCrumb(panel2, child.id)).toBeVisible();
+    await expect(panel2.getByTestId('explorer-empty')).toBeVisible();
   });
 });

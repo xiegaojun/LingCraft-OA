@@ -10,14 +10,14 @@ import FileFolderTree from './FileFolderTree.vue';
 import FileImagePreviewDialog from './FileImagePreviewDialog.vue';
 import FileOperationDialogs from './FileOperationDialogs.vue';
 import FileTypeIcon from './FileTypeIcon.vue';
-import { findFolder, folderPathNodes } from './file-utils';
+import { findFolder, folderPathNodes, openFileDirectLink } from './file-utils';
 import { FILE_BROWSER_KEY, useFileBrowser } from './useFileBrowser';
 import type { FileFolderNode, FileItem, MenuItem } from '@/types/api';
 
 /**
  * 文件管理「资源管理器」页签（Windows 资源管理器风格大图标网格）：
  * 顶部导航（后退/前进/上一级 + 面包屑地址栏 + 搜索框复用全局搜索）+ 左侧文件夹树导航窗格 + 主区域大图标网格
- * （文件夹优先于文件、文件夹图标在上/文件类型图标与名称在下，双击文件夹进入）。
+ * （文件夹优先于文件、文件夹图标在上/文件类型图标与名称在下，双击文件夹进入、双击文件在浏览器新标签打开直链）。
  * 独立维护当前目录（虚拟根「根目录」+ 树节点）与导航历史；操作与「文件管理」页签一致（上传/新建文件夹/
  * 重命名/移动/删除/复制访问地址/下载/排序/全局搜索），数据经 useFileBrowser 共享。
  */
@@ -297,9 +297,8 @@ function openImagePreview(file: FileItem): void {
 }
 
 function handleFileDblClick(file: FileItem): void {
-  if (isImageFile(file)) {
-    openImagePreview(file);
-  }
+  // 双击一律在浏览器新标签打开文件直链；站内大图预览入口保留在右键菜单
+  openFileDirectLink(file.url);
 }
 
 function clearSelection(): void {
