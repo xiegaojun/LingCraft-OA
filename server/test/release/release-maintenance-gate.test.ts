@@ -100,10 +100,7 @@ describe('发布管理：环境数据同步维护闸门（/api/* 503，仅放行
 
     const me = await app.httpRequest().get('/api/auth/me').set(authHeader(adminToken));
     expect(me.status).toBe(200);
-    const login = await app
-      .httpRequest()
-      .post('/api/auth/login')
-      .send({ username: 'admin', password: '123456' });
+    const login = await app.httpRequest().post('/api/auth/login').send({ username: 'admin', password: '123456' });
     expect(login.status).toBe(200);
     const health = await app.httpRequest().get('/api/health');
     expect(health.status).toBe(200);

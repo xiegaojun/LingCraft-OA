@@ -45,17 +45,12 @@ function parseAlignReport(result: CliResult): Record<string, any> {
     .map((item) => item.trim())
     .filter((item) => item.startsWith('{') && item.includes('"mode":"align"'))
     .pop();
-  if (!line) throw new Error(`未找到 align 报告 JSON：stdout=${result.stdout.slice(-500)} stderr=${result.stderr.slice(-500)}`);
+  if (!line)
+    throw new Error(`未找到 align 报告 JSON：stdout=${result.stdout.slice(-500)} stderr=${result.stderr.slice(-500)}`);
   return JSON.parse(line) as Record<string, any>;
 }
 
-const VALID_ARGS = [
-  '--allow-isolated-test-db',
-  '--database',
-  TEST_DB_NAME,
-  '--confirm-database',
-  TEST_DB_NAME,
-];
+const VALID_ARGS = ['--allow-isolated-test-db', '--database', TEST_DB_NAME, '--confirm-database', TEST_DB_NAME];
 
 describe('发布管理：#101 独立 schema 对齐 CLI（守卫 / 隔离库对齐，Seam A）', () => {
   test('--help 输出用法并以 0 退出（不要求 LC_RUNTIME_ENV / 不连接数据库）', () => {
@@ -67,14 +62,44 @@ describe('发布管理：#101 独立 schema 对齐 CLI（守卫 / 隔离库对�
 
   test('守卫全部 fail-closed（exit 2，零数据库改动）', { timeout: 60_000 }, async () => {
     const cases: Array<{ name: string; args: string[]; env: Record<string, string | undefined>; text: string }> = [
-      { name: '未设置 LC_RUNTIME_ENV', args: VALID_ARGS, env: { LC_RUNTIME_ENV: undefined }, text: '未显式设置 LC_RUNTIME_ENV' },
+      {
+        name: '未设置 LC_RUNTIME_ENV',
+        args: VALID_ARGS,
+        env: { LC_RUNTIME_ENV: undefined },
+        text: '未显式设置 LC_RUNTIME_ENV',
+      },
       { name: '空 LC_RUNTIME_ENV', args: VALID_ARGS, env: { LC_RUNTIME_ENV: '  ' }, text: '未显式设置 LC_RUNTIME_ENV' },
-      { name: '非法 LC_RUNTIME_ENV', args: VALID_ARGS, env: { LC_RUNTIME_ENV: 'staging' }, text: '非法的 LC_RUNTIME_ENV' },
-      { name: 'production 角色', args: VALID_ARGS, env: { LC_RUNTIME_ENV: 'production' }, text: '仅允许 development 或 test' },
+      {
+        name: '非法 LC_RUNTIME_ENV',
+        args: VALID_ARGS,
+        env: { LC_RUNTIME_ENV: 'staging' },
+        text: '非法的 LC_RUNTIME_ENV',
+      },
+      {
+        name: 'production 角色',
+        args: VALID_ARGS,
+        env: { LC_RUNTIME_ENV: 'production' },
+        text: '仅允许 development 或 test',
+      },
       { name: '非本机 host', args: VALID_ARGS, env: { MYSQL_HOST: '10.0.0.8' }, text: '非本机' },
-      { name: '非法库名', args: ['--database', 'bad name!', '--confirm-database', 'bad name!'], env: {}, text: '非法的数据库名' },
-      { name: '隔离库缺开关', args: ['--database', TEST_DB_NAME, '--confirm-database', TEST_DB_NAME], env: {}, text: '--allow-isolated-test-db' },
-      { name: '缺少确认库名', args: ['--allow-isolated-test-db', '--database', TEST_DB_NAME], env: {}, text: '--confirm-database' },
+      {
+        name: '非法库名',
+        args: ['--database', 'bad name!', '--confirm-database', 'bad name!'],
+        env: {},
+        text: '非法的数据库名',
+      },
+      {
+        name: '隔离库缺开关',
+        args: ['--database', TEST_DB_NAME, '--confirm-database', TEST_DB_NAME],
+        env: {},
+        text: '--allow-isolated-test-db',
+      },
+      {
+        name: '缺少确认库名',
+        args: ['--allow-isolated-test-db', '--database', TEST_DB_NAME],
+        env: {},
+        text: '--confirm-database',
+      },
       {
         name: '确认库名不一致',
         args: ['--allow-isolated-test-db', '--database', TEST_DB_NAME, '--confirm-database', 'other-db'],

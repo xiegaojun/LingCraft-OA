@@ -1,9 +1,6 @@
 import type { Context, Next } from 'egg';
 import { failure } from '../lib/api_response.ts';
-import {
-  getMaintenanceState,
-  MAINTENANCE_RETRY_AFTER_SECONDS,
-} from '../lib/maintenance_state.ts';
+import { getMaintenanceState, MAINTENANCE_RETRY_AFTER_SECONDS } from '../lib/maintenance_state.ts';
 
 const HEALTH_PATH = '/api/health';
 

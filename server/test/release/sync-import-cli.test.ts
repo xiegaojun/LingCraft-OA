@@ -290,14 +290,9 @@ describe('发布管理：#101 本机覆盖导入执行器（守卫 / 计划 / �
     const notADir = path.join(tempRoot, 'backup-is-a-file');
     fs.writeFileSync(notADir, 'x');
     const res = runSyncImport(
-      applyBaseArgs([
-        '--db-file',
-        dumpFile,
-        '--uploads-file',
-        uploadsTar,
-        '--uploads-dir',
-        targetUploadsDir,
-      ]).map((arg) => (arg === backupDir ? notADir : arg)),
+      applyBaseArgs(['--db-file', dumpFile, '--uploads-file', uploadsTar, '--uploads-dir', targetUploadsDir]).map(
+        (arg) => (arg === backupDir ? notADir : arg),
+      ),
     );
     expect(res.status, res.stderr).toBe(1);
     expect(res.stderr).toContain('安全快照失败，已中止（零改动）');
@@ -317,18 +312,11 @@ describe('发布管理：#101 本机覆盖导入执行器（守卫 / 计划 / �
     const badDump = path.join(tempRoot, 'bad-db.sql.gz');
     fs.writeFileSync(badDump, 'this is not gzip');
 
-    const badDb = runSyncImport(
-      [
-        ...applyBaseArgs([
-          '--db-file',
-          badDump,
-          '--uploads-file',
-          uploadsTar,
-          '--uploads-dir',
-          targetUploadsDir,
-        ]).map((arg) => (arg === backupDir ? backupProbeDir : arg)),
-      ],
-    );
+    const badDb = runSyncImport([
+      ...applyBaseArgs(['--db-file', badDump, '--uploads-file', uploadsTar, '--uploads-dir', targetUploadsDir]).map(
+        (arg) => (arg === backupDir ? backupProbeDir : arg),
+      ),
+    ]);
     expect(badDb.status, badDb.stderr).toBe(1);
     expect(badDb.stderr).toContain('gzip');
     expect(await tableExists(STALE_TABLE)).toBe(true);
@@ -375,14 +363,7 @@ describe('发布管理：#101 本机覆盖导入执行器（守卫 / 计划 / �
 
     fs.rmSync(backupDir, { recursive: true, force: true });
     const res = runSyncImport(
-      applyBaseArgs([
-        '--db-file',
-        dumpFile,
-        '--uploads-file',
-        uploadsTar,
-        '--uploads-dir',
-        targetUploadsDir,
-      ]),
+      applyBaseArgs(['--db-file', dumpFile, '--uploads-file', uploadsTar, '--uploads-dir', targetUploadsDir]),
     );
     expect(res.status, res.stderr).toBe(0);
     const report = parseJsonStdout(res);
