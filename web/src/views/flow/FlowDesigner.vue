@@ -33,6 +33,7 @@ import type {
   FlowNodeType,
   FlowPayload,
   FlowRoleOption,
+  FormField,
   MultiMode,
 } from '@/types/api';
 
@@ -258,6 +259,8 @@ interface SelectedNodeState {
   approverUserIds: number[];
   approverRoleIds: number[];
   approverDeptIds: number[];
+  /** 发起人自选绑定的表单字段名（空串表示未绑定，提交时手动选择审批人） */
+  initiatorField: string;
   multiMode: MultiMode;
   /** 是否启用审批备注（节点级开关，默认关） */
   commentEnabled: boolean;
@@ -284,6 +287,19 @@ const formId = ref<number | null>(props.flow?.formId ?? props.contextForm?.formI
 const forms = ref<FlowFormOption[]>([]);
 const roles = ref<FlowRoleOption[]>([]);
 const depts = ref<BasicDeptTreeNode[]>([]);
+/** 当前绑定表单（表单上下文优先，否则取顶部表单下拉） */
+const boundFormId = computed<number | null>(() =>
+  props.contextForm ? props.contextForm.formId : formId.value,
+);
+const boundFormFields = computed<FormField[]>(() => {
+  const id = boundFormId.value;
+  if (id === null) return [];
+  return forms.value.find((form) => Number(form.id) === Number(id))?.fields ?? [];
+});
+/** 发起人自选可绑定的表单字段：仅用户弹窗选择器（userPicker，单选/多选） */
+const initiatorFieldOptions = computed<FormField[]>(() =>
+  boundFormFields.value.filter((field) => field.type === 'userPicker'),
+);
 const saving = ref(false);
 const errorMessage = ref('');
 const hint = ref('');
@@ -333,12 +349,19 @@ function readApproverState(
   approverUserIds: number[];
   approverRoleIds: number[];
   approverDeptIds: number[];
+  initiatorField: string;
   multiMode: MultiMode;
   commentEnabled: boolean;
 } {
   const config =
     rawApprover && typeof rawApprover === 'object'
-      ? (rawApprover as { type?: unknown; userIds?: unknown; roleIds?: unknown; deptIds?: unknown })
+      ? (rawApprover as {
+          type?: unknown;
+          userIds?: unknown;
+          roleIds?: unknown;
+          deptIds?: unknown;
+          initiatorField?: unknown;
+        })
       : null;
   const type = config?.type;
   // 兼容旧版定义别名 users → user；multiMode 旧别名 any → or、all → and（缺省 or 或签）
@@ -356,6 +379,7 @@ function readApproverState(
     approverUserIds: toPositiveIds(config?.userIds),
     approverRoleIds: toPositiveIds(config?.roleIds),
     approverDeptIds: toPositiveIds(config?.deptIds),
+    initiatorField: typeof config?.initiatorField === 'string' ? config.initiatorField.trim() : '',
     multiMode: rawMultiMode === 'and' || rawMultiMode === 'all' ? 'and' : 'or',
     // 审批备注开关：仅 true 视为开启（旧定义缺字段=关）
     commentEnabled: rawCommentEnabled === true,
@@ -367,6 +391,7 @@ function buildApproverPayload(node: {
   approverUserIds: number[];
   approverRoleIds: number[];
   approverDeptIds: number[];
+  initiatorField?: string;
 }): ApproverConfig {
   if (node.approverType === 'user') {
     return { type: 'user', userIds: dedupeIds(node.approverUserIds) };
@@ -376,6 +401,10 @@ function buildApproverPayload(node: {
   }
   if (node.approverType === 'dept') {
     return { type: 'dept', deptIds: dedupeIds(node.approverDeptIds) };
+  }
+  if (node.approverType === 'initiatorSelect') {
+    const field = typeof node.initiatorField === 'string' ? node.initiatorField.trim() : '';
+    return field ? { type: 'initiatorSelect', initiatorField: field } : { type: 'initiatorSelect' };
   }
   return { type: node.approverType };
 }
@@ -538,6 +567,7 @@ function applyApproverConfig(): void {
   current.approverUserIds = dedupeIds(current.approverUserIds);
   current.approverRoleIds = dedupeIds(current.approverRoleIds);
   current.approverDeptIds = dedupeIds(current.approverDeptIds);
+  current.initiatorField = typeof current.initiatorField === 'string' ? current.initiatorField.trim() : '';
   lf.setProperties(current.id, {
     approver: buildApproverPayload(current),
     multiMode: current.multiMode === 'and' ? 'and' : 'or',
@@ -759,7 +789,12 @@ function collectDefinition(lf: LogicFlow): FlowDefinition {
  * 每个审批节点至少一条出线、每条出线必须配置审批按钮名称且节点内唯一；禁止自环/重复连线；
  * 全部节点从开始节点可达且每个节点都能到达结束节点（允许成环）。
  */
-function validateFlow(definition: FlowDefinition, flowName: string, targetFormId: number | null): string | null {
+function validateFlow(
+  definition: FlowDefinition,
+  flowName: string,
+  targetFormId: number | null,
+  fields: FormField[],
+): string | null {
   if (!flowName) return '请输入流程名称';
   if (targetFormId === null) return '请选择绑定表单';
   const { nodes, edges } = definition;
@@ -787,6 +822,19 @@ function validateFlow(definition: FlowDefinition, flowName: string, targetFormId
   if (outgoing(start.id).length !== 1) return '开始节点必须有且仅有一条出线';
   if (outgoing(end.id).length > 0) return '结束节点不能有出线';
   for (const node of approvals) {
+    const approver = node.approver;
+    if (
+      node.type === 'approval' &&
+      approver?.type === 'initiatorSelect' &&
+      approver.initiatorField
+    ) {
+      const fieldName = approver.initiatorField;
+      const field = fields.find((item) => item.name === fieldName);
+      if (!field) return `审批节点「${node.name}」绑定的表单字段不存在：${fieldName}`;
+      if (field.type !== 'userPicker') {
+        return `审批节点「${node.name}」绑定的表单字段「${field.label}」必须为用户弹窗选择器（userPicker）字段`;
+      }
+    }
     const outs = outgoing(node.id);
     if (outs.length === 0) return `审批节点「${node.name}」至少需要一条出线`;
     const names = new Set<string>();
@@ -1000,7 +1048,7 @@ async function handleSave(): Promise<void> {
   const targetFormId = props.contextForm ? props.contextForm.formId : formId.value;
   const definition = collectDefinition(lf);
   // 先做本地校验（重名、缺失出线、不可达结束、自环等命中即在设计器顶部提示，不发起请求）
-  const validationError = validateFlow(definition, name.value.trim(), targetFormId);
+  const validationError = validateFlow(definition, name.value.trim(), targetFormId, boundFormFields.value);
   if (validationError) {
     errorMessage.value = validationError;
     return;
@@ -1203,7 +1251,27 @@ async function handleSave(): Promise<void> {
             <p v-else-if="selectedNode.approverType === 'deptLeader'" class="config-empty">
               审批人为发起人所属部门的负责人（发起人未归属部门或部门未设置负责人时提交会被阻断并提示）。
             </p>
-            <p v-else class="config-empty">提交审批时由发起人选择审批人。</p>
+            <template v-else>
+              <div class="field-label">绑定表单字段（可选）</div>
+              <el-select
+                v-model="selectedNode.initiatorField"
+                size="small"
+                clearable
+                placeholder="不绑定（提交时手动选择审批人）"
+                data-testid="flow-initiator-field-select"
+                @change="applyApproverConfig"
+              >
+                <el-option
+                  v-for="field in initiatorFieldOptions"
+                  :key="field.name"
+                  :label="field.label"
+                  :value="field.name"
+                />
+              </el-select>
+              <p class="config-empty">
+                绑定后提交时取该用户字段的值为审批人（多选字段展开全部所选用户）；不绑定则由发起人在提交时手动选择审批人。
+              </p>
+            </template>
             <div class="field-label">多人审批方式</div>
             <el-radio-group
               v-model="selectedNode.multiMode"
