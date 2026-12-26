@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Drops every table in the test database (default: LingCraft-OA-test) so Seam A / Seam B
-// always start from an empty schema. Refuses to touch any database that is not a *-test database.
+// always start from an empty schema. Refuses to touch any database that is not a clearly-test
+// database: either a *-test suffix, or a per-ticket isolated test DB (lingcraft-oa-v<N>-t<NN>)
+// used by parallel implementation waves. Production/dev databases match neither and are refused.
 import mysql from 'mysql2/promise';
 
 const host = process.env.MYSQL_HOST || '127.0.0.1';
@@ -9,7 +11,8 @@ const user = process.env.MYSQL_USER || 'root';
 const password = process.env.MYSQL_PASSWORD || '123456';
 const database = process.env.MYSQL_DATABASE_TEST || 'LingCraft-OA-test';
 
-if (!/-test$/i.test(database)) {
+const isTestDatabase = /-test$/i.test(database) || /^lingcraft-oa-v\d+-t\d+$/i.test(database);
+if (!isTestDatabase) {
   throw new Error(`[reset-test-db] refusing to reset non-test database "${database}"`);
 }
 

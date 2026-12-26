@@ -49,7 +49,9 @@ export default defineConfig({
       timeout: 120_000,
       env: {
         ...process.env,
-        MYSQL_DATABASE: 'LingCraft-OA-test',
+        // 并行波次按票隔离测试库：MYSQL_DATABASE_TEST 指定独立库时，服务端与 db:reset:test 共用同一库；
+        // 未指定时回退共享 LingCraft-OA-test（串行口径不变）。
+        MYSQL_DATABASE: process.env.MYSQL_DATABASE_TEST || 'LingCraft-OA-test',
         JWT_SECRET: process.env.JWT_SECRET || 'lingcraft-oa-e2e-secret',
         // 关闭文件监听触发的 worker 重载（见 server/config/config.local.ts），避免 Windows fs.watch 误报导致测试服务重启
         LINGCRAFT_E2E: '1',

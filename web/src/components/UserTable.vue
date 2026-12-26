@@ -55,6 +55,7 @@ const {
   total,
   page,
   pageSize,
+  tablePrefs,
   keywordInput,
   loading,
   loadError,
@@ -79,6 +80,8 @@ const {
       signal,
     ),
   '用户加载失败，请稍后重试',
+  // 稳定表身份：用户管理页与组织架构部门成员弹窗各自独立记忆列宽/pageSize
+  { tableKey: props.mode === 'dept' ? 'builtin:org-dept-users' : 'builtin:user-manage' },
 );
 
 const removingMember = ref(false);
@@ -269,6 +272,7 @@ defineExpose({
         empty-text="暂无匹配的用户"
         :data-testid="`${testid}-table`"
         @selection-change="handleSelectionChange"
+        @header-dragend="tablePrefs.handleHeaderDragend"
       >
         <el-table-column
           v-if="mode === 'manage' && canDelete"
@@ -276,8 +280,21 @@ defineExpose({
           width="44"
           :selectable="isUserSelectable"
         />
-        <el-table-column prop="name" label="姓名" min-width="96" show-overflow-tooltip />
-        <el-table-column label="账号" min-width="112" show-overflow-tooltip>
+        <el-table-column
+          prop="name"
+          column-key="name"
+          label="姓名"
+          :width="tablePrefs.columnWidth('name')"
+          :min-width="tablePrefs.columnWidth('name') ? undefined : 96"
+          show-overflow-tooltip
+        />
+        <el-table-column
+          column-key="username"
+          label="账号"
+          :width="tablePrefs.columnWidth('username')"
+          :min-width="tablePrefs.columnWidth('username') ? undefined : 112"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span class="user-username">{{ row.username }}</span>
             <el-tag
@@ -290,7 +307,13 @@ defineExpose({
             >
           </template>
         </el-table-column>
-        <el-table-column label="部门" min-width="130" show-overflow-tooltip>
+        <el-table-column
+          column-key="depts"
+          label="部门"
+          :width="tablePrefs.columnWidth('depts')"
+          :min-width="tablePrefs.columnWidth('depts') ? undefined : 130"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span v-if="row.deptNames.length" class="user-depts-cell" :data-testid="`${testid}-depts-cell`">
               <el-tag
@@ -306,7 +329,13 @@ defineExpose({
             <span v-else class="user-empty-cell">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="角色" min-width="120" show-overflow-tooltip>
+        <el-table-column
+          column-key="roles"
+          label="角色"
+          :width="tablePrefs.columnWidth('roles')"
+          :min-width="tablePrefs.columnWidth('roles') ? undefined : 120"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span v-if="row.roleNames.length" class="user-roles-cell" :data-testid="`${testid}-roles-cell`">
               <el-tag v-for="roleName in row.roleNames" :key="roleName" size="small" type="info" class="user-role-tag">
@@ -316,19 +345,36 @@ defineExpose({
             <span v-else class="user-empty-cell">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="手机" min-width="112" show-overflow-tooltip>
+        <el-table-column
+          column-key="phone"
+          label="手机"
+          :width="tablePrefs.columnWidth('phone')"
+          :min-width="tablePrefs.columnWidth('phone') ? undefined : 112"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span v-if="row.phone">{{ row.phone }}</span>
             <span v-else class="user-empty-cell">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="身份证号" min-width="160" show-overflow-tooltip>
+        <el-table-column
+          column-key="idCard"
+          label="身份证号"
+          :width="tablePrefs.columnWidth('idCard')"
+          :min-width="tablePrefs.columnWidth('idCard') ? undefined : 160"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span v-if="row.idCard" :data-testid="`${testid}-idcard-cell`">{{ row.idCard }}</span>
             <span v-else class="user-empty-cell">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="76" align="center">
+        <el-table-column
+          column-key="status"
+          label="状态"
+          :width="tablePrefs.columnWidth('status') ?? 76"
+          align="center"
+        >
           <template #default="{ row }">
             <el-tag
               size="small"
@@ -339,7 +385,12 @@ defineExpose({
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="是否在线" width="90" align="center">
+        <el-table-column
+          column-key="online"
+          label="是否在线"
+          :width="tablePrefs.columnWidth('online') ?? 90"
+          align="center"
+        >
           <template #default="{ row }">
             <el-tag size="small" :type="row.online ? 'success' : 'info'" :data-testid="`${testid}-online-tag`">
               {{ row.online ? '在线' : '离线' }}

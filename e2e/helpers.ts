@@ -993,3 +993,34 @@ export async function pickRemoteUserDialogOptions(
   await page.getByTestId(`${prefix}-confirm`).click();
   await expect(dialog).toBeHidden();
 }
+
+/** 读取 el-table 某列表头（按列标题文本定位）的渲染宽度（px），用于列宽拖拽/持久化断言 */
+export async function tableColumnWidth(table: Locator, headerText: string): Promise<number> {
+  const th = table.locator('.el-table__header th').filter({ hasText: headerText }).first();
+  await expect(th).toBeVisible();
+  const box = await th.boundingBox();
+  if (!box) {
+    throw new Error(`table header "${headerText}" has no bounding box`);
+  }
+  return box.width;
+}
+
+/**
+ * 拖拽 el-table 某列表头右边缘改变列宽（border 表格支持表头拖拽）。
+ * 注意：el-table 默认不允许拖拽最后一列，目标列须非末列（如视图运行时末列为操作列/状态列）。
+ */
+export async function resizeTableColumn(page: Page, table: Locator, headerText: string, dx: number): Promise<void> {
+  const th = table.locator('.el-table__header th').filter({ hasText: headerText }).first();
+  await expect(th).toBeVisible();
+  const box = await th.boundingBox();
+  if (!box) {
+    throw new Error(`table header "${headerText}" has no bounding box`);
+  }
+  // 表头右边缘 8px 内为拖拽热区（element-plus table-header event-helper）
+  const startX = box.x + box.width - 3;
+  const startY = box.y + box.height / 2;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + dx, startY, { steps: 12 });
+  await page.mouse.up();
+}
