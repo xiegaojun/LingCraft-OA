@@ -47,12 +47,16 @@ describe('启动引导：草稿开关存量迁移（merge_save_submit=true → d
     }
 
     // 模拟旧库：补回 merge_save_submit 列并设置历史值（只有第一张表单曾开启合并保存提交）
-    await executeSql(
-      'ALTER TABLE `form_def` ADD COLUMN `merge_save_submit` TINYINT(1) NOT NULL DEFAULT 0',
-    );
-    await executeSql('UPDATE `form_def` SET `draft_enabled` = 0, `merge_save_submit` = 1 WHERE `id` = ?', [mergeFormId]);
-    await executeSql('UPDATE `form_def` SET `draft_enabled` = 0, `merge_save_submit` = 0 WHERE `id` = ?', [disabledFormId]);
-    await executeSql('UPDATE `form_def` SET `draft_enabled` = 1, `merge_save_submit` = 0 WHERE `id` = ?', [enabledFormId]);
+    await executeSql('ALTER TABLE `form_def` ADD COLUMN `merge_save_submit` TINYINT(1) NOT NULL DEFAULT 0');
+    await executeSql('UPDATE `form_def` SET `draft_enabled` = 0, `merge_save_submit` = 1 WHERE `id` = ?', [
+      mergeFormId,
+    ]);
+    await executeSql('UPDATE `form_def` SET `draft_enabled` = 0, `merge_save_submit` = 0 WHERE `id` = ?', [
+      disabledFormId,
+    ]);
+    await executeSql('UPDATE `form_def` SET `draft_enabled` = 1, `merge_save_submit` = 0 WHERE `id` = ?', [
+      enabledFormId,
+    ]);
 
     const getFormRows = async (): Promise<Map<number, FormRow>> => {
       const rows = await queryRows<FormRow>('SELECT `id`, `name`, `draft_enabled` FROM `form_def`');

@@ -347,8 +347,8 @@ test.describe('选人统一全局弹窗触发器与远程选择、防卡死与�
       tableName: 'e2e_t77_initiator_form',
       fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
     })) as { id: number };
-    // 合并保存与提交：新记录即显示审批控件（含发起人自选触发器）
-    await apiPut(request, token, `/api/forms/${form.id}`, { mergeSaveSubmit: true });
+    // 关闭草稿（票 #88 草稿矩阵）：绑定流程新建仅「提交」，审批控件（含发起人自选触发器）直接显示
+    await apiPut(request, token, `/api/forms/${form.id}`, { draftEnabled: false });
     await apiPost(request, token, '/api/flows', {
       name: '发起人自选流程',
       formId: form.id,
