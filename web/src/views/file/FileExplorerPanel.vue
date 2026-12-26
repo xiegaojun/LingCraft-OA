@@ -1,25 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref, type Component } from 'vue';
-import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  Box,
-  Document,
-  Files,
-  Film,
-  Folder,
-  Headset,
-  Picture,
-  Top,
-} from '@element-plus/icons-vue';
+import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue';
+import { ArrowDown, ArrowLeft, ArrowRight, Files, Top } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { fetchFiles, searchFiles } from '@/api/files';
 import ListPagination from '@/components/ListPagination.vue';
 import { usePagedList } from '@/composables/usePagedList';
+import { fileIconKind, type FileIconKind } from '@/utils/svg-icons';
 import FileFolderTree from './FileFolderTree.vue';
 import FileImagePreviewDialog from './FileImagePreviewDialog.vue';
 import FileOperationDialogs from './FileOperationDialogs.vue';
+import FileTypeIcon from './FileTypeIcon.vue';
 import { findFolder, folderPathNodes } from './file-utils';
 import { FILE_BROWSER_KEY, useFileBrowser } from './useFileBrowser';
 import type { FileFolderNode, FileItem, MenuItem } from '@/types/api';
@@ -47,13 +37,6 @@ const SORT_OPTIONS: ReadonlyArray<{ value: ExplorerSort; label: string }> = [
   { value: 'size', label: '大小' },
 ];
 
-type FileIconKind = 'image' | 'video' | 'audio' | 'pdf' | 'archive' | 'text' | 'other';
-
-interface FileIconMeta {
-  kind: FileIconKind;
-  icon: Component;
-}
-
 type ExplorerSelection = { type: 'folder'; folder: FileFolderNode } | { type: 'file'; file: FileItem } | null;
 
 type ContextTarget = { type: 'blank' } | { type: 'folder'; folder: FileFolderNode } | { type: 'file'; file: FileItem };
@@ -74,31 +57,9 @@ function isImageFile(file: FileItem): boolean {
   return mime.startsWith('image/') || IMAGE_EXTENSIONS.includes(ext);
 }
 
-function fileIconMeta(file: FileItem): FileIconMeta {
-  const mime = file.mime.toLowerCase();
-  const ext = file.name.toLowerCase().split('.').pop() ?? '';
-  if (mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico'].includes(ext)) {
-    return { kind: 'image', icon: Picture };
-  }
-  if (mime.startsWith('video/') || ['mp4', 'avi', 'mov', 'mkv', 'wmv', 'flv', 'webm'].includes(ext)) {
-    return { kind: 'video', icon: Film };
-  }
-  if (mime.startsWith('audio/') || ['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a'].includes(ext)) {
-    return { kind: 'audio', icon: Headset };
-  }
-  if (mime === 'application/pdf' || ext === 'pdf') {
-    return { kind: 'pdf', icon: Document };
-  }
-  if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext) || mime.includes('zip') || mime.includes('compressed')) {
-    return { kind: 'archive', icon: Box };
-  }
-  if (
-    mime.startsWith('text/') ||
-    ['txt', 'md', 'csv', 'json', 'xml', 'log', 'js', 'ts', 'vue', 'html', 'css'].includes(ext)
-  ) {
-    return { kind: 'text', icon: Document };
-  }
-  return { kind: 'other', icon: Files };
+/** 文件类型图标种类：按 mime/扩展名映射到扁平彩色折角纸图标（共享注册表，与文件管理列表一致） */
+function fileIconKindOf(file: FileItem): FileIconKind {
+  return fileIconKind(file.name, file.mime);
 }
 
 /** 当前目录：null 为虚拟根「根目录」，其余为文件夹树节点 */
@@ -268,7 +229,7 @@ const {
   { initialPageSize: 50 },
 );
 
-const fileEntries = computed(() => files.value.map((file) => ({ file, icon: fileIconMeta(file) })));
+const fileEntries = computed(() => files.value.map((file) => ({ file, kind: fileIconKindOf(file) })));
 /** 当前页已加载图片列表（供大图预览上一张/下一张导航） */
 const previewImages = computed(() => files.value.filter(isImageFile));
 
@@ -940,7 +901,7 @@ defineExpose({ refresh });
                 @keydown.enter.stop="enterFolder(folder)"
               >
                 <span class="explorer-item-icon is-folder">
-                  <el-icon :size="42"><Folder /></el-icon>
+                  <FileTypeIcon kind="folder" :size="42" />
                 </span>
                 <span class="explorer-item-name" data-testid="explorer-item-name">{{ folder.name }}</span>
               </div>
@@ -954,13 +915,13 @@ defineExpose({ refresh });
                 data-testid="explorer-file-item"
                 :data-file-id="entry.file.id"
                 :data-file-name="entry.file.name"
-                :data-file-icon="entry.icon.kind"
+                :data-file-icon="entry.kind"
                 :data-selected="isFileSelected(entry.file) ? 'true' : 'false'"
                 @click.stop="selectFile(entry.file)"
                 @dblclick.stop="handleFileDblClick(entry.file)"
                 @contextmenu.prevent.stop="openFileContextMenu($event, entry.file)"
               >
-                <span class="explorer-item-icon" :class="`is-${entry.icon.kind}`">
+                <span class="explorer-item-icon" :class="`is-${entry.kind}`">
                   <img
                     v-if="isImageFile(entry.file) && !failedThumbIds.has(entry.file.id)"
                     :src="entry.file.url"
@@ -970,7 +931,7 @@ defineExpose({ refresh });
                     data-testid="explorer-image-thumb"
                     @error="handleThumbError(entry.file.id)"
                   />
-                  <el-icon v-else :size="42"><component :is="entry.icon.icon" /></el-icon>
+                  <FileTypeIcon v-else :name="entry.file.name" :mime="entry.file.mime" :size="42" />
                 </span>
                 <span class="explorer-item-name" data-testid="explorer-item-name">{{ entry.file.name }}</span>
                 <span v-if="isGlobalSearch" class="explorer-item-location" data-testid="explorer-file-path">
@@ -1369,7 +1330,6 @@ defineExpose({ refresh });
   justify-content: center;
   width: 64px;
   height: 56px;
-  color: var(--lc-text-3);
 }
 
 .explorer-thumb {
@@ -1379,26 +1339,6 @@ defineExpose({ refresh });
   border: 1px solid var(--lc-border);
   border-radius: var(--lc-radius);
   background: var(--lc-surface-raised);
-}
-
-.explorer-item-icon.is-folder {
-  color: var(--lc-text-2);
-}
-
-.explorer-item-icon.is-image {
-  color: var(--lc-success);
-}
-
-.explorer-item-icon.is-video {
-  color: var(--lc-violet);
-}
-
-.explorer-item-icon.is-audio {
-  color: var(--lc-indigo);
-}
-
-.explorer-item-icon.is-pdf {
-  color: var(--lc-orange);
 }
 
 .explorer-item-name {

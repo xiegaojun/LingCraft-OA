@@ -527,7 +527,7 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(explorerFile(panel2, '照片.png')).toHaveAttribute('data-file-icon', 'image');
     // 非真实图片字节加载失败后回退为原类型图标（保留 data-file-icon="image"）
     await expect.poll(() => explorerFile(panel2, '照片.png').getByTestId('explorer-image-thumb').count()).toBe(0);
-    await expect(explorerFile(panel2, '笔记.txt')).toHaveAttribute('data-file-icon', 'text');
+    await expect(explorerFile(panel2, '笔记.txt')).toHaveAttribute('data-file-icon', 'txt');
 
     // 双击子文件夹进入：面包屑逐级累加，空目录显示空态
     await explorerFolder(panel2, '子夹').dblclick();
