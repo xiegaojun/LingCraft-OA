@@ -323,7 +323,9 @@ describe('旧流程定义与在途实例兼容（Seam A）', () => {
       { nodeId: 'approve_1', nodeName: '部门审批' },
       { nodeId: 'start', nodeName: '开始' },
     ]);
-    expect(detail.rejectButtons.map((button) => [button.edgeId, button.targetNodeId, button.label, button.icon])).toEqual([
+    expect(
+      detail.rejectButtons.map((button) => [button.edgeId, button.targetNodeId, button.label, button.icon]),
+    ).toEqual([
       ['r_approve1', 'approve_1', '驳回', ''],
       ['r_start', 'start', '驳回', ''],
     ]);
