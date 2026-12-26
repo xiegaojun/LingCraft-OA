@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Stream } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
@@ -26,6 +27,14 @@ function localDateParts(): [string, string, string] {
   const now = new Date();
   const pad = (value: number) => String(value).padStart(2, '0');
   return [String(now.getFullYear()), pad(now.getMonth() + 1), pad(now.getDate())];
+}
+
+/** 直链响应按原始字节读取（superagent 默认会按响应头 charset 解码，会掩盖编码断言） */
+function binaryParser(res: Stream, callback: (err: Error | null, body: Buffer) => void): void {
+  const chunks: Buffer[] = [];
+  res.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)));
+  res.on('end', () => callback(null, Buffer.concat(chunks)));
+  res.on('error', (err: Error) => callback(err, Buffer.alloc(0)));
 }
 
 describe('文件域：上传、日期归档、本地磁盘存储与 UUID 直链（Seam A）', () => {
@@ -144,5 +153,62 @@ describe('文件域：上传、日期归档、本地磁盘存储与 UUID 直链�
       .attach('files', Buffer.from('x'), 'x.txt');
     expect(badSource.status).toBe(400);
     expect(badSource.body.message).toContain('来源');
+  });
+
+  test('txt 直链按内容探测编码补 charset：UTF-8（无 BOM / 带 BOM）标 utf-8，GBK 回退 gbk，字节原样返回', async () => {
+    // 存量老文件同样适用：探测发生在直链读取时，不依赖上传时转换
+    const utf8 = Buffer.from('中文测试 utf-8 无 BOM', 'utf8');
+    const utf8Bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('中文测试 utf-8 带 BOM', 'utf8')]);
+    // 「中文测试」的 GBK 字节（非合法 UTF-8，浏览器按 UTF-8 打开会乱码）
+    const gbk = Buffer.from([0xd6, 0xd0, 0xce, 0xc4, 0xb2, 0xe2, 0xca, 0xd4]);
+
+    const cases: Array<{ name: string; content: Buffer; charset: string }> = [
+      { name: 'utf8.txt', content: utf8, charset: 'utf-8' },
+      { name: 'utf8-bom.txt', content: utf8Bom, charset: 'utf-8' },
+      { name: 'gbk.txt', content: gbk, charset: 'gbk' },
+    ];
+
+    for (const item of cases) {
+      const uploaded = await uploadRequest(adminToken)
+        .field('source', 'system')
+        .attach('files', item.content, { filename: item.name, contentType: 'text/plain' });
+      expect(uploaded.status).toBe(200);
+      const file = (uploaded.body.data as FileItemBody[])[0];
+
+      const direct = await app.httpRequest().get(file.url).buffer(true).parse(binaryParser);
+      expect(direct.status).toBe(200);
+      expect(direct.headers['content-type']).toBe(`text/plain; charset=${item.charset}`);
+      // 其余响应头语义不变：inline + nosniff
+      expect(direct.headers['content-disposition']).toContain('inline');
+      expect(direct.headers['x-content-type-options']).toBe('nosniff');
+      // 只补响应头，不转码：直链字节与上传字节完全一致
+      expect(Buffer.compare(direct.body as Buffer, item.content)).toBe(0);
+    }
+  });
+
+  test('直链编码探测：超大文本按头部探测不误判、非文本类型不加 charset', async () => {
+    // 头部探测窗口被截断时不得把合法 UTF-8 误判为 GBK
+    const largeUtf8 = Buffer.from('中文测试\n'.repeat(40_000), 'utf8');
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+
+    const uploaded = await uploadRequest(adminToken)
+      .field('source', 'system')
+      .attach('files', largeUtf8, { filename: 'large.txt', contentType: 'text/plain' })
+      .attach('files', png, { filename: 'pixel.png', contentType: 'image/png' });
+    expect(uploaded.status).toBe(200);
+    const [largeFile, pngFile] = uploaded.body.data as FileItemBody[];
+
+    const largeDirect = await app.httpRequest().get(largeFile.url).buffer(true).parse(binaryParser);
+    expect(largeDirect.status).toBe(200);
+    expect(largeDirect.headers['content-type']).toBe('text/plain; charset=utf-8');
+    expect(Buffer.compare(largeDirect.body as Buffer, largeUtf8)).toBe(0);
+
+    // 非文本类型不动：仍是不带 charset 的原始 mime
+    const pngDirect = await app.httpRequest().get(pngFile.url).buffer(true).parse(binaryParser);
+    expect(pngDirect.status).toBe(200);
+    expect(pngDirect.headers['content-type']).toBe('image/png');
   });
 });

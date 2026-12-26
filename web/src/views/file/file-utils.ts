@@ -81,6 +81,15 @@ export function formatFileSize(size: number): string {
   return `${(size / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
+/**
+ * 在浏览器新标签打开文件免登录直链（/files/<uuid>，ADR-0007），供「文件管理」与「资源管理器」双击文件共用。
+ * 用 noopener/noreferrer 断开 opener：直链内容可能是用户上传的 HTML，避免其反向访问本应用页面。
+ * 浏览器不能内联渲染的类型（docx/xlsx 等）会触发下载，属预期行为。
+ */
+export function openFileDirectLink(url: string): void {
+  window.open(`${window.location.origin}${url}`, '_blank', 'noopener,noreferrer');
+}
+
 /** 写入剪贴板：优先异步 Clipboard API（安全上下文），否则回退到 execCommand */
 export async function writeClipboard(text: string): Promise<void> {
   if (navigator.clipboard && window.isSecureContext) {

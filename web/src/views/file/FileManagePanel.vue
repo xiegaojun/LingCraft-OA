@@ -7,14 +7,14 @@ import { usePagedList } from '@/composables/usePagedList';
 import FileFolderTree from './FileFolderTree.vue';
 import FileOperationDialogs from './FileOperationDialogs.vue';
 import FileTypeIcon from './FileTypeIcon.vue';
-import { findFolder, folderPathNodes, formatFileSize } from './file-utils';
+import { findFolder, folderPathNodes, formatFileSize, openFileDirectLink } from './file-utils';
 import { FILE_BROWSER_KEY, useFileBrowser } from './useFileBrowser';
 import type { FileFolderNode, FileItem, MenuItem } from '@/types/api';
 
 /**
  * 文件管理单个页签实例的内容面板（页签壳见 FileManageView）：每个实例独立维护文件夹树、当前文件夹、列表与工具栏状态。
  * 左侧文件夹树（系统/业务按日期归档的只读根 + 用户自建文件夹）、右侧面包屑 + 工具栏（上传多选/新建文件夹）+ 文件列表。
- * 文件免登录直链为 /files/<uuid>；「复制访问地址」拼接当前页面 origin；归档文件夹只读（不可改名/移动/删除/上传）。
+ * 文件免登录直链为 /files/<uuid>；「复制访问地址」拼接当前页面 origin；双击文件行在浏览器新标签打开直链；归档文件夹只读（不可改名/移动/删除/上传）。
  * 本实例发生数据变更（上传/文件夹或文件增删改移）后向父级 emit `mutated`，供另一页签切回时刷新。
  */
 const props = defineProps<{
@@ -201,6 +201,15 @@ function sourceLabel(source: string): string {
   return SOURCE_LABELS[source] ?? source;
 }
 
+/** 双击文件行：在浏览器新标签打开文件直链（操作列按钮上的双击不触发，避免误开） */
+function handleRowDblClick(row: FileItem, _column: unknown, event: MouseEvent): void {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest('.row-actions')) {
+    return;
+  }
+  openFileDirectLink(row.url);
+}
+
 // ---------- 上传 ----------
 
 function triggerUpload(): void {
@@ -356,6 +365,7 @@ async function handleUploadChange(event: Event): Promise<void> {
             :empty-text="isGlobalSearch ? '未找到匹配的文件' : '当前文件夹暂无文件'"
             data-testid="file-table"
             @header-dragend="tablePrefs.handleHeaderDragend"
+            @row-dblclick="handleRowDblClick"
           >
             <el-table-column
               column-key="name"
