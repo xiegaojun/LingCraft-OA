@@ -1,7 +1,10 @@
+import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { executeSql, queryRows, SERVER_DIR, TEST_DB_NAME } from '../helpers/database.ts';
+import { SYNC_EXCLUDED_TABLES } from '../../app/module/release/lib/sync_pull.ts';
 
 const WRAPPER = path.join(SERVER_DIR, 'scripts', 'sync-import.mjs');
 const DB_HOST = process.env.MYSQL_HOST || '127.0.0.1';
@@ -44,9 +47,76 @@ function parseJsonStdout(result: CliResult): Record<string, any> {
   return JSON.parse(result.stdout.trim()) as Record<string, any>;
 }
 
+const SENTINEL_NAME = 'sync-import-sentinel';
+const STALE_TABLE = 'sync_import_stale_only';
+const STALE_VIEW = 'sync_import_stale_view';
+const UPLOAD_FIXTURES = ['11111111-1111-4111-8111-111111111111.bin', '22222222-2222-4222-8222-222222222222.bin'];
+
+/** 用真实 mysqldump 生成排除三表后的 dump.gz（模拟 #100 拉取产物） */
+function buildDumpGz(dumpPath: string): void {
+  const args = [
+    `--host=${DB_HOST}`,
+    `--port=${DB_PORT}`,
+    `--user=${DB_USER}`,
+    '--single-transaction',
+    '--skip-lock-tables',
+    '--no-tablespaces',
+    '--hex-blob',
+    '--default-character-set=utf8mb4',
+    '--column-statistics=0',
+    ...SYNC_EXCLUDED_TABLES.map((table) => `--ignore-table=${TEST_DB_NAME}.${table}`),
+    TEST_DB_NAME,
+  ];
+  const res = spawnSync('mysqldump', args, {
+    env: { ...process.env, MYSQL_PWD: DB_PASSWORD },
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true,
+  });
+  if (res.status !== 0) {
+    throw new Error(`测试夹具 mysqldump 失败：${String(res.stderr || '')}`);
+  }
+  fs.writeFileSync(dumpPath, zlib.gzipSync(res.stdout));
+}
+
+function buildUploadsTar(sourceDir: string, tarPath: string): void {
+  const posix = (value: string) => value.replace(/\\/g, '/');
+  const res = spawnSync('tar', ['--force-local', '-czf', posix(tarPath), '-C', posix(sourceDir), '.'], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  if (res.status !== 0) {
+    throw new Error(`测试夹具 tar 失败：${res.stderr || ''}`);
+  }
+}
+
+async function tableExists(name: string): Promise<boolean> {
+  const rows = await queryRows<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
+    [TEST_DB_NAME, name],
+  );
+  return Number(rows[0].n) > 0;
+}
+
+async function countRows(table: string): Promise<number> {
+  const rows = await queryRows<{ n: number }>(`SELECT COUNT(*) AS n FROM \`${table}\``);
+  return Number(rows[0].n);
+}
+
+async function cleanupApplyFixtures(): Promise<void> {
+  await executeSql(`DROP VIEW IF EXISTS \`${STALE_VIEW}\``);
+  await executeSql(`DROP TABLE IF EXISTS \`${STALE_TABLE}\``);
+  await executeSql('DELETE FROM sys_deploy_server WHERE name = ?', [SENTINEL_NAME]);
+}
+
 describe('发布管理：#101 本机覆盖导入执行器（守卫 / 计划 / 覆盖导入，Seam A，隔离库）', () => {
   const probeTable = 'sync_import_probe_old';
   const probeView = 'sync_import_probe_view';
+  let tempRoot = '';
+  let sourceUploadsDir = '';
+  let targetUploadsDir = '';
+  let dumpFile = '';
+  let uploadsTar = '';
+  let backupDir = '';
 
   beforeAll(async () => {
     await executeSql(`DROP VIEW IF EXISTS \`${probeView}\``);
@@ -54,12 +124,50 @@ describe('发布管理：#101 本机覆盖导入执行器（守卫 / 计划 / �
     await executeSql(`CREATE TABLE \`${probeTable}\` (id INT PRIMARY KEY, note VARCHAR(32))`);
     await executeSql(`INSERT INTO \`${probeTable}\` (id, note) VALUES (1, 'probe')`);
     await executeSql(`CREATE VIEW \`${probeView}\` AS SELECT id FROM \`${probeTable}\``);
+
+    const cacheRoot = path.resolve(SERVER_DIR, '..', 'node_modules', '.cache');
+    fs.mkdirSync(cacheRoot, { recursive: true });
+    tempRoot = fs.mkdtempSync(path.join(cacheRoot, 'lc-sync-import-cli-'));
+    sourceUploadsDir = path.join(tempRoot, 'source-uploads');
+    targetUploadsDir = path.join(tempRoot, 'target-uploads');
+    backupDir = path.join(tempRoot, 'backups');
+    fs.mkdirSync(sourceUploadsDir, { recursive: true });
+    fs.mkdirSync(targetUploadsDir, { recursive: true });
+    for (const name of UPLOAD_FIXTURES) {
+      fs.writeFileSync(path.join(sourceUploadsDir, name), `fixture-${name}`);
+    }
+    dumpFile = path.join(tempRoot, 'db.sql.gz');
+    uploadsTar = path.join(tempRoot, 'uploads.tar.gz');
+    buildUploadsTar(sourceUploadsDir, uploadsTar);
   });
 
   afterAll(async () => {
+    await cleanupApplyFixtures();
     await executeSql(`DROP VIEW IF EXISTS \`${probeView}\``);
     await executeSql(`DROP TABLE IF EXISTS \`${probeTable}\``);
+    if (tempRoot) fs.rmSync(tempRoot, { recursive: true, force: true });
   });
+
+  function seedTargetUploadsOrphans(): void {
+    fs.rmSync(targetUploadsDir, { recursive: true, force: true });
+    fs.mkdirSync(path.join(targetUploadsDir, 'nested'), { recursive: true });
+    fs.writeFileSync(path.join(targetUploadsDir, 'orphan.txt'), 'orphan');
+    fs.writeFileSync(path.join(targetUploadsDir, 'nested', 'stale.bin'), 'stale');
+  }
+
+  function applyBaseArgs(extra: string[] = []): string[] {
+    return [
+      '--apply',
+      '--allow-isolated-test-db',
+      '--database',
+      TEST_DB_NAME,
+      '--confirm-database',
+      TEST_DB_NAME,
+      '--backup-dir',
+      backupDir,
+      ...extra,
+    ];
+  }
 
   test('--help 输出用法并以 0 退出（不连接数据库）', () => {
     const res = runSyncImport(['--help'], { LC_RUNTIME_ENV: undefined });
@@ -172,5 +280,157 @@ describe('发布管理：#101 本机覆盖导入执行器（守卫 / 计划 / �
     );
     expect(Number(viewExists[0].n)).toBe(1);
     expect(res.stderr).toContain('[db:sync:import]');
+  });
+
+  test('快照失败零改动：backup-dir 为文件时 exit 1，库与上传目录都不变', async () => {
+    buildDumpGz(dumpFile);
+    seedTargetUploadsOrphans();
+    await executeSql(`DROP TABLE IF EXISTS \`${STALE_TABLE}\``);
+    await executeSql(`CREATE TABLE \`${STALE_TABLE}\` (id INT PRIMARY KEY)`);
+    const notADir = path.join(tempRoot, 'backup-is-a-file');
+    fs.writeFileSync(notADir, 'x');
+    const res = runSyncImport(
+      applyBaseArgs([
+        '--db-file',
+        dumpFile,
+        '--uploads-file',
+        uploadsTar,
+        '--uploads-dir',
+        targetUploadsDir,
+      ]).map((arg) => (arg === backupDir ? notADir : arg)),
+    );
+    expect(res.status, res.stderr).toBe(1);
+    expect(res.stderr).toContain('安全快照失败，已中止（零改动）');
+    expect(await tableExists(STALE_TABLE)).toBe(true);
+    expect(await tableExists(probeTable)).toBe(true);
+    expect(fs.existsSync(path.join(targetUploadsDir, 'orphan.txt'))).toBe(true);
+    expect(fs.existsSync(path.join(targetUploadsDir, UPLOAD_FIXTURES[0]))).toBe(false);
+    await executeSql(`DROP TABLE IF EXISTS \`${STALE_TABLE}\``);
+  });
+
+  test('产物校验失败零改动：损坏的 dump.gz 或非 gzip 的 uploads 归档在快照前被拒绝', async () => {
+    seedTargetUploadsOrphans();
+    await executeSql(`DROP TABLE IF EXISTS \`${STALE_TABLE}\``);
+    await executeSql(`CREATE TABLE \`${STALE_TABLE}\` (id INT PRIMARY KEY)`);
+    const backupProbeDir = path.join(backupDir, 'validation-probe');
+    fs.rmSync(backupProbeDir, { recursive: true, force: true });
+    const badDump = path.join(tempRoot, 'bad-db.sql.gz');
+    fs.writeFileSync(badDump, 'this is not gzip');
+
+    const badDb = runSyncImport(
+      [
+        ...applyBaseArgs([
+          '--db-file',
+          badDump,
+          '--uploads-file',
+          uploadsTar,
+          '--uploads-dir',
+          targetUploadsDir,
+        ]).map((arg) => (arg === backupDir ? backupProbeDir : arg)),
+      ],
+    );
+    expect(badDb.status, badDb.stderr).toBe(1);
+    expect(badDb.stderr).toContain('gzip');
+    expect(await tableExists(STALE_TABLE)).toBe(true);
+    expect(fs.existsSync(path.join(targetUploadsDir, 'orphan.txt'))).toBe(true);
+    expect(fs.existsSync(backupProbeDir) ? fs.readdirSync(backupProbeDir) : []).toEqual([]);
+
+    buildDumpGz(dumpFile);
+    const badUploads = runSyncImport(
+      applyBaseArgs([
+        '--db-file',
+        dumpFile,
+        '--uploads-file',
+        path.join(SERVER_DIR, 'package.json'),
+        '--uploads-dir',
+        targetUploadsDir,
+      ]).map((arg) => (arg === backupDir ? backupProbeDir : arg)),
+    );
+    expect(badUploads.status, badUploads.stderr).toBe(1);
+    expect(badUploads.stderr).toContain('gzip');
+    expect(fs.existsSync(path.join(targetUploadsDir, 'orphan.txt'))).toBe(true);
+    expect(fs.existsSync(backupProbeDir) ? fs.readdirSync(backupProbeDir) : []).toEqual([]);
+    await executeSql(`DROP TABLE IF EXISTS \`${STALE_TABLE}\``);
+  });
+
+  test('覆盖导入成功：先快照、uploads 整体替换、DROP 非排除表/视图并导入、保留部署三表', async () => {
+    await cleanupApplyFixtures();
+    buildDumpGz(dumpFile);
+    // dump 之后再制造：排除表哨兵行（若未排除会被 DROP/覆盖丢失）与仅在旧库存在的表/视图（证明「原先的全部删除」）
+    await executeSql(
+      `INSERT INTO sys_deploy_server (name, host, ssh_port, username, auth_type, secret_enc, remark, created_at, updated_at)
+       VALUES (?, '127.0.0.1', 22, 'tester', 'password', NULL, '', NOW(), NOW())`,
+      [SENTINEL_NAME],
+    );
+    await executeSql(`DROP VIEW IF EXISTS \`${STALE_VIEW}\``);
+    await executeSql(`DROP TABLE IF EXISTS \`${STALE_TABLE}\``);
+    await executeSql(`CREATE TABLE \`${STALE_TABLE}\` (id INT PRIMARY KEY)`);
+    await executeSql(`CREATE VIEW \`${STALE_VIEW}\` AS SELECT id FROM \`${STALE_TABLE}\``);
+    seedTargetUploadsOrphans();
+
+    const userCountBefore = await countRows('sys_user');
+    const deployRowCountsBefore: Record<string, number> = {};
+    for (const table of SYNC_EXCLUDED_TABLES) deployRowCountsBefore[table] = await countRows(table);
+    const dumpUncompressedBytes = zlib.gunzipSync(fs.readFileSync(dumpFile)).length;
+
+    fs.rmSync(backupDir, { recursive: true, force: true });
+    const res = runSyncImport(
+      applyBaseArgs([
+        '--db-file',
+        dumpFile,
+        '--uploads-file',
+        uploadsTar,
+        '--uploads-dir',
+        targetUploadsDir,
+      ]),
+    );
+    expect(res.status, res.stderr).toBe(0);
+    const report = parseJsonStdout(res);
+    expect(report).toMatchObject({ mode: 'apply', database: TEST_DB_NAME, runtimeEnv: 'development' });
+    expect(report.uploads).toMatchObject({ replaced: true, entries: UPLOAD_FIXTURES.length });
+    expect(report.dropped.tables).toContain(STALE_TABLE);
+    expect(report.dropped.tables).toContain('sys_user');
+    expect(report.dropped.views).toContain(STALE_VIEW);
+    for (const table of SYNC_EXCLUDED_TABLES) {
+      expect(report.dropped.tables).not.toContain(table);
+      expect(report.dropped.views).not.toContain(table);
+      expect(report.preserved[table]).toBe(deployRowCountsBefore[table]);
+    }
+    expect(report.imported).toMatchObject({
+      file: 'db.sql.gz',
+      uncompressedBytes: dumpUncompressedBytes,
+    });
+    expect(res.stderr).toContain('安全快照');
+
+    // 快照真实存在且为 mysqldump 产物
+    expect(typeof report.backup.filePath).toBe('string');
+    expect(report.backup.sizeBytes).toBeGreaterThan(0);
+    expect(fs.readFileSync(report.backup.filePath, 'utf8')).toContain('-- MySQL dump');
+    expect(res.stderr).not.toContain(DB_PASSWORD);
+
+    // 数据库：旧库独有表/视图被删；dump 内表/视图恢复；排除三表保留（仅 dump 后插入的哨兵行仍在）
+    expect(await tableExists(STALE_TABLE)).toBe(false);
+    expect(await tableExists(STALE_VIEW)).toBe(false);
+    expect(await tableExists(probeTable)).toBe(true);
+    expect(await tableExists(probeView)).toBe(true);
+    const probeRows = await queryRows<{ note: string }>(`SELECT note FROM \`${probeTable}\``);
+    expect(probeRows).toEqual([{ note: 'probe' }]);
+    expect(await countRows('sys_user')).toBe(userCountBefore);
+    for (const table of SYNC_EXCLUDED_TABLES) {
+      expect(await countRows(table)).toBe(deployRowCountsBefore[table]);
+    }
+    const sentinelRows = await queryRows<{ name: string }>('SELECT name FROM sys_deploy_server WHERE name = ?', [
+      SENTINEL_NAME,
+    ]);
+    expect(sentinelRows).toEqual([{ name: SENTINEL_NAME }]);
+
+    // 上传目录：先清空再解包，仅剩归档内文件（孤儿文件与旧子目录不残留）
+    const actualUploads = fs.readdirSync(targetUploadsDir).sort();
+    expect(actualUploads).toEqual([...UPLOAD_FIXTURES].sort());
+    expect(fs.existsSync(path.join(targetUploadsDir, 'orphan.txt'))).toBe(false);
+    expect(fs.existsSync(path.join(targetUploadsDir, 'nested'))).toBe(false);
+    for (const name of UPLOAD_FIXTURES) {
+      expect(fs.readFileSync(path.join(targetUploadsDir, name), 'utf8')).toBe(`fixture-${name}`);
+    }
   });
 });
