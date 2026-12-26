@@ -239,7 +239,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await page.setViewportSize(viewport);
   });
 
-  test('窗口状态持久化：宽高/最大化/打开集合恢复；x/y 仅页面会话保留；最小化不持久化；关窗再开位置重置', async ({
+  test('窗口状态持久化：宽高/最大化/打开集合恢复；x/y 仅页面会话保留；最小化状态持久化；关窗再开位置重置', async ({
     page,
   }) => {
     await loginAsAdmin(page);
@@ -267,7 +267,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await viewWindow.getByTestId('window-minimize').click();
     await expect(viewWindow).toBeHidden();
 
-    // 刷新页面：打开集合、宽高、最大化与 x/y（页面会话）恢复；最小化不持久化 → 还原为非最小化
+    // 刷新页面：打开集合、宽高、最大化与 x/y（页面会话）恢复；最小化状态持久化 → 仍收纳在任务栏
     await page.reload();
     await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
     await expect(page.getByTestId('window')).toHaveCount(2);
@@ -281,10 +281,15 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     expect(Math.abs(restoredBox!.height - moved!.height)).toBeLessThanOrEqual(2);
 
     const restoredView = windowFor(page, 'view-design');
+    await expect(restoredView).toBeHidden();
+    await expect(restoredView).toHaveAttribute('data-minimized', 'true');
+    await expect(restoredView).toHaveAttribute('data-maximized', 'true');
+    await expect(taskbarItemFor(page, 'view-design')).toHaveAttribute('data-minimized', 'true');
+
+    // 点击任务栏恢复最小化窗口（保持最大化）
+    await taskbarItemFor(page, 'view-design').click();
     await expect(restoredView).toBeVisible();
     await expect(restoredView).toHaveAttribute('data-minimized', 'false');
-    await expect(restoredView).toHaveAttribute('data-maximized', 'true');
-    await expect(taskbarItemFor(page, 'view-design')).toHaveAttribute('data-minimized', 'false');
 
     // 关闭 form-design 再打开：沿用上次宽高，位置不沿用（居中 + 层叠偏移）
     // 先还原最大化视图（否则覆盖桌面图标），待重新打开表单设计后再恢复其最大化
@@ -329,7 +334,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(reopenedView).toHaveAttribute('data-maximized', 'true');
   });
 
-  test('旧版本持久化数据：不沿用旧 x/y；宽高沿用；minimized 不还原', async ({ page }) => {
+  test('旧版本持久化数据：不沿用旧 x/y；宽高沿用；minimized 按持久化值还原', async ({ page }) => {
     await loginAsAdmin(page);
     const viewport = page.viewportSize()!;
 
@@ -370,14 +375,65 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await page.reload();
 
     const restored = windowFor(page, 'form-design');
+    await expect(restored).toBeHidden();
+    await expect(restored).toHaveAttribute('data-minimized', 'true');
+    await expect(taskbarItemFor(page, 'form-design')).toHaveAttribute('data-minimized', 'true');
+    // 点击任务栏恢复后再校验宽高与居中位置（旧 x/y 不沿用，会话位置已清空）
+    await taskbarItemFor(page, 'form-design').click();
     await expect(restored).toBeVisible();
-    await expect(restored).toHaveAttribute('data-minimized', 'false');
     const box = await restored.boundingBox();
     expect(Math.abs(box!.width - 820)).toBeLessThanOrEqual(2);
     expect(Math.abs(box!.height - 420)).toBeLessThanOrEqual(2);
     expect(Math.abs(box!.x - (viewport.width - 820) / 2)).toBeLessThanOrEqual(2);
     expect(Math.abs(box!.y - (viewport.height - 420) / 2)).toBeLessThanOrEqual(2);
     expect(Math.abs(box!.x - 777)).toBeGreaterThan(50);
+  });
+
+  test('刷新恢复最小化态：最小化窗口仍收纳在任务栏，点击任务栏恢复重建根标签（子标签不恢复）；关闭的窗口不复活', async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+
+    // 打开表单设计并进入新建设计器（产生子标签），随后最小化
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const formWindow = windowFor(page, 'form-design');
+    await expect(formWindow).toBeVisible();
+    await formWindow.getByTestId('form-create-btn').click();
+    await expect(formWindow.getByTestId('window-tab')).toHaveCount(1);
+    await formWindow.getByTestId('window-minimize').click();
+    await expect(formWindow).toBeHidden();
+    await expect(taskbarItemFor(page, 'form-design')).toHaveAttribute('data-minimized', 'true');
+
+    // 再打开视图设计保持显示：刷新后最小化与显示状态各自还原
+    await page.getByTestId('desktop-icon-view-design').dblclick();
+    await expect(windowFor(page, 'view-design')).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
+    await expect(page.getByTestId('window')).toHaveCount(2);
+    const restoredForm = windowFor(page, 'form-design');
+    await expect(restoredForm).toBeHidden();
+    await expect(restoredForm).toHaveAttribute('data-minimized', 'true');
+    await expect(taskbarItemFor(page, 'form-design')).toHaveAttribute('data-minimized', 'true');
+    const restoredView = windowFor(page, 'view-design');
+    await expect(restoredView).toBeVisible();
+    await expect(taskbarItemFor(page, 'view-design')).toHaveAttribute('data-minimized', 'false');
+
+    // 点击任务栏恢复：重建根标签，子标签不恢复
+    await taskbarItemFor(page, 'form-design').click();
+    await expect(restoredForm).toBeVisible();
+    await expect(restoredForm).toHaveAttribute('data-minimized', 'false');
+    await expect(restoredForm.getByTestId('window-tab')).toHaveCount(0);
+    await expect(restoredForm.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(restoredForm.getByTestId('form-table')).toBeVisible();
+
+    // 关闭的窗口不复活：关闭表单设计后刷新，打开集合不含该窗口
+    await restoredForm.getByTestId('window-close').click();
+    await expect(restoredForm).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
+    await expect(page.getByTestId('window')).toHaveCount(1);
+    await expect(windowFor(page, 'view-design')).toBeVisible();
   });
 
   test('桌面右键菜单：打开应用管理、排序方式、显示方式与刷新', async ({ page }) => {
