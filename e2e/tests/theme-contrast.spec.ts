@@ -203,6 +203,22 @@ test.describe('主题状态对比度契约与 FormCreate 视觉收口（Seam B�
         4.5,
       );
 
+      // 组件样式配置（设计器「样式」区 ConfigItem：尺寸/颜色/背景/边框/圆角/字体…）label 与其它 label 同色且对比度达标
+      const styleLabels = designer.locator('._fd-style-config ._fd-ci-label:visible');
+      await expect(styleLabels.first()).toBeVisible();
+      const styleLabelCount = await styleLabels.count();
+      expect(styleLabelCount, `${theme} 样式配置 label 应存在`).toBeGreaterThan(0);
+      for (let index = 0; index < styleLabelCount; index += 1) {
+        const styleLabel = styleLabels.nth(index);
+        const text = (await styleLabel.innerText()).trim();
+        const sample = await textContrast(styleLabel);
+        expect(
+          sample.ratio,
+          `${theme} 样式配置 label「${text}」对比度 (${JSON.stringify(sample)})`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(sample.color, `${theme} 样式配置 label「${text}」颜色应与右侧其它 label 一致`).toBe(labelSample.color);
+      }
+
       // 左侧调色板名称与图标在主题表面可读
       const paletteItem = designer.locator('._fc-l-item:visible').first();
       const paletteNameSample = await textContrast(paletteItem.locator('._fc-l-name'));
