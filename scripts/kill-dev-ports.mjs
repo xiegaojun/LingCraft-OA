@@ -8,7 +8,7 @@ const isWin = process.platform === 'win32';
 
 function run(cmd, args) {
   const r = spawnSync(cmd, args, { encoding: 'utf8' });
-  return r.status === 0 ? r.stdout ?? '' : '';
+  return r.status === 0 ? (r.stdout ?? '') : '';
 }
 
 function pidsOnPort(port) {
