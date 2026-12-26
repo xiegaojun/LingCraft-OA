@@ -35,13 +35,9 @@ export class FormDef extends Bone {
   @Attribute(DataTypes.JSON, { allowNull: true })
   declare rule: FormRuleBundle | null;
 
-  /** 启用草稿：运行时显示「保存草稿」按钮（跳过必填校验，保存 flow_status=none 记录） */
+  /** 启用草稿：绑定流程的表单新建时先保存草稿，草稿详情可保存并提交审批（无流程表单不受该开关影响） */
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })
   declare draftEnabled: boolean;
-
-  /** 合并保存与提交：运行时不显示单独「保存」按钮，提交按钮一步保存并发起审批 */
-  @Attribute(DataTypes.BOOLEAN, { allowNull: false })
-  declare mergeSaveSubmit: boolean;
 
   /** 表单按钮配置（JSON 数组，null 表示使用默认配置：提交/保存/保存草稿） */
   @Attribute(DataTypes.JSON, { allowNull: true })

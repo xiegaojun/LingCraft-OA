@@ -115,8 +115,6 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '间距',
       '卡片',
       '折叠面板',
-      '用户选择',
-      '部门选择',
       '用户选择器',
       '部门选择器',
       '角色选择器',
@@ -196,7 +194,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     for (const label of ['多行文本', '数字', '日期', '单选', '多选', '下拉单选', '开关', '评分']) {
       await clickPaletteItem(designer, label);
     }
-    await clickPaletteItem(designer, '用户选择');
+    await clickPaletteItem(designer, '用户选择器');
     await clickPaletteItem(designer, '流水号');
     await fillRight(designer, '流水号前缀', 'SQ');
 
@@ -215,7 +213,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       '下拉单选',
       '开关',
       '评分',
-      '用户选择',
+      '用户选择器',
       '流水号',
       '分组',
       '选项卡',
@@ -223,10 +221,9 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       expect(canvasText).toContain(text);
     }
 
-    // 右侧「表单配置」页签：原生表单配置 + LingCraft 区块（启用草稿开关）
+    // 右侧「表单配置」页签：原生表单配置 + LingCraft 区块（新建默认开启草稿，无需手动切换）
     await openFormConfigTab(designer);
     await expect(designer.getByTestId('lc-form-config')).toBeVisible();
-    await designer.getByTestId('settings-draft-enabled').click();
 
     // 保存 → 后端按 rule 派生字段/建表 → 回到列表
     await clickSave(designer);
@@ -284,11 +281,11 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
         'serial',
         'switch',
         'textarea',
-        'userSelect',
+        'userPicker',
       ].sort(),
     );
     expect(savedForm!.layout.map((node) => node.type)).toEqual(expect.arrayContaining(['group', 'grid', 'tabs']));
-    expect(savedForm!.rule.some((node) => node.type === 'lcUserSelect')).toBe(true);
+    expect(savedForm!.rule.some((node) => node.type === 'lcUserPicker')).toBe(true);
     expect(savedForm!.rule.some((node) => node.type === 'lcSerial')).toBe(true);
     await designWin.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);
@@ -723,11 +720,9 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await carryTarget.fill('title');
     await carryTarget.press('Tab');
 
-    // 表单配置页签：原生标签位置 + LingCraft 启用草稿/合并保存与提交
+    // 表单配置页签：原生标签位置 + LingCraft 启用草稿（新建默认开启；mergeSaveSubmit 已移除）
     await openFormConfigTab(designer);
     await rightItem(designer, '标签的位置').locator('.el-radio', { hasText: '左对齐' }).click();
-    await designer.getByTestId('settings-draft-enabled').click();
-    await designer.getByTestId('settings-merge-save-submit').click();
 
     // 原生预览：弹窗渲染当前规则
     await toolbarButton(designer, '预览').click();
@@ -746,7 +741,6 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       name: string;
       tableName: string;
       draftEnabled: boolean;
-      mergeSaveSubmit: boolean;
       option: { form?: Record<string, unknown> };
       settings: { labelPosition: string };
       fields: Array<Record<string, unknown>>;
@@ -756,7 +750,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     expect(savedForm).toBeTruthy();
     expect(savedForm!.tableName).toBe('e2e_native_designer');
     expect(savedForm!.draftEnabled).toBe(true);
-    expect(savedForm!.mergeSaveSubmit).toBe(true);
+    expect('mergeSaveSubmit' in savedForm!).toBe(false);
     expect(savedForm!.option.form).toMatchObject({ labelPosition: 'left' });
     expect(savedForm!.settings.labelPosition).toBe('left');
     expect(savedForm!.fields.find((field) => field.name === 'title')).toMatchObject({

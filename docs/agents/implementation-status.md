@@ -35,6 +35,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #87 | E1 表单运行时：宽度自适应 + 入口语义 | 已合并 `d840712` |
 - #87 表单运行时入口语义 合并提交 `d8407122c6f42ff313d8194f8d93a4e476671b0a`（去掉 .runtime-form max-width:760px 随内容区自适应；编辑入口纯保存无流程按钮，服务端移除审批中更新限制（审批中可编辑靠按钮权限）；查看/双击只读详情按身份显示：待办审批人→节点出线审批按钮（开启备注先弹共用 ApprovalCommentDialog）、发起人审批中→撤回、已驳回/已撤回→重新提交、其他人只读；e2e flow-runtime-entry 4 + view 3、test:flows 58、静态四项全绿。已知：非视图的表单菜单根入口保持原提交审批与审批中只读（草稿矩阵见 #88）；发起人自选重新提交 UI 未 e2e；README 与 #91 段落冲突已合并两侧语义）
 | #88 | E2 表单运行时：草稿矩阵重构 | 待实施（依赖 #87 已解除） |
+- #88 草稿矩阵重构 合并提交 `bfdb5e52a705cf39cd6882840379871541cf9a7c`（删除 mergeSaveSubmit（前后端+配置面板+测试）；draftEnabled 新建默认 true，存量 mergeSaveSubmit=true 幂等迁移为 draftEnabled=true（bootstrap）；按钮矩阵：开启草稿新建仅保存、保存后当前标签原地转详情、草稿详情=保存+提交；关闭草稿新建仅提交；无流程仅保存；表单菜单根入口一并纳入；e2e form-draft-matrix + form + user-picker-remote + workbench/enhancements 定向、test:forms 113、静态四项全绿；顺带修 #95 遗留 form.spec 调色板与 user-picker-remote userSelect 断言）
 | #89 | F1 审批备注：节点开关 + 弹窗输入 | 已合并 `63acf2b` |
 - #89 审批备注 合并提交 `63acf2ba3416f44a5f35a050d591cd148bf49c1d`（FlowNode 新增 commentEnabled：缺省关/旧定义与在途快照兼容/非法值 400；设计器节点面板开关；审批/退回/转交在开关开启时先弹「填写审批备注」0/500 可跳过、关闭时直接执行；术语统一「审批备注」；Seam A flows 55 用例含新 flow-comment 5 例、Seam B 新 spec 3 + flow/flow-buttons/todo-widget/workbench 全绿、静态四项全绿。已知：审批按钮组仅在 FlowDetailDrawer（工作台+待办浮窗）渲染，FormRuntimeView 只有提交审批；服务端不拦截「开关关闭却带 comment」的请求（开关只控 UI 弹窗））
 | #90 | F2 审批记录步骤条重设计 | 已合并 `ce51422` |
@@ -263,7 +264,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - **标准保存/草稿按钮权限**：不按 `menu:<menuId>:save|saveDraft` 权限码过滤（兼容 v1 非管理员保存；写记录仍校验入口菜单/按钮权限），README 已说明。
 - **文本类运算符**：保留 v1 文本比较运算符（gt/gte/lt/lte/between）且新配置同样可用，为旧配置超集（README 已更新措辞，避免「仅旧配置」误导）。
 - **旧桌面偏好**：旧 localStorage 桌面偏好不迁移，回退默认值。
-- **`submitButton` 语义**：`visible=false` 隐藏标准「保存」按钮，`text` 覆盖保存按钮文案并在开启合并保存与提交时作为提交按钮文案（README 已说明）。
+- **`submitButton` 语义**：`visible=false` 隐藏标准「保存」按钮，`text` 覆盖保存按钮文案（提交按钮沿用按钮配置/默认「提交」；#88 已移除合并保存提交）。
 - **审批记录接口**：`GET /api/flows/records/:formId/:recordId/detail` 仅需登录（与表单记录运行时读取规则一致，不额外校验菜单/按钮权限）。
 - **Mermaid 源码**：服务端不解析语法，仅保存与安全 JSON 校验，非法源码由前端显示错误态。
 

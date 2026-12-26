@@ -118,7 +118,7 @@ test.describe('选人统一全局弹窗触发器与远程选择、防卡死与�
     expect(approvalNode.approver).toEqual({ type: 'user', userIds: [approver.id] });
   });
 
-  test('表单 userSelect/userPicker 远程接入：不拉 /form-options/users、远程弹窗带出字段与多选规则正确并保存', async ({
+  test('表单 userPicker 远程接入：不拉 /form-options/users、远程弹窗带出字段与多选规则正确并保存', async ({
     page,
     request,
   }) => {
@@ -143,7 +143,7 @@ test.describe('选人统一全局弹窗触发器与远程选择、防卡死与�
       name: '远程带出表单',
       tableName: 'e2e_c2_carry_form',
       fields: [
-        { name: 'owner', label: '负责人', type: 'userSelect' },
+        { name: 'owner', label: '负责人', type: 'userPicker' },
         {
           name: 'radio_member',
           label: '圆点单选成员',
@@ -201,9 +201,11 @@ test.describe('选人统一全局弹窗触发器与远程选择、防卡死与�
     const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
     await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
 
-    // userSelect 改全局弹窗触发器并正常保存 id
-    await expect(runtimeWin.getByTestId('runtime-field-owner')).toHaveClass(/user-picker-trigger/);
-    await pickRemoteUserSelect(page, runtimeWin.getByTestId('runtime-field-owner'), ['超级管理员']);
+    // userPicker 触发器单值选择并正常保存 id
+    await expect(runtimeWin.getByTestId('runtime-field-owner')).toHaveClass(/runtime-picker-trigger/);
+    await pickRemoteUserDialogOptions(page, runtimeWin.getByTestId('runtime-field-owner'), 'runtime-user-picker', [
+      '超级管理员',
+    ]);
     await expect(runtimeWin.getByTestId('runtime-field-owner')).toContainText('超级管理员');
 
     // 单选远程弹窗：直接点击选项内 .el-radio 圆圈只触发一次选中，confirm 返回该用户 id
@@ -245,7 +247,7 @@ test.describe('选人统一全局弹窗触发器与远程选择、防卡死与�
 
     await runtimeWin.getByTestId('runtime-submit').click();
     await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');
-    expect(userOptionRequests, '仅含 userSelect/userPicker 的表单不应请求全量用户选项').toEqual([]);
+    expect(userOptionRequests, '仅含 userPicker 的表单不应请求全量用户选项').toEqual([]);
 
     const records = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as {
       list: Array<Record<string, unknown>>;
@@ -347,8 +349,8 @@ test.describe('选人统一全局弹窗触发器与远程选择、防卡死与�
       tableName: 'e2e_t77_initiator_form',
       fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
     })) as { id: number };
-    // 合并保存与提交：新记录即显示审批控件（含发起人自选触发器）
-    await apiPut(request, token, `/api/forms/${form.id}`, { mergeSaveSubmit: true });
+    // 关闭草稿（票 #88 草稿矩阵）：绑定流程新建仅「提交」，审批控件（含发起人自选触发器）直接显示
+    await apiPut(request, token, `/api/forms/${form.id}`, { draftEnabled: false });
     await apiPost(request, token, '/api/flows', {
       name: '发起人自选流程',
       formId: form.id,

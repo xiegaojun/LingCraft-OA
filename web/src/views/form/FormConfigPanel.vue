@@ -14,7 +14,6 @@ interface EvolutionRow {
 
 interface FormConfigContext {
   draftEnabled: boolean;
-  mergeSaveSubmit: boolean;
   submitButtonVisible: boolean;
   submitButtonText: string;
   resetButtonVisible: boolean;
@@ -112,16 +111,11 @@ function buttonConfigLabelOf(config: FormButtonConfig): string {
       <div class="lc-form-config-row">
         <div class="lc-form-config-label">
           <span>启用草稿</span>
-          <small>运行时显示「保存草稿」按钮：跳过必填校验，保存未提交审批的草稿记录</small>
+          <small>
+            仅对绑定流程的表单生效：开启时新建先「保存」草稿，保存后原地进入详情并显示「保存」「提交」；关闭时新建仅「提交」；无流程表单任何状态仅「保存」
+          </small>
         </div>
         <el-switch v-model="ctx.draftEnabled" data-testid="settings-draft-enabled" />
-      </div>
-      <div class="lc-form-config-row">
-        <div class="lc-form-config-label">
-          <span>合并保存与提交</span>
-          <small>运行时不显示单独「保存」按钮，只显示「提交」按钮（一步保存并发起审批）</small>
-        </div>
-        <el-switch v-model="ctx.mergeSaveSubmit" data-testid="settings-merge-save-submit" />
       </div>
     </div>
 

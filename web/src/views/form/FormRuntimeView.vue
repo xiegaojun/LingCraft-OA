@@ -337,12 +337,12 @@ const readOnlyTipTestId = computed(() => {
   if (props.readOnly === true) return 'runtime-view-readonly-tip';
   return 'runtime-readonly-tip';
 });
-/** 启用草稿：显示「保存草稿」按钮（跳过前端必填校验，后端以 draft 参数保存 flow_status=none 记录） */
+/**
+ * 启用草稿（票 #88 草稿矩阵）：仅对绑定流程的表单生效。
+ * 开启时新建仅「保存」草稿，保存后当前标签原地转详情并显示「保存」+「提交」；关闭时新建仅「提交」。
+ * 无流程绑定的表单不受该开关影响，任何状态仅「保存」。
+ */
 const draftEnabled = computed(() => form.value?.draftEnabled === true);
-/** 合并保存与提交：隐藏单独「保存」按钮，提交按钮一步保存并发起审批 */
-const mergeSaveSubmit = computed(() => form.value?.mergeSaveSubmit === true);
-/** 视图编辑入口为纯保存：即使开启合并保存与提交，也保留「保存」按钮（合并开关重构属 #88） */
-const mergeSaveSubmitForEntry = computed(() => mergeSaveSubmit.value && props.viewEdit !== true);
 
 /**
  * 提交审批时携带的菜单 id：显式标签参数 submitMenuId（工作台草稿子标签）优先；表单菜单运行时为菜单 id；
@@ -450,10 +450,26 @@ interface RuntimeActionEntry {
 }
 
 /**
- * 表单按钮配置 → 运行时动作按钮（按配置排序；过滤定义/本地隐藏、按权限、草稿与合并保存提交开关协调）：
+ * 「保存」按钮显隐（草稿矩阵）：
+ * - 视图编辑入口（#87）：纯保存，显示；
+ * - 无流程绑定：任何状态仅「保存」，显示；
+ * - 绑定流程：新建时开启草稿才显示（关闭草稿新建仅「提交」），已有记录详情显示；
+ * - 表单级配置隐藏提交按钮时保持历史行为不渲染。
+ */
+const showSaveAction = computed(() => {
+  if (formSettings.value.submitButton.visible === false) return false;
+  if (props.viewEdit === true) return true;
+  if (boundFlows.value.length === 0) return true;
+  if (activeRecordId.value !== null) return true;
+  return draftEnabled.value;
+});
+
+/**
+ * 表单按钮配置 → 运行时动作按钮（按配置排序；过滤定义/本地隐藏、按权限，并统一按草稿矩阵显隐）：
  * - 内联自定义按钮（key）：权限码 menu:<menuId>:custom:<key>，点击执行事件脚本（function onClick($inject)）；
  * - 旧目录自定义按钮引用（兼容）：按定义权限码显示并执行其 JS 脚本；
- * - 标准按钮走内置语义（save/saveDraft/submit），合并保存与提交开启时隐藏单独保存按钮；启用草稿开启时才显示保存草稿。
+ * - 标准按钮走内置语义（save/submit）；旧「保存草稿」按钮不再单独渲染（保存永远产生草稿），
+ *   提交按钮显隐由 showApprovalControls 决定（无流程隐藏；开启草稿新建隐藏，保存转详情后显示）。
  */
 const actionEntries = computed<RuntimeActionEntry[]>(() => {
   const formValue = form.value;
@@ -480,7 +496,7 @@ const actionEntries = computed<RuntimeActionEntry[]>(() => {
     if (config.action) {
       const action = config.action;
       if (action === 'save') {
-        if (mergeSaveSubmitForEntry.value || formSettings.value.submitButton.visible === false) continue;
+        if (!showSaveAction.value) continue;
         entries.push({
           key: 'save',
           action,
@@ -493,28 +509,15 @@ const actionEntries = computed<RuntimeActionEntry[]>(() => {
           script: null,
         });
       } else if (action === 'saveDraft') {
-        if (!draftEnabled.value) continue;
-        entries.push({
-          key: 'saveDraft',
-          action,
-          testId: 'runtime-save-draft',
-          label: config.label || FORM_STANDARD_ACTION_LABELS.saveDraft,
-          icon: config.icon || '',
-          style: 'default',
-          custom: false,
-          buttonId: 0,
-          script: null,
-        });
+        // 草稿矩阵：保存按钮统一承载草稿语义，不再单独渲染「保存草稿」
+        continue;
       } else if (action === 'submit') {
         if (!showApprovalControls.value) continue;
         entries.push({
           key: 'submit',
           action,
           testId: 'runtime-submit-approval',
-          label:
-            (mergeSaveSubmit.value && formSettings.value.submitButton.text) ||
-            config.label ||
-            (mergeSaveSubmit.value ? FORM_STANDARD_ACTION_LABELS.submit : '提交审批'),
+          label: config.label || FORM_STANDARD_ACTION_LABELS.submit,
           icon: config.icon || '',
           style: 'warning',
           custom: false,
@@ -545,7 +548,7 @@ const actionEntries = computed<RuntimeActionEntry[]>(() => {
     }
     const action = standardButtonAction(def);
     if (action === 'save') {
-      if (mergeSaveSubmitForEntry.value || formSettings.value.submitButton.visible === false) continue;
+      if (!showSaveAction.value) continue;
       entries.push({
         key: 'save',
         action,
@@ -558,28 +561,15 @@ const actionEntries = computed<RuntimeActionEntry[]>(() => {
         script: null,
       });
     } else if (action === 'saveDraft') {
-      if (!draftEnabled.value) continue;
-      entries.push({
-        key: 'saveDraft',
-        action,
-        testId: 'runtime-save-draft',
-        label: config.label || def.name,
-        icon,
-        style: 'default',
-        custom: false,
-        buttonId: def.id,
-        script: null,
-      });
+      // 草稿矩阵：保存按钮统一承载草稿语义，不再单独渲染「保存草稿」
+      continue;
     } else if (action === 'submit') {
       if (!showApprovalControls.value) continue;
       entries.push({
         key: 'submit',
         action,
         testId: 'runtime-submit-approval',
-        label:
-          (mergeSaveSubmit.value && formSettings.value.submitButton.text) ||
-          config.label ||
-          (mergeSaveSubmit.value ? def.name : '提交审批'),
+        label: config.label || def.name || FORM_STANDARD_ACTION_LABELS.submit,
         icon,
         style: 'warning',
         custom: false,
@@ -602,7 +592,7 @@ async function handleActionEntryClick(entry: RuntimeActionEntry): Promise<void> 
     return;
   }
   if (entry.action === 'save') {
-    await handleSubmit();
+    await handleSaveAction();
   } else if (entry.action === 'saveDraft') {
     await handleSaveDraft();
   } else if (entry.action === 'submit') {
@@ -1246,30 +1236,45 @@ async function handleSubmit(
   }
   saving.value = true;
   try {
+    const wasNew = activeRecordId.value === null;
     const payload = buildPayload();
     const draft = options.draft === true;
     const actionOptions =
       actionMenuId.value !== null || draft
         ? { menuId: actionMenuId.value ?? undefined, draft: draft || undefined }
         : undefined;
-    const saved = activeRecordId.value
-      ? await updateRecord(formId.value, activeRecordId.value, payload, actionOptions)
-      : await createRecord(formId.value, payload, actionOptions);
+    const saved = wasNew
+      ? await createRecord(formId.value, payload, actionOptions)
+      : await updateRecord(formId.value, activeRecordId.value as number, payload, actionOptions);
     activeRecordId.value = saved.id;
     activeFlowStatus.value = saved.flowStatus;
     activeFlowInstanceId.value = saved.flowInstanceId;
     // 以保存后的记录回填：流水号生成结果与业务组件回显名称（<列名>Name / <列名>Title）立即生效
     fillFromRecord(saved as Record<string, unknown>);
-    savedTip.value = `${draft ? '草稿已保存' : '保存成功'}（记录 ID：${saved.id}）`;
-    ElMessage.success(draft ? '草稿已保存' : '保存成功');
+    savedTip.value = `保存成功（记录 ID：${saved.id}）`;
+    ElMessage.success('保存成功');
     // 表单事件 onSubmit：保存成功后执行（复用用户脚本执行器与 api/ctx；失败仅提示不撤销已保存记录）
     await runFormEvent('onSubmit');
-    // 标签上下文内联动：关闭对应子标签（根标签不关闭）并通知同窗口父列表刷新（同一表单的数据变更）
     if (options.completeTab !== false) {
-      desktop.completeTab(tabContext.value.menuId, tabContext.value.tabId, {
-        formId: formId.value,
-        recordId: saved.id,
-      });
+      // 草稿矩阵：开启草稿的表单绑定流程新建保存后，当前标签原地转为详情（不新开/不关闭标签）
+      const turnToDetail =
+        wasNew && draft && boundFlows.value.length > 0 && draftEnabled.value && props.viewEdit !== true;
+      if (turnToDetail) {
+        desktop.updateFormTab(tabContext.value.menuId, tabContext.value.tabId, formId.value, form.value.name, {
+          recordId: saved.id,
+        });
+        desktop.notifyTabSaved(tabContext.value.menuId, tabContext.value.tabId, {
+          kind: 'form',
+          formId: formId.value,
+          recordId: saved.id,
+        });
+      } else {
+        // 标签上下文内联动：关闭对应子标签（根标签不关闭）并通知同窗口父列表刷新（同一表单的数据变更）
+        desktop.completeTab(tabContext.value.menuId, tabContext.value.tabId, {
+          formId: formId.value,
+          recordId: saved.id,
+        });
+      }
     }
     return saved;
   } catch (error) {
@@ -1293,6 +1298,19 @@ async function validateStepFields(): Promise<boolean> {
 
 /** 保存草稿：跳过前端必填校验，后端按 draft 保存（flow_status 保持 none） */
 async function handleSaveDraft(): Promise<FormRecordItem | undefined> {
+  return handleSubmit({ validate: false, draft: true });
+}
+
+/**
+ * 草稿矩阵「保存」：
+ * - 视图编辑入口（#87）：纯保存（校验后普通保存，不发起/改变审批流程）；
+ * - 无流程绑定：普通保存（保留必填校验，任何状态仅「保存」）；
+ * - 绑定流程：保存永远产生草稿（跳过前端必填校验、后端 draft=1；新建保存后原地转详情）。
+ */
+async function handleSaveAction(): Promise<FormRecordItem | undefined> {
+  if (props.viewEdit === true || boundFlows.value.length === 0) {
+    return handleSubmit();
+  }
   return handleSubmit({ validate: false, draft: true });
 }
 
@@ -1466,47 +1484,42 @@ const runtimeOption = computed<Record<string, unknown>>(
   () => buildRuntimeOption({ option: form.value?.option, settings: formSettings.value }).option,
 );
 
-/** 提交（提交审批）按钮显隐：有绑定流程且具备 submit 按钮权限；合并保存与提交时未保存的新记录也显示 */
+/**
+ * 提交（提交审批）按钮显隐（#88 草稿矩阵）：
+ * 有绑定流程且具备 submit 按钮权限；开启草稿时新建仅「保存」，保存原地转详情（已有记录）后才显示「提交」；
+ * 关闭草稿时新建直接显示「提交」；无流程/只读/视图编辑入口不显示。
+ */
 const showApprovalControls = computed(
   () =>
     props.viewEdit !== true &&
     !isReadOnly.value &&
     boundFlows.value.length > 0 &&
     canSubmitApproval.value &&
-    (activeRecordId.value !== null || mergeSaveSubmit.value),
+    (activeRecordId.value !== null || !draftEnabled.value),
 );
 
 /**
- * 提交（提交审批）：合并保存与提交开启时先保存（含必填校验）再发起审批（一步完成）；
- * 未开启时沿用 v1 语义：已有记录且表单绑定流程时提交审批，否则按保存处理。
- * 视图编辑入口为纯保存：不发起审批，按普通保存处理。
+ * 提交（提交审批）：
+ * - 视图编辑入口为纯保存：不发起审批，按普通保存处理；
+ * - 无流程绑定/无提交权限：按保存处理；
+ * - 绑定流程：先按当前表单值校验并保存（新记录关闭草稿直接提交一步完成；已有草稿详情提交前同步最新值），
+ *   再发起审批；保存/校验失败则不发起流程。
  */
 async function handleSubmitWithApproval(): Promise<void> {
-  if (props.viewEdit === true) {
+  if (props.viewEdit === true || boundFlows.value.length === 0 || !canSubmitApproval.value) {
     await handleSubmit();
     return;
   }
-  if (mergeSaveSubmit.value) {
-    const willSubmit = boundFlows.value.length > 0 && canSubmitApproval.value;
-    const saved = await handleSubmit({ completeTab: !willSubmit });
-    if (!saved) return;
-    if (willSubmit) {
-      await handleSubmitApproval();
-    }
-    return;
-  }
-  if (activeRecordId.value !== null && boundFlows.value.length > 0 && canSubmitApproval.value) {
-    await handleSubmitApproval();
-  } else {
-    await handleSubmit();
-  }
+  const saved = await handleSubmit({ validate: true, draft: false, completeTab: false });
+  if (!saved) return;
+  await handleSubmitApproval();
 }
 
 /** 标准按钮内置语义（按表单运行时上下文）：保存 / 保存草稿 / 提交 / 重置 */
 async function runStandardFormAction(action: string | null, label: string): Promise<void> {
   switch (action) {
     case 'save':
-      await handleSubmit();
+      await handleSaveAction();
       break;
     case 'saveDraft':
       await handleSaveDraft();

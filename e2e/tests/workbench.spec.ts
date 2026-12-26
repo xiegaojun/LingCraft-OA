@@ -207,8 +207,8 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     const formWin = windowFor(page, `menu-${formMenu.id}`);
     await expect(formWin.getByTestId('form-runtime-view')).toBeVisible();
     await formWin.getByTestId('runtime-field-note').fill('草稿备注');
-    await formWin.getByTestId('runtime-save-draft').click();
-    await expect(formWin.getByTestId('runtime-save-success')).toContainText('草稿已保存');
+    await formWin.getByTestId('runtime-submit').click();
+    await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
     const recordId = Number(/(\d+)/.exec(await formWin.getByTestId('runtime-record-id').innerText())![1]);
     const savedDraft = (await apiGet(request, token, `/api/forms/${fixture.formId}/records/${recordId}`)) as RecordBody;
     expect(savedDraft).toMatchObject({ flowStatus: 'none', title: null, note: '草稿备注' });
@@ -235,7 +235,7 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     await expect(win.getByTestId('runtime-mode')).toHaveText('编辑记录');
     await expect(win.getByTestId('runtime-field-note')).toHaveValue('草稿备注');
     await win.getByTestId('runtime-field-title').fill('补全标题');
-    await win.getByTestId('runtime-save-draft').click();
+    await win.getByTestId('runtime-submit').click();
     await expect(win.getByTestId('window-tab')).toHaveCount(0);
     await expect(draftsTable).toContainText('补全标题');
     await expect(win.getByTestId('flow-tab-drafts')).toContainText('草稿（1）');
@@ -333,8 +333,8 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     const formWin = windowFor(page, `menu-${formMenu.id}`);
     await expect(formWin.getByTestId('form-runtime-view')).toBeVisible();
     await formWin.getByTestId('runtime-field-note').fill('视图草稿备注');
-    await formWin.getByTestId('runtime-save-draft').click();
-    await expect(formWin.getByTestId('runtime-save-success')).toContainText('草稿已保存');
+    await formWin.getByTestId('runtime-submit').click();
+    await expect(formWin.getByTestId('runtime-save-success')).toContainText('保存成功');
     const applicantDraftPage = await draftPageOf(request, applicantToken);
     expect(applicantDraftPage.list).toHaveLength(1);
     const recordId = applicantDraftPage.list[0].recordId;
@@ -358,7 +358,7 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     await expect(win.getByTestId('runtime-mode')).toHaveText('编辑记录');
     await expect(win.getByTestId('runtime-field-note')).toHaveValue('视图草稿备注');
     await win.getByTestId('runtime-field-title').fill('视图草稿标题');
-    await win.getByTestId('runtime-save-draft').click();
+    await win.getByTestId('runtime-submit').click();
     await expect(win.getByTestId('window-tab')).toHaveCount(0);
     await expect(draftsTable).toContainText('视图草稿标题');
     const updatedDraft = (await apiGet(
