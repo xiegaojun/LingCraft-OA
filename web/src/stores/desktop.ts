@@ -132,12 +132,13 @@ interface PersistedWindow {
   width: number;
   height: number;
   maximized: boolean;
+  minimized: boolean;
   zIndex: number;
 }
 
 interface PersistedDesktopState {
   version: number;
-  /** 已打开窗口集合（含当前宽高与最大化状态） */
+  /** 已打开窗口集合（含当前宽高、最大化与最小化状态） */
   windows: PersistedWindow[];
   /** 按窗口（菜单 id）记住的最近宽高与最大化状态：关闭窗口后保留，重开时沿用 */
   savedWindows?: Record<string, PersistedWindowMetrics>;
@@ -497,7 +498,7 @@ export const useDesktopStore = defineStore('desktop', () => {
     }
     const state: PersistedDesktopState = {
       version: 2,
-      // 仅持久化真实菜单窗口；x/y、minimized 与标签页不持久化
+      // 仅持久化真实菜单窗口；x/y 与标签页不持久化（minimized 随窗口持久化，刷新后仍收纳在任务栏）
       windows: windows.value
         .filter((win) => realMenuIds.has(win.menuId))
         .map((win) => ({
@@ -505,6 +506,7 @@ export const useDesktopStore = defineStore('desktop', () => {
           width: win.width,
           height: win.height,
           maximized: win.maximized,
+          minimized: win.minimized,
           zIndex: win.zIndex,
         })),
       savedWindows,
@@ -572,8 +574,8 @@ export const useDesktopStore = defineStore('desktop', () => {
         width: size.width,
         height: size.height,
         maximized,
-        // minimized 不持久化：重启/刷新后还原为非最小化
-        minimized: false,
+        // minimized 按持久化值还原（旧数据无该字段时按非最小化）；标签页不持久化，恢复时重建根标签
+        minimized: Boolean(item.minimized),
         zIndex: finiteNumber(item.zIndex, 1),
         reloadSeq: 0,
         tabs: [createRootTab(item.menuId)],
