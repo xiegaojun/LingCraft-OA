@@ -15,6 +15,15 @@
 
 所有 worktree 共用同一个 MySQL 测试库与 E2E 端口，**票之间串行**：不要并行跑两个实施/合并子代理（编排者等当前子代理返回后再起下一个）。
 
+### 1.1 并行实施模式（v5 起验证可用，资源隔离前提）
+
+harness 原生支持按 worktree 隔离：Seam A 库名 `MYSQL_DATABASE_TEST`（server/config/config.unittest.ts）、E2E 端口 `E2E_SERVER_PORT`/`E2E_WEB_PORT`（e2e/playwright.config.ts）。满足以下条件可**并行实施、串行合并**：
+
+1. 每票先 `CREATE DATABASE` 独立测试库（utf8mb4，Windows MySQL 库名小写），并分配互不重叠的 E2E 端口对（如 7111/4281、7112/4282、7113/4283）。
+2. 实施子代理 prompt 强制：**一切测试/服务命令带本票 env 前缀**；**禁止 `pnpm dev`**（scripts/kill-dev-ports.mjs 杀共享固定端口会误杀兄弟 worktree 服务），UI 验证一律带 env 的 `pnpm test:e2e <spec>`。
+3. 合并仍串行：子代理只把集成分支 merge 进自己分支；主仓 merge + `merge-ticket.mjs` 收尾由编排者逐票执行（收尾校验跑默认端口，须等并行波次全部返回后再跑）。
+4. 并行波次选**互不依赖**的票；有 blocked-by 的票等前置票合并后再起。
+
 ## 2. 拆票与子代理预算
 
 - 子代理轮次上限 **300**（本环境实测；旧记录 150 已过时）。**检查点必须写进实施子代理 prompt**：
