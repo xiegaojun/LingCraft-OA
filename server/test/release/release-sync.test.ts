@@ -9,13 +9,7 @@ function authHeader(token: string) {
   return { Authorization: `Bearer ${token}` };
 }
 
-const ENV_KEYS = [
-  'LC_RUNTIME_ENV',
-  'RELEASE_BASE_DIR',
-  'RELEASE_STATE_ROOT',
-  'RELEASE_TEST_MODE',
-  'DEPLOY_SECRET_KEY',
-];
+const ENV_KEYS = ['LC_RUNTIME_ENV', 'RELEASE_BASE_DIR', 'RELEASE_STATE_ROOT', 'RELEASE_TEST_MODE', 'DEPLOY_SECRET_KEY'];
 
 /** 同步任务命名空间（development 另立 dev，不借用源环境 envKey 以免锁住远端环境） */
 const SYNC_NAMESPACES = ['dev', 'test', 'prod'] as const;
@@ -107,7 +101,11 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
         });
       expect(menuOnlyUser.status).toBe(200);
       const menuOnlyToken = (await loginAs(app, 'sync-menu-only', 'sync-menu-only-123')).token;
-      const denied = await app.httpRequest().post('/api/release/sync').set(authHeader(menuOnlyToken)).send({ sourceEnv: 'test' });
+      const denied = await app
+        .httpRequest()
+        .post('/api/release/sync')
+        .set(authHeader(menuOnlyToken))
+        .send({ sourceEnv: 'test' });
       expect(denied.status).toBe(403);
 
       const syncRole = await app
@@ -129,7 +127,11 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
       expect(syncUser.status).toBe(200);
       const syncToken = (await loginAs(app, 'sync-operator', 'sync-operator-123')).token;
       await clearSyncTasks();
-      const allowed = await app.httpRequest().post('/api/release/sync').set(authHeader(syncToken)).send({ sourceEnv: 'test' });
+      const allowed = await app
+        .httpRequest()
+        .post('/api/release/sync')
+        .set(authHeader(syncToken))
+        .send({ sourceEnv: 'test' });
       expect(allowed.status, JSON.stringify(allowed.body)).toBe(200);
       expect(typeof allowed.body.data.taskId).toBe('string');
     });
@@ -151,7 +153,11 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
 
     test('任务台账：任务落在 dev 命名空间且不写源环境命名空间', async () => {
       await clearSyncTasks();
-      const res = await app.httpRequest().post('/api/release/sync').set(authHeader(adminToken)).send({ sourceEnv: 'prod' });
+      const res = await app
+        .httpRequest()
+        .post('/api/release/sync')
+        .set(authHeader(adminToken))
+        .send({ sourceEnv: 'prod' });
       expect(res.status).toBe(200);
       const taskId = res.body.data.taskId as string;
 
@@ -183,7 +189,11 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
           updatedAt: new Date().toISOString(),
         }),
       );
-      const conflict = await app.httpRequest().post('/api/release/sync').set(authHeader(adminToken)).send({ sourceEnv: 'test' });
+      const conflict = await app
+        .httpRequest()
+        .post('/api/release/sync')
+        .set(authHeader(adminToken))
+        .send({ sourceEnv: 'test' });
       expect(conflict.status).toBe(409);
 
       await clearSyncTasks();
@@ -211,12 +221,20 @@ describe('发布管理：环境数据同步骨架（syncData 权限码 / 方向�
     });
 
     test('方向矩阵：测试环境仅可从生产同步，源为测试或非法值被拒', async () => {
-      const res = await app.httpRequest().post('/api/release/sync').set(authHeader(adminToken)).send({ sourceEnv: 'prod' });
+      const res = await app
+        .httpRequest()
+        .post('/api/release/sync')
+        .set(authHeader(adminToken))
+        .send({ sourceEnv: 'prod' });
       expect(res.status, JSON.stringify(res.body)).toBe(200);
       expect(res.body.data).toMatchObject({ sourceEnv: 'prod', targetEnv: 'test' });
       expect(fs.existsSync(taskFile('test', res.body.data.taskId))).toBe(true);
 
-      const reverse = await app.httpRequest().post('/api/release/sync').set(authHeader(adminToken)).send({ sourceEnv: 'test' });
+      const reverse = await app
+        .httpRequest()
+        .post('/api/release/sync')
+        .set(authHeader(adminToken))
+        .send({ sourceEnv: 'test' });
       expect(reverse.status).toBe(403);
       expect(reverse.body.message).toContain('生产');
     });
