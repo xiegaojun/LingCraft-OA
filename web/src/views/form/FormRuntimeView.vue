@@ -1558,6 +1558,7 @@ provide(FORM_RUNTIME_KEY, {
 
 .runtime-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-bottom: 12px;
@@ -1578,7 +1579,8 @@ provide(FORM_RUNTIME_KEY, {
 }
 
 .runtime-form {
-  max-width: 760px;
+  box-sizing: border-box;
+  width: 100%;
   padding: 16px 18px 18px;
   border: 1px solid var(--lc-border);
   border-radius: var(--lc-radius-lg);
