@@ -12,6 +12,8 @@ export interface RuntimeState {
   recordId: number | null;
   flowInstanceId: number | null;
   readOnly: boolean;
+  /** 视图编辑入口纯保存（#87）：隐藏标准「提交」流程按钮 */
+  hideFlowSubmit: boolean;
   /** 当前表单值快照（随 form-create 值变化同步，供展示节点/中文大写金额等实时读取） */
   values: Record<string, unknown>;
 }

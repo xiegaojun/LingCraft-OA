@@ -89,6 +89,11 @@ const props = defineProps<{
   /** 只读查看模式（视图「查看」行操作）：禁用输入并隐藏保存/重置/提交/脚本动作按钮 */
   readOnly?: boolean;
   /**
+   * 视图「编辑」入口（openEdit，票 #87）：纯保存（不显示任何流程按钮）；
+   * 审批中记录仍允许编辑（由视图编辑按钮权限控制，不锁编辑）。
+   */
+  viewEdit?: boolean;
+  /**
    * 已删除记录只读查看（回收站「查看」，票 #84）：记录经回收站已删记录接口读取（仍按删除人隔离），
    * 始终只读（无流程按钮、不可编辑、不可保存）。
    */
@@ -169,6 +174,7 @@ const runtimeState = reactive<RuntimeState>({
   recordId: null,
   flowInstanceId: null,
   readOnly: false,
+  hideFlowSubmit: props.viewEdit === true,
   values: {},
 });
 
@@ -199,9 +205,12 @@ const formId = computed(() => {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 });
 
-/** 审批期间（pending）、视图「查看」只读模式或回收站已删记录查看：禁用输入、隐藏保存/重置与提交审批 */
+/** 审批期间（pending，视图「编辑」入口除外）、视图「查看」只读模式或回收站已删记录查看：禁用输入、隐藏保存/重置与提交审批 */
 const isReadOnly = computed(
-  () => activeFlowStatus.value === 'pending' || props.readOnly === true || props.deleted === true,
+  () =>
+    (activeFlowStatus.value === 'pending' && props.viewEdit !== true) ||
+    props.readOnly === true ||
+    props.deleted === true,
 );
 /** 记录模式标签：查看（只读）/ 编辑 / 新增 */
 const runtimeModeLabel = computed(() => {
@@ -223,6 +232,8 @@ const readOnlyTipTestId = computed(() => {
 const draftEnabled = computed(() => form.value?.draftEnabled === true);
 /** 合并保存与提交：隐藏单独「保存」按钮，提交按钮一步保存并发起审批 */
 const mergeSaveSubmit = computed(() => form.value?.mergeSaveSubmit === true);
+/** 视图编辑入口为纯保存：即使开启合并保存与提交，也保留「保存」按钮（合并开关重构属 #88） */
+const mergeSaveSubmitForEntry = computed(() => mergeSaveSubmit.value && props.viewEdit !== true);
 
 /**
  * 提交审批时携带的菜单 id：显式标签参数 submitMenuId（工作台草稿子标签）优先；表单菜单运行时为菜单 id；
@@ -301,9 +312,14 @@ const footerButtonEntries = computed<Array<{ node: FormButtonLayoutNode; display
       (code) => auth.hasButton(code),
       customButtonMenuIds.value,
     );
-    if (display) {
-      entries.push({ node, display });
+    if (!display) {
+      continue;
     }
+    // 视图编辑入口纯保存：表单底部提交（流程）按钮不显示
+    if (props.viewEdit === true && display.action === 'submit') {
+      continue;
+    }
+    entries.push({ node, display });
   }
   return entries;
 });
@@ -355,7 +371,7 @@ const actionEntries = computed<RuntimeActionEntry[]>(() => {
     if (config.action) {
       const action = config.action;
       if (action === 'save') {
-        if (mergeSaveSubmit.value || formSettings.value.submitButton.visible === false) continue;
+        if (mergeSaveSubmitForEntry.value || formSettings.value.submitButton.visible === false) continue;
         entries.push({
           key: 'save',
           action,
@@ -419,7 +435,7 @@ const actionEntries = computed<RuntimeActionEntry[]>(() => {
     }
     const action = standardButtonAction(def);
     if (action === 'save') {
-      if (mergeSaveSubmit.value || formSettings.value.submitButton.visible === false) continue;
+      if (mergeSaveSubmitForEntry.value || formSettings.value.submitButton.visible === false) continue;
       entries.push({
         key: 'save',
         action,
@@ -1189,6 +1205,7 @@ const runtimeOption = computed<Record<string, unknown>>(
 /** 提交（提交审批）按钮显隐：有绑定流程且具备 submit 按钮权限；合并保存与提交时未保存的新记录也显示 */
 const showApprovalControls = computed(
   () =>
+    props.viewEdit !== true &&
     !isReadOnly.value &&
     boundFlows.value.length > 0 &&
     canSubmitApproval.value &&
@@ -1198,8 +1215,13 @@ const showApprovalControls = computed(
 /**
  * 提交（提交审批）：合并保存与提交开启时先保存（含必填校验）再发起审批（一步完成）；
  * 未开启时沿用 v1 语义：已有记录且表单绑定流程时提交审批，否则按保存处理。
+ * 视图编辑入口为纯保存：不发起审批，按普通保存处理。
  */
 async function handleSubmitWithApproval(): Promise<void> {
+  if (props.viewEdit === true) {
+    await handleSubmit();
+    return;
+  }
   if (mergeSaveSubmit.value) {
     const willSubmit = boundFlows.value.length > 0 && canSubmitApproval.value;
     const saved = await handleSubmit({ completeTab: !willSubmit });

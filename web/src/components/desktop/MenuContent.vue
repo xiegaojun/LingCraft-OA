@@ -79,6 +79,7 @@ defineProps<{
     :window-menu-id="windowMenuId"
     :tab-id="tabId"
     :read-only="params?.readOnly === true"
+    :view-edit="params?.viewEdit === true"
     :deleted="params?.deleted === true"
   />
   <ViewRuntimeView
