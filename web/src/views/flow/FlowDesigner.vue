@@ -4,7 +4,8 @@ import { ElMessage } from 'element-plus';
 import LogicFlow, { CircleNode, CircleNodeModel, RectNode, RectNodeModel } from '@logicflow/core';
 import '@logicflow/core/es/style/index.css';
 import ElementIconPicker from '@/components/ElementIconPicker.vue';
-import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
+import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
+import RolePickerTrigger from '@/components/pickers/RolePickerTrigger.vue';
 import { createFlow, fetchFlowDesignerOptions, updateFlow } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import { useSettingsStore } from '@/stores/settings';
@@ -1095,10 +1096,10 @@ async function handleSave(): Promise<void> {
             </el-select>
             <template v-if="selectedNode.approverType === 'user'">
               <div class="field-label">指定成员</div>
-              <RemoteUserSelect
+              <UserPickerTrigger
                 v-model="selectedNode.approverUserIds"
-                size="small"
                 multiple
+                dialog-title="选择审批人"
                 placeholder="选择审批人"
                 testid="flow-approver-select"
                 @change="applyApproverConfig"
@@ -1106,17 +1107,15 @@ async function handleSave(): Promise<void> {
             </template>
             <template v-else-if="selectedNode.approverType === 'role'">
               <div class="field-label">指定角色（该角色下启用用户）</div>
-              <el-select
+              <RolePickerTrigger
                 v-model="selectedNode.approverRoleIds"
-                size="small"
+                :options="roles"
                 multiple
-                filterable
+                dialog-title="选择审批角色"
                 placeholder="选择角色"
-                data-testid="flow-approver-role-select"
+                testid="flow-approver-role-select"
                 @change="applyApproverConfig"
-              >
-                <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
-              </el-select>
+              />
             </template>
             <p v-else-if="selectedNode.approverType === 'deptLeader'" class="config-empty">
               审批人为发起人所属部门的负责人（发起人未归属部门或部门未设置负责人时提交会被阻断并提示）。
@@ -1194,28 +1193,25 @@ async function handleSave(): Promise<void> {
             <el-option label="指定角色" value="role" />
           </el-select>
           <template v-if="selectedEdge.ccType === 'user'">
-            <RemoteUserSelect
+            <UserPickerTrigger
               v-model="selectedEdge.ccUserIds"
-              size="small"
               multiple
+              dialog-title="选择抄送成员"
               placeholder="选择抄送成员（可空）"
               testid="flow-edge-cc-user-select"
               @change="applyEdgeCc"
             />
           </template>
           <template v-else>
-            <el-select
+            <RolePickerTrigger
               v-model="selectedEdge.ccRoleIds"
-              size="small"
+              :options="roles"
               multiple
-              filterable
-              clearable
+              dialog-title="选择抄送角色"
               placeholder="选择抄送角色（可空）"
-              data-testid="flow-edge-cc-role-select"
+              testid="flow-edge-cc-role-select"
               @change="applyEdgeCc"
-            >
-              <el-option v-for="role in roles" :key="role.id" :label="role.name" :value="role.id" />
-            </el-select>
+            />
           </template>
           <p class="config-empty">沿该线流转时为抄送人（角色按启用用户解析）生成抄送记录，不阻塞审批。</p>
           <el-button

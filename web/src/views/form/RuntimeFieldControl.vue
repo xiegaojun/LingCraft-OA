@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import DeptPickerDialog from '@/components/pickers/DeptPickerDialog.vue';
-import RemoteUserSelect from '@/components/pickers/RemoteUserSelect.vue';
+import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import RolePickerDialog from '@/components/pickers/RolePickerDialog.vue';
 import UserPickerDialog from '@/components/pickers/UserPickerDialog.vue';
 import { fetchUserBriefs, type UserBriefDetail } from '@/api/users';
@@ -356,7 +356,9 @@ function pickerText(target: FormField): string {
   return typeof display === 'string' && display !== '' ? display : '';
 }
 
-const rolePickerOptions = computed(() => ctx.options.roles.map((role) => ({ id: role.id, name: role.name })));
+const rolePickerOptions = computed(() =>
+  ctx.options.roles.map((role) => ({ id: role.id, name: role.name, remark: role.remark ?? undefined })),
+);
 const numberModelValue = computed(() => (typeof props.modelValue === 'number' ? props.modelValue : undefined));
 const stringModelValue = computed(() => (typeof props.modelValue === 'string' ? props.modelValue : undefined));
 const stringArrayModelValue = computed<string[] | undefined>(() =>
@@ -366,12 +368,13 @@ const stringArrayModelValue = computed<string[] | undefined>(() =>
 
 <template>
   <div v-if="field" class="lc-runtime-field" :class="`lc-runtime-field--${type}`" @click="clickHandler?.($event)">
-    <RemoteUserSelect
+    <UserPickerTrigger
       v-if="type === 'lcUserSelect'"
       :model-value="userSelectModel"
       :multiple="userSelectMultiple"
       :disabled="isDisabled"
       :placeholder="placeholderOf(field, `请选择${field.label}`)"
+      :dialog-title="`选择${field.label}`"
       :testid="testid"
       @update:model-value="handleUserSelectUpdate"
     />
@@ -515,6 +518,7 @@ const stringArrayModelValue = computed<string[] | undefined>(() =>
       :title="`选择${field.label}`"
       :options="rolePickerOptions"
       :selected-ids="pickerSelectedIds(field)"
+      :multiple="pickerMultiple(field)"
       testid="runtime-role-picker"
       @confirm="handlePickerConfirm"
     />

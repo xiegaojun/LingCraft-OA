@@ -15,6 +15,7 @@ import {
   loginAsAdmin,
   openDesignerFormConfig,
   pickRemoteUserDialogOptions,
+  pickRemoteUserSelect,
   rightItem,
   windowFor,
 } from '../helpers';
@@ -240,9 +241,9 @@ test.describe('表单设计增强（#32）：表单设置绑定流程（Seam B�
     await flowDesigner.getByTestId('flow-palette-start').click();
     await flowDesigner.getByTestId('flow-palette-approval').click();
     await expect(flowDesigner.getByTestId('flow-approver-select')).toBeVisible();
-    await flowDesigner.getByTestId('flow-approver-select').click();
-    await page.locator('.el-select-dropdown__item:visible', { hasText: '审批人甲' }).first().click();
-    await page.keyboard.press('Escape');
+    await pickRemoteUserSelect(page, flowDesigner.getByTestId('flow-approver-select'), ['审批人甲'], {
+      multiple: true,
+    });
     await flowDesigner.getByTestId('flow-palette-end').click();
     await connectFlowNodesByAnchor(flowDesigner, nodeNamed('开始'), nodeNamed('审批'));
     await connectFlowNodesByAnchor(flowDesigner, nodeNamed('审批'), nodeNamed('结束'));
