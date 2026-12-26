@@ -109,6 +109,7 @@ const EXPECTED_FIXED_BUTTONS: Record<string, Array<{ action: string; name: strin
     { action: 'deleteVersion', name: '物理删除' },
     { action: 'manageSsl', name: 'SSL 配置' },
     { action: 'configServer', name: '服务器配置' },
+    { action: 'syncData', name: '同步环境数据' },
   ],
   profile: [
     { action: 'saveProfile', name: '保存资料' },
