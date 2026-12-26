@@ -35,10 +35,13 @@ const INITIATOR_FORM_FIELDS = [
   { name: 'dept', label: '部门', type: 'deptPicker' },
 ];
 
-async function setupApplicant(formId: number): Promise<{ id: number; token: string; menuId: number }> {
+async function setupApplicant(
+  formId: number,
+  username = 'applicant',
+): Promise<{ id: number; token: string; menuId: number }> {
   const formMenu = await fx.createFormMenu(formId);
   const submitButton = await fx.defaultButton(formMenu.id, 'submit');
-  const applicant = await fx.createUserWithAccess('applicant', {
+  const applicant = await fx.createUserWithAccess(username, {
     menuCodes: ['flow-center'],
     menuIds: [formMenu.id],
     buttonIds: [submitButton.id],
@@ -157,17 +160,18 @@ describe('发起人自选绑定表单用户字段（Seam A）', () => {
     expect(updated.body.message).toContain('必须为用户弹窗选择器');
 
     // 绑定流程列表返回 initiatorField（未绑定为 null）
+    const listForm = await fx.createForm('绑定列表表单', INITIATOR_FORM_FIELDS);
     const flowBound = await fx.createFlow({
       name: '绑定审批',
-      formId: form.id,
+      formId: listForm.id,
       definition: approverDefinition({ type: 'initiatorSelect', initiatorField: 'approvers' }, { nodeName: '自选审批' }),
     });
     const flowUnbound = await fx.createFlow({
       name: '手动审批',
-      formId: form.id,
+      formId: listForm.id,
       definition: approverDefinition({ type: 'initiatorSelect' }, { nodeName: '手动审批' }),
     });
-    const bound = await fx.get(`/api/flows/bound?formId=${form.id}`);
+    const bound = await fx.get(`/api/flows/bound?formId=${listForm.id}`);
     expect(bound.status).toBe(200);
     expect(bound.body.data.flows).toEqual([
       {
@@ -312,7 +316,7 @@ describe('发起人自选绑定表单用户字段（Seam A）', () => {
         { nodeName: '多选自选' },
       ),
     });
-    const multiApplicant = await setupApplicant(multiForm.id);
+    const multiApplicant = await setupApplicant(multiForm.id, 'applicant2');
     const multiRecord = await fx.createRecord(
       multiForm.id,
       { reason: '病假', approver: null, approvers: [], dept: null },

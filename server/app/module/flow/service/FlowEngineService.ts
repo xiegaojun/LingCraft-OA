@@ -495,8 +495,13 @@ export class FlowEngineService {
     const flow = await this.selectFlowForSubmit(formId, input.flowId);
     // 旧流程定义拒绝发起（提示按新模型重新设计）
     const definition = normalizeFlowDefinition(this.flowDefService.definitionOf(flow));
-    // 提交时解析审批人与连线抄送：角色 / 部门负责人 / 发起人自选 → 具体用户，写入实例快照（运行期间只读快照）
-    const resolvedDefinition = await this.resolveApproversForSubmit(definition, input.approverSelections, user);
+    // 提交时解析审批人与连线抄送：角色 / 部门负责人 / 发起人自选（含绑定表单字段）→ 具体用户，写入实例快照（运行期间只读快照）
+    const resolvedDefinition = await this.resolveApproversForSubmit(
+      definition,
+      input.approverSelections,
+      { fields: meta.fields, record },
+      user,
+    );
     const start = findStartNode(resolvedDefinition);
     if (!start) {
       throw new ApiError(400, '流程定义无效：缺少开始节点');
@@ -1915,20 +1920,21 @@ export class FlowEngineService {
 
   /**
    * 提交时解析审批人与连线抄送（v3）：指定角色 → 该角色下所有启用用户；指定组织 → 所选部门直属启用成员（不含子部门）；
-   * 部门负责人 → 发起人所属部门负责人；发起人自选 → 提交入参 approverSelections[nodeId]。
+   * 部门负责人 → 发起人所属部门负责人；发起人自选 → 绑定了表单用户字段时取提交时字段值，否则取提交入参 approverSelections[nodeId]。
    * 解析结果写入实例快照（审批人统一为指定成员 user；连线抄送统一为 user 快照）。
-   * 任一审批节点无法解析（缺失负责人 / 未选人 / 用户停用 / 角色无启用用户 / 所选部门无启用直属成员）时阻断提交并给出明确提示。
+   * 任一审批节点无法解析（缺失负责人 / 未选人 / 绑定字段为空 / 用户停用 / 角色无启用用户 / 所选部门无启用直属成员）时阻断提交并给出明确提示。
    */
   private async resolveApproversForSubmit(
     definition: FlowDefinition,
     rawSelections: unknown,
+    recordContext: { fields: FormField[]; record: FormRecordItem },
     initiator: SysUser,
   ): Promise<FlowDefinition> {
     const selections = parseApproverSelections(rawSelections);
     const nodes: FlowNode[] = [];
     for (const node of definition.nodes) {
       if (node.type === 'approval') {
-        const userIds = await this.resolveNodeApprovers(node, selections[node.id], initiator);
+        const userIds = await this.resolveNodeApprovers(node, selections[node.id], initiator, recordContext);
         nodes.push({ ...node, approver: { type: 'user', userIds } });
         continue;
       }
@@ -1995,6 +2001,7 @@ export class FlowEngineService {
     node: FlowApprovalNode,
     selectedIds: number[] | undefined,
     initiator: SysUser,
+    recordContext?: { fields: FormField[]; record: FormRecordItem },
   ): Promise<number[]> {
     switch (node.approver.type) {
       case 'user':
@@ -2019,6 +2026,18 @@ export class FlowEngineService {
         return [leaderId];
       }
       case 'initiatorSelect': {
+        if (node.approver.initiatorField) {
+          if (!recordContext) {
+            throw new ApiError(400, `审批节点「${node.name}」绑定的表单字段无法解析：${node.approver.initiatorField}`);
+          }
+          const ids = this.boundInitiatorFieldIds(node, node.approver.initiatorField, recordContext);
+          if (ids.length === 0) {
+            const field = recordContext.fields.find((item) => item.name === node.approver.initiatorField);
+            const label = field?.label ?? node.approver.initiatorField;
+            throw new ApiError(400, `审批节点「${node.name}」绑定的表单字段「${label}」为空，请选择审批人`);
+          }
+          return this.assertEnabledUsers(node, ids);
+        }
         if (!selectedIds || selectedIds.length === 0) {
           throw new ApiError(400, `审批节点「${node.name}」为发起人自选，请选择审批人`);
         }
@@ -2027,6 +2046,37 @@ export class FlowEngineService {
       default:
         throw new ApiError(400, `审批节点「${node.name}」的审批人配置无效`);
     }
+  }
+
+  /** 从提交时记录中读取绑定用户字段的审批人 ID（单选取单值，多选展开全部并去重） */
+  private boundInitiatorFieldIds(
+    node: FlowApprovalNode,
+    fieldName: string,
+    recordContext: { fields: FormField[]; record: FormRecordItem },
+  ): number[] {
+    const field = recordContext.fields.find((item) => item.name === fieldName);
+    if (!field || field.type !== 'userPicker') {
+      throw new ApiError(400, `审批节点「${node.name}」绑定的表单字段不存在或不是用户弹窗选择器：${fieldName}`);
+    }
+    const raw = recordContext.record[field.name];
+    const ids: number[] = [];
+    const pushId = (value: unknown): void => {
+      if (value === null || value === undefined || value === '') return;
+      const id = Number(value);
+      if (Number.isInteger(id) && id > 0 && !ids.includes(id)) {
+        ids.push(id);
+      }
+    };
+    if (field.multiple === true) {
+      if (Array.isArray(raw)) {
+        for (const item of raw) {
+          pushId(item);
+        }
+      }
+      return ids;
+    }
+    pushId(raw);
+    return ids;
   }
 
   /** 校验用户 id 均存在且启用（保持入参顺序并去重） */
