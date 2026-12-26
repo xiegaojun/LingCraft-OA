@@ -1177,6 +1177,8 @@ export interface FlowNode {
   approver?: ApproverConfig;
   /** 审批节点专属：多人审批方式（缺省 or 或签） */
   multiMode?: MultiMode;
+  /** 审批节点专属：是否启用审批备注（缺省关；开启后点击该节点审批按钮先弹备注输入框，可留空跳过） */
+  commentEnabled?: boolean;
 }
 
 /** 连线审批按钮（v3 DSL：审批节点每条出线绑定的审批按钮；名称必填、节点内唯一，图标为 Element 图标名或 null） */
@@ -1448,6 +1450,8 @@ export interface FlowDetail {
   actionButtons: FlowActionButton[];
   /** 当前审批节点的退回按钮组（退回线各绑定按钮；无退回线为默认「驳回」） */
   rejectButtons: FlowRejectButton[];
+  /** 当前审批节点是否启用审批备注（节点级开关，默认关；开启时点击审批按钮先弹备注输入框；无当前审批节点为 false） */
+  commentEnabled: boolean;
 }
 
 /**

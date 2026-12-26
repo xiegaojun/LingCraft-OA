@@ -388,7 +388,6 @@ test.describe('流程按钮 v3：设计器出线按钮/抄送配置与待办按�
       await expect(actionBtns.filter({ hasText: '驳回重填' })).toContainText('→ 开始');
       await expect(actionBtns.filter({ hasText: '驳回重填' })).toHaveAttribute('data-target-node-type', 'start');
       await expect(drawer1.getByTestId('flow-reject-buttons')).toHaveCount(0);
-      await drawer1.getByTestId('flow-approve-comment').fill('请总监审批');
       await actionBtns.filter({ hasText: '转总监审批' }).click();
       await expect(drawer1).toBeHidden();
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
@@ -415,7 +414,6 @@ test.describe('流程按钮 v3：设计器出线按钮/抄送配置与待办按�
       await expect(actionBtns2).toHaveCount(2);
       await expect(actionBtns2.filter({ hasText: '退回修改' })).toContainText('→ 部门审批');
       await expect(actionBtns2.filter({ hasText: '驳回重填' })).toHaveCount(0);
-      await drawer2.getByTestId('flow-approve-comment').fill('补充证明材料');
       await actionBtns2.filter({ hasText: '退回修改' }).click();
       await expect(drawer2).toBeHidden();
       await expect(center2.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
@@ -460,7 +458,6 @@ test.describe('流程按钮 v3：设计器出线按钮/抄送配置与待办按�
       const drawerB = await openTodoDrawer(center1);
       const startTargetBtn = drawerB.locator('[data-testid="flow-action-btn"][data-target-node-id="start"]');
       await expect(startTargetBtn).toContainText('驳回重填');
-      await drawerB.getByTestId('flow-approve-comment').fill('重新填写');
       await startTargetBtn.click();
       await expect(drawerB).toBeHidden();
       const detailB = (await apiGet(request, token, `/api/flow-center/instances/${recordB.instanceId}`)) as DetailBody;

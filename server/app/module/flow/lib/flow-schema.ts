@@ -69,6 +69,11 @@ export interface FlowApprovalNode extends FlowNodeBase {
   approver: ApproverConfig;
   /** 多人审批方式：or 或签（默认）/ and 会签 */
   multiMode: MultiMode;
+  /**
+   * 是否启用审批备注（默认关）：开启后点击该节点的审批按钮先弹出备注输入框（可留空跳过），
+   * 备注随动作落库为 comment；旧定义与在途实例快照缺该字段时按关处理。
+   */
+  commentEnabled?: boolean;
 }
 
 export interface FlowEndNode extends FlowNodeBase {
@@ -218,6 +223,20 @@ function normalizeMultiMode(raw: unknown, nodeName: string): MultiMode {
   throw new ApiError(400, `审批节点「${nodeName}」的多人审批方式不合法：${String(raw)}`);
 }
 
+/**
+ * 审批备注开关规范化：缺省（undefined / null）为关（向后兼容旧定义），
+ * 仅接受布尔值，其它值返回 400。
+ */
+function normalizeCommentEnabled(raw: unknown, nodeName: string): boolean {
+  if (raw === undefined || raw === null) {
+    return false;
+  }
+  if (typeof raw !== 'boolean') {
+    throw new ApiError(400, `审批节点「${nodeName}」的审批备注开关不合法：${String(raw)}`);
+  }
+  return raw;
+}
+
 function normalizeNode(raw: unknown, seenIds: Set<string>): FlowNode {
   if (!isPlainObject(raw)) {
     throw new ApiError(400, '流程定义格式错误：节点格式错误');
@@ -255,6 +274,7 @@ function normalizeNode(raw: unknown, seenIds: Set<string>): FlowNode {
       y,
       approver: normalizeApprover(raw.approver, name),
       multiMode: normalizeMultiMode(raw.multiMode, name),
+      commentEnabled: normalizeCommentEnabled(raw.commentEnabled, name),
     };
   }
   return { id, type, name, x, y };
@@ -783,6 +803,14 @@ export function previousApprovalNode(definition: LegacyFlowDefinition, nodeId: s
 export function multiModeOf(node: FlowApprovalNode): MultiMode {
   const raw = (node as { multiMode?: unknown }).multiMode;
   return raw === 'and' || raw === 'all' ? 'and' : 'or';
+}
+
+/**
+ * 审批节点是否启用审批备注的运行时求值：从已保存定义 / 实例快照读取，
+ * 缺字段（旧定义、在途旧快照）一律视为关。
+ */
+export function commentEnabledOf(node: FlowApprovalNode): boolean {
+  return (node as { commentEnabled?: unknown }).commentEnabled === true;
 }
 
 /** 审批节点上的指定成员审批人 id 列表（审批人解析后的快照审批节点为 user 类型；兼容旧版 users 快照） */

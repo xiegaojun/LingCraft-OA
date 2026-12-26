@@ -23,6 +23,7 @@ import {
   activeNodePathOf,
   approverUserIdsOf,
   ccRecipientUserIdsOf,
+  commentEnabledOf,
   evaluateCondition,
   findNode,
   findStartNode,
@@ -226,6 +227,12 @@ export interface FlowDetail {
   actionButtons: FlowActionButton[];
   /** 实例审批中时当前审批节点的退回按钮组（退回线各绑定按钮；无退回线为默认「驳回」） */
   rejectButtons: FlowRejectButton[];
+  /**
+   * 当前审批节点是否启用审批备注（节点级开关，默认关）：
+   * 开启时前端点击审批按钮先弹出备注输入框（可留空跳过），备注随动作落库为 comment；
+   * 无当前审批节点（实例已结束）或旧定义/在途旧快照缺字段时为 false。
+   */
+  commentEnabled: boolean;
 }
 
 const MAX_COMMENT_LENGTH = 500;
@@ -276,14 +283,14 @@ function parseCommentInput(input: unknown): string | null {
     return null;
   }
   if (typeof raw !== 'string') {
-    throw new ApiError(400, '审批意见格式错误');
+    throw new ApiError(400, '审批备注格式错误');
   }
   const comment = raw.trim();
   if (comment === '') {
     return null;
   }
   if (comment.length > MAX_COMMENT_LENGTH) {
-    throw new ApiError(400, `审批意见不能超过 ${MAX_COMMENT_LENGTH} 个字符`);
+    throw new ApiError(400, `审批备注不能超过 ${MAX_COMMENT_LENGTH} 个字符`);
   }
   return comment;
 }
@@ -1788,12 +1795,15 @@ export class FlowEngineService {
     let rejectTargets: FlowRejectTarget[];
     let actionButtons: FlowActionButton[];
     let rejectButtons: FlowRejectButton[];
+    /** 当前审批节点的审批备注开关（节点级；无当前审批节点或旧快照缺字段时为 false） */
+    let commentEnabled: boolean;
     if (v3) {
       const definition = storedDefinition;
       const currentNode =
         instance.status === 'running' ? findNode(definition, instance.currentNodeId ?? null) : undefined;
       actionButtons =
         currentNode && currentNode.type === 'approval' ? this.buildV3ActionButtons(definition, currentNode) : [];
+      commentEnabled = currentNode && currentNode.type === 'approval' ? commentEnabledOf(currentNode) : false;
       rejectTargets = [];
       rejectButtons = [];
       progress = this.buildV3Progress(
@@ -1816,6 +1826,7 @@ export class FlowEngineService {
         currentNode && currentNode.type === 'approval' ? this.buildActionButtons(definition, currentNode, catalog) : [];
       rejectButtons =
         currentNode && currentNode.type === 'approval' ? this.buildRejectButtons(definition, currentNode, catalog) : [];
+      commentEnabled = currentNode && currentNode.type === 'approval' ? commentEnabledOf(currentNode) : false;
       // 已到达过的抄送节点（抄送记录；rejected / withdrawn 实例进度据此展示已完成的抄送节点）
       const ccDoneNodeIds = new Set(instanceCcRecords.map((item) => item.nodeId));
       progress = this.buildProgress(
@@ -1838,6 +1849,7 @@ export class FlowEngineService {
       rejectTargets,
       actionButtons,
       rejectButtons,
+      commentEnabled,
     };
   }
 

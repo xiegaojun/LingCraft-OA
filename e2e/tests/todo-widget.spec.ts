@@ -9,6 +9,7 @@ import {
   loginAs,
   loginToken,
   menuIdByCode,
+  waitDesktopReady,
 } from '../helpers';
 
 /** 待办浮窗用例后清理：用户 → 角色 → 流程 → 软删表单（覆盖流程与审批元数据清理） */
@@ -39,13 +40,6 @@ async function createFlowCenterApprover(
   });
   const token = await loginToken(request, user.username, user.password);
   return { id: user.id, username: user.username, password: user.password, token };
-}
-
-/** 等待桌面加载完成（加载遮罩消失） */
-async function waitDesktopReady(page: import('@playwright/test').Page): Promise<void> {
-  await expect(page).toHaveURL(/\/desktop$/);
-  await expect(page.getByTestId('desktop')).toBeVisible();
-  await expect(page.getByTestId('desktop-loading')).toHaveCount(0);
 }
 
 test.describe('桌面待办浮窗（Seam B）', () => {
@@ -202,8 +196,8 @@ test.describe('桌面待办浮窗（Seam B）', () => {
     await expect(drawer.getByTestId('flow-detail-history')).toContainText('暂无审批记录');
     await expect(drawer.getByTestId('flow-approve-panel')).toBeVisible();
 
-    // 填写审批意见并同意 → 抽屉关闭，浮窗数量/列表即时刷新
-    await drawer.getByTestId('flow-approve-comment').fill('同意请假');
+    // 节点未开启审批备注（缺省关）：点击「同意」直接执行 → 抽屉关闭，浮窗数量/列表即时刷新
+    await expect(drawer.getByTestId('flow-approve-comment')).toHaveCount(0);
     await drawer.getByTestId('flow-approve-submit').click();
     await expect(drawer).toBeHidden();
     await expect(widget.getByTestId('todo-widget-badge')).toHaveText('0');

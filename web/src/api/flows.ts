@@ -214,7 +214,7 @@ export function fetchFlowDetail(instanceId: number): Promise<FlowDetail> {
   });
 }
 
-/** 处理审批任务（同意，可填审批意见；edgeId 为所点审批按钮对应的出线） */
+/** 处理审批任务（同意；节点启用审批备注时携带 comment 审批备注；edgeId 为所点审批按钮对应的出线） */
 export async function approveTask(taskId: number, comment?: string, edgeId?: string | null): Promise<FlowInstanceItem> {
   const data = await request<{ instance: FlowInstanceItem }>({
     url: `/flow-center/tasks/${taskId}/approve`,

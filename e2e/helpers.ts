@@ -674,6 +674,8 @@ export interface ApprovalFlowFixtureOptions {
   fields?: unknown[];
   /** 是否启用草稿（表单设置「启用草稿」，默认 false） */
   draftEnabled?: boolean;
+  /** 审批节点是否启用审批备注（节点级开关，默认关） */
+  commentEnabled?: boolean;
 }
 
 export interface ApprovalFlowFixture {
@@ -710,6 +712,7 @@ export async function createApprovalFlowFixture(
           x: 320,
           y: 160,
           approver: { type: 'user', userIds: options.approverIds },
+          ...(options.commentEnabled === undefined ? {} : { commentEnabled: options.commentEnabled }),
         },
         { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
       ],
@@ -785,6 +788,13 @@ export async function pickDeptDialogOptions(
   }
   await page.getByTestId(`${prefix}-confirm`).click();
   await expect(dialog).toBeHidden();
+}
+
+/** 等待桌面加载完成（加载遮罩消失） */
+export async function waitDesktopReady(page: Page): Promise<void> {
+  await expect(page).toHaveURL(/\/desktop$/);
+  await expect(page.getByTestId('desktop')).toBeVisible();
+  await expect(page.getByTestId('desktop-loading')).toHaveCount(0);
 }
 
 /** 打开流程设计窗口（需已登录 admin 或具有流程设计菜单权限的用户） */

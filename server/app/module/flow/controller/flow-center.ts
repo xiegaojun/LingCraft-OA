@@ -132,7 +132,7 @@ export class FlowCenterController {
     return success(await this.flowEngineService.getInstanceDetail(id, ctx.currentUser!));
   }
 
-  /** 处理审批任务（同意，可填审批意见）：仅任务处理人可处理，已处理任务不可重复处理 */
+  /** 处理审批任务（同意，可填审批备注）：仅任务处理人可处理，已处理任务不可重复处理 */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/tasks/:taskId/approve' })
   async approve(
     @HTTPParam({ name: 'taskId' }) taskId: string,

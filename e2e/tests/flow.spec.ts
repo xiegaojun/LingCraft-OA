@@ -189,6 +189,8 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
     // 审批节点配置审批人（指定成员）：新建的审批节点处于选中状态
     await expect(designWin.getByTestId('flow-approver-select')).toBeVisible();
     await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['审批人一'], { multiple: true });
+    // 审批节点开启「启用审批备注」（本用例验证备注随审批动作落库）
+    await designWin.getByTestId('flow-comment-enabled-switch').click();
     await designWin.getByTestId('flow-palette-end').click();
     await expect(nodeNamed('结束')).toBeVisible();
 
@@ -302,9 +304,12 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
       );
       // v3 实例无退回按钮组（rejectButtons/rejectTargets 为空）
       await expect(drawer.getByTestId('flow-reject-buttons')).toHaveCount(0);
-      // 填写审批意见并点击「同意」
-      await drawer.getByTestId('flow-approve-comment').fill('同意请假');
+      // 节点已开启审批备注：点击「同意」先弹备注输入框，填写后「确认」
       await approveButton.click();
+      const commentDialog = approverPage.getByTestId('flow-comment-dialog');
+      await expect(commentDialog).toBeVisible();
+      await commentDialog.getByTestId('flow-comment-input').fill('同意请假');
+      await approverPage.getByTestId('flow-comment-confirm').click();
       await expect(drawer).toBeHidden();
 
       // 待办清空
@@ -627,7 +632,6 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
       // 无旧版退回按钮组（按钮全部来自出线快照）
       await expect(drawer1.getByTestId('flow-reject-buttons')).toHaveCount(0);
 
-      await drawer1.getByTestId('flow-approve-comment').fill('请总监审批');
       await toGmBtn.click();
       await expect(drawer1).toBeHidden();
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
@@ -655,7 +659,6 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
       await expect(actionBtns2).toHaveCount(2);
       await expect(actionBtns2.filter({ hasText: '退回重审' })).toContainText('→ 部门审批');
       await expect(actionBtns2.filter({ hasText: '同意' })).toHaveAttribute('data-target-node-type', 'end');
-      await drawer2.getByTestId('flow-approve-comment').fill('请补充材料');
       await actionBtns2.filter({ hasText: '退回重审' }).click();
       await expect(drawer2).toBeHidden();
       await expect(center2.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
@@ -726,7 +729,6 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
       const startTargetBtn = drawerB.getByTestId('flow-action-btn').filter({ hasText: '退回修改' });
       await expect(startTargetBtn).toHaveAttribute('data-target-node-type', 'start');
       await expect(startTargetBtn).toHaveAttribute('data-target-node-id', startNode.id);
-      await drawerB.getByTestId('flow-approve-comment').fill('请重新填写');
       await startTargetBtn.click();
       await expect(drawerB).toBeHidden();
 

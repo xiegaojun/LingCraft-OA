@@ -34,7 +34,7 @@ import { flowActionLabel, flowStatusLabel } from './flow-format';
  * - 五个页签均为服务端分页（默认每页 10 条，可选 10/20/50/100，统一分页组件与 `{ list, total, page, pageSize }` 形状），
  *   页签标题显示过滤后的总条数；处理待办/撤回/删除草稿等操作后刷新当前页与计数（当前页越界时回到最后一页）；
  * - 流程详情抽屉展示业务数据（只读）、审批进度、任务处理状态与审批历史；
- * - 待办任务可填写审批意见后同意、驳回（可选退回线指向的更早节点或开始节点）或转交其他启用用户；
+ * - 待办任务可同意、驳回（可选退回线指向的更早节点或开始节点）或转交其他启用用户；节点开启「启用审批备注」时点击按钮先弹备注输入框；
  * - 发起人可在「我发起的」中撤回审批中的实例，被驳回/已撤回的实例可「重新提交」（打开表单窗口编辑记录后重新提交审批）；
  * - 「抄送我的」列出抄送给当前用户的抄送记录，可只读打开流程详情（不显示审批处理面板）；
  * - 「草稿」列出当前用户创建、所属表单绑定流程且 flow_status=none 的记录：可在本窗口内标签页打开继续编辑
@@ -448,7 +448,7 @@ onBeforeUnmount(() => {
           <el-table-column label="处理结果" width="80" align="center">
             <template #default="{ row }">{{ flowActionLabel(row.action) }}</template>
           </el-table-column>
-          <el-table-column label="审批意见" min-width="130" show-overflow-tooltip>
+          <el-table-column label="审批备注" min-width="130" show-overflow-tooltip>
             <template #default="{ row }">{{ row.comment || '—' }}</template>
           </el-table-column>
           <el-table-column prop="completedAt" label="处理时间" width="150" show-overflow-tooltip />

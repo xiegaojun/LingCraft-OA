@@ -143,7 +143,7 @@ function statusTagType(status: string): 'warning' | 'success' | 'danger' | 'info
               <span data-testid="approval-record-history-action">{{ flowHistoryActionText(row) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="审批意见" min-width="100" show-overflow-tooltip>
+          <el-table-column label="审批备注" min-width="100" show-overflow-tooltip>
             <template #default="{ row }">{{ row.comment || '—' }}</template>
           </el-table-column>
           <el-table-column prop="createdAt" label="时间" width="140" show-overflow-tooltip />
