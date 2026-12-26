@@ -77,7 +77,8 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 ### 收尾状态（2026-12-26 全部收官）
 
-v5 全部子票已合并关票；无正在运行的会话、无未合并分支改动；工作树目录 `D:/workbench/OA/LingCraft-OA-wt/` 可清理。注：#96 的 GitHub 关票因 gh API EOF 暂未完成（合并提交 798796c 已在本地），网络恢复后补 comment+close。
+v5 全部子票已合并关票（含 #96，GitHub 已关闭）；无正在运行的会话、无未合并分支改动；工作树目录 `D:/workbench/OA/LingCraft-OA-wt/` 可清理。
+- **最终全量回归与修复（提交 `c910045`）**：无产品缺陷；测试侧 5 类失败已修——固定按钮计数 41→42（#99 syncData）、默认 playwright 配置 `testIgnore` 角色专用 spec、`resetTestDatabase` 一并 DROP VIEW（防 mysqldump 1356 残留）、`sync-import-cli` 夹具自建 `sys_user`/`sys_deploy_*` 表、`form-business` 迁移到全局弹窗选择器、`workbench` #98 用例改为基线相对断言。复验：bootstrap 13、release 60、form-business+workbench 全绿；全量 Seam A 已提交后复跑。
 
 ### 待派队列
 
