@@ -1,4 +1,4 @@
-import { defineComponent, h, resolveComponent } from 'vue';
+import { defineComponent, h } from 'vue';
 import FcDesigner from '@form-create/designer';
 // 官方 zh-cn 语言包（UMD/CJS 入口，无类型声明），在其基础上覆盖组件菜单显示名称
 // @ts-expect-error 语言包入口无类型声明
@@ -18,6 +18,7 @@ import {
 } from './chart-config';
 import type { DesignerRule } from './form-schema';
 import { DISPLAY_NODE_LABELS, DISPLAY_NODE_NAMES, type DisplayNodeKind } from './display-config';
+import { makeCanvasPreview } from './designer-preview';
 
 /**
  * @form-create/designer 定制配置（#58 原生设计器重做）：
@@ -1450,62 +1451,24 @@ const ApprovalRecordMiniPreview = defineComponent({
   },
 });
 
-/** 画布与原生预览共用的自定义组件占位渲染（容器渲染子插槽，字段/展示节点渲染只读占位） */
-function makePlaceholder(type: string, label: string, container: boolean, isField: boolean) {
-  return defineComponent({
-    name: `LcDesigner_${type}`,
-    inheritAttrs: false,
-    setup(_props, { attrs, slots }) {
-      return () => {
-        const data = attrs as Record<string, unknown>;
-        const titleText =
-          (typeof data.title === 'string' && data.title.trim()) ||
-          (typeof data.label === 'string' && data.label.trim()) ||
-          label;
-        if (container) {
-          return h('div', { class: 'lc-fc-custom lc-fc-container', 'data-lc-type': type }, [
-            h('div', { class: 'lc-fc-custom-head' }, titleText),
-            h('div', { class: 'lc-fc-custom-body' }, slots.default ? (slots.default() as never[]) : []),
-          ]);
-        }
-        if (isField) {
-          const placeholder =
-            (typeof data.placeholder === 'string' && data.placeholder) ||
-            (type === 'lcRelation'
-              ? '关联表单'
-              : type === 'lcSerial' || type === 'lcId'
-                ? '自动生成'
-                : type === 'lcHidden'
-                  ? ''
-                  : `请选择${titleText}`);
-          if (type === 'lcHidden') {
-            return h('span', { class: 'lc-fc-custom-hint' }, '隐藏域（不直接展示）');
-          }
-          if (type === 'lcButton' || type === 'lcApprovalRecord' || type === 'lcValue') {
-            return h('span', { class: 'lc-fc-custom-hint' }, titleText);
-          }
-          return h('input', {
-            class: 'lc-fc-custom-input',
-            disabled: true,
-            placeholder,
-            value: '',
-          });
-        }
-        if (type === 'lcButton') {
-          const elButton = resolveComponent('el-button');
-          return h(elButton as never, { size: 'small', disabled: true }, () => titleText);
-        }
-        if (type === 'lcApprovalRecord') {
-          return h(ApprovalRecordMiniPreview as never, { title: titleText });
-        }
-        return h('div', { class: 'lc-fc-custom lc-fc-placeholder', 'data-lc-type': type }, [
-          h('span', { class: 'lc-fc-custom-badge' }, label),
-          h('span', { class: 'lc-fc-custom-text' }, titleText),
-        ]);
-      };
-    },
-  });
-}
+/** 审批记录画布/预览包装（#90 miniature 步骤条保持不变，#96 仅改为真实预览注册入口） */
+const ApprovalRecordCanvasPreview = defineComponent({
+  name: 'LcDesignerApprovalRecordCanvasPreview',
+  inheritAttrs: false,
+  props: {
+    formCreateInject: { type: Object, default: null },
+  },
+  setup(_props, { attrs }) {
+    return () => {
+      const data = attrs as Record<string, unknown>;
+      const title =
+        (typeof data.title === 'string' && data.title.trim()) ||
+        (typeof data.label === 'string' && data.label.trim()) ||
+        '审批记录';
+      return h(ApprovalRecordMiniPreview, { title });
+    };
+  },
+});
 
 const CUSTOM_FIELD_LABELS: Record<string, string> = {
   lcUserPicker: '用户选择器',
@@ -1560,13 +1523,17 @@ const CUSTOM_NODE_LABELS: Record<string, string> = {
 };
 
 for (const [type, label] of Object.entries(CUSTOM_FIELD_LABELS)) {
-  FcDesigner.component(type, makePlaceholder(type, label, false, true));
+  FcDesigner.component(type, makeCanvasPreview(type, label, false, true));
 }
 for (const [type, label] of Object.entries(CUSTOM_CONTAINER_LABELS)) {
-  FcDesigner.component(type, makePlaceholder(type, label, true, false));
+  FcDesigner.component(type, makeCanvasPreview(type, label, true, false));
 }
 for (const [type, label] of Object.entries(CUSTOM_NODE_LABELS)) {
-  FcDesigner.component(type, makePlaceholder(type, label, false, false));
+  if (type === 'lcApprovalRecord') {
+    FcDesigner.component(type, ApprovalRecordCanvasPreview);
+  } else {
+    FcDesigner.component(type, makeCanvasPreview(type, label, false, false));
+  }
 }
 // ---------------- 左侧菜单（官方 40 + LingCraft 64） ----------------
 
