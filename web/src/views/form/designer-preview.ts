@@ -1,12 +1,50 @@
-import { computed, defineComponent, h, type Component, type VNode } from 'vue';
-import { ElButton, ElCascader, ElInput, ElMention, ElOption, ElSegmented, ElSelect } from 'element-plus';
+import { computed, defineComponent, h, type Component, type StyleValue, type VNode } from 'vue';
+import {
+  ElButton,
+  ElCascader,
+  ElInput,
+  ElMention,
+  ElOption,
+  ElSegmented,
+  ElSelect,
+  ElStep,
+  ElSteps,
+} from 'element-plus';
 import FcDesigner from '@form-create/designer';
-import type { FieldOption, FormField, FormFieldType, FormTableColumn, FormTableRow, SubFormField } from '@/types/api';
+import type {
+  FieldOption,
+  FormChartLayoutNode,
+  FormDisplayLayoutNode,
+  FormField,
+  FormFieldType,
+  FormMermaidLayoutNode,
+  FormTableColumn,
+  FormTableRow,
+  SubFormField,
+} from '@/types/api';
+import RuntimeChartNode from './RuntimeChartNode.vue';
 import RuntimeDataTable from './RuntimeDataTable.vue';
+import RuntimeDisplayNode from './RuntimeDisplayNode.vue';
+import RuntimeMermaidNode from './RuntimeMermaidNode.vue';
 import RuntimeRowField from './RuntimeRowField.vue';
 import RuntimeTableForm from './RuntimeTableForm.vue';
 import RuntimeVxeTable from './RuntimeVxeTable.vue';
+import {
+  CHART_COMPONENT_NAMES,
+  DEFAULT_MERMAID_SOURCE,
+  MERMAID_COMPONENT_NAMES,
+  normalizeChartData,
+  normalizeChartFlag,
+  normalizeChartHeight,
+  normalizeChartTitle,
+  normalizeMermaidConfig,
+  normalizeMermaidTheme,
+  normalizeMermaidTitle,
+  type ChartType,
+  type MermaidDiagramType,
+} from './chart-config';
 import { cityOptions, formatCityValue } from './china-area';
+import { detectDisplayNodeKind, normalizeDisplayRuleNode, type DisplayNodeKind } from './display-config';
 import './designer-preview.css';
 
 /**
@@ -578,7 +616,7 @@ function renderNestedTablePreview(type: string, attrs: AttrMap): VNode {
   );
 }
 
-function renderButtonPreview(type: string, attrs: AttrMap, slots: Record<string, (() => VNode[]) | undefined>): VNode {
+function renderButtonPreview(type: string, attrs: AttrMap): VNode {
   const label = str(attrs.label, '按钮');
   const style = str(attrs.buttonStyle, 'default');
   const buttonType =
@@ -590,7 +628,6 @@ function renderButtonPreview(type: string, attrs: AttrMap, slots: Record<string,
     style === 'text'
       ? style
       : 'default';
-  const children = slots.default ? slots.default() : [label];
   return h(
     'div',
     {
@@ -609,7 +646,7 @@ function renderButtonPreview(type: string, attrs: AttrMap, slots: Record<string,
             class: 'lc-dp-button',
             'data-testid': 'designer-preview-button',
           },
-          () => children,
+          () => label,
         ),
       ]),
     ],
@@ -635,6 +672,39 @@ function renderValuePreview(type: string, attrs: AttrMap): VNode {
   );
 }
 
+function parseJsonStrict(raw: unknown, subject: string): unknown {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string') return raw;
+  const text = raw.trim();
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${subject} JSON 解析失败`);
+  }
+}
+
+function errorBlock(type: string, error: unknown): VNode {
+  const message = error instanceof Error ? error.message : '配置不合法';
+  return h('div', { class: 'lc-dp-node-error', 'data-testid': `designer-preview-${type}-error` }, message);
+}
+
+function renderBlockNode(type: string, label: string, content: VNode): VNode {
+  return h(
+    'div',
+    {
+      class: ['lc-dp', 'lc-dp-node', 'lc-dp-node-block', `lc-dp--${type}`],
+      'data-lc-type': type,
+      'data-testid': `designer-preview-${type}`,
+      'aria-disabled': 'true',
+    },
+    [
+      h('div', { class: 'lc-dp-node-head lc-dp-node-render' }, [h('span', { class: 'lc-dp-badge' }, label)]),
+      h('div', { class: 'lc-dp-node-render lc-dp-node-content' }, [content]),
+    ],
+  );
+}
+
 function renderGenericNodePreview(type: string, label: string, attrs: AttrMap): VNode {
   const titleText = str(attrs.title) || str(attrs.label) || label;
   return h(
@@ -649,29 +719,403 @@ function renderGenericNodePreview(type: string, label: string, attrs: AttrMap): 
   );
 }
 
-function renderGenericContainerPreview(
+// ---------------- 图表（10）/ Mermaid（9）/ 展示组件（16）真实预览 ----------------
+
+const CHART_NAME_TO_TYPE = Object.fromEntries(
+  Object.entries(CHART_COMPONENT_NAMES).map(([chartType, name]) => [name, chartType]),
+) as Record<string, ChartType>;
+
+const MERMAID_NAME_TO_TYPE = Object.fromEntries(
+  Object.entries(MERMAID_COMPONENT_NAMES).map(([diagramType, name]) => [name, diagramType]),
+) as Record<string, MermaidDiagramType>;
+
+function renderChartPreview(type: string, label: string, attrs: AttrMap): VNode {
+  let content: VNode;
+  try {
+    const chartType = CHART_NAME_TO_TYPE[type];
+    if (!chartType) {
+      throw new Error(`不支持的图表类型「${type}」`);
+    }
+    const rawData = parseJsonStrict(attrs.chartData, '图表数据');
+    const node: FormChartLayoutNode = {
+      type: 'chart',
+      chartType,
+      title: normalizeChartTitle(attrs.title),
+      height: normalizeChartHeight(attrs.height),
+      showLegend: normalizeChartFlag(attrs.showLegend, true, '显示图例'),
+      showLabel: normalizeChartFlag(attrs.showLabel, false, '显示标签'),
+      smooth: normalizeChartFlag(attrs.smooth, true, '平滑曲线'),
+      doughnut: normalizeChartFlag(attrs.doughnut, false, '环形图'),
+      data: normalizeChartData(chartType, rawData, label),
+    };
+    content = h(RuntimeChartNode, { node });
+  } catch (error) {
+    content = errorBlock(type, error);
+  }
+  return renderBlockNode(type, label, content);
+}
+
+function renderMermaidPreview(type: string, label: string, attrs: AttrMap): VNode {
+  let content: VNode;
+  try {
+    const diagramType = MERMAID_NAME_TO_TYPE[type];
+    if (!diagramType) {
+      throw new Error(`不支持的 Mermaid 图表类型「${type}」`);
+    }
+    const node: FormMermaidLayoutNode = {
+      type: 'mermaid',
+      diagramType,
+      title: normalizeMermaidTitle(attrs.title),
+      content: str(attrs.content) || DEFAULT_MERMAID_SOURCE[diagramType],
+      config: normalizeMermaidConfig(parseJsonStrict(attrs.mermaidConfig, 'Mermaid 配置'), label),
+      theme: normalizeMermaidTheme(attrs.theme, label),
+    };
+    content = h(RuntimeMermaidNode, { node });
+  } catch (error) {
+    content = errorBlock(type, error);
+  }
+  return renderBlockNode(type, label, content);
+}
+
+function sanitizeDisplayNode(node: FormDisplayLayoutNode): FormDisplayLayoutNode {
+  if (node.type === 'audio') {
+    return { ...node, src: '', autoplay: false };
+  }
+  if (node.type === 'video') {
+    return { ...node, src: '', poster: '', autoplay: false };
+  }
+  if (node.type === 'iframe') {
+    return { ...node, src: 'about:blank' };
+  }
+  return node;
+}
+
+function mediaFallbackNode(kind: DisplayNodeKind, attrs: AttrMap): FormDisplayLayoutNode | null {
+  const title = str(attrs.title);
+  if (kind === 'audio' && !str(attrs.src).trim()) {
+    return { type: 'audio', title, src: '', autoplay: false, loop: false };
+  }
+  if (kind === 'video' && !str(attrs.src).trim()) {
+    const width = Math.min(1200, Math.max(120, Math.round(num(attrs.width, 480))));
+    const height = Math.min(800, Math.max(60, Math.round(num(attrs.height, 270))));
+    return {
+      type: 'video',
+      title,
+      src: '',
+      poster: '',
+      width,
+      height,
+      controls: true,
+      autoplay: false,
+      muted: false,
+      loop: false,
+    };
+  }
+  if (kind === 'iframe' && !str(attrs.src).trim()) {
+    const height = Math.min(1200, Math.max(80, Math.round(num(attrs.height, 360))));
+    return { type: 'iframe', title, src: 'about:blank', height, allowFullscreen: false };
+  }
+  return null;
+}
+
+function renderDisplayPreview(type: string, label: string, attrs: AttrMap): VNode {
+  let content: VNode;
+  const kind = detectDisplayNodeKind(type, attrs);
+  try {
+    if (!kind) {
+      throw new Error(`不支持的展示组件「${type}」`);
+    }
+    let node: FormDisplayLayoutNode;
+    try {
+      node = normalizeDisplayRuleNode(kind, attrs);
+    } catch (error) {
+      const fallback = mediaFallbackNode(kind, attrs);
+      if (!fallback) throw error;
+      node = fallback;
+    }
+    content = h(RuntimeDisplayNode, { node: sanitizeDisplayNode(node) });
+  } catch (error) {
+    content = errorBlock(type, error);
+  }
+  return renderBlockNode(type, label, content);
+}
+
+// ---------------- 容器（8）真实布局预览（保留子项拖放与点击选中） ----------------
+
+const FLEX_JUSTIFY_CSS: Record<string, string> = {
+  start: 'flex-start',
+  center: 'center',
+  end: 'flex-end',
+  between: 'space-between',
+  around: 'space-around',
+  evenly: 'space-evenly',
+};
+
+const FLEX_ALIGN_CSS: Record<string, string> = {
+  start: 'flex-start',
+  center: 'center',
+  end: 'flex-end',
+  stretch: 'stretch',
+};
+
+function containerHead(label: string, title = '', extras: VNode[] = []): VNode {
+  return h('div', { class: 'lc-dp-container-head' }, [
+    h('span', { class: 'lc-dp-badge' }, label),
+    title ? h('span', { class: 'lc-dp-container-title' }, title) : null,
+    ...extras,
+  ]);
+}
+
+function containerBody(
+  slots: Record<string, (() => VNode[]) | undefined>,
+  extraClass: string[] = [],
+  style?: Record<string, string>,
+  testId?: string,
+  extraChildren: VNode[] = [],
+): VNode {
+  return h(
+    'div',
+    {
+      class: ['lc-dp-container-body', ...extraClass],
+      style,
+      'data-testid': testId,
+    },
+    [...(slots.default ? slots.default() : []), ...extraChildren],
+  );
+}
+
+function renderContainerShell(
+  type: string,
+  attrs: AttrMap,
+  headNode: VNode | null,
+  bodyNode: VNode,
+  rootClass: string[] = [],
+  rootStyle?: StyleValue,
+  wrapperClass?: string[],
+): VNode {
+  const style =
+    rootStyle === undefined ? (attrs.style as StyleValue) : ([attrs.style as StyleValue, rootStyle] as StyleValue);
+  const inner: Array<VNode | null> = [headNode ? h('div', { class: 'lc-dp-node-render' }, [headNode]) : null, bodyNode];
+  return h(
+    'div',
+    {
+      class: ['lc-dp', 'lc-dp-container', `lc-dp-${type}`, ...rootClass],
+      'data-lc-type': type,
+      'data-testid': `designer-preview-${type}`,
+      'aria-disabled': 'true',
+      style,
+    },
+    wrapperClass ? [h('div', { class: wrapperClass }, inner)] : inner,
+  );
+}
+
+function renderFlexPreview(
   type: string,
   label: string,
   attrs: AttrMap,
   slots: Record<string, (() => VNode[]) | undefined>,
 ): VNode {
-  const titleText = str(attrs.title) || str(attrs.label) || label;
-  return h(
-    'div',
-    {
-      class: ['lc-dp', 'lc-dp-container'],
-      'data-lc-type': type,
-      'data-testid': `designer-preview-${type}`,
-      'aria-disabled': 'true',
-    },
-    [
-      h('div', { class: 'lc-dp-container-head lc-dp-node-render' }, [
-        h('span', { class: 'lc-dp-badge' }, label),
-        h('span', { class: 'lc-dp-container-title' }, titleText),
-      ]),
-      h('div', { class: 'lc-dp-container-body' }, slots.default ? slots.default() : []),
-    ],
+  const direction = str(attrs.direction) === 'column' ? 'column' : 'row';
+  const justify = FLEX_JUSTIFY_CSS[str(attrs.justify)] ?? 'flex-start';
+  const align = FLEX_ALIGN_CSS[str(attrs.align)] ?? 'stretch';
+  const wrap = attrs.wrap === false ? 'nowrap' : 'wrap';
+  const gap = `${Math.max(0, Math.round(num(attrs.gap, 12)))}px`;
+  const vars: Record<string, string> = {
+    '--lc-dp-flex-direction': direction,
+    '--lc-dp-flex-justify': justify,
+    '--lc-dp-flex-align': align,
+    '--lc-dp-flex-wrap': wrap,
+    '--lc-dp-flex-gap': gap,
+  };
+  const body = containerBody(
+    slots,
+    ['lc-dp-flex-body'],
+    { display: 'flex', flexDirection: direction, justifyContent: justify, alignItems: align, flexWrap: wrap, gap },
+    'designer-preview-lcFlex-body',
   );
+  return renderContainerShell(type, attrs, containerHead(label), body, ['lc-dp-layout', 'lc-dp-flex'], vars);
+}
+
+function renderFlex2Preview(
+  type: string,
+  label: string,
+  attrs: AttrMap,
+  slots: Record<string, (() => VNode[]) | undefined>,
+): VNode {
+  const cols = Math.min(6, Math.max(1, Math.round(num(attrs.cols, 2))));
+  const gap = `${Math.max(0, Math.round(num(attrs.gap, 12)))}px`;
+  const vars: Record<string, string> = {
+    '--lc-dp-flex2-cols': String(cols),
+    '--lc-dp-flex2-gap': gap,
+  };
+  const body = containerBody(
+    slots,
+    ['lc-dp-flex2-body'],
+    { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap },
+    'designer-preview-lcFlex2-body',
+  );
+  return renderContainerShell(type, attrs, containerHead(label), body, ['lc-dp-layout', 'lc-dp-flex2'], vars);
+}
+
+function renderCellPreview(
+  type: string,
+  label: string,
+  attrs: AttrMap,
+  slots: Record<string, (() => VNode[]) | undefined>,
+): VNode {
+  const span = Math.min(24, Math.max(1, Math.round(num(attrs.span, 12))));
+  const width = `${((span / 24) * 100).toFixed(6)}%`;
+  const body = containerBody(slots, ['lc-dp-cell-body'], undefined, 'designer-preview-lcCell-body');
+  return renderContainerShell(type, attrs, containerHead(label), body, ['lc-dp-layout', 'lc-dp-cell'], {
+    flex: `0 0 ${width}`,
+    width,
+    maxWidth: '100%',
+  });
+}
+
+function renderInlineFormPreview(
+  type: string,
+  label: string,
+  attrs: AttrMap,
+  slots: Record<string, (() => VNode[]) | undefined>,
+): VNode {
+  const gap = `${Math.max(0, Math.round(num(attrs.gap, 12)))}px`;
+  const vars: Record<string, string> = { '--lc-dp-flex-gap': gap };
+  const body = containerBody(
+    slots,
+    ['lc-dp-inline-body'],
+    { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap },
+    'designer-preview-lcInlineForm-body',
+  );
+  return renderContainerShell(type, attrs, containerHead(label), body, ['lc-dp-layout', 'lc-dp-inline'], vars);
+}
+
+function injectRuleTitle(injectData: Record<string, unknown> | null, attrs: AttrMap, fallback: string): string {
+  const rule = injectData && isRecord(injectData.rule) ? injectData.rule : null;
+  return str(attrs.title) || (rule ? str(rule.title) : '') || fallback;
+}
+
+function renderDialogPreview(
+  type: string,
+  label: string,
+  attrs: AttrMap,
+  slots: Record<string, (() => VNode[]) | undefined>,
+  injectData: Record<string, unknown> | null,
+): VNode {
+  const title = injectRuleTitle(injectData, attrs, '弹窗');
+  const head = containerHead(label, title, [
+    h('span', { class: 'lc-dp-popup-actions' }, [
+      h(ElButton, { size: 'small', disabled: true, class: 'lc-dp-popup-trigger' }, () => '打开弹窗'),
+    ]),
+  ]);
+  const body = containerBody(slots, ['lc-dp-popup-body'], undefined, 'designer-preview-lcDialog-body', [
+    h('div', { class: 'lc-dp-popup-foot lc-dp-node-render' }, [
+      h(ElButton, { size: 'small', disabled: true }, () => '取消'),
+      h(ElButton, { size: 'small', type: 'primary', disabled: true }, () => '确定'),
+    ]),
+  ]);
+  return renderContainerShell(type, attrs, head, body, ['lc-dp-dialog'], undefined, ['lc-dp-popup-card']);
+}
+
+function renderDrawerPreview(
+  type: string,
+  label: string,
+  attrs: AttrMap,
+  slots: Record<string, (() => VNode[]) | undefined>,
+  injectData: Record<string, unknown> | null,
+): VNode {
+  const title = injectRuleTitle(injectData, attrs, '抽屉');
+  const head = containerHead(label, title, [
+    h('span', { class: 'lc-dp-popup-actions' }, [
+      h(ElButton, { size: 'small', disabled: true, class: 'lc-dp-popup-trigger' }, () => '打开抽屉'),
+    ]),
+  ]);
+  const body = containerBody(slots, ['lc-dp-drawer-body'], undefined, 'designer-preview-lcDrawer-body');
+  return renderContainerShell(type, attrs, head, body, ['lc-dp-drawer'], undefined, ['lc-dp-drawer-panel']);
+}
+
+function collectStepTitles(children: unknown, out: string[]): void {
+  if (!Array.isArray(children)) return;
+  for (const item of children) {
+    if (!isRecord(item)) continue;
+    const type = str(item.type);
+    if (type === 'DragBox' || type === 'DragTool') {
+      collectStepTitles(item.children, out);
+      continue;
+    }
+    const tag = str(item._fc_drag_tag) || type;
+    if (tag === 'lcStep') {
+      const props = asRecord(item.props);
+      out.push(str(props.title) || str(item.title) || `步骤${out.length + 1}`);
+    }
+    collectStepTitles(item.children, out);
+  }
+}
+
+function renderStepFormPreview(
+  type: string,
+  label: string,
+  attrs: AttrMap,
+  slots: Record<string, (() => VNode[]) | undefined>,
+  injectData: Record<string, unknown> | null,
+): VNode {
+  const titles: string[] = [];
+  const rule = injectData && isRecord(injectData.rule) ? injectData.rule : null;
+  if (rule) collectStepTitles(rule.children, titles);
+  if (titles.length === 0) titles.push('步骤1', '步骤2');
+  const steps = h(
+    ElSteps,
+    { class: 'lc-dp-steps', active: Math.min(1, titles.length - 1), alignCenter: false },
+    { default: () => titles.map((title, index) => h(ElStep, { key: index, title })) },
+  );
+  const head = h('div', { class: 'lc-dp-container-head lc-dp-stepform-head' }, [
+    h('span', { class: 'lc-dp-badge' }, label),
+    h('div', { class: 'lc-dp-steps-wrap' }, [steps]),
+  ]);
+  const body = containerBody(slots, ['lc-dp-stepform-body'], undefined, 'designer-preview-lcStepForm-body');
+  return renderContainerShell(type, attrs, head, body, ['lc-dp-stepform']);
+}
+
+function renderStepPreview(
+  type: string,
+  label: string,
+  attrs: AttrMap,
+  slots: Record<string, (() => VNode[]) | undefined>,
+  injectData: Record<string, unknown> | null,
+): VNode {
+  const title = injectRuleTitle(injectData, attrs, label);
+  const head = containerHead(label, title === label ? '' : title);
+  const body = containerBody(slots, ['lc-dp-step-body'], undefined, 'designer-preview-lcStep-body');
+  return renderContainerShell(type, attrs, head, body, ['lc-dp-step']);
+}
+
+function renderContainerPreview(
+  type: string,
+  label: string,
+  attrs: AttrMap,
+  slots: Record<string, (() => VNode[]) | undefined>,
+  injectData: Record<string, unknown> | null,
+): VNode {
+  switch (type) {
+    case 'lcFlex':
+      return renderFlexPreview(type, label, attrs, slots);
+    case 'lcFlex2':
+      return renderFlex2Preview(type, label, attrs, slots);
+    case 'lcCell':
+      return renderCellPreview(type, label, attrs, slots);
+    case 'lcInlineForm':
+      return renderInlineFormPreview(type, label, attrs, slots);
+    case 'lcDialog':
+      return renderDialogPreview(type, label, attrs, slots, injectData);
+    case 'lcDrawer':
+      return renderDrawerPreview(type, label, attrs, slots, injectData);
+    case 'lcStepForm':
+      return renderStepFormPreview(type, label, attrs, slots, injectData);
+    case 'lcStep':
+      return renderStepPreview(type, label, attrs, slots, injectData);
+    default:
+      return renderContainerShell(type, attrs, containerHead(label), containerBody(slots));
+  }
 }
 
 function renderCanvasPreview(
@@ -681,9 +1125,10 @@ function renderCanvasPreview(
   isField: boolean,
   attrs: AttrMap,
   slots: Record<string, (() => VNode[]) | undefined>,
+  injectData: Record<string, unknown> | null,
 ): VNode {
   if (container) {
-    return renderGenericContainerPreview(type, label, attrs, slots);
+    return renderContainerPreview(type, label, attrs, slots, injectData);
   }
   if (isField) {
     switch (type) {
@@ -719,9 +1164,18 @@ function renderCanvasPreview(
         return renderGenericNodePreview(type, label, attrs);
     }
   }
+  if (CHART_NAME_TO_TYPE[type]) {
+    return renderChartPreview(type, label, attrs);
+  }
+  if (MERMAID_NAME_TO_TYPE[type]) {
+    return renderMermaidPreview(type, label, attrs);
+  }
+  if (detectDisplayNodeKind(type, attrs)) {
+    return renderDisplayPreview(type, label, attrs);
+  }
   switch (type) {
     case 'lcButton':
-      return renderButtonPreview(type, attrs, slots);
+      return renderButtonPreview(type, attrs);
     case 'lcValue':
       return renderValuePreview(type, attrs);
     default:
@@ -737,8 +1191,17 @@ export function makeCanvasPreview(type: string, label: string, container: boolea
     props: {
       formCreateInject: { type: Object, default: null },
     },
-    setup(_props, { attrs, slots }) {
-      return () => renderCanvasPreview(type, label, container, isField, attrs as AttrMap, slots);
+    setup(props, { attrs, slots }) {
+      return () =>
+        renderCanvasPreview(
+          type,
+          label,
+          container,
+          isField,
+          attrs as AttrMap,
+          slots,
+          isRecord(props.formCreateInject) ? props.formCreateInject : null,
+        );
     },
   });
 }
