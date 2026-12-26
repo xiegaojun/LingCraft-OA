@@ -131,6 +131,7 @@ describe('启动引导：空库自动建表与种子（Seam A）', () => {
     expect(app.config.orm.database.toLowerCase()).toBe(TEST_DB_NAME.toLowerCase());
     const [row] = await queryRows<{ db: string }>('SELECT DATABASE() AS db');
     expect(row.db.toLowerCase()).toBe(TEST_DB_NAME.toLowerCase());
-    expect(TEST_DB_NAME.toLowerCase()).toMatch(/-test$/);
+    // 与 server/test/helpers/database.ts 守卫同口径：*-test 后缀或并行波次按票隔离库
+    expect(TEST_DB_NAME.toLowerCase()).toMatch(/-test$|^lingcraft-oa-v\d+-t\d+$/);
   });
 });
