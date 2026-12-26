@@ -27,7 +27,7 @@ test.beforeEach(async ({ request }) => {
 });
 
 test.afterEach(async ({ request }) => {
-  await cleanupTestData(request, { users: true, roles: true, menus: true, forms: true });
+  await cleanupTestData(request, { users: true, roles: true, menus: true, views: true, forms: true });
   await cleanupFileData(request);
 });
 
@@ -615,7 +615,7 @@ test.describe('回收站（Seam B 冒烟）', () => {
     await expect(adminWin.getByTestId('recycle-files-purge-all-btn')).toBeVisible();
   });
 
-  test('数据页签应用名列（票 #84）：多菜单引用逗号分隔全部、无菜单引用显示 —，文件页签不加该列', async ({
+  test('数据页签应用名列（票 #84/#97）：表单菜单与引用该表单的视图菜单逗号分隔全部、无菜单引用显示 —，文件页签不加该列', async ({
     page,
     request,
   }) => {
@@ -624,11 +624,38 @@ test.describe('回收站（Seam B 冒烟）', () => {
     await createFormMenuApi(request, adminToken, form.id, 'E2E应用甲');
     await createFormMenuApi(request, adminToken, form.id, 'E2E应用乙');
     const orphanForm = await createFormApi(request, adminToken, 'E2E无菜单表单');
+    // 票 #97：视图数据源包含该表单的视图菜单一并计入应用名（此处为单表单数据源）
+    const view = (await apiPost(request, adminToken, '/api/views', {
+      name: 'E2E应用名视图',
+      formId: form.id,
+    })) as { id: number };
+    await apiPost(request, adminToken, '/api/menus', {
+      name: 'E2E视图应用',
+      icon: '📋',
+      sort: 251,
+      contentType: 'view',
+      target: view.id,
+    });
+    // 票 #97：仅视图菜单引用的表单不再显示 —
+    const viewOnlyForm = await createFormApi(request, adminToken, 'E2E仅视图表单');
+    const viewOnlyView = (await apiPost(request, adminToken, '/api/views', {
+      name: 'E2E仅视图视图',
+      formId: viewOnlyForm.id,
+    })) as { id: number };
+    await apiPost(request, adminToken, '/api/menus', {
+      name: 'E2E仅视图应用',
+      icon: '📋',
+      sort: 252,
+      contentType: 'view',
+      target: viewOnlyView.id,
+    });
 
     const record = await createRecordApi(request, adminToken, form.id, '应用名记录');
     await deleteRecordApi(request, adminToken, form.id, record.id);
     const orphanRecord = await createRecordApi(request, adminToken, orphanForm.id, '无菜单记录');
     await deleteRecordApi(request, adminToken, orphanForm.id, orphanRecord.id);
+    const viewOnlyRecord = await createRecordApi(request, adminToken, viewOnlyForm.id, '仅视图记录');
+    await deleteRecordApi(request, adminToken, viewOnlyForm.id, viewOnlyRecord.id);
 
     await loginAsAdmin(page);
     const win = await openWindowByIcon(page, 'recycle-bin');
@@ -637,9 +664,11 @@ test.describe('回收站（Seam B 冒烟）', () => {
 
     const rows = panel.locator('.el-table__body tbody tr');
     const row = rows.filter({ hasText: '应用名记录' });
-    await expect(row.getByTestId('recycle-record-app-name')).toHaveText('E2E应用甲,E2E应用乙');
+    await expect(row.getByTestId('recycle-record-app-name')).toHaveText('E2E应用甲,E2E应用乙,E2E视图应用');
     const orphanRow = rows.filter({ hasText: '无菜单记录' });
     await expect(orphanRow.getByTestId('recycle-record-app-name')).toHaveText('—');
+    const viewOnlyRow = rows.filter({ hasText: '仅视图记录' });
+    await expect(viewOnlyRow.getByTestId('recycle-record-app-name')).toHaveText('E2E仅视图应用');
 
     // 文件页签不加应用名列
     await win.getByTestId('recycle-tab-files').click();
