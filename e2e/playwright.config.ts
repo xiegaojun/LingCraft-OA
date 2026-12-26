@@ -41,7 +41,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      // 真实 Egg 后端 + 真实 MySQL 测试库 LingCraft-OA-test（启动前先清空测试库）
+      // 真实 Egg 后端 + 真实 MySQL 测试库（默认 LingCraft-OA-test，MYSQL_DATABASE_TEST 可覆盖以隔离并行 worktree；启动前先清空测试库）
       // 先 clean 掉构建产物（server/dist 与旧版 `tsc` 就地生成的 .js），避免 egg-bin dev 加载到过期/重复文件
       command: `pnpm --dir "${serverDir}" run clean && pnpm --dir "${serverDir}" run db:reset:test && pnpm --dir "${serverDir}" exec egg-bin dev --port ${serverPort}`,
       url: `http://127.0.0.1:${serverPort}/api/auth/me`,
@@ -49,7 +49,7 @@ export default defineConfig({
       timeout: 120_000,
       env: {
         ...process.env,
-        MYSQL_DATABASE: 'LingCraft-OA-test',
+        MYSQL_DATABASE: process.env.MYSQL_DATABASE_TEST || 'LingCraft-OA-test',
         JWT_SECRET: process.env.JWT_SECRET || 'lingcraft-oa-e2e-secret',
         // 关闭文件监听触发的 worker 重载（见 server/config/config.local.ts），避免 Windows fs.watch 误报导致测试服务重启
         LINGCRAFT_E2E: '1',

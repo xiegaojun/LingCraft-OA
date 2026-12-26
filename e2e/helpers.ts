@@ -184,6 +184,15 @@ export async function selectElementIcon(page: Page, prefix: string, iconName: st
   await page.getByTestId(`element-icon-option-${iconName}`).click();
 }
 
+/** 在图标选择器中选择扁平彩色 SVG 应用图标（v5 票 #76；prefix 区分菜单表单 menu-form / 分组表单 group-form） */
+export async function selectSvgIcon(page: Page, prefix: string, iconKey: string): Promise<void> {
+  await page.getByTestId(`${prefix}-icon-svg-trigger`).click();
+  await expect(page.getByTestId(`${prefix}-icon-svg-panel`)).toBeVisible();
+  await page.getByTestId(`${prefix}-icon-svg-search`).fill(iconKey);
+  await expect(page.getByTestId(`svg-icon-option-${iconKey}`)).toBeVisible();
+  await page.getByTestId(`svg-icon-option-${iconKey}`).click();
+}
+
 /** 在菜单表单弹窗中打开「按钮配置」弹窗（从按钮目录多选/取消） */
 export async function openMenuButtonConfigDialog(page: Page): Promise<Locator> {
   await page.getByTestId('menu-form-button-config-btn').click();

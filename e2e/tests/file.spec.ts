@@ -577,6 +577,73 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(explorerFile(panel2, '笔记.txt')).toBeVisible();
   });
 
+  test('文件类型图标：列表与资源管理器按 mime/扩展名渲染彩色折角纸图标，文件夹为扁平双色文件夹', async ({
+    page,
+    request,
+  }) => {
+    const token = await adminToken(request);
+    const folder = await createFolderApi(request, token, '图标检验夹');
+    await createFolderApi(request, token, '子夹', folder.id);
+    // [文件名, mime, 期望图标种类]
+    const cases: Array<[string, string, string]> = [
+      ['规程.pdf', 'application/pdf', 'pdf'],
+      ['汇报.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'word'],
+      ['台账.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'excel'],
+      ['演示.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'ppt'],
+      ['记录.txt', 'text/plain', 'txt'],
+      ['归档.zip', 'application/zip', 'zip'],
+      ['配置.ts', 'text/plain', 'code'],
+      ['提示音.mp3', 'audio/mpeg', 'audio'],
+      ['培训.mp4', 'video/mp4', 'video'],
+      ['固件.bin', 'application/octet-stream', 'unknown'],
+    ];
+    for (const [name, mime] of cases) {
+      await uploadFileApi(request, token, folder.id, name, mime, 'icon-check');
+    }
+
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'file-manage');
+    await expect(win.getByTestId('file-manage-page')).toBeVisible();
+    const panel1 = tabPanel(win, 'manage');
+    const panel2 = tabPanel(win, 'explorer');
+
+    // 列表页签：选中用户文件夹，名称列按类型渲染折角纸图标（data-file-kind）
+    await folderNode(panel1, '图标检验夹').click();
+    const table = panel1.getByTestId('file-table');
+    await expect(table.locator('.el-table__body tbody tr')).toHaveCount(cases.length);
+    for (const [name, , kind] of cases) {
+      const row = table.locator('.el-table__body tbody tr').filter({ hasText: name });
+      await expect(row.getByTestId('file-type-icon')).toHaveAttribute('data-file-kind', kind);
+    }
+    // 折角纸为内联 SVG（彩色底板 + 白色图形/缩写）
+    await expect(
+      table
+        .locator('.el-table__body tbody tr')
+        .filter({ hasText: '规程.pdf' })
+        .getByTestId('file-type-icon')
+        .locator('svg'),
+    ).toBeVisible();
+
+    // 资源管理器页签：进入文件夹，文件 data-file-icon 与折角纸图标，文件夹为双色扁平文件夹
+    await win.getByTestId('file-page-tab-explorer').click();
+    await explorerFolder(panel2, '图标检验夹').dblclick();
+    await expect(explorerCrumb(panel2, folder.id)).toHaveAttribute('aria-current', 'true');
+    await expect(panel2.getByTestId('explorer-file-item')).toHaveCount(cases.length);
+    for (const [name, , kind] of cases) {
+      await expect(explorerFile(panel2, name)).toHaveAttribute('data-file-icon', kind);
+    }
+    // 子文件夹图标为扁平双色文件夹（data-file-kind=folder，内联 SVG）
+    const subFolder = explorerFolder(panel2, '子夹');
+    await expect(subFolder.getByTestId('file-type-icon')).toHaveAttribute('data-file-kind', 'folder');
+    await expect(subFolder.getByTestId('file-type-icon').locator('svg')).toBeVisible();
+    // 非图片文件渲染折角纸 SVG；图片字节非法时缩略图加载失败回退为 image 折角纸图标
+    await expect(explorerFile(panel2, '记录.txt').getByTestId('file-type-icon').locator('svg')).toBeVisible();
+    await expect(explorerFile(panel2, '固件.bin').getByTestId('file-type-icon')).toHaveAttribute(
+      'data-file-kind',
+      'unknown',
+    );
+  });
+
   test('资源管理器页签：排序菜单（名称/修改日期/大小）文件夹始终优先，全局搜索结果同样按排序展示', async ({
     page,
     request,
@@ -832,9 +899,13 @@ test.describe('文件管理（Seam B 冒烟）', () => {
     await expect(thumbA).toBeVisible();
     await expect.poll(() => thumbA.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
     await expect(itemB.getByTestId('explorer-image-thumb')).toBeVisible();
-    // 非图片文件不渲染缩略图 img，仍显示类型图标
+    // 非图片文件不渲染缩略图 img，仍显示彩色折角纸类型图标
     await expect(explorerFile(panel2, '说明.txt').getByTestId('explorer-image-thumb')).toHaveCount(0);
-    await expect(explorerFile(panel2, '说明.txt').locator('.el-icon')).toBeVisible();
+    await expect(explorerFile(panel2, '说明.txt').getByTestId('file-type-icon')).toHaveAttribute(
+      'data-file-kind',
+      'txt',
+    );
+    await expect(explorerFile(panel2, '说明.txt').getByTestId('file-type-icon').locator('svg')).toBeVisible();
 
     const previewDialog = page.getByTestId('file-image-preview-dialog');
     // 单击图片只选中，不弹预览

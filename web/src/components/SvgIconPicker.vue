@@ -42,12 +42,7 @@ function choose(key: string): void {
   >
     <template #reference>
       <button type="button" class="icon-picker-trigger" :data-testid="`${props.testidPrefix}-icon-svg-trigger`">
-        <span
-          v-if="triggerGlyph"
-          class="icon-picker-trigger-glyph"
-          aria-hidden="true"
-          v-html="triggerGlyph"
-        ></span>
+        <span v-if="triggerGlyph" class="icon-picker-trigger-glyph" aria-hidden="true" v-html="triggerGlyph"></span>
         <span v-else class="icon-picker-trigger-plus" aria-hidden="true">＋</span>
         <span class="icon-picker-trigger-label">{{ selectedOption?.name || modelValue || '选择扁平彩色图标' }}</span>
       </button>

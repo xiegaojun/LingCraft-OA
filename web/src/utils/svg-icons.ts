@@ -212,18 +212,7 @@ export function appIconSvg(key: string, size: number): string {
 
 /** 文件图标种类（与样例 files[].kind 一致） */
 export type FileIconKind =
-  | 'folder'
-  | 'pdf'
-  | 'word'
-  | 'excel'
-  | 'ppt'
-  | 'txt'
-  | 'image'
-  | 'zip'
-  | 'code'
-  | 'audio'
-  | 'video'
-  | 'unknown';
+  'folder' | 'pdf' | 'word' | 'excel' | 'ppt' | 'txt' | 'image' | 'zip' | 'code' | 'audio' | 'video' | 'unknown';
 
 const PAPER_BODY = 'M13 6h17l9 9v24a3 3 0 0 1-3 3H13a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3z';
 const PAPER_FOLD = 'M30 6v9h9z';

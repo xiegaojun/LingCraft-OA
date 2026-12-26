@@ -74,10 +74,11 @@ describe('启动引导：内置菜单图标迁移（旧 emoji/Element 种子 →
     // 第三次启动：迁移幂等（已是 svg 不再改写），自定义图标仍保持不变
     const thirdApp = await bootTestApp();
     try {
-      const rows = await queryRows<MenuRow>(
-        'SELECT id, icon, icon_type, code FROM sys_menu WHERE code IN (?, ?, ?)',
-        ['app-manage', 'release-manage', 'user-manage'],
-      );
+      const rows = await queryRows<MenuRow>('SELECT id, icon, icon_type, code FROM sys_menu WHERE code IN (?, ?, ?)', [
+        'app-manage',
+        'release-manage',
+        'user-manage',
+      ]);
       const appManage = rows.find((row) => row.code === 'app-manage')!;
       const release = rows.find((row) => row.code === 'release-manage')!;
       const userManage = rows.find((row) => row.code === 'user-manage')!;
