@@ -14,6 +14,7 @@ import { IDENTIFIER_PATTERN, quoteIdentifier, type FormField } from '../../form/
 import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { FormRecordService, type FormRecordItem } from '../../form/service/FormRecordService.ts';
+import { FormService, type FormItem } from '../../form/service/FormService.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
 import { parseViewJoins, type ViewJoin } from '../../view/lib/view-schema.ts';
 import { ViewDef } from '../../view/model/ViewDef.ts';
@@ -149,6 +150,9 @@ export class RecycleService {
   @Inject()
   private readonly formRecordService: FormRecordService;
 
+  @Inject()
+  private readonly formService: FormService;
+
   /** 数据页签分页列表：当前账号删除的全部表单业务记录（跨表单、含草稿），按删除时间倒序 */
   async listRecords(userId: number, query: ListQuery): Promise<ListPage<RecycleRecordItem>> {
     const forms = await FormDef.find();
@@ -212,6 +216,38 @@ export class RecycleService {
    */
   async getDeletedRecord(rawFormId: unknown, rawRecordId: unknown, userId: number): Promise<FormRecordItem> {
     return this.formRecordService.getDeletedRecord(rawFormId, rawRecordId, userId);
+  }
+
+  /**
+   * 已删记录「查看」用的表单定义（票 #98）：含已软删的表单定义——定义被软删后其已删记录仍需可查看，
+   * 普通定义接口（/api/forms/:id）对软删定义 404 且对无表单设计/表单菜单权限的账号 403。
+   * 隔离口径不放宽：仅当当前账号在该表单下存在本人删除的软删记录（is_deleted = 1 且 deleted_by = 当前账号，
+   * admin 不豁免）时才返回定义，否则一律 404「记录不存在」，不泄漏他人表单定义。
+   */
+  async getFormDefinition(rawFormId: unknown, userId: number): Promise<FormItem> {
+    const form = await this.formService.getFormIncludingDeleted(rawFormId);
+    const tableName = String(form.tableName ?? '');
+    if (!IDENTIFIER_PATTERN.test(tableName)) {
+      throw new ApiError(404, '记录不存在');
+    }
+    let rows: Record<string, unknown>[];
+    try {
+      const result = await rawQuery(
+        FormDef,
+        `SELECT id FROM ${quoteIdentifier(tableName)} WHERE is_deleted = 1 AND deleted_by = ? LIMIT 1`,
+        [userId],
+      );
+      rows = rawQueryRows(result);
+    } catch (error) {
+      if (isMissingTableError(error)) {
+        throw new ApiError(404, '记录不存在');
+      }
+      throw error;
+    }
+    if (rows.length === 0) {
+      throw new ApiError(404, '记录不存在');
+    }
+    return this.formService.toFormDetail(form);
   }
 
   /**

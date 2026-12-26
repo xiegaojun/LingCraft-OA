@@ -11,6 +11,7 @@ import {
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import { parseListQuery, type ListPage } from '../../../lib/list_query.ts';
 import type { FormRecordItem } from '../../form/service/FormRecordService.ts';
+import type { FormItem } from '../../form/service/FormService.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import {
   RecycleService,
@@ -26,6 +27,7 @@ import {
  * - 写接口按固定按钮权限校验（admin 绕过）：恢复 menu:<menuId>:restore、彻底删除 menu:<menuId>:purge；
  * - 全部接口均按当前登录账号隔离（只列出/操作本人删除的记录与文件，admin 同样只看自己删除的）。
  * 数据页签（表单业务记录）：GET /records、GET /records/:formId/:recordId（票 #84：查看已删记录只读详情）、
+ *   GET /forms/:formId（票 #98：查看用的表单定义，含已软删定义）、
  *   POST /records/:formId/:recordId/restore、DELETE /records/:formId/:recordId、
  *   POST /records/restore-all、POST /records/purge-all。
  * 文件页签（文件）：GET /files、POST /files/:id/restore、DELETE /files/:id、
@@ -63,6 +65,19 @@ export class RecycleController {
   ): Promise<ApiEnvelope<FormRecordItem>> {
     await this.assertMenu(ctx);
     return success(await this.recycleService.getDeletedRecord(formId, recordId, Number(ctx.currentUser!.id)));
+  }
+
+  /**
+   * 已删记录「查看」用的表单定义（票 #98）：含已软删的表单定义（普通定义接口对软删定义 404、对无表单权限账号 403）。
+   * 需回收站菜单权限；仍按 deleted_by = 当前账号隔离（该表单下无本人已删记录一律 404），读定义不需要按钮权限。
+   */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/forms/:formId' })
+  async formDefinition(
+    @HTTPParam({ name: 'formId' }) formId: string,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<FormItem>> {
+    await this.assertMenu(ctx);
+    return success(await this.recycleService.getFormDefinition(formId, Number(ctx.currentUser!.id)));
   }
 
   /** 恢复单条业务记录（需恢复按钮权限） */

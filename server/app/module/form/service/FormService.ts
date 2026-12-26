@@ -125,7 +125,11 @@ export class FormService {
 
   /** 表单定义详情（已软删视为不存在）；附带指向该表单的表单菜单 id（表单内联按钮授权上下文） */
   async getForm(rawId: unknown): Promise<FormItem> {
-    const form = await this.getActiveForm(rawId);
+    return this.toFormDetail(await this.getActiveForm(rawId));
+  }
+
+  /** 由已取到的定义模型组装详情（默认按钮 + 指向该表单的表单菜单 id）：普通详情与含软删的读取入口共用 */
+  async toFormDetail(form: FormDef): Promise<FormItem> {
     const item = this.toFormItem(form, await this.loadDefaultButtons());
     return { ...item, formMenuIds: await this.loadFormMenuIds(Number(form.id)) };
   }

@@ -1023,4 +1023,82 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     expect(restored.status).toBe(200);
     expect((await read(adminToken, formId, adminRecord.id)).status).toBe(404);
   });
+
+  test('回收站「查看」定义读取接口：含已软删表单定义，按删除人隔离（无本人已删记录的表单 404），未登录 401 / 无回收站菜单权限 403', async () => {
+    const bob = await createFormRecycleUser('bob');
+    const formOnlyRole = await createRole('仅表单填报读取', [formMenuId]);
+    const formOnly = await createUserAndLogin('perm-form-def', [formOnlyRole]);
+
+    const adminRecord = await createRecordAs(adminToken, { title: '管理员已删记录', applicant: '管理员' });
+    await deleteRecordAs(adminToken, adminRecord.id);
+    const bobRecord = await createRecordAs(bob.token, { title: '鲍勃已删记录', applicant: '鲍勃' });
+    await deleteRecordAs(bob.token, bobRecord.id);
+
+    // 另一个表单：仅 admin 在其中有已删记录（bob 无），用于校验定义读取按删除人隔离
+    const otherFormRes = await withAuth(app.httpRequest().post('/api/forms')).send({
+      name: '请假单',
+      tableName: 'recycle_definition_other',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    });
+    expect(otherFormRes.status).toBe(200);
+    const otherForm = otherFormRes.body.data as FormItemBody;
+    const otherRecordRes = await withAuth(app.httpRequest().post(`/api/forms/${otherForm.id}/records`)).send({
+      title: '另一表单已删记录',
+    });
+    expect(otherRecordRes.status, JSON.stringify(otherRecordRes.body)).toBe(200);
+    const otherRecord = otherRecordRes.body.data as { id: number };
+    const otherDelete = await withAuth(app.httpRequest().delete(`/api/forms/${otherForm.id}/records/${otherRecord.id}`));
+    expect(otherDelete.status, JSON.stringify(otherDelete.body)).toBe(200);
+
+    // 没有任何已删记录的表单：任何账号都读不到定义
+    const emptyFormRes = await withAuth(app.httpRequest().post('/api/forms')).send({
+      name: '空白单',
+      tableName: 'recycle_definition_empty',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    });
+    expect(emptyFormRes.status).toBe(200);
+    const emptyForm = emptyFormRes.body.data as FormItemBody;
+
+    const readDefinition = (token: string, targetFormId: number | string) =>
+      withAuth(app.httpRequest().get(`/api/recycle/forms/${targetFormId}`), token);
+
+    // 定义未软删时：删除人本人可读（非超管此前走 /api/forms/:id 会被表单定义权限 403）
+    const before = await readDefinition(bob.token, formId);
+    expect(before.status, JSON.stringify(before.body)).toBe(200);
+    expect(before.body.data).toMatchObject({ id: formId, name: '报销单', tableName });
+    expect(Array.isArray(before.body.data.fields)).toBe(true);
+    expect(Array.isArray(before.body.data.rule)).toBe(true);
+
+    // 软删表单定义（仅元数据软删，业务表保留）：普通定义接口 404，回收站定义接口仍可读
+    const softDelete = await withAuth(app.httpRequest().delete(`/api/forms/${formId}`));
+    expect(softDelete.status, JSON.stringify(softDelete.body)).toBe(200);
+    expect((await withAuth(app.httpRequest().get(`/api/forms/${formId}`))).status).toBe(404);
+
+    const after = await readDefinition(bob.token, formId);
+    expect(after.status, JSON.stringify(after.body)).toBe(200);
+    expect(after.body.data).toMatchObject({ id: formId, name: '报销单', tableName });
+    expect(Array.isArray(after.body.data.fields)).toBe(true);
+
+    // 已软删定义下，本人已删记录详情仍可读（查看链路完整）
+    const record = await withAuth(app.httpRequest().get(`/api/recycle/records/${formId}/${adminRecord.id}`));
+    expect(record.status).toBe(200);
+    expect(record.body.data).toMatchObject({ id: adminRecord.id, title: '管理员已删记录' });
+    const bobOwn = await withAuth(
+      app.httpRequest().get(`/api/recycle/records/${formId}/${bobRecord.id}`),
+      bob.token,
+    );
+    expect(bobOwn.status).toBe(200);
+
+    // 按删除人隔离：bob 在另一表单下没有本人已删记录 → 404（不泄漏他人表单定义），admin 本人可读
+    expect((await readDefinition(bob.token, otherForm.id)).status).toBe(404);
+    expect((await readDefinition(adminToken, otherForm.id)).status).toBe(200);
+    // 无任何已删记录的表单、非法 id、不存在的表单：一律 404
+    expect((await readDefinition(adminToken, emptyForm.id)).status).toBe(404);
+    expect((await readDefinition(adminToken, 'abc')).status).toBe(404);
+    expect((await readDefinition(adminToken, 999999)).status).toBe(404);
+
+    // 权限：未登录 401；无回收站菜单权限 403（读定义不需要按钮权限）
+    expect((await app.httpRequest().get(`/api/recycle/forms/${formId}`)).status).toBe(401);
+    expect((await readDefinition(formOnly.token, formId)).status).toBe(403);
+  });
 });
