@@ -53,6 +53,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #99 | L1-A 数据同步：权限与只读骨架 | 已合并 `2cd9280` |
 - #99 数据同步权限与只读骨架 合并提交 `2cd928044c0ff2be9a06063e3d3c614854720240`（`syncData` 固定按钮 + assertReleaseButtonPermission 联合类型；`POST /api/release/sync`：菜单权限→syncData 按钮权限→环境角色 [development, test]（admin 不豁免）→方向矩阵（dev←test|prod、test←prod、prod 403）→创建 pending 任务返回 taskId（无执行器）；新增开发环境任务命名空间与心跳；release-sync.test.ts 6 例 + test/release 27 + roles + buttons 全绿；顺带修 #76 遗留 release-base 内置菜单图标断言。已知：反向仅能由源环境表达；骨架无执行器任务停留 pending；GET /tasks/:taskId 未覆盖 dev 命名空间；心跳未 Seam A 覆盖；仓库无 test:release 脚本）
 | #100 | L1-B 数据同步：源端只读拉取 | 待实施（依赖 #99 已解除） |
+- #100 数据同步源端只读拉取 合并提交 `ab49efd5c24f88c90f8ba1ec86d54701f15a2374`（sync_pull.ts：远端只读脚本经 stdin/runSshNode 读 /etc/lingcraft/<env>.env → mysqldump --ignore-table 排除 sys_deploy_server/env/job → gzip 流式回传；uploads tar-over-SSH + stdoutFile；落本地临时区 + 大小/SHA-256 校验；密码只走子进程 MYSQL_PWD 不落日志；ReleaseActionService 接线；新增 release-sync-pull 两测试 9 例、release 42 例全绿、静态四项全绿。**测试环境真机只读验证成立**：lingcraft-deploy 免 sudo 读 test.env + mysqldump + uploads tar 均成功，未触碰生产 → 无需 93-D root wrapper；源库对象探测结果见票。未覆盖：仅拉取未导入（#101）；GET /tasks/:taskId 未覆盖 dev（#99 遗留））
 | #101 | L1-C 数据同步：本机覆盖导入 + 维护态 | 待实施（依赖 #99/#100） |
 - #97 回收站应用名计入视图菜单 合并提交 `76ba6b060e2c6a3ba2e28c50c7a552a57d8dd4d8`（RecycleService.loadAppNamesByFormId 合并表单菜单与 contentType=view 且数据源包含该表单的视图菜单：single 主表单、join 主表单+显式 joins、api 不计入；软删视图与损坏 joins 排除；按菜单 id 升序逗号分隔、无菜单显示 —；#84 固定的仅表单菜单用例已改写，Seam A recycle 17、Seam B recycle-bin 7、静态四项全绿。已知：按视图声明数据源计入，未复核被关联表单是否已软删（可能多计）；看板菜单未计入）
 
