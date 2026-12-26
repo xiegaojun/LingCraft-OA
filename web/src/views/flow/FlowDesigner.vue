@@ -33,7 +33,7 @@ import type {
  *   连线统一为普通单向箭头，取消退回线与边类型；
  * - 审批节点每条出线即一个审批按钮：画布线上显示按钮名称；选中/点击连线在右侧面板编辑
  *   按钮名称（必填、节点内唯一）、按钮图标（可选）与抄送（成员/角色，可空）；
- * - 审批节点属性：节点名称、审批人类型（指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选）、多人审批方式（或签 / 会签）；
+ * - 审批节点属性：节点名称、审批人类型（指定成员 / 指定角色 / 发起人部门负责人 / 发起人自选）、多人审批方式（或签 / 会签）、审批备注开关（默认关）；
  * - 保存前做本地校验（按钮重名、缺失出线、不可达结束、自环等）并在设计器顶部提示；
  *   通过后提交流程名称、绑定表单与 v3 JSON DSL；
  * - 旧流程定义（非 v3 DSL）打开时提示需按新模型重新设计，画布不载入旧定义。
@@ -221,6 +221,8 @@ interface SelectedNodeState {
   approverUserIds: number[];
   approverRoleIds: number[];
   multiMode: MultiMode;
+  /** 是否启用审批备注（节点级开关，默认关） */
+  commentEnabled: boolean;
 }
 
 interface SelectedEdgeState {
@@ -285,11 +287,13 @@ function dedupeIds(ids: number[]): number[] {
 function readApproverState(
   rawApprover: unknown,
   rawMultiMode: unknown,
+  rawCommentEnabled?: unknown,
 ): {
   approverType: ApproverType;
   approverUserIds: number[];
   approverRoleIds: number[];
   multiMode: MultiMode;
+  commentEnabled: boolean;
 } {
   const config =
     rawApprover && typeof rawApprover === 'object'
@@ -310,6 +314,8 @@ function readApproverState(
     approverUserIds: toPositiveIds(config?.userIds),
     approverRoleIds: toPositiveIds(config?.roleIds),
     multiMode: rawMultiMode === 'and' || rawMultiMode === 'all' ? 'and' : 'or',
+    // 审批备注开关：仅 true 视为开启（旧定义缺字段=关）
+    commentEnabled: rawCommentEnabled === true,
   };
 }
 
@@ -393,7 +399,9 @@ function addNode(type: FlowNodeType, position?: { x: number; y: number }): void 
   const pos = position ?? nextNodePosition();
   const nodeName = nextNodeName(type);
   const properties =
-    type === 'approval' ? { approver: { type: 'user', userIds: [] as number[] }, multiMode: 'or' } : {};
+    type === 'approval'
+      ? { approver: { type: 'user', userIds: [] as number[] }, multiMode: 'or', commentEnabled: false }
+      : {};
   const model = lf.addNode({
     type: NODE_TYPE_TO_LF[type],
     x: pos.x,
@@ -421,8 +429,8 @@ function selectNode(id: string): void {
   lf.clearSelectElements();
   lf.selectElementById(id);
   selectedEdge.value = null;
-  const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown };
-  const approverState = readApproverState(props.approver, props.multiMode);
+  const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown; commentEnabled?: unknown };
+  const approverState = readApproverState(props.approver, props.multiMode, props.commentEnabled);
   selectedNode.value = {
     id,
     type,
@@ -466,7 +474,7 @@ function applyNodeName(): void {
   current.name = next;
 }
 
-/** 应用审批节点配置（审批人类型与多人审批方式）到画布节点属性 */
+/** 应用审批节点配置（审批人类型、多人审批方式与审批备注开关）到画布节点属性 */
 function applyApproverConfig(): void {
   const lf = lfRef.value;
   const current = selectedNode.value;
@@ -476,6 +484,7 @@ function applyApproverConfig(): void {
   lf.setProperties(current.id, {
     approver: buildApproverPayload(current),
     multiMode: current.multiMode === 'and' ? 'and' : 'or',
+    commentEnabled: current.commentEnabled === true,
   });
 }
 
@@ -619,6 +628,7 @@ function definitionToGraphData(definition: FlowDefinition | null | undefined) {
           ? {
               approver: node.approver ?? { type: 'user', userIds: [] },
               multiMode: node.multiMode ?? 'or',
+              commentEnabled: node.commentEnabled === true,
             }
           : {};
       return {
@@ -656,10 +666,11 @@ function collectDefinition(lf: LogicFlow): FlowDefinition {
       y: Math.round(model.y),
     };
     if (type === 'approval') {
-      const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown };
-      const state = readApproverState(props.approver, props.multiMode);
+      const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown; commentEnabled?: unknown };
+      const state = readApproverState(props.approver, props.multiMode, props.commentEnabled);
       node.approver = buildApproverPayload(state);
       node.multiMode = state.multiMode;
+      node.commentEnabled = state.commentEnabled;
     }
     return node;
   });
@@ -1132,6 +1143,19 @@ async function handleSave(): Promise<void> {
               <el-radio-button value="or" data-testid="flow-multimode-or">或签</el-radio-button>
               <el-radio-button value="and" data-testid="flow-multimode-and">会签</el-radio-button>
             </el-radio-group>
+            <div class="field-label">审批备注</div>
+            <div class="comment-switch-row">
+              <el-switch
+                v-model="selectedNode.commentEnabled"
+                size="small"
+                data-testid="flow-comment-enabled-switch"
+                @change="applyApproverConfig"
+              />
+              <span class="comment-switch-text">启用审批备注</span>
+            </div>
+            <p class="config-empty">
+              开启后点击该节点的审批按钮先弹出备注输入框（可留空跳过），备注随动作写入审批历史；关闭时点击按钮直接执行。
+            </p>
             <p class="config-empty">审批节点每条出线即一个审批按钮：在画布上选中出线可编辑按钮名称、图标与抄送。</p>
           </template>
           <p v-else-if="selectedNode.type === 'start'" class="config-empty">
@@ -1416,6 +1440,17 @@ async function handleSave(): Promise<void> {
 .multimode-group {
   display: flex;
   flex-wrap: wrap;
+}
+
+.comment-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.comment-switch-text {
+  font-size: 12px;
+  color: var(--lc-text-3);
 }
 
 .button-icon-row {
