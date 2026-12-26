@@ -924,6 +924,13 @@ html:not(.dark)
   color: var(--lc-text-2);
 }
 
+/* 组件样式配置（设计器「样式」区 ConfigItem：尺寸/颜色/背景/边框/圆角/字体…）label：
+   库样式写死 #262626（深色主题下对比度约 1.07:1），统一收口为与其它表单 label 相同的 --lc-text-2 */
+html.dark ._fd-ci-label,
+html:not(.dark) ._fd-ci-label {
+  color: var(--lc-text-2);
+}
+
 :root ._fc-r-name-input .el-input-group__append {
   color: var(--lc-text-3);
 }

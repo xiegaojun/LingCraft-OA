@@ -30,7 +30,8 @@ export function formatFlowFieldValue(field: FormField, record: Record<string, un
     case 'userPicker':
     case 'deptPicker':
     case 'rolePicker': {
-      if (field.multiple || field.type === 'rolePicker') {
+      // 用户/部门默认单选；角色默认多选（显式 multiple=false 为单选）
+      if (field.type === 'rolePicker' ? field.multiple !== false : field.multiple === true) {
         const names = record[`${field.name}Names`];
         if (Array.isArray(names) && names.length > 0) {
           return names.map((name) => String(name)).join('、');

@@ -315,15 +315,19 @@ describe('旧流程定义与在途实例兼容（Seam A）', () => {
       label: '总监同意',
       name: '总监同意',
       code: 'action:approve',
+      // 旧快照连线按钮未显式配 icon = 真无图标（不回退按钮目录/默认按钮图标）
+      icon: '',
       visible: true,
     });
     expect(detail.rejectTargets).toEqual([
       { nodeId: 'approve_1', nodeName: '部门审批' },
       { nodeId: 'start', nodeName: '开始' },
     ]);
-    expect(detail.rejectButtons.map((button) => [button.edgeId, button.targetNodeId, button.label])).toEqual([
-      ['r_approve1', 'approve_1', '驳回'],
-      ['r_start', 'start', '驳回'],
+    expect(
+      detail.rejectButtons.map((button) => [button.edgeId, button.targetNodeId, button.label, button.icon]),
+    ).toEqual([
+      ['r_approve1', 'approve_1', '驳回', ''],
+      ['r_start', 'start', '驳回', ''],
     ]);
 
     const taskA = (

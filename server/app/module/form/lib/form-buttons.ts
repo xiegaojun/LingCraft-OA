@@ -314,8 +314,9 @@ export function convertLegacyRuleButtons(
     if (typeof props.label !== 'string' || props.label.trim() === '') {
       props.label = (def.name || '').trim() || '自定义按钮';
     }
-    if (typeof props.icon !== 'string' || props.icon.trim() === '') {
-      props.icon = (def.icon || '').trim();
+    // 表单按钮 icon 为空 = 真无图标（不回退按钮定义图标）：仅保留显式配置的图标
+    if (typeof props.icon !== 'string') {
+      props.icon = '';
     }
     const legacyBody = (def.script ?? '').trim();
     if (legacyBody !== '') {

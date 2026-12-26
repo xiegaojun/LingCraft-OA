@@ -54,7 +54,7 @@ export interface RuntimeButtonDisplay {
   script: string | null;
   /** 生效显示名称（本地覆盖优先，否则取按钮定义/内置动作名称） */
   label: string;
-  /** 生效图标（本地覆盖优先，否则取按钮定义图标） */
+  /** 生效图标（仅本地配置；空串 = 真无图标，不回退按钮定义图标） */
   icon: string;
   buttonStyle: FormButtonStyle;
 }
@@ -131,7 +131,8 @@ export function resolveButtonDisplay(
     custom,
     script: custom ? (button.script ?? null) : null,
     label: node.label || button.name,
-    icon: node.icon || button.icon || '',
+    // 表单按钮 icon 为空 = 真无图标（不回退按钮目录默认图标）
+    icon: node.icon || '',
     buttonStyle: node.buttonStyle,
   };
 }

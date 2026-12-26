@@ -274,9 +274,9 @@ function matchesKeyword(keyword: string, values: Array<string | null | undefined
   return values.some((value) => typeof value === 'string' && value.toLowerCase().includes(keyword));
 }
 
-/** 默认标准按钮（按钮目录缺失对应内置按钮时的兜底快照） */
-const DEFAULT_APPROVE_BUTTON = { code: 'action:approve', label: '同意', icon: 'CircleCheck' };
-const DEFAULT_REJECT_BUTTON = { code: 'action:reject', label: '驳回', icon: 'CircleClose' };
+/** 默认标准按钮（按钮目录缺失对应内置按钮时的兜底快照）；审批连线按钮未显式配 icon = 真无图标 */
+const DEFAULT_APPROVE_BUTTON = { code: 'action:approve', label: '同意', icon: '' };
+const DEFAULT_REJECT_BUTTON = { code: 'action:reject', label: '驳回', icon: '' };
 
 interface ResolvedEdgeButton {
   buttonId: number | null;
@@ -1191,7 +1191,7 @@ export class FlowEngineService {
     return outgoing[0];
   }
 
-  /** 解析连线按钮（旧版快照：本地覆盖 label/icon/visible + 按钮目录 buttonId）：缺省使用标准默认按钮（同意/驳回） */
+  /** 解析连线按钮（旧版快照：本地覆盖 label/icon/visible + 按钮目录 buttonId）：缺省使用标准默认按钮（同意/驳回）；icon 仅取显式配置 */
   private resolveEdgeButton(
     edge: LegacyFlowEdge | null,
     catalog: SysButton[],
@@ -1203,7 +1203,8 @@ export class FlowEngineService {
         ? catalog.find((button) => Number(button.id) === config.buttonId)
         : catalog.find((button) => button.code === fallback.code);
     const label = config?.label ?? catalogButton?.name ?? fallback.label;
-    const icon = config && config.icon !== null ? config.icon : (catalogButton?.icon ?? fallback.icon);
+    // 审批连线按钮未显式配 icon = 真无图标（不回退按钮目录/默认按钮图标）
+    const icon = config?.icon ?? fallback.icon;
     return {
       buttonId: config?.buttonId ?? (catalogButton ? Number(catalogButton.id) : null),
       code: catalogButton?.code ?? fallback.code,

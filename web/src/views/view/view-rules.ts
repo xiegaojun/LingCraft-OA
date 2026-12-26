@@ -286,10 +286,9 @@ export function businessDisplayKeyOf(field: FormField): string | null {
     field.type === 'deptPicker' ||
     field.type === 'rolePicker'
   ) {
-    if (
-      field.type === 'rolePicker' ||
-      ((field.type === 'userPicker' || field.type === 'deptPicker') && field.multiple)
-    ) {
+    // 角色默认多选（显式 multiple=false 为单选）；用户/部门默认单选
+    const multiple = field.type === 'rolePicker' ? field.multiple !== false : field.multiple === true;
+    if (multiple) {
       return `${field.name}Names`;
     }
     return `${field.name}Name`;

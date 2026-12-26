@@ -90,7 +90,7 @@ export const FIELD_COLUMN_TYPES: Record<FormFieldType, string> = {
   deptSelect: 'BIGINT',
   userPicker: 'BIGINT',
   deptPicker: 'BIGINT',
-  rolePicker: 'JSON',
+  rolePicker: 'BIGINT',
   relation: 'BIGINT',
   serial: 'VARCHAR(64)',
   hidden: 'VARCHAR(255)',
@@ -169,7 +169,7 @@ export const OPTION_FIELD_TYPES: readonly FormFieldType[] = [
   'treeSelect',
 ];
 
-/** 弹窗选择器字段（userPicker/deptPicker 可单选或多选；rolePicker 固定多选） */
+/** 弹窗选择器字段（userPicker/deptPicker 默认单选可配多选；rolePicker 默认多选可配单选） */
 export const PICKER_FIELD_TYPES: readonly FormFieldType[] = ['userPicker', 'deptPicker', 'rolePicker'];
 
 /** 业务组件字段（用户选择、部门选择、关联表单、流水号、弹窗选择器）：值由后端校验/生成，不支持默认值 */
@@ -219,13 +219,13 @@ export interface PickerCarryOver {
   target: string;
 }
 
-/** 字段对应物理列类型：单选弹窗选择器 BIGINT，多选（含 rolePicker、多选弹窗选择）JSON，其余按字段类型映射 */
+/** 字段对应物理列类型：单选弹窗选择器 BIGINT，多选弹窗选择器（含多选角色）与多选弹窗选择为 JSON，其余按字段类型映射 */
 export function columnTypeForField(field: Pick<FormField, 'type' | 'multiple'>): string {
-  if (field.type === 'rolePicker') {
-    return 'JSON';
-  }
-  if ((field.type === 'userPicker' || field.type === 'deptPicker') && field.multiple === true) {
-    return 'JSON';
+  if (field.type === 'userPicker' || field.type === 'deptPicker' || field.type === 'rolePicker') {
+    const multiple = field.type === 'rolePicker' ? field.multiple !== false : field.multiple === true;
+    if (multiple) {
+      return 'JSON';
+    }
   }
   if (field.type === 'dataSelect' && field.multiple === true) {
     return 'JSON';
@@ -554,7 +554,7 @@ export interface FormField {
   targetFormId?: number;
   /** 流水号：前缀（仅 serial 字段携带，可为空串） */
   serialPrefix?: string;
-  /** 弹窗选择器：是否多选（userPicker/deptPicker 可配；rolePicker 固定为 true） */
+  /** 弹窗选择器：是否多选（userPicker/deptPicker 默认单选可配多选；rolePicker 默认多选可配单选） */
   multiple?: boolean;
   /** 弹窗选择器：带出字段映射（源字段 → 目标字段，目标存在性/类型由 FormService 结合全量字段校验） */
   carryOver?: PickerCarryOver[];
@@ -1146,7 +1146,8 @@ function normalizeField(raw: unknown, position: number): FormField {
   } else if (type === 'autoId') {
     field.serialPrefix = parseSerialPrefix(input.serialPrefix, label);
   } else if (isPickerFieldType(type)) {
-    field.multiple = type === 'rolePicker' ? true : input.multiple === true;
+    // 角色默认多选（显式 multiple=false 为单选）；用户/部门默认单选（显式 true 为多选）
+    field.multiple = type === 'rolePicker' ? input.multiple !== false : input.multiple === true;
     const carryOver = parseCarryOver(input.carryOver, type as 'userPicker' | 'deptPicker' | 'rolePicker', label);
     if (carryOver.length > 0) {
       field.carryOver = carryOver;
@@ -2329,7 +2330,8 @@ function normalizeBaseFieldValue(
     case 'deptPicker':
       return field.multiple ? normalizeIdArray(raw, label, '部门') : normalizeIdValue(raw, label, '部门 ID');
     case 'rolePicker':
-      return normalizeIdArray(raw, label, '角色');
+      // 角色默认多选（显式 multiple=false 为单选）
+      return field.multiple !== false ? normalizeIdArray(raw, label, '角色') : normalizeIdValue(raw, label, '角色 ID');
     case 'relation':
       return normalizeIdValue(raw, label, '关联记录 ID');
     case 'serial':

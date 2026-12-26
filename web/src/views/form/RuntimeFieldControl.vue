@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import DeptPickerDialog from '@/components/pickers/DeptPickerDialog.vue';
-import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import RolePickerDialog from '@/components/pickers/RolePickerDialog.vue';
 import UserPickerDialog from '@/components/pickers/UserPickerDialog.vue';
 import { fetchUserBriefs, type UserBriefDetail } from '@/api/users';
@@ -68,60 +67,12 @@ function withFallback(base: PickOption[], name: string, fallbackPrefix: string):
   return [...base, { id: value, label: display ? display : `${fallbackPrefix} #${value}` }];
 }
 
-const userSelectMultiple = computed(() => field.value?.multiple === true);
-const userSelectModel = computed<number | number[] | null>(() => {
-  if (userSelectMultiple.value) {
-    return Array.isArray(props.modelValue)
-      ? props.modelValue.map(Number).filter((id) => Number.isInteger(id) && id > 0)
-      : [];
-  }
-  return currentId();
-});
-
-function handleUserSelectUpdate(value: number | number[] | null): void {
-  if (userSelectMultiple.value) {
-    emitValue(Array.isArray(value) ? value : []);
-  } else {
-    emitValue(typeof value === 'number' && value > 0 ? value : undefined);
-  }
-}
-
 function relationOptions(): PickOption[] {
   return withFallback(
     (ctx.options.relations[props.fieldName] ?? []).map((record) => ({ id: record.id, label: record.title })),
     props.fieldName,
     '记录不存在或已删除',
   );
-}
-
-function containsDept(nodes: DeptTreeNode[], id: number): boolean {
-  for (const node of nodes) {
-    if (node.id === id || containsDept(node.children ?? [], id)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function deptTree(): DeptTreeNode[] {
-  const value = currentId();
-  if (value === null || containsDept(ctx.options.depts, value)) {
-    return ctx.options.depts;
-  }
-  const display = ctx.displays[props.fieldName];
-  const fallback: DeptTreeNode = {
-    id: value,
-    name: display ? display : `部门 #${value}`,
-    parentId: null,
-    sort: 0,
-    leaderId: null,
-    leaderName: null,
-    leaderIds: [],
-    leaderNames: [],
-    userCount: 0,
-    children: [],
-  };
-  return [...ctx.options.depts, fallback];
 }
 
 function mentionPrefix(): string {
@@ -181,7 +132,8 @@ function openPicker(): void {
 }
 
 function pickerMultiple(target: FormField): boolean {
-  return target.type === 'rolePicker' || target.multiple === true;
+  // 用户/部门默认单选（显式 multiple=true 为多选）；角色默认多选（显式 multiple=false 为单选）
+  return target.type === 'rolePicker' ? target.multiple !== false : target.multiple === true;
 }
 
 function pickerSelectedIds(target: FormField): number[] {
@@ -368,34 +320,8 @@ const stringArrayModelValue = computed<string[] | undefined>(() =>
 
 <template>
   <div v-if="field" class="lc-runtime-field" :class="`lc-runtime-field--${type}`" @click="clickHandler?.($event)">
-    <UserPickerTrigger
-      v-if="type === 'lcUserSelect'"
-      :model-value="userSelectModel"
-      :multiple="userSelectMultiple"
-      :disabled="isDisabled"
-      :placeholder="placeholderOf(field, `请选择${field.label}`)"
-      :dialog-title="`选择${field.label}`"
-      :testid="testid"
-      @update:model-value="handleUserSelectUpdate"
-    />
-    <el-tree-select
-      v-else-if="type === 'lcDeptSelect'"
-      :model-value="numberModelValue"
-      :data="deptTree()"
-      node-key="id"
-      :props="{ label: 'name', children: 'children' }"
-      check-strictly
-      default-expand-all
-      :render-after-expand="false"
-      filterable
-      clearable
-      :disabled="isDisabled"
-      :placeholder="placeholderOf(field, `请选择${field.label}`)"
-      :data-testid="testid"
-      @update:model-value="emitValue"
-    />
     <el-select
-      v-else-if="type === 'lcRelation'"
+      v-if="type === 'lcRelation'"
       :model-value="numberModelValue"
       filterable
       clearable

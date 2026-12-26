@@ -405,7 +405,7 @@ export interface FormField {
   targetFormId?: number;
   /** 流水号：前缀（仅 serial 字段存在，可为空串） */
   serialPrefix?: string;
-  /** 弹窗选择器：是否多选（userPicker/deptPicker 可配；rolePicker 固定 true） */
+  /** 弹窗选择器：是否多选（userPicker/deptPicker 默认单选可配多选；rolePicker 默认多选可配单选） */
   multiple?: boolean;
   /** 弹窗选择器：带出字段映射（源字段 → 目标字段） */
   carryOver?: PickerCarryOver[];

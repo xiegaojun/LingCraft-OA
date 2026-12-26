@@ -307,7 +307,8 @@ describe('表单内联自定义按钮与旧按钮迁移（Seam A）', () => {
     expect(migratedRule.props).toMatchObject({
       key: 'order_legacyInline',
       label: '旧按钮',
-      icon: 'Printer',
+      // 旧目录引用未显式配 icon = 真无图标（不回退按钮定义图标 Printer）
+      icon: '',
       position: 'formInline',
     });
     expect(migratedRule.props).not.toHaveProperty('buttonId');

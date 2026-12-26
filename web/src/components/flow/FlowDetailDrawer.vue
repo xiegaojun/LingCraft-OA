@@ -73,7 +73,7 @@ const recordFields = computed(() => detail.value?.fields ?? []);
 const recordData = computed<Record<string, unknown>>(() => (detail.value?.record ?? {}) as Record<string, unknown>);
 /** 当前节点驳回可选目标（默认目标在前；兼容旧后端未返回按钮组时的默认「驳回」按钮） */
 const rejectTargets = computed(() => detail.value?.rejectTargets ?? []);
-/** 当前节点审批按钮组（仅显示 visible 的按钮；v3 为出线快照；旧响应缺省时回退为默认「同意」按钮） */
+/** 当前节点审批按钮组（仅显示 visible 的按钮；v3 为出线快照；旧响应缺省时回退为默认「同意」按钮，无图标） */
 const actionButtons = computed<FlowActionButton[]>(() => {
   const list = detail.value?.actionButtons;
   if (!Array.isArray(list)) {
@@ -87,14 +87,14 @@ const actionButtons = computed<FlowActionButton[]>(() => {
         code: null,
         name: '同意',
         label: '同意',
-        icon: 'CircleCheck',
+        icon: '',
         visible: true,
       },
     ];
   }
   return list.filter((button) => button.visible);
 });
-/** 当前节点退回按钮组（退回线各自绑定按钮；无退回线为默认「驳回」按钮） */
+/** 当前节点退回按钮组（退回线各自绑定按钮；无退回线为默认「驳回」按钮，无图标） */
 const rejectButtons = computed<FlowRejectButton[]>(() => {
   const list = detail.value?.rejectButtons;
   if (Array.isArray(list) && list.length > 0) {
@@ -107,7 +107,7 @@ const rejectButtons = computed<FlowRejectButton[]>(() => {
     buttonId: null,
     code: 'action:reject',
     label: '驳回',
-    icon: 'CircleClose',
+    icon: '',
     visible: true,
   }));
 });

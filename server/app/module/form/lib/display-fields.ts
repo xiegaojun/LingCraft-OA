@@ -41,15 +41,19 @@ export function systemFormFields(): FormField[] {
 /**
  * 业务组件显示名称在记录响应中的附加键：
  * - 用户/部门单值选择（userSelect/deptSelect）与单选弹窗选择器为 `<列名>Name`；
- * - 多选弹窗选择器（userPicker/deptPicker 多选、rolePicker）为 `<列名>Names`（名称数组，与 ID 顺序一致）；
+ * - 多选弹窗选择器（userPicker/deptPicker/rolePicker 多选）为 `<列名>Names`（名称数组，与 ID 顺序一致）；
  * - 关联表单为 `<列名>Title`。
  */
 export function businessDisplayKey(field: FormField): string {
   if (field.type === 'relation') {
     return `${field.name}Title`;
   }
-  if (field.type === 'rolePicker' || ((field.type === 'userPicker' || field.type === 'deptPicker') && field.multiple)) {
-    return `${field.name}Names`;
+  if (field.type === 'userPicker' || field.type === 'deptPicker' || field.type === 'rolePicker') {
+    // 角色默认多选（历史字段缺 multiple 时按多选）；用户/部门默认单选
+    const multiple = field.type === 'rolePicker' ? field.multiple !== false : field.multiple === true;
+    if (multiple) {
+      return `${field.name}Names`;
+    }
   }
   return `${field.name}Name`;
 }

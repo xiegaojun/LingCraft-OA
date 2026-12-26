@@ -720,8 +720,6 @@ export function makeMermaidAdapter(diagramType: MermaidDiagramType): Component {
 }
 
 export const LC_FIELD_ADAPTER_TYPES = [
-  'lcUserSelect',
-  'lcDeptSelect',
   'lcRelation',
   'lcUserPicker',
   'lcDeptPicker',

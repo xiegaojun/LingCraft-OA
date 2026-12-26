@@ -127,6 +127,11 @@ function toNullableNumber(value: unknown): number | null {
   return Number.isFinite(num) ? num : null;
 }
 
+/** 弹窗选择器是否多选：角色默认多选（显式 multiple=false 为单选），用户/部门默认单选（显式 true 为多选） */
+function pickerMultipleOf(field: Pick<FormField, 'type' | 'multiple'>): boolean {
+  return field.type === 'rolePicker' ? field.multiple !== false : field.multiple === true;
+}
+
 function toDbParam(field: FormField, value: FieldDefaultValue): unknown {
   if (value === null) {
     return null;
@@ -147,13 +152,12 @@ function toDbParam(field: FormField, value: FieldDefaultValue): unknown {
       return JSON.stringify(value);
     case 'userPicker':
     case 'deptPicker':
-      return field.multiple ? JSON.stringify(value) : value;
+    case 'rolePicker':
+      return pickerMultipleOf(field) ? JSON.stringify(value) : value;
     case 'dataSelect':
       return field.multiple ? JSON.stringify(value) : value;
     case 'dataTable':
     case 'vxeTable':
-      return JSON.stringify(value);
-    case 'rolePicker':
       return JSON.stringify(value);
     case 'subform':
     case 'tableForm':
@@ -238,9 +242,8 @@ function convertRowValue(field: FormField, value: unknown): unknown {
       return toNullableNumber(value);
     case 'userPicker':
     case 'deptPicker':
-      return field.multiple ? parseIdArray(value) : toNullableNumber(value);
     case 'rolePicker':
-      return parseIdArray(value);
+      return pickerMultipleOf(field) ? parseIdArray(value) : toNullableNumber(value);
     case 'serial':
       return String(value);
     case 'city':
@@ -935,7 +938,8 @@ export class FormRecordService {
     );
     const multiUserFields = fields.filter((field) => field.type === 'userPicker' && field.multiple === true);
     const multiDeptFields = fields.filter((field) => field.type === 'deptPicker' && field.multiple === true);
-    const roleFields = fields.filter((field) => field.type === 'rolePicker');
+    const roleFields = fields.filter((field) => field.type === 'rolePicker' && !pickerMultipleOf(field));
+    const multiRoleFields = fields.filter((field) => field.type === 'rolePicker' && pickerMultipleOf(field));
     const relationFields = fields.filter((field) => field.type === 'relation');
     const hasAny =
       userFields.length > 0 ||
@@ -943,6 +947,7 @@ export class FormRecordService {
       multiUserFields.length > 0 ||
       multiDeptFields.length > 0 ||
       roleFields.length > 0 ||
+      multiRoleFields.length > 0 ||
       relationFields.length > 0;
     if (records.length === 0 || !hasAny) {
       return;
@@ -950,7 +955,7 @@ export class FormRecordService {
 
     const userIds = this.collectIds(records, [...userFields, ...multiUserFields]);
     const deptIds = this.collectIds(records, [...deptFields, ...multiDeptFields]);
-    const roleIds = this.collectIds(records, roleFields);
+    const roleIds = this.collectIds(records, [...roleFields, ...multiRoleFields]);
     const userNames = userIds.size > 0 ? await this.lookupNameMap('sys_user', userIds) : new Map<number, string>();
     const deptNames = deptIds.size > 0 ? await this.lookupNameMap('sys_dept', deptIds) : new Map<number, string>();
     const roleNames = roleIds.size > 0 ? await this.lookupNameMap('sys_role', roleIds) : new Map<number, string>();
@@ -967,6 +972,12 @@ export class FormRecordService {
         record[businessDisplayKey(field)] = typeof id === 'number' ? (deptNames.get(id) ?? null) : null;
       }
     }
+    for (const field of roleFields) {
+      for (const record of records) {
+        const id = record[field.name];
+        record[businessDisplayKey(field)] = typeof id === 'number' ? (roleNames.get(id) ?? null) : null;
+      }
+    }
     const assignNames = (nameFields: FormField[], names: Map<number, string>): void => {
       for (const field of nameFields) {
         for (const record of records) {
@@ -979,7 +990,7 @@ export class FormRecordService {
     };
     assignNames(multiUserFields, userNames);
     assignNames(multiDeptFields, deptNames);
-    assignNames(roleFields, roleNames);
+    assignNames(multiRoleFields, roleNames);
     for (const field of relationFields) {
       const titles = await this.resolveRelationTitles(field, records);
       for (const record of records) {
@@ -1003,6 +1014,9 @@ export class FormRecordService {
     }
     if (source.type === 'deptSelect' || (source.type === 'deptPicker' && source.multiple !== true)) {
       return `(SELECT \`d\`.\`name\` FROM \`sys_dept\` \`d\` WHERE \`d\`.\`id\` = ${column})`;
+    }
+    if (source.type === 'rolePicker' && !pickerMultipleOf(source)) {
+      return `(SELECT \`r\`.\`name\` FROM \`sys_role\` \`r\` WHERE \`r\`.\`id\` = ${column})`;
     }
     if (source.type === 'userPicker' || source.type === 'deptPicker' || source.type === 'rolePicker') {
       const table = source.type === 'rolePicker' ? 'sys_role' : source.type === 'userPicker' ? 'sys_user' : 'sys_dept';
