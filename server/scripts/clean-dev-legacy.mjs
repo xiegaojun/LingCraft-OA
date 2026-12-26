@@ -7,7 +7,8 @@
  *   pnpm --filter @lingcraft/server run db:clean:dev -- --apply           # 先 mysqldump 快照再清理
  *
  * 守卫（全部在 runner 内强制）：
- *   - LC_RUNTIME_ENV 必须为 development（test / production 直接拒绝）；
+ *   - 必须显式设置 LC_RUNTIME_ENV=development（fail-closed：未设置/空值不再回退为 development；test / production 拒绝）；
+ *   - MYSQL_HOST 必须为本机（127.0.0.1 / localhost / ::1），跨机需显式 --allow-remote；
  *   - 目标库名匹配 *-test 或 lingcraft-oa-v<N>-t<NN> 时默认拒绝，仅隔离验证可显式 --allow-isolated-test-db；
  *   - 必须显式 --apply 才真正执行，否则只打印计划；
  *   - --apply 前先 mysqldump 全量快照（--no-tablespaces / utf8mb4），快照失败即中止（零改动）。
@@ -36,9 +37,10 @@ function printUsage() {
       '  --database <db>            覆盖目标数据库名（默认读取 MYSQL_DATABASE，未设置时 LingCraft-OA）',
       '  --backup-dir <dir>         快照输出目录（默认 SCHEMA_BACKUP_DIR 或 os.tmpdir()/lingcraft-dev-clean-backups）',
       '  --allow-isolated-test-db   仅隔离验证用：允许目标库名为 *-test / lingcraft-oa-v<N>-t<NN>',
+      '  --allow-remote             允许 MYSQL_HOST 指向非本机（默认仅本机）',
       '  --help, -h                 显示本帮助',
       '',
-      '环境：LC_RUNTIME_ENV 必须为 development；连接参数取 MYSQL_HOST/MYSQL_PORT/MYSQL_USER/MYSQL_PASSWORD。',
+      '环境：必须显式设置 LC_RUNTIME_ENV=development（未设置/空值即拒绝）；连接参数取 MYSQL_HOST/MYSQL_PORT/MYSQL_USER/MYSQL_PASSWORD。',
       '',
     ].join('\n'),
   );

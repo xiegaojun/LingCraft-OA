@@ -61,10 +61,16 @@ async function resetScriptsDatabase() {
 
 function runCli(args, env = {}) {
   return new Promise((resolve, reject) => {
+    // 目标库一律由 --database / MYSQL_DATABASE 指向隔离库，避免误触开发库；env 值为 undefined 时删除该变量
+    const childEnv = { ...process.env, LC_RUNTIME_ENV: 'development', MYSQL_DATABASE: TEST_DB, ...env };
+    for (const [key, value] of Object.entries(childEnv)) {
+      if (value === undefined) {
+        delete childEnv[key];
+      }
+    }
     const child = spawn(process.execPath, [CLI_PATH, ...args], {
       cwd: SERVER_DIR,
-      // 目标库一律由 --database / MYSQL_DATABASE 指向隔离库，避免误触开发库
-      env: { ...process.env, LC_RUNTIME_ENV: 'development', MYSQL_DATABASE: TEST_DB, ...env },
+      env: childEnv,
     });
     let stdout = '';
     let stderr = '';
@@ -794,6 +800,32 @@ describe('clean-dev-legacy（票 #86 开发环境存量清理）', () => {
     ]);
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain('安全快照失败');
+    expect(await readDefinitionSnapshot()).toEqual(before);
+    expect(await countRows('lc_form_1')).toBe(3);
+    expect(await countRows('flow_instance')).toBe(2);
+  });
+
+  test('8. 守卫：未设置 / 空 LC_RUNTIME_ENV 时拒绝（fail-closed）且不改库', async () => {
+    const before = await readDefinitionSnapshot();
+    for (const value of [undefined, '', '   ']) {
+      const result = await runCli(['--apply', '--allow-isolated-test-db', '--database', TEST_DB], {
+        LC_RUNTIME_ENV: value,
+      });
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain('未显式设置 LC_RUNTIME_ENV=development');
+    }
+    expect(await readDefinitionSnapshot()).toEqual(before);
+    expect(await countRows('lc_form_1')).toBe(3);
+    expect(await countRows('flow_instance')).toBe(2);
+  });
+
+  test('9. 守卫：非本机 MYSQL_HOST 未带 --allow-remote 时拒绝且不改库', async () => {
+    const before = await readDefinitionSnapshot();
+    const result = await runCli(['--apply', '--allow-isolated-test-db', '--database', TEST_DB], {
+      MYSQL_HOST: '10.0.0.9',
+    });
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain('--allow-remote');
     expect(await readDefinitionSnapshot()).toEqual(before);
     expect(await countRows('lc_form_1')).toBe(3);
     expect(await countRows('flow_instance')).toBe(2);
