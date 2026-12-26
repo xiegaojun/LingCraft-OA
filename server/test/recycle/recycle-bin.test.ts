@@ -784,7 +784,7 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     expect(Number(backRows[0].folder_id)).toBe(keepFolder.id);
   });
 
-  test('数据页签应用名：关联引用该表单的表单菜单名（多菜单全部返回、无菜单引用为空数组；视图菜单不计入）', async () => {
+  test('数据页签应用名：表单菜单与引用该表单的视图菜单按菜单 id 升序全部返回，无菜单引用为空数组', async () => {
     // beforeEach 夹具：表单「报销单」+ 表单菜单「报销单入口」（formMenuId）
     const secondMenuRes = await withAuth(app.httpRequest().post('/api/menus')).send({
       name: '报销单入口二',
@@ -806,7 +806,7 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     expect(orphanFormRes.status, JSON.stringify(orphanFormRes.body)).toBe(200);
     const orphanForm = orphanFormRes.body.data as FormItemBody;
 
-    // 指向同一表单的视图菜单（target 为视图 id）：按 contentType=form 口径不计入应用名
+    // 单表单数据源视图 + 指向该视图的视图菜单（target 为视图 id）：与表单菜单一并计入应用名
     const viewRes = await withAuth(app.httpRequest().post('/api/views')).send({ name: '报销单视图', formId });
     expect(viewRes.status, JSON.stringify(viewRes.body)).toBe(200);
     const viewId = (viewRes.body.data as { id: number }).id;
@@ -836,15 +836,135 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     // 记录 id 在各业务表内独立自增，须按 表单 + 记录 id 定位条目
     const item = list.list.find((entry) => entry.formId === formId && entry.recordId === record.id);
     expect(item, '本人删除的记录应在回收站列表中').toBeDefined();
-    expect(item!.appNames).toEqual(['报销单入口', '报销单入口二']);
+    expect(item!.appNames).toEqual(['报销单入口', '报销单入口二', '报销单视图入口']);
 
     const orphanItem = list.list.find((entry) => entry.formId === orphanForm.id && entry.recordId === orphanRecordId);
     expect(orphanItem, '无菜单表单的记录应在回收站列表中').toBeDefined();
     expect(orphanItem!.formName).toBe('无菜单表单');
     expect(orphanItem!.appNames).toEqual([]);
+  });
 
-    // 视图菜单名不计入任何表单的应用名
-    expect(list.list.every((entry) => !entry.appNames.includes('报销单视图入口'))).toBe(true);
+  test('数据页签应用名：仅视图菜单命中时返回视图菜单名；自定义 API 数据源视图菜单不计入', async () => {
+    // 仅有视图菜单引用的表单（无表单菜单）：应用名不再为空
+    const viewOnlyFormRes = await withAuth(app.httpRequest().post('/api/forms')).send({
+      name: '仅视图表单',
+      tableName: 'recycle_view_only',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    });
+    expect(viewOnlyFormRes.status, JSON.stringify(viewOnlyFormRes.body)).toBe(200);
+    const viewOnlyForm = viewOnlyFormRes.body.data as FormItemBody;
+
+    const singleViewRes = await withAuth(app.httpRequest().post('/api/views')).send({
+      name: '仅视图表单视图',
+      formId: viewOnlyForm.id,
+    });
+    expect(singleViewRes.status, JSON.stringify(singleViewRes.body)).toBe(200);
+    const singleViewId = (singleViewRes.body.data as { id: number }).id;
+    const singleViewMenuRes = await withAuth(app.httpRequest().post('/api/menus')).send({
+      name: '仅视图入口',
+      icon: '📋',
+      sort: 203,
+      contentType: 'view',
+      target: singleViewId,
+    });
+    expect(singleViewMenuRes.status, JSON.stringify(singleViewMenuRes.body)).toBe(200);
+
+    // 自定义 API 数据源视图：无法判定引用表单，其菜单名不计入任何表单
+    const apiViewRes = await withAuth(app.httpRequest().post('/api/views')).send({
+      name: '外部接口视图',
+      sourceType: 'api',
+      apiConfig: { url: 'https://example.com/items', listPath: 'items' },
+    });
+    expect(apiViewRes.status, JSON.stringify(apiViewRes.body)).toBe(200);
+    const apiViewId = (apiViewRes.body.data as { id: number }).id;
+    const apiViewMenuRes = await withAuth(app.httpRequest().post('/api/menus')).send({
+      name: '外部接口入口',
+      icon: '🌐',
+      sort: 204,
+      contentType: 'view',
+      target: apiViewId,
+    });
+    expect(apiViewMenuRes.status, JSON.stringify(apiViewMenuRes.body)).toBe(200);
+
+    const viewOnlyCreate = await withAuth(app.httpRequest().post(`/api/forms/${viewOnlyForm.id}/records`)).send({
+      title: '仅视图记录',
+    });
+    expect(viewOnlyCreate.status, JSON.stringify(viewOnlyCreate.body)).toBe(200);
+    const viewOnlyRecordId = (viewOnlyCreate.body.data as { id: number }).id;
+    const viewOnlyDelete = await withAuth(
+      app.httpRequest().delete(`/api/forms/${viewOnlyForm.id}/records/${viewOnlyRecordId}`),
+    );
+    expect(viewOnlyDelete.status, JSON.stringify(viewOnlyDelete.body)).toBe(200);
+
+    const list = await getRecycleRecords(adminToken);
+    const viewOnlyItem = list.list.find(
+      (entry) => entry.formId === viewOnlyForm.id && entry.recordId === viewOnlyRecordId,
+    );
+    expect(viewOnlyItem, '仅视图菜单引用的表单记录应在回收站列表中').toBeDefined();
+    expect(viewOnlyItem!.appNames).toEqual(['仅视图入口']);
+    expect(list.list.every((entry) => !entry.appNames.includes('外部接口入口'))).toBe(true);
+  });
+
+  test('数据页签应用名：组合多表单数据源视图命中被关联表单（显式关联与旧版关联字段自动关联）', async () => {
+    // 显式关联：主表单字段 = 被关联表单（报销单）id
+    const mainFormRes = await withAuth(app.httpRequest().post('/api/forms')).send({
+      name: '关联主表',
+      tableName: 'recycle_join_main',
+      fields: [{ name: 'ref_id', label: '关联ID', type: 'number' }],
+    });
+    expect(mainFormRes.status, JSON.stringify(mainFormRes.body)).toBe(200);
+    const mainForm = mainFormRes.body.data as FormItemBody;
+
+    const explicitViewRes = await withAuth(app.httpRequest().post('/api/views')).send({
+      name: '显式组合视图',
+      sourceType: 'join',
+      formId: mainForm.id,
+      joins: [{ alias: 'r', formId, leftField: 'ref_id', rightField: 'id' }],
+    });
+    expect(explicitViewRes.status, JSON.stringify(explicitViewRes.body)).toBe(200);
+    const explicitViewId = (explicitViewRes.body.data as { id: number }).id;
+    const explicitMenuRes = await withAuth(app.httpRequest().post('/api/menus')).send({
+      name: '显式组合入口',
+      icon: '🔗',
+      sort: 205,
+      contentType: 'view',
+      target: explicitViewId,
+    });
+    expect(explicitMenuRes.status, JSON.stringify(explicitMenuRes.body)).toBe(200);
+
+    // 旧版组合视图：joins 为空，经主表单关联表单字段自动 JOIN 报销单
+    const legacyMainRes = await withAuth(app.httpRequest().post('/api/forms')).send({
+      name: '旧关联主表',
+      tableName: 'recycle_join_legacy',
+      fields: [{ name: 'rel', label: '关联报销单', type: 'relation', targetFormId: formId }],
+    });
+    expect(legacyMainRes.status, JSON.stringify(legacyMainRes.body)).toBe(200);
+    const legacyMain = legacyMainRes.body.data as FormItemBody;
+
+    const legacyViewRes = await withAuth(app.httpRequest().post('/api/views')).send({
+      name: '旧组合视图',
+      sourceType: 'join',
+      formId: legacyMain.id,
+    });
+    expect(legacyViewRes.status, JSON.stringify(legacyViewRes.body)).toBe(200);
+    const legacyViewId = (legacyViewRes.body.data as { id: number }).id;
+    const legacyMenuRes = await withAuth(app.httpRequest().post('/api/menus')).send({
+      name: '旧组合入口',
+      icon: '🔗',
+      sort: 206,
+      contentType: 'view',
+      target: legacyViewId,
+    });
+    expect(legacyMenuRes.status, JSON.stringify(legacyMenuRes.body)).toBe(200);
+
+    const record = await createRecordAs(adminToken, { title: '组合命中记录', applicant: '管理员' });
+    await deleteRecordAs(adminToken, record.id);
+
+    const list = await getRecycleRecords(adminToken);
+    const item = list.list.find((entry) => entry.formId === formId && entry.recordId === record.id);
+    expect(item, '本人删除的记录应在回收站列表中').toBeDefined();
+    // 表单菜单 + 两个数据源命中该表单的视图菜单，按菜单 id 升序
+    expect(item!.appNames).toEqual(['报销单入口', '显式组合入口', '旧组合入口']);
   });
 
   test('已删除记录读取接口：按删除人隔离（admin 不豁免），未删除/他人删除/不存在一律 404', async () => {

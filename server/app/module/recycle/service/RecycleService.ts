@@ -3,17 +3,20 @@ import path from 'node:path';
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isMissingTableError } from '../../../lib/db_errors.ts';
+import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { buildFolderPath } from '../../file/lib/folder-path.ts';
 import { SysFile } from '../../file/model/SysFile.ts';
 import { SysFileFolder } from '../../file/model/SysFileFolder.ts';
 import { deriveRecordTitle } from '../../form/lib/record-title.ts';
-import { IDENTIFIER_PATTERN, quoteIdentifier } from '../../form/lib/schema.ts';
+import { IDENTIFIER_PATTERN, quoteIdentifier, type FormField } from '../../form/lib/schema.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { FormRecordService, type FormRecordItem } from '../../form/service/FormRecordService.ts';
 import { SysMenu } from '../../menu/model/SysMenu.ts';
+import { parseViewJoins, type ViewJoin } from '../../view/lib/view-schema.ts';
+import { ViewDef } from '../../view/model/ViewDef.ts';
 
 /** 回收站数据页签条目：当前账号删除的一条表单业务记录（含草稿记录） */
 export interface RecycleRecordItem {
@@ -23,7 +26,8 @@ export interface RecycleRecordItem {
   /** 记录标识：按关联表单标题推导规则（首字段文本/选项/数字日期/流水号，缺省「记录 #<id>」） */
   recordTitle: string;
   /**
-   * 应用名：引用该表单的菜单名（contentType=form 且 target 为该表单 id；按菜单 id 升序，多个菜单全部返回）。
+   * 应用名：引用该表单的菜单名（按菜单 id 升序，多个菜单全部返回）——
+   * 表单菜单（contentType=form 且 target 为该表单 id）与视图菜单（contentType=view 且其视图数据源包含该表单）。
    * 无任何菜单引用时为空数组（前端显示「—」）。
    */
   appNames: string[];
@@ -55,12 +59,66 @@ export interface RecyclePurgeResult {
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function parsePositiveId(raw: unknown): number | null {
-  const text = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.trim() : '';
+  const text =
+    typeof raw === 'number'
+      ? String(raw)
+      : typeof raw === 'bigint'
+        ? raw.toString()
+        : typeof raw === 'string'
+          ? raw.trim()
+          : '';
   if (!/^\d+$/.test(text)) {
     return null;
   }
   const value = Number(text);
   return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+/**
+ * 视图数据源引用的表单 id（去重）：
+ * - single：主表单；
+ * - join：主表单 + 显式关联（joins 非空）的被关联表单；旧版组合视图（joins 为空）经主表单关联表单字段自动 JOIN，
+ *   计入未隐藏且已配置目标表单的关联字段的目标表单；
+ * - api：自定义 API 数据源无法判定引用表单，返回空数组。
+ * 关联关系配置损坏（无法解析）时按无法判定处理，整视图不计入，避免误导性应用名。
+ */
+function resolveViewSourceFormIds(view: ViewDef, fieldsByFormId: Map<number, FormField[]>): number[] {
+  const sourceType = view.sourceType === 'api' ? 'api' : view.sourceType === 'join' ? 'join' : 'single';
+  if (sourceType === 'api') {
+    return [];
+  }
+  const formIds = new Set<number>();
+  const mainFormId = parsePositiveId(view.formId);
+  if (mainFormId !== null) {
+    formIds.add(mainFormId);
+  }
+  if (sourceType === 'join') {
+    let joins: ViewJoin[];
+    try {
+      joins = parseViewJoins(readJsonArray(view.joins as unknown));
+    } catch {
+      return [];
+    }
+    if (joins.length > 0) {
+      for (const join of joins) {
+        const joinedFormId = parsePositiveId(join.formId);
+        if (joinedFormId !== null) {
+          formIds.add(joinedFormId);
+        }
+      }
+    } else if (mainFormId !== null) {
+      for (const field of fieldsByFormId.get(mainFormId) ?? []) {
+        if (field.type !== 'relation' || field.hidden) {
+          continue;
+        }
+        const targetFormId = parsePositiveId(field.targetFormId);
+        if (targetFormId !== null) {
+          formIds.add(targetFormId);
+        }
+      }
+    }
+  }
+  return [...formIds];
 }
 
 /**
@@ -94,7 +152,7 @@ export class RecycleService {
   /** 数据页签分页列表：当前账号删除的全部表单业务记录（跨表单、含草稿），按删除时间倒序 */
   async listRecords(userId: number, query: ListQuery): Promise<ListPage<RecycleRecordItem>> {
     const forms = await FormDef.find();
-    const appNamesByFormId = await this.loadAppNamesByFormId();
+    const appNamesByFormId = await this.loadAppNamesByFormId(forms);
     const entries: Array<{ item: RecycleRecordItem; time: number }> = [];
     for (const form of forms) {
       const tableName = String(form.tableName ?? '');
@@ -157,21 +215,57 @@ export class RecycleService {
   }
 
   /**
-   * 引用各表单的菜单名（应用名）：contentType=form 且 target 为该表单 id 的全部菜单，按菜单 id 升序；
-   * 视图/看板/外链菜单的 target 是视图/看板 id 或 URL，不计入（避免 target 数值巧合误关联）。
+   * 引用各表单的菜单名（应用名）：按菜单 id 升序返回全部引用该表单的菜单名——
+   * - 表单菜单：contentType=form 且 target 为该表单 id；
+   * - 视图菜单：contentType=view 且其视图数据源包含该表单（单表单 / 组合多表单命中主表单或被关联表单）；
+   *   自定义 API 数据源无法判定引用表单，不计入；已软删视图不计入；
+   * - 看板/外链菜单的 target 是看板 id 或 URL，不计入（避免 target 数值巧合误关联）。
    */
-  private async loadAppNamesByFormId(): Promise<Map<number, string[]>> {
+  private async loadAppNamesByFormId(forms: FormDef[]): Promise<Map<number, string[]>> {
     const menus = await SysMenu.find();
     const byFormId = new Map<number, string[]>();
-    const formMenus = menus
-      .filter((menu) => menu.contentType === 'form' && menu.target !== null && menu.target !== undefined)
-      .map((menu) => ({ id: Number(menu.id), name: String(menu.name ?? ''), target: Number(menu.target) }))
-      .filter((menu) => Number.isInteger(menu.target) && menu.target > 0)
-      .sort((a, b) => a.id - b.id);
-    for (const menu of formMenus) {
-      const names = byFormId.get(menu.target) ?? [];
-      names.push(menu.name);
-      byFormId.set(menu.target, names);
+    const refs: Array<{ id: number; name: string; formIds: number[] }> = [];
+    for (const menu of menus) {
+      if (menu.contentType !== 'form') {
+        continue;
+      }
+      const targetFormId = parsePositiveId(menu.target);
+      if (targetFormId === null) {
+        continue;
+      }
+      refs.push({ id: Number(menu.id), name: String(menu.name ?? ''), formIds: [targetFormId] });
+    }
+
+    const viewMenuTargets = menus
+      .filter((menu) => menu.contentType === 'view')
+      .map((menu) => ({ id: Number(menu.id), name: String(menu.name ?? ''), viewId: parsePositiveId(menu.target) }))
+      .filter((menu): menu is { id: number; name: string; viewId: number } => menu.viewId !== null);
+    if (viewMenuTargets.length > 0) {
+      const views = await ViewDef.find();
+      const viewById = new Map(views.filter((view) => !view.isDeleted).map((view) => [Number(view.id), view]));
+      const fieldsByFormId = new Map(
+        forms.map((form) => [Number(form.id), Array.isArray(form.fields) ? form.fields : []]),
+      );
+      for (const menu of viewMenuTargets) {
+        const view = viewById.get(menu.viewId);
+        if (!view) {
+          continue;
+        }
+        const formIds = resolveViewSourceFormIds(view, fieldsByFormId);
+        if (formIds.length === 0) {
+          continue;
+        }
+        refs.push({ id: menu.id, name: menu.name, formIds });
+      }
+    }
+
+    refs.sort((a, b) => a.id - b.id);
+    for (const ref of refs) {
+      for (const formId of ref.formIds) {
+        const names = byFormId.get(formId) ?? [];
+        names.push(ref.name);
+        byFormId.set(formId, names);
+      }
     }
     return byFormId;
   }
