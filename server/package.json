@@ -17,6 +17,7 @@
     "db:reset:test": "node scripts/reset-test-db.mjs",
     "db:harden": "node scripts/harden-schema.mjs",
     "db:clean:dev": "node scripts/clean-dev-legacy.mjs",
+    "db:sync:import": "node scripts/sync-import.mjs",
     "perf:bench": "node scripts/perf-bench.mjs"
   },
   "dependencies": {
