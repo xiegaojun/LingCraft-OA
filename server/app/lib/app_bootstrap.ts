@@ -931,8 +931,26 @@ export class AppBootstrap implements ILifecycleBoot {
 /**
  * 票 #101：在已启动的 Egg 应用进程内重新执行一次启动期 schema 对齐/幂等种子迁移。
  * 覆盖导入（DROP 用户表 + 导入 dump）后调用，使当前进程内模型与数据库结构重新对齐。
+ *
+ * 传入 refreshModelSchema=true 时先清除 Leoric 模型静态 schema 缓存（synchronized 标记），
+ * 使进程内重新 boot 与全新进程启动一致：realm.sync 会重新读取 information_schema 并创建缺失表。
  */
-export async function runAppBootstrap(app: Application): Promise<void> {
+export async function runAppBootstrap(app: Application, options: { refreshModelSchema?: boolean } = {}): Promise<void> {
+  if (options.refreshModelSchema) {
+    const register = app.leoricRegister as unknown as {
+      realmMap?: Map<string, { models?: Record<string, unknown> }>;
+    };
+    for (const realm of register.realmMap?.values() ?? []) {
+      for (const model of Object.values(realm.models ?? {})) {
+        if (!model || typeof model !== 'object') continue;
+        for (const sym of Object.getOwnPropertySymbols(model)) {
+          if (sym.description === 'leoric#synchronized') {
+            delete (model as Record<symbol, unknown>)[sym];
+          }
+        }
+      }
+    }
+  }
   const boot = new AppBootstrap(app);
   await boot.willReady();
 }

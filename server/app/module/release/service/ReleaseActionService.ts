@@ -42,6 +42,9 @@ import {
   updateLocalTask,
   writeJsonAtomic,
 } from '../lib/release_runtime.ts';
+import { runAppBootstrap } from '../../../lib/app_bootstrap.ts';
+import { DEFAULT_MAINTENANCE_MESSAGE, enterMaintenance, exitMaintenance } from '../../../lib/maintenance_state.ts';
+import { SyncImportPhaseError, resolveSyncImportBackupDir, runSyncImportApply } from '../lib/sync_import.ts';
 import { collectLocalPrecheckItems, REMOTE_PRECHECK_NODE } from '../lib/precheck_items.ts';
 import { openSshStream, runSsh, runSshNode, runSshRaw, shq, type SshConnectionTarget } from '../lib/ssh_executor.ts';
 import {
@@ -1503,7 +1506,7 @@ catch { process.stdout.write(''); }
     }
     const stopHeartbeat = startTaskHeartbeat(cfg.releaseStateRoot, targetEnv, taskId);
     const operator = ctx.currentUser!.username;
-    void this.runSyncPullBackground({ sourceEnv, targetEnv, taskId, operator, ctx })
+    void this.runSyncBackground({ sourceEnv, targetEnv, taskId, operator, ctx })
       .catch((err) => {
         ctx.logger.error('[release] 同步后台任务异常: %s', err instanceof Error ? err.message : String(err));
       })
@@ -1514,8 +1517,12 @@ catch { process.stdout.write(''); }
     return { taskId, sourceEnv, targetEnv };
   }
 
-  /** 后台执行源端只读拉取：环境预检/对象探测 → uploads tar → mysqldump → 落盘校验/清单 → 终态 */
-  private async runSyncPullBackground(opts: {
+  /**
+   * 后台执行环境数据同步（票 #100 只读拉取 + 票 #101 本机覆盖导入）：
+   * 源端只读拉取/清单回读校验 → 进入维护态 → 本机覆盖导入（先快照、先文件后库、排除三表）→
+   * 进程内 schema 对齐 → 清除维护态并回写完成提示（需重新登录；开发机需手动重启）。
+   */
+  private async runSyncBackground(opts: {
     sourceEnv: DeployEnvKey;
     targetEnv: TaskEnvKey;
     taskId: string;
@@ -1528,13 +1535,22 @@ catch { process.stdout.write(''); }
     const stagingDir = syncStagingDir(stateRoot, opts.targetEnv, opts.taskId);
     const paths = syncStagingPaths(stagingDir);
     const startedMs = Date.now();
+    const runtimeEnv = getRuntimeEnv();
+    const orm = opts.ctx.app.config.orm as unknown as {
+      host: string;
+      port: number | string;
+      user: string;
+      password: string;
+      database: string;
+    };
+    let maintenanceActive = false;
     try {
       await this.reportTask(
         targetRef,
         stateRoot,
         opts.taskId,
         { status: 'running', step: 'precheck', progress: 5 },
-        `开始环境数据同步（源端只读拉取，仅落地本机临时区，不导入）：源环境 ${opts.sourceEnv}`,
+        `开始环境数据同步（源端只读拉取 → 本机覆盖导入 → schema 对齐）：源环境 ${opts.sourceEnv}`,
       );
       const source = await this.targetContext(opts.sourceEnv, opts.ctx);
       const isRemote = Boolean(source.ssh);
@@ -1639,13 +1655,70 @@ catch { process.stdout.write(''); }
         },
       };
       writeJsonAtomic(paths.manifestFile, manifest);
-      // 按清单期望值回读复核一次，保证 #101 可直接信任 manifest（大小/SHA-256/gzip 完整性）
+      // 按清单期望值回读复核一次，保证导入前直接信任 manifest（大小/SHA-256/gzip 完整性）
       await verifyStagedGzipArtifact(paths.uploadsFile, {
         sizeBytes: uploadsInfo.sizeBytes,
         sha256: uploadsInfo.sha256,
       });
       await verifyStagedGzipArtifact(paths.dbFile, { sizeBytes: dbInfo.sizeBytes, sha256: dbInfo.sha256 });
 
+      await this.reportTask(
+        targetRef,
+        stateRoot,
+        opts.taskId,
+        { step: 'maintenance', progress: 88 },
+        '拉取产物与清单回读校验通过；进入维护态（/api/* 返回 503，仅放行 /api/health），开始本机覆盖导入',
+      );
+      enterMaintenance({ action: 'sync', taskId: opts.taskId, message: DEFAULT_MAINTENANCE_MESSAGE });
+      maintenanceActive = true;
+
+      const targetStorageDir = ((opts.ctx.app.config.fileStorage as { dir?: string } | undefined)?.dir || '').trim();
+      await this.reportTask(
+        targetRef,
+        stateRoot,
+        opts.taskId,
+        { step: 'import', progress: 90 },
+        `正在执行本机覆盖导入：目标库 ${orm.database}；安全快照 → uploads 整体替换 → DROP 非排除视图/表并导入 → 排除三表行数复核`,
+      );
+      const importResult = await runSyncImportApply({
+        config: {
+          host: orm.host,
+          port: Number(orm.port || 3306),
+          user: orm.user,
+          password: orm.password,
+          database: orm.database,
+        },
+        dbFile: paths.dbFile,
+        uploadsFile: paths.uploadsFile,
+        uploadsDir: targetStorageDir,
+        backupDir: resolveSyncImportBackupDir(),
+        onProgress: (line) => opts.ctx.logger.info('[release][sync-import] %s', line),
+      });
+
+      await this.reportTask(
+        targetRef,
+        stateRoot,
+        opts.taskId,
+        { step: 'align', progress: 95 },
+        `覆盖导入完成（安全快照 ${importResult.backup.filePath}）；开始进程内 schema 对齐`,
+      );
+      try {
+        await runAppBootstrap(opts.ctx.app, { refreshModelSchema: true });
+      } catch (alignError) {
+        throw new Error(
+          `覆盖导入已完成（安全快照 ${importResult.backup.filePath}），但进程内 schema 对齐失败：` +
+            (alignError instanceof Error ? alignError.message : String(alignError)),
+          { cause: alignError },
+        );
+      }
+
+      const restartHint =
+        runtimeEnv === 'test'
+          ? '测试环境：请重启测试服务并确认 /api/health 正常；完成后使用源环境账号重新登录。'
+          : 'Windows 开发机无法自重启：请手动重启开发服务（也可运行 db:align 对齐 schema）；完成后使用源环境账号重新登录。';
+      const uploadsSummary = importResult.uploads.replaced
+        ? `uploads 已整体替换（${importResult.uploads.entries} 个条目）`
+        : 'uploads 未改动';
       const finishedAt = new Date().toISOString();
       await updateLocalTask(
         stateRoot,
@@ -1673,9 +1746,22 @@ catch { process.stdout.write(''); }
             },
             sourceObjects: info.objects,
             definerNotes,
+            import: {
+              backup: importResult.backup,
+              uploads: importResult.uploads,
+              dropped: importResult.dropped,
+              preserved: importResult.preserved,
+              imported: importResult.imported,
+            },
+            maintenanceCleared: true,
+            reloginRequired: true,
+            restartRequired: true,
+            runtimeEnv,
+            completionHint: restartHint,
           },
         },
-        `源端只读拉取完成（未导入）：${SYNC_ARTIFACT_UPLOADS_FILE}、${SYNC_ARTIFACT_DB_FILE} 已落地本机临时区并通过大小/SHA-256 校验`,
+        `环境数据同步完成：本机库 ${orm.database} DROP 表 ${importResult.dropped.tables.length} 张 / 视图 ${importResult.dropped.views.length} 个，` +
+          `保留部署三表 ${JSON.stringify(importResult.preserved)}；${uploadsSummary}；已执行进程内 schema 对齐；维护态已解除。${restartHint}`,
       );
       appendEvent(stateRoot, opts.targetEnv, {
         id: `${opts.taskId}-success-${Date.now()}`,
@@ -1687,12 +1773,23 @@ catch { process.stdout.write(''); }
         operator: opts.operator.slice(0, 64),
         status: 'success',
         durationMs: Date.now() - startedMs,
-        backupFile: null,
+        backupFile: path.basename(importResult.backup.filePath),
         packageSha256: null,
-        note: `源环境 ${opts.sourceEnv} 数据已拉取至本机临时区（未导入）`,
+        note: `源环境 ${opts.sourceEnv} 数据已覆盖导入本机库 ${orm.database}（保留部署三表）并完成 schema 对齐；需重新登录`,
       });
+      exitMaintenance(opts.taskId);
+      maintenanceActive = false;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      let message = rawMessage;
+      if (err instanceof SyncImportPhaseError) {
+        if (err.phase === 'validation') message = `产物校验失败，已中止（零改动）：${err.message}`;
+        else if (err.phase === 'plan') message = `读取 DROP 计划失败，已中止（零改动）：${err.message}`;
+        else if (err.phase === 'snapshot') message = `安全快照失败，已中止（零改动）：${err.message}`;
+        else if (err.phase === 'apply') {
+          message = `覆盖导入失败（安全快照保留在 ${err.backup?.filePath ?? '未知'}）：${err.message}`;
+        }
+      }
       await fs.promises.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
       await this.ensureFailedTask(
         opts.ctx,
@@ -1706,7 +1803,11 @@ catch { process.stdout.write(''); }
         message,
         targetRef,
       ).catch(() => undefined);
-      opts.ctx.logger.warn('[release] 同步拉取失败（task=%s）：%s', opts.taskId, message.slice(0, 300));
+      opts.ctx.logger.warn('[release] 同步失败（task=%s）：%s', opts.taskId, message.slice(0, 300));
+    } finally {
+      if (maintenanceActive) {
+        exitMaintenance(opts.taskId);
+      }
     }
   }
 
