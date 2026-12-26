@@ -232,10 +232,7 @@ async function openViewRow(page: Page, viewMenuId: number, title: string): Promi
   await page.locator(`.desktop-icon[data-menu-id="${viewMenuId}"]`).dblclick();
   const viewWin = page.locator(`[data-testid="window"][data-menu-id="${viewMenuId}"]`);
   await expect(viewWin.getByTestId('view-runtime-table')).toBeVisible();
-  const row = viewWin
-    .getByTestId('view-runtime-table')
-    .locator('.el-table__body tbody tr')
-    .filter({ hasText: title });
+  const row = viewWin.getByTestId('view-runtime-table').locator('.el-table__body tbody tr').filter({ hasText: title });
   await expect(row).toHaveCount(1);
   return { viewWin, row };
 }
@@ -336,7 +333,10 @@ test.describe('视图入口语义（#87 F3，Seam B）', () => {
     // 保存成功后子标签关闭回列表并刷新；记录仍为审批中
     await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
     await expect(
-      viewWin.getByTestId('view-runtime-table').locator('.el-table__body tbody tr').filter({ hasText: '审批中也改标题' }),
+      viewWin
+        .getByTestId('view-runtime-table')
+        .locator('.el-table__body tbody tr')
+        .filter({ hasText: '审批中也改标题' }),
     ).toHaveCount(1);
     interface RecordBody {
       title: string;
@@ -499,10 +499,7 @@ test.describe('视图入口语义（#87 F3，Seam B）', () => {
     const detailOf = async (id: number): Promise<DetailBody> =>
       requestData<DetailBody>(request, 'GET', `/api/flow-center/instances/${id}`, { token });
 
-    const openDetail = async (
-      page: Page,
-      user: TestUser,
-    ): Promise<{ viewWin: Locator; detailPane: Locator }> => {
+    const openDetail = async (page: Page, user: TestUser): Promise<{ viewWin: Locator; detailPane: Locator }> => {
       await loginAs(page, user.username, user.password);
       const { viewWin, row } = await openViewRow(page, scenario.viewMenuId, '身份矩阵单');
       await row.getByTestId('view-cell-title').dblclick();

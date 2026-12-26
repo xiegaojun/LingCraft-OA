@@ -12,13 +12,7 @@ import {
   fetchRecord,
   updateRecord,
 } from '@/api/forms';
-import {
-  approveTask,
-  fetchBoundFlows,
-  fetchRecordFlowDetail,
-  submitApproval,
-  withdrawInstance,
-} from '@/api/flows';
+import { approveTask, fetchBoundFlows, fetchRecordFlowDetail, submitApproval, withdrawInstance } from '@/api/flows';
 import { fetchButtonDefinitions } from '@/api/buttons';
 import { fetchDeletedRecycleRecord, fetchRecycleFormDefinition } from '@/api/recycle';
 import { ApiError } from '@/api/http';
@@ -290,7 +284,9 @@ const showDetailApproveActions = computed(
   () => pendingApproveTask.value !== null && detailFlowActionButtons.value.length > 0,
 );
 const showDetailFlowActions = computed(
-  () => isDetailEntry.value && (showDetailApproveActions.value || showDetailWithdrawAction.value || showDetailResubmitAction.value),
+  () =>
+    isDetailEntry.value &&
+    (showDetailApproveActions.value || showDetailWithdrawAction.value || showDetailResubmitAction.value),
 );
 const pendingApproveActionLabel = computed(() => {
   const button = pendingApproveButton.value;
@@ -299,7 +295,9 @@ const pendingApproveActionLabel = computed(() => {
 
 /** 审批按钮是否显示目标节点后缀：多个按钮或退回发起人（指向开始节点）时提示流转去向 */
 function showDetailTargetSuffix(button: FlowActionButton): boolean {
-  return Boolean(button.targetNodeName) && (detailFlowActionButtons.value.length > 1 || button.targetNodeType === 'start');
+  return (
+    Boolean(button.targetNodeName) && (detailFlowActionButtons.value.length > 1 || button.targetNodeType === 'start')
+  );
 }
 
 /** 当前待提交的流程（单流程自动选中；多流程取下拉所选） */
@@ -1773,7 +1771,9 @@ provide(FORM_RUNTIME_KEY, {
                 <component :is="elementIconComponent(button.icon)" />
               </el-icon>
               <span>{{ button.label || button.name }}</span>
-              <span v-if="showDetailTargetSuffix(button)" class="runtime-flow-target">→ {{ button.targetNodeName }}</span>
+              <span v-if="showDetailTargetSuffix(button)" class="runtime-flow-target"
+                >→ {{ button.targetNodeName }}</span
+              >
             </el-button>
           </template>
           <el-button
