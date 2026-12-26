@@ -34,10 +34,8 @@ export interface FormPayload {
   rule?: FormRuleNode[] | FormRuleBundle;
   /** 表单级 form-create option 配置（与 rule 数组同时使用） */
   option?: FormRuleOption;
-  /** 启用草稿开关 */
+  /** 启用草稿开关（绑定流程表单新建默认先保存草稿） */
   draftEnabled?: boolean;
-  /** 合并保存与提交开关 */
-  mergeSaveSubmit?: boolean;
   /** 表单按钮配置 */
   buttons?: FormButtonConfig[];
   /** 表单级配置（标签位置/宽度、尺寸、必填星号、提交/重置按钮、表单事件） */

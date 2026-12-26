@@ -40,8 +40,8 @@ import LcSubFieldsConfig from './LcSubFieldsConfig.vue';
  * - 左侧模块栏保留组件/JSON，关闭 AI、多语言、设备与录入数据；组件栏 = 官方 40 项 + LingCraft 自定义组件；
  * - 顶部原生工具栏：保存（emit save）/ 预览（原生 ViewForm 预览弹窗）/ 清空 / 撤销重做；
  * - 右侧「组件 / 表单」双页签：原生属性/校验/样式/事件/联动 + LingCraft 扩展（LcComponentExt）；
- *   表单配置 = 原生基础 option + 内嵌 LingCraft 表单级配置（FormConfigPanel：草稿/合并提交/流程/按钮事件/字段演进）；
- * - 保存按 T13 契约提交 { rule, option }，并同步既有字段 draftEnabled / mergeSaveSubmit / buttons / settings。
+ *   表单配置 = 原生基础 option + 内嵌 LingCraft 表单级配置（FormConfigPanel：草稿/流程/按钮事件/字段演进）；
+ * - 保存按 T13 契约提交 { rule, option }，并同步既有字段 draftEnabled / buttons / settings。
  */
 FcDesigner.component('lcFormConfig', FormConfigPanel);
 FcDesigner.component('lcComponentExt', LcComponentExt);
@@ -66,7 +66,6 @@ interface EvolutionRow {
 
 interface LcFormConfigContext {
   draftEnabled: boolean;
-  mergeSaveSubmit: boolean;
   submitButtonVisible: boolean;
   submitButtonText: string;
   resetButtonVisible: boolean;
@@ -306,8 +305,8 @@ function openCreateFlow(): void {
 }
 
 const formConfig = reactive<LcFormConfigContext>({
-  draftEnabled: props.form?.draftEnabled === true,
-  mergeSaveSubmit: props.form?.mergeSaveSubmit === true,
+  // 新建表单默认开启草稿；编辑既有表单保持原值
+  draftEnabled: props.form ? props.form.draftEnabled === true : true,
   submitButtonVisible: props.form?.settings?.submitButton?.visible ?? true,
   submitButtonText: props.form?.settings?.submitButton?.text ?? '',
   resetButtonVisible: props.form?.settings?.resetButton?.visible ?? true,
@@ -880,7 +879,6 @@ async function handleSave(): Promise<void> {
         rule,
         option,
         draftEnabled: formConfig.draftEnabled,
-        mergeSaveSubmit: formConfig.mergeSaveSubmit,
         buttons: buildButtonPayload(),
         settings,
       });
@@ -891,7 +889,6 @@ async function handleSave(): Promise<void> {
         rule,
         option,
         draftEnabled: formConfig.draftEnabled,
-        mergeSaveSubmit: formConfig.mergeSaveSubmit,
         buttons: buildButtonPayload(),
         settings,
       };

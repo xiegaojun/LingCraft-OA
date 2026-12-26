@@ -330,8 +330,10 @@ export default class AppBootHook implements ILifecycleBoot {
   }
 
   /**
-   * 旧开发库的 form_def 由 #8 创建（无草稿/合并保存提交开关、按钮配置列与表单级配置列），
+   * 旧开发库的 form_def 由 #8 创建（无草稿开关、按钮配置列与表单级配置列），
    * realm.sync 不会改动已存在的表；这里幂等补齐 #32/#33 新增列。
+   * 票 #88：删除 merge_save_submit 列；存量 merge_save_submit=1 的表单启动时迁移为 draft_enabled=1（幂等：
+   * 迁移后即移除旧列，后续启动不再回写；存量缺列表单补列默认 0 保持原值）。
    */
   private async ensureLegacyFormColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
     const result = (await realm.query(
@@ -347,13 +349,16 @@ export default class AppBootHook implements ILifecycleBoot {
     const existing = new Set(rows.map((row) => String(Object.values(row)[0]).toLowerCase()));
     const additions: string[] = [];
     if (!existing.has('draft_enabled')) additions.push('ADD COLUMN `draft_enabled` TINYINT(1) NOT NULL DEFAULT 0');
-    if (!existing.has('merge_save_submit'))
-      additions.push('ADD COLUMN `merge_save_submit` TINYINT(1) NOT NULL DEFAULT 0');
     if (!existing.has('buttons')) additions.push('ADD COLUMN `buttons` JSON NULL');
     if (!existing.has('settings')) additions.push('ADD COLUMN `settings` JSON NULL');
     if (additions.length > 0) {
       await realm.query(`ALTER TABLE \`form_def\` ${additions.join(', ')}`);
       this.app.logger.info('[bootstrap] added missing form_def column(s): %s', additions.join(', '));
+    }
+    if (existing.has('merge_save_submit')) {
+      await realm.query('UPDATE `form_def` SET `draft_enabled` = 1 WHERE `merge_save_submit` = 1');
+      await realm.query('ALTER TABLE `form_def` DROP COLUMN `merge_save_submit`');
+      this.app.logger.info('[bootstrap] migrated form_def.merge_save_submit to draft_enabled and dropped old column');
     }
   }
 

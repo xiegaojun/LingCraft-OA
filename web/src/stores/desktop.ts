@@ -784,6 +784,22 @@ export const useDesktopStore = defineStore('desktop', () => {
    * - 同一表单同一上下文（recordId / permissionMenuId）复用已有子标签；
    * - 合成表单菜单 id 为负（不显示为桌面图标、不持久化），写记录 X-Menu-Id 由 permissionMenuId 携带。
    */
+  function formTabTitle(formName: string, params: WindowParams): string {
+    const editing = typeof params.recordId === 'number' && params.recordId > 0;
+    if (params.readOnly === true) return `查看：${formName}`;
+    if (params.deleted === true) return `查看：${formName}`;
+    return editing ? `编辑：${formName}` : `新增：${formName}`;
+  }
+
+  function formTabKey(formId: number, params: WindowParams): string {
+    const readOnly = params.readOnly === true;
+    const viewEdit = params.viewEdit === true;
+    const deleted = params.deleted === true;
+    return `form:${formId}:${params.recordId ?? 'new'}:${params.permissionMenuId ?? ''}${
+      readOnly ? ':view' : ''
+    }${viewEdit ? ':edit' : ''}${deleted ? ':deleted' : ''}`;
+  }
+
   function openFormTab(menuId: number, formId: number, formName: string, params: WindowParams = {}): void {
     const win = windows.value.find((item) => item.menuId === menuId);
     if (!win) return;
@@ -799,20 +815,34 @@ export const useDesktopStore = defineStore('desktop', () => {
       code: `form-runtime-${formId}`,
       isBuiltin: false,
     };
-    const editing = typeof params.recordId === 'number' && params.recordId > 0;
-    const readOnly = params.readOnly === true;
-    const viewEdit = params.viewEdit === true;
-    const deleted = params.deleted === true;
-    const title = readOnly ? `查看：${formName}` : editing ? `编辑：${formName}` : `新增：${formName}`;
     pushTab(win, {
       kind: 'form',
-      title,
-      key: `form:${formId}:${params.recordId ?? 'new'}:${params.permissionMenuId ?? ''}${
-        readOnly ? ':view' : ''
-      }${viewEdit ? ':edit' : ''}${deleted ? ':deleted' : ''}`,
+      title: formTabTitle(formName, params),
+      key: formTabKey(formId, params),
       menu: tabMenu,
       params: { ...params },
     });
+  }
+
+  /**
+   * 原地更新已有表单子标签（票 #88 草稿矩阵）：新建草稿保存后当前标签转为详情，
+   * 更新标题/去重键/参数（recordId）而不新开或关闭标签；根标签/非表单标签忽略。
+   */
+  function updateFormTab(
+    menuId: number,
+    tabId: string,
+    formId: number,
+    formName: string,
+    params: WindowParams = {},
+  ): void {
+    const win = windows.value.find((item) => item.menuId === menuId);
+    if (!win) return;
+    const tab = win.tabs.find((item) => item.id === tabId);
+    if (!tab || tab.kind !== 'form') return;
+    const mergedParams: WindowParams = { ...(tab.params ?? {}), ...params };
+    tab.title = formTabTitle(formName, mergedParams);
+    tab.key = formTabKey(formId, mergedParams);
+    tab.params = mergedParams;
   }
 
   /** 在窗口内打开设计器子标签（管理页新建/编辑设计器）：同一编辑对象复用已有子标签 */
@@ -869,6 +899,20 @@ export const useDesktopStore = defineStore('desktop', () => {
     if (!tab) return;
     const kind = tab.kind;
     if (kind !== 'root') closeTab(menuId, tabId);
+    notifyTabSaved(menuId, tabId, { ...detail, kind });
+  }
+
+  /** 不关闭标签，仅通知同窗口父列表刷新（草稿保存后原地转详情时使用） */
+  function notifyTabSaved(
+    menuId: number,
+    tabId: string,
+    detail: { kind?: WindowTab['kind']; formId?: number | null; recordId?: number | null } = {},
+  ): void {
+    const win = windows.value.find((item) => item.menuId === menuId);
+    if (!win) return;
+    const tab = win.tabs.find((item) => item.id === tabId);
+    const kind = detail.kind ?? tab?.kind;
+    if (!kind) return;
     const payload: TabSavedDetail = {
       tabId,
       kind,
@@ -968,10 +1012,12 @@ export const useDesktopStore = defineStore('desktop', () => {
     reloadMenus,
     openMenu,
     openFormTab,
+    updateFormTab,
     openDesignerTab,
     activateTab,
     closeTab,
     completeTab,
+    notifyTabSaved,
     onTabSaved,
     focusWindow,
     clickTaskbarItem,

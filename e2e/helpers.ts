@@ -116,6 +116,24 @@ export async function apiGetList<T>(request: APIRequestContext, token: string, u
   return data.list;
 }
 
+/** 同意当前用户待办中指定表单记录的任务（清理测试残留待办，避免跨用例待办计数串扰） */
+export async function approveTodoOfRecord(
+  request: APIRequestContext,
+  token: string,
+  formId: number,
+  recordId: number,
+  comment = '同意',
+): Promise<void> {
+  const todos = await apiGetAllPages<{ taskId: number; formId: number; recordId: number }>(
+    request,
+    token,
+    '/api/flow-center/todo',
+  );
+  const task = todos.find((item) => item.formId === formId && item.recordId === recordId);
+  expect(task, `待办中应存在表单 ${formId} 记录 ${recordId} 的任务`).toBeTruthy();
+  await apiPost(request, token, `/api/flow-center/tasks/${task!.taskId}/approve`, { comment });
+}
+
 /** 按菜单 code 定位桌面窗口 */
 export function windowFor(page: Page, menuCode: string): Locator {
   return page.locator(`[data-testid="window"][data-menu-code="${menuCode}"]`);

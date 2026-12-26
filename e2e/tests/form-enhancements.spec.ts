@@ -4,7 +4,7 @@ import {
   apiGet,
   apiGetList,
   apiPost,
-  apiPut,
+  approveTodoOfRecord,
   cleanupTestData,
   clickDesignerToolbar,
   clickPaletteItem,
@@ -29,7 +29,6 @@ interface FormBody {
   id: number;
   name: string;
   draftEnabled: boolean;
-  mergeSaveSubmit: boolean;
   buttons: Array<{ buttonId: number; label: string; icon: string; visible: boolean; sort: number }>;
   fields: Array<{ name: string; label: string; type: string; required: boolean }>;
 }
@@ -41,12 +40,12 @@ interface RecordBody {
   [field: string]: unknown;
 }
 
-test.describe('表单设计增强（#32）：草稿与合并保存提交（Seam B）', () => {
-  test('表单设置启用草稿 → 运行时保存草稿跳过必填校验 → 重新打开回填并正式保存', async ({ page, request }) => {
+test.describe('表单设计增强（#32）：表单设置与草稿矩阵（Seam B）', () => {
+  test('新建默认开启草稿；无流程绑定运行时任意状态仅显示保存并按必填校验保存', async ({ page, request }) => {
     const { token } = await adminSession(request);
     await loginAsAdmin(page);
 
-    // ---------- 1. 表单设计器：字段 + 表单设置开启「启用草稿」 ----------
+    // ---------- 1. 表单设计器：字段 + 表单设置（新建默认开启草稿，无需手动切换） ----------
     await page.getByTestId('desktop-icon-form-design').dblclick();
     const designWin = windowFor(page, 'form-design');
     await expect(designWin).toBeVisible();
@@ -64,11 +63,10 @@ test.describe('表单设计增强（#32）：草稿与合并保存提交（Seam 
     await fillRight(designer, '字段 ID', 'note');
     await fillRight(designer, '字段名称', '备注');
 
-    // 右侧「表单配置」页签内嵌 LingCraft 区块：启用草稿
+    // 右侧「表单配置」页签内嵌 LingCraft 区块可见（默认开启草稿）
     await openDesignerFormConfig(designer);
     const formConfig = designer.getByTestId('lc-form-config');
     await expect(formConfig).toBeVisible();
-    await formConfig.getByTestId('settings-draft-enabled').click();
 
     await clickDesignerToolbar(designer, '保存');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
@@ -77,10 +75,10 @@ test.describe('表单设计增强（#32）：草稿与合并保存提交（Seam 
     const savedForm = forms.find((form) => form.name === '草稿增强测试单');
     expect(savedForm).toBeTruthy();
     expect(savedForm!.draftEnabled).toBe(true);
-    expect(savedForm!.mergeSaveSubmit).toBe(false);
+    expect('mergeSaveSubmit' in savedForm!).toBe(false);
     expect(savedForm!.buttons).toHaveLength(3);
 
-    // ---------- 2. 创建表单菜单并打开运行时 ----------
+    // ---------- 2. 创建表单菜单并打开运行时：无流程绑定任何状态仅「保存」 ----------
     const menu = (await apiPost(request, token, '/api/menus', {
       name: '草稿增强测试',
       icon: '📝',
@@ -98,42 +96,49 @@ test.describe('表单设计增强（#32）：草稿与合并保存提交（Seam 
     await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
     await runtimeWin.getByTestId('window-maximize').click();
     await expect(runtimeWin.getByTestId('runtime-form-name')).toHaveText('草稿增强测试单');
-    await expect(runtimeWin.getByTestId('runtime-save-draft')).toBeVisible();
+    await expect(runtimeWin.getByTestId('runtime-submit')).toBeVisible();
+    await expect(runtimeWin.getByTestId('runtime-save-draft')).toHaveCount(0);
     await expect(runtimeWin.getByTestId('runtime-submit-approval')).toHaveCount(0);
 
-    // ---------- 3. 保存草稿：不填必填标题也能保存，flow_status = none ----------
+    // ---------- 3. 无流程保存仍做必填校验；补齐后保存为普通记录（flow_status = none） ----------
     await runtimeWin.getByTestId('runtime-field-note').fill('草稿备注');
-    await runtimeWin.getByTestId('runtime-save-draft').click();
-    await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('草稿已保存');
+    await runtimeWin.getByTestId('runtime-submit').click();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toHaveCount(0);
+    await runtimeWin.getByTestId('runtime-field-title').fill('草稿标题');
+    await runtimeWin.getByTestId('runtime-submit').click();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');
     await expect(runtimeWin.getByTestId('runtime-mode')).toHaveText('编辑记录');
     const recordId = Number(/(\d+)/.exec(await runtimeWin.getByTestId('runtime-record-id').innerText())![1]);
     expect(recordId).toBeGreaterThan(0);
     const draftRecord = (await apiGet(request, token, `/api/forms/${savedForm!.id}/records/${recordId}`)) as RecordBody;
-    expect(draftRecord).toMatchObject({ title: null, note: '草稿备注', flowStatus: 'none' });
+    expect(draftRecord).toMatchObject({ title: '草稿标题', note: '草稿备注', flowStatus: 'none' });
 
-    // ---------- 4. 重新打开记录回填草稿继续编辑 → 补齐必填正式保存 ----------
+    // ---------- 4. 重新打开记录回填并再次保存：无流程详情仍仅「保存」 ----------
     await page.goto(`/desktop?recordId=${recordId}`);
     const restoredWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
     await expect(restoredWin.getByTestId('runtime-mode')).toHaveText('编辑记录');
     await expect(restoredWin.getByTestId('runtime-field-note')).toHaveValue('草稿备注');
-    await restoredWin.getByTestId('runtime-field-title').fill('补齐标题');
+    await expect(restoredWin.getByTestId('runtime-submit')).toBeVisible();
+    await expect(restoredWin.getByTestId('runtime-save-draft')).toHaveCount(0);
+    await expect(restoredWin.getByTestId('runtime-submit-approval')).toHaveCount(0);
+    await restoredWin.getByTestId('runtime-field-note').fill('更新备注');
     await restoredWin.getByTestId('runtime-submit').click();
     await expect(restoredWin.getByTestId('runtime-save-success')).toContainText('保存成功');
     const savedRecord = (await apiGet(request, token, `/api/forms/${savedForm!.id}/records/${recordId}`)) as RecordBody;
-    expect(savedRecord).toMatchObject({ title: '补齐标题', note: '草稿备注', flowStatus: 'none' });
+    expect(savedRecord).toMatchObject({ title: '草稿标题', note: '更新备注', flowStatus: 'none' });
   });
 
-  test('合并保存与提交：不显示单独保存按钮，提交按钮一步保存并发起审批', async ({ page, request }) => {
+  test('关闭草稿：绑定流程新建不显示保存，提交按钮一步校验保存并发起审批', async ({ page, request }) => {
     const { token, adminId } = await adminSession(request);
     const fixture = await createApprovalFlowFixture(request, token, {
-      formName: '合并提交测试单',
-      tableName: 'e2e_enh_merge',
-      flowName: '合并提交流程',
+      formName: '关闭草稿提交测试单',
+      tableName: 'e2e_enh_closed_draft',
+      flowName: '关闭草稿提交流程',
       approverIds: [adminId],
+      draftEnabled: false,
     });
-    await apiPut(request, token, `/api/forms/${fixture.formId}`, { mergeSaveSubmit: true });
     const menu = (await apiPost(request, token, '/api/menus', {
-      name: '合并提交测试',
+      name: '关闭草稿提交测试',
       icon: '📝',
       sort: 242,
       contentType: 'form',
@@ -148,9 +153,9 @@ test.describe('表单设计增强（#32）：草稿与合并保存提交（Seam 
     const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
     await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
     await runtimeWin.getByTestId('window-maximize').click();
-    await expect(runtimeWin.getByTestId('runtime-form-name')).toHaveText('合并提交测试单');
+    await expect(runtimeWin.getByTestId('runtime-form-name')).toHaveText('关闭草稿提交测试单');
 
-    // 合并保存与提交：不显示单独「保存」按钮，只显示「提交」按钮（新记录也可提交）
+    // 关闭草稿：新建仅「提交」按钮（无单独保存）
     await expect(runtimeWin.getByTestId('runtime-submit')).toHaveCount(0);
     const submitButton = runtimeWin.getByTestId('runtime-submit-approval');
     await expect(submitButton).toBeVisible();
@@ -162,7 +167,7 @@ test.describe('表单设计增强（#32）：草稿与合并保存提交（Seam 
     expect(((await apiGet(request, token, `/api/forms/${fixture.formId}/records`)) as { total: number }).total).toBe(0);
 
     // 填写后一步保存并发起审批
-    await runtimeWin.getByTestId('runtime-field-title').fill('合并提交记录');
+    await runtimeWin.getByTestId('runtime-field-title').fill('关闭草稿提交记录');
     await submitButton.click();
     await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('已提交审批');
     await expect(runtimeWin.getByTestId('runtime-flow-status')).toHaveAttribute('data-flow-status', 'pending');
@@ -172,8 +177,10 @@ test.describe('表单设计增强（#32）：草稿与合并保存提交（Seam 
       total: number;
     };
     expect(records.total).toBe(1);
-    expect(records.list[0]).toMatchObject({ title: '合并提交记录', flowStatus: 'pending' });
+    expect(records.list[0]).toMatchObject({ title: '关闭草稿提交记录', flowStatus: 'pending' });
     expect(records.list[0].flowInstanceId).toBeGreaterThan(0);
+    // 清理待办，避免遗留 pending 任务影响其它用例的待办计数
+    await approveTodoOfRecord(request, token, fixture.formId, records.list[0].id, '同意通过');
   });
 });
 
@@ -747,7 +754,7 @@ test.describe('表单设计增强（#32）：表单按钮配置（Seam B）', ()
     await fillRight(designer, '字段 ID', 'title');
     await fillRight(designer, '字段名称', '标题');
 
-    // 右侧「表单配置」页签：默认带入提交/保存/保存草稿；启用草稿并隐藏保存草稿；改名保存
+    // 右侧「表单配置」页签：默认带入提交/保存/保存草稿（新建默认开启草稿）；隐藏保存草稿并改名保存
     await openDesignerFormConfig(designer);
     const dialog = designer.getByTestId('lc-form-config');
     await expect(dialog).toBeVisible();
@@ -755,7 +762,6 @@ test.describe('表单设计增强（#32）：表单按钮配置（Seam B）', ()
     await expect(dialog.getByTestId(`settings-button-row-${saveId}`)).toBeVisible();
     await expect(dialog.getByTestId(`settings-button-row-${saveDraftId}`)).toBeVisible();
     await dialog.getByTestId('settings-button-label-' + saveId).fill('保存单据');
-    await dialog.getByTestId('settings-draft-enabled').click();
     await dialog.getByTestId(`settings-button-visible-${saveDraftId}`).locator('.el-switch__core').click();
 
     await clickDesignerToolbar(designer, '保存');

@@ -7,7 +7,6 @@ interface FormItemBody {
   id: number;
   name: string;
   draftEnabled: boolean;
-  mergeSaveSubmit: boolean;
   fields: Array<{ name: string; label: string; type: string; required: boolean }>;
 }
 
@@ -69,28 +68,37 @@ describe('草稿与合并保存提交配置（Seam A）', () => {
     { name: 'note', label: '备注', type: 'textarea' },
   ];
 
-  test('表单设置默认关闭：新建/更新可开启启用草稿与合并保存与提交，未传时保留原值', async () => {
+  test('表单设置默认开启草稿：更新可关闭/开启，未传时保留原值，mergeSaveSubmit 字段已移除', async () => {
     const created = await createForm({ name: '草稿开关单', fields: baseFields });
-    expect(created.draftEnabled).toBe(false);
-    expect(created.mergeSaveSubmit).toBe(false);
+    expect(created.draftEnabled).toBe(true);
+    expect('mergeSaveSubmit' in created).toBe(false);
 
-    const enabled = await withAuth(app.httpRequest().put(`/api/forms/${created.id}`)).send({
-      draftEnabled: true,
-      mergeSaveSubmit: true,
+    const disabled = await withAuth(app.httpRequest().put(`/api/forms/${created.id}`)).send({ draftEnabled: false });
+    expect(disabled.status, JSON.stringify(disabled.body)).toBe(200);
+    expect(disabled.body.data).toMatchObject({ draftEnabled: false });
+    expect('mergeSaveSubmit' in disabled.body.data).toBe(false);
+
+    const renamedWhenDisabled = await withAuth(app.httpRequest().put(`/api/forms/${created.id}`)).send({
+      name: '草稿开关单改',
     });
-    expect(enabled.status, JSON.stringify(enabled.body)).toBe(200);
-    expect(enabled.body.data).toMatchObject({ draftEnabled: true, mergeSaveSubmit: true });
+    expect(renamedWhenDisabled.status, JSON.stringify(renamedWhenDisabled.body)).toBe(200);
+    expect(renamedWhenDisabled.body.data).toMatchObject({ name: '草稿开关单改', draftEnabled: false });
 
-    // 仅更新名称时其它开关保持原值
-    const renamed = await withAuth(app.httpRequest().put(`/api/forms/${created.id}`)).send({ name: '草稿开关单改' });
+    const enabled = await withAuth(app.httpRequest().put(`/api/forms/${created.id}`)).send({ draftEnabled: true });
+    expect(enabled.status, JSON.stringify(enabled.body)).toBe(200);
+    expect(enabled.body.data).toMatchObject({ draftEnabled: true });
+
+    // 仅更新名称时草稿开关保持原值
+    const renamed = await withAuth(app.httpRequest().put(`/api/forms/${created.id}`)).send({ name: '草稿开关单再改' });
     expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
-    expect(renamed.body.data).toMatchObject({ name: '草稿开关单改', draftEnabled: true, mergeSaveSubmit: true });
+    expect(renamed.body.data).toMatchObject({ name: '草稿开关单再改', draftEnabled: true });
 
     const detail = await withAuth(app.httpRequest().get(`/api/forms/${created.id}`));
-    expect(detail.body.data).toMatchObject({ draftEnabled: true, mergeSaveSubmit: true });
+    expect(detail.body.data).toMatchObject({ draftEnabled: true });
+    expect('mergeSaveSubmit' in detail.body.data).toBe(false);
   });
 
-  test('开关入参校验：非布尔值返回 400，创建时直接开启生效', async () => {
+  test('开关入参校验：非布尔值返回 400，创建时可直接关闭草稿，mergeSaveSubmit 不再参与解析', async () => {
     const bad = await withAuth(app.httpRequest().post('/api/forms')).send({
       name: '非法开关单',
       fields: baseFields,
@@ -98,16 +106,23 @@ describe('草稿与合并保存提交配置（Seam A）', () => {
     });
     expect(bad.status).toBe(400);
 
+    // mergeSaveSubmit 已删除：即使传入也不生效、不返回
     const created = await createForm({
-      name: '直接开启单',
+      name: '直接关闭单',
       fields: baseFields,
-      draftEnabled: true,
+      draftEnabled: false,
       mergeSaveSubmit: true,
     });
-    expect(created).toMatchObject({ draftEnabled: true, mergeSaveSubmit: true });
+    expect(created).toMatchObject({ draftEnabled: false });
+    expect('mergeSaveSubmit' in created).toBe(false);
 
-    const badUpdate = await withAuth(app.httpRequest().put(`/api/forms/${created.id}`)).send({ mergeSaveSubmit: 1 });
+    const badUpdate = await withAuth(app.httpRequest().put(`/api/forms/${created.id}`)).send({ draftEnabled: 1 });
     expect(badUpdate.status).toBe(400);
+
+    const enabled = await withAuth(app.httpRequest().put(`/api/forms/${created.id}`)).send({ draftEnabled: true });
+    expect(enabled.status, JSON.stringify(enabled.body)).toBe(200);
+    expect(enabled.body.data).toMatchObject({ draftEnabled: true });
+    expect('mergeSaveSubmit' in enabled.body.data).toBe(false);
   });
 
   test('保存草稿跳过必填校验：draft 参数保存 flowStatus=none 记录并可再次回填继续编辑与提交', async () => {
