@@ -10,6 +10,7 @@ import { isElementIconName } from '../../../lib/element-icons.ts';
  * - 节点仅支持 start（开始）/ approval（审批）/ end（结束）；抄送节点与条件分支节点已删除；
  * - 开始节点有且仅有一条出线；结束节点无出线（单连入锚点）；审批节点至少一条出线；
  * - 连线统一为普通单向箭头，审批节点的每条出线绑定一个审批按钮（button：名称必填且同一节点内唯一，图标可选）；
+ *   审批备注开关在出线按钮上配置（button.commentEnabled，默认关）；连线可选配置画布颜色（color，#RRGGBB）；
  * - 连线可选配置抄送（cc：指定成员 / 指定角色 / 指定组织），沿该线流转时为解析后的收件人生成抄送记录（不阻塞）；
  * - 禁止自环、允许成环；全部节点从开始节点可达，且每个节点都能沿出线到达结束节点；
  * - 运行时按目标节点语义流转：目标结束 = 通过完成；目标更早审批节点 = 回到该节点重新审批（历史保留）；
@@ -72,8 +73,8 @@ export interface FlowApprovalNode extends FlowNodeBase {
   /** 多人审批方式：or 或签（默认）/ and 会签 */
   multiMode: MultiMode;
   /**
-   * 是否启用审批备注（默认关）：开启后点击该节点的审批按钮先弹出备注输入框（可留空跳过），
-   * 备注随动作落库为 comment；旧定义与在途实例快照缺该字段时按关处理。
+   * 审批备注开关（节点级旧字段，默认关）：v3 新定义已迁至审批出线 button.commentEnabled；
+   * 仅保留用于旧流程自动迁移与在途实例快照兼容，缺该字段时按关处理。
    */
   commentEnabled?: boolean;
 }
@@ -98,19 +99,23 @@ export interface FlowConditionNode extends FlowNodeBase {
 
 export type StoredFlowNode = FlowNode | FlowCcNode | FlowConditionNode;
 
-/** 连线绑定的审批按钮（v3）：名称必填（同一审批节点出线内唯一）、图标可选（Element 图标名） */
+/** 连线绑定的审批按钮（v3）：名称必填（同一审批节点出线内唯一）、图标可选（Element 图标名）、审批备注开关可选（默认关） */
 export interface FlowEdgeButton {
   name: string;
   icon: string | null;
+  /** 是否启用审批备注（默认关）：开启后点击该按钮先弹出备注输入框（可留空跳过） */
+  commentEnabled?: boolean;
 }
 
-/** 连线（v3 普通单向箭头）：审批节点出线必须绑定按钮；可配置抄送（沿该线流转时生成抄送记录，不阻塞） */
+/** 连线（v3 普通单向箭头）：审批节点出线必须绑定按钮；可配置画布颜色与抄送（沿该线流转时生成抄送记录，不阻塞） */
 export interface FlowEdge {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
   /** 审批按钮（审批节点的每条出线必填；开始节点出线可省略） */
   button?: FlowEdgeButton;
+  /** 连线画布颜色（#RRGGBB，仅设计器画布生效；缺省使用主题色） */
+  color?: string;
   /** 连线抄送配置（可空；提交时解析为 user 类型快照） */
   cc?: CcConfig;
 }
@@ -254,12 +259,12 @@ function normalizeMultiMode(raw: unknown, nodeName: string): MultiMode {
  * 审批备注开关规范化：缺省（undefined / null）为关（向后兼容旧定义），
  * 仅接受布尔值，其它值返回 400。
  */
-function normalizeCommentEnabled(raw: unknown, nodeName: string): boolean {
+function normalizeCommentEnabled(raw: unknown, label: string): boolean {
   if (raw === undefined || raw === null) {
     return false;
   }
   if (typeof raw !== 'boolean') {
-    throw new ApiError(400, `审批节点「${nodeName}」的审批备注开关不合法：${String(raw)}`);
+    throw new ApiError(400, `${label}的审批备注开关不合法：${String(raw)}`);
   }
   return raw;
 }
@@ -301,7 +306,7 @@ function normalizeNode(raw: unknown, seenIds: Set<string>): FlowNode {
       y,
       approver: normalizeApprover(raw.approver, name),
       multiMode: normalizeMultiMode(raw.multiMode, name),
-      commentEnabled: normalizeCommentEnabled(raw.commentEnabled, name),
+      commentEnabled: normalizeCommentEnabled(raw.commentEnabled, `审批节点「${name}」`),
     };
   }
   return { id, type, name, x, y };
@@ -386,7 +391,19 @@ function normalizeEdgeButton(raw: unknown, edgeId: string): FlowEdgeButton | und
     }
     icon = trimmed === '' ? null : trimmed;
   }
-  return { name, icon };
+  const commentEnabled = normalizeCommentEnabled(raw.commentEnabled, `连线「${edgeId}」`);
+  return { name, icon, commentEnabled };
+}
+
+/** 规范化 v3 连线画布颜色：缺省/空白为 undefined；仅接受 #RRGGBB 并统一大写 */
+function normalizeEdgeColor(raw: unknown, edgeId: string): string | undefined {
+  if (raw === undefined || raw === null || raw === '') {
+    return undefined;
+  }
+  if (typeof raw !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(raw.trim())) {
+    throw new ApiError(400, `连线「${edgeId}」的颜色格式不正确：${String(raw)}`);
+  }
+  return raw.trim().toUpperCase();
 }
 
 /** 规范化 v3 连线抄送配置：可空；指定成员（user；兼容旧版 users）/ 指定角色 / 指定组织 */
@@ -416,6 +433,7 @@ interface RawFlowEdge {
   sourceNodeId: string;
   targetNodeId: string;
   rawButton: unknown;
+  rawColor: unknown;
   rawCc: unknown;
 }
 
@@ -460,6 +478,7 @@ function normalizeEdges(raw: unknown): RawFlowEdge[] {
       sourceNodeId,
       targetNodeId,
       rawButton: item.button,
+      rawColor: item.color,
       rawCc: item.cc,
     });
   }
@@ -470,8 +489,9 @@ function normalizeEdges(raw: unknown): RawFlowEdge[] {
  * 规范化并校验 v3 流程定义（纯结构校验，不查库）：
  * - 旧定义（version 1 / 含抄送/条件节点、退回线、连线条件、旧按钮目录配置）拒绝并提示按新模型重新设计；
  * - 节点：仅 start / approval / end，ID 唯一，名称必填，坐标合法；审批节点含审批人配置与多人审批方式（缺省 or）；
- * - 连线：ID 唯一、起止节点存在、不得自环/重复；审批节点的每条出线必须绑定按钮（名称必填且节点内唯一、图标可选）；
- *   连线可配置抄送（指定成员/角色/组织）；开始节点出线可省略按钮；
+ * - 连线：ID 唯一、起止节点存在、不得自环/重复；审批节点的每条出线必须绑定按钮（名称必填且节点内唯一、图标可选、
+ *   审批备注开关可选）；连线可配置画布颜色（#RRGGBB）、抄送（指定成员/角色/组织）；开始节点出线可省略按钮；
+ *   存量节点级 commentEnabled 自动迁移到该节点所有审批出线，输出定义不再保留节点级字段；
  * - 图：开始/结束各 1 个，至少 1 个审批节点；开始节点有且仅有一条出线；结束节点无出线且至少一条入线；
  *   每个审批节点至少一条出线；全部节点从开始节点可达；允许成环但每个节点都能到达结束节点；禁止自环。
  */
@@ -512,6 +532,7 @@ export function normalizeFlowDefinition(raw: unknown): FlowDefinition {
       throw new ApiError(400, `审批节点「${source.name}」的出线「${edge.id}」必须配置审批按钮名称`);
     }
     const cc = normalizeEdgeCc(edge.rawCc, edge.id);
+    const color = normalizeEdgeColor(edge.rawColor, edge.id);
     const normalized: FlowEdge = {
       id: edge.id,
       sourceNodeId: edge.sourceNodeId,
@@ -519,6 +540,9 @@ export function normalizeFlowDefinition(raw: unknown): FlowDefinition {
     };
     if (button) {
       normalized.button = button;
+    }
+    if (color) {
+      normalized.color = color;
     }
     if (cc) {
       normalized.cc = cc;
@@ -609,7 +633,20 @@ export function normalizeFlowDefinition(raw: unknown): FlowDefinition {
     throw new ApiError(400, `存在无法到达结束节点的节点：${stuck.map((node) => node.name).join('、')}`);
   }
 
-  return { version: FLOW_DSL_VERSION, nodes, edges };
+  // 存量节点级审批备注开关自动迁移到该节点所有审批出线；迁移后节点不再保留旧字段
+  for (const edge of edges) {
+    const source = nodeById.get(edge.sourceNodeId);
+    if (source?.type === 'approval' && source.commentEnabled === true && edge.button) {
+      edge.button.commentEnabled = true;
+    }
+  }
+  const migratedNodes = nodes.map((node) => {
+    if (node.type !== 'approval') return node;
+    const { commentEnabled: _legacyCommentEnabled, ...rest } = node;
+    return rest;
+  });
+
+  return { version: FLOW_DSL_VERSION, nodes: migratedNodes, edges };
 }
 
 function toComparable(value: unknown): number | string | null {
@@ -840,6 +877,17 @@ export function multiModeOf(node: FlowApprovalNode): MultiMode {
  */
 export function commentEnabledOf(node: FlowApprovalNode): boolean {
   return (node as { commentEnabled?: unknown }).commentEnabled === true;
+}
+
+/**
+ * 审批出线按钮是否启用审批备注：优先读按钮级开关（v3 新口径）；
+ * 在途实例快照缺按钮级字段时回退节点级旧字段，保证旧快照继续按原语义走完。
+ */
+export function commentEnabledOfButton(button: FlowEdgeButton | undefined, node: FlowApprovalNode): boolean {
+  if (button && typeof button.commentEnabled === 'boolean') {
+    return button.commentEnabled;
+  }
+  return commentEnabledOf(node);
 }
 
 /** 审批节点上的指定成员审批人 id 列表（审批人解析后的快照审批节点为 user 类型；兼容旧版 users 快照） */

@@ -1,5 +1,18 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { cleanupTestData, connectFlowNodesByAnchor, flowNode, loginAsAdmin, openFlowDesignWindow } from '../helpers';
+import {
+  adminSession,
+  apiGetList,
+  apiPost,
+  cleanupTestData,
+  connectFlowNodes,
+  connectFlowNodesByAnchor,
+  fillEdgeButtonName,
+  flowNode,
+  loginAsAdmin,
+  openFlowDesignWindow,
+  pickFrom,
+  pickRemoteUserSelect,
+} from '../helpers';
 
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { users: true, roles: true, menus: true, views: true, flows: true, forms: true });
@@ -231,5 +244,106 @@ test.describe('流程设计器去连线模式与画布交互（Seam B）', () =>
     await expect(designWin.getByTestId('flow-approver-select')).toBeVisible();
     await page.keyboard.press('Delete');
     await expect(nodes).toHaveCount(0);
+  });
+
+  test('鼠标滚轮缩放画布（0.5–2.0 上下限）', async ({ page }) => {
+    const designWin = await openFreshDesigner(page);
+    const canvas = designWin.getByTestId('flow-canvas');
+    const readScale = () =>
+      page.evaluate(() => {
+        const el = document.querySelector('[data-testid="flow-canvas"] [transform]');
+        const match = /matrix\(([\d.]+)/.exec(el?.getAttribute('transform') ?? '');
+        return match ? Number(match[1]) : 1;
+      });
+
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const initial = await readScale();
+    await page.mouse.wheel(0, -200);
+    await expect.poll(readScale).toBeGreaterThan(initial);
+    const zoomedIn = await readScale();
+
+    await page.mouse.wheel(0, 200);
+    await expect.poll(readScale).toBeLessThan(zoomedIn);
+
+    // 连续放大/缩小不超出 0.5–2.0 上下限（LogicFlow 以 0.04 为步进，到达边界前一步停止）
+    for (let i = 0; i < 40; i += 1) await page.mouse.wheel(0, -200);
+    await expect.poll(readScale).toBeLessThanOrEqual(2);
+    await expect.poll(readScale).toBeGreaterThan(1.95);
+    for (let i = 0; i < 80; i += 1) await page.mouse.wheel(0, 200);
+    await expect.poll(readScale).toBeGreaterThanOrEqual(0.5);
+    await expect.poll(readScale).toBeLessThan(0.55);
+  });
+
+  test('全部连线可配置画布颜色（色板/自定义/恢复默认），保存进 DSL 并渲染到画布与箭头', async ({ page, request }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '连线配色表单',
+      tableName: 'e2e_flow_edge_color',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+    const designWin = await openFlowDesignWindow(page);
+    await designWin.getByTestId('flow-create-btn').click();
+    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
+    await designWin.getByTestId('flow-name-input').fill('连线配色流程');
+    await pickFrom(page, designWin.getByTestId('flow-form-select'), form.name);
+
+    const canvas = designWin.getByTestId('flow-canvas');
+    await designWin.getByTestId('flow-palette-start').click();
+    await designWin.getByTestId('flow-palette-approval').click();
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['超级管理员'], {
+      multiple: true,
+    });
+    await designWin.getByTestId('flow-palette-end').click();
+
+    // 开始出线（非审批出线）也可配色
+    await connectFlowNodes(designWin, '开始', '审批');
+    const firstSwatch = designWin.locator('.edge-color-swatch').first();
+    await expect(firstSwatch).toBeVisible();
+    const chosenColor = (await firstSwatch.getAttribute('title'))!.toUpperCase();
+    await firstSwatch.click();
+    await expect(canvas.locator('.lf-edge polyline').first()).toHaveAttribute('stroke', chosenColor);
+
+    await connectFlowNodes(designWin, '审批', '结束');
+    await fillEdgeButtonName(designWin, '同意');
+    await designWin.locator('.edge-color-swatch').nth(2).click();
+    const secondColor = (await designWin.locator('.edge-color-swatch').nth(2).getAttribute('title'))!.toUpperCase();
+    await expect(canvas.locator('.lf-edge polyline').nth(1)).toHaveAttribute('stroke', secondColor);
+
+    await designWin.getByTestId('flow-save-btn').click();
+    await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
+    await expect(designWin.getByTestId('flow-table')).toContainText('连线配色流程');
+
+    const savedFlows = await apiGetList<{
+      name: string;
+      definition: { edges: Array<{ id: string; color?: string }> };
+    }>(request, token, '/api/flows');
+    const saved = savedFlows.find((flow) => flow.name === '连线配色流程')!;
+    const colors = saved.definition.edges.map((edge) => edge.color);
+    expect(colors).toHaveLength(2);
+    expect(colors).toContain(chosenColor);
+    expect(colors).toContain(secondColor);
+
+    // 恢复默认：画布描边回到主题色且 DSL 不再保存 color
+    await designWin
+      .getByTestId('flow-table')
+      .locator('.el-table__row')
+      .filter({ hasText: '连线配色流程' })
+      .getByTestId('flow-edit-btn')
+      .click();
+    await canvas.locator('.lf-edge').filter({ hasText: '同意' }).locator('.lf-element-text').click({ force: true });
+    await designWin.getByTestId('flow-edge-color-clear').click();
+    await expect(canvas.locator('.lf-edge polyline').nth(1)).not.toHaveAttribute('stroke', secondColor);
+    await designWin.getByTestId('flow-save-btn').click();
+    await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
+    const updatedFlows = await apiGetList<{
+      name: string;
+      definition: { edges: Array<{ id: string; color?: string }> };
+    }>(request, token, '/api/flows');
+    const updated = updatedFlows.find((flow) => flow.name === '连线配色流程')!;
+    expect(updated.definition.edges.filter((edge) => edge.color).map((edge) => edge.color)).toEqual([chosenColor]);
   });
 });

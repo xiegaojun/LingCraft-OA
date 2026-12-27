@@ -20,3 +20,4 @@
 - **旧数据兼容**：v2 定义不自动转换；在途旧实例详情仍按旧按钮目录解析按钮名称/图标，相关旧自定义按钮定义由 #66 启动清理保守保留（仍被流程定义/实例快照/流程按钮配置引用时不删除）。
 - **验证**：Seam A `test/flows` 全部通过、Seam B `flow`/`flow-buttons`/`workbench` 等适配通过；详见 `docs/agents/implementation-status.md`。
 - **#70 设计器交互调整**：前端移除左侧「连线」模式按钮与 `edgeMode` 点选死逻辑，改为从节点锚点拖拽连线（`anchor:drop` 自动选中新连线、`connection:not-allowed` 在调色板提示自环/重复/开始节点多出边原因）；选中节点或连线后支持键盘 Delete / Backspace 删除（复用 `deleteSelected()`，仅在设计器可见、指针在设计器内按下且焦点不在输入框/可编辑元素时拦截），DSL v3 存储格式与引擎流转语义不变。
+- **连线配色 / 滚轮缩放 / 出线审批备注（2026-12-27）**：`edges[].color` 可选 `#RRGGBB`（仅设计器画布生效，随连线与终点箭头渲染，运行时按钮配色不变）；设计器画布支持鼠标滚轮缩放（0.5–2.0）。审批备注开关从审批节点 `commentEnabled` 迁至审批出线 `edges[].button.commentEnabled`（缺省关）：保存/提交时旧节点级 `commentEnabled` 自动下发到该节点全部审批出线并从输出定义移除；在途实例快照缺按钮级字段时回退节点级旧字段；详情 `actionButtons[].commentEnabled` 按出线返回，点击具体审批按钮按其自身开关弹备注框，转交等非出线动作沿用详情聚合开关。

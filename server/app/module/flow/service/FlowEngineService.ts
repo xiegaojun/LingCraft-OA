@@ -26,6 +26,7 @@ import {
   approverUserIdsOf,
   ccRecipientUserIdsOf,
   commentEnabledOf,
+  commentEnabledOfButton,
   evaluateCondition,
   findNode,
   findStartNode,
@@ -222,6 +223,8 @@ export interface FlowActionButton {
   label: string;
   icon: string;
   visible: boolean;
+  /** 该按钮是否启用审批备注（v3 出线按钮级开关；旧版在途快照回退节点级开关） */
+  commentEnabled: boolean;
 }
 
 /** 待办详情中的退回按钮（退回线绑定的按钮；无退回线时为默认「驳回」按钮，edgeId 为 null） */
@@ -251,9 +254,10 @@ export interface FlowDetail {
   /** 实例审批中时当前审批节点的退回按钮组（退回线各绑定按钮；无退回线为默认「驳回」） */
   rejectButtons: FlowRejectButton[];
   /**
-   * 当前审批节点是否启用审批备注（节点级开关，默认关）：
-   * 开启时前端点击审批按钮先弹出备注输入框（可留空跳过），备注随动作落库为 comment；
-   * 无当前审批节点（实例已结束）或旧定义/在途旧快照缺字段时为 false。
+   * 当前审批动作是否启用审批备注（默认关）：
+   * v3 为当前节点审批按钮中任一按钮启用备注（点击具体按钮时以其自身 commentEnabled 为准；
+   * 转交等非出线动作沿用此聚合值）；旧版为节点级 commentEnabled；
+   * 无当前审批节点或旧定义/在途旧快照缺字段时为 false。
    */
   commentEnabled: boolean;
   /** 审批记录步骤条用的节点预览（主路径分支数 + 未来节点审批人预解析；旧版在途实例为空数组） */
@@ -1242,6 +1246,7 @@ export class FlowEngineService {
           targetNodeType: target?.type ?? 'approval',
           ...resolved,
           name: resolved.label,
+          commentEnabled: commentEnabledOf(node),
         };
       });
   }
@@ -1264,6 +1269,7 @@ export class FlowEngineService {
           label: button.name,
           icon: button.icon ?? '',
           visible: true,
+          commentEnabled: commentEnabledOfButton(button, node),
         };
       });
   }
@@ -1831,7 +1837,7 @@ export class FlowEngineService {
     let rejectTargets: FlowRejectTarget[];
     let actionButtons: FlowActionButton[];
     let rejectButtons: FlowRejectButton[];
-    /** 当前审批节点的审批备注开关（节点级；无当前审批节点或旧快照缺字段时为 false） */
+    /** 当前审批动作是否启用审批备注（v3 按出线按钮聚合；旧版按节点级开关） */
     let commentEnabled: boolean;
     if (v3) {
       const definition = storedDefinition;
@@ -1839,7 +1845,7 @@ export class FlowEngineService {
         instance.status === 'running' ? findNode(definition, instance.currentNodeId ?? null) : undefined;
       actionButtons =
         currentNode && currentNode.type === 'approval' ? this.buildV3ActionButtons(definition, currentNode) : [];
-      commentEnabled = currentNode && currentNode.type === 'approval' ? commentEnabledOf(currentNode) : false;
+      commentEnabled = actionButtons.some((button) => button.commentEnabled);
       rejectTargets = [];
       rejectButtons = [];
       progress = this.buildV3Progress(

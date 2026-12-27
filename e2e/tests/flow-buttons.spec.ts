@@ -268,22 +268,23 @@ test.describe('流程按钮 v3：设计器出线按钮/抄送配置与待办按�
     const approve1Out = outEdgesOf(approve1.id);
     expect(approve1Out).toHaveLength(2);
     const toApprove2 = approve1Out.find((edge) => edge.targetNodeId === approve2.id)!;
-    expect(toApprove2.button).toEqual({ name: '转总监审批', icon: 'Star' });
+    expect(toApprove2.button).toEqual({ name: '转总监审批', icon: 'Star', commentEnabled: false });
     expect(toApprove2.cc).toEqual({ type: 'user', userIds: [ccUser.id] });
     const toEnd = approve1Out.find((edge) => edge.targetNodeId === endNode.id)!;
-    expect(toEnd.button).toEqual({ name: '直接归档', icon: null });
+    expect(toEnd.button).toEqual({ name: '直接归档', icon: null, commentEnabled: false });
     expect(toEnd.cc).toBeUndefined();
     const approve2Out = outEdgesOf(approve2.id);
     expect(approve2Out).toHaveLength(3);
     expect(approve2Out.find((edge) => edge.targetNodeId === endNode.id)?.button).toEqual({
       name: '同意',
       icon: null,
+      commentEnabled: false,
     });
     const backDept = approve2Out.find((edge) => edge.targetNodeId === approve1.id)!;
-    expect(backDept.button).toEqual({ name: '退回部门', icon: null });
+    expect(backDept.button).toEqual({ name: '退回部门', icon: null, commentEnabled: false });
     expect(backDept.cc).toEqual({ type: 'role', roleIds: [ccRole.id] });
     const backStart = approve2Out.find((edge) => edge.targetNodeId === startNode.id)!;
-    expect(backStart.button).toEqual({ name: '退回发起人', icon: null });
+    expect(backStart.button).toEqual({ name: '退回发起人', icon: null, commentEnabled: false });
     expect(backStart.cc).toBeUndefined();
     // 开始节点出线无按钮配置（审批按钮仅由审批节点出线定义）
     const startOut = saved.definition.edges.find((edge) => edge.sourceNodeId === startNode.id)!;

@@ -1067,11 +1067,12 @@ async function refreshDetailFlowAfterAction(message: string): Promise<void> {
   }
 }
 
-/** 点击详情审批按钮：节点开启审批备注时先弹备注框（留空可跳过），未开启时直接执行 */
+/** 点击详情审批按钮：该出线按钮开启审批备注时先弹备注框（留空可跳过），未开启时直接执行 */
 function requestDetailApprove(button: FlowActionButton): void {
   if (!pendingApproveTask.value || flowActionBusy.value) return;
   flowActionError.value = '';
-  if (!detailFlowCommentEnabled.value) {
+  const commentEnabled = button.commentEnabled ?? detailFlowCommentEnabled.value;
+  if (!commentEnabled) {
     void runDetailApprove(button, null);
     return;
   }

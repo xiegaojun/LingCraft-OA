@@ -120,6 +120,26 @@ test.describe('审批记录组件：纵向步骤条（Seam B）', () => {
     await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
     await expect(runtimeWin.getByTestId('approval-record-empty')).toBeVisible();
 
+    // 审批记录宽度自适应：占满表单内容行，且随窗口缩放同步变化
+    const readApprovalWidth = () =>
+      runtimeWin.evaluate(() => {
+        const el = document.querySelector('[data-testid="approval-record"]');
+        const parent = el?.parentElement;
+        return el && parent
+          ? {
+              self: Math.round(el.getBoundingClientRect().width),
+              parent: Math.round(parent.getBoundingClientRect().width),
+            }
+          : null;
+      });
+    const narrowWidth = await readApprovalWidth();
+    expect(narrowWidth).toBeTruthy();
+    expect(narrowWidth!.self).toBeGreaterThanOrEqual(narrowWidth!.parent - 2);
+    await runtimeWin.getByTestId('window-maximize').click();
+    const wideWidth = await readApprovalWidth();
+    expect(wideWidth!.self).toBeGreaterThan(narrowWidth!.self);
+    expect(wideWidth!.self).toBeGreaterThanOrEqual(wideWidth!.parent - 2);
+
     await runtimeWin.getByTestId('runtime-field-title').fill('步骤条单据');
     await runtimeWin.getByTestId('runtime-submit').click();
     await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');

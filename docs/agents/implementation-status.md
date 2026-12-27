@@ -45,6 +45,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #92 | I2 流程：发起人自选绑定表单字段 | 已合并 `ee87d49` |
 - #92 发起人自选绑定表单字段 合并提交 `ee87d49ee70b1e1c7cd55f831fbfdd5ef9582634`（v3 DSL initiatorSelect 新增可选 initiatorField（缺省=未绑定兼容旧定义）；保存校验字段存在且类型 userPicker（非法 400）；提交时绑定字段取提交瞬间字段值（多选展全部 ID 去重）作审批人快照、空值 400 阻断；未绑定保留 approverSelections 手动选人；设计器字段下拉 + 运行时绑定节点不渲染手动选人；新增 flow-initiator-field.test.ts 5 + e2e flow-initiator-field.spec.ts、Seam A flows 69 例、静态四项全绿（首轮 test:flows 偶发失败，重跑 15 文件 69 例全绿）、静态四项全绿。已知：保存不校验字段隐藏状态；重新提交绑定路径与编辑已有绑定流程未专门 e2e）
 - #92 发起人自选绑定表单字段 提交 `c824f61` / `cbb8f72` / `beb04fd` / `7035665`（v3 DSL `initiatorSelect` 新增可选 `initiatorField`，缺省/空白=未绑定兼容旧定义；保存校验绑定字段存在且类型为 `userPicker`（非法 400），`/api/flows/bound` 返回 `initiatorSelectNodes[].initiatorField`；提交时绑定字段取提交瞬间字段值（多选展开全部所选 ID 去重）作为审批人写入实例快照，空值 400 阻断并提示，未绑定保持 `approverSelections` 手动选择；设计器审批人类型「发起人自选」显示绑定表单 userPicker 字段下拉并序列化/本地校验；运行时绑定节点不渲染手动选人、提交前校验字段非空，重新提交同口径；新增 flow-initiator-field.test.ts 5 + e2e flow-initiator-field.spec.ts、Seam A flows 15 文件 69 例、既有 #77 手动发起人自选 e2e 回归、静态四项全绿。已知：保存校验仅要求字段存在且类型为 userPicker（不校验字段隐藏状态）；重新提交绑定字段路径未新增 e2e；设计器编辑已有绑定流程未新增 e2e）
+- 流程设计器连线配色 / 滚轮缩放 / 审批备注迁移至审批出线（2026-12-27，未关单）：全部连线可配置画布颜色（`#RRGGBB` 经主题令牌色板/自定义/恢复默认，存 `edge.color`，仅设计器画布与箭头生效）；画布滚轮缩放 0.5–2.0；审批备注由节点 `commentEnabled` 迁至审批出线 `button.commentEnabled`，保存/提交时旧节点开关自动下发到该节点全部审批出线并移除节点旧字段、在途实例快照缺按钮级字段时回退节点级字段，详情 `actionButtons[].commentEnabled` 逐按钮控制弹窗（转交等非出线动作沿用详情聚合开关）；表单 `lcApprovalRecord` 设 100% 宽修复 form-create `.fc-form-row` flex 子项收缩。README、GLOSSARY、ADR-0013 实施备注同步；Seam A `test:flows` 15 文件 71 例、相关 Seam B 4 spec 13 例、format/lint/typecheck 全绿。已知：服务端仍不拒绝「开关关闭却带 comment」的请求（同 #89 遗留口径）。
 | #93 | L1 数据同步：后端任务与运维脚本 | 已拆分为 #99 / #100 / #101（伞票；预研结论见 #93 评论） |
 | #94 | L2 数据同步：前端按钮/权限/强确认 | 已合并 `199177d` |
 - #94 数据同步前端 合并提交 `199177d5032392f07e731805ee26db9887f5841c`（发布管理按环境角色显示同步按钮（开发：同步测试/生产环境数据；测试：同步生产环境数据；生产隐藏）+ menu:<menuId>:syncData 权限 + 强确认弹窗（输入源环境名）；同步中维护遮罩 + 停止任务轮询 + 轮询 /api/health 恢复后强制重新登录（登录页提示用源环境账号重登）；新增 health api、syncPending、ReleaseSyncDialog/ReleaseMaintenanceOverlay；后端补齐 GET /tasks/:taskId 的 dev 命名空间；新增 test:e2e:prod-role 脚本；test/release 60 例、release-manage 9 + test-role 3 + prod-role 1 通过、静态四项全绿）
@@ -89,7 +90,7 @@ v5 全部子票已合并关票（含 #96，GitHub 已关闭）；无正在运行
 - 合并收尾用 `node scripts/orchestrate/merge-ticket.mjs`；`--check` 在 Windows 经 cmd 执行，**不能带 POSIX 环境变量前缀**（需 bash 另跑，或写成 `set VAR=..&& cmd`），否则误判失败。
 - 连续创建会话时**每批最多 2 个并逐个确认 running**；同一时刻发起 5 个会在启动瞬间全部失败。
 - 每个在跑票的测试必须带自己的隔离 env；禁止 `pnpm dev`（kill-dev-ports 会误杀其它票）。
-- 待用户确认的小口径：#89 中「节点关闭审批备注时服务端是否拒绝带 comment 的请求」（现状：只控 UI、服务端放行）。
+- 待用户确认的小口径：#89 中「关闭审批备注时服务端是否拒绝带 comment 的请求」（现状：只控 UI、服务端放行）。
 
 ## v4 实施（Spec #67：主题/性能/流程画布/发布管理与阿里云上线）
 

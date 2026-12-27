@@ -567,6 +567,11 @@ function progressPercent(step: RecordStep): string {
 
 <style scoped>
 .approval-record {
+  width: 100%;
+  min-width: 0;
+  /* form-create 将无 field 的自定义组件直接放在 .fc-form-row flex 行内，需占满整行避免收缩到内容宽度 */
+  flex: 1 1 100%;
+  box-sizing: border-box;
   margin-bottom: 14px;
   padding: 10px 12px 12px;
   border: 1px solid var(--lc-border);
@@ -815,6 +820,7 @@ function progressPercent(step: RecordStep): string {
 
 .ar-card {
   position: relative;
+  min-width: 0;
   padding: 11px 13px;
   border: 1px solid var(--lc-border);
   border-radius: var(--lc-radius-lg);
@@ -921,6 +927,7 @@ function progressPercent(step: RecordStep): string {
   font-size: 12px;
   line-height: 1.7;
   color: var(--lc-text-2);
+  overflow-wrap: anywhere;
 }
 
 .ar-comment-label {

@@ -120,6 +120,7 @@ describe('v3 目标节点流转：结束=通过、更早审批=重审、开始=�
         label: '同意',
         icon: '',
         visible: true,
+        commentEnabled: false,
       },
       {
         edgeId: 'e_approve1',
@@ -132,6 +133,7 @@ describe('v3 目标节点流转：结束=通过、更早审批=重审、开始=�
         label: '退回部门',
         icon: 'RefreshLeft',
         visible: true,
+        commentEnabled: false,
       },
     ]);
     expect(detailAtB.rejectButtons).toEqual([]);

@@ -149,6 +149,12 @@ html.dark {
   --lc-flow-grid: #2c3542;
   --lc-flow-edge: #5b6b80;
   --lc-flow-anchor-fill: #10141b;
+  --lc-flow-edge-preset-1: #f5a524;
+  --lc-flow-edge-preset-2: #34d399;
+  --lc-flow-edge-preset-3: #60a5fa;
+  --lc-flow-edge-preset-4: #a78bfa;
+  --lc-flow-edge-preset-5: #f87171;
+  --lc-flow-edge-preset-6: #2dd4bf;
 }
 
 /* ---------- 浅色主题语义令牌「暖石纸白 · 经典哑光」（与深色共用同一组 --lc-* 名称，实体哑光、crisp 1px 描边） ---------- */
@@ -277,6 +283,12 @@ html:not(.dark) {
   --lc-flow-grid: #d3c9b6;
   --lc-flow-edge: #7d7462;
   --lc-flow-anchor-fill: #faf7f0;
+  --lc-flow-edge-preset-1: #c9860f;
+  --lc-flow-edge-preset-2: #1f7a4d;
+  --lc-flow-edge-preset-3: #2563eb;
+  --lc-flow-edge-preset-4: #7c3aed;
+  --lc-flow-edge-preset-5: #b4382e;
+  --lc-flow-edge-preset-6: #0d9488;
 }
 
 .desktop-shell {

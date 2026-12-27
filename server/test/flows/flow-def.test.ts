@@ -252,7 +252,12 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     expect(flow.definition.nodes[1].approver).toEqual({ type: 'user', userIds: [approverId] });
     expect(flow.definition.edges).toEqual([
       { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意', icon: null } },
+      {
+        id: 'e2',
+        sourceNodeId: 'approve_1',
+        targetNodeId: 'end',
+        button: { name: '同意', icon: null, commentEnabled: false },
+      },
     ]);
 
     // 省略坐标时默认 0；省略 version 按 v3 处理；未知节点属性被忽略
@@ -279,7 +284,11 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       ['a', 0, 0],
       ['e', 0, 0],
     ]);
-    expect(minimalFlow.definition.edges[1].button).toEqual({ name: '通过', icon: 'CircleCheck' });
+    expect(minimalFlow.definition.edges[1].button).toEqual({
+      name: '通过',
+      icon: 'CircleCheck',
+      commentEnabled: false,
+    });
     expect((minimalFlow.definition.nodes[0] as unknown as Record<string, unknown>).extra).toBeUndefined();
     expect((minimalFlow.definition.nodes[1] as unknown as Record<string, unknown>).foo).toBeUndefined();
 
@@ -984,7 +993,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       id: 'l2',
       sourceNodeId: 'a',
       targetNodeId: 'e',
-      button: { name: '同意', icon: 'Star' },
+      button: { name: '同意', icon: 'Star', commentEnabled: false },
       cc: { type: 'role', roleIds: [role.id] },
     });
 

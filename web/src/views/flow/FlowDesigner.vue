@@ -41,10 +41,11 @@ import type {
  * 流程设计器（ADR-0013 流程 DSL v3）：基于 LogicFlow 画布（ADR-0004）。
  * - 左侧调色板仅提供「开始 / 审批 / 结束」三类节点（开始 1 个连出点、结束 1 个连入点），从节点锚点拖拽连线；
  *   选中节点或连线后可按「删除选中」按钮或键盘 Delete / Backspace 删除（输入框编辑、设计器隐藏或未交互时不触发）；
- *   连线统一为普通单向箭头，取消退回线与边类型；
+ *   连线统一为普通单向箭头，取消退回线与边类型；全部连线可在右侧面板配置画布颜色（#RRGGBB，仅画布生效）；
+ *   画布支持鼠标滚轮缩放（0.5–2.0）；
  * - 审批节点每条出线即一个审批按钮：画布线上显示按钮名称；选中/点击连线在右侧面板编辑
- *   按钮名称（必填、节点内唯一）、按钮图标（可选）与抄送（成员/角色/组织，可空）；
- * - 审批节点属性：节点名称、审批人类型（指定成员 / 指定角色 / 指定组织 / 发起人部门负责人 / 发起人自选）、多人审批方式（或签 / 会签）、审批备注开关（默认关）；
+ *   按钮名称（必填、节点内唯一）、按钮图标（可选）、审批备注开关（默认关）与抄送（成员/角色/组织，可空）；
+ * - 审批节点属性：节点名称、审批人类型（指定成员 / 指定角色 / 指定组织 / 发起人部门负责人 / 发起人自选）、多人审批方式（或签 / 会签）；
  * - 保存前做本地校验（按钮重名、缺失出线、不可达结束、自环等）并在设计器顶部提示；
  *   通过后提交流程名称、绑定表单与 v3 JSON DSL；
  * - 旧流程定义（非 v3 DSL）打开时提示需按新模型重新设计，画布不载入旧定义。
@@ -78,6 +79,26 @@ const DEFAULT_NODE_NAME: Record<FlowNodeType, string> = {
 
 const DRAG_MIME = 'application/x-lingcraft-flow-node';
 const MAX_NAME_LENGTH = 64;
+
+/** 连线画布颜色快速色板（取自主题令牌，仅设计器画布生效，不参与运行时审批按钮配色） */
+const EDGE_COLOR_TOKENS = [
+  '--lc-flow-edge-preset-1',
+  '--lc-flow-edge-preset-2',
+  '--lc-flow-edge-preset-3',
+  '--lc-flow-edge-preset-4',
+  '--lc-flow-edge-preset-5',
+  '--lc-flow-edge-preset-6',
+] as const;
+const edgeColorPresets = computed(() =>
+  EDGE_COLOR_TOKENS.map((token) => cssToken(token).toUpperCase()).filter((color) => /^#[0-9A-F]{6}$/.test(color)),
+);
+
+/** 规范化连线颜色：仅接受 #RRGGBB 并统一大写；空值表示沿用主题默认色 */
+function normalizeEdgeColor(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const color = raw.trim().toUpperCase();
+  return /^#[0-9A-F]{6}$/.test(color) ? color : null;
+}
 
 /** 节点外层 <g> 上的稳定定位属性（供样式与自动化测试定位画布节点；随节点文本/类型渲染） */
 function outerNodeAttributes(type: FlowNodeType, text: unknown): Record<string, string> {
@@ -230,6 +251,12 @@ class FlowEndView extends CircleNode {}
  * - 视图：描边路径不输出 marker-start 属性，仅引用终点 marker（起点不绘制箭头）。
  */
 class FlowEdgeModel extends PolylineEdgeModel {
+  getEdgeStyle() {
+    const style = super.getEdgeStyle();
+    const props = (this.properties ?? {}) as { color?: unknown };
+    const color = normalizeEdgeColor(props.color);
+    return color ? { ...style, stroke: color } : style;
+  }
   getArrowStyle() {
     const style = super.getArrowStyle();
     return { ...style, startArrowType: 'none' as const, endArrowType: 'solid' as const };
@@ -262,8 +289,6 @@ interface SelectedNodeState {
   /** 发起人自选绑定的表单字段名（空串表示未绑定，提交时手动选择审批人） */
   initiatorField: string;
   multiMode: MultiMode;
-  /** 是否启用审批备注（节点级开关，默认关） */
-  commentEnabled: boolean;
 }
 
 interface SelectedEdgeState {
@@ -275,6 +300,10 @@ interface SelectedEdgeState {
   /** 审批按钮名称草稿（必填）与图标（可选 Element 图标名，空串表示无图标） */
   buttonName: string;
   buttonIcon: string;
+  /** 该审批出线按钮是否启用审批备注（默认关） */
+  commentEnabled: boolean;
+  /** 连线画布颜色（空串表示沿用主题默认色） */
+  color: string;
   /** 连线抄送草稿（可空）：指定成员 / 指定角色 / 指定组织与选中项 */
   ccType: 'user' | 'role' | 'dept';
   ccUserIds: number[];
@@ -341,7 +370,6 @@ function dedupeIds(ids: number[]): number[] {
 function readApproverState(
   rawApprover: unknown,
   rawMultiMode: unknown,
-  rawCommentEnabled?: unknown,
 ): {
   approverType: ApproverType;
   approverUserIds: number[];
@@ -349,7 +377,6 @@ function readApproverState(
   approverDeptIds: number[];
   initiatorField: string;
   multiMode: MultiMode;
-  commentEnabled: boolean;
 } {
   const config =
     rawApprover && typeof rawApprover === 'object'
@@ -379,8 +406,6 @@ function readApproverState(
     approverDeptIds: toPositiveIds(config?.deptIds),
     initiatorField: typeof config?.initiatorField === 'string' ? config.initiatorField.trim() : '',
     multiMode: rawMultiMode === 'and' || rawMultiMode === 'all' ? 'and' : 'or',
-    // 审批备注开关：仅 true 视为开启（旧定义缺字段=关）
-    commentEnabled: rawCommentEnabled === true,
   };
 }
 
@@ -482,9 +507,7 @@ function addNode(type: FlowNodeType, position?: { x: number; y: number }): void 
   const pos = position ?? nextNodePosition();
   const nodeName = nextNodeName(type);
   const properties =
-    type === 'approval'
-      ? { approver: { type: 'user', userIds: [] as number[] }, multiMode: 'or', commentEnabled: false }
-      : {};
+    type === 'approval' ? { approver: { type: 'user', userIds: [] as number[] }, multiMode: 'or' } : {};
   const model = lf.addNode({
     type: NODE_TYPE_TO_LF[type],
     x: pos.x,
@@ -512,8 +535,8 @@ function selectNode(id: string): void {
   lf.clearSelectElements();
   lf.selectElementById(id);
   selectedEdge.value = null;
-  const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown; commentEnabled?: unknown };
-  const approverState = readApproverState(props.approver, props.multiMode, props.commentEnabled);
+  const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown };
+  const approverState = readApproverState(props.approver, props.multiMode);
   selectedNode.value = {
     id,
     type,
@@ -533,7 +556,11 @@ function selectEdge(id: string): void {
   selectedNode.value = null;
   const source = lf.getNodeModelById(model.sourceNodeId);
   const fromApproval = source ? lfTypeToNodeType(source.type) === 'approval' : false;
-  const props = (model.properties ?? {}) as { button?: FlowEdgeButton | null; cc?: CcConfig | null };
+  const props = (model.properties ?? {}) as {
+    button?: FlowEdgeButton | null;
+    cc?: CcConfig | null;
+    color?: unknown;
+  };
   const button = props.button ?? null;
   const ccState = readCcState(props.cc);
   selectedEdge.value = {
@@ -543,6 +570,8 @@ function selectEdge(id: string): void {
     fromApproval,
     buttonName: button?.name ?? readNodeText(model.text),
     buttonIcon: button?.icon ?? '',
+    commentEnabled: button?.commentEnabled === true,
+    color: normalizeEdgeColor(props.color) ?? '',
     ...ccState,
   };
 }
@@ -557,7 +586,7 @@ function applyNodeName(): void {
   current.name = next;
 }
 
-/** 应用审批节点配置（审批人类型、多人审批方式与审批备注开关）到画布节点属性 */
+/** 应用审批节点配置（审批人类型、多人审批方式）到画布节点属性 */
 function applyApproverConfig(): void {
   const lf = lfRef.value;
   const current = selectedNode.value;
@@ -569,19 +598,41 @@ function applyApproverConfig(): void {
   lf.setProperties(current.id, {
     approver: buildApproverPayload(current),
     multiMode: current.multiMode === 'and' ? 'and' : 'or',
-    commentEnabled: current.commentEnabled === true,
   });
 }
 
-/** 应用审批按钮配置（名称必填、图标可选）到画布连线属性与线上按钮名称 */
+/** 应用审批按钮配置（名称必填、图标可选、审批备注开关）到画布连线属性与线上按钮名称 */
 function applyEdgeButton(): void {
   const lf = lfRef.value;
   const edge = selectedEdge.value;
   if (!lf || !edge || !edge.fromApproval) return;
   const buttonName = edge.buttonName.trim();
   const icon = edge.buttonIcon.trim();
-  lf.setProperties(edge.id, { button: { name: buttonName, icon: icon === '' ? null : icon } });
+  lf.setProperties(edge.id, {
+    button: { name: buttonName, icon: icon === '' ? null : icon, commentEnabled: edge.commentEnabled === true },
+  });
   lf.updateText(edge.id, buttonName);
+}
+
+/** 应用连线画布颜色（空串表示恢复主题默认色） */
+function applyEdgeColor(): void {
+  const lf = lfRef.value;
+  const edge = selectedEdge.value;
+  if (!lf || !edge) return;
+  edge.color = normalizeEdgeColor(edge.color) ?? '';
+  lf.setProperties(edge.id, { color: edge.color || null });
+}
+
+function applyEdgeColorPreset(color: string): void {
+  if (!selectedEdge.value) return;
+  selectedEdge.value.color = color;
+  applyEdgeColor();
+}
+
+function clearEdgeColor(): void {
+  if (!selectedEdge.value) return;
+  selectedEdge.value.color = '';
+  applyEdgeColor();
 }
 
 function onEdgeButtonIconChange(icon: string): void {
@@ -703,6 +754,12 @@ function onDrop(event: DragEvent): void {
 /** 把 v3 流程定义（或空）转为 LogicFlow 初始图数据；坐标缺失（0,0）时按顺序自动排开 */
 function definitionToGraphData(definition: FlowDefinition | null | undefined) {
   const autoPosition = (index: number) => ({ x: 80 + index * 140, y: 150 });
+  const legacyCommentByNodeId = new Map<string, boolean>();
+  for (const node of definition?.nodes ?? []) {
+    if (node.type === 'approval' && node.commentEnabled === true) {
+      legacyCommentByNodeId.set(node.id, true);
+    }
+  }
   const nodes = (definition?.nodes ?? [])
     .filter((node) => node.type === 'start' || node.type === 'approval' || node.type === 'end')
     .map((node, index) => {
@@ -713,7 +770,6 @@ function definitionToGraphData(definition: FlowDefinition | null | undefined) {
           ? {
               approver: node.approver ?? { type: 'user', userIds: [] },
               multiMode: node.multiMode ?? 'or',
-              commentEnabled: node.commentEnabled === true,
             }
           : {};
       return {
@@ -725,17 +781,29 @@ function definitionToGraphData(definition: FlowDefinition | null | undefined) {
         properties,
       };
     });
-  const edges = (definition?.edges ?? []).map((edge) => ({
-    id: edge.id,
-    type: 'flow-edge',
-    sourceNodeId: edge.sourceNodeId,
-    targetNodeId: edge.targetNodeId,
-    text: edge.button?.name ?? '',
-    properties: {
-      ...(edge.button ? { button: { name: edge.button.name, icon: edge.button.icon ?? null } } : {}),
-      ...(edge.cc ? { cc: edge.cc } : {}),
-    },
-  }));
+  const edges = (definition?.edges ?? []).map((edge) => {
+    const button = edge.button
+      ? {
+          name: edge.button.name,
+          icon: edge.button.icon ?? null,
+          // 旧节点级审批备注开关自动迁移到该节点所有审批出线
+          commentEnabled: edge.button.commentEnabled === true || legacyCommentByNodeId.get(edge.sourceNodeId) === true,
+        }
+      : undefined;
+    const color = normalizeEdgeColor(edge.color);
+    return {
+      id: edge.id,
+      type: 'flow-edge',
+      sourceNodeId: edge.sourceNodeId,
+      targetNodeId: edge.targetNodeId,
+      text: edge.button?.name ?? '',
+      properties: {
+        ...(button ? { button } : {}),
+        ...(edge.cc ? { cc: edge.cc } : {}),
+        ...(color ? { color } : {}),
+      },
+    };
+  });
   return { nodes, edges };
 }
 
@@ -751,17 +819,20 @@ function collectDefinition(lf: LogicFlow): FlowDefinition {
       y: Math.round(model.y),
     };
     if (type === 'approval') {
-      const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown; commentEnabled?: unknown };
-      const state = readApproverState(props.approver, props.multiMode, props.commentEnabled);
+      const props = (model.properties ?? {}) as { approver?: unknown; multiMode?: unknown };
+      const state = readApproverState(props.approver, props.multiMode);
       node.approver = buildApproverPayload(state);
       node.multiMode = state.multiMode;
-      node.commentEnabled = state.commentEnabled;
     }
     return node;
   });
   const nodeTypeById = new Map(nodes.map((node) => [node.id, node.type]));
   const edges: FlowEdge[] = lf.graphModel.edges.map((model) => {
-    const props = (model.properties ?? {}) as { button?: FlowEdgeButton | null; cc?: CcConfig | null };
+    const props = (model.properties ?? {}) as {
+      button?: FlowEdgeButton | null;
+      cc?: CcConfig | null;
+      color?: unknown;
+    };
     const edge: FlowEdge = {
       id: model.id,
       sourceNodeId: model.sourceNodeId,
@@ -771,7 +842,15 @@ function collectDefinition(lf: LogicFlow): FlowDefinition {
       const rawName = typeof props.button?.name === 'string' ? props.button.name.trim() : '';
       const buttonName = rawName || readNodeText(model.text).trim();
       const rawIcon = typeof props.button?.icon === 'string' ? props.button.icon.trim() : '';
-      edge.button = { name: buttonName, icon: rawIcon === '' ? null : rawIcon };
+      edge.button = {
+        name: buttonName,
+        icon: rawIcon === '' ? null : rawIcon,
+        commentEnabled: props.button?.commentEnabled === true,
+      };
+    }
+    const color = normalizeEdgeColor(props.color);
+    if (color) {
+      edge.color = color;
     }
     if (props.cc) {
       edge.cc = props.cc;
@@ -926,11 +1005,14 @@ function initCanvas(): void {
     grid: readFlowGrid(),
     edgeType: 'flow-edge',
     stopScrollGraph: true,
-    stopZoomGraph: true,
+    // 鼠标滚轮直接缩放画布（范围 0.5–2.0，避免无限缩小/放大）
+    stopZoomGraph: false,
     adjustEdge: false,
     textEdit: false,
     history: true,
   });
+  lf.setZoomMiniSize(0.5);
+  lf.setZoomMaxSize(2);
   // 连线 / 锚点 / 文本主题与当前主题令牌一致：常规连线为低饱和灰蓝，锚点与悬停为琥珀交互指示
   lf.setTheme(readFlowTheme() as unknown as Parameters<typeof lf.setTheme>[0]);
   lf.register({ type: 'flow-start', view: FlowStartView, model: FlowStartModel });
@@ -1277,20 +1359,9 @@ async function handleSave(): Promise<void> {
               <el-radio-button value="or" data-testid="flow-multimode-or">或签</el-radio-button>
               <el-radio-button value="and" data-testid="flow-multimode-and">会签</el-radio-button>
             </el-radio-group>
-            <div class="field-label">审批备注</div>
-            <div class="comment-switch-row">
-              <el-switch
-                v-model="selectedNode.commentEnabled"
-                size="small"
-                data-testid="flow-comment-enabled-switch"
-                @change="applyApproverConfig"
-              />
-              <span class="comment-switch-text">启用审批备注</span>
-            </div>
             <p class="config-empty">
-              开启后点击该节点的审批按钮先弹出备注输入框（可留空跳过），备注随动作写入审批历史；关闭时点击按钮直接执行。
+              审批节点每条出线即一个审批按钮：在画布上选中出线可编辑按钮名称、图标、审批备注与抄送。
             </p>
-            <p class="config-empty">审批节点每条出线即一个审批按钮：在画布上选中出线可编辑按钮名称、图标与抄送。</p>
           </template>
           <p v-else-if="selectedNode.type === 'start'" class="config-empty">
             开始节点有且仅有一条出线（1 个连出点）：提交审批后沿该出线进入首个审批节点。
@@ -1340,11 +1411,58 @@ async function handleSave(): Promise<void> {
                 清除图标
               </el-button>
             </div>
+            <div class="field-label">审批备注</div>
+            <div class="comment-switch-row">
+              <el-switch
+                v-model="selectedEdge.commentEnabled"
+                size="small"
+                data-testid="flow-edge-comment-enabled-switch"
+                @change="applyEdgeButton"
+              />
+              <span class="comment-switch-text">启用审批备注</span>
+            </div>
+            <p class="config-empty">
+              开启后点击该出线对应的审批按钮先弹出备注输入框（可留空跳过），备注随动作写入审批历史；关闭时点击按钮直接执行。
+            </p>
             <p class="config-empty" data-testid="flow-edge-button-tip">
               运行时待办按当前节点出线生成审批按钮组：点击按钮沿对应连线流转——指向结束=通过；指向更早审批节点=回到该节点重新审批；指向开始节点=退回发起人。
             </p>
           </template>
-          <p v-else class="config-empty">开始节点的出线（提交后自动沿该线流转），可配置抄送。</p>
+          <p v-else class="config-empty">开始节点的出线（提交后自动沿该线流转），可配置连线颜色与抄送。</p>
+          <div class="field-label">连线颜色（可选，仅画布生效）</div>
+          <div class="edge-color-row">
+            <el-color-picker
+              v-model="selectedEdge.color"
+              size="small"
+              :predefine="edgeColorPresets"
+              data-testid="flow-edge-color-picker"
+              @change="applyEdgeColor"
+            />
+            <div class="edge-color-swatches">
+              <button
+                v-for="preset in edgeColorPresets"
+                :key="preset"
+                type="button"
+                class="edge-color-swatch"
+                :class="{ 'is-active': selectedEdge.color === preset }"
+                :style="{ background: preset }"
+                :title="preset"
+                :aria-label="`连线颜色 ${preset}`"
+                :data-testid="`flow-edge-color-${preset.slice(1)}`"
+                @click="applyEdgeColorPreset(preset)"
+              ></button>
+            </div>
+            <el-button
+              v-if="selectedEdge.color"
+              size="small"
+              link
+              type="primary"
+              data-testid="flow-edge-color-clear"
+              @click="clearEdgeColor"
+            >
+              恢复默认
+            </el-button>
+          </div>
           <div class="field-label">抄送（可选）</div>
           <el-select v-model="selectedEdge.ccType" size="small" data-testid="flow-edge-cc-type" @change="applyEdgeCc">
             <el-option label="指定成员" value="user" />
@@ -1612,6 +1730,33 @@ async function handleSave(): Promise<void> {
   min-width: 0;
   width: 100%;
   box-sizing: border-box;
+}
+
+.edge-color-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.edge-color-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.edge-color-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--lc-border-strong);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.edge-color-swatch.is-active {
+  outline: 2px solid var(--lc-signal);
+  outline-offset: 1px;
 }
 
 .config-delete {

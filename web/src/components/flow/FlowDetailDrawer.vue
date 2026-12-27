@@ -118,7 +118,7 @@ const canApprove = computed(() => {
   if (props.pendingTaskIds && !props.pendingTaskIds.includes(activeTaskId.value)) return false;
   return true;
 });
-/** 当前审批节点是否启用审批备注（节点级开关，默认关；旧响应缺字段时按关处理） */
+/** 当前审批是否已启用审批备注（v3 由出线按钮聚合；转交等非出线动作沿用，旧响应缺字段时按关处理） */
 const commentEnabled = computed(() => detail.value?.commentEnabled === true);
 /** 待执行的审批动作（弹窗确认/跳过后执行） */
 type PendingAction =
@@ -180,7 +180,10 @@ function requestAction(action: PendingAction): void {
     detailError.value = '请选择转交目标用户';
     return;
   }
-  if (!commentEnabled.value) {
+  // 审批按钮按各自出线的 commentEnabled 决定；转交/退回等非出线动作沿用详情聚合开关
+  const shouldPromptComment =
+    action.kind === 'approve' ? (action.button.commentEnabled ?? commentEnabled.value) : commentEnabled.value;
+  if (!shouldPromptComment) {
     void runAction(action, null);
     return;
   }

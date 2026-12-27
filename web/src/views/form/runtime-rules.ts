@@ -475,6 +475,8 @@ function processNode(raw: FormRuleNode, state: WalkState): FormRuleNode | null {
       props.title = textOf(node.title) || '审批记录';
     }
     delete node.title;
+    // form-create 将无 field 的自定义组件直接放在 .fc-form-row flex 行内，显式占满整行宽度
+    node.style = { ...(isRecord(node.style) ? node.style : {}), width: '100%' };
   }
 
   if (type === 'lcValue') {

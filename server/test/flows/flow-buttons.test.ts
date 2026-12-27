@@ -141,6 +141,7 @@ describe('v3 连线即审批按钮：节点出线按钮快照、多按钮分支�
         label: '转总监审批',
         icon: 'User',
         visible: true,
+        commentEnabled: false,
       },
       {
         edgeId: 'e_archive',
@@ -153,6 +154,7 @@ describe('v3 连线即审批按钮：节点出线按钮快照、多按钮分支�
         label: '直接归档',
         icon: 'FolderChecked',
         visible: true,
+        commentEnabled: false,
       },
     ]);
     expect(detailAtA.rejectButtons).toEqual([]);
@@ -196,6 +198,7 @@ describe('v3 连线即审批按钮：节点出线按钮快照、多按钮分支�
         label: '同意',
         icon: '',
         visible: true,
+        commentEnabled: false,
       },
     ]);
     expect(detailAtB.progress.map((item) => [item.nodeId, item.status])).toEqual([

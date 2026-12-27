@@ -141,7 +141,7 @@ const approvalRecordDragRule = {
   inside: false,
   mask: false,
   rule() {
-    return nodeRule('lcApprovalRecord', { title: '审批记录' });
+    return nodeRule('lcApprovalRecord', { title: '审批记录' }, { style: { width: '100%' } });
   },
   props() {
     return [{ type: 'input', field: 'title', title: '标题', props: { placeholder: '默认：审批记录' } }];

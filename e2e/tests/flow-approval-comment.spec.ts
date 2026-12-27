@@ -32,6 +32,7 @@ interface SavedFlowBody {
   definition: {
     version: number;
     nodes: Array<{ id: string; type: string; name: string; commentEnabled?: boolean }>;
+    edges: Array<{ id: string; button?: { name: string; commentEnabled?: boolean } }>;
   };
 }
 
@@ -60,23 +61,12 @@ async function createFlowCenterUser(
   return { id: user.id, username: user.username, password: user.password };
 }
 
-/** 经 API 创建单审批节点流程（可指定审批备注开关；带一条指向开始节点的退回出线与一条转交用待办） */
+/** 经 API 创建单审批节点流程（可指定审批出线按钮的备注开关；带一条指向开始节点的退回出线与一条转交用待办） */
 async function createFlow(
   request: APIRequestContext,
   token: string,
   options: { formId: number; name: string; approverId: number; commentEnabled?: boolean },
 ): Promise<{ id: number }> {
-  const node: Record<string, unknown> = {
-    id: 'approve_1',
-    type: 'approval',
-    name: '部门审批',
-    x: 320,
-    y: 160,
-    approver: { type: 'user', userIds: [options.approverId] },
-  };
-  if (options.commentEnabled !== undefined) {
-    node.commentEnabled = options.commentEnabled;
-  }
   return (await apiPost(request, token, '/api/flows', {
     name: options.name,
     formId: options.formId,
@@ -84,13 +74,36 @@ async function createFlow(
       version: 3,
       nodes: [
         { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
-        node,
+        {
+          id: 'approve_1',
+          type: 'approval',
+          name: '部门审批',
+          x: 320,
+          y: 160,
+          approver: { type: 'user', userIds: [options.approverId] },
+        },
         { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
       ],
       edges: [
         { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
-        { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意' } },
-        { id: 'e3', sourceNodeId: 'approve_1', targetNodeId: 'start', button: { name: '退回发起人' } },
+        {
+          id: 'e2',
+          sourceNodeId: 'approve_1',
+          targetNodeId: 'end',
+          button: {
+            name: '同意',
+            ...(options.commentEnabled !== undefined ? { commentEnabled: options.commentEnabled } : {}),
+          },
+        },
+        {
+          id: 'e3',
+          sourceNodeId: 'approve_1',
+          targetNodeId: 'start',
+          button: {
+            name: '退回发起人',
+            ...(options.commentEnabled !== undefined ? { commentEnabled: options.commentEnabled } : {}),
+          },
+        },
       ],
     },
   })) as { id: number };
@@ -134,8 +147,8 @@ async function openTodoDrawer(page: Page, center: Locator): Promise<Locator> {
   return drawer;
 }
 
-test.describe('审批备注：节点开关 + 审批按钮弹窗输入（Seam B）', () => {
-  test('设计器：审批节点「启用审批备注」开关默认关，开启后保存进 DSL 并在再次编辑时回显', async ({ page, request }) => {
+test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Seam B）', () => {
+  test('设计器：审批出线「启用审批备注」开关默认关，开启后保存进 DSL 并在再次编辑时回显', async ({ page, request }) => {
     test.setTimeout(180_000);
     const { token } = await adminSession(request);
     const approver = await createFlowCenterUser(request, token, 'cmt_design_approver', '备注审批人');
@@ -160,32 +173,34 @@ test.describe('审批备注：节点开关 + 审批按钮弹窗输入（Seam B�
     });
     await designWin.getByTestId('flow-palette-end').click();
 
-    // 新建审批节点：审批备注开关默认关
+    // 审批节点不再有备注开关（已移至审批出线）
     await flowNode(canvas, '审批').click();
-    const switchControl = designWin.getByTestId('flow-comment-enabled-switch');
-    await expect(switchControl).toBeVisible();
-    // Element Plus 开关状态在内部 input[role=switch] 的 aria-checked 上
-    await expect(switchControl.locator('input')).toHaveAttribute('aria-checked', 'false');
-    await switchControl.click();
-    await expect(switchControl.locator('input')).toHaveAttribute('aria-checked', 'true');
+    await expect(designWin.getByTestId('flow-comment-enabled-switch')).toHaveCount(0);
 
     await connectFlowNodes(designWin, '开始', '审批');
     await connectFlowNodes(designWin, '审批', '结束');
     await fillEdgeButtonName(designWin, '同意');
 
+    // 新建审批出线：审批备注开关默认关
+    const switchControl = designWin.getByTestId('flow-edge-comment-enabled-switch');
+    await expect(switchControl).toBeVisible();
+    await expect(switchControl.locator('input')).toHaveAttribute('aria-checked', 'false');
+    await switchControl.click();
+    await expect(switchControl.locator('input')).toHaveAttribute('aria-checked', 'true');
+
     await designWin.getByTestId('flow-save-btn').click();
     await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
     await expect(designWin.getByTestId('flow-table')).toContainText('备注开关流程');
 
-    // 保存后 DSL 落库 commentEnabled = true；开始/结束节点无该字段
+    // 保存后 DSL 落库 edge.button.commentEnabled = true；节点不再保留该字段
     const savedFlows = await apiGetList<SavedFlowBody>(request, token, '/api/flows');
     const saved = savedFlows.find((flow) => flow.name === '备注开关流程')!;
     expect(saved.formId).toBe(form.id);
     const approvalNode = saved.definition.nodes.find((node) => node.type === 'approval')!;
-    expect(approvalNode.commentEnabled).toBe(true);
-    expect(saved.definition.nodes.find((node) => node.type === 'start')?.commentEnabled).toBeUndefined();
+    expect(approvalNode.commentEnabled).toBeUndefined();
+    expect(saved.definition.edges.find((edge) => edge.button?.name === '同意')?.button?.commentEnabled).toBe(true);
 
-    // 再次编辑：开关回显为开启，关闭后保存回落为关
+    // 再次编辑：选中审批出线开关回显为开启，关闭后保存回落为关
     await designWin
       .getByTestId('flow-table')
       .locator('.el-table__row')
@@ -193,8 +208,8 @@ test.describe('审批备注：节点开关 + 审批按钮弹窗输入（Seam B�
       .getByTestId('flow-edit-btn')
       .click();
     await expect(designWin.getByTestId('flow-designer')).toBeVisible();
-    await flowNode(designWin.getByTestId('flow-canvas'), '审批').click();
-    const editSwitch = designWin.getByTestId('flow-comment-enabled-switch');
+    await canvas.locator('.lf-edge').filter({ hasText: '同意' }).locator('.lf-element-text').click({ force: true });
+    const editSwitch = designWin.getByTestId('flow-edge-comment-enabled-switch');
     await expect(editSwitch.locator('input')).toHaveAttribute('aria-checked', 'true');
     await editSwitch.click();
     await expect(editSwitch.locator('input')).toHaveAttribute('aria-checked', 'false');
@@ -203,7 +218,7 @@ test.describe('审批备注：节点开关 + 审批按钮弹窗输入（Seam B�
 
     const updatedFlows = await apiGetList<SavedFlowBody>(request, token, '/api/flows');
     const updated = updatedFlows.find((flow) => flow.name === '备注开关流程')!;
-    expect(updated.definition.nodes.find((node) => node.type === 'approval')?.commentEnabled).toBe(false);
+    expect(updated.definition.edges.find((edge) => edge.button?.name === '同意')?.button?.commentEnabled).toBe(false);
     expect(approver.id).toBeGreaterThan(0);
   });
 

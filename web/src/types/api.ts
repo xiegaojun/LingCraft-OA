@@ -1178,7 +1178,7 @@ export interface FlowNode {
   approver?: ApproverConfig;
   /** 审批节点专属：多人审批方式（缺省 or 或签） */
   multiMode?: MultiMode;
-  /** 审批节点专属：是否启用审批备注（缺省关；开启后点击该节点审批按钮先弹备注输入框，可留空跳过） */
+  /** 审批节点专属：审批备注开关旧字段（已迁至出线 button.commentEnabled；仅旧快照兼容） */
   commentEnabled?: boolean;
 }
 
@@ -1186,9 +1186,11 @@ export interface FlowNode {
 export interface FlowEdgeButton {
   name: string;
   icon?: string | null;
+  /** 是否启用审批备注（缺省关；开启后点击该按钮先弹备注输入框，可留空跳过） */
+  commentEnabled?: boolean;
 }
 
-/** 流程连线（v3 DSL：普通单向箭头；审批节点出线绑定审批按钮 button，可选抄送 cc） */
+/** 流程连线（v3 DSL：普通单向箭头；审批节点出线绑定审批按钮 button，可选抄送 cc 与画布颜色 color） */
 export interface FlowEdge {
   id: string;
   sourceNodeId: string;
@@ -1197,6 +1199,8 @@ export interface FlowEdge {
   button?: FlowEdgeButton | null;
   /** 连线抄送（可空：指定成员或角色；沿该线流转时生成抄送记录、不阻塞） */
   cc?: CcConfig | null;
+  /** 连线画布颜色（#RRGGBB，仅设计器画布生效；缺省使用主题色） */
+  color?: string | null;
 }
 
 /** 流程定义 JSON DSL（v3：version = 3；旧定义原样返回，保存/提交会 400 提示按新模型重新设计） */
@@ -1424,6 +1428,8 @@ export interface FlowActionButton {
   label: string;
   icon: string;
   visible: boolean;
+  /** 该按钮是否启用审批备注（v3 出线按钮级开关；旧版在途快照回退节点级开关） */
+  commentEnabled?: boolean;
 }
 
 /** 待办详情中的退回按钮（旧版在途实例退回线绑定的按钮；v3 实例为空数组，驳回即普通出线按钮） */
@@ -1473,7 +1479,7 @@ export interface FlowDetail {
   actionButtons: FlowActionButton[];
   /** 当前审批节点的退回按钮组（退回线各绑定按钮；无退回线为默认「驳回」） */
   rejectButtons: FlowRejectButton[];
-  /** 当前审批节点是否启用审批备注（节点级开关，默认关；开启时点击审批按钮先弹备注输入框；无当前审批节点为 false） */
+  /** 当前审批动作是否启用审批备注（v3 按出线按钮聚合；转交等非出线动作沿用；无当前审批节点为 false） */
   commentEnabled: boolean;
   /** 审批记录步骤条用的节点预览（旧版在途实例为空数组） */
   nodePreviews: FlowNodePreview[];
