@@ -234,7 +234,8 @@ for (const unit of ["mysql.service", "nginx.service", "lingcraft-" + envKey + ".
 }
 const wrapper = opsDir + "/local-switch.sh";
 const sudoers = fs.existsSync("/etc/sudoers.d/lingcraft-release");
-add("opsScripts", "ops wrapper 与 sudoers 就绪", testMode || (fs.existsSync(wrapper) && sudoers), testMode ? "测试模式跳过 ops wrapper/sudoers 强校验" : (wrapper + "=" + fs.existsSync(wrapper) + " sudoers=" + sudoers), testMode ? "warn" : "fail");
+const opsOk = testMode || (fs.existsSync(wrapper) && sudoers);
+add("opsScripts", "ops wrapper 与 sudoers 就绪", opsOk, testMode ? "测试模式跳过 ops wrapper/sudoers 强校验" : (wrapper + "=" + fs.existsSync(wrapper) + " sudoers=" + sudoers), testMode ? "warn" : (opsOk ? "ok" : "fail"));
 let diskAvail = null;
 try { const st = fs.statfsSync(baseDir); diskAvail = Number(st.bavail) * Number(st.bsize); } catch (_) {}
 add("disk", "磁盘剩余空间", diskAvail !== null && diskAvail >= minFreeBytes, diskAvail === null ? "无法读取" : (diskAvail / 1024 ** 3).toFixed(2) + " GiB", diskAvail !== null && diskAvail >= minFreeBytes ? "ok" : "fail");
@@ -249,12 +250,32 @@ if (!uploadDir) uploadDir = "/srv/lingcraft/" + envKey + "/uploads";
 const releasesReal = path.resolve(baseDir, envKey, "releases");
 let uploadOk = false, uploadDetail = "";
 try {
+  if (!path.isAbsolute(uploadDir)) throw new Error("FILE_STORAGE_DIR 非绝对路径");
   const realUp = fs.realpathSync(uploadDir);
+  const st = fs.statSync(realUp);
+  if (!st.isDirectory()) throw new Error("不是目录");
   const outside = realUp !== releasesReal && !realUp.startsWith(releasesReal + path.sep);
-  const probeFile = path.join(uploadDir, ".precheck-" + process.pid);
-  fs.writeFileSync(probeFile, "ok"); fs.unlinkSync(probeFile);
-  uploadOk = outside; uploadDetail = outside ? realUp + " 可写且在 releases 外" : "上传目录位于 releases 内: " + realUp;
-} catch (e) { uploadDetail = uploadDir + " 不可写或不存在: " + (e && e.message); }
+  if (!outside) throw new Error("上传目录位于 releases 内: " + realUp);
+  try { fs.readdirSync(realUp); } catch (e) { throw new Error("部署账号无读取权限（同步拉取 uploads 需要读权限）: " + (e && e.message)); }
+  const runtimeUidOut = cmd("id", ["-u", "lingcraft-app"]).stdout;
+  const runtimeUid = /^[0-9]+$/.test(runtimeUidOut) ? Number(runtimeUidOut) : null;
+  const currentUid = typeof process.getuid === "function" ? process.getuid() : null;
+  let writable = false;
+  let writeDetail = "";
+  if (currentUid !== null && (runtimeUid === null || currentUid === runtimeUid)) {
+    const probeFile = path.join(realUp, ".precheck-" + process.pid);
+    fs.writeFileSync(probeFile, "ok"); fs.unlinkSync(probeFile);
+    writable = true;
+    writeDetail = "已实测当前运行账号可写";
+  } else if (runtimeUid !== null && st.uid === runtimeUid && (st.mode & 0o300) === 0o300) {
+    writable = true;
+    writeDetail = "属主 lingcraft-app 具备写入与进入权限（运行时账号可写）";
+  } else {
+    writeDetail = "运行时账号不可写（目录属主 uid=" + st.uid + "，运行时账号 uid=" + runtimeUid + "，mode=" + (st.mode & 0o777).toString(8) + "）";
+  }
+  uploadOk = writable;
+  uploadDetail = writable ? realUp + " " + writeDetail + "且在 releases 外" : realUp + " " + writeDetail;
+} catch (e) { uploadDetail = uploadDir + " 检查未通过: " + (e && e.message); }
 add("persistentUploadOutsideRelease", "持久上传目录可写且在版本目录外", uploadOk, uploadDetail, uploadOk ? "ok" : "fail");
 add("backendPort", "后端端口配置", Number(portStr) > 0, "端口 " + portStr);
 process.stdout.write(JSON.stringify({ items }));
