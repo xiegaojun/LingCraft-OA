@@ -22,6 +22,12 @@ async function makeTarball(tarballPath, cwd, entries) {
 
 const RELEASE_ID_RE = /^[A-Za-z0-9._-]{8,80}$/;
 const FORBIDDEN_NODE_MODULES = ['vitest', 'typescript', '@eggjs/bin', 'egg-bin', '@eggjs/mock', 'vue', 'vite'];
+const BUILD_STAGE_TOTAL = 6;
+
+/** 向 stdout 输出阶段标记（后端发布任务会实时读取 build.log 并映射为进度与日志） */
+function emitStage(step, label) {
+  process.stdout.write(`[release-build] [${step}/${BUILD_STAGE_TOTAL}] ${label}\n`);
+}
 
 function assertReleaseId(releaseId) {
   if (typeof releaseId !== 'string' || !RELEASE_ID_RE.test(releaseId) || releaseId.includes('..')) {
@@ -373,7 +379,9 @@ export function prepareReleaseBuild({ projectRoot, releaseId: requestedId, build
     const preSourceDigest = computeServerSourceDigest(projectRoot);
     removePathSync(serverDistDir);
     const buildEnv = { ...process.env, VITE_APP_RELEASE_ID: releaseId };
+    emitStage(1, '类型检查（pnpm typecheck）');
     runCommand('pnpm', ['typecheck'], { cwd: projectRoot, env: buildEnv, timeoutMs: 600_000 });
+    emitStage(2, '构建前后端产物（pnpm build）');
     runCommand('pnpm', ['build'], { cwd: projectRoot, env: buildEnv, timeoutMs: 900_000 });
     const postSourceDigest = computeServerSourceDigest(projectRoot);
     if (postSourceDigest !== preSourceDigest) {
@@ -425,6 +433,7 @@ export async function buildRelease(options = {}) {
   fs.mkdirSync(workDir, { recursive: true });
   const serverDistDir = path.join(projectRoot, 'server', 'dist');
 
+  emitStage(3, '组装发布包目录并读取生产依赖清单');
   const pkgDir = path.join(workDir, 'pkg');
   removePathSync(pkgDir);
   const pkgWebDir = path.join(pkgDir, 'web');
@@ -491,10 +500,12 @@ export async function buildRelease(options = {}) {
   fs.writeFileSync(path.join(stageDir, 'pnpm-workspace.yaml'), workspaceYaml, 'utf8');
   fs.writeFileSync(path.join(stageDir, '.npmrc'), 'node-linker=hoisted\nignore-scripts=true\n', 'utf8');
 
+  emitStage(4, '预装纯生产依赖（pnpm install --prod）');
   runProcess('pnpm', ['install', '--prod', '--frozen-lockfile', '--filter', '@lingcraft/server', '--ignore-scripts'], {
     cwd: stageDir,
     timeoutMs: 900_000,
   });
+  emitStage(5, '剪枝并校验包内 node_modules');
   const stageNmDir = path.join(stageDir, 'node_modules');
   pruneStageNodeModules(stageNmDir, prodNames);
   fs.cpSync(stageNmDir, path.join(pkgServerDir, 'node_modules'), {
@@ -504,6 +515,7 @@ export async function buildRelease(options = {}) {
   verifyServerPackage(pkgServerDir);
 
   // 5. release-meta.json 与 tar.gz
+  emitStage(6, '生成清单元数据并压缩 tar.gz');
   const contentMeta = await computeDirectoryContentMeta(pkgDir);
   const meta = {
     releaseId,

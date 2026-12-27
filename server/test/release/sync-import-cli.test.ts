@@ -79,8 +79,11 @@ function buildDumpGz(dumpPath: string): void {
 }
 
 function buildUploadsTar(sourceDir: string, tarPath: string): void {
-  const posix = (value: string) => value.replace(/\\/g, '/');
-  const res = spawnSync('tar', ['--force-local', '-czf', posix(tarPath), '-C', posix(sourceDir), '.'], {
+  // 相对路径调用：同时兼容 Windows 自带 bsdtar 与 Git 的 GNU tar（避免 --force-local / 盘符差异）
+  const baseDir = path.dirname(tarPath);
+  const relSource = path.relative(baseDir, sourceDir).replace(/\\/g, '/');
+  const res = spawnSync('tar', ['-czf', path.basename(tarPath), '-C', relSource, '.'], {
+    cwd: baseDir,
     encoding: 'utf8',
     windowsHide: true,
   });
@@ -420,5 +423,25 @@ describe('发布管理：#101 本机覆盖导入执行器（守卫 / 计划 / �
     for (const name of UPLOAD_FIXTURES) {
       expect(fs.readFileSync(path.join(targetUploadsDir, name), 'utf8')).toBe(`fixture-${name}`);
     }
+  });
+
+  test('Windows 系统自带 bsdtar 作为 PATH 首个 tar 时：产物校验与 uploads 整体替换仍成功', async () => {
+    if (process.platform !== 'win32') return;
+    const system32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+    if (!fs.existsSync(path.join(system32, 'tar.exe'))) return;
+    await cleanupApplyFixtures();
+    buildDumpGz(dumpFile);
+    await executeSql(`DROP TABLE IF EXISTS \`${probeTable}\``);
+    await executeSql(`CREATE TABLE \`${probeTable}\` (id INT PRIMARY KEY, note VARCHAR(32))`);
+    await executeSql(`INSERT INTO \`${probeTable}\` (id, note) VALUES (1, 'probe')`);
+    seedTargetUploadsOrphans();
+    const res = runSyncImport(
+      applyBaseArgs(['--db-file', dumpFile, '--uploads-file', uploadsTar, '--uploads-dir', targetUploadsDir]),
+      { PATH: `${system32}${path.delimiter}${process.env.PATH || ''}` },
+    );
+    expect(res.status, res.stderr).toBe(0);
+    const report = parseJsonStdout(res);
+    expect(report.uploads).toMatchObject({ replaced: true, entries: UPLOAD_FIXTURES.length });
+    expect(fs.readdirSync(targetUploadsDir).sort()).toEqual([...UPLOAD_FIXTURES].sort());
   });
 });

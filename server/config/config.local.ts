@@ -1,4 +1,7 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'egg';
+
+const mtimeEventSourcePath = fileURLToPath(new URL('../scripts/egg-mtime-event-source.mjs', import.meta.url));
 
 export default defineConfig({
   // 本地开发环境（egg-bin dev）：连接开发库 LingCraft-OA（由 config.default.ts 的 MYSQL_DATABASE 决定）
@@ -7,4 +10,12 @@ export default defineConfig({
   development: {
     reloadOnDebug: !process.env.LINGCRAFT_E2E,
   },
-});
+  // Windows 下读取源码（发布构建时 typecheck/build 会读取 server/app、server/config）会刷新 atime 并触发
+  // fs.watch 误报 change，导致 egg 重载 worker 杀掉正在执行的发布任务；改用按 mtime/size 过滤的事件源
+  watcher: {
+    type: 'developmentMtime',
+    eventSources: {
+      developmentMtime: mtimeEventSourcePath,
+    },
+  },
+} as Parameters<typeof defineConfig>[0]);

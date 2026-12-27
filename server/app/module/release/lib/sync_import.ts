@@ -138,9 +138,27 @@ function toTarPath(filePath: string): string {
   return filePath.replace(/\\/g, '/');
 }
 
+let cachedTarCompatArgs: string[] | null = null;
+
+/**
+ * Windows 上 PATH 里的 tar 可能是 Git 的 GNU tar，也可能是系统自带 bsdtar：
+ * GNU tar 需要 --force-local 防止把盘符当远端主机，bsdtar 不识别该参数且原生支持盘符路径。
+ */
+function tarCompatArgs(): string[] {
+  if (cachedTarCompatArgs) return cachedTarCompatArgs;
+  if (process.platform !== 'win32') {
+    cachedTarCompatArgs = [];
+    return cachedTarCompatArgs;
+  }
+  const probe = spawnSync('tar', ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+  const versionText = `${probe.stdout || ''}\n${probe.stderr || ''}`;
+  cachedTarCompatArgs = /GNU tar/i.test(versionText) ? ['--force-local'] : [];
+  return cachedTarCompatArgs;
+}
+
 /** 列出并校验 tar.gz 条目路径：禁止绝对路径、盘符路径与 .. 穿越；返回文件类条目数 */
 function listSafeTarEntries(tarFile: string): string[] {
-  const res = spawnSync('tar', ['--force-local', '-tzf', toTarPath(tarFile)], {
+  const res = spawnSync('tar', [...tarCompatArgs(), '-tzf', toTarPath(tarFile)], {
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
     windowsHide: true,
@@ -168,7 +186,7 @@ function replaceUploads(uploadsFile: string, uploadsDir: string, timeoutMs = 10 
   for (const entry of fs.readdirSync(uploadsDir)) {
     fs.rmSync(path.join(uploadsDir, entry), { recursive: true, force: true });
   }
-  const res = spawnSync('tar', ['--force-local', '-xzf', toTarPath(uploadsFile), '-C', toTarPath(uploadsDir)], {
+  const res = spawnSync('tar', [...tarCompatArgs(), '-xzf', toTarPath(uploadsFile), '-C', toTarPath(uploadsDir)], {
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
     timeout: timeoutMs,
