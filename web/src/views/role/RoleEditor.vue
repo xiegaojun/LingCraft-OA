@@ -116,6 +116,19 @@ function collectGrantSelection(): { menuIds: number[]; buttonConfigIds: number[]
       }
     }
   }
+  // 授权树不展示已软删（如回收站中）的菜单/按钮配置：保留其原有授权，避免编辑保存时静默清空
+  const visibleMenuIds = new Set(grantTree.value.map((menu) => menu.id));
+  const visibleConfigIds = new Set(grantTree.value.flatMap((menu) => menu.children.map((child) => child.configId)));
+  for (const menuId of form.menuIds) {
+    if (!visibleMenuIds.has(menuId)) {
+      menuIds.add(menuId);
+    }
+  }
+  for (const configId of form.buttonConfigIds) {
+    if (!visibleConfigIds.has(configId)) {
+      buttonConfigIds.add(configId);
+    }
+  }
   return {
     menuIds: [...menuIds].sort((a, b) => a - b),
     buttonConfigIds: [...buttonConfigIds].sort((a, b) => a - b),

@@ -33,6 +33,16 @@ export class SysFileFolder extends Bone {
   @Attribute(DataTypes.INTEGER, { allowNull: false })
   declare sort: number;
 
+  /** 软删除标记：删除用户文件夹仅软删（进入回收站），其中文件各自软删进文件页签 */
+  @Attribute(DataTypes.BOOLEAN, { allowNull: false })
+  declare isDeleted: boolean;
+
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare deletedBy: bigint | null;
+
+  @Attribute(DataTypes.DATE, { allowNull: true })
+  declare deletedAt: Date | null;
+
   @Attribute(DataTypes.DATE, { allowNull: false })
   declare createdAt: Date;
 

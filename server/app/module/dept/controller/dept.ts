@@ -124,7 +124,7 @@ export class DeptController {
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'org-manage', 'delete');
-    await this.deptService.deleteDept(id);
+    await this.deptService.deleteDept(id, Number(ctx.currentUser!.id));
     return success(null);
   }
 }

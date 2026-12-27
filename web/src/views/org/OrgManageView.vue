@@ -231,11 +231,15 @@ async function handleSubmit(): Promise<void> {
 
 async function handleDelete(dept: DeptTreeNode): Promise<void> {
   try {
-    await ElMessageBox.confirm(`确定删除部门「${dept.name}」吗？存在子部门或用户时无法删除。`, '删除部门', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    });
+    await ElMessageBox.confirm(
+      `确定删除部门「${dept.name}」吗？存在子部门或用户时无法删除；删除后可在回收站中恢复。`,
+      '删除部门',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+      },
+    );
   } catch {
     return;
   }

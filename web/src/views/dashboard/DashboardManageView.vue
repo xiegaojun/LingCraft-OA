@@ -81,7 +81,7 @@ function chartSummary(charts: DashboardChart[]): string {
 async function handleDelete(dashboard: DashboardItem): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      `确定删除看板「${dashboard.name}」吗？删除仅软删看板定义，不会影响数据源表单及其数据。`,
+      `确定删除看板「${dashboard.name}」吗？删除后可在回收站中恢复；仅软删看板定义，不会影响数据源表单及其数据。`,
       '删除看板',
       {
         type: 'warning',
@@ -109,7 +109,7 @@ async function handleBatchDelete(): Promise<void> {
   }
   try {
     await ElMessageBox.confirm(
-      `确定删除选中的 ${ids.length} 个看板吗？删除仅软删看板定义，不会影响数据源表单及其数据。`,
+      `确定删除选中的 ${ids.length} 个看板吗？删除后可在回收站中恢复；仅软删看板定义，不会影响数据源表单及其数据。`,
       '批量删除看板',
       {
         type: 'warning',

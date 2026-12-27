@@ -286,11 +286,15 @@ export function useFileBrowser(menu: MenuItem, hooks: FileBrowserHooks): FileBro
       return;
     }
     try {
-      await ElMessageBox.confirm(`确定删除文件夹「${folder.name}」？其中的子文件夹与文件将一并删除。`, '删除文件夹', {
-        type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-      });
+      await ElMessageBox.confirm(
+        `确定删除文件夹「${folder.name}」？其中的子文件夹与文件将一并删除，删除后可在回收站中恢复。`,
+        '删除文件夹',
+        {
+          type: 'warning',
+          confirmButtonText: '删除',
+          cancelButtonText: '取消',
+        },
+      );
     } catch {
       return;
     }
@@ -393,7 +397,7 @@ export function useFileBrowser(menu: MenuItem, hooks: FileBrowserHooks): FileBro
 
   async function deleteFile(file: FileItem): Promise<void> {
     try {
-      await ElMessageBox.confirm(`确定删除文件「${file.name}」？删除后访问地址将失效。`, '删除文件', {
+      await ElMessageBox.confirm(`确定删除文件「${file.name}」？删除后访问地址将失效，可在回收站中恢复。`, '删除文件', {
         type: 'warning',
         confirmButtonText: '删除',
         cancelButtonText: '取消',

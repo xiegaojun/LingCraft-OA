@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp, executeSql } from '../helpers/database.ts';
+import { closeTestApp, createTestApp, executeSql, queryRows } from '../helpers/database.ts';
 import { insertLegacyButton } from '../helpers/legacy_buttons.ts';
 
 /** 约定的 14 个内置菜单（顺序与菜单排序值一致；v3 移除按钮管理、新增回收站；v4 新增发布管理） */
@@ -227,7 +227,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
   });
 
   describe('批量删除菜单', () => {
-    test('整批删除成功：同时清理菜单下的按钮，返回 data: null', async () => {
+    test('整批删除成功（软删进入回收站）：不再出现在菜单列表，按钮保留待彻底删除时清理，返回 data: null', async () => {
       const first = (await createMenu({ ...EXTERNAL_MENU, name: '批量一', sort: 201 })).body.data as MenuItemBody;
       const second = (await createMenu({ ...EXTERNAL_MENU, name: '批量二', sort: 202 })).body.data as MenuItemBody;
       await insertLegacyButton({
@@ -252,7 +252,12 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
         (buttons.body.data as { buttons: Array<{ menuId: number | null }> }).buttons.filter(
           (button) => button.menuId === first.id,
         ),
-      ).toEqual([]);
+      ).toHaveLength(1);
+      const deletedRows = await queryRows<Record<string, unknown>>(
+        'SELECT id, is_deleted FROM sys_menu WHERE id IN (?, ?)',
+        [first.id, second.id],
+      );
+      expect(deletedRows.map((row) => Number(row.is_deleted))).toEqual([1, 1]);
     });
 
     test('整批原子：包含内置菜单时整批失败并返回具体原因，其他菜单不被删除', async () => {

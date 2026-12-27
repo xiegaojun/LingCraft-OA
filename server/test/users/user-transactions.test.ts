@@ -71,7 +71,7 @@ describe('用户写库/批量删除事务原子性与选择器查询边界（Sea
     return res.body.data as UserDetailBody;
   }
 
-  test('批量删除第 2 个用户关联触发器报错时整批回滚：第 1 个用户行、角色与部门关系均保留', async () => {
+  test('批量删除第 2 个用户软删触发器报错时整批回滚：第 1 个用户行、角色与部门关系均保留', async () => {
     const deptId = await createDept('批量删除回滚部');
     const roleId = await createRole('批量删除回滚角色');
     const firstId = await createUser({
@@ -91,9 +91,9 @@ describe('用户写库/批量删除事务原子性与选择器查询边界（Sea
 
     try {
       await executeSql(`
-        CREATE TRIGGER \`${BATCH_TRIGGER}\` BEFORE DELETE ON \`sys_user_role\`
+        CREATE TRIGGER \`${BATCH_TRIGGER}\` BEFORE UPDATE ON \`sys_user\`
         FOR EACH ROW BEGIN
-          IF OLD.user_id = ${secondId} THEN
+          IF NEW.id = ${secondId} AND NEW.is_deleted = 1 THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected second user delete failure';
           END IF;
         END

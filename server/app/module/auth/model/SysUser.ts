@@ -57,6 +57,18 @@ export class SysUser extends Bone {
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })
   declare isBuiltin: boolean;
 
+  /** 软删除标记：删除用户仅软删（进入回收站），保留角色/部门/负责人关联以便原样恢复 */
+  @Attribute(DataTypes.BOOLEAN, { allowNull: false })
+  declare isDeleted: boolean;
+
+  /** 删除人（sys_user.id；回收站展示，未删除时为 null） */
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare deletedBy: bigint | null;
+
+  /** 删除时间（未删除时为 null） */
+  @Attribute(DataTypes.DATE, { allowNull: true })
+  declare deletedAt: Date | null;
+
   @Attribute(DataTypes.DATE, { allowNull: false })
   declare createdAt: Date;
 

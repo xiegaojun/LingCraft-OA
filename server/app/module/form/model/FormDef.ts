@@ -51,6 +51,14 @@ export class FormDef extends Bone {
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })
   declare isDeleted: boolean;
 
+  /** 删除人（sys_user.id；回收站展示，历史数据为 null） */
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare deletedBy: bigint | null;
+
+  /** 删除时间（未删除时为 null） */
+  @Attribute(DataTypes.DATE, { allowNull: true })
+  declare deletedAt: Date | null;
+
   @Attribute(DataTypes.DATE, { allowNull: false })
   declare createdAt: Date;
 

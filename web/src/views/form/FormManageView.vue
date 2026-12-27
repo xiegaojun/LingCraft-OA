@@ -80,7 +80,7 @@ function openEdit(form: FormItem): void {
 async function handleDelete(form: FormItem): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      `确定删除表单「${form.name}」吗？删除仅软删表单定义，不会删除已建的业务表与已有数据。`,
+      `确定删除表单「${form.name}」吗？删除后可在回收站中恢复；仅软删表单定义，不会删除已建的业务表与已有数据。`,
       '删除表单',
       {
         type: 'warning',
@@ -108,7 +108,7 @@ async function handleBatchDelete(): Promise<void> {
   }
   try {
     await ElMessageBox.confirm(
-      `确定删除选中的 ${ids.length} 个表单吗？删除仅软删表单定义，不会删除已建的业务表与已有数据。`,
+      `确定删除选中的 ${ids.length} 个表单吗？删除后可在回收站中恢复；仅软删表单定义，不会删除已建的业务表与已有数据。`,
       '批量删除表单',
       {
         type: 'warning',

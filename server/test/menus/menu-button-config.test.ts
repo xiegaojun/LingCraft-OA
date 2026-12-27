@@ -280,7 +280,7 @@ describe('菜单按钮配置移除：菜单保存不生成/清空按钮配置、
     expect(missingRes.status).toBe(404);
   });
 
-  test('删除菜单级联清理旧按钮配置、v1 菜单按钮与角色授权（不删除全局内置按钮）', async () => {
+  test('删除菜单（软删）保留旧按钮配置、v1 菜单按钮与角色授权；彻底删除菜单时才级联清理（不删除全局内置按钮）', async () => {
     const form = await createForm();
     const view = await createView('订单台账', form.id);
     const created = await withAuth(app.httpRequest().post('/api/menus')).send({
@@ -318,27 +318,45 @@ describe('菜单按钮配置移除：菜单保存不生成/清空按钮配置、
     const removed = await withAuth(app.httpRequest().delete(`/api/menus/${menu.id}`));
     expect(removed.status).toBe(200);
 
+    // 软删进入回收站：按钮配置、v1 菜单按钮与角色授权均保留（恢复菜单后可原样恢复）
     const configRows = await queryRows<{ count: number }>(
       `SELECT COUNT(*) AS count FROM sys_menu_button WHERE owner_type = 'menu' AND owner_id = ?`,
       [menu.id],
     );
-    expect(Number(configRows[0].count)).toBe(0);
-    expect((await listAllButtons()).filter((button) => button.menuId === menu.id)).toEqual([]);
+    expect(Number(configRows[0].count)).toBeGreaterThan(0);
+    expect((await listAllButtons()).filter((button) => button.menuId === menu.id)).toHaveLength(3);
+    const softDeleted = await queryRows<Record<string, unknown>>('SELECT is_deleted FROM sys_menu WHERE id = ?', [
+      menu.id,
+    ]);
+    expect(Number(softDeleted[0].is_deleted)).toBe(1);
 
-    // 全局内置标准按钮不受级联影响
+    // 全局内置标准按钮不受影响
     const remainingBuiltins = (await listAllButtons()).filter((button) => button.code.startsWith('action:'));
     expect(remainingBuiltins).toHaveLength(16);
 
-    // 角色授权被清理：菜单与按钮授权均移除
+    // 角色授权保留
     const roleDetail = await withAuth(app.httpRequest().get(`/api/roles/${roleId}`));
     expect(roleDetail.status).toBe(200);
-    expect((roleDetail.body.data as RoleItemBody).menuIds).toEqual([]);
-    expect((roleDetail.body.data as RoleItemBody).buttonConfigIds).toEqual([]);
-    expect((roleDetail.body.data as RoleItemBody).buttonIds).toEqual([]);
+    expect((roleDetail.body.data as RoleItemBody).menuIds).toEqual([menu.id]);
+    expect((roleDetail.body.data as RoleItemBody).buttonConfigIds).toContain(configId);
     const links = await queryRows<{ count: number }>(
       'SELECT COUNT(*) AS count FROM sys_role_button WHERE role_id = ?',
       [roleId],
     );
-    expect(Number(links[0].count)).toBe(0);
+    expect(Number(links[0].count)).toBeGreaterThan(0);
+
+    // 彻底删除菜单：级联清理按钮配置、v1 菜单按钮与角色授权
+    const purged = await withAuth(app.httpRequest().delete(`/api/recycle/builtin/menu/${menu.id}`));
+    expect(purged.status).toBe(200);
+    const configRowsAfter = await queryRows<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM sys_menu_button WHERE owner_type = 'menu' AND owner_id = ?`,
+      [menu.id],
+    );
+    expect(Number(configRowsAfter[0].count)).toBe(0);
+    expect((await listAllButtons()).filter((button) => button.menuId === menu.id)).toEqual([]);
+    const roleDetailAfter = await withAuth(app.httpRequest().get(`/api/roles/${roleId}`));
+    expect((roleDetailAfter.body.data as RoleItemBody).menuIds).toEqual([]);
+    expect((roleDetailAfter.body.data as RoleItemBody).buttonConfigIds).toEqual([]);
+    expect((roleDetailAfter.body.data as RoleItemBody).buttonIds).toEqual([]);
   });
 });

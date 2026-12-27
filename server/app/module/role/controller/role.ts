@@ -91,7 +91,7 @@ export class RoleController {
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
   async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'role-manage', 'delete');
-    await this.roleService.batchDeleteRoles(body);
+    await this.roleService.batchDeleteRoles(body, Number(ctx.currentUser!.id));
     return success(null);
   }
 
@@ -99,7 +99,7 @@ export class RoleController {
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'role-manage', 'delete');
-    await this.roleService.deleteRole(id);
+    await this.roleService.deleteRole(id, Number(ctx.currentUser!.id));
     return success(null);
   }
 }

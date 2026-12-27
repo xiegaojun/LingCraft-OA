@@ -17,10 +17,10 @@ import type { MenuItem, RecycleRecordItem } from '@/types/api';
 import { doubleConfirm } from './recycle-confirm';
 
 /**
- * 回收站「数据」页签：只展示当前登录账号自己删除的表单业务记录（含草稿，admin 同样只看自己删除的）。
- * 列表列为表单名、记录标识、应用名、删除时间；行操作 查看 / 恢复 / 彻底删除，
- * 其中 恢复 / 彻底删除 按固定按钮权限 menu:<menuId>:restore|purge 显隐，查看 只读打开回收站窗口内详情子标签（票 #84）；
- * 顶部 全部恢复 / 全部删除 为强二次确认；分页默认每页 10 条。
+ * 回收站「数据」页签：只展示当前登录账号自己删除的表单业务记录（业务数据，含草稿，admin 同样只看自己删除的）。
+ * 列表列为表单名、记录标识、应用名、删除人、删除时间；行操作 查看 / 恢复 / 彻底删除，
+ * 其中 恢复 / 彻底删除 按固定按钮权限 menu:<menuId>:restoreBusiness|purgeBusiness 显隐，
+ * 查看 只读打开回收站窗口内详情子标签（票 #84）；顶部 全部恢复 / 全部删除 为强二次确认；分页默认每页 10 条。
  */
 const props = defineProps<{
   menu: MenuItem;
@@ -28,8 +28,8 @@ const props = defineProps<{
 
 const auth = useAuthStore();
 const desktop = useDesktopStore();
-const canRestore = computed(() => auth.hasMenuButton(props.menu.id, 'restore'));
-const canPurge = computed(() => auth.hasMenuButton(props.menu.id, 'purge'));
+const canRestore = computed(() => auth.hasMenuButton(props.menu.id, 'restoreBusiness'));
+const canPurge = computed(() => auth.hasMenuButton(props.menu.id, 'purgeBusiness'));
 
 const items = ref<RecycleRecordItem[]>([]);
 const total = ref(0);
@@ -249,7 +249,7 @@ async function handlePurgeAll(): Promise<void> {
           :min-width="tablePrefs.columnWidth('formName') ? undefined : 160"
           show-overflow-tooltip
         >
-          <template #default="{ row }">
+          <template v-slot:default="{ row }">
             <span class="recycle-form-name" data-testid="recycle-record-form-name">{{ row.formName }}</span>
           </template>
         </el-table-column>
@@ -260,7 +260,7 @@ async function handlePurgeAll(): Promise<void> {
           :min-width="tablePrefs.columnWidth('recordTitle') ? undefined : 200"
           show-overflow-tooltip
         >
-          <template #default="{ row }">
+          <template v-slot:default="{ row }">
             <span data-testid="recycle-record-title">{{ row.recordTitle }}</span>
           </template>
         </el-table-column>
@@ -277,17 +277,27 @@ async function handlePurgeAll(): Promise<void> {
           </template>
         </el-table-column>
         <el-table-column
+          column-key="deletedBy"
+          label="删除人"
+          :width="tablePrefs.columnWidth('deletedBy') ?? 140"
+          show-overflow-tooltip
+        >
+          <template v-slot:default="{ row }">
+            <span data-testid="recycle-record-deleted-by">{{ row.deletedByName ?? '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column
           column-key="deletedAt"
           label="删除时间"
           :width="tablePrefs.columnWidth('deletedAt') ?? 180"
           show-overflow-tooltip
         >
-          <template #default="{ row }">
+          <template v-slot:default="{ row }">
             <span data-testid="recycle-record-deleted-at">{{ row.deletedAt ?? '—' }}</span>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="200" align="center" fixed="right">
-          <template #default="{ row }">
+          <template v-slot:default="{ row }">
             <div class="row-actions">
               <el-button
                 size="small"

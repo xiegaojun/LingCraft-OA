@@ -213,7 +213,7 @@ function handleEdit(role: RoleItem): void {
 
 async function handleDelete(role: RoleItem): Promise<void> {
   try {
-    await ElMessageBox.confirm(`确定删除角色「${role.name}」吗？`, '删除角色', {
+    await ElMessageBox.confirm(`确定删除角色「${role.name}」吗？删除后可在回收站中恢复。`, '删除角色', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',
@@ -244,11 +244,15 @@ async function handleBatchDelete(): Promise<void> {
     return;
   }
   try {
-    await ElMessageBox.confirm(`确定删除选中的 ${ids.length} 个角色吗？被用户引用的角色不可删除。`, '批量删除角色', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    });
+    await ElMessageBox.confirm(
+      `确定删除选中的 ${ids.length} 个角色吗？被用户引用的角色不可删除；删除后可在回收站中恢复。`,
+      '批量删除角色',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+      },
+    );
   } catch {
     return;
   }

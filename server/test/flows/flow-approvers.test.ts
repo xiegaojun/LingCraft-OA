@@ -159,6 +159,40 @@ describe('审批人类型：角色 / 部门负责人 / 发起人自选（Seam A�
     expect((await fx.getRecord(form.id, record3.id, applicant3.token)).flowStatus).toBe('none');
   });
 
+  test('发起人部门负责人：首位负责人被软删进入回收站时自动顺延到其他未删除负责人', async () => {
+    const form = await fx.createForm();
+    await fx.createFlow({
+      name: '部门负责人审批',
+      formId: form.id,
+      definition: approverDefinition({ type: 'deptLeader' }),
+    });
+    const applicant = await createApplicant(form.id);
+    const leaderA = await fx.createUser('leaderA');
+    const leaderB = await fx.createUser('leaderB');
+    await fx.grantMenus(leaderB.id, ['flow-center']);
+    const dept = await fx.createDept('软删负责人部', { leaderId: leaderA.id });
+    const setLeaders = await fx.put(`/api/depts/${dept.id}`, { leaderIds: [leaderA.id, leaderB.id] });
+    expect(setLeaders.status).toBe(200);
+    expect((await fx.updateUser(applicant.id, { deptId: dept.id })).status).toBe(200);
+
+    // 软删首位负责人（进入回收站）：审批解析视同不存在，自动顺延到剩余负责人 leaderB
+    expect((await fx.del(`/api/users/${leaderA.id}`)).status).toBe(200);
+    const record = await fx.createRecord(
+      form.id,
+      { reason: '年假', days: 1 },
+      { token: applicant.token, menuId: applicant.menuId },
+    );
+    const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: applicant.menuId });
+    expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
+    const instance = submitted.body.data.instance as FlowInstanceBody;
+    const tasks = await fx.taskIdsFor(instance.id);
+    expect(tasks).toHaveLength(1);
+    const leaderBToken = await fx.login('leaderB');
+    const todo = await fx.flowCenterGet('/todo', leaderBToken);
+    expect(todo.body.data.list).toHaveLength(1);
+    expect(todo.body.data.list[0]).toMatchObject({ instanceId: instance.id, nodeId: 'approve_1' });
+  });
+
   test('发起人自选：提交时按节点传入审批人后生效；缺失或非法选择被拒绝；流程绑定信息包含自选节点', async () => {
     const form = await fx.createForm();
     const flow = await fx.createFlow({

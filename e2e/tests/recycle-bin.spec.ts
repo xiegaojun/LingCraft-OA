@@ -18,9 +18,11 @@ import {
 } from '../helpers';
 
 /**
- * 回收站（Seam B）：内置应用「回收站」两页签（数据/文件）、按删除人隔离、单条与全部恢复/彻底删除、
- * 强二次确认、菜单与固定按钮权限显隐、分页默认 10 条、删除文件夹后恢复到根目录。
- * 用例前后清空 admin 回收站；用例后清理用户/角色/菜单/表单与文件域数据。
+ * 回收站（Seam B）：内置应用「回收站」三页签（数据/文件/内置应用）：
+ * 数据按删除人隔离、文件与内置应用数据所有人可见、单条与全部恢复/彻底删除、强二次确认、
+ * 菜单与固定按钮权限显隐（业务数据/内置应用四枚按钮）、分页默认 10 条、删除文件夹后恢复到根目录、
+ * 新增「删除人」列。
+ * 用例前后清空回收站；用例后清理用户/角色/菜单/表单与文件域数据。
  */
 test.beforeEach(async ({ request }) => {
   await purgeRecycleBin(request);
@@ -167,8 +169,8 @@ test.describe('回收站（Seam B 冒烟）', () => {
     const formMenu = await createFormMenuApi(request, adminToken, form.id, 'E2E回收表单入口');
     const recycleMenuId = await menuIdByCode(request, adminToken, 'recycle-bin');
     const recycleButtons = [
-      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'restore'),
-      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'purge'),
+      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'restoreBusiness'),
+      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'purgeBusiness'),
     ];
     const other = await createUserWithPermissions(request, adminToken, {
       username: 'recycle-other',
@@ -209,6 +211,7 @@ test.describe('回收站（Seam B 冒烟）', () => {
     const panel = win.getByTestId('recycle-records-panel');
     const rows = panel.locator('.el-table__body tbody tr');
     const pagination = panel.getByTestId('recycle-records-pagination');
+    await expect(panel.locator('.el-table__header')).toContainText('删除人');
     await expect(panel.getByTestId('recycle-records-total')).toHaveText('共 11 条');
     // 分页默认每页 10 条
     await expect(pagination).toContainText('10条/页');
@@ -216,6 +219,7 @@ test.describe('回收站（Seam B 冒烟）', () => {
     const firstRow = rows.first();
     await expect(firstRow.getByTestId('recycle-record-form-name')).toHaveText('E2E回收表单');
     await expect(firstRow.getByTestId('recycle-record-title')).toHaveText('回收记录-11');
+    await expect(firstRow.getByTestId('recycle-record-deleted-by')).toHaveText('超级管理员');
     await expect(firstRow.getByTestId('recycle-record-deleted-at')).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
     await expect(panel.getByText('在库记录')).toHaveCount(0);
     await expect(panel.getByText('他人删除的记录')).toHaveCount(0);
@@ -345,7 +349,7 @@ test.describe('回收站（Seam B 冒烟）', () => {
     }
   });
 
-  test('文件页签：按删除人隔离、原文件夹路径、单条恢复/彻底删除；删除文件夹的文件恢复回到根目录', async ({
+  test('文件页签：内置应用数据所有人可见（显示删除人）、原文件夹路径、单条恢复/彻底删除；删除文件夹的文件恢复回到根目录', async ({
     page,
     request,
   }) => {
@@ -353,7 +357,7 @@ test.describe('回收站（Seam B 冒烟）', () => {
     const recycleMenuId = await menuIdByCode(request, adminToken, 'recycle-bin');
     const fileManageMenuId = await menuIdByCode(request, adminToken, 'file-manage');
 
-    // 他人（文件管理 + 回收站）删除自己的 1 个文件：admin 回收站不可见
+    // 他人（文件管理 + 回收站）删除自己的 1 个文件：内置应用数据所有可见者都能看到（含 admin，显示删除人）
     const other = await createUserWithPermissions(request, adminToken, {
       username: 'recycle-file-other',
       name: '他人文件',
@@ -364,8 +368,8 @@ test.describe('回收站（Seam B 冒烟）', () => {
         await fixedButtonConfigId(request, adminToken, 'file-manage', 'upload'),
         await fixedButtonConfigId(request, adminToken, 'file-manage', 'createFolder'),
         await fixedButtonConfigId(request, adminToken, 'file-manage', 'delete'),
-        await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'restore'),
-        await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'purge'),
+        await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'restoreBuiltin'),
+        await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'purgeBuiltin'),
       ],
     });
     const otherToken = await loginToken(request, other.username, other.password);
@@ -394,22 +398,26 @@ test.describe('回收站（Seam B 冒烟）', () => {
 
     const panel = win.getByTestId('recycle-files-panel');
     const rows = panel.locator('.el-table__body tbody tr');
-    await expect(panel.getByTestId('recycle-files-total')).toHaveText('共 3 个文件');
-    await expect(panel.getByTestId('recycle-files-pagination')).toContainText('10条/页');
-    await expect(rows).toHaveCount(3);
-    await expect(panel.getByText('他人文件.txt')).toHaveCount(0);
-
     const rowOf = (name: string) => rows.filter({ hasText: name });
+    await expect(panel.locator('.el-table__header')).toContainText('删除人');
+    await expect(panel.getByTestId('recycle-files-total')).toHaveText('共 4 个文件');
+    await expect(panel.getByTestId('recycle-files-pagination')).toContainText('10条/页');
+    await expect(rows).toHaveCount(4);
+    const otherFileRow = rowOf('他人文件.txt');
+    await expect(otherFileRow.getByTestId('recycle-file-folder-path')).toHaveText('他人夹');
+    await expect(otherFileRow.getByTestId('recycle-file-deleted-by')).toHaveText('他人文件');
+
     const recoverRow = rowOf('可恢复.txt');
     await expect(recoverRow.getByTestId('recycle-file-folder-path')).toHaveText('E2E回收资料夹');
     await expect(recoverRow.getByTestId('recycle-file-size')).toHaveText('10 B');
+    await expect(recoverRow.getByTestId('recycle-file-deleted-by')).toHaveText('超级管理员');
     await expect(recoverRow.getByTestId('recycle-file-deleted-at')).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
     await expect(rowOf('孤儿文件.txt').getByTestId('recycle-file-folder-path')).toHaveText('根目录');
 
     // 单条恢复：回到原文件夹，直链恢复可用
     await recoverRow.getByTestId('recycle-file-restore-btn').click();
     await expect(toastOf(page, '文件已恢复')).toBeVisible();
-    await expect(panel.getByTestId('recycle-files-total')).toHaveText('共 2 个文件');
+    await expect(panel.getByTestId('recycle-files-total')).toHaveText('共 3 个文件');
     expect((await request.get(recoverFile.url)).status()).toBe(200);
     const folderFiles = (await apiGet(request, adminToken, `/api/files?folderId=${folder.id}`)) as {
       list: Array<{ id: number }>;
@@ -421,7 +429,7 @@ test.describe('回收站（Seam B 冒烟）', () => {
     await expect(visibleMessageBox(page)).toContainText('彻底删除文件');
     await visibleMessageBox(page).getByRole('button', { name: '彻底删除' }).click();
     await expect(toastOf(page, '文件已彻底删除')).toBeVisible();
-    await expect(panel.getByTestId('recycle-files-total')).toHaveText('共 1 个文件');
+    await expect(panel.getByTestId('recycle-files-total')).toHaveText('共 2 个文件');
     expect((await request.get(purgeFile.url)).status()).toBe(404);
     const folderFilesAfter = (await apiGet(request, adminToken, `/api/files?folderId=${folder.id}`)) as {
       list: Array<{ id: number }>;
@@ -431,12 +439,20 @@ test.describe('回收站（Seam B 冒烟）', () => {
     // 删除文件夹的文件：恢复回到根目录（folderId 为空），直链可用，出现在资源管理器根目录网格
     await rowOf('孤儿文件.txt').getByTestId('recycle-file-restore-btn').click();
     await expect(toastOf(page, '文件已恢复')).toBeVisible();
-    await expect(panel.getByTestId('recycle-files-total')).toHaveText('共 0 个文件');
+    await expect(panel.getByTestId('recycle-files-total')).toHaveText('共 1 个文件');
     expect((await request.get(orphanFile.url)).status()).toBe(200);
     const rootFiles = (await apiGet(request, adminToken, '/api/files?folderId=root')) as {
       list: Array<{ id: number; folderId: number | null }>;
     };
     expect(rootFiles.list.find((item) => item.id === orphanFile.id)).toMatchObject({ folderId: null });
+
+    // 彻底删除他人删除的文件：内置应用权限可操作任意删除人的条目
+    await rowOf('他人文件.txt').getByTestId('recycle-file-purge-btn').click();
+    await expect(visibleMessageBox(page)).toContainText('彻底删除文件');
+    await visibleMessageBox(page).getByRole('button', { name: '彻底删除' }).click();
+    await expect(toastOf(page, '文件已彻底删除')).toBeVisible();
+    await expect(panel.getByTestId('recycle-files-total')).toHaveText('共 0 个文件');
+    expect((await request.get(otherFile.url)).status()).toBe(404);
 
     const fileWin = await openWindowByIcon(page, 'file-manage');
     await fileWin.getByTestId('file-page-tab-explorer').click();
@@ -533,7 +549,7 @@ test.describe('回收站（Seam B 冒烟）', () => {
     const form = await createFormApi(request, adminToken, 'E2E权限表单');
     const formMenu = await createFormMenuApi(request, adminToken, form.id, 'E2E权限表单入口');
     const recycleMenuId = await menuIdByCode(request, adminToken, 'recycle-bin');
-    const restoreConfigId = await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'restore');
+    const restoreConfigId = await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'restoreBusiness');
 
     // 1) 无回收站菜单权限（仅个人中心菜单）：桌面不显示回收站图标
     const profileMenuId = await menuIdByCode(request, adminToken, 'profile');
@@ -573,6 +589,11 @@ test.describe('回收站（Seam B 冒烟）', () => {
     await viewerWin.getByTestId('recycle-tab-files').click();
     await expect(viewerWin.getByTestId('recycle-files-restore-all-btn')).toHaveCount(0);
     await expect(viewerWin.getByTestId('recycle-files-purge-all-btn')).toHaveCount(0);
+    await viewerWin.getByTestId('recycle-tab-builtin').click();
+    const viewerBuiltin = viewerWin.getByTestId('recycle-builtin-panel');
+    await expect(viewerBuiltin).toBeVisible();
+    await expect(viewerBuiltin.getByTestId('recycle-builtin-restore-all-btn')).toHaveCount(0);
+    await expect(viewerBuiltin.getByTestId('recycle-builtin-purge-all-btn')).toHaveCount(0);
     await page.getByTestId('logout').click();
     await expect(page).toHaveURL(/\/login(\?.*)?$/);
 
@@ -595,6 +616,11 @@ test.describe('回收站（Seam B 冒烟）', () => {
     await expect(restorerPanel.getByTestId('recycle-record-purge-btn')).toHaveCount(0);
     await expect(restorerPanel.getByTestId('recycle-records-restore-all-btn')).toBeVisible();
     await expect(restorerPanel.getByTestId('recycle-records-purge-all-btn')).toHaveCount(0);
+    // 仅业务数据恢复权限：文件与内置应用页签不显示恢复/彻底删除按钮
+    await restorerWin.getByTestId('recycle-tab-files').click();
+    await expect(restorerWin.getByTestId('recycle-files-restore-all-btn')).toHaveCount(0);
+    await expect(restorerWin.getByTestId('recycle-files-purge-all-btn')).toHaveCount(0);
+    await restorerWin.getByTestId('recycle-tab-records').click();
     await restorerPanel.getByTestId('recycle-record-restore-btn').click();
     await expect(toastOf(page, '记录已恢复')).toBeVisible();
     await expect(restorerPanel.getByTestId('recycle-records-total')).toHaveText('共 0 条');
@@ -613,6 +639,12 @@ test.describe('回收站（Seam B 冒烟）', () => {
     await adminWin.getByTestId('recycle-tab-files').click();
     await expect(adminWin.getByTestId('recycle-files-restore-all-btn')).toBeVisible();
     await expect(adminWin.getByTestId('recycle-files-purge-all-btn')).toBeVisible();
+    await adminWin.getByTestId('recycle-tab-builtin').click();
+    const adminBuiltin = adminWin.getByTestId('recycle-builtin-panel');
+    await expect(adminBuiltin).toBeVisible();
+    await expect(adminBuiltin.locator('.el-table__header')).toContainText('删除人');
+    await expect(adminBuiltin.getByTestId('recycle-builtin-restore-all-btn')).toBeVisible();
+    await expect(adminBuiltin.getByTestId('recycle-builtin-purge-all-btn')).toBeVisible();
   });
 
   test('数据页签应用名列（票 #84/#97）：表单菜单与引用该表单的视图菜单逗号分隔全部、无菜单引用显示 —，文件页签不加该列', async ({
@@ -686,8 +718,8 @@ test.describe('回收站（Seam B 冒烟）', () => {
     const formMenu = await createFormMenuApi(request, adminToken, form.id, 'E2E查看表单入口');
     const recycleMenuId = await menuIdByCode(request, adminToken, 'recycle-bin');
     const recycleButtons = [
-      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'restore'),
-      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'purge'),
+      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'restoreBusiness'),
+      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'purgeBusiness'),
     ];
     const other = await createUserWithPermissions(request, adminToken, {
       username: 'recycle-view-other',
@@ -752,8 +784,8 @@ test.describe('回收站（Seam B 冒烟）', () => {
     const formMenu = await createFormMenuApi(request, adminToken, form.id, 'E2E软删定义入口');
     const recycleMenuId = await menuIdByCode(request, adminToken, 'recycle-bin');
     const recycleButtons = [
-      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'restore'),
-      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'purge'),
+      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'restoreBusiness'),
+      await fixedButtonConfigId(request, adminToken, 'recycle-bin', 'purgeBusiness'),
     ];
     const other = await createUserWithPermissions(request, adminToken, {
       username: 'recycle-softdel-other',
@@ -817,5 +849,57 @@ test.describe('回收站（Seam B 冒烟）', () => {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     expect(leaked.status()).toBe(404);
+  });
+
+  test('内置应用页签：展示被删内置应用实体（所属应用/类型/名称/删除人/删除时间），支持单条恢复与彻底删除', async ({
+    page,
+    request,
+  }) => {
+    const { token: adminToken } = await adminSession(request);
+    const created = (await apiPost(request, adminToken, '/api/menus', {
+      name: 'E2E内置应用菜单',
+      icon: '🔗',
+      sort: 260,
+      contentType: 'external',
+      target: 'https://example.com/',
+    })) as { id: number };
+    await apiDelete(request, adminToken, `/api/menus/${created.id}`);
+
+    await loginAsAdmin(page);
+    const win = await openWindowByIcon(page, 'recycle-bin');
+    await win.getByTestId('recycle-tab-builtin').click();
+    await expect(win.getByTestId('recycle-tab-builtin')).toHaveAttribute('aria-selected', 'true');
+    const panel = win.getByTestId('recycle-builtin-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.el-table__header')).toContainText('所属应用');
+    await expect(panel.locator('.el-table__header')).toContainText('删除人');
+    const row = panel.locator('.el-table__body tbody tr').filter({ hasText: 'E2E内置应用菜单' });
+    await expect(row).toHaveCount(1);
+    await expect(row.getByTestId('recycle-builtin-app-name')).toHaveText('应用管理');
+    await expect(row.getByTestId('recycle-builtin-type')).toHaveText('菜单');
+    await expect(row.getByTestId('recycle-builtin-name')).toHaveText('E2E内置应用菜单');
+    await expect(row.getByTestId('recycle-builtin-deleted-by')).toHaveText('超级管理员');
+    await expect(row.getByTestId('recycle-builtin-deleted-at')).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+
+    // 单条恢复：回到菜单列表，内置应用页签不再显示
+    await row.getByTestId('recycle-builtin-restore-btn').click();
+    await expect(toastOf(page, '已恢复')).toBeVisible();
+    await expect(panel.getByTestId('recycle-builtin-total')).toHaveText('共 0 条数据');
+    const menusAfterRestore = (await apiGet(request, adminToken, '/api/menus?pageSize=100')) as {
+      list: Array<{ id: number }>;
+    };
+    expect(menusAfterRestore.list.some((menu) => menu.id === created.id)).toBe(true);
+
+    // 再次删除后彻底删除：确认弹窗 → 菜单物理删除
+    await apiDelete(request, adminToken, `/api/menus/${created.id}`);
+    await win.getByTestId('recycle-tab-records').click();
+    await win.getByTestId('recycle-tab-builtin').click();
+    const purgeRow = panel.locator('.el-table__body tbody tr').filter({ hasText: 'E2E内置应用菜单' });
+    await expect(purgeRow).toHaveCount(1);
+    await purgeRow.getByTestId('recycle-builtin-purge-btn').click();
+    await expect(visibleMessageBox(page)).toContainText('彻底删除');
+    await visibleMessageBox(page).getByRole('button', { name: '彻底删除' }).click();
+    await expect(toastOf(page, '已彻底删除')).toBeVisible();
+    await expect(panel.getByTestId('recycle-builtin-total')).toHaveText('共 0 条数据');
   });
 });

@@ -105,7 +105,7 @@ export class MenuController {
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
   async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'app-manage', 'delete');
-    await this.menuService.batchDeleteMenus(body);
+    await this.menuService.batchDeleteMenus(body, Number(ctx.currentUser!.id));
     return success(null);
   }
 
@@ -113,7 +113,7 @@ export class MenuController {
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'app-manage', 'delete');
-    await this.menuService.deleteMenu(id);
+    await this.menuService.deleteMenu(id, Number(ctx.currentUser!.id));
     return success(null);
   }
 }

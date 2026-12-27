@@ -24,6 +24,12 @@ export class DashboardDef extends Bone {
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })
   declare isDeleted: boolean;
 
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare deletedBy: bigint | null;
+
+  @Attribute(DataTypes.DATE, { allowNull: true })
+  declare deletedAt: Date | null;
+
   @Attribute(DataTypes.DATE, { allowNull: false })
   declare createdAt: Date;
 

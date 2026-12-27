@@ -168,7 +168,7 @@ export class DeptService {
     const depts = rawQueryRows(
       await rawQuery(
         this.SysDept,
-        'SELECT id, name, parent_id, sort, leader_id FROM `sys_dept` ORDER BY sort ASC, id ASC',
+        'SELECT id, name, parent_id, sort, leader_id FROM `sys_dept` WHERE is_deleted = 0 ORDER BY sort ASC, id ASC',
       ),
     ).map((row) => ({
       id: Number(row.id),
@@ -222,7 +222,10 @@ export class DeptService {
   /** 轻量部门树（仅 id/name/parentId/sort/children，单条 SQL 查部门表，不查用户） */
   async getBasicDeptTree(): Promise<BasicDeptTreeNode[]> {
     const depts = rawQueryRows(
-      await rawQuery(this.SysDept, 'SELECT id, name, parent_id, sort FROM `sys_dept` ORDER BY sort ASC, id ASC'),
+      await rawQuery(
+        this.SysDept,
+        'SELECT id, name, parent_id, sort FROM `sys_dept` WHERE is_deleted = 0 ORDER BY sort ASC, id ASC',
+      ),
     );
     const nodeMap = new Map<number, BasicDeptTreeNode>();
     for (const dept of depts) {
@@ -249,7 +252,10 @@ export class DeptService {
   /** 组织架构候选项：全部用户（按 id 升序；供设置部门负责人选择，无需用户管理权限） */
   async listUserOptions(): Promise<DeptUserOption[]> {
     const users = rawQueryRows(
-      await rawQuery(this.SysUser, 'SELECT id, name, username, status FROM `sys_user` ORDER BY id ASC'),
+      await rawQuery(
+        this.SysUser,
+        'SELECT id, name, username, status FROM `sys_user` WHERE is_deleted = 0 ORDER BY id ASC',
+      ),
     );
     return users.map((user) => ({
       id: Number(user.id),
@@ -266,7 +272,7 @@ export class DeptService {
     const parentId = parseParentId(payload.parentId);
     if (parentId !== null) {
       const parent = await this.SysDept.findOne({ id: parentId });
-      if (!parent) {
+      if (!parent || parent.isDeleted) {
         throw new ApiError(400, '上级部门不存在');
       }
     }
@@ -274,7 +280,13 @@ export class DeptService {
     const leaderIds = 'leaderIds' in payload ? parseLeaderIds(payload.leaderIds) : parseLegacyLeaderIds(payload);
     await this.validateLeaderIds(leaderIds);
 
-    const dept = await this.SysDept.create({ name, parentId, sort, leaderId: leaderIds[0] ?? null });
+    const dept = await this.SysDept.create({
+      name,
+      parentId,
+      sort,
+      leaderId: leaderIds[0] ?? null,
+      isDeleted: false,
+    });
     if (leaderIds.length > 0) {
       await this.replaceDeptLeaders(Number(dept.id), leaderIds);
     }
@@ -302,7 +314,7 @@ export class DeptService {
           throw new ApiError(400, '非法的上级部门：不能将部门设置为自己的上级');
         }
         const parent = await this.SysDept.findOne({ id: parentId });
-        if (!parent) {
+        if (!parent || parent.isDeleted) {
           throw new ApiError(400, '上级部门不存在');
         }
         await this.ensureNoCycle(deptId, parentId);
@@ -350,7 +362,7 @@ export class DeptService {
         throw new ApiError(400, '非法的上级部门：不能将部门设置为自己的上级');
       }
       const parent = await this.SysDept.findOne({ id: parentId });
-      if (!parent) {
+      if (!parent || parent.isDeleted) {
         throw new ApiError(400, '上级部门不存在');
       }
       await this.ensureNoCycle(deptId, parentId);
@@ -362,7 +374,7 @@ export class DeptService {
       }
       position = payload.position;
     }
-    const all = await this.SysDept.find();
+    const all = (await this.SysDept.find()).filter((item) => !item.isDeleted);
     const siblings = all
       .filter((item) => Number(item.id) !== deptId && nullableId(item.parentId) === parentId)
       .sort((a, b) => Number(a.sort) - Number(b.sort) || Number(a.id) - Number(b.id));
@@ -419,7 +431,7 @@ export class DeptService {
       const userRows = rawQueryRows(
         await rawQuery(
           this.SysUser,
-          `SELECT id, dept_id FROM \`sys_user\` WHERE id IN (${placeholders}) FOR UPDATE`,
+          `SELECT id, dept_id FROM \`sys_user\` WHERE id IN (${placeholders}) AND is_deleted = 0 FOR UPDATE`,
           userIds,
           connection,
         ),
@@ -430,7 +442,7 @@ export class DeptService {
         throw new ApiError(400, `部分用户不存在（ID：${missingIds.join(', ')}）`);
       }
 
-      const linkRows = rawQueryRows(
+      const rawLinkRows = rawQueryRows(
         await rawQuery(
           this.SysUserDept,
           `SELECT user_id, dept_id, is_primary FROM \`sys_user_dept\` WHERE user_id IN (${placeholders})`,
@@ -438,6 +450,21 @@ export class DeptService {
           connection,
         ),
       );
+      // 软删部门视同不存在：仅保留未删除部门的成员关系参与主部门计算
+      const linkedDeptIds = [...new Set(rawLinkRows.map((row) => Number(row.dept_id)))];
+      const activeLinkedDeptIds = new Set<number>();
+      if (linkedDeptIds.length > 0) {
+        const activeRows = rawQueryRows(
+          await rawQuery(
+            this.SysDept,
+            `SELECT id FROM \`sys_dept\` WHERE id IN (${inPlaceholders(linkedDeptIds)}) AND is_deleted = 0`,
+            linkedDeptIds,
+            connection,
+          ),
+        );
+        for (const row of activeRows) activeLinkedDeptIds.add(Number(row.id));
+      }
+      const linkRows = rawLinkRows.filter((row) => activeLinkedDeptIds.has(Number(row.dept_id)));
       const linkDeptIdsByUser = new Map<number, Set<number>>();
       const primaryLinkByUser = new Map<number, number>();
       for (const row of linkRows) {
@@ -460,7 +487,7 @@ export class DeptService {
         const legacyDeptRows = rawQueryRows(
           await rawQuery(
             this.SysDept,
-            `SELECT id FROM \`sys_dept\` WHERE id IN (${inPlaceholders(uniqueLegacyIds)})`,
+            `SELECT id FROM \`sys_dept\` WHERE id IN (${inPlaceholders(uniqueLegacyIds)}) AND is_deleted = 0`,
             uniqueLegacyIds,
             connection,
           ),
@@ -538,7 +565,7 @@ export class DeptService {
       const userRows = rawQueryRows(
         await rawQuery(
           this.SysUser,
-          `SELECT id, dept_id FROM \`sys_user\` WHERE id IN (${placeholders}) FOR UPDATE`,
+          `SELECT id, dept_id FROM \`sys_user\` WHERE id IN (${placeholders}) AND is_deleted = 0 FOR UPDATE`,
           userIds,
           connection,
         ),
@@ -614,7 +641,7 @@ export class DeptService {
         const deptRows = rawQueryRows(
           await rawQuery(
             this.SysDept,
-            `SELECT id FROM \`sys_dept\` WHERE id IN (${inPlaceholders(allCandidateIds)}) ORDER BY \`sort\` ASC, \`id\` ASC`,
+            `SELECT id FROM \`sys_dept\` WHERE id IN (${inPlaceholders(allCandidateIds)}) AND is_deleted = 0 ORDER BY \`sort\` ASC, \`id\` ASC`,
             allCandidateIds,
             connection,
           ),
@@ -710,35 +737,52 @@ export class DeptService {
     return { deptId, userCount: counts.get(deptId) ?? 0, removedCount };
   }
 
-  /** 删除部门：存在子部门或用户（按用户-部门关系表或旧 dept_id）时拒绝删除；成功时清理关系记录 */
-  async deleteDept(rawId: unknown): Promise<void> {
+  /** 删除部门（软删进入回收站）：存在未删除的子部门或用户时拒绝；保留关联关系，恢复时可原样还原 */
+  async deleteDept(rawId: unknown, deletedBy: number): Promise<void> {
     const dept = await this.findDeptOrThrow(rawId);
     const deptId = Number(dept.id);
-    const child = await this.SysDept.findOne({ parentId: deptId });
-    if (child) {
+    const childRows = rawQueryRows(
+      await rawQuery(this.SysDept, 'SELECT id FROM `sys_dept` WHERE parent_id = ? AND is_deleted = 0 LIMIT 1', [
+        deptId,
+      ]),
+    );
+    if (childRows.length > 0) {
       throw new ApiError(400, '该部门下存在子部门，无法删除');
     }
-    const user = await this.SysUser.findOne({ deptId });
-    const relation = await this.SysUserDept.findOne({ deptId });
-    if (user || relation) {
+    const userRows = rawQueryRows(
+      await rawQuery(this.SysUser, 'SELECT id FROM `sys_user` WHERE dept_id = ? AND is_deleted = 0 LIMIT 1', [deptId]),
+    );
+    const relationRows = rawQueryRows(
+      await rawQuery(
+        this.SysUserDept,
+        `SELECT ud.user_id FROM \`sys_user_dept\` ud
+         JOIN \`sys_user\` u ON u.id = ud.user_id AND u.is_deleted = 0
+         WHERE ud.dept_id = ? LIMIT 1`,
+        [deptId],
+      ),
+    );
+    if (userRows.length > 0 || relationRows.length > 0) {
       throw new ApiError(400, '该部门下存在用户，无法删除');
     }
-    await this.SysUserDept.remove({ deptId }, true);
-    await this.SysDeptLeader.remove({ deptId }, true);
-    await dept.remove(true);
+    await rawQuery(
+      this.SysDept,
+      'UPDATE `sys_dept` SET `is_deleted` = 1, `deleted_by` = ?, `deleted_at` = NOW(), `updated_at` = NOW() WHERE `id` = ? AND `is_deleted` = 0',
+      [deletedBy, deptId],
+    );
     bumpUserOptionsVersion();
   }
 
-  /** 各部门直属用户数（按用户-部门关系统计；无任何关系记录的用户回退旧 sys_user.dept_id），SQL 聚合 */
+  /** 各部门直属用户数（按用户-部门关系统计，排除已软删用户；无任何关系记录的用户回退旧 sys_user.dept_id），SQL 聚合 */
   private async countUsersByDept(deptIds: number[]): Promise<Map<number, number>> {
     const rows = rawQueryRows(
       await rawQuery(
         this.SysUserDept,
         `SELECT t.dept_id AS dept_id, COUNT(*) AS n FROM (
            SELECT ud.dept_id AS dept_id, ud.user_id AS user_id FROM \`sys_user_dept\` ud
+           JOIN \`sys_user\` u ON u.id = ud.user_id AND u.is_deleted = 0
            UNION ALL
            SELECT u.dept_id AS dept_id, u.id AS user_id FROM \`sys_user\` u
-           WHERE u.dept_id IS NOT NULL
+           WHERE u.dept_id IS NOT NULL AND u.is_deleted = 0
              AND NOT EXISTS (SELECT 1 FROM \`sys_user_dept\` ud_any WHERE ud_any.user_id = u.id)
          ) t GROUP BY t.dept_id`,
       ),
@@ -760,17 +804,14 @@ export class DeptService {
       throw new ApiError(404, '部门不存在');
     }
     const dept = await this.SysDept.findOne({ id });
-    if (!dept) {
+    if (!dept || dept.isDeleted) {
       throw new ApiError(404, '部门不存在');
     }
     return dept;
   }
 
   private async getDeptItemOrThrow(id: number): Promise<DeptItem> {
-    const dept = await this.SysDept.findOne({ id });
-    if (!dept) {
-      throw new ApiError(404, '部门不存在');
-    }
+    const dept = await this.findDeptOrThrow(id);
     const leadersByDept = await this.loadLeadersByDept(id);
     const candidateLeaderIds = new Set<number>(leadersByDept.get(id) ?? []);
     const legacyLeaderId = nullableId(dept.leaderId);
@@ -826,7 +867,7 @@ export class DeptService {
     const rows = rawQueryRows(
       await rawQuery(
         this.SysUser,
-        `SELECT id, name FROM \`sys_user\` WHERE id IN (${inPlaceholders(uniqueIds)})`,
+        `SELECT id, name FROM \`sys_user\` WHERE id IN (${inPlaceholders(uniqueIds)}) AND is_deleted = 0`,
         uniqueIds,
       ),
     );
@@ -853,7 +894,11 @@ export class DeptService {
       return;
     }
     const rows = rawQueryRows(
-      await rawQuery(this.SysUser, `SELECT id FROM \`sys_user\` WHERE id IN (${inPlaceholders(leaderIds)})`, leaderIds),
+      await rawQuery(
+        this.SysUser,
+        `SELECT id FROM \`sys_user\` WHERE id IN (${inPlaceholders(leaderIds)}) AND is_deleted = 0`,
+        leaderIds,
+      ),
     );
     const existing = new Set(rows.map((row) => Number(row.id)));
     if (leaderIds.some((id) => !existing.has(id))) {
@@ -881,7 +926,7 @@ export class DeptService {
 
   /** 沿新上级的祖先链上溯：若遇到当前部门，说明新上级是其下级（会成环） */
   private async ensureNoCycle(deptId: number, newParentId: number): Promise<void> {
-    const depts = await this.SysDept.find();
+    const depts = (await this.SysDept.find()).filter((dept) => !dept.isDeleted);
     const parentOf = new Map<number, number | null>();
     for (const dept of depts) {
       parentOf.set(Number(dept.id), nullableId(dept.parentId));

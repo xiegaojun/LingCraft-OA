@@ -3,16 +3,14 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { isElementIconName } from '../../../lib/element-icons.ts';
 import { isSvgIconName } from '../../../lib/svg-icons.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
+import { rawQuery } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { STANDARD_BUTTONS, SysButton } from '../../button/model/SysButton.ts';
-import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
 import { DashboardDef } from '../../dashboard/model/DashboardDef.ts';
 import { FileService } from '../../file/service/FileService.ts';
 import { FormDef } from '../../form/model/FormDef.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { menuButtonCode } from '../../perm/service/button_grants.ts';
-import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
-import { SysRoleMenu } from '../../role/model/SysRoleMenu.ts';
 import type { SysUser } from '../../auth/model/SysUser.ts';
 import { ViewDef } from '../../view/model/ViewDef.ts';
 import { SysMenu, type MenuContentType, type MenuIconType } from '../model/SysMenu.ts';
@@ -164,7 +162,7 @@ export class MenuService {
    * 访问控制由 MenuController 校验「应用管理」菜单权限（app-manage）。
    */
   async listAllMenus(): Promise<MenuItem[]> {
-    const menus = await this.SysMenu.find().order('sort', 'asc').order('id', 'asc');
+    const menus = (await this.SysMenu.find().order('sort', 'asc').order('id', 'asc')).filter((menu) => !menu.isDeleted);
     const targetNames = await this.loadTargetNames();
     return menus.map((menu) => this.toMenuItem(menu, targetNames));
   }
@@ -190,7 +188,7 @@ export class MenuService {
    */
   async listVisibleMenus(user: SysUser): Promise<MenuItem[]> {
     const accessible = await this.permissionService.getAccessibleMenuIds(user);
-    const menus = await this.SysMenu.find().order('sort', 'asc').order('id', 'asc');
+    const menus = (await this.SysMenu.find().order('sort', 'asc').order('id', 'asc')).filter((menu) => !menu.isDeleted);
     const visible = accessible === null ? menus : menus.filter((menu) => accessible.has(Number(menu.id)));
     const targetNames = await this.loadTargetNames();
     return visible.map((menu) => this.toMenuItem(menu, targetNames));
@@ -219,6 +217,7 @@ export class MenuService {
       target,
       code: null,
       isBuiltin: false,
+      isDeleted: false,
     });
     const menuId = Number(menu.id);
     await this.ensureDefaultButtons(menu, contentType);
@@ -234,7 +233,7 @@ export class MenuService {
   async updateMenu(rawId: unknown, input: unknown): Promise<MenuItem> {
     const id = parseMenuId(rawId);
     const menu = await this.SysMenu.findOne({ id });
-    if (!menu) {
+    if (!menu || menu.isDeleted) {
       throw new ApiError(404, '菜单不存在');
     }
     const payload = requireObject(input);
@@ -312,32 +311,32 @@ export class MenuService {
   }
 
   /**
-   * 删除菜单：内置菜单不可删除；删除业务菜单时级联清理其按钮，
-   * 以及角色对该菜单与这些按钮的授权关系（角色本身保留）；被引用的表单/视图/看板定义不删除。
+   * 删除业务菜单（软删进入回收站）：内置菜单不可删除；保留其按钮配置与角色授权关系（恢复原样，彻底删除时清理）；
+   * 被引用的表单/视图/看板定义不删除。
    */
-  async deleteMenu(rawId: unknown): Promise<void> {
+  async deleteMenu(rawId: unknown, deletedBy: number): Promise<void> {
     const id = parseMenuId(rawId);
     const menu = await this.SysMenu.findOne({ id });
-    if (!menu) {
+    if (!menu || menu.isDeleted) {
       throw new ApiError(404, '菜单不存在');
     }
     if (menu.isBuiltin) {
       throw new ApiError(400, '内置菜单不可删除');
     }
-    await this.removeMenuCascade(Number(menu.id));
+    await this.softDeleteMenu(Number(menu.id), deletedBy);
   }
 
   /**
-   * 批量删除菜单（整批原子）：先校验全部 id 存在且均为非内置菜单，任一不可删则整批失败并返回具体原因
+   * 批量删除菜单（整批原子软删进入回收站）：先校验全部 id 存在且均为非内置菜单，任一不可删则整批失败并返回具体原因
    * （不存在的 id → 404「菜单不存在（ID：x）」；内置菜单 → 400「内置菜单「名称」不可删除」），
-   * 校验通过后再逐个级联清理按钮与角色授权并删除菜单。
+   * 校验通过后统一写入删除人/删除时间并保留按钮配置与角色授权。
    */
-  async batchDeleteMenus(input: unknown): Promise<void> {
+  async batchDeleteMenus(input: unknown, deletedBy: number): Promise<void> {
     const ids = parseBatchDeleteIds(input);
     const menus: SysMenu[] = [];
     for (const id of ids) {
       const menu = await this.SysMenu.findOne({ id });
-      if (!menu) {
+      if (!menu || menu.isDeleted) {
         throw new ApiError(404, `菜单不存在（ID：${id}）`);
       }
       menus.push(menu);
@@ -347,34 +346,16 @@ export class MenuService {
       throw new ApiError(400, `内置菜单「${builtin.name}」不可删除`);
     }
     for (const menu of menus) {
-      await this.removeMenuCascade(Number(menu.id));
+      await this.softDeleteMenu(Number(menu.id), deletedBy);
     }
   }
 
-  /** 级联删除非内置菜单：清理按钮配置、v1 菜单按钮与角色授权关系后删除菜单本身（调用方须先完成全部业务校验） */
-  private async removeMenuCascade(id: number): Promise<void> {
-    const removedConfigIds = new Set<number>();
-    const menuConfigs = await SysMenuButton.find({ ownerType: 'menu', ownerId: id });
-    for (const config of menuConfigs) {
-      removedConfigIds.add(Number(config.id));
-    }
-    const buttons = await SysButton.find({ menuId: id });
-    for (const button of buttons) {
-      // 静态调用角色授权模型：避免 menu 模块与 role 模块循环依赖（tegg 模块图不允许）
-      const buttonConfigs = await SysMenuButton.find({ buttonId: Number(button.id) });
-      for (const config of buttonConfigs) {
-        removedConfigIds.add(Number(config.id));
-      }
-      await SysMenuButton.remove({ buttonId: Number(button.id) }, true);
-      await SysRoleButton.remove({ buttonId: Number(button.id) }, true);
-    }
-    for (const configId of removedConfigIds) {
-      await SysRoleButton.remove({ configId }, true);
-    }
-    await SysMenuButton.remove({ ownerType: 'menu', ownerId: id }, true);
-    await SysRoleMenu.remove({ menuId: id }, true);
-    await SysButton.remove({ menuId: id }, true);
-    await this.SysMenu.remove({ id }, true);
+  private async softDeleteMenu(menuId: number, deletedBy: number): Promise<void> {
+    await rawQuery(
+      this.SysMenu,
+      'UPDATE `sys_menu` SET `is_deleted` = 1, `deleted_by` = ?, `deleted_at` = NOW(), `updated_at` = NOW() WHERE `id` = ? AND `is_deleted` = 0',
+      [deletedBy, menuId],
+    );
   }
 
   /** 按图标来源类型校验并规范化菜单图标：text=文字/emoji；element=Element Plus 图标名；svg=扁平彩色应用图标键；image=文件域图片直链 */
@@ -487,7 +468,7 @@ export class MenuService {
 
   private async getMenuItemOrThrow(id: number): Promise<MenuItem> {
     const menu = await this.SysMenu.findOne({ id });
-    if (!menu) {
+    if (!menu || menu.isDeleted) {
       throw new ApiError(404, '菜单不存在');
     }
     const targetNames =

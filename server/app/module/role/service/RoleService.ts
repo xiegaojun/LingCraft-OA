@@ -160,7 +160,7 @@ export class RoleService {
    * 未传分页参数按默认分页返回。
    */
   async listRoles(query: ListQuery): Promise<ListPage<RoleItem>> {
-    const roles = await this.SysRole.find().order('id', 'asc');
+    const roles = (await this.SysRole.find().order('id', 'asc')).filter((role) => !role.isDeleted);
     const items = await this.toRoleItems(roles);
     const keyword = query.keyword.toLowerCase();
     const filtered = keyword
@@ -173,7 +173,7 @@ export class RoleService {
 
   /** 角色候选项（id + 名称，按 id 升序；供用户管理分配角色使用） */
   async listRoleOptions(): Promise<RoleOption[]> {
-    const roles = await this.SysRole.find().order('id', 'asc');
+    const roles = (await this.SysRole.find().order('id', 'asc')).filter((role) => !role.isDeleted);
     return roles.map((role) => ({ id: Number(role.id), name: role.name }));
   }
 
@@ -183,7 +183,7 @@ export class RoleService {
    * 流程按钮 ownerType=flow 不参与角色按钮授权，不出现）。子节点含名称/本地名称/类型/有效权限码。
    */
   async getGrantOptionsTree(): Promise<RoleGrantMenuNode[]> {
-    const menus = await this.SysMenu.find().order('sort', 'asc').order('id', 'asc');
+    const menus = (await this.SysMenu.find().order('sort', 'asc').order('id', 'asc')).filter((menu) => !menu.isDeleted);
     const buttons = await this.SysButton.find();
     const configs = await this.SysMenuButton.find();
     const buttonById = new Map(buttons.map((button) => [Number(button.id), button]));
@@ -298,7 +298,7 @@ export class RoleService {
 
     let role: SysRole;
     try {
-      role = await this.SysRole.create({ name, remark });
+      role = await this.SysRole.create({ name, remark, isDeleted: false });
     } catch (error) {
       if (isDuplicateKeyError(error)) {
         throw new ApiError(400, `角色名称「${name}」已存在`);
@@ -362,52 +362,64 @@ export class RoleService {
   }
 
   /**
-   * 删除角色：被用户引用时拒绝并明确提示（需先取消用户的该角色）；
-   * 未被引用时清理角色的菜单/按钮授权关系后删除角色。
+   * 删除角色（软删进入回收站）：被（未删除的）用户引用时拒绝并明确提示（需先取消用户的该角色）；
+   * 未被引用时仅写入删除人/删除时间并保留菜单/按钮授权关系（恢复原样，彻底删除时清理）。
    */
-  async deleteRole(rawId: unknown): Promise<void> {
+  async deleteRole(rawId: unknown, deletedBy: number): Promise<void> {
     const role = await this.findRoleOrThrow(rawId);
     const roleId = Number(role.id);
-    const userLinks = await this.SysUserRole.find({ roleId });
-    if (userLinks.length > 0) {
+    if (await this.hasActiveUserLinks(roleId)) {
       throw new ApiError(400, `角色「${role.name}」已分配给用户，无法删除，请先取消用户的该角色`);
     }
-    await this.removeRoleCascade(role);
+    await this.softDeleteRole(roleId, deletedBy);
   }
 
   /**
-   * 批量删除角色（整批原子）：先校验全部 id 存在且均未被用户引用，
+   * 批量删除角色（整批原子软删进入回收站）：先校验全部 id 存在且均未被（未删除的）用户引用，
    * 任一不可删则整批失败并返回具体原因（不存在的 id → 404「角色不存在（ID：x）」；
    * 被引用 → 400「角色「名称」已分配给用户，无法删除，请先取消用户的该角色」），
-   * 校验通过后再逐个清理菜单/按钮授权关系并删除角色。
+   * 校验通过后统一写入删除人/删除时间并保留授权关系。
    */
-  async batchDeleteRoles(input: unknown): Promise<void> {
+  async batchDeleteRoles(input: unknown, deletedBy: number): Promise<void> {
     const ids = parseBatchDeleteIds(input);
     const roles: SysRole[] = [];
     for (const id of ids) {
       const role = await this.SysRole.findOne({ id });
-      if (!role) {
+      if (!role || role.isDeleted) {
         throw new ApiError(404, `角色不存在（ID：${id}）`);
       }
       roles.push(role);
     }
     for (const role of roles) {
-      const userLinks = await this.SysUserRole.find({ roleId: Number(role.id) });
-      if (userLinks.length > 0) {
+      if (await this.hasActiveUserLinks(Number(role.id))) {
         throw new ApiError(400, `角色「${role.name}」已分配给用户，无法删除，请先取消用户的该角色`);
       }
     }
     for (const role of roles) {
-      await this.removeRoleCascade(role);
+      await this.softDeleteRole(Number(role.id), deletedBy);
     }
   }
 
-  /** 清理角色授权关系并删除角色（调用方须先完成全部业务校验） */
-  private async removeRoleCascade(role: SysRole): Promise<void> {
-    const roleId = Number(role.id);
-    await this.SysRoleMenu.remove({ roleId }, true);
-    await this.SysRoleButton.remove({ roleId }, true);
-    await role.remove(true);
+  /** 角色是否仍被未删除的用户引用（软删用户视同不存在） */
+  private async hasActiveUserLinks(roleId: number): Promise<boolean> {
+    const rows = rawQueryRows(
+      await rawQuery(
+        this.SysUserRole,
+        `SELECT ur.role_id FROM \`sys_user_role\` ur
+         JOIN \`sys_user\` u ON u.id = ur.user_id AND u.is_deleted = 0
+         WHERE ur.role_id = ? LIMIT 1`,
+        [roleId],
+      ),
+    );
+    return rows.length > 0;
+  }
+
+  private async softDeleteRole(roleId: number, deletedBy: number): Promise<void> {
+    await rawQuery(
+      this.SysRole,
+      'UPDATE `sys_role` SET `is_deleted` = 1, `deleted_by` = ?, `deleted_at` = NOW(), `updated_at` = NOW() WHERE `id` = ? AND `is_deleted` = 0',
+      [deletedBy, roleId],
+    );
   }
 
   private async findRoleOrThrow(rawId: unknown): Promise<SysRole> {
@@ -416,7 +428,7 @@ export class RoleService {
       throw new ApiError(404, '角色不存在');
     }
     const role = await this.SysRole.findOne({ id });
-    if (!role) {
+    if (!role || role.isDeleted) {
       throw new ApiError(404, '角色不存在');
     }
     return role;
@@ -424,7 +436,7 @@ export class RoleService {
 
   private async getRoleByIdOrThrow(id: number): Promise<RoleItem> {
     const role = await this.SysRole.findOne({ id });
-    if (!role) {
+    if (!role || role.isDeleted) {
       throw new ApiError(404, '角色不存在');
     }
     const [item] = await this.toRoleItems([role]);
@@ -458,7 +470,9 @@ export class RoleService {
     const userCountRows = rawQueryRows(
       await rawQuery(
         this.SysUserRole,
-        `SELECT role_id, COUNT(*) AS n FROM \`sys_user_role\` WHERE role_id IN (${placeholders}) GROUP BY role_id`,
+        `SELECT ur.role_id AS role_id, COUNT(*) AS n FROM \`sys_user_role\` ur
+         JOIN \`sys_user\` u ON u.id = ur.user_id AND u.is_deleted = 0
+         WHERE ur.role_id IN (${placeholders}) GROUP BY ur.role_id`,
         roleIds,
       ),
     );
@@ -503,8 +517,11 @@ export class RoleService {
   }
 
   private async ensureNameAvailable(name: string, excludeId?: number): Promise<void> {
-    const existing = await this.SysRole.findOne({ name });
+    const existing = await this.SysRole.find({ name }).unscoped.first;
     if (existing && Number(existing.id) !== excludeId) {
+      if (existing.isDeleted) {
+        throw new ApiError(400, `角色名称「${name}」在回收站中，请先在回收站彻底删除后再使用`);
+      }
       throw new ApiError(400, `角色名称「${name}」已存在`);
     }
   }
@@ -513,7 +530,7 @@ export class RoleService {
     if (menuIds.length === 0) {
       return;
     }
-    const menus = await this.SysMenu.find();
+    const menus = (await this.SysMenu.find()).filter((menu) => !menu.isDeleted);
     const existing = new Set(menus.map((menu) => Number(menu.id)));
     if (menuIds.some((id) => !existing.has(id))) {
       throw new ApiError(400, '菜单权限中包含不存在的菜单');

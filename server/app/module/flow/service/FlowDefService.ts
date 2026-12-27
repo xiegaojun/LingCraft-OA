@@ -177,10 +177,12 @@ export class FlowDefService {
   async listDesignerOptions(): Promise<FlowDesignerOptions> {
     const forms = await this.listFormOptions();
     const users: Array<{ id: number; name: string }> = [];
-    const roles = (await this.SysRole.find().order('id', 'asc')).map((role) => ({
-      id: Number(role.id),
-      name: role.name,
-    }));
+    const roles = (await this.SysRole.find().order('id', 'asc'))
+      .filter((role) => !role.isDeleted)
+      .map((role) => ({
+        id: Number(role.id),
+        name: role.name,
+      }));
     const depts = await this.deptService.getBasicDeptTree();
     return { forms, users, roles, depts };
   }
@@ -303,18 +305,18 @@ export class FlowDefService {
     return this.getFlow(Number(flow.id));
   }
 
-  /** 软删流程定义（运行中的实例使用发起时的定义快照，不受影响） */
-  async deleteFlow(rawId: unknown): Promise<void> {
+  /** 软删流程定义（进入回收站，记录删除人/删除时间；运行中的实例使用发起时的定义快照，不受影响） */
+  async deleteFlow(rawId: unknown, deletedBy: number): Promise<void> {
     const flow = await this.getActiveFlow(rawId);
-    await this.FlowDef.update({ id: flow.id }, { isDeleted: true });
+    await this.FlowDef.update({ id: flow.id }, { isDeleted: true, deletedBy, deletedAt: new Date() });
   }
 
   /**
-   * 批量删除流程定义（整批原子软删）：先校验全部 id 存在且未软删，
-   * 任一不可删则整批失败并返回具体原因（404「流程不存在（ID：x）」），校验通过后再逐个软删；
+   * 批量删除流程定义（整批原子软删进入回收站）：先校验全部 id 存在且未软删，
+   * 任一不可删则整批失败并返回具体原因（404「流程不存在（ID：x）」），校验通过后再逐个软删并记录删除人/删除时间；
    * 运行中的实例使用发起时的定义快照，不受影响。
    */
-  async batchDeleteFlows(input: unknown): Promise<void> {
+  async batchDeleteFlows(input: unknown, deletedBy: number): Promise<void> {
     const ids = parseBatchDeleteIds(input);
     const flows: FlowDef[] = [];
     for (const id of ids) {
@@ -324,8 +326,9 @@ export class FlowDefService {
       }
       flows.push(flow);
     }
+    const deletedAt = new Date();
     for (const flow of flows) {
-      await this.FlowDef.update({ id: flow.id }, { isDeleted: true });
+      await this.FlowDef.update({ id: flow.id }, { isDeleted: true, deletedBy, deletedAt });
     }
   }
 
@@ -387,7 +390,7 @@ export class FlowDefService {
       if (cc.type === 'dept') {
         for (const deptId of cc.deptIds) {
           const dept = await this.SysDept.findOne({ id: deptId });
-          if (!dept) {
+          if (!dept || dept.isDeleted) {
             throw new ApiError(400, `连线「${edge.id}」的抄送部门不存在：${deptId}`);
           }
         }
@@ -396,7 +399,7 @@ export class FlowDefService {
       if (cc.type === 'role') {
         for (const roleId of cc.roleIds) {
           const role = await this.SysRole.findOne({ id: roleId });
-          if (!role) {
+          if (!role || role.isDeleted) {
             throw new ApiError(400, `连线「${edge.id}」的抄送角色不存在：${roleId}`);
           }
         }
@@ -404,7 +407,7 @@ export class FlowDefService {
       }
       for (const userId of cc.userIds) {
         const user = await SysUser.findOne({ id: userId });
-        if (!user || user.status !== 'enabled') {
+        if (!user || user.isDeleted || user.status !== 'enabled') {
           throw new ApiError(400, `连线「${edge.id}」的抄送人不存在或已停用：${userId}`);
         }
       }
@@ -437,7 +440,7 @@ export class FlowDefService {
       if (node.approver.type === 'dept') {
         for (const deptId of node.approver.deptIds) {
           const dept = await this.SysDept.findOne({ id: deptId });
-          if (!dept) {
+          if (!dept || dept.isDeleted) {
             throw new ApiError(400, `审批节点「${node.name}」的部门不存在：${deptId}`);
           }
         }
@@ -446,7 +449,7 @@ export class FlowDefService {
       if (node.approver.type === 'role') {
         for (const roleId of node.approver.roleIds) {
           const role = await this.SysRole.findOne({ id: roleId });
-          if (!role) {
+          if (!role || role.isDeleted) {
             throw new ApiError(400, `审批节点「${node.name}」的角色不存在：${roleId}`);
           }
         }
@@ -454,7 +457,7 @@ export class FlowDefService {
       }
       for (const userId of approverUserIdsOf(node)) {
         const user = await SysUser.findOne({ id: userId });
-        if (!user || user.status !== 'enabled') {
+        if (!user || user.isDeleted || user.status !== 'enabled') {
           throw new ApiError(400, `审批节点「${node.name}」的审批人不存在或已停用：${userId}`);
         }
       }

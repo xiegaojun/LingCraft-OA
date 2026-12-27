@@ -100,8 +100,10 @@ const EXPECTED_FIXED_BUTTONS: Record<string, Array<{ action: string; name: strin
     { action: 'delete', name: '删除' },
   ],
   'recycle-bin': [
-    { action: 'restore', name: '恢复' },
-    { action: 'purge', name: '彻底删除' },
+    { action: 'restoreBusiness', name: '恢复（业务数据）' },
+    { action: 'purgeBusiness', name: '彻底删除（业务数据）' },
+    { action: 'restoreBuiltin', name: '恢复（内置应用数据）' },
+    { action: 'purgeBuiltin', name: '彻底删除（内置应用数据）' },
   ],
   'release-manage': [
     { action: 'publish', name: '发布' },

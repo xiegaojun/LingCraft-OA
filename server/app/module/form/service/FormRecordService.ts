@@ -1160,7 +1160,7 @@ export class FormRecordService {
         case 'userPicker': {
           for (const userId of ids) {
             const user = await this.SysUser.findOne({ id: userId });
-            if (!user) {
+            if (!user || user.isDeleted) {
               throw new ApiError(400, `字段「${field.label}」选择的用户不存在`);
             }
             if (user.status !== 'enabled') {
@@ -1173,7 +1173,7 @@ export class FormRecordService {
         case 'deptPicker': {
           for (const deptId of ids) {
             const dept = await this.SysDept.findOne({ id: deptId });
-            if (!dept) {
+            if (!dept || dept.isDeleted) {
               throw new ApiError(400, `字段「${field.label}」选择的部门不存在`);
             }
           }
@@ -1181,7 +1181,9 @@ export class FormRecordService {
         }
         case 'rolePicker': {
           for (const roleId of ids) {
-            const rows = this.expectRows(await this.query('SELECT id FROM `sys_role` WHERE id = ? LIMIT 1', [roleId]));
+            const rows = this.expectRows(
+              await this.query('SELECT id FROM `sys_role` WHERE id = ? AND is_deleted = 0 LIMIT 1', [roleId]),
+            );
             if (rows.length === 0) {
               throw new ApiError(400, `字段「${field.label}」选择的角色不存在`);
             }

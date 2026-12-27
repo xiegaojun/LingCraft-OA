@@ -174,7 +174,7 @@ export class ProfileService {
 
   private async requireFreshUser(user: SysUser): Promise<SysUser> {
     const fresh = await this.SysUser.findOne({ id: Number(user.id) });
-    if (!fresh) {
+    if (!fresh || fresh.isDeleted) {
       throw new ApiError(401, '登录凭证无效，请重新登录');
     }
     return fresh;
@@ -182,7 +182,7 @@ export class ProfileService {
 
   private async toProfileInfo(user: SysUser): Promise<ProfileInfo> {
     const userId = Number(user.id);
-    const depts = await this.SysDept.find();
+    const depts = (await this.SysDept.find()).filter((dept) => !dept.isDeleted);
     const deptNames = new Map(depts.map((dept) => [Number(dept.id), dept.name]));
     const links = (await this.SysUserDept.find({ userId })).filter((link) => deptNames.has(Number(link.deptId)));
     let deptIds: number[];

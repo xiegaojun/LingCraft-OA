@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp, resetRbacFixtures } from '../helpers/database.ts';
+import { closeTestApp, createTestApp, queryRows, resetRbacFixtures } from '../helpers/database.ts';
 import { insertLegacyButton } from '../helpers/legacy_buttons.ts';
 
 interface MenuItemBody {
@@ -261,7 +261,7 @@ describe('角色管理：角色 CRUD 与菜单/按钮授权（Seam A）', () => 
     expect(notFoundDetail.status).toBe(404);
   });
 
-  test('删除角色：角色与其授权关系一并清理', async () => {
+  test('删除角色（软删进入回收站）：列表与详情隐藏、保留授权关系；名称占位到彻底删除', async () => {
     const orderMenu = await createExternalMenu('订单管理');
     const exportBtn = await createButton(orderMenu.id, '导出', 'order:export');
     const createdRes = await createRole({
@@ -279,12 +279,31 @@ describe('角色管理：角色 CRUD 与菜单/按钮授权（Seam A）', () => 
     const afterDelete = await withAuth(app.httpRequest().get(`/api/roles/${created.id}`));
     expect(afterDelete.status).toBe(404);
 
-    // 可再次创建同名角色（名称已释放）
+    // 软删保留菜单/按钮授权关系（恢复原样，彻底删除时清理）
+    const softDeleted = await queryRows<Record<string, unknown>>(
+      'SELECT is_deleted, deleted_by, deleted_at FROM sys_role WHERE id = ?',
+      [created.id],
+    );
+    expect(Number(softDeleted[0].is_deleted)).toBe(1);
+    expect(softDeleted[0].deleted_by).not.toBeNull();
+    expect(await queryRows('SELECT id FROM sys_role_menu WHERE role_id = ?', [created.id])).toHaveLength(1);
+    expect(await queryRows('SELECT id FROM sys_role_button WHERE role_id = ?', [created.id])).not.toHaveLength(0);
+
+    // 软删期间同名角色名称被占用，提示在回收站中
+    const occupied = await createRole({ name: '待删除' });
+    expect(occupied.status).toBe(400);
+    expect(occupied.body.message).toContain('回收站');
+
+    // 彻底删除后名称释放，可重新创建同名角色
+    const purged = await withAuth(app.httpRequest().delete(`/api/recycle/builtin/role/${created.id}`));
+    expect(purged.status).toBe(200);
+    expect(await queryRows('SELECT id FROM sys_role_menu WHERE role_id = ?', [created.id])).toHaveLength(0);
+    expect(await queryRows('SELECT id FROM sys_role_button WHERE role_id = ?', [created.id])).toHaveLength(0);
     const recreated = await createRole({ name: '待删除' });
     expect(recreated.status).toBe(200);
   });
 
-  test('级联清理：删除菜单后角色上的菜单授权与该菜单按钮授权同时移除，其余菜单授权不受影响', async () => {
+  test('删除菜单（软删）保留角色上的菜单与按钮授权，恢复菜单后授权原样生效', async () => {
     const orderMenu = await createExternalMenu('订单管理');
     const exportBtn = await createButton(orderMenu.id, '导出', 'order:export');
     const printBtn = await createButton(orderMenu.id, '打印', 'order:print');
@@ -299,12 +318,12 @@ describe('角色管理：角色 CRUD 与菜单/按钮授权（Seam A）', () => 
     expect(created.menuIds).toEqual([userMenuId, orderMenu.id].sort((a, b) => a - b));
     expect(created.buttonIds).toEqual([exportBtn.id, printBtn.id].sort((a, b) => a - b));
 
-    // 删除菜单：菜单授权与该菜单的按钮授权一并清理，其余菜单授权不受影响
+    // 软删菜单：授权关系保留（彻底删除菜单时才级联清理）
     const removeMenu = await withAuth(app.httpRequest().delete(`/api/menus/${orderMenu.id}`));
     expect(removeMenu.status).toBe(200);
     const afterMenuDelete = await getRole(created.id);
-    expect(afterMenuDelete.menuIds).toEqual([userMenuId]);
-    expect(afterMenuDelete.buttonIds).toEqual([]);
+    expect(afterMenuDelete.menuIds).toEqual([userMenuId, orderMenu.id].sort((a, b) => a - b));
+    expect(afterMenuDelete.buttonIds).toEqual([exportBtn.id, printBtn.id].sort((a, b) => a - b));
   });
 
   describe('角色列表分页搜索与批量删除', () => {

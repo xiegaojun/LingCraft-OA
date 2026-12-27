@@ -92,7 +92,7 @@ describe('启动引导：移除按钮管理应用（button-manage 菜单与授�
       const fixedConfigs = await queryRows<{ count: number }>(
         `SELECT COUNT(*) AS count FROM sys_menu_button WHERE owner_type = 'menu' AND owner_id IN (SELECT id FROM sys_menu WHERE is_builtin = 1)`,
       );
-      expect(Number(fixedConfigs[0].count)).toBe(42);
+      expect(Number(fixedConfigs[0].count)).toBe(44);
       // 角色本身保留
       expect(await queryRows('SELECT id FROM sys_role WHERE id = ?', [roleId])).toHaveLength(1);
     } finally {
@@ -105,7 +105,7 @@ describe('启动引导：移除按钮管理应用（button-manage 菜单与授�
       const menus = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu');
       expect(Number(menus[0].count)).toBe(14);
       const configs = await queryRows<{ count: number }>('SELECT COUNT(*) AS count FROM sys_menu_button');
-      expect(Number(configs[0].count)).toBe(42);
+      expect(Number(configs[0].count)).toBe(44);
     } finally {
       await closeTestApp(thirdApp);
     }

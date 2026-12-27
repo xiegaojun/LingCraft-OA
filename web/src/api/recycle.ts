@@ -3,6 +3,8 @@ import type {
   FormItem,
   FormRecordItem,
   ListPage,
+  RecycleBuiltinEntityType,
+  RecycleBuiltinItem,
   RecycleFileItem,
   RecyclePurgeResult,
   RecycleRecordItem,
@@ -47,7 +49,7 @@ export function fetchRecycleFormDefinition(formId: number): Promise<FormItem> {
   });
 }
 
-/** 回收站：恢复单条业务记录（取消软删并清空删除标记） */
+/** 回收站：恢复单条业务记录（取消软删并清空删除标记；需恢复（业务数据）权限） */
 export function restoreRecycleRecord(formId: number, recordId: number): Promise<null> {
   return request<null>({
     url: `/recycle/records/${formId}/${recordId}/restore`,
@@ -79,7 +81,7 @@ export function purgeAllRecycleRecords(): Promise<RecyclePurgeResult> {
   });
 }
 
-/** 回收站：文件页签分页列表（仅当前账号删除的文件） */
+/** 回收站：文件页签分页列表（全部已删除文件，内置应用数据） */
 export function fetchRecycleFiles(params: RecycleListQuery): Promise<ListPage<RecycleFileItem>> {
   return request<ListPage<RecycleFileItem>>({
     url: '/recycle/files',
@@ -88,7 +90,7 @@ export function fetchRecycleFiles(params: RecycleListQuery): Promise<ListPage<Re
   });
 }
 
-/** 回收站：恢复单个文件（原文件夹已删除则回到根目录） */
+/** 回收站：恢复单个文件（原文件夹已软删则回到根目录；需恢复（内置应用数据）权限） */
 export function restoreRecycleFile(id: number): Promise<null> {
   return request<null>({
     url: `/recycle/files/${id}/restore`,
@@ -96,7 +98,7 @@ export function restoreRecycleFile(id: number): Promise<null> {
   });
 }
 
-/** 回收站：彻底删除单个文件（删除元数据行与磁盘物理文件，不可恢复） */
+/** 回收站：彻底删除单个文件（删除元数据行与磁盘物理文件，不可恢复；需彻底删除（内置应用数据）权限） */
 export function purgeRecycleFile(id: number): Promise<null> {
   return request<null>({
     url: `/recycle/files/${id}`,
@@ -104,7 +106,7 @@ export function purgeRecycleFile(id: number): Promise<null> {
   });
 }
 
-/** 回收站：全部恢复当前账号删除的文件 */
+/** 回收站：全部恢复全部已删除文件（内置应用数据） */
 export function restoreAllRecycleFiles(): Promise<RecycleRestoreResult> {
   return request<RecycleRestoreResult>({
     url: '/recycle/files/restore-all',
@@ -112,10 +114,51 @@ export function restoreAllRecycleFiles(): Promise<RecycleRestoreResult> {
   });
 }
 
-/** 回收站：全部彻底删除当前账号删除的文件（删除元数据行与磁盘物理文件，不可恢复） */
+/** 回收站：全部彻底删除全部已删除文件（删除元数据行与磁盘物理文件，不可恢复） */
 export function purgeAllRecycleFiles(): Promise<RecyclePurgeResult> {
   return request<RecyclePurgeResult>({
     url: '/recycle/files/purge-all',
+    method: 'POST',
+  });
+}
+
+/** 回收站：内置应用页签分页列表（全部内置应用删除的实体） */
+export function fetchRecycleBuiltin(params: RecycleListQuery): Promise<ListPage<RecycleBuiltinItem>> {
+  return request<ListPage<RecycleBuiltinItem>>({
+    url: '/recycle/builtin',
+    method: 'GET',
+    params,
+  });
+}
+
+/** 回收站：恢复单个内置应用实体（需恢复（内置应用数据）权限） */
+export function restoreRecycleBuiltin(type: RecycleBuiltinEntityType, id: number): Promise<null> {
+  return request<null>({
+    url: `/recycle/builtin/${type}/${id}/restore`,
+    method: 'POST',
+  });
+}
+
+/** 回收站：彻底删除单个内置应用实体（物理删行并清理关联，不可恢复；需彻底删除（内置应用数据）权限） */
+export function purgeRecycleBuiltin(type: RecycleBuiltinEntityType, id: number): Promise<null> {
+  return request<null>({
+    url: `/recycle/builtin/${type}/${id}`,
+    method: 'DELETE',
+  });
+}
+
+/** 回收站：全部恢复全部内置应用数据 */
+export function restoreAllRecycleBuiltin(): Promise<RecycleRestoreResult> {
+  return request<RecycleRestoreResult>({
+    url: '/recycle/builtin/restore-all',
+    method: 'POST',
+  });
+}
+
+/** 回收站：全部彻底删除全部内置应用数据 */
+export function purgeAllRecycleBuiltin(): Promise<RecyclePurgeResult> {
+  return request<RecyclePurgeResult>({
+    url: '/recycle/builtin/purge-all',
     method: 'POST',
   });
 }

@@ -28,10 +28,16 @@ export interface UserPermissions {
  */
 @SingletonProto({ accessLevel: AccessLevel.PUBLIC })
 export class PermissionService {
-  /** 用户拥有的角色 id 列表（按 user_id 参数化精确查询） */
+  /** 用户拥有的角色 id 列表（按 user_id 参数化精确查询；已软删角色视同不存在） */
   async getUserRoleIds(userId: number): Promise<number[]> {
     const rows = rawQueryRows(
-      await rawQuery(SysUserRole, 'SELECT role_id FROM `sys_user_role` WHERE user_id = ?', [userId]),
+      await rawQuery(
+        SysUserRole,
+        `SELECT ur.role_id AS role_id FROM \`sys_user_role\` ur
+         JOIN \`sys_role\` r ON r.id = ur.role_id AND r.is_deleted = 0
+         WHERE ur.user_id = ?`,
+        [userId],
+      ),
     );
     return rows.map((row) => Number(row.role_id));
   }
@@ -45,7 +51,7 @@ export class PermissionService {
    */
   async getUserPermissions(user: SysUser): Promise<UserPermissions> {
     if (isSuperAdmin(user)) {
-      const menus = await SysMenu.find().order('sort', 'asc').order('id', 'asc');
+      const menus = (await SysMenu.find().order('sort', 'asc').order('id', 'asc')).filter((menu) => !menu.isDeleted);
       const buttons = await SysButton.find().order('id', 'asc');
       const configs = await SysMenuButton.find();
       const effectiveCodes = computeEffectiveButtonCodes(configs, [], buttons, menus);
@@ -113,7 +119,7 @@ export class PermissionService {
     );
 
     // 菜单与按钮定义为小型目录表；按钮目录按已授权 config/遗留 buttonIds 精确 IN 查询
-    const menus = await SysMenu.find().order('sort', 'asc').order('id', 'asc');
+    const menus = (await SysMenu.find().order('sort', 'asc').order('id', 'asc')).filter((menu) => !menu.isDeleted);
     const neededButtonIds = new Set<number>([...legacyButtonIds]);
     for (const config of grantedConfigs) neededButtonIds.add(Number(config.buttonId));
     const neededButtonIdList = [...neededButtonIds];
@@ -164,7 +170,7 @@ export class PermissionService {
       return true;
     }
     const menu = await SysMenu.findOne({ code: menuCode });
-    if (!menu) {
+    if (!menu || menu.isDeleted) {
       return false;
     }
     const accessible = await this.getAccessibleMenuIds(user);
@@ -212,7 +218,7 @@ export class PermissionService {
       return;
     }
     const menu = await SysMenu.findOne({ code: menuCode });
-    throw new ApiError(403, `无权限访问「${menu?.name ?? menuCode}」`);
+    throw new ApiError(403, `无权限访问「${menu && !menu.isDeleted ? menu.name : menuCode}」`);
   }
 
   /**
@@ -230,7 +236,7 @@ export class PermissionService {
       return;
     }
     const menu = await SysMenu.findOne({ code: menuCode });
-    if (!menu) {
+    if (!menu || menu.isDeleted) {
       throw new ApiError(403, '无权限执行该操作');
     }
     const menuId = Number(menu.id);
@@ -258,7 +264,7 @@ export class PermissionService {
     }
     const permissions = await this.getUserPermissions(user);
     const menuRows = rawQueryRows(
-      await rawQuery(SysMenu, 'SELECT id, code, name FROM `sys_menu` WHERE code IN (?, ?)', [
+      await rawQuery(SysMenu, 'SELECT id, code, name FROM `sys_menu` WHERE code IN (?, ?) AND is_deleted = 0', [
         'user-manage',
         'org-manage',
       ]),
@@ -317,7 +323,7 @@ export class PermissionService {
     if (Number.isInteger(formId) && formId > 0) {
       const accessible = await this.getAccessibleMenuIds(user);
       if (accessible && accessible.size > 0) {
-        const menus = (await SysMenu.find()).filter((menu) => accessible.has(Number(menu.id)));
+        const menus = (await SysMenu.find()).filter((menu) => !menu.isDeleted && accessible.has(Number(menu.id)));
         const canRunForm = menus.some(
           (menu) => menu.contentType === 'form' && menu.target !== null && Number(menu.target) === formId,
         );
@@ -336,7 +342,7 @@ export class PermissionService {
       }
     }
     const menu = await SysMenu.findOne({ code: 'form-design' });
-    throw new ApiError(403, `无权限访问「${menu?.name ?? 'form-design'}」`);
+    throw new ApiError(403, `无权限访问「${menu && !menu.isDeleted ? menu.name : 'form-design'}」`);
   }
 
   /**
@@ -373,7 +379,7 @@ export class PermissionService {
     if (Number.isInteger(targetId) && targetId > 0) {
       const accessible = await this.getAccessibleMenuIds(user);
       if (accessible && accessible.size > 0) {
-        const menus = await SysMenu.find();
+        const menus = (await SysMenu.find()).filter((menu) => !menu.isDeleted);
         const canRun = menus.some(
           (menu) =>
             accessible.has(Number(menu.id)) &&
@@ -387,7 +393,7 @@ export class PermissionService {
       }
     }
     const menu = await SysMenu.findOne({ code: designCode });
-    throw new ApiError(403, `无权限访问「${menu?.name ?? designCode}」`);
+    throw new ApiError(403, `无权限访问「${menu && !menu.isDeleted ? menu.name : designCode}」`);
   }
 
   /**
@@ -400,7 +406,7 @@ export class PermissionService {
       throw new ApiError(400, 'X-Menu-Id 不合法');
     }
     const menu = await SysMenu.findOne({ id: menuId });
-    if (!menu) {
+    if (!menu || menu.isDeleted) {
       throw new ApiError(403, '无权限执行该操作');
     }
     if (!permissions.menuIds.includes(menuId)) {

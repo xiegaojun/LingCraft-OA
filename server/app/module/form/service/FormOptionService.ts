@@ -131,14 +131,18 @@ export class FormOptionService {
     const userRows = rawQueryRows(
       await rawQuery(
         this.SysUser,
-        'SELECT id, name, username, phone, email, dept_id, status FROM `sys_user` WHERE status = ? ORDER BY id ASC',
+        'SELECT id, name, username, phone, email, dept_id, status FROM `sys_user` WHERE status = ? AND is_deleted = 0 ORDER BY id ASC',
         ['enabled'],
       ),
     );
     const enabledIds = new Set(userRows.map((row) => Number(row.id)));
-    const deptRows = rawQueryRows(await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_dept` ORDER BY id ASC'));
+    const deptRows = rawQueryRows(
+      await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_dept` WHERE is_deleted = 0 ORDER BY id ASC'),
+    );
     const deptNames = new Map(deptRows.map((row) => [Number(row.id), String(row.name)]));
-    const roleRows = rawQueryRows(await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_role` ORDER BY id ASC'));
+    const roleRows = rawQueryRows(
+      await rawQuery(this.FormDef, 'SELECT id, name FROM `sys_role` WHERE is_deleted = 0 ORDER BY id ASC'),
+    );
     const roleNames = new Map(roleRows.map((row) => [Number(row.id), String(row.name)]));
 
     // 仅拉取启用用户涉及的角色绑定与主部门关系（按 ≤500 ID 分块查询合并，避免超大 IN）
@@ -191,7 +195,9 @@ export class FormOptionService {
       // 主部门优先取关系表 is_primary=1（与 resolveUserDepts 一致），无有效关系主部门再回退 sys_user.dept_id
       const deptId =
         linkedPrimaryDeptId !== undefined && deptNames.has(linkedPrimaryDeptId) ? linkedPrimaryDeptId : legacyDeptId;
-      const roleIds = [...new Set(rolesByUser.get(id) ?? [])].sort((a, b) => a - b);
+      const roleIds = [...new Set(rolesByUser.get(id) ?? [])]
+        .filter((roleId) => roleNames.has(roleId))
+        .sort((a, b) => a - b);
       return {
         id,
         name: String(row.name),
@@ -260,7 +266,10 @@ export class FormOptionService {
 
   /** 角色候选项（角色弹窗选择器使用；含备注供带出字段；按 id 升序） */
   async listRoles(): Promise<FormRoleOption[]> {
-    const result = await rawQuery(this.FormDef, 'SELECT id, name, remark FROM `sys_role` ORDER BY id ASC');
+    const result = await rawQuery(
+      this.FormDef,
+      'SELECT id, name, remark FROM `sys_role` WHERE is_deleted = 0 ORDER BY id ASC',
+    );
     return rawQueryRows(result).map((row) => ({
       id: Number(row.id),
       name: String(row.name),

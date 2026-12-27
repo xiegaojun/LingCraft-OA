@@ -1823,20 +1823,44 @@ export interface RecycleRecordItem {
   recordTitle: string;
   /** 应用名：引用该表单的菜单名（按菜单 id 升序；无菜单引用时为空数组，界面显示「—」） */
   appNames: string[];
+  deletedBy: number | null;
+  /** 删除人姓名（缺失时为 null，界面显示「—」） */
+  deletedByName: string | null;
   deletedAt: string | null;
 }
 
-/** 回收站文件页签条目：当前账号删除的一个文件 */
+/** 回收站文件页签条目：一个被删除的文件（内置应用数据，所有拥有回收站菜单权限的用户可见） */
 export interface RecycleFileItem {
   id: number;
   name: string;
   size: number;
   mime: string;
-  /** 原文件夹仍存在时为原文件夹 id；原文件夹已删除（恢复时回到根目录）时为 null */
+  /** 原文件夹仍存在（未软删）时为原文件夹 id；原文件夹已删除（恢复时回到根目录）时为 null */
   folderId: number | null;
   folderName: string;
   /** 原文件夹路径（从根到所在文件夹）；原文件夹已删除时为空数组 */
   folderPath: string[];
+  deletedBy: number | null;
+  deletedByName: string | null;
+  deletedAt: string | null;
+}
+
+/** 回收站「内置应用」页签实体类型 */
+export type RecycleBuiltinEntityType =
+  'user' | 'role' | 'dept' | 'menu' | 'form' | 'view' | 'flow' | 'dashboard' | 'folder';
+
+/** 回收站「内置应用」页签条目：内置应用删除的实体 */
+export interface RecycleBuiltinItem {
+  type: RecycleBuiltinEntityType;
+  /** 所属应用（内置应用名） */
+  appName: string;
+  /** 类型（用户/角色/部门/菜单/表单/视图/流程/看板/文件夹） */
+  typeName: string;
+  id: number;
+  /** 名称：用户为「姓名（账号）」，其余为实体名称 */
+  name: string;
+  deletedBy: number | null;
+  deletedByName: string | null;
   deletedAt: string | null;
 }
 

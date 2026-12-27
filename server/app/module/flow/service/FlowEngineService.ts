@@ -4,6 +4,7 @@ import { paginate, type ListPage, type ListQuery } from '../../../lib/list_query
 import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
+import { SysDeptLeader } from '../../dept/model/SysDeptLeader.ts';
 import { SysUserDept } from '../../dept/model/SysUserDept.ts';
 import { deriveRecordTitle } from '../../form/lib/record-title.ts';
 import { quoteIdentifier, type FormField } from '../../form/lib/schema.ts';
@@ -955,7 +956,7 @@ export class FlowEngineService {
       throw new ApiError(400, '不能转交给自己');
     }
     const targetUser = await SysUser.findOne({ id: targetUserId });
-    if (!targetUser || targetUser.status !== 'enabled') {
+    if (!targetUser || targetUser.isDeleted || targetUser.status !== 'enabled') {
       throw new ApiError(400, '转交目标用户不存在或已停用');
     }
     const nodeTasks = await this.FlowTask.find({ instanceId: Number(instance.id), nodeId: task.nodeId });
@@ -1598,7 +1599,9 @@ export class FlowEngineService {
     const grantedMenuIds = permissions ? new Set(permissions.menuIds) : null;
     const grantedButtonCodes = permissions ? new Set(permissions.buttonCodes) : null;
     const hasButton = (code: string): boolean => grantedButtonCodes === null || grantedButtonCodes.has(code);
-    const allMenus = await this.SysMenu.find().order('sort', 'asc').order('id', 'asc');
+    const allMenus = (await this.SysMenu.find().order('sort', 'asc').order('id', 'asc')).filter(
+      (menu) => !menu.isDeleted,
+    );
     const accessibleMenus = allMenus.filter((menu) => grantedMenuIds === null || grantedMenuIds.has(Number(menu.id)));
     const formMenus = accessibleMenus.filter((menu) => menu.contentType === 'form');
     const viewMenus = accessibleMenus.filter(
@@ -1978,7 +1981,7 @@ export class FlowEngineService {
     if (cc.type === 'role') {
       for (const roleId of cc.roleIds) {
         const role = await this.SysRole.findOne({ id: roleId });
-        if (!role) {
+        if (!role || role.isDeleted) {
           throw new ApiError(400, `连线「${edge.id}」的抄送角色不存在：${roleId}`);
         }
       }
@@ -1990,7 +1993,7 @@ export class FlowEngineService {
     const result: number[] = [];
     for (const userId of cc.userIds) {
       const found = byId.get(Number(userId));
-      if (found && found.status === 'enabled' && !result.includes(Number(userId))) {
+      if (found && !found.isDeleted && found.status === 'enabled' && !result.includes(Number(userId))) {
         result.push(Number(userId));
       }
     }
@@ -2087,7 +2090,7 @@ export class FlowEngineService {
     const result: number[] = [];
     for (const userId of userIds) {
       const found = byId.get(Number(userId));
-      if (!found || found.status !== 'enabled') {
+      if (!found || found.isDeleted || found.status !== 'enabled') {
         throw new ApiError(400, `审批节点「${node.name}」的审批人不存在或已停用：${userId}`);
       }
       if (!result.includes(Number(userId))) {
@@ -2109,7 +2112,7 @@ export class FlowEngineService {
   private async enabledUsersOfRoleIds(roleIdsInput: number[], nodePrefix: string): Promise<number[]> {
     for (const roleId of roleIdsInput) {
       const role = await this.SysRole.findOne({ id: roleId });
-      if (!role) {
+      if (!role || role.isDeleted) {
         throw new ApiError(400, `${nodePrefix}的角色不存在：${roleId}`);
       }
     }
@@ -2129,7 +2132,7 @@ export class FlowEngineService {
   private async assertDeptsExist(deptIdsInput: number[], prefix: string): Promise<void> {
     for (const deptId of deptIdsInput) {
       const dept = await this.SysDept.findOne({ id: deptId });
-      if (!dept) {
+      if (!dept || dept.isDeleted) {
         throw new ApiError(400, `${prefix}部门不存在：${deptId}`);
       }
     }
@@ -2152,7 +2155,7 @@ export class FlowEngineService {
     for (const link of links) {
       const userId = Number(link.userId);
       const user = byId.get(userId);
-      if (user && user.status === 'enabled' && !result.includes(userId)) {
+      if (user && !user.isDeleted && user.status === 'enabled' && !result.includes(userId)) {
         result.push(userId);
       }
     }
@@ -2166,17 +2169,36 @@ export class FlowEngineService {
       throw new ApiError(400, `发起人未归属部门，无法确定审批节点「${node.name}」的部门负责人`);
     }
     const dept = await this.SysDept.findOne({ id: deptId });
-    if (!dept) {
+    if (!dept || dept.isDeleted) {
       throw new ApiError(400, `发起人所属部门不存在，无法确定审批节点「${node.name}」的部门负责人`);
     }
-    if (dept.leaderId === null || dept.leaderId === undefined) {
-      throw new ApiError(400, `发起人所在部门未设置负责人，无法确定审批节点「${node.name}」的部门负责人`);
+    // 优先从部门-负责人关系表取首位未软删且启用的负责人（软删视同不存在，多负责人时自动顺延）
+    const leaderRows = rawQueryRows(
+      await rawQuery(
+        SysDeptLeader,
+        `SELECT u.id AS user_id FROM \`sys_dept_leader\` dl
+         JOIN \`sys_user\` u ON u.id = dl.user_id AND u.is_deleted = 0 AND u.status = 'enabled'
+         WHERE dl.dept_id = ? ORDER BY dl.user_id ASC LIMIT 1`,
+        [deptId],
+      ),
+    );
+    if (leaderRows.length > 0) {
+      return Number(leaderRows[0].user_id);
     }
-    const leader = await SysUser.findOne({ id: Number(dept.leaderId) });
-    if (!leader || leader.status !== 'enabled') {
-      throw new ApiError(400, `发起人所在部门的负责人不存在或已停用，无法确定审批节点「${node.name}」的部门负责人`);
+    const relationRows = rawQueryRows(
+      await rawQuery(SysDeptLeader, 'SELECT id FROM `sys_dept_leader` WHERE dept_id = ? LIMIT 1', [deptId]),
+    );
+    if (relationRows.length === 0) {
+      // 无关系表记录时回退旧 leader_id
+      if (dept.leaderId === null || dept.leaderId === undefined) {
+        throw new ApiError(400, `发起人所在部门未设置负责人，无法确定审批节点「${node.name}」的部门负责人`);
+      }
+      const leader = await SysUser.findOne({ id: Number(dept.leaderId) });
+      if (leader && !leader.isDeleted && leader.status === 'enabled') {
+        return Number(leader.id);
+      }
     }
-    return Number(leader.id);
+    throw new ApiError(400, `发起人所在部门的负责人不存在或已停用，无法确定审批节点「${node.name}」的部门负责人`);
   }
 
   /** 为审批节点的每位审批人创建一条待办任务 */
@@ -2480,7 +2502,7 @@ export class FlowEngineService {
     }
     try {
       const initiator = await SysUser.findOne({ id: initiatorId });
-      if (!initiator) {
+      if (!initiator || initiator.isDeleted) {
         throw new ApiError(400, '发起人不存在，无法预解析审批人');
       }
       const userIds = await this.resolveNodeApprovers(node, undefined, initiator);
@@ -2497,7 +2519,7 @@ export class FlowEngineService {
     const names: string[] = [];
     for (const roleId of roleIds) {
       const role = await this.SysRole.findOne({ id: Number(roleId) });
-      if (role) {
+      if (role && !role.isDeleted) {
         names.push(role.name);
       }
     }
@@ -2509,7 +2531,7 @@ export class FlowEngineService {
     const names: string[] = [];
     for (const deptId of deptIds) {
       const dept = await this.SysDept.findOne({ id: Number(deptId) });
-      if (dept) {
+      if (dept && !dept.isDeleted) {
         names.push(dept.name);
       }
     }

@@ -17,9 +17,9 @@ import type { MenuItem, RecycleFileItem } from '@/types/api';
 import { doubleConfirm } from './recycle-confirm';
 
 /**
- * 回收站「文件」页签：只展示当前登录账号自己删除的文件（admin 同样只看自己删除的）。
- * 列表列为名称、原文件夹路径、大小、删除时间；原文件夹已被删除时路径显示「根目录」（恢复时回到根目录）。
- * 行操作 恢复 / 彻底删除 按固定按钮权限 menu:<menuId>:restore|purge 显隐；顶部 全部恢复 / 全部删除 为强二次确认；
+ * 回收站「文件」页签：展示全部已删除的文件（内置应用数据，所有拥有回收站菜单权限的用户可见，不论删除人）。
+ * 列表列为名称、原文件夹路径、大小、删除人、删除时间；原文件夹已被删除时路径显示「根目录」（恢复时回到根目录）。
+ * 行操作 恢复 / 彻底删除 按固定按钮权限 menu:<menuId>:restoreBuiltin|purgeBuiltin 显隐；顶部 全部恢复 / 全部删除 为强二次确认；
  * 彻底删除文件会删除元数据行与服务器磁盘物理文件；分页默认每页 10 条。
  */
 const props = defineProps<{
@@ -27,8 +27,8 @@ const props = defineProps<{
 }>();
 
 const auth = useAuthStore();
-const canRestore = computed(() => auth.hasMenuButton(props.menu.id, 'restore'));
-const canPurge = computed(() => auth.hasMenuButton(props.menu.id, 'purge'));
+const canRestore = computed(() => auth.hasMenuButton(props.menu.id, 'restoreBuiltin'));
+const canPurge = computed(() => auth.hasMenuButton(props.menu.id, 'purgeBuiltin'));
 
 const { items, total, page, pageSize, tablePrefs, loading, loadError, load, handlePageChange, handlePageSizeChange } =
   usePagedList<RecycleFileItem>(
@@ -204,7 +204,7 @@ async function handlePurgeAll(): Promise<void> {
           :min-width="tablePrefs.columnWidth('name') ? undefined : 180"
           show-overflow-tooltip
         >
-          <template #default="{ row }">
+          <template v-slot:default="{ row }">
             <span class="recycle-file-name" data-testid="recycle-file-name">{{ row.name }}</span>
           </template>
         </el-table-column>
@@ -215,13 +215,23 @@ async function handlePurgeAll(): Promise<void> {
           :min-width="tablePrefs.columnWidth('folderPath') ? undefined : 180"
           show-overflow-tooltip
         >
-          <template #default="{ row }">
+          <template v-slot:default="{ row }">
             <span class="recycle-folder-path" data-testid="recycle-file-folder-path">{{ folderPathText(row) }}</span>
           </template>
         </el-table-column>
         <el-table-column column-key="size" label="大小" :width="tablePrefs.columnWidth('size') ?? 100" align="right">
-          <template #default="{ row }">
+          <template v-slot:default="{ row }">
             <span data-testid="recycle-file-size">{{ formatFileSize(row.size) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column
+          column-key="deletedBy"
+          label="删除人"
+          :width="tablePrefs.columnWidth('deletedBy') ?? 140"
+          show-overflow-tooltip
+        >
+          <template v-slot:default="{ row }">
+            <span data-testid="recycle-file-deleted-by">{{ row.deletedByName ?? '—' }}</span>
           </template>
         </el-table-column>
         <el-table-column
@@ -230,12 +240,12 @@ async function handlePurgeAll(): Promise<void> {
           :width="tablePrefs.columnWidth('deletedAt') ?? 180"
           show-overflow-tooltip
         >
-          <template #default="{ row }">
+          <template v-slot:default="{ row }">
             <span data-testid="recycle-file-deleted-at">{{ row.deletedAt ?? '—' }}</span>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="160" align="center" fixed="right">
-          <template #default="{ row }">
+          <template v-slot:default="{ row }">
             <div class="row-actions">
               <el-button
                 v-if="canRestore"

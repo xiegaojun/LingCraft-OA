@@ -138,6 +138,7 @@ export class FormService {
     return menus
       .filter(
         (menu) =>
+          !menu.isDeleted &&
           menu.contentType === 'form' &&
           menu.target !== null &&
           menu.target !== undefined &&
@@ -370,18 +371,18 @@ export class FormService {
     return this.getForm(Number(form.id));
   }
 
-  /** 删除表单：仅软删元数据，绝不 DROP 业务表（ADR-0002） */
-  async deleteForm(rawId: unknown): Promise<void> {
+  /** 删除表单（软删进入回收站，记录删除人/删除时间）：仅软删元数据，绝不 DROP 业务表（ADR-0002） */
+  async deleteForm(rawId: unknown, deletedBy: number): Promise<void> {
     const form = await this.getActiveForm(rawId);
-    await this.FormDef.update({ id: form.id }, { isDeleted: true });
+    await this.FormDef.update({ id: form.id }, { isDeleted: true, deletedBy, deletedAt: new Date() });
   }
 
   /**
-   * 批量删除表单（整批原子软删）：先校验全部 id 存在且未软删，
-   * 任一不可删则整批失败并返回具体原因（404「表单不存在（ID：x）」），校验通过后再逐个软删元数据；
+   * 批量删除表单（整批原子软删进入回收站）：先校验全部 id 存在且未软删，
+   * 任一不可删则整批失败并返回具体原因（404「表单不存在（ID：x）」），校验通过后再逐个软删元数据并记录删除人/删除时间；
    * 绝不 DROP 业务表（ADR-0002）。
    */
-  async batchDeleteForms(input: unknown): Promise<void> {
+  async batchDeleteForms(input: unknown, deletedBy: number): Promise<void> {
     const ids = parseBatchDeleteIds(input);
     const forms: FormDef[] = [];
     for (const id of ids) {
@@ -391,8 +392,9 @@ export class FormService {
       }
       forms.push(form);
     }
+    const deletedAt = new Date();
     for (const form of forms) {
-      await this.FormDef.update({ id: form.id }, { isDeleted: true });
+      await this.FormDef.update({ id: form.id }, { isDeleted: true, deletedBy, deletedAt });
     }
   }
 
@@ -415,7 +417,7 @@ export class FormService {
     if (!Number.isInteger(id) || id <= 0) {
       throw new ApiError(404, '记录不存在');
     }
-    const form = await this.FormDef.findOne({ id });
+    const form = await this.FormDef.find({ id }).unscoped.first;
     if (!form) {
       throw new ApiError(404, '记录不存在');
     }

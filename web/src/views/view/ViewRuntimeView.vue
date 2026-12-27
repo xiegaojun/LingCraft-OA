@@ -503,11 +503,15 @@ async function handleDelete(record: FormRecordItem): Promise<void> {
     return;
   }
   try {
-    await ElMessageBox.confirm(`确定删除记录 #${record.id} 吗？删除后列表将不再显示该记录。`, '删除记录', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    });
+    await ElMessageBox.confirm(
+      `确定删除记录 #${record.id} 吗？删除后列表将不再显示该记录，可在回收站中恢复。`,
+      '删除记录',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+      },
+    );
   } catch {
     return;
   }
@@ -536,11 +540,15 @@ async function batchDeleteSelected(): Promise<void> {
     return;
   }
   try {
-    await ElMessageBox.confirm(`确定删除选中的 ${rows.length} 条记录吗？删除后列表将不再显示这些记录。`, '批量删除', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    });
+    await ElMessageBox.confirm(
+      `确定删除选中的 ${rows.length} 条记录吗？删除后列表将不再显示这些记录，可在回收站中恢复。`,
+      '批量删除',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+      },
+    );
   } catch {
     return;
   }

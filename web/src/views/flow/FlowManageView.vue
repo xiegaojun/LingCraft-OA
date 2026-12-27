@@ -112,7 +112,7 @@ function openEdit(flow: FlowItem): void {
 async function handleDelete(flow: FlowItem): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      `确定删除流程「${flow.name}」吗？删除不影响审批中的流程实例（实例使用发起时的流程定义快照）。`,
+      `确定删除流程「${flow.name}」吗？删除后可在回收站中恢复，不影响审批中的流程实例（实例使用发起时的流程定义快照）。`,
       '删除流程',
       {
         type: 'warning',
@@ -140,7 +140,7 @@ async function handleBatchDelete(): Promise<void> {
   }
   try {
     await ElMessageBox.confirm(
-      `确定删除选中的 ${ids.length} 个流程吗？删除不影响审批中的流程实例（实例使用发起时的流程定义快照）。`,
+      `确定删除选中的 ${ids.length} 个流程吗？删除后可在回收站中恢复，不影响审批中的流程实例（实例使用发起时的流程定义快照）。`,
       '批量删除流程',
       {
         type: 'warning',

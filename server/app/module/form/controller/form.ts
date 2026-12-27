@@ -108,7 +108,7 @@ export class FormController {
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
   async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'form-design', 'delete');
-    await this.formService.batchDeleteForms(body);
+    await this.formService.batchDeleteForms(body, Number(ctx.currentUser!.id));
     return success(null);
   }
 
@@ -116,7 +116,7 @@ export class FormController {
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'form-design', 'delete');
-    await this.formService.deleteForm(id);
+    await this.formService.deleteForm(id, Number(ctx.currentUser!.id));
     return success(null);
   }
 

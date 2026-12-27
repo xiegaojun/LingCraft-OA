@@ -76,15 +76,15 @@ export async function cleanupLegacyCustomButtons(): Promise<LegacyButtonCleanupR
       referenced.add(buttonId);
     }
   }
-  for (const view of await ViewDef.find()) {
+  for (const view of await ViewDef.find().unparanoid) {
     collectButtonRefs(view.buttons, legacyIds, referenced);
   }
-  for (const form of await FormDef.find()) {
+  for (const form of await FormDef.find().unparanoid) {
     collectButtonRefs(form.buttons, legacyIds, referenced);
     collectButtonRefs(form.rule, legacyIds, referenced);
     collectButtonRefs(form.layout, legacyIds, referenced);
   }
-  for (const flowDef of await FlowDef.find()) {
+  for (const flowDef of await FlowDef.find().unparanoid) {
     collectButtonRefs(flowDef.definition, legacyIds, referenced);
   }
   for (const instance of await FlowInstance.find()) {

@@ -154,7 +154,7 @@ export class FlowController {
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
   async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'flow-design', 'delete');
-    await this.flowDefService.batchDeleteFlows(body);
+    await this.flowDefService.batchDeleteFlows(body, Number(ctx.currentUser!.id));
     return success(null);
   }
 
@@ -162,7 +162,7 @@ export class FlowController {
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'flow-design', 'delete');
-    await this.flowDefService.deleteFlow(id);
+    await this.flowDefService.deleteFlow(id, Number(ctx.currentUser!.id));
     return success(null);
   }
 }

@@ -174,7 +174,7 @@ export class UserController {
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
   async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'user-manage', 'delete');
-    await this.userService.batchDeleteUsers(body);
+    await this.userService.batchDeleteUsers(body, Number(ctx.currentUser!.id));
     return success(null);
   }
 
@@ -182,7 +182,7 @@ export class UserController {
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'user-manage', 'delete');
-    await this.userService.deleteUser(id);
+    await this.userService.deleteUser(id, Number(ctx.currentUser!.id));
     return success(null);
   }
 }

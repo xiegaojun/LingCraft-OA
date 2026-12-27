@@ -427,8 +427,16 @@ describe('回收站删除审计：业务记录/文件软删写入 deleted_by 与
       expect(Number(row.deleted_by), file.name).toBe(manager.userId);
       expect(row.deleted_at, file.name).toBeTruthy();
     }
-    const folders = await queryRows('SELECT id FROM sys_file_folder WHERE id IN (?, ?)', [parentId, childId]);
-    expect(folders).toHaveLength(0);
+    const folders = await queryRows<Record<string, unknown>>(
+      'SELECT id, is_deleted, deleted_by, deleted_at FROM sys_file_folder WHERE id IN (?, ?)',
+      [parentId, childId],
+    );
+    expect(folders).toHaveLength(2);
+    for (const folder of folders) {
+      expect(Number(folder.is_deleted)).toBe(1);
+      expect(Number(folder.deleted_by)).toBe(manager.userId);
+      expect(folder.deleted_at).toBeTruthy();
+    }
   });
 
   test('更换/移除头像：旧头像软删记为当前账号删除，新头像删除标记为空', async () => {

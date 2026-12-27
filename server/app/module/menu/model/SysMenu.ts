@@ -122,6 +122,16 @@ export class SysMenu extends Bone {
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })
   declare isBuiltin: boolean;
 
+  /** 软删除标记：删除业务菜单仅软删（进入回收站），保留按钮配置与角色授权以便原样恢复 */
+  @Attribute(DataTypes.BOOLEAN, { allowNull: false })
+  declare isDeleted: boolean;
+
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare deletedBy: bigint | null;
+
+  @Attribute(DataTypes.DATE, { allowNull: true })
+  declare deletedAt: Date | null;
+
   @Attribute(DataTypes.DATE, { allowNull: false })
   declare createdAt: Date;
 

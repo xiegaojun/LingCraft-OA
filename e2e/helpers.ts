@@ -465,6 +465,8 @@ export async function cleanupTestData(request: APIRequestContext, options: Clean
       await removeDepts((await treeRes.json()).data as TreeItem[]);
     }
   }
+  // 清理经 API 软删进入回收站的内置应用数据（用户/角色/部门/菜单/定义/文件夹），避免跨用例累积占用名称
+  await purgeRecycleBin(request);
 }
 
 /** 清理文件管理测试数据：软删全部文件（含系统/业务归档），再删除全部用户文件夹（归档根保留），最后清空 admin 回收站 */
@@ -511,8 +513,9 @@ export async function cleanupFileData(request: APIRequestContext): Promise<void>
 }
 
 /**
- * 清空 admin 回收站：彻底删除 admin 本人删除的全部业务记录与文件（含磁盘物理文件），
- * 保证各用例的回收站列表只包含本用例数据（按删除人隔离，其他账号删除的数据不受影响）。
+ * 清空回收站测试数据：彻底删除 admin 本人删除的全部业务记录与文件（含磁盘物理文件）、
+ * 以及全部内置应用数据（含其他账号软删的用户/角色/菜单/定义/文件夹），
+ * 保证各用例的回收站列表只包含本用例数据。
  */
 export async function purgeRecycleBin(request: APIRequestContext): Promise<void> {
   const login = await request.post('/api/auth/login', {
@@ -521,7 +524,11 @@ export async function purgeRecycleBin(request: APIRequestContext): Promise<void>
   if (!login.ok()) return;
   const token = (await login.json()).data.token as string;
   const headers = authHeaders(token);
-  for (const url of ['/api/recycle/records/purge-all', '/api/recycle/files/purge-all']) {
+  for (const url of [
+    '/api/recycle/records/purge-all',
+    '/api/recycle/files/purge-all',
+    '/api/recycle/builtin/purge-all',
+  ]) {
     try {
       await request.post(url, { headers });
     } catch {

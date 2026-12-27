@@ -108,7 +108,7 @@ export class DashboardController {
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
   async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'dashboard-design', 'delete');
-    await this.dashboardService.batchDeleteDashboards(body);
+    await this.dashboardService.batchDeleteDashboards(body, Number(ctx.currentUser!.id));
     return success(null);
   }
 
@@ -116,7 +116,7 @@ export class DashboardController {
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'dashboard-design', 'delete');
-    await this.dashboardService.deleteDashboard(id);
+    await this.dashboardService.deleteDashboard(id, Number(ctx.currentUser!.id));
     return success(null);
   }
 }

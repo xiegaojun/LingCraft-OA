@@ -62,6 +62,8 @@ interface RecycleRecordBody {
   formName: string;
   recordId: number;
   recordTitle: string;
+  deletedBy: number | null;
+  deletedByName: string | null;
   deletedAt: string | null;
   /** 引用该表单的菜单名（按菜单 id 升序；无菜单引用时为空数组） */
   appNames: string[];
@@ -82,6 +84,8 @@ interface RecycleFileBody {
   folderId: number | null;
   folderName: string;
   folderPath: string[];
+  deletedBy: number | null;
+  deletedByName: string | null;
   deletedAt: string | null;
 }
 
@@ -126,6 +130,8 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
   let tableName: string;
   let restoreConfigId: number;
   let purgeConfigId: number;
+  let restoreBuiltinConfigId: number;
+  let purgeBuiltinConfigId: number;
   let fileManageConfigIds: number[];
 
   beforeAll(async () => {
@@ -157,13 +163,17 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     expect(grantRes.status).toBe(200);
     const tree = (grantRes.body.data as { tree: Array<{ code: string | null; children: GrantButtonNode[] }> }).tree;
     const recycleButtons = tree.find((node) => node.code === 'recycle-bin')?.children ?? [];
-    restoreConfigId = recycleButtons.find((button) => button.code.endsWith(':restore'))!.configId;
-    purgeConfigId = recycleButtons.find((button) => button.code.endsWith(':purge'))!.configId;
+    restoreConfigId = recycleButtons.find((button) => button.code.endsWith(':restoreBusiness'))!.configId;
+    purgeConfigId = recycleButtons.find((button) => button.code.endsWith(':purgeBusiness'))!.configId;
+    restoreBuiltinConfigId = recycleButtons.find((button) => button.code.endsWith(':restoreBuiltin'))!.configId;
+    purgeBuiltinConfigId = recycleButtons.find((button) => button.code.endsWith(':purgeBuiltin'))!.configId;
     fileManageConfigIds = (tree.find((node) => node.code === 'file-manage')?.children ?? []).map(
       (button) => button.configId,
     );
     expect(restoreConfigId).toBeGreaterThan(0);
     expect(purgeConfigId).toBeGreaterThan(0);
+    expect(restoreBuiltinConfigId).toBeGreaterThan(0);
+    expect(purgeBuiltinConfigId).toBeGreaterThan(0);
     expect(fileManageConfigIds).toHaveLength(5);
 
     const formRes = await withAuth(app.httpRequest().post('/api/forms')).send({
@@ -223,12 +233,12 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     return createUserAndLogin(username, [roleId], '表单用户');
   }
 
-  /** 文件管理（全部固定按钮）+ 回收站（恢复/彻底删除）用户 */
+  /** 文件管理（全部固定按钮）+ 回收站（恢复/彻底删除（内置应用数据））用户 */
   async function createFileRecycleUser(username: string) {
     const roleId = await createRole(
       '文件管理与回收站',
       [fileManageMenuId, recycleMenuId],
-      [...fileManageConfigIds, restoreConfigId, purgeConfigId],
+      [...fileManageConfigIds, restoreBuiltinConfigId, purgeBuiltinConfigId],
     );
     return createUserAndLogin(username, [roleId], '文件用户');
   }
@@ -307,10 +317,11 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     expect(res.status, JSON.stringify(res.body)).toBe(200);
   }
 
-  test('回收站接口权限：未登录 401；无回收站菜单权限 403；有菜单缺按钮 403（恢复/彻底删除与全部操作）；admin 绕过', async () => {
+  test('回收站接口权限：未登录 401；无回收站菜单权限 403；有菜单缺按钮 403；业务/内置四按钮分别校验；admin 绕过', async () => {
     const endpoints: Array<[method: 'get' | 'post' | 'delete', url: string]> = [
       ['get', '/api/recycle/records'],
       ['get', '/api/recycle/files'],
+      ['get', '/api/recycle/builtin'],
       ['post', '/api/recycle/records/1/1/restore'],
       ['delete', '/api/recycle/records/1/1'],
       ['post', '/api/recycle/records/restore-all'],
@@ -319,6 +330,10 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
       ['delete', '/api/recycle/files/1'],
       ['post', '/api/recycle/files/restore-all'],
       ['post', '/api/recycle/files/purge-all'],
+      ['post', '/api/recycle/builtin/user/1/restore'],
+      ['delete', '/api/recycle/builtin/user/1'],
+      ['post', '/api/recycle/builtin/restore-all'],
+      ['post', '/api/recycle/builtin/purge-all'],
     ];
     for (const [method, url] of endpoints) {
       const res = await app.httpRequest()[method](url);
@@ -328,7 +343,7 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     // 没有回收站菜单权限的用户（只有表单菜单）：读与所有写操作均 403
     const formOnlyRole = await createRole('仅表单填报', [formMenuId]);
     const formOnly = await createUserAndLogin('perm-form', [formOnlyRole]);
-    for (const url of ['/api/recycle/records', '/api/recycle/files']) {
+    for (const url of ['/api/recycle/records', '/api/recycle/files', '/api/recycle/builtin']) {
       const res = await withAuth(app.httpRequest().get(url), formOnly.token);
       expect(res.status, url).toBe(403);
     }
@@ -350,6 +365,10 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
       () => withAuth(app.httpRequest().delete('/api/recycle/files/1'), menuOnly.token),
       () => withAuth(app.httpRequest().post('/api/recycle/files/restore-all'), menuOnly.token),
       () => withAuth(app.httpRequest().post('/api/recycle/files/purge-all'), menuOnly.token),
+      () => withAuth(app.httpRequest().post('/api/recycle/builtin/user/1/restore'), menuOnly.token),
+      () => withAuth(app.httpRequest().delete('/api/recycle/builtin/user/1'), menuOnly.token),
+      () => withAuth(app.httpRequest().post('/api/recycle/builtin/restore-all'), menuOnly.token),
+      () => withAuth(app.httpRequest().post('/api/recycle/builtin/purge-all'), menuOnly.token),
     ];
     for (const send of writeCalls) {
       const res = await send();
@@ -357,7 +376,7 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
       expect(res.body.message).toContain(`缺少按钮权限「menu:${recycleMenuId}:`);
     }
 
-    // 仅授予恢复按钮：恢复接口进入业务逻辑（无记录 404），彻底删除仍 403
+    // 仅授予业务数据恢复：业务恢复进入业务逻辑（无记录 404），业务彻底删除 403，文件/内置恢复 403
     const restoreOnlyRole = await createRole('回收站恢复员', [recycleMenuId], [restoreConfigId]);
     const restoreOnly = await createUserAndLogin('perm-restore', [restoreOnlyRole]);
     const restoreAllowed = await withAuth(
@@ -367,10 +386,38 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     expect(restoreAllowed.status).toBe(404);
     const purgeDenied = await withAuth(app.httpRequest().delete('/api/recycle/records/1/1'), restoreOnly.token);
     expect(purgeDenied.status).toBe(403);
-    expect(purgeDenied.body.message).toContain(`menu:${recycleMenuId}:purge`);
+    expect(purgeDenied.body.message).toContain(`menu:${recycleMenuId}:purgeBusiness`);
+    const fileRestoreDenied = await withAuth(app.httpRequest().post('/api/recycle/files/1/restore'), restoreOnly.token);
+    expect(fileRestoreDenied.status).toBe(403);
+    expect(fileRestoreDenied.body.message).toContain(`menu:${recycleMenuId}:restoreBuiltin`);
+    const builtinRestoreDenied = await withAuth(
+      app.httpRequest().post('/api/recycle/builtin/user/1/restore'),
+      restoreOnly.token,
+    );
+    expect(builtinRestoreDenied.status).toBe(403);
+
+    // 仅授予内置应用数据恢复：文件/内置恢复进入业务逻辑（无记录 404），业务恢复 403
+    const builtinOnlyRole = await createRole('内置恢复员', [recycleMenuId], [restoreBuiltinConfigId]);
+    const builtinOnly = await createUserAndLogin('perm-builtin', [builtinOnlyRole]);
+    const builtinRestoreAllowed = await withAuth(
+      app.httpRequest().post('/api/recycle/builtin/user/1/restore'),
+      builtinOnly.token,
+    );
+    expect(builtinRestoreAllowed.status).toBe(404);
+    const fileRestoreAllowed = await withAuth(
+      app.httpRequest().post('/api/recycle/files/1/restore'),
+      builtinOnly.token,
+    );
+    expect(fileRestoreAllowed.status).toBe(404);
+    const businessDenied = await withAuth(
+      app.httpRequest().post('/api/recycle/records/1/1/restore'),
+      builtinOnly.token,
+    );
+    expect(businessDenied.status).toBe(403);
+    expect(businessDenied.body.message).toContain(`menu:${recycleMenuId}:restoreBusiness`);
 
     // admin 绕过权限校验
-    for (const url of ['/api/recycle/records', '/api/recycle/files']) {
+    for (const url of ['/api/recycle/records', '/api/recycle/files', '/api/recycle/builtin']) {
       const res = await withAuth(app.httpRequest().get(url));
       expect(res.status, url).toBe(200);
     }
@@ -559,7 +606,7 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     expect(thirdPurge.body.data).toEqual({ purged: 0 });
   });
 
-  test('文件页签：仅展示本人删除的文件（admin 同样只看自己），默认每页 10 条；单条恢复回到原文件夹且直链恢复可用', async () => {
+  test('文件页签：全部已删除文件为内置应用数据（所有可见者可见、显示删除人）；单条恢复回到原文件夹；默认每页 10 条', async () => {
     const alice = await createFileRecycleUser('alice');
     const folder = await createFolder(alice.token, '资料夹');
     const doomed = await uploadFile(
@@ -584,24 +631,31 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
       folderId: folder.id,
       folderName: '资料夹',
       folderPath: ['资料夹'],
+      deletedBy: alice.userId,
+      deletedByName: '文件用户',
     });
     expect(list.list[0].deletedAt).toMatch(DATETIME_FORMAT);
     expect(list.list.some((item) => item.id === kept.id)).toBe(false);
 
-    // admin 只看自己删除的：alice 删除的文件对 admin 不可见
-    expect((await getRecycleFiles(adminToken)).total).toBe(0);
+    // admin 删除自己的文件：所有拥有回收站菜单权限的用户都能看到（不按删除人隔离）
     const adminFolder = await createFolder(adminToken, '管理员夹');
     const adminFile = await uploadFile(adminToken, { source: 'file', folderId: String(adminFolder.id) }, 'adm.txt');
     await deleteFileAs(adminToken, adminFile.id);
-    expect((await getRecycleFiles(adminToken)).list.map((item) => item.id)).toEqual([adminFile.id]);
-    expect((await getRecycleFiles(alice.token)).list.map((item) => item.id)).toEqual([doomed.id]);
+    const aliceSeeAll = await getRecycleFiles(alice.token);
+    expect(aliceSeeAll.total).toBe(2);
+    expect(aliceSeeAll.list.map((item) => item.id).sort()).toEqual([doomed.id, adminFile.id].sort());
+    expect(aliceSeeAll.list.find((item) => item.id === adminFile.id)).toMatchObject({
+      deletedByName: '超级管理员',
+    });
+    const adminSeeAll = await getRecycleFiles(adminToken);
+    expect(adminSeeAll.total).toBe(2);
 
-    // 单条恢复：回到原文件夹、直链恢复可用、列表与回收站同步、删除标记清空
-    const restoreRes = await withAuth(app.httpRequest().post(`/api/recycle/files/${doomed.id}/restore`), alice.token);
+    // 单条恢复：admin 可恢复 alice 删除的文件（回到原文件夹、直链恢复可用、删除标记清空）
+    const restoreRes = await withAuth(app.httpRequest().post(`/api/recycle/files/${doomed.id}/restore`), adminToken);
     expect(restoreRes.status).toBe(200);
     expect(restoreRes.body).toEqual({ code: 0, message: 'ok', data: null });
     expect((await app.httpRequest().get(doomed.url)).status).toBe(200);
-    expect((await getRecycleFiles(alice.token)).total).toBe(0);
+    expect((await getRecycleFiles(alice.token)).list.map((item) => item.id)).toEqual([adminFile.id]);
     const folderFiles = await withAuth(app.httpRequest().get(`/api/files?folderId=${folder.id}`), alice.token);
     expect(folderFiles.status).toBe(200);
     expect((folderFiles.body.data as FileListBody).list.map((item) => item.id).sort()).toEqual(
@@ -624,7 +678,10 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
       404,
     );
 
-    // 分页默认 10：再删除 11 个文件
+    // 分页默认 10：先彻底删除 admin 的文件（内置权限可操作他人删除的文件），再删除 11 个文件
+    expect((await withAuth(app.httpRequest().delete(`/api/recycle/files/${adminFile.id}`), alice.token)).status).toBe(
+      200,
+    );
     for (let index = 1; index <= 11; index += 1) {
       const file = await uploadFile(alice.token, { source: 'file', folderId: String(folder.id) }, `批量-${index}.txt`);
       await deleteFileAs(alice.token, file.id);
@@ -638,7 +695,7 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     expect(page2.list.map((item) => item.name)).toEqual(['批量-1.txt']);
   });
 
-  test('彻底删除文件：删除 sys_file 行与磁盘物理文件；不可删除他人删除的文件；全部彻底删除只清本人文件', async () => {
+  test('彻底删除文件：可彻底删除任意删除人的文件（含磁盘文件）；全部彻底删除清空全部已删文件', async () => {
     const alice = await createFileRecycleUser('alice');
     const storageDir = storageDirOf(app);
     const folder = await createFolder(alice.token, '删除夹');
@@ -650,7 +707,7 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     const f1Path = path.join(storageDir, f1.key);
     await expect(fsp.access(f1Path)).resolves.toBeUndefined();
 
-    // admin 删除自己的文件：alice 不可彻底删除它（404），其元数据行与磁盘文件保持不变
+    // admin 删除自己的文件：alice（拥有内置应用彻底删除权限）可以彻底删除它
     const adminFolder = await createFolder(adminToken, '管理员删除夹');
     const adminFile = await uploadFile(
       adminToken,
@@ -659,10 +716,10 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
       'adm',
     );
     await deleteFileAs(adminToken, adminFile.id);
-    const forbidden = await withAuth(app.httpRequest().delete(`/api/recycle/files/${adminFile.id}`), alice.token);
-    expect(forbidden.status).toBe(404);
-    expect(await queryRows('SELECT id FROM sys_file WHERE id = ?', [adminFile.id])).toHaveLength(1);
-    await expect(fsp.access(path.join(storageDir, adminFile.key))).resolves.toBeUndefined();
+    const purgeAdminFile = await withAuth(app.httpRequest().delete(`/api/recycle/files/${adminFile.id}`), alice.token);
+    expect(purgeAdminFile.status).toBe(200);
+    expect(await queryRows('SELECT id FROM sys_file WHERE id = ?', [adminFile.id])).toHaveLength(0);
+    await expect(fsp.access(path.join(storageDir, adminFile.key))).rejects.toMatchObject({ code: 'ENOENT' });
 
     // 彻底删除 f1：元数据行与磁盘文件均被删除，直链 404；同文件夹其它文件不受影响
     const purgeRes = await withAuth(app.httpRequest().delete(`/api/recycle/files/${f1.id}`), alice.token);
@@ -677,21 +734,23 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     // 重复彻底删除已不存在的文件：404
     expect((await withAuth(app.httpRequest().delete(`/api/recycle/files/${f1.id}`), alice.token)).status).toBe(404);
 
-    // alice 全部彻底删除：仅清掉自己的 f2（admin 的已删文件不受影响）
+    // 全部彻底删除：清空全部已删文件（不限删除人）
+    const adminFolder2 = await createFolder(adminToken, '管理员删除夹2');
+    const adminFile2 = await uploadFile(
+      adminToken,
+      { source: 'file', folderId: String(adminFolder2.id) },
+      'admin2.txt',
+      'adm2',
+    );
+    await deleteFileAs(adminToken, adminFile2.id);
     const purgeAll = await withAuth(app.httpRequest().post('/api/recycle/files/purge-all'), alice.token);
     expect(purgeAll.status).toBe(200);
-    expect(purgeAll.body.data).toEqual({ purged: 1 });
+    expect(purgeAll.body.data).toEqual({ purged: 2 });
     expect(await queryRows('SELECT id FROM sys_file WHERE id = ?', [f2.id])).toHaveLength(0);
     await expect(fsp.access(path.join(storageDir, f2.key))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await queryRows('SELECT id FROM sys_file WHERE id = ?', [adminFile2.id])).toHaveLength(0);
+    await expect(fsp.access(path.join(storageDir, adminFile2.key))).rejects.toMatchObject({ code: 'ENOENT' });
     expect((await getRecycleFiles(alice.token)).total).toBe(0);
-    expect((await getRecycleFiles(adminToken)).list.map((item) => item.id)).toEqual([adminFile.id]);
-    await expect(fsp.access(path.join(storageDir, adminFile.key))).resolves.toBeUndefined();
-
-    // admin 全部彻底删除自己的 1 个文件
-    const adminPurgeAll = await withAuth(app.httpRequest().post('/api/recycle/files/purge-all'), adminToken);
-    expect(adminPurgeAll.body.data).toEqual({ purged: 1 });
-    expect(await queryRows('SELECT id FROM sys_file WHERE id = ?', [adminFile.id])).toHaveLength(0);
-    await expect(fsp.access(path.join(storageDir, adminFile.key))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   test('删除文件夹场景：文件逐个记为删除人；恢复时原文件夹不存在回到根目录，原文件夹存在回到原文件夹', async () => {

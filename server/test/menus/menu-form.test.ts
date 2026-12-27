@@ -276,15 +276,16 @@ describe('菜单内容类型「表单」：目标表单校验与默认按钮生�
     expect(noTarget.body.message).toBe('请选择目标表单');
   });
 
-  test('删除「表单」菜单级联清理默认按钮；按钮权限码随菜单释放后可重新生成', async () => {
+  test('删除「表单」菜单（软删进入回收站）保留默认按钮；新菜单重新生成自己的默认按钮', async () => {
     const form = await createForm('报销单');
     const created = (await createMenu({ ...FORM_MENU, target: form.id })).body.data as MenuItemBody;
     expect(await listButtons(created.id)).toHaveLength(1);
 
     const removed = await withAuth(app.httpRequest().delete(`/api/menus/${created.id}`));
     expect(removed.status).toBe(200);
-    expect(await listButtons(created.id)).toHaveLength(0);
-    expect(await listButtons()).toHaveLength(0);
+    // 软删保留默认按钮（彻底删除菜单时才清理）
+    expect(await listButtons(created.id)).toHaveLength(1);
+    expect(await listButtons()).toHaveLength(1);
 
     // 引用的表单定义不受影响
     const detail = await withAuth(app.httpRequest().get(`/api/forms/${form.id}`));
@@ -293,8 +294,8 @@ describe('菜单内容类型「表单」：目标表单校验与默认按钮生�
     // 新菜单（新 id）重新生成自己的默认按钮
     const recreated = (await createMenu({ ...FORM_MENU, target: form.id })).body.data as MenuItemBody;
     const buttons = await listButtons();
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0].code).toBe(`menu:${recreated.id}:submit`);
+    expect(buttons).toHaveLength(2);
+    expect(buttons.some((button) => button.code === `menu:${recreated.id}:submit`)).toBe(true);
   });
 
   test('未登录访问新建表单菜单接口返回 401', async () => {

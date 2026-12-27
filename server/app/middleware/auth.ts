@@ -52,7 +52,7 @@ export default function authMiddleware(options: AuthMiddlewareOptions, app: Appl
     }
 
     const user = await SysUser.findOne({ id: userId });
-    if (!user) {
+    if (!user || user.isDeleted) {
       sendError(ctx, 401, '登录凭证无效，请重新登录');
       return;
     }

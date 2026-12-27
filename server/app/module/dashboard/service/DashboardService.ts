@@ -174,17 +174,17 @@ export class DashboardService {
     return this.getDashboard(Number(dashboard.id));
   }
 
-  /** 删除看板（软删） */
-  async deleteDashboard(rawId: unknown): Promise<void> {
+  /** 删除看板（软删进入回收站，记录删除人/删除时间） */
+  async deleteDashboard(rawId: unknown, deletedBy: number): Promise<void> {
     const dashboard = await this.getActiveDashboard(rawId);
-    await this.DashboardDef.update({ id: dashboard.id }, { isDeleted: true });
+    await this.DashboardDef.update({ id: dashboard.id }, { isDeleted: true, deletedBy, deletedAt: new Date() });
   }
 
   /**
-   * 批量删除看板（整批原子软删）：先校验全部 id 存在且未软删，
-   * 任一不可删则整批失败并返回具体原因（404「看板不存在（ID：x）」），校验通过后再逐个软删。
+   * 批量删除看板（整批原子软删进入回收站）：先校验全部 id 存在且未软删，
+   * 任一不可删则整批失败并返回具体原因（404「看板不存在（ID：x）」），校验通过后再逐个软删并记录删除人/删除时间。
    */
-  async batchDeleteDashboards(input: unknown): Promise<void> {
+  async batchDeleteDashboards(input: unknown, deletedBy: number): Promise<void> {
     const ids = parseBatchDeleteIds(input);
     const dashboards: DashboardDef[] = [];
     for (const id of ids) {
@@ -194,8 +194,9 @@ export class DashboardService {
       }
       dashboards.push(dashboard);
     }
+    const deletedAt = new Date();
     for (const dashboard of dashboards) {
-      await this.DashboardDef.update({ id: dashboard.id }, { isDeleted: true });
+      await this.DashboardDef.update({ id: dashboard.id }, { isDeleted: true, deletedBy, deletedAt });
     }
   }
 

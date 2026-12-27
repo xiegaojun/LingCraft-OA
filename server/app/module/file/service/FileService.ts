@@ -346,9 +346,11 @@ export class FileService {
     return this.resolvePhysicalFile(file, storageDir);
   }
 
-  /** 文件夹树：归档根（系统文件/业务文件）+ 日期层级 + 用户文件夹，按 sort/id 升序 */
+  /** 文件夹树：归档根（系统文件/业务文件）+ 日期层级 + 用户文件夹，按 sort/id 升序（排除已软删文件夹） */
   async listFolderTree(): Promise<FolderTreeNode[]> {
-    const folders = await this.SysFileFolder.find().order('sort', 'asc').order('id', 'asc');
+    const folders = (await this.SysFileFolder.find().order('sort', 'asc').order('id', 'asc')).filter(
+      (folder) => !folder.isDeleted,
+    );
     const nodes = new Map<number, FolderTreeNode>();
     for (const folder of folders) {
       const item = this.toFolderItem(folder);
@@ -378,7 +380,13 @@ export class FileService {
     const maxSort = allFolders
       .filter((folder) => toNullableNumber(folder.parentId) === parentId)
       .reduce((max, folder) => Math.max(max, Number(folder.sort)), 0);
-    const folder = await this.SysFileFolder.create({ name, parentId, kind: 'user', sort: maxSort + 10 });
+    const folder = await this.SysFileFolder.create({
+      name,
+      parentId,
+      kind: 'user',
+      sort: maxSort + 10,
+      isDeleted: false,
+    });
     return this.toFolderItem(folder);
   }
 
@@ -427,7 +435,10 @@ export class FileService {
     return { ...this.toFolderItem(folder), parentId };
   }
 
-  /** 删除用户文件夹：递归删除子文件夹并软删其中全部文件（归档文件夹只读不可删除）；软删文件逐个记为当前账号删除 */
+  /**
+   * 删除用户文件夹（软删进入回收站）：递归软删子文件夹（各自成为内置应用页签条目）并软删其中未删除文件
+   * （文件各自记为当前账号删除进文件页签）；归档文件夹只读不可删除；文件夹与文件条目恢复/彻底删除互不联动。
+   */
   async deleteFolder(rawId: unknown, deletedBy: number): Promise<void> {
     const folder = await this.requireFolder(rawId);
     if (folder.kind !== 'user') {
@@ -453,10 +464,14 @@ export class FileService {
     const placeholders = ids.map(() => '?').join(', ');
     await rawQuery(
       this.SysFile,
-      `UPDATE \`sys_file\` SET \`is_deleted\` = 1, \`deleted_by\` = ?, \`deleted_at\` = NOW(), \`updated_at\` = NOW() WHERE \`folder_id\` IN (${placeholders})`,
+      `UPDATE \`sys_file\` SET \`is_deleted\` = 1, \`deleted_by\` = ?, \`deleted_at\` = NOW(), \`updated_at\` = NOW() WHERE \`folder_id\` IN (${placeholders}) AND \`is_deleted\` = 0`,
       [deletedBy, ...ids],
     );
-    await rawQuery(this.SysFileFolder, `DELETE FROM \`sys_file_folder\` WHERE \`id\` IN (${placeholders})`, ids);
+    await rawQuery(
+      this.SysFileFolder,
+      `UPDATE \`sys_file_folder\` SET \`is_deleted\` = 1, \`deleted_by\` = ?, \`deleted_at\` = NOW(), \`updated_at\` = NOW() WHERE \`id\` IN (${placeholders}) AND \`is_deleted\` = 0`,
+      [deletedBy, ...ids],
+    );
   }
 
   /** 文件列表（统一分页形状）：按文件夹（可选，含全部或 'root' 根目录）、关键词（文件名模糊，忽略大小写）过滤，支持排序 */
@@ -509,7 +524,7 @@ export class FileService {
       `SELECT f.id, f.name, f.storage_key, f.size, f.mime, f.folder_id, f.source, f.uploader_id, f.created_at,
               fo.name AS folder_name, u.name AS uploader_name
        FROM \`sys_file\` f
-       LEFT JOIN \`sys_file_folder\` fo ON fo.id = f.folder_id
+       LEFT JOIN \`sys_file_folder\` fo ON fo.id = f.folder_id AND fo.is_deleted = 0
        LEFT JOIN \`sys_user\` u ON u.id = f.uploader_id
        WHERE ${whereSql}
        ORDER BY ${FILE_SORT_ORDER_SQL[sort]}
@@ -536,7 +551,7 @@ export class FileService {
     const payload = requireObject(input);
     const folderId = parsePositiveId(payload.folderId, '请选择文件夹');
     const folder = await this.SysFileFolder.findOne({ id: folderId });
-    if (!folder) {
+    if (!folder || folder.isDeleted) {
       throw new ApiError(404, '文件夹不存在');
     }
     if (folder.kind !== 'user') {
@@ -702,18 +717,19 @@ export class FileService {
   }
 
   private async loadFoldersMap(): Promise<Map<number, SysFileFolder>> {
-    const folders = await this.SysFileFolder.find();
+    const folders = (await this.SysFileFolder.find()).filter((folder) => !folder.isDeleted);
     return new Map(folders.map((folder) => [Number(folder.id), folder]));
   }
 
   private async getAllFolders(): Promise<SysFileFolder[]> {
-    return this.SysFileFolder.find().order('sort', 'asc').order('id', 'asc');
+    const folders = await this.SysFileFolder.find().order('sort', 'asc').order('id', 'asc');
+    return folders.filter((folder) => !folder.isDeleted);
   }
 
   private async requireFolder(rawId: unknown): Promise<SysFileFolder> {
     const id = parsePathVariableId(rawId, '文件夹不存在');
     const folder = await this.SysFileFolder.findOne({ id });
-    if (!folder) {
+    if (!folder || folder.isDeleted) {
       throw new ApiError(404, '文件夹不存在');
     }
     return folder;
@@ -762,7 +778,7 @@ export class FileService {
   private async requireUserFolder(rawFolderId: unknown): Promise<SysFileFolder> {
     const folderId = parsePositiveId(rawFolderId, '请选择上传的文件夹');
     const folder = await this.SysFileFolder.findOne({ id: folderId });
-    if (!folder) {
+    if (!folder || folder.isDeleted) {
       throw new ApiError(404, '文件夹不存在');
     }
     if (folder.kind !== 'user') {
@@ -774,7 +790,8 @@ export class FileService {
   /** 确保归档目录存在：固定根「系统文件」/「业务文件」→ YYYY → MM → DD（本地时区） */
   private async ensureArchiveFolder(kind: 'system' | 'business', date: Date): Promise<SysFileFolder> {
     const rootName = kind === 'system' ? SYSTEM_ROOT_FOLDER : BUSINESS_ROOT_FOLDER;
-    const existingRoot: SysFileFolder | null = await this.SysFileFolder.findOne({ name: rootName, parentId: null });
+    const rawRoot: SysFileFolder | null = await this.SysFileFolder.findOne({ name: rootName, parentId: null });
+    const existingRoot = rawRoot && !rawRoot.isDeleted ? rawRoot : null;
     let current: SysFileFolder =
       existingRoot ??
       (await this.SysFileFolder.create({
@@ -782,13 +799,16 @@ export class FileService {
         parentId: null,
         kind,
         sort: kind === 'system' ? 10 : 20,
+        isDeleted: false,
       }));
     const segments = [String(date.getFullYear()), pad(date.getMonth() + 1), pad(date.getDate())];
     for (const segment of segments) {
       const parentId = Number(current.id);
-      const existingChild: SysFileFolder | null = await this.SysFileFolder.findOne({ name: segment, parentId });
+      const rawChild: SysFileFolder | null = await this.SysFileFolder.findOne({ name: segment, parentId });
+      const existingChild = rawChild && !rawChild.isDeleted ? rawChild : null;
       const child: SysFileFolder =
-        existingChild ?? (await this.SysFileFolder.create({ name: segment, parentId, kind, sort: 10 }));
+        existingChild ??
+        (await this.SysFileFolder.create({ name: segment, parentId, kind, sort: 10, isDeleted: false }));
       current = child;
     }
     return current;

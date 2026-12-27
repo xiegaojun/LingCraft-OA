@@ -160,11 +160,15 @@ describe('组织架构：多负责人与拖拽移动（Seam A）', () => {
       expect(node.leaderId).toBe(userB);
       expect(node.leaderName).toBe('乙');
 
-      // 删除部门清理负责人关系
+      // 删除部门（软删进入回收站）保留负责人关系，恢复时可原样还原
       await updateDept(dept.id, { leaderIds: [userB] });
       const removedDept = await withAuth(app.httpRequest().delete(`/api/depts/${dept.id}`));
       expect(removedDept.status).toBe(200);
-      expect(await queryRows('SELECT id FROM sys_dept_leader WHERE dept_id = ?', [dept.id])).toHaveLength(0);
+      expect(await queryRows('SELECT id FROM sys_dept_leader WHERE dept_id = ?', [dept.id])).toHaveLength(1);
+      const deletedDept = await queryRows<Record<string, unknown>>('SELECT is_deleted FROM sys_dept WHERE id = ?', [
+        dept.id,
+      ]);
+      expect(Number(deletedDept[0].is_deleted)).toBe(1);
     });
   });
 

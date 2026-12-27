@@ -193,7 +193,7 @@ export class ViewController {
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/batch-delete' })
   async batchRemove(@HTTPBody() body: unknown, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'view-design', 'delete');
-    await this.viewService.batchDeleteViews(body);
+    await this.viewService.batchDeleteViews(body, Number(ctx.currentUser!.id));
     return success(null);
   }
 
@@ -201,7 +201,7 @@ export class ViewController {
   @HTTPMethod({ method: HTTPMethodEnum.DELETE, path: '/:id' })
   async remove(@HTTPParam({ name: 'id' }) id: string, @HTTPContext() ctx: Context): Promise<ApiEnvelope<null>> {
     await this.permissionService.assertBuiltinAppButtonPermission(ctx.currentUser!, 'view-design', 'delete');
-    await this.viewService.deleteView(id);
+    await this.viewService.deleteView(id, Number(ctx.currentUser!.id));
     return success(null);
   }
 }

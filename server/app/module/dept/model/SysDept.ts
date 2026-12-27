@@ -29,6 +29,16 @@ export class SysDept extends Bone {
   @Attribute(DataTypes.BIGINT, { allowNull: true })
   declare leaderId: bigint | null;
 
+  /** 软删除标记：删除部门仅软删（进入回收站） */
+  @Attribute(DataTypes.BOOLEAN, { allowNull: false })
+  declare isDeleted: boolean;
+
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare deletedBy: bigint | null;
+
+  @Attribute(DataTypes.DATE, { allowNull: true })
+  declare deletedAt: Date | null;
+
   @Attribute(DataTypes.DATE, { allowNull: false })
   declare createdAt: Date;
 

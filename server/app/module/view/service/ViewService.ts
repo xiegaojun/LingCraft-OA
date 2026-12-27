@@ -716,17 +716,17 @@ export class ViewService {
     return Number(existing.id);
   }
 
-  /** 删除视图（软删） */
-  async deleteView(rawId: unknown): Promise<void> {
+  /** 删除视图（软删进入回收站，记录删除人/删除时间） */
+  async deleteView(rawId: unknown, deletedBy: number): Promise<void> {
     const view = await this.getActiveView(rawId);
-    await this.ViewDef.update({ id: view.id }, { isDeleted: true });
+    await this.ViewDef.update({ id: view.id }, { isDeleted: true, deletedBy, deletedAt: new Date() });
   }
 
   /**
-   * 批量删除视图（整批原子软删）：先校验全部 id 存在且未软删，
-   * 任一不可删则整批失败并返回具体原因（404「视图不存在（ID：x）」），校验通过后再逐个软删。
+   * 批量删除视图（整批原子软删进入回收站）：先校验全部 id 存在且未软删，
+   * 任一不可删则整批失败并返回具体原因（404「视图不存在（ID：x）」），校验通过后再逐个软删并记录删除人/删除时间。
    */
-  async batchDeleteViews(input: unknown): Promise<void> {
+  async batchDeleteViews(input: unknown, deletedBy: number): Promise<void> {
     const ids = parseBatchDeleteIds(input);
     const views: ViewDef[] = [];
     for (const id of ids) {
@@ -736,8 +736,9 @@ export class ViewService {
       }
       views.push(view);
     }
+    const deletedAt = new Date();
     for (const view of views) {
-      await this.ViewDef.update({ id: view.id }, { isDeleted: true });
+      await this.ViewDef.update({ id: view.id }, { isDeleted: true, deletedBy, deletedAt });
     }
   }
 

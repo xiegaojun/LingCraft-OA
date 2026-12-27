@@ -263,7 +263,13 @@ describe('菜单内容类型「视图」与记录动作的 X-Menu-Id 按钮权�
     ]);
     const delMenu = await withAuth(app.httpRequest().delete(`/api/menus/${formMenu.id}`));
     expect(delMenu.status).toBe(200);
-    expect(await listButtons(formMenu.id)).toEqual([]);
+    // 软删菜单保留默认按钮（彻底删除菜单时才清理）
+    expect((await listButtons(formMenu.id)).map((button) => button.code)).toEqual([
+      `menu:${formMenu.id}:add`,
+      `menu:${formMenu.id}:edit`,
+      `menu:${formMenu.id}:delete`,
+      `menu:${formMenu.id}:submit`,
+    ]);
   });
 
   test('视图菜单持有者：可读取视图定义、视图数据与主表单定义（视图运行时），不可管理视图或读取其他视图', async () => {

@@ -32,8 +32,10 @@ export type BuiltinAppButtonAction =
   | 'createFolder'
   | 'rename'
   | 'move'
-  | 'restore'
-  | 'purge'
+  | 'restoreBusiness'
+  | 'purgeBusiness'
+  | 'restoreBuiltin'
+  | 'purgeBuiltin'
   | 'saveProfile'
   | 'changePassword'
   | 'publish'
@@ -54,6 +56,11 @@ export interface BuiltinAppFixedButtonCatalog {
   menuCode: BuiltinAppMenuCode;
   name: string;
   buttons: readonly BuiltinAppFixedButton[];
+  /**
+   * 升级首次同步生成固定按钮配置时是否自动授予已有该应用菜单权限的角色（默认 true，升级不缩小权限）。
+   * 回收站拆分按钮（ADR-0019）按旧 restore/purge 授权精确迁移为业务数据两枚，不自动授予内置应用两枚。
+   */
+  autoGrantOnCreate?: boolean;
 }
 
 /**
@@ -152,9 +159,12 @@ export const BUILTIN_APP_BUTTONS: readonly BuiltinAppFixedButtonCatalog[] = [
   {
     menuCode: 'recycle-bin',
     name: '回收站',
+    autoGrantOnCreate: false,
     buttons: [
-      { action: 'restore', name: '恢复', icon: 'RefreshLeft' },
-      { action: 'purge', name: '彻底删除', icon: 'DeleteFilled' },
+      { action: 'restoreBusiness', name: '恢复（业务数据）', icon: 'RefreshLeft' },
+      { action: 'purgeBusiness', name: '彻底删除（业务数据）', icon: 'DeleteFilled' },
+      { action: 'restoreBuiltin', name: '恢复（内置应用数据）', icon: 'RefreshLeft' },
+      { action: 'purgeBuiltin', name: '彻底删除（内置应用数据）', icon: 'DeleteFilled' },
     ],
   },
   {

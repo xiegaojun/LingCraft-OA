@@ -221,7 +221,7 @@ describe('用户多部门与主部门（Seam A）', () => {
     expect(created.deptIds).toEqual([rdDeptId, marketDeptId]);
   });
 
-  test('部门删除校验按部门关系表判断；用户/部门删除清理关系记录', async () => {
+  test('部门删除校验按部门关系表判断；软删用户/部门保留关系记录（可在回收站恢复）', async () => {
     const created = (await createUser({ ...BASE_USER, deptIds: [rdDeptId, marketDeptId], primaryDeptId: rdDeptId }))
       .body.data as UserItemBody;
 
@@ -238,15 +238,28 @@ describe('用户多部门与主部门（Seam A）', () => {
     const remaining = await queryRows('SELECT id FROM sys_user_dept WHERE dept_id = ?', [marketDeptId]);
     expect(remaining).toHaveLength(0);
 
-    // 删除用户清理其部门关系
+    // 删除用户（软删进入回收站）：保留其部门关系以便原样恢复
     const removed = await withAuth(app.httpRequest().delete(`/api/users/${created.id}`));
     expect(removed.status).toBe(200);
     const rows = await queryRows('SELECT id FROM sys_user_dept WHERE user_id = ?', [created.id]);
-    expect(rows).toHaveLength(0);
+    expect(rows).toHaveLength(1);
+    const deletedUserRows = await queryRows<Record<string, unknown>>(
+      'SELECT is_deleted, deleted_by, deleted_at FROM sys_user WHERE id = ?',
+      [created.id],
+    );
+    expect(Number(deletedUserRows[0].is_deleted)).toBe(1);
+    expect(deletedUserRows[0].deleted_by).not.toBeNull();
+    expect(deletedUserRows[0].deleted_at).not.toBeNull();
 
-    // 研发部此时无用户，可删除
+    // 研发部此时无未删除用户，可删除（保留关系记录，软删部门可在回收站恢复）
     const rdDeleted = await withAuth(app.httpRequest().delete(`/api/depts/${rdDeptId}`));
     expect(rdDeleted.status).toBe(200);
+    const deletedDeptRows = await queryRows<Record<string, unknown>>(
+      'SELECT is_deleted, deleted_by, deleted_at FROM sys_dept WHERE id = ?',
+      [rdDeptId],
+    );
+    expect(Number(deletedDeptRows[0].is_deleted)).toBe(1);
+    expect(deletedDeptRows[0].deleted_by).not.toBeNull();
   });
 
   test('部门树 userCount 按用户-部门关系统计（多部门用户计入各部门）', async () => {

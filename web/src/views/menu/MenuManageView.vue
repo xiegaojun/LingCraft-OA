@@ -290,11 +290,15 @@ async function handleDelete(menu: MenuItem): Promise<void> {
     return;
   }
   try {
-    await ElMessageBox.confirm(`确定删除菜单「${menu.name}」吗？删除后其旧按钮数据也将一并清理。`, '删除菜单', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    });
+    await ElMessageBox.confirm(
+      `确定删除菜单「${menu.name}」吗？删除后可在回收站中恢复（按钮配置与角色授权保留）。`,
+      '删除菜单',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+      },
+    );
   } catch {
     return;
   }
@@ -315,7 +319,7 @@ async function handleBatchDelete(): Promise<void> {
   }
   try {
     await ElMessageBox.confirm(
-      `确定删除选中的 ${ids.length} 个菜单吗？删除后其旧按钮与角色授权也将一并清理。`,
+      `确定删除选中的 ${ids.length} 个菜单吗？删除后可在回收站中恢复（按钮配置与角色授权保留）。`,
       '批量删除菜单',
       {
         type: 'warning',

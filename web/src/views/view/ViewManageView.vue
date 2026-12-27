@@ -114,7 +114,7 @@ function openEdit(view: ViewItem): void {
 async function handleDelete(view: ViewItem): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      `确定删除视图「${view.name}」吗？删除仅软删视图定义，不会影响数据源表单及其数据。`,
+      `确定删除视图「${view.name}」吗？删除后可在回收站中恢复；仅软删视图定义，不会影响数据源表单及其数据。`,
       '删除视图',
       {
         type: 'warning',
@@ -142,7 +142,7 @@ async function handleBatchDelete(): Promise<void> {
   }
   try {
     await ElMessageBox.confirm(
-      `确定删除选中的 ${ids.length} 个视图吗？删除仅软删视图定义，不会影响数据源表单及其数据。`,
+      `确定删除选中的 ${ids.length} 个视图吗？删除后可在回收站中恢复；仅软删视图定义，不会影响数据源表单及其数据。`,
       '批量删除视图',
       {
         type: 'warning',

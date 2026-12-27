@@ -61,7 +61,7 @@ export class AuthService {
     const { username, password } = parseCredentials(input);
 
     const user = await this.SysUser.findOne({ username });
-    if (!user) {
+    if (!user || user.isDeleted) {
       throw new ApiError(401, '账号或密码错误');
     }
     const passwordMatched = await compare(password, user.passwordHash);

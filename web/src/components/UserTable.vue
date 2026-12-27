@@ -125,11 +125,15 @@ async function handleDelete(user: UserItem): Promise<void> {
     return;
   }
   try {
-    await ElMessageBox.confirm(`确定删除用户「${user.name}（${user.username}）」吗？`, '删除用户', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    });
+    await ElMessageBox.confirm(
+      `确定删除用户「${user.name}（${user.username}）」吗？删除后可在回收站中恢复。`,
+      '删除用户',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+      },
+    );
   } catch {
     return;
   }
@@ -182,7 +186,7 @@ async function handleBatchDelete(): Promise<void> {
   }
   try {
     await ElMessageBox.confirm(
-      `确定删除选中的 ${ids.length} 个用户吗？删除后将同时清理其角色关联、部门关系与部门负责人引用。`,
+      `确定删除选中的 ${ids.length} 个用户吗？删除后可在回收站中恢复（角色、部门与负责人关联保留）。`,
       '批量删除用户',
       {
         type: 'warning',

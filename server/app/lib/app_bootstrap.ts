@@ -83,8 +83,11 @@ export class AppBootstrap implements ILifecycleBoot {
     await this.ensureLegacyFlowDefColumns(realm);
     await this.ensureLegacySettingsColumns(realm);
     await this.ensureLegacyFileColumns(realm);
+    await this.ensureLegacySoftDeleteColumns(realm);
     await this.ensureLegacyBusinessTableColumns(realm);
     await realm.sync();
+    // 新库由 realm.sync 按模型建表（is_deleted 未声明默认值），此处补齐 NOT NULL DEFAULT 0 以兼容省略该列的旧写入
+    await this.ensureLegacySoftDeleteColumns(realm);
 
     await this.seedAdminUser();
     await this.seedDefaultDept();
@@ -574,6 +577,63 @@ export class AppBootstrap implements ILifecycleBoot {
   }
 
   /**
+   * 旧库补齐软删除审计列（ADR-0019）：
+   * - sys_user/sys_role/sys_dept/sys_menu/sys_file_folder 增加 is_deleted/deleted_by/deleted_at（默认未删除）；
+   * - form_def/view_def/flow_def/dashboard_def 增加 deleted_by/deleted_at；
+   * - 存量已软删定义以 updated_at 近似回填 deleted_at（deleted_by 无法追溯保持空）。
+   */
+  private async ensureLegacySoftDeleteColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
+    const targets: Array<{ table: string; addFlag: boolean; backfill: boolean }> = [
+      { table: 'sys_user', addFlag: true, backfill: false },
+      { table: 'sys_role', addFlag: true, backfill: false },
+      { table: 'sys_dept', addFlag: true, backfill: false },
+      { table: 'sys_menu', addFlag: true, backfill: false },
+      { table: 'sys_file_folder', addFlag: true, backfill: false },
+      { table: 'form_def', addFlag: false, backfill: true },
+      { table: 'view_def', addFlag: false, backfill: true },
+      { table: 'flow_def', addFlag: false, backfill: true },
+      { table: 'dashboard_def', addFlag: false, backfill: true },
+    ];
+    for (const target of targets) {
+      const result = (await realm.query(
+        `SELECT COLUMN_NAME AS column_name, COLUMN_DEFAULT AS column_default
+         FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${target.table}'`,
+      )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+      const rows = Array.isArray(result) ? result : (result?.rows ?? []);
+      if (rows.length === 0) {
+        continue;
+      }
+      const columnMeta = new Map<string, unknown>();
+      for (const row of rows) {
+        const name = String(row.column_name ?? Object.values(row)[0]).toLowerCase();
+        columnMeta.set(name, row.column_default ?? Object.values(row)[1] ?? null);
+      }
+      const additions: string[] = [];
+      if (target.addFlag && !columnMeta.has('is_deleted')) {
+        additions.push('ADD COLUMN `is_deleted` TINYINT(1) NOT NULL DEFAULT 0');
+      } else if (
+        target.addFlag &&
+        columnMeta.has('is_deleted') &&
+        (columnMeta.get('is_deleted') === null || columnMeta.get('is_deleted') === undefined)
+      ) {
+        additions.push('MODIFY COLUMN `is_deleted` TINYINT(1) NOT NULL DEFAULT 0');
+      }
+      if (!columnMeta.has('deleted_by')) additions.push('ADD COLUMN `deleted_by` BIGINT NULL');
+      if (!columnMeta.has('deleted_at')) additions.push('ADD COLUMN `deleted_at` DATETIME NULL');
+      if (additions.length > 0) {
+        await realm.query(`ALTER TABLE \`${target.table}\` ${additions.join(', ')}`);
+        this.app.logger.info('[bootstrap] added soft-delete columns to %s: %s', target.table, additions.join(', '));
+      }
+      if (target.backfill) {
+        await realm.query(
+          `UPDATE \`${target.table}\` SET \`deleted_at\` = \`updated_at\` WHERE \`is_deleted\` = 1 AND \`deleted_at\` IS NULL`,
+        );
+      }
+    }
+  }
+
+  /**
    * 旧开发库的业务表无删除审计列（deleted_by/deleted_at，票 #55 回收站）；业务表由表单受控 DDL 创建、
    * 不受 realm.sync 管理，这里按 form_def 枚举业务表幂等补列，并以历史软删数据的 updated_by/updated_at
    * 回填删除人/删除时间（表名来自 form_def 且经标识符白名单校验后加反引号）。
@@ -635,6 +695,7 @@ export class AppBootstrap implements ILifecycleBoot {
         passwordHash: await hash(DEFAULT_ADMIN_PASSWORD, BCRYPT_ROUNDS),
         status: 'enabled',
         isBuiltin: true,
+        isDeleted: false,
       });
       this.app.logger.info('[bootstrap] seeded built-in super admin "%s"', DEFAULT_ADMIN_USERNAME);
     }
@@ -650,6 +711,7 @@ export class AppBootstrap implements ILifecycleBoot {
         parentId: null,
         sort: 10,
         leaderId: null,
+        isDeleted: false,
       });
       this.app.logger.info('[bootstrap] seeded default department "%s"', DEFAULT_DEPT_NAME);
     }
@@ -731,7 +793,7 @@ export class AppBootstrap implements ILifecycleBoot {
       if (roots.some((folder) => folder.kind === kind && folder.name === name)) {
         return;
       }
-      await SysFileFolder.create({ name, parentId: null, kind, sort });
+      await SysFileFolder.create({ name, parentId: null, kind, sort, isDeleted: false });
       this.app.logger.info('[bootstrap] seeded file root folder "%s"', name);
     };
     await ensure('system', SYSTEM_ROOT_FOLDER, 10);
@@ -878,6 +940,7 @@ export class AppBootstrap implements ILifecycleBoot {
         target: null,
         code: builtin.code,
         isBuiltin: true,
+        isDeleted: false,
       });
       seeded += 1;
     }

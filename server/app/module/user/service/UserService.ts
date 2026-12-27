@@ -8,7 +8,6 @@ import { bumpUserOptionsVersion } from '../../../lib/user_options_version.ts';
 import { parsePositiveIdListParam, requireObject } from '../../../lib/validation.ts';
 import { BCRYPT_ROUNDS, isSuperAdmin, SysUser, type UserStatus } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
-import { SysDeptLeader } from '../../dept/model/SysDeptLeader.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
 import {
@@ -222,12 +221,14 @@ function nullableId(value: bigint | number | null | undefined): number | null {
  * - deptId 与 resolveUserDepts 的 deptIds 语义严格一致（关系行优先，仅当无任何有效部门关系行时回退 u.dept_id，且部门必须存在）；
  * - keyword 按账号/姓名/手机/邮箱/有效部门名做字面包含匹配（LIKE 通配符按 ESCAPE '!' 转义，忽略大小写）。
  */
-/** 部门候选用户 ID 集合（关系行 + 无任何关系行的旧 dept_id 回退，两分支互斥） */
+/** 部门候选用户 ID 集合（关系行 + 无任何关系行的旧 dept_id 回退，两分支互斥；排除已软删用户） */
 const DEPT_CANDIDATE_UNION_SQL = `(
-  SELECT ud.user_id AS user_id FROM \`sys_user_dept\` ud WHERE ud.dept_id = ?
+  SELECT ud.user_id AS user_id FROM \`sys_user_dept\` ud
+  JOIN \`sys_user\` u_act ON u_act.id = ud.user_id AND u_act.is_deleted = 0
+  WHERE ud.dept_id = ?
   UNION
   SELECT u2.id AS user_id FROM \`sys_user\` u2
-  WHERE u2.dept_id = ? AND NOT EXISTS (SELECT 1 FROM \`sys_user_dept\` x WHERE x.user_id = u2.id)
+  WHERE u2.dept_id = ? AND u2.is_deleted = 0 AND NOT EXISTS (SELECT 1 FROM \`sys_user_dept\` x WHERE x.user_id = u2.id)
 )`;
 
 function buildKeywordWhere(keyword: string, matchedDeptIds: number[]): { clause: string; params: unknown[] } {
@@ -251,7 +252,7 @@ function buildKeywordWhere(keyword: string, matchedDeptIds: number[]): { clause:
 }
 
 function buildUserListWhere(query: UserListQuery, matchedDeptIds: number[]): { whereSql: string; params: unknown[] } {
-  const clauses: string[] = [];
+  const clauses: string[] = ['u.is_deleted = 0'];
   const params: unknown[] = [];
   const deptId = query.deptId ?? null;
   if (deptId !== null) {
@@ -264,7 +265,7 @@ function buildUserListWhere(query: UserListQuery, matchedDeptIds: number[]): { w
     clauses.push(keywordWhere.clause);
     params.push(...keywordWhere.params);
   }
-  return { whereSql: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
+  return { whereSql: `WHERE ${clauses.join(' AND ')}`, params };
 }
 
 @SingletonProto({ accessLevel: AccessLevel.PUBLIC })
@@ -284,9 +285,6 @@ export class UserService {
   @Inject()
   private readonly SysUserDept: typeof SysUserDept;
 
-  @Inject()
-  private readonly SysDeptLeader: typeof SysDeptLeader;
-
   /**
    * 用户管理列表（统一分页形状，按 id 升序）：`keyword` 按账号/姓名/手机/邮箱/部门名称模糊搜索
    * （忽略大小写与首尾空白）；`deptId` 按部门过滤（主部门或任一所属部门为该部门的用户，含兼任部门）；
@@ -298,9 +296,11 @@ export class UserService {
     const matchedDeptIds =
       keyword.length > 0
         ? rawQueryRows(
-            await rawQuery(this.SysDept, "SELECT id FROM `sys_dept` WHERE LOWER(name) LIKE ? ESCAPE '!'", [
-              `%${escapeLikeLiteral(keyword.toLowerCase())}%`,
-            ]),
+            await rawQuery(
+              this.SysDept,
+              "SELECT id FROM `sys_dept` WHERE is_deleted = 0 AND LOWER(name) LIKE ? ESCAPE '!'",
+              [`%${escapeLikeLiteral(keyword.toLowerCase())}%`],
+            ),
           ).map((row) => Number(row.id))
         : [];
     const offset = (query.page - 1) * query.pageSize;
@@ -351,7 +351,7 @@ export class UserService {
 
   /** 全局用户选择器远程搜索（仅需登录）：分页精简字段，默认仅启用用户 */
   async searchUsers(query: UserSearchQuery): Promise<ListPage<UserSearchItem>> {
-    const clauses: string[] = [];
+    const clauses: string[] = ['u.is_deleted = 0'];
     const params: unknown[] = [];
     const status = query.status ?? 'enabled';
     if (status !== 'all') {
@@ -379,7 +379,7 @@ export class UserService {
       clauses.push(`u.id NOT IN ${DEPT_CANDIDATE_UNION_SQL}`);
       params.push(query.excludeDeptId, query.excludeDeptId);
     }
-    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const whereSql = `WHERE ${clauses.join(' AND ')}`;
     const countRows = rawQueryRows(
       await rawQuery(this.SysUser, `SELECT COUNT(*) AS total FROM \`sys_user\` u ${whereSql}`, params),
     );
@@ -445,7 +445,7 @@ export class UserService {
     const rows = rawQueryRows(
       await rawQuery(
         this.SysUser,
-        `SELECT id, name, username, dept_id, phone, email, status FROM \`sys_user\` WHERE id IN (${inPlaceholders(ids)})`,
+        `SELECT id, name, username, dept_id, phone, email, status FROM \`sys_user\` WHERE id IN (${inPlaceholders(ids)}) AND is_deleted = 0`,
         ids,
       ),
     ).map((row) => ({
@@ -510,9 +510,9 @@ export class UserService {
         const inserted = await rawQuery(
           this.SysUser,
           `INSERT INTO \`sys_user\`
-            (username, name, phone, email, id_card, dept_id, status, password_hash, is_builtin, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
-          [username, name, phone, email, idCard, primaryDeptId, status, passwordHash, 0],
+            (username, name, phone, email, id_card, dept_id, status, password_hash, is_builtin, is_deleted, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+          [username, name, phone, email, idCard, primaryDeptId, status, passwordHash, 0, 0],
           connection,
         );
         userId = Number(inserted.insertId);
@@ -623,29 +623,33 @@ export class UserService {
     return this.getUserItemOrThrow(userId);
   }
 
-  /** 删除用户：内置超管 admin 不可删除；同时清理其担任的部门负责人引用与角色关联 */
-  async deleteUser(rawId: unknown): Promise<void> {
+  /** 删除用户（软删进入回收站）：内置超管 admin 不可删除；保留角色/部门/负责人关联以便原样恢复 */
+  async deleteUser(rawId: unknown, deletedBy: number): Promise<void> {
     const user = await this.findUserOrThrow(rawId);
     if (isSuperAdmin(user)) {
       throw new ApiError(400, '内置超管 admin 不可删除');
     }
-    await this.removeUserCascade(user);
+    await rawQuery(
+      this.SysUser,
+      'UPDATE `sys_user` SET `is_deleted` = 1, `deleted_by` = ?, `deleted_at` = NOW(), `updated_at` = NOW() WHERE `id` = ? AND `is_deleted` = 0',
+      [deletedBy, Number(user.id)],
+    );
     bumpUserOptionsVersion();
   }
 
   /**
-   * 批量删除用户（整批原子）：先校验全部 id 存在且均非内置超管 admin，
+   * 批量删除用户（整批原子软删进入回收站）：先校验全部 id 存在且均非内置超管 admin，
    * 任一不可删则整批失败并返回具体原因（不存在的 id → 404「用户不存在（ID：x）」；
-   * 含 admin → 400「内置超管 admin 不可删除」），校验通过后再逐个删除并清理角色关联与部门负责人引用。
+   * 含 admin → 400「内置超管 admin 不可删除」），校验通过后统一写入删除人/删除时间并保留关联关系。
    */
-  async batchDeleteUsers(input: unknown): Promise<void> {
+  async batchDeleteUsers(input: unknown, deletedBy: number): Promise<void> {
     const ids = parseBatchDeleteIds(input);
     const inList = inPlaceholders(ids);
     await this.SysUser.transaction(async ({ connection }) => {
       const foundRows = rawQueryRows(
         await rawQuery(
           this.SysUser,
-          `SELECT id, username, is_builtin FROM \`sys_user\` WHERE id IN (${inList}) FOR UPDATE`,
+          `SELECT id, username, is_builtin FROM \`sys_user\` WHERE id IN (${inList}) AND is_deleted = 0 FOR UPDATE`,
           ids,
           connection,
         ),
@@ -659,67 +663,14 @@ export class UserService {
       if (foundRows.some((row) => String(row.username) === 'admin' && Boolean(row.is_builtin))) {
         throw new ApiError(400, '内置超管 admin 不可删除');
       }
-
-      // 保持原物理删除与负责人回退语义，所有关联清理、leader_id 回退与用户删除在同一事务连接执行
-      const ledDeptRows = rawQueryRows(
-        await rawQuery(
-          this.SysDept,
-          `SELECT DISTINCT id FROM \`sys_dept\` WHERE leader_id IN (${inList})`,
-          ids,
-          connection,
-        ),
-      );
-      const ledDeptIds = ledDeptRows.map((row) => Number(row.id));
-      await rawQuery(this.SysUserRole, `DELETE FROM \`sys_user_role\` WHERE user_id IN (${inList})`, ids, connection);
-      await rawQuery(this.SysUserDept, `DELETE FROM \`sys_user_dept\` WHERE user_id IN (${inList})`, ids, connection);
       await rawQuery(
-        this.SysDeptLeader,
-        `DELETE FROM \`sys_dept_leader\` WHERE user_id IN (${inList})`,
-        ids,
+        this.SysUser,
+        `UPDATE \`sys_user\` SET \`is_deleted\` = 1, \`deleted_by\` = ?, \`deleted_at\` = NOW(), \`updated_at\` = NOW() WHERE id IN (${inList}) AND is_deleted = 0`,
+        [deletedBy, ...ids],
         connection,
       );
-
-      if (ledDeptIds.length > 0) {
-        const remaining = rawQueryRows(
-          await rawQuery(
-            this.SysDeptLeader,
-            `SELECT dept_id, MIN(user_id) AS min_user_id FROM \`sys_dept_leader\`
-             WHERE dept_id IN (${inPlaceholders(ledDeptIds)}) GROUP BY dept_id`,
-            ledDeptIds,
-            connection,
-          ),
-        );
-        const nextByDept = new Map(remaining.map((row) => [Number(row.dept_id), Number(row.min_user_id)]));
-        const caseWhen = ledDeptIds.map(() => 'WHEN ? THEN ?').join(' ');
-        const caseParams: unknown[] = [];
-        for (const deptId of ledDeptIds) {
-          caseParams.push(deptId, nextByDept.get(deptId) ?? null);
-        }
-        await rawQuery(
-          this.SysDept,
-          `UPDATE \`sys_dept\` SET \`leader_id\` = CASE \`id\` ${caseWhen} END, \`updated_at\` = NOW() WHERE \`id\` IN (${inPlaceholders(ledDeptIds)})`,
-          [...caseParams, ...ledDeptIds],
-          connection,
-        );
-      }
-      await rawQuery(this.SysUser, `DELETE FROM \`sys_user\` WHERE id IN (${inList})`, ids, connection);
     });
     bumpUserOptionsVersion();
-  }
-
-  /** 删除用户并清理其角色关联与部门负责人引用（调用方须先完成全部业务校验） */
-  private async removeUserCascade(user: SysUser): Promise<void> {
-    const userId = Number(user.id);
-    await this.SysUserRole.remove({ userId }, true);
-    await this.SysUserDept.remove({ userId }, true);
-    const ledDepts = await this.SysDept.find({ leaderId: userId });
-    await this.SysDeptLeader.remove({ userId }, true);
-    for (const dept of ledDepts) {
-      const remaining = await this.SysDeptLeader.find({ deptId: Number(dept.id) });
-      const nextLeaderId = remaining.length > 0 ? Math.min(...remaining.map((row) => Number(row.userId))) : null;
-      await this.SysDept.update({ id: dept.id }, { leaderId: nextLeaderId });
-    }
-    await user.remove(true);
   }
 
   /** 重置密码：新密码 bcryptjs 哈希存储（admin 亦可重置） */
@@ -737,7 +688,7 @@ export class UserService {
       throw new ApiError(404, '用户不存在');
     }
     const user = await this.SysUser.findOne({ id });
-    if (!user) {
+    if (!user || user.isDeleted) {
       throw new ApiError(404, '用户不存在');
     }
     return user;
@@ -752,8 +703,11 @@ export class UserService {
   }
 
   private async ensureUsernameAvailable(username: string, excludeId?: number): Promise<void> {
-    const existing = await this.SysUser.findOne({ username });
+    const existing = await this.SysUser.find({ username }).unscoped.first;
     if (existing && Number(existing.id) !== excludeId) {
+      if (existing.isDeleted) {
+        throw new ApiError(400, `账号「${username}」在回收站中，请先在回收站彻底删除后再使用`);
+      }
       throw new ApiError(400, `账号「${username}」已存在`);
     }
   }
@@ -763,7 +717,11 @@ export class UserService {
       return;
     }
     const rows = rawQueryRows(
-      await rawQuery(this.SysDept, `SELECT id FROM \`sys_dept\` WHERE id IN (${inPlaceholders(deptIds)})`, deptIds),
+      await rawQuery(
+        this.SysDept,
+        `SELECT id FROM \`sys_dept\` WHERE id IN (${inPlaceholders(deptIds)}) AND is_deleted = 0`,
+        deptIds,
+      ),
     );
     const existing = new Set(rows.map((row) => Number(row.id)));
     if (deptIds.some((id) => !existing.has(id))) {
@@ -889,7 +847,11 @@ export class UserService {
       return;
     }
     const rows = rawQueryRows(
-      await rawQuery(this.SysRole, `SELECT id FROM \`sys_role\` WHERE id IN (${inPlaceholders(roleIds)})`, roleIds),
+      await rawQuery(
+        this.SysRole,
+        `SELECT id FROM \`sys_role\` WHERE id IN (${inPlaceholders(roleIds)}) AND is_deleted = 0`,
+        roleIds,
+      ),
     );
     const existing = new Set(rows.map((row) => Number(row.id)));
     if (roleIds.some((id) => !existing.has(id))) {
@@ -942,7 +904,7 @@ export class UserService {
     const roleRows = rawQueryRows(
       await rawQuery(
         this.SysRole,
-        `SELECT id, name FROM \`sys_role\` WHERE id IN (${inPlaceholders(roleIdList)})`,
+        `SELECT id, name FROM \`sys_role\` WHERE id IN (${inPlaceholders(roleIdList)}) AND is_deleted = 0`,
         roleIdList,
       ),
     );
@@ -993,7 +955,7 @@ export class UserService {
       const deptRows = rawQueryRows(
         await rawQuery(
           this.SysDept,
-          `SELECT id, name FROM \`sys_dept\` WHERE id IN (${inPlaceholders(deptIdList)})`,
+          `SELECT id, name FROM \`sys_dept\` WHERE id IN (${inPlaceholders(deptIdList)}) AND is_deleted = 0`,
           deptIdList,
         ),
       );
@@ -1013,7 +975,7 @@ export class UserService {
       await rawQuery(
         this.SysUser,
         `SELECT id, username, name, phone, email, id_card, last_seen_at, dept_id, status, is_builtin
-         FROM \`sys_user\` WHERE id IN (${inPlaceholders(userIds)})`,
+         FROM \`sys_user\` WHERE id IN (${inPlaceholders(userIds)}) AND is_deleted = 0`,
         userIds,
       ),
     ).map(toUserRowData);
@@ -1047,7 +1009,7 @@ export class UserService {
       const roleRows = rawQueryRows(
         await rawQuery(
           this.SysRole,
-          `SELECT id, name FROM \`sys_role\` WHERE id IN (${inPlaceholders(roleIdList)})`,
+          `SELECT id, name FROM \`sys_role\` WHERE id IN (${inPlaceholders(roleIdList)}) AND is_deleted = 0`,
           roleIdList,
         ),
       );

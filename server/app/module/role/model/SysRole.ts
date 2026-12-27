@@ -19,6 +19,16 @@ export class SysRole extends Bone {
   @Attribute(DataTypes.STRING(255), { allowNull: true })
   declare remark: string | null;
 
+  /** 软删除标记：删除角色仅软删（进入回收站），保留菜单/按钮授权以便原样恢复 */
+  @Attribute(DataTypes.BOOLEAN, { allowNull: false })
+  declare isDeleted: boolean;
+
+  @Attribute(DataTypes.BIGINT, { allowNull: true })
+  declare deletedBy: bigint | null;
+
+  @Attribute(DataTypes.DATE, { allowNull: true })
+  declare deletedAt: Date | null;
+
   @Attribute(DataTypes.DATE, { allowNull: false })
   declare createdAt: Date;
 
