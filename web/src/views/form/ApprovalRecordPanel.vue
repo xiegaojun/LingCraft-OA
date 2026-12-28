@@ -16,6 +16,8 @@ const props = defineProps<{
   recordId: number | null;
   /** 当前记录的流程实例 id（提交审批后变化时刷新） */
   flowInstanceId?: number | null;
+  /** 只读详情流程动作成功后的原地刷新序号（实例 id 不变时触发重载） */
+  refreshSeq?: number;
   title?: string;
 }>();
 
@@ -119,7 +121,7 @@ async function load(): Promise<void> {
 }
 
 watch(
-  () => [props.formId, props.recordId, props.flowInstanceId] as const,
+  () => [props.formId, props.recordId, props.flowInstanceId, props.refreshSeq] as const,
   () => {
     void load();
   },

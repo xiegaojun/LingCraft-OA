@@ -1,7 +1,6 @@
 {
   "web/src/components/RoleTable.vue": 6,
   "web/src/components/UserTable.vue": 8,
-  "web/src/components/flow/FlowDetailDrawer.vue": 6,
   "web/src/styles/console.css": 150,
   "web/src/utils/svg-icons.ts": 26,
   "web/src/views/dashboard/DashboardManageView.vue": 3,

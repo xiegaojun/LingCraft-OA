@@ -312,11 +312,16 @@ export class PermissionService {
 
   /**
    * 校验用户可读取表单定义：拥有「表单设计」菜单权限（form-design），
+   * 拥有「工作台」菜单权限（flow-center：工作台与待办浮窗打开记录只读详情页按表单定义渲染），
    * 拥有指向该表单的表单类菜单权限（表单运行时打开表单窗口按定义渲染），
    * 或拥有指向某视图（该视图数据源为该表单）的视图类菜单权限（视图运行时打开主表单窗口）。
    */
   async assertCanViewForm(user: SysUser, rawFormId: unknown): Promise<void> {
-    if (isSuperAdmin(user) || (await this.canAccessMenuCode(user, 'form-design'))) {
+    if (
+      isSuperAdmin(user) ||
+      (await this.canAccessMenuCode(user, 'form-design')) ||
+      (await this.canAccessMenuCode(user, 'flow-center'))
+    ) {
       return;
     }
     const formId = typeof rawFormId === 'number' ? rawFormId : Number(rawFormId);

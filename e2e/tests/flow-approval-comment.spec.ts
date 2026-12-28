@@ -12,8 +12,10 @@ import {
   flowNode,
   loginAs,
   loginAsAdmin,
+  loginToken,
   menuIdByCode,
   openFlowDesignWindow,
+  openTodoDetail,
   pickFrom,
   pickRemoteUserSelect,
   waitDesktopReady,
@@ -136,17 +138,6 @@ async function openWorkbench(page: Page): Promise<Locator> {
   return center;
 }
 
-/** 在待办列表点击「处理」打开流程详情抽屉 */
-async function openTodoDrawer(page: Page, center: Locator): Promise<Locator> {
-  const todoTable = center.getByTestId('flow-todo-table');
-  await expect(todoTable.getByTestId('flow-todo-handle-btn').first()).toBeVisible();
-  await todoTable.getByTestId('flow-todo-handle-btn').first().click();
-  const drawer = page.getByTestId('flow-detail');
-  await expect(drawer).toBeVisible();
-  await expect(drawer.getByTestId('flow-approve-panel')).toBeVisible();
-  return drawer;
-}
-
 test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Seam B）', () => {
   test('设计器：审批出线「启用审批备注」开关默认关，开启后保存进 DSL 并在再次编辑时回显', async ({ page, request }) => {
     test.setTimeout(180_000);
@@ -261,11 +252,12 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
     expect(offDetailBefore.commentEnabled).toBe(false);
 
     await center.getByTestId('window-refresh').click();
-    const offDrawer = await openTodoDrawer(page, center);
-    await expect(offDrawer.getByTestId('flow-approve-comment')).toHaveCount(0);
+    const offDetailPane = await openTodoDetail(center);
     await expect(page.getByTestId('flow-comment-dialog')).toHaveCount(0);
-    await offDrawer.getByTestId('flow-action-btn').filter({ hasText: '同意' }).click();
-    await expect(offDrawer).toBeHidden();
+    await offDetailPane.getByTestId('runtime-flow-action-btn').filter({ hasText: '同意' }).click();
+    // 只读详情页原地刷新：成功提示出现、流程按钮区消失（无备注直接执行）
+    await expect(offDetailPane.getByTestId('runtime-save-success')).toContainText('审批已通过');
+    await expect(offDetailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
     const offDetail = (await apiGet(
       request,
       token,
@@ -284,10 +276,8 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
     expect(onDetailBefore.commentEnabled).toBe(true);
 
     await center.getByTestId('window-refresh').click();
-    const onDrawer = await openTodoDrawer(page, center);
-    // 抽屉内不再有常驻备注输入框（唯一入口为弹窗）
-    await expect(onDrawer.getByTestId('flow-approve-comment')).toHaveCount(0);
-    await onDrawer.getByTestId('flow-action-btn').filter({ hasText: '同意' }).click();
+    const onDetailPane = await openTodoDetail(center);
+    await onDetailPane.getByTestId('runtime-flow-action-btn').filter({ hasText: '同意' }).click();
 
     const dialog = page.getByTestId('flow-comment-dialog');
     await expect(dialog).toBeVisible();
@@ -303,7 +293,8 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
     await expect(dialog).toContainText(/7\s*\/\s*500/);
     await page.getByTestId('flow-comment-confirm').click();
     await expect(dialog).toBeHidden();
-    await expect(onDrawer).toBeHidden();
+    await expect(onDetailPane.getByTestId('runtime-save-success')).toContainText('审批已通过');
+    await expect(onDetailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
 
     const onDetail = (await apiGet(request, token, `/api/flow-center/instances/${onRecord.instanceId}`)) as DetailBody;
     expect(onDetail.instance.status).toBe('approved');
@@ -313,12 +304,13 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
     // ---------- 3. 开关开启 + 留空「跳过」：动作照常执行，不写入备注 ----------
     const skipRecord = await submitRecord(request, token, form.id, '跳过备注', onFlow.id);
     await center.getByTestId('window-refresh').click();
-    const skipDrawer = await openTodoDrawer(page, center);
-    await skipDrawer.getByTestId('flow-action-btn').filter({ hasText: '同意' }).click();
+    const skipDetailPane = await openTodoDetail(center);
+    await skipDetailPane.getByTestId('runtime-flow-action-btn').filter({ hasText: '同意' }).click();
     await expect(dialog).toBeVisible();
     await page.getByTestId('flow-comment-skip').click();
     await expect(dialog).toBeHidden();
-    await expect(skipDrawer).toBeHidden();
+    await expect(skipDetailPane.getByTestId('runtime-save-success')).toContainText('审批已通过');
+    await expect(skipDetailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
     const skipDetail = (await apiGet(
       request,
       token,
@@ -330,12 +322,13 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
     // ---------- 4. 开关开启 + 关闭弹窗（ESC）：不执行审批动作，待办仍在 ----------
     const cancelRecord = await submitRecord(request, token, form.id, '关闭弹窗', onFlow.id);
     await center.getByTestId('window-refresh').click();
-    const cancelDrawer = await openTodoDrawer(page, center);
-    await cancelDrawer.getByTestId('flow-action-btn').filter({ hasText: '退回发起人' }).click();
+    const cancelDetailPane = await openTodoDetail(center);
+    await cancelDetailPane.getByTestId('runtime-flow-action-btn').filter({ hasText: '退回发起人' }).click();
     await expect(dialog).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    await expect(cancelDrawer).toBeVisible();
+    await expect(cancelDetailPane).toBeVisible();
+    await expect(cancelDetailPane.getByTestId('runtime-flow-actions')).toBeVisible();
     const cancelDetail = (await apiGet(
       request,
       token,
@@ -344,14 +337,18 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
     expect(cancelDetail.instance.status).toBe('running');
     expect(cancelDetail.history).toHaveLength(0);
 
-    // ---------- 5. 开关开启 + 转交：同样先弹备注输入框，备注随转交落库 ----------
-    await pickRemoteUserSelect(page, cancelDrawer.getByTestId('flow-transfer-user-select'), ['转交接收人']);
-    await cancelDrawer.getByTestId('flow-transfer-submit').click();
+    // ---------- 5. 开关开启 + 转交（只读详情页操作区）：未选接收人先提示错误；选人后同样先弹备注输入框，备注随转交落库 ----------
+    await cancelDetailPane.getByTestId('runtime-transfer-submit').click();
+    await expect(cancelDetailPane.getByTestId('runtime-flow-action-error')).toContainText('请选择转交目标用户');
+    await expect(dialog).toHaveCount(0);
+    await pickRemoteUserSelect(page, cancelDetailPane.getByTestId('runtime-transfer-user-select'), ['转交接收人']);
+    await cancelDetailPane.getByTestId('runtime-transfer-submit').click();
     await expect(dialog).toBeVisible();
     await fillControl(dialog.getByTestId('flow-comment-input'), '请协助处理');
     await page.getByTestId('flow-comment-confirm').click();
     await expect(dialog).toBeHidden();
-    await expect(cancelDrawer).toBeHidden();
+    await expect(cancelDetailPane.getByTestId('runtime-save-success')).toContainText('审批已转交');
+    await expect(cancelDetailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
     const transferDetail = (await apiGet(
       request,
       token,
@@ -364,7 +361,73 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
     });
   });
 
-  test('桌面待办浮窗：与工作台抽屉一致的审批备注弹窗（开启弹窗、跳过可提交）', async ({ page, request }) => {
+  test('开关关闭：只读详情页转交直接执行不弹窗（未选接收人先提示错误）；接收人获得待办、历史记转交且无备注', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const approver = await createFlowCenterUser(request, token, 'cmt_off_transfer_approver', '关闭备注审批人');
+    const transferTarget = await createFlowCenterUser(request, token, 'cmt_off_transfer_target', '关闭备注接收人');
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '无备注转交表单',
+      tableName: 'e2e_flow_comment_transfer_off',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    })) as { id: number };
+    const flow = await createFlow(request, token, {
+      formId: form.id,
+      name: '无备注转交流程',
+      approverId: approver.id,
+    });
+    const record = await submitRecord(request, token, form.id, '无备注转交', flow.id);
+
+    const approverToken = await loginToken(request, approver.username, approver.password);
+    const targetToken = await loginToken(request, transferTarget.username, transferTarget.password);
+    await loginAs(page, approver.username, approver.password);
+    const center = await openWorkbench(page);
+    const detailPane = await openTodoDetail(center);
+    await expect(page.getByTestId('flow-comment-dialog')).toHaveCount(0);
+
+    // 未选接收人：提示错误，不弹窗、不转交
+    await detailPane.getByTestId('runtime-transfer-submit').click();
+    await expect(detailPane.getByTestId('runtime-flow-action-error')).toContainText('请选择转交目标用户');
+    await expect(page.getByTestId('flow-comment-dialog')).toHaveCount(0);
+
+    // 选人后转交（开关关闭）：直接执行，不弹备注框
+    await pickRemoteUserSelect(page, detailPane.getByTestId('runtime-transfer-user-select'), ['关闭备注接收人']);
+    await detailPane.getByTestId('runtime-transfer-submit').click();
+    await expect(page.getByTestId('flow-comment-dialog')).toHaveCount(0);
+    await expect(detailPane.getByTestId('runtime-save-success')).toContainText('审批已转交');
+    await expect(detailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
+
+    const detail = (await apiGet(request, token, `/api/flow-center/instances/${record.instanceId}`)) as DetailBody;
+    expect(detail.instance.status).toBe('running');
+    expect(detail.commentEnabled).toBe(false);
+    expect(detail.history[0]).toMatchObject({
+      action: 'transfer',
+      comment: null,
+      targetUserId: transferTarget.id,
+    });
+
+    // 待办归属切换：原审批人待办消失、接收人获得同节点待办
+    const approverTodo = await apiGetList<{ formId: number; recordId: number }>(
+      request,
+      approverToken,
+      '/api/flow-center/todo',
+    );
+    expect(approverTodo.filter((item) => item.formId === form.id && item.recordId === record.recordId)).toHaveLength(0);
+    const targetTodo = await apiGetList<{ formId: number; recordId: number }>(
+      request,
+      targetToken,
+      '/api/flow-center/todo',
+    );
+    expect(targetTodo.filter((item) => item.formId === form.id && item.recordId === record.recordId)).toHaveLength(1);
+  });
+
+  test('桌面待办浮窗：点击条目打开记录只读详情页，开启审批备注时先弹备注输入框、确认后备注落库', async ({
+    page,
+    request,
+  }) => {
     test.setTimeout(180_000);
     const { token } = await adminSession(request);
     const approver = await createFlowCenterUser(request, token, 'cmt_widget_approver', '浮窗审批人');
@@ -387,18 +450,22 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
     await expect(widget.getByTestId('todo-widget-badge')).toHaveText('1');
     await widget.getByTestId('todo-widget-item').first().click();
 
-    const drawer = page.getByTestId('flow-detail');
-    await expect(drawer).toBeVisible();
-    await expect(drawer.getByTestId('flow-approve-panel')).toBeVisible();
-    await expect(drawer.getByTestId('flow-approve-comment')).toHaveCount(0);
+    // 审批人仅有工作台菜单权限（无该表单菜单）：打开工作台窗口并在其中开「查看：备注浮窗表单」子标签
+    const workbench = windowFor(page, 'flow-center');
+    await expect(workbench).toBeVisible();
+    const detailPane = workbench.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+    await expect(detailPane).toBeVisible();
+    await expect(detailPane.getByTestId('runtime-mode')).toHaveText('查看记录');
+    await expect(detailPane.getByTestId('runtime-view-readonly-tip')).toBeVisible();
 
-    await drawer.getByTestId('flow-action-btn').filter({ hasText: '同意' }).click();
+    await detailPane.getByTestId('runtime-flow-action-btn').filter({ hasText: '同意' }).click();
     const dialog = page.getByTestId('flow-comment-dialog');
     await expect(dialog).toBeVisible();
     await fillControl(dialog.getByTestId('flow-comment-input'), '浮窗同意');
     await page.getByTestId('flow-comment-confirm').click();
     await expect(dialog).toBeHidden();
-    await expect(drawer).toBeHidden();
+    await expect(detailPane.getByTestId('runtime-save-success')).toContainText('审批已通过');
+    await expect(detailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
     await expect(widget.getByTestId('todo-widget-badge')).toHaveText('0');
 
     const detail = (await apiGet(request, token, `/api/flow-center/instances/${record.instanceId}`)) as DetailBody;

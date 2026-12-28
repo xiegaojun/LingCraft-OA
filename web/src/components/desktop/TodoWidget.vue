@@ -1,23 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useAuthStore } from '@/stores/auth';
+import { useDesktopStore } from '@/stores/desktop';
 import { useTodoWidgetStore } from '@/stores/todoWidget';
-import FlowDetailDrawer from '@/components/flow/FlowDetailDrawer.vue';
 import type { FlowTodoItem } from '@/types/api';
 
 /** 收起时展示的待办摘要条数（展开后显示完整列表） */
 const SUMMARY_LIMIT = 3;
 
 const auth = useAuthStore();
+const desktop = useDesktopStore();
 const todo = useTodoWidgetStore();
 
 const expanded = ref(false);
-
-/** 流程详情抽屉（与工作台共用）：打开的实例与当前任务 id */
-const detailVisible = ref(false);
-const detailInstanceId = ref<number | null>(null);
-const detailTaskId = ref<number | null>(null);
-const pendingTaskIds = computed(() => todo.items.map((item) => item.taskId));
 
 const visibleItems = computed<FlowTodoItem[]>(() => (expanded.value ? todo.items : todo.items.slice(0, SUMMARY_LIMIT)));
 
@@ -52,16 +47,12 @@ function refresh(): void {
   void todo.refresh();
 }
 
-/** 点击待办摘要：打开与工作台一致的流程详情抽屉（仅该任务可审批） */
+/**
+ * 点击待办摘要：打开与视图「查看」一致的记录只读详情页（表单运行时只读详情，按当前用户身份显示流程按钮）。
+ * 浮窗无宿主窗口：经 desktop.openRecordDetail 优先打开该表单菜单窗口根标签只读详情，无表单菜单权限时打开工作台窗口再开子标签。
+ */
 function openItem(item: FlowTodoItem): void {
-  detailInstanceId.value = item.instanceId;
-  detailTaskId.value = item.taskId;
-  detailVisible.value = true;
-}
-
-/** 抽屉内审批处理成功：立即刷新浮窗待办数量与列表 */
-function onProcessed(): void {
-  void todo.refresh();
+  desktop.openRecordDetail(item);
 }
 </script>
 
@@ -132,13 +123,5 @@ function onProcessed(): void {
         {{ expanded ? '收起' : `展开全部（${todo.total}）` }}
       </button>
     </template>
-
-    <FlowDetailDrawer
-      v-model="detailVisible"
-      :instance-id="detailInstanceId"
-      :task-id="detailTaskId"
-      :pending-task-ids="pendingTaskIds"
-      @processed="onProcessed"
-    />
   </section>
 </template>

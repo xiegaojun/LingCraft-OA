@@ -147,6 +147,17 @@ export async function openWindowByIcon(page: Page, menuCode: string): Promise<Lo
   return win;
 }
 
+/** 在工作台待办列表点击「处理」打开记录只读详情子标签（与视图「查看」一致的表单运行时只读详情） */
+export async function openTodoDetail(center: Locator): Promise<Locator> {
+  const todoTable = center.getByTestId('flow-todo-table');
+  await expect(todoTable.getByTestId('flow-todo-handle-btn').first()).toBeVisible();
+  await todoTable.getByTestId('flow-todo-handle-btn').first().click();
+  const detail = center.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+  await expect(detail).toBeVisible();
+  await expect(detail.getByTestId('runtime-mode')).toHaveText('查看记录');
+  return detail;
+}
+
 /** 按住窗口标题栏拖动指定偏移（用于把窗口移出图标区等场景） */
 export async function dragWindowBy(page: Page, menuCode: string, dx: number, dy: number): Promise<void> {
   const titlebar = windowFor(page, menuCode).getByTestId('window-titlebar');

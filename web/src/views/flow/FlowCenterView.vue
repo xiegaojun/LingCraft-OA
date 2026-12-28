@@ -12,7 +12,6 @@ import {
 } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
-import FlowDetailDrawer from '@/components/flow/FlowDetailDrawer.vue';
 import { DEFAULT_LIST_PAGE_SIZE, useTablePrefs, type TablePrefsHandle } from '@/composables/useTablePrefs';
 import { useDesktopStore } from '@/stores/desktop';
 import type {
@@ -35,10 +34,11 @@ import { flowActionLabel, flowStatusLabel } from './flow-format';
  * - 五个页签均为服务端分页（默认每页 10 条，可选 10/20/50/100，统一分页组件与 `{ list, total, page, pageSize }` 形状），
  *   页签标题显示过滤后的总条数；处理待办/撤回/删除草稿等操作后刷新当前页与计数（当前页越界时回到最后一页）；
  *   各页签表格的列宽拖拽与每页条数按「用户 + 表身份」本地记忆（`builtin:flow-center:<tab>`，票 #98），页签之间互不影响；
- * - 流程详情抽屉展示业务数据（只读）、审批进度、任务处理状态与审批历史；
- * - 待办任务可同意、驳回（可选退回线指向的更早节点或开始节点）或转交其他启用用户；节点开启「启用审批备注」时点击按钮先弹备注输入框；
- * - 发起人可在「我发起的」中撤回审批中的实例，被驳回/已撤回的实例可「重新提交」（打开表单窗口编辑记录后重新提交审批）；
- * - 「抄送我的」列出抄送给当前用户的抄送记录，可只读打开流程详情（不显示审批处理面板）；
+ * - 待办「处理」与已办/我发起的/抄送我的「查看详情」统一在当前窗口打开记录只读详情子标签（「查看：表单名」，
+ *   与视图「查看」一致：表单运行时只读详情，按当前用户身份显示当前节点审批按钮、转交、撤回、重新提交）；
+ * - 待办审批人可在只读详情页同意/退回（当前节点出线按钮）或转交其他启用用户；审批出线开启「启用审批备注」时点击对应按钮先弹备注输入框（转交沿用详情聚合开关）；
+ * - 发起人可在「我发起的」中撤回审批中的实例，被驳回/已撤回的实例可「重新提交」（列表按钮打开表单窗口编辑记录，只读详情页操作区亦可重新提交）；
+ * - 「抄送我的」列出抄送给当前用户的抄送记录，可只读打开记录详情（无审批处理面板）；
  * - 「草稿」列出当前用户创建、所属表单绑定流程且 flow_status=none 的记录：可在本窗口内标签页打开继续编辑
  *   （可继续保存草稿或提交审批，保存/提交成功后子标签自动关闭并刷新各页签），也可删除本人草稿。
  */
@@ -91,11 +91,6 @@ let keywordTimer: ReturnType<typeof setTimeout> | null = null;
 /** 加载序号：仅最后一次查询的结果生效，避免慢响应覆盖新结果 */
 let loadSeq = 0;
 
-const detailVisible = ref(false);
-const detailInstanceId = ref<number | null>(null);
-/** 从「我的待办」打开详情时的当前任务 id（仅该任务可处理） */
-const detailTaskId = ref<number | null>(null);
-const pendingTaskIds = computed(() => todoTab.list.map((item) => item.taskId));
 /** 正在撤回的实例 id（防重复点击） */
 const withdrawingId = ref<number | null>(null);
 /** 正在删除的草稿键（formId:recordId，防重复点击） */
@@ -267,15 +262,12 @@ function handlePageSizeChange(tab: CenterTab, size: number): void {
   void loadTab(tab);
 }
 
-function openDetail(instanceId: number, taskId: number | null = null): void {
-  detailInstanceId.value = instanceId;
-  detailTaskId.value = taskId;
-  detailVisible.value = true;
-}
-
-/** 详情抽屉内审批处理成功：刷新工作台各页签数据 */
-function onDetailProcessed(): void {
-  void loadAll();
+/**
+ * 打开记录只读详情子标签（与视图「查看」一致）：当前工作台窗口内「查看：表单名」→ 表单运行时只读详情；
+ * 当前待办审批人/发起人的流程按钮由详情页按当前用户身份显示，处理成功后经标签上下文通知刷新工作台各页签。
+ */
+function openReadOnlyDetail(row: { formId: number; formName: string; recordId: number }): void {
+  desktopStore.openRecordDetail(row, props.menu.id);
 }
 
 /** 撤回：发起人撤回审批中的实例 */
@@ -296,9 +288,7 @@ async function handleWithdraw(instance: FlowInstanceItem): Promise<void> {
 
 /** 重新提交：优先打开表单菜单窗口（携带 recordId 进入编辑模式）；否则在本窗口打开表单子标签编辑记录 */
 function handleResubmit(instance: FlowInstanceItem): void {
-  const formMenu = desktopStore.menus.find(
-    (menu) => menu.contentType === 'form' && Number(menu.target) === instance.formId,
-  );
+  const formMenu = desktopStore.formMenusFor(instance.formId)[0];
   if (formMenu) {
     desktopStore.openMenu(formMenu.id, { recordId: instance.recordId });
     return;
@@ -455,7 +445,7 @@ onBeforeUnmount(() => {
                 link
                 type="primary"
                 data-testid="flow-todo-handle-btn"
-                @click="openDetail(row.instanceId, row.taskId)"
+                @click="openReadOnlyDetail(row)"
               >
                 处理
               </el-button>
@@ -543,7 +533,7 @@ onBeforeUnmount(() => {
                 link
                 type="primary"
                 data-testid="flow-done-view-btn"
-                @click="openDetail(row.instanceId)"
+                @click="openReadOnlyDetail(row)"
               >
                 查看详情
               </el-button>
@@ -635,7 +625,7 @@ onBeforeUnmount(() => {
                 link
                 type="primary"
                 data-testid="flow-started-view-btn"
-                @click="openDetail(row.id)"
+                @click="openReadOnlyDetail(row)"
               >
                 查看详情
               </el-button>
@@ -734,7 +724,7 @@ onBeforeUnmount(() => {
                 link
                 type="primary"
                 data-testid="flow-cc-view-btn"
-                @click="openDetail(row.instanceId)"
+                @click="openReadOnlyDetail(row)"
               >
                 查看详情
               </el-button>
@@ -832,14 +822,6 @@ onBeforeUnmount(() => {
       <span>{{ loadError }}</span>
       <el-button size="small" type="primary" @click="loadAll">重新加载</el-button>
     </div>
-
-    <FlowDetailDrawer
-      v-model="detailVisible"
-      :instance-id="detailInstanceId"
-      :task-id="detailTaskId"
-      :pending-task-ids="pendingTaskIds"
-      @processed="onDetailProcessed"
-    />
   </div>
 </template>
 

@@ -11,6 +11,8 @@ export interface RuntimeState {
   formId: number | null;
   recordId: number | null;
   flowInstanceId: number | null;
+  /** 只读详情流程动作成功后的原地刷新序号（审批记录组件监听以重载） */
+  flowDetailRefreshSeq: number;
   readOnly: boolean;
   /** 视图编辑入口纯保存（#87）：隐藏标准「提交」流程按钮 */
   hideFlowSubmit: boolean;

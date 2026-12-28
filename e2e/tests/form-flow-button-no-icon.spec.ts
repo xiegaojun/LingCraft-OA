@@ -6,13 +6,14 @@ import {
   cleanupTestData,
   loginAsAdmin,
   openRuntimeMenu,
+  openTodoDetail,
   windowFor,
 } from '../helpers';
 
 /**
  * 票 #95（v5-G1 F7）：表单按钮与审批连线按钮「空 icon = 真无图标」。
  * - 表单按钮（底部按钮配置 + 布局按钮节点）未显式配 icon 时渲染纯文字，不回退按钮定义目录图标；
- * - 审批连线按钮（工作台流程详情抽屉审批按钮组）未显式配 icon 时渲染纯文字；
+ * - 审批连线按钮（工作台记录只读详情页审批按钮组）未显式配 icon 时渲染纯文字；
  * - 显式配置的图标仍正常渲染（防回归）。
  */
 test.afterEach(async ({ request }) => {
@@ -34,17 +35,6 @@ async function openWorkbench(page: Page): Promise<Locator> {
   await center.getByTestId('window-maximize').click();
   await expect(center.getByTestId('flow-todo-table')).toBeVisible();
   return center;
-}
-
-/** 在待办列表点击「处理」打开流程详情抽屉 */
-async function openTodoDrawer(page: Page, center: Locator): Promise<Locator> {
-  const todoTable = center.getByTestId('flow-todo-table');
-  await expect(todoTable.getByTestId('flow-todo-handle-btn').first()).toBeVisible();
-  await todoTable.getByTestId('flow-todo-handle-btn').first().click();
-  const drawer = page.getByTestId('flow-detail');
-  await expect(drawer).toBeVisible();
-  await expect(drawer.getByTestId('flow-approve-panel')).toBeVisible();
-  return drawer;
 }
 
 test.describe('表单按钮与审批连线按钮空 icon = 真无图标（#95 F7）', () => {
@@ -169,19 +159,19 @@ test.describe('表单按钮与审批连线按钮空 icon = 真无图标（#95 F7
 
     await loginAsAdmin(page);
     const center = await openWorkbench(page);
-    const drawer = await openTodoDrawer(page, center);
+    const detail = await openTodoDetail(center);
 
-    const actionButtons = drawer.getByTestId('flow-action-buttons').locator('button');
+    const actionButtons = detail.getByTestId('runtime-flow-action-btn');
     await expect(actionButtons).toHaveCount(2);
 
     // 未显式配 icon 的连线按钮 → 纯文字
     const plainButton = actionButtons.filter({ hasText: '同意' });
     await expect(plainButton).toHaveCount(1);
-    await expect(plainButton.locator('.btn-icon')).toHaveCount(0);
+    await expect(plainButton.locator('.runtime-button-icon')).toHaveCount(0);
 
     // 显式配置 icon 的连线按钮仍渲染图标
     const iconButton = actionButtons.filter({ hasText: '转总监审批' });
     await expect(iconButton).toHaveCount(1);
-    await expect(iconButton.locator('.btn-icon')).toHaveCount(1);
+    await expect(iconButton.locator('.runtime-button-icon')).toHaveCount(1);
   });
 });

@@ -98,6 +98,13 @@ export interface TabSavedDetail {
   recordId?: number | null;
 }
 
+/** 记录只读详情目标：表单 id/名称 + 记录 id */
+export interface RecordDetailTarget {
+  formId: number;
+  formName: string;
+  recordId: number;
+}
+
 /** 窗口状态（GLOSSARY: 窗口是桌面上承载菜单内容的容器，同一菜单最多只有一个窗口实例） */
 export interface WindowState {
   menuId: number;
@@ -824,6 +831,35 @@ export const useDesktopStore = defineStore('desktop', () => {
     });
   }
 
+  /** 当前用户可访问的、指向指定表单的表单菜单（按桌面菜单顺序） */
+  function formMenusFor(formId: number): MenuItem[] {
+    return menus.value.filter((menu) => menu.contentType === 'form' && Number(menu.target) === Number(formId));
+  }
+
+  /**
+   * 打开记录只读详情（与视图「查看」一致，ADR-0020）：
+   * - 传入 hostMenuId：在该宿主窗口内开「查看：表单名」子标签（工作台待办「处理」/查看详情入口）；
+   * - 未传 hostMenuId（桌面待办浮窗等无宿主窗口入口）：优先打开指向该表单的表单菜单窗口根标签只读详情并切回根标签
+   *   （即使该窗口此前以相同参数打开并停留在其它子标签），无该表单菜单权限时打开工作台窗口再开子标签。
+   */
+  function openRecordDetail(target: RecordDetailTarget, hostMenuId?: number): void {
+    const params: WindowParams = { recordId: target.recordId, readOnly: true };
+    if (hostMenuId !== undefined) {
+      openFormTab(hostMenuId, target.formId, target.formName, params);
+      return;
+    }
+    const formMenu = formMenusFor(target.formId)[0];
+    if (formMenu) {
+      openMenu(formMenu.id, params);
+      activateTab(formMenu.id, ROOT_TAB_ID);
+      return;
+    }
+    const workbenchMenu = menus.value.find((menu) => menu.code === 'flow-center');
+    if (!workbenchMenu) return;
+    openMenu(workbenchMenu.id);
+    openFormTab(workbenchMenu.id, target.formId, target.formName, params);
+  }
+
   /**
    * 原地更新已有表单子标签（票 #88 草稿矩阵）：新建草稿保存后当前标签转为详情，
    * 更新标题/去重键/参数（recordId）而不新开或关闭标签；根标签/非表单标签忽略。
@@ -1011,7 +1047,9 @@ export const useDesktopStore = defineStore('desktop', () => {
     refreshDesktop,
     reloadMenus,
     openMenu,
+    formMenusFor,
     openFormTab,
+    openRecordDetail,
     updateFormTab,
     openDesignerTab,
     activateTab,

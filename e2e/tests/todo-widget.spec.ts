@@ -2,6 +2,7 @@ import { expect, test, type APIRequestContext } from '@playwright/test';
 import {
   adminSession,
   apiGet,
+  apiPost,
   apiPut,
   cleanupTestData,
   createApprovalFlowFixture,
@@ -10,11 +11,12 @@ import {
   loginToken,
   menuIdByCode,
   waitDesktopReady,
+  windowFor,
 } from '../helpers';
 
-/** 待办浮窗用例后清理：用户 → 角色 → 流程 → 软删表单（覆盖流程与审批元数据清理） */
+/** 待办浮窗用例后清理：用户 → 角色 → 流程 → 表单/菜单（覆盖流程、审批元数据与测试菜单清理） */
 test.afterEach(async ({ request }) => {
-  await cleanupTestData(request, { users: true, roles: true, flows: true, forms: true });
+  await cleanupTestData(request, { menus: true, users: true, roles: true, flows: true, forms: true });
 });
 
 interface ApproverFixture {
@@ -161,7 +163,7 @@ test.describe('桌面待办浮窗（Seam B）', () => {
     await expect(page.getByTestId('todo-widget-badge')).toHaveText('1');
   });
 
-  test('点击浮窗条目打开流程详情抽屉，同意后浮窗数量与列表即时刷新', async ({ page, request }) => {
+  test('点击浮窗条目打开记录只读详情页，同意后浮窗数量与列表即时刷新', async ({ page, request }) => {
     test.setTimeout(120_000);
     const { token } = await adminSession(request);
     const approver = await createFlowCenterApprover(request, token, 'c');
@@ -182,24 +184,24 @@ test.describe('桌面待办浮窗（Seam B）', () => {
     await expect(item).toContainText('年假申请');
     await item.click();
 
-    // 与工作台一致的流程详情抽屉：基本信息、进度、业务数据（只读）、审批历史与审批处理面板
-    const drawer = page.getByTestId('flow-detail');
-    await expect(drawer).toBeVisible();
-    await expect(drawer.getByTestId('flow-detail-flow-name')).toHaveText('请假审批');
-    await expect(drawer.getByTestId('flow-detail-status')).toHaveText('审批中');
-    await expect(drawer.locator('[data-field="title"]')).toHaveText('年假申请');
-    const progressItems = drawer.getByTestId('flow-progress-item');
-    await expect(progressItems).toHaveCount(3);
-    await expect(progressItems.nth(0)).toHaveAttribute('data-status', 'done');
-    await expect(progressItems.nth(1)).toHaveAttribute('data-status', 'current');
-    await expect(progressItems.nth(2)).toHaveAttribute('data-status', 'pending');
-    await expect(drawer.getByTestId('flow-detail-history')).toContainText('暂无审批记录');
-    await expect(drawer.getByTestId('flow-approve-panel')).toBeVisible();
+    // 审批人仅有工作台菜单权限（无该表单菜单）：打开工作台窗口并在其中开「查看：请假单」子标签（与视图「查看」一致）
+    const workbench = windowFor(page, 'flow-center');
+    await expect(workbench).toBeVisible();
+    const detailPane = workbench.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+    await expect(detailPane).toBeVisible();
+    await expect(detailPane.getByTestId('runtime-mode')).toHaveText('查看记录');
+    await expect(detailPane.getByTestId('runtime-view-readonly-tip')).toBeVisible();
+    await expect(detailPane.getByTestId('runtime-form-name')).toHaveText('请假单');
+    await expect(detailPane.getByTestId('runtime-field-title')).toBeDisabled();
+    await expect(detailPane.getByTestId('runtime-field-title')).toHaveValue('年假申请');
+    await expect(detailPane.getByTestId('runtime-flow-status')).toHaveText('审批中（只读）');
+    await expect(detailPane.getByTestId('runtime-flow-actions')).toBeVisible();
 
-    // 节点未开启审批备注（缺省关）：点击「同意」直接执行 → 抽屉关闭，浮窗数量/列表即时刷新
-    await expect(drawer.getByTestId('flow-approve-comment')).toHaveCount(0);
-    await drawer.getByTestId('flow-approve-submit').click();
-    await expect(drawer).toBeHidden();
+    // 节点未开启审批备注（缺省关）：点击「同意」直接执行 → 详情页原地刷新，浮窗数量/列表即时刷新
+    await expect(page.getByTestId('flow-comment-dialog')).toHaveCount(0);
+    await detailPane.getByTestId('runtime-flow-action-btn').filter({ hasText: '同意' }).click();
+    await expect(detailPane.getByTestId('runtime-save-success')).toContainText('审批已通过');
+    await expect(detailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
     await expect(widget.getByTestId('todo-widget-badge')).toHaveText('0');
     await expect(widget.getByTestId('todo-widget-empty')).toHaveText('暂无待办');
     await expect(widget.getByTestId('todo-widget-item')).toHaveCount(0);
@@ -212,6 +214,72 @@ test.describe('桌面待办浮窗（Seam B）', () => {
     };
     expect(todos.list).toHaveLength(0);
     expect(todos).toMatchObject({ total: 0, page: 1, pageSize: 10 });
+  });
+
+  test('有该表单菜单权限时：点击浮窗条目直接打开表单窗口的根标签只读详情（与视图「查看」一致）', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const { token } = await adminSession(request);
+    const flowCenterMenuId = await menuIdByCode(request, token, 'flow-center');
+    const approver = await createUserWithPermissions(request, token, {
+      username: 'todo_approver_menu',
+      name: '表单菜单审批人',
+      password: 'todo-approver-menu-pass',
+      roleName: 'todo-approver-menu-role',
+      menuIds: [flowCenterMenuId],
+    });
+    const fixture = await createApprovalFlowFixture(request, token, {
+      formName: '菜单请假单',
+      tableName: 'e2e_todo_widget_form_menu',
+      flowName: '菜单请假审批',
+      nodeName: '主管审批',
+      approverIds: [approver.id],
+    });
+    // 补授指向该表单的表单菜单：浮窗点击条目走「有表单菜单权限」分支（打开表单菜单窗口根标签只读详情）
+    const formMenu = (await apiPost(request, token, '/api/menus', {
+      name: '菜单请假单',
+      icon: '📝',
+      sort: 961,
+      contentType: 'form',
+      target: String(fixture.formId),
+    })) as { id: number };
+    await apiPut(request, token, `/api/roles/${approver.roleId}`, { menuIds: [flowCenterMenuId, formMenu.id] });
+    const approverToken = await loginToken(request, approver.username, approver.password);
+    await fixture.submit('菜单年假申请');
+
+    await loginAs(page, approver.username, approver.password);
+    await waitDesktopReady(page);
+    const widget = page.getByTestId('todo-widget');
+    await expect(widget.getByTestId('todo-widget-badge')).toHaveText('1');
+    await widget.getByTestId('todo-widget-item').first().click();
+
+    // 有表单菜单权限：打开该表单菜单窗口的根标签只读详情（不打开工作台窗口）
+    const formWin = page.locator(`[data-testid="window"][data-menu-id="${formMenu.id}"]`);
+    await expect(formWin).toBeVisible();
+    const detailPane = formWin.getByTestId('form-runtime-view');
+    await expect(detailPane).toBeVisible();
+    await expect(detailPane.getByTestId('runtime-mode')).toHaveText('查看记录');
+    await expect(detailPane.getByTestId('runtime-view-readonly-tip')).toBeVisible();
+    await expect(detailPane.getByTestId('runtime-form-name')).toHaveText('菜单请假单');
+    await expect(detailPane.getByTestId('runtime-field-title')).toBeDisabled();
+    await expect(detailPane.getByTestId('runtime-field-title')).toHaveValue('菜单年假申请');
+    await expect(detailPane.getByTestId('runtime-flow-status')).toHaveText('审批中（只读）');
+    await expect(detailPane.getByTestId('runtime-flow-action-btn').filter({ hasText: '同意' })).toBeVisible();
+    // 当前待办审批人可转交
+    await expect(detailPane.getByTestId('runtime-transfer-user-select')).toBeVisible();
+    await expect(detailPane.getByTestId('runtime-transfer-submit')).toBeVisible();
+    await expect(windowFor(page, 'flow-center')).toHaveCount(0);
+
+    await detailPane.getByTestId('runtime-flow-action-btn').filter({ hasText: '同意' }).click();
+    await expect(detailPane.getByTestId('runtime-save-success')).toContainText('审批已通过');
+    await expect(detailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
+    await expect(widget.getByTestId('todo-widget-badge')).toHaveText('0');
+    await expect(widget.getByTestId('todo-widget-empty')).toHaveText('暂无待办');
+
+    const todos = (await apiGet(request, approverToken, '/api/flow-center/todo')) as { total: number };
+    expect(todos.total).toBe(0);
   });
 
   test('60s 轮询刷新待办；请求失败保留上次数据并提示重试', async ({ page, request }) => {

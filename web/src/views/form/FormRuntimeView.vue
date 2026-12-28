@@ -12,7 +12,14 @@ import {
   fetchRecord,
   updateRecord,
 } from '@/api/forms';
-import { approveTask, fetchBoundFlows, fetchRecordFlowDetail, submitApproval, withdrawInstance } from '@/api/flows';
+import {
+  approveTask,
+  fetchBoundFlows,
+  fetchRecordFlowDetail,
+  submitApproval,
+  transferTask,
+  withdrawInstance,
+} from '@/api/flows';
 import { fetchButtonDefinitions } from '@/api/buttons';
 import { fetchDeletedRecycleRecord, fetchRecycleFormDefinition } from '@/api/recycle';
 import { ApiError } from '@/api/http';
@@ -21,6 +28,7 @@ import ApprovalCommentDialog from '@/components/flow/ApprovalCommentDialog.vue';
 import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import { useAuthStore } from '@/stores/auth';
 import { ROOT_TAB_ID, useDesktopStore } from '@/stores/desktop';
+import { useTodoWidgetStore } from '@/stores/todoWidget';
 import { elementIconComponent } from '@/utils/menu-icons';
 import {
   isBusinessFieldType,
@@ -77,6 +85,8 @@ import './runtime-form.css';
  * 提交审批：已保存记录且表单绑定流程时，且当前窗口菜单具备 menu:<menuId>:submit 按钮权限（admin 始终具备）
  * 才显示「提交审批」（多流程时可选择其一），审批期间（flowStatus = pending）表单字段只读；
  * 记录被驳回（rejected）或已撤回（withdrawn）时可继续编辑并重新提交审批（创建新流程实例）。
+ * 只读详情（视图「查看」/工作台待办·查看详情/待办浮窗，readOnly）：按当前用户身份显示当前节点出线审批按钮、
+ * 待办审批人转交、发起人撤回/重新提交；处理成功后原地刷新流程状态并经标签上下文通知同窗口父列表刷新。
  */
 const props = defineProps<{
   menu: MenuItem;
@@ -129,6 +139,7 @@ const FormCreateComponent = FormCreate as unknown as Component;
 const route = useRoute();
 const auth = useAuthStore();
 const desktop = useDesktopStore();
+const todoWidget = useTodoWidgetStore();
 
 const loading = ref(true);
 const loadError = ref('');
@@ -175,15 +186,20 @@ const buttonCatalog = ref<Record<number, ButtonItem>>({});
 const flowDetail = ref<FlowDetail | null>(null);
 const flowActionError = ref('');
 const flowActionBusy = ref(false);
-/** 审批备注弹窗（节点开启审批备注时点击审批按钮先弹窗，留空可跳过） */
+/** 只读详情待执行的流程动作（审批按钮 / 转交；备注弹窗确认或跳过后执行，关闭弹窗=取消不执行） */
+type PendingDetailAction = { kind: 'approve'; button: FlowActionButton } | { kind: 'transfer' };
+/** 审批备注弹窗（审批出线或详情聚合开启审批备注时点击审批按钮/转交先弹窗，留空可跳过） */
 const commentDialogVisible = ref(false);
-const pendingApproveButton = ref<FlowActionButton | null>(null);
+const pendingDetailAction = ref<PendingDetailAction | null>(null);
+/** 转交目标用户（只读详情当前待办审批人可用） */
+const transferUserId = ref<number | null>(null);
 
 /** 暴露给 form-create 自定义组件的运行时上下文（响应式状态 + 表单动作 + 字段读模型） */
 const runtimeState = reactive<RuntimeState>({
   formId: null,
   recordId: null,
   flowInstanceId: null,
+  flowDetailRefreshSeq: 0,
   readOnly: false,
   hideFlowSubmit: props.viewEdit === true,
   values: {},
@@ -262,10 +278,8 @@ const resubmitSubmitMenuId = computed<number | null>(() => {
   const accessibleMenus = desktop.menus;
   const accessibleIds = new Set(accessibleMenus.map((menu) => Number(menu.id)));
   const formMenuIds = new Set<number>(form.value.formMenuIds ?? []);
-  for (const menu of accessibleMenus) {
-    if (menu.contentType === 'form' && Number(menu.target) === formId.value) {
-      formMenuIds.add(Number(menu.id));
-    }
+  for (const menu of desktop.formMenusFor(formId.value)) {
+    formMenuIds.add(Number(menu.id));
   }
   const candidates: number[] = [];
   if (typeof props.submitMenuId === 'number' && props.submitMenuId > 0) candidates.push(props.submitMenuId);
@@ -283,18 +297,26 @@ const resubmitSubmitMenuId = computed<number | null>(() => {
   }
   return candidates.find((id) => accessibleIds.has(id)) ?? props.permissionMenuId ?? null;
 });
-/** 详情流程按钮区：待办审批人显示当前节点出线审批按钮；发起人显示撤回/重新提交 */
+/** 详情流程按钮区：待办审批人显示当前节点出线审批按钮与转交；发起人显示撤回/重新提交 */
 const showDetailApproveActions = computed(
   () => pendingApproveTask.value !== null && detailFlowActionButtons.value.length > 0,
 );
+/** 详情待办审批人可转交当前待办（不依赖出线按钮组） */
+const showDetailTransferAction = computed(() => pendingApproveTask.value !== null);
 const showDetailFlowActions = computed(
   () =>
     isDetailEntry.value &&
-    (showDetailApproveActions.value || showDetailWithdrawAction.value || showDetailResubmitAction.value),
+    (showDetailApproveActions.value ||
+      showDetailTransferAction.value ||
+      showDetailWithdrawAction.value ||
+      showDetailResubmitAction.value),
 );
-const pendingApproveActionLabel = computed(() => {
-  const button = pendingApproveButton.value;
-  return button ? button.label || button.name : '';
+/** 备注弹窗上下文：触发动作的按钮名称（转交为「转交」） */
+const pendingDetailActionLabel = computed(() => {
+  const action = pendingDetailAction.value;
+  if (!action) return '';
+  if (action.kind === 'transfer') return '转交';
+  return action.button.label || action.button.name;
 });
 
 /** 审批按钮是否显示目标节点后缀：多个按钮或退回发起人（指向开始节点）时提示流转去向 */
@@ -977,7 +999,8 @@ async function load(): Promise<void> {
     activeFlowInstanceId.value = null;
     flowDetail.value = null;
     flowActionError.value = '';
-    pendingApproveButton.value = null;
+    pendingDetailAction.value = null;
+    transferUserId.value = null;
     commentDialogVisible.value = false;
     try {
       const buttons = await fetchButtonDefinitions();
@@ -1051,16 +1074,29 @@ async function loadDetailFlow(): Promise<void> {
   }
 }
 
-/** 详情流程动作成功后的统一刷新：更新记录流程状态/实例与流程详情，并提示结果 */
+/** 详情流程动作成功后的统一刷新：提示结果并通知父列表/浮窗，再更新记录流程状态与流程详情 */
 async function refreshDetailFlowAfterAction(message: string): Promise<void> {
   savedTip.value = message;
   ElMessage.success(message);
   if (!isDetailEntry.value || !formId.value || activeRecordId.value === null) return;
+  // 动作已成功：先立即通知同窗口父列表（工作台/视图）与待办浮窗刷新，不受后续重新拉取失败影响
+  desktop.notifyTabSaved(tabContext.value.menuId, tabContext.value.tabId, {
+    kind: 'form',
+    formId: formId.value,
+    recordId: activeRecordId.value,
+  });
+  // 待办浮窗（若已启用）立即刷新徽标与列表
+  todoWidget.refreshIfActive();
   try {
+    const previousInstanceId = activeFlowInstanceId.value;
     const record = await fetchRecord(formId.value, activeRecordId.value);
     activeFlowStatus.value = typeof record.flowStatus === 'string' ? record.flowStatus : 'none';
     activeFlowInstanceId.value = record.flowInstanceId ?? null;
     flowDetail.value = await fetchRecordFlowDetail(formId.value, activeRecordId.value);
+    // 同一实例（同意/转交/撤回）实例 id 不变，经刷新序号让审批记录组件原地重载；重新提交由实例 id 变化触发
+    if (activeFlowInstanceId.value === previousInstanceId) {
+      runtimeState.flowDetailRefreshSeq += 1;
+    }
   } catch (error) {
     flowActionError.value =
       error instanceof ApiError || error instanceof Error ? error.message : '流程信息刷新失败，请稍后重试';
@@ -1076,28 +1112,47 @@ function requestDetailApprove(button: FlowActionButton): void {
     void runDetailApprove(button, null);
     return;
   }
-  pendingApproveButton.value = button;
+  pendingDetailAction.value = { kind: 'approve', button };
   commentDialogVisible.value = true;
 }
 
-function confirmDetailComment(comment: string): void {
-  const button = pendingApproveButton.value;
-  pendingApproveButton.value = null;
-  commentDialogVisible.value = false;
-  if (!button) return;
-  const text = comment.trim() ? comment.trim() : null;
-  void runDetailApprove(button, text);
+/** 点击详情「转交」：需先选择目标用户；当前审批节点开启审批备注时先弹备注框（沿用详情聚合开关） */
+function requestDetailTransfer(): void {
+  if (!pendingApproveTask.value || flowActionBusy.value) return;
+  flowActionError.value = '';
+  if (transferUserId.value === null) {
+    flowActionError.value = '请选择转交目标用户';
+    return;
+  }
+  if (!detailFlowCommentEnabled.value) {
+    void runDetailTransfer(null);
+    return;
+  }
+  pendingDetailAction.value = { kind: 'transfer' };
+  commentDialogVisible.value = true;
 }
 
-function skipDetailComment(): void {
-  const button = pendingApproveButton.value;
-  pendingApproveButton.value = null;
+/** 备注弹窗「确认」：携带填写的审批备注执行（留空等同跳过） */
+function confirmDetailComment(comment: string): void {
+  const action = pendingDetailAction.value;
+  pendingDetailAction.value = null;
   commentDialogVisible.value = false;
-  if (button) void runDetailApprove(button, null);
+  if (!action) return;
+  const text = comment.trim() ? comment.trim() : null;
+  if (action.kind === 'transfer') {
+    void runDetailTransfer(text);
+  } else {
+    void runDetailApprove(action.button, text);
+  }
+}
+
+/** 备注弹窗「跳过」：不带审批备注直接执行 */
+function skipDetailComment(): void {
+  confirmDetailComment('');
 }
 
 watch(commentDialogVisible, (visible) => {
-  if (!visible) pendingApproveButton.value = null;
+  if (!visible) pendingDetailAction.value = null;
 });
 
 /** 执行详情审批动作：沿所点审批按钮对应出线流转（approveTask 携带 edgeId 与审批备注） */
@@ -1118,6 +1173,23 @@ async function runDetailApprove(button: FlowActionButton, comment: string | null
   } catch (error) {
     flowActionError.value =
       error instanceof ApiError || error instanceof Error ? error.message : '审批处理失败，请稍后重试';
+  } finally {
+    flowActionBusy.value = false;
+  }
+}
+
+/** 执行详情转交：把当前待办交给所选启用用户（同节点新建对方待办，审批历史追加转交记录） */
+async function runDetailTransfer(comment: string | null): Promise<void> {
+  const task = pendingApproveTask.value;
+  if (!task || flowActionBusy.value || transferUserId.value === null) return;
+  flowActionBusy.value = true;
+  flowActionError.value = '';
+  try {
+    await transferTask(task.id, { targetUserId: transferUserId.value, comment: comment ?? undefined });
+    await refreshDetailFlowAfterAction('审批已转交');
+  } catch (error) {
+    flowActionError.value =
+      error instanceof ApiError || error instanceof Error ? error.message : '转交失败，请稍后重试';
   } finally {
     flowActionBusy.value = false;
   }
@@ -1858,6 +1930,24 @@ provide(FORM_RUNTIME_KEY, {
               >
             </el-button>
           </template>
+          <template v-if="showDetailTransferAction">
+            <span class="runtime-transfer-label">转交给</span>
+            <UserPickerTrigger
+              v-model="transferUserId"
+              class="runtime-approver-select"
+              dialog-title="选择转交接收人"
+              placeholder="选择接收人"
+              testid="runtime-transfer-user-select"
+            />
+            <el-button
+              plain
+              :loading="flowActionBusy"
+              data-testid="runtime-transfer-submit"
+              @click="requestDetailTransfer"
+            >
+              转交
+            </el-button>
+          </template>
           <el-button
             v-if="showDetailWithdrawAction"
             type="danger"
@@ -1968,7 +2058,7 @@ provide(FORM_RUNTIME_KEY, {
     <ApprovalCommentDialog
       v-model="commentDialogVisible"
       :node-name="flowDetail?.instance.currentNodeName"
-      :action-label="pendingApproveActionLabel"
+      :action-label="pendingDetailActionLabel"
       @confirm="confirmDetailComment"
       @skip="skipDetailComment"
     />
@@ -2056,5 +2146,10 @@ provide(FORM_RUNTIME_KEY, {
 
 .runtime-approver-select {
   width: 220px;
+}
+
+.runtime-transfer-label {
+  font-size: 12px;
+  color: var(--lc-text-3);
 }
 </style>

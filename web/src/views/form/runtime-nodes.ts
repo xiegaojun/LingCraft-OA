@@ -547,6 +547,7 @@ export const RuntimeApprovalNode = defineComponent({
         formId: ctx.state.formId,
         recordId: ctx.state.recordId,
         flowInstanceId: ctx.state.flowInstanceId,
+        refreshSeq: ctx.state.flowDetailRefreshSeq,
         title: props.title || '审批记录',
       });
   },

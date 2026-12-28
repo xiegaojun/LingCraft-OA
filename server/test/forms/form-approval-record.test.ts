@@ -84,6 +84,14 @@ describe('审批记录业务组件（Seam A）', () => {
     });
     const record = await fx.createRecord(form.id, { reason: '审批记录测试', days: 1 });
 
+    // 仅拥有工作台（flow-center）菜单权限的用户：工作台/待办浮窗打开记录只读详情需读取表单定义（200）
+    const workbenchOnly = await fx.createUserWithAccess('record_workbench', { menuCodes: ['flow-center'] });
+    const formForWorkbench = await fx.get(`/api/forms/${form.id}`, workbenchOnly.token);
+    expect(formForWorkbench.status, JSON.stringify(formForWorkbench.body)).toBe(200);
+    // 无任何相关菜单权限的用户不可读取表单定义（403）
+    const noAccess = await fx.createUserWithAccess('record_noaccess', { menuCodes: [] });
+    expect((await fx.get(`/api/forms/${form.id}`, noAccess.token)).status).toBe(403);
+
     // 无流程实例 → detail 为 null（空态）
     const empty = await fx.get(`/api/flows/records/${form.id}/${record.id}/detail`);
     expect(empty.status, JSON.stringify(empty.body)).toBe(200);

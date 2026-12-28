@@ -16,6 +16,7 @@ import {
   loginToken,
   menuIdByCode,
   openFlowDesignWindow,
+  openTodoDetail,
   pickFrom,
   pickRemoteUserSelect,
   windowFor,
@@ -43,17 +44,6 @@ async function openWorkbench(page: Page): Promise<Locator> {
   await expect(center.getByTestId('flow-center-view')).toBeVisible();
   await center.getByTestId('window-maximize').click();
   return center;
-}
-
-/** 在流程中心待办列表点击「处理」打开流程详情抽屉（可审批） */
-async function openTodoDrawer(center: Locator): Promise<Locator> {
-  const todoTable = center.getByTestId('flow-todo-table');
-  await expect(todoTable.getByTestId('flow-todo-handle-btn').first()).toBeVisible();
-  await todoTable.getByTestId('flow-todo-handle-btn').first().click();
-  const drawer = center.page().getByTestId('flow-detail');
-  await expect(drawer).toBeVisible();
-  await expect(drawer.getByTestId('flow-approve-panel')).toBeVisible();
-  return drawer;
 }
 
 /** 经 API 创建业务记录并提交审批（admin 绕过提交按钮权限） */
@@ -90,7 +80,7 @@ interface SavedFlowBody {
       sourceNodeId: string;
       targetNodeId: string;
       type?: string;
-      button?: { name: string; icon?: string | null } | null;
+      button?: { name: string; icon?: string | null; commentEnabled?: boolean } | null;
       cc?: { type: string; userIds?: number[]; roleIds?: number[] } | null;
     }>;
   };
@@ -112,6 +102,11 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
       fields: [
         { name: 'reason', label: '请假事由', type: 'input', required: true },
         { name: 'days', label: '天数', type: 'number' },
+      ],
+      layout: [
+        { type: 'field', name: 'reason' },
+        { type: 'field', name: 'days' },
+        { type: 'approvalRecord', title: '审批记录' },
       ],
     })) as { id: number; name: string };
     const menu = (await apiPost(request, token, '/api/menus', {
@@ -189,8 +184,6 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
     // 审批节点配置审批人（指定成员）：新建的审批节点处于选中状态
     await expect(designWin.getByTestId('flow-approver-select')).toBeVisible();
     await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['审批人一'], { multiple: true });
-    // 审批节点开启「启用审批备注」（本用例验证备注随审批动作落库）
-    await designWin.getByTestId('flow-comment-enabled-switch').click();
     await designWin.getByTestId('flow-palette-end').click();
     await expect(nodeNamed('结束')).toBeVisible();
 
@@ -200,6 +193,11 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
     await expect(designWin.getByTestId('flow-edge-button-name')).toBeVisible();
     await fillEdgeButtonName(designWin, '同意');
     await expect(canvas.locator('.lf-edge .lf-element-text', { hasText: '同意' })).toBeVisible();
+    // 审批出线开启「启用审批备注」（本用例验证备注随审批动作落库）
+    const edgeCommentSwitch = designWin.getByTestId('flow-edge-comment-enabled-switch');
+    await expect(edgeCommentSwitch.locator('input')).toHaveAttribute('aria-checked', 'false');
+    await edgeCommentSwitch.click();
+    await expect(edgeCommentSwitch.locator('input')).toHaveAttribute('aria-checked', 'true');
 
     // 保存：后端校验通过，子标签自动关闭回到根标签列表，表格出现新流程
     await designWin.getByTestId('flow-save-btn').click();
@@ -222,7 +220,7 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
     const approvalNode = savedFlow.definition.nodes.find((node) => node.type === 'approval')!;
     expect(approvalNode.approver).toEqual({ type: 'user', userIds: [approver.id] });
     const approveOutEdge = savedFlow.definition.edges.find((edge) => edge.sourceNodeId === approvalNode.id)!;
-    expect(approveOutEdge.button).toEqual({ name: '同意', icon: null });
+    expect(approveOutEdge.button).toEqual({ name: '同意', icon: null, commentEnabled: true });
     expect(approveOutEdge.cc).toBeUndefined();
     expect(approveOutEdge.type).toBeUndefined();
 
@@ -275,26 +273,23 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
       await expect(todoTable).toContainText('请假单 / 年假申请');
       await expect(todoTable).toContainText('审批');
       await expect(todoTable).toContainText('申请人');
-      await todoTable.getByTestId('flow-todo-handle-btn').click();
-
-      const drawer = approverPage.getByTestId('flow-detail');
-      await expect(drawer).toBeVisible();
-      await expect(drawer.getByTestId('flow-detail-flow-name')).toHaveText('请假审批');
-      await expect(drawer.getByTestId('flow-detail-status')).toHaveText('审批中');
-      await expect(drawer.getByTestId('flow-detail-initiator')).toHaveText('申请人');
-      // 业务数据只读展示
-      await expect(drawer.locator('[data-field="reason"]')).toHaveText('年假申请');
-      await expect(drawer.locator('[data-field="days"]')).toHaveText('3');
-      // 进度：开始已完成、当前审批中、结束未开始
-      const progressItems = drawer.getByTestId('flow-progress-item');
-      await expect(progressItems).toHaveCount(3);
-      await expect(progressItems.nth(0)).toHaveAttribute('data-status', 'done');
-      await expect(progressItems.nth(1)).toHaveAttribute('data-status', 'current');
-      await expect(progressItems.nth(2)).toHaveAttribute('data-status', 'pending');
-      // 尚无审批历史
-      await expect(drawer.getByTestId('flow-detail-history')).toContainText('暂无审批记录');
+      // 与视图「查看」一致的记录只读详情子标签：只读表单 + 流程状态 + 当前用户流程按钮区
+      const detail = await openTodoDetail(centerWin);
+      await expect(detail.getByTestId('runtime-view-readonly-tip')).toContainText(
+        '查看模式：仅可查看记录内容，不可修改',
+      );
+      await expect(detail.getByTestId('runtime-form-name')).toHaveText('请假单');
+      await expect(detail.getByTestId('runtime-flow-status')).toHaveText('审批中（只读）');
+      // 表单字段按表单布局只读展示
+      await expect(detail.getByTestId('runtime-field-reason')).toBeDisabled();
+      await expect(detail.getByTestId('runtime-field-reason')).toHaveValue('年假申请');
+      await expect(detail.getByTestId('runtime-field-days').locator('input')).toBeDisabled();
+      await expect(detail.getByTestId('runtime-field-days').locator('input')).toHaveValue('3');
+      // 审批记录组件（表单内唯一审批信息展示）动作前为审批中
+      await expect(detail.getByTestId('approval-record-status')).toHaveText('审批中');
       // 审批按钮组 = 当前节点出线快照（单出线「同意」→ 结束节点）
-      const approveButton = drawer.getByTestId('flow-approve-submit');
+      const approveButton = detail.getByTestId('runtime-flow-action-btn');
+      await expect(approveButton).toHaveCount(1);
       await expect(approveButton).toBeVisible();
       await expect(approveButton).toContainText('同意');
       await expect(approveButton).toHaveAttribute('data-target-node-type', 'end');
@@ -302,40 +297,43 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
         'data-target-node-id',
         savedFlow.definition.nodes.find((node) => node.type === 'end')!.id,
       );
-      // v3 实例无退回按钮组（rejectButtons/rejectTargets 为空）
-      await expect(drawer.getByTestId('flow-reject-buttons')).toHaveCount(0);
+      // 当前待办审批人可转交（操作区含转交选人与按钮）
+      await expect(detail.getByTestId('runtime-transfer-user-select')).toBeVisible();
+      await expect(detail.getByTestId('runtime-transfer-submit')).toBeVisible();
       // 节点已开启审批备注：点击「同意」先弹备注输入框，填写后「确认」
       await approveButton.click();
       const commentDialog = approverPage.getByTestId('flow-comment-dialog');
       await expect(commentDialog).toBeVisible();
       await commentDialog.getByTestId('flow-comment-input').fill('同意请假');
       await approverPage.getByTestId('flow-comment-confirm').click();
-      await expect(drawer).toBeHidden();
+      // 处理成功：只读详情子标签不关闭、原地刷新（按钮区消失、审批记录组件同步刷新为已通过）
+      await expect(detail.getByTestId('runtime-save-success')).toContainText('审批已通过');
+      await expect(detail.getByTestId('runtime-flow-actions')).toHaveCount(0);
+      await expect(detail.getByTestId('approval-record-status')).toHaveText('已通过');
+      await expect(
+        detail.locator('[data-testid="approval-record-step"][data-status="done"]').filter({ hasText: '审批' }),
+      ).toContainText('同意请假');
 
-      // 待办清空
+      // 待办清空（经标签上下文通知工作台刷新）
       await expect(centerWin.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
       await expect(centerWin.getByTestId('flow-todo-table')).toContainText('暂无待办任务');
+      // 切回根标签后继续验证已办
+      await centerWin.getByTestId('window-tab-root').click();
 
-      // 我的已办：出现刚处理的任务；详情可见审批历史与进度全部完成
+      // 我的已办：出现刚处理的任务；「查看详情」打开记录只读详情（已通过、无流程按钮）
       await centerWin.getByTestId('flow-tab-done').click();
       const doneTable = centerWin.getByTestId('flow-done-table');
       await expect(doneTable).toContainText('请假审批');
       await expect(doneTable).toContainText('请假单 / 年假申请');
       await expect(doneTable).toContainText('同意请假');
       await doneTable.getByTestId('flow-done-view-btn').click();
-      await expect(drawer).toBeVisible();
-      const doneProgress = drawer.getByTestId('flow-progress-item');
-      await expect(doneProgress).toHaveCount(3);
-      for (let index = 0; index < 3; index += 1) {
-        await expect(doneProgress.nth(index)).toHaveAttribute('data-status', 'done');
-      }
-      const history = drawer.getByTestId('flow-detail-history');
-      await expect(history).toContainText('审批');
-      await expect(history).toContainText('审批人一');
-      await expect(history).toContainText('同意请假');
-      await expect(drawer.getByTestId('flow-approve-panel')).toHaveCount(0);
-      await approverPage.keyboard.press('Escape');
-      await expect(drawer).toBeHidden();
+      await expect(detail).toBeVisible();
+      await expect(detail.getByTestId('runtime-mode')).toHaveText('查看记录');
+      await expect(detail.getByTestId('runtime-flow-status')).toHaveText('已通过');
+      await expect(detail.getByTestId('runtime-field-reason')).toBeDisabled();
+      await expect(detail.getByTestId('runtime-field-reason')).toHaveValue('年假申请');
+      await expect(detail.getByTestId('runtime-field-days').locator('input')).toHaveValue('3');
+      await expect(detail.getByTestId('runtime-flow-actions')).toHaveCount(0);
 
       // 后端记录状态已回写为 approved
       const approvedPage = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as {
@@ -356,16 +354,15 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
       await expect(startedTable).toContainText('请假单 / 年假申请');
       await expect(startedTable.getByTestId('flow-started-status')).toHaveText('已通过');
       await startedTable.getByTestId('flow-started-view-btn').click();
-      const applicantDrawer = applicantPage.getByTestId('flow-detail');
-      await expect(applicantDrawer).toBeVisible();
-      await expect(applicantDrawer.getByTestId('flow-detail-status')).toHaveText('已通过');
-      await expect(applicantDrawer.locator('[data-field="reason"]')).toHaveText('年假申请');
-      await expect(applicantDrawer.locator('[data-field="days"]')).toHaveText('3');
-      await expect(applicantDrawer.getByTestId('flow-detail-history')).toContainText('同意请假');
-      const finalProgress = applicantDrawer.getByTestId('flow-progress-item');
-      for (let index = 0; index < 3; index += 1) {
-        await expect(finalProgress.nth(index)).toHaveAttribute('data-status', 'done');
-      }
+      const applicantDetail = applicantCenter.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+      await expect(applicantDetail).toBeVisible();
+      await expect(applicantDetail.getByTestId('runtime-mode')).toHaveText('查看记录');
+      await expect(applicantDetail.getByTestId('runtime-flow-status')).toHaveText('已通过');
+      await expect(applicantDetail.getByTestId('runtime-field-reason')).toBeDisabled();
+      await expect(applicantDetail.getByTestId('runtime-field-reason')).toHaveValue('年假申请');
+      await expect(applicantDetail.getByTestId('runtime-field-days').locator('input')).toHaveValue('3');
+      // 发起人查看已通过记录：无流程按钮（审批已结束、非待办审批人）
+      await expect(applicantDetail.getByTestId('runtime-flow-actions')).toHaveCount(0);
     } finally {
       await applicantContext.close();
       await approverContext?.close();
@@ -586,17 +583,25 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
     const deptOut = saved.definition.edges.filter((edge) => edge.sourceNodeId === deptNode.id);
     expect(deptOut).toHaveLength(3);
     const toGm = deptOut.find((edge) => edge.targetNodeId === gmNode.id)!;
-    expect(toGm.button).toEqual({ name: '转总监审批', icon: null });
+    expect(toGm.button).toEqual({ name: '转总监审批', icon: null, commentEnabled: false });
     expect(toGm.cc).toEqual({ type: 'user', userIds: [ccUser.id] });
     const toEnd = deptOut.find((edge) => edge.targetNodeId === endNode.id)!;
-    expect(toEnd.button).toEqual({ name: '直接归档', icon: null });
+    expect(toEnd.button).toEqual({ name: '直接归档', icon: null, commentEnabled: false });
     expect(toEnd.cc).toBeUndefined();
     const toStart = deptOut.find((edge) => edge.targetNodeId === startNode.id)!;
-    expect(toStart.button).toEqual({ name: '退回修改', icon: null });
+    expect(toStart.button).toEqual({ name: '退回修改', icon: null, commentEnabled: false });
     expect(toStart.cc).toBeUndefined();
     const gmOut = saved.definition.edges.filter((edge) => edge.sourceNodeId === gmNode.id);
-    expect(gmOut.find((edge) => edge.targetNodeId === endNode.id)?.button).toEqual({ name: '同意', icon: null });
-    expect(gmOut.find((edge) => edge.targetNodeId === deptNode.id)?.button).toEqual({ name: '退回重审', icon: null });
+    expect(gmOut.find((edge) => edge.targetNodeId === endNode.id)?.button).toEqual({
+      name: '同意',
+      icon: null,
+      commentEnabled: false,
+    });
+    expect(gmOut.find((edge) => edge.targetNodeId === deptNode.id)?.button).toEqual({
+      name: '退回重审',
+      icon: null,
+      commentEnabled: false,
+    });
     // 连线统一为普通单向箭头：不含旧版 type/condition 字段
     for (const edge of saved.definition.edges) {
       expect(edge.type).toBeUndefined();
@@ -616,8 +621,8 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
       const todo1 = center1.getByTestId('flow-todo-table');
       await expect(todo1).toContainText('多分支报销审批');
       await expect(todo1).toContainText('报销单 / 年假三天');
-      const drawer1 = await openTodoDrawer(center1);
-      const actionBtns1 = drawer1.getByTestId('flow-action-btn');
+      const detail1 = await openTodoDetail(center1);
+      const actionBtns1 = detail1.getByTestId('runtime-flow-action-btn');
       await expect(actionBtns1).toHaveCount(3);
       const toGmBtn = actionBtns1.filter({ hasText: '转总监审批' });
       await expect(toGmBtn).toContainText('→ 总监审批');
@@ -629,11 +634,10 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
       await expect(backStartBtn).toContainText('→ 开始');
       await expect(backStartBtn).toHaveAttribute('data-target-node-type', 'start');
       await expect(backStartBtn).toHaveClass(/el-button--danger/);
-      // 无旧版退回按钮组（按钮全部来自出线快照）
-      await expect(drawer1.getByTestId('flow-reject-buttons')).toHaveCount(0);
 
       await toGmBtn.click();
-      await expect(drawer1).toBeHidden();
+      await expect(detail1.getByTestId('runtime-save-success')).toContainText('审批已提交');
+      await expect(detail1.getByTestId('runtime-flow-actions')).toHaveCount(0);
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 
       // 沿边抄送：抄送接收人收到抄送记录（节点名称取连线起点节点「部门审批」）
@@ -654,22 +658,24 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
       await loginAs(page2, 'v3_approver2', 'v3_approver2-pass');
       const center2 = await openWorkbench(page2);
       await expect(center2.getByTestId('flow-todo-table')).toContainText('报销单 / 年假三天');
-      const drawer2 = await openTodoDrawer(center2);
-      const actionBtns2 = drawer2.getByTestId('flow-action-btn');
+      const detail2 = await openTodoDetail(center2);
+      const actionBtns2 = detail2.getByTestId('runtime-flow-action-btn');
       await expect(actionBtns2).toHaveCount(2);
       await expect(actionBtns2.filter({ hasText: '退回重审' })).toContainText('→ 部门审批');
       await expect(actionBtns2.filter({ hasText: '同意' })).toHaveAttribute('data-target-node-type', 'end');
       await actionBtns2.filter({ hasText: '退回重审' }).click();
-      await expect(drawer2).toBeHidden();
+      await expect(detail2.getByTestId('runtime-save-success')).toContainText('审批已提交');
+      await expect(detail2.getByTestId('runtime-flow-actions')).toHaveCount(0);
       await expect(center2.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 
       // 审批人一重新收到待办：点击「直接归档」沿出线到结束节点，实例通过
       await center1.getByTestId('window-refresh').click();
       await expect(center1.getByTestId('flow-center-view')).toBeVisible();
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（1）');
-      const againDrawer1 = await openTodoDrawer(center1);
-      await againDrawer1.getByTestId('flow-action-btn').filter({ hasText: '直接归档' }).click();
-      await expect(againDrawer1).toBeHidden();
+      const againDetail1 = await openTodoDetail(center1);
+      await againDetail1.getByTestId('runtime-flow-action-btn').filter({ hasText: '直接归档' }).click();
+      await expect(againDetail1.getByTestId('runtime-save-success')).toContainText('审批已通过');
+      await expect(againDetail1.getByTestId('runtime-flow-actions')).toHaveCount(0);
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 
       interface DetailBody {
@@ -713,24 +719,26 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
       await expect(ccTable).toContainText('报销单 / 年假三天');
       await expect(ccTable).toContainText('部门审批');
       await ccTable.getByTestId('flow-cc-view-btn').click();
-      const ccDrawer = pageCc.getByTestId('flow-detail');
-      await expect(ccDrawer).toBeVisible();
-      await expect(ccDrawer.getByTestId('flow-detail-status')).toHaveText('已通过');
-      await expect(ccDrawer.getByTestId('flow-approve-panel')).toHaveCount(0);
-      await pageCc.keyboard.press('Escape');
-      await expect(ccDrawer).toBeHidden();
+      const ccDetail = ccCenter.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+      await expect(ccDetail).toBeVisible();
+      await expect(ccDetail.getByTestId('runtime-mode')).toHaveText('查看记录');
+      await expect(ccDetail.getByTestId('runtime-flow-status')).toHaveText('已通过');
+      await expect(ccDetail.getByTestId('runtime-field-reason')).toBeDisabled();
+      // 抄送人只读查看：无任何流程按钮
+      await expect(ccDetail.getByTestId('runtime-flow-actions')).toHaveCount(0);
 
       // ---------- 3. 记录 B：审批人一点击「退回修改」→ 指向开始节点，实例与记录 rejected ----------
       const recordB = await submitRecord(request, token, form.id, { reason: '病假一天', days: 1 });
       await center1.getByTestId('window-refresh').click();
       await expect(center1.getByTestId('flow-center-view')).toBeVisible();
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（1）');
-      const drawerB = await openTodoDrawer(center1);
-      const startTargetBtn = drawerB.getByTestId('flow-action-btn').filter({ hasText: '退回修改' });
+      const detailPaneB = await openTodoDetail(center1);
+      const startTargetBtn = detailPaneB.getByTestId('runtime-flow-action-btn').filter({ hasText: '退回修改' });
       await expect(startTargetBtn).toHaveAttribute('data-target-node-type', 'start');
       await expect(startTargetBtn).toHaveAttribute('data-target-node-id', startNode.id);
       await startTargetBtn.click();
-      await expect(drawerB).toBeHidden();
+      await expect(detailPaneB.getByTestId('runtime-save-success')).toContainText('已退回发起人');
+      await expect(detailPaneB.getByTestId('runtime-flow-actions')).toHaveCount(0);
 
       const detailB = (await apiGet(request, token, `/api/flow-center/instances/${recordB.instanceId}`)) as DetailBody;
       expect(detailB.instance.status).toBe('rejected');

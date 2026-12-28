@@ -780,21 +780,26 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     await todoPagination.locator('.el-pager li.number').filter({ hasText: /^2$/ }).click();
     await expect(todoTable.locator('.el-table__body tr')).toHaveCount(2);
 
-    // ---------- 2. 处理待办后刷新当前页与计数：第 2 页剩 1 条，已办/抄送计数 +1 ----------
+    // ---------- 2. 处理待办（记录只读详情子标签）后刷新当前页与计数：第 2 页剩 1 条，已办/抄送计数 +1 ----------
     await todoTable
       .locator('.el-table__body tr')
       .filter({ hasText: '批量单-11' })
       .getByTestId('flow-todo-handle-btn')
       .click();
-    const drawer = page.getByTestId('flow-detail');
-    await expect(drawer).toBeVisible();
-    await drawer.getByTestId('flow-approve-submit').click();
-    await expect(drawer).toBeHidden();
+    const detailPane = win.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+    await expect(detailPane).toBeVisible();
+    await expect(detailPane.getByTestId('runtime-mode')).toHaveText('查看记录');
+    await detailPane.getByTestId('runtime-flow-action-btn').filter({ hasText: '同意' }).click();
+    // 处理成功：只读详情子标签不关闭、原地刷新；经标签上下文通知工作台刷新当前页与计数
+    await expect(detailPane.getByTestId('runtime-save-success')).toContainText('审批已通过');
+    await expect(detailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
     await expect(win.getByTestId('flow-tab-todo')).toContainText('我的待办（11）');
     await expect(todoTable.locator('.el-table__body tr')).toHaveCount(1);
     await expect(todoTable).toContainText('批量单-12');
     await expect(win.getByTestId('flow-tab-done')).toContainText('我的已办（1）');
     await expect(win.getByTestId('flow-tab-cc')).toContainText('抄送我的（1）');
+    // 切回根标签继续后续页签用例
+    await win.getByTestId('window-tab-root').click();
 
     // 其余 11 条经 API 同意（产生 12 条已办与 12 条抄送），随后切换页签加载最新数据
     const pending = (await apiGet(request, actorToken, '/api/flow-center/todo?pageSize=100')) as {

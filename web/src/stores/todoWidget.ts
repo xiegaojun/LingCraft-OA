@@ -56,6 +56,12 @@ export const useTodoWidgetStore = defineStore('todoWidget', () => {
     }
   }
 
+  /** 仅在待办浮窗已启用（已绑定当前用户）时刷新；未启用时不做请求 */
+  function refreshIfActive(): void {
+    if (ownerUserId.value === null) return;
+    void refresh();
+  }
+
   /** 以指定用户身份开始轮询：切换用户时先清空上一个用户的待办，立即加载并每 60s 轮询 */
   function start(userId: number): void {
     if (ownerUserId.value !== userId) {
@@ -94,6 +100,7 @@ export const useTodoWidgetStore = defineStore('todoWidget', () => {
     error,
     ownerUserId,
     refresh,
+    refreshIfActive,
     start,
     reset,
   };

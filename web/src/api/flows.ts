@@ -206,15 +206,7 @@ export async function deleteDraft(formId: number, recordId: number): Promise<voi
   });
 }
 
-/** 流程详情：业务记录（只读）+ 审批历史 + 进度 */
-export function fetchFlowDetail(instanceId: number): Promise<FlowDetail> {
-  return request<FlowDetail>({
-    url: `/flow-center/instances/${instanceId}`,
-    method: 'GET',
-  });
-}
-
-/** 处理审批任务（同意；节点启用审批备注时携带 comment 审批备注；edgeId 为所点审批按钮对应的出线） */
+/** 处理审批任务（同意；审批出线开启审批备注时携带 comment 审批备注；edgeId 为所点审批按钮对应的出线） */
 export async function approveTask(taskId: number, comment?: string, edgeId?: string | null): Promise<FlowInstanceItem> {
   const data = await request<{ instance: FlowInstanceItem }>({
     url: `/flow-center/tasks/${taskId}/approve`,
@@ -222,23 +214,6 @@ export async function approveTask(taskId: number, comment?: string, edgeId?: str
     data: {
       comment: comment?.trim() ? comment.trim() : null,
       ...(edgeId ? { edgeId } : {}),
-    },
-  });
-  return data.instance;
-}
-
-/** 驳回审批任务：targetNodeId 缺省退回上一审批节点；edgeId 为所点退回按钮对应的退回线 */
-export async function rejectTask(
-  taskId: number,
-  options: { comment?: string; targetNodeId?: string | null; edgeId?: string | null } = {},
-): Promise<FlowInstanceItem> {
-  const data = await request<{ instance: FlowInstanceItem }>({
-    url: `/flow-center/tasks/${taskId}/reject`,
-    method: 'POST',
-    data: {
-      comment: options.comment?.trim() ? options.comment.trim() : null,
-      targetNodeId: options.targetNodeId ?? undefined,
-      edgeId: options.edgeId ?? undefined,
     },
   });
   return data.instance;

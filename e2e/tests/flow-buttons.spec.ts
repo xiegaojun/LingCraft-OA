@@ -13,6 +13,7 @@ import {
   loginToken,
   menuIdByCode,
   openFlowDesignWindow,
+  openTodoDetail,
   pickFrom,
   pickDialogOptions,
   pickRemoteUserSelect,
@@ -47,17 +48,6 @@ async function openFlowCenter(page: Page): Promise<Locator> {
   await center.getByTestId('window-maximize').click();
   await expect(center.getByTestId('flow-todo-table')).toBeVisible();
   return center;
-}
-
-/** 在流程中心待办列表点击「处理」打开流程详情抽屉（可审批） */
-async function openTodoDrawer(center: Locator): Promise<Locator> {
-  const todoTable = center.getByTestId('flow-todo-table');
-  await expect(todoTable.getByTestId('flow-todo-handle-btn').first()).toBeVisible();
-  await todoTable.getByTestId('flow-todo-handle-btn').first().click();
-  const drawer = center.page().getByTestId('flow-detail');
-  await expect(drawer).toBeVisible();
-  await expect(drawer.getByTestId('flow-approve-panel')).toBeVisible();
-  return drawer;
 }
 
 /** 经 API 创建业务记录并提交审批（admin 绕过提交按钮权限） */
@@ -381,16 +371,20 @@ test.describe('流程按钮 v3：设计器出线按钮/抄送配置与待办按�
       // ---------- 审批人一：待办显示三个审批按钮（指向审批节点/结束/开始），点击「转总监审批」流转 ----------
       await loginAs(page1, 'branch_approver1', 'branch_approver1-pass');
       const center1 = await openFlowCenter(page1);
-      const drawer1 = await openTodoDrawer(center1);
-      const actionBtns = drawer1.getByTestId('flow-action-btn');
+      const detail1 = await openTodoDetail(center1);
+      const actionBtns = detail1.getByTestId('runtime-flow-action-btn');
       await expect(actionBtns).toHaveCount(3);
       await expect(actionBtns.filter({ hasText: '转总监审批' })).toContainText('→ 总监审批');
       await expect(actionBtns.filter({ hasText: '直接归档' })).toContainText('→ 结束');
       await expect(actionBtns.filter({ hasText: '驳回重填' })).toContainText('→ 开始');
       await expect(actionBtns.filter({ hasText: '驳回重填' })).toHaveAttribute('data-target-node-type', 'start');
-      await expect(drawer1.getByTestId('flow-reject-buttons')).toHaveCount(0);
+      // 只读详情页当前待办审批人可转交
+      await expect(detail1.getByTestId('runtime-transfer-user-select')).toBeVisible();
+      await expect(detail1.getByTestId('runtime-transfer-submit')).toBeVisible();
       await actionBtns.filter({ hasText: '转总监审批' }).click();
-      await expect(drawer1).toBeHidden();
+      // 处理成功：只读详情子标签不关闭、原地刷新（流程按钮消失）
+      await expect(detail1.getByTestId('runtime-save-success')).toContainText('审批已提交');
+      await expect(detail1.getByTestId('runtime-flow-actions')).toHaveCount(0);
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 
       // 沿边抄送生成抄送记录（节点名称取连线起点节点）
@@ -410,22 +404,24 @@ test.describe('流程按钮 v3：设计器出线按钮/抄送配置与待办按�
       // ---------- 审批人二：两个按钮（同意→结束；退回修改→部门审批），点击「退回修改」回到部门审批 ----------
       await loginAs(page2, 'branch_approver2', 'branch_approver2-pass');
       const center2 = await openFlowCenter(page2);
-      const drawer2 = await openTodoDrawer(center2);
-      const actionBtns2 = drawer2.getByTestId('flow-action-btn');
+      const detail2 = await openTodoDetail(center2);
+      const actionBtns2 = detail2.getByTestId('runtime-flow-action-btn');
       await expect(actionBtns2).toHaveCount(2);
       await expect(actionBtns2.filter({ hasText: '退回修改' })).toContainText('→ 部门审批');
       await expect(actionBtns2.filter({ hasText: '驳回重填' })).toHaveCount(0);
       await actionBtns2.filter({ hasText: '退回修改' }).click();
-      await expect(drawer2).toBeHidden();
+      await expect(detail2.getByTestId('runtime-save-success')).toContainText('审批已提交');
+      await expect(detail2.getByTestId('runtime-flow-actions')).toHaveCount(0);
       await expect(center2.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 
       // ---------- 审批人一：重新收到待办，再次点击「直接归档」直通结束节点 ----------
       await center1.getByTestId('window-refresh').click();
       await expect(center1.getByTestId('flow-center-view')).toBeVisible();
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（1）');
-      const againDrawer1 = await openTodoDrawer(center1);
-      await againDrawer1.getByTestId('flow-action-btn').filter({ hasText: '直接归档' }).click();
-      await expect(againDrawer1).toBeHidden();
+      const againDetail1 = await openTodoDetail(center1);
+      await againDetail1.getByTestId('runtime-flow-action-btn').filter({ hasText: '直接归档' }).click();
+      await expect(againDetail1.getByTestId('runtime-save-success')).toContainText('审批已通过');
+      await expect(againDetail1.getByTestId('runtime-flow-actions')).toHaveCount(0);
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 
       interface DetailBody {
@@ -456,11 +452,14 @@ test.describe('流程按钮 v3：设计器出线按钮/抄送配置与待办按�
       const recordB = await submitRecord(request, token, form.id, { reason: '病假一天' });
       await center1.getByTestId('window-refresh').click();
       await expect(center1.getByTestId('flow-center-view')).toBeVisible();
-      const drawerB = await openTodoDrawer(center1);
-      const startTargetBtn = drawerB.locator('[data-testid="flow-action-btn"][data-target-node-id="start"]');
+      const detailPaneB = await openTodoDetail(center1);
+      const startTargetBtn = detailPaneB.locator(
+        '[data-testid="runtime-flow-action-btn"][data-target-node-id="start"]',
+      );
       await expect(startTargetBtn).toContainText('驳回重填');
       await startTargetBtn.click();
-      await expect(drawerB).toBeHidden();
+      await expect(detailPaneB.getByTestId('runtime-save-success')).toContainText('已退回发起人');
+      await expect(detailPaneB.getByTestId('runtime-flow-actions')).toHaveCount(0);
       const detailB = (await apiGet(request, token, `/api/flow-center/instances/${recordB.instanceId}`)) as DetailBody;
       expect(detailB.instance.status).toBe('rejected');
       expect(detailB.history).toHaveLength(1);
