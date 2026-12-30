@@ -46,7 +46,10 @@ interface UndoSetup {
 
 /** 夹具：开始 → 审批(u1) → 结束 的单节点流程 + 记录并提交审批；u1 为审批人，u2 / u3 为可转交用户 */
 async function setupUndoFlow(
-  customize?: (definition: FlowDefinitionBody, users: { u1: { id: number }; u2: { id: number }; u3: { id: number } }) => void,
+  customize?: (
+    definition: FlowDefinitionBody,
+    users: { u1: { id: number }; u2: { id: number }; u3: { id: number } },
+  ) => void,
 ): Promise<UndoSetup> {
   const form = await fx.createForm();
   const u1 = await fx.createUser('approver1');
