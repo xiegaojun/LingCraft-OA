@@ -280,7 +280,7 @@ describe('表单组件补齐：新原子字段类型、布局/辅助节点与组
           name: 'amount',
           label: '金额',
           type: 'number',
-          computed: 'IF(amount > 100, amount * 0.9, amount)',
+          computed: 'IF(code == "AA-123", 100, 90)',
         },
         {
           name: 'total',
@@ -316,7 +316,7 @@ describe('表单组件补齐：新原子字段类型、布局/辅助节点与组
     ]);
     expect(saved[0].style).toEqual({ id: 'code-item', className: 'wide-item', style: 'width: 240px' });
     expect(saved[0].props).toEqual({ maxlength: 20, clearable: true, 'show-word-limit': true });
-    expect(saved[1].computed).toBe('IF(amount > 100, amount * 0.9, amount)');
+    expect(saved[1].computed).toBe('IF(code == "AA-123", 100, 90)');
     expect(saved[4].control).toEqual({
       show: { logic: 'and', conditions: [{ field: 'status', operator: 'eq', value: 'done' }] },
       disable: { logic: 'or', conditions: [{ field: 'amount', operator: 'gt', value: 100 }] },

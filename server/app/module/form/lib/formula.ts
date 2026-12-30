@@ -5,6 +5,7 @@ import { ApiError } from '../../../lib/api_response.ts';
  * 语法：数字/字符串/true/false/null、字段标识符、函数调用、一元 + - !、算术 + - * / %、
  * 比较 > >= < <= == != = <> === !==、逻辑 && ||、三元 cond ? a : b、括号。
  * 函数调用仅允许白名单内的大写函数（大小写不敏感，求值在浏览器端公式求值器中进行）。
+ * 前端共享解析器 `web/src/utils/formula.ts` 与本文件为镜像实现（语法、错误文案与位置口径一致）。
  */
 export const FORMULA_FUNCTIONS: Record<string, { min: number; max: number }> = {
   IF: { min: 3, max: 3 },
@@ -46,6 +47,16 @@ export const FORMULA_FUNCTIONS: Record<string, { min: number; max: number }> = {
 
 export const FORMULA_MAX_LENGTH = 2000;
 const MAX_DEPTH = 64;
+
+class FormulaSyntaxError extends Error {
+  readonly position: number | null;
+
+  constructor(message: string, position: number | null = null) {
+    super(message);
+    this.name = 'FormulaSyntaxError';
+    this.position = position;
+  }
+}
 
 interface Token {
   type: 'number' | 'string' | 'ident' | 'op' | 'eof';
@@ -96,7 +107,7 @@ function tokenize(source: string): Token[] {
         i += 1;
       }
       if (!closed) {
-        throw new Error(`第 ${start + 1} 个字符处的字符串未闭合`);
+        throw new FormulaSyntaxError(`第 ${start + 1} 个字符处的字符串未闭合`, start + 1);
       }
       tokens.push({ type: 'string', value: text, pos: start });
       continue;
@@ -124,7 +135,7 @@ function tokenize(source: string): Token[] {
       i += 1;
       continue;
     }
-    throw new Error(`第 ${i + 1} 个字符处存在非法字符「${ch}」`);
+    throw new FormulaSyntaxError(`第 ${i + 1} 个字符处存在非法字符「${ch}」`, i + 1);
   }
   tokens.push({ type: 'eof', value: '', pos: source.length });
   return tokens;
@@ -134,6 +145,12 @@ class FormulaParser {
   private index = 0;
 
   private readonly tokens: Token[];
+
+  /** 表达式引用到的字段标识符（按出现顺序去重） */
+  readonly identifiers: string[] = [];
+
+  /** 表达式调用的白名单函数（大写、按出现顺序去重） */
+  readonly functions: string[] = [];
 
   constructor(tokens: Token[]) {
     this.tokens = tokens;
@@ -150,7 +167,7 @@ class FormulaParser {
   private expectOp(op: string): void {
     const token = this.next();
     if (token.type !== 'op' || token.value !== op) {
-      throw new Error(`第 ${token.pos + 1} 个字符处应为「${op}」`);
+      throw new FormulaSyntaxError(`第 ${token.pos + 1} 个字符处应为「${op}」`, token.pos + 1);
     }
   }
 
@@ -159,17 +176,29 @@ class FormulaParser {
     return token.type === 'op' && values.includes(token.value);
   }
 
+  private recordIdentifier(name: string): void {
+    if (!this.identifiers.includes(name)) {
+      this.identifiers.push(name);
+    }
+  }
+
+  private recordFunction(name: string): void {
+    if (!this.functions.includes(name)) {
+      this.functions.push(name);
+    }
+  }
+
   parse(): void {
     this.parseExpr(0);
     const rest = this.peek();
     if (rest.type !== 'eof') {
-      throw new Error(`第 ${rest.pos + 1} 个字符处无法识别「${rest.value || '表达式'}」`);
+      throw new FormulaSyntaxError(`第 ${rest.pos + 1} 个字符处无法识别「${rest.value || '表达式'}」`, rest.pos + 1);
     }
   }
 
   private parseExpr(depth: number): void {
     if (depth > MAX_DEPTH) {
-      throw new Error('表达式嵌套过深');
+      throw new FormulaSyntaxError('表达式嵌套过深', null);
     }
     this.parseOr(depth + 1);
     if (this.isOp(['?'])) {
@@ -242,8 +271,12 @@ class FormulaParser {
       if (this.isOp(['('])) {
         const spec = FORMULA_FUNCTIONS[upper];
         if (!spec) {
-          throw new Error(`不支持的公式函数「${token.value}」`);
+          throw new FormulaSyntaxError(
+            `第 ${token.pos + 1} 个字符处不支持的公式函数「${token.value}」`,
+            token.pos + 1,
+          );
         }
+        this.recordFunction(upper);
         this.next();
         let count = 0;
         if (!this.isOp([')'])) {
@@ -257,10 +290,15 @@ class FormulaParser {
         }
         this.expectOp(')');
         if (count < spec.min || count > spec.max) {
-          throw new Error(`函数 ${upper} 需要 ${spec.min === spec.max ? spec.min : `${spec.min}-${spec.max}`} 个参数`);
+          const expected = spec.min === spec.max ? String(spec.min) : `${spec.min}-${spec.max}`;
+          throw new FormulaSyntaxError(
+            `第 ${token.pos + 1} 个字符处函数 ${upper} 需要 ${expected} 个参数`,
+            token.pos + 1,
+          );
         }
         return;
       }
+      this.recordIdentifier(token.value);
       return;
     }
     if (token.type === 'op' && token.value === '(') {
@@ -268,17 +306,58 @@ class FormulaParser {
       this.expectOp(')');
       return;
     }
-    const shown = token.type === 'eof' ? '表达式不完整' : `第 ${token.pos + 1} 个字符处存在意外符号「${token.value}」`;
-    throw new Error(shown);
+    const shown =
+      token.type === 'eof'
+        ? `表达式不完整`
+        : `第 ${token.pos + 1} 个字符处存在意外符号「${token.value}」`;
+    throw new FormulaSyntaxError(shown, token.type === 'eof' ? null : token.pos + 1);
+  }
+}
+
+export interface FormulaParseError {
+  /** 中文错误描述（含位置提示，与既有错误文案口径一致） */
+  message: string;
+  /** 出错字符位置（从 1 开始；无法定位时为 null） */
+  position: number | null;
+}
+
+export interface FormulaParseResult {
+  ok: boolean;
+  error: FormulaParseError | null;
+  /** 表达式引用到的字段标识符（按出现顺序去重；函数名与字面量不计入） */
+  identifiers: string[];
+  /** 表达式调用的白名单函数（大写、按出现顺序去重） */
+  functions: string[];
+}
+
+/** 解析公式表达式：返回语法错误与位置、引用到的字段标识符、调用的白名单函数 */
+export function parseFormula(expression: string): FormulaParseResult {
+  try {
+    if (expression.length > FORMULA_MAX_LENGTH) {
+      throw new FormulaSyntaxError(`公式长度不能超过 ${FORMULA_MAX_LENGTH} 个字符`, null);
+    }
+    const parser = new FormulaParser(tokenize(expression));
+    parser.parse();
+    return { ok: true, error: null, identifiers: [...parser.identifiers], functions: [...parser.functions] };
+  } catch (error) {
+    if (error instanceof FormulaSyntaxError) {
+      return {
+        ok: false,
+        error: { message: error.message, position: error.position },
+        identifiers: [],
+        functions: [],
+      };
+    }
+    throw error;
   }
 }
 
 /** 校验公式表达式语法与函数白名单；失败抛出普通 Error（供内部复用与单测/接口包装） */
 export function validateFormulaSyntax(expression: string): void {
-  if (expression.length > FORMULA_MAX_LENGTH) {
-    throw new Error(`公式长度不能超过 ${FORMULA_MAX_LENGTH} 个字符`);
+  const result = parseFormula(expression);
+  if (!result.ok && result.error) {
+    throw new Error(result.error.message);
   }
-  new FormulaParser(tokenize(expression)).parse();
 }
 
 /** 公式语法校验（接口入参用）：非字符串/空白/超长/语法错误/未知函数均返回 400 */
@@ -297,4 +376,172 @@ export function assertFormulaSyntax(value: unknown, subject: string): string {
     throw new ApiError(400, `${subject}错误：${detail}`);
   }
   return expression;
+}
+
+export interface FormulaFieldInput {
+  name: string;
+  label?: string;
+  computed?: string | null;
+}
+
+export type FormulaReferenceIssueKind = 'syntax' | 'unknown-field' | 'self-reference' | 'circular-reference';
+
+export interface FormulaReferenceIssue {
+  /** 出问题的公式所在字段列名 */
+  field: string;
+  /** 字段显示名（缺省回退列名） */
+  label: string;
+  kind: FormulaReferenceIssueKind;
+  /** 完整中文错误提示（与前端校验共用同一口径） */
+  message: string;
+  /** 语法错误位置（从 1 开始；仅 syntax 有值） */
+  position?: number | null;
+  /** 未知字段/自引用涉及的标识符 */
+  identifier?: string;
+  /** 循环引用路径（如 ['a', 'b', 'a']） */
+  cycle?: string[];
+}
+
+export interface AnalyzeFormulaFieldsOptions {
+  /**
+   * 相对既有定义未修改的旧公式字段列名集合：跳过「引用字段存在 / 不能引用自身 / 不能形成循环引用」三条新增校验，
+   * 语法校验照常（旧公式豁免口径）。
+   */
+  skipReferenceCheck?: ReadonlySet<string>;
+}
+
+function formulaLabelOf(field: { name: string; label?: string }): string {
+  const label = typeof field.label === 'string' ? field.label.trim() : '';
+  return label || field.name;
+}
+
+/**
+ * 跨字段校验一组主表单字段的计算公式（与前端 `web/src/utils/formula.ts` 的 `analyzeFormulaFields` 镜像）：
+ * - 语法/函数白名单（parseFormula）；
+ * - 引用字段必须存在（只认主表单字段列名）；
+ * - 不能引用自身（自引用）；
+ * - 不能形成循环引用（跨字段公式图，检测经过本次新增/修改公式字段的环）。
+ */
+export function analyzeFormulaFields(
+  fields: FormulaFieldInput[],
+  options: AnalyzeFormulaFieldsOptions = {},
+): FormulaReferenceIssue[] {
+  const issues: FormulaReferenceIssue[] = [];
+  const fieldByName = new Map<string, FormulaFieldInput>();
+  for (const field of fields) {
+    fieldByName.set(field.name, field);
+  }
+  const expressionByField = new Map<string, string>();
+  for (const field of fields) {
+    const expression = typeof field.computed === 'string' ? field.computed.trim() : '';
+    if (expression !== '') {
+      expressionByField.set(field.name, expression);
+    }
+  }
+  const parsed = new Map<string, FormulaParseResult>();
+  for (const field of fields) {
+    const expression = expressionByField.get(field.name);
+    if (!expression) {
+      continue;
+    }
+    const result = parseFormula(expression);
+    parsed.set(field.name, result);
+    if (!result.ok && result.error) {
+      const label = formulaLabelOf(field);
+      issues.push({
+        field: field.name,
+        label,
+        kind: 'syntax',
+        position: result.error.position,
+        message: `字段「${label}」公式错误：${result.error.message}`,
+      });
+    }
+  }
+
+  const skip = options.skipReferenceCheck ?? new Set<string>();
+  for (const field of fields) {
+    if (skip.has(field.name)) {
+      continue;
+    }
+    const result = parsed.get(field.name);
+    if (!result || !result.ok) {
+      continue;
+    }
+    const label = formulaLabelOf(field);
+    for (const identifier of result.identifiers) {
+      if (identifier === field.name) {
+        issues.push({
+          field: field.name,
+          label,
+          kind: 'self-reference',
+          identifier,
+          message: `字段「${label}」的公式存在自引用：不能引用自身`,
+        });
+        continue;
+      }
+      if (!fieldByName.has(identifier)) {
+        issues.push({
+          field: field.name,
+          label,
+          kind: 'unknown-field',
+          identifier,
+          message: `字段「${label}」的公式引用了未知字段「${identifier}」`,
+        });
+      }
+    }
+  }
+
+  // 跨字段公式图：边为「公式字段 → 其引用到且自身也有公式的字段」
+  const adjacency = new Map<string, string[]>();
+  for (const [name, result] of parsed.entries()) {
+    if (!result.ok) {
+      continue;
+    }
+    const next = result.identifiers.filter((identifier) => identifier !== name && expressionByField.has(identifier));
+    adjacency.set(name, next);
+  }
+  const findCycle = (start: string): string[] | null => {
+    const stack: string[] = [];
+    const onPath = new Set<string>();
+    const visit = (node: string): string[] | null => {
+      stack.push(node);
+      onPath.add(node);
+      for (const next of adjacency.get(node) ?? []) {
+        if (next === start) {
+          return [...stack, start];
+        }
+        if (onPath.has(next) || !adjacency.has(next)) {
+          continue;
+        }
+        const found = visit(next);
+        if (found) {
+          return found;
+        }
+      }
+      stack.pop();
+      onPath.delete(node);
+      return null;
+    };
+    return visit(start);
+  };
+  for (const field of fields) {
+    if (skip.has(field.name)) {
+      continue;
+    }
+    if (!parsed.get(field.name)?.ok) {
+      continue;
+    }
+    const cycle = findCycle(field.name);
+    if (cycle) {
+      const label = formulaLabelOf(field);
+      issues.push({
+        field: field.name,
+        label,
+        kind: 'circular-reference',
+        cycle,
+        message: `字段「${label}」的公式存在循环引用：${cycle.join(' → ')}`,
+      });
+    }
+  }
+  return issues;
 }
