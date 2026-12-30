@@ -117,21 +117,15 @@ test.describe('流程设计器连线出入线锚点（Seam B）', () => {
     };
     const edgesBefore = await readEdgeEndpoints(canvas);
     expect(edgesBefore).toHaveLength(2);
-    const startToApprovalBefore = findEdge(
-      edgesBefore,
-      boxesBefore.start,
-      { u: 1, v: 0.5 },
-      boxesBefore.approval,
-      { u: 0.5, v: 0 },
-    );
+    const startToApprovalBefore = findEdge(edgesBefore, boxesBefore.start, { u: 1, v: 0.5 }, boxesBefore.approval, {
+      u: 0.5,
+      v: 0,
+    });
     expect(startToApprovalBefore, '开始右侧 → 审批上侧').toBeDefined();
-    const approvalToEndBefore = findEdge(
-      edgesBefore,
-      boxesBefore.approval,
-      { u: 0.5, v: 1 },
-      boxesBefore.end,
-      { u: 0, v: 0.5 },
-    );
+    const approvalToEndBefore = findEdge(edgesBefore, boxesBefore.approval, { u: 0.5, v: 1 }, boxesBefore.end, {
+      u: 0,
+      v: 0.5,
+    });
     expect(approvalToEndBefore, '审批下侧 → 结束左侧').toBeDefined();
 
     await designWin.getByTestId('flow-save-btn').click();
@@ -155,9 +149,7 @@ test.describe('流程设计器连线出入线锚点（Seam B）', () => {
     const saved = savedFlows.find((flow) => flow.name === '锚点流程')!;
     const nodeTypeById = new Map(saved.definition.nodes.map((node) => [node.id, node.type]));
     const startOutEdge = saved.definition.edges.find((edge) => nodeTypeById.get(edge.sourceNodeId) === 'start')!;
-    const approvalOutEdge = saved.definition.edges.find(
-      (edge) => nodeTypeById.get(edge.sourceNodeId) === 'approval',
-    )!;
+    const approvalOutEdge = saved.definition.edges.find((edge) => nodeTypeById.get(edge.sourceNodeId) === 'approval')!;
     expect(startOutEdge.sourceAnchor).toBe('right');
     expect(startOutEdge.targetAnchor).toBe('top');
     expect(approvalOutEdge.sourceAnchor).toBe('bottom');
@@ -179,21 +171,15 @@ test.describe('流程设计器连线出入线锚点（Seam B）', () => {
     };
     const edgesAfter = await readEdgeEndpoints(canvas);
     expect(edgesAfter).toHaveLength(2);
-    const startToApprovalAfter = findEdge(
-      edgesAfter,
-      boxesAfter.start,
-      { u: 1, v: 0.5 },
-      boxesAfter.approval,
-      { u: 0.5, v: 0 },
-    );
+    const startToApprovalAfter = findEdge(edgesAfter, boxesAfter.start, { u: 1, v: 0.5 }, boxesAfter.approval, {
+      u: 0.5,
+      v: 0,
+    });
     expect(startToApprovalAfter, '重开后：开始右侧 → 审批上侧').toBeDefined();
-    const approvalToEndAfter = findEdge(
-      edgesAfter,
-      boxesAfter.approval,
-      { u: 0.5, v: 1 },
-      boxesAfter.end,
-      { u: 0, v: 0.5 },
-    );
+    const approvalToEndAfter = findEdge(edgesAfter, boxesAfter.approval, { u: 0.5, v: 1 }, boxesAfter.end, {
+      u: 0,
+      v: 0.5,
+    });
     expect(approvalToEndAfter, '重开后：审批下侧 → 结束左侧').toBeDefined();
 
     // 保存前后按节点包围盒归一化的端点位置一致
