@@ -34,6 +34,7 @@ import FormConfigPanel from './FormConfigPanel.vue';
 import LcButtonConfig from './LcButtonConfig.vue';
 import LcComponentExt from './LcComponentExt.vue';
 import LcSubFieldsConfig from './LcSubFieldsConfig.vue';
+import { analyzeFormulaFields, collectFormulaBaseline, collectFormulaFieldsFromRules } from '@/utils/formula';
 
 /**
  * 表单设计器（#58 原生重做）：直接启用 @form-create/designer 完整原生界面。
@@ -335,6 +336,18 @@ const formConfig = reactive<LcFormConfigContext>({
 });
 
 provide('lcFormConfig', formConfig);
+
+// 既有已保存定义中的计算公式基线（旧公式豁免）：供 LcComponentExt 区分未修改的旧公式与新增/修改公式
+const savedFormulaBaselineRules: unknown =
+  props.form && Array.isArray(props.form.rule) && props.form.rule.length > 0
+    ? props.form.rule
+    : (props.form?.fields ?? []).map((field) => ({
+        type: 'input',
+        field: field.name,
+        title: field.label,
+        props: { lcComputed: field.computed },
+      }));
+provide('lcFormulaBaseline', ref(collectFormulaBaseline(savedFormulaBaselineRules)));
 
 let unsubscribeTabSaved: (() => void) | null = null;
 
@@ -848,6 +861,30 @@ function onDesignerSave(): void {
   void handleSave();
 }
 
+/**
+ * 计算公式保存前校验（与服务端口径一致）：引用字段必须存在、不能引用自身、不能形成循环引用；
+ * 语法错误照常拦截；未修改的旧公式（与既有已保存定义中的公式一致）只警告不阻断保存。
+ */
+function validateDesignerFormulas(rules: FormRuleNode[]): string {
+  const fields = collectFormulaFieldsFromRules(rules);
+  if (!fields.some((field) => typeof field.computed === 'string' && field.computed.trim() !== '')) {
+    return '';
+  }
+  const baseline = collectFormulaBaseline(savedFormulaBaselineRules);
+  const skipReferenceCheck = new Set<string>();
+  for (const field of fields) {
+    const expression = typeof field.computed === 'string' ? field.computed.trim() : '';
+    if (expression !== '' && baseline[field.name] === expression) {
+      skipReferenceCheck.add(field.name);
+    }
+  }
+  const issues = analyzeFormulaFields(fields, { skipReferenceCheck });
+  if (issues.length === 0) {
+    return '';
+  }
+  return `计算公式校验未通过：${issues.map((issue) => issue.message).join('；')}`;
+}
+
 async function handleSave(): Promise<void> {
   if (saving.value) return;
   errorMessage.value = '';
@@ -864,6 +901,11 @@ async function handleSave(): Promise<void> {
     applyEvolutionOverrides(rule);
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '表单设计数据不合法';
+    return;
+  }
+  const formulaError = validateDesignerFormulas(rule);
+  if (formulaError) {
+    errorMessage.value = formulaError;
     return;
   }
   if (props.form && !(await confirmTypeChanges())) {

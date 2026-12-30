@@ -405,6 +405,6 @@ describe('表单计算公式校验底座：字段存在/自引用/循环引用�
     const syntaxLegacy = await getForm(created.id);
     const syntaxRes = await updateForm(created.id, { rule: syntaxLegacy.rule });
     expect(syntaxRes.status, JSON.stringify(syntaxRes.body)).toBe(400);
-    expect(String(syntaxRes.body.message)).toContain('公式错误');
+    expect(String(syntaxRes.body.message)).toContain('公式语法错误');
   });
 });

@@ -373,7 +373,7 @@ export function assertFormulaSyntax(value: unknown, subject: string): string {
     validateFormulaSyntax(expression);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    throw new ApiError(400, `${subject}错误：${detail}`);
+    throw new ApiError(400, `${subject}语法错误：${detail}`);
   }
   return expression;
 }
@@ -453,7 +453,7 @@ export function analyzeFormulaFields(
         label,
         kind: 'syntax',
         position: result.error.position,
-        message: `字段「${label}」公式错误：${result.error.message}`,
+        message: `字段「${label}」公式语法错误：${result.error.message}`,
       });
     }
   }

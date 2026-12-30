@@ -348,7 +348,7 @@ describe('表单组件补齐：新原子字段类型、布局/辅助节点与组
       [{ props: { modelValue: 'x' } }, /保留属性/],
       [{ props: { 'bad key': 'x' } }, /属性名/],
       [{ computed: 'EVAL("1+1")' }, /不支持的公式函数/],
-      [{ computed: 'amount +' }, /公式错误/],
+      [{ computed: 'amount +' }, /公式语法错误/],
       [{ control: { show: { logic: 'and', conditions: [{ field: 'ghost', operator: 'eq', value: 'x' }] } } }, /不存在/],
       [
         { control: { show: { logic: 'and', conditions: [{ field: 'code', operator: 'like', value: 'x' }] } } },
