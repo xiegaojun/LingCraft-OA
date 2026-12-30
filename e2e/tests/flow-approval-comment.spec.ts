@@ -6,14 +6,13 @@ import {
   apiPost,
   cleanupTestData,
   connectFlowNodes,
-  createUserWithPermissions,
+  createFlowCenterUser,
   fillEdgeButtonName,
   fillControl,
   flowNode,
   loginAs,
   loginAsAdmin,
   loginToken,
-  menuIdByCode,
   openFlowDesignWindow,
   openTodoDetail,
   pickFrom,
@@ -43,24 +42,6 @@ interface DetailBody {
   commentEnabled: boolean;
   history: Array<{ action: string; comment: string | null; targetUserId?: number | null }>;
   tasks: Array<{ status: string; comment: string | null }>;
-}
-
-/** 创建拥有工作台（flow-center）菜单权限的用户 */
-async function createFlowCenterUser(
-  request: APIRequestContext,
-  token: string,
-  username: string,
-  name: string,
-): Promise<{ id: number; username: string; password: string }> {
-  const flowCenterMenuId = await menuIdByCode(request, token, 'flow-center');
-  const user = await createUserWithPermissions(request, token, {
-    username,
-    name,
-    password: `${username}-pass`,
-    roleName: `${username}-role`,
-    menuIds: [flowCenterMenuId],
-  });
-  return { id: user.id, username: user.username, password: user.password };
 }
 
 /** 经 API 创建单审批节点流程（可指定审批出线按钮的备注开关；带一条指向开始节点的退回出线与一条转交用待办） */

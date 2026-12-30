@@ -614,6 +614,39 @@ export async function createUserWithPermissions(
   return { id: user.id, username: options.username, password: options.password, roleId: role.id };
 }
 
+export interface FlowCenterUser {
+  id: number;
+  username: string;
+  name: string;
+  password: string;
+  token: string;
+}
+
+/** 创建拥有工作台（flow-center）菜单权限的用户并返回其登录令牌（流程相关用例夹具） */
+export async function createFlowCenterUser(
+  request: APIRequestContext,
+  token: string,
+  username: string,
+  name: string,
+): Promise<FlowCenterUser> {
+  const flowCenterMenuId = await menuIdByCode(request, token, 'flow-center');
+  const password = `${username}-pass`;
+  const user = await createUserWithPermissions(request, token, {
+    username,
+    name,
+    password,
+    roleName: `${username}-role`,
+    menuIds: [flowCenterMenuId],
+  });
+  return {
+    id: user.id,
+    username,
+    name,
+    password,
+    token: await loginToken(request, username, password),
+  };
+}
+
 /** 角色权限树：菜单节点 testid（按菜单 id） */
 export function roleGrantMenuTestId(menuId: number): string {
   return `role-tree-menu-${menuId}`;
