@@ -933,7 +933,12 @@ test.describe('审批人撤回审批（#107，Seam B）', () => {
       target: String(view.id),
     })) as { id: number };
     const submitButton = await buttonDefinitionByCode<{ id: number }>(request, token, `menu:${formMenu.id}:submit`);
-    const grantRole = async (userId: number, roleName: string, menuIds: number[], buttonIds: number[]): Promise<void> => {
+    const grantRole = async (
+      userId: number,
+      roleName: string,
+      menuIds: number[],
+      buttonIds: number[],
+    ): Promise<void> => {
       const role = (await apiPost(request, token, '/api/roles', { name: roleName, menuIds, buttonIds })) as {
         id: number;
       };
@@ -942,9 +947,12 @@ test.describe('审批人撤回审批（#107，Seam B）', () => {
     await grantRole(approver.id, 't107_approver_role', [viewMenu.id, flowCenterMenuId], []);
     await grantRole(approver2.id, 't107_approver2_role', [viewMenu.id, flowCenterMenuId], []);
     await grantRole(approver3.id, 't107_approver3_role', [viewMenu.id, flowCenterMenuId], []);
-    await grantRole(initiator.id, 't107_initiator_role', [viewMenu.id, formMenu.id, flowCenterMenuId], [
-      submitButton.id,
-    ]);
+    await grantRole(
+      initiator.id,
+      't107_initiator_role',
+      [viewMenu.id, formMenu.id, flowCenterMenuId],
+      [submitButton.id],
+    );
     for (const user of [approver, approver2, approver3, initiator]) {
       user.token = await loginToken(request, user.username, user.password);
     }
@@ -1022,9 +1030,10 @@ test.describe('审批人撤回审批（#107，Seam B）', () => {
     await expect(withdrawBtn).toBeVisible();
     await expect(withdrawBtn).toContainText('撤回审批');
     const approvalRecord = approverDetail.detailPane.getByTestId('approval-record');
-    await expect(
-      approvalRecord.locator('[data-testid="approval-record-step"][data-status="current"]'),
-    ).toHaveAttribute('data-node-name', '总监审批');
+    await expect(approvalRecord.locator('[data-testid="approval-record-step"][data-status="current"]')).toHaveAttribute(
+      'data-node-name',
+      '总监审批',
+    );
     await expect(approvalRecord.getByTestId('approval-record-step-action').filter({ hasText: '同意' })).toHaveCount(1);
     const approverCapability = await detailOf(approver.token as string);
     expect(approverCapability.capabilities.withdrawApproveTaskIds).toHaveLength(1);
@@ -1051,9 +1060,9 @@ test.describe('审批人撤回审批（#107，Seam B）', () => {
       await expect(currentStep).toHaveAttribute('data-node-name', '部门审批');
       await expect(currentStep).toContainText('第 2 轮');
       await expect(currentStep).toContainText('待审批人名单 · 共 2 人');
-      await expect(approvalRecord.getByTestId('approval-record-step-action').filter({ hasText: '撤回审批' })).toHaveCount(
-        1,
-      );
+      await expect(
+        approvalRecord.getByTestId('approval-record-step-action').filter({ hasText: '撤回审批' }),
+      ).toHaveCount(1);
       const afterWithdraw = await detailOf(approver.token as string);
       expect(afterWithdraw.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
       expect(afterWithdraw.capabilities.withdrawApproveTaskIds).toEqual([]);

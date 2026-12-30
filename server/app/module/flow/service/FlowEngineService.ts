@@ -1150,9 +1150,7 @@ export class FlowEngineService {
     }
 
     const instanceId = Number(instance.id);
-    const records = (await this.FlowApprovalRecord.find({ instanceId })).sort(
-      (a, b) => Number(a.id) - Number(b.id),
-    );
+    const records = (await this.FlowApprovalRecord.find({ instanceId })).sort((a, b) => Number(a.id) - Number(b.id));
     const taskRows = (await this.FlowTask.find({ instanceId })).sort((a, b) => Number(a.id) - Number(b.id));
     const routeRows = (await this.FlowRoute.find({ instanceId })).sort((a, b) => Number(a.id) - Number(b.id));
     const roundView = this.resolveRounds(definition, instance, records, taskRows, routeRows, new Map());
@@ -1168,8 +1166,7 @@ export class FlowEngineService {
       }
     }
     const roundRecords = records.filter(
-      (record) =>
-        record.nodeId === task.nodeId && (roundView.recordRounds.get(Number(record.id)) ?? 1) === taskRound,
+      (record) => record.nodeId === task.nodeId && (roundView.recordRounds.get(Number(record.id)) ?? 1) === taskRound,
     );
     const approvedBySelf = roundRecords.some(
       (record) =>

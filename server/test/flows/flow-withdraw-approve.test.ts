@@ -319,10 +319,9 @@ describe('撤回审批：审批人收回本人刚点的通过（#107，Seam A）
       ['approve', s.u3.id, 1],
       ['withdraw_approve', s.u3.id, 1],
     ]);
-    expect(detail.tasks.filter((item) => item.nodeId === 'approve_1' && item.round === 2).map((item) => item.status)).toEqual([
-      'pending',
-      'pending',
-    ]);
+    expect(
+      detail.tasks.filter((item) => item.nodeId === 'approve_1' && item.round === 2).map((item) => item.status),
+    ).toEqual(['pending', 'pending']);
   });
 
   test('下一节点有人处理（含会签部分同意）时能力为空且撤回被拒；下一节点为结束节点（已通过）不可撤回', async () => {
