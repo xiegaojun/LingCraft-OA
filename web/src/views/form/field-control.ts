@@ -132,15 +132,6 @@ export function isFieldHiddenByControl(field: FormField, values: Record<string, 
   return false;
 }
 
-/** 联动禁用：disable 满足时禁用/否则启用；enable 满足时启用/否则禁用（未配置视为不禁用） */
-export function isFieldDisabledByControl(field: FormField, values: Record<string, unknown>): boolean {
-  const control = field.control;
-  if (!control) return false;
-  if (control.disable) return evaluateConditionGroup(control.disable, values);
-  if (control.enable) return !evaluateConditionGroup(control.enable, values);
-  return false;
-}
-
 /* ------------------------- 组件联动统一执行器（ADR-0023） ------------------------- */
 
 /** 规范联动动作（条件成立时执行该动作）：visible 显示 / hide 隐藏 / disable 禁用 / enable 启用 */
