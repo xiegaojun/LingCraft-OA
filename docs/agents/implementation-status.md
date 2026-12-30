@@ -12,6 +12,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | 票 | 内容 | 状态 / 合并提交 |
 |---|---|---|
 | #103 | 表单：隐藏配置入口收敛 | 待实施 |
+- #103 隐藏配置入口收敛 合并提交 `b60be14fedf626fbf3be0c3799db5e5bf60f13d3`（移除原生属性顶部隐藏开关与字段演进隐藏/停用开关、仅留 LingCraft 扩展隐藏字段、改类型保留 lcHidden；Seam A form-evolution 10 + form-field-config 5 + form-hidden-carry 3、Seam B form-designer-cleanup 3 + form 4、静态四项全绿）
 | #104 | 流程：出入线锚点持久化 | 待实施 |
 | #105 | 流程：发起人撤回截止条件 + 动作能力字段 | 待实施 |
 | #106 | 流程：审批轮次模型与审批记录按轮次渲染 | 待实施 |
