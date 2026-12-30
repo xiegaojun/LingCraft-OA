@@ -82,6 +82,16 @@ export interface FlowInstanceItem {
 export interface FlowActionCapabilities {
   /** 发起人撤回流程实例：仅发起人、实例审批中、且当前停留节点尚无任何处理记录（同意 / 驳回 / 转交）时为 true */
   withdrawInstance: boolean;
+  /**
+   * 可撤回转交的任务 id 列表（#108；任务为被转交人尚未处理的待办，由当前用户作为直接转交人转出）：
+   * 仅流程详情（含记录流程详情）返回，无则为空数组；「我发起的」列表仅使用 withdrawInstance。
+   */
+  transferRevokeTaskIds?: number[];
+  /**
+   * 可退回转交人的任务 id 列表（#108；当前用户为被转交人且该转交待办尚未处理）：
+   * 仅流程详情（含记录流程详情）返回，无则为空数组。
+   */
+  transferReturnTaskIds?: number[];
 }
 
 /** 流程中心「我发起的」条目：流程实例 + 当前用户（发起人）可执行的流程动作能力 */
@@ -1076,6 +1086,201 @@ export class FlowEngineService {
   }
 
   /**
+   * 撤回转交（#108，Spec #102 / ADR-0024）：被转交人尚未处理前，转交人收回转交任务——
+   * 被转交人的待办置为 cancelled（展示「未处理」），为转交人在同一节点同一轮新建待办（不增轮次），
+   * 审批历史记 transfer_revoke（操作人为转交人，可带审批备注）。
+   * 仅直接转交关系（该待办由当前用户最近一次转交产生）、任务仍待处理、实例审批中且停留在该节点时可用。
+   */
+  async revokeTransfer(rawTaskId: unknown, input: unknown, user: SysUser): Promise<{ instance: FlowInstanceItem }> {
+    return this.undoTransfer('transfer_revoke', rawTaskId, input, user);
+  }
+
+  /**
+   * 退回转交人（#108，Spec #102 / ADR-0024）：被转交人尚未处理前，把转交任务退回给直接转交人——
+   * 被转交人的待办置为 cancelled（展示「未处理」），为直接转交人在同一节点同一轮新建待办（不增轮次），
+   * 审批历史记 transfer_return（操作人为被转交人，可带审批备注）。
+   * 仅直接转交关系（C 只能退回直接转交人 B，不能越过 B 退回 A）、任务仍待处理、实例审批中且停留在该节点时可用。
+   */
+  async returnTransfer(rawTaskId: unknown, input: unknown, user: SysUser): Promise<{ instance: FlowInstanceItem }> {
+    return this.undoTransfer('transfer_return', rawTaskId, input, user);
+  }
+
+  /**
+   * 转交任务撤回 / 退回的统一实现（#108）：taskId 为被转交人的待办任务 id。
+   * 校验顺序：任务存在 → 直接转交关系与操作人（转交人 / 被转交人）→ 任务仍待处理 → 实例审批中且停留在该节点；
+   * 原子取消被转交人任务（CAS：并发重复请求只有一个成功）后为直接转交人新建同节点同轮待办并写审批历史。
+   */
+  private async undoTransfer(
+    action: 'transfer_revoke' | 'transfer_return',
+    rawTaskId: unknown,
+    input: unknown,
+    user: SysUser,
+  ): Promise<{ instance: FlowInstanceItem }> {
+    const isRevoke = action === 'transfer_revoke';
+    const actionLabel = isRevoke ? '撤回转交' : '退回转交人';
+    const taskId = typeof rawTaskId === 'number' ? rawTaskId : Number(rawTaskId);
+    if (!Number.isInteger(taskId) || taskId <= 0) {
+      throw new ApiError(404, '审批任务不存在');
+    }
+    const task = await this.FlowTask.findOne({ id: taskId });
+    if (!task) {
+      throw new ApiError(404, '审批任务不存在');
+    }
+    const instance = await this.FlowInstance.findOne({ id: Number(task.instanceId) });
+    if (!instance) {
+      throw new ApiError(404, '流程实例不存在');
+    }
+    const comment = parseCommentInput(input);
+    const instanceId = Number(instance.id);
+    const records = await this.FlowApprovalRecord.find({ instanceId });
+    const taskRows = await this.FlowTask.find({ instanceId });
+    const source = this.deriveTransferSources(records, taskRows).get(taskId) ?? null;
+    if (!source) {
+      throw new ApiError(400, `该审批任务不是转交任务，不能${actionLabel}`);
+    }
+    const userId = Number(user.id);
+    if (isRevoke && source.operatorId !== userId) {
+      throw new ApiError(403, '仅转交人可撤回转交');
+    }
+    if (!isRevoke && Number(task.assigneeId) !== userId) {
+      throw new ApiError(403, '仅被转交人可退回转交人');
+    }
+    if (task.status === 'cancelled') {
+      throw new ApiError(400, `该审批任务已取消，不能${actionLabel}`);
+    }
+    if (task.status !== 'pending') {
+      throw new ApiError(400, `被转交人已处理，不能${actionLabel}`);
+    }
+    if (instance.status !== 'running') {
+      throw new ApiError(400, `流程实例已结束，不能${actionLabel}`);
+    }
+    if (instance.currentNodeId !== task.nodeId) {
+      throw new ApiError(400, `该审批任务已失效，不能${actionLabel}`);
+    }
+    const now = new Date();
+    // 原子取消被转交人的待办（仅 pending、实例 running 且停留在该节点时生效）：并发重复请求只有一个成功
+    if (!(await this.claimTask(task, 'cancelled', null, now))) {
+      const freshTask = await this.FlowTask.findOne({ id: taskId });
+      if (freshTask && freshTask.status === 'cancelled') {
+        throw new ApiError(400, `该审批任务已取消，不能${actionLabel}`);
+      }
+      if (freshTask && freshTask.status !== 'pending') {
+        throw new ApiError(400, `被转交人已处理，不能${actionLabel}`);
+      }
+      const freshInstance = await this.FlowInstance.findOne({ id: instanceId });
+      if (freshInstance && freshInstance.status !== 'running') {
+        throw new ApiError(400, `流程实例已结束，不能${actionLabel}`);
+      }
+      throw new ApiError(400, `该审批任务已失效，不能${actionLabel}`);
+    }
+    const round = this.persistedRoundOf(task);
+    // 直接转交人（转交人）：为他在同一节点同一轮新建待办（同轮内不增轮次）
+    await this.FlowTask.create({
+      instanceId,
+      nodeId: task.nodeId,
+      nodeName: task.nodeName,
+      assigneeId: source.operatorId,
+      status: 'pending',
+      round,
+      comment: null,
+      completedAt: null,
+    });
+    await this.FlowApprovalRecord.create({
+      instanceId,
+      nodeId: task.nodeId,
+      nodeName: task.nodeName,
+      taskId,
+      round,
+      operatorId: userId,
+      action,
+      comment,
+      targetNodeId: null,
+      targetNodeName: null,
+      // 记录对方用户：撤回转交记录被转交人；退回转交人记录直接转交人
+      targetUserId: isRevoke ? Number(task.assigneeId) : source.operatorId,
+    });
+    const refreshed = await this.FlowInstance.findOne({ id: instanceId });
+    return { instance: await this.toInstanceItem(refreshed ?? instance) };
+  }
+
+  /**
+   * 推导由转交产生的任务与直接转交记录的对应关系（#108；并复用于旧实例轮次推导）：
+   * 按转交记录顺序，为每条转交记录匹配同节点、目标用户一致、任务 id 大于来源任务且尚未归属的最小任务
+   * （已持久化轮次时仅匹配同轮任务）；用于判定撤回转交 / 退回转交人只对直接转交关系生效。
+   */
+  private deriveTransferSources(
+    records: FlowApprovalRecord[],
+    taskRows: FlowTask[],
+  ): Map<number, { sourceTaskId: number; operatorId: number; targetUserId: number }> {
+    const result = new Map<number, { sourceTaskId: number; operatorId: number; targetUserId: number }>();
+    const tasksByNode = new Map<string, FlowTask[]>();
+    for (const task of taskRows) {
+      const bucket = tasksByNode.get(task.nodeId) ?? [];
+      bucket.push(task);
+      tasksByNode.set(task.nodeId, bucket);
+    }
+    const sortedRecords = [...records].sort((a, b) => Number(a.id) - Number(b.id));
+    for (const record of sortedRecords) {
+      if (record.action !== 'transfer') continue;
+      const sourceTaskId = record.taskId === null || record.taskId === undefined ? null : Number(record.taskId);
+      const targetUserId =
+        record.targetUserId === null || record.targetUserId === undefined ? null : Number(record.targetUserId);
+      if (sourceTaskId === null || targetUserId === null) continue;
+      const recordRound = this.persistedRoundOf(record);
+      const candidate = (tasksByNode.get(record.nodeId) ?? [])
+        .filter((task) => {
+          if (Number(task.assigneeId) !== targetUserId || Number(task.id) <= sourceTaskId) return false;
+          if (result.has(Number(task.id))) return false;
+          const taskRound = this.persistedRoundOf(task);
+          if (recordRound !== null && taskRound !== null && recordRound !== taskRound) return false;
+          return true;
+        })
+        .sort((a, b) => Number(a.id) - Number(b.id))[0];
+      if (candidate) {
+        result.set(Number(candidate.id), {
+          sourceTaskId,
+          operatorId: Number(record.operatorId),
+          targetUserId,
+        });
+      }
+    }
+    return result;
+  }
+
+  /**
+   * 转交任务动作能力（#108）：仅当前节点上仍待处理且由转交产生的任务——
+   * 直接转交人可撤回转交（transferRevokeTaskIds），被转交人可退回转交人（transferReturnTaskIds）；
+   * 被转交人一旦处理（同意 / 驳回 / 再转交）任务不再 pending，两能力自然消失。
+   */
+  private buildTransferCapabilities(
+    instance: FlowInstance,
+    records: FlowApprovalRecord[],
+    taskRows: FlowTask[],
+    userId: number,
+  ): { transferRevokeTaskIds: number[]; transferReturnTaskIds: number[] } {
+    const result = { transferRevokeTaskIds: [] as number[], transferReturnTaskIds: [] as number[] };
+    if (instance.status !== 'running' || !instance.currentNodeId) {
+      return result;
+    }
+    const transferSources = this.deriveTransferSources(records, taskRows);
+    if (transferSources.size === 0) {
+      return result;
+    }
+    for (const task of taskRows) {
+      if (task.status !== 'pending' || task.nodeId !== instance.currentNodeId) continue;
+      const source = transferSources.get(Number(task.id));
+      if (!source) continue;
+      if (source.operatorId === userId) {
+        result.transferRevokeTaskIds.push(Number(task.id));
+      }
+      if (Number(task.assigneeId) === userId) {
+        result.transferReturnTaskIds.push(Number(task.id));
+      }
+    }
+    return result;
+  }
+
+  /**
    * 撤回：发起人仅在实例审批中（running）且当前停留节点尚无任何处理记录（同意 / 驳回 / 转交；会签部分同意亦算已处理）
    * 时可撤回（#105；旧版非 v3 在途实例保持原规则）。实例与记录变为 withdrawn，其余待办任务取消，
    * 审批历史追加撤回记录（不对应任务）；重复撤回 / 已结束 / 当前节点已有人处理时撤回被拒。
@@ -1212,7 +1417,7 @@ export class FlowEngineService {
    */
   private async claimTask(
     task: FlowTask,
-    status: 'approved' | 'rejected' | 'transferred',
+    status: 'approved' | 'rejected' | 'transferred' | 'cancelled',
     comment: string | null,
     now: Date,
   ): Promise<boolean> {
@@ -2039,6 +2244,7 @@ export class FlowEngineService {
       nodePreviews: await this.buildNodePreviews(instance, progress),
       capabilities: {
         withdrawInstance: await this.isInstanceWithdrawable(instance, storedDefinition, Number(user.id)),
+        ...this.buildTransferCapabilities(instance, records, taskRows, Number(user.id)),
       },
     };
   }
@@ -2074,24 +2280,10 @@ export class FlowEngineService {
 
     // 1) 推导：同节点每次到达生成一批快照审批人待办（按快照顺序循环）；转交生成的任务经转交记录归属同轮
     const derivedTaskRounds = new Map<number, number>();
+    const transferSources = this.deriveTransferSources(records, taskRows);
     const transferCreatedSource = new Map<number, number>();
-    for (const record of records) {
-      if (record.action !== 'transfer') continue;
-      const sourceTaskId = record.taskId === null || record.taskId === undefined ? null : Number(record.taskId);
-      const targetUserId =
-        record.targetUserId === null || record.targetUserId === undefined ? null : Number(record.targetUserId);
-      if (sourceTaskId === null || targetUserId === null) continue;
-      const candidate = (tasksByNode.get(record.nodeId) ?? [])
-        .filter(
-          (task) =>
-            Number(task.assigneeId) === targetUserId &&
-            Number(task.id) > sourceTaskId &&
-            !transferCreatedSource.has(Number(task.id)),
-        )
-        .sort((a, b) => Number(a.id) - Number(b.id))[0];
-      if (candidate) {
-        transferCreatedSource.set(Number(candidate.id), sourceTaskId);
-      }
+    for (const [createdTaskId, source] of transferSources) {
+      transferCreatedSource.set(createdTaskId, source.sourceTaskId);
     }
     for (const [nodeId, nodeTasks] of tasksByNode) {
       const sorted = [...nodeTasks].sort((a, b) => Number(a.id) - Number(b.id));

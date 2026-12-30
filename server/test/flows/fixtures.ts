@@ -160,9 +160,11 @@ export interface FlowInstanceBody {
   finishedAt: string | null;
 }
 
-/** 动作能力字段（#105，Spec #102）：按当前登录用户计算；前端据此渲染按钮 */
+/** 动作能力字段（#105，Spec #102）：按当前登录用户计算；前端据此渲染按钮（#108 追加转交撤回/退回任务 id 列表） */
 export interface FlowActionCapabilitiesBody {
   withdrawInstance: boolean;
+  transferRevokeTaskIds?: number[];
+  transferReturnTaskIds?: number[];
 }
 
 /** 「我发起的」列表项：流程实例 + 当前用户可执行的流程动作能力 */
@@ -853,6 +855,26 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     return (await req.send({ comment: options.comment })) as unknown as ApiResponseBody;
   }
 
+  /** 撤回转交（#108）：被转交人未处理前转交人收回转交任务（taskId 为被转交人的待办任务 id） */
+  async function revokeTransfer(
+    taskId: number,
+    options: { token?: string; comment?: string | null } = {},
+  ): Promise<ApiResponseBody> {
+    const token = options.token ?? adminToken;
+    const req = withAuth(app.httpRequest().post(`/api/flow-center/tasks/${taskId}/transfer-revoke`), token);
+    return (await req.send({ comment: options.comment })) as unknown as ApiResponseBody;
+  }
+
+  /** 退回转交人（#108）：被转交人未处理前把转交任务退回给直接转交人（taskId 为被转交人的待办任务 id） */
+  async function returnTransfer(
+    taskId: number,
+    options: { token?: string; comment?: string | null } = {},
+  ): Promise<ApiResponseBody> {
+    const token = options.token ?? adminToken;
+    const req = withAuth(app.httpRequest().post(`/api/flow-center/tasks/${taskId}/transfer-return`), token);
+    return (await req.send({ comment: options.comment })) as unknown as ApiResponseBody;
+  }
+
   async function flowCenterGet(path: string, token = adminToken): Promise<ApiResponseBody> {
     return get(`/api/flow-center${path}`, token);
   }
@@ -895,6 +917,8 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     reject,
     transfer,
     withdraw,
+    revokeTransfer,
+    returnTransfer,
     flowCenterGet,
     taskIdsFor,
   };
