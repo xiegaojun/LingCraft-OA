@@ -1,0 +1,1794 @@
+<!doctype html>
+<!--
+  PROTOTYPE（一次性评审原型，非生产代码，勿直接合入运行时代码）
+  主题令牌与 web/src/styles/desktop.css 保持一致：玄岩（深色）与 暖石纸白（浅色）。
+  内容：3 份交互原型（审批记录轮次分组 / 组件联动可视化+JSON / 计算公式可视化弹窗），支持双主题并排对比。
+  直接双击用浏览器打开，或用 pnpm 任意静态服务器打开均可；URL 参数：?section=1|2|3&theme=dark|light&embed=1
+-->
+<html lang="zh-CN" data-theme="dark" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LingCraft OA · 表单/流程设计评审原型（玄岩 / 暖石纸白）</title>
+    <style>
+      [data-theme='dark'] {
+        color-scheme: dark;
+        --lc-bg: #10141b;
+        --lc-surface: #1b212b;
+        --lc-surface-raised: #232b37;
+        --lc-surface-sunken: #0f131a;
+        --lc-surface-bar: #161b24;
+        --lc-border: #2c3542;
+        --lc-border-strong: #3d4859;
+        --lc-text: #e6ebf2;
+        --lc-text-2: #cdd6e2;
+        --lc-text-3: #9fb0c8;
+        --lc-text-muted: #8b97a8;
+        --lc-text-faint: #6b7686;
+        --lc-text-strong: #ffffff;
+        --lc-brand: #22d3ee;
+        --lc-brand-soft: #12303a;
+        --lc-brand-border: #22515e;
+        --lc-brand-ink: #0b0e14;
+        --lc-signal: #f5a524;
+        --lc-signal-soft: rgba(245, 165, 36, 0.14);
+        --lc-signal-text: #f5a524;
+        --lc-signal-ring: rgba(245, 165, 36, 0.2);
+        --lc-signal-soft-solid: #3a332a;
+        --lc-success: #34d399;
+        --lc-success-soft: rgba(52, 211, 153, 0.12);
+        --lc-success-border: rgba(52, 211, 153, 0.4);
+        --lc-success-text: #6ee7b7;
+        --lc-warning: #f5a524;
+        --lc-danger: #f87171;
+        --lc-danger-bg: #2a1a1e;
+        --lc-danger-border: #7f1d1d;
+        --lc-danger-text: #fecaca;
+        --lc-violet: #a78bfa;
+        --lc-violet-soft: #28223e;
+        --lc-violet-border: #483d70;
+        --lc-info: #8b97a8;
+        --lc-hover-overlay: rgba(255, 255, 255, 0.08);
+        --lc-mask: rgba(16, 20, 27, 0.72);
+        --lc-shadow-pop: 0 18px 44px rgba(0, 0, 0, 0.55);
+        --lc-ink: #0b0e14;
+        --lc-code-keyword: #7dd3fc;
+        --lc-code-number: #fdba74;
+        --lc-code-string: #86efac;
+      }
+
+      [data-theme='light'] {
+        color-scheme: light;
+        --lc-bg: #ece6d9;
+        --lc-surface: #faf7f0;
+        --lc-surface-raised: #f3eee2;
+        --lc-surface-sunken: #e4ddcd;
+        --lc-surface-bar: #f3eee2;
+        --lc-border: #d3c9b6;
+        --lc-border-strong: #a79b84;
+        --lc-text: #2a251c;
+        --lc-text-2: #4c4538;
+        --lc-text-3: #665d4d;
+        --lc-text-muted: #7d7462;
+        --lc-text-faint: #9d9380;
+        --lc-text-strong: #1f1a12;
+        --lc-brand: #0e7490;
+        --lc-brand-soft: #e2f2f5;
+        --lc-brand-border: #b4d8df;
+        --lc-brand-ink: #ffffff;
+        --lc-signal: #f5a524;
+        --lc-signal-soft: rgba(245, 165, 36, 0.18);
+        --lc-signal-text: #9c5800;
+        --lc-signal-ring: rgba(245, 165, 36, 0.28);
+        --lc-signal-soft-solid: #f9e8cb;
+        --lc-success: #1f7a4d;
+        --lc-success-soft: rgba(31, 122, 77, 0.12);
+        --lc-success-border: rgba(31, 122, 77, 0.35);
+        --lc-success-text: #1a6a42;
+        --lc-warning: #f5a524;
+        --lc-danger: #b4382e;
+        --lc-danger-bg: #f5e1dd;
+        --lc-danger-border: #e0b8b1;
+        --lc-danger-text: #9a2f26;
+        --lc-violet: #7c3aed;
+        --lc-violet-soft: #eee9fb;
+        --lc-violet-border: #d2c5f2;
+        --lc-info: #7d7462;
+        --lc-hover-overlay: rgba(42, 37, 28, 0.06);
+        --lc-mask: rgba(42, 37, 28, 0.48);
+        --lc-shadow-pop: 0 18px 44px rgba(42, 37, 28, 0.18);
+        --lc-ink: #1c1914;
+        --lc-code-keyword: #1d4ed8;
+        --lc-code-number: #92400e;
+        --lc-code-string: #166534;
+      }
+
+      :root {
+        --lc-radius-sm: 6px;
+        --lc-radius: 8px;
+        --lc-radius-lg: 10px;
+      }
+
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--lc-bg);
+        color: var(--lc-text);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+        font-size: 14px;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+      button, input, select, textarea { font: inherit; color: inherit; }
+      button { cursor: pointer; }
+      code, pre, .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace; }
+
+      /* 顶栏与切换器（原型外壳，非设计稿一部分） */
+      .topbar {
+        position: sticky; top: 0; z-index: 20;
+        display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+        padding: 10px 18px;
+        background: var(--lc-surface-bar);
+        border-bottom: 1px solid var(--lc-border);
+      }
+      .topbar-title { font-weight: 600; font-size: 14px; }
+      .proto-badge {
+        font-size: 11px; color: var(--lc-signal-text); background: var(--lc-signal-soft);
+        border: 1px solid var(--lc-signal-ring); border-radius: var(--lc-radius-sm); padding: 1px 6px; margin-left: 8px;
+      }
+      .top-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+      .switcher {
+        margin: 14px auto 28px; width: fit-content;
+        display: flex; align-items: center; gap: 8px;
+        background: var(--lc-surface-raised); border: 1px solid var(--lc-border-strong);
+        border-radius: 999px; padding: 6px 10px;
+      }
+      .switcher .sw-label { font-size: 12px; color: var(--lc-text-2); padding: 0 6px; min-width: 170px; text-align: center; }
+
+      .page { padding: 16px 18px 20px; max-width: 1440px; margin: 0 auto; }
+      body.embed .topbar, body.embed .switcher { display: none; }
+      body.embed .page { padding-bottom: 24px; }
+
+      .compare-wrap { display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: 14px; }
+      .compare-pane { display: flex; flex-direction: column; gap: 8px; }
+      .compare-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
+      .compare-head strong { font-size: 13px; }
+      iframe.theme-frame { width: 100%; height: calc(100vh - 150px); min-height: 680px; border: 1px solid var(--lc-border); border-radius: var(--lc-radius-lg); background: var(--lc-bg); }
+
+      /* 通用控件（贴合玄岩/暖石纸白哑光风格） */
+      .btn {
+        display: inline-flex; align-items: center; gap: 4px;
+        background: var(--lc-surface-raised); color: var(--lc-text);
+        border: 1px solid var(--lc-border); border-radius: var(--lc-radius-sm);
+        padding: 4px 10px; font-size: 12px; line-height: 1.5; transition: background-color .12s ease, border-color .12s ease;
+      }
+      .btn:hover { border-color: var(--lc-border-strong); background: var(--lc-hover-overlay); }
+      .btn.primary { background: var(--lc-signal); border-color: var(--lc-signal); color: #1b160b; font-weight: 500; }
+      .btn.brand { background: var(--lc-brand); border-color: var(--lc-brand); color: var(--lc-brand-ink); font-weight: 500; }
+      .btn.danger-text { color: var(--lc-danger); }
+      .btn.link { background: transparent; border-color: transparent; color: var(--lc-danger); padding: 2px 4px; }
+      .btn:disabled { opacity: .45; cursor: not-allowed; }
+      .btn.sm { padding: 2px 8px; font-size: 12px; }
+
+      .input, .select, .textarea {
+        background: var(--lc-surface); color: var(--lc-text);
+        border: 1px solid var(--lc-border); border-radius: var(--lc-radius-sm);
+        padding: 4px 8px; font-size: 12px; outline: none; min-width: 0;
+      }
+      .input:focus, .select:focus, .textarea:focus { border-color: var(--lc-signal); box-shadow: 0 0 0 2px var(--lc-signal-ring); }
+      .textarea { width: 100%; resize: vertical; line-height: 1.55; }
+
+      .seg { display: inline-flex; background: var(--lc-surface-sunken); border: 1px solid var(--lc-border); border-radius: var(--lc-radius); padding: 2px; gap: 2px; }
+      .seg button { background: transparent; border: none; color: var(--lc-text-3); font-size: 12px; padding: 3px 10px; border-radius: var(--lc-radius-sm); }
+      .seg button.on { background: var(--lc-surface-raised); color: var(--lc-signal-text); box-shadow: inset 0 0 0 1px var(--lc-signal-ring); font-weight: 500; }
+
+      .card { background: var(--lc-surface); border: 1px solid var(--lc-border); border-radius: var(--lc-radius-lg); padding: 12px 14px; }
+      .panel-box { background: var(--lc-surface); border: 1px solid var(--lc-border); border-radius: var(--lc-radius-lg); padding: 14px; }
+      .row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+      .between { justify-content: space-between; }
+      .mt4 { margin-top: 4px; } .mt8 { margin-top: 8px; } .mt12 { margin-top: 12px; }
+      .muted { color: var(--lc-text-muted); }
+      .t2 { color: var(--lc-text-2); } .t3 { color: var(--lc-text-3); }
+      .small { font-size: 12px; }
+      .strong { font-weight: 600; }
+      .title { font-size: 14px; font-weight: 600; color: var(--lc-text); }
+      .sec-title { font-size: 15px; font-weight: 600; }
+
+      .tag {
+        display: inline-flex; align-items: center; gap: 3px;
+        font-size: 11px; line-height: 1.4; font-weight: 500;
+        padding: 2px 7px; border-radius: var(--lc-radius-sm);
+        background: var(--lc-surface-raised); border: 1px solid var(--lc-border); color: var(--lc-text-2);
+      }
+      .tag.brand { background: var(--lc-brand-soft); border-color: var(--lc-brand-border); color: var(--lc-brand); }
+      .tag.violet { background: var(--lc-violet-soft); border-color: var(--lc-violet-border); color: var(--lc-violet); }
+      .tag.signal { background: var(--lc-signal-soft); border-color: var(--lc-signal-ring); color: var(--lc-signal-text); }
+      .tag.success { background: var(--lc-success-soft); border-color: var(--lc-success-border); color: var(--lc-success-text); }
+      .tag.danger { background: var(--lc-danger-bg); border-color: var(--lc-danger-border); color: var(--lc-danger-text); }
+      .tag.neutral { background: var(--lc-surface-raised); border-color: var(--lc-border-strong); color: var(--lc-text-3); }
+
+      .avatar {
+        display: inline-grid; place-items: center; flex: none;
+        width: 24px; height: 24px; border-radius: 50%; color: #fff;
+        font-size: 11px; font-weight: 600; border: 1.5px solid var(--lc-surface);
+      }
+      .avatar.sm { width: 20px; height: 20px; font-size: 10px; }
+
+      .alert { border-radius: var(--lc-radius); padding: 8px 10px; font-size: 12px; border: 1px solid var(--lc-border); background: var(--lc-surface-raised); }
+      .alert.err { background: var(--lc-danger-bg); border-color: var(--lc-danger-border); color: var(--lc-danger-text); }
+      .alert.ok { background: var(--lc-success-soft); border-color: var(--lc-success-border); color: var(--lc-success-text); }
+      .alert.warn { background: var(--lc-signal-soft); border-color: var(--lc-signal-ring); color: var(--lc-signal-text); }
+      .alert.info { color: var(--lc-text-2); }
+
+      .state-box { background: var(--lc-surface-sunken); border: 1px solid var(--lc-border); border-radius: var(--lc-radius); padding: 10px 12px; }
+      .state-box pre { margin: 6px 0 0; font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-all; color: var(--lc-text-2); }
+
+      /* 审批记录步骤条（对齐 ApprovalRecordPanel 外观） */
+      .ar-root { background: var(--lc-surface); border: 1px solid var(--lc-border); border-radius: var(--lc-radius-lg); padding: 12px; }
+      .ar-head-top { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--lc-border); margin-bottom: 10px; }
+      .ar-list { display: flex; flex-direction: column; gap: 12px; }
+      .ar-item { display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 10px; position: relative; }
+      .ar-item:not(:last-child)::before { content: ''; position: absolute; left: 11px; top: 26px; bottom: -14px; width: 2px; background: var(--lc-border); }
+      .ar-dot { position: relative; z-index: 1; width: 22px; height: 22px; margin-top: 8px; border-radius: 50%; border: 1px solid transparent; display: grid; place-items: center; background: var(--lc-success-soft); border-color: var(--lc-success-border); color: var(--lc-success); font-size: 12px; }
+      .ar-dot.reject { background: var(--lc-danger-bg); border-color: var(--lc-danger-border); color: var(--lc-danger); }
+      .ar-dot.cur { background: var(--lc-signal-soft); border: 2px solid var(--lc-signal); }
+      .ar-dot.cur::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--lc-signal); }
+      .ar-dot.future { background: var(--lc-surface); border: 2px solid var(--lc-border-strong); }
+      .ar-card { background: var(--lc-surface); border: 1px solid var(--lc-border); border-radius: var(--lc-radius-lg); padding: 10px 12px; position: relative; }
+      .ar-card.is-current { border-color: var(--lc-signal-ring); box-shadow: 0 0 0 3px var(--lc-signal-soft); }
+      .ar-card.is-current::before { content: ''; position: absolute; top: 10px; bottom: 10px; left: -1px; width: 3px; border-radius: 0 3px 3px 0; background: var(--lc-signal); }
+      .ar-card.is-future { background: var(--lc-surface-raised); }
+      .ar-sub-tag { font-size: 11px; color: var(--lc-text-muted); }
+      .ar-actor { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+      .ar-current { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 8px; padding: 8px 10px; background: var(--lc-surface-raised); border: 1px solid var(--lc-border); border-radius: var(--lc-radius); }
+      .avatar-stack { display: flex; padding-left: 5px; }
+      .avatar-stack .avatar { margin-left: -5px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
+      .person-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px 3px 5px; border: 1px solid var(--lc-border); border-radius: var(--lc-radius); background: var(--lc-surface); font-size: 12px; }
+      .person-chip.done { border-color: var(--lc-success-border); background: var(--lc-success-soft); }
+      .person-chip.muted-chip { opacity: .8; }
+      .chip-time { font-size: 11px; color: var(--lc-text-muted); }
+      .reject-line { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--lc-danger); }
+      .branch-hint { margin-top: 8px; font-size: 12px; color: var(--lc-text-3); border-top: 1px dashed var(--lc-border); padding-top: 6px; }
+
+      /* 联动配置（模拟设计器右侧窄栏） */
+      .two-col { display: grid; grid-template-columns: minmax(320px, 380px) minmax(0, 1fr); gap: 16px; align-items: start; }
+      @media (max-width: 960px) { .two-col { grid-template-columns: minmax(0, 1fr); } }
+      .side-panel { background: var(--lc-surface-bar); border: 1px solid var(--lc-border); border-radius: var(--lc-radius-lg); padding: 12px; }
+      .side-panel-head { font-size: 12px; color: var(--lc-text-muted); border-bottom: 1px solid var(--lc-border); padding-bottom: 8px; margin-bottom: 10px; }
+      .rule-card { background: var(--lc-surface); border: 1px solid var(--lc-border); border-radius: var(--lc-radius); padding: 10px; margin-top: 10px; }
+      .rule-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+      .target-chip { border: 1px solid var(--lc-border); background: var(--lc-surface-raised); color: var(--lc-text-2); border-radius: var(--lc-radius-sm); font-size: 11px; padding: 2px 7px; cursor: pointer; }
+      .target-chip.sel { border-color: var(--lc-brand-border); background: var(--lc-brand-soft); color: var(--lc-brand); }
+      .json-code { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 12px; min-height: 240px; background: var(--lc-surface-sunken); }
+
+      .rt-field { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--lc-border); border-radius: var(--lc-radius); background: var(--lc-surface); }
+      .rt-field.is-disabled { opacity: .65; }
+      .ghost-field { border: 1px dashed var(--lc-border-strong); background: transparent; color: var(--lc-text-muted); font-size: 12px; padding: 8px 12px; border-radius: var(--lc-radius); }
+
+      /* 公式弹窗 */
+      .modal-mask { position: fixed; inset: 0; background: var(--lc-mask); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
+      .modal { width: 880px; max-width: 100%; max-height: 92vh; overflow-y: auto; background: var(--lc-surface-raised); border: 1px solid var(--lc-border-strong); border-radius: var(--lc-radius-lg); box-shadow: var(--lc-shadow-pop); padding: 16px 18px; }
+      .fm-body { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 14px; margin-top: 12px; }
+      @media (max-width: 820px) { .fm-body { grid-template-columns: minmax(0, 1fr); } }
+      .fm-side { background: var(--lc-surface-sunken); border: 1px solid var(--lc-border); border-radius: var(--lc-radius); padding: 10px; max-height: 520px; overflow-y: auto; }
+      .fm-item { width: 100%; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 6px; background: var(--lc-surface); border: 1px solid var(--lc-border); border-radius: var(--lc-radius-sm); padding: 5px 8px; margin-top: 6px; font-size: 12px; cursor: pointer; }
+      .fm-item:hover { border-color: var(--lc-signal); }
+      .fm-fn { display: block; width: 100%; text-align: left; background: var(--lc-surface); border: 1px solid var(--lc-border); border-radius: var(--lc-radius-sm); padding: 5px 8px; margin-top: 6px; cursor: pointer; }
+      .fm-fn:hover { border-color: var(--lc-signal); }
+      .hl-line { background: var(--lc-surface-sunken); border: 1px solid var(--lc-border); border-radius: var(--lc-radius-sm); padding: 6px 8px; font-size: 12.5px; word-break: break-all; }
+      .tok-fn { color: var(--lc-code-keyword); font-weight: 600; }
+      .tok-fld { color: var(--lc-code-number); font-weight: 600; }
+      .tok-bad { color: var(--lc-danger); text-decoration: underline wavy; font-weight: 600; }
+      .tok-num { color: var(--lc-code-string); }
+      .tok-op { color: var(--lc-text-3); }
+      .op-bar { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+      .op-bar button { font-family: Consolas, monospace; font-size: 12px; background: var(--lc-surface); border: 1px solid var(--lc-border); border-radius: var(--lc-radius-sm); padding: 2px 8px; }
+      .op-bar button:hover { border-color: var(--lc-signal); }
+      .wizard-step { background: var(--lc-surface-sunken); border: 1px solid var(--lc-border); border-radius: var(--lc-radius); padding: 10px 12px; margin-top: 10px; }
+      .wizard-label { font-size: 12px; font-weight: 600; color: var(--lc-text-2); margin-bottom: 6px; }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="row">
+        <span class="topbar-title">表单 / 流程设计评审原型</span>
+        <span class="proto-badge">PROTOTYPE · 一次性评审稿</span>
+        <span class="small muted">令牌对齐 desktop.css（玄岩 / 暖石纸白）</span>
+      </div>
+      <div class="top-actions">
+        <div class="seg" id="topSectionSeg"></div>
+        <button class="btn" id="themeBtn">主题：玄岩</button>
+        <button class="btn" id="compareBtn">双主题并排</button>
+      </div>
+    </header>
+
+    <main class="page" id="app"></main>
+
+    <div class="switcher" id="switcher">
+      <button class="btn sm" data-act="prev">←</button>
+      <span class="sw-label" id="swLabel">1 · 审批记录轮次分组</span>
+      <button class="btn sm" data-act="next">→</button>
+    </div>
+
+    <script>
+      /* =========================================================================
+       * 主题与外壳路由
+       * ========================================================================= */
+      const SECTIONS = [
+        { id: 1, key: 'rounds', label: '1 · 审批记录轮次分组' },
+        { id: 2, key: 'linkage', label: '2 · 组件联动可视化 + JSON' },
+        { id: 3, key: 'formula', label: '3 · 计算公式可视化' },
+      ];
+      const params = new URLSearchParams(location.search);
+      const shell = {
+        section: Number(params.get('section') || 1) || 1,
+        theme: params.get('theme') === 'light' ? 'light' : 'dark',
+        compare: params.get('compare') === '1',
+      };
+      if (params.get('embed') === '1') document.body.classList.add('embed');
+
+      function applyShellTheme() {
+        document.documentElement.setAttribute('data-theme', shell.theme);
+        document.documentElement.classList.toggle('dark', shell.theme === 'dark');
+        document.getElementById('themeBtn').textContent = '主题：' + (shell.theme === 'dark' ? '玄岩（深）' : '暖石纸白（浅）');
+        const topSeg = document.getElementById('topSectionSeg');
+        topSeg.innerHTML = '';
+        for (const s of SECTIONS) {
+          const b = document.createElement('button');
+          b.textContent = s.label.split(' · ')[0];
+          b.className = shell.section === s.id ? 'on' : '';
+          b.addEventListener('click', () => setShell({ section: s.id }));
+          topSeg.appendChild(b);
+        }
+        document.getElementById('swLabel').textContent = SECTIONS.find((s) => s.id === shell.section).label;
+        document.getElementById('compareBtn').textContent = shell.compare ? '退出并排' : '双主题并排';
+      }
+
+      function setShell(patch, rerender = true) {
+        Object.assign(shell, patch);
+        const next = new URLSearchParams(location.search);
+        next.set('section', String(shell.section));
+        next.set('theme', shell.theme);
+        if (shell.compare) next.set('compare', '1'); else next.delete('compare');
+        history.replaceState(null, '', location.pathname + '?' + next.toString());
+        applyShellTheme();
+        if (rerender) renderShell();
+      }
+
+      function renderShell() {
+        const app = document.getElementById('app');
+        app.innerHTML = '';
+        if (shell.compare) {
+          const wrap = document.createElement('div');
+          wrap.className = 'compare-wrap';
+          for (const t of ['dark', 'light']) {
+            const pane = document.createElement('div');
+            pane.className = 'compare-pane';
+            const head = document.createElement('div');
+            head.className = 'compare-head';
+            head.innerHTML = '<strong>' + (t === 'dark' ? '玄岩（深色）' : '暖石纸白（浅色）') + '</strong><span class="small muted">可独立点击操作</span>';
+            const iframe = document.createElement('iframe');
+            iframe.className = 'theme-frame';
+            const p = new URLSearchParams({ section: String(shell.section), theme: t, embed: '1' });
+            iframe.src = location.pathname + '?' + p.toString();
+            pane.appendChild(head);
+            pane.appendChild(iframe);
+            wrap.appendChild(pane);
+          }
+          app.appendChild(wrap);
+          return;
+        }
+        const mount = document.createElement('div');
+        app.appendChild(mount);
+        if (shell.section === 1) renderRoundsSection(mount);
+        if (shell.section === 2) renderLinkageSection(mount);
+        if (shell.section === 3) renderFormulaSection(mount);
+      }
+
+      document.getElementById('themeBtn').addEventListener('click', () => setShell({ theme: shell.theme === 'dark' ? 'light' : 'dark' }));
+      document.getElementById('compareBtn').addEventListener('click', () => setShell({ compare: !shell.compare }));
+      document.getElementById('switcher').addEventListener('click', (e) => {
+        const act = e.target.closest('[data-act]');
+        if (!act) return;
+        const idx = SECTIONS.findIndex((s) => s.id === shell.section);
+        const next = act.dataset.act === 'next' ? (idx + 1) % SECTIONS.length : (idx - 1 + SECTIONS.length) % SECTIONS.length;
+        setShell({ section: SECTIONS[next].id });
+      });
+      document.addEventListener('keydown', (e) => {
+        if (shell.compare) return;
+        const tag = (e.target && e.target.tagName) || '';
+        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || document.querySelector('.modal-mask')) return;
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        const idx = SECTIONS.findIndex((s) => s.id === shell.section);
+        const next = e.key === 'ArrowRight' ? (idx + 1) % SECTIONS.length : (idx - 1 + SECTIONS.length) % SECTIONS.length;
+        setShell({ section: SECTIONS[next].id });
+      });
+
+      /* 小工具 */
+      function h(tag, attrs = {}, children = []) {
+        const el = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+          if (k === 'class') el.className = v;
+          else if (k === 'text') el.textContent = v;
+          else if (k === 'html') el.innerHTML = v;
+          else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+          else if (v !== undefined && v !== null) el.setAttribute(k, String(v));
+        }
+        for (const c of [].concat(children)) {
+          if (c === null || c === undefined || c === false) continue;
+          el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+        }
+        return el;
+      }
+      function btn(text, cls, onclick) { return h('button', { class: 'btn ' + (cls || ''), type: 'button', onclick }, [text]); }
+      function tag(text, cls) { return h('span', { class: 'tag ' + (cls || ''), text }); }
+      const AVATAR_COLORS = ['var(--lc-brand)', 'var(--lc-violet)', 'var(--lc-signal)', 'var(--lc-success)', 'var(--lc-danger)', 'var(--lc-info)'];
+      function avatar(name, sm) {
+        const ch = (name || '?').slice(0, 1);
+        let code = 0;
+        for (let i = 0; i < (name || '').length; i++) code += (name || '').charCodeAt(i);
+        return h('span', { class: 'avatar' + (sm ? ' sm' : ''), style: 'background:' + AVATAR_COLORS[code % AVATAR_COLORS.length], text: ch });
+      }
+      function fmtTime(hm) { return '2026-12-29 ' + hm; }
+
+      /* =========================================================================
+       * 第 1 部分：审批记录 · 轮次分组（含新旧对照与状态推演）
+       * ========================================================================= */
+      function createRoundsModel() {
+        let taskSeq = 1;
+        let recordSeq = 1;
+        const m = {
+          status: 'running',
+          currentNodeId: null,
+          nodes: {
+            n1: { name: '审批1', mode: 'or' },
+            n2: { name: '审批2', mode: 'or' },
+            n3: { name: '审批3', mode: 'and' },
+          },
+          nodeUsers: {
+            n1: [{ id: 101, name: '王主管' }],
+            n2: [{ id: 201, name: '刘礼桢' }, { id: 202, name: '钱磊' }],
+            n3: [{ id: 301, name: '戴岳' }, { id: 302, name: '杜洋洋' }],
+          },
+          roundsByNode: {},
+          tasks: [],
+          records: [],
+          clock: 18 * 60 + 10,
+          now() {
+            const hh = String(Math.floor(this.clock / 60)).padStart(2, '0');
+            const mm = String(this.clock % 60).padStart(2, '0');
+            this.clock += 1;
+            return fmtTime(hh + ':' + mm);
+          },
+          arrive(nodeId, timeStr) {
+            this.roundsByNode[nodeId] = (this.roundsByNode[nodeId] || 0) + 1;
+            const round = this.roundsByNode[nodeId];
+            this.currentNodeId = nodeId;
+            for (const u of this.nodeUsers[nodeId]) {
+              this.tasks.push({ id: taskSeq++, nodeId, nodeName: this.nodes[nodeId].name, round, assigneeId: u.id, assigneeName: u.name, status: 'pending', time: null, createdAt: timeStr || '' });
+            }
+          },
+          writeRecord(nodeId, round, actor, action, extra = {}) {
+            const n = this.nodes[nodeId] || { name: '开始' };
+            this.records.push(Object.assign({
+              id: recordSeq++, nodeId, nodeName: n.name, round, operatorId: actor.id, operatorName: actor.name,
+              action, buttonLabel: '', targetNodeName: '', targetUserName: '', createdAt: '', comment: '',
+            }, extra));
+          },
+          actByName(nodeId, actorName, action, opts = {}) {
+            const pending = this.tasks.filter((t) => t.nodeId === nodeId && t.assigneeName === actorName && t.status === 'pending');
+            const task = pending[0];
+            if (!task) return false;
+            task.status = action === 'approve' ? 'approved' : action === 'transfer' ? 'transferred' : 'rejected';
+            task.time = opts.time || this.now();
+            const currentRound = task.round;
+            const curNode = this.nodes[nodeId];
+            const mode = curNode.mode;
+            const isReturn = action === 'reject';
+            this.writeRecord(nodeId, currentRound, { id: task.assigneeId, name: task.assigneeName }, action, {
+              buttonLabel: opts.buttonLabel || (action === 'approve' ? '同意' : '退回'),
+              targetNodeName: opts.targetNodeName || '',
+              targetUserName: opts.targetUserName || '',
+              createdAt: task.time,
+              comment: opts.comment || '',
+            });
+
+            const siblings = this.tasks.filter((t) => t.nodeId === nodeId && t.round === currentRound);
+            if (isReturn || mode === 'or') {
+              for (const s of siblings) if (s.id !== task.id && s.status === 'pending') { s.status = 'cancelled'; s.time = task.time; }
+            } else if (siblings.some((s) => s.status === 'pending')) {
+              return true; // 会签未齐，留在本节点本轮回次
+            }
+            if (action === 'transfer') {
+              this.tasks.push({ id: taskSeq++, nodeId, nodeName: curNode.name, round: currentRound, assigneeId: opts.targetUserId || 909, assigneeName: opts.targetUserName || '新审批人', status: 'pending', time: null, createdAt: task.time });
+              return true;
+            }
+            const targetNodeId = opts.targetNodeId || null;
+            if (!targetNodeId) {
+              this.status = 'approved';
+              this.currentNodeId = null;
+              return true;
+            }
+            this.arrive(targetNodeId, task.time);
+            return true;
+          },
+        };
+
+        // 还原用户截图场景：审批2 退回→审批1→审批2→审批3→退回→审批2（当前第 3 轮，2 个待办）
+        m.clock = 17 * 60 + 35;
+        const tSubmit = fmtTime('17:35:10');
+        m.records.push({ id: 0, nodeId: 'start', nodeName: '发起申请', round: 1, operatorId: 1, operatorName: '陈明', action: 'submit', buttonLabel: '提交', targetNodeName: '', targetUserName: '', createdAt: tSubmit, comment: '' });
+        m.arrive('n2', fmtTime('17:35:10'));
+        m.actByName('n2', '刘礼桢', 'reject', { time: fmtTime('17:38:26'), targetNodeId: 'n1', targetNodeName: '审批1', buttonLabel: '退回' });
+        m.actByName('n1', '王主管', 'approve', { time: fmtTime('17:45:12'), targetNodeId: 'n2', buttonLabel: '同意' });
+        m.actByName('n2', '刘礼桢', 'approve', { time: fmtTime('17:52:05'), targetNodeId: 'n3', buttonLabel: '同意' });
+        m.actByName('n3', '戴岳', 'approve', { time: fmtTime('17:52:49'), buttonLabel: '同意' });
+        m.actByName('n3', '杜洋洋', 'reject', { time: fmtTime('17:53:47'), targetNodeId: 'n2', targetNodeName: '审批2', buttonLabel: '退回' });
+        m.clock = 17 * 60 + 55;
+        return m;
+      }
+
+      const TASK_LABEL = { pending: '待处理', approved: '已同意', rejected: '已驳回', transferred: '已转交', cancelled: '未处理' };
+
+      function renderRoundsSection(mount) {
+        const ui = { view: 'compare', showState: false, model: createRoundsModel() };
+
+        function progressMeta(m, nodeId) {
+          const items = [];
+          const push = (id) => { if (!items.some((i) => i.nodeId === id)) items.push({ nodeId: id }); };
+          push('n1'); push('n2'); push('n3');
+          return items.find((i) => i.nodeId === nodeId) || { nodeId: 'n2' };
+        }
+
+        // 旧版渲染（精确复刻 ApprovalRecordPanel 现有口径）
+        function renderLegacy(m) {
+          const root = h('div', { class: 'ar-root' });
+          const statusText = m.status === 'running' ? '审批中' : m.status === 'approved' ? '已通过' : '已驳回';
+          root.appendChild(h('div', { class: 'ar-head-top' }, [
+            h('span', { class: 'title', text: '审批记录' }), tag(statusText, m.status === 'running' ? 'signal' : 'success'), tag('旧版口径', 'neutral'),
+          ]));
+          const list = h('div', { class: 'ar-list' });
+          list.appendChild(h('div', { class: 'ar-item' }, [
+            h('span', { class: 'ar-dot', text: '✓' }),
+            h('div', { class: 'ar-card' }, [
+              h('div', { class: 'row between' }, [h('div', { class: 'row' }, [h('span', { class: 'strong', text: '发起申请' }), tag('开始节点', 'brand')]), h('span', { class: 'small muted', text: m.records[0].createdAt })]),
+              h('div', { class: 'ar-actor' }, [avatar('陈明'), h('span', { class: 'small strong', text: '陈明' }), tag('提交', 'brand')]),
+            ]),
+          ]));
+          // 旧版第 N 轮：按历史条数计数
+          const seen = {};
+          const totals = {};
+          for (const r of m.records.filter((r) => r.action !== 'submit')) totals[r.nodeId] = (totals[r.nodeId] || 0) + 1;
+          for (const r of m.records.filter((r) => r.action !== 'submit')) {
+            seen[r.nodeId] = (seen[r.nodeId] || 0) + 1;
+            const round = seen[r.nodeId];
+            const isReject = r.action === 'reject';
+            const tags = [tag(m.nodes[r.nodeId] ? (m.nodes[r.nodeId].mode === 'and' ? '会签' : '或签') : '', 'violet')];
+            if (isReject) tags.push(tag('流程回退', 'danger'));
+            list.appendChild(h('div', { class: 'ar-item' }, [
+              h('span', { class: 'ar-dot' + (isReject ? ' reject' : ''), text: isReject ? '↩' : '✓' }),
+              h('div', { class: 'ar-card' }, [
+                h('div', { class: 'row between' }, [
+                  h('div', { class: 'row' }, [h('span', { class: 'strong', text: r.nodeName }), ...tags, totals[r.nodeId] > 1 ? h('span', { class: 'ar-sub-tag', text: '第 ' + round + ' 轮' }) : null]),
+                  h('span', { class: 'small muted', text: r.createdAt }),
+                ]),
+                h('div', { class: 'ar-actor' }, [avatar(r.operatorName), h('span', { class: 'small strong', text: r.operatorName }), tag(r.buttonLabel || '操作', isReject ? 'danger' : 'success')]),
+                isReject && r.targetNodeName ? h('div', { class: 'reject-line', text: '↩ 出线按钮「' + r.buttonLabel + '」→ 目标节点：' + r.targetNodeName }) : null,
+              ]),
+            ]));
+          }
+          if (m.status === 'running' && m.currentNodeId) {
+            const nodeId = m.currentNodeId;
+            const tasks = m.tasks.filter((t) => t.nodeId === nodeId);
+            const people = tasks.map((t) => ({ name: t.assigneeName, done: t.status === 'approved', statusText: { pending: '待处理', approved: '已同意', rejected: '已驳回', transferred: '已转交', cancelled: '已取消' }[t.status], time: t.time || '' }));
+            const pendingNames = people.filter((p) => !p.done).map((p) => p.name);
+            list.appendChild(h('div', { class: 'ar-item' }, [
+              h('span', { class: 'ar-dot cur' }),
+              h('div', { class: 'ar-card is-current' }, [
+                h('div', { class: 'row between' }, [
+                  h('div', { class: 'row' }, [h('span', { class: 'strong', text: m.nodes[nodeId].name }), tag('当前节点', 'signal'), tag(m.nodes[nodeId].mode === 'and' ? '会签' : '或签', 'violet')]),
+                  h('span', { class: 'small muted', text: '待审批' }),
+                ]),
+                h('div', { class: 'ar-current' }, [
+                  h('div', { class: 'row' }, [
+                    h('div', { class: 'avatar-stack' }, people.slice(0, 4).map((p) => avatar(p.name))),
+                    h('div', {}, [
+                      h('div', { class: 'strong small', text: '待审批人名单 · 共 ' + people.length + ' 人' }),
+                      h('div', { class: 'small muted', text: pendingNames.length === 0 ? '全部已处理' : '当前待' + pendingNames.join('、') + '签署' }),
+                    ]),
+                  ]),
+                ]),
+                h('div', { class: 'chips' }, people.map((p) => h('div', { class: 'person-chip' + (p.done ? ' done' : '') }, [
+                  avatar(p.name, true), h('span', { text: p.name }), tag(p.statusText, p.done ? 'success' : 'signal'), p.time ? h('span', { class: 'chip-time', text: p.time }) : null,
+                ]))),
+              ]),
+            ]));
+          }
+          root.appendChild(list);
+          return root;
+        }
+
+        // 新版渲染（按轮次聚合）
+        function renderNew(m) {
+          const root = h('div', { class: 'ar-root' });
+          const statusText = m.status === 'running' ? '审批中' : m.status === 'approved' ? '已通过' : '已驳回';
+          root.appendChild(h('div', { class: 'ar-head-top' }, [
+            h('span', { class: 'title', text: '审批记录' }), tag(statusText, m.status === 'running' ? 'signal' : 'success'), tag('新版：按轮次', 'brand'),
+          ]));
+          const list = h('div', { class: 'ar-list' });
+
+          // 1) 发起提交
+          const subRec = m.records.find((r) => r.action === 'submit') || { createdAt: fmtTime('17:35:10'), operatorName: '陈明' };
+          list.appendChild(h('div', { class: 'ar-item' }, [
+            h('span', { class: 'ar-dot', text: '✓' }),
+            h('div', { class: 'ar-card' }, [
+              h('div', { class: 'row between' }, [h('div', { class: 'row' }, [h('span', { class: 'strong', text: '发起申请' }), tag('开始节点', 'brand')]), h('span', { class: 'small muted', text: subRec.createdAt })]),
+              h('div', { class: 'ar-actor' }, [avatar(subRec.operatorName), h('span', { class: 'small strong', text: subRec.operatorName }), tag('提交', 'brand')]),
+            ]),
+          ]));
+
+          // 2) 轮次卡（不含当前活动轮）
+          const groups = new Map();
+          for (const t of m.tasks) {
+            const key = t.nodeId + '#' + t.round;
+            if (!groups.has(key)) groups.set(key, { nodeId: t.nodeId, round: t.round, tasks: [], order: t.id, firstTime: t.createdAt });
+            groups.get(key).tasks.push(t);
+          }
+          for (const r of m.records) {
+            if (r.action === 'submit') continue;
+            const key = r.nodeId + '#' + r.round;
+            if (!groups.has(key)) {
+              // 仅有历史记录而无任务时的兜底（撤回等）
+              groups.set(key, { nodeId: r.nodeId, round: r.round, tasks: [], order: 100000 + r.id, firstTime: r.createdAt, extraOnly: true });
+            }
+          }
+          const curRound = m.currentNodeId ? m.roundsByNode[m.currentNodeId] || 1 : -1;
+          const closedGroups = Array.from(groups.values()).filter((g) => !(g.nodeId === m.currentNodeId && g.round === curRound) || g.tasks.every((t) => t.status !== 'pending'));
+          closedGroups.sort((a, b) => (a.firstTime || '').localeCompare(b.firstTime || '') || a.order - b.order);
+
+          const maxRoundOfNode = (nodeId) => Math.max(0, ...Array.from(groups.values()).filter((g) => g.nodeId === nodeId).map((g) => g.round));
+
+          for (const g of closedGroups) {
+            const meta = m.nodes[g.nodeId] || { name: '未知节点', mode: 'or' };
+            const recs = m.records.filter((r) => r.action !== 'submit' && r.nodeId === g.nodeId && r.round === g.round);
+            const lastRec = recs[recs.length - 1];
+            const rejectRec = recs.find((r) => r.action === 'reject');
+            const isRejectRound = Boolean(rejectRec);
+            const lastTime = (lastRec && lastRec.createdAt) || (g.tasks[g.tasks.length - 1] && g.tasks[g.tasks.length - 1].time) || g.firstTime;
+            const tags = [tag(meta.mode === 'and' ? '会签' : '或签', 'violet')];
+            if (isRejectRound) tags.push(tag('流程回退', 'danger'));
+            // 轮次内人员：同一人多条任务时取最后一次（转交接收人等另列）
+            const byPerson = new Map();
+            for (const t of g.tasks) byPerson.set(t.assigneeId + '#' + t.status, t);
+            const personRows = [];
+            const seenIds = new Set();
+            for (const t of g.tasks) {
+              if (t.status === 'transferred') {
+                personRows.push(t);
+              }
+            }
+            // 展示口径：一个任务一行 chip（转交产生的原任务与新任务都真实可见，但在同一轮内）
+            const chips = g.tasks.map((t) => {
+              const cls = t.status === 'approved' ? 'done' : t.status === 'cancelled' ? 'muted-chip' : '';
+              const tagCls = t.status === 'approved' ? 'success' : t.status === 'pending' ? 'signal' : t.status === 'rejected' ? 'danger' : 'neutral';
+              const label = t.status === 'rejected' ? '已退回' : TASK_LABEL[t.status] || t.status;
+              return h('div', { class: 'person-chip ' + cls }, [
+                avatar(t.assigneeName, true), h('span', { text: t.assigneeName }), tag(label, tagCls),
+                (t.time || t.createdAt) ? h('span', { class: 'chip-time', text: (t.time || t.createdAt).slice(11) }) : null,
+              ]);
+            });
+            const transferLines = recs.filter((r) => r.action === 'transfer' && r.targetUserName).map((r) => h('div', { class: 'small muted mt4', text: '↳ ' + r.operatorName + ' 转交给：' + r.targetUserName }));
+
+            list.appendChild(h('div', { class: 'ar-item' }, [
+              h('span', { class: 'ar-dot' + (isRejectRound ? ' reject' : ''), text: isRejectRound ? '↩' : '✓' }),
+              h('div', { class: 'ar-card' }, [
+                h('div', { class: 'row between' }, [
+                  h('div', { class: 'row' }, [
+                    h('span', { class: 'strong', text: meta.name }),
+                    ...(maxRoundOfNode(g.nodeId) > 1 ? [tag('第 ' + g.round + ' 轮', '')] : []),
+                    ...tags,
+                  ]),
+                  h('span', { class: 'small muted', text: lastTime }),
+                ]),
+                chips.length ? h('div', { class: 'chips' }, chips) : null,
+                ...transferLines,
+                isRejectRound && rejectRec.targetNodeName ? h('div', { class: 'reject-line', text: '↩ 出线按钮「' + (rejectRec.buttonLabel || '退回') + '」→ 目标节点：' + rejectRec.targetNodeName }) : null,
+              ]),
+            ]));
+          }
+
+          // 3) 当前节点（只统计当前轮）
+          if (m.status === 'running' && m.currentNodeId) {
+            const nodeId = m.currentNodeId;
+            const meta = m.nodes[nodeId];
+            const tasks = m.tasks.filter((t) => t.nodeId === nodeId && t.round === curRound);
+            const pendingTasks = tasks.filter((t) => t.status === 'pending');
+            const tags = [tag('当前节点', 'signal')];
+            if (maxRoundOfNode(nodeId) > 1) tags.push(tag('第 ' + curRound + ' 轮', ''));
+            tags.push(tag(meta.mode === 'and' ? '会签' : '或签', 'violet'));
+            const doneCount = tasks.filter((t) => t.status === 'approved').length;
+            const children = [
+              h('div', { class: 'row between' }, [h('div', { class: 'row' }, [h('span', { class: 'strong', text: meta.name }), ...tags]), h('span', { class: 'small muted', text: '待审批' })]),
+              h('div', { class: 'ar-current' }, [
+                h('div', { class: 'row' }, [
+                  h('div', { class: 'avatar-stack' }, pendingTasks.slice(0, 4).map((t) => avatar(t.assigneeName))),
+                  h('div', {}, [
+                    h('div', { class: 'strong small', text: '待审批人名单 · 共 ' + pendingTasks.length + ' 人' }),
+                    h('div', { class: 'small muted', text: pendingTasks.length === 0 ? '全部已处理' : '当前待' + pendingTasks.map((t) => t.assigneeName).join('、') + '签署' }),
+                  ]),
+                ]),
+                meta.mode === 'and' ? h('div', { class: 'small muted', text: '会签进度 ' + doneCount + ' / ' + tasks.length }) : null,
+              ]),
+              h('div', { class: 'chips' }, tasks.map((t) => {
+                const tagCls = t.status === 'approved' ? 'success' : t.status === 'pending' ? 'signal' : t.status === 'rejected' ? 'danger' : 'neutral';
+                const label = t.status === 'rejected' ? '已退回' : TASK_LABEL[t.status] || t.status;
+                return h('div', { class: 'person-chip' + (t.status === 'approved' ? ' done' : '') }, [avatar(t.assigneeName, true), h('span', { text: t.assigneeName }), tag(label, tagCls), t.time ? h('span', { class: 'chip-time', text: t.time.slice(11) }) : null]);
+              })),
+              h('div', { class: 'branch-hint', text: '出线 2 条 · 按审批结果流转（仅预览主路径 →「审批3」）' }),
+            ];
+            list.appendChild(h('div', { class: 'ar-item' }, [h('span', { class: 'ar-dot cur' }), h('div', { class: 'ar-card is-current' }, children)]));
+          }
+          root.appendChild(list);
+          return root;
+        }
+
+        function buildStatePreview(m) {
+          return m.tasks.map((t) => ({ node: t.nodeName, round: t.round, user: t.assigneeName, status: t.status }));
+        }
+
+        function draw() {
+          mount.innerHTML = '';
+          const info = h('div', { class: 'panel-box' }, [
+            h('div', { class: 'row between' }, [
+              h('div', {}, [h('div', { class: 'sec-title', text: '设计一 · 多次退回后的审批记录与待审批人数（按轮次区分）' }), h('div', { class: 'small muted mt4', text: '同一节点每次到达计一轮：同轮内同意/退回/转交/取消归同一轮；当前节点「待审批人数」只统计本轮仍 pending 的任务。' })]),
+              h('div', { class: 'seg' }, [
+                h('button', { class: ui.view === 'new' ? 'on' : '', onclick: () => { ui.view = 'new'; draw(); } }, ['新版']),
+                h('button', { class: ui.view === 'old' ? 'on' : '', onclick: () => { ui.view = 'old'; draw(); } }, ['旧版现状']),
+                h('button', { class: ui.view === 'compare' ? 'on' : '', onclick: () => { ui.view = 'compare'; draw(); } }, ['新旧并排']),
+              ]),
+            ]),
+            h('div', { class: 'row mt12' }, [
+              h('span', { class: 'small muted', text: '推演操作：' }),
+              btn('当前节点退回 → 审批2（再来一轮）', '', () => {
+                const m = ui.model;
+                if (m.status !== 'running' || !m.currentNodeId) return;
+                const task = m.tasks.find((t) => t.nodeId === m.currentNodeId && t.status === 'pending');
+                if (!task) return;
+                const backTo = m.currentNodeId === 'n2' ? 'n1' : 'n2';
+                m.actByName(m.currentNodeId, task.assigneeName, 'reject', { targetNodeId: backTo, targetNodeName: m.nodes[backTo].name, buttonLabel: '退回' });
+                if (backTo === 'n1') m.actByName('n1', '王主管', 'approve', { targetNodeId: 'n2' });
+                draw();
+              }),
+              btn('当前节点第一人同意', '', () => {
+                const m = ui.model;
+                if (m.status !== 'running' || !m.currentNodeId) return;
+                const task = m.tasks.find((t) => t.nodeId === m.currentNodeId && t.status === 'pending');
+                if (!task) return;
+                const nextTarget = m.currentNodeId === 'n1' ? 'n2' : m.currentNodeId === 'n2' ? 'n3' : null;
+                m.actByName(m.currentNodeId, task.assigneeName, 'approve', { targetNodeId: nextTarget, buttonLabel: nextTarget ? '同意' : '通过' });
+                draw();
+              }),
+              btn('钱磊转交给王主管', '', () => {
+                const m = ui.model;
+                if (m.status !== 'running' || !m.currentNodeId) return;
+                const task = m.tasks.find((t) => t.nodeId === m.currentNodeId && t.status === 'pending');
+                if (!task) return;
+                m.actByName(m.currentNodeId, task.assigneeName, 'transfer', { targetUserId: 101, targetUserName: '王主管' });
+                draw();
+              }),
+              btn('重置为截图场景', 'primary', () => { ui.model = createRoundsModel(); draw(); }),
+            ]),
+            h('div', { class: 'alert info mt12', text: '初值还原你截图的场景：审批2 第1轮刘礼桢退回→钱磊取消；第2轮刘礼桢同意→钱磊取消；审批3 戴岳同意+杜洋洋退回；现在回到 审批2 第3轮，实际待审批人=刘礼桢、钱磊（2人）。点上方按钮可以继续推演。' }),
+          ]);
+          mount.appendChild(info);
+
+          const grid = h('div', { class: ui.view === 'compare' ? 'compare-wrap mt12' : 'mt12' });
+          if (ui.view === 'new' || ui.view === 'compare') {
+            const col = h('div', { class: 'compare-pane' });
+            col.appendChild(h('div', { class: 'compare-head' }, [h('strong', { text: '新版：按轮次分组（待审批人数 = 2）' }), tag('采用', 'brand')]));
+            col.appendChild(renderNew(ui.model));
+            grid.appendChild(col);
+          }
+          if (ui.view === 'old' || ui.view === 'compare') {
+            const col = h('div', { class: 'compare-pane' });
+            col.appendChild(h('div', { class: 'compare-head' }, [h('strong', { text: '旧版：历史轮任务混入当前节点（共 6 人）' }), tag('现状', 'danger')]));
+            col.appendChild(renderLegacy(ui.model));
+            grid.appendChild(col);
+          }
+          mount.appendChild(grid);
+
+          const box = h('div', { class: 'state-box mt12' }, [
+            h('div', { class: 'row between' }, [
+              h('span', { class: 'small strong', text: '底层任务状态（含 round 字段，原型内存态）' }),
+              btn(ui.showState ? '收起' : '展开', 'sm', () => { ui.showState = !ui.showState; draw(); }),
+            ]),
+          ]);
+          if (ui.showState) box.appendChild(h('pre', { text: JSON.stringify(buildStatePreview(ui.model), null, 2) }));
+          mount.appendChild(box);
+        }
+
+        draw();
+      }
+
+      /* =========================================================================
+       * 第 2 部分：组件联动（可视化 + JSON 双向 + 运行时预览）
+       * ========================================================================= */
+      const LINK_COND_OPTIONS = [
+        { value: '==', label: '等于' },
+        { value: '!=', label: '不等于' },
+        { value: 'on', label: '包含' },
+        { value: 'notOn', label: '不包含' },
+        { value: '>', label: '大于' },
+        { value: '>=', label: '大于等于' },
+        { value: '<', label: '小于' },
+        { value: '<=', label: '小于等于' },
+        { value: 'between', label: '介于' },
+        { value: 'empty', label: '为空' },
+        { value: 'notEmpty', label: '不为空' },
+        { value: 'in', label: '属于' },
+        { value: 'notIn', label: '不属于' },
+        { value: 'pattern', label: '正则匹配' },
+      ];
+      const LINK_METHOD_OPTIONS = [
+        { value: 'visible', label: '显示' },
+        { value: 'hide', label: '隐藏' },
+        { value: 'disable', label: '禁用' },
+        { value: 'enable', label: '启用' },
+      ];
+      const LINK_FIELDS = [
+        { name: 'amount', label: '合同金额' },
+        { name: 'remark', label: '备注' },
+        { name: 'upload', label: '附件上传' },
+        { name: 'count', label: '份数' },
+      ];
+
+      function evalLinkCondition(item, sourceVal) {
+        const cond = item.condition || '==';
+        const expected = item.value;
+        const empty = sourceVal === undefined || sourceVal === null || sourceVal === '';
+        const num = (v) => (v !== '' && v !== null && v !== undefined && !Number.isNaN(Number(v)) ? Number(v) : null);
+        switch (cond) {
+          case '==': return String(sourceVal ?? '') === String(expected ?? '');
+          case '!=': return String(sourceVal ?? '') !== String(expected ?? '');
+          case 'on': return String(sourceVal ?? '').includes(String(expected ?? ''));
+          case 'notOn': return !String(sourceVal ?? '').includes(String(expected ?? ''));
+          case '>': { const a = num(sourceVal), b = num(expected); return a !== null && b !== null && a > b; }
+          case '>=': { const a = num(sourceVal), b = num(expected); return a !== null && b !== null && a >= b; }
+          case '<': { const a = num(sourceVal), b = num(expected); return a !== null && b !== null && a < b; }
+          case '<=': { const a = num(sourceVal), b = num(expected); return a !== null && b !== null && a <= b; }
+          case 'between': {
+            if (!Array.isArray(expected) || expected.length !== 2) return false;
+            const a = num(sourceVal), lo = num(expected[0]), hi = num(expected[1]);
+            return a !== null && lo !== null && hi !== null && a >= lo && a <= hi;
+          }
+          case 'empty': return empty;
+          case 'notEmpty': return !empty;
+          case 'in': return Array.isArray(expected) && expected.includes(sourceVal);
+          case 'notIn': return Array.isArray(expected) && !expected.includes(sourceVal);
+          case 'pattern': try { return new RegExp(String(expected ?? '')).test(String(sourceVal ?? '')); } catch { return false; }
+          default: return false;
+        }
+      }
+
+      function validateLinkControl(text) {
+        let data;
+        try { data = JSON.parse(text); } catch (e) { return { ok: false, error: 'JSON 语法错误：' + e.message }; }
+        if (!Array.isArray(data)) return { ok: false, error: '联动配置应为数组' };
+        if (data.length > 30) return { ok: false, error: '联动配置不能超过 30 条' };
+        const condSet = new Set(LINK_COND_OPTIONS.map((c) => c.value));
+        const methodSet = new Set(['visible', 'hide', 'enable', 'disable', 'if', 'display', 'show', 'hidden', 'disabled', 'enabled']);
+        for (let i = 0; i < data.length; i++) {
+          const item = data[i];
+          const label = '第 ' + (i + 1) + ' 条：';
+          if (!item || typeof item !== 'object' || Array.isArray(item)) return { ok: false, error: label + '必须为对象' };
+          for (const k of Object.keys(item)) {
+            if (!['rule', 'condition', 'value', 'method', 'handle'].includes(k)) return { ok: false, error: label + '不支持的属性「' + k + '」' };
+          }
+          if (!Array.isArray(item.rule) || item.rule.length === 0) return { ok: false, error: label + '目标字段 rule 不能为空' };
+          if (item.rule.length > 20) return { ok: false, error: label + '目标字段不能超过 20 个' };
+          for (const r of item.rule) {
+            if (typeof r !== 'string' || !/^[a-z][a-z0-9_]*$/.test(r)) return { ok: false, error: label + '目标字段「' + r + '」格式不合法' };
+          }
+          if (item.condition !== undefined && item.condition !== '' && !condSet.has(item.condition)) return { ok: false, error: label + '不支持的联动条件「' + item.condition + '」' };
+          if (item.method !== undefined && !methodSet.has(item.method)) return { ok: false, error: label + '不支持的联动动作「' + item.method + '」' };
+          const c = item.condition || '==';
+          const valueless = c === 'empty' || c === 'notEmpty';
+          if (!item.handle && !valueless && item.value === undefined) return { ok: false, error: label + '联动条件缺少比较值 value' };
+        }
+        return { ok: true, data };
+      }
+
+      function normalizeLegacyMethod(m) {
+        if (m === 'if' || m === 'display' || m === 'show' || m === 'hidden' || m === undefined || m === '') return 'visible';
+        if (m === 'disabled' || m === 'enabled') return 'enable';
+        return m;
+      }
+
+      function renderLinkageSection(mount) {
+        const ui = {
+          mode: 'visual',
+          control: [
+            { rule: ['amount'], condition: '==', value: '正式合同', method: 'visible' },
+            { rule: ['remark', 'upload'], condition: 'empty', method: 'hide' },
+          ],
+          jsonText: '',
+          jsonMsg: null,
+          sourceValue: '保密合同',
+          toast: '',
+        };
+
+        function computeFieldStates() {
+          const states = {};
+          for (const f of LINK_FIELDS) states[f.name] = { hidden: false, disabled: false };
+          for (const raw of ui.control) {
+            const method = normalizeLegacyMethod(raw.method);
+            let valid;
+            if (raw.handle) {
+              valid = false; // 原型不执行脚本 handle
+              continue;
+            }
+            valid = evalLinkCondition(raw, ui.sourceValue);
+            for (const t of raw.rule || []) {
+              if (!states[t]) continue;
+              if (method === 'visible') states[t].hidden = !valid;
+              else if (method === 'hide') states[t].hidden = valid;
+              else if (method === 'disable') states[t].disabled = valid;
+              else if (method === 'enable') states[t].disabled = !valid;
+            }
+          }
+          return states;
+        }
+
+        function makeSelect(value, options, onchange) {
+          const sel = h('select', { class: 'select' });
+          for (const o of options) {
+            const opt = h('option', { value: o.value, text: o.label });
+            if (o.value === value) opt.setAttribute('selected', 'selected');
+            sel.appendChild(opt);
+          }
+          sel.value = value;
+          sel.addEventListener('change', () => onchange(sel.value));
+          return sel;
+        }
+
+        function drawVisualPanel() {
+          const wrap = h('div', {});
+          wrap.appendChild(h('div', { class: 'small muted mt4', text: '当「合同类型」满足以下条件时，对目标字段执行动作。' }));
+          ui.control.forEach((item, idx) => {
+            if (item.handle) {
+              wrap.appendChild(h('div', { class: 'rule-card' }, [
+                h('div', { class: 'row between' }, [
+                  tag('脚本条件（请在 JSON 中编辑）', 'signal'),
+                  btn('删除', 'link', () => { ui.control.splice(idx, 1); draw(); }),
+                ]),
+                h('div', { class: 'small mono muted mt4', text: String(item.handle).slice(0, 72) + (String(item.handle).length > 72 ? '…' : '') }),
+                h('div', { class: 'row mt4' }, [
+                  h('span', { class: 'small muted', text: '动作：' }),
+                  makeSelect(normalizeLegacyMethod(item.method), LINK_METHOD_OPTIONS, (v) => { item.method = v; draw(); }),
+                  h('span', { class: 'small muted', text: '目标：' + (item.rule || []).join(', ') }),
+                ]),
+              ]));
+              return;
+            }
+            const cond = item.condition || '==';
+            const valueless = cond === 'empty' || cond === 'notEmpty';
+            const line1 = h('div', { class: 'rule-line' }, [
+              h('span', { class: 'small t2', text: '当 本组件的值' }),
+              makeSelect(cond, LINK_COND_OPTIONS, (v) => {
+                item.condition = v;
+                if (v === 'empty' || v === 'notEmpty') delete item.value;
+                else if (v === 'between' && !Array.isArray(item.value)) item.value = ['0', '100'];
+                else if (item.value === undefined) item.value = '';
+                draw();
+              }),
+            ]);
+            if (cond === 'between') {
+              const arr = Array.isArray(item.value) ? item.value : ['', ''];
+              line1.appendChild(h('input', { class: 'input', style: 'width:64px', value: arr[0] ?? '', oninput: (e) => { arr[0] = e.target.value; item.value = arr; } }));
+              line1.appendChild(h('span', { class: 'small muted', text: '至' }));
+              line1.appendChild(h('input', { class: 'input', style: 'width:64px', value: arr[1] ?? '', oninput: (e) => { arr[1] = e.target.value; item.value = arr; } }));
+            } else if (!valueless) {
+              line1.appendChild(h('input', { class: 'input', style: 'width:110px', value: item.value ?? '', onchange: (e) => { item.value = e.target.value; ui.jsonMsg = null; } }));
+            }
+            line1.appendChild(h('div', { style: 'flex:1' }));
+            line1.appendChild(btn('删除', 'link', () => { ui.control.splice(idx, 1); draw(); }));
+
+            const chipsBox = h('div', { class: 'row mt4' });
+            for (const f of LINK_FIELDS) {
+              const selected = Array.isArray(item.rule) && item.rule.includes(f.name);
+              chipsBox.appendChild(h('button', { type: 'button', class: 'target-chip' + (selected ? ' sel' : ''), onclick: () => {
+                item.rule = Array.isArray(item.rule) ? [...item.rule] : [];
+                const pos = item.rule.indexOf(f.name);
+                if (pos >= 0) item.rule.splice(pos, 1); else item.rule.push(f.name);
+                draw();
+              } }, [f.label]));
+            }
+            const line2 = h('div', { class: 'rule-line' }, [
+              h('span', { class: 'small t2', text: '则' }),
+              makeSelect(normalizeLegacyMethod(item.method), LINK_METHOD_OPTIONS, (v) => { item.method = v; draw(); }),
+              h('span', { class: 'small muted', text: '目标字段' }),
+            ]);
+            wrap.appendChild(h('div', { class: 'rule-card' }, [line1, line2, chipsBox]));
+          });
+
+          wrap.appendChild(h('div', { class: 'row between mt12' }, [
+            btn('+ 添加规则', '', () => {
+              if (ui.control.length >= 30) return;
+              ui.control.push({ rule: ['remark'], condition: '==', value: '正式合同', method: 'visible' });
+              draw();
+            }),
+            h('span', { class: 'small muted', text: ui.control.length + ' / 30 条' }),
+          ]));
+          return wrap;
+        }
+
+        function drawJsonPanel() {
+          const ta = h('textarea', { class: 'textarea json-code mt8', spellcheck: 'false' });
+          ta.value = ui.jsonText;
+          ta.addEventListener('input', () => { ui.jsonText = ta.value; });
+          const wrap = h('div', {}, [
+            h('div', { class: 'small muted mt4', text: '直接编辑 rule.control JSON；支持 handle（$FNX: 脚本）自定义条件。校验通过才会写回。' }),
+            ta,
+            h('div', { class: 'row mt8' }, [
+              btn('格式化', '', () => {
+                try { ui.jsonText = JSON.stringify(JSON.parse(ui.jsonText), null, 2); ui.jsonMsg = { ok: true, text: '已格式化（尚未写回）' }; }
+                catch (e) { ui.jsonMsg = { ok: false, text: 'JSON 语法错误：' + e.message }; }
+                draw();
+              }),
+              btn('校验并写回', 'primary', () => applyJsonFromTextarea(false)),
+            ]),
+          ]);
+          if (ui.jsonMsg) wrap.appendChild(h('div', { class: 'alert mt8 ' + (ui.jsonMsg.ok ? 'ok' : 'err'), text: ui.jsonMsg.text }));
+          return wrap;
+        }
+
+        function applyJsonFromTextarea(switchToVisual) {
+          const res = validateLinkControl(ui.jsonText);
+          if (!res.ok) {
+            ui.jsonMsg = { ok: false, text: '校验失败：' + res.error + '（已保留原规则，未回写）' };
+            ui.mode = 'json';
+            draw();
+            return;
+          }
+          ui.control = res.data;
+          ui.jsonText = JSON.stringify(ui.control, null, 2);
+          ui.jsonMsg = { ok: true, text: '✓ 已校验通过并同步到规则' };
+          if (switchToVisual) { ui.mode = 'visual'; ui.jsonMsg = null; }
+          draw();
+        }
+
+        function switchMode(next) {
+          if (next === ui.mode) return;
+          if (next === 'json') {
+            ui.jsonText = JSON.stringify(ui.control, null, 2);
+            ui.jsonMsg = null;
+            ui.mode = 'json';
+            draw();
+          } else {
+            applyJsonFromTextarea(true);
+          }
+        }
+
+        function draw() {
+          mount.innerHTML = '';
+          mount.appendChild(h('div', { class: 'panel-box' }, [
+            h('div', { class: 'row between' }, [
+              h('div', {}, [h('div', { class: 'sec-title', text: '设计二 · 组件联动：可视化配置 + 自定义 JSON' }), h('div', { class: 'small muted mt4', text: '动作语义统一为「条件成立时执行该动作」；隐藏即卸载，跳过必填与提交。' })]),
+              h('div', { class: 'seg' }, [
+                h('button', { class: ui.mode === 'visual' ? 'on' : '', onclick: () => switchMode('visual') }, ['可视化']),
+                h('button', { class: ui.mode === 'json' ? 'on' : '', onclick: () => switchMode('json') }, ['JSON']),
+              ]),
+            ]),
+          ]));
+
+          const cols = h('div', { class: 'two-col mt12' });
+          const side = h('div', { class: 'side-panel' }, [
+            h('div', { class: 'side-panel-head', text: '组件配置 › LingCraft 扩展（当前组件：合同类型 type）' }),
+          ]);
+          side.appendChild(ui.mode === 'visual' ? drawVisualPanel() : drawJsonPanel());
+
+          const actions = [
+            { value: 'visible', label: '显示' }, { value: 'hide', label: '隐藏' }, { value: 'disable', label: '禁用' }, { value: 'enable', label: '启用' },
+          ];
+          side.appendChild(h('div', { class: 'alert info mt12' }, [
+            h('div', { class: 'small strong', text: '落盘 method 对照' }),
+            ...actions.map((a) => h('div', { class: 'small mt4' }, [
+              h('span', { text: a.label + ' → ' }),
+              h('code', { class: 'mono', text: a.value }),
+            ])),
+            h('div', { class: 'small muted mt4', text: '旧值 if/display/show/hidden → 显示；旧 disabled/enabled → 启用（与原生内核实际运行行为一致）。' }),
+          ]));
+          cols.appendChild(side);
+
+          const states = computeFieldStates();
+          const right = h('div', { class: 'panel-box' });
+          right.appendChild(h('div', { class: 'row between' }, [
+            h('span', { class: 'title', text: '表单运行时预览（实时生效）' }),
+            h('div', { class: 'row' }, [
+              h('span', { class: 'small muted', text: '合同类型取值：' }),
+              makeSelect(ui.sourceValue, [
+                { value: '', label: '（空值）' }, { value: '正式合同', label: '正式合同' }, { value: '保密', label: '保密' }, { value: '保密合同', label: '保密合同' },
+              ], (v) => { ui.sourceValue = v; draw(); }),
+              btn('+ 演示脚本条件规则', 'sm', () => {
+                ui.control.push({ rule: ['count'], handle: '$FNX: function(value, api){ return String(value).length > 2; }', method: 'enable' });
+                ui.jsonText = JSON.stringify(ui.control, null, 2);
+                draw();
+              }),
+            ]),
+          ]));
+          right.appendChild(h('div', { class: 'rt-field mt12' }, [h('span', { text: '合同类型（触发字段）' }), h('strong', { text: ui.sourceValue || '（空）' })]));
+
+          for (const f of LINK_FIELDS) {
+            const st = states[f.name];
+            if (st.hidden) {
+              right.appendChild(h('div', { class: 'ghost-field mt8', text: f.label + '（已隐藏卸载 · 不参与必填校验、不提交）' }));
+            } else {
+              right.appendChild(h('div', { class: 'rt-field mt8' + (st.disabled ? ' is-disabled' : '') }, [
+                h('div', { class: 'row' }, [h('span', { text: f.label + (f.name === 'amount' ? ' *' : '') }), st.disabled ? tag('已禁用', 'neutral') : tag('可输入', 'success')]),
+                h('input', { class: 'input', placeholder: st.disabled ? '禁用状态' : '可输入', disabled: st.disabled ? 'disabled' : null }),
+              ]));
+            }
+          }
+          const hiddenFields = LINK_FIELDS.filter((f) => states[f.name].hidden).map((f) => f.label);
+          right.appendChild(h('div', { class: 'state-box mt12' }, [
+            h('div', { class: 'small strong', text: '保存/提交时的状态口径（原型计算）' }),
+            h('pre', { text: '当前隐藏字段：' + (hiddenFields.join('、') || '无') + '\n隐藏字段是否跳过必填校验与提交：是\n脚本条件（handle）规则数：' + ui.control.filter((r) => r.handle).length + '（切到 JSON 模式可编辑脚本）' }),
+          ]));
+          cols.appendChild(right);
+          mount.appendChild(cols);
+        }
+
+        draw();
+      }
+
+      /* =========================================================================
+       * 第 3 部分：计算公式可视化（弹窗 + IF 向导 + 试算 + 循环引用检测）
+       * ========================================================================= */
+      const FORMULA_FUNCTIONS = {
+        IF: { min: 3, max: 3, sig: 'IF(条件, 真值, 假值)', desc: '条件成立返回真值，否则返回假值', group: '逻辑' },
+        AND: { min: 1, max: 64, sig: 'AND(a, b, ...)', desc: '全部条件成立返回 true', group: '逻辑' },
+        OR: { min: 1, max: 64, sig: 'OR(a, b, ...)', desc: '任一条件成立返回 true', group: '逻辑' },
+        NOT: { min: 1, max: 1, sig: 'NOT(a)', desc: '逻辑取反', group: '逻辑' },
+        ISEMPTY: { min: 1, max: 1, sig: 'ISEMPTY(v)', desc: '判断值是否为空', group: '逻辑' },
+        LEN: { min: 1, max: 1, sig: 'LEN(s)', desc: '字符串长度', group: '文本' },
+        CONCAT: { min: 1, max: 32, sig: 'CONCAT(a, b, ...)', desc: '拼接多个文本', group: '文本' },
+        LEFT: { min: 2, max: 2, sig: 'LEFT(s, n)', desc: '取左侧 n 个字符', group: '文本' },
+        RIGHT: { min: 2, max: 2, sig: 'RIGHT(s, n)', desc: '取右侧 n 个字符', group: '文本' },
+        MID: { min: 3, max: 3, sig: 'MID(s, start, n)', desc: '从指定位置截取字符', group: '文本' },
+        UPPER: { min: 1, max: 1, sig: 'UPPER(s)', desc: '转大写', group: '文本' },
+        LOWER: { min: 1, max: 1, sig: 'LOWER(s)', desc: '转小写', group: '文本' },
+        TRIM: { min: 1, max: 1, sig: 'TRIM(s)', desc: '去除首尾空白', group: '文本' },
+        TEXT: { min: 1, max: 1, sig: 'TEXT(v)', desc: '转为文本', group: '文本' },
+        NUMBER: { min: 1, max: 1, sig: 'NUMBER(v)', desc: '转为数字', group: '数学' },
+        ROUND: { min: 1, max: 2, sig: 'ROUND(n, digits)', desc: '四舍五入保留小数位', group: '数学' },
+        FLOOR: { min: 1, max: 1, sig: 'FLOOR(n)', desc: '向下取整', group: '数学' },
+        CEIL: { min: 1, max: 1, sig: 'CEIL(n)', desc: '向上取整', group: '数学' },
+        ABS: { min: 1, max: 1, sig: 'ABS(n)', desc: '绝对值', group: '数学' },
+        SQRT: { min: 1, max: 1, sig: 'SQRT(n)', desc: '平方根', group: '数学' },
+        POW: { min: 2, max: 2, sig: 'POW(a, b)', desc: 'a 的 b 次方', group: '数学' },
+        MOD: { min: 2, max: 2, sig: 'MOD(a, b)', desc: '取余数', group: '数学' },
+        MIN: { min: 1, max: 64, sig: 'MIN(a, b, ...)', desc: '最小值', group: '数学' },
+        MAX: { min: 1, max: 64, sig: 'MAX(a, b, ...)', desc: '最大值', group: '数学' },
+        SUM: { min: 1, max: 64, sig: 'SUM(a, b, ...)', desc: '求和', group: '数学' },
+        AVG: { min: 1, max: 64, sig: 'AVG(a, b, ...)', desc: '平均值', group: '数学' },
+        TODAY: { min: 0, max: 0, sig: 'TODAY()', desc: '当前日期', group: '日期' },
+        NOW: { min: 0, max: 0, sig: 'NOW()', desc: '当前日期时间', group: '日期' },
+        DATE: { min: 1, max: 3, sig: 'DATE(y, m, d)', desc: '构造或格式化日期', group: '日期' },
+        DATEDIFF: { min: 2, max: 2, sig: 'DATEDIFF(a, b)', desc: '两个日期相差天数', group: '日期' },
+        YEAR: { min: 1, max: 1, sig: 'YEAR(d)', desc: '提取年份', group: '日期' },
+        MONTH: { min: 1, max: 1, sig: 'MONTH(d)', desc: '提取月份', group: '日期' },
+        DAY: { min: 1, max: 1, sig: 'DAY(d)', desc: '提取日', group: '日期' },
+        HOUR: { min: 1, max: 1, sig: 'HOUR(d)', desc: '提取小时', group: '日期' },
+        MINUTE: { min: 1, max: 1, sig: 'MINUTE(d)', desc: '提取分钟', group: '日期' },
+      };
+
+      function fTokenize(src) {
+        const tokens = [];
+        let i = 0;
+        while (i < src.length) {
+          const ch = src[i];
+          if (/\s/.test(ch)) { i += 1; continue; }
+          if (/[0-9]/.test(ch)) {
+            const start = i;
+            while (i < src.length && /[0-9]/.test(src[i])) i += 1;
+            if (src[i] === '.' && /[0-9]/.test(src[i + 1] || '')) { i += 1; while (i < src.length && /[0-9]/.test(src[i])) i += 1; }
+            tokens.push({ type: 'number', value: src.slice(start, i), pos: start });
+            continue;
+          }
+          if (ch === '"' || ch === "'") {
+            const start = i; i += 1; let text = '';
+            while (i < src.length && src[i] !== ch) {
+              if (src[i] === '\\' && i + 1 < src.length) { i += 1; text += src[i]; } else { text += src[i]; }
+              i += 1;
+            }
+            if (src[i] !== ch) throw new Error('字符串未闭合（位置 ' + (start + 1) + '）');
+            i += 1;
+            tokens.push({ type: 'string', value: text, pos: start });
+            continue;
+          }
+          if (/[A-Za-z_]/.test(ch)) {
+            const start = i;
+            while (i < src.length && /[A-Za-z0-9_]/.test(src[i])) i += 1;
+            tokens.push({ type: 'ident', value: src.slice(start, i), pos: start });
+            continue;
+          }
+          const three = src.slice(i, i + 3), two = src.slice(i, i + 2);
+          if (three === '===' || three === '!==') { tokens.push({ type: 'op', value: three, pos: i }); i += 3; continue; }
+          if (['>=', '<=', '==', '!=', '<>', '&&', '||'].includes(two)) { tokens.push({ type: 'op', value: two, pos: i }); i += 2; continue; }
+          if ('+-*/%()<?:,!><='.includes(ch)) { tokens.push({ type: 'op', value: ch, pos: i }); i += 1; continue; }
+          throw new Error('非法字符「' + ch + '」（位置 ' + (i + 1) + '）');
+        }
+        tokens.push({ type: 'eof', value: '', pos: src.length });
+        return tokens;
+      }
+
+      function parseFormulaAst(src) {
+        const tokens = fTokenize(src);
+        let idx = 0;
+        const peek = () => tokens[idx];
+        const isOp = (ops) => peek().type === 'op' && ops.includes(peek().value);
+        const expectOp = (op) => { if (!isOp([op])) throw new Error('位置 ' + (peek().pos + 1) + ' 处应为「' + op + '」'); idx += 1; };
+        function parseExpr() {
+          const test = parseOr();
+          if (isOp(['?'])) { idx += 1; const c = parseExpr(); expectOp(':'); const alt = parseExpr(); return { kind: 'ternary', test, consequent: c, alternate: alt }; }
+          return test;
+        }
+        function parseOr() { let l = parseAnd(); while (isOp(['||'])) { idx += 1; l = { kind: 'binary', op: '||', left: l, right: parseAnd() }; } return l; }
+        function parseAnd() { let l = parseCmp(); while (isOp(['&&'])) { idx += 1; l = { kind: 'binary', op: '&&', left: l, right: parseCmp() }; } return l; }
+        function parseCmp() { let l = parseAdd(); while (isOp(['>', '>=', '<', '<=', '==', '=', '!=', '<>', '===', '!=='])) { const op = tokens[idx++].value; l = { kind: 'binary', op, left: l, right: parseAdd() }; } return l; }
+        function parseAdd() { let l = parseMul(); while (isOp(['+', '-'])) { const op = tokens[idx++].value; l = { kind: 'binary', op, left: l, right: parseMul() }; } return l; }
+        function parseMul() { let l = parseUnary(); while (isOp(['*', '/', '%'])) { const op = tokens[idx++].value; l = { kind: 'binary', op, left: l, right: parseUnary() }; } return l; }
+        function parseUnary() { if (isOp(['!', '-', '+'])) { const op = tokens[idx++].value; return { kind: 'unary', op, operand: parseUnary() }; } return parsePrimary(); }
+        function parsePrimary() {
+          const t = peek();
+          if (t.type === 'number') { idx += 1; return { kind: 'literal', value: Number(t.value) }; }
+          if (t.type === 'string') { idx += 1; return { kind: 'literal', value: t.value }; }
+          if (t.type === 'ident') {
+            idx += 1;
+            if (t.value === 'true') return { kind: 'literal', value: true };
+            if (t.value === 'false') return { kind: 'literal', value: false };
+            if (t.value === 'null') return { kind: 'literal', value: null };
+            if (isOp(['('])) {
+              const upper = t.value.toUpperCase();
+              const spec = FORMULA_FUNCTIONS[upper];
+              if (!spec) throw new Error('不支持的公式函数「' + t.value + '」（位置 ' + (t.pos + 1) + '）');
+              idx += 1;
+              const args = [];
+              if (!isOp([')'])) { args.push(parseExpr()); while (isOp([','])) { idx += 1; args.push(parseExpr()); } }
+              expectOp(')');
+              if (args.length < spec.min || args.length > spec.max) throw new Error('函数 ' + upper + ' 需要 ' + spec.min + (spec.min === spec.max ? '' : '-' + spec.max) + ' 个参数');
+              return { kind: 'call', name: upper, args };
+            }
+            return { kind: 'ident', name: t.value };
+          }
+          if (t.type === 'op' && t.value === '(') { idx += 1; const inner = parseExpr(); expectOp(')'); return inner; }
+          throw new Error(t.type === 'eof' ? '表达式不完整' : '位置 ' + (t.pos + 1) + ' 处存在意外符号「' + t.value + '」');
+        }
+        const ast = parseExpr();
+        if (peek().type !== 'eof') throw new Error('表达式存在多余内容（位置 ' + (peek().pos + 1) + '）');
+        return ast;
+      }
+
+      function collectIdents(node, out = []) {
+        if (!node) return out;
+        if (node.kind === 'ident') { if (!out.includes(node.name)) out.push(node.name); }
+        else if (node.kind === 'call') node.args.forEach((a) => collectIdents(a, out));
+        else if (node.kind === 'unary') collectIdents(node.operand, out);
+        else if (node.kind === 'binary') { collectIdents(node.left, out); collectIdents(node.right, out); }
+        else if (node.kind === 'ternary') { collectIdents(node.test, out); collectIdents(node.consequent, out); collectIdents(node.alternate, out); }
+        return out;
+      }
+
+      function evalAst(node, scope) {
+        if (!node) return undefined;
+        if (node.kind === 'literal') return node.value;
+        if (node.kind === 'ident') return scope[node.name];
+        if (node.kind === 'unary') { const v = evalAst(node.operand, scope); return node.op === '!' ? !v : node.op === '-' ? -Number(v) : Number(v); }
+        if (node.kind === 'binary') {
+          if (node.op === '&&') return Boolean(evalAst(node.left, scope)) && Boolean(evalAst(node.right, scope));
+          if (node.op === '||') return Boolean(evalAst(node.left, scope)) || Boolean(evalAst(node.right, scope));
+          const a = evalAst(node.left, scope), b = evalAst(node.right, scope);
+          if (node.op === '+') return (typeof a === 'string' || typeof b === 'string') ? String(a ?? '') + String(b ?? '') : Number(a) + Number(b);
+          if (node.op === '-') return Number(a) - Number(b);
+          if (node.op === '*') return Number(a) * Number(b);
+          if (node.op === '/') return Number(b) === 0 ? NaN : Number(a) / Number(b);
+          if (node.op === '%') return Number(a) % Number(b);
+          if (['==', '=', '==='].includes(node.op)) return Number(a) === Number(b) || String(a) === String(b);
+          if (['!=', '<>', '!=='].includes(node.op)) return !(Number(a) === Number(b) || String(a) === String(b));
+          if (node.op === '>') return Number(a) > Number(b);
+          if (node.op === '>=') return Number(a) >= Number(b);
+          if (node.op === '<') return Number(a) < Number(b);
+          if (node.op === '<=') return Number(a) <= Number(b);
+        }
+        if (node.kind === 'ternary') return evalAst(node.test, scope) ? evalAst(node.consequent, scope) : evalAst(node.alternate, scope);
+        if (node.kind === 'call') {
+          const args = node.args.map((a) => evalAst(a, scope));
+          const toNum = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+          const toText = (v) => (v === null || v === undefined ? '' : String(v));
+          const nums = args.flat().filter((v) => v !== '' && v !== null && v !== undefined && Number.isFinite(Number(v))).map(Number);
+          switch (node.name) {
+            case 'IF': return args[0] ? args[1] : args[2];
+            case 'AND': return args.every(Boolean);
+            case 'OR': return args.some(Boolean);
+            case 'NOT': return !args[0];
+            case 'ISEMPTY': return args[0] === '' || args[0] === null || args[0] === undefined || (Array.isArray(args[0]) && args[0].length === 0);
+            case 'LEN': return Array.isArray(args[0]) ? args[0].length : toText(args[0]).length;
+            case 'CONCAT': return args.map(toText).join('');
+            case 'LEFT': return toText(args[0]).slice(0, Math.max(0, Math.trunc(toNum(args[1]))));
+            case 'RIGHT': return toText(args[0]).slice(-Math.max(1, Math.trunc(toNum(args[1]))));
+            case 'MID': return toText(args[0]).slice(Math.max(0, Math.trunc(toNum(args[1])) - 1), Math.max(0, Math.trunc(toNum(args[1])) - 1) + Math.max(0, Math.trunc(toNum(args[2]))));
+            case 'UPPER': return toText(args[0]).toUpperCase();
+            case 'LOWER': return toText(args[0]).toLowerCase();
+            case 'TRIM': return toText(args[0]).trim();
+            case 'TEXT': return toText(args[0]);
+            case 'NUMBER': return toNum(args[0]);
+            case 'ROUND': { const d = args.length > 1 ? Math.trunc(toNum(args[1])) : 0; const f = 10 ** d; return Math.round(toNum(args[0]) * f) / f; }
+            case 'FLOOR': return Math.floor(toNum(args[0]));
+            case 'CEIL': return Math.ceil(toNum(args[0]));
+            case 'ABS': return Math.abs(toNum(args[0]));
+            case 'SQRT': return Math.sqrt(toNum(args[0]));
+            case 'POW': return toNum(args[0]) ** toNum(args[1]);
+            case 'MOD': return toNum(args[0]) % toNum(args[1]);
+            case 'MIN': return nums.length ? Math.min(...nums) : 0;
+            case 'MAX': return nums.length ? Math.max(...nums) : 0;
+            case 'SUM': return nums.reduce((s, n) => s + n, 0);
+            case 'AVG': return nums.length ? nums.reduce((s, n) => s + n, 0) / nums.length : 0;
+            case 'TODAY': return new Date().toISOString().slice(0, 10);
+            case 'NOW': return new Date().toISOString().slice(0, 19).replace('T', ' ');
+            default: return 0;
+          }
+        }
+        return undefined;
+      }
+
+      function tryEval(expr, scope) {
+        try { const v = evalAst(parseFormulaAst(expr), scope); return { ok: true, value: v }; } catch (e) { return { ok: false, error: e.message }; }
+      }
+
+      function renderFormulaSection(mount) {
+        const mainFields = [
+          { name: 'amount', label: '金额', type: 'number', default: 66 },
+          { name: 'price', label: '单价', type: 'number', default: 20 },
+          { name: 'qty', label: '数量', type: 'number', default: 3 },
+          { name: 'tax', label: '税率', type: 'number', default: 0.1 },
+          { name: 'customer', label: '客户名称', type: 'text', default: '示例客户' },
+        ];
+        const ui = {
+          modalOpen: true,
+          expr: 'ROUND(price*qty*(1+tax), 2)',
+          savedExpr: 'ROUND(price*qty*(1+tax), 2)',
+          mode: 'expression',
+          leftTab: 'fields',
+          search: '',
+          dirty: false,
+          testValues: { price: 20, qty: 3, tax: 0.1, customer: '示例客户' },
+          otherComputed: {}, // 模拟其它字段的公式（用于演示循环引用）
+          wizard: {
+            join: 'and',
+            conds: [{ left: 'price', op: '>', right: '100' }],
+            thenExpr: 'price*0.9',
+            elseExpr: 'price',
+          },
+        };
+
+        function opMap(op) { return { '>': '>', '<': '<', '=': '==', '等于': '==', '大于': '>', '小于': '<', '等于(==)': '==', '不等于(!=)': '!=', '大于等于(>=)': '>=', '小于等于(<=)': '<=' }[op] || op; }
+
+        function buildWizardExpr() {
+          const w = ui.wizard;
+          const joiner = w.join === 'or' ? ' || ' : ' && ';
+          const parts = w.conds.map((c) => {
+            const left = c.left.trim() || '0';
+            if (c.op === 'empty' || c.op === 'emptyV') return 'ISEMPTY(' + left + ')';
+            if (c.op === 'notEmpty') return '!ISEMPTY(' + left + ')';
+            return left + ' ' + opMap(c.op) + ' ' + (c.right.trim() || '0');
+          });
+          const cond = parts.length > 1 ? parts.map((p) => '(' + p + ')').join(joiner) : (parts[0] || 'true');
+          return 'IF(' + cond + ', ' + (w.thenExpr.trim() || '0') + ', ' + (w.elseExpr.trim() || '0') + ')';
+        }
+
+        function analyzeFormula(expr, isDirty, fieldName = 'amount') {
+          const errors = [];
+          const warnings = [];
+          if (!expr || !expr.trim()) return { errors, warnings, idents: [], ast: null };
+          let ast = null;
+          try { ast = parseFormulaAst(expr); } catch (e) { errors.push('语法错误：' + e.message); return { errors, warnings, idents: [], ast: null }; }
+          const idents = collectIdents(ast);
+          const fieldNames = new Set(mainFields.map((f) => f.name));
+          const unknown = idents.filter((n) => !fieldNames.has(n));
+          if (unknown.length > 0) {
+            if (!isDirty) warnings.push('旧公式引用了不存在的字段「' + unknown.join('、') + '」，本次未修改该公式：允许保存但给出警告（Q13 口径）');
+            else errors.push('公式引用了不存在的字段：' + unknown.join('、'));
+          }
+          if (idents.includes(fieldName)) errors.push('不能引用本字段自身（' + fieldName + '）');
+          // 循环引用检测（含模拟的其它字段公式）
+          const graph = { amount: idents };
+          for (const f of mainFields) if (ui.otherComputed[f.name]) {
+            try { graph[f.name] = collectIdents(parseFormulaAst(ui.otherComputed[f.name])).filter((n) => fieldNames.has(n)); } catch { graph[f.name] = []; }
+          }
+          const stateMap = {};
+          function dfs(node, path) {
+            if (stateMap[node] === 2) return;
+            if (stateMap[node] === 1) {
+              const pos = path.indexOf(node);
+              const cycle = path.slice(pos).concat(node).join(' → ');
+              errors.push('公式存在循环引用：' + cycle);
+              return;
+            }
+            stateMap[node] = 1;
+            for (const next of graph[node] || []) if (graph[next]) dfs(next, [...path, next]);
+            stateMap[node] = 2;
+          }
+          for (const k of Object.keys(graph)) dfs(k, [k]);
+          return { errors, warnings, idents, ast };
+        }
+
+        function insertAtCursor(textarea, snippet, cursorOffsetBack = 0) {
+          const start = textarea.selectionStart ?? textarea.value.length;
+          const end = textarea.selectionEnd ?? textarea.value.length;
+          const next = textarea.value.slice(0, start) + snippet + textarea.value.slice(end);
+          ui.expr = next;
+          ui.dirty = true;
+          drawBody(textarea, start + snippet.length - cursorOffsetBack);
+        }
+
+        function highlightHtml(expr) {
+          const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const fieldSet = new Set(mainFields.map((f) => f.name));
+          return expr.split(/(\s+|[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|"[^"]*"|'[^']*'|>=|<=|!=|==|<>|&&|\|\||.)/g).map((tok) => {
+            if (!tok) return '';
+            if (/^[A-Za-z_]/.test(tok)) {
+              if (FORMULA_FUNCTIONS[tok.toUpperCase()] && FORMULA_FUNCTIONS[tok.toUpperCase()] !== undefined) return '<span class="tok-fn">' + esc(tok) + '</span>';
+              if (['true', 'false', 'null'].includes(tok)) return '<span class="tok-num">' + esc(tok) + '</span>';
+              if (fieldSet.has(tok)) return '<span class="tok-fld">' + esc(tok) + '</span>';
+              return '<span class="tok-bad">' + esc(tok) + '</span>';
+            }
+            if (/^\d/.test(tok)) return '<span class="tok-num">' + esc(tok) + '</span>';
+            if (/^[\s]/.test(tok)) return esc(tok);
+            return '<span class="tok-op">' + esc(tok) + '</span>';
+          }).join('');
+        }
+
+        function buildLeftPanel() {
+          const box = h('div', { class: 'fm-side' });
+          box.appendChild(h('div', { class: 'seg', style: 'width:100%;display:flex;' }, [
+            h('button', { class: ui.leftTab === 'fields' ? 'on' : '', style: 'flex:1', onclick: () => { ui.leftTab = 'fields'; drawBody(); } }, ['字段']),
+            h('button', { class: ui.leftTab === 'func' ? 'on' : '', style: 'flex:1', onclick: () => { ui.leftTab = 'func'; drawBody(); } }, ['函数']),
+          ]));
+          const search = h('input', { class: 'input mt8', style: 'width:100%', placeholder: ui.leftTab === 'fields' ? '搜索字段…' : '搜索函数…', value: ui.search });
+          search.addEventListener('input', () => { ui.search = search.value; renderListOnly(); });
+          box.appendChild(search);
+          const listWrap = h('div', { id: 'fmListWrap' });
+          box.appendChild(listWrap);
+
+          function renderListOnly() {
+            listWrap.innerHTML = '';
+            const q = ui.search.trim().toLowerCase();
+            if (ui.leftTab === 'fields') {
+              for (const f of mainFields.filter((f) => f.name !== 'amount')) {
+                if (q && !(f.label.toLowerCase().includes(q) || f.name.toLowerCase().includes(q))) continue;
+                const item = h('button', { type: 'button', class: 'fm-item', title: '点击插入到公式' }, [
+                  h('span', { text: f.label }), h('span', { class: 'mono small muted', text: f.name }),
+                ]);
+                item.addEventListener('click', () => {
+                  const ta = document.querySelector('.modal textarea');
+                  if (ta) insertAtCursor(ta, f.name); else { ui.expr += f.name; ui.dirty = true; drawBody(); }
+                });
+                listWrap.appendChild(item);
+              }
+              listWrap.appendChild(h('div', { class: 'small muted mt8', text: '当前字段「金额」已排除，防自引用；子表单子字段不列入。' }));
+            } else {
+              const groups = ['逻辑', '数学', '文本', '日期'];
+              for (const g of groups) {
+                const items = Object.entries(FORMULA_FUNCTIONS).filter(([k, v]) => v.group === g && (!q || k.toLowerCase().includes(q) || v.desc.includes(q)));
+                if (!items.length) continue;
+                listWrap.appendChild(h('div', { class: 'small strong t2 mt8', text: g }));
+                for (const [name, spec] of items) {
+                  const b = h('button', { type: 'button', class: 'fm-fn' }, [
+                    h('div', { class: 'mono', style: 'font-size:12px', text: spec.sig }),
+                    h('div', { class: 'small muted', text: spec.desc }),
+                  ]);
+                  b.addEventListener('click', () => {
+                    const ta = document.querySelector('.modal textarea');
+                    const snippet = name + '()';
+                    if (ta) insertAtCursor(ta, snippet, 1);
+                    else { ui.expr += snippet; ui.dirty = true; drawBody(); }
+                  });
+                  listWrap.appendChild(b);
+                }
+              }
+            }
+          }
+          renderListOnly();
+          return box;
+        }
+
+        function buildRightPanel() {
+          const right = h('div', {});
+          right.appendChild(h('div', { class: 'seg' }, [
+            h('button', { class: ui.mode === 'expression' ? 'on' : '', onclick: () => { ui.mode = 'expression'; drawBody(); } }, ['表达式']),
+            h('button', { class: ui.mode === 'wizard' ? 'on' : '', onclick: () => {
+              if (ui.mode === 'wizard') return;
+              if (ui.expr.trim() && !/^IF\s*\(/i.test(ui.expr.trim())) {
+                // 原型里直接切换并提示替换
+                ui.wizardNotice = '已载入向导默认模板，应用后将替换当前表达式';
+              } else ui.wizardNotice = '';
+              ui.mode = 'wizard';
+              drawBody();
+            } }, ['IF 条件向导']),
+          ]));
+
+          if (ui.mode === 'wizard') {
+            const w = ui.wizard;
+            right.appendChild(h('div', { class: 'small muted mt8', text: '适合「满足条件返回 A，否则返回 B」的场景；生成标准 IF(...) 公式。' }));
+            if (ui.wizardNotice) right.appendChild(h('div', { class: 'alert warn mt8', text: ui.wizardNotice }));
+
+            const condBox = h('div', { class: 'wizard-step' }, [
+              h('div', { class: 'row between' }, [
+                h('span', { class: 'wizard-label', text: '① 条件（本字段以外的主表单字段或常量）' }),
+                h('div', { class: 'row' }, [
+                  makeSelectSimple(w.join, [{ value: 'and', label: '多条件全部满足(且)' }, { value: 'or', label: '任一条件满足(或)' }], (v) => { w.join = v; drawBody(); }),
+                  btn('+ 条件', 'sm', () => { w.conds.push({ left: 'price', op: '>', right: '0' }); drawBody(); }),
+                ]),
+              ]),
+            ]);
+            const opOptions = [{ value: '>', label: '大于 >' }, { value: '>=', label: '大于等于 >=' }, { value: '<', label: '小于 <' }, { value: '<=', label: '小于等于 <=' }, { value: '=', label: '等于 =' }, { value: '!=', label: '不等于 !=' }, { value: 'empty', label: '为空' }, { value: 'notEmpty', label: '不为空' }];
+            w.conds.forEach((c, i) => {
+              const row = h('div', { class: 'row mt8' }, [
+                h('input', { class: 'input', style: 'width:120px', value: c.left, placeholder: '字段或值', oninput: (e) => { c.left = e.target.value; } }),
+                makeSelectSimple(c.op, opOptions, (v) => { c.op = v; drawBody(); }),
+              ]);
+              if (c.op !== 'empty' && c.op !== 'notEmpty') row.appendChild(h('input', { class: 'input', style: 'width:110px', value: c.right, placeholder: '比较值', oninput: (e) => { c.right = e.target.value; } }));
+              if (w.conds.length > 1) row.appendChild(btn('移除', 'link', () => { w.conds.splice(i, 1); drawBody(); }));
+              condBox.appendChild(row);
+            });
+            right.appendChild(condBox);
+
+            right.appendChild(h('div', { class: 'wizard-step' }, [
+              h('div', { class: 'wizard-label', text: '② 满足条件时返回（可填数值或字段表达式）' }),
+              h('input', { class: 'input mono', style: 'width:100%', value: w.thenExpr, oninput: (e) => { w.thenExpr = e.target.value; refreshWizardPreview(); } }),
+            ]));
+            right.appendChild(h('div', { class: 'wizard-step' }, [
+              h('div', { class: 'wizard-label', text: '③ 不满足条件时返回' }),
+              h('input', { class: 'input mono', style: 'width:100%', value: w.elseExpr, oninput: (e) => { w.elseExpr = e.target.value; refreshWizardPreview(); } }),
+            ]));
+
+            const previewBox = h('div', { class: 'state-box mt12' });
+            function refreshWizardPreview() {
+              const expr = buildWizardExpr();
+              const res = analyzeFormula(expr, true);
+              previewBox.innerHTML = '';
+              previewBox.appendChild(h('div', { class: 'small strong', text: '生成的公式预览' }));
+              previewBox.appendChild(h('pre', { class: 'mono', text: expr }));
+              previewBox.appendChild(res.errors.length
+                ? h('div', { class: 'alert err mt4', text: res.errors.join('；') })
+                : h('div', { class: 'alert ok mt4', text: '✓ 语法与字段校验通过' }));
+              applyBtn.disabled = res.errors.length > 0;
+              if (modalFooterUpdater) modalFooterUpdater();
+            }
+            const applyBtn = btn('应用到公式', 'primary', () => {
+              ui.expr = buildWizardExpr();
+              ui.dirty = true;
+              ui.mode = 'expression';
+              drawBody();
+            });
+            const applyRow = h('div', { class: 'row mt8', style: 'justify-content:flex-end' }, [
+              h('span', { class: 'small muted', text: '想切回表达式继续微调时点：' }),
+              applyBtn,
+            ]);
+            right.appendChild(previewBox);
+            right.appendChild(applyRow);
+            refreshWizardPreview();
+            return right;
+          }
+
+          // 表达式模式
+          right.appendChild(h('div', { class: 'small muted mt8', text: '支持 + - * / %、比较、&& || !、三元 ? : 与 35 个白名单函数；点击下方按钮在光标处插入。' }));
+          const ta = h('textarea', { class: 'textarea mono mt8', style: 'font-size:13px', rows: '3', spellcheck: 'false' });
+          ta.value = ui.expr;
+          ta.addEventListener('input', () => { ui.expr = ta.value; ui.dirty = true; drawBody(ta, ta.selectionStart); });
+
+          const ops = ['+', '-', '*', '/', '%', '(', ')', ',', '>', '>=', '<', '<=', '=', '!=', '&&', '||'];
+          const opBar = h('div', { class: 'op-bar' });
+          for (const o of ops) opBar.appendChild(h('button', { type: 'button', text: o, onclick: () => insertAtCursor(ta, o) }));
+
+          const hl = h('div', { class: 'hl-line mt8', html: highlightHtml(ui.expr || '（空）') });
+          right.appendChild(opBar);
+          right.appendChild(ta);
+          right.appendChild(h('div', { class: 'small muted mt4', text: '实时着色（蓝＝函数 · 橙＝字段 · 红波浪线＝未知标识符）：' }));
+          right.appendChild(hl);
+
+          const ana = analyzeFormula(ui.expr, ui.dirty);
+          if (ana.errors.length) right.appendChild(h('div', { class: 'alert err mt8', text: '✗ ' + ana.errors.join('；') }));
+          if (!ana.errors.length && ana.warnings.length) right.appendChild(h('div', { class: 'alert warn mt8', text: '⚠ ' + ana.warnings.join('；') }));
+          if (!ana.errors.length && !ana.warnings.length) right.appendChild(h('div', { class: 'alert ok mt8', text: '✓ 语法正确 · 引用字段：' + (ana.idents.join('、') || '无') + '（均存在，无循环引用）' }));
+
+          // 试算区
+          const trial = h('div', { class: 'wizard-step' }, [h('div', { class: 'wizard-label', text: '试算（用测试值立即验证公式结果）' })]);
+          const testInputs = h('div', { class: 'row' });
+          for (const name of ana.idents.filter((n) => mainFields.some((f) => f.name === n))) {
+            if (ui.testValues[name] === undefined) ui.testValues[name] = mainFields.find((f) => f.name === name).default;
+            testInputs.appendChild(h('label', { class: 'row small', style: 'gap:4px' }, [
+              h('span', { class: 'mono muted', text: name }),
+              h('input', { class: 'input', style: 'width:76px', value: ui.testValues[name], oninput: (e) => { ui.testValues[name] = e.target.value; updateTrialResult(); } }),
+            ]));
+          }
+          const resultSpan = h('span', { class: 'strong', style: 'color:var(--lc-signal-text)', text: '' });
+          function updateTrialResult() {
+            if (ui.expr.trim() === '') { resultSpan.textContent = '结果：（未配置公式）'; return; }
+            const scope = {};
+            for (const f of mainFields) scope[f.name] = ui.testValues[f.name] !== undefined ? Number(ui.testValues[f.name]) || ui.testValues[f.name] : f.default;
+            for (const k of Object.keys(ui.testValues)) {
+              const raw = ui.testValues[k];
+              const n = Number(raw);
+              scope[k] = raw !== '' && Number.isFinite(n) && !isNaN(n) && raw.trim !== undefined && String(raw).trim() !== '' ? n : raw;
+            }
+            const r = tryEval(ui.expr, scope);
+            resultSpan.textContent = r.ok ? '结果 = ' + (r.value === undefined ? 'undefined' : String(r.value)) : '结果计算失败';
+          }
+          trial.appendChild(testInputs);
+          trial.appendChild(h('div', { class: 'mt8 row' }, [resultSpan]));
+          updateTrialResult();
+          right.appendChild(trial);
+
+          return right;
+        }
+
+        function makeSelectSimple(value, options, onchange) {
+          const sel = h('select', { class: 'select' });
+          for (const o of options) sel.appendChild(h('option', { value: o.value, text: o.label }));
+          sel.value = value;
+          sel.addEventListener('change', () => onchange(sel.value));
+          return sel;
+        }
+
+        function drawPageShell() {
+          mount.innerHTML = '';
+          const savedAna = analyzeFormula(ui.savedExpr, false);
+          const preview = ui.savedExpr || '（未配置公式）';
+          const outer = h('div', { class: 'panel-box' }, [
+            h('div', { class: 'row between' }, [
+              h('div', {}, [h('div', { class: 'sec-title', text: '设计三 · 计算公式可视化（B 弹窗编辑器 + IF 条件向导）' }), h('div', { class: 'small muted mt4', text: '右栏「LingCraft 扩展 → 计算公式」显示公式预览与配置按钮；点击打开弹窗进行可视化编辑。公式仍存 props.lcComputed 字符串。' })]),
+              btn('打开公式配置弹窗', 'primary', () => { ui.modalOpen = true; ui.otherComputed = {}; ui.expr = ui.savedExpr; ui.dirty = false; drawPageShell(); }),
+            ]),
+          ]);
+
+          const twoCol = h('div', { class: 'two-col mt12' });
+          const side = h('div', { class: 'side-panel' }, [
+            h('div', { class: 'side-panel-head', text: '组件配置 › LingCraft 扩展（当前组件：金额 amount）' }),
+            h('div', { class: 'small strong', text: '计算公式' }),
+            h('div', { class: 'hl-line mono mt8', text: preview }),
+            h('div', { class: 'row mt8' }, [
+              btn('配置公式', 'primary', () => { ui.modalOpen = true; ui.otherComputed = {}; ui.expr = ui.savedExpr; ui.dirty = false; drawPageShell(); }),
+              btn('清除', '', () => { ui.savedExpr = ''; ui.expr = ''; ui.dirty = false; ui.otherComputed = {}; drawPageShell(); }),
+            ]),
+            savedAna.errors.length ? h('div', { class: 'alert err mt8', text: savedAna.errors.join('；') }) : tag('✓ 已配置公式', 'success'),
+          ]);
+          twoCol.appendChild(side);
+
+          const demoState = h('div', { class: 'panel-box' }, [
+            h('div', { class: 'row between' }, [
+              h('span', { class: 'title', text: '表单运行时预览（金额随单价/数量/税率自动重算并置为只读）' }),
+              btn('模拟旧公式（含失效列名，未修改）', 'sm', () => {
+                ui.otherComputed = {};
+                ui.savedExpr = 'ROUND(old_price*qty, 2)'; ui.expr = ui.savedExpr; ui.dirty = false; ui.modalOpen = true; drawPageShell();
+              }),
+              btn('模拟循环引用（price=amount+1）', 'sm', () => {
+                ui.otherComputed = { price: 'amount+1' }; ui.expr = 'price*qty'; ui.dirty = true; ui.modalOpen = true; drawPageShell();
+              }),
+            ]),
+            h('div', { class: 'row mt12' }, [
+              ...['price', 'qty', 'tax'].map((key) => {
+                const f = mainFields.find((x) => x.name === key);
+                return h('label', { class: 'row small' }, [
+                  h('span', { text: f.label }),
+                  h('input', { class: 'input', style: 'width:84px', value: ui.testValues[key], oninput: (e) => { ui.testValues[key] = e.target.value; drawRuntimeOnly(); } }),
+                ]);
+              }),
+            ]),
+            h('div', { class: 'rt-field mt12' }, [
+              h('div', {}, [h('span', { class: 'strong', text: '金额 amount' }), h('span', { class: 'small muted', text: '（公式自动计算 · 只读）' })]),
+              h('span', { class: 'strong mono', style: 'color:var(--lc-signal-text)', id: 'rtAmountValue', text: computeAmountText() }),
+            ]),
+          ]);
+          function computeAmountText() {
+            const scope = { price: Number(ui.testValues.price) || 0, qty: Number(ui.testValues.qty) || 0, tax: Number(ui.testValues.tax) || 0, customer: String(ui.testValues.customer || '') };
+            const r = ui.savedExpr ? tryEval(ui.savedExpr, scope) : { ok: false };
+            return r.ok && Number.isFinite(r.value) ? String(r.value) : '（公式无法计算，显示原值 —）';
+          }
+          function drawRuntimeOnly() {
+            const el = mount.querySelector('#rtAmountValue');
+            if (el) el.textContent = computeAmountText();
+          }
+          twoCol.appendChild(demoState);
+          mount.appendChild(outer);
+          mount.appendChild(twoCol);
+
+          const stateBox = h('div', { class: 'state-box mt12' }, [
+            h('div', { class: 'small strong', text: '落盘数据（rule.props.lcComputed）' }),
+            h('pre', { text: JSON.stringify({ props: ui.savedExpr ? { lcComputed: ui.savedExpr } : {} }, null, 2) }),
+          ]);
+          mount.appendChild(stateBox);
+
+          if (ui.modalOpen) mount.appendChild(buildModal());
+        }
+
+        function closeModal() {
+          ui.modalOpen = false;
+          ui.otherComputed = {};
+          drawPageShell();
+        }
+
+        function buildModal() {
+          const mask = h('div', { class: 'modal-mask' });
+          const modal = h('div', { class: 'modal' });
+          mask.addEventListener('click', (e) => { if (e.target === mask) closeModal(); });
+
+          modal.appendChild(h('div', { class: 'row between' }, [
+            h('span', { class: 'sec-title', text: '配置计算公式' }),
+            btn('×', 'sm', closeModal),
+          ]));
+          modal.appendChild(h('div', { class: 'row mt8' }, [
+            h('span', { class: 'small muted', text: '结果写入' }), tag('金额 amount', 'brand'), h('span', { class: 'small muted', text: '该字段值由公式自动计算并置为只读；支持取消 / 应用' }),
+          ]));
+
+          const body = h('div', { class: 'fm-body' }, [buildLeftPanel(), buildRightPanel()]);
+          modal.appendChild(body);
+
+          const okBtn = btn('确定', 'primary', () => {
+            const expr = ui.mode === 'wizard' ? buildWizardExpr() : ui.expr;
+            const ana = analyzeFormula(expr, ui.mode === 'wizard' ? true : ui.dirty);
+            if (ana.errors.length) return;
+            ui.expr = expr.trim();
+            ui.savedExpr = expr.trim();
+            ui.dirty = false;
+            closeModal();
+          });
+          const statusSpan = h('span', { class: 'small muted' });
+          const updateFooter = () => {
+            const isWizard = ui.mode === 'wizard';
+            const expr = isWizard ? buildWizardExpr() : ui.expr;
+            const ana = analyzeFormula(expr, isWizard ? true : ui.dirty);
+            okBtn.disabled = ana.errors.length > 0;
+            statusSpan.textContent = ana.errors.length
+              ? (isWizard ? '向导公式存在错误，修正后才能确定' : '存在错误，修正后才能确定（Q12 口径）')
+              : ana.warnings.length
+                ? '存在旧公式警告，本次未修改，仍可确定保存（Q13 口径）'
+                : isWizard ? '✓ 确定后将直接应用当前向导公式并保存' : '✓ 校验通过，可保存';
+          };
+          updateFooter();
+          modalFooterUpdater = updateFooter;
+          modal.appendChild(h('div', { class: 'row mt12 between' }, [
+            statusSpan,
+            h('div', { class: 'row' }, [btn('取消', '', closeModal), okBtn]),
+          ]));
+          mask.appendChild(modal);
+          return mask;
+        }
+
+        let modalFooterUpdater = null;
+
+        function drawBody(keepFocusTa, cursorPos) {
+          // 局部刷新弹窗右栏/侧栏，保留焦点
+          const oldModal = document.querySelector('.modal');
+          if (!oldModal) { drawPageShell(); return; }
+          modalFooterUpdater = null;
+          const newModal = buildModal();
+          oldModal.parentElement.replaceWith(newModal);
+          const ta = newModal.querySelector('textarea');
+          if (ta && keepFocusTa) {
+            ta.focus();
+            const pos = cursorPos !== undefined ? cursorPos : ta.value.length;
+            ta.setSelectionRange(pos, pos);
+          }
+        }
+
+        drawPageShell();
+      }
+
+      applyShellTheme();
+      renderShell();
+    </script>
+  </body>
+</html>
