@@ -379,21 +379,3 @@ export function isFieldHiddenByControl(
   }
   return false;
 }
-
-/** 字段联动禁用：disable 满足时禁用/否则启用；enable 满足时启用/否则禁用（未配置视为不禁用） */
-export function isFieldDisabledByControl(
-  field: Pick<FormField, 'control'> | { control?: FieldControl | null },
-  values: Record<string, unknown>,
-): boolean {
-  const control = field.control;
-  if (!control) {
-    return false;
-  }
-  if (control.disable) {
-    return evaluateConditionGroupValue(control.disable, values);
-  }
-  if (control.enable) {
-    return !evaluateConditionGroupValue(control.enable, values);
-  }
-  return false;
-}

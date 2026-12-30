@@ -450,6 +450,89 @@ describe('撤回审批：审批人收回本人刚点的通过（#107，Seam A）
     expect((await s.detail(s.u3.token)).capabilities.withdrawApproveTaskIds).toEqual([transferredTodo.taskId]);
   });
 
+  test('下一节点上一轮处理记录不阻塞本轮撤回审批：退回后再次通过可撤回，撤回后回到原节点新一轮', async () => {
+    const s = await setupWithdrawFlow({
+      customize: (definition) => {
+        definition.edges.push({
+          id: 'e_back',
+          sourceNodeId: 'approve_2',
+          targetNodeId: 'approve_1',
+          button: { name: '退回部门' },
+        });
+      },
+    });
+    // 审批1 第 1 轮同意 → 审批2 第 1 轮；u2 退回至审批1 → 审批1 第 2 轮
+    const [u1Task1] = await s.todo(s.u1.token);
+    expect((await fx.approve(u1Task1.taskId, { token: s.u1.token })).status).toBe(200);
+    const [u2Task1] = await s.todo(s.u2.token);
+    expect((await fx.reject(u2Task1.taskId, { token: s.u2.token, edgeId: 'e_back' })).status).toBe(200);
+    // 审批1 第 2 轮 u1 同意 → 审批2 第 2 轮（审批2 第 1 轮有 u2 退回记录，但属上一轮，不阻塞本轮撤回）
+    const [u1Task2] = await s.todo(s.u1.token);
+    expect((await fx.approve(u1Task2.taskId, { token: s.u1.token })).status).toBe(200);
+    const moved = await s.detail(s.u1.token);
+    expect(moved.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_2' });
+    expect(moved.capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [u1Task2.taskId],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
+    const withdrawn = await fx.withdrawApprove(u1Task2.taskId, { token: s.u1.token });
+    expect(withdrawn.status, JSON.stringify(withdrawn.body)).toBe(200);
+    expect(withdrawn.body.data.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
+    const after = await s.detail(s.u1.token);
+    // 审批1 第 3 轮重建待办；审批2 第 2 轮待办取消
+    expect(
+      after.tasks
+        .filter((item) => item.nodeId === 'approve_1')
+        .map((item) => [item.round, item.assigneeId, item.status]),
+    ).toEqual([
+      [1, s.u1.id, 'approved'],
+      [2, s.u1.id, 'approved'],
+      [3, s.u1.id, 'pending'],
+    ]);
+    expect(after.tasks.find((item) => item.nodeId === 'approve_2' && item.round === 2)).toMatchObject({
+      status: 'cancelled',
+    });
+    expect(await s.todo(s.u2.token)).toEqual([]);
+  });
+
+  test('下一节点本轮有人处理（会签部分同意）时撤回审批被拒（第 2 轮）', async () => {
+    const s = await setupWithdrawFlow({
+      customize: (definition, users) => {
+        const node = definition.nodes[2];
+        node.multiMode = 'and';
+        node.approver = { type: 'user', userIds: [users.u2.id, users.u3.id] };
+        definition.edges.push({
+          id: 'e_back',
+          sourceNodeId: 'approve_2',
+          targetNodeId: 'approve_1',
+          button: { name: '退回部门' },
+        });
+      },
+    });
+    // 审批1 第 1 轮同意 → 审批2 第 1 轮；u2 退回至审批1 → 审批1 第 2 轮
+    const [u1Task1] = await s.todo(s.u1.token);
+    expect((await fx.approve(u1Task1.taskId, { token: s.u1.token })).status).toBe(200);
+    const [u2Task1] = await s.todo(s.u2.token);
+    expect((await fx.reject(u2Task1.taskId, { token: s.u2.token, edgeId: 'e_back' })).status).toBe(200);
+    // 审批1 第 2 轮同意 → 审批2 第 2 轮（u2、u3 待办）
+    const [u1Task2] = await s.todo(s.u1.token);
+    expect((await fx.approve(u1Task2.taskId, { token: s.u1.token })).status).toBe(200);
+    expect((await s.detail(s.u1.token)).capabilities.withdrawApproveTaskIds).toEqual([u1Task2.taskId]);
+    // 审批2 第 2 轮 u2 部分同意（会签尚未结束，仍停留在审批2 第 2 轮）→ 本轮已有人处理，不可撤回
+    const [u2Task2] = await s.todo(s.u2.token);
+    expect((await fx.approve(u2Task2.taskId, { token: s.u2.token, edgeId: 'e3' })).status).toBe(200);
+    const partial = await s.detail(s.u1.token);
+    expect(partial.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_2' });
+    expect(partial.capabilities.withdrawApproveTaskIds).toEqual([]);
+    const denied = await fx.withdrawApprove(u1Task2.taskId, { token: s.u1.token });
+    expect(denied.status).toBe(400);
+    expect(denied.body.message).toContain('下一节点');
+    expect(denied.body.message).toContain('已有处理记录');
+    expect(denied.body.message).toContain('不能撤回审批');
+  });
+
   test('不存在/非法任务 id 返回 404；发起人撤回与撤回审批互不影响', async () => {
     const s = await setupWithdrawFlow();
     expect((await fx.withdrawApprove(999999, { token: s.u1.token })).status).toBe(404);

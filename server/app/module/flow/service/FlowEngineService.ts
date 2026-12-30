@@ -57,6 +57,28 @@ import { FlowInstance, type FlowInstanceStatus } from '../model/FlowInstance.ts'
 import { FlowRoute } from '../model/FlowRoute.ts';
 import { FlowTask } from '../model/FlowTask.ts';
 
+/** 视为「节点本轮已有处理」的审批动作：同意 / 驳回 / 转交（会签部分同意、退回、转交均算已有人处理） */
+const PROCESSING_ACTIONS: readonly string[] = ['approve', 'reject', 'transfer'];
+
+function isProcessingAction(action: string): boolean {
+  return PROCESSING_ACTIONS.includes(action);
+}
+
+/** 实例轮次上下文：任务 / 记录 / 路由与按节点 + 轮次推导后的轮次映射（撤回截止判断与轮次写入复用） */
+interface InstanceRoundContext {
+  records: FlowApprovalRecord[];
+  taskRows: FlowTask[];
+  routeRows: FlowRoute[];
+  taskRounds: Map<number, number>;
+  recordRounds: Map<number, number>;
+}
+
+/**
+ * 轮次聚合排序回退偏移：无任务的轮次（如仅含撤回记录）按记录 id 排序时加该偏移，
+ * 保证「有任务的轮次」始终排在同 id 区间的「仅记录轮次」之前（任务 id 与记录 id 独立自增）。
+ */
+const RECORD_ONLY_ROUND_ORDER_OFFSET = 100000;
+
 export interface FlowInstanceItem {
   id: number;
   flowId: number;
@@ -1155,28 +1177,32 @@ export class FlowEngineService {
     if (!currentNode || currentNode.type !== 'approval') {
       throw new ApiError(400, '流程未停留在下一审批节点，不能撤回审批');
     }
-    if (await this.currentNodeHasProcessing(instance)) {
+    const instanceId = Number(instance.id);
+    const ctx = await this.loadInstanceRoundContext(instance);
+    const nextNodeState = this.nodeRoundState(
+      currentNodeId,
+      ctx.records,
+      ctx.taskRows,
+      ctx.taskRounds,
+      ctx.recordRounds,
+    );
+    if (nextNodeState.hasProcessing) {
       throw new ApiError(400, this.withdrawApproveCutoffMessage(currentNode.name));
     }
-
-    const instanceId = Number(instance.id);
-    const records = (await this.FlowApprovalRecord.find({ instanceId })).sort((a, b) => Number(a.id) - Number(b.id));
-    const taskRows = (await this.FlowTask.find({ instanceId })).sort((a, b) => Number(a.id) - Number(b.id));
-    const routeRows = (await this.FlowRoute.find({ instanceId })).sort((a, b) => Number(a.id) - Number(b.id));
-    const roundView = this.resolveRounds(definition, instance, records, taskRows, routeRows, new Map());
+    const { records, taskRows, routeRows } = ctx;
     const lastRoute = routeRows[routeRows.length - 1];
     if (!lastRoute || lastRoute.nodeId !== task.nodeId || lastRoute.targetNodeId !== currentNodeId) {
       throw new ApiError(400, '该审批动作已被后续流转覆盖，不能撤回审批');
     }
-    const taskRound = roundView.taskRounds.get(taskId) ?? 1;
+    const taskRound = ctx.taskRounds.get(taskId) ?? 1;
     let maxRoundAtNode = 0;
     for (const row of taskRows) {
       if (row.nodeId === task.nodeId) {
-        maxRoundAtNode = Math.max(maxRoundAtNode, roundView.taskRounds.get(Number(row.id)) ?? 1);
+        maxRoundAtNode = Math.max(maxRoundAtNode, ctx.taskRounds.get(Number(row.id)) ?? 1);
       }
     }
     const roundRecords = records.filter(
-      (record) => record.nodeId === task.nodeId && (roundView.recordRounds.get(Number(record.id)) ?? 1) === taskRound,
+      (record) => record.nodeId === task.nodeId && (ctx.recordRounds.get(Number(record.id)) ?? 1) === taskRound,
     );
     const approvedBySelf = roundRecords.some(
       (record) =>
@@ -1189,13 +1215,13 @@ export class FlowEngineService {
     }
 
     const now = new Date();
-    // 原子迁移：仅实例仍 running、仍停留在下一节点且下一节点仍无任何处理记录时生效（并发重复撤回 / 下一节点抢先处理时失败）
+    // 原子迁移：仅实例仍 running、仍停留在下一节点且下一节点本轮仍无任何处理记录时生效（并发重复撤回 / 下一节点抢先处理时失败）
+    const cutoff = this.buildWithdrawCutoffClause(ctx, currentNodeId, nextNodeState.round ?? 1);
     const won = await this.rawAffectedRows(
       'UPDATE `flow_instance` SET `current_node_id` = ? ' +
-        "WHERE `id` = ? AND `status` = 'running' AND `current_node_id` = ? " +
-        'AND NOT EXISTS (SELECT 1 FROM `flow_approval_record` r WHERE r.`instance_id` = `flow_instance`.`id`' +
-        " AND r.`node_id` = `flow_instance`.`current_node_id` AND r.`action` IN ('approve', 'reject', 'transfer'))",
-      [task.nodeId, instanceId, currentNodeId],
+        "WHERE `id` = ? AND `status` = 'running' AND `current_node_id` = ?" +
+        cutoff.sql,
+      [task.nodeId, instanceId, currentNodeId, ...cutoff.params],
     );
     if (won !== 1) {
       const fresh = await this.FlowInstance.findOne({ id: instanceId });
@@ -1483,19 +1509,29 @@ export class FlowEngineService {
     const definition = readStoredDefinition(instance.definition);
     const currentNode = findNode(definition, instance.currentNodeId ?? null);
     const v3 = isV3FlowDefinition(definition);
-    if (v3 && (await this.currentNodeHasProcessing(instance))) {
-      throw new ApiError(400, this.withdrawCutoffMessage(currentNode?.name));
+    let cutoff: { sql: string; params: unknown[] } = { sql: '', params: [] };
+    if (v3) {
+      const ctx = await this.loadInstanceRoundContext(instance);
+      const nodeState = this.nodeRoundState(
+        instance.currentNodeId ?? null,
+        ctx.records,
+        ctx.taskRows,
+        ctx.taskRounds,
+        ctx.recordRounds,
+      );
+      if (nodeState.hasProcessing) {
+        throw new ApiError(400, this.withdrawCutoffMessage(currentNode?.name));
+      }
+      if (instance.currentNodeId && nodeState.round !== null) {
+        cutoff = this.buildWithdrawCutoffClause(ctx, instance.currentNodeId, nodeState.round);
+      }
     }
     const now = new Date();
-    // 原子状态迁移：仅 running 且（v3）当前节点仍无处理记录的请求成功，并发重复撤回只有一个生效
-    const cutoffClause = v3
-      ? ' AND NOT EXISTS (SELECT 1 FROM `flow_approval_record` r WHERE r.`instance_id` = `flow_instance`.`id`' +
-        " AND r.`node_id` = `flow_instance`.`current_node_id` AND r.`action` IN ('approve', 'reject', 'transfer'))"
-      : '';
+    // 原子状态迁移：仅 running 且（v3）当前节点本轮仍无处理记录的请求成功，并发重复撤回只有一个生效
     const won = await this.rawAffectedRows(
       "UPDATE `flow_instance` SET `status` = 'withdrawn', `current_node_id` = NULL, `finished_at` = ? " +
-        `WHERE \`id\` = ? AND \`status\` = 'running'${cutoffClause}`,
-      [now, id],
+        `WHERE \`id\` = ? AND \`status\` = 'running'${cutoff.sql}`,
+      [now, id, ...cutoff.params],
     );
     if (won !== 1) {
       const fresh = await this.FlowInstance.findOne({ id });
@@ -1543,30 +1579,123 @@ export class FlowEngineService {
   }
 
   /**
-   * 当前停留节点是否已有处理记录（同意 approve / 驳回 reject / 转交 transfer）：
-   * 会签中只同意了部分人（节点尚未结束）同样视为已有人处理。
+   * 当前停留节点本轮是否已有处理记录（同意 approve / 驳回 reject / 转交 transfer）：
+   * 仅统计当前轮次（持久化轮次优先，旧实例按推导轮次）；会签中只同意了部分人（节点尚未结束）同样视为已有人处理。
    */
   private async currentNodeHasProcessing(instance: FlowInstance): Promise<boolean> {
     const nodeId = instance.currentNodeId ?? null;
     if (!nodeId) {
       return false;
     }
-    const records = await this.FlowApprovalRecord.find({ instanceId: Number(instance.id) });
+    const ctx = await this.loadInstanceRoundContext(instance);
+    return this.nodeRoundState(nodeId, ctx.records, ctx.taskRows, ctx.taskRounds, ctx.recordRounds).hasProcessing;
+  }
+
+  /** 加载实例的轮次上下文（任务 / 记录 / 路由 + resolveRounds 推导后的轮次映射） */
+  private async loadInstanceRoundContext(instance: FlowInstance): Promise<InstanceRoundContext> {
+    const instanceId = Number(instance.id);
+    const definition = readStoredDefinition(instance.definition);
+    const records = (await this.FlowApprovalRecord.find({ instanceId })).sort((a, b) => Number(a.id) - Number(b.id));
+    const taskRows = (await this.FlowTask.find({ instanceId })).sort((a, b) => Number(a.id) - Number(b.id));
+    const routeRows = (await this.FlowRoute.find({ instanceId })).sort((a, b) => Number(a.id) - Number(b.id));
+    const roundView = this.resolveRounds(definition, instance, records, taskRows, routeRows, new Map());
+    return {
+      records,
+      taskRows,
+      routeRows,
+      taskRounds: roundView.taskRounds,
+      recordRounds: roundView.recordRounds,
+    };
+  }
+
+  /**
+   * 节点当前轮次（该节点任务与记录的有效轮次取最大）与「本轮是否已有处理记录」：
+   * 无任务且无记录时轮次为 null、未处理。
+   */
+  private nodeRoundState(
+    nodeId: string | null,
+    records: FlowApprovalRecord[],
+    taskRows: FlowTask[],
+    taskRounds: Map<number, number>,
+    recordRounds: Map<number, number>,
+  ): { round: number | null; hasProcessing: boolean } {
+    if (!nodeId) {
+      return { round: null, hasProcessing: false };
+    }
+    let round: number | null = null;
+    for (const task of taskRows) {
+      if (task.nodeId !== nodeId) continue;
+      const value = taskRounds.get(Number(task.id)) ?? 1;
+      if (round === null || value > round) round = value;
+    }
+    for (const record of records) {
+      if (record.nodeId !== nodeId) continue;
+      const value = recordRounds.get(Number(record.id)) ?? 1;
+      if (round === null || value > round) round = value;
+    }
+    if (round === null) {
+      return { round: null, hasProcessing: false };
+    }
+    return { round, hasProcessing: this.hasProcessingInRound(records, recordRounds, nodeId, round) };
+  }
+
+  /** 节点指定轮次是否已有处理记录（同意 / 驳回 / 转交；仅统计该轮次） */
+  private hasProcessingInRound(
+    records: FlowApprovalRecord[],
+    recordRounds: Map<number, number>,
+    nodeId: string,
+    round: number,
+  ): boolean {
     return records.some(
       (record) =>
         record.nodeId === nodeId &&
-        (record.action === 'approve' || record.action === 'reject' || record.action === 'transfer'),
+        (recordRounds.get(Number(record.id)) ?? 1) === round &&
+        isProcessingAction(record.action),
     );
   }
 
   /**
-   * 发起人撤回能力（#105）：仅发起人本人、实例审批中（running），且 v3 实例当前停留节点尚无任何处理记录时为 true；
+   * 撤回 SQL CAS 的「当前节点本轮尚无处理记录」条件（与 nodeRoundState 语义一致）：
+   * - 有持久化轮次：r.round = 当前轮次；
+   * - 旧实例（r.round 为 NULL）：按推导轮次，关联任务属于本轮的旧任务（round 为 NULL）同样纳入，
+   *   保证并发新写入（旧任务产生的处理记录 round 为 NULL）不会被漏判。
+   */
+  private buildWithdrawCutoffClause(
+    ctx: InstanceRoundContext,
+    nodeId: string,
+    round: number,
+  ): { sql: string; params: unknown[] } {
+    const base =
+      ' AND NOT EXISTS (SELECT 1 FROM `flow_approval_record` r WHERE r.`instance_id` = `flow_instance`.`id`' +
+      ' AND r.`node_id` = `flow_instance`.`current_node_id`' +
+      " AND r.`action` IN ('approve', 'reject', 'transfer')";
+    const legacyTaskIds = ctx.taskRows
+      .filter(
+        (task) =>
+          task.nodeId === nodeId &&
+          this.persistedRoundOf(task) === null &&
+          (ctx.taskRounds.get(Number(task.id)) ?? 1) === round,
+      )
+      .map((task) => Number(task.id));
+    if (legacyTaskIds.length === 0) {
+      return { sql: `${base} AND r.\`round\` = ?)`, params: [round] };
+    }
+    const placeholders = legacyTaskIds.map(() => '?').join(', ');
+    return {
+      sql: `${base} AND (r.\`round\` = ? OR (r.\`round\` IS NULL AND r.\`task_id\` IN (${placeholders}))))`,
+      params: [round, ...legacyTaskIds],
+    };
+  }
+
+  /**
+   * 发起人撤回能力（#105）：仅发起人本人、实例审批中（running），且 v3 实例当前停留节点本轮尚无任何处理记录时为 true；
    * 旧版（非 v3）在途实例不适用新撤回截止条件（按快照走完）。
    */
   private async isInstanceWithdrawable(
     instance: FlowInstance,
     definition: StoredFlowDefinition,
     userId: number,
+    ctx?: InstanceRoundContext,
   ): Promise<boolean> {
     if (Number(instance.initiatorId) !== Number(userId)) {
       return false;
@@ -1577,7 +1706,14 @@ export class FlowEngineService {
     if (!isV3FlowDefinition(definition)) {
       return true;
     }
-    return !(await this.currentNodeHasProcessing(instance));
+    const roundCtx = ctx ?? (await this.loadInstanceRoundContext(instance));
+    return !this.nodeRoundState(
+      instance.currentNodeId,
+      roundCtx.records,
+      roundCtx.taskRows,
+      roundCtx.taskRounds,
+      roundCtx.recordRounds,
+    ).hasProcessing;
   }
 
   /** 执行原子条件更新（CAS）并返回受影响行数：model: null 直接读取驱动结果（affectedRows） */
@@ -2405,12 +2541,14 @@ export class FlowEngineService {
       );
     }
 
-    // 下一节点（当前停留节点）是否已有处理记录：同意 / 驳回 / 转交（会签部分同意亦算已处理）
-    const nextNodeHasProcessing = records.some(
-      (record) =>
-        record.nodeId === instance.currentNodeId &&
-        (record.action === 'approve' || record.action === 'reject' || record.action === 'transfer'),
-    );
+    // 下一节点（当前停留节点）本轮是否已有处理记录：同意 / 驳回 / 转交（会签部分同意亦算已处理；仅统计本轮）
+    const nextNodeHasProcessing = this.nodeRoundState(
+      instance.currentNodeId ?? null,
+      records,
+      taskRows,
+      roundView.taskRounds,
+      roundView.recordRounds,
+    ).hasProcessing;
     return {
       instance: this.instanceToItem(instance, userNames, storedDefinition),
       record,
@@ -2425,7 +2563,13 @@ export class FlowEngineService {
       commentEnabled,
       nodePreviews: await this.buildNodePreviews(instance, progress),
       capabilities: {
-        withdrawInstance: await this.isInstanceWithdrawable(instance, storedDefinition, Number(user.id)),
+        withdrawInstance: await this.isInstanceWithdrawable(instance, storedDefinition, Number(user.id), {
+          records,
+          taskRows,
+          routeRows,
+          taskRounds: roundView.taskRounds,
+          recordRounds: roundView.recordRounds,
+        }),
         withdrawApproveTaskIds: this.withdrawableApproveTaskIdsOf(
           instance,
           storedDefinition,
@@ -2728,7 +2872,7 @@ export class FlowEngineService {
       if (min !== Number.MAX_SAFE_INTEGER) return min;
       for (const record of records) {
         if (record.nodeId === round.nodeId && recordRounds.get(Number(record.id)) === round.round) {
-          min = Math.min(min, 100000 + Number(record.id));
+          min = Math.min(min, RECORD_ONLY_ROUND_ORDER_OFFSET + Number(record.id));
         }
       }
       return min;
@@ -3086,20 +3230,54 @@ export class FlowEngineService {
     return Number.isInteger(value) && value > 0 ? value : null;
   }
 
-  /** 该节点已落库的最大轮次（无任务或旧数据均无轮次时为 null） */
+  /**
+   * 该节点当前轮次：持久化轮次优先；旧实例（任务 / 记录 round 为 NULL）回退按路由与任务顺序推导的最大轮次
+   * （与详情读侧 resolveRounds、撤回审批校验口径一致）；无任务且无记录时返回 null。
+   */
   private async currentRoundForNode(instanceId: number, nodeId: string | null): Promise<number | null> {
     if (!nodeId) {
       return null;
     }
     const rows = await this.FlowTask.find({ instanceId, nodeId });
+    const recordRows = await this.FlowApprovalRecord.find({ instanceId, nodeId });
     let max: number | null = null;
-    for (const row of rows) {
+    for (const row of [...rows, ...recordRows]) {
       const value = this.persistedRoundOf(row);
       if (value !== null && (max === null || value > max)) {
         max = value;
       }
     }
-    return max;
+    if (max !== null) {
+      return max;
+    }
+    if (rows.length === 0 && recordRows.length === 0) {
+      return null;
+    }
+    const instance = await this.FlowInstance.findOne({ id: instanceId });
+    if (!instance) {
+      return null;
+    }
+    const definition = readStoredDefinition(instance.definition);
+    const records = await this.FlowApprovalRecord.find({ instanceId });
+    const taskRows = await this.FlowTask.find({ instanceId });
+    const routeRows = await this.FlowRoute.find({ instanceId });
+    const roundView = this.resolveRounds(definition, instance, records, taskRows, routeRows, new Map());
+    let derived: number | null = null;
+    for (const task of taskRows) {
+      if (task.nodeId !== nodeId) continue;
+      const value = roundView.taskRounds.get(Number(task.id));
+      if (value !== undefined && (derived === null || value > derived)) {
+        derived = value;
+      }
+    }
+    for (const record of records) {
+      if (record.nodeId !== nodeId) continue;
+      const value = roundView.recordRounds.get(Number(record.id));
+      if (value !== undefined && (derived === null || value > derived)) {
+        derived = value;
+      }
+    }
+    return derived;
   }
 
   /** 进入审批节点生成待办时的轮次：该节点当前最大轮次 + 1（首次到达为第 1 轮） */

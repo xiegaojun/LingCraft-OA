@@ -458,7 +458,7 @@ describe('撤回截止条件与动作能力字段（#105，Seam A）', () => {
     expect(withdrawRes.body.message).toContain('已有处理记录');
   });
 
-  test('退回后重新停留在曾处理过的节点时能力为 false，直接撤回被服务端拒绝', async () => {
+  test('退回后重新到达同一节点（第 2 轮无人处理）：上一轮处理记录不阻塞本轮撤回，可撤回实例', async () => {
     const s = await setupFlow({
       customize: (definition) => {
         definition.edges.push({
@@ -475,14 +475,75 @@ describe('撤回截止条件与动作能力字段（#105，Seam A）', () => {
     expect((await fx.approve(directorTask.taskId, { token: s.token2, edgeId: 'e_back' })).status).toBe(200);
     const backDetail = await s.detail(s.instance.id, s.applicant.token);
     expect(backDetail.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
+    // 审批1 第 2 轮尚无任何处理（上一轮同意 / 审批2 退回均属旧轮次）：发起人可撤回
     expect(backDetail.capabilities).toEqual({
+      withdrawInstance: true,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
+    expect((await s.started(s.applicant.token))[0].capabilities).toEqual({
+      withdrawInstance: true,
+      withdrawApproveTaskIds: [],
+    });
+    const withdrawRes = await fx.withdraw(s.instance.id, { token: s.applicant.token });
+    expect(withdrawRes.status).toBe(200);
+    expect(withdrawRes.body.data.instance).toMatchObject({ status: 'withdrawn', currentNodeId: null });
+    const afterWithdraw = await s.detail(s.instance.id, s.applicant.token);
+    expect(afterWithdraw.tasks.find((item) => item.nodeId === 'approve_1' && item.round === 2)?.status).toBe(
+      'cancelled',
+    );
+    expect(afterWithdraw.history.at(-1)).toMatchObject({
+      action: 'withdraw',
+      nodeId: 'approve_1',
+      round: 2,
+      operatorId: s.applicant.id,
+    });
+    expect(afterWithdraw.capabilities.withdrawInstance).toBe(false);
+  });
+
+  test('节点第 2 轮本轮已有人处理（会签部分同意）时能力为 false，直接撤回被服务端拒绝；本轮完成流转后恢复可撤回', async () => {
+    const s = await setupFlow({
+      customize: (definition, users) => {
+        const node = definition.nodes[1];
+        node.multiMode = 'and';
+        node.approver = { type: 'user', userIds: [users.u1.id, users.u3.id] };
+        definition.edges.push({
+          id: 'e_back',
+          sourceNodeId: 'approve_2',
+          targetNodeId: 'approve_1',
+          button: { name: '退回部门' },
+        });
+      },
+    });
+    // 审批1 第 1 轮会签：u1、u3 同意 → 审批2 第 1 轮
+    const [u1First] = await s.todo(s.token1);
+    expect((await fx.approve(u1First.taskId, { token: s.token1 })).status).toBe(200);
+    const [u3First] = await s.todo(s.token3);
+    expect((await fx.approve(u3First.taskId, { token: s.token3 })).status).toBe(200);
+    // 审批2 第 1 轮退回 → 审批1 第 2 轮（u1、u3 待办）
+    const [directorTask] = await s.todo(s.token2);
+    expect((await fx.approve(directorTask.taskId, { token: s.token2, edgeId: 'e_back' })).status).toBe(200);
+    // 审批1 第 2 轮 u1 部分同意（会签尚未结束，仍停留在审批1 第 2 轮）→ 本轮已有人处理，不可撤回
+    const [u1Second] = await s.todo(s.token1);
+    expect((await fx.approve(u1Second.taskId, { token: s.token1 })).status).toBe(200);
+    const partialDetail = await s.detail(s.instance.id, s.applicant.token);
+    expect(partialDetail.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
+    expect(partialDetail.capabilities).toEqual({
       withdrawInstance: false,
       withdrawApproveTaskIds: [],
       transferRevokeTaskIds: [],
       transferReturnTaskIds: [],
     });
-    const withdrawRes = await fx.withdraw(s.instance.id, { token: s.applicant.token });
-    expect(withdrawRes.status).toBe(400);
-    expect(withdrawRes.body.message).toContain('已有处理记录');
+    const denied = await fx.withdraw(s.instance.id, { token: s.applicant.token });
+    expect(denied.status).toBe(400);
+    expect(denied.body.message).toContain('已有处理记录');
+    expect(denied.body.message).toContain('不能撤回');
+    // u3 同意完成审批1 第 2 轮 → 流转至审批2 第 2 轮（本轮无人处理，旧轮次退回记录不阻塞）→ 恢复可撤回
+    const [u3Second] = await s.todo(s.token3);
+    expect((await fx.approve(u3Second.taskId, { token: s.token3 })).status).toBe(200);
+    const movedDetail = await s.detail(s.instance.id, s.applicant.token);
+    expect(movedDetail.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_2' });
+    expect(movedDetail.capabilities.withdrawInstance).toBe(true);
   });
 });

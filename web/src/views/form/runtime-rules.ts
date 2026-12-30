@@ -393,7 +393,6 @@ function processNode(raw: FormRuleNode, state: WalkState): FormRuleNode | null {
       node.native = true;
       delete node.$required;
       delete node.validate;
-      delete node.control;
     }
 
     // 原生控件运行时默认值补齐

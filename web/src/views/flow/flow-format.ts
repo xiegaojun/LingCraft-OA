@@ -74,7 +74,7 @@ export function flowTaskStatusLabel(status: string): string {
     case 'approved':
       return '已同意';
     case 'rejected':
-      return '已退回';
+      return '已驳回';
     case 'transferred':
       return '已转交';
     case 'cancelled':

@@ -263,20 +263,20 @@ const pendingApproveTask = computed(() => {
 });
 /** 当前审批节点是否启用审批备注 */
 const detailFlowCommentEnabled = computed(() => flowDetail.value?.commentEnabled === true);
-/** 当前用户可撤回转交的任务 id（#108：被转交人尚未处理前，转交人收回转交任务；服务端按直接转交关系计算） */
-const detailTransferRevokeTaskId = computed<number | null>(() => {
-  if (!isDetailEntry.value) return null;
+/** 当前用户可撤回转交的任务 id 列表（#108：被转交人尚未处理前，转交人收回转交任务；服务端按直接转交关系计算） */
+const detailTransferRevokeTaskIds = computed<number[]>(() => {
+  if (!isDetailEntry.value) return [];
   const ids = flowDetail.value?.capabilities.transferRevokeTaskIds ?? [];
-  return ids.length > 0 ? ids[0] : null;
+  return Array.isArray(ids) ? ids.filter((id) => Number.isInteger(id) && id > 0) : [];
 });
-/** 当前用户可退回转交人的任务 id（#108：被转交人尚未处理前退回直接转交人；服务端按直接转交关系计算） */
-const detailTransferReturnTaskId = computed<number | null>(() => {
-  if (!isDetailEntry.value) return null;
+/** 当前用户可退回转交人的任务 id 列表（#108：被转交人尚未处理前退回直接转交人；服务端按直接转交关系计算） */
+const detailTransferReturnTaskIds = computed<number[]>(() => {
+  if (!isDetailEntry.value) return [];
   const ids = flowDetail.value?.capabilities.transferReturnTaskIds ?? [];
-  return ids.length > 0 ? ids[0] : null;
+  return Array.isArray(ids) ? ids.filter((id) => Number.isInteger(id) && id > 0) : [];
 });
-const showDetailTransferRevokeAction = computed(() => detailTransferRevokeTaskId.value !== null);
-const showDetailTransferReturnAction = computed(() => detailTransferReturnTaskId.value !== null);
+const showDetailTransferRevokeAction = computed(() => detailTransferRevokeTaskIds.value.length > 0);
+const showDetailTransferReturnAction = computed(() => detailTransferReturnTaskIds.value.length > 0);
 /** 当前用户是否为流程发起人 */
 const isFlowInitiator = computed(() => {
   const detail = flowDetail.value;
@@ -1224,19 +1224,17 @@ function requestDetailTransfer(): void {
   commentDialogVisible.value = true;
 }
 
-/** 点击详情「撤回转交」（#108）：始终弹出审批备注弹窗（可跳过），确认或跳过后由转交人收回转交任务 */
-function requestDetailTransferRevoke(): void {
-  const taskId = detailTransferRevokeTaskId.value;
-  if (taskId === null || flowActionBusy.value) return;
+/** 点击详情「撤回转交」（#108）：始终弹出审批备注弹窗（可跳过），确认或跳过后由转交人收回对应转交任务 */
+function requestDetailTransferRevoke(taskId: number): void {
+  if (!Number.isInteger(taskId) || taskId <= 0 || flowActionBusy.value) return;
   flowActionError.value = '';
   pendingDetailAction.value = { kind: 'transfer-revoke', taskId };
   commentDialogVisible.value = true;
 }
 
-/** 点击详情「退回转交人」（#108）：始终弹出审批备注弹窗（可跳过），确认或跳过后把转交任务退回直接转交人 */
-function requestDetailTransferReturn(): void {
-  const taskId = detailTransferReturnTaskId.value;
-  if (taskId === null || flowActionBusy.value) return;
+/** 点击详情「退回转交人」（#108）：始终弹出审批备注弹窗（可跳过），确认或跳过后把对应转交任务退回直接转交人 */
+function requestDetailTransferReturn(taskId: number): void {
+  if (!Number.isInteger(taskId) || taskId <= 0 || flowActionBusy.value) return;
   flowActionError.value = '';
   pendingDetailAction.value = { kind: 'transfer-return', taskId };
   commentDialogVisible.value = true;
@@ -2120,20 +2118,24 @@ provide(FORM_RUNTIME_KEY, {
             </el-button>
           </template>
           <el-button
-            v-if="showDetailTransferRevokeAction"
+            v-for="taskId in detailTransferRevokeTaskIds"
+            :key="`runtime-transfer-revoke-${taskId}`"
             plain
             :loading="flowActionBusy"
             data-testid="runtime-transfer-revoke-btn"
-            @click="requestDetailTransferRevoke"
+            :data-task-id="taskId"
+            @click="requestDetailTransferRevoke(taskId)"
           >
             撤回转交
           </el-button>
           <el-button
-            v-if="showDetailTransferReturnAction"
+            v-for="taskId in detailTransferReturnTaskIds"
+            :key="`runtime-transfer-return-${taskId}`"
             plain
             :loading="flowActionBusy"
             data-testid="runtime-transfer-return-btn"
-            @click="requestDetailTransferReturn"
+            :data-task-id="taskId"
+            @click="requestDetailTransferReturn(taskId)"
           >
             退回转交人
           </el-button>

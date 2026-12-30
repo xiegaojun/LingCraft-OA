@@ -121,6 +121,8 @@ interface RoundStep {
   status: 'done';
   nodeId: string;
   nodeName: string;
+  /** 该轮是否为流程回退（含驳回 / 退回动作，来自后端 round.isReturn） */
+  isReturn: boolean;
   tags: StepTag[];
   time: string;
   members: StepPerson[];
@@ -220,7 +222,7 @@ function emptyStep(
   };
 }
 
-/** 任务状态语义色：已同意（成功）/ 待处理（警示）/ 已退回（危险）/ 已转交（品牌）/ 未处理（中性） */
+/** 任务状态语义色：已同意（成功）/ 待处理（警示）/ 已驳回（危险）/ 已转交（品牌）/ 未处理（中性） */
 function taskTone(status: string): TagTone {
   if (status === 'approved') return 'success';
   if (status === 'pending') return 'warning';
@@ -295,6 +297,7 @@ function roundStep(round: FlowRoundItem, showRoundNo: boolean): RoundStep {
     status: 'done',
     nodeId: round.nodeId,
     nodeName: round.nodeName,
+    isReturn: round.isReturn,
     tags,
     time: round.endedAt ?? round.startedAt ?? '',
     members,
@@ -456,7 +459,7 @@ function statusTone(status: string): TagTone {
 
 function dotClass(step: TimelineStep): string {
   if (step.kind === 'round') {
-    return step.tags.some((tag) => tag.text === '流程回退') ? 'is-reject' : 'is-done';
+    return step.isReturn ? 'is-reject' : 'is-done';
   }
   if (step.status === 'current') return 'is-current';
   if (step.status === 'future') return 'is-future';
@@ -465,7 +468,7 @@ function dotClass(step: TimelineStep): string {
 
 function dotIcon(step: TimelineStep): 'check' | 'back' {
   if (step.kind === 'round') {
-    return step.tags.some((tag) => tag.text === '流程回退') ? 'back' : 'check';
+    return step.isReturn ? 'back' : 'check';
   }
   return step.actionTag?.tone === 'danger' ? 'back' : 'check';
 }
@@ -579,7 +582,7 @@ function progressPercent(step: RecordStep): string {
             </div>
           </template>
 
-          <!-- 已结束轮次卡：该轮人员任务状态（已同意 / 未处理 / 已退回 / 已转交）+ 该轮动作记录 + 回退目标 -->
+          <!-- 已结束轮次卡：该轮人员任务状态（已同意 / 未处理 / 已驳回 / 已转交）+ 该轮动作记录 + 回退目标 -->
           <template v-if="step.kind === 'round'">
             <div v-if="step.members.length > 0" class="ar-chips ar-round-members">
               <span
