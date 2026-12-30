@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, provide, reactive, ref, watch, type Component } from 'vue';
+import { computed, nextTick, onMounted, provide, reactive, ref, watch, type Component } from 'vue';
 import { useRoute } from 'vue-router';
 import FormCreate from '@form-create/element-ui';
 import { ElMessage } from 'element-plus';
@@ -49,7 +49,14 @@ import {
 import { recordFlowStatusLabel } from '@/views/flow/flow-format';
 import { executeUserScript } from '@/utils/script-runner';
 import { evaluateFormula } from '@/utils/formula';
-import { isFieldHiddenByControl } from './field-control';
+import {
+  collectBaseDisabledFields,
+  collectLinkageRules,
+  evaluateLinkageRules,
+  isFieldHiddenByControl,
+  type FieldLinkageState,
+  type LinkageRule,
+} from './field-control';
 import { ROW_TABLE_FIELD_TYPES } from './form-schema';
 import {
   FORM_STANDARD_ACTION_LABELS,
@@ -122,6 +129,10 @@ interface FormCreateApi {
   coverValue: (data: Record<string, unknown>) => void;
   refresh: () => void;
   validate: () => Promise<unknown>;
+  /** 联动执行器应用显隐（隐藏=卸载） */
+  hidden: (state: boolean, fields: string | string[]) => void;
+  /** 联动执行器应用禁用（保留可见与值） */
+  disabled: (state: boolean, fields: string | string[]) => void;
 }
 
 interface FnXFunction {
@@ -700,11 +711,50 @@ function setRuntimeValue(field: string, value: unknown): void {
   }
 }
 
-/** 字段联动显隐：control.show 不满足时隐藏（保存入参同步跳过） */
+/** 字段联动规则（从规则树收集；运行时由统一执行器求值，渲染树中已剥离 control） */
+const linkageRules = ref<LinkageRule[]>([]);
+/** 原本即禁用的字段（计算字段 / 流水号 / 自动编号等，联动启用不得覆盖其只读） */
+const baseDisabledFields = ref<Set<string>>(new Set());
+/** 最近一次已应用到表单引擎的联动状态（避免重复调用 api.hidden/api.disabled） */
+let appliedLinkage: Record<string, FieldLinkageState> = {};
+
+/** 按当前表单值求值联动并应用到 form-create 引擎：隐藏=卸载（不渲染/不校验/不入参），禁用=不可编辑但保留值与可见 */
+function applyLinkageStates(force = false): void {
+  const api = fapi.value;
+  if (!api) return;
+  const states = evaluateLinkageRules(linkageRules.value, currentValues());
+  for (const [name, state] of Object.entries(states)) {
+    if (!fieldMap.value[name]) continue;
+    const previous = appliedLinkage[name];
+    if (
+      state.visibilityManaged &&
+      (force || !previous || previous.visibilityManaged !== state.visibilityManaged || previous.visible !== state.visible)
+    ) {
+      api.hidden(!state.visible, name);
+    }
+    if (
+      state.disableManaged &&
+      (force ||
+        !previous ||
+        previous.disableManaged !== state.disableManaged ||
+        previous.disabled !== state.disabled)
+    ) {
+      api.disabled(state.disabled || baseDisabledFields.value.has(name), name);
+    }
+  }
+  appliedLinkage = states;
+}
+
+/** 字段联动显隐：按执行器求值结果（保存入参同步跳过隐藏字段） */
 function isFieldVisible(name: string): boolean {
   const field = fieldMap.value[name];
   if (!field) return false;
-  return !isFieldHiddenByControl(field, currentValues());
+  const values = currentValues();
+  if (linkageRules.value.length > 0) {
+    const state = evaluateLinkageRules(linkageRules.value, values)[name];
+    if (state) return state.visible;
+  }
+  return !isFieldHiddenByControl(field, values);
 }
 
 /** 计算字段：按公式（安全白名单求值器）随字段值变化重算，结果写回表单值 */
@@ -781,6 +831,7 @@ watch(
   formData,
   () => {
     recomputeComputedFields();
+    applyLinkageStates();
   },
   { deep: true },
 );
@@ -861,6 +912,7 @@ function applyValuesToEngine(next: Record<string, unknown>): void {
     api.refresh();
   }
   formData.value = { ...next };
+  applyLinkageStates();
 }
 
 /** 重置表单：新增/编辑均回到字段默认值（与旧运行时一致），并重算公式、清空回显名称 */
@@ -1596,6 +1648,7 @@ async function runFormEvent(name: 'onSubmit' | 'onReset'): Promise<void> {
 const runtimeRule = ref<FormRuleNode[]>([]);
 
 function rebuildRuntimeRule(loaded: FormItem): void {
+  linkageRules.value = collectLinkageRules(loaded.rule ?? []);
   runtimeRule.value = buildRuntimeRules({
     rule: loaded.rule ?? [],
     fields: loaded.fields ?? [],
@@ -1603,6 +1656,13 @@ function rebuildRuntimeRule(loaded: FormItem): void {
       runScript: (script: string, label: string, extra?: RuntimeScriptExtra) => runScript(script, label, extra),
     },
   });
+  baseDisabledFields.value = collectBaseDisabledFields(runtimeRule.value);
+  appliedLinkage = {};
+}
+
+/** form-create 规则加载/挂载完成：按初始值应用联动（隐藏字段卸载、禁用字段只读） */
+function handleRuntimeMounted(): void {
+  void nextTick(() => applyLinkageStates(true));
 }
 
 /** 运行时 option（form-create 表单配置：标签位置/宽度/尺寸/必填星号/校验提示；隐藏原生提交/重置按钮） */
@@ -1905,6 +1965,7 @@ provide(FORM_RUNTIME_KEY, {
           :rule="runtimeRule"
           :option="runtimeOption"
           :disabled="isReadOnly"
+          @mounted="handleRuntimeMounted"
         />
         <div v-if="showDetailFlowActions" class="runtime-flow-actions" data-testid="runtime-flow-actions">
           <template v-if="showDetailApproveActions">
