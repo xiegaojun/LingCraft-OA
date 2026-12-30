@@ -477,6 +477,127 @@ describe('表单组件补齐：新原子字段类型、布局/辅助节点与组
     expect(updateHidden.body.data).toMatchObject({ flag: false, code: 'B-2' });
   });
 
+  test('联动动作 visible/hide/disable/enable 服务端口径：隐藏跳过必填与保存入参，禁用保留值', async () => {
+    const rule = [
+      {
+        type: 'switch',
+        _fc_drag_tag: 'switch',
+        field: 'flag',
+        title: '开关',
+        props: { activeValue: true, inactiveValue: false },
+        control: [{ rule: ['code'], condition: '==', value: true, method: 'hide' }],
+      },
+      {
+        type: 'inputNumber',
+        _fc_drag_tag: 'inputNumber',
+        field: 'amount',
+        title: '金额',
+        control: [
+          { rule: ['tag'], condition: '>', value: 100, method: 'disable' },
+          { rule: ['memo'], condition: '>', value: 50, method: 'enable' },
+        ],
+      },
+      {
+        type: 'input',
+        _fc_drag_tag: 'input',
+        field: 'level',
+        title: '级别',
+        control: [{ rule: ['note'], condition: '==', value: 'on', method: 'visible' }],
+      },
+      { type: 'input', _fc_drag_tag: 'input', field: 'code', title: '编码', $required: true },
+      { type: 'input', _fc_drag_tag: 'input', field: 'note', title: '补充', $required: true },
+      { type: 'input', _fc_drag_tag: 'input', field: 'tag', title: '标签' },
+      { type: 'input', _fc_drag_tag: 'input', field: 'memo', title: '备注' },
+    ];
+    const created = await withAuth(app.httpRequest().post('/api/forms')).send({ name: '联动动作单', rule });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const form = created.body.data as FormItemBody;
+    const fieldControl = (name: string) => form.fields.find((field) => field.name === name)!.control;
+    expect(fieldControl('code')).toEqual({
+      hide: { logic: 'and', conditions: [{ field: 'flag', operator: 'eq', value: true }] },
+    });
+    expect(fieldControl('note')).toEqual({
+      show: { logic: 'and', conditions: [{ field: 'level', operator: 'eq', value: 'on' }] },
+    });
+    expect(fieldControl('tag')).toEqual({
+      disable: { logic: 'and', conditions: [{ field: 'amount', operator: 'gt', value: 100 }] },
+    });
+    expect(fieldControl('memo')).toEqual({
+      enable: { logic: 'and', conditions: [{ field: 'amount', operator: 'gt', value: 50 }] },
+    });
+
+    // 隐藏字段（hide 成立 / visible 不成立）跳过必填校验且不入保存入参（失败提交值被丢弃）
+    const hiddenSaved = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      flag: true,
+      amount: 80,
+      level: 'off',
+      code: 'C1',
+      note: 'N1',
+      tag: 'T1',
+      memo: 'M1',
+    });
+    expect(hiddenSaved.status, JSON.stringify(hiddenSaved.body)).toBe(200);
+    const hiddenRecord = hiddenSaved.body.data as RecordBody;
+    expect(hiddenRecord).toMatchObject({ code: null, note: null, tag: 'T1', memo: 'M1' });
+
+    // 非隐藏时必填校验生效：code 由 hide 动作在开关关闭时显示；note 由 visible 动作在 level=on 时显示
+    const missingCode = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      flag: false,
+      amount: 10,
+      level: 'off',
+    });
+    expect(missingCode.status).toBe(400);
+    expect(String(missingCode.body.message)).toContain('编码');
+    const missingNote = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      flag: true,
+      amount: 10,
+      level: 'on',
+    });
+    expect(missingNote.status).toBe(400);
+    expect(String(missingNote.body.message)).toContain('补充');
+
+    // 禁用（disable 成立）与未启用（enable 不成立）字段仍可见、仍保存提交值
+    const disabledSaved = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      flag: true,
+      amount: 150,
+      level: 'on',
+      note: 'N2',
+      tag: 'T2',
+      memo: 'M2',
+    });
+    expect(disabledSaved.status, JSON.stringify(disabledSaved.body)).toBe(200);
+    expect(disabledSaved.body.data).toMatchObject({ note: 'N2', tag: 'T2', memo: 'M2', code: null });
+
+    // 更新：由隐藏切回显示时必填生效
+    const updateVisible = await withAuth(
+      app.httpRequest().put(`/api/forms/${form.id}/records/${hiddenRecord.id}`),
+    ).send({ flag: false });
+    expect(updateVisible.status).toBe(400);
+    expect(String(updateVisible.body.message)).toContain('编码');
+    const updateOk = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${hiddenRecord.id}`)).send({
+      flag: false,
+      code: 'C3',
+    });
+    expect(updateOk.status, JSON.stringify(updateOk.body)).toBe(200);
+    expect(updateOk.body.data).toMatchObject({ flag: false, code: 'C3', note: null });
+
+    // 更新：由显示切为隐藏时忽略本次提交值并保留历史值
+    const visibleRecord = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      flag: false,
+      amount: 10,
+      level: 'off',
+      code: 'C0',
+    });
+    expect(visibleRecord.status, JSON.stringify(visibleRecord.body)).toBe(200);
+    const visibleId = (visibleRecord.body.data as RecordBody).id;
+    const hideAgain = await withAuth(app.httpRequest().put(`/api/forms/${form.id}/records/${visibleId}`)).send({
+      flag: true,
+      code: 'C9',
+    });
+    expect(hideAgain.status, JSON.stringify(hideAgain.body)).toBe(200);
+    expect(hideAgain.body.data).toMatchObject({ flag: true, code: 'C0' });
+  });
+
   test('表单配置与表单事件：标签位置/宽度、尺寸、必填星号、提交/重置按钮、onSubmit/onReset 脚本语法校验', async () => {
     const form = await createForm({
       name: '表单配置单',

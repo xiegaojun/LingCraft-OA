@@ -20,7 +20,6 @@ import {
   MERMAID_DIAGRAM_RULES,
   MERMAID_RULE_TYPES,
   NATIVE_CONTROL_CONDITIONS,
-  NATIVE_CONTROL_METHODS,
   OPTION_FIELD_RULE_TYPES,
   OPTION_FLAT_RULE_TYPES,
   RULE_IDENTIFIER_PATTERN,
@@ -33,6 +32,7 @@ import {
   cloneJsonValue,
   isFieldRuleType,
   joinTextChildren,
+  normalizeControlAction,
   normalizeRuleClass,
   normalizeRuleId,
   normalizeRuleStyleObject,
@@ -1073,12 +1073,13 @@ function normalizeNode(raw: unknown, ctx: NodeContext, subject: string): FormRul
     }
   }
 
-  // control（字段联动）
-  if (rawNode.control !== undefined && rawNode.control !== null) {
+  // control（字段联动）：旧组件转换可能剔除未知顶层键，优先回看原始入参（无字段组件仍须拒绝）
+  const rawControl = raw.control !== undefined && raw.control !== null ? raw.control : rawNode.control;
+  if (rawControl !== undefined && rawControl !== null) {
     if (!isField) {
       throw new ApiError(400, `${componentSubject}不支持联动配置`);
     }
-    const control = normalizeRuleControl(rawNode.control, isField ? fieldSubject : componentSubject);
+    const control = normalizeRuleControl(rawControl, isField ? fieldSubject : componentSubject);
     if (control && control.length > 0) {
       rule.control = control;
     }
@@ -1840,14 +1841,12 @@ function normalizeRuleControl(raw: unknown, subject: string): Array<Record<strin
       handle = assertFnXScript(item.handle, `${subject}联动`);
       canonical.handle = handle;
     }
-    let method: string | undefined;
-    if (item.method !== undefined && item.method !== null && item.method !== '') {
-      if (typeof item.method !== 'string' || !(NATIVE_CONTROL_METHODS as readonly string[]).includes(item.method)) {
-        throw new ApiError(400, `不支持的联动动作「${String(item.method)}」`);
-      }
-      method = item.method;
-      canonical.method = method;
+    const method = normalizeControlAction(item.method);
+    if (!method) {
+      throw new ApiError(400, `不支持的联动动作「${String(item.method)}」`);
     }
+    // 保存归一为规范动作：visible / hide / disable / enable（历史值按原生实际行为映射）
+    canonical.method = method;
     if (item.value !== undefined) {
       validateControlValue(item.value, subject);
       canonical.value = item.value;

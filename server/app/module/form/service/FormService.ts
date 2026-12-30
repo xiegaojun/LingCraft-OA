@@ -853,7 +853,7 @@ export class FormService {
       if (!field.control) {
         continue;
       }
-      for (const key of ['show', 'disable'] as const) {
+      for (const key of ['show', 'hide', 'disable', 'enable'] as const) {
         const group = field.control[key];
         if (!group) {
           continue;

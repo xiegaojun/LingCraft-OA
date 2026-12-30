@@ -599,6 +599,16 @@ export class FormRecordService {
       fieldValues.push(value);
       merged[field.name] = value;
     }
+    // 联动隐藏（执行器口径）：隐藏字段不随保存入参提交 —— 新建记录该列置空
+    for (let index = 0; index < meta.fields.length; index += 1) {
+      const field = meta.fields[index];
+      if (field.hidden || field.type === 'serial') {
+        continue;
+      }
+      if (isFieldHiddenByControl(field, merged)) {
+        fieldValues[index] = null;
+      }
+    }
     if (!options.draft) {
       for (let index = 0; index < meta.fields.length; index += 1) {
         const field = meta.fields[index];
@@ -698,6 +708,17 @@ export class FormRecordService {
           merged[field.name] = null;
           failedIndexes.add(index);
           rowMessages.push(error instanceof ApiError ? error.message : `字段「${field.label}」值不合法`);
+        }
+      }
+
+      // 联动隐藏（执行器口径）：隐藏字段不随保存入参提交 —— 导入行该列置空
+      for (let index = 0; index < meta.fields.length; index += 1) {
+        const field = meta.fields[index];
+        if (field.hidden || field.type === 'serial' || failedIndexes.has(index)) {
+          continue;
+        }
+        if (isFieldHiddenByControl(field, merged)) {
+          fieldValues[index] = null;
         }
       }
 
@@ -805,8 +826,9 @@ export class FormRecordService {
     const sets: string[] = [];
     const params: unknown[] = [];
     const nextValues: FieldDefaultValue[] = meta.fields.map(() => null);
-    // 合并后的字段值（提交值 + 库中现值）：用于联动条件求值（control.show 隐藏的必填字段跳过必填校验）
+    // 合并后的字段值（提交值 + 库中现值）：用于联动条件求值（联动隐藏的必填字段跳过必填校验、隐藏字段忽略保存入参）
     const merged: Record<string, unknown> = {};
+    const pendingUpdates: Array<{ index: number; field: FormField; value: FieldDefaultValue }> = [];
     for (let index = 0; index < meta.fields.length; index += 1) {
       const field = meta.fields[index];
       if (field.hidden) {
@@ -826,6 +848,15 @@ export class FormRecordService {
       }
       const value = normalizeFieldValue(field, payload[field.name], { skipRequired: options.draft === true });
       merged[field.name] = value;
+      pendingUpdates.push({ index, field, value });
+    }
+    for (const update of pendingUpdates) {
+      const { field, index, value } = update;
+      // 联动隐藏（执行器口径）：隐藏字段不随保存入参提交 —— 忽略提交值、保留历史值
+      if (field.type !== 'serial' && isFieldHiddenByControl(field, merged)) {
+        merged[field.name] = convertRowValue(field, existingRow[field.name]);
+        continue;
+      }
       nextValues[index] = value;
       sets.push(`${quoteIdentifier(field.name)} = ?`);
       params.push(toDbParam(field, value));
@@ -839,7 +870,7 @@ export class FormRecordService {
         if (!isFieldValueEmpty(field, merged[field.name])) {
           continue;
         }
-        // 联动隐藏（control.show 不满足）的字段跳过必填校验：运行时隐藏字段不参与提交，与前端语义一致
+        // 联动隐藏的字段跳过必填校验：运行时隐藏字段不参与提交，与前端语义一致
         if (isFieldHiddenByControl(field, merged)) {
           continue;
         }

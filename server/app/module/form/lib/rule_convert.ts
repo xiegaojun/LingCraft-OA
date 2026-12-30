@@ -3,13 +3,11 @@ import {
   CHART_TYPE_RULES,
   MERMAID_DIAGRAM_RULES,
   buildControlHandle,
-  isInvertibleOperator,
-  negateOperator,
   oldConditionToNative,
   parseLegacyStyleString,
   wrapLegacyScriptToFnX,
 } from './rule_common.ts';
-import type { FormRuleNode } from './rule_common.ts';
+import type { ControlAction, FormRuleNode } from './rule_common.ts';
 import type { FieldRule, FormField, FormLayoutNode, SubFormField } from './schema.ts';
 
 function cloneDefault(value: unknown): unknown {
@@ -975,6 +973,13 @@ function nodeToRule(
   }
 }
 
+const FIELD_CONTROL_ACTION: Record<'show' | 'hide' | 'disable' | 'enable', ControlAction> = {
+  show: 'visible',
+  hide: 'hide',
+  disable: 'disable',
+  enable: 'enable',
+};
+
 function attachLegacyControls(fields: FormField[], fieldRules: Map<string, FormRuleNode>): void {
   const pushControl = (controllingField: string, entry: Record<string, unknown>): void => {
     const rule = fieldRules.get(controllingField);
@@ -990,84 +995,32 @@ function attachLegacyControls(fields: FormField[], fieldRules: Map<string, FormR
     if (!field.control) {
       continue;
     }
-    for (const key of ['show', 'disable'] as const) {
+    for (const key of ['show', 'hide', 'disable', 'enable'] as const) {
       const group = field.control[key];
       if (!group || group.conditions.length === 0) {
         continue;
       }
+      const action = FIELD_CONTROL_ACTION[key];
       const conditions = group.conditions;
       const logic = group.logic;
       const first = conditions[0];
-      if (key === 'show') {
-        if (logic === 'and' && conditions.length > 1) {
-          pushControl(first.field, {
-            rule: [field.name],
-            method: 'display',
-            handle: buildControlHandle('show', 'and', conditions),
-          });
-        } else {
-          for (const condition of conditions) {
-            if (!fieldRules.has(condition.field)) {
-              continue;
-            }
-            const native = oldConditionToNative(condition);
-            pushControl(condition.field, {
-              rule: [field.name],
-              ...native,
-              method: 'display',
-            });
-          }
-        }
-        continue;
-      }
-      // disable：原生 method=disabled 语义为 !valid 时禁用，单项可反转条件；复杂组用 handle 返回取反结果
-      if (logic === 'and' && conditions.length > 1) {
-        pushControl(first.field, {
-          rule: [field.name],
-          method: 'disabled',
-          handle: buildControlHandle('disable', 'and', conditions),
-        });
+      if (!fieldRules.has(first.field)) {
         continue;
       }
       if (conditions.length === 1) {
-        const condition = conditions[0];
-        if (!fieldRules.has(condition.field)) {
-          continue;
-        }
-        if (isInvertibleOperator(condition.operator) && negateOperator(condition.operator)) {
-          const native = oldConditionToNative(condition, true);
-          pushControl(condition.field, {
-            rule: [field.name],
-            ...native,
-            method: 'disabled',
-          });
-        } else {
-          pushControl(condition.field, {
-            rule: [field.name],
-            method: 'disabled',
-            handle: buildControlHandle('disable', logic, conditions),
-          });
-        }
+        const native = oldConditionToNative(conditions[0]);
+        pushControl(conditions[0].field, {
+          rule: [field.name],
+          ...native,
+          method: action,
+        });
         continue;
       }
-      if (
-        conditions.every((condition) => isInvertibleOperator(condition.operator) && fieldRules.has(condition.field))
-      ) {
-        for (const condition of conditions) {
-          const native = oldConditionToNative(condition, true);
-          pushControl(condition.field, {
-            rule: [field.name],
-            ...native,
-            method: 'disabled',
-          });
-        }
-      } else {
-        pushControl(first.field, {
-          rule: [field.name],
-          method: 'disabled',
-          handle: buildControlHandle('disable', logic, conditions),
-        });
-      }
+      pushControl(first.field, {
+        rule: [field.name],
+        method: action,
+        handle: buildControlHandle(action, logic, conditions),
+      });
     }
   }
 }
