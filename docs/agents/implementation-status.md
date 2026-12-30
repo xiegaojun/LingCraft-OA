@@ -11,25 +11,25 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 | 票 | 内容 | 状态 / 合并提交 |
 |---|---|---|
-| #103 | 表单：隐藏配置入口收敛 | 待实施 |
+| #103 | 表单：隐藏配置入口收敛 | 已合并 |
 - #103 隐藏配置入口收敛 合并提交 `b60be14fedf626fbf3be0c3799db5e5bf60f13d3`（移除原生属性顶部隐藏开关与字段演进隐藏/停用开关、仅留 LingCraft 扩展隐藏字段、改类型保留 lcHidden；Seam A form-evolution 10 + form-field-config 5 + form-hidden-carry 3、Seam B form-designer-cleanup 3 + form 4、静态四项全绿）
-| #104 | 流程：出入线锚点持久化 | 待实施 |
+| #104 | 流程：出入线锚点持久化 | 已合并 |
 - #104 出入线锚点持久化 合并提交 `4bd036c231f637ad0778f473e8f1bc02194b4972`（v3 边可选 sourceAnchor/targetAnchor 校验与保存回读、开始仅 right/结束仅 left、实例快照沿用、设计器锚点双向映射与旧定义回退；Seam A flow-def 13 + flow-submit 8 + flow-comment 6、Seam B flow-edge-anchors 2、静态四项全绿）
-| #105 | 流程：发起人撤回截止条件 + 动作能力字段 | 待实施 |
+| #105 | 流程：发起人撤回截止条件 + 动作能力字段 | 已合并 |
 - #105 发起人撤回截止条件 + 动作能力字段 合并提交 `fd7d2a8ff0d97dddb48325ad11c7b70c2ff7aaf8`（详情/我发起的返回 capabilities，撤回校验下一节点无人处理，前端两处入口按能力渲染；Seam A flows 75 例含新增 4、Seam B flow-runtime-entry 6、静态四项全绿）
-| #106 | 流程：审批轮次模型与审批记录按轮次渲染 | 待实施 |
+| #106 | 流程：审批轮次模型与审批记录按轮次渲染 | 已合并 |
 - #106 审批轮次模型与审批记录按轮次渲染 合并提交 `0ff4e84ebf4e4847d439c46cb96eff0deb82972a`（flow_task/flow_approval_record 增 round 启动幂等补列、详情带 round 与 rounds 聚合、旧实例推导；审批记录按轮次卡渲染与当前轮待审批人数；Seam A flow-rounds 3 + migration 1 + flows 回归、Seam B flow-approval-record 3 + flow-runtime-entry 6、静态四项全绿）
-| #107 | 流程：审批人「撤回审批」 | 待实施 |
+| #107 | 流程：审批人「撤回审批」 | 已合并 |
 - #107 审批人「撤回审批」 合并提交 `608cf497cd8995ca565c4e1444908e0e39c5e49f`（POST /tasks/:id/withdraw-approve、capabilities.withdrawApproveTaskIds、withdraw_approve 历史归原节点原轮次、取消下一节点本轮待办、实例回原节点并按快照重建新一轮全员待办；Seam A flow-withdraw-approve 8 + flow-transfer-withdraw 7 + flow-rounds 3、Seam B flow-runtime-entry 7 + flow-approval-record 3、静态四项全绿）
-| #108 | 流程：转交撤回 / 退回转交人 | 待实施 |
+| #108 | 流程：转交撤回 / 退回转交人 | 已合并 |
 - #108 转交撤回 / 退回转交人 合并提交 `139f90a35b92263a3f6470d78b1120bb5027728c`（transfer-revoke/transfer-return 接口与 transferRevokeTaskIds/transferReturnTaskIds 能力字段、直接转交通道校验、审批备注可跳过、cancelled 记未处理并为转交人同节点同轮重建待办、历史动作文案；与 #107 冲突 11 文件已合并解冲突；Seam A 6 文件 32 例、Seam B flow-transfer-undo 2 + flow-runtime-entry 7 + flow-approval-record 3、静态四项全绿）
-| #109 | 表单：组件联动统一执行器与动作语义 | 待实施 |
+| #109 | 表单：组件联动统一执行器与动作语义 | 已合并 |
 - #109 组件联动统一执行器与动作语义 合并提交 `172c338132d05b5accd63fb70f9a449d7c55ddb9`（动作归一 visible/hide/disable/enable 兼容旧值、服务端派生与运行时执行器统一、control 从渲染树剥离、无字段组件 400；Seam A form-field-config 6 + form-rule-contract 7 + form-rule-legacy 3 + form-records 9 + form-hidden-carry 3、Seam B form-linkage-executor 1 + form-v2 3 + form 4、静态四项全绿）
-| #110 | 表单：组件联动「可视化 + JSON」配置编辑器 | 待实施 |
+| #110 | 表单：组件联动「可视化 + JSON」配置编辑器 | 已合并 |
 - #110 组件联动「可视化 + JSON」配置编辑器 合并提交 `e1aec453761f9e5724ee914cfc637389a1951ab7`（关闭原生联动编辑、LingCraft 扩展内可视化|JSON 双向编辑器、handle 脚本保留行、校验失败不回写、30 条/20 字段上限、运行时预览；含自定义浏览器 tab favicon（web/public/favicon.ico + index.html link）；Seam A form-field-config 6 + form-rule-contract 7、Seam B form-linkage-editor 4 + form-formula-dialog 2 + form-designer-cleanup 3 + form-linkage-executor 1 + form 4、静态四项全绿）
-| #111 | 表单：计算公式校验底座与共享解析器 | 待实施 |
+| #111 | 表单：计算公式校验底座与共享解析器 | 已合并 |
 - #111 计算公式校验底座与共享解析器 合并提交 `e59f22a381492c4259801c9acfa9612934b551c9`（服务端公式引用校验/旧公式豁免 + 前端共享解析器与即时校验 + E2E；Seam A form-formula-validation 6 + 回归、Seam B form-formula-validation 2 + form 4、typecheck/lint/format/build 全绿）
-| #112 | 表单：计算公式可视化弹窗 + IF 条件向导 | 待实施 |
+| #112 | 表单：计算公式可视化弹窗 + IF 条件向导 | 已合并 |
 - #112 计算公式可视化弹窗 + IF 条件向导 合并提交 `2620bc259307c9563d1fbd084f5392817d9217d9`（右栏公式摘要与配置按钮、弹窗字段/函数页签与运算符条、高亮与实时校验、试算区、IF 条件向导、旧公式原样保留；Seam A form-formula-validation 6、Seam B form-formula-dialog 2 + form-formula-validation 2 + form 4 + form-linkage-executor 1、静态四项全绿）
 
 ## v5 实施（Spec #73：桌面持久化/图标、全局选择器、表单草稿与审批记录、流程组织化、文件/回收站、环境数据同步）
