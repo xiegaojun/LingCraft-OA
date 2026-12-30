@@ -47,6 +47,7 @@ import {
   type FlowNode,
   type LegacyFlowDefinition,
   type LegacyFlowEdge,
+  type StoredFlowDefinition,
   type StoredFlowNode,
 } from '../lib/flow-schema.ts';
 import { FlowApprovalRecord } from '../model/FlowApprovalRecord.ts';
@@ -71,6 +72,21 @@ export interface FlowInstanceItem {
   initiatorName: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+}
+
+/**
+ * 流程动作能力（#105 约定，Spec #102）：服务端按当前登录用户计算该用户可执行的流程动作，
+ * 前端仅按能力字段渲染按钮（不再硬编码「发起人 + 审批中」等判断），服务端执行动作时再次校验。
+ * 约定为可扩展对象：后续任务级动作（#107 撤回审批、#108 撤回转交 / 退回转交人）在此追加任务 id 列表字段。
+ */
+export interface FlowActionCapabilities {
+  /** 发起人撤回流程实例：仅发起人、实例审批中、且当前停留节点尚无任何处理记录（同意 / 驳回 / 转交）时为 true */
+  withdrawInstance: boolean;
+}
+
+/** 流程中心「我发起的」条目：流程实例 + 当前用户（发起人）可执行的流程动作能力 */
+export interface FlowStartedItem extends FlowInstanceItem {
+  capabilities: FlowActionCapabilities;
 }
 
 /** 流程中心「我的待办」条目 */
@@ -262,6 +278,8 @@ export interface FlowDetail {
   commentEnabled: boolean;
   /** 审批记录步骤条用的节点预览（主路径分支数 + 未来节点审批人预解析；旧版在途实例为空数组） */
   nodePreviews: FlowNodePreview[];
+  /** 当前登录用户可执行的流程动作能力（发起人撤回等；服务端按当前用户计算，前端据此渲染按钮） */
+  capabilities: FlowActionCapabilities;
 }
 
 const MAX_COMMENT_LENGTH = 500;
@@ -1002,8 +1020,9 @@ export class FlowEngineService {
   }
 
   /**
-   * 撤回：发起人仅在实例审批中（running）时可撤回。
-   * 实例与记录变为 withdrawn，其余待办任务取消，审批历史追加撤回记录（不对应任务）；重复撤回 / 已结束实例撤回被拒。
+   * 撤回：发起人仅在实例审批中（running）且当前停留节点尚无任何处理记录（同意 / 驳回 / 转交；会签部分同意亦算已处理）
+   * 时可撤回（#105；旧版非 v3 在途实例保持原规则）。实例与记录变为 withdrawn，其余待办任务取消，
+   * 审批历史追加撤回记录（不对应任务）；重复撤回 / 已结束 / 当前节点已有人处理时撤回被拒。
    */
   async withdrawFlow(rawInstanceId: unknown, input: unknown, user: SysUser): Promise<{ instance: FlowInstanceItem }> {
     const id = typeof rawInstanceId === 'number' ? rawInstanceId : Number(rawInstanceId);
@@ -1027,17 +1046,28 @@ export class FlowEngineService {
 
     const definition = readStoredDefinition(instance.definition);
     const currentNode = findNode(definition, instance.currentNodeId ?? null);
+    const v3 = isV3FlowDefinition(definition);
+    if (v3 && (await this.currentNodeHasProcessing(instance))) {
+      throw new ApiError(400, this.withdrawCutoffMessage(currentNode?.name));
+    }
     const now = new Date();
-    // 原子状态迁移：仅 running → withdrawn 的请求成功，并发重复撤回只有一个生效
+    // 原子状态迁移：仅 running 且（v3）当前节点仍无处理记录的请求成功，并发重复撤回只有一个生效
+    const cutoffClause = v3
+      ? ' AND NOT EXISTS (SELECT 1 FROM `flow_approval_record` r WHERE r.`instance_id` = `flow_instance`.`id`' +
+        " AND r.`node_id` = `flow_instance`.`current_node_id` AND r.`action` IN ('approve', 'reject', 'transfer'))"
+      : '';
     const won = await this.rawAffectedRows(
       "UPDATE `flow_instance` SET `status` = 'withdrawn', `current_node_id` = NULL, `finished_at` = ? " +
-        "WHERE `id` = ? AND `status` = 'running'",
+        `WHERE \`id\` = ? AND \`status\` = 'running'${cutoffClause}`,
       [now, id],
     );
     if (won !== 1) {
       const fresh = await this.FlowInstance.findOne({ id });
       if (fresh && fresh.status === 'withdrawn') {
         throw new ApiError(400, '流程实例已撤回，不能重复撤回');
+      }
+      if (fresh && fresh.status === 'running' && v3 && (await this.currentNodeHasProcessing(fresh))) {
+        throw new ApiError(400, this.withdrawCutoffMessage(currentNode?.name));
       }
       throw new ApiError(400, '流程实例已结束，不能撤回');
     }
@@ -1068,6 +1098,49 @@ export class FlowEngineService {
     }
     const refreshed = await this.FlowInstance.findOne({ id });
     return { instance: await this.toInstanceItem(refreshed ?? instance) };
+  }
+
+  /** 发起人撤回截止拒绝文案（当前停留节点已有同意 / 驳回 / 转交记录） */
+  private withdrawCutoffMessage(nodeName: string | undefined): string {
+    return nodeName ? `当前节点「${nodeName}」已有处理记录，不能撤回` : '当前节点已有处理记录，不能撤回';
+  }
+
+  /**
+   * 当前停留节点是否已有处理记录（同意 approve / 驳回 reject / 转交 transfer）：
+   * 会签中只同意了部分人（节点尚未结束）同样视为已有人处理。
+   */
+  private async currentNodeHasProcessing(instance: FlowInstance): Promise<boolean> {
+    const nodeId = instance.currentNodeId ?? null;
+    if (!nodeId) {
+      return false;
+    }
+    const records = await this.FlowApprovalRecord.find({ instanceId: Number(instance.id) });
+    return records.some(
+      (record) =>
+        record.nodeId === nodeId &&
+        (record.action === 'approve' || record.action === 'reject' || record.action === 'transfer'),
+    );
+  }
+
+  /**
+   * 发起人撤回能力（#105）：仅发起人本人、实例审批中（running），且 v3 实例当前停留节点尚无任何处理记录时为 true；
+   * 旧版（非 v3）在途实例不适用新撤回截止条件（按快照走完）。
+   */
+  private async isInstanceWithdrawable(
+    instance: FlowInstance,
+    definition: StoredFlowDefinition,
+    userId: number,
+  ): Promise<boolean> {
+    if (Number(instance.initiatorId) !== Number(userId)) {
+      return false;
+    }
+    if (instance.status !== 'running' || !instance.currentNodeId) {
+      return false;
+    }
+    if (!isV3FlowDefinition(definition)) {
+      return true;
+    }
+    return !(await this.currentNodeHasProcessing(instance));
   }
 
   /** 执行原子条件更新（CAS）并返回受影响行数：model: null 直接读取驱动结果（affectedRows） */
@@ -1459,20 +1532,27 @@ export class FlowEngineService {
   /**
    * 我发起的：当前用户发起过的全部流程实例（按实例 id 倒序，统一分页形状）。
    * keyword 可选：按记录标题 / 流程名称 / 当前节点名称忽略大小写过滤（`total` 为过滤后的总数）。
+   * 每项附带当前用户（发起人）的动作能力（#105：是否可撤回，前端据此渲染「撤回」按钮）。
    */
-  async listStarted(user: SysUser, query: ListQuery): Promise<ListPage<FlowInstanceItem>> {
+  async listStarted(user: SysUser, query: ListQuery): Promise<ListPage<FlowStartedItem>> {
     const keyword = normalizeKeyword(query.keyword);
     const instances = (await this.FlowInstance.find({ initiatorId: Number(user.id) })).sort(
       (a, b) => Number(b.id) - Number(a.id),
     );
     const userNames = await this.loadUserNames(instances.map((instance) => Number(instance.initiatorId)));
-    const list: FlowInstanceItem[] = [];
+    const list: FlowStartedItem[] = [];
     for (const instance of instances) {
-      const item = this.instanceToItem(instance, userNames);
+      const definition = readStoredDefinition(instance.definition);
+      const item = this.instanceToItem(instance, userNames, definition);
       if (!matchesKeyword(keyword, [item.recordTitle, item.flowName, item.currentNodeName])) {
         continue;
       }
-      list.push(item);
+      list.push({
+        ...item,
+        capabilities: {
+          withdrawInstance: await this.isInstanceWithdrawable(instance, definition, Number(user.id)),
+        },
+      });
     }
     return paginate(list, query);
   }
@@ -1727,14 +1807,15 @@ export class FlowEngineService {
         throw new ApiError(403, '无权查看该流程实例');
       }
     }
-    return this.buildFlowDetail(instance);
+    return this.buildFlowDetail(instance, user);
   }
 
   /**
    * 按业务记录读取流程进度与审批历史（审批记录业务组件用）：仅需登录（与表单记录读接口权限一致，
    * 不要求 flow-center 菜单权限）；按记录 flow_instance_id 定位实例，缺失时回退该记录最新实例；无实例返回 null。
+   * 动作能力字段按当前登录用户计算（记录只读详情页据此渲染撤回等按钮）。
    */
-  async getRecordFlowDetail(rawFormId: unknown, rawRecordId: unknown): Promise<FlowDetail | null> {
+  async getRecordFlowDetail(rawFormId: unknown, rawRecordId: unknown, user: SysUser): Promise<FlowDetail | null> {
     const form = await this.formService.getActiveForm(rawFormId);
     const record = await this.formRecordService.getRecord(rawFormId, rawRecordId);
     let instance: FlowInstance | null = null;
@@ -1750,14 +1831,14 @@ export class FlowEngineService {
     if (!instance) {
       return null;
     }
-    return this.buildFlowDetail(instance);
+    return this.buildFlowDetail(instance, user);
   }
 
-  /** 组装流程详情（实例 + 业务记录只读 + 字段元数据 + 进度 + 审批历史 + 任务状态 + 审批按钮）
+  /** 组装流程详情（实例 + 业务记录只读 + 字段元数据 + 进度 + 审批历史 + 任务状态 + 审批按钮 + 当前用户动作能力）
    *  v3 实例：审批按钮 = 当前节点全部出线快照（名称/图标/目标），驳回线也是普通出线按钮（rejectButtons/rejectTargets 为空）；
    *  旧版在途实例：按快照返回旧 actionButtons / rejectButtons / rejectTargets 与旧进度。
    */
-  private async buildFlowDetail(instance: FlowInstance): Promise<FlowDetail> {
+  private async buildFlowDetail(instance: FlowInstance, user: SysUser): Promise<FlowDetail> {
     const id = Number(instance.id);
     const storedDefinition = readStoredDefinition(instance.definition);
     const v3 = isV3FlowDefinition(storedDefinition);
@@ -1882,7 +1963,7 @@ export class FlowEngineService {
     }
 
     return {
-      instance: this.instanceToItem(instance, userNames),
+      instance: this.instanceToItem(instance, userNames, storedDefinition),
       record,
       fields,
       progress,
@@ -1893,6 +1974,9 @@ export class FlowEngineService {
       rejectButtons,
       commentEnabled,
       nodePreviews: await this.buildNodePreviews(instance, progress),
+      capabilities: {
+        withdrawInstance: await this.isInstanceWithdrawable(instance, storedDefinition, Number(user.id)),
+      },
     };
   }
 
@@ -2620,8 +2704,12 @@ export class FlowEngineService {
     return this.instanceToItem(instance, userNames);
   }
 
-  private instanceToItem(instance: FlowInstance, userNames: Map<number, string>): FlowInstanceItem {
-    const definition = readStoredDefinition(instance.definition);
+  private instanceToItem(
+    instance: FlowInstance,
+    userNames: Map<number, string>,
+    storedDefinition?: StoredFlowDefinition,
+  ): FlowInstanceItem {
+    const definition = storedDefinition ?? readStoredDefinition(instance.definition);
     const currentNode = findNode(definition, instance.currentNodeId ?? null);
     return {
       id: Number(instance.id),

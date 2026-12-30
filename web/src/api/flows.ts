@@ -10,6 +10,7 @@ import type {
   FlowInstanceItem,
   FlowItem,
   FlowPayload,
+  FlowStartedItem,
   FlowTodoItem,
   ListPage,
   ListQuery,
@@ -171,9 +172,9 @@ export function fetchDoneTasks(query: WorkbenchQuery = {}): Promise<ListPage<Flo
   });
 }
 
-/** 工作台「我发起的」（统一分页形状） */
-export function fetchStartedInstances(query: WorkbenchQuery = {}): Promise<ListPage<FlowInstanceItem>> {
-  return request<ListPage<FlowInstanceItem>>({
+/** 工作台「我发起的」（统一分页形状；每项带当前用户动作能力 capabilities，前端据此渲染撤回等按钮） */
+export function fetchStartedInstances(query: WorkbenchQuery = {}): Promise<ListPage<FlowStartedItem>> {
+  return request<ListPage<FlowStartedItem>>({
     url: '/flow-center/started',
     method: 'GET',
     params: query,
@@ -235,7 +236,7 @@ export async function transferTask(
   return data.instance;
 }
 
-/** 撤回流程实例：仅发起人可在实例审批中撤回 */
+/** 撤回流程实例：仅发起人、审批中且当前停留节点尚无任何处理记录时可撤回 */
 export async function withdrawInstance(instanceId: number, comment?: string): Promise<FlowInstanceItem> {
   const data = await request<{ instance: FlowInstanceItem }>({
     url: `/flow-center/instances/${instanceId}/withdraw`,

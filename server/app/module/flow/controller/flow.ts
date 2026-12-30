@@ -116,13 +116,14 @@ export class FlowController {
     return success({ flows: await this.flowDefService.setFormBoundFlows(payload?.formId, payload) });
   }
 
-  /** 按业务记录读取流程进度与审批历史（审批记录业务组件用；仅需登录，无实例返回 detail: null） */
+  /** 按业务记录读取流程进度与审批历史（审批记录业务组件/记录只读详情页用；仅需登录，无实例返回 detail: null） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/records/:formId/:recordId/detail' })
   async recordFlowDetail(
     @HTTPParam({ name: 'formId' }) formId: string,
     @HTTPParam({ name: 'recordId' }) recordId: string,
+    @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<{ detail: FlowDetail | null }>> {
-    return success({ detail: await this.flowEngineService.getRecordFlowDetail(formId, recordId) });
+    return success({ detail: await this.flowEngineService.getRecordFlowDetail(formId, recordId, ctx.currentUser!) });
   }
 
   /** 流程定义详情 */

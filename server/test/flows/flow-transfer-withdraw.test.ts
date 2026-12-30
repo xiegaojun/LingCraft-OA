@@ -11,6 +11,7 @@ import {
   type FlowDetailBody,
   type FlowInstanceBody,
   type FlowItemBody,
+  type FlowStartedItemBody,
   type FlowTodoItemBody,
 } from './fixtures.ts';
 
@@ -47,10 +48,17 @@ interface SetupResult {
   token3: string;
   todo: (token: string) => Promise<FlowTodoItemBody[]>;
   detail: (instanceId: number, token: string) => Promise<FlowDetailBody>;
+  started: (token: string) => Promise<FlowStartedItemBody[]>;
 }
 
 async function setupFlow(
-  options: { definition?: 'twoStep' | 'single'; customize?: (definition: FlowDefinitionBody) => void } = {},
+  options: {
+    definition?: 'twoStep' | 'single';
+    customize?: (
+      definition: FlowDefinitionBody,
+      users: { u1: { id: number }; u2: { id: number }; u3: { id: number } },
+    ) => void;
+  } = {},
 ): Promise<SetupResult> {
   const form = await fx.createForm();
   const u1 = await fx.createUser('approver1');
@@ -61,7 +69,7 @@ async function setupFlow(
   }
   const definition =
     options.definition === 'single' ? singleApprovalDefinition([u1.id], '部门审批') : twoStepDefinition(u1.id, u2.id);
-  options.customize?.(definition);
+  options.customize?.(definition, { u1, u2, u3 });
   const flow = await fx.createFlow({ name: '转交撤回流程', formId: form.id, definition });
   const formMenu = await fx.createFormMenu(form.id);
   const submitButton = await fx.defaultButton(formMenu.id, 'submit');
@@ -91,7 +99,28 @@ async function setupFlow(
     expect(res.status).toBe(200);
     return res.body.data as FlowDetailBody;
   };
-  return { form, formMenu, flow, u1, u2, u3, applicant, record, instance, token1, token2, token3, todo, detail };
+  const started = async (token: string): Promise<FlowStartedItemBody[]> => {
+    const res = await fx.flowCenterGet('/started', token);
+    expect(res.status).toBe(200);
+    return res.body.data.list as FlowStartedItemBody[];
+  };
+  return {
+    form,
+    formMenu,
+    flow,
+    u1,
+    u2,
+    u3,
+    applicant,
+    record,
+    instance,
+    token1,
+    token2,
+    token3,
+    todo,
+    detail,
+    started,
+  };
 }
 
 describe('转交：当前待办转给另一启用用户（Seam A）', () => {
@@ -285,5 +314,103 @@ describe('撤回：发起人仅在实例审批中时可撤回（Seam A）', () =
     expect(withdrawApproved.status).toBe(400);
     expect(withdrawApproved.body.message).toContain('已结束');
     expect((await s.detail(newInstance.id, s.applicant.token)).instance.status).toBe('approved');
+  });
+});
+
+describe('撤回截止条件与动作能力字段（#105，Seam A）', () => {
+  test('当前停留节点无人处理时能力为 true（详情/记录流程详情/我发起的）；流转到后续节点仍无人处理时可撤回', async () => {
+    const s = await setupFlow();
+    const recordDetail = async (token: string): Promise<FlowDetailBody> => {
+      const res = await fx.get(`/api/flows/records/${s.form.id}/${s.record.id}/detail`, token);
+      expect(res.status).toBe(200);
+      return res.body.data.detail as FlowDetailBody;
+    };
+
+    // 提交后停留在第一审批节点且无人处理：发起人的详情、「我发起的」与记录流程详情均返回可撤回能力
+    expect((await s.detail(s.instance.id, s.applicant.token)).capabilities).toEqual({ withdrawInstance: true });
+    expect((await recordDetail(s.applicant.token)).capabilities).toEqual({ withdrawInstance: true });
+    expect((await s.started(s.applicant.token))[0].capabilities).toEqual({ withdrawInstance: true });
+    // 能力按当前用户计算：审批人不是发起人，能力为 false（撤回接口仍 403）
+    expect((await s.detail(s.instance.id, s.token1)).capabilities).toEqual({ withdrawInstance: false });
+    expect((await recordDetail(s.token1)).capabilities).toEqual({ withdrawInstance: false });
+
+    // 第一审批节点同意后流转到第二审批节点（尚无人处理）：发起人仍可撤回
+    const [firstTask] = await s.todo(s.token1);
+    expect((await fx.approve(firstTask.taskId, { token: s.token1 })).status).toBe(200);
+    const movedDetail = await s.detail(s.instance.id, s.applicant.token);
+    expect(movedDetail.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_2' });
+    expect(movedDetail.capabilities).toEqual({ withdrawInstance: true });
+    expect((await recordDetail(s.applicant.token)).capabilities).toEqual({ withdrawInstance: true });
+    expect((await s.started(s.applicant.token))[0]).toMatchObject({
+      currentNodeId: 'approve_2',
+      capabilities: { withdrawInstance: true },
+    });
+    const withdrawn = await fx.withdraw(s.instance.id, { token: s.applicant.token });
+    expect(withdrawn.status).toBe(200);
+    expect(withdrawn.body.data.instance.status).toBe('withdrawn');
+
+    // 已撤回：能力字段变为 false
+    expect((await s.detail(s.instance.id, s.applicant.token)).capabilities).toEqual({ withdrawInstance: false });
+    expect((await recordDetail(s.applicant.token)).capabilities).toEqual({ withdrawInstance: false });
+    expect((await s.started(s.applicant.token))[0].capabilities).toEqual({ withdrawInstance: false });
+  });
+
+  test('会签部分同意（节点尚未结束）后能力为 false，直接撤回被服务端拒绝', async () => {
+    const s = await setupFlow({
+      definition: 'single',
+      customize: (definition, users) => {
+        const node = definition.nodes[1];
+        node.multiMode = 'and';
+        node.approver = { type: 'user', userIds: [users.u1.id, users.u2.id] };
+      },
+    });
+    const [task] = await s.todo(s.token1);
+    expect((await fx.approve(task.taskId, { token: s.token1 })).status).toBe(200);
+    const partialDetail = await s.detail(s.instance.id, s.applicant.token);
+    expect(partialDetail.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
+    expect(partialDetail.capabilities).toEqual({ withdrawInstance: false });
+    expect((await s.started(s.applicant.token))[0].capabilities).toEqual({ withdrawInstance: false });
+    const recordRes = await fx.get(`/api/flows/records/${s.form.id}/${s.record.id}/detail`, s.applicant.token);
+    expect(recordRes.status).toBe(200);
+    expect((recordRes.body.data.detail as FlowDetailBody).capabilities).toEqual({ withdrawInstance: false });
+    const withdrawRes = await fx.withdraw(s.instance.id, { token: s.applicant.token });
+    expect(withdrawRes.status).toBe(400);
+    expect(withdrawRes.body.message).toContain('已有处理记录');
+    expect(withdrawRes.body.message).toContain('不能撤回');
+    expect((await s.detail(s.instance.id, s.applicant.token)).instance.status).toBe('running');
+  });
+
+  test('转交后当前节点已有处理记录时能力为 false，直接撤回被服务端拒绝', async () => {
+    const s = await setupFlow();
+    const [task] = await s.todo(s.token1);
+    expect((await fx.transfer(task.taskId, { token: s.token1, targetUserId: s.u3.id })).status).toBe(200);
+    expect((await s.detail(s.instance.id, s.applicant.token)).capabilities).toEqual({ withdrawInstance: false });
+    expect((await s.started(s.applicant.token))[0].capabilities).toEqual({ withdrawInstance: false });
+    const withdrawRes = await fx.withdraw(s.instance.id, { token: s.applicant.token });
+    expect(withdrawRes.status).toBe(400);
+    expect(withdrawRes.body.message).toContain('已有处理记录');
+  });
+
+  test('退回后重新停留在曾处理过的节点时能力为 false，直接撤回被服务端拒绝', async () => {
+    const s = await setupFlow({
+      customize: (definition) => {
+        definition.edges.push({
+          id: 'e_back',
+          sourceNodeId: 'approve_2',
+          targetNodeId: 'approve_1',
+          button: { name: '退回部门' },
+        });
+      },
+    });
+    const [firstTask] = await s.todo(s.token1);
+    expect((await fx.approve(firstTask.taskId, { token: s.token1 })).status).toBe(200);
+    const [directorTask] = await s.todo(s.token2);
+    expect((await fx.approve(directorTask.taskId, { token: s.token2, edgeId: 'e_back' })).status).toBe(200);
+    const backDetail = await s.detail(s.instance.id, s.applicant.token);
+    expect(backDetail.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
+    expect(backDetail.capabilities).toEqual({ withdrawInstance: false });
+    const withdrawRes = await fx.withdraw(s.instance.id, { token: s.applicant.token });
+    expect(withdrawRes.status).toBe(400);
+    expect(withdrawRes.body.message).toContain('已有处理记录');
   });
 });
