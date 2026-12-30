@@ -407,6 +407,45 @@ describe('审批轮次：持久化、详情轮次与轮次聚合（Seam A）', (
     expect(summarizeRounds(after.rounds)).toEqual(summarizeRounds(before.rounds));
   });
 
+  test('旧实例（round 为 NULL）升级后再次到达曾到达节点：新待办写推导最大轮次 + 1（第 2 轮），不与第 1 轮合并', async () => {
+    const s = await setupRoundFlow();
+    // 审批1 第 1 轮同意 → 审批2 第 1 轮（u2、u3 待办）
+    await s.approve('u1', 'e2');
+    // 模拟升级前的旧实例：任务与历史 round 列均为 NULL
+    await executeSql('UPDATE flow_task SET round = NULL WHERE instance_id = ?', [s.instanceId]);
+    await executeSql('UPDATE flow_approval_record SET round = NULL WHERE instance_id = ?', [s.instanceId]);
+    // 审批2 第 1 轮 u2 退回审批1 → 审批1 第 2 轮（旧任务 round=NULL 推导为第 1 轮，新任务应写第 2 轮）
+    await s.reject('u2', 'e3');
+    const persisted = await queryRows<{ node_id: string; round: number | null; status: string }>(
+      'SELECT node_id, round, status FROM flow_task WHERE instance_id = ? ORDER BY id ASC',
+      [s.instanceId],
+    );
+    expect(persisted.map((row) => [row.node_id, row.round === null ? null : Number(row.round), row.status])).toEqual([
+      ['approve_1', null, 'approved'],
+      ['approve_2', null, 'rejected'],
+      ['approve_2', null, 'cancelled'],
+      ['approve_1', 2, 'pending'],
+    ]);
+    const detail = await s.detail();
+    expect(detail.tasks.map((item) => [item.nodeId, item.round, item.status])).toEqual([
+      ['approve_1', 1, 'approved'],
+      ['approve_2', 1, 'rejected'],
+      ['approve_2', 1, 'cancelled'],
+      ['approve_1', 2, 'pending'],
+    ]);
+    // 轮次聚合：审批1 第 1 轮（已同意）与第 2 轮（当前进行中，仅 1 人待处理）分开
+    expect(detail.rounds.map((item) => `${item.nodeId}#${item.round}`).sort()).toEqual(
+      ['approve_1#1', 'approve_1#2', 'approve_2#1'].sort(),
+    );
+    const first = roundOf(detail.rounds, 'approve_1', 1);
+    expect(first.endedAt).toBeTruthy();
+    expect(first.members.map((item) => [item.assigneeId, item.status])).toEqual([[s.users.u1.id, 'approved']]);
+    const active = roundOf(detail.rounds, 'approve_1', 2);
+    expect(active.endedAt).toBeNull();
+    expect(active.members.map((item) => [item.assigneeId, item.status])).toEqual([[s.users.u1.id, 'pending']]);
+    expect(active.records).toEqual([]);
+  });
+
   test('撤回记录归属当前轮：发起人撤回时待办取消留在同轮，无 round 时同样可推导', async () => {
     const form = await fx.createForm();
     const u1 = await fx.createUser('round_u1');
