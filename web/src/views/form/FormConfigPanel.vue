@@ -9,7 +9,6 @@ interface EvolutionRow {
   label: string;
   originalType: FormFieldType;
   type: FormFieldType;
-  hidden: boolean;
 }
 
 interface FormConfigContext {
@@ -355,7 +354,8 @@ function buttonConfigLabelOf(config: FormButtonConfig): string {
     <div v-if="ctx.isEdit" class="lc-form-config-section" data-testid="designer-evolution">
       <div class="lc-form-config-subtitle">字段演进</div>
       <p class="lc-form-config-hint">
-        已保存字段可修改类型或隐藏/停用；不删除列与历史数据，新增字段请直接拖入左侧组件。
+        已保存字段可修改类型；隐藏字段请选中组件后在「LingCraft 扩展 ›
+        隐藏字段」设置；不删除列与历史数据，新增字段请直接拖入左侧组件。
       </p>
       <div
         v-for="row in ctx.evolutionRows"
@@ -380,12 +380,6 @@ function buttonConfigLabelOf(config: FormButtonConfig): string {
             :value="option.value"
           />
         </el-select>
-        <el-switch
-          v-model="row.hidden"
-          size="small"
-          active-text="隐藏/停用"
-          :data-testid="`evolution-hidden-${row.name}`"
-        />
       </div>
     </div>
 

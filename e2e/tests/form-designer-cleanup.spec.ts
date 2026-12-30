@@ -4,11 +4,16 @@ import {
   apiGet,
   apiPost,
   cleanupTestData,
+  clickDesignerToolbar,
   clickPaletteExact,
   loginAsAdmin,
   openDesignerForNewForm,
+  openDesignerFormConfig,
   openRuntimeMenu,
   rightItem,
+  runtimeFormItem,
+  selectDesignerOutlineItem,
+  windowFor,
 } from '../helpers';
 
 /**
@@ -145,5 +150,127 @@ test.describe('内联用户/部门组件移除与选择器多选配置（#95 F8�
       roleName: '单选角色',
     });
     expect(records.list[0].roleNames).toBeUndefined();
+  });
+});
+
+test.describe('隐藏配置入口收敛（#103）', () => {
+  test('隐藏入口只保留 LingCraft 扩展 › 隐藏字段；隐藏后不渲染/不校验必填/不入参，历史值与列保留且保存重开仍隐藏', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '隐藏入口收敛单',
+      tableName: 'e2e_t103_hidden',
+      fields: [
+        { name: 'title', label: '标题', type: 'input', required: true },
+        { name: 'secret', label: '密文', type: 'input', required: true },
+      ],
+    })) as { id: number };
+    const oldRecord = (await apiPost(request, token, `/api/forms/${form.id}/records`, {
+      title: '旧记录',
+      secret: '旧密文',
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const designWin = windowFor(page, 'form-design');
+    await expect(designWin.getByTestId('form-manage-page')).toBeVisible();
+    await designWin.getByTestId('window-maximize').click();
+    const row = designWin
+      .getByTestId('form-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '隐藏入口收敛单' });
+    await expect(row).toHaveCount(1);
+    await row.getByTestId('form-edit-btn').click();
+    const designer = designWin.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+
+    // 选中字段组件：右侧仅「LingCraft 扩展 › 隐藏字段」一处隐藏入口；原生「属性」面板顶部「隐藏」开关不再出现
+    await selectDesignerOutlineItem(designer, '密文');
+    const ext = designer.getByTestId('lc-component-ext');
+    await expect(ext).toBeVisible();
+    await expect(ext).toContainText('隐藏字段');
+    await expect(ext.getByTestId('lc-ext-hidden')).toBeVisible();
+    await expect(designer.locator('._fc-r-tab-props > ._fd-config-item')).toBeHidden();
+    await expect(designer.locator('._fc-r-tab-props > ._fd-config-item ._fd-ci-label')).toBeHidden();
+
+    // 勾选隐藏字段 → 保存（载荷顶层白名单剔除原生规则级 hidden/display）
+    await ext.getByTestId('lc-ext-hidden').click();
+    await expect(ext.getByTestId('lc-ext-hidden')).toHaveClass(/is-checked/);
+    const saveRequestPromise = page.waitForRequest(
+      (saveRequest) => saveRequest.method() === 'PUT' && saveRequest.url().includes(`/api/forms/${form.id}`),
+    );
+    await clickDesignerToolbar(designer, '保存');
+    const savePayload = (await saveRequestPromise).postDataJSON() as {
+      rule: Array<{ field?: string; props?: Record<string, unknown>; hidden?: unknown; display?: unknown }>;
+    };
+    expect(savePayload.rule.find((node) => node.field === 'secret')?.props).toMatchObject({ lcHidden: true });
+    for (const node of savePayload.rule) {
+      expect(node).not.toHaveProperty('hidden');
+      expect(node).not.toHaveProperty('display');
+    }
+    await expect(designWin.getByTestId('form-table')).toBeVisible();
+
+    // 后端：字段 hidden=true、规则保留 props.lcHidden；列与历史值保留
+    const savedForm = (await apiGet(request, token, `/api/forms/${form.id}`)) as {
+      fields: Array<{ name: string; hidden: boolean }>;
+      rule: Array<{ field?: string; props?: Record<string, unknown> }>;
+    };
+    expect(savedForm.fields.find((field) => field.name === 'secret')).toMatchObject({ hidden: true });
+    expect(savedForm.fields.find((field) => field.name === 'title')).toMatchObject({ hidden: false });
+    expect(savedForm.rule.find((node) => node.field === 'secret')?.props).toMatchObject({ lcHidden: true });
+    const oldAfter = (await apiGet(request, token, `/api/forms/${form.id}/records/${oldRecord.id}`)) as Record<
+      string,
+      unknown
+    >;
+    expect(oldAfter).toMatchObject({ title: '旧记录', secret: '旧密文' });
+
+    // 保存后重新打开：隐藏保持勾选；字段演进区块不再有「隐藏/停用」开关（仅保留修改类型）
+    const savedRow = designWin
+      .getByTestId('form-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '隐藏入口收敛单' });
+    await savedRow.getByTestId('form-edit-btn').click();
+    const reopened = designWin.getByTestId('form-designer');
+    await expect(reopened).toBeVisible();
+    await selectDesignerOutlineItem(reopened, '密文');
+    await expect(reopened.getByTestId('lc-ext-hidden')).toHaveClass(/is-checked/);
+    await openDesignerFormConfig(reopened);
+    const evolution = reopened.getByTestId('designer-evolution');
+    await expect(evolution).toBeVisible();
+    await expect(evolution.locator('.el-switch')).toHaveCount(0);
+    await expect(evolution.getByTestId('evolution-hidden-secret')).toHaveCount(0);
+    await expect(evolution).toContainText('修改类型');
+    await designWin.getByTestId('window-close').click();
+    await expect(page.getByTestId('window')).toHaveCount(0);
+
+    // 运行时：隐藏字段不渲染、不校验必填、不入保存入参；历史值保留
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '隐藏入口收敛',
+      icon: '🧪',
+      sort: 954,
+      contentType: 'form',
+      target: String(form.id),
+    })) as { id: number };
+    const runtimeWin = await openRuntimeMenu(page, menu.id);
+    await expect(runtimeFormItem(runtimeWin, 'title')).toBeVisible();
+    await expect(runtimeFormItem(runtimeWin, 'secret')).toHaveCount(0);
+    await expect(runtimeWin.getByTestId('form-runtime-form')).not.toContainText('密文');
+    await runtimeWin.getByTestId('runtime-field-title').fill('新记录');
+    await runtimeWin.getByTestId('runtime-submit').click();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+    const records = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as {
+      list: Array<Record<string, unknown>>;
+      total: number;
+    };
+    expect(records.total).toBe(2);
+    expect(records.list.find((record) => record.title === '新记录')).toMatchObject({ title: '新记录', secret: null });
+    const oldFinal = (await apiGet(request, token, `/api/forms/${form.id}/records/${oldRecord.id}`)) as Record<
+      string,
+      unknown
+    >;
+    expect(oldFinal.secret).toBe('旧密文');
   });
 });

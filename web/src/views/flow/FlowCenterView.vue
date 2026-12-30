@@ -19,6 +19,7 @@ import type {
   FlowDoneItem,
   FlowDraftItem,
   FlowInstanceItem,
+  FlowStartedItem,
   FlowTodoItem,
   ListPage,
   ListQuery,
@@ -37,7 +38,7 @@ import { flowActionLabel, flowStatusLabel } from './flow-format';
  * - 待办「处理」与已办/我发起的/抄送我的「查看详情」统一在当前窗口打开记录只读详情子标签（「查看：表单名」，
  *   与视图「查看」一致：表单运行时只读详情，按当前用户身份显示当前节点审批按钮、转交、撤回、重新提交）；
  * - 待办审批人可在只读详情页同意/退回（当前节点出线按钮）或转交其他启用用户；审批出线开启「启用审批备注」时点击对应按钮先弹备注输入框（转交沿用详情聚合开关）；
- * - 发起人可在「我发起的」中撤回审批中的实例，被驳回/已撤回的实例可「重新提交」（列表按钮打开表单窗口编辑记录，只读详情页操作区亦可重新提交）；
+ * - 发起人可在「我发起的」中撤回当前节点尚无处理记录的审批中实例（按列表项动作能力字段 capabilities.withdrawInstance 显示「撤回」），被驳回/已撤回的实例可「重新提交」（列表按钮打开表单窗口编辑记录，只读详情页操作区亦可重新提交）；
  * - 「抄送我的」列出抄送给当前用户的抄送记录，可只读打开记录详情（无审批处理面板）；
  * - 「草稿」列出当前用户创建、所属表单绑定流程且 flow_status=none 的记录：可在本窗口内标签页打开继续编辑
  *   （可继续保存草稿或提交审批，保存/提交成功后子标签自动关闭并刷新各页签），也可删除本人草稿。
@@ -81,7 +82,7 @@ const loading = ref(false);
 const loadError = ref('');
 const todoTab = reactive<TabPage<FlowTodoItem>>(emptyTabPage<FlowTodoItem>('todo'));
 const doneTab = reactive<TabPage<FlowDoneItem>>(emptyTabPage<FlowDoneItem>('done'));
-const startedTab = reactive<TabPage<FlowInstanceItem>>(emptyTabPage<FlowInstanceItem>('started'));
+const startedTab = reactive<TabPage<FlowStartedItem>>(emptyTabPage<FlowStartedItem>('started'));
 const ccTab = reactive<TabPage<FlowCcItem>>(emptyTabPage<FlowCcItem>('cc'));
 const draftsTab = reactive<TabPage<FlowDraftItem>>(emptyTabPage<FlowDraftItem>('drafts'));
 
@@ -270,7 +271,7 @@ function openReadOnlyDetail(row: { formId: number; formName: string; recordId: n
   desktopStore.openRecordDetail(row, props.menu.id);
 }
 
-/** 撤回：发起人撤回审批中的实例 */
+/** 撤回：发起人撤回流程实例（按列表项能力字段 capabilities.withdrawInstance 显示入口，服务端执行时再次校验） */
 async function handleWithdraw(instance: FlowInstanceItem): Promise<void> {
   if (withdrawingId.value !== null) return;
   withdrawingId.value = instance.id;
@@ -630,7 +631,7 @@ onBeforeUnmount(() => {
                 查看详情
               </el-button>
               <el-button
-                v-if="row.status === 'running'"
+                v-if="row.capabilities.withdrawInstance"
                 size="small"
                 link
                 type="danger"
