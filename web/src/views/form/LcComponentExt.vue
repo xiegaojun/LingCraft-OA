@@ -1,23 +1,31 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue';
+import { computed, inject, type Ref } from 'vue';
+import { analyzeFormulaFields, collectFormulaFieldsFromRules } from '@/utils/formula';
 import { PICKER_CARRY_SOURCE_OPTIONS } from './form-schema';
 
 /**
  * 组件页签「LingCraft 扩展」面板：挂在官方右侧属性面板末尾，直接编辑当前激活规则的服务端契约扩展键：
  * - props.lcHidden：隐藏字段（参与字段演进，不删除列）
- * - props.lcComputed：计算公式（安全表达式）
+ * - props.lcComputed：计算公式（安全表达式；输入框下方即时显示语法/未知字段/自引用/循环引用校验状态）
  * - props.carryOver：弹窗选择器的带出字段映射（源字段 → 目标字段）
  */
 interface ActiveRule {
   type?: string;
   field?: string;
+  title?: unknown;
   props?: Record<string, unknown>;
 }
 
 interface DesignerVm {
   setupState?: {
     activeRule?: ActiveRule | null;
+    getRule?: () => unknown;
   };
+}
+
+interface FormulaStatus {
+  level: 'valid' | 'error' | 'warning';
+  message: string;
 }
 
 interface CarryRow {
@@ -62,6 +70,56 @@ const lcComputed = computed<string>({
     if (value.trim() !== '') props.lcComputed = value.trim();
     else delete props.lcComputed;
   },
+});
+
+/** 既有已保存定义中的公式基线（由 FormDesigner 提供）：用于区分「未修改的旧公式」与新增/修改的公式 */
+const formulaBaseline = inject<Ref<Record<string, string>> | undefined>('lcFormulaBaseline', undefined);
+
+function activeFieldTitle(): string {
+  const raw = rule.value?.title;
+  if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const record = raw as Record<string, unknown>;
+    if (typeof record['zh-cn'] === 'string' && record['zh-cn'].trim() !== '') return record['zh-cn'].trim();
+    for (const value of Object.values(record)) {
+      if (typeof value === 'string' && value.trim() !== '') return value.trim();
+    }
+  }
+  return '';
+}
+
+/** 计算公式实时校验状态：✓ 公式有效 / 具体错误（语法/未知字段/自引用/循环引用）/ 未修改旧公式警告 */
+const formulaStatus = computed<FormulaStatus | null>(() => {
+  const expression = lcComputed.value.trim();
+  const fieldName = typeof rule.value?.field === 'string' ? rule.value.field.trim() : '';
+  if (expression === '' || fieldName === '') {
+    return null;
+  }
+  let rules: unknown;
+  try {
+    rules = designer?.setupState?.getRule?.() ?? [];
+  } catch {
+    rules = [];
+  }
+  const fields = collectFormulaFieldsFromRules(rules);
+  const active = fields.find((field) => field.name === fieldName);
+  if (active) {
+    active.computed = expression;
+  } else {
+    fields.push({ name: fieldName, label: activeFieldTitle() || fieldName, computed: expression });
+  }
+  const baseline = formulaBaseline?.value ?? {};
+  const unchangedLegacy = typeof baseline[fieldName] === 'string' && baseline[fieldName] === expression;
+  const issues = analyzeFormulaFields(fields).filter((issue) => issue.field === fieldName);
+  if (issues.length === 0) {
+    return { level: 'valid', message: '✓ 公式有效' };
+  }
+  // 未修改的旧公式只警告（不阻断保存）；语法错误与新增/修改公式的任何问题均按错误拦截
+  const blocking = issues.filter((issue) => issue.kind === 'syntax' || !unchangedLegacy);
+  if (blocking.length > 0) {
+    return { level: 'error', message: blocking[0].message };
+  }
+  return { level: 'warning', message: `旧公式未修改，存在警告：${issues[0].message}` };
 });
 
 const carryRows = computed<CarryRow[]>(() => {
@@ -114,6 +172,15 @@ function updateCarryRow(index: number, patch: Partial<CarryRow>): void {
         placeholder="选填，如 ROUND(amount*1.1,2)"
         data-testid="lc-ext-computed"
       />
+    </div>
+    <div
+      v-if="formulaStatus"
+      class="lc-computed-status"
+      :class="`is-${formulaStatus.level}`"
+      :data-status="formulaStatus.level"
+      data-testid="lc-computed-status"
+    >
+      {{ formulaStatus.message }}
     </div>
     <template v-if="pickerType">
       <div class="lc-component-ext-title lc-component-ext-subtitle">带出字段</div>
@@ -181,6 +248,25 @@ function updateCarryRow(index: number, patch: Partial<CarryRow>): void {
   margin: 0 0 6px;
   font-size: 12px;
   color: var(--lc-text-muted);
+}
+
+.lc-computed-status {
+  margin: -2px 0 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.lc-computed-status.is-valid {
+  color: var(--lc-success-text);
+}
+
+.lc-computed-status.is-error {
+  color: var(--lc-danger-text);
+}
+
+.lc-computed-status.is-warning {
+  color: var(--lc-signal-text);
 }
 
 .lc-component-ext-carry {
