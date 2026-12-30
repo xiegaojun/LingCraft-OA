@@ -34,6 +34,7 @@ import FormConfigPanel from './FormConfigPanel.vue';
 import LcButtonConfig from './LcButtonConfig.vue';
 import LcComponentExt from './LcComponentExt.vue';
 import LcSubFieldsConfig from './LcSubFieldsConfig.vue';
+import { analyzeFormulaFields, collectFormulaBaseline, collectFormulaFieldsFromRules } from '@/utils/formula';
 
 /**
  * 表单设计器（#58 原生重做）：直接启用 @form-create/designer 完整原生界面。
@@ -60,8 +61,6 @@ interface EvolutionRow {
   label: string;
   originalType: FormFieldType;
   type: FormFieldType;
-  originalHidden: boolean;
-  hidden: boolean;
 }
 
 interface LcFormConfigContext {
@@ -161,8 +160,6 @@ const evolutionRows = ref<EvolutionRow[]>(
         label: field.label,
         originalType: field.type,
         type: field.type,
-        originalHidden: field.hidden === true,
-        hidden: field.hidden === true,
       }))
     : [],
 );
@@ -336,6 +333,18 @@ const formConfig = reactive<LcFormConfigContext>({
 
 provide('lcFormConfig', formConfig);
 
+// 既有已保存定义中的计算公式基线（旧公式豁免）：供 LcComponentExt 区分未修改的旧公式与新增/修改公式
+const savedFormulaBaselineRules: unknown =
+  props.form && Array.isArray(props.form.rule) && props.form.rule.length > 0
+    ? props.form.rule
+    : (props.form?.fields ?? []).map((field) => ({
+        type: 'input',
+        field: field.name,
+        title: field.label,
+        props: { lcComputed: field.computed },
+      }));
+provide('lcFormulaBaseline', ref(collectFormulaBaseline(savedFormulaBaselineRules)));
+
 let unsubscribeTabSaved: (() => void) | null = null;
 
 // ---------------- 原生设计器配置 ----------------
@@ -490,6 +499,8 @@ onUnmounted(() => {
 });
 
 // ---------------- 保存前规则收敛：剥离设计器私有键 + 字段演进覆盖 ----------------
+// 顶层白名单刻意不含 hidden/display（原生画布隐藏只影响预览，保存载荷不携带）；
+// 唯一隐藏入口为「LingCraft 扩展 › 隐藏字段」（写入 props.lcHidden）。
 const RULE_KEYS = new Set([
   'type',
   'field',
@@ -712,7 +723,7 @@ const FIELD_RULE_TYPE_SPECS: Partial<Record<FormFieldType, FieldRuleTypeSpec>> =
   switch: { type: 'switch', tag: 'switch', props: { activeValue: true, inactiveValue: false } },
 };
 
-/** 字段演进「修改类型」：把画布规则节点改为目标类型的契约形态（保留隐藏标记与安全公式） */
+/** 字段演进「修改类型」：把画布规则节点改为目标类型的契约形态（保留 props.lcHidden 隐藏标记与安全公式） */
 function convertFieldRuleType(node: FormRuleNode, target: FormFieldType, label: string): void {
   const spec = FIELD_RULE_TYPE_SPECS[target];
   if (!spec) {
@@ -746,21 +757,8 @@ function applyEvolutionOverrides(rules: FormRuleNode[]): void {
     if (!field) return;
     const row = rowsByName.get(field);
     if (!row) return;
-    if (row.hidden !== row.originalHidden) {
-      const props =
-        node.props && typeof node.props === 'object' && !Array.isArray(node.props)
-          ? (node.props as Record<string, unknown>)
-          : {};
-      if (row.hidden) {
-        props.lcHidden = true;
-        node.props = props;
-      } else {
-        delete props.lcHidden;
-        if (Object.keys(props).length > 0) node.props = props;
-        else delete node.props;
-      }
-    }
     if (row.type !== row.originalType) {
+      // 改类型时保留 props.lcHidden（隐藏状态不丢失）；隐藏开关唯一入口为「LingCraft 扩展 › 隐藏字段」
       convertFieldRuleType(node, row.type, row.label);
     }
   });
@@ -848,6 +846,30 @@ function onDesignerSave(): void {
   void handleSave();
 }
 
+/**
+ * 计算公式保存前校验（与服务端口径一致）：引用字段必须存在、不能引用自身、不能形成循环引用；
+ * 语法错误照常拦截；未修改的旧公式（与既有已保存定义中的公式一致）只警告不阻断保存。
+ */
+function validateDesignerFormulas(rules: FormRuleNode[]): string {
+  const fields = collectFormulaFieldsFromRules(rules);
+  if (!fields.some((field) => typeof field.computed === 'string' && field.computed.trim() !== '')) {
+    return '';
+  }
+  const baseline = collectFormulaBaseline(savedFormulaBaselineRules);
+  const skipReferenceCheck = new Set<string>();
+  for (const field of fields) {
+    const expression = typeof field.computed === 'string' ? field.computed.trim() : '';
+    if (expression !== '' && baseline[field.name] === expression) {
+      skipReferenceCheck.add(field.name);
+    }
+  }
+  const issues = analyzeFormulaFields(fields, { skipReferenceCheck });
+  if (issues.length === 0) {
+    return '';
+  }
+  return `计算公式校验未通过：${issues.map((issue) => issue.message).join('；')}`;
+}
+
 async function handleSave(): Promise<void> {
   if (saving.value) return;
   errorMessage.value = '';
@@ -864,6 +886,11 @@ async function handleSave(): Promise<void> {
     applyEvolutionOverrides(rule);
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '表单设计数据不合法';
+    return;
+  }
+  const formulaError = validateDesignerFormulas(rule);
+  if (formulaError) {
+    errorMessage.value = formulaError;
     return;
   }
   if (props.form && !(await confirmTypeChanges())) {
@@ -932,7 +959,7 @@ async function handleSave(): Promise<void> {
       <span class="designer-tip">
         {{
           isEdit
-            ? '拖入组件即新增字段；在右侧「表单配置 › 字段演进」可改已保存字段类型（保存前提示风险）或隐藏/停用；工具栏原生保存/预览'
+            ? '拖入组件即新增字段；右侧「表单配置 › 字段演进」可改已保存字段类型（保存前提示风险），隐藏字段用组件「LingCraft 扩展 › 隐藏字段」；工具栏原生保存/预览'
             : '拖入官方组件或 LingCraft 业务组件；表单级配置见右侧「表单配置」页签；工具栏原生保存/预览'
         }}
       </span>
@@ -1014,5 +1041,11 @@ async function handleSave(): Promise<void> {
 
 .designer-canvas :deep(._fc-designer) {
   min-height: 480px;
+}
+
+/* 原生「属性」面板顶部自带的「隐藏」开关只影响画布预览、保存时会被白名单剔除；
+   隐藏配置入口收敛为唯一一处「LingCraft 扩展 › 隐藏字段」（写入 props.lcHidden），在设计器层移除该原生开关 */
+.designer-canvas :deep(._fc-r-tab-props > ._fd-config-item) {
+  display: none;
 }
 </style>

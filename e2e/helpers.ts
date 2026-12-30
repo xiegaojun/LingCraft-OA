@@ -925,6 +925,12 @@ export async function openDesignerFormConfig(designer: Locator): Promise<void> {
   await designer.locator('._fc-r-tab').filter({ hasText: '表单配置' }).click();
 }
 
+/** 通过左侧「大纲」树按组件标题选中组件（右侧配置面板切换为该组件属性） */
+export async function selectDesignerOutlineItem(designer: Locator, label: string): Promise<void> {
+  await designer.locator('._fc-l-tab').filter({ hasText: '大纲' }).click();
+  await designer.locator('._fc-tree-node').filter({ hasText: label }).first().click();
+}
+
 /** 点击原生表单设计器工具栏按钮（保存 / 预览 / 清空） */
 export async function clickDesignerToolbar(designer: Locator, label: string): Promise<void> {
   await designer.locator('._fc-m-tools').getByRole('button', { name: label, exact: false }).first().click();
