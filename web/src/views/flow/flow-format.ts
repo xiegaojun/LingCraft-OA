@@ -60,7 +60,7 @@ export function flowMultiModeLabel(mode: string | null | undefined): string {
   }
 }
 
-/** 审批任务处理状态文案（流程详情多人任务） */
+/** 审批任务处理状态文案（流程详情多人任务；自动取消 / 未及处理的任务展示为「未处理」） */
 export function flowTaskStatusLabel(status: string): string {
   switch (status) {
     case 'pending':
@@ -68,11 +68,11 @@ export function flowTaskStatusLabel(status: string): string {
     case 'approved':
       return '已同意';
     case 'rejected':
-      return '已驳回';
+      return '已退回';
     case 'transferred':
       return '已转交';
     case 'cancelled':
-      return '已取消';
+      return '未处理';
     default:
       return status;
   }

@@ -1376,11 +1376,12 @@ export interface FlowDraftItem {
   submitMenuId: number | null;
 }
 
-/** 审批历史条目（驳回记录 targetNode*，转交记录 targetUser*） */
+/** 审批历史条目（驳回记录 targetNode*，转交记录 targetUser*；round 为所属节点的到达轮次） */
 export interface FlowHistoryItem {
   id: number;
   nodeId: string;
   nodeName: string;
+  round: number;
   operatorId: number;
   operatorName: string | null;
   action: string;
@@ -1401,11 +1402,56 @@ export interface FlowTaskItem {
   id: number;
   nodeId: string;
   nodeName: string;
+  /** 所属节点的到达轮次 */
+  round: number;
   assigneeId: number;
   assigneeName: string | null;
   status: 'pending' | 'approved' | 'rejected' | 'transferred' | 'cancelled';
   comment: string | null;
   completedAt: string | null;
+}
+
+/** 轮次聚合中的成员任务（该轮某位审批人的待办及处理结果） */
+export interface FlowRoundMember {
+  taskId: number;
+  assigneeId: number;
+  assigneeName: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'transferred' | 'cancelled';
+  comment: string | null;
+  completedAt: string | null;
+}
+
+/** 轮次聚合中的动作记录（审批历史） */
+export interface FlowRoundRecord {
+  id: number;
+  operatorId: number;
+  operatorName: string | null;
+  action: string;
+  comment: string | null;
+  targetNodeId: string | null;
+  targetNodeName: string | null;
+  targetUserId: number | null;
+  targetUserName: string | null;
+  buttonLabel: string | null;
+  createdAt: string | null;
+}
+
+/**
+ * 后端聚合的轮次视图：同一审批节点在实例内每被到达一次为一轮（按节点 + 轮次）。
+ * 含该轮人员任务状态与时间、该轮动作记录、是否流程回退及目标节点、结束时间（进行中当前轮 endedAt 为 null）。
+ */
+export interface FlowRoundItem {
+  nodeId: string;
+  nodeName: string;
+  round: number;
+  multiMode: 'or' | 'and' | null;
+  members: FlowRoundMember[];
+  records: FlowRoundRecord[];
+  isReturn: boolean;
+  targetNodeId: string | null;
+  targetNodeName: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
 }
 
 /** 当前节点驳回时可选的目标节点（更早的审批节点或开始节点；默认目标排在最前） */
@@ -1488,6 +1534,8 @@ export interface FlowDetail {
   progress: FlowProgressItem[];
   history: FlowHistoryItem[];
   tasks: FlowTaskItem[];
+  /** 按节点 + 轮次聚合的轮次视图（按进入时间升序；进行中的当前轮 endedAt 为 null） */
+  rounds: FlowRoundItem[];
   /** 当前节点驳回时可选的目标（默认目标在前；无退回线时仅有上一审批节点或开始节点） */
   rejectTargets: FlowRejectTarget[];
   /** 当前审批节点的审批按钮组（多条出线人工分支各绑定按钮；单出线为默认「同意」） */

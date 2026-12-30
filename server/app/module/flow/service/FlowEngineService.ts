@@ -161,6 +161,8 @@ export interface FlowHistoryItem {
   id: number;
   nodeId: string;
   nodeName: string;
+  /** 所属节点的到达轮次（旧记录无轮次时由服务端推导） */
+  round: number;
   operatorId: number;
   operatorName: string | null;
   action: string;
@@ -181,11 +183,57 @@ export interface FlowTaskItem {
   id: number;
   nodeId: string;
   nodeName: string;
+  /** 所属节点的到达轮次（旧任务无轮次时由服务端推导） */
+  round: number;
   assigneeId: number;
   assigneeName: string | null;
   status: 'pending' | 'approved' | 'rejected' | 'transferred' | 'cancelled';
   comment: string | null;
   completedAt: string | null;
+}
+
+/** 轮次聚合中的成员任务（该轮某位审批人的待办及处理结果） */
+export interface FlowRoundMember {
+  taskId: number;
+  assigneeId: number;
+  assigneeName: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'transferred' | 'cancelled';
+  comment: string | null;
+  completedAt: string | null;
+}
+
+/** 轮次聚合中的动作记录（审批历史） */
+export interface FlowRoundRecord {
+  id: number;
+  operatorId: number;
+  operatorName: string | null;
+  action: string;
+  comment: string | null;
+  targetNodeId: string | null;
+  targetNodeName: string | null;
+  targetUserId: number | null;
+  targetUserName: string | null;
+  buttonLabel: string | null;
+  createdAt: string | null;
+}
+
+/**
+ * 后端聚合的轮次视图：同一审批节点在实例内每被到达一次为一轮（按节点 + 轮次）。
+ * 含轮次号、节点名与审批方式、该轮人员任务状态与时间、该轮动作记录、是否流程回退及目标节点、结束时间
+ * （进行中的当前轮 endedAt 为 null；旧实例无 round 时按路由与任务顺序回放推导）。
+ */
+export interface FlowRoundItem {
+  nodeId: string;
+  nodeName: string;
+  round: number;
+  multiMode: 'or' | 'and' | null;
+  members: FlowRoundMember[];
+  records: FlowRoundRecord[];
+  isReturn: boolean;
+  targetNodeId: string | null;
+  targetNodeName: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
 }
 
 /** 当前节点驳回时可选的目标节点（更早的审批节点或开始节点；默认目标排在最前） */
@@ -263,6 +311,8 @@ export interface FlowDetail {
   progress: FlowProgressItem[];
   history: FlowHistoryItem[];
   tasks: FlowTaskItem[];
+  /** 按节点 + 轮次聚合的轮次视图（按进入时间升序；进行中的当前轮 endedAt 为 null） */
+  rounds: FlowRoundItem[];
   /** 实例审批中时当前节点的驳回目标（默认目标在前；无退回线时仅有上一审批节点或开始节点） */
   rejectTargets: FlowRejectTarget[];
   /** 实例审批中时当前审批节点的审批按钮组（多条出线人工分支各绑定按钮；单出线未配置为默认「同意」） */
@@ -673,6 +723,7 @@ export class FlowEngineService {
       nodeId: task.nodeId,
       nodeName: task.nodeName,
       taskId,
+      round: this.persistedRoundOf(task),
       operatorId: Number(user.id),
       action: outcome,
       comment,
@@ -791,6 +842,7 @@ export class FlowEngineService {
       nodeId: task.nodeId,
       nodeName: task.nodeName,
       taskId,
+      round: this.persistedRoundOf(task),
       operatorId: Number(user.id),
       action: 'approve',
       comment,
@@ -930,6 +982,7 @@ export class FlowEngineService {
       nodeId: task.nodeId,
       nodeName: task.nodeName,
       taskId,
+      round: this.persistedRoundOf(task),
       operatorId: Number(user.id),
       action: 'reject',
       comment,
@@ -999,6 +1052,7 @@ export class FlowEngineService {
       nodeId: task.nodeId,
       nodeName: task.nodeName,
       taskId,
+      round: this.persistedRoundOf(task),
       operatorId: Number(user.id),
       action: 'transfer',
       comment,
@@ -1012,6 +1066,8 @@ export class FlowEngineService {
       nodeName: task.nodeName,
       assigneeId: Number(targetUser.id),
       status: 'pending',
+      // 同轮内转交不增轮次：新待办沿用原任务轮次
+      round: this.persistedRoundOf(task),
       comment: null,
       completedAt: null,
     });
@@ -1085,6 +1141,7 @@ export class FlowEngineService {
       nodeId: instance.currentNodeId ?? 'start',
       nodeName: currentNode?.name ?? '开始',
       taskId: null,
+      round: await this.currentRoundForNode(id, instance.currentNodeId ?? null),
       operatorId: Number(user.id),
       action: 'withdraw',
       comment,
@@ -1875,6 +1932,11 @@ export class FlowEngineService {
       ]),
       ...taskRows.map((item) => Number(item.assigneeId)),
     ]);
+    // 出线路由记录（按记录 id 升序）
+    const routeRows = (await this.FlowRoute.find({ instanceId: id })).sort((a, b) => Number(a.id) - Number(b.id));
+    // 轮次视图（按节点 + 轮次聚合；旧实例无 round 时按路由与任务顺序回放推导）
+    const roundView = this.resolveRounds(storedDefinition, instance, records, taskRows, routeRows, userNames);
+
     const history: FlowHistoryItem[] = records.map((item) => {
       const targetUserId =
         item.targetUserId === null || item.targetUserId === undefined ? null : Number(item.targetUserId);
@@ -1882,6 +1944,7 @@ export class FlowEngineService {
         id: Number(item.id),
         nodeId: item.nodeId,
         nodeName: item.nodeName,
+        round: roundView.recordRounds.get(Number(item.id)) ?? 1,
         operatorId: Number(item.operatorId),
         operatorName: userNames.get(Number(item.operatorId)) ?? null,
         action: item.action,
@@ -1902,6 +1965,7 @@ export class FlowEngineService {
       id: Number(item.id),
       nodeId: item.nodeId,
       nodeName: item.nodeName,
+      round: roundView.taskRounds.get(Number(item.id)) ?? 1,
       assigneeId: Number(item.assigneeId),
       assigneeName: userNames.get(Number(item.assigneeId)) ?? null,
       status: item.status,
@@ -1909,8 +1973,6 @@ export class FlowEngineService {
       completedAt: formatDateTime(item.completedAt),
     }));
 
-    // 出线路由记录（按记录 id 升序）
-    const routeRows = (await this.FlowRoute.find({ instanceId: id })).sort((a, b) => Number(a.id) - Number(b.id));
     // 已被同意过的节点（rejected / withdrawn 实例进度据此展示已完成节点）
     const approvedNodeIds = new Set(records.filter((item) => item.action === 'approve').map((item) => item.nodeId));
 
@@ -1969,6 +2031,7 @@ export class FlowEngineService {
       progress,
       history,
       tasks,
+      rounds: roundView.rounds,
       rejectTargets,
       actionButtons,
       rejectButtons,
@@ -1978,6 +2041,249 @@ export class FlowEngineService {
         withdrawInstance: await this.isInstanceWithdrawable(instance, storedDefinition, Number(user.id)),
       },
     };
+  }
+
+  /**
+   * 轮次聚合与推导（票 #106、ADR-0022）：
+   * - 已持久化 round 的任务 / 记录直接采用；缺少轮次的旧实例按路由与任务顺序回放推导：
+   *   同一审批节点每次到达按实例快照审批人顺序生成一批待办（按快照顺序循环），转交生成的任务经转交记录
+   *   （taskId → targetUserId）归属同轮，动作记录随其关联任务归属同轮（撤回等无关联任务的记录归该节点当前最大轮）；
+   * - 按「节点 + 轮次」聚合：轮次号、节点名与审批方式、该轮成员任务状态与时间、该轮动作记录、
+   *   是否流程回退及目标节点、进入 / 结束时间（进行中的当前轮 endedAt 为 null），按进入时间升序。
+   */
+  private resolveRounds(
+    definition: StoredFlowDefinition,
+    instance: FlowInstance,
+    records: FlowApprovalRecord[],
+    taskRows: FlowTask[],
+    routeRows: FlowRoute[],
+    userNames: Map<number, string>,
+  ): { taskRounds: Map<number, number>; recordRounds: Map<number, number>; rounds: FlowRoundItem[] } {
+    const nodeById = new Map(definition.nodes.map((node) => [node.id, node]));
+    const tasksByNode = new Map<string, FlowTask[]>();
+    for (const task of taskRows) {
+      const bucket = tasksByNode.get(task.nodeId) ?? [];
+      bucket.push(task);
+      tasksByNode.set(task.nodeId, bucket);
+    }
+    // 路由到达次数（目标节点为审批节点的路由）：作为旧实例推导的到达回放依据（快照审批人缺失时回退计数）
+    const arrivalCountByNode = new Map<string, number>();
+    for (const route of routeRows) {
+      arrivalCountByNode.set(route.targetNodeId, (arrivalCountByNode.get(route.targetNodeId) ?? 0) + 1);
+    }
+
+    // 1) 推导：同节点每次到达生成一批快照审批人待办（按快照顺序循环）；转交生成的任务经转交记录归属同轮
+    const derivedTaskRounds = new Map<number, number>();
+    const transferCreatedSource = new Map<number, number>();
+    for (const record of records) {
+      if (record.action !== 'transfer') continue;
+      const sourceTaskId = record.taskId === null || record.taskId === undefined ? null : Number(record.taskId);
+      const targetUserId =
+        record.targetUserId === null || record.targetUserId === undefined ? null : Number(record.targetUserId);
+      if (sourceTaskId === null || targetUserId === null) continue;
+      const candidate = (tasksByNode.get(record.nodeId) ?? [])
+        .filter(
+          (task) =>
+            Number(task.assigneeId) === targetUserId &&
+            Number(task.id) > sourceTaskId &&
+            !transferCreatedSource.has(Number(task.id)),
+        )
+        .sort((a, b) => Number(a.id) - Number(b.id))[0];
+      if (candidate) {
+        transferCreatedSource.set(Number(candidate.id), sourceTaskId);
+      }
+    }
+    for (const [nodeId, nodeTasks] of tasksByNode) {
+      const sorted = [...nodeTasks].sort((a, b) => Number(a.id) - Number(b.id));
+      const node = nodeById.get(nodeId);
+      const approvers = node && node.type === 'approval' ? approverUserIdsOf(node) : [];
+      const approverIndex = new Map<number, number>();
+      for (const userId of approvers) {
+        if (!approverIndex.has(Number(userId))) {
+          approverIndex.set(Number(userId), approverIndex.size);
+        }
+      }
+      let currentRound = 0;
+      const seenInRound = new Set<number>();
+      for (const task of sorted) {
+        const taskId = Number(task.id);
+        const transferSource = transferCreatedSource.get(taskId);
+        if (transferSource !== undefined && derivedTaskRounds.has(transferSource)) {
+          derivedTaskRounds.set(taskId, derivedTaskRounds.get(transferSource)!);
+          continue;
+        }
+        const assignee = Number(task.assigneeId);
+        const index = approverIndex.get(assignee);
+        if (index === undefined) {
+          // 转交生成的待办（非快照审批人，未匹配到转交记录时）或快照无法解析审批人：归当前轮
+          if (currentRound === 0) currentRound = 1;
+          derivedTaskRounds.set(taskId, currentRound);
+          continue;
+        }
+        if (currentRound === 0) {
+          currentRound = 1;
+        } else if (seenInRound.has(assignee) || (index === 0 && seenInRound.size > 0)) {
+          currentRound += 1;
+          seenInRound.clear();
+        }
+        seenInRound.add(assignee);
+        derivedTaskRounds.set(taskId, currentRound);
+      }
+      // 旧快照审批人名单无法解析且节点被多次到达（路由回放次数）：按任务顺序均分到各轮（保守回退，不抛错）
+      const arrivals = arrivalCountByNode.get(nodeId) ?? 0;
+      if (approvers.length === 0 && arrivals > 1 && sorted.length > 0) {
+        const total = sorted.length;
+        for (let i = 0; i < total; i += 1) {
+          const taskId = Number(sorted[i].id);
+          derivedTaskRounds.set(taskId, Math.min(arrivals, Math.floor((i * arrivals) / total) + 1));
+        }
+      }
+    }
+
+    // 动作记录随其关联任务归属轮次；撤回 / 无关联任务的记录归该节点当前最大轮次
+    const derivedRecordRounds = new Map<number, number>();
+    for (const record of records) {
+      const recordId = Number(record.id);
+      const taskId = record.taskId === null || record.taskId === undefined ? null : Number(record.taskId);
+      if (taskId !== null && derivedTaskRounds.has(taskId)) {
+        derivedRecordRounds.set(recordId, derivedTaskRounds.get(taskId)!);
+        continue;
+      }
+      let max = 0;
+      for (const task of tasksByNode.get(record.nodeId) ?? []) {
+        const round = derivedTaskRounds.get(Number(task.id)) ?? 0;
+        if (round > max) max = round;
+      }
+      derivedRecordRounds.set(recordId, max > 0 ? max : 1);
+    }
+
+    // 2) 持久化轮次优先，缺省用推导值
+    const taskRounds = new Map<number, number>();
+    for (const task of taskRows) {
+      const persisted = this.persistedRoundOf(task);
+      taskRounds.set(Number(task.id), persisted ?? derivedTaskRounds.get(Number(task.id)) ?? 1);
+    }
+    const recordRounds = new Map<number, number>();
+    for (const record of records) {
+      const persisted = this.persistedRoundOf(record);
+      recordRounds.set(Number(record.id), persisted ?? derivedRecordRounds.get(Number(record.id)) ?? 1);
+    }
+
+    // 3) 按「节点 + 轮次」聚合
+    interface RoundBucket {
+      nodeId: string;
+      round: number;
+      nodeName: string;
+      tasks: FlowTask[];
+      records: FlowApprovalRecord[];
+    }
+    const buckets = new Map<string, RoundBucket>();
+    const bucketOf = (nodeId: string, round: number, nodeName: string): RoundBucket => {
+      const key = `${nodeId}#${round}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = { nodeId, round, nodeName, tasks: [], records: [] };
+        buckets.set(key, bucket);
+      } else if (bucket.nodeName === bucket.nodeId && nodeName) {
+        bucket.nodeName = nodeName;
+      }
+      return bucket;
+    };
+    for (const task of taskRows) {
+      const round = taskRounds.get(Number(task.id)) ?? 1;
+      bucketOf(task.nodeId, round, task.nodeName).tasks.push(task);
+    }
+    for (const record of records) {
+      const round = recordRounds.get(Number(record.id)) ?? 1;
+      bucketOf(record.nodeId, round, record.nodeName).records.push(record);
+    }
+
+    // 当前活动轮：running 实例当前停留节点的最大轮次
+    const maxRoundByNode = new Map<string, number>();
+    for (const bucket of buckets.values()) {
+      const current = maxRoundByNode.get(bucket.nodeId) ?? 0;
+      if (bucket.round > current) maxRoundByNode.set(bucket.nodeId, bucket.round);
+    }
+    const activeNodeId = instance.status === 'running' ? (instance.currentNodeId ?? null) : null;
+    const activeRound = activeNodeId !== null ? (maxRoundByNode.get(activeNodeId) ?? null) : null;
+
+    const rounds: FlowRoundItem[] = [];
+    for (const bucket of buckets.values()) {
+      const sortedTasks = [...bucket.tasks].sort((a, b) => Number(a.id) - Number(b.id));
+      const sortedRecords = [...bucket.records].sort((a, b) => Number(a.id) - Number(b.id));
+      const node = nodeById.get(bucket.nodeId);
+      const members: FlowRoundMember[] = sortedTasks.map((task) => ({
+        taskId: Number(task.id),
+        assigneeId: Number(task.assigneeId),
+        assigneeName: userNames.get(Number(task.assigneeId)) ?? null,
+        status: task.status,
+        comment: task.comment ?? null,
+        completedAt: formatDateTime(task.completedAt),
+      }));
+      const roundRecords: FlowRoundRecord[] = sortedRecords.map((record) => {
+        const targetUserId =
+          record.targetUserId === null || record.targetUserId === undefined ? null : Number(record.targetUserId);
+        return {
+          id: Number(record.id),
+          operatorId: Number(record.operatorId),
+          operatorName: userNames.get(Number(record.operatorId)) ?? null,
+          action: record.action,
+          comment: record.comment ?? null,
+          targetNodeId: record.targetNodeId ?? null,
+          targetNodeName: record.targetNodeName ?? null,
+          targetUserId,
+          targetUserName: targetUserId === null ? null : (userNames.get(targetUserId) ?? null),
+          buttonLabel: record.buttonLabel ?? null,
+          createdAt: formatDateTime(record.createdAt),
+        };
+      });
+      const rejectRecord = sortedRecords.find((record) => record.action === 'reject') ?? null;
+      const firstTask = sortedTasks[0] ?? null;
+      const lastTask = sortedTasks[sortedTasks.length - 1] ?? null;
+      const lastRecord = sortedRecords[sortedRecords.length - 1] ?? null;
+      const startedAt = formatDateTime(firstTask?.createdAt ?? sortedRecords[0]?.createdAt ?? null);
+      const isActive = activeNodeId !== null && bucket.nodeId === activeNodeId && bucket.round === activeRound;
+      const endedAt = isActive
+        ? null
+        : formatDateTime(lastRecord?.createdAt ?? lastTask?.completedAt ?? lastTask?.createdAt ?? startedAt);
+      const nodeName =
+        bucket.nodeName && bucket.nodeName !== bucket.nodeId ? bucket.nodeName : (node?.name ?? bucket.nodeId);
+      rounds.push({
+        nodeId: bucket.nodeId,
+        nodeName,
+        round: bucket.round,
+        multiMode: node && node.type === 'approval' ? multiModeOf(node) : null,
+        members,
+        records: roundRecords,
+        isReturn: rejectRecord !== null,
+        targetNodeId: rejectRecord?.targetNodeId ?? null,
+        targetNodeName: rejectRecord?.targetNodeName ?? null,
+        startedAt,
+        endedAt,
+      });
+    }
+    const firstOrderOf = (round: FlowRoundItem): number => {
+      let min = Number.MAX_SAFE_INTEGER;
+      for (const task of taskRows) {
+        if (task.nodeId === round.nodeId && taskRounds.get(Number(task.id)) === round.round) {
+          min = Math.min(min, Number(task.id));
+        }
+      }
+      if (min !== Number.MAX_SAFE_INTEGER) return min;
+      for (const record of records) {
+        if (record.nodeId === round.nodeId && recordRounds.get(Number(record.id)) === round.round) {
+          min = Math.min(min, 100000 + Number(record.id));
+        }
+      }
+      return min;
+    };
+    rounds.sort((a, b) => {
+      const timeA = a.startedAt ?? '';
+      const timeB = b.startedAt ?? '';
+      if (timeA !== timeB) return timeA < timeB ? -1 : 1;
+      return firstOrderOf(a) - firstOrderOf(b);
+    });
+    return { taskRounds, recordRounds, rounds };
   }
 
   /**
@@ -2291,8 +2597,9 @@ export class FlowEngineService {
     throw new ApiError(400, `发起人所在部门的负责人不存在或已停用，无法确定审批节点「${node.name}」的部门负责人`);
   }
 
-  /** 为审批节点的每位审批人创建一条待办任务 */
+  /** 为审批节点的每位审批人创建一条待办任务（该节点每次到达取当前最大轮次 + 1 为本轮次） */
   private async createTasksForNode(instanceId: number, node: FlowApprovalNode): Promise<void> {
+    const round = await this.nextRoundForNode(instanceId, node.id);
     for (const userId of approverUserIdsOf(node)) {
       await this.FlowTask.create({
         instanceId,
@@ -2300,10 +2607,43 @@ export class FlowEngineService {
         nodeName: node.name,
         assigneeId: userId,
         status: 'pending',
+        round,
         comment: null,
         completedAt: null,
       });
     }
+  }
+
+  /** 任务 / 审批记录已持久化的轮次（旧数据无轮次时为 null，由详情读侧推导补齐） */
+  private persistedRoundOf(row: FlowTask | FlowApprovalRecord): number | null {
+    const raw = row.round;
+    if (raw === null || raw === undefined) {
+      return null;
+    }
+    const value = Number(raw);
+    return Number.isInteger(value) && value > 0 ? value : null;
+  }
+
+  /** 该节点已落库的最大轮次（无任务或旧数据均无轮次时为 null） */
+  private async currentRoundForNode(instanceId: number, nodeId: string | null): Promise<number | null> {
+    if (!nodeId) {
+      return null;
+    }
+    const rows = await this.FlowTask.find({ instanceId, nodeId });
+    let max: number | null = null;
+    for (const row of rows) {
+      const value = this.persistedRoundOf(row);
+      if (value !== null && (max === null || value > max)) {
+        max = value;
+      }
+    }
+    return max;
+  }
+
+  /** 进入审批节点生成待办时的轮次：该节点当前最大轮次 + 1（首次到达为第 1 轮） */
+  private async nextRoundForNode(instanceId: number, nodeId: string): Promise<number> {
+    const max = await this.currentRoundForNode(instanceId, nodeId);
+    return (max ?? 0) + 1;
   }
 
   /** 为经过的抄送节点的每位抄送人创建一条抄送记录（旧版在途快照兼容；不生成任务，不阻塞流转） */

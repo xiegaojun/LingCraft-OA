@@ -300,6 +300,7 @@ export class AppBootstrap implements ILifecycleBoot {
   /**
    * 旧开发库的 flow_approval_record 由 #13 创建（无驳回目标/转交流水字段，task_id 非空），
    * realm.sync 不会改动已存在的表；这里幂等补齐 #15 新增列并允许 task_id 为空（撤回记录无关联任务）。
+   * 票 #106：flow_approval_record 与 flow_task 增轮次列 round（存量可空，读侧按路由与任务顺序推导）。
    */
   private async ensureLegacyFlowColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
     const result = (await realm.query(
@@ -308,28 +309,42 @@ export class AppBootstrap implements ILifecycleBoot {
        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'flow_approval_record'`,
     )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
     const rows = Array.isArray(result) ? result : (result?.rows ?? []);
-    if (rows.length === 0) {
-      // 空库：flow_approval_record 尚不存在，稍后由 realm.sync 按模型完整建表
-      return;
+    if (rows.length > 0) {
+      const columns = new Map<string, string>();
+      for (const row of rows) {
+        const name = String(row.column_name ?? Object.values(row)[0]).toLowerCase();
+        const nullable = String(row.is_nullable ?? Object.values(row)[1] ?? '').toUpperCase();
+        columns.set(name, nullable);
+      }
+      const additions: string[] = [];
+      if (!columns.has('target_node_id')) additions.push('ADD COLUMN `target_node_id` VARCHAR(64) NULL');
+      if (!columns.has('target_node_name')) additions.push('ADD COLUMN `target_node_name` VARCHAR(64) NULL');
+      if (!columns.has('target_user_id')) additions.push('ADD COLUMN `target_user_id` BIGINT NULL');
+      if (!columns.has('button_id')) additions.push('ADD COLUMN `button_id` BIGINT NULL');
+      if (!columns.has('button_code')) additions.push('ADD COLUMN `button_code` VARCHAR(128) NULL');
+      if (!columns.has('button_label')) additions.push('ADD COLUMN `button_label` VARCHAR(64) NULL');
+      if (!columns.has('round')) additions.push('ADD COLUMN `round` INT NULL');
+      if (columns.has('task_id') && columns.get('task_id') === 'NO')
+        additions.push('MODIFY COLUMN `task_id` BIGINT NULL');
+      if (additions.length > 0) {
+        await realm.query(`ALTER TABLE \`flow_approval_record\` ${additions.join(', ')}`);
+        this.app.logger.info('[bootstrap] migrated flow_approval_record columns: %s', additions.join(', '));
+      }
     }
-    const columns = new Map<string, string>();
-    for (const row of rows) {
-      const name = String(row.column_name ?? Object.values(row)[0]).toLowerCase();
-      const nullable = String(row.is_nullable ?? Object.values(row)[1] ?? '').toUpperCase();
-      columns.set(name, nullable);
-    }
-    const additions: string[] = [];
-    if (!columns.has('target_node_id')) additions.push('ADD COLUMN `target_node_id` VARCHAR(64) NULL');
-    if (!columns.has('target_node_name')) additions.push('ADD COLUMN `target_node_name` VARCHAR(64) NULL');
-    if (!columns.has('target_user_id')) additions.push('ADD COLUMN `target_user_id` BIGINT NULL');
-    if (!columns.has('button_id')) additions.push('ADD COLUMN `button_id` BIGINT NULL');
-    if (!columns.has('button_code')) additions.push('ADD COLUMN `button_code` VARCHAR(128) NULL');
-    if (!columns.has('button_label')) additions.push('ADD COLUMN `button_label` VARCHAR(64) NULL');
-    if (columns.has('task_id') && columns.get('task_id') === 'NO')
-      additions.push('MODIFY COLUMN `task_id` BIGINT NULL');
-    if (additions.length > 0) {
-      await realm.query(`ALTER TABLE \`flow_approval_record\` ${additions.join(', ')}`);
-      this.app.logger.info('[bootstrap] migrated flow_approval_record columns: %s', additions.join(', '));
+    const taskResult = (await realm.query(
+      `SELECT COLUMN_NAME AS column_name
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'flow_task'`,
+    )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+    const taskRows = Array.isArray(taskResult) ? taskResult : (taskResult?.rows ?? []);
+    if (taskRows.length > 0) {
+      const taskColumns = new Set(
+        taskRows.map((row) => String(row.column_name ?? Object.values(row)[0]).toLowerCase()),
+      );
+      if (!taskColumns.has('round')) {
+        await realm.query('ALTER TABLE `flow_task` ADD COLUMN `round` INT NULL');
+        this.app.logger.info('[bootstrap] added missing flow_task column: round');
+      }
     }
   }
 
