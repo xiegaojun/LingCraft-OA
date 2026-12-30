@@ -215,6 +215,218 @@ test.describe('审批记录组件：纵向步骤条（Seam B）', () => {
     await expect(countersignWin.getByTestId('approval-record-status')).toHaveText('审批中');
   });
 
+  test('多次退回后按轮次卡渲染：当前节点仅统计本轮（共 2 人）、未处理文案、会签进度按本轮', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(300_000);
+    const { token, adminId } = await adminSession(request);
+    await loginAsAdmin(page);
+
+    const menus = await apiGetList<{ id: number; code: string | null }>(request, token, '/api/menus?pageSize=100');
+    const centerMenu = menus.find((item) => item.code === 'flow-center');
+    expect(centerMenu, '内置菜单 flow-center').toBeTruthy();
+    const role = (await apiPost(request, token, '/api/roles', {
+      name: '轮次审批岗',
+      menuIds: [centerMenu!.id],
+    })) as { id: number };
+    const createApprover = async (username: string, name: string): Promise<{ id: number; token: string }> => {
+      const user = (await apiPost(request, token, '/api/users', {
+        username,
+        name,
+        password: `${username}-pass`,
+        roleIds: [role.id],
+      })) as { id: number };
+      return { id: user.id, token: await loginToken(request, username, `${username}-pass`) };
+    };
+    const u2 = await createApprover('round_u2', '刘礼桢');
+    const u3 = await createApprover('round_u3', '钱磊');
+    const u4 = await createApprover('round_u4', '戴岳');
+    const u5 = await createApprover('round_u5', '杜洋洋');
+
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '轮次测试单',
+      tableName: 'e2e_t106_round',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+      layout: [
+        { type: 'field', name: 'title' },
+        { type: 'approvalRecord', title: '审批记录' },
+      ],
+    })) as { id: number };
+    const flow = (await apiPost(request, token, '/api/flows', {
+      name: '轮次测试流程',
+      formId: form.id,
+      definition: {
+        version: 3,
+        nodes: [
+          { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+          {
+            id: 'approve_1',
+            type: 'approval',
+            name: '审批1',
+            x: 320,
+            y: 160,
+            approver: { type: 'user', userIds: [adminId] },
+            multiMode: 'or',
+          },
+          {
+            id: 'approve_2',
+            type: 'approval',
+            name: '审批2',
+            x: 540,
+            y: 160,
+            approver: { type: 'user', userIds: [u2.id, u3.id] },
+            multiMode: 'or',
+          },
+          {
+            id: 'approve_3',
+            type: 'approval',
+            name: '审批3',
+            x: 760,
+            y: 160,
+            approver: { type: 'user', userIds: [u4.id, u5.id] },
+            multiMode: 'and',
+          },
+          { id: 'end', type: 'end', name: '结束', x: 980, y: 160 },
+        ],
+        edges: [
+          { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'approve_2', button: { name: '同意' } },
+          { id: 'e3', sourceNodeId: 'approve_2', targetNodeId: 'approve_1', button: { name: '退回' } },
+          { id: 'e4', sourceNodeId: 'approve_2', targetNodeId: 'approve_3', button: { name: '同意' } },
+          { id: 'e5', sourceNodeId: 'approve_3', targetNodeId: 'approve_2', button: { name: '退回' } },
+          { id: 'e6', sourceNodeId: 'approve_3', targetNodeId: 'end', button: { name: '同意' } },
+        ],
+      },
+    })) as { id: number };
+    expect(flow.id).toBeGreaterThan(0);
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '轮次测试',
+      icon: '📝',
+      sort: 291,
+      contentType: 'form',
+      target: String(form.id),
+    })) as { id: number };
+
+    // 打开运行时创建记录并提交审批：当前停在审批1 第 1 轮
+    await page.goto('/desktop');
+    await page.locator(`.desktop-icon[data-menu-id="${menu.id}"]`).dblclick();
+    const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
+    await runtimeWin.getByTestId('runtime-field-title').fill('轮次单据');
+    await runtimeWin.getByTestId('runtime-submit').click();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('保存成功');
+    const recordId = Number(/(\d+)/.exec(await runtimeWin.getByTestId('runtime-record-id').innerText())![1]);
+    await runtimeWin.getByTestId('runtime-submit-approval').click();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toContainText('已提交审批');
+
+    interface DetailTask {
+      id: number;
+      nodeId: string;
+      assigneeId: number;
+      status: string;
+      round: number;
+    }
+    interface DetailBody {
+      tasks: DetailTask[];
+      instance: { status: string; currentNodeId: string | null };
+    }
+    const readDetail = async (): Promise<DetailBody> =>
+      (await apiGet(request, token, `/api/flows/records/${form.id}/${recordId}/detail`)) as DetailBody;
+    const act = async (
+      userToken: string,
+      userId: number,
+      nodeId: string,
+      action: 'approve' | 'reject',
+      edgeId: string,
+      comment?: string,
+    ): Promise<void> => {
+      const detail = await readDetail();
+      const task = detail.tasks.find(
+        (item) => item.nodeId === nodeId && item.assigneeId === userId && item.status === 'pending',
+      );
+      expect(task, `节点 ${nodeId} 待办（用户 ${userId}）`).toBeTruthy();
+      await apiPost(request, userToken, `/api/flow-center/tasks/${task!.id}/${action}`, {
+        ...(comment ? { comment } : {}),
+        edgeId,
+      });
+    };
+
+    // 审批1 同意 → 审批2 第 1 轮 u2 退回 → 审批1 第 2 轮同意 → 审批2 第 2 轮 u3 同意（u2 自动取消）
+    await act(token, adminId, 'approve_1', 'approve', 'e2', '同意上报');
+    await act(u2.token, u2.id, 'approve_2', 'reject', 'e3', '请补充材料');
+    await act(token, adminId, 'approve_1', 'approve', 'e2');
+    await act(u3.token, u3.id, 'approve_2', 'approve', 'e4');
+    // 审批3 第 1 轮（会签）u4 同意、u5 退回 → 当前回到审批2 第 3 轮
+    await act(u4.token, u4.id, 'approve_3', 'approve', 'e6');
+    await act(u5.token, u5.id, 'approve_3', 'reject', 'e5', '需重新复核');
+
+    await page.goto(`/desktop?recordId=${recordId}`);
+    const restoredWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(restoredWin.getByTestId('approval-record-status')).toHaveText('审批中');
+
+    // 当前节点只统计本轮：2 人（历史两轮任务不再混入显示 6 人）
+    const currentStep = restoredWin.locator('[data-testid="approval-record-step"][data-status="current"]');
+    await expect(currentStep).toHaveAttribute('data-node-name', '审批2');
+    await expect(currentStep).toContainText('第 3 轮');
+    await expect(currentStep).toContainText('待审批人名单 · 共 2 人');
+    await expect(currentStep).toContainText('当前待刘礼桢、钱磊签署');
+    await expect(currentStep.getByTestId('approval-record-current-approver')).toHaveCount(2);
+    await expect(currentStep).not.toContainText('共 6 人');
+
+    // 已结束轮次卡：同节点同轮归同一张卡；自动取消显示「未处理」；退回保留按钮与目标节点说明
+    const roundSteps = restoredWin.locator('[data-testid="approval-record-step"][data-kind="round"]');
+    const roundOf = (nodeName: string, roundLabel: string) =>
+      restoredWin
+        .locator(`[data-testid="approval-record-step"][data-kind="round"][data-node-name="${nodeName}"]`)
+        .filter({ hasText: roundLabel });
+    const approve2Round1 = roundOf('审批2', '第 1 轮');
+    await expect(approve2Round1).toHaveCount(1);
+    await expect(approve2Round1.getByTestId('approval-record-round-member')).toHaveCount(2);
+    await expect(approve2Round1).toContainText('已退回');
+    await expect(approve2Round1).toContainText('未处理');
+    await expect(approve2Round1).not.toContainText('已取消');
+    await expect(approve2Round1.getByTestId('approval-record-reject-target')).toContainText(
+      '出线按钮「退回」→ 目标节点：审批1',
+    );
+    const approve2Round2 = roundOf('审批2', '第 2 轮');
+    await expect(approve2Round2).toHaveCount(1);
+    await expect(approve2Round2).toContainText('已同意');
+    await expect(approve2Round2).toContainText('未处理');
+    await expect(approve2Round2.getByTestId('approval-record-reject-target')).toHaveCount(0);
+
+    // 审批3 只到达过一次：不显示「第 N 轮」；会签 + 流程回退 + 退回目标保留
+    const approve3Round = restoredWin.locator(
+      '[data-testid="approval-record-step"][data-kind="round"][data-node-name="审批3"]',
+    );
+    await expect(approve3Round).toHaveCount(1);
+    await expect(approve3Round).not.toContainText('第 1 轮');
+    await expect(approve3Round).toContainText('会签');
+    await expect(approve3Round).toContainText('流程回退');
+    await expect(approve3Round.getByTestId('approval-record-reject-target')).toContainText(
+      '出线按钮「退回」→ 目标节点：审批2',
+    );
+    // 审批1 到达两次：第 1 轮 / 第 2 轮
+    await expect(
+      restoredWin.locator('[data-testid="approval-record-step"][data-kind="round"][data-node-name="审批1"]'),
+    ).toHaveCount(2);
+    await expect(roundOf('审批1', '第 1 轮')).toHaveCount(1);
+    await expect(roundOf('审批1', '第 2 轮')).toHaveCount(1);
+    await expect(roundSteps).toHaveCount(5);
+
+    // 审批2 第 3 轮同意 → 审批3 第 2 轮：会签进度只按本轮（0 / 2，而非跨轮累加的 1 / 4）
+    await act(u2.token, u2.id, 'approve_2', 'approve', 'e4');
+    await page.goto(`/desktop?recordId=${recordId}`);
+    const secondWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    const secondCurrent = secondWin.locator('[data-testid="approval-record-step"][data-status="current"]');
+    await expect(secondCurrent).toHaveAttribute('data-node-name', '审批3');
+    await expect(secondCurrent).toContainText('第 2 轮');
+    await expect(secondCurrent).toContainText('待审批人名单 · 共 2 人');
+    await expect(secondCurrent.getByTestId('approval-record-countersign')).toContainText('0 / 2');
+    await expect(secondCurrent.getByTestId('approval-record-countersign')).not.toContainText('1 / 4');
+    await expect(secondCurrent.getByTestId('approval-record-current-approver')).toHaveCount(2);
+  });
+
   test('设计器画布：审批记录组件渲染 miniature 步骤条预览（禁用态，替换一行文字占位）', async ({ page }) => {
     test.setTimeout(120_000);
     await loginAsAdmin(page);

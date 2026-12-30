@@ -3,7 +3,7 @@ import { computed, h, ref, watch } from 'vue';
 import { fetchRecordFlowDetail } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import { avatarColor, avatarInitial } from '@/utils/avatar';
-import type { FlowDetail, FlowHistoryItem, FlowNodePreview, FlowProgressItem } from '@/types/api';
+import type { FlowDetail, FlowNodePreview, FlowProgressItem, FlowRoundItem } from '@/types/api';
 import { flowActionLabel, flowMultiModeLabel, flowStatusLabel, flowTaskStatusLabel } from '@/views/flow/flow-format';
 
 /**
@@ -62,15 +62,18 @@ interface StepTag {
 interface StepPerson {
   key: string;
   name: string;
+  /** 底层任务状态：pending / approved / rejected / transferred / cancelled */
+  status: string;
   done: boolean;
   statusText: string;
+  tone: TagTone;
   time: string;
 }
 
-/** 步骤条上的一步：已完成（提交 / 审批历史）、当前节点、未来节点 */
+/** 步骤条上的一步：已完成（提交）、当前节点、未来节点 */
 interface RecordStep {
   key: string;
-  kind: 'submit' | 'history' | 'current' | 'future';
+  kind: 'submit' | 'current' | 'future';
   status: 'done' | 'current' | 'future';
   nodeId: string;
   nodeName: string;
@@ -81,10 +84,12 @@ interface RecordStep {
   actionTag: StepTag | null;
   comment: string;
   rejectTarget: string;
-  /** 当前节点待办人（含已同意 / 待审批） */
+  /** 当前节点本轮任务（含已同意 / 待处理 / 未处理 / 已转交） */
   people: StepPerson[];
+  /** 当前节点本轮剩余待处理人（「共 N 人」与副文案只统计本轮待处理人） */
+  pendingPeople: StepPerson[];
   stackPending: string;
-  /** 会签完成进度（仅会签节点） */
+  /** 会签完成进度（仅会签节点，只按本轮计算） */
   multiProgress: { done: number; total: number } | null;
   /** 未来节点审批人来源 */
   sourceLabel: string;
@@ -96,6 +101,33 @@ interface RecordStep {
   /** 多分支标注（「按审批结果流转」） */
   branchHint: string;
 }
+
+/** 轮次卡内的一条动作记录（审批历史） */
+interface RoundRecordView {
+  key: string;
+  actorName: string;
+  actionText: string;
+  actionTone: TagTone;
+  comment: string;
+  targetText: string;
+  isTransfer: boolean;
+  time: string;
+}
+
+/** 已结束轮次卡：同一审批节点同一次到达的全部人员任务状态、动作记录与回退目标 */
+interface RoundStep {
+  key: string;
+  kind: 'round';
+  status: 'done';
+  nodeId: string;
+  nodeName: string;
+  tags: StepTag[];
+  time: string;
+  members: StepPerson[];
+  records: RoundRecordView[];
+}
+
+type TimelineStep = RecordStep | RoundStep;
 
 const loading = ref(false);
 const error = ref('');
@@ -168,6 +200,7 @@ function emptyStep(
     comment: '',
     rejectTarget: '',
     people: [],
+    pendingPeople: [],
     stackPending: '',
     multiProgress: null,
     sourceLabel: '',
@@ -180,51 +213,95 @@ function emptyStep(
   };
 }
 
-function historyStep(
-  item: FlowHistoryItem,
-  round: number,
-  roundTotal: number,
-  node: FlowProgressItem | undefined,
-): RecordStep {
-  const tags: StepTag[] = [];
-  const mode = multiModeTag(node);
-  if (mode) {
-    tags.push(mode);
-  }
-  if (item.action === 'reject') {
-    tags.push({ text: '流程回退', tone: 'danger' });
-  }
-  const buttonName = item.buttonLabel || flowActionLabel(item.action);
-  let rejectTarget = '';
-  if (item.action === 'reject' && item.targetNodeName) {
-    rejectTarget = `出线按钮「${buttonName}」→ 目标节点：${item.targetNodeName}`;
-  } else if (item.action === 'transfer' && item.targetUserName) {
-    rejectTarget = `转交给：${item.targetUserName}`;
-  }
-  return emptyStep({
-    key: `history-${item.id}`,
-    kind: 'history',
-    status: 'done',
-    nodeId: item.nodeId,
-    nodeName: item.nodeName,
-    tags,
-    sub: roundTotal > 1 ? `第 ${round} 轮` : '',
-    time: item.createdAt ?? '',
-    actorName: item.operatorName || '—',
-    actionTag: { text: buttonName, tone: actionTone(item.action) },
-    comment: item.comment ?? '',
-    rejectTarget,
-  });
+/** 任务状态语义色：已同意（成功）/ 待处理（警示）/ 已退回（危险）/ 已转交（品牌）/ 未处理（中性） */
+function taskTone(status: string): TagTone {
+  if (status === 'approved') return 'success';
+  if (status === 'pending') return 'warning';
+  if (status === 'rejected') return 'danger';
+  if (status === 'transferred') return 'brand';
+  return 'info';
 }
 
-const steps = computed<RecordStep[]>(() => {
+function personOf(key: string, name: string, status: string, time: string): StepPerson {
+  return {
+    key,
+    name,
+    status,
+    done: status === 'approved',
+    statusText: flowTaskStatusLabel(status),
+    tone: taskTone(status),
+    time,
+  };
+}
+
+/** 已结束轮次卡：按「节点 + 轮次」聚合人员状态、动作记录、回退目标与结束时间 */
+function roundStep(round: FlowRoundItem, showRoundNo: boolean): RoundStep {
+  const tags: StepTag[] = [];
+  if (showRoundNo) {
+    tags.push({ text: `第 ${round.round} 轮`, tone: 'info' });
+  }
+  const modeLabel = flowMultiModeLabel(round.multiMode);
+  if (modeLabel) {
+    tags.push({ text: modeLabel, tone: 'violet' });
+  }
+  if (round.isReturn) {
+    tags.push({ text: '流程回退', tone: 'danger' });
+  }
+  const members = round.members.map((member) =>
+    personOf(
+      `task-${member.taskId}`,
+      member.assigneeName || `#${member.assigneeId}`,
+      member.status,
+      member.completedAt ?? '',
+    ),
+  );
+  const records: RoundRecordView[] = round.records.map((record) => {
+    const buttonName = record.buttonLabel || flowActionLabel(record.action);
+    let targetText = '';
+    let isTransfer = false;
+    if (record.action === 'reject' && record.targetNodeName) {
+      targetText = `出线按钮「${buttonName}」→ 目标节点：${record.targetNodeName}`;
+    } else if (record.action === 'transfer' && record.targetUserName) {
+      targetText = `转交给：${record.targetUserName}`;
+      isTransfer = true;
+    }
+    return {
+      key: `record-${record.id}`,
+      actorName: record.operatorName || '—',
+      actionText: buttonName,
+      actionTone: actionTone(record.action),
+      comment: record.comment ?? '',
+      targetText,
+      isTransfer,
+      time: record.createdAt ?? '',
+    };
+  });
+  return {
+    key: `round-${round.nodeId}-${round.round}`,
+    kind: 'round',
+    status: 'done',
+    nodeId: round.nodeId,
+    nodeName: round.nodeName,
+    tags,
+    time: round.endedAt ?? round.startedAt ?? '',
+    members,
+    records,
+  };
+}
+
+const steps = computed<TimelineStep[]>(() => {
   const data = detail.value;
   if (!data) {
     return [];
   }
   const progressById = new Map(data.progress.map((item) => [item.nodeId, item]));
   const previewById = new Map((data.nodePreviews ?? []).map((item) => [item.nodeId, item]));
-  const result: RecordStep[] = [];
+  const rounds = data.rounds ?? [];
+  const maxRoundByNode = new Map<string, number>();
+  for (const round of rounds) {
+    maxRoundByNode.set(round.nodeId, Math.max(maxRoundByNode.get(round.nodeId) ?? 0, round.round));
+  }
+  const result: TimelineStep[] = [];
 
   // 1) 发起人提交（开始节点）也算一步
   const startNode = data.progress.find((item) => item.nodeType === 'start');
@@ -242,34 +319,57 @@ const steps = computed<RecordStep[]>(() => {
     }),
   );
 
-  // 2) 审批历史按时间顺序展开（同节点多轮标注第 N 轮）
-  const roundTotal = new Map<string, number>();
-  for (const item of data.history) {
-    roundTotal.set(item.nodeId, (roundTotal.get(item.nodeId) ?? 0) + 1);
-  }
-  const roundSeen = new Map<string, number>();
-  for (const item of data.history) {
-    const round = (roundSeen.get(item.nodeId) ?? 0) + 1;
-    roundSeen.set(item.nodeId, round);
-    result.push(historyStep(item, round, roundTotal.get(item.nodeId) ?? 1, progressById.get(item.nodeId)));
+  // 2) 已结束轮次卡（按进入时间排序）：同一节点同轮的动作归同一张卡；当前活动轮由下方当前节点卡展示
+  for (const round of rounds) {
+    if (round.endedAt === null) {
+      continue;
+    }
+    result.push(roundStep(round, (maxRoundByNode.get(round.nodeId) ?? 1) > 1));
   }
 
-  // 3) 当前节点：待审批人头像叠层 + 或签 / 会签标记（会签给 x/y 进度）
+  // 3) 当前节点：只取本轮任务；「待审批人名单 · 共 N 人」N = 本轮剩余待处理人数
   if (data.instance.status === 'running' && data.instance.currentNodeId) {
     const nodeId = data.instance.currentNodeId;
     const node = progressById.get(nodeId);
     const mode = multiModeTag(node);
-    const tasks = data.tasks.filter((task) => task.nodeId === nodeId);
-    const people: StepPerson[] = tasks.map((task) => ({
-      key: `task-${task.id}`,
-      name: task.assigneeName || `#${task.assigneeId}`,
-      done: task.status === 'approved',
-      statusText: flowTaskStatusLabel(task.status),
-      time: task.completedAt ?? '',
-    }));
-    const pendingNames = people.filter((person) => !person.done).map((person) => person.name);
+    const nodeRounds = rounds.filter((round) => round.nodeId === nodeId);
+    const activeRound = nodeRounds.find((round) => round.endedAt === null) ?? nodeRounds[nodeRounds.length - 1];
+    const currentRoundNo =
+      activeRound?.round ||
+      Math.max(0, ...data.tasks.filter((task) => task.nodeId === nodeId).map((task) => task.round)) ||
+      1;
+    const members = activeRound
+      ? activeRound.members
+      : data.tasks
+          .filter((task) => task.nodeId === nodeId && task.round === currentRoundNo)
+          .map((task) => ({
+            taskId: task.id,
+            assigneeId: task.assigneeId,
+            assigneeName: task.assigneeName,
+            status: task.status,
+            comment: task.comment,
+            completedAt: task.completedAt,
+          }));
+    const people: StepPerson[] = members.map((member) =>
+      personOf(
+        `task-${member.taskId}`,
+        member.assigneeName || `#${member.assigneeId}`,
+        member.status,
+        member.completedAt ?? '',
+      ),
+    );
+    const pendingPeople = people.filter((person) => person.status === 'pending');
+    const pendingNames = pendingPeople.map((person) => person.name);
     const stackPending =
       people.length === 0 ? '' : pendingNames.length === 0 ? '全部已处理' : `当前待${pendingNames.join('、')}签署`;
+    const showRoundNo = (maxRoundByNode.get(nodeId) ?? currentRoundNo) > 1;
+    const currentTags: StepTag[] = [{ text: '当前节点', tone: 'warning' }];
+    if (showRoundNo) {
+      currentTags.push({ text: `第 ${currentRoundNo} 轮`, tone: 'info' });
+    }
+    if (mode) {
+      currentTags.push(mode);
+    }
     result.push(
       emptyStep({
         key: `current-${nodeId}`,
@@ -277,9 +377,10 @@ const steps = computed<RecordStep[]>(() => {
         status: 'current',
         nodeId,
         nodeName: node?.nodeName || data.instance.currentNodeName || '当前节点',
-        tags: [{ text: '当前节点', tone: 'warning' }, ...(mode ? [mode] : [])],
+        tags: currentTags,
         time: '待审批',
         people,
+        pendingPeople,
         stackPending,
         multiProgress:
           mode?.text === '会签' ? { done: people.filter((person) => person.done).length, total: people.length } : null,
@@ -340,10 +441,20 @@ function statusTone(status: string): TagTone {
   return 'info';
 }
 
-function dotClass(step: RecordStep): string {
+function dotClass(step: TimelineStep): string {
+  if (step.kind === 'round') {
+    return step.tags.some((tag) => tag.text === '流程回退') ? 'is-reject' : 'is-done';
+  }
   if (step.status === 'current') return 'is-current';
   if (step.status === 'future') return 'is-future';
   return step.actionTag?.tone === 'danger' ? 'is-reject' : 'is-done';
+}
+
+function dotIcon(step: TimelineStep): 'check' | 'back' {
+  if (step.kind === 'round') {
+    return step.tags.some((tag) => tag.text === '流程回退') ? 'back' : 'check';
+  }
+  return step.actionTag?.tone === 'danger' ? 'back' : 'check';
 }
 
 function progressPercent(step: RecordStep): string {
@@ -414,11 +525,7 @@ function progressPercent(step: RecordStep): string {
       >
         <div class="ar-rail">
           <span class="ar-dot" :class="dotClass(step)">
-            <ArIcon
-              v-if="step.status === 'done'"
-              :name="step.actionTag?.tone === 'danger' ? 'back' : 'check'"
-              :size="12"
-            />
+            <ArIcon v-if="step.status === 'done'" :name="dotIcon(step)" :size="12" />
           </span>
         </div>
 
@@ -432,7 +539,7 @@ function progressPercent(step: RecordStep): string {
               <span v-for="tag in step.tags" :key="tag.text" class="ar-tag" :class="`tone-${tag.tone}`">{{
                 tag.text
               }}</span>
-              <span v-if="step.sub" class="ar-sub">{{ step.sub }}</span>
+              <span v-if="step.kind !== 'round' && step.sub" class="ar-sub">{{ step.sub }}</span>
             </div>
             <span class="ar-time">
               <ArIcon name="clock" :size="12" />
@@ -440,38 +547,78 @@ function progressPercent(step: RecordStep): string {
             </span>
           </div>
 
-          <!-- 已完成：审批人头像 + 姓名、动作（按钮名语义色）、审批备注、时间 -->
-          <div v-if="step.kind === 'submit' || step.kind === 'history'" class="ar-actor">
-            <span class="ar-avatar" :style="{ background: avatarColor(step.actorName) }">{{
-              avatarInitial(step.actorName)
-            }}</span>
-            <span class="ar-actor-name">{{ step.actorName }}</span>
-            <span class="ar-spacer"></span>
-            <span
-              v-if="step.actionTag"
-              class="ar-tag"
-              :class="`tone-${step.actionTag.tone}`"
-              data-testid="approval-record-step-action"
-            >
-              {{ step.actionTag.text }}
-            </span>
-          </div>
-          <div v-if="step.comment" class="ar-comment" data-testid="approval-record-step-comment">
-            <span class="ar-comment-label">审批备注</span>
-            <span>{{ step.comment }}</span>
-          </div>
-          <div v-if="step.rejectTarget" class="ar-reject-target" data-testid="approval-record-reject-target">
-            <ArIcon name="back" :size="13" />
-            <span>{{ step.rejectTarget }}</span>
-          </div>
+          <!-- 发起人提交：头像 + 姓名 + 提交标记 -->
+          <template v-if="step.kind === 'submit'">
+            <div class="ar-actor">
+              <span class="ar-avatar" :style="{ background: avatarColor(step.actorName) }">{{
+                avatarInitial(step.actorName)
+              }}</span>
+              <span class="ar-actor-name">{{ step.actorName }}</span>
+              <span class="ar-spacer"></span>
+              <span
+                v-if="step.actionTag"
+                class="ar-tag"
+                :class="`tone-${step.actionTag.tone}`"
+                data-testid="approval-record-step-action"
+              >
+                {{ step.actionTag.text }}
+              </span>
+            </div>
+          </template>
 
-          <!-- 当前节点：待审批人头像叠层 + 或签 / 会签标记（会签 x/y 进度） -->
+          <!-- 已结束轮次卡：该轮人员任务状态（已同意 / 未处理 / 已退回 / 已转交）+ 该轮动作记录 + 回退目标 -->
+          <template v-if="step.kind === 'round'">
+            <div v-if="step.members.length > 0" class="ar-chips ar-round-members">
+              <span
+                v-for="person in step.members"
+                :key="person.key"
+                class="ar-chip"
+                :class="{ 'is-done': person.done, 'is-muted': person.status === 'cancelled' }"
+                data-testid="approval-record-round-member"
+              >
+                <span class="ar-avatar is-sm" :style="{ background: avatarColor(person.name) }">{{
+                  avatarInitial(person.name)
+                }}</span>
+                <span class="ar-chip-name">{{ person.name }}</span>
+                <span class="ar-tag" :class="`tone-${person.tone}`">{{ person.statusText }}</span>
+                <span v-if="person.time" class="ar-chip-time">{{ person.time }}</span>
+              </span>
+            </div>
+            <div v-for="record in step.records" :key="record.key" class="ar-round-record">
+              <div class="ar-actor">
+                <span class="ar-avatar" :style="{ background: avatarColor(record.actorName) }">{{
+                  avatarInitial(record.actorName)
+                }}</span>
+                <span class="ar-actor-name">{{ record.actorName }}</span>
+                <span class="ar-spacer"></span>
+                <span class="ar-tag" :class="`tone-${record.actionTone}`" data-testid="approval-record-step-action">{{
+                  record.actionText
+                }}</span>
+              </div>
+              <div v-if="record.comment" class="ar-comment" data-testid="approval-record-step-comment">
+                <span class="ar-comment-label">审批备注</span>
+                <span>{{ record.comment }}</span>
+              </div>
+              <div
+                v-if="record.targetText"
+                class="ar-reject-target"
+                :class="{ 'is-transfer': record.isTransfer }"
+                data-testid="approval-record-reject-target"
+              >
+                <ArIcon :name="record.isTransfer ? 'userPlus' : 'back'" :size="13" />
+                <span>{{ record.targetText }}</span>
+              </div>
+            </div>
+          </template>
+
+          <!-- 当前节点：待审批人头像叠层（本轮待处理）+ 或签 / 会签标记（会签 x/y 进度按本轮） -->
+
           <template v-if="step.kind === 'current'">
             <div class="ar-current">
               <div class="ar-stack">
                 <div class="ar-avatar-stack">
                   <span
-                    v-for="person in step.people.slice(0, 4)"
+                    v-for="person in step.pendingPeople.slice(0, 4)"
                     :key="person.key"
                     class="ar-avatar"
                     :style="{ background: avatarColor(person.name) }"
@@ -479,7 +626,7 @@ function progressPercent(step: RecordStep): string {
                   >
                 </div>
                 <div>
-                  <div class="ar-stack-title">待审批人名单 · 共 {{ step.people.length }} 人</div>
+                  <div class="ar-stack-title">待审批人名单 · 共 {{ step.pendingPeople.length }} 人</div>
                   <div v-if="step.stackPending" class="ar-stack-sub">{{ step.stackPending }}</div>
                 </div>
               </div>
@@ -512,9 +659,7 @@ function progressPercent(step: RecordStep): string {
                   avatarInitial(person.name)
                 }}</span>
                 <span class="ar-chip-name">{{ person.name }}</span>
-                <span class="ar-tag" :class="person.done ? 'tone-success' : 'tone-warning'">{{
-                  person.statusText
-                }}</span>
+                <span class="ar-tag" :class="`tone-${person.tone}`">{{ person.statusText }}</span>
                 <span v-if="person.time" class="ar-chip-time">{{ person.time }}</span>
               </span>
             </div>
@@ -557,7 +702,11 @@ function progressPercent(step: RecordStep): string {
             </div>
           </template>
 
-          <div v-if="step.branchHint" class="ar-branch-hint" data-testid="approval-record-branch-hint">
+          <div
+            v-if="step.kind !== 'round' && step.branchHint"
+            class="ar-branch-hint"
+            data-testid="approval-record-branch-hint"
+          >
             <ArIcon name="branch" :size="13" />
             <span>{{ step.branchHint }}</span>
           </div>
@@ -1105,5 +1254,30 @@ function progressPercent(step: RecordStep): string {
   font-size: 11px;
   color: var(--lc-text-3);
   flex-wrap: wrap;
+}
+
+/* ---------- 已结束轮次卡 ---------- */
+.ar-round-members {
+  margin-top: 0;
+}
+
+.ar-chip.is-muted {
+  border-color: var(--lc-border);
+  background: var(--lc-surface-sunken);
+}
+
+.ar-chip.is-muted .ar-chip-name {
+  color: var(--lc-text-2);
+}
+
+.ar-round-members + .ar-round-record,
+.ar-round-record + .ar-round-record {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--lc-border);
+}
+
+.ar-reject-target.is-transfer {
+  color: var(--lc-text-2);
 }
 </style>

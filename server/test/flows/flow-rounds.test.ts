@@ -137,7 +137,16 @@ async function setupRoundFlow(): Promise<RoundSetup> {
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     return res.body.data.detail as FlowDetailBody;
   };
-  return { formId: form.id, recordId: record.id, instanceId: instance.id, users: created, todo, approve, reject, detail };
+  return {
+    formId: form.id,
+    recordId: record.id,
+    instanceId: instance.id,
+    users: created,
+    todo,
+    approve,
+    reject,
+    detail,
+  };
 }
 
 /**
@@ -359,9 +368,7 @@ describe('审批轮次：持久化、详情轮次与轮次聚合（Seam A）', (
     expect(approve3Round.endedAt).toBeTruthy();
 
     const approve1Round2 = roundOf(detail.rounds, 'approve_1', 2);
-    expect(approve1Round2.members.map((item) => [item.assigneeId, item.status])).toEqual([
-      [s.users.u1.id, 'approved'],
-    ]);
+    expect(approve1Round2.members.map((item) => [item.assigneeId, item.status])).toEqual([[s.users.u1.id, 'approved']]);
     expect(detail.rounds.filter((item) => item.endedAt === null)).toHaveLength(1);
   });
 
