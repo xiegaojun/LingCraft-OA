@@ -723,8 +723,18 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
     );
     expect(record.flowStatus).toBe('withdrawn');
 
-    // 重新打开记录只读详情页：无「撤回」，显示「重新提交」（可修改后重新提交）
-    await row.getByTestId('flow-started-view-btn').click();
+    // 刷新工作台后重新打开记录只读详情页：无「撤回」，显示「重新提交」（可修改后重新提交）
+    await center.getByTestId('window-refresh').click();
+    await expect(center.getByTestId('flow-center-view')).toBeVisible();
+    await center.getByTestId('flow-tab-started').click();
+    const refreshedRow = center
+      .getByTestId('flow-started-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '列表撤回单' });
+    await expect(refreshedRow).toHaveCount(1);
+    await expect(refreshedRow.getByTestId('flow-started-status')).toHaveText('已撤回');
+    await expect(refreshedRow.getByTestId('flow-started-withdraw-btn')).toHaveCount(0);
+    await refreshedRow.getByTestId('flow-started-view-btn').click();
     detailPane = center.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
     await expect(detailPane.getByTestId('runtime-mode')).toHaveText('查看记录');
     await expect(detailPane.getByTestId('runtime-flow-withdraw-btn')).toHaveCount(0);
@@ -793,7 +803,7 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
     expect(task).toBeTruthy();
     await requestData(request, 'POST', `/api/flow-center/tasks/${task!.taskId}/approve`, {
       token: scenario.approver.token as string,
-      data: { comment: null },
+      data: { comment: null, edgeId: 'e2' },
     });
     const partial = await detailOf();
     expect(partial.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
