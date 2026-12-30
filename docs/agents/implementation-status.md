@@ -4,6 +4,24 @@ LingCraft-OA 的 `/implement-spec` 收尾交接（更新于 2026-12-21；v3 收�
 Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已全部实现、合并进集成分支并关闭**。
 集成分支：`feat/lingcraft-oa-v1`（已推送 origin）。`main` 仍是 Initial commit，收尾时再合（`/pr` 或合入 `main`）。
 
+## v6 实施（Spec #102：表单/流程设计评审修复）
+
+- 规格与决策：Spec #102，`GLOSSARY.md`（撤回/撤回审批/撤回转交/退回转交人/轮次）、ADR-0022～0025；基线提交 `0027d8a`；交互基准原型分支 `prototype/form-flow-design` → `docs/design/form-flow-prototype.html`。
+- 子票与合并记录（隔离 worktree 并行实施、串行合并到本地 `feat/lingcraft-oa-v1`，未 push / 未合 main）：
+
+| 票 | 内容 | 状态 / 合并提交 |
+|---|---|---|
+| #103 | 表单：隐藏配置入口收敛 | 待实施 |
+| #104 | 流程：出入线锚点持久化 | 待实施 |
+| #105 | 流程：发起人撤回截止条件 + 动作能力字段 | 待实施 |
+| #106 | 流程：审批轮次模型与审批记录按轮次渲染 | 待实施 |
+| #107 | 流程：审批人「撤回审批」 | 待实施 |
+| #108 | 流程：转交撤回 / 退回转交人 | 待实施 |
+| #109 | 表单：组件联动统一执行器与动作语义 | 待实施 |
+| #110 | 表单：组件联动「可视化 + JSON」配置编辑器 | 待实施 |
+| #111 | 表单：计算公式校验底座与共享解析器 | 待实施 |
+| #112 | 表单：计算公式可视化弹窗 + IF 条件向导 | 待实施 |
+
 ## v5 实施（Spec #73：桌面持久化/图标、全局选择器、表单草稿与审批记录、流程组织化、文件/回收站、环境数据同步）
 
 - 规格与决策：`GLOSSARY.md` 更新、`docs/adr/0018-environment-data-sync.md`、已确认 UI 样例 `docs/design/v5-samples/`（icons/approval-record/picker，基线提交 `a98b116`）。
