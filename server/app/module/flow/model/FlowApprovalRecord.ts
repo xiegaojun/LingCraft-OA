@@ -36,6 +36,10 @@ export class FlowApprovalRecord extends Bone {
   @Attribute(DataTypes.STRING(16), { allowNull: false })
   declare action: FlowApprovalAction;
 
+  /** 轮次：所属审批节点的到达轮次（旧数据可为空，读侧按路由与任务顺序推导） */
+  @Attribute(DataTypes.INTEGER, { allowNull: true })
+  declare round: number | null;
+
   @Attribute(DataTypes.TEXT, { allowNull: true })
   declare comment: string | null;
 

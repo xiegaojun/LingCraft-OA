@@ -33,6 +33,10 @@ export class FlowTask extends Bone {
   @Attribute(DataTypes.STRING(16), { allowNull: false })
   declare status: FlowTaskStatus;
 
+  /** 轮次：同一审批节点在实例内每次被到达即为一轮；同轮内转交/自动取消留同轮（旧数据可为空，读侧推导） */
+  @Attribute(DataTypes.INTEGER, { allowNull: true })
+  declare round: number | null;
+
   /** 审批备注（同意 / 退回 / 转交处理任务时随动作落库；节点未启用审批备注时为 null） */
   @Attribute(DataTypes.TEXT, { allowNull: true })
   declare comment: string | null;

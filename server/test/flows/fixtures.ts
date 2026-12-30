@@ -164,6 +164,7 @@ export interface FlowHistoryBody {
   id: number;
   nodeId: string;
   nodeName: string;
+  round: number;
   operatorId: number;
   operatorName: string | null;
   action: string;
@@ -187,11 +188,49 @@ export interface FlowTaskBody {
   id: number;
   nodeId: string;
   nodeName: string;
+  round: number;
   assigneeId: number;
   assigneeName: string | null;
   status: string;
   comment: string | null;
   completedAt: string | null;
+}
+
+export interface FlowRoundMemberBody {
+  taskId: number;
+  assigneeId: number;
+  assigneeName: string | null;
+  status: string;
+  comment: string | null;
+  completedAt: string | null;
+}
+
+export interface FlowRoundRecordBody {
+  id: number;
+  operatorId: number;
+  operatorName: string | null;
+  action: string;
+  comment: string | null;
+  targetNodeId: string | null;
+  targetNodeName: string | null;
+  targetUserId: number | null;
+  targetUserName: string | null;
+  buttonLabel: string | null;
+  createdAt: string | null;
+}
+
+export interface FlowRoundBody {
+  nodeId: string;
+  nodeName: string;
+  round: number;
+  multiMode: 'or' | 'and' | null;
+  members: FlowRoundMemberBody[];
+  records: FlowRoundRecordBody[];
+  isReturn: boolean;
+  targetNodeId: string | null;
+  targetNodeName: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
 }
 
 export interface FlowProgressBody {
@@ -225,6 +264,7 @@ export interface FlowDetailBody {
   progress: FlowProgressBody[];
   history: FlowHistoryBody[];
   tasks: FlowTaskBody[];
+  rounds: FlowRoundBody[];
   /** 当前节点驳回时可选的目标（默认目标在前；无退回线时仅含上一审批节点或开始节点） */
   rejectTargets: RejectTargetBody[];
   /** 当前节点审批按钮组（节点全部出线快照：名称/图标/目标） */

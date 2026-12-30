@@ -17,6 +17,9 @@ export {
   type FlowHistoryItem,
   type FlowProgressItem,
   type FlowTaskItem,
+  type FlowRoundMember,
+  type FlowRoundRecord,
+  type FlowRoundItem,
   type FlowRejectTarget,
   type FlowDetail,
 } from './service/FlowEngineService.ts';
