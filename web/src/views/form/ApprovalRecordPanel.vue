@@ -171,7 +171,7 @@ const APPROVER_SOURCE_LABELS: Record<string, string> = {
 function actionTone(action: string): TagTone {
   if (action === 'approve') return 'success';
   if (action === 'reject') return 'danger';
-  if (action === 'withdraw') return 'warning';
+  if (action === 'withdraw' || action === 'withdraw_approve') return 'warning';
   return 'info';
 }
 

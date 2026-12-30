@@ -82,6 +82,12 @@ export interface FlowInstanceItem {
 export interface FlowActionCapabilities {
   /** 发起人撤回流程实例：仅发起人、实例审批中、且当前停留节点尚无任何处理记录（同意 / 驳回 / 转交）时为 true */
   withdrawInstance: boolean;
+  /**
+   * 当前用户可「撤回审批」的任务 id 列表（#107）：仅动作本人、实例审批中且流程已停留在下一审批节点、
+   * 下一节点尚无任何处理记录（含会签部分同意）、且该通过动作是最近一次流转（通过类出线）时为该任务 id；
+   * 「我发起的」列表项仅涉及发起人动作，恒为空数组。
+   */
+  withdrawApproveTaskIds: number[];
 }
 
 /** 流程中心「我发起的」条目：流程实例 + 当前用户（发起人）可执行的流程动作能力 */
@@ -1076,6 +1082,175 @@ export class FlowEngineService {
   }
 
   /**
+   * 撤回审批（#107，Spec #102 / ADR-0024）：审批人收回本人刚点的「通过」动作。
+   * 仅允许「通过」类动作（流转到下游审批节点的出线）：仅动作本人、任务已同意、实例审批中且流程已停留在下一审批节点、
+   * 下一节点尚无任何处理记录（含会签部分同意、节点尚未结束）时可用；下一节点为结束节点（实例已通过）、实例已结束、
+   * 驳回 / 退回 / 转交动作均不可撤回；不设时限、不接收审批备注。
+   * 执行后：写审批历史 withdraw_approve（归属原审批节点原轮次）、取消下一节点待办、实例当前节点移回原审批节点、
+   * 按实例快照重新生成该节点全部审批人的新一轮待办（max round + 1，或签此前被自动取消的同事也恢复待办）；原同意历史保留。
+   */
+  async withdrawApproveTask(
+    rawTaskId: unknown,
+    input: unknown,
+    user: SysUser,
+  ): Promise<{ instance: FlowInstanceItem }> {
+    // 撤回审批不弹审批备注，请求体不参与业务（不写入审批备注）
+    void input;
+    const taskId = typeof rawTaskId === 'number' ? rawTaskId : Number(rawTaskId);
+    if (!Number.isInteger(taskId) || taskId <= 0) {
+      throw new ApiError(404, '审批任务不存在');
+    }
+    const task = await this.FlowTask.findOne({ id: taskId });
+    if (!task) {
+      throw new ApiError(404, '审批任务不存在');
+    }
+    if (Number(task.assigneeId) !== Number(user.id)) {
+      throw new ApiError(403, '仅任务处理人可撤回审批');
+    }
+    if (task.status === 'rejected') {
+      throw new ApiError(400, '驳回 / 退回的审批动作不能撤回审批');
+    }
+    if (task.status === 'transferred') {
+      throw new ApiError(400, '已转交的审批任务不能撤回审批');
+    }
+    if (task.status === 'cancelled') {
+      throw new ApiError(400, '该审批任务已取消，不能撤回审批');
+    }
+    if (task.status !== 'approved') {
+      throw new ApiError(400, '该审批任务尚未处理，不能撤回审批');
+    }
+    const instance = await this.FlowInstance.findOne({ id: Number(task.instanceId) });
+    if (!instance) {
+      throw new ApiError(404, '流程实例不存在');
+    }
+    if (instance.status === 'approved') {
+      throw new ApiError(400, '流程已通过（下一节点为结束节点），不能撤回审批');
+    }
+    if (instance.status !== 'running') {
+      throw new ApiError(400, '流程实例已结束，不能撤回审批');
+    }
+    const definition = readStoredDefinition(instance.definition);
+    if (!isV3FlowDefinition(definition)) {
+      throw new ApiError(400, '旧版流程实例不支持撤回审批');
+    }
+    const node = findNode(definition, task.nodeId);
+    if (!node || node.type !== 'approval') {
+      throw new ApiError(400, '审批任务节点无效');
+    }
+    const currentNodeId = instance.currentNodeId ?? null;
+    if (!currentNodeId || currentNodeId === task.nodeId) {
+      throw new ApiError(400, '审批节点尚未通过，不能撤回审批');
+    }
+    const currentNode = findNode(definition, currentNodeId);
+    if (!currentNode || currentNode.type !== 'approval') {
+      throw new ApiError(400, '流程未停留在下一审批节点，不能撤回审批');
+    }
+    if (await this.currentNodeHasProcessing(instance)) {
+      throw new ApiError(400, this.withdrawApproveCutoffMessage(currentNode.name));
+    }
+
+    const instanceId = Number(instance.id);
+    const records = (await this.FlowApprovalRecord.find({ instanceId })).sort((a, b) => Number(a.id) - Number(b.id));
+    const taskRows = (await this.FlowTask.find({ instanceId })).sort((a, b) => Number(a.id) - Number(b.id));
+    const routeRows = (await this.FlowRoute.find({ instanceId })).sort((a, b) => Number(a.id) - Number(b.id));
+    const roundView = this.resolveRounds(definition, instance, records, taskRows, routeRows, new Map());
+    const lastRoute = routeRows[routeRows.length - 1];
+    if (!lastRoute || lastRoute.nodeId !== task.nodeId || lastRoute.targetNodeId !== currentNodeId) {
+      throw new ApiError(400, '该审批动作已被后续流转覆盖，不能撤回审批');
+    }
+    const taskRound = roundView.taskRounds.get(taskId) ?? 1;
+    let maxRoundAtNode = 0;
+    for (const row of taskRows) {
+      if (row.nodeId === task.nodeId) {
+        maxRoundAtNode = Math.max(maxRoundAtNode, roundView.taskRounds.get(Number(row.id)) ?? 1);
+      }
+    }
+    const roundRecords = records.filter(
+      (record) => record.nodeId === task.nodeId && (roundView.recordRounds.get(Number(record.id)) ?? 1) === taskRound,
+    );
+    const approvedBySelf = roundRecords.some(
+      (record) =>
+        record.action === 'approve' &&
+        Number(record.taskId) === taskId &&
+        Number(record.operatorId) === Number(user.id),
+    );
+    if (taskRound !== maxRoundAtNode || roundRecords.some((record) => record.action === 'reject') || !approvedBySelf) {
+      throw new ApiError(400, '仅通过类审批动作可撤回审批');
+    }
+
+    const now = new Date();
+    // 原子迁移：仅实例仍 running、仍停留在下一节点且下一节点仍无任何处理记录时生效（并发重复撤回 / 下一节点抢先处理时失败）
+    const won = await this.rawAffectedRows(
+      'UPDATE `flow_instance` SET `current_node_id` = ? ' +
+        "WHERE `id` = ? AND `status` = 'running' AND `current_node_id` = ? " +
+        'AND NOT EXISTS (SELECT 1 FROM `flow_approval_record` r WHERE r.`instance_id` = `flow_instance`.`id`' +
+        " AND r.`node_id` = `flow_instance`.`current_node_id` AND r.`action` IN ('approve', 'reject', 'transfer'))",
+      [task.nodeId, instanceId, currentNodeId],
+    );
+    if (won !== 1) {
+      const fresh = await this.FlowInstance.findOne({ id: instanceId });
+      if (fresh && fresh.status === 'approved') {
+        throw new ApiError(400, '流程已通过（下一节点为结束节点），不能撤回审批');
+      }
+      if (fresh && fresh.status !== 'running') {
+        throw new ApiError(400, '流程实例已结束，不能撤回审批');
+      }
+      if (fresh && fresh.currentNodeId === currentNodeId && (await this.currentNodeHasProcessing(fresh))) {
+        throw new ApiError(400, this.withdrawApproveCutoffMessage(currentNode.name));
+      }
+      throw new ApiError(400, '该审批动作已被后续流转覆盖，不能撤回审批');
+    }
+
+    // 取消下一节点待办（流程回到原节点后，下一节点本轮到达作废；重新通过时再按新轮次生成待办）
+    const nextTasks = await this.FlowTask.find({ instanceId, nodeId: currentNodeId });
+    for (const nextTask of nextTasks) {
+      if (nextTask.status === 'pending') {
+        await this.FlowTask.update(
+          { id: nextTask.id, status: 'pending' },
+          { status: 'cancelled', comment: null, completedAt: now },
+        );
+      }
+    }
+    await this.FlowApprovalRecord.create({
+      instanceId,
+      nodeId: task.nodeId,
+      nodeName: task.nodeName,
+      taskId,
+      round: taskRound,
+      operatorId: Number(user.id),
+      action: 'withdraw_approve',
+      comment: null,
+      targetNodeId: null,
+      targetNodeName: null,
+      targetUserId: null,
+      buttonId: null,
+      buttonCode: null,
+      buttonLabel: null,
+    });
+    // 按实例快照重新生成原节点全部审批人的新一轮待办（或签此前被自动取消的同事也恢复待办）
+    const newRound = maxRoundAtNode + 1;
+    for (const approverId of approverUserIdsOf(node)) {
+      await this.FlowTask.create({
+        instanceId,
+        nodeId: node.id,
+        nodeName: node.name,
+        assigneeId: approverId,
+        status: 'pending',
+        round: newRound,
+        comment: null,
+        completedAt: null,
+      });
+    }
+    const refreshed = await this.FlowInstance.findOne({ id: instanceId });
+    return { instance: await this.toInstanceItem(refreshed ?? instance) };
+  }
+
+  /** 撤回审批截止拒绝文案（下一节点已有同意 / 驳回 / 转交记录） */
+  private withdrawApproveCutoffMessage(nodeName: string | undefined): string {
+    return nodeName ? `下一节点「${nodeName}」已有处理记录，不能撤回审批` : '下一节点已有处理记录，不能撤回审批';
+  }
+
+  /**
    * 撤回：发起人仅在实例审批中（running）且当前停留节点尚无任何处理记录（同意 / 驳回 / 转交；会签部分同意亦算已处理）
    * 时可撤回（#105；旧版非 v3 在途实例保持原规则）。实例与记录变为 withdrawn，其余待办任务取消，
    * 审批历史追加撤回记录（不对应任务）；重复撤回 / 已结束 / 当前节点已有人处理时撤回被拒。
@@ -1608,6 +1783,7 @@ export class FlowEngineService {
         ...item,
         capabilities: {
           withdrawInstance: await this.isInstanceWithdrawable(instance, definition, Number(user.id)),
+          withdrawApproveTaskIds: [],
         },
       });
     }
@@ -2024,6 +2200,12 @@ export class FlowEngineService {
       );
     }
 
+    // 下一节点（当前停留节点）是否已有处理记录：同意 / 驳回 / 转交（会签部分同意亦算已处理）
+    const nextNodeHasProcessing = records.some(
+      (record) =>
+        record.nodeId === instance.currentNodeId &&
+        (record.action === 'approve' || record.action === 'reject' || record.action === 'transfer'),
+    );
     return {
       instance: this.instanceToItem(instance, userNames, storedDefinition),
       record,
@@ -2039,8 +2221,90 @@ export class FlowEngineService {
       nodePreviews: await this.buildNodePreviews(instance, progress),
       capabilities: {
         withdrawInstance: await this.isInstanceWithdrawable(instance, storedDefinition, Number(user.id)),
+        withdrawApproveTaskIds: this.withdrawableApproveTaskIdsOf(
+          instance,
+          storedDefinition,
+          records,
+          taskRows,
+          routeRows,
+          roundView,
+          Number(user.id),
+          nextNodeHasProcessing,
+        ),
       },
     };
+  }
+
+  /**
+   * 当前用户可撤回审批的任务 id 列表（#107）：仅 v3 实例、审批中、当前停留在下一审批节点且下一节点尚无任何处理记录，
+   * 且最近一次流转为原审批节点的「通过」类流转（该轮有同意记录且无驳回记录）时，
+   * 返回原节点该轮中由当前用户通过的任务 id（仅动作本人；同节点其他审批人不可撤回；驳回 / 退回不可撤回）。
+   */
+  private withdrawableApproveTaskIdsOf(
+    instance: FlowInstance,
+    definition: StoredFlowDefinition,
+    records: FlowApprovalRecord[],
+    taskRows: FlowTask[],
+    routeRows: FlowRoute[],
+    roundView: { taskRounds: Map<number, number>; recordRounds: Map<number, number> },
+    userId: number,
+    nextNodeHasProcessing: boolean,
+  ): number[] {
+    if (!isV3FlowDefinition(definition) || instance.status !== 'running' || !instance.currentNodeId) {
+      return [];
+    }
+    if (nextNodeHasProcessing) {
+      return [];
+    }
+    const currentNode = findNode(definition, instance.currentNodeId);
+    if (!currentNode || currentNode.type !== 'approval') {
+      return [];
+    }
+    const sortedRoutes = [...routeRows].sort((a, b) => Number(a.id) - Number(b.id));
+    const lastRoute = sortedRoutes[sortedRoutes.length - 1];
+    if (!lastRoute || lastRoute.targetNodeId !== instance.currentNodeId) {
+      return [];
+    }
+    const previousNode = findNode(definition, lastRoute.nodeId);
+    if (!previousNode || previousNode.type !== 'approval') {
+      return [];
+    }
+    let maxRound = 0;
+    for (const task of taskRows) {
+      if (task.nodeId === previousNode.id) {
+        maxRound = Math.max(maxRound, roundView.taskRounds.get(Number(task.id)) ?? 1);
+      }
+    }
+    if (maxRound === 0) {
+      return [];
+    }
+    const roundRecords = records.filter(
+      (record) =>
+        record.nodeId === previousNode.id && (roundView.recordRounds.get(Number(record.id)) ?? 1) === maxRound,
+    );
+    if (roundRecords.some((record) => record.action === 'reject')) {
+      return [];
+    }
+    if (!roundRecords.some((record) => record.action === 'approve')) {
+      return [];
+    }
+    const taskIds: number[] = [];
+    for (const task of taskRows) {
+      if (task.nodeId !== previousNode.id) continue;
+      if ((roundView.taskRounds.get(Number(task.id)) ?? 1) !== maxRound) continue;
+      if (task.status !== 'approved') continue;
+      if (Number(task.assigneeId) !== Number(userId)) continue;
+      const approvedBySelf = roundRecords.some(
+        (record) =>
+          record.action === 'approve' &&
+          Number(record.taskId) === Number(task.id) &&
+          Number(record.operatorId) === Number(userId),
+      );
+      if (approvedBySelf) {
+        taskIds.push(Number(task.id));
+      }
+    }
+    return taskIds.sort((a, b) => a - b);
   }
 
   /**
@@ -2347,6 +2611,12 @@ export class FlowEngineService {
         sourceNodeId: edge.sourceNodeId,
         targetNodeId: edge.targetNodeId,
       };
+      if (edge.sourceAnchor) {
+        nextEdge.sourceAnchor = edge.sourceAnchor;
+      }
+      if (edge.targetAnchor) {
+        nextEdge.targetAnchor = edge.targetAnchor;
+      }
       if (edge.button) {
         nextEdge.button = edge.button;
       }

@@ -740,7 +740,14 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await fillRight(designer, '字段名称', '标题');
     const ext = designer.getByTestId('lc-component-ext');
     await expect(ext).toBeVisible();
-    await fillControl(ext.getByTestId('lc-ext-computed'), 'ROUND(1)');
+    await expect(ext.getByTestId('lc-computed-summary')).toHaveText('未配置');
+    await ext.getByTestId('lc-computed-configure').click();
+    const formulaDialog = page.getByTestId('lc-formula-dialog');
+    await expect(formulaDialog).toBeVisible();
+    await fillControl(formulaDialog.getByTestId('lc-formula-input'), 'ROUND(1)');
+    await formulaDialog.getByTestId('lc-formula-confirm').click();
+    await expect(formulaDialog).toBeHidden();
+    await expect(ext.getByTestId('lc-computed-summary')).toHaveText('ROUND(1)');
     await designer.page().waitForTimeout(150);
 
     // 按钮业务组件（#62）：默认内联自定义按钮（不再依赖旧按钮目录），右侧配置面板可切换动作类型/编辑按钮键

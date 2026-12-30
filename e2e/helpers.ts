@@ -894,6 +894,81 @@ export async function connectFlowNodes(designWin: Locator, fromName: string, toN
   await connectFlowNodesByAnchor(designWin, fromName, toName);
 }
 
+export type FlowAnchorSide = 'top' | 'right' | 'bottom' | 'left';
+
+/** 节点主体图形（rect / circle）的屏幕包围盒：不包含选中后挂载的锚点圆圈 */
+async function flowNodeShapeBox(node: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  const shape = node.locator('rect, circle').first();
+  await expect(shape).toBeVisible();
+  const box = await shape.boundingBox();
+  if (!box) throw new Error('流程节点图形不可见，无法计算锚点位置');
+  return box;
+}
+
+/** 节点主体图形指定一侧锚点的屏幕坐标（上 / 右 / 下 / 左） */
+export async function flowNodeAnchorPoint(node: Locator, side: FlowAnchorSide): Promise<{ x: number; y: number }> {
+  const box = await flowNodeShapeBox(node);
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  switch (side) {
+    case 'top':
+      return { x: cx, y: box.y };
+    case 'bottom':
+      return { x: cx, y: box.y + box.height };
+    case 'left':
+      return { x: box.x, y: cy };
+    default:
+      return { x: box.x + box.width, y: cy };
+  }
+}
+
+/**
+ * 按指定锚点方向拖拽连线：从源节点 fromSide 侧锚点拖到目标节点 toSide 侧锚点（区别于按目标节点中心就近吸附）。
+ * 源节点先选中以挂载锚点圆圈；目标侧坐标按节点主体图形几何计算。连线创建后校验画布连线数 +1。
+ */
+export async function connectFlowNodesByAnchorSide(
+  designWin: Locator,
+  fromNode: Locator | string,
+  fromSide: FlowAnchorSide,
+  toNode: Locator | string,
+  toSide: FlowAnchorSide,
+): Promise<void> {
+  const canvas = designWin.getByTestId('flow-canvas');
+  const source = typeof fromNode === 'string' ? flowNode(canvas, fromNode) : fromNode;
+  const target = typeof toNode === 'string' ? flowNode(canvas, toNode) : toNode;
+  await expect(source).toBeVisible();
+  await expect(target).toBeVisible();
+
+  await source.click();
+  const expectedSource = await flowNodeAnchorPoint(source, fromSide);
+  const anchors = source.locator('.lf-anchor .lf-node-anchor');
+  await expect(anchors.first()).toBeVisible();
+  let sourcePoint = expectedSource;
+  let minDistance = Number.POSITIVE_INFINITY;
+  const anchorCount = await anchors.count();
+  for (let index = 0; index < anchorCount; index += 1) {
+    const box = await anchors.nth(index).boundingBox();
+    if (!box) continue;
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    const distance = (cx - expectedSource.x) ** 2 + (cy - expectedSource.y) ** 2;
+    if (distance < minDistance) {
+      minDistance = distance;
+      sourcePoint = { x: cx, y: cy };
+    }
+  }
+  const targetPoint = await flowNodeAnchorPoint(target, toSide);
+  const edgesBefore = await canvas.locator('.lf-edge').count();
+  const page = designWin.page();
+  await page.mouse.move(sourcePoint.x, sourcePoint.y);
+  await page.mouse.down();
+  await page.mouse.move(sourcePoint.x + 8, sourcePoint.y + 4, { steps: 3 });
+  await page.mouse.move(targetPoint.x, targetPoint.y, { steps: 12 });
+  await page.waitForTimeout(30);
+  await page.mouse.up();
+  await expect(canvas.locator('.lf-edge')).toHaveCount(edgesBefore + 1);
+}
+
 /** 在设计器中为刚创建（自动选中）的审批出线填写按钮名称并确认 */
 export async function fillEdgeButtonName(designWin: Locator, buttonName: string): Promise<void> {
   await fillControl(designWin.getByTestId('flow-edge-button-name'), buttonName);

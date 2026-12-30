@@ -56,6 +56,9 @@ export interface FlowEdgeBody {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
+  /** v3 出入线锚点方向（可选：top / right / bottom / left；缺省表示旧定义按就近锚点回退） */
+  sourceAnchor?: string;
+  targetAnchor?: string;
   /** v3 审批按钮配置：名称必填（节点内唯一）、图标可选 */
   button?: { name: string; icon?: string | null } | Record<string, unknown> | null;
   /** v3 连线抄送配置（可空，指定成员/角色/组织） */
@@ -160,9 +163,11 @@ export interface FlowInstanceBody {
   finishedAt: string | null;
 }
 
-/** 动作能力字段（#105，Spec #102）：按当前登录用户计算；前端据此渲染按钮 */
+/** 动作能力字段（#105/#107，Spec #102）：按当前登录用户计算；前端据此渲染按钮 */
 export interface FlowActionCapabilitiesBody {
   withdrawInstance: boolean;
+  /** 当前用户可「撤回审批」的任务 id 列表（仅详情返回；「我发起的」列表项恒为空数组） */
+  withdrawApproveTaskIds: number[];
 }
 
 /** 「我发起的」列表项：流程实例 + 当前用户可执行的流程动作能力 */
@@ -853,6 +858,13 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     return (await req.send({ comment: options.comment })) as unknown as ApiResponseBody;
   }
 
+  /** 撤回审批（#107）：审批人撤回本人已通过的审批任务（不弹审批备注） */
+  async function withdrawApprove(taskId: number, options: { token?: string } = {}): Promise<ApiResponseBody> {
+    const token = options.token ?? adminToken;
+    const req = withAuth(app.httpRequest().post(`/api/flow-center/tasks/${taskId}/withdraw-approve`), token);
+    return (await req.send({})) as unknown as ApiResponseBody;
+  }
+
   async function flowCenterGet(path: string, token = adminToken): Promise<ApiResponseBody> {
     return get(`/api/flow-center${path}`, token);
   }
@@ -895,6 +907,7 @@ export function flowFixtures(app: MockApplication, adminToken: string) {
     reject,
     transfer,
     withdraw,
+    withdrawApprove,
     flowCenterGet,
     taskIdsFor,
   };

@@ -23,6 +23,7 @@ import type {
   ApproverConfig,
   BasicDeptTreeNode,
   CcConfig,
+  FlowAnchorDirection,
   FlowDefinition,
   FlowDesignerContext,
   FlowEdge,
@@ -79,6 +80,59 @@ const DEFAULT_NODE_NAME: Record<FlowNodeType, string> = {
 
 const DRAG_MIME = 'application/x-lingcraft-flow-node';
 const MAX_NAME_LENGTH = 64;
+
+/** 审批节点四向锚点对应的 LogicFlow 锚点 id 后缀（RectNodeModel 默认锚点：_0 上 / _1 右 / _2 下 / _3 左） */
+const APPROVAL_ANCHOR_SUFFIX: Record<FlowAnchorDirection, string> = {
+  top: '0',
+  right: '1',
+  bottom: '2',
+  left: '3',
+};
+
+/** 方向 → LogicFlow 锚点 id（开始节点仅右锚点 `_out`、结束节点仅左锚点 `_in`，审批节点四向；无对应锚点返回 null） */
+function directionToAnchorId(nodeId: string, nodeType: FlowNodeType, direction: FlowAnchorDirection): string | null {
+  if (nodeType === 'start') {
+    return direction === 'right' ? `${nodeId}_out` : null;
+  }
+  if (nodeType === 'end') {
+    return direction === 'left' ? `${nodeId}_in` : null;
+  }
+  return `${nodeId}_${APPROVAL_ANCHOR_SUFFIX[direction]}`;
+}
+
+/** LogicFlow 锚点 id → 方向（与 directionToAnchorId 互逆；无法识别返回 null，由 LogicFlow 就近锚点回退） */
+function anchorIdToDirection(
+  nodeId: string,
+  nodeType: FlowNodeType,
+  anchorId: string | null | undefined,
+): FlowAnchorDirection | null {
+  if (!anchorId) return null;
+  if (nodeType === 'start') {
+    return anchorId === `${nodeId}_out` ? 'right' : null;
+  }
+  if (nodeType === 'end') {
+    return anchorId === `${nodeId}_in` ? 'left' : null;
+  }
+  const prefix = `${nodeId}_`;
+  if (!anchorId.startsWith(prefix)) return null;
+  const suffix = anchorId.slice(prefix.length);
+  const matched = (Object.entries(APPROVAL_ANCHOR_SUFFIX) as Array<[FlowAnchorDirection, string]>).find(
+    ([, value]) => value === suffix,
+  );
+  return matched ? matched[0] : null;
+}
+
+/**
+ * 旧定义中未带锚点字段的边基线（按边 id）：加载时由 LogicFlow 就近回退解析锚点；
+ * 保存时若该侧锚点未变化则不写方向字段（旧定义保持缺省、不强制迁移）。
+ */
+interface LegacyAnchorBaseline {
+  sourceLegacy: boolean;
+  targetLegacy: boolean;
+  sourceAnchorId: string | null;
+  targetAnchorId: string | null;
+}
+const legacyAnchorBaselines = new Map<string, LegacyAnchorBaseline>();
 
 /** 连线画布颜色快速色板（取自主题令牌，仅设计器画布生效，不参与运行时审批按钮配色） */
 const EDGE_COLOR_TOKENS = [
@@ -753,6 +807,7 @@ function onDrop(event: DragEvent): void {
 
 /** 把 v3 流程定义（或空）转为 LogicFlow 初始图数据；坐标缺失（0,0）时按顺序自动排开 */
 function definitionToGraphData(definition: FlowDefinition | null | undefined) {
+  legacyAnchorBaselines.clear();
   const autoPosition = (index: number) => ({ x: 80 + index * 140, y: 150 });
   const legacyCommentByNodeId = new Map<string, boolean>();
   for (const node of definition?.nodes ?? []) {
@@ -781,6 +836,7 @@ function definitionToGraphData(definition: FlowDefinition | null | undefined) {
         properties,
       };
     });
+  const nodeTypeById = new Map(nodes.map((node) => [node.id, lfTypeToNodeType(node.type)]));
   const edges = (definition?.edges ?? []).map((edge) => {
     const button = edge.button
       ? {
@@ -791,11 +847,33 @@ function definitionToGraphData(definition: FlowDefinition | null | undefined) {
         }
       : undefined;
     const color = normalizeEdgeColor(edge.color);
+    const sourceNodeType = nodeTypeById.get(edge.sourceNodeId);
+    const targetNodeType = nodeTypeById.get(edge.targetNodeId);
+    const sourceAnchorId =
+      sourceNodeType && edge.sourceAnchor
+        ? directionToAnchorId(edge.sourceNodeId, sourceNodeType, edge.sourceAnchor)
+        : null;
+    const targetAnchorId =
+      targetNodeType && edge.targetAnchor
+        ? directionToAnchorId(edge.targetNodeId, targetNodeType, edge.targetAnchor)
+        : null;
+    const sourceLegacy = edge.sourceAnchor === undefined || edge.sourceAnchor === null;
+    const targetLegacy = edge.targetAnchor === undefined || edge.targetAnchor === null;
+    if (sourceLegacy || targetLegacy) {
+      legacyAnchorBaselines.set(edge.id, {
+        sourceLegacy,
+        targetLegacy,
+        sourceAnchorId: null,
+        targetAnchorId: null,
+      });
+    }
     return {
       id: edge.id,
       type: 'flow-edge',
       sourceNodeId: edge.sourceNodeId,
       targetNodeId: edge.targetNodeId,
+      ...(sourceAnchorId ? { sourceAnchorId } : {}),
+      ...(targetAnchorId ? { targetAnchorId } : {}),
       text: edge.button?.name ?? '',
       properties: {
         ...(button ? { button } : {}),
@@ -838,6 +916,25 @@ function collectDefinition(lf: LogicFlow): FlowDefinition {
       sourceNodeId: model.sourceNodeId,
       targetNodeId: model.targetNodeId,
     };
+    const baseline = legacyAnchorBaselines.get(model.id);
+    const sourceNodeType = nodeTypeById.get(model.sourceNodeId);
+    const sourceAnchorId = model.sourceAnchorId ?? null;
+    if (sourceNodeType && sourceAnchorId) {
+      const unchangedLegacy = baseline?.sourceLegacy === true && baseline.sourceAnchorId === sourceAnchorId;
+      const direction = anchorIdToDirection(model.sourceNodeId, sourceNodeType, sourceAnchorId);
+      if (!unchangedLegacy && direction) {
+        edge.sourceAnchor = direction;
+      }
+    }
+    const targetNodeType = nodeTypeById.get(model.targetNodeId);
+    const targetAnchorId = model.targetAnchorId ?? null;
+    if (targetNodeType && targetAnchorId) {
+      const unchangedLegacy = baseline?.targetLegacy === true && baseline.targetAnchorId === targetAnchorId;
+      const direction = anchorIdToDirection(model.targetNodeId, targetNodeType, targetAnchorId);
+      if (!unchangedLegacy && direction) {
+        edge.targetAnchor = direction;
+      }
+    }
     if (nodeTypeById.get(model.sourceNodeId) === 'approval') {
       const rawName = typeof props.button?.name === 'string' ? props.button.name.trim() : '';
       const buttonName = rawName || readNodeText(model.text).trim();
@@ -1043,6 +1140,17 @@ function initCanvas(): void {
   const graphData =
     props.flow && props.flow.legacy ? { nodes: [], edges: [] } : definitionToGraphData(props.flow?.definition ?? null);
   lf.render(graphData);
+  // 旧定义无锚点字段的边：记录 LogicFlow 就近回退解析出的锚点基线，保存时未改锚点则不写方向字段
+  for (const model of lf.graphModel.edges) {
+    const baseline = legacyAnchorBaselines.get(model.id);
+    if (!baseline) continue;
+    if (baseline.sourceLegacy) {
+      baseline.sourceAnchorId = model.sourceAnchorId ?? null;
+    }
+    if (baseline.targetLegacy) {
+      baseline.targetAnchorId = model.targetAnchorId ?? null;
+    }
+  }
   if (graphData.nodes.length > 0) {
     lf.fitView(30, 30);
   }

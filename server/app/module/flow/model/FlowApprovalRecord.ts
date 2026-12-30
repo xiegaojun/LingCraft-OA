@@ -1,8 +1,8 @@
 import { Attribute, Model } from '@eggjs/orm-decorator';
 import { Bone, DataTypes } from 'leoric';
 
-/** 审批动作：approve 同意 / reject 驳回 / transfer 转交 / withdraw 撤回（发起人） */
-export type FlowApprovalAction = 'approve' | 'reject' | 'transfer' | 'withdraw';
+/** 审批动作：approve 同意 / reject 驳回 / transfer 转交 / withdraw 撤回（发起人）/ withdraw_approve 撤回审批（审批人） */
+export type FlowApprovalAction = 'approve' | 'reject' | 'transfer' | 'withdraw' | 'withdraw_approve';
 
 /**
  * 审批历史记录（流程详情展示：节点、操作人、动作、审批备注、时间）。

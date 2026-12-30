@@ -107,11 +107,20 @@ export interface FlowEdgeButton {
   commentEnabled?: boolean;
 }
 
+/** 连线出入线锚点方向（设计器画布四向；缺省表示旧定义，按离对方节点最近的锚点回退） */
+export type FlowAnchorDirection = 'top' | 'right' | 'bottom' | 'left';
+
+export const FLOW_ANCHOR_DIRECTIONS: readonly FlowAnchorDirection[] = ['top', 'right', 'bottom', 'left'];
+
 /** 连线（v3 普通单向箭头）：审批节点出线必须绑定按钮；可配置画布颜色与抄送（沿该线流转时生成抄送记录，不阻塞） */
 export interface FlowEdge {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
+  /** 出线锚点方向（可选；开始节点只允许 right，审批节点四向均可；缺省表示旧定义按就近锚点回退） */
+  sourceAnchor?: FlowAnchorDirection;
+  /** 入线锚点方向（可选；结束节点只允许 left，审批节点四向均可；缺省表示旧定义按就近锚点回退） */
+  targetAnchor?: FlowAnchorDirection;
   /** 审批按钮（审批节点的每条出线必填；开始节点出线可省略） */
   button?: FlowEdgeButton;
   /** 连线画布颜色（#RRGGBB，仅设计器画布生效；缺省使用主题色） */
@@ -406,6 +415,21 @@ function normalizeEdgeColor(raw: unknown, edgeId: string): string | undefined {
   return raw.trim().toUpperCase();
 }
 
+/** 规范化 v3 连线锚点方向：缺省（undefined / null）为未配置；其余必须是 top/right/bottom/left 枚举值 */
+function normalizeEdgeAnchor(
+  raw: unknown,
+  edgeId: string,
+  label: '出线方向' | '入线方向',
+): FlowAnchorDirection | undefined {
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+  if (typeof raw !== 'string' || !FLOW_ANCHOR_DIRECTIONS.includes(raw as FlowAnchorDirection)) {
+    throw new ApiError(400, `连线「${edgeId}」的${label}不合法：${String(raw)}`);
+  }
+  return raw as FlowAnchorDirection;
+}
+
 /** 规范化 v3 连线抄送配置：可空；指定成员（user；兼容旧版 users）/ 指定角色 / 指定组织 */
 function normalizeEdgeCc(raw: unknown, edgeId: string): CcConfig | undefined {
   if (raw === undefined || raw === null) {
@@ -432,6 +456,8 @@ interface RawFlowEdge {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
+  rawSourceAnchor: unknown;
+  rawTargetAnchor: unknown;
   rawButton: unknown;
   rawColor: unknown;
   rawCc: unknown;
@@ -477,6 +503,8 @@ function normalizeEdges(raw: unknown): RawFlowEdge[] {
       id,
       sourceNodeId,
       targetNodeId,
+      rawSourceAnchor: item.sourceAnchor,
+      rawTargetAnchor: item.targetAnchor,
       rawButton: item.button,
       rawColor: item.color,
       rawCc: item.cc,
@@ -527,17 +555,32 @@ export function normalizeFlowDefinition(raw: unknown): FlowDefinition {
 
   const edges: FlowEdge[] = rawEdges.map((edge) => {
     const source = nodeById.get(edge.sourceNodeId)!;
+    const target = nodeById.get(edge.targetNodeId)!;
     const button = normalizeEdgeButton(edge.rawButton, edge.id);
     if (source.type === 'approval' && !button) {
       throw new ApiError(400, `审批节点「${source.name}」的出线「${edge.id}」必须配置审批按钮名称`);
     }
     const cc = normalizeEdgeCc(edge.rawCc, edge.id);
     const color = normalizeEdgeColor(edge.rawColor, edge.id);
+    const sourceAnchor = normalizeEdgeAnchor(edge.rawSourceAnchor, edge.id, '出线方向');
+    if (sourceAnchor && source.type === 'start' && sourceAnchor !== 'right') {
+      throw new ApiError(400, `连线「${edge.id}」的出线方向不合法：开始节点只允许 right`);
+    }
+    const targetAnchor = normalizeEdgeAnchor(edge.rawTargetAnchor, edge.id, '入线方向');
+    if (targetAnchor && target.type === 'end' && targetAnchor !== 'left') {
+      throw new ApiError(400, `连线「${edge.id}」的入线方向不合法：结束节点只允许 left`);
+    }
     const normalized: FlowEdge = {
       id: edge.id,
       sourceNodeId: edge.sourceNodeId,
       targetNodeId: edge.targetNodeId,
     };
+    if (sourceAnchor) {
+      normalized.sourceAnchor = sourceAnchor;
+    }
+    if (targetAnchor) {
+      normalized.targetAnchor = targetAnchor;
+    }
     if (button) {
       normalized.button = button;
     }
