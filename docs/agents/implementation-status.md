@@ -26,6 +26,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #111 | 表单：计算公式校验底座与共享解析器 | 待实施 |
 - #111 计算公式校验底座与共享解析器 合并提交 `e59f22a381492c4259801c9acfa9612934b551c9`（服务端公式引用校验/旧公式豁免 + 前端共享解析器与即时校验 + E2E；Seam A form-formula-validation 6 + 回归、Seam B form-formula-validation 2 + form 4、typecheck/lint/format/build 全绿）
 | #112 | 表单：计算公式可视化弹窗 + IF 条件向导 | 待实施 |
+- #112 计算公式可视化弹窗 + IF 条件向导 合并提交 `2620bc259307c9563d1fbd084f5392817d9217d9`（右栏公式摘要与配置按钮、弹窗字段/函数页签与运算符条、高亮与实时校验、试算区、IF 条件向导、旧公式原样保留；Seam A form-formula-validation 6、Seam B form-formula-dialog 2 + form-formula-validation 2 + form 4 + form-linkage-executor 1、静态四项全绿）
 
 ## v5 实施（Spec #73：桌面持久化/图标、全局选择器、表单草稿与审批记录、流程组织化、文件/回收站、环境数据同步）
 
