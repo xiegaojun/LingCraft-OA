@@ -331,8 +331,13 @@ test.describe('审批记录组件：纵向步骤条（Seam B）', () => {
       tasks: DetailTask[];
       instance: { status: string; currentNodeId: string | null };
     }
-    const readDetail = async (): Promise<DetailBody> =>
-      (await apiGet(request, token, `/api/flows/records/${form.id}/${recordId}/detail`)) as DetailBody;
+    const readDetail = async (): Promise<DetailBody> => {
+      const data = (await apiGet(request, token, `/api/flows/records/${form.id}/${recordId}/detail`)) as {
+        detail: DetailBody | null;
+      };
+      expect(data.detail, '流程详情').toBeTruthy();
+      return data.detail!;
+    };
     const act = async (
       userToken: string,
       userId: number,
