@@ -21,6 +21,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #107 | 流程：审批人「撤回审批」 | 待实施 |
 | #108 | 流程：转交撤回 / 退回转交人 | 待实施 |
 | #109 | 表单：组件联动统一执行器与动作语义 | 待实施 |
+- #109 组件联动统一执行器与动作语义 合并提交 `172c338132d05b5accd63fb70f9a449d7c55ddb9`（动作归一 visible/hide/disable/enable 兼容旧值、服务端派生与运行时执行器统一、control 从渲染树剥离、无字段组件 400；Seam A form-field-config 6 + form-rule-contract 7 + form-rule-legacy 3 + form-records 9 + form-hidden-carry 3、Seam B form-linkage-executor 1 + form-v2 3 + form 4、静态四项全绿）
 | #110 | 表单：组件联动「可视化 + JSON」配置编辑器 | 待实施 |
 | #111 | 表单：计算公式校验底座与共享解析器 | 待实施 |
 - #111 计算公式校验底座与共享解析器 合并提交 `e59f22a381492c4259801c9acfa9612934b551c9`（服务端公式引用校验/旧公式豁免 + 前端共享解析器与即时校验 + E2E；Seam A form-formula-validation 6 + 回归、Seam B form-formula-validation 2 + form 4、typecheck/lint/format/build 全绿）
