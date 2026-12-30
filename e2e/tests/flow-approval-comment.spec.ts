@@ -329,7 +329,9 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
     await page.getByTestId('flow-comment-confirm').click();
     await expect(dialog).toBeHidden();
     await expect(cancelDetailPane.getByTestId('runtime-save-success')).toContainText('审批已转交');
-    await expect(cancelDetailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
+    // 转交后原审批人不再有待办审批按钮，但可「撤回转交」（#108）
+    await expect(cancelDetailPane.getByTestId('runtime-flow-action-btn')).toHaveCount(0);
+    await expect(cancelDetailPane.getByTestId('runtime-transfer-revoke-btn')).toBeVisible();
     const transferDetail = (await apiGet(
       request,
       token,
@@ -379,7 +381,9 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
     await detailPane.getByTestId('runtime-transfer-submit').click();
     await expect(page.getByTestId('flow-comment-dialog')).toHaveCount(0);
     await expect(detailPane.getByTestId('runtime-save-success')).toContainText('审批已转交');
-    await expect(detailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
+    // 转交后原审批人不再有待办审批按钮，但可「撤回转交」（#108）
+    await expect(detailPane.getByTestId('runtime-flow-action-btn')).toHaveCount(0);
+    await expect(detailPane.getByTestId('runtime-transfer-revoke-btn')).toBeVisible();
 
     const detail = (await apiGet(request, token, `/api/flow-center/instances/${record.instanceId}`)) as DetailBody;
     expect(detail.instance.status).toBe('running');
