@@ -16,6 +16,8 @@ import {
   approveTask,
   fetchBoundFlows,
   fetchRecordFlowDetail,
+  returnTransferTask,
+  revokeTransferTask,
   submitApproval,
   transferTask,
   withdrawApproveTask,
@@ -198,8 +200,14 @@ const buttonCatalog = ref<Record<number, ButtonItem>>({});
 const flowDetail = ref<FlowDetail | null>(null);
 const flowActionError = ref('');
 const flowActionBusy = ref(false);
-/** 只读详情待执行的流程动作（审批按钮 / 转交；备注弹窗确认或跳过后执行，关闭弹窗=取消不执行） */
-type PendingDetailAction = { kind: 'approve'; button: FlowActionButton } | { kind: 'transfer' };
+/**
+ * 只读详情待执行的流程动作（审批按钮 / 转交 / 撤回转交 / 退回转交人；备注弹窗确认或跳过后执行，关闭弹窗=取消不执行）
+ */
+type PendingDetailAction =
+  | { kind: 'approve'; button: FlowActionButton }
+  | { kind: 'transfer' }
+  | { kind: 'transfer-revoke'; taskId: number }
+  | { kind: 'transfer-return'; taskId: number };
 /** 审批备注弹窗（审批出线或详情聚合开启审批备注时点击审批按钮/转交先弹窗，留空可跳过） */
 const commentDialogVisible = ref(false);
 const pendingDetailAction = ref<PendingDetailAction | null>(null);
@@ -255,6 +263,20 @@ const pendingApproveTask = computed(() => {
 });
 /** 当前审批节点是否启用审批备注 */
 const detailFlowCommentEnabled = computed(() => flowDetail.value?.commentEnabled === true);
+/** 当前用户可撤回转交的任务 id（#108：被转交人尚未处理前，转交人收回转交任务；服务端按直接转交关系计算） */
+const detailTransferRevokeTaskId = computed<number | null>(() => {
+  if (!isDetailEntry.value) return null;
+  const ids = flowDetail.value?.capabilities.transferRevokeTaskIds ?? [];
+  return ids.length > 0 ? ids[0] : null;
+});
+/** 当前用户可退回转交人的任务 id（#108：被转交人尚未处理前退回直接转交人；服务端按直接转交关系计算） */
+const detailTransferReturnTaskId = computed<number | null>(() => {
+  if (!isDetailEntry.value) return null;
+  const ids = flowDetail.value?.capabilities.transferReturnTaskIds ?? [];
+  return ids.length > 0 ? ids[0] : null;
+});
+const showDetailTransferRevokeAction = computed(() => detailTransferRevokeTaskId.value !== null);
+const showDetailTransferReturnAction = computed(() => detailTransferReturnTaskId.value !== null);
 /** 当前用户是否为流程发起人 */
 const isFlowInitiator = computed(() => {
   const detail = flowDetail.value;
@@ -321,7 +343,7 @@ const resubmitSubmitMenuId = computed<number | null>(() => {
   }
   return candidates.find((id) => accessibleIds.has(id)) ?? props.permissionMenuId ?? null;
 });
-/** 详情流程按钮区：待办审批人显示当前节点出线审批按钮与转交；发起人显示撤回/重新提交 */
+/** 详情流程按钮区：待办审批人显示当前节点出线审批按钮与转交；发起人显示撤回/重新提交；转交双方显示撤回转交/退回转交人 */
 const showDetailApproveActions = computed(
   () => pendingApproveTask.value !== null && detailFlowActionButtons.value.length > 0,
 );
@@ -332,15 +354,19 @@ const showDetailFlowActions = computed(
     isDetailEntry.value &&
     (showDetailApproveActions.value ||
       showDetailTransferAction.value ||
+      showDetailTransferRevokeAction.value ||
+      showDetailTransferReturnAction.value ||
       showDetailWithdrawAction.value ||
       detailWithdrawApproveTaskIds.value.length > 0 ||
       showDetailResubmitAction.value),
 );
-/** 备注弹窗上下文：触发动作的按钮名称（转交为「转交」） */
+/** 备注弹窗上下文：触发动作的按钮名称（转交 / 撤回转交 / 退回转交人） */
 const pendingDetailActionLabel = computed(() => {
   const action = pendingDetailAction.value;
   if (!action) return '';
   if (action.kind === 'transfer') return '转交';
+  if (action.kind === 'transfer-revoke') return '撤回转交';
+  if (action.kind === 'transfer-return') return '退回转交人';
   return action.button.label || action.button.name;
 });
 
@@ -1198,6 +1224,24 @@ function requestDetailTransfer(): void {
   commentDialogVisible.value = true;
 }
 
+/** 点击详情「撤回转交」（#108）：始终弹出审批备注弹窗（可跳过），确认或跳过后由转交人收回转交任务 */
+function requestDetailTransferRevoke(): void {
+  const taskId = detailTransferRevokeTaskId.value;
+  if (taskId === null || flowActionBusy.value) return;
+  flowActionError.value = '';
+  pendingDetailAction.value = { kind: 'transfer-revoke', taskId };
+  commentDialogVisible.value = true;
+}
+
+/** 点击详情「退回转交人」（#108）：始终弹出审批备注弹窗（可跳过），确认或跳过后把转交任务退回直接转交人 */
+function requestDetailTransferReturn(): void {
+  const taskId = detailTransferReturnTaskId.value;
+  if (taskId === null || flowActionBusy.value) return;
+  flowActionError.value = '';
+  pendingDetailAction.value = { kind: 'transfer-return', taskId };
+  commentDialogVisible.value = true;
+}
+
 /** 备注弹窗「确认」：携带填写的审批备注执行（留空等同跳过） */
 function confirmDetailComment(comment: string): void {
   const action = pendingDetailAction.value;
@@ -1207,6 +1251,10 @@ function confirmDetailComment(comment: string): void {
   const text = comment.trim() ? comment.trim() : null;
   if (action.kind === 'transfer') {
     void runDetailTransfer(text);
+  } else if (action.kind === 'transfer-revoke') {
+    void runDetailTransferRevoke(action.taskId, text);
+  } else if (action.kind === 'transfer-return') {
+    void runDetailTransferReturn(action.taskId, text);
   } else {
     void runDetailApprove(action.button, text);
   }
@@ -1272,6 +1320,38 @@ async function handleDetailWithdrawApprove(taskId: number): Promise<void> {
   } catch (error) {
     flowActionError.value =
       error instanceof ApiError || error instanceof Error ? error.message : '撤回审批失败，请稍后重试';
+  } finally {
+    flowActionBusy.value = false;
+  }
+}
+
+/** 执行详情「撤回转交」（#108）：收回被转交人未处理的转交任务，转交人获得同节点同轮新待办 */
+async function runDetailTransferRevoke(taskId: number, comment: string | null): Promise<void> {
+  if (flowActionBusy.value) return;
+  flowActionBusy.value = true;
+  flowActionError.value = '';
+  try {
+    await revokeTransferTask(taskId, comment ?? undefined);
+    await refreshDetailFlowAfterAction('已撤回转交');
+  } catch (error) {
+    flowActionError.value =
+      error instanceof ApiError || error instanceof Error ? error.message : '撤回转交失败，请稍后重试';
+  } finally {
+    flowActionBusy.value = false;
+  }
+}
+
+/** 执行详情「退回转交人」（#108）：被转交人把未处理的转交任务退回直接转交人 */
+async function runDetailTransferReturn(taskId: number, comment: string | null): Promise<void> {
+  if (flowActionBusy.value) return;
+  flowActionBusy.value = true;
+  flowActionError.value = '';
+  try {
+    await returnTransferTask(taskId, comment ?? undefined);
+    await refreshDetailFlowAfterAction('已退回转交人');
+  } catch (error) {
+    flowActionError.value =
+      error instanceof ApiError || error instanceof Error ? error.message : '退回转交人失败，请稍后重试';
   } finally {
     flowActionBusy.value = false;
   }
@@ -2039,6 +2119,24 @@ provide(FORM_RUNTIME_KEY, {
               转交
             </el-button>
           </template>
+          <el-button
+            v-if="showDetailTransferRevokeAction"
+            plain
+            :loading="flowActionBusy"
+            data-testid="runtime-transfer-revoke-btn"
+            @click="requestDetailTransferRevoke"
+          >
+            撤回转交
+          </el-button>
+          <el-button
+            v-if="showDetailTransferReturnAction"
+            plain
+            :loading="flowActionBusy"
+            data-testid="runtime-transfer-return-btn"
+            @click="requestDetailTransferReturn"
+          >
+            退回转交人
+          </el-button>
           <el-button
             v-if="showDetailWithdrawAction"
             type="danger"

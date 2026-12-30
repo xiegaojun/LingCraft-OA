@@ -676,13 +676,23 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
 
     interface DetailWithCapabilities {
       instance: { status: string };
-      capabilities: { withdrawInstance: boolean; withdrawApproveTaskIds: number[] };
+      capabilities: {
+        withdrawInstance: boolean;
+        withdrawApproveTaskIds: number[];
+        transferRevokeTaskIds?: number[];
+        transferReturnTaskIds?: number[];
+      };
     }
     const detailOf = async (): Promise<DetailWithCapabilities> =>
       requestData<DetailWithCapabilities>(request, 'GET', `/api/flow-center/instances/${instanceId}`, {
         token: scenario.initiator.token as string,
       });
-    expect((await detailOf()).capabilities).toEqual({ withdrawInstance: true, withdrawApproveTaskIds: [] });
+    expect((await detailOf()).capabilities).toEqual({
+      withdrawInstance: true,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
 
     await loginAs(page, scenario.initiator.username, scenario.initiator.password);
     const center = await openWindowByIcon(page, 'flow-center');
@@ -714,7 +724,12 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
     // 能力字段与记录状态：已撤回后不可撤回
     const withdrawnDetail = await detailOf();
     expect(withdrawnDetail.instance.status).toBe('withdrawn');
-    expect(withdrawnDetail.capabilities).toEqual({ withdrawInstance: false, withdrawApproveTaskIds: [] });
+    expect(withdrawnDetail.capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
     const record = await requestData<{ flowStatus: string }>(
       request,
       'GET',
@@ -758,7 +773,12 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
 
     interface DetailWithCapabilities {
       instance: { status: string; currentNodeId: string | null };
-      capabilities: { withdrawInstance: boolean; withdrawApproveTaskIds: number[] };
+      capabilities: {
+        withdrawInstance: boolean;
+        withdrawApproveTaskIds: number[];
+        transferRevokeTaskIds?: number[];
+        transferReturnTaskIds?: number[];
+      };
     }
     const detailOf = async (): Promise<DetailWithCapabilities> =>
       requestData<DetailWithCapabilities>(request, 'GET', `/api/flow-center/instances/${instanceId}`, {
@@ -766,7 +786,12 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
       });
     const initial = await detailOf();
     expect(initial.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
-    expect(initial.capabilities).toEqual({ withdrawInstance: true, withdrawApproveTaskIds: [] });
+    expect(initial.capabilities).toEqual({
+      withdrawInstance: true,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
 
     // 处理前：我发起的列表与记录只读详情页均显示「撤回」
     await loginAs(page, scenario.initiator.username, scenario.initiator.password);
@@ -807,7 +832,12 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
     });
     const partial = await detailOf();
     expect(partial.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
-    expect(partial.capabilities).toEqual({ withdrawInstance: false, withdrawApproveTaskIds: [] });
+    expect(partial.capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
     const started = await requestData<{
       list: Array<{ id: number; capabilities: { withdrawInstance: boolean; withdrawApproveTaskIds: number[] } }>;
     }>(request, 'GET', '/api/flow-center/started', { token: scenario.initiator.token as string });
@@ -971,7 +1001,12 @@ test.describe('审批人撤回审批（#107，Seam B）', () => {
 
     interface CapabilityDetail {
       instance: { status: string; currentNodeId: string | null };
-      capabilities: { withdrawInstance: boolean; withdrawApproveTaskIds: number[] };
+      capabilities: {
+        withdrawInstance: boolean;
+        withdrawApproveTaskIds: number[];
+        transferRevokeTaskIds?: number[];
+        transferReturnTaskIds?: number[];
+      };
     }
     const detailOf = async (userToken: string): Promise<CapabilityDetail> =>
       requestData<CapabilityDetail>(request, 'GET', `/api/flow-center/instances/${instanceId}`, { token: userToken });
@@ -1049,6 +1084,8 @@ test.describe('审批人撤回审批（#107，Seam B）', () => {
       expect((await detailOf(approver2.token as string)).capabilities).toEqual({
         withdrawInstance: false,
         withdrawApproveTaskIds: [],
+        transferRevokeTaskIds: [],
+        transferReturnTaskIds: [],
       });
 
       // 甲点击「撤回审批」：回到部门审批第 2 轮，审批记录刷新出撤回审批记录，本人恢复审批按钮

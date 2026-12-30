@@ -255,3 +255,29 @@ export async function withdrawInstance(instanceId: number, comment?: string): Pr
   });
   return data.instance;
 }
+
+/**
+ * 撤回转交（#108）：被转交人尚未处理前，转交人收回转交任务（taskId 为被转交人的待办任务 id）；
+ * 可选审批备注（弹窗可跳过，0–500 字）。
+ */
+export async function revokeTransferTask(taskId: number, comment?: string): Promise<FlowInstanceItem> {
+  const data = await request<{ instance: FlowInstanceItem }>({
+    url: `/flow-center/tasks/${taskId}/transfer-revoke`,
+    method: 'POST',
+    data: { comment: comment?.trim() ? comment.trim() : null },
+  });
+  return data.instance;
+}
+
+/**
+ * 退回转交人（#108）：被转交人尚未处理前，把转交任务退回给直接转交人（taskId 为被转交人的待办任务 id）；
+ * 可选审批备注（弹窗可跳过，0–500 字）。
+ */
+export async function returnTransferTask(taskId: number, comment?: string): Promise<FlowInstanceItem> {
+  const data = await request<{ instance: FlowInstanceItem }>({
+    url: `/flow-center/tasks/${taskId}/transfer-return`,
+    method: 'POST',
+    data: { comment: comment?.trim() ? comment.trim() : null },
+  });
+  return data.instance;
+}

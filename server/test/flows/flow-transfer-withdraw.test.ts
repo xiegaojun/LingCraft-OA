@@ -330,10 +330,14 @@ describe('撤回截止条件与动作能力字段（#105，Seam A）', () => {
     expect((await s.detail(s.instance.id, s.applicant.token)).capabilities).toEqual({
       withdrawInstance: true,
       withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
     expect((await recordDetail(s.applicant.token)).capabilities).toEqual({
       withdrawInstance: true,
       withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
     expect((await s.started(s.applicant.token))[0].capabilities).toEqual({
       withdrawInstance: true,
@@ -343,10 +347,14 @@ describe('撤回截止条件与动作能力字段（#105，Seam A）', () => {
     expect((await s.detail(s.instance.id, s.token1)).capabilities).toEqual({
       withdrawInstance: false,
       withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
     expect((await recordDetail(s.token1)).capabilities).toEqual({
       withdrawInstance: false,
       withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
 
     // 第一审批节点同意后流转到第二审批节点（尚无人处理）：发起人仍可撤回
@@ -354,10 +362,17 @@ describe('撤回截止条件与动作能力字段（#105，Seam A）', () => {
     expect((await fx.approve(firstTask.taskId, { token: s.token1 })).status).toBe(200);
     const movedDetail = await s.detail(s.instance.id, s.applicant.token);
     expect(movedDetail.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_2' });
-    expect(movedDetail.capabilities).toEqual({ withdrawInstance: true, withdrawApproveTaskIds: [] });
+    expect(movedDetail.capabilities).toEqual({
+      withdrawInstance: true,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
     expect((await recordDetail(s.applicant.token)).capabilities).toEqual({
       withdrawInstance: true,
       withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
     expect((await s.started(s.applicant.token))[0]).toMatchObject({
       currentNodeId: 'approve_2',
@@ -371,10 +386,14 @@ describe('撤回截止条件与动作能力字段（#105，Seam A）', () => {
     expect((await s.detail(s.instance.id, s.applicant.token)).capabilities).toEqual({
       withdrawInstance: false,
       withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
     expect((await recordDetail(s.applicant.token)).capabilities).toEqual({
       withdrawInstance: false,
       withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
     expect((await s.started(s.applicant.token))[0].capabilities).toEqual({
       withdrawInstance: false,
@@ -395,7 +414,12 @@ describe('撤回截止条件与动作能力字段（#105，Seam A）', () => {
     expect((await fx.approve(task.taskId, { token: s.token1 })).status).toBe(200);
     const partialDetail = await s.detail(s.instance.id, s.applicant.token);
     expect(partialDetail.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
-    expect(partialDetail.capabilities).toEqual({ withdrawInstance: false, withdrawApproveTaskIds: [] });
+    expect(partialDetail.capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
     expect((await s.started(s.applicant.token))[0].capabilities).toEqual({
       withdrawInstance: false,
       withdrawApproveTaskIds: [],
@@ -405,6 +429,8 @@ describe('撤回截止条件与动作能力字段（#105，Seam A）', () => {
     expect((recordRes.body.data.detail as FlowDetailBody).capabilities).toEqual({
       withdrawInstance: false,
       withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
     const withdrawRes = await fx.withdraw(s.instance.id, { token: s.applicant.token });
     expect(withdrawRes.status).toBe(400);
@@ -420,6 +446,8 @@ describe('撤回截止条件与动作能力字段（#105，Seam A）', () => {
     expect((await s.detail(s.instance.id, s.applicant.token)).capabilities).toEqual({
       withdrawInstance: false,
       withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
     expect((await s.started(s.applicant.token))[0].capabilities).toEqual({
       withdrawInstance: false,
@@ -447,7 +475,12 @@ describe('撤回截止条件与动作能力字段（#105，Seam A）', () => {
     expect((await fx.approve(directorTask.taskId, { token: s.token2, edgeId: 'e_back' })).status).toBe(200);
     const backDetail = await s.detail(s.instance.id, s.applicant.token);
     expect(backDetail.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
-    expect(backDetail.capabilities).toEqual({ withdrawInstance: false, withdrawApproveTaskIds: [] });
+    expect(backDetail.capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
     const withdrawRes = await fx.withdraw(s.instance.id, { token: s.applicant.token });
     expect(withdrawRes.status).toBe(400);
     expect(withdrawRes.body.message).toContain('已有处理记录');

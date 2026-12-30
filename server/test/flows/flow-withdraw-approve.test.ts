@@ -117,7 +117,12 @@ describe('撤回审批：审批人收回本人刚点的通过（#107，Seam A）
     const s = await setupWithdrawFlow();
     // 提交后停留在审批1：u1 尚未通过，无撤回审批能力
     const initial = await s.detail(s.u1.token);
-    expect(initial.capabilities).toEqual({ withdrawInstance: false, withdrawApproveTaskIds: [] });
+    expect(initial.capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
 
     const [task1] = await s.todo(s.u1.token);
     expect(task1.nodeId).toBe('approve_1');
@@ -131,15 +136,29 @@ describe('撤回审批：审批人收回本人刚点的通过（#107，Seam A）
     const movedDetail = await s.detail(s.u1.token);
     expect(movedDetail.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_2' });
     // 详情与记录流程详情均返回当前用户可撤回审批的任务；u2 不是动作本人，能力为空
-    expect(movedDetail.capabilities).toEqual({ withdrawInstance: false, withdrawApproveTaskIds: [task1.taskId] });
+    expect(movedDetail.capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [task1.taskId],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
     expect((await s.recordDetail(s.u1.token)).capabilities).toEqual({
       withdrawInstance: false,
       withdrawApproveTaskIds: [task1.taskId],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
-    expect((await s.detail(s.u2.token)).capabilities).toEqual({ withdrawInstance: false, withdrawApproveTaskIds: [] });
+    expect((await s.detail(s.u2.token)).capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
     expect((await s.recordDetail(s.u2.token)).capabilities).toEqual({
       withdrawInstance: false,
       withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
 
     // 同节点/下一节点的其他审批人调用被拒：u2 对 u1 的任务 403；u2 对自己的待办（尚未处理）400
@@ -190,7 +209,12 @@ describe('撤回审批：审批人收回本人刚点的通过（#107，Seam A）
     expect(round2!.endedAt).toBeNull();
     expect(round2!.members.map((item) => [item.assigneeId, item.status])).toEqual([[s.u1.id, 'pending']]);
     // 撤回后当前停在原节点，旧任务不可重复撤回
-    expect(afterWithdraw.capabilities).toEqual({ withdrawInstance: false, withdrawApproveTaskIds: [] });
+    expect(afterWithdraw.capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
     const again = await fx.withdrawApprove(task1.taskId, { token: s.u1.token });
     expect(again.status).toBe(400);
     expect(again.body.message).toContain('不能撤回审批');
@@ -201,13 +225,20 @@ describe('撤回审批：审批人收回本人刚点的通过（#107，Seam A）
     expect(movedAgain.capabilities).toEqual({
       withdrawInstance: false,
       withdrawApproveTaskIds: [newTodo[0].taskId],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
     const [task2Second] = await s.todo(s.u2.token);
     expect(task2Second.nodeId).toBe('approve_2');
     expect((await fx.approve(task2Second.taskId, { token: s.u2.token })).status).toBe(200);
     const approvedDetail = await s.detail(s.u1.token);
     expect(approvedDetail.instance.status).toBe('approved');
-    expect(approvedDetail.capabilities).toEqual({ withdrawInstance: false, withdrawApproveTaskIds: [] });
+    expect(approvedDetail.capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
     const withdrawApproved = await fx.withdrawApprove(newTodo[0].taskId, { token: s.u1.token });
     expect(withdrawApproved.status).toBe(400);
     expect(withdrawApproved.body.message).toContain('不能撤回审批');
@@ -250,8 +281,15 @@ describe('撤回审批：审批人收回本人刚点的通过（#107，Seam A）
     expect((await s.detail(s.u1.token)).capabilities).toEqual({
       withdrawInstance: false,
       withdrawApproveTaskIds: [u1Task.taskId],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
-    expect((await s.detail(s.u3.token)).capabilities).toEqual({ withdrawInstance: false, withdrawApproveTaskIds: [] });
+    expect((await s.detail(s.u3.token)).capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
     // 同节点其他审批人（u3）不能代撤
     const byColleague = await fx.withdrawApprove(u1Task.taskId, { token: s.u3.token });
     expect(byColleague.status).toBe(403);
@@ -423,11 +461,18 @@ describe('撤回审批：审批人收回本人刚点的通过（#107，Seam A）
     expect((await s.detail(s.applicant.token)).capabilities).toEqual({
       withdrawInstance: true,
       withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
     });
     expect((await fx.withdraw(s.instance.id, { token: s.applicant.token })).status).toBe(200);
     const afterInstanceWithdraw = await s.detail(s.u1.token);
     expect(afterInstanceWithdraw.instance.status).toBe('withdrawn');
-    expect(afterInstanceWithdraw.capabilities).toEqual({ withdrawInstance: false, withdrawApproveTaskIds: [] });
+    expect(afterInstanceWithdraw.capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
     const denied = await fx.withdrawApprove(u1Task.taskId, { token: s.u1.token });
     expect(denied.status).toBe(400);
     expect(denied.body.message).toContain('流程实例已结束');

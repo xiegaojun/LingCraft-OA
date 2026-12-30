@@ -171,7 +171,14 @@ const APPROVER_SOURCE_LABELS: Record<string, string> = {
 function actionTone(action: string): TagTone {
   if (action === 'approve') return 'success';
   if (action === 'reject') return 'danger';
-  if (action === 'withdraw' || action === 'withdraw_approve') return 'warning';
+  if (
+    action === 'withdraw' ||
+    action === 'withdraw_approve' ||
+    action === 'transfer_revoke' ||
+    action === 'transfer_return'
+  ) {
+    return 'warning';
+  }
   return 'info';
 }
 
@@ -263,6 +270,12 @@ function roundStep(round: FlowRoundItem, showRoundNo: boolean): RoundStep {
       targetText = `出线按钮「${buttonName}」→ 目标节点：${record.targetNodeName}`;
     } else if (record.action === 'transfer' && record.targetUserName) {
       targetText = `转交给：${record.targetUserName}`;
+      isTransfer = true;
+    } else if (record.action === 'transfer_revoke' && record.targetUserName) {
+      targetText = `撤回对 ${record.targetUserName} 的转交`;
+      isTransfer = true;
+    } else if (record.action === 'transfer_return' && record.targetUserName) {
+      targetText = `退回给：${record.targetUserName}`;
       isTransfer = true;
     }
     return {

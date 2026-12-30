@@ -1318,6 +1318,10 @@ export interface FlowActionCapabilities {
    * 「我发起的」列表项仅涉及发起人动作，恒为空数组。
    */
   withdrawApproveTaskIds: number[];
+  /** 可撤回转交的任务 id 列表（#108；被转交人尚未处理、当前用户为直接转交人；仅流程详情返回，无则为空数组） */
+  transferRevokeTaskIds?: number[];
+  /** 可退回转交人的任务 id 列表（#108；当前用户为被转交人且尚未处理；仅流程详情返回，无则为空数组） */
+  transferReturnTaskIds?: number[];
 }
 
 /** 「我发起的」列表项：流程实例 + 当前用户（发起人）可执行的流程动作能力 */
