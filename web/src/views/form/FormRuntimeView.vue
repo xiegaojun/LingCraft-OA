@@ -250,9 +250,12 @@ const isFlowInitiator = computed(() => {
   if (!isDetailEntry.value || !detail || typeof userId !== 'number') return false;
   return Number(detail.instance.initiatorId) === Number(userId);
 });
-/** 发起人：审批中可撤回；已驳回/已撤回可重新提交 */
+/**
+ * 发起人「撤回」按钮：按服务端返回的动作能力渲染（仅发起人、审批中且当前停留节点尚无任何处理记录时为 true；
+ * 会签部分同意后即不可撤回），前端不再自行判断实例状态。
+ */
 const showDetailWithdrawAction = computed(
-  () => isFlowInitiator.value && flowDetail.value?.instance.status === 'running',
+  () => isDetailEntry.value && flowDetail.value?.capabilities.withdrawInstance === true,
 );
 const showDetailResubmitAction = computed(() => {
   const status = flowDetail.value?.instance.status;
@@ -1195,7 +1198,7 @@ async function runDetailTransfer(comment: string | null): Promise<void> {
   }
 }
 
-/** 发起人撤回审批中的流程实例：实例与记录变为已撤回，详情按钮切换为「重新提交」 */
+/** 发起人撤回流程实例（能力字段允许时）：实例与记录变为已撤回，详情按钮切换为「重新提交」 */
 async function handleDetailWithdraw(): Promise<void> {
   const detail = flowDetail.value;
   if (!detail || flowActionBusy.value) return;

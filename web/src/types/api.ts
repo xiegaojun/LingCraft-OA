@@ -1295,6 +1295,21 @@ export interface FlowInstanceItem {
   finishedAt: string | null;
 }
 
+/**
+ * 流程动作能力字段（#105 约定，Spec #102）：服务端按当前登录用户计算该用户可执行的流程动作，
+ * 前端仅按能力字段渲染按钮（不再硬编码「发起人 + 审批中」等判断），服务端执行动作时再次校验。
+ * 可扩展对象：后续任务级动作（#107 撤回审批、#108 撤回转交 / 退回转交人）将在此追加任务 id 列表字段。
+ */
+export interface FlowActionCapabilities {
+  /** 发起人撤回流程实例：仅发起人、实例审批中、且当前停留节点尚无任何处理记录（同意 / 驳回 / 转交）时为 true */
+  withdrawInstance: boolean;
+}
+
+/** 「我发起的」列表项：流程实例 + 当前用户（发起人）可执行的流程动作能力 */
+export interface FlowStartedItem extends FlowInstanceItem {
+  capabilities: FlowActionCapabilities;
+}
+
 /** 我的待办条目 */
 export interface FlowTodoItem {
   taskId: number;
@@ -1483,6 +1498,8 @@ export interface FlowDetail {
   commentEnabled: boolean;
   /** 审批记录步骤条用的节点预览（旧版在途实例为空数组） */
   nodePreviews: FlowNodePreview[];
+  /** 当前登录用户可执行的流程动作能力（发起人撤回等；服务端按当前用户计算，前端据此渲染按钮） */
+  capabilities: FlowActionCapabilities;
 }
 
 /**

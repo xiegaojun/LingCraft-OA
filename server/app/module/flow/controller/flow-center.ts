@@ -19,6 +19,7 @@ import {
   type FlowDoneItem,
   type FlowDraftItem,
   type FlowInstanceItem,
+  type FlowStartedItem,
   type FlowTodoItem,
 } from '../service/FlowEngineService.ts';
 
@@ -70,14 +71,14 @@ export class FlowCenterController {
     );
   }
 
-  /** 我发起的（统一分页；keyword 按记录标题/流程名称/当前节点名称过滤） */
+  /** 我发起的（统一分页；keyword 按记录标题/流程名称/当前节点名称过滤；每项含当前用户动作能力 capabilities） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/started' })
   async started(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
     @HTTPContext() ctx: Context,
-  ): Promise<ApiEnvelope<ListPage<FlowInstanceItem>>> {
+  ): Promise<ApiEnvelope<ListPage<FlowStartedItem>>> {
     await this.assertFlowCenter(ctx);
     return success(
       await this.flowEngineService.listStarted(ctx.currentUser!, parseListQuery({ page, pageSize, keyword })),
@@ -165,7 +166,7 @@ export class FlowCenterController {
     return success(await this.flowEngineService.transferTask(taskId, body, ctx.currentUser!));
   }
 
-  /** 撤回流程实例：仅发起人可在审批中撤回，实例与记录变为 withdrawn */
+  /** 撤回流程实例：仅发起人、审批中且当前停留节点尚无任何处理记录时可撤回，实例与记录变为 withdrawn */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/instances/:id/withdraw' })
   async withdraw(
     @HTTPParam({ name: 'id' }) id: string,
