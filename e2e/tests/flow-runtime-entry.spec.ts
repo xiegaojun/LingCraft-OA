@@ -9,6 +9,7 @@ import {
   loginAsAdmin,
   loginToken,
   menuIdByCode,
+  openWindowByIcon,
   windowFor,
 } from '../helpers';
 
@@ -81,21 +82,23 @@ interface Scenario {
   viewId: number;
   viewMenuId: number;
   approver: TestUser;
+  /** 会签场景（counterSign）的第二位审批人 */
+  approver2?: TestUser;
   initiator: TestUser;
   cc: TestUser;
   outsider: TestUser;
 }
 
 /**
- * 夹具：表单（title 必填）+ 单审批节点 v3 流程（审批人 user；节点开启审批备注可选；
+ * 夹具：表单（title 必填）+ 单审批节点 v3 流程（审批人 user；节点开启审批备注可选；counterSign 时两位审批人会签；
  * 出线「同意」→结束、「退回修改」→开始；开始出线抄送 cc）+ 表单菜单（默认 submit 按钮）+
- * 视图（默认按钮）+ 视图菜单；用户 approver / initiator（含表单菜单 submit 与视图菜单 edit 权限）/
+ * 视图（默认按钮）+ 视图菜单；用户 approver / approver2（仅会签）/ initiator（含表单菜单 submit 与视图菜单 edit 权限）/
  * cc（抄送人）/ outsider（无关人员）。
  */
 async function seedScenario(
   request: APIRequestContext,
   token: string,
-  options: { prefix: string; tableName: string; sort: number; commentEnabled?: boolean },
+  options: { prefix: string; tableName: string; sort: number; commentEnabled?: boolean; counterSign?: boolean },
 ): Promise<Scenario> {
   const flowCenterMenuId = await menuIdByCode(request, token, 'flow-center');
   const createRawUser = async (username: string, name: string): Promise<TestUser> => {
@@ -109,6 +112,7 @@ async function seedScenario(
     return { id: user.id, username, name, password };
   };
   const approver = await createRawUser(`${options.prefix}_approver`, '审批人');
+  const approver2 = options.counterSign ? await createRawUser(`${options.prefix}_approver2`, '会签审批人') : undefined;
   const initiator = await createRawUser(`${options.prefix}_initiator`, '发起人');
   const cc = await createRawUser(`${options.prefix}_cc`, '抄送人');
   const outsider = await createRawUser(`${options.prefix}_outsider`, '无关人员');
@@ -138,7 +142,8 @@ async function seedScenario(
           name: '部门审批',
           x: 320,
           y: 160,
-          approver: { type: 'user', userIds: [approver.id] },
+          approver: { type: 'user', userIds: approver2 ? [approver.id, approver2.id] : [approver.id] },
+          ...(approver2 ? { multiMode: 'and' } : {}),
           ...(options.commentEnabled ? { commentEnabled: true } : {}),
         },
         { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
@@ -182,6 +187,9 @@ async function seedScenario(
     await apiPut(request, token, `/api/users/${userId}`, { roleIds: [role.id] });
   };
   await grantRole(approver.id, `${options.prefix}_approver_role`, [viewMenu.id, flowCenterMenuId], []);
+  if (approver2) {
+    await grantRole(approver2.id, `${options.prefix}_approver2_role`, [viewMenu.id, flowCenterMenuId], []);
+  }
   await grantRole(
     initiator.id,
     `${options.prefix}_initiator_role`,
@@ -190,7 +198,8 @@ async function seedScenario(
   );
   await grantRole(cc.id, `${options.prefix}_cc_role`, [viewMenu.id], []);
   await grantRole(outsider.id, `${options.prefix}_outsider_role`, [viewMenu.id], []);
-  for (const user of [approver, initiator, cc, outsider]) {
+  for (const user of [approver, approver2, initiator, cc, outsider]) {
+    if (!user) continue;
     user.token = await loginToken(request, user.username, user.password);
   }
 
@@ -201,6 +210,7 @@ async function seedScenario(
     viewId: view.id,
     viewMenuId: viewMenu.id,
     approver,
+    approver2,
     initiator,
     cc,
     outsider,
@@ -647,5 +657,182 @@ test.describe('视图入口语义（#87 F3，Seam B）', () => {
       await initiatorContext.close();
       await approverContext.close();
     }
+  });
+});
+
+test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', () => {
+  test('第一审批节点无人处理：详情与「我发起的」都显示「撤回」，列表撤回成功后转为已撤回并可重新提交', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const scenario = await seedScenario(request, token, {
+      prefix: 't105list',
+      tableName: 'e2e_t105_list',
+      sort: 308,
+    });
+    const { recordId, instanceId } = await submitNewRecord(request, scenario, '列表撤回单');
+
+    interface DetailWithCapabilities {
+      instance: { status: string };
+      capabilities: { withdrawInstance: boolean };
+    }
+    const detailOf = async (): Promise<DetailWithCapabilities> =>
+      requestData<DetailWithCapabilities>(request, 'GET', `/api/flow-center/instances/${instanceId}`, {
+        token: scenario.initiator.token as string,
+      });
+    expect((await detailOf()).capabilities).toEqual({ withdrawInstance: true });
+
+    await loginAs(page, scenario.initiator.username, scenario.initiator.password);
+    const center = await openWindowByIcon(page, 'flow-center');
+    await center.getByTestId('window-maximize').click();
+    await expect(center.getByTestId('flow-center-view')).toBeVisible();
+    await center.getByTestId('flow-tab-started').click();
+    const row = center
+      .getByTestId('flow-started-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '列表撤回单' });
+    await expect(row).toHaveCount(1);
+
+    // 「我发起的」列表：第一审批节点无人处理 → 显示「撤回」
+    await expect(row.getByTestId('flow-started-withdraw-btn')).toBeVisible();
+
+    // 记录只读详情页（列表「查看详情」入口）：同样按能力字段显示「撤回」
+    await row.getByTestId('flow-started-view-btn').click();
+    let detailPane = center.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+    await expect(detailPane.getByTestId('runtime-mode')).toHaveText('查看记录');
+    await expect(detailPane.getByTestId('runtime-flow-withdraw-btn')).toBeVisible();
+    await center.getByTestId('window-tab-root').click();
+
+    // 列表撤回：实例与记录变为已撤回，行内按钮切换为「重新提交」
+    await row.getByTestId('flow-started-withdraw-btn').click();
+    await expect(row.getByTestId('flow-started-status')).toHaveText('已撤回');
+    await expect(row.getByTestId('flow-started-withdraw-btn')).toHaveCount(0);
+    await expect(row.getByTestId('flow-started-resubmit-btn')).toBeVisible();
+
+    // 能力字段与记录状态：已撤回后不可撤回
+    const withdrawnDetail = await detailOf();
+    expect(withdrawnDetail.instance.status).toBe('withdrawn');
+    expect(withdrawnDetail.capabilities).toEqual({ withdrawInstance: false });
+    const record = await requestData<{ flowStatus: string }>(
+      request,
+      'GET',
+      `/api/forms/${scenario.formId}/records/${recordId}`,
+      { token: scenario.initiator.token as string },
+    );
+    expect(record.flowStatus).toBe('withdrawn');
+
+    // 重新打开记录只读详情页：无「撤回」，显示「重新提交」（可修改后重新提交）
+    await row.getByTestId('flow-started-view-btn').click();
+    detailPane = center.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+    await expect(detailPane.getByTestId('runtime-mode')).toHaveText('查看记录');
+    await expect(detailPane.getByTestId('runtime-flow-withdraw-btn')).toHaveCount(0);
+    await expect(detailPane.getByTestId('runtime-flow-resubmit-btn')).toBeVisible();
+  });
+
+  test('第一审批节点会签部分同意后：详情与「我发起的」都不再显示「撤回」，直接调用撤回接口被服务端拒绝', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const scenario = await seedScenario(request, token, {
+      prefix: 't105and',
+      tableName: 'e2e_t105_and',
+      sort: 310,
+      counterSign: true,
+    });
+    expect(scenario.approver2).toBeTruthy();
+    const { recordId, instanceId } = await submitNewRecord(request, scenario, '会签撤回单');
+
+    interface DetailWithCapabilities {
+      instance: { status: string; currentNodeId: string | null };
+      capabilities: { withdrawInstance: boolean };
+    }
+    const detailOf = async (): Promise<DetailWithCapabilities> =>
+      requestData<DetailWithCapabilities>(request, 'GET', `/api/flow-center/instances/${instanceId}`, {
+        token: scenario.initiator.token as string,
+      });
+    const initial = await detailOf();
+    expect(initial.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
+    expect(initial.capabilities).toEqual({ withdrawInstance: true });
+
+    // 处理前：我发起的列表与记录只读详情页均显示「撤回」
+    await loginAs(page, scenario.initiator.username, scenario.initiator.password);
+    const center = await openWindowByIcon(page, 'flow-center');
+    await center.getByTestId('window-maximize').click();
+    await expect(center.getByTestId('flow-center-view')).toBeVisible();
+    await center.getByTestId('flow-tab-started').click();
+    await expect(
+      center
+        .getByTestId('flow-started-table')
+        .locator('.el-table__body tbody tr')
+        .filter({ hasText: '会签撤回单' })
+        .getByTestId('flow-started-withdraw-btn'),
+    ).toBeVisible();
+    await center
+      .getByTestId('flow-started-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '会签撤回单' })
+      .getByTestId('flow-started-view-btn')
+      .click();
+    let detailPane = center.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+    await expect(detailPane.getByTestId('runtime-mode')).toHaveText('查看记录');
+    await expect(detailPane.getByTestId('runtime-flow-withdraw-btn')).toBeVisible();
+    await center.getByTestId('window-tab-root').click();
+
+    // 会签审批人之一同意：节点尚未结束（实例仍 running 停在第一节点），但已有人处理
+    const todo = await requestData<{ list: Array<{ taskId: number; recordId: number }> }>(
+      request,
+      'GET',
+      '/api/flow-center/todo',
+      { token: scenario.approver.token as string },
+    );
+    const task = todo.list.find((item) => item.recordId === recordId);
+    expect(task).toBeTruthy();
+    await requestData(request, 'POST', `/api/flow-center/tasks/${task!.taskId}/approve`, {
+      token: scenario.approver.token as string,
+      data: { comment: null },
+    });
+    const partial = await detailOf();
+    expect(partial.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
+    expect(partial.capabilities).toEqual({ withdrawInstance: false });
+    const started = await requestData<{ list: Array<{ id: number; capabilities: { withdrawInstance: boolean } }> }>(
+      request,
+      'GET',
+      '/api/flow-center/started',
+      { token: scenario.initiator.token as string },
+    );
+    expect(started.list.find((item) => item.id === instanceId)?.capabilities).toEqual({ withdrawInstance: false });
+
+    // 刷新工作台：我发起的列表不再显示「撤回」，记录只读详情页无任何流程动作按钮
+    await center.getByTestId('window-refresh').click();
+    await expect(center.getByTestId('flow-center-view')).toBeVisible();
+    await center.getByTestId('flow-tab-started').click();
+    const row = center
+      .getByTestId('flow-started-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '会签撤回单' });
+    await expect(row).toHaveCount(1);
+    await expect(row.getByTestId('flow-started-status')).toHaveText('审批中');
+    await expect(row.getByTestId('flow-started-withdraw-btn')).toHaveCount(0);
+    await row.getByTestId('flow-started-view-btn').click();
+    detailPane = center.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
+    await expect(detailPane.getByTestId('runtime-mode')).toHaveText('查看记录');
+    await expect(detailPane.getByTestId('runtime-flow-withdraw-btn')).toHaveCount(0);
+    await expect(detailPane.getByTestId('runtime-flow-resubmit-btn')).toHaveCount(0);
+    await expect(detailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
+
+    // 绕过界面直接调用撤回接口：服务端拒绝并给出明确错误，实例保持审批中
+    const denied = await request.fetch(`/api/flow-center/instances/${instanceId}/withdraw`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${scenario.initiator.token as string}` },
+      data: { comment: null },
+    });
+    expect(denied.status()).toBe(400);
+    const deniedBody = (await denied.json()) as { message: string };
+    expect(deniedBody.message).toContain('已有处理记录');
+    expect((await detailOf()).instance.status).toBe('running');
   });
 });
