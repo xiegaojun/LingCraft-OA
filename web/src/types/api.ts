@@ -419,10 +419,12 @@ export interface FormField {
   style?: { id?: string; className?: string; style?: string };
   /** 自定义 props（透传给运行时控件，保留属性除外） */
   props?: Record<string, string | number | boolean>;
-  /** 字段联动：显隐（show）与禁用（disable）条件组（统一 15 种运算符语义） */
+  /** 字段联动：显隐（show/hide）与禁用（disable/enable）条件组（统一 15 种运算符语义；show/disable 为旧形态兼容） */
   control?: {
     show?: { logic: 'and' | 'or'; conditions: Array<{ field: string; operator: string; value?: unknown }> };
+    hide?: { logic: 'and' | 'or'; conditions: Array<{ field: string; operator: string; value?: unknown }> };
     disable?: { logic: 'and' | 'or'; conditions: Array<{ field: string; operator: string; value?: unknown }> };
+    enable?: { logic: 'and' | 'or'; conditions: Array<{ field: string; operator: string; value?: unknown }> };
   };
   /** 计算字段公式（安全表达式，不执行任意 JS） */
   computed?: string;

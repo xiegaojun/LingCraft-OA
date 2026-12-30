@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, inject, type Ref } from 'vue';
-import { analyzeFormulaFields, collectFormulaFieldsFromRules } from '@/utils/formula';
+import { computed, inject, ref, type Ref } from 'vue';
+import { collectFormulaFieldsFromRules, type FormulaFieldInput } from '@/utils/formula';
+import { analyzeFormulaExpression } from './formula-dialog';
+import LcFormulaDialog from './LcFormulaDialog.vue';
 import { PICKER_CARRY_SOURCE_OPTIONS } from './form-schema';
 
 /**
  * 组件页签「LingCraft 扩展」面板：挂在官方右侧属性面板末尾，直接编辑当前激活规则的服务端契约扩展键：
  * - props.lcHidden：隐藏字段（唯一隐藏入口；运行时不渲染/不校验/不入参，不删除列与历史数据）
- * - props.lcComputed：计算公式（安全表达式；输入框下方即时显示语法/未知字段/自引用/循环引用校验状态）
+ * - props.lcComputed：计算公式（右栏显示公式摘要 + 「配置公式」按钮打开可视化弹窗；摘要下方即时显示校验状态）
  * - props.carryOver：弹窗选择器的带出字段映射（源字段 → 目标字段）
  */
 interface ActiveRule {
@@ -75,6 +77,21 @@ const lcComputed = computed<string>({
 /** 既有已保存定义中的公式基线（由 FormDesigner 提供）：用于区分「未修改的旧公式」与新增/修改的公式 */
 const formulaBaseline = inject<Ref<Record<string, string>> | undefined>('lcFormulaBaseline', undefined);
 
+const activeFieldName = computed(() => (typeof rule.value?.field === 'string' ? rule.value.field.trim() : ''));
+const savedExpression = computed(() => lcComputed.value.trim());
+const formulaDialogVisible = ref(false);
+
+/** 设计器当前主表单字段（含公式与组件类型）：供公式弹窗的字段列表、跨字段校验与试算使用 */
+const formulaFields = computed<FormulaFieldInput[]>(() => {
+  let rules: unknown;
+  try {
+    rules = designer?.setupState?.getRule?.() ?? [];
+  } catch {
+    rules = [];
+  }
+  return collectFormulaFieldsFromRules(rules);
+});
+
 function activeFieldTitle(): string {
   const raw = rule.value?.title;
   if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
@@ -88,39 +105,38 @@ function activeFieldTitle(): string {
   return '';
 }
 
+const activeFieldLabel = computed(() => activeFieldTitle() || activeFieldName.value);
+const activeBaselineFormula = computed(() => {
+  const baseline = formulaBaseline?.value ?? {};
+  const stored = baseline[activeFieldName.value];
+  return typeof stored === 'string' ? stored : '';
+});
+
 /** 计算公式实时校验状态：✓ 公式有效 / 具体错误（语法/未知字段/自引用/循环引用）/ 未修改旧公式警告 */
 const formulaStatus = computed<FormulaStatus | null>(() => {
-  const expression = lcComputed.value.trim();
-  const fieldName = typeof rule.value?.field === 'string' ? rule.value.field.trim() : '';
+  const expression = savedExpression.value;
+  const fieldName = activeFieldName.value;
   if (expression === '' || fieldName === '') {
     return null;
   }
-  let rules: unknown;
-  try {
-    rules = designer?.setupState?.getRule?.() ?? [];
-  } catch {
-    rules = [];
-  }
-  const fields = collectFormulaFieldsFromRules(rules);
-  const active = fields.find((field) => field.name === fieldName);
-  if (active) {
-    active.computed = expression;
-  } else {
-    fields.push({ name: fieldName, label: activeFieldTitle() || fieldName, computed: expression });
-  }
-  const baseline = formulaBaseline?.value ?? {};
-  const unchangedLegacy = typeof baseline[fieldName] === 'string' && baseline[fieldName] === expression;
-  const issues = analyzeFormulaFields(fields).filter((issue) => issue.field === fieldName);
-  if (issues.length === 0) {
+  const result = analyzeFormulaExpression(expression, formulaFields.value, fieldName, activeBaselineFormula.value);
+  if (result.blocking.length === 0 && result.warnings.length === 0) {
     return { level: 'valid', message: '✓ 公式有效' };
   }
-  // 未修改的旧公式只警告（不阻断保存）；语法错误与新增/修改公式的任何问题均按错误拦截
-  const blocking = issues.filter((issue) => issue.kind === 'syntax' || !unchangedLegacy);
-  if (blocking.length > 0) {
-    return { level: 'error', message: blocking[0].message };
+  if (result.blocking.length > 0) {
+    return { level: 'error', message: result.blocking[0].message };
   }
-  return { level: 'warning', message: `旧公式未修改，存在警告：${issues[0].message}` };
+  return { level: 'warning', message: `旧公式未修改，存在警告：${result.warnings[0].message}` };
 });
+
+function openFormulaDialog(): void {
+  if (!rule.value || activeFieldName.value === '') return;
+  formulaDialogVisible.value = true;
+}
+
+function applyFormula(expression: string): void {
+  lcComputed.value = expression;
+}
 
 const carryRows = computed<CarryRow[]>(() => {
   const raw = rule.value?.props?.carryOver;
@@ -164,14 +180,18 @@ function updateCarryRow(index: number, patch: Partial<CarryRow>): void {
       <span class="lc-component-ext-label">隐藏字段</span>
       <el-switch v-model="lcHidden" size="small" data-testid="lc-ext-hidden" />
     </div>
-    <div class="lc-component-ext-row">
-      <span class="lc-component-ext-label">计算公式</span>
-      <el-input
-        v-model="lcComputed"
-        size="small"
-        placeholder="选填，如 ROUND(amount*1.1,2)"
-        data-testid="lc-ext-computed"
-      />
+    <div class="lc-computed-block">
+      <div class="lc-computed-head">
+        <span class="lc-component-ext-label">计算公式</span>
+        <el-button size="small" data-testid="lc-computed-configure" @click="openFormulaDialog">配置公式</el-button>
+      </div>
+      <div
+        class="lc-computed-summary"
+        :class="{ 'is-empty': savedExpression === '' }"
+        data-testid="lc-computed-summary"
+      >
+        {{ savedExpression || '未配置' }}
+      </div>
     </div>
     <div
       v-if="formulaStatus"
@@ -209,6 +229,16 @@ function updateCarryRow(index: number, patch: Partial<CarryRow>): void {
       </div>
       <el-button size="small" data-testid="lc-ext-carry-add" @click="addCarryRow">添加带出映射</el-button>
     </template>
+    <LcFormulaDialog
+      v-model="formulaDialogVisible"
+      :field-name="activeFieldName"
+      :field-label="activeFieldLabel"
+      :field-type="rule?.type ?? ''"
+      :fields="formulaFields"
+      :initial-expression="savedExpression"
+      :baseline-formula="activeBaselineFormula"
+      @confirm="applyFormula"
+    />
   </div>
 </template>
 
@@ -248,6 +278,38 @@ function updateCarryRow(index: number, patch: Partial<CarryRow>): void {
   margin: 0 0 6px;
   font-size: 12px;
   color: var(--lc-text-muted);
+}
+
+.lc-computed-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.lc-computed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lc-computed-summary {
+  padding: 6px 8px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-surface-sunken);
+  color: var(--lc-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.lc-computed-summary.is-empty {
+  color: var(--lc-text-muted);
+  font-family: inherit;
 }
 
 .lc-computed-status {
