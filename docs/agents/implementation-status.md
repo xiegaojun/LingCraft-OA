@@ -31,6 +31,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - #111 计算公式校验底座与共享解析器 合并提交 `e59f22a381492c4259801c9acfa9612934b551c9`（服务端公式引用校验/旧公式豁免 + 前端共享解析器与即时校验 + E2E；Seam A form-formula-validation 6 + 回归、Seam B form-formula-validation 2 + form 4、typecheck/lint/format/build 全绿）
 | #112 | 表单：计算公式可视化弹窗 + IF 条件向导 | 已合并 |
 - #112 计算公式可视化弹窗 + IF 条件向导 合并提交 `2620bc259307c9563d1fbd084f5392817d9217d9`（右栏公式摘要与配置按钮、弹窗字段/函数页签与运算符条、高亮与实时校验、试算区、IF 条件向导、旧公式原样保留；Seam A form-formula-validation 6、Seam B form-formula-dialog 2 + form-formula-validation 2 + form 4 + form-linkage-executor 1、静态四项全绿）
+- **v6 两轴 code-review（固定点 `0027d8a`）与修复**：Standards/Spec 两轴审查完成，修复分支 `review/v6-fixes` 合并提交 `b1ad64288cdf062cf78671af2297ba27cafe70e9`（撤回截止条件按当前节点当前轮次判定并抽共享 helper、旧实例 NULL 轮次再入节点按推导 max+1 写新待办、新建/导入跳过联动隐藏字段时同步清 merged 入参、多转交任务逐任务渲染撤回转交/退回按钮、rejected 文案恢复「已驳回」、RoundStep 携带 isReturn、删死代码与重复 control 删除、E2E `createFlowCenterUser` 共用、README 补齐 #106/#110/#111/#112 契约、v6 状态表更新；复验 typecheck/lint/format/build 与 flow-transfer-withdraw 8 + flow-withdraw-approve 10 等受影响用例通过）。已知取舍：`FormDesigner.vue` 用第三方内部类 CSS 隐藏原生开关、`FlowEngineService.ts` 不整体拆分、favicon 为用户追加任务、E2E 拖拽 helper 历史重复。
 
 ## v5 实施（Spec #73：桌面持久化/图标、全局选择器、表单草稿与审批记录、流程组织化、文件/回收站、环境数据同步）
 
