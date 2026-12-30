@@ -18,6 +18,7 @@ import {
   fetchRecordFlowDetail,
   submitApproval,
   transferTask,
+  withdrawApproveTask,
   withdrawInstance,
 } from '@/api/flows';
 import { fetchButtonDefinitions } from '@/api/buttons';
@@ -257,6 +258,15 @@ const isFlowInitiator = computed(() => {
 const showDetailWithdrawAction = computed(
   () => isDetailEntry.value && flowDetail.value?.capabilities.withdrawInstance === true,
 );
+/**
+ * 审批人「撤回审批」按钮：按服务端返回的任务能力列表渲染（仅动作本人、流程停留在下一审批节点且下一节点
+ * 尚无任何人处理时为对应任务 id），前端不硬编码判断；点击直接执行、不弹审批备注。
+ */
+const detailWithdrawApproveTaskIds = computed<number[]>(() => {
+  if (!isDetailEntry.value) return [];
+  const ids = flowDetail.value?.capabilities.withdrawApproveTaskIds;
+  return Array.isArray(ids) ? ids.filter((id) => Number.isInteger(id) && id > 0) : [];
+});
 const showDetailResubmitAction = computed(() => {
   const status = flowDetail.value?.instance.status;
   return isFlowInitiator.value && (status === 'rejected' || status === 'withdrawn');
@@ -312,6 +322,7 @@ const showDetailFlowActions = computed(
     (showDetailApproveActions.value ||
       showDetailTransferAction.value ||
       showDetailWithdrawAction.value ||
+      detailWithdrawApproveTaskIds.value.length > 0 ||
       showDetailResubmitAction.value),
 );
 /** 备注弹窗上下文：触发动作的按钮名称（转交为「转交」） */
@@ -1198,6 +1209,22 @@ async function runDetailTransfer(comment: string | null): Promise<void> {
   }
 }
 
+/** 撤回审批（能力字段允许时）：本人刚点的通过动作收回，流程回到原审批节点重新待审批（不弹审批备注） */
+async function handleDetailWithdrawApprove(taskId: number): Promise<void> {
+  if (flowActionBusy.value) return;
+  flowActionBusy.value = true;
+  flowActionError.value = '';
+  try {
+    await withdrawApproveTask(taskId);
+    await refreshDetailFlowAfterAction('已撤回审批');
+  } catch (error) {
+    flowActionError.value =
+      error instanceof ApiError || error instanceof Error ? error.message : '撤回审批失败，请稍后重试';
+  } finally {
+    flowActionBusy.value = false;
+  }
+}
+
 /** 发起人撤回流程实例（能力字段允许时）：实例与记录变为已撤回，详情按钮切换为「重新提交」 */
 async function handleDetailWithdraw(): Promise<void> {
   const detail = flowDetail.value;
@@ -1960,6 +1987,18 @@ provide(FORM_RUNTIME_KEY, {
             @click="handleDetailWithdraw"
           >
             撤回
+          </el-button>
+          <el-button
+            v-for="taskId in detailWithdrawApproveTaskIds"
+            :key="`runtime-withdraw-approve-${taskId}`"
+            type="warning"
+            plain
+            :loading="flowActionBusy"
+            data-testid="runtime-flow-withdraw-approve-btn"
+            :data-task-id="taskId"
+            @click="handleDetailWithdrawApprove(taskId)"
+          >
+            撤回审批
           </el-button>
           <template v-if="showDetailResubmitAction">
             <template v-for="node in manualResubmitNodes" :key="`runtime-resubmit-node-${node.nodeId}`">

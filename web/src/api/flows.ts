@@ -236,6 +236,16 @@ export async function transferTask(
   return data.instance;
 }
 
+/** 撤回审批（#107）：审批人撤回本人已通过的审批任务（仅通过类动作、下一节点尚无任何人处理时可用；不接收审批备注） */
+export async function withdrawApproveTask(taskId: number): Promise<FlowInstanceItem> {
+  const data = await request<{ instance: FlowInstanceItem }>({
+    url: `/flow-center/tasks/${taskId}/withdraw-approve`,
+    method: 'POST',
+    data: {},
+  });
+  return data.instance;
+}
+
 /** 撤回流程实例：仅发起人、审批中且当前停留节点尚无任何处理记录时可撤回 */
 export async function withdrawInstance(instanceId: number, comment?: string): Promise<FlowInstanceItem> {
   const data = await request<{ instance: FlowInstanceItem }>({
