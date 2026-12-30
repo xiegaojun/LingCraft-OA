@@ -568,7 +568,7 @@ export interface FormField {
   style?: FieldStyle;
   /** 自定义 props（透传给运行时控件，保留属性除外） */
   props?: Record<string, FieldCustomPropValue>;
-  /** 字段联动：显隐（show）与禁用（disable）条件组（运算符使用统一 15 种语义） */
+  /** 字段联动：显隐（show/hide）与禁用（disable/enable）条件组（运算符使用统一 15 种语义；按顺序后条覆盖前条） */
   control?: FieldControl;
   /** 计算字段公式（安全表达式，不执行任意 JS；随字段值变化在运行时重新计算） */
   computed?: string;
@@ -659,10 +659,14 @@ export interface FieldConditionGroup {
 }
 
 export interface FieldControl {
-  /** 满足条件时显示，否则隐藏 */
+  /** 显示：满足条件时显示，否则隐藏（规范动作 visible） */
   show?: FieldConditionGroup;
-  /** 满足条件时禁用 */
+  /** 隐藏：满足条件时隐藏，否则显示（规范动作 hide） */
+  hide?: FieldConditionGroup;
+  /** 禁用：满足条件时禁用，否则启用（规范动作 disable） */
   disable?: FieldConditionGroup;
+  /** 启用：满足条件时启用，否则禁用（规范动作 enable；旧 disabled/enabled 语义） */
+  enable?: FieldConditionGroup;
 }
 
 /** 可作为控件自定义 props 的属性名（保留给运行时自身的属性会被拒绝） */
@@ -1857,7 +1861,7 @@ function normalizeFieldControl(raw: unknown, label: string): FieldControl | null
   }
   const input = raw as Record<string, unknown>;
   const control: FieldControl = {};
-  for (const key of ['show', 'disable'] as const) {
+  for (const key of ['show', 'hide', 'disable', 'enable'] as const) {
     const rawGroup = input[key];
     if (rawGroup === undefined || rawGroup === null) {
       continue;

@@ -362,14 +362,38 @@ export function evaluateConditionGroupValue(group: FieldConditionGroup, values: 
   return group.conditions.every((condition) => evaluateConditionValue(condition, values));
 }
 
-/** 字段联动显隐：control.show 满足时显示，否则隐藏（未配置视为显示） */
+/** 字段联动显隐：hide 满足时隐藏/否则显示；show 满足时显示/否则隐藏（未配置视为显示） */
 export function isFieldHiddenByControl(
   field: Pick<FormField, 'control'> | { control?: FieldControl | null },
   values: Record<string, unknown>,
 ): boolean {
-  const show = field.control?.show;
-  if (!show) {
+  const control = field.control;
+  if (!control) {
     return false;
   }
-  return !evaluateConditionGroupValue(show, values);
+  if (control.hide) {
+    return evaluateConditionGroupValue(control.hide, values);
+  }
+  if (control.show) {
+    return !evaluateConditionGroupValue(control.show, values);
+  }
+  return false;
+}
+
+/** 字段联动禁用：disable 满足时禁用/否则启用；enable 满足时启用/否则禁用（未配置视为不禁用） */
+export function isFieldDisabledByControl(
+  field: Pick<FormField, 'control'> | { control?: FieldControl | null },
+  values: Record<string, unknown>,
+): boolean {
+  const control = field.control;
+  if (!control) {
+    return false;
+  }
+  if (control.disable) {
+    return evaluateConditionGroupValue(control.disable, values);
+  }
+  if (control.enable) {
+    return !evaluateConditionGroupValue(control.enable, values);
+  }
+  return false;
 }
