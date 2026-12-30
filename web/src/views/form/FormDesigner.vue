@@ -40,7 +40,7 @@ import { analyzeFormulaFields, collectFormulaBaseline, collectFormulaFieldsFromR
  * 表单设计器（#58 原生重做）：直接启用 @form-create/designer 完整原生界面。
  * - 左侧模块栏保留组件/JSON，关闭 AI、多语言、设备与录入数据；组件栏 = 官方 40 项 + LingCraft 自定义组件；
  * - 顶部原生工具栏：保存（emit save）/ 预览（原生 ViewForm 预览弹窗）/ 清空 / 撤销重做；
- * - 右侧「组件 / 表单」双页签：原生属性/校验/样式/事件/联动 + LingCraft 扩展（LcComponentExt）；
+ * - 右侧「组件 / 表单」双页签：原生属性/校验/样式/事件（原生联动编辑关闭，改由 LingCraft 扩展可视化 + JSON 配置）+ LingCraft 扩展（LcComponentExt）；
  *   表单配置 = 原生基础 option + 内嵌 LingCraft 表单级配置（FormConfigPanel：草稿/流程/按钮事件/字段演进）；
  * - 保存按 T13 契约提交 { rule, option }，并同步既有字段 draftEnabled / buttons / settings。
  */
@@ -367,7 +367,8 @@ const designerConfig = {
   showValidateForm: true,
   showStyleForm: true,
   showEventForm: true,
-  showControl: true,
+  // 原生组件联动结构化编辑器关闭（票 110）：联动改在「LingCraft 扩展 › 组件联动」可视化 + JSON 编辑
+  showControl: false,
   showCustomProps: true,
   showFormConfig: true,
   showComponentName: false,

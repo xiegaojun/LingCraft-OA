@@ -173,6 +173,201 @@ export interface LinkageRule {
   handle?: string;
 }
 
+/* ------------------------- 联动配置编辑器（可视化 + JSON）契约 ------------------------- */
+
+/** 原生 control 支持的 14 种归一条件及中文标签（与服务端 NATIVE_CONTROL_CONDITIONS 一致） */
+export const CONTROL_CONDITION_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: '==', label: '等于' },
+  { value: '!=', label: '不等于' },
+  { value: 'on', label: '包含' },
+  { value: 'notOn', label: '不包含' },
+  { value: '>', label: '大于' },
+  { value: '>=', label: '大于等于' },
+  { value: '<', label: '小于' },
+  { value: '<=', label: '小于等于' },
+  { value: 'between', label: '介于' },
+  { value: 'empty', label: '为空' },
+  { value: 'notEmpty', label: '不为空' },
+  { value: 'in', label: '属于' },
+  { value: 'notIn', label: '不属于' },
+  { value: 'pattern', label: '正则匹配' },
+];
+
+/** 规范联动动作及中文标签（语义均为「条件成立时执行该动作」） */
+export const CONTROL_ACTION_OPTIONS: Array<{ value: ControlAction; label: string }> = [
+  { value: 'visible', label: '显示' },
+  { value: 'hide', label: '隐藏' },
+  { value: 'disable', label: '禁用' },
+  { value: 'enable', label: '启用' },
+];
+
+export const MAX_CONTROL_RULES = 30;
+export const MAX_CONTROL_TARGETS = 20;
+
+/** 比较值输入按触发组件类型适配：文本 / 数值 / 布尔 / 选项 / 日期 / 日期时间 / 时间 */
+export type LinkageValueKind = 'text' | 'number' | 'boolean' | 'option' | 'date' | 'datetime' | 'time';
+
+export interface ControlEntry {
+  rule: string[];
+  condition?: string;
+  value?: unknown;
+  method?: string;
+  handle?: string;
+}
+
+const CONTROL_IDENTIFIER_PATTERN = /^[a-z][a-z0-9_]*$/;
+const CONTROL_HANDLE_MAX_LENGTH = 20_000;
+const CONTROL_ENTRY_KEYS = ['rule', 'condition', 'value', 'method', 'handle'];
+
+export function isValuelessControlCondition(condition: string | undefined): boolean {
+  const normalized = condition === undefined || condition === '' ? '==' : condition;
+  return normalized === 'empty' || normalized === 'notEmpty';
+}
+
+function isKnownControlAction(method: unknown): boolean {
+  if (method === undefined || method === null || method === '') return true;
+  if (typeof method !== 'string') return false;
+  return (
+    (CONTROL_ACTIONS as readonly string[]).includes(method) ||
+    Object.prototype.hasOwnProperty.call(LEGACY_CONTROL_ACTIONS, method)
+  );
+}
+
+function isControlScalar(value: unknown): value is string | number | boolean {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+}
+
+/** 校验 $FNX: 联动脚本（与服务端 assertFnXScript 同口径：仅编译不执行） */
+function validateControlHandle(handle: string, prefix: string): string | null {
+  const text = handle.trim();
+  if (!text.startsWith('$FNX:')) return `${prefix}联动脚本须为 $FNX: 函数脚本`;
+  const body = text.slice('$FNX:'.length);
+  if (body.trim() === '') return `${prefix}联动脚本不能为空`;
+  if (body.length > CONTROL_HANDLE_MAX_LENGTH) return `${prefix}联动脚本不能超过 ${CONTROL_HANDLE_MAX_LENGTH} 个字符`;
+  try {
+    void new Function(`return function($inject){\n${body}\n}`);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return `${prefix}联动脚本语法错误：${detail}`;
+  }
+  return null;
+}
+
+export interface ControlValidationOptions {
+  /** 当前触发组件字段（目标字段不能包含自身） */
+  sourceField?: string;
+  /** 当前表单可用字段列名（提供时校验目标字段存在性） */
+  fieldNames?: Iterable<string>;
+}
+
+export type ControlValidationResult = { ok: true; entries: ControlEntry[] } | { ok: false; error: string };
+
+/**
+ * 校验并归一联动配置（与服务端 normalizeRuleControl / validateRuleReferences 同口径）：
+ * 数组、上限 30 条 / 20 个目标字段、属性白名单、目标字段格式/存在/非自身、14 种条件、动作白名单（旧值归一）、
+ * 比较值必填与类型、handle（$FNX: 脚本）语法；合法时返回规范动作与去重后的目标字段。
+ */
+export function validateControlEntries(raw: unknown, options: ControlValidationOptions = {}): ControlValidationResult {
+  if (!Array.isArray(raw)) {
+    return { ok: false, error: '联动配置格式不正确，应为数组' };
+  }
+  if (raw.length > MAX_CONTROL_RULES) {
+    return { ok: false, error: `联动配置不能超过 ${MAX_CONTROL_RULES} 条` };
+  }
+  const fieldNames = options.fieldNames ? new Set(options.fieldNames) : null;
+  const conditionSet = new Set(CONTROL_CONDITION_OPTIONS.map((option) => option.value));
+  const entries: ControlEntry[] = [];
+  for (let index = 0; index < raw.length; index += 1) {
+    const item = raw[index];
+    const prefix = `第 ${index + 1} 条：`;
+    if (!isRecord(item)) {
+      return { ok: false, error: `${prefix}联动配置格式不正确` };
+    }
+    for (const key of Object.keys(item)) {
+      if (!CONTROL_ENTRY_KEYS.includes(key)) {
+        return { ok: false, error: `${prefix}联动配置不支持属性「${key}」` };
+      }
+    }
+    const rawTargets = item.rule;
+    if (!Array.isArray(rawTargets) || rawTargets.length === 0) {
+      return { ok: false, error: `${prefix}联动目标字段不能为空` };
+    }
+    if (rawTargets.length > MAX_CONTROL_TARGETS) {
+      return { ok: false, error: `${prefix}联动目标字段不能超过 ${MAX_CONTROL_TARGETS} 个` };
+    }
+    const targets: string[] = [];
+    for (const target of rawTargets) {
+      if (typeof target !== 'string' || !target.trim() || !CONTROL_IDENTIFIER_PATTERN.test(target.trim())) {
+        return { ok: false, error: `${prefix}联动目标字段不合法` };
+      }
+      const name = target.trim();
+      if (name === options.sourceField) {
+        return { ok: false, error: `${prefix}联动条件不能引用自身` };
+      }
+      if (fieldNames && !fieldNames.has(name)) {
+        return { ok: false, error: `${prefix}联动目标字段「${name}」不存在` };
+      }
+      if (!targets.includes(name)) {
+        targets.push(name);
+      }
+    }
+    const entry: ControlEntry = { rule: targets };
+    if (item.condition !== undefined && item.condition !== null && item.condition !== '') {
+      if (typeof item.condition !== 'string' || !conditionSet.has(item.condition)) {
+        return { ok: false, error: `${prefix}不支持的联动条件「${String(item.condition)}」` };
+      }
+      entry.condition = item.condition;
+    }
+    if (item.handle !== undefined && item.handle !== null && item.handle !== '') {
+      if (typeof item.handle !== 'string') {
+        return { ok: false, error: `${prefix}联动脚本格式不正确` };
+      }
+      const handleError = validateControlHandle(item.handle, prefix);
+      if (handleError) {
+        return { ok: false, error: handleError };
+      }
+      entry.handle = item.handle.trim();
+    }
+    if (!isKnownControlAction(item.method)) {
+      return { ok: false, error: `${prefix}不支持的联动动作「${String(item.method)}」` };
+    }
+    entry.method = normalizeControlAction(item.method);
+    if (item.value !== undefined) {
+      if (item.value !== null) {
+        if (Array.isArray(item.value)) {
+          if (item.value.length > 50) {
+            return { ok: false, error: `${prefix}联动条件值数组不能超过 50 项` };
+          }
+          for (const part of item.value) {
+            if (!isControlScalar(part)) {
+              return { ok: false, error: `${prefix}联动条件值格式不正确` };
+            }
+            if (typeof part === 'string' && part.length > 500) {
+              return { ok: false, error: `${prefix}联动条件值不能超过 500 个字符` };
+            }
+          }
+        } else {
+          if (!isControlScalar(item.value)) {
+            return { ok: false, error: `${prefix}联动条件值格式不正确` };
+          }
+          if (typeof item.value === 'string' && item.value.length > 500) {
+            return { ok: false, error: `${prefix}联动条件值不能超过 500 个字符` };
+          }
+        }
+      }
+      entry.value = item.value;
+    }
+    if (!entry.handle) {
+      const condition = entry.condition ?? '==';
+      if (!isValuelessControlCondition(condition) && item.value === undefined) {
+        return { ok: false, error: `${prefix}联动条件缺少比较值` };
+      }
+    }
+    entries.push(entry);
+  }
+  return { ok: true, entries };
+}
+
 export interface FieldLinkageState {
   visible: boolean;
   disabled: boolean;
