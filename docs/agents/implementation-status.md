@@ -20,6 +20,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #106 | 流程：审批轮次模型与审批记录按轮次渲染 | 待实施 |
 - #106 审批轮次模型与审批记录按轮次渲染 合并提交 `0ff4e84ebf4e4847d439c46cb96eff0deb82972a`（flow_task/flow_approval_record 增 round 启动幂等补列、详情带 round 与 rounds 聚合、旧实例推导；审批记录按轮次卡渲染与当前轮待审批人数；Seam A flow-rounds 3 + migration 1 + flows 回归、Seam B flow-approval-record 3 + flow-runtime-entry 6、静态四项全绿）
 | #107 | 流程：审批人「撤回审批」 | 待实施 |
+- #107 审批人「撤回审批」 合并提交 `608cf497cd8995ca565c4e1444908e0e39c5e49f`（POST /tasks/:id/withdraw-approve、capabilities.withdrawApproveTaskIds、withdraw_approve 历史归原节点原轮次、取消下一节点本轮待办、实例回原节点并按快照重建新一轮全员待办；Seam A flow-withdraw-approve 8 + flow-transfer-withdraw 7 + flow-rounds 3、Seam B flow-runtime-entry 7 + flow-approval-record 3、静态四项全绿）
 | #108 | 流程：转交撤回 / 退回转交人 | 待实施 |
 | #109 | 表单：组件联动统一执行器与动作语义 | 待实施 |
 - #109 组件联动统一执行器与动作语义 合并提交 `172c338132d05b5accd63fb70f9a449d7c55ddb9`（动作归一 visible/hide/disable/enable 兼容旧值、服务端派生与运行时执行器统一、control 从渲染树剥离、无字段组件 400；Seam A form-field-config 6 + form-rule-contract 7 + form-rule-legacy 3 + form-records 9 + form-hidden-carry 3、Seam B form-linkage-executor 1 + form-v2 3 + form 4、静态四项全绿）
