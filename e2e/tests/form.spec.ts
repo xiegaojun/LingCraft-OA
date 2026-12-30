@@ -11,6 +11,7 @@ import {
   pickSelectOption,
   rightItem,
   runtimeFormItem,
+  selectDesignerOutlineItem,
   windowFor,
 } from '../helpers';
 
@@ -533,11 +534,11 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     expect(await page.evaluate((key) => Boolean(localStorage.getItem(key)), API_TOKEN_KEY)).toBe(true);
   });
 
-  test('编辑已保存表单：表单配置字段演进（改类型风险确认/隐藏停用）与新增字段，运行时显示新字段且不显示隐藏字段', async ({
+  test('编辑已保存表单：字段演进改类型（风险确认）与 LingCraft 扩展隐藏字段，运行时显示新字段且不显示隐藏字段', async ({
     page,
     request,
   }) => {
-    // 夹具：通过 API 准备表单、旧记录与表单菜单
+    // 夹具：通过 API 准备表单（含旧数据中已隐藏字段）、旧记录与表单菜单
     const token = await adminToken(request);
     const form = (await apiPost(request, token, '/api/forms', {
       name: '演进测试单',
@@ -546,6 +547,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
         { name: 'title', label: '标题', type: 'input', required: true },
         { name: 'amount', label: '金额', type: 'number' },
         { name: 'note', label: '备注', type: 'input' },
+        { name: 'legacy_secret', label: '历史密文', type: 'input', hidden: true },
       ],
     })) as { id: number; tableName: string };
     const oldRecord = (await apiPost(request, token, `/api/forms/${form.id}/records`, {
@@ -563,7 +565,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
 
     await loginAsAdmin(page);
 
-    // ---------- 1. 表单设计：编辑已保存表单（右侧「表单配置」页签的字段演进区块） ----------
+    // ---------- 1. 表单设计：编辑已保存表单（字段演进 + LingCraft 扩展隐藏字段） ----------
     await page.getByTestId('desktop-icon-form-design').dblclick();
     const designWin = windowFor(page, 'form-design');
     await expect(designWin.getByTestId('form-manage-page')).toBeVisible();
@@ -582,45 +584,73 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await expect(evolution.getByTestId('evolution-row-title')).toContainText('标题');
     await expect(evolution.getByTestId('evolution-row-amount')).toContainText('金额');
     await expect(evolution.getByTestId('evolution-row-note')).toContainText('备注');
+    await expect(evolution.getByTestId('evolution-row-legacy_secret')).toContainText('历史密文');
+    // #103：字段演进只保留修改类型，不再有「隐藏/停用」开关
+    await expect(evolution.locator('.el-switch')).toHaveCount(0);
+    await expect(evolution).not.toContainText('隐藏/停用');
+    await expect(evolution).toContainText('修改类型');
 
-    // 改类型：金额 数字 → 单行文本（保存前需确认数据转换风险）
+    // 改类型：金额 数字 → 单行文本；备注（已隐藏字段）单行文本 → 多行文本（保存前需确认数据转换风险）
     await pickSelectOption(page, 'evolution-type-amount', '单行文本');
-    // 隐藏/停用：备注
-    await evolution.getByTestId('evolution-hidden-note').click();
-    await expect(evolution.getByTestId('evolution-hidden-note')).toHaveClass(/is-checked/);
+    await pickSelectOption(page, 'evolution-type-note', '多行文本');
+
+    // 隐藏字段唯一入口：LingCraft 扩展 › 隐藏字段；原生「属性」面板顶部「隐藏」开关不再出现
+    await selectDesignerOutlineItem(designer, '备注');
+    const ext = designer.getByTestId('lc-component-ext');
+    await expect(ext).toBeVisible();
+    await expect(designer.locator('._fc-r-tab-props > ._fd-config-item')).toBeHidden();
+    await ext.getByTestId('lc-ext-hidden').click();
+    await expect(ext.getByTestId('lc-ext-hidden')).toHaveClass(/is-checked/);
 
     // 新增字段：拖入单行文本并设置列名/中文标签
+    await designer.locator('._fc-l-tab').filter({ hasText: '组件' }).first().click();
     await clickPaletteItem(designer, '单行文本');
     await fillRight(designer, '字段 ID', 'extra_note');
     await fillRight(designer, '字段名称', '补充说明');
 
-    // 保存 → 弹出修改字段类型风险确认
+    // 保存 → 弹出修改字段类型风险确认；同时确认保存载荷不含原生规则级 hidden/display
+    const saveRequestPromise = page.waitForRequest(
+      (saveRequest) => saveRequest.method() === 'PUT' && saveRequest.url().includes(`/api/forms/${form.id}`),
+    );
     await clickSave(designer);
     const confirmBox = page.locator('.el-message-box');
     await expect(confirmBox).toBeVisible();
     await expect(confirmBox).toContainText('修改字段类型');
     await expect(confirmBox).toContainText('数据转换风险');
     await expect(confirmBox).toContainText('金额（数字 → 单行文本）');
+    await expect(confirmBox).toContainText('备注（单行文本 → 多行文本）');
     await confirmBox.getByRole('button', { name: '继续保存' }).click();
+    const savePayload = (await saveRequestPromise).postDataJSON() as {
+      rule: Array<{ field?: string; props?: Record<string, unknown>; hidden?: unknown; display?: unknown }>;
+    };
+    for (const node of savePayload.rule) {
+      expect(node).not.toHaveProperty('hidden');
+      expect(node).not.toHaveProperty('display');
+    }
+    expect(savePayload.rule.find((node) => node.field === 'note')?.props).toMatchObject({ lcHidden: true });
 
-    // 回到列表：字段数变为 4
+    // 回到列表：字段数变为 5
     await expect(designWin.getByTestId('form-table')).toBeVisible();
     const savedRow = designWin
       .getByTestId('form-table')
       .locator('.el-table__body tbody tr')
       .filter({ hasText: '演进测试单' });
-    await expect(savedRow).toContainText('4');
+    await expect(savedRow).toContainText('5');
 
-    // 后端已受控演进：新列 extra_note、amount 改类型、note 隐藏；旧记录按新类型读回且历史数据保留
+    // 后端已受控演进：新列 extra_note、amount/note 改类型、note 新隐藏、旧隐藏字段 legacy_secret 保持隐藏；旧记录按新类型读回且历史数据保留
     const updatedForm = (await apiGet(request, token, `/api/forms/${form.id}`)) as {
       fields: Array<{ name: string; type: string; hidden: boolean }>;
+      rule: Array<{ field?: string; props?: Record<string, unknown> }>;
     };
     expect(updatedForm.fields.map((field) => `${field.name}:${field.type}:${field.hidden}`)).toEqual([
       'title:input:false',
       'amount:input:false',
-      'note:input:true',
+      'note:textarea:true',
+      'legacy_secret:input:true',
       'extra_note:input:false',
     ]);
+    expect(updatedForm.rule.find((node) => node.field === 'note')?.props).toMatchObject({ lcHidden: true });
+    expect(updatedForm.rule.find((node) => node.field === 'legacy_secret')?.props).toMatchObject({ lcHidden: true });
     const oldRecordAfter = (await apiGet(request, token, `/api/forms/${form.id}/records/${oldRecord.id}`)) as Record<
       string,
       unknown
@@ -631,6 +661,13 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
       note: '旧备注',
       extra_note: null,
     });
+
+    // 保存后重新打开：备注的隐藏状态保持（LingCraft 扩展 › 隐藏字段仍勾选）
+    await savedRow.getByTestId('form-edit-btn').click();
+    const reopened = designWin.getByTestId('form-designer');
+    await expect(reopened).toBeVisible();
+    await selectDesignerOutlineItem(reopened, '备注');
+    await expect(reopened.getByTestId('lc-ext-hidden')).toHaveClass(/is-checked/);
 
     await designWin.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);
@@ -646,7 +683,9 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await expect(runtimeFormItem(runtimeWin, 'extra_note')).toBeVisible();
     await expect(runtimeFormItem(runtimeWin, 'amount')).toBeVisible();
     await expect(runtimeFormItem(runtimeWin, 'note')).toHaveCount(0);
+    await expect(runtimeFormItem(runtimeWin, 'legacy_secret')).toHaveCount(0);
     await expect(runtimeWin.getByTestId('form-runtime-form')).not.toContainText('备注');
+    await expect(runtimeWin.getByTestId('form-runtime-form')).not.toContainText('历史密文');
 
     // 录入保存：新字段可写入；隐藏字段不随提交写入（新记录该列为空），不阻塞保存
     await runtimeWin.getByTestId('runtime-field-title').fill('新记录');
@@ -662,7 +701,13 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     const records = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as RecordPage;
     expect(records.total).toBe(2);
     const newest = records.list.find((record) => record.title === '新记录');
-    expect(newest).toMatchObject({ title: '新记录', amount: '88.8', note: null, extra_note: '补充内容' });
+    expect(newest).toMatchObject({
+      title: '新记录',
+      amount: '88.8',
+      note: null,
+      legacy_secret: null,
+      extra_note: '补充内容',
+    });
 
     // 旧记录的隐藏字段历史数据仍在
     const oldRecordFinal = (await apiGet(request, token, `/api/forms/${form.id}/records/${oldRecord.id}`)) as Record<
@@ -784,8 +829,7 @@ test.describe('表单设计器、建表与表单运行时（Seam B 冒烟）', (
     await expect(reopened.locator('._fc-m')).toContainText('标题');
     await expect(reopened.locator('._fc-m')).toContainText('选择用户');
     // 通过左侧「大纲」选中组件，右侧 LingCraft 扩展面板回显带出字段映射
-    await reopened.locator('._fc-l-tab').filter({ hasText: '大纲' }).click();
-    await reopened.locator('._fc-tree-node').filter({ hasText: '选择用户' }).first().click();
+    await selectDesignerOutlineItem(reopened, '选择用户');
     const reopenedExt = reopened.getByTestId('lc-component-ext');
     await expect(reopenedExt).toBeVisible();
     const carryInputs = reopened.getByTestId('lc-ext-carry-row-0').getByPlaceholder('目标字段列名');

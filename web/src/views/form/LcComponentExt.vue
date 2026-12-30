@@ -4,7 +4,7 @@ import { PICKER_CARRY_SOURCE_OPTIONS } from './form-schema';
 
 /**
  * 组件页签「LingCraft 扩展」面板：挂在官方右侧属性面板末尾，直接编辑当前激活规则的服务端契约扩展键：
- * - props.lcHidden：隐藏字段（参与字段演进，不删除列）
+ * - props.lcHidden：隐藏字段（唯一隐藏入口；运行时不渲染/不校验/不入参，不删除列与历史数据）
  * - props.lcComputed：计算公式（安全表达式）
  * - props.carryOver：弹窗选择器的带出字段映射（源字段 → 目标字段）
  */
