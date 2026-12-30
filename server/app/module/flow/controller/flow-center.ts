@@ -166,6 +166,20 @@ export class FlowCenterController {
     return success(await this.flowEngineService.transferTask(taskId, body, ctx.currentUser!));
   }
 
+  /**
+   * 撤回审批（#107）：审批人撤回本人已通过的审批任务（仅通过类动作、流程停留在下一审批节点且下一节点尚无任何人处理时可用；
+   * 不接收审批备注），实例回到原审批节点并按快照重新生成该节点全部审批人的新一轮待办
+   */
+  @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/tasks/:taskId/withdraw-approve' })
+  async withdrawApprove(
+    @HTTPParam({ name: 'taskId' }) taskId: string,
+    @HTTPBody() body: unknown,
+    @HTTPContext() ctx: Context,
+  ): Promise<ApiEnvelope<{ instance: FlowInstanceItem }>> {
+    await this.assertFlowCenter(ctx);
+    return success(await this.flowEngineService.withdrawApproveTask(taskId, body, ctx.currentUser!));
+  }
+
   /** 撤回流程实例：仅发起人、审批中且当前停留节点尚无任何处理记录时可撤回，实例与记录变为 withdrawn */
   @HTTPMethod({ method: HTTPMethodEnum.POST, path: '/instances/:id/withdraw' })
   async withdraw(

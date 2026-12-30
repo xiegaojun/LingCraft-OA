@@ -1312,6 +1312,12 @@ export interface FlowInstanceItem {
 export interface FlowActionCapabilities {
   /** 发起人撤回流程实例：仅发起人、实例审批中、且当前停留节点尚无任何处理记录（同意 / 驳回 / 转交）时为 true */
   withdrawInstance: boolean;
+  /**
+   * 当前用户可「撤回审批」的任务 id 列表（#107）：仅动作本人、实例审批中且流程已停留在下一审批节点、
+   * 下一节点尚无任何处理记录（含会签部分同意）、且该通过动作是最近一次流转时为该任务 id；
+   * 「我发起的」列表项仅涉及发起人动作，恒为空数组。
+   */
+  withdrawApproveTaskIds: number[];
 }
 
 /** 「我发起的」列表项：流程实例 + 当前用户（发起人）可执行的流程动作能力 */
