@@ -54,6 +54,7 @@ import {
   type FormRuleNode,
   type FormRuleOption,
 } from '../lib/rule.ts';
+import { analyzeFormulaFields } from '../lib/formula.ts';
 import { formatDateTime } from '../lib/time.ts';
 import { FormDef } from '../model/FormDef.ts';
 import { SerialService } from './SerialService.ts';
@@ -189,6 +190,7 @@ export class FormService {
     await this.assertRelationTargets(fields);
     this.assertCarryOverTargets(fields);
     this.assertFieldControls(fields);
+    this.assertFormFormulaReferences(fields);
     await this.ensureSerialCounter(fields);
     const draftEnabled = parseBooleanFlag(payload.draftEnabled, '启用草稿') ?? true;
     const buttons = await this.parseFormButtons(payload.buttons, reservedKeys);
@@ -303,6 +305,7 @@ export class FormService {
       await this.assertRelationTargets(nextFields);
       this.assertCarryOverTargets(nextFields);
       this.assertFieldControls(nextFields);
+      this.assertFormFormulaReferences(nextFields, existingFields);
       await this.ensureSerialCounter(nextFields);
       fields = nextFields;
       fieldsChanged = true;
@@ -317,6 +320,7 @@ export class FormService {
         await this.assertRelationTargets(normalized);
         this.assertCarryOverTargets(normalized);
         this.assertFieldControls(normalized);
+        this.assertFormFormulaReferences(normalized, existingFields);
         await this.ensureSerialCounter(normalized);
         fields = normalized;
         fieldsChanged = true;
@@ -875,6 +879,36 @@ export class FormService {
           condition.value = normalizeValueByOperator(target, condition.operator, condition.value, '条件值');
         }
       }
+    }
+  }
+
+  /**
+   * 计算公式引用校验：引用字段必须存在（只认主表单字段列名）、不能引用自身、不能形成循环引用。
+   * 旧公式豁免：对比本次提交与既有定义中字段的 props.lcComputed（派生读模型 field.computed），
+   * 未变更的旧公式跳过三条新增校验（既有语法校验在规范化阶段照常执行）；新增或变更的公式走完整校验。
+   */
+  private assertFormFormulaReferences(fields: FormField[], existingFields?: FormField[]): void {
+    const skipReferenceCheck = new Set<string>();
+    if (existingFields) {
+      const existingByName = new Map(existingFields.map((field) => [field.name, field]));
+      for (const field of fields) {
+        const expression = typeof field.computed === 'string' ? field.computed.trim() : '';
+        if (!expression) {
+          continue;
+        }
+        const previous = existingByName.get(field.name);
+        const previousExpression = typeof previous?.computed === 'string' ? previous.computed.trim() : '';
+        if (previous && previousExpression === expression) {
+          skipReferenceCheck.add(field.name);
+        }
+      }
+    }
+    const issues = analyzeFormulaFields(
+      fields.map((field) => ({ name: field.name, label: field.label, computed: field.computed })),
+      { skipReferenceCheck },
+    );
+    if (issues.length > 0) {
+      throw new ApiError(400, issues[0].message);
     }
   }
 
