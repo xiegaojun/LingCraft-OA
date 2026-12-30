@@ -271,10 +271,7 @@ class FormulaParser {
       if (this.isOp(['('])) {
         const spec = FORMULA_FUNCTIONS[upper];
         if (!spec) {
-          throw new FormulaSyntaxError(
-            `第 ${token.pos + 1} 个字符处不支持的公式函数「${token.value}」`,
-            token.pos + 1,
-          );
+          throw new FormulaSyntaxError(`第 ${token.pos + 1} 个字符处不支持的公式函数「${token.value}」`, token.pos + 1);
         }
         this.recordFunction(upper);
         this.next();
@@ -306,10 +303,7 @@ class FormulaParser {
       this.expectOp(')');
       return;
     }
-    const shown =
-      token.type === 'eof'
-        ? `表达式不完整`
-        : `第 ${token.pos + 1} 个字符处存在意外符号「${token.value}」`;
+    const shown = token.type === 'eof' ? `表达式不完整` : `第 ${token.pos + 1} 个字符处存在意外符号「${token.value}」`;
     throw new FormulaSyntaxError(shown, token.type === 'eof' ? null : token.pos + 1);
   }
 }

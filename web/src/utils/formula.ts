@@ -309,10 +309,7 @@ class FormulaParser {
         const upper = token.value.toUpperCase();
         const spec = FORMULA_FUNCTIONS[upper];
         if (!spec) {
-          throw new FormulaSyntaxError(
-            `第 ${token.pos + 1} 个字符处不支持的公式函数「${token.value}」`,
-            token.pos + 1,
-          );
+          throw new FormulaSyntaxError(`第 ${token.pos + 1} 个字符处不支持的公式函数「${token.value}」`, token.pos + 1);
         }
         this.recordFunction(upper);
         this.next();

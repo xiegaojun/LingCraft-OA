@@ -109,10 +109,9 @@ describe('表单计算公式校验底座：字段存在/自引用/循环引用�
    * 为一份历史遗留的坏公式（新的保存接口已不可能写入这类数据）。
    */
   async function writeStoredComputed(formId: number, computedByField: Record<string, string>): Promise<void> {
-    const rows = await queryRows<{ fields: unknown; rule: unknown }>(
-      'SELECT fields, rule FROM form_def WHERE id = ?',
-      [formId],
-    );
+    const rows = await queryRows<{ fields: unknown; rule: unknown }>('SELECT fields, rule FROM form_def WHERE id = ?', [
+      formId,
+    ]);
     expect(rows.length).toBe(1);
     const parseJson = (raw: unknown): unknown => (typeof raw === 'string' ? JSON.parse(raw) : raw);
     const fields = parseJson(rows[0].fields) as FormFieldBody[];
@@ -339,7 +338,10 @@ describe('表单计算公式校验底座：字段存在/自引用/循环引用�
     // 新增字段的公式不享受豁免（即使旧字段公式仍未修改）
     const withNewField = await updateForm(created.id, {
       fields: [
-        ...modifiedFields.map((field) => ({ ...field, computed: field.name === 'total' ? 'ghost + 1' : field.computed })),
+        ...modifiedFields.map((field) => ({
+          ...field,
+          computed: field.name === 'total' ? 'ghost + 1' : field.computed,
+        })),
         { name: 'extra', label: '附加', type: 'number', computed: 'missing + 1' },
       ],
     });

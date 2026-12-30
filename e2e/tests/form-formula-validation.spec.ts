@@ -167,11 +167,7 @@ test.describe('表单计算公式校验（Seam B）：即时校验状态、保�
     const designWin = windowFor(page, 'form-design');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
 
-    const forms = (await apiGet(
-      request,
-      token,
-      '/api/forms?pageSize=100',
-    )) as unknown as { list: SavedFormBody[] };
+    const forms = (await apiGet(request, token, '/api/forms?pageSize=100')) as unknown as { list: SavedFormBody[] };
     const saved = forms.list.find((form) => form.tableName === 'e2e_t111_formula_validate');
     expect(saved).toBeTruthy();
     expect(saved!.fields.find((field) => field.name === 'total')!.computed).toBe('ROUND(amount * 1.1, 2)');
