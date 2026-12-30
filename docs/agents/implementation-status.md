@@ -26,6 +26,7 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #109 | 表单：组件联动统一执行器与动作语义 | 待实施 |
 - #109 组件联动统一执行器与动作语义 合并提交 `172c338132d05b5accd63fb70f9a449d7c55ddb9`（动作归一 visible/hide/disable/enable 兼容旧值、服务端派生与运行时执行器统一、control 从渲染树剥离、无字段组件 400；Seam A form-field-config 6 + form-rule-contract 7 + form-rule-legacy 3 + form-records 9 + form-hidden-carry 3、Seam B form-linkage-executor 1 + form-v2 3 + form 4、静态四项全绿）
 | #110 | 表单：组件联动「可视化 + JSON」配置编辑器 | 待实施 |
+- #110 组件联动「可视化 + JSON」配置编辑器 合并提交 `e1aec453761f9e5724ee914cfc637389a1951ab7`（关闭原生联动编辑、LingCraft 扩展内可视化|JSON 双向编辑器、handle 脚本保留行、校验失败不回写、30 条/20 字段上限、运行时预览；含自定义浏览器 tab favicon（web/public/favicon.ico + index.html link）；Seam A form-field-config 6 + form-rule-contract 7、Seam B form-linkage-editor 4 + form-formula-dialog 2 + form-designer-cleanup 3 + form-linkage-executor 1 + form 4、静态四项全绿）
 | #111 | 表单：计算公式校验底座与共享解析器 | 待实施 |
 - #111 计算公式校验底座与共享解析器 合并提交 `e59f22a381492c4259801c9acfa9612934b551c9`（服务端公式引用校验/旧公式豁免 + 前端共享解析器与即时校验 + E2E；Seam A form-formula-validation 6 + 回归、Seam B form-formula-validation 2 + form 4、typecheck/lint/format/build 全绿）
 | #112 | 表单：计算公式可视化弹窗 + IF 条件向导 | 待实施 |
