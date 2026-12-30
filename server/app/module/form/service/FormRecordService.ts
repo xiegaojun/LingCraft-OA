@@ -599,7 +599,7 @@ export class FormRecordService {
       fieldValues.push(value);
       merged[field.name] = value;
     }
-    // 联动隐藏（执行器口径）：隐藏字段不随保存入参提交 —— 新建记录该列置空
+    // 联动隐藏（执行器口径）：隐藏字段不随保存入参提交 —— 新建记录该列置空，合并值同步置空（后续字段联动条件与前端求值一致）
     for (let index = 0; index < meta.fields.length; index += 1) {
       const field = meta.fields[index];
       if (field.hidden || field.type === 'serial') {
@@ -607,6 +607,7 @@ export class FormRecordService {
       }
       if (isFieldHiddenByControl(field, merged)) {
         fieldValues[index] = null;
+        merged[field.name] = null;
       }
     }
     if (!options.draft) {
@@ -711,7 +712,7 @@ export class FormRecordService {
         }
       }
 
-      // 联动隐藏（执行器口径）：隐藏字段不随保存入参提交 —— 导入行该列置空
+      // 联动隐藏（执行器口径）：隐藏字段不随保存入参提交 —— 导入行该列置空，合并值同步置空（后续字段联动条件与前端求值一致）
       for (let index = 0; index < meta.fields.length; index += 1) {
         const field = meta.fields[index];
         if (field.hidden || field.type === 'serial' || failedIndexes.has(index)) {
@@ -719,6 +720,7 @@ export class FormRecordService {
         }
         if (isFieldHiddenByControl(field, merged)) {
           fieldValues[index] = null;
+          merged[field.name] = null;
         }
       }
 

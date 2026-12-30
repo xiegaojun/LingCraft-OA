@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import ExcelJS from 'exceljs';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, dropBusinessTables, queryRows } from '../helpers/database.ts';
@@ -674,5 +675,81 @@ describe('表单组件补齐：新原子字段类型、布局/辅助节点与组
       expect(res.status, `${JSON.stringify(settings)} → ${JSON.stringify(res.body)}`).toBe(400);
       expect(String(res.body.message)).toMatch(pattern);
     }
+  });
+
+  test('联动隐藏字段同步置空合并值：被后续字段联动条件引用时与前端求值一致（新建与导入）', async () => {
+    const form = await createForm({
+      name: '联动隐藏合并值单',
+      fields: [
+        { name: 'flag', label: '开关', type: 'switch' },
+        {
+          name: 'code',
+          label: '编码',
+          type: 'input',
+          control: { hide: { logic: 'and', conditions: [{ field: 'flag', operator: 'eq', value: true }] } },
+        },
+        {
+          name: 'extra',
+          label: '补充',
+          type: 'input',
+          required: true,
+          control: { show: { logic: 'and', conditions: [{ field: 'code', operator: 'eq', value: 'X' }] } },
+        },
+      ],
+    });
+
+    // 新建：flag=true 时 code 被联动隐藏（不落库、合并值置空）→ extra 条件按 code=null 求值为隐藏，必填跳过且不落库
+    const hiddenSaved = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      flag: true,
+      code: 'X',
+      extra: 'E1',
+    });
+    expect(hiddenSaved.status, JSON.stringify(hiddenSaved.body)).toBe(200);
+    expect(hiddenSaved.body.data).toMatchObject({ flag: true, code: null, extra: null });
+
+    // flag=false 时 code 可见，extra 条件成立为显示：缺少必填仍被拦截，填写完整正常落库
+    const visibleMissing = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      flag: false,
+      code: 'X',
+    });
+    expect(visibleMissing.status).toBe(400);
+    expect(String(visibleMissing.body.message)).toContain('补充');
+    const visibleSaved = await withAuth(app.httpRequest().post(`/api/forms/${form.id}/records`)).send({
+      flag: false,
+      code: 'X',
+      extra: 'E2',
+    });
+    expect(visibleSaved.status, JSON.stringify(visibleSaved.body)).toBe(200);
+    expect(visibleSaved.body.data).toMatchObject({ flag: false, code: 'X', extra: 'E2' });
+
+    // 导入：隐藏行同样按置空后的合并值求值（code 隐藏 → extra 条件不成立、不落库且必填跳过）
+    const viewRes = await withAuth(app.httpRequest().post('/api/views')).send({
+      name: '联动导入视图',
+      formId: form.id,
+    });
+    expect(viewRes.status, JSON.stringify(viewRes.body)).toBe(200);
+    const viewId = Number((viewRes.body.data as { id: number }).id);
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('数据');
+    sheet.addRow(['flag', 'code', 'extra']);
+    sheet.addRow(['是', 'X', 'I1']);
+    sheet.addRow(['否', 'X', 'I2']);
+    const written = await workbook.xlsx.writeBuffer();
+    const content = Buffer.isBuffer(written) ? written : Buffer.from(written as ArrayBuffer);
+    const imported = await withAuth(app.httpRequest().post(`/api/views/${viewId}/import`)).attach('file', content, {
+      filename: 'linkage.xlsx',
+      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    expect(imported.status, JSON.stringify(imported.body)).toBe(200);
+    expect(imported.body.data).toEqual({ total: 2, imported: 2, errors: [] });
+    const list = await withAuth(app.httpRequest().get(`/api/forms/${form.id}/records?pageSize=100`));
+    expect(list.status, JSON.stringify(list.body)).toBe(200);
+    const importedRows = (list.body.data as { list: RecordBody[] }).list;
+    expect(importedRows.map((row) => [row.flag, row.code, row.extra])).toEqual([
+      [false, 'X', 'I2'],
+      [true, null, null],
+      [false, 'X', 'E2'],
+      [true, null, null],
+    ]);
   });
 });
