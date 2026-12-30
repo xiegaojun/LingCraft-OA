@@ -777,18 +777,30 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     ).toBe(1);
 
     // 5) 重复撤回（并发）：仅一个成功，另一个 400 已撤回；只记录 1 条撤回历史
+    //    发起人撤回截止条件（#105）：前面步骤已使原实例当前节点有处理记录（同意 / 转交）→ 撤回被拒；
+    //    改用同一表单的新记录重新提交（第一节点无人处理）验证并发撤回幂等
+    const processedWithdraw = await fx.withdraw(instance.id, { token: applicant.token });
+    expect(processedWithdraw.status).toBe(400);
+    expect(processedWithdraw.body.message).toContain('已有处理记录');
+    const withdrawRecord = await fx.createRecord(form.id, { reason: '并发撤回', days: 1 });
+    const withdrawSubmit = await fx.submit(form.id, withdrawRecord.id, {
+      token: applicant.token,
+      menuId: formMenu.id,
+    });
+    expect(withdrawSubmit.status).toBe(200);
+    const withdrawInstance = withdrawSubmit.body.data.instance as FlowInstanceBody;
     const withdrawResults = await Promise.all([
-      fx.withdraw(instance.id, { token: applicant.token, comment: '并发撤回' }),
-      fx.withdraw(instance.id, { token: applicant.token, comment: '并发撤回' }),
+      fx.withdraw(withdrawInstance.id, { token: applicant.token, comment: '并发撤回' }),
+      fx.withdraw(withdrawInstance.id, { token: applicant.token, comment: '并发撤回' }),
     ]);
     expect(withdrawResults.map((res) => res.status).sort()).toEqual([200, 400]);
     expect(withdrawResults.find((res) => res.status === 400)!.body.message).toContain('流程实例已撤回，不能重复撤回');
     expect(
       await countRows(
         "SELECT COUNT(*) AS cnt FROM flow_approval_record WHERE instance_id = ? AND action = 'withdraw'",
-        [instance.id],
+        [withdrawInstance.id],
       ),
     ).toBe(1);
-    expect((await fx.getRecord(form.id, record.id)).flowStatus).toBe('withdrawn');
+    expect((await fx.getRecord(form.id, withdrawRecord.id)).flowStatus).toBe('withdrawn');
   });
 });

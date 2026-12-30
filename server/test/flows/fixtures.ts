@@ -163,6 +163,16 @@ export interface FlowInstanceBody {
   finishedAt: string | null;
 }
 
+/** 动作能力字段（#105，Spec #102）：按当前登录用户计算；前端据此渲染按钮 */
+export interface FlowActionCapabilitiesBody {
+  withdrawInstance: boolean;
+}
+
+/** 「我发起的」列表项：流程实例 + 当前用户可执行的流程动作能力 */
+export interface FlowStartedItemBody extends FlowInstanceBody {
+  capabilities: FlowActionCapabilitiesBody;
+}
+
 export interface FlowHistoryBody {
   id: number;
   nodeId: string;
@@ -254,6 +264,8 @@ export interface FlowDetailBody {
     icon: string;
     visible: boolean;
   }>;
+  /** 当前用户可执行的流程动作能力（发起人撤回等；服务端按当前登录用户计算） */
+  capabilities: FlowActionCapabilitiesBody;
 }
 
 export interface ApiResponseBody {
