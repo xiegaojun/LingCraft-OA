@@ -397,13 +397,13 @@ describe('表单 rule 旧数据兼容：旧 fields/layout 转换、旧表单读�
     expect(remarkRule.control).toBeUndefined();
     const statusRule = findRule(created.rule, 'status')!;
     expect(statusRule.control).toEqual([
-      { rule: ['remark'], condition: '==', value: 'done', method: 'display' },
-      { rule: ['extra_note'], method: 'display', handle: expect.stringMatching(/^\$FNX:/) },
+      { rule: ['remark'], condition: '==', value: 'done', method: 'visible' },
+      { rule: ['extra_note'], method: 'visible', handle: expect.stringMatching(/^\$FNX:/) },
     ]);
-    expect(titleRule.control).toEqual([{ rule: ['remark'], condition: 'notOn', value: 'xx', method: 'disabled' }]);
-    expect(findRule(created.rule, 'amount')!.control).toEqual([
-      { rule: ['remark'], condition: '<=', value: 100, method: 'disabled' },
+    expect(titleRule.control).toEqual([
+      { rule: ['remark'], method: 'disable', handle: expect.stringMatching(/^\$FNX:/) },
     ]);
+    expect(findRule(created.rule, 'amount')!.control).toBeUndefined();
     expect(findRule(created.rule, 'total')!.props).toMatchObject({ lcComputed: 'ROUND(amount * 1.1, 2)' });
     expect(findRule(created.rule, 'legacy_flag')!.props).toMatchObject({ lcHidden: true });
 

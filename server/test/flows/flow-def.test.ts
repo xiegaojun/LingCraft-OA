@@ -17,6 +17,8 @@ interface FlowEdgeBody {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
+  sourceAnchor?: string;
+  targetAnchor?: string;
   button?: { name: string; icon?: string | null };
   cc?: { type: string; userIds?: number[]; roleIds?: number[] };
 }
@@ -1080,6 +1082,85 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       },
     });
     expect(cycle.status, JSON.stringify(cycle.body)).toBe(200);
+  });
+
+  test('连线出入线锚点：可选 sourceAnchor/targetAnchor 枚举校验、开始/结束限制与保存回读', async () => {
+    const form = await createForm();
+
+    // 审批节点四向均可作为出线/入线方向；开始节点出线只允许 right、结束节点入线只允许 left；保存后原样回读
+    for (const direction of ['top', 'right', 'bottom', 'left'] as const) {
+      const definition = linearDefinition([approverId]);
+      definition.edges[0] = {
+        ...definition.edges[0],
+        sourceAnchor: 'right',
+        targetAnchor: direction,
+      } as FlowEdgeBody;
+      definition.edges[1] = {
+        ...definition.edges[1],
+        sourceAnchor: direction,
+        targetAnchor: 'left',
+      } as FlowEdgeBody;
+      const saved = await createFlow({ name: `锚点-${direction}`, formId: form.id, definition });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      const savedEdges = (saved.body.data as FlowItemBody).definition.edges;
+      expect(savedEdges[0]).toMatchObject({ sourceAnchor: 'right', targetAnchor: direction });
+      expect(savedEdges[1]).toMatchObject({ sourceAnchor: direction, targetAnchor: 'left' });
+      await withAuth(app.httpRequest().delete(`/api/flows/${(saved.body.data as FlowItemBody).id}`));
+    }
+
+    // 省略锚点字段的旧定义原样回读，不写入锚点字段
+    const legacyFlow = (
+      await createFlow({ name: '无锚点流程', formId: form.id, definition: linearDefinition([approverId]) })
+    ).body.data as FlowItemBody;
+    for (const edge of legacyFlow.definition.edges) {
+      expect('sourceAnchor' in edge).toBe(false);
+      expect('targetAnchor' in edge).toBe(false);
+    }
+
+    async function expectInvalidAnchor(definition: unknown, message: string): Promise<void> {
+      const res = await createFlow({ name: '非法锚点', formId: form.id, definition });
+      expect(res.status, `expected 400 for: ${message}`).toBe(400);
+      expect(res.body.message, JSON.stringify(res.body)).toContain(message);
+    }
+
+    const withAnchors = (patch: {
+      sourceAnchor?: unknown;
+      targetAnchor?: unknown;
+      secondSourceAnchor?: unknown;
+      secondTargetAnchor?: unknown;
+    }) => {
+      const definition = linearDefinition([approverId]);
+      const edges = definition.edges as unknown as Array<Record<string, unknown>>;
+      if (patch.sourceAnchor !== undefined) edges[0].sourceAnchor = patch.sourceAnchor;
+      if (patch.targetAnchor !== undefined) edges[0].targetAnchor = patch.targetAnchor;
+      if (patch.secondSourceAnchor !== undefined) edges[1].sourceAnchor = patch.secondSourceAnchor;
+      if (patch.secondTargetAnchor !== undefined) edges[1].targetAnchor = patch.secondTargetAnchor;
+      return definition;
+    };
+
+    // 枚举非法（未知字符串 / 大小写不匹配 / 空串 / 非字符串）一律 400
+    for (const bad of ['up', 'RIGHT', '', 123, true]) {
+      await expectInvalidAnchor(withAnchors({ sourceAnchor: bad }), '出线方向不合法');
+      await expectInvalidAnchor(withAnchors({ secondTargetAnchor: bad }), '入线方向不合法');
+    }
+    // 开始节点出线只允许 right（或省略）
+    await expectInvalidAnchor(withAnchors({ sourceAnchor: 'top' }), '开始节点只允许 right');
+    await expectInvalidAnchor(withAnchors({ sourceAnchor: 'left' }), '开始节点只允许 right');
+    // 结束节点入线只允许 left（或省略）
+    await expectInvalidAnchor(withAnchors({ secondTargetAnchor: 'right' }), '结束节点只允许 left');
+    await expectInvalidAnchor(withAnchors({ secondTargetAnchor: 'top' }), '结束节点只允许 left');
+    // 旧定义升级：仅部分边带锚点、其余省略也可保存（缺省边不写字段）
+    const mixed = await createFlow({
+      name: '部分锚点',
+      formId: form.id,
+      definition: withAnchors({ sourceAnchor: 'right', secondSourceAnchor: 'bottom' }),
+    });
+    expect(mixed.status, JSON.stringify(mixed.body)).toBe(200);
+    const mixedEdges = (mixed.body.data as FlowItemBody).definition.edges;
+    expect(mixedEdges[0]).toMatchObject({ sourceAnchor: 'right' });
+    expect(mixedEdges[0].targetAnchor).toBeUndefined();
+    expect(mixedEdges[1]).toMatchObject({ sourceAnchor: 'bottom' });
+    expect(mixedEdges[1].targetAnchor).toBeUndefined();
   });
 
   test('旧流程定义保存拒绝并提示按新模型重新设计（cc/条件节点、退回线、条件、旧按钮配置）', async () => {

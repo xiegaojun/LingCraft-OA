@@ -374,6 +374,8 @@ export function parseFormula(expression: string): FormulaParseResult {
 export interface FormulaFieldInput {
   name: string;
   label?: string;
+  /** 字段组件类型（rule.type；供公式弹窗展示类型标签与试算默认值） */
+  type?: string;
   computed?: string | null;
 }
 
@@ -629,6 +631,7 @@ export function collectFormulaFieldsFromRules(rules: unknown): FormulaFieldInput
           fields.push({
             name,
             label: ruleTitleOf(node, name),
+            type,
             computed: typeof props.lcComputed === 'string' ? props.lcComputed : undefined,
           });
         }

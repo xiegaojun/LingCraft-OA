@@ -17,7 +17,9 @@ interface FormFieldShape {
   props?: Record<string, string | number | boolean>;
   control?: {
     show?: { logic: string; conditions: Array<{ field: string; operator: string; value?: unknown }> };
+    hide?: { logic: string; conditions: Array<{ field: string; operator: string; value?: unknown }> };
     disable?: { logic: string; conditions: Array<{ field: string; operator: string; value?: unknown }> };
+    enable?: { logic: string; conditions: Array<{ field: string; operator: string; value?: unknown }> };
   };
   events?: Record<string, string>;
 }
@@ -185,9 +187,9 @@ test.describe('表单设计器复刻（一）：开源组件补齐、组件/表�
     ]);
     expect(titleField.style).toEqual({ id: 'title-item', className: 'title-wide', style: 'width: 240px' });
     expect(titleField.props).toEqual({ maxlength: 10 });
-    expect(titleField.control?.disable).toEqual({
+    expect(titleField.control?.enable).toEqual({
       logic: 'and',
-      conditions: [{ field: 'flag', operator: 'eq', value: true }],
+      conditions: [{ field: 'flag', operator: 'ne', value: true }],
     });
     expect(savedFields.find((field) => field.name === 'remark')?.control?.show).toEqual({
       logic: 'and',

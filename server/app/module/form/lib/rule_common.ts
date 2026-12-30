@@ -709,8 +709,47 @@ export const NATIVE_CONTROL_CONDITIONS = [
 ] as const;
 export type NativeControlCondition = (typeof NATIVE_CONTROL_CONDITIONS)[number];
 
-export const NATIVE_CONTROL_METHODS = ['display', 'show', 'hidden', 'if', 'disabled', 'enabled'] as const;
-export type NativeControlMethod = (typeof NATIVE_CONTROL_METHODS)[number];
+/** 规范联动动作（「条件成立时执行该动作」）：visible 显示 / hide 隐藏 / disable 禁用 / enable 启用 */
+export const CONTROL_ACTIONS = ['visible', 'hide', 'disable', 'enable'] as const;
+export type ControlAction = (typeof CONTROL_ACTIONS)[number];
+
+/** 历史动作值 → 规范动作（按原生内核实际行为归一） */
+const LEGACY_CONTROL_ACTIONS: Record<string, ControlAction> = {
+  if: 'visible',
+  display: 'visible',
+  show: 'visible',
+  hidden: 'visible',
+  disabled: 'enable',
+  enabled: 'enable',
+};
+
+/** 动作归一：缺省/空串按旧默认（visible）；无法识别返回 null */
+export function normalizeControlAction(method: unknown): ControlAction | null {
+  if (method === undefined || method === null || method === '') {
+    return 'visible';
+  }
+  if (typeof method !== 'string') {
+    return null;
+  }
+  if ((CONTROL_ACTIONS as readonly string[]).includes(method)) {
+    return method as ControlAction;
+  }
+  return LEGACY_CONTROL_ACTIONS[method] ?? null;
+}
+
+/** 动作取反（visible↔hide，disable↔enable） */
+export function flipControlAction(action: ControlAction): ControlAction {
+  switch (action) {
+    case 'visible':
+      return 'hide';
+    case 'hide':
+      return 'visible';
+    case 'disable':
+      return 'enable';
+    case 'enable':
+      return 'disable';
+  }
+}
 
 const OPERATOR_TO_NATIVE: Record<
   FilterOperator,
@@ -881,18 +920,21 @@ function unescapeRegExp(value: string): string {
 }
 
 const CONTROL_HANDLE_PREFIX = '/*lc-control:';
-const CONTROL_HANDLE_PATTERN =
+const CONTROL_HANDLE_CANONICAL_PREFIX = `${CONTROL_HANDLE_PREFIX}action:`;
+const CONTROL_HANDLE_LEGACY_PATTERN =
   /^\/\*lc-control:(show|disable):(and|or)\*\/const \$c=JSON\.parse\(atob\("([A-Za-z0-9+/=]+)"\)\);([\s\S]*)$/;
+const CONTROL_HANDLE_CANONICAL_PATTERN =
+  /^\/\*lc-control:action:(visible|hide|disable|enable):(and|or)\*\/const \$c=JSON\.parse\(atob\("([A-Za-z0-9+/=]+)"\)\);([\s\S]*)$/;
 
 /**
- * 生成 v2 联动条件组的原生 $FNX handle：条件 JSON 以 base64 嵌入函数体（可确定还原，便于旧表单往返）；
- * 原生 loader 对 method=display 使用 valid 值、对 method=disabled 使用 !valid 值，因此 disable 返回取反结果。
+ * 生成联动条件组的 $FNX handle：条件 JSON 以 base64 嵌入函数体（可确定还原，便于往返）；
+ * handle 返回值即「条件成立」真假（旧格式 disable handle 返回取反结果，由 parseControlHandle 标记 polarity）。
  */
-export function buildControlHandle(kind: 'show' | 'disable', logic: 'and' | 'or', conditions: unknown[]): string {
+export function buildControlHandle(action: ControlAction, logic: 'and' | 'or', conditions: unknown[]): string {
   const encoded = Buffer.from(JSON.stringify(conditions), 'utf8').toString('base64');
   const groupMatcher = logic === 'and' ? '$c.every($m)' : '$c.some($m)';
   const body = [
-    `${CONTROL_HANDLE_PREFIX}${kind}:${logic}*/const $c=JSON.parse(atob("${encoded}"));`,
+    `${CONTROL_HANDLE_CANONICAL_PREFIX}${action}:${logic}*/const $c=JSON.parse(atob("${encoded}"));`,
     'const $form=(arguments[1]&&arguments[1].form)||{};',
     'const $eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b)||String(a)===String(b);',
     'const $m=(x)=>{const v=$form[x.field],y=x.value;',
@@ -909,20 +951,26 @@ export function buildControlHandle(kind: 'show' | 'disable', logic: 'and' | 'or'
     "case 'in':return Array.isArray(y)&&y.some((i)=>$eq(i,v));",
     "case 'notIn':return !(Array.isArray(y)&&y.some((i)=>$eq(i,v)));",
     'default:return false;}};',
-    `return ${kind === 'disable' ? `!(${groupMatcher})` : groupMatcher};`,
+    `return ${groupMatcher};`,
   ].join('');
   return assertFnXScript(`${FNX_PREFIX}${body}`, '联动');
 }
 
-/** 解析本模块生成的 control handle，返回条件组；非本模块生成或无法解析返回 null */
-export function parseControlHandle(
-  handle: unknown,
-): { kind: 'show' | 'disable'; logic: 'and' | 'or'; conditions: Array<Record<string, unknown>> } | null {
+export interface ParsedControlHandle {
+  /** positive：handle 返回值 = 条件成立；negative：handle 返回值 = 条件取反（旧 disable handle） */
+  polarity: 'positive' | 'negative';
+  logic: 'and' | 'or';
+  conditions: Array<Record<string, unknown>>;
+}
+
+/** 解析本模块生成的 control handle，返回条件组与极性；非本模块生成或无法解析返回 null */
+export function parseControlHandle(handle: unknown): ParsedControlHandle | null {
   if (typeof handle !== 'string') {
     return null;
   }
   const text = handle.startsWith(FNX_PREFIX) ? handle.slice(FNX_PREFIX.length) : handle;
-  const matched = CONTROL_HANDLE_PATTERN.exec(text);
+  const canonical = CONTROL_HANDLE_CANONICAL_PATTERN.exec(text);
+  const matched = canonical ?? CONTROL_HANDLE_LEGACY_PATTERN.exec(text);
   if (!matched) {
     return null;
   }
@@ -932,8 +980,13 @@ export function parseControlHandle(
     if (!Array.isArray(parsed)) {
       return null;
     }
+    const polarity: ParsedControlHandle['polarity'] = canonical
+      ? 'positive'
+      : matched[1] === 'disable'
+        ? 'negative'
+        : 'positive';
     return {
-      kind: matched[1] as 'show' | 'disable',
+      polarity,
       logic: matched[2] as 'and' | 'or',
       conditions: parsed as Array<Record<string, unknown>>,
     };

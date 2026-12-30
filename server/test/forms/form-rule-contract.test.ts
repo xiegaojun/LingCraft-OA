@@ -1123,4 +1123,112 @@ describe('表单 rule 契约：保存/读取/派生字段与列（Seam A）', ()
     expect(saved.fields.find((field) => field.name === 'grid_rows')!.rowConfig).toEqual(rowsField.rowConfig);
     expect(saved.fields.find((field) => field.name === 'nested')!.nestedSubFields).toEqual(nested.nestedSubFields);
   });
+
+  test('组件联动动作保存归一与旧值兼容、派生按序覆盖，无字段组件拒绝联动配置', async () => {
+    const baseFields = (): RuleNode[] => [
+      { type: 'input', _fc_drag_tag: 'input', field: 'a', title: 'A' },
+      { type: 'input', _fc_drag_tag: 'input', field: 'b', title: 'B' },
+      { type: 'input', _fc_drag_tag: 'input', field: 'c', title: 'C' },
+      { type: 'input', _fc_drag_tag: 'input', field: 'd', title: 'D' },
+      { type: 'input', _fc_drag_tag: 'input', field: 'e', title: 'E' },
+    ];
+    const rule: RuleNode[] = [
+      ...baseFields(),
+      { type: 'input', _fc_drag_tag: 'input', field: 'src', title: '来源' },
+      {
+        type: 'input',
+        _fc_drag_tag: 'input',
+        field: 'legacy_src',
+        title: '旧来源',
+        control: [
+          // 四种规范动作：条件成立时执行该动作
+          { rule: ['a'], condition: '==', value: 'on', method: 'visible' },
+          { rule: ['b'], condition: '==', value: 'on', method: 'hide' },
+          { rule: ['c'], condition: '>', value: 1, method: 'disable' },
+          { rule: ['d'], condition: '==', value: 'on', method: 'enable' },
+          // 多条规则按顺序生效，后条覆盖前条：e 最终为 hide
+          { rule: ['e'], condition: '==', value: 'on', method: 'visible' },
+          { rule: ['e'], condition: '==', value: 'on', method: 'hide' },
+        ],
+      },
+      {
+        type: 'input',
+        _fc_drag_tag: 'input',
+        field: 'src2',
+        title: '来源2',
+        control: [
+          // 历史动作值：if/display/show/hidden → visible，disabled/enabled → enable
+          { rule: ['a'], condition: '==', value: 'on', method: 'if' },
+          { rule: ['a'], condition: '==', value: 'on', method: 'display' },
+          { rule: ['a'], condition: '==', value: 'on', method: 'show' },
+          { rule: ['b'], condition: '==', value: 'on', method: 'hidden' },
+          { rule: ['c'], condition: '==', value: 'on', method: 'disabled' },
+          { rule: ['d'], condition: '==', value: 'on', method: 'enabled' },
+        ],
+      },
+    ];
+    const res = await createForm({ name: '联动动作归一单', rule });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const form = res.body.data as FormItemBody;
+    expect(findRule(form.rule, 'legacy_src')!.control).toEqual([
+      { rule: ['a'], condition: '==', value: 'on', method: 'visible' },
+      { rule: ['b'], condition: '==', value: 'on', method: 'hide' },
+      { rule: ['c'], condition: '>', value: 1, method: 'disable' },
+      { rule: ['d'], condition: '==', value: 'on', method: 'enable' },
+      { rule: ['e'], condition: '==', value: 'on', method: 'visible' },
+      { rule: ['e'], condition: '==', value: 'on', method: 'hide' },
+    ]);
+    expect(findRule(form.rule, 'src2')!.control).toEqual([
+      { rule: ['a'], condition: '==', value: 'on', method: 'visible' },
+      { rule: ['a'], condition: '==', value: 'on', method: 'visible' },
+      { rule: ['a'], condition: '==', value: 'on', method: 'visible' },
+      { rule: ['b'], condition: '==', value: 'on', method: 'visible' },
+      { rule: ['c'], condition: '==', value: 'on', method: 'enable' },
+      { rule: ['d'], condition: '==', value: 'on', method: 'enable' },
+    ]);
+    const controlOf = (name: string) => form.fields.find((field) => field.name === name)!.control;
+    const legacyGroup = (field: string, operator: string, value: unknown) => ({
+      logic: 'and',
+      conditions: [{ field, operator, value }],
+    });
+    // 派生读模型按字段维度保留最后一条生效规则（后条覆盖前条）
+    expect(controlOf('a')).toEqual({ show: legacyGroup('src2', 'eq', 'on') });
+    expect(controlOf('b')).toEqual({ show: legacyGroup('src2', 'eq', 'on') });
+    expect(controlOf('c')).toEqual({ enable: legacyGroup('src2', 'eq', 'on') });
+    expect(controlOf('d')).toEqual({ enable: legacyGroup('src2', 'eq', 'on') });
+    expect(controlOf('e')).toEqual({ hide: legacyGroup('legacy_src', 'eq', 'on') });
+    expect(form.fields.find((field) => field.name === 'src')!.control).toBeUndefined();
+
+    // 无字段组件（布局 / 展示 / 按钮 / 审批记录）保存联动配置继续 400
+    const noFieldNodes: Array<Record<string, unknown>> = [
+      {
+        type: 'fcRow',
+        _fc_drag_tag: 'fcRow',
+        children: [
+          {
+            type: 'col',
+            props: { span: 12 },
+            children: [{ type: 'input', _fc_drag_tag: 'input', field: 'layout_child', title: '分栏字段' }],
+          },
+        ],
+      },
+      { type: 'html', _fc_drag_tag: 'html', attrs: { innerHTML: '<p>展示</p>' } },
+      { type: 'lcButton', _fc_drag_tag: 'lcButton', props: { action: 'save' } },
+      { type: 'lcApprovalRecord', _fc_drag_tag: 'lcApprovalRecord' },
+    ];
+    for (const node of noFieldNodes) {
+      const bad = await createForm({
+        name: `无字段联动-${String(node.type)}`,
+        rule: [
+          ...baseFields(),
+          {
+            ...node,
+            control: [{ rule: ['a'], condition: '==', value: 'on', method: 'visible' }],
+          },
+        ],
+      });
+      expect(bad.status, `${String(node.type)} → ${JSON.stringify(bad.body)}`).toBe(400);
+      expect(String(bad.body.message)).toContain('不支持联动配置');
+    }
+  });
 });

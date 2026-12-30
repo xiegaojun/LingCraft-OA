@@ -419,10 +419,12 @@ export interface FormField {
   style?: { id?: string; className?: string; style?: string };
   /** 自定义 props（透传给运行时控件，保留属性除外） */
   props?: Record<string, string | number | boolean>;
-  /** 字段联动：显隐（show）与禁用（disable）条件组（统一 15 种运算符语义） */
+  /** 字段联动：显隐（show/hide）与禁用（disable/enable）条件组（统一 15 种运算符语义；show/disable 为旧形态兼容） */
   control?: {
     show?: { logic: 'and' | 'or'; conditions: Array<{ field: string; operator: string; value?: unknown }> };
+    hide?: { logic: 'and' | 'or'; conditions: Array<{ field: string; operator: string; value?: unknown }> };
     disable?: { logic: 'and' | 'or'; conditions: Array<{ field: string; operator: string; value?: unknown }> };
+    enable?: { logic: 'and' | 'or'; conditions: Array<{ field: string; operator: string; value?: unknown }> };
   };
   /** 计算字段公式（安全表达式，不执行任意 JS） */
   computed?: string;
@@ -1190,11 +1192,18 @@ export interface FlowEdgeButton {
   commentEnabled?: boolean;
 }
 
+/** 流程连线出入线锚点方向（画布四向；缺省表示旧定义按离对方节点最近的锚点回退） */
+export type FlowAnchorDirection = 'top' | 'right' | 'bottom' | 'left';
+
 /** 流程连线（v3 DSL：普通单向箭头；审批节点出线绑定审批按钮 button，可选抄送 cc 与画布颜色 color） */
 export interface FlowEdge {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
+  /** 出线锚点方向（可选；开始节点只允许 right，审批节点四向均可；缺省按就近锚点回退） */
+  sourceAnchor?: FlowAnchorDirection | null;
+  /** 入线锚点方向（可选；结束节点只允许 left，审批节点四向均可；缺省按就近锚点回退） */
+  targetAnchor?: FlowAnchorDirection | null;
   /** 审批按钮（审批节点每条出线必填；开始节点出线可省略） */
   button?: FlowEdgeButton | null;
   /** 连线抄送（可空：指定成员或角色；沿该线流转时生成抄送记录、不阻塞） */

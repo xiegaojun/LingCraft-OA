@@ -1,10 +1,11 @@
 import { ApiError } from '../../../lib/api_response.ts';
 import { isPlainObject } from '../../../lib/validation.ts';
-import { FILTER_OPERATORS, isFilterOperator, type FilterOperator } from '../../../lib/condition_value.ts';
+import { FILTER_OPERATORS, isFilterOperator } from '../../../lib/condition_value.ts';
 import {
   normalizeFields,
   normalizeLayout,
   type FieldCondition,
+  type FieldConditionGroup,
   type FieldControl,
   type FieldRule,
   type FormField,
@@ -14,16 +15,17 @@ import {
   CHART_RULE_TYPES,
   DISPLAY_RULE_TYPES,
   MERMAID_RULE_TYPES,
+  flipControlAction,
   fnxToLegacyScript,
   isFieldRuleType,
   joinTextChildren,
   nativeConditionToOld,
-  negateOperator,
+  normalizeControlAction,
   parseControlHandle,
   serializeRuleStyle,
   textOf,
 } from './rule_common.ts';
-import type { FormRuleNode } from './rule_common.ts';
+import type { ControlAction, FormRuleNode } from './rule_common.ts';
 
 const CHART_CHILD_KEYS = ['title', 'height', 'showLegend', 'showLabel', 'smooth', 'doughnut'];
 const MERMAID_KEYS = ['title', 'content', 'theme'];
@@ -719,45 +721,46 @@ function tableConfigFromProps(props: Record<string, unknown>): unknown {
 
 /* ------------------------------- 旧联动派生 ------------------------------- */
 
-interface DirectControlEntry {
-  kind: 'show' | 'disable';
-  field: string;
-  operator: FilterOperator;
-  value?: unknown;
-}
-
-interface HandleControlGroup {
-  kind: 'show' | 'disable';
-  logic: 'and' | 'or';
-  conditions: Record<string, unknown>[];
-}
+const CONTROL_ACTION_KEYS: Record<ControlAction, 'show' | 'hide' | 'disable' | 'enable'> = {
+  visible: 'show',
+  hide: 'hide',
+  disable: 'disable',
+  enable: 'enable',
+};
 
 function collectLegacyControls(rules: FormRuleNode[], fieldNames: Set<string>): Map<string, FieldControl> {
-  const direct = new Map<string, DirectControlEntry[]>();
-  const handles = new Map<string, HandleControlGroup[]>();
+  const result = new Map<string, FieldControl>();
 
-  const pushMap = <T>(map: Map<string, T[]>, key: string, value: T): void => {
-    const list = map.get(key);
-    if (list) {
-      list.push(value);
-    } else {
-      map.set(key, [value]);
+  /** 规则按顺序生效、后条覆盖前条：同一字段每个维度（显隐 / 禁用）仅保留最后一条生效规则 */
+  const applyRule = (target: string, action: ControlAction, group: FieldConditionGroup | null): void => {
+    if (!group || group.conditions.length === 0) {
+      return;
     }
+    let control = result.get(target);
+    if (!control) {
+      control = {};
+      result.set(target, control);
+    }
+    if (action === 'visible' || action === 'hide') {
+      delete control.show;
+      delete control.hide;
+    } else {
+      delete control.disable;
+      delete control.enable;
+    }
+    control[CONTROL_ACTION_KEYS[action]] = group;
   };
 
   const walk = (nodes: FormRuleNode[]): void => {
     for (const node of nodes) {
-      const type = String(node.type ?? '');
-      if (type === 'subForm') {
-        const children = propsOf(node).rule;
-        if (Array.isArray(children)) {
-          walk(children.filter(isPlainObject) as FormRuleNode[]);
-        }
-        continue;
-      }
       if (Array.isArray(node.children)) {
         walk(node.children.filter(isPlainObject) as FormRuleNode[]);
       }
+      const nested = propsOf(node).rule;
+      if (Array.isArray(nested)) {
+        walk(nested.filter(isPlainObject) as FormRuleNode[]);
+      }
+      const type = String(node.type ?? '');
       if (!isFieldRuleType(type) || !Array.isArray(node.control)) {
         continue;
       }
@@ -773,86 +776,47 @@ function collectLegacyControls(rules: FormRuleNode[], fieldNames: Set<string>): 
         if (targets.length === 0) {
           continue;
         }
+        const action = normalizeControlAction(item.method);
+        if (!action) {
+          continue;
+        }
         if (typeof item.handle === 'string') {
           const parsed = parseControlHandle(item.handle);
           if (!parsed) {
-            // 非本模块生成的原生 $FNX handle 无法还原为 v2 条件组：保留在 rule 中，由 v3 运行时执行
+            // 非本模块生成的 $FNX handle 无法还原为条件组：保留在 rule 中，由运行时执行器执行
             continue;
           }
-          const conditions = parsed.conditions.filter(isPlainObject);
+          const effectiveAction = parsed.polarity === 'negative' ? flipControlAction(action) : action;
+          const conditions = sanitizeControlConditions(parsed.conditions.filter(isPlainObject), parsed.logic);
+          const group: FieldConditionGroup = { logic: parsed.logic, conditions };
           for (const target of targets) {
-            pushMap(handles, target, { kind: parsed.kind, logic: parsed.logic, conditions });
+            if (fieldNames.has(target)) {
+              applyRule(target, effectiveAction, group);
+            }
           }
           continue;
-        }
-        const method = typeof item.method === 'string' ? item.method : '';
-        const kind: 'show' | 'disable' = method === 'disabled' || method === 'enabled' ? 'disable' : 'show';
-        let mapped = nativeConditionToOld(item.condition, item.value);
-        if (!mapped) {
-          continue;
-        }
-        if (kind === 'disable') {
-          const negated = negateOperator(mapped.operator);
-          if (!negated) {
-            continue;
-          }
-          mapped = { operator: negated, value: mapped.value };
         }
         if (!fieldNames.has(controllingField)) {
           continue;
         }
-        const entry: DirectControlEntry = {
-          kind,
-          field: controllingField,
-          operator: mapped.operator,
-        };
-        if (mapped.operator !== 'isNull' && mapped.operator !== 'notNull' && mapped.value !== undefined) {
-          entry.value = mapped.value;
+        const mapped = nativeConditionToOld(item.condition, item.value);
+        if (!mapped) {
+          continue;
         }
+        const condition: FieldCondition = { field: controllingField, operator: mapped.operator };
+        if (mapped.operator !== 'isNull' && mapped.operator !== 'notNull' && mapped.value !== undefined) {
+          condition.value = mapped.value;
+        }
+        const group: FieldConditionGroup = { logic: 'and', conditions: [condition] };
         for (const target of targets) {
-          pushMap(direct, target, entry);
+          if (fieldNames.has(target)) {
+            applyRule(target, action, group);
+          }
         }
       }
     }
   };
   walk(rules);
-
-  const result = new Map<string, FieldControl>();
-  for (const target of fieldNames) {
-    const control: FieldControl = {};
-    for (const kind of ['show', 'disable'] as const) {
-      const handleGroups = (handles.get(target) ?? []).filter((group) => group.kind === kind);
-      const directEntries = (direct.get(target) ?? []).filter((entry) => entry.kind === kind);
-      if (handleGroups.length > 0) {
-        const group = handleGroups[0];
-        const conditions = sanitizeControlConditions(group.conditions, group.logic);
-        if (conditions.length > 0) {
-          control[kind] = { logic: group.logic, conditions };
-        }
-        continue;
-      }
-      if (directEntries.length === 1) {
-        const entry = directEntries[0];
-        const condition: FieldCondition = { field: entry.field, operator: entry.operator };
-        if (entry.value !== undefined) {
-          condition.value = entry.value;
-        }
-        control[kind] = { logic: 'and', conditions: [condition] };
-      } else if (directEntries.length > 1) {
-        const conditions: FieldCondition[] = directEntries.map((entry) => {
-          const condition: FieldCondition = { field: entry.field, operator: entry.operator };
-          if (entry.value !== undefined) {
-            condition.value = entry.value;
-          }
-          return condition;
-        });
-        control[kind] = { logic: 'or', conditions };
-      }
-    }
-    if (Object.keys(control).length > 0) {
-      result.set(target, control);
-    }
-  }
   return result;
 }
 

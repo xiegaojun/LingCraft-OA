@@ -56,6 +56,9 @@ export interface FlowEdgeBody {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
+  /** v3 出入线锚点方向（可选：top / right / bottom / left；缺省表示旧定义按就近锚点回退） */
+  sourceAnchor?: string;
+  targetAnchor?: string;
   /** v3 审批按钮配置：名称必填（节点内唯一）、图标可选 */
   button?: { name: string; icon?: string | null } | Record<string, unknown> | null;
   /** v3 连线抄送配置（可空，指定成员/角色/组织） */
