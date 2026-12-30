@@ -676,13 +676,17 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
 
     interface DetailWithCapabilities {
       instance: { status: string };
-      capabilities: { withdrawInstance: boolean };
+      capabilities: { withdrawInstance: boolean; transferRevokeTaskIds?: number[]; transferReturnTaskIds?: number[] };
     }
     const detailOf = async (): Promise<DetailWithCapabilities> =>
       requestData<DetailWithCapabilities>(request, 'GET', `/api/flow-center/instances/${instanceId}`, {
         token: scenario.initiator.token as string,
       });
-    expect((await detailOf()).capabilities).toEqual({ withdrawInstance: true });
+    expect((await detailOf()).capabilities).toEqual({
+      withdrawInstance: true,
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
 
     await loginAs(page, scenario.initiator.username, scenario.initiator.password);
     const center = await openWindowByIcon(page, 'flow-center');
@@ -714,7 +718,11 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
     // 能力字段与记录状态：已撤回后不可撤回
     const withdrawnDetail = await detailOf();
     expect(withdrawnDetail.instance.status).toBe('withdrawn');
-    expect(withdrawnDetail.capabilities).toEqual({ withdrawInstance: false });
+    expect(withdrawnDetail.capabilities).toEqual({
+      withdrawInstance: false,
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
     const record = await requestData<{ flowStatus: string }>(
       request,
       'GET',
@@ -758,7 +766,7 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
 
     interface DetailWithCapabilities {
       instance: { status: string; currentNodeId: string | null };
-      capabilities: { withdrawInstance: boolean };
+      capabilities: { withdrawInstance: boolean; transferRevokeTaskIds?: number[]; transferReturnTaskIds?: number[] };
     }
     const detailOf = async (): Promise<DetailWithCapabilities> =>
       requestData<DetailWithCapabilities>(request, 'GET', `/api/flow-center/instances/${instanceId}`, {
@@ -766,7 +774,11 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
       });
     const initial = await detailOf();
     expect(initial.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
-    expect(initial.capabilities).toEqual({ withdrawInstance: true });
+    expect(initial.capabilities).toEqual({
+      withdrawInstance: true,
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
 
     // 处理前：我发起的列表与记录只读详情页均显示「撤回」
     await loginAs(page, scenario.initiator.username, scenario.initiator.password);
@@ -807,7 +819,11 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
     });
     const partial = await detailOf();
     expect(partial.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
-    expect(partial.capabilities).toEqual({ withdrawInstance: false });
+    expect(partial.capabilities).toEqual({
+      withdrawInstance: false,
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
     const started = await requestData<{ list: Array<{ id: number; capabilities: { withdrawInstance: boolean } }> }>(
       request,
       'GET',

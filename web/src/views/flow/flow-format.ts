@@ -9,6 +9,10 @@ export function flowActionLabel(action: string): string {
       return '转交';
     case 'withdraw':
       return '撤回';
+    case 'transfer_revoke':
+      return '撤回转交';
+    case 'transfer_return':
+      return '退回转交人';
     default:
       return action;
   }
