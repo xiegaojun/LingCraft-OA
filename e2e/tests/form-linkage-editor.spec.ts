@@ -26,10 +26,7 @@ async function openExistingFormDesigner(page: Page, formName: string): Promise<L
   const designWin = windowFor(page, 'form-design');
   await expect(designWin.getByTestId('form-manage-page')).toBeVisible();
   await designWin.getByTestId('window-maximize').click();
-  const row = designWin
-    .getByTestId('form-table')
-    .locator('.el-table__body tbody tr')
-    .filter({ hasText: formName });
+  const row = designWin.getByTestId('form-table').locator('.el-table__body tbody tr').filter({ hasText: formName });
   await expect(row).toHaveCount(1);
   await row.getByTestId('form-edit-btn').click();
   const designer = designWin.getByTestId('form-designer');
@@ -189,7 +186,9 @@ test.describe('组件联动「可视化 + JSON」配置编辑器（#110 Seam B�
       ['[{"rule":["kind"],"condition":"==","value":"x","method":"hide"}]', '不能引用自身'],
       ['[{"rule":["ghost"],"condition":"==","value":"x","method":"hide"}]', '联动目标字段「ghost」不存在'],
       [
-        JSON.stringify(Array.from({ length: 31 }, () => ({ rule: ['remark'], condition: '==', value: 'x', method: 'hide' }))),
+        JSON.stringify(
+          Array.from({ length: 31 }, () => ({ rule: ['remark'], condition: '==', value: 'x', method: 'hide' })),
+        ),
         '不能超过 30 条',
       ],
       [
@@ -235,7 +234,9 @@ test.describe('组件联动「可视化 + JSON」配置编辑器（#110 Seam B�
     await expect(linkage.getByTestId('lc-linkage-rule-0')).not.toContainText('脚本条件');
     await expect(linkage.getByTestId('lc-linkage-method-0')).toContainText('隐藏');
     await expect(linkage.getByTestId('lc-linkage-rule-1')).toContainText('脚本条件');
-    await expect(linkage.getByTestId('lc-linkage-rule-1')).toContainText("$FNX:return String($inject ?? '').length > 1;");
+    await expect(linkage.getByTestId('lc-linkage-rule-1')).toContainText(
+      "$FNX:return String($inject ?? '').length > 1;",
+    );
     await expect(linkage.getByTestId('lc-linkage-condition-1')).toHaveCount(0);
     await expect(linkage.getByTestId('lc-linkage-method-1')).toContainText('启用');
     await expect(linkage.getByTestId('lc-linkage-rule-2')).toContainText('脚本条件');

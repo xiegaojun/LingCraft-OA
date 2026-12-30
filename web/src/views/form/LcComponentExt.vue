@@ -336,10 +336,13 @@ const linkageValueKind = computed<LinkageValueKind>(() => {
   }
   if (type === 'datePicker') {
     const dateType = typeof rule.value?.props?.type === 'string' ? rule.value.props.type : '';
-    if (dateType === 'datetime' || dateType === 'datetimerange') return 'datetime';
+    if (dateType === 'datetime') return 'datetime';
+    if (dateType === 'daterange' || dateType === 'datetimerange') return 'text';
     return 'date';
   }
-  if (type === 'timePicker') return 'time';
+  if (type === 'timePicker') {
+    return rule.value?.props?.isRange === true ? 'text' : 'time';
+  }
   return 'text';
 });
 
