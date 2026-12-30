@@ -8,5 +8,11 @@ minimumReleaseAgeExclude:
 allowBuilds:
   core-js-pure: false
   esbuild: true
+  ssh2: false
+  cpu-features: false
+  nan: false
+ignoredOptionalDependencies:
+  - cpu-features
+  - nan
 patchedDependencies:
   leoric@2.16.0: patches/leoric@2.16.0.patch

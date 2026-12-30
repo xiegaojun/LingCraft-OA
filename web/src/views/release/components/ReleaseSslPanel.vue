@@ -261,6 +261,7 @@ interface ServerFormState {
   secret: string;
   remark: string;
   bindAfterCreate: boolean;
+  hostKeyFingerprint: string | null;
 }
 
 const serverDialogOpen = ref(false);
@@ -274,8 +275,10 @@ const serverForm = ref<ServerFormState>({
   secret: '',
   remark: '',
   bindAfterCreate: true,
+  hostKeyFingerprint: null,
 });
 const serverSaving = ref(false);
+const resettingHostKey = ref(false);
 const serverFormError = ref('');
 const showServerSecret = ref(false);
 
@@ -291,6 +294,7 @@ function openServerDialog(server: ReleaseServerDto | null): void {
         secret: '',
         remark: server.remark || '',
         bindAfterCreate: false,
+        hostKeyFingerprint: server.hostKeyFingerprint ?? null,
       }
     : {
         id: null,
@@ -302,10 +306,37 @@ function openServerDialog(server: ReleaseServerDto | null): void {
         secret: '',
         remark: '',
         bindAfterCreate: true,
+        hostKeyFingerprint: null,
       };
   serverFormError.value = '';
   showServerSecret.value = false;
   serverDialogOpen.value = true;
+}
+
+async function resetHostKey(): Promise<void> {
+  const serverId = serverForm.value.id;
+  if (serverId === null || resettingHostKey.value) return;
+  try {
+    await ElMessageBox.confirm(
+      '重置后将清除已信任的主机指纹，下次连接会重新学习并信任当前服务器主机密钥。请确认已人工核对服务器身份（如合法重装系统更换主机密钥）。是否继续？',
+      '重置主机指纹',
+      { type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消' },
+    );
+  } catch {
+    return;
+  }
+  resettingHostKey.value = true;
+  serverFormError.value = '';
+  try {
+    const updated = await updateReleaseServer(serverId, { clearHostKey: true });
+    serverForm.value.hostKeyFingerprint = updated.hostKeyFingerprint ?? null;
+    ElMessage.success('主机指纹已重置，下次连接将重新学习');
+    emit('refresh');
+  } catch (err) {
+    serverFormError.value = err instanceof Error ? err.message : '主机指纹重置失败';
+  } finally {
+    resettingHostKey.value = false;
+  }
 }
 
 async function saveServerForm(): Promise<void> {
@@ -1052,6 +1083,28 @@ async function onDeleteBackup(file: string): Promise<void> {
               凭据经 AES-256-GCM 加密入库，接口绝不回传明文；{{
                 serverForm.authType === 'key' ? '请粘贴完整 PEM 私钥内容' : ''
               }}
+            </div>
+          </div>
+          <div
+            v-if="serverForm.id !== null && serverForm.hostKeyFingerprint"
+            class="rm-field"
+            data-testid="server-form-fingerprint"
+          >
+            <label class="rm-field-label">已信任主机指纹（TOFU）</label>
+            <div class="rm-fingerprint-box">
+              <span class="mono" data-testid="server-form-fingerprint-value">{{ serverForm.hostKeyFingerprint }}</span>
+              <button
+                type="button"
+                class="rm-btn sm"
+                data-testid="server-reset-fingerprint-btn"
+                :disabled="resettingHostKey || serverSaving"
+                @click="resetHostKey"
+              >
+                {{ resettingHostKey ? '重置中…' : '重置主机指纹' }}
+              </button>
+            </div>
+            <div class="rm-subline">
+              首次连接学习并持久化；主机指纹变化会拒绝连接。仅在人工核对服务器身份（如合法重装更换主机密钥）后重置，下次连接会重新学习。
             </div>
           </div>
           <div class="rm-field">

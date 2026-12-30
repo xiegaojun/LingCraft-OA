@@ -133,19 +133,12 @@ export class ReleaseSslService {
   private async sshForServerId(serverId: number, ctx: Context): Promise<SshConnectionTarget | null> {
     const server = await SysDeployServer.findOne({ id: serverId });
     if (!server) return null;
-    const secret = this.releaseServerService.decryptServerSecret(
+    return this.releaseServerService.buildSshTarget(
       server,
       ctx.app.config.release,
       ctx.app.config.jwt.secret,
       ctx.app.logger,
     );
-    return {
-      host: server.host,
-      sshPort: Number(server.sshPort),
-      username: server.username,
-      authType: server.authType,
-      secret,
-    };
   }
 
   /** 调用 R1 ssl-run.sh root wrapper（本机 bash / sudo，远端 SSH 固定命令），解析并校验 stdout JSON 契约 */

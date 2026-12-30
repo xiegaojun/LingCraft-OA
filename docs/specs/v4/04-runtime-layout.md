@@ -275,15 +275,16 @@ manual openssl 校验步骤（全部通过才动线上文件）：
 1. `runtimeEnv !== 'development'` 且请求 `envKey` 等于本机环境（`production`→`prod`、`test`→`test`）；
 2. `sys_deploy_env.serverId` 为 `NULL`（未绑定 SSH 远端目标，开发环境本地目录联调/测试模式）。
 
-其余（`development` 角色且 `sys_deploy_env.serverId` 非空）为 **SSH 远端模式**：通过 `lib/ssh_executor.ts` 在本机 spawn OpenSSH 客户端（`shell: false`），向远端固定 `bash -s` 脚本（stdin 传入固定脚本，`shq` 转义白名单 argv 参数 `envKey` / `taskId`）调用远端 `node --input-type=commonjs -e` 只读采集脚本读取同样目录结构、`df -B1 --output=size,avail`、内存与 `systemctl is-active`，stdout 单行紧凑 JSON 返回后端组装。
+其余（`development` 角色且 `sys_deploy_env.serverId` 非空）为 **SSH 远端模式**：`lib/ssh_executor.ts` 使用 npm 包 `ssh2@1.17.0` 纯 JS 客户端（禁用 `cpu-features`/`nan` 可选原生依赖，打包后 0 个 `.node`）直连，密码/私钥仅在内存中用于认证，不调用本机 OpenSSH、不落临时私钥/askpass 脚本；同一目标（host + port + username + 认证方式 + 凭据摘要 + 期望指纹）复用单条 SSH 连接（keepalive 15s / 最多 3 次、握手 readyTimeout 10s、空闲 60s 自动关闭，连接 error/close 时剔除），同一连接可承载多条 exec / SFTP 通道。主机密钥在 KEX 阶段按 TOFU 校验（OpenSSH 风格 `SHA256:<base64 无填充>`，对 host key blob 做 SHA-256）：首次连接先 await `onHostKeyLearned` 将指纹持久化到 `sys_deploy_server.host_key_fingerprint`（持久化失败即拒绝连接、绝不发送凭据），后续连接必须与已存指纹一致，不匹配时拒绝并提示人工核对/重置。向远端固定 `bash -s` 脚本（stdin 传入固定脚本，`shq` 转义白名单 argv 参数 `envKey` / `taskId`）调用远端 `node --input-type=commonjs` 只读采集脚本读取同样目录结构、`df -B1 --output=size,avail`、内存与 `systemctl is-active`，stdout 单行紧凑 JSON 返回后端组装；发布包/初始化部署包上传改经 SFTP（进度回调、远端 stat 大小校验、远端已有部分按偏移续传、失败重试一次），不再使用 `cat >` 管道整包流。
 
 `overview` 与聚合接口中**单环境 SSH 失败或目录读取异常统一降级为 HTTP 200 + `{ code: 0, data: { envKey, reachable: false, message, currentReleaseId: null, previousReleaseId: null, versions: [], events: [], serverStats: null, serviceStatus: 'unreachable', backups: [], domain, sslMode, backendPort, certMeta } }`**，不整页 500。`tasks/:taskId` 本机/远端 task JSON 与本地 `sys_deploy_job` 均无匹配时返回 404。
 
 ### 8.3 表与加密
 
-- `sys_deploy_server`：`id, name(64), host(255), ssh_port(默认22), username(默认lingcraft-deploy), auth_type(password|key，默认key), secret_enc(TEXT nullable), remark(255，默认''), created_at, updated_at`。
+- `sys_deploy_server`：`id, name(64), host(255), ssh_port(默认22), username(默认lingcraft-deploy), auth_type(password|key，默认key), secret_enc(TEXT nullable), host_key_fingerprint(VARCHAR(128) nullable，ADR-0021 主机密钥 TOFU 指纹，空表示尚未学习), remark(255，默认''), created_at, updated_at`。
   - `secret_enc`：AES-256-GCM，key = `sha256(DEPLOY_SECRET_KEY || JWT_SECRET).digest()`，12 字节随机 IV，格式 `base64url(iv).base64url(tag).base64url(cipher)`（3 段点分隔）。`DEPLOY_SECRET_KEY` 留空时用 `JWT_SECRET` 并仅 warn 一次。
   - **任何接口响应 DTO 绝不包含 `secretEnc` / 密码 / 私钥原文**，只返回 `hasSecret` 与 `secretStatus`（`'已设置' | '未设置'`）。
+  - `host_key_fingerprint` 为公开主机指纹（OpenSSH 风格 `SHA256:<base64 无填充>`）：`ServerDto` 暴露 `hostKeyFingerprint`（未学习时为 `null`）；首次连接学习成功后由条件更新（仅当库中指纹为空且 host/ssh_port 未变）写入并回读确认，并发已写成不同指纹则拒绝连接。`PUT /api/release/servers/:id` 在 `host` 或 `sshPort` 实际变更时自动清空指纹，并支持 `clearHostKey: true` 显式重置（服务器合法重装换 key 后人工恢复）。旧库启动时由 `app_bootstrap` 幂等补列 `host_key_fingerprint VARCHAR(128) NULL`。
 - `sys_deploy_env`：`env_key('test'|'prod'，唯一), server_id(nullable), domain, backend_port(test 7002/prod 7001), ssl_mode('certbot'|'manual'), cert_meta(JSON nullable，绝不存私钥), maintenance_mode(bool), created_at, updated_at`。启动幂等种子两行，默认域名 `test.lingcraft.xiegaojun.cn` / `lingcraft.xiegaojun.cn`。
 - `sys_deploy_job`：`id, task_id(80，唯一), env_key(16), action(32), release_id(80 nullable), target_release_id(80 nullable), status(20), step(64 nullable), progress(int 默认0), log_text(TEXT nullable，仅留最近约200行), error(1024 nullable), operator(64 nullable), created_at, updated_at, finished_at(nullable)`。切片 3 写接口创建与更新台账；切片 2 只读任务查询合并该表与 `<stateRoot>/<env>/tasks/<taskId>.json`（文件字段优先于 DB 字段，附加 `job` 字段为 DB 台账摘要）。
 
@@ -294,10 +295,10 @@ manual openssl 校验步骤（全部通过才动线上文件）：
 - `GET /api/release/context`：`{ runtimeEnv, currentEnvKey: 'prod'|'test'|null, envs: [EnvSummary, EnvSummary] }`（固定 test、prod 顺序）。
   `EnvSummary = { envKey, serverId: number|null, domain, backendPort, sslMode, certMeta: object|null, maintenanceMode, updatedAt }`。
 - `GET /api/release/servers`（**菜单权限 + `configServer` 按钮权限 + 仅 `development` 运行角色**，否则 403）：`ServerDto[]`（数组，非分页）：
-  `ServerDto = { id, name, host, sshPort, username, authType: 'password'|'key', hasSecret, secretStatus: '已设置'|'未设置', remark, createdAt, updatedAt }`。
+  `ServerDto = { id, name, host, sshPort, username, authType: 'password'|'key', hasSecret, secretStatus: '已设置'|'未设置', hostKeyFingerprint: string|null, remark, createdAt, updatedAt }`。
 - `POST /api/release/servers`（`configServer` + 仅 `development`）：body `{ name, host, sshPort?, username?, authType?, secret?, remark? }`。
   - 校验：`name` trim 后 1–64；`host` 匹配 `^[A-Za-z0-9][A-Za-z0-9.:-]{0,254}$`（首字符字母数字、非 `-`，禁空白/分号/引号）；`sshPort` 整数 1–65535；`username` 匹配 `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`；`authType` `password|key`；`secret` ≤32KB。
-- `PUT /api/release/servers/:id`（`configServer` + 仅 `development`）：部分更新；`secret` 未传或空串保留原凭据，非空重新加密；`clearSecret: true` 清除凭据。
+- `PUT /api/release/servers/:id`（`configServer` + 仅 `development`）：部分更新；`secret` 未传或空串保留原凭据，非空重新加密；`clearSecret: true` 清除凭据；`host` 或 `sshPort` 实际变更时自动清空 `hostKeyFingerprint`，`clearHostKey: true` 显式重置主机指纹。
 - `DELETE /api/release/servers/:id`（`configServer` + 仅 `development`）：若被 `sys_deploy_env.serverId` 引用返回 400「请先解除环境目标绑定」，否则删除并 `data: null`。
 - `POST /api/release/servers/:id/test-ssh`（`configServer` + 仅 `development`）：固定只读脚本 `printf 'ok\n'`，成功 `{ ok: true, message: 'SSH 连接成功', latencyMs }`；失败抛 502（stderr 已脱敏，不含密码/私钥）。
 - `PUT /api/release/envs/:envKey`（`envKey` 仅 `test|prod`；评审后修订为**仅连接字段接口**）：
@@ -399,12 +400,12 @@ manual openssl 校验步骤（全部通过才动线上文件）：
    - 同一时刻只允许一个本地 `pnpm build`：已有本地构建任务时立即 409「已有正在进行的本地构建任务」。同一目标环境已有进行中任务时 409。
    - 任务步骤：`buildRelease` **不在后端模块顶层 import**，只在开发角色后台任务内通过 `await import(pathToFileURL(path.join(projectRoot, 'server', 'scripts', 'release-packager.mjs')).href)` 动态加载；`projectRoot` 由 `findSourceProjectRoot()` 查找（必须同时含 `pnpm-workspace.yaml` 与 `server/scripts/release-packager.mjs`，**绝不回退到编译后生产包路径**）；`workDir` 为 `<projectRoot>/node_modules/.cache/lc-deploy-jobs/<taskId>`。
    - 本地目标：把 `built.releaseDir` 复制到 `releases/.tmp-<taskId>` 后原子 rename 为 `releases/<releaseId>`（同名不可变目录已存在则任务 failed，不覆盖）；随后调用 `local-switch.sh` wrapper `{ action: 'publish', releaseId, taskId, operator }` 完成备份/切链/重启/健康检查/回退。
-   - 远端目标：tar.gz 经 SSH stdin 流上传到 `<releaseBase>/incoming/<taskId>.tar.gz`，远端固定 Node 脚本校验 SHA-256 与归档安全后解到 `releases/.tmp-<taskId>` 再 rename（脚本内清理 incoming tar，后端 `finally` 另以部署账号 `runSshRaw` 执行 `rm -f -- <incoming>` 兜底，`allowNonZero: true` 不判失败），再调远端 `local-switch.sh`。
+   - 远端目标：tar.gz 经 SFTP 上传到 `<releaseBase>/incoming/<taskId>.tar.gz`（`uploadSshFile`：SFTP 进度回调映射 60→70 节流上报、上传后 stat 校验远端大小、已有部分包按偏移续传、失败重试一次），远端固定 Node 脚本校验 SHA-256 与归档安全后解到 `releases/.tmp-<taskId>` 再 rename（脚本内清理 incoming tar，后端 `finally` 另以部署账号 `runSshRaw` 执行 `rm -f -- <incoming>` 兜底，`allowNonZero: true` 不判失败），再调远端 `local-switch.sh`。
    - 无论成功或失败，`finally` 均执行 `built?.cleanup?.()`（异常吞掉）并删除任务 `workDir`（父目录为空时一并删除），**开发机不残留 `.tar.gz` 归档库**。`remark` 超长、envKey 非法同步 400，不建后台任务。
 3. **`promote`**（含 ADR-0017 测试环境推送生产）：
    - `sourceEnv === targetEnv` 400；`confirmNoDbRollback !== true` 400；源环境无此未删包 400；目标环境互斥冲突 409。
    - 环境角色：`development` 按原规则转推；`test` 仅允许 `sourceEnv: 'test', targetEnv: 'prod'`，其它组合 403「测试环境实例仅允许将本机版本包推送到生产环境」；`production` 403（控制器与服务层双重校验，admin 不豁免）。
-   - 不重新编译，不改写源 `release-meta.json`。目标已存在同名包时跳过传输直接以 `action: 'promote'` 走目标切换流程。`development` 且两端均本地时 `fs.cpSync(..., { dereference: true })` 复制目录到 `.tmp-<taskId>` 后 rename。**`test` 角色同机推送**（源 test → 目标 prod 均为本机目标）由同步 root wrapper `promote-install.sh --env prod`（stdin `{ sourceEnv: 'test', releaseId, operator }`，见 §10.11）校验源目录并排除 `server/.egg`、`server/logs`、`server/run` 后原子安装到 `prod/releases/<id>`，随后调用 `local-switch.sh --env prod` 执行既有的生产库备份/切链/重启/健康检查/失败自动回滚与台账记录（任务 `action: 'promote'`，台账标签沿用「跨机转推」）。两端远端且为同一物理服务器（同 `serverId` 或同 host:sshPort）时远端直接 `fs.cpSync`；不同远端服务器时源机 `tar -czf - -C <srcReleaseDir> .` 拉流到开发机任务专用临时目录再流式上传目标机，远端脚本校验 tar SHA-256 一致后解压，并在 `finally` 立即删除开发机临时 tar 与远端 `.incoming` 包（开发机只存在瞬时中转文件，绝不建归档库）。台账/事件 `action: 'promote'`。
+   - 不重新编译，不改写源 `release-meta.json`。目标已存在同名包时跳过传输直接以 `action: 'promote'` 走目标切换流程。`development` 且两端均本地时 `fs.cpSync(..., { dereference: true })` 复制目录到 `.tmp-<taskId>` 后 rename。**`test` 角色同机推送**（源 test → 目标 prod 均为本机目标）由同步 root wrapper `promote-install.sh --env prod`（stdin `{ sourceEnv: 'test', releaseId, operator }`，见 §10.11）校验源目录并排除 `server/.egg`、`server/logs`、`server/run` 后原子安装到 `prod/releases/<id>`，随后调用 `local-switch.sh --env prod` 执行既有的生产库备份/切链/重启/健康检查/失败自动回滚与台账记录（任务 `action: 'promote'`，台账标签沿用「跨机转推」）。两端远端且为同一物理服务器（同 `serverId` 或同 host:sshPort）时远端直接 `fs.cpSync`；不同远端服务器时源机 `tar -czf - -C <srcReleaseDir> .` 拉流到开发机任务专用临时目录再经 SFTP 上传目标机（`uploadSshFile` 进度回调 40→55 + 上传后 stat 大小校验），远端脚本校验 tar SHA-256 一致后解压，并在 `finally` 立即删除开发机临时 tar 与远端 `.incoming` 包（开发机只存在瞬时中转文件，绝不建归档库）。台账/事件 `action: 'promote'`。
 4. **`versions/delete`**（评审后统一走 `version-delete.sh` wrapper + 环境互斥锁）：
    - 非数组/空数组/>100/重复/非法 id 400；本机目标后端先做轻量检查（目录存在、非软链、`realpath` 在 `releases/` 内、非 `current` 版本）→ 400「部分版本目录不存在」或「当前运行版本 xxx 不可删除」。
    - **与发布/切换共享 `acquireEnvTaskLock` 环境互斥锁**（冲突 409，`finally` 释放）。后端**绝不**在 Node 进程内 `fs.rmSync` 版本目录，也不拼远端删除脚本。
@@ -817,10 +818,10 @@ lingcraft-deploy ALL=(root) NOPASSWD: LC_OPS_LOCAL_SWITCH, LC_OPS_VERSION_DELETE
 3. **本机临时脚本写成 `.mjs` 文件再执行，避免命令行内联正则**：
    - 含正则、反斜杠或多行逻辑的临时 Node 脚本，用文件写入工具写成纯 ASCII 路径下的 `.mjs` 文件，再运行 `node <绝对路径>`；不在 bash 双引号里用 `node -e "..."` 拼接正则表达式（bash/MSYS 多层转义会吃掉反斜杠）。
    - 本地 `tar` 命令传 `cwd` 与 `path.basename(...)`（或 `-C <dir> <name>`），`-f` 参数传纯文件名，避免 `D:` 被 tar 当成远程主机名（`Cannot connect to D:`）。
-4. **Windows SSH 凭据临时目录与 ACL（`ssh_executor.ts` 已内置处理）**：
-   - Windows 原生 OpenSSH（`C:\Windows\System32\OpenSSH\ssh.exe`）在含中文等非 ASCII 字符的临时路径（如 `C:\Users\谢高帅\AppData\Local\Temp`）下启动 `SSH_ASKPASS` 会报 `CreateProcessW failed error:2 / posix_spawnp: No such file or directory`。`ssh_executor.ts` 在 Windows 上默认把 askpass 与临时私钥目录建在纯 ASCII 的 `C:\Windows\Temp`（可用环境变量 `LC_SSH_TEMP_DIR` 指定其他纯 ASCII 目录），并对临时私钥自动执行 `icacls /inheritance:r` 收紧权限，原生 ssh 的密钥与密码认证均无需手工设 `SSH_BIN`。
-   - 如需改用 Git MSYS ssh，仍可设 `SSH_BIN`（例如 `D:/CodeTool/Git/usr/bin/ssh.exe`）；`ssh_executor` 会按二进制实际路径判定是否为原生 OpenSSH 来选择 `.cmd` 或 `.sh` askpass 格式，不会把 MSYS ssh 与 `.cmd` 混配。
-   - 服务器日常发布连接应使用低权限账号 `lingcraft-deploy` + 密钥认证（非 root + 密码）；本地开发若出现 `root@... Permission denied` 或 askpass 错误，先在「发布管理 → 服务器配置」确认账号/认证方式未被改错，再测试 SSH。
+4. **SSH 连接与主机指纹 TOFU（`ssh_executor.ts` 基于 ssh2 纯 JS 实现）**：
+   - 发布与远程运维通道由 `ssh2@1.17.0` 纯 JS 客户端直连（已禁用 `cpu-features`/`nan` 原生可选依赖），不再调用系统 OpenSSH：无需配置 `SSH_BIN` / `LC_SSH_TEMP_DIR`，也不再生成 askpass 临时脚本或临时私钥文件、不需要 `icacls` 收紧 ACL；密码/私钥只在内存中用于认证。连接按目标复用（同一连接承载多条 exec/SFTP 通道），keepalive 15s×3、握手 readyTimeout 10s、空闲 60s 自动关闭；单通道超时/错误仅销毁该通道并退役连接（从连接池移除，等待其他在途通道结束后再销毁整条连接），连接级错误/keepalive 超时才立即销毁整条连接。
+   - 主机密钥采用 TOFU：首次连接会把主机指纹（`SHA256:<base64 无填充>`）写入 `sys_deploy_server.host_key_fingerprint`（旧库启动时自动幂等补列），后续连接必须与库中指纹一致；指纹不匹配时不会发送任何凭据。报错「SSH 主机密钥指纹不匹配：期望 … 实际 …」时，先登录服务器用 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`（或对应 key 类型）核对实际指纹确与报错中的「实际」一致；确认是服务器合法重装换 key 后，在「发布管理 → 服务器配置」编辑服务器弹窗中核对已展示的「已信任主机指纹（TOFU）」并点击「重置主机指纹」确认重置（或更新 `host`/`sshPort` 自动清空，或调用 `PUT /api/release/servers/:id` 传 `clearHostKey: true`），下次连接重新学习；若无法核对一致则按中间人风险处理，不要重置。
+   - 服务器日常发布连接应使用低权限账号 `lingcraft-deploy` + 密钥认证（非 root + 密码）；本地开发若出现 `root@... Permission denied` 或认证失败，先在「发布管理 → 服务器配置」确认账号/认证方式/凭据是否正确，再测试 SSH。
 5. **临时隧道与本地预览进程精确登记、用后精确回收**：
    - 本地验收用的 SSH 端口转发（如把本地 443/18443 映射到远端 443/18443）和临时本地管理实例（如临时端口 7020）在启动时记录 PID 与监听端口。
    - 用完按记录的 PID 精确停止对应进程树，再用 `netstat -ano` 确认对应端口无残留监听；本机用户原有的开发服务（如 5173、7001 上的 `pnpm dev`）不动。需要域名 + 真实证书验收且域名尚未备案时，使用带 `--host-resolver-rules=MAP <domain> 127.0.0.1` 的浏览器配合本地转发走原生 TLS 校验，不改服务器证书或 Nginx 绕过备案拦截配置。

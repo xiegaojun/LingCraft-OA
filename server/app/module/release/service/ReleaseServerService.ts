@@ -1,8 +1,9 @@
 import { AccessLevel, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
+import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { decryptSecret, encryptSecret } from '../lib/credential_crypto.ts';
-import { runSsh } from '../lib/ssh_executor.ts';
+import { runSsh, type SshConnectionTarget } from '../lib/ssh_executor.ts';
 import { SysDeployEnv } from '../model/SysDeployEnv.ts';
 import { SysDeployServer, type DeployAuthType } from '../model/SysDeployServer.ts';
 
@@ -99,7 +100,7 @@ export class ReleaseServerService {
     return jwtSecret;
   }
 
-  /** 非敏感服务器 DTO：绝不包含 secretEnc 明文或密文 */
+  /** 非敏感服务器 DTO：绝不包含 secretEnc 明文或密文（主机指纹为公开信息，可返回） */
   toServerDto(row: SysDeployServer) {
     const hasSecret = Boolean(row.secretEnc);
     return {
@@ -111,10 +112,72 @@ export class ReleaseServerService {
       authType: row.authType as DeployAuthType,
       hasSecret,
       secretStatus: hasSecret ? '已设置' : '未设置',
+      hostKeyFingerprint: row.hostKeyFingerprint ?? null,
       remark: row.remark ?? '',
       createdAt: toIso(row.createdAt),
       updatedAt: toIso(row.updatedAt),
     };
+  }
+
+  /**
+   * 构造统一 SSH 连接目标（ADR-0021）：解密凭据并挂接主机密钥 TOFU 持久化回调；
+   * 所有远端目标构造点（发布/初始化/SSL/只读采集）统一复用本方法，保证主机指纹校验与学习一致。
+   */
+  buildSshTarget(
+    row: SysDeployServer,
+    cfg: ReleaseConfigShape,
+    jwtSecret: string,
+    logger?: LoggerLike,
+  ): SshConnectionTarget {
+    const serverId = Number(row.id);
+    const host = row.host;
+    const sshPort = Number(row.sshPort);
+    const secret = this.decryptServerSecret(row, cfg, jwtSecret, logger);
+    return {
+      host,
+      sshPort,
+      username: row.username,
+      authType: row.authType,
+      secret,
+      hostKeyFingerprint: row.hostKeyFingerprint ?? null,
+      onHostKeyLearned: async (fingerprint: string) => {
+        await this.persistLearnedHostKey(serverId, host, sshPort, fingerprint);
+      },
+    };
+  }
+
+  /**
+   * 首次连接学习到主机指纹后持久化：仅当库中指纹仍为空且 host/sshPort 未变时条件写入（参数化 SQL），
+   * 写后回读确认；若并发已被写成不同指纹则拒绝本次连接。
+   */
+  private async persistLearnedHostKey(
+    serverId: number,
+    host: string,
+    sshPort: number,
+    fingerprint: string,
+  ): Promise<void> {
+    await rawQuery(
+      SysDeployServer,
+      'UPDATE `sys_deploy_server` SET `host_key_fingerprint` = ? WHERE `id` = ? AND `host` = ? AND `ssh_port` = ? AND `host_key_fingerprint` IS NULL',
+      [fingerprint, serverId, host, sshPort],
+    );
+    const rows = rawQueryRows(
+      await rawQuery(
+        SysDeployServer,
+        'SELECT `host_key_fingerprint` AS host_key_fingerprint FROM `sys_deploy_server` WHERE `id` = ? LIMIT 1',
+        [serverId],
+      ),
+    );
+    const storedRaw = rows.length > 0 ? rows[0].host_key_fingerprint : null;
+    const stored = storedRaw === null || storedRaw === undefined ? null : String(storedRaw);
+    if (stored === fingerprint) return;
+    if (stored) {
+      throw new ApiError(
+        502,
+        `SSH 主机指纹并发写入冲突：库中已记录 ${stored}，本次连接学习到 ${fingerprint}，已拒绝连接；请人工核对服务器身份`,
+      );
+    }
+    throw new ApiError(502, 'SSH 主机指纹持久化失败：服务器记录不存在或主机/端口配置已变更');
   }
 
   async listServers() {
@@ -162,15 +225,28 @@ export class ReleaseServerService {
     }
     const body = requireObject(input);
     const patch: Record<string, unknown> = {};
+    let nextHost = row.host;
+    let nextPort = Number(row.sshPort);
     if ('name' in body) patch.name = validateName(body.name);
-    if ('host' in body) patch.host = validateHost(body.host);
+    if ('host' in body) {
+      nextHost = validateHost(body.host);
+      patch.host = nextHost;
+    }
     if ('sshPort' in body) {
       if (!isValidPort(body.sshPort)) throw new ApiError(400, 'SSH 端口须为 1–65535 的整数');
-      patch.sshPort = body.sshPort;
+      nextPort = body.sshPort;
+      patch.sshPort = nextPort;
     }
     if ('username' in body) patch.username = validateUsername(body.username);
     if ('authType' in body) patch.authType = validateAuthType(body.authType);
     if ('remark' in body) patch.remark = validateRemark(body.remark);
+    // 主机或端口变更意味着对端身份可能变化，自动清空已信任指纹；clearHostKey 供服务器合法重装换 key 后人工重置
+    if (nextHost !== row.host || nextPort !== Number(row.sshPort)) {
+      patch.hostKeyFingerprint = null;
+    }
+    if (body.clearHostKey === true) {
+      patch.hostKeyFingerprint = null;
+    }
 
     if (body.clearSecret === true) {
       patch.secretEnc = null;
@@ -208,21 +284,11 @@ export class ReleaseServerService {
     if (!row) {
       throw new ApiError(404, '服务器不存在');
     }
-    let plainSecret: string | undefined;
-    if (row.secretEnc) {
-      plainSecret = decryptSecret(row.secretEnc, this.secretMaterial(cfg, jwtSecret, logger));
-    }
     const startedAt = Date.now();
-    await runSsh(
-      {
-        host: row.host,
-        sshPort: Number(row.sshPort),
-        username: row.username,
-        authType: row.authType,
-        secret: plainSecret,
-      },
-      { script: "printf 'ok\\n'\n", timeoutMs: 20_000 },
-    );
+    await runSsh(this.buildSshTarget(row, cfg, jwtSecret, logger), {
+      script: "printf 'ok\\n'\n",
+      timeoutMs: 20_000,
+    });
     return { ok: true, message: 'SSH 连接成功', latencyMs: Date.now() - startedAt };
   }
 

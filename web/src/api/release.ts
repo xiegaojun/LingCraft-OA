@@ -46,6 +46,7 @@ export interface ReleaseServerDto {
   authType: 'password' | 'key';
   hasSecret: boolean;
   secretStatus: string;
+  hostKeyFingerprint: string | null;
   remark: string;
   createdAt: string;
   updatedAt: string;
@@ -59,6 +60,7 @@ export interface ReleaseServerPayload {
   authType?: 'password' | 'key';
   secret?: string;
   remark?: string;
+  clearHostKey?: boolean;
 }
 
 export interface ReleaseEnvUpdatePayload {

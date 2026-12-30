@@ -556,6 +556,25 @@ textarea.rm-input {
   margin-bottom: 6px;
   font-size: 12.5px;
 }
+.rm-fingerprint-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  border: 1px solid var(--lc-border);
+  background: var(--lc-surface-raised);
+  color: var(--lc-text-2);
+  font-size: 12px;
+}
+.rm-fingerprint-box .mono {
+  flex: 1 1 220px;
+  min-width: 0;
+  word-break: break-all;
+  color: var(--lc-text);
+}
 .rm-radio-cards {
   display: grid;
   grid-template-columns: 1fr 1fr;

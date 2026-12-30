@@ -413,20 +413,13 @@ export class ReleaseRegistryService {
       return this.unreachableOverview(envKey, row, '环境绑定的服务器不存在');
     }
     try {
-      const secret = this.releaseServerService.decryptServerSecret(
-        server,
-        ctx.app.config.release,
-        ctx.app.config.jwt.secret,
-        ctx.app.logger,
-      );
       const result = await runSshNode(
-        {
-          host: server.host,
-          sshPort: Number(server.sshPort),
-          username: server.username,
-          authType: server.authType,
-          secret,
-        },
+        this.releaseServerService.buildSshTarget(
+          server,
+          ctx.app.config.release,
+          ctx.app.config.jwt.secret,
+          ctx.app.logger,
+        ),
         { script: REMOTE_FACTS_NODE_SCRIPT, args: [envKey], timeoutMs: 30_000 },
       );
       const facts = JSON.parse(result.stdout.trim()) as EnvFacts;
@@ -544,20 +537,13 @@ export class ReleaseRegistryService {
       const server = await SysDeployServer.findOne({ id: Number(envRow.serverId) });
       if (server) {
         try {
-          const secret = this.releaseServerService.decryptServerSecret(
-            server,
-            ctx.app.config.release,
-            ctx.app.config.jwt.secret,
-            ctx.app.logger,
-          );
           const result = await runSshNode(
-            {
-              host: server.host,
-              sshPort: Number(server.sshPort),
-              username: server.username,
-              authType: server.authType,
-              secret,
-            },
+            this.releaseServerService.buildSshTarget(
+              server,
+              ctx.app.config.release,
+              ctx.app.config.jwt.secret,
+              ctx.app.logger,
+            ),
             {
               script: REMOTE_TASK_NODE_SCRIPT,
               args: [envKey, taskId],

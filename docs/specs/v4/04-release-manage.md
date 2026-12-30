@@ -2,6 +2,8 @@
 
 Part of v4 总 Spec（`docs/specs/v4/00-spec.md` 第 2–7 条）。必读：`GLOSSARY.md`（发布与部署段、内置应用、按钮权限）、ADR-0001、ADR-0011、ADR-0014、ADR-0015、ADR-0016、`docs/design/v4-release-manage/index.html`（可直接用浏览器打开参考交互与视觉）及 `screenshots/01~08` 截图。严格按已通过用户验收的设计稿实现 UI。
 
+> 历史设计说明：本文件中关于 SSH 传输的历史设计要求（系统 OpenSSH、`SSH_ASKPASS` 临时脚本、`scp`/`sftp` 可执行文件传参、`StrictHostKeyChecking=accept-new` 等）已被 ADR-0021 取代。现行实现为 `ssh2@1.17.0` 纯 JS 直连 + SFTP 上传 + 主机密钥 TOFU 指纹持久化到 `sys_deploy_server.host_key_fingerprint`，接口/运行与排错口径以 `04-runtime-layout.md` §8.2/§12 与 ADR-0021 为准。
+
 本票体量大，按 4 个纵向切片在同一 worktree 顺序推进，每片独立 commit 并跑对应测试变绿后再进入下一片；不要触碰无关业务模块。
 
 ## 切片 1：生产运行基座、自包含打包脚本与全局「新版本发布，请刷新」提示

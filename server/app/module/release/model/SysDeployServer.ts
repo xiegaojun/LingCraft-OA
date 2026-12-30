@@ -33,6 +33,10 @@ export class SysDeployServer extends Bone {
   @Attribute(DataTypes.TEXT, { allowNull: true })
   declare secretEnc: string | null;
 
+  /** 已信任的主机密钥指纹（OpenSSH 风格 `SHA256:<base64 无填充>`，ADR-0021 TOFU；空表示尚未学习） */
+  @Attribute(DataTypes.STRING(128), { allowNull: true })
+  declare hostKeyFingerprint: string | null;
+
   @Attribute(DataTypes.STRING(255), { allowNull: false })
   declare remark: string;
 

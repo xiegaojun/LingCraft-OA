@@ -47,7 +47,15 @@ import { DEFAULT_MAINTENANCE_MESSAGE, enterMaintenance, exitMaintenance } from '
 import { SyncImportPhaseError, resolveSyncImportBackupDir, runSyncImportApply } from '../lib/sync_import.ts';
 import { buildStageProgress, createBuildLogTailer } from '../lib/build_log_tailer.ts';
 import { collectLocalPrecheckItems, REMOTE_PRECHECK_NODE } from '../lib/precheck_items.ts';
-import { openSshStream, runSsh, runSshNode, runSshRaw, shq, type SshConnectionTarget } from '../lib/ssh_executor.ts';
+import {
+  openSshStream,
+  runSsh,
+  runSshNode,
+  runSshRaw,
+  shq,
+  uploadSshFile,
+  type SshConnectionTarget,
+} from '../lib/ssh_executor.ts';
 import {
   assertSafeStorageDir,
   describeDefinerImpact,
@@ -236,23 +244,43 @@ export class ReleaseActionService {
     if (isLocal) return { envKey, row, isLocal: true, server: null, ssh: null };
     const server = await SysDeployServer.findOne({ id: Number(row.serverId) });
     if (!server) throw new ApiError(400, '环境绑定的服务器不存在');
-    const secret = this.releaseServerService.decryptServerSecret(
-      server,
-      ctx.app.config.release,
-      ctx.app.config.jwt.secret,
-      ctx.app.logger,
-    );
     return {
       envKey,
       row,
       isLocal: false,
       server,
-      ssh: {
-        host: server.host,
-        sshPort: Number(server.sshPort),
-        username: server.username,
-        authType: server.authType,
-        secret,
+      ssh: this.releaseServerService.buildSshTarget(
+        server,
+        ctx.app.config.release,
+        ctx.app.config.jwt.secret,
+        ctx.app.logger,
+      ),
+    };
+  }
+
+  /**
+   * 上传进度节流上报：将 SFTP 字节进度线性映射到 [fromProgress, toProgress] 整数进度，
+   * 仅当整数进度递增时串行写任务状态（最多 toProgress - fromProgress + 1 次），避免刷屏。
+   */
+  private createUploadProgressReporter(
+    fromProgress: number,
+    toProgress: number,
+    report: (progress: number, logLine: string) => Promise<void>,
+  ): { onProgress: (transferredBytes: number, totalBytes: number) => void; flush: () => Promise<void> } {
+    let lastReported = fromProgress - 1;
+    let chain: Promise<void> = Promise.resolve();
+    return {
+      onProgress: (transferredBytes, totalBytes) => {
+        const ratio = totalBytes > 0 ? Math.min(1, Math.max(0, transferredBytes / totalBytes)) : 1;
+        const progress = Math.round(fromProgress + ratio * (toProgress - fromProgress));
+        if (progress <= lastReported) return;
+        lastReported = progress;
+        const percent = totalBytes > 0 ? Math.min(100, Math.floor(ratio * 100)) : 100;
+        const line = `SFTP 上传进度 ${percent}%（${transferredBytes} / ${totalBytes} 字节）`;
+        chain = chain.then(() => report(progress, line)).catch(() => undefined);
+      },
+      flush: async () => {
+        await chain;
       },
     };
   }
@@ -945,18 +973,31 @@ catch { process.stdout.write(''); }
           cfg.releaseStateRoot,
           taskId,
           { step: 'upload', progress: 60 },
-          '通过 SSH 流式上传发布包到目标机 incoming 暂存区',
+          '通过 SFTP 上传发布包到目标机 incoming 暂存区',
         );
         try {
           await runSshRaw(target.ssh!, {
             remoteCommand: `mkdir -p ${shq(incomingDir)}`,
             timeoutMs: 20_000,
           });
-          await runSshRaw(target.ssh!, {
-            remoteCommand: `cat > ${shq(incoming)}`,
-            stdin: fs.createReadStream(built.tarballPath),
-            timeoutMs: 10 * 60_000,
-          });
+          const uploadProgress = this.createUploadProgressReporter(60, 70, (progress, line) =>
+            this.reportTask(target, cfg.releaseStateRoot, taskId, { step: 'upload', progress }, line),
+          );
+          try {
+            await uploadSshFile(target.ssh!, built.tarballPath, incoming, {
+              timeoutMs: 10 * 60_000,
+              onProgress: uploadProgress.onProgress,
+            });
+          } finally {
+            await uploadProgress.flush();
+          }
+          await this.reportTask(
+            target,
+            cfg.releaseStateRoot,
+            taskId,
+            { step: 'upload', progress: 70 },
+            '发布包已通过 SFTP 上传到目标机 incoming 暂存区',
+          );
           await runSshNode(target.ssh!, {
             script: REMOTE_INSTALL_TARBALL_NODE,
             args: [cfg.remoteReleaseBaseDir || '/opt/lingcraft', target.envKey, taskId, releaseId, built.sha256],
@@ -1186,11 +1227,17 @@ catch { process.stdout.write(''); }
             remoteCommand: `mkdir -p ${shq(targetIncomingDir)}`,
             timeoutMs: 20_000,
           });
-          await runSshRaw(target.ssh!, {
-            remoteCommand: `cat > ${shq(targetIncoming)}`,
-            stdin: fs.createReadStream(localTar),
-            timeoutMs: 10 * 60_000,
-          });
+          const uploadProgress = this.createUploadProgressReporter(40, 55, (progress, line) =>
+            this.reportTask(target, cfg.releaseStateRoot, taskId, { progress }, line),
+          );
+          try {
+            await uploadSshFile(target.ssh!, localTar, targetIncoming, {
+              timeoutMs: 10 * 60_000,
+              onProgress: uploadProgress.onProgress,
+            });
+          } finally {
+            await uploadProgress.flush();
+          }
           await runSshNode(target.ssh!, {
             script: REMOTE_INSTALL_TARBALL_NODE,
             args: [cfg.remoteReleaseBaseDir || '/opt/lingcraft', target.envKey, taskId, releaseId, localSha],
@@ -1866,19 +1913,12 @@ catch { process.stdout.write(''); }
 
     const server = await SysDeployServer.findOne({ id: serverId });
     if (!server) throw new ApiError(400, '请先配置目标服务器 SSH 连接');
-    const secret = this.releaseServerService.decryptServerSecret(
+    const ssh: SshConnectionTarget = this.releaseServerService.buildSshTarget(
       server,
       ctx.app.config.release,
       ctx.app.config.jwt.secret,
       ctx.app.logger,
     );
-    const ssh: SshConnectionTarget = {
-      host: server.host,
-      sshPort: Number(server.sshPort),
-      username: server.username,
-      authType: server.authType,
-      secret,
-    };
     const cfg = ctx.app.config.release;
     const isLocal =
       this.registry.isLocalTarget(getRuntimeEnv(), envKey, row) && Number(row.serverId) === Number(serverId);
@@ -2060,11 +2100,23 @@ catch { process.stdout.write(''); }
             remoteCommand: `rm -rf -- ${shq(remoteDir)} && mkdir -p ${shq(remoteDir)}`,
             timeoutMs: 30_000,
           });
-          await runSshRaw(target.ssh, {
-            remoteCommand: `cat > ${shq(remoteTar)}`,
-            stdin: fs.createReadStream(archive),
-            timeoutMs: 5 * 60_000,
-          });
+          const bootstrapUploadProgress = this.createUploadProgressReporter(25, 50, (progress, line) =>
+            updateLocalTask(
+              cfg.releaseStateRoot,
+              target.envKey,
+              taskId,
+              { action: 'bootstrap', step: 'upload', progress },
+              line,
+            ).then(() => undefined),
+          );
+          try {
+            await uploadSshFile(target.ssh, archive, remoteTar, {
+              timeoutMs: 5 * 60_000,
+              onProgress: bootstrapUploadProgress.onProgress,
+            });
+          } finally {
+            await bootstrapUploadProgress.flush();
+          }
           const extractCmd = [...prefix, 'tar', '-xzf', remoteTar, '-C', remoteDir];
           await runSshRaw(target.ssh, {
             remoteCommand: extractCmd.map(shq).join(' '),

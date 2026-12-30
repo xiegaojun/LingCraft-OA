@@ -83,6 +83,7 @@ export class AppBootstrap implements ILifecycleBoot {
     await this.ensureLegacyFlowDefColumns(realm);
     await this.ensureLegacySettingsColumns(realm);
     await this.ensureLegacyFileColumns(realm);
+    await this.ensureLegacyDeployServerColumns(realm);
     await this.ensureLegacySoftDeleteColumns(realm);
     await this.ensureLegacyBusinessTableColumns(realm);
     await realm.sync();
@@ -574,6 +575,28 @@ export class AppBootstrap implements ILifecycleBoot {
       `UPDATE \`sys_file\` SET \`deleted_by\` = \`uploader_id\`, \`deleted_at\` = \`updated_at\`
        WHERE \`is_deleted\` = 1 AND \`deleted_by\` IS NULL`,
     );
+  }
+
+  /**
+   * 旧开发库的 sys_deploy_server 无主机指纹列（ADR-0021 TOFU）：
+   * realm.sync 不会修改已存在的表，这里幂等补齐 host_key_fingerprint VARCHAR(128) NULL（空 = 尚未学习）。
+   */
+  private async ensureLegacyDeployServerColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
+    const result = (await realm.query(
+      `SELECT COLUMN_NAME AS column_name
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_deploy_server'`,
+    )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+    const rows = Array.isArray(result) ? result : (result?.rows ?? []);
+    if (rows.length === 0) {
+      // 空库：sys_deploy_server 尚不存在，稍后由 realm.sync 按模型完整建表
+      return;
+    }
+    const existing = new Set(rows.map((row) => String(Object.values(row)[0]).toLowerCase()));
+    if (!existing.has('host_key_fingerprint')) {
+      await realm.query('ALTER TABLE `sys_deploy_server` ADD COLUMN `host_key_fingerprint` VARCHAR(128) NULL');
+      this.app.logger.info('[bootstrap] added missing sys_deploy_server column: host_key_fingerprint');
+    }
   }
 
   /**

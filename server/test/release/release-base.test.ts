@@ -4,7 +4,14 @@ import { spawnSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAs, loginAsAdmin } from '../helpers/auth.ts';
-import { closeTestApp, createTestApp, queryRows, resetRbacFixtures, SERVER_DIR } from '../helpers/database.ts';
+import {
+  closeTestApp,
+  createTestApp,
+  executeSql,
+  queryRows,
+  resetRbacFixtures,
+  SERVER_DIR,
+} from '../helpers/database.ts';
 
 const RELEASE_ACTIONS = ['publish', 'switchVersion', 'deleteVersion', 'manageSsl', 'configServer', 'syncData'] as const;
 
@@ -23,6 +30,7 @@ interface ServerDto {
   authType: string;
   hasSecret: boolean;
   secretStatus: string;
+  hostKeyFingerprint: string | null;
   remark: string;
 }
 
@@ -439,6 +447,76 @@ describe('发布管理：内置菜单、固定按钮、服务器加密配置与�
       .set(auth());
     expect(refusedTest.status).toBe(502);
     expect(JSON.stringify(refusedTest.body)).not.toMatch(/LC_SSH_PASS/);
+  });
+
+  test('服务器主机指纹（ADR-0021）：ServerDto 暴露 hostKeyFingerprint，host/sshPort 变更与 clearHostKey 清空指纹', async () => {
+    const created = await app.httpRequest().post('/api/release/servers').set(auth()).send({
+      name: '指纹测试机',
+      host: '192.0.2.150',
+      sshPort: 22,
+      authType: 'key',
+    });
+    expect(created.status).toBe(200);
+    const server = created.body.data as ServerDto;
+    expect(server.hostKeyFingerprint).toBeNull();
+
+    const fp = `SHA256:${'B'.repeat(43)}`;
+    await executeSql('UPDATE sys_deploy_server SET host_key_fingerprint = ? WHERE id = ?', [fp, server.id]);
+    const listRes = await app.httpRequest().get('/api/release/servers').set(auth());
+    expect(listRes.status).toBe(200);
+    const listed = (listRes.body.data as ServerDto[]).find((item) => item.id === server.id);
+    expect(listed?.hostKeyFingerprint).toBe(fp);
+
+    // 仅改 remark/username 不清空指纹
+    const renameRes = await app
+      .httpRequest()
+      .put(`/api/release/servers/${server.id}`)
+      .set(auth())
+      .send({ remark: '更新备注', username: 'other-user' });
+    expect(renameRes.status).toBe(200);
+    expect(renameRes.body.data.hostKeyFingerprint).toBe(fp);
+
+    // host 变更自动清空指纹
+    const hostChangeRes = await app
+      .httpRequest()
+      .put(`/api/release/servers/${server.id}`)
+      .set(auth())
+      .send({ host: '192.0.2.151' });
+    expect(hostChangeRes.status).toBe(200);
+    expect(hostChangeRes.body.data.hostKeyFingerprint).toBeNull();
+    const rowsAfterHost = await queryRows<{ host_key_fingerprint: string | null }>(
+      'SELECT host_key_fingerprint FROM sys_deploy_server WHERE id = ?',
+      [server.id],
+    );
+    expect(rowsAfterHost[0].host_key_fingerprint).toBeNull();
+
+    // sshPort 变更自动清空指纹
+    await executeSql('UPDATE sys_deploy_server SET host_key_fingerprint = ? WHERE id = ?', [fp, server.id]);
+    const portChangeRes = await app
+      .httpRequest()
+      .put(`/api/release/servers/${server.id}`)
+      .set(auth())
+      .send({ sshPort: 2222 });
+    expect(portChangeRes.status).toBe(200);
+    expect(portChangeRes.body.data.hostKeyFingerprint).toBeNull();
+
+    // clearHostKey: true 显式重置指纹（服务器合法重装换 key 后人工恢复）
+    await executeSql('UPDATE sys_deploy_server SET host_key_fingerprint = ? WHERE id = ?', [fp, server.id]);
+    const clearRes = await app
+      .httpRequest()
+      .put(`/api/release/servers/${server.id}`)
+      .set(auth())
+      .send({ clearHostKey: true });
+    expect(clearRes.status).toBe(200);
+    expect(clearRes.body.data.hostKeyFingerprint).toBeNull();
+    const rowsAfterClear = await queryRows<{ host_key_fingerprint: string | null }>(
+      'SELECT host_key_fingerprint FROM sys_deploy_server WHERE id = ?',
+      [server.id],
+    );
+    expect(rowsAfterClear[0].host_key_fingerprint).toBeNull();
+
+    const delRes = await app.httpRequest().delete(`/api/release/servers/${server.id}`).set(auth());
+    expect(delRes.status).toBe(200);
   });
 
   test('环境配置更新：端口冲突、域名格式、混合字段双权限校验与被引用服务器删除保护', async () => {

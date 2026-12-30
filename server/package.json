@@ -31,7 +31,8 @@
     "exceljs": "^4.4.0",
     "jsonwebtoken": "^9.0.3",
     "leoric": "^2.16.0",
-    "mysql2": "^3.27.0"
+    "mysql2": "^3.27.0",
+    "ssh2": "1.17.0"
   },
   "devDependencies": {
     "@eggjs/bin": "8.1.0",
