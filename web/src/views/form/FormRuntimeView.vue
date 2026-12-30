@@ -728,16 +728,16 @@ function applyLinkageStates(force = false): void {
     const previous = appliedLinkage[name];
     if (
       state.visibilityManaged &&
-      (force || !previous || previous.visibilityManaged !== state.visibilityManaged || previous.visible !== state.visible)
+      (force ||
+        !previous ||
+        previous.visibilityManaged !== state.visibilityManaged ||
+        previous.visible !== state.visible)
     ) {
       api.hidden(!state.visible, name);
     }
     if (
       state.disableManaged &&
-      (force ||
-        !previous ||
-        previous.disableManaged !== state.disableManaged ||
-        previous.disabled !== state.disabled)
+      (force || !previous || previous.disableManaged !== state.disableManaged || previous.disabled !== state.disabled)
     ) {
       api.disabled(state.disabled || baseDisabledFields.value.has(name), name);
     }
