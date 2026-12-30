@@ -2347,6 +2347,12 @@ export class FlowEngineService {
         sourceNodeId: edge.sourceNodeId,
         targetNodeId: edge.targetNodeId,
       };
+      if (edge.sourceAnchor) {
+        nextEdge.sourceAnchor = edge.sourceAnchor;
+      }
+      if (edge.targetAnchor) {
+        nextEdge.targetAnchor = edge.targetAnchor;
+      }
       if (edge.button) {
         nextEdge.button = edge.button;
       }

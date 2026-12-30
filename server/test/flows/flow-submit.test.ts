@@ -141,6 +141,52 @@ describe('提交审批：实例创建、快照、状态回写与按钮权限（S
     expect(resubmit.body.message).toContain('正在审批中');
   });
 
+  test('实例快照沿用连线锚点字段（运行时不使用，不影响流转）', async () => {
+    const form = await fx.createForm();
+    const approver = await fx.createUser('approver1');
+    await fx.grantMenus(approver.id, ['flow-center']);
+    const definition = singleApprovalDefinition([approver.id], '部门审批');
+    definition.edges[0].sourceAnchor = 'right';
+    definition.edges[0].targetAnchor = 'top';
+    definition.edges[1].sourceAnchor = 'bottom';
+    definition.edges[1].targetAnchor = 'left';
+    const flow = await fx.createFlow({ name: '锚点审批', formId: form.id, definition });
+    expect(flow.id).toBeGreaterThan(0);
+    const formMenu = await fx.createFormMenu(form.id);
+    const submitButton = await fx.defaultButton(formMenu.id, 'submit');
+    const applicant = await fx.createUserWithAccess('anchor_applicant', {
+      menuIds: [formMenu.id],
+      buttonIds: [submitButton.id],
+    });
+    const record = await fx.createRecord(
+      form.id,
+      { reason: '年假', days: 1 },
+      { token: applicant.token, menuId: formMenu.id },
+    );
+    const submitted = await fx.submit(form.id, record.id, { token: applicant.token, menuId: formMenu.id });
+    expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
+    const instance = submitted.body.data.instance as FlowInstanceBody;
+
+    // 实例快照沿用定义中的锚点字段
+    const rows = await queryRows<{ definition: unknown }>('SELECT definition FROM flow_instance WHERE id = ?', [
+      instance.id,
+    ]);
+    const raw = rows[0].definition;
+    const snapshot = (typeof raw === 'string' ? JSON.parse(raw) : raw) as {
+      edges: Array<{ id: string; sourceAnchor?: string; targetAnchor?: string }>;
+    };
+    const snapshotEdges = new Map(snapshot.edges.map((edge) => [edge.id, edge]));
+    expect(snapshotEdges.get('e1')).toMatchObject({ sourceAnchor: 'right', targetAnchor: 'top' });
+    expect(snapshotEdges.get('e2')).toMatchObject({ sourceAnchor: 'bottom', targetAnchor: 'left' });
+
+    // 运行时不使用锚点：审批通过沿出线流转到结束节点，实例正常通过
+    const tasks = await fx.taskIdsFor(instance.id);
+    expect(tasks).toHaveLength(1);
+    const approved = await fx.approve(tasks[0], { token: await fx.login('approver1') });
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+    expect((approved.body.data.instance as FlowInstanceBody).status).toBe('approved');
+  });
+
   test('多流程选择：未指定流程或指定未绑定流程返回 400；指定 flowId 发起对应流程；未绑定流程的表单不可提交', async () => {
     const form = await fx.createForm();
     const approver = await fx.createUser('approver1');
