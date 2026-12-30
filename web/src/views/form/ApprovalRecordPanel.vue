@@ -220,7 +220,7 @@ function emptyStep(
   };
 }
 
-/** 任务状态语义色：已同意（成功）/ 待处理（警示）/ 已退回（危险）/ 已转交（品牌）/ 未处理（中性） */
+/** 任务状态语义色：已同意（成功）/ 待处理（警示）/ 已驳回（危险）/ 已转交（品牌）/ 未处理（中性） */
 function taskTone(status: string): TagTone {
   if (status === 'approved') return 'success';
   if (status === 'pending') return 'warning';
@@ -579,7 +579,7 @@ function progressPercent(step: RecordStep): string {
             </div>
           </template>
 
-          <!-- 已结束轮次卡：该轮人员任务状态（已同意 / 未处理 / 已退回 / 已转交）+ 该轮动作记录 + 回退目标 -->
+          <!-- 已结束轮次卡：该轮人员任务状态（已同意 / 未处理 / 已驳回 / 已转交）+ 该轮动作记录 + 回退目标 -->
           <template v-if="step.kind === 'round'">
             <div v-if="step.members.length > 0" class="ar-chips ar-round-members">
               <span

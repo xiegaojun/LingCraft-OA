@@ -388,7 +388,7 @@ test.describe('审批记录组件：纵向步骤条（Seam B）', () => {
     const approve2Round1 = roundOf('审批2', '第 1 轮');
     await expect(approve2Round1).toHaveCount(1);
     await expect(approve2Round1.getByTestId('approval-record-round-member')).toHaveCount(2);
-    await expect(approve2Round1).toContainText('已退回');
+    await expect(approve2Round1).toContainText('已驳回');
     await expect(approve2Round1).toContainText('未处理');
     await expect(approve2Round1).not.toContainText('已取消');
     await expect(approve2Round1.getByTestId('approval-record-reject-target')).toContainText(
