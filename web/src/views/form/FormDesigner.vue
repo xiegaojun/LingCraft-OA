@@ -61,8 +61,6 @@ interface EvolutionRow {
   label: string;
   originalType: FormFieldType;
   type: FormFieldType;
-  originalHidden: boolean;
-  hidden: boolean;
 }
 
 interface LcFormConfigContext {
@@ -162,8 +160,6 @@ const evolutionRows = ref<EvolutionRow[]>(
         label: field.label,
         originalType: field.type,
         type: field.type,
-        originalHidden: field.hidden === true,
-        hidden: field.hidden === true,
       }))
     : [],
 );
@@ -503,6 +499,8 @@ onUnmounted(() => {
 });
 
 // ---------------- 保存前规则收敛：剥离设计器私有键 + 字段演进覆盖 ----------------
+// 顶层白名单刻意不含 hidden/display（原生画布隐藏只影响预览，保存载荷不携带）；
+// 唯一隐藏入口为「LingCraft 扩展 › 隐藏字段」（写入 props.lcHidden）。
 const RULE_KEYS = new Set([
   'type',
   'field',
@@ -725,7 +723,7 @@ const FIELD_RULE_TYPE_SPECS: Partial<Record<FormFieldType, FieldRuleTypeSpec>> =
   switch: { type: 'switch', tag: 'switch', props: { activeValue: true, inactiveValue: false } },
 };
 
-/** 字段演进「修改类型」：把画布规则节点改为目标类型的契约形态（保留隐藏标记与安全公式） */
+/** 字段演进「修改类型」：把画布规则节点改为目标类型的契约形态（保留 props.lcHidden 隐藏标记与安全公式） */
 function convertFieldRuleType(node: FormRuleNode, target: FormFieldType, label: string): void {
   const spec = FIELD_RULE_TYPE_SPECS[target];
   if (!spec) {
@@ -759,21 +757,8 @@ function applyEvolutionOverrides(rules: FormRuleNode[]): void {
     if (!field) return;
     const row = rowsByName.get(field);
     if (!row) return;
-    if (row.hidden !== row.originalHidden) {
-      const props =
-        node.props && typeof node.props === 'object' && !Array.isArray(node.props)
-          ? (node.props as Record<string, unknown>)
-          : {};
-      if (row.hidden) {
-        props.lcHidden = true;
-        node.props = props;
-      } else {
-        delete props.lcHidden;
-        if (Object.keys(props).length > 0) node.props = props;
-        else delete node.props;
-      }
-    }
     if (row.type !== row.originalType) {
+      // 改类型时保留 props.lcHidden（隐藏状态不丢失）；隐藏开关唯一入口为「LingCraft 扩展 › 隐藏字段」
       convertFieldRuleType(node, row.type, row.label);
     }
   });
@@ -974,7 +959,7 @@ async function handleSave(): Promise<void> {
       <span class="designer-tip">
         {{
           isEdit
-            ? '拖入组件即新增字段；在右侧「表单配置 › 字段演进」可改已保存字段类型（保存前提示风险）或隐藏/停用；工具栏原生保存/预览'
+            ? '拖入组件即新增字段；右侧「表单配置 › 字段演进」可改已保存字段类型（保存前提示风险），隐藏字段用组件「LingCraft 扩展 › 隐藏字段」；工具栏原生保存/预览'
             : '拖入官方组件或 LingCraft 业务组件；表单级配置见右侧「表单配置」页签；工具栏原生保存/预览'
         }}
       </span>
@@ -1056,5 +1041,11 @@ async function handleSave(): Promise<void> {
 
 .designer-canvas :deep(._fc-designer) {
   min-height: 480px;
+}
+
+/* 原生「属性」面板顶部自带的「隐藏」开关只影响画布预览、保存时会被白名单剔除；
+   隐藏配置入口收敛为唯一一处「LingCraft 扩展 › 隐藏字段」（写入 props.lcHidden），在设计器层移除该原生开关 */
+.designer-canvas :deep(._fc-r-tab-props > ._fd-config-item) {
+  display: none;
 }
 </style>
