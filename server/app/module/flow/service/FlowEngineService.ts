@@ -2,13 +2,7 @@ import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { paginate, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
-import {
-  DEFAULT_TABLE_SORT_FIELD,
-  DEFAULT_TABLE_SORT_ORDER,
-  parseSortFieldParam,
-  parseSortOrderParam,
-  type TableSortInput,
-} from '../../../lib/table_sort.ts';
+import { parseTableSortFields, sortTableItems, type TableSortInput } from '../../../lib/table_sort.ts';
 import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import { SysDeptLeader } from '../../dept/model/SysDeptLeader.ts';
@@ -396,9 +390,6 @@ function matchesKeyword(keyword: string, values: Array<string | null | undefined
   return values.some((value) => typeof value === 'string' && value.toLowerCase().includes(keyword));
 }
 
-/** 工作台列表排序取值（标量：数字 / 字符串 / 日期时间文本；空值最低，与 SQL NULL 排序语义一致） */
-type FlowCenterSortValue = string | number | null | undefined;
-
 function sortableTimestamp(value: unknown): number | null {
   if (value === null || value === undefined) {
     return null;
@@ -408,16 +399,6 @@ function sortableTimestamp(value: unknown): number | null {
   }
   const parsed = Date.parse(String(value));
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-function compareFlowCenterSortValues(a: FlowCenterSortValue, b: FlowCenterSortValue): number {
-  if (a === b) return 0;
-  if (a === null || a === undefined) return -1;
-  if (b === null || b === undefined) return 1;
-  if (typeof a === 'number' && typeof b === 'number') return a - b;
-  const left = String(a);
-  const right = String(b);
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 /** 默认标准按钮（按钮目录缺失对应内置按钮时的兜底快照）；审批连线按钮未显式配 icon = 真无图标 */
@@ -2149,30 +2130,22 @@ export class FlowEngineService {
   }
 
   /**
-   * 工作台列表排序（ADR-0026）：`sortField` / `sortOrder` 经白名单校验（非法字段或方向 400），
-   * 默认按 `createdAt` 倒序（最新在前）；同值按 tiebreaker 以相同方向稳定兜底。
+   * 工作台列表排序（ADR-0026）：`sortField` / `sortOrder` 复用共享 `parseTableSortFields` 按页签列白名单校验
+   * （非法字段含原型链键或非法方向 400），默认按 `createdAt` 倒序（最新在前）；
+   * 内存排序复用 `sortTableItems`，同值按 tiebreaker（映射为 id 取值器）以相同方向稳定兜底。
    * 各页签的字段白名单与取值函数由调用方按返回列定义。
    */
   private sortFlowCenterList<T>(
-    list: T[],
+    list: readonly T[],
     query: TableSortInput,
-    fields: Readonly<Record<string, (item: T) => FlowCenterSortValue>>,
-    tiebreaker: (item: T) => number,
+    fields: Readonly<Record<string, (item: T) => unknown>>,
+    tiebreaker: (item: T) => unknown,
   ): T[] {
-    const field = parseSortFieldParam(query.sortField) ?? DEFAULT_TABLE_SORT_FIELD;
-    const order = parseSortOrderParam(query.sortOrder) ?? DEFAULT_TABLE_SORT_ORDER;
-    const getter = fields[field];
-    if (!getter) {
-      throw new ApiError(400, `不支持的排序字段「${field}」`);
-    }
-    const factor = order === 'asc' ? 1 : -1;
-    return [...list].sort((a, b) => {
-      const compared = compareFlowCenterSortValues(getter(a), getter(b));
-      if (compared !== 0) {
-        return compared * factor;
-      }
-      return (tiebreaker(a) - tiebreaker(b)) * factor;
-    });
+    const sort = parseTableSortFields(
+      { sortField: query.sortField, sortOrder: query.sortOrder },
+      { fields: Object.keys(fields) },
+    );
+    return sortTableItems(list, sort, { ...fields, id: tiebreaker });
   }
 
   /**

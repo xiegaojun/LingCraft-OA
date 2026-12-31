@@ -16,6 +16,8 @@ import { ApiError } from './api_response.ts';
  * );
  * // sort.orderBySql 非空时拼入 ORDER BY；defaultField: null 表示保留调用方既有默认顺序
  * ```
+ * 仅内存排序、不涉及 SQL 的列表（工作台页签、角色、回收站等）用 `parseTableSortFields` 只按逻辑字段名白名单校验，
+ * 再交给 `sortTableItems`（同值按 `id` 同方向兜底）或共享 `compareTableSortValues`。
  */
 export type TableSortOrder = 'asc' | 'desc';
 export const DEFAULT_TABLE_SORT_FIELD = 'createdAt';
@@ -52,6 +54,20 @@ export interface TableSortResult {
   isDefault: boolean;
   /** 可直接拼入 ORDER BY 的安全子句（含兜底列）；null 表示不指定排序（调用方沿用既有默认顺序） */
   orderBySql: string | null;
+}
+
+/** 仅逻辑字段名白名单校验的排序结果（内存排序列表复用，不产出 SQL） */
+export type TableSortFieldResult = Pick<TableSortResult, 'field' | 'order' | 'isDefault'>;
+
+export interface TableSortFieldsOptions {
+  /** 允许排序的逻辑字段名列表；不在列表内的字段（含原型链键）一律 400 */
+  fields: readonly string[];
+  /** 默认排序字段（缺省 createdAt）；传 null 表示未指定排序时保持原顺序（field/order 为 null） */
+  defaultField?: string | null;
+  /** 默认排序方向（缺省 desc） */
+  defaultOrder?: TableSortOrder;
+  /** 排序字段不在白名单时的错误文案（缺省 `不支持的排序字段「xxx」`） */
+  invalidFieldMessage?: (field: string) => string;
 }
 
 /** 解析排序方向参数：缺省（undefined/null/空串）返回 null；仅接受小写 asc / desc，其余 400 */
@@ -93,30 +109,78 @@ export function parseSortFieldParam(raw: unknown, invalidFieldMessage?: (field: 
 export function parseTableSort(input: TableSortInput = {}, options: TableSortOptions): TableSortResult {
   const defaultField = options.defaultField === undefined ? DEFAULT_TABLE_SORT_FIELD : options.defaultField;
   const defaultOrder = options.defaultOrder ?? DEFAULT_TABLE_SORT_ORDER;
-  const fieldInput = parseSortFieldParam(input.sortField, options.invalidFieldMessage);
-  const orderInput = parseSortOrderParam(input.sortOrder);
-
-  if (fieldInput === null && orderInput === null) {
-    if (defaultField === null) {
-      return { field: null, order: null, isDefault: true, orderBySql: null };
-    }
-    return buildTableSortResult(defaultField, defaultOrder, true, options);
+  const resolved = resolveTableSortField(
+    input,
+    defaultField,
+    defaultOrder,
+    (field) => fieldExpression(options.fields, field) !== undefined,
+    options.invalidFieldMessage,
+  );
+  if (resolved.field === null || resolved.order === null) {
+    return { ...resolved, orderBySql: null };
   }
+  const expression = fieldExpression(options.fields, resolved.field);
+  if (expression === undefined) {
+    throw new ApiError(400, formatInvalidFieldMessage(resolved.field, options.invalidFieldMessage));
+  }
+  const direction = resolved.order === 'asc' ? 'ASC' : 'DESC';
+  const parts = [`${expression} ${direction}`];
+  for (const tiebreaker of options.tiebreakers ?? []) {
+    parts.push(`${tiebreaker} ${direction}`);
+  }
+  return { ...resolved, orderBySql: parts.join(', ') };
+}
 
+/**
+ * 解析并校验列表排序参数（仅逻辑字段名白名单，不涉及 SQL）：用于先全量加载再内存排序分页的列表；
+ * 语义与 `parseTableSort` 一致（未传默认字段/方向、仅传字段/方向互补、非法字段/方向 400）。
+ */
+export function parseTableSortFields(
+  input: TableSortInput = {},
+  options: TableSortFieldsOptions,
+): TableSortFieldResult {
+  const defaultField = options.defaultField === undefined ? DEFAULT_TABLE_SORT_FIELD : options.defaultField;
+  const defaultOrder = options.defaultOrder ?? DEFAULT_TABLE_SORT_ORDER;
+  const allowedFields = new Set(options.fields);
+  return resolveTableSortField(
+    input,
+    defaultField,
+    defaultOrder,
+    (field) => allowedFields.has(field),
+    options.invalidFieldMessage,
+  );
+}
+
+function formatInvalidFieldMessage(field: string, custom?: (field: string) => string): string {
+  return custom ? custom(field) : `不支持的排序字段「${field}」`;
+}
+
+/** 解析排序字段/方向参数并按白名单校验，产出逻辑字段名与方向（SQL 与内存排序共用的唯一入口） */
+function resolveTableSortField(
+  input: TableSortInput,
+  defaultField: string | null,
+  defaultOrder: TableSortOrder,
+  isAllowedField: (field: string) => boolean,
+  invalidFieldMessageFn?: (field: string) => string,
+): TableSortFieldResult {
+  const fieldInput = parseSortFieldParam(input.sortField, invalidFieldMessageFn);
+  const orderInput = parseSortOrderParam(input.sortOrder);
+  if (fieldInput === null && orderInput === null && defaultField === null) {
+    return { field: null, order: null, isDefault: true };
+  }
   const targetField = fieldInput ?? defaultField;
   if (targetField === null) {
-    throw new ApiError(400, options.invalidFieldMessage ? options.invalidFieldMessage('') : '不支持的排序字段');
+    throw new ApiError(400, formatInvalidFieldMessage('', invalidFieldMessageFn));
   }
-  const expression = fieldExpression(options.fields, targetField);
-  if (expression === undefined) {
-    throw new ApiError(
-      400,
-      options.invalidFieldMessage ? options.invalidFieldMessage(targetField) : `不支持的排序字段「${targetField}」`,
-    );
+  if (!isAllowedField(targetField)) {
+    throw new ApiError(400, formatInvalidFieldMessage(targetField, invalidFieldMessageFn));
   }
   const targetOrder = orderInput ?? defaultOrder;
-  const isDefault = targetField === defaultField && targetOrder === defaultOrder;
-  return buildTableSortResult(targetField, targetOrder, isDefault, options);
+  return {
+    field: targetField,
+    order: targetOrder,
+    isDefault: targetField === defaultField && targetOrder === defaultOrder,
+  };
 }
 
 /** 仅匹配白名单自有键（避免 toString/constructor 等原型链属性被当作合法字段） */
@@ -124,31 +188,19 @@ function fieldExpression(fields: Readonly<Record<string, string>>, field: string
   return Object.prototype.hasOwnProperty.call(fields, field) ? fields[field] : undefined;
 }
 
-function buildTableSortResult(
-  field: string,
-  order: TableSortOrder,
-  isDefault: boolean,
-  options: TableSortOptions,
-): TableSortResult {
-  const expression = fieldExpression(options.fields, field);
-  if (expression === undefined) {
-    throw new ApiError(
-      400,
-      options.invalidFieldMessage ? options.invalidFieldMessage(field) : `不支持的排序字段「${field}」`,
-    );
-  }
-  const direction = order === 'asc' ? 'ASC' : 'DESC';
-  const parts = [`${expression} ${direction}`];
-  for (const tiebreaker of options.tiebreakers ?? []) {
-    parts.push(`${tiebreaker} ${direction}`);
-  }
-  return { field, order, isDefault, orderBySql: parts.join(', ') };
-}
-
 /** 内存列表排序取值函数（返回用于比较的标量值） */
 export type TableSortItemValueGetter<T> = (item: T) => unknown;
 
-function compareTableSortValues(a: unknown, b: unknown): number {
+/** 仅匹配取值器自有键（避免 toString/constructor 等原型链属性被当作合法取值器） */
+function ownGetter<T>(
+  getters: Readonly<Record<string, TableSortItemValueGetter<T>>>,
+  field: string,
+): TableSortItemValueGetter<T> | undefined {
+  return Object.prototype.hasOwnProperty.call(getters, field) ? getters[field] : undefined;
+}
+
+/** 内存列表排序值比较：空值（null/undefined）最低、日期按时间、布尔/数字按大小、其余转字符串按码点，与 SQL 排序语义一致 */
+export function compareTableSortValues(a: unknown, b: unknown): number {
   const aEmpty = a === null || a === undefined;
   const bEmpty = b === null || b === undefined;
   if (aEmpty || bEmpty) {
@@ -184,12 +236,12 @@ export function sortTableItems<T>(
   if (field === null) {
     return items.slice();
   }
-  const getter = getters[field];
+  const getter = ownGetter(getters, field);
   if (!getter) {
     throw new Error(`缺少排序字段取值器「${field}」`);
   }
   const direction = sort.order === 'asc' ? 1 : -1;
-  const idGetter = field === 'id' ? undefined : getters.id;
+  const idGetter = field === 'id' ? undefined : ownGetter(getters, 'id');
   return items
     .map((item, index) => ({ item, index }))
     .sort((a, b) => {
