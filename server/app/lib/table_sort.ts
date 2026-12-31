@@ -111,9 +111,7 @@ export function parseTableSort(input: TableSortInput = {}, options: TableSortOpt
   if (expression === undefined) {
     throw new ApiError(
       400,
-      options.invalidFieldMessage
-        ? options.invalidFieldMessage(targetField)
-        : `不支持的排序字段「${targetField}」`,
+      options.invalidFieldMessage ? options.invalidFieldMessage(targetField) : `不支持的排序字段「${targetField}」`,
     );
   }
   const targetOrder = orderInput ?? defaultOrder;

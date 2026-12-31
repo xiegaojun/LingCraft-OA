@@ -281,7 +281,7 @@ describe('视图列排序：single/join 默认 createdAt 倒序、白名单校�
       { params: { sortField: 'amount', sortOrder: 'ASC' }, message: '不支持的排序方向' },
       { params: { sortField: 'amount', sortOrder: 'ascending' }, message: '不支持的排序方向' },
       { params: { sortField: 'amount', sortOrder: 'up' }, message: '不支持的排序方向' },
-      { params: { sortField: 'x\' OR 1=1 --', sortOrder: 'asc' }, message: '不支持的排序字段' },
+      { params: { sortField: "x' OR 1=1 --", sortOrder: 'asc' }, message: '不支持的排序字段' },
     ];
     for (const item of cases) {
       const res = await dataQuery(viewId, item.params);
@@ -290,12 +290,7 @@ describe('视图列排序：single/join 默认 createdAt 倒序、白名单校�
       expect(res.body.message, JSON.stringify(item.params)).toContain(item.message);
     }
     // 缺省方向时按默认 desc 排序；仅传方向时按默认字段 createdAt 排序
-    expect(idsOf(await queryOk(viewId, { sortField: 'amount' }))).toEqual([
-      ids.beta,
-      ids.delta,
-      ids.alpha,
-      ids.gamma,
-    ]);
+    expect(idsOf(await queryOk(viewId, { sortField: 'amount' }))).toEqual([ids.beta, ids.delta, ids.alpha, ids.gamma]);
     expect(idsOf(await queryOk(viewId, { sortOrder: 'asc' }))).toEqual([ids.alpha, ids.beta, ids.gamma, ids.delta]);
   });
 

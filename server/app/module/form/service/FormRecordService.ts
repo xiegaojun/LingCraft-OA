@@ -500,8 +500,7 @@ export class FormRecordService {
       { sortField: query.sortField, sortOrder: query.sortOrder },
       { fields: sortColumns, tiebreakers: [`m.${quoteIdentifier('id')}`] },
     );
-    const orderBySql =
-      sort.orderBySql ?? `m.${quoteIdentifier('created_at')} DESC, m.${quoteIdentifier('id')} DESC`;
+    const orderBySql = sort.orderBySql ?? `m.${quoteIdentifier('created_at')} DESC, m.${quoteIdentifier('id')} DESC`;
     const result = await this.query(
       `SELECT ${selectColumns} FROM ${fromSql} WHERE ${where} ORDER BY ${orderBySql} LIMIT ${pageSize} OFFSET ${offset}`,
       filterSql.params,

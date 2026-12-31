@@ -5,11 +5,7 @@ import {
   isValuelessOperator,
   type FilterOperator,
 } from '../../../lib/condition_value.ts';
-import {
-  TABLE_SORT_FIELD_PARAM,
-  TABLE_SORT_ORDER_PARAM,
-  type TableSortOrder,
-} from '../../../lib/table_sort.ts';
+import { TABLE_SORT_FIELD_PARAM, TABLE_SORT_ORDER_PARAM, type TableSortOrder } from '../../../lib/table_sort.ts';
 import { extractJsonPath } from './json-path.ts';
 import { parseApiConfig, type ViewApiConfig, type ViewSearchItem } from './view-schema.ts';
 

@@ -30,7 +30,12 @@ const STUB_ITEMS = [
   { id: 4, name: 'Charlie' },
 ];
 
-async function createViewMenu(request: APIRequestContext, token: string, name: string, viewId: number): Promise<number> {
+async function createViewMenu(
+  request: APIRequestContext,
+  token: string,
+  name: string,
+  viewId: number,
+): Promise<number> {
   const menu = (await apiPost(request, token, '/api/menus', {
     name,
     icon: '📋',
@@ -70,7 +75,8 @@ function waitForDataRequest(page: Page, viewId: number, expected: { sortField: s
     }
     const url = new URL(req.url());
     return (
-      url.searchParams.get('sortField') === expected.sortField && url.searchParams.get('sortOrder') === expected.sortOrder
+      url.searchParams.get('sortField') === expected.sortField &&
+      url.searchParams.get('sortOrder') === expected.sortOrder
     );
   });
 }
@@ -217,8 +223,16 @@ test.describe('视图运行时列排序（Seam B）', () => {
         { name: 'customer', label: '客户', type: 'relation', targetFormId: customerForm.id },
       ],
     })) as { id: number };
-    await apiPost(request, token, `/api/forms/${orderForm.id}/records`, { title: 'Alpha', amount: 100, customer: c1.id });
-    await apiPost(request, token, `/api/forms/${orderForm.id}/records`, { title: 'Beta', amount: 200, customer: c2.id });
+    await apiPost(request, token, `/api/forms/${orderForm.id}/records`, {
+      title: 'Alpha',
+      amount: 100,
+      customer: c1.id,
+    });
+    await apiPost(request, token, `/api/forms/${orderForm.id}/records`, {
+      title: 'Beta',
+      amount: 200,
+      customer: c2.id,
+    });
     await apiPost(request, token, `/api/forms/${orderForm.id}/records`, { title: 'Gamma', amount: 50 });
     const view = (await apiPost(request, token, '/api/views', {
       name: 'E2E 组合排序视图',
