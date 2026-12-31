@@ -33,7 +33,8 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #125 | 列排序：文件管理与回收站列表 | 待实施 |
 | #126 | 发布版本号：默认版本、发布链路与发布弹窗版本号 | 已合并 `9816b91` |
 - #126 发布版本号：默认版本、发布链路与发布弹窗版本号 合并提交 `9816b9146ece3565b6a2e66e6ab9ec0ae5fd9b45`（defaultVersion、publish version 校验/回退/任务传打包器、元数据写入、发布弹窗版本号输入、根版本升 0.2.0；release-actions/base/version-info 25 + release-scripts 16 + release-manage 9、typecheck/lint/format/build）
-| #127 | 发布版本号：发布管理顶部当前版本与版本列表版本号列 | 待实施 |
+| #127 | 发布版本号：发布管理顶部当前版本与版本列表版本号列 | 已合并 `750e737` |
+- #127 发布版本号：发布管理顶部当前版本与版本列表版本号列 合并提交 `750e737642745fa0c164966dcf87a0d687e4ab19`（A 方案：标题当前版本胶囊、当前版本卡版本号+releaseId、独立版本号列/当前标/搜索、窄窗不溢出；release-manage 12 例、typecheck/lint/format/build）
 | #128 | 设置：版本与更新卡片及检查最新版本 | 已合并 `ca89549` |
 - #128 设置页「版本与更新」卡片与检查最新版本 合并提交 `ca8954954bb1217083a1533e58661a672cb021a8`（release-version-info 7/7 + settings/version-update/settings-version 10/10、typecheck/lint/format/build）
 
