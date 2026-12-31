@@ -51,7 +51,7 @@ harness 原生支持按 worktree 隔离：Seam A 库名 `MYSQL_DATABASE_TEST`（
 - 优先用**按 area 的前台命令**完成测试：每个 area 通常远小于 600s 前台上限；`pnpm test:file <path>` / `pnpm test:flows` 等别名已配置。确需长命令时用前台 `timeout` 上限 600000ms，分多次串行跑。
 - **不要同时跑 `pnpm build` 与 server 测试**（历史上 server `build` 曾就地输出 `.js`，与 egg 测试互相污染；现已改为输出 `server/dist`，仍避免并发占用资源/端口）。
 - E2E 约 5 分钟，`pnpm test:e2e` 默认使用系统 Chrome（无需 `PLAYWRIGHT_CHANNEL=chrome`）。
-- **Node 版本隔离（重要）**：本机用户全局固定用 Node 16（自用，**禁止**执行 `nvm use 22` 改全局）；本仓库要求 Node ≥ 22.18，所有 shell 命令同一行最前面加 `$env:Path = "D:\nvm\v22.19.0;" + $env:Path;`。调用 `node scripts/orchestrate/merge-ticket.mjs` 时也要先前置，`--check` 子进程继承该 PATH。
+- **Node 版本隔离（重要）**：用户全局可能固定用 Node 16（自用，**禁止**执行 `nvm use 22` 改全局）；本仓库要求 Node ≥ 22.18，所有 shell 命令同一行最前面把 Node 22 安装目录前置进 PATH：`$env:Path = "<Node22 安装目录>;" + $env:Path;`。路径按本机实际安装位置确定（不要写死固定路径；可用 `nvm root` 查看其下 `v22.x` 目录），运行前用 `node -v` 确认是 v22.x。调用 `node scripts/orchestrate/merge-ticket.mjs` 时也要先前置，`--check` 子进程继承该 PATH。
 - **PowerShell 5 引号坑**：`gh` 的复杂 `--jq '...'` 表达式会被拆成多个参数报错；取 issue 用简单 `gh issue view NN`，或写临时 node 脚本用 `execFileSync('gh', [...])`。
 - **偶发环境失败**：并行高负载下 E2E webServer 启动（已从 120s 上调至 240s）与 Seam A Egg `hookTimeout`（已从 60s 上调至 120s）偶发超时；先单独重跑该文件确认，不要误判产品 bug。`pnpm test:file` 每次触发 `pretest`（tsc clean + 清 `.egg`）；同一 vitest 调用传多个文件会并发重置同库，单文件逐个跑更稳。
 

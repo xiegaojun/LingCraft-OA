@@ -4,7 +4,7 @@
 
 ## 环境要求
 
-- Node.js ≥ 22.18.0（验证环境 Node 22.19 / 24.8 均可；旧机器 `nvm use 22.19.0`。若同机还有自用 Node 16 等其他项目，不要切换全局 nvm，改为在命令前把 Node 22 目录加进 `PATH`，例如 PowerShell：`$env:Path = "D:\nvm\v22.19.0;" + $env:Path`）
+- Node.js ≥ 22.18.0（验证环境 Node 22.19 / 24.8 均可；旧机器 `nvm use 22.19.0`。若同机还有自用 Node 16 等其他项目，不要切换全局 nvm，改为在命令前把 Node 22 安装目录加进 `PATH`，例如 PowerShell：`$env:Path = "<Node22 安装目录>;" + $env:Path`（按本机实际路径替换，可用 `nvm root` 定位其下 `v22.x` 目录；运行前用 `node -v` 确认是 v22.x））
 - pnpm（workspace 包：`@lingcraft/server`、`@lingcraft/web`；根目录 `e2e/` 为 Playwright 测试）
 - MySQL 8.0+ / 9.x（CI 在 MySQL 8.0 与 9 两个版本上跑 Seam A，E2E 用 9；本机 8.0.33 与 9.x 均验证通过），默认 `127.0.0.1:3306`，账号 `root/123456`
   - 开发库 `LingCraft-OA`：需先存在（`CREATE DATABASE \`LingCraft-OA\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`），空库启动时 Egg 自动建表并种子 `admin/123456`
