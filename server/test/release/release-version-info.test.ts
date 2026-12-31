@@ -94,10 +94,7 @@ describe('发布管理：版本信息接口（仅需登录，Seam A）', () => {
   });
 
   test('无发布管理权限的普通登录用户可读取版本信息，但发布管理接口仍为 403', async () => {
-    const contextRes = await app
-      .httpRequest()
-      .get('/api/release/context')
-      .set('Authorization', `Bearer ${plainToken}`);
+    const contextRes = await app.httpRequest().get('/api/release/context').set('Authorization', `Bearer ${plainToken}`);
     expect(contextRes.status).toBe(403);
 
     const res = await getVersionInfo(plainToken);
