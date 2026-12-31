@@ -88,6 +88,8 @@ export interface WindowTab {
   targetId?: number | null;
   /** 设计器子标签：编辑对象快照（表单/视图/看板/流程定义） */
   data?: unknown;
+  /** 子标签刷新序号：递增时重新挂载该子标签内容并重置其状态（不持久化；根标签使用窗口级 reloadSeq） */
+  reloadSeq?: number;
 }
 
 /** 标签上下文内的保存完成事件（取代全局 window 事件） */
@@ -639,7 +641,7 @@ export const useDesktopStore = defineStore('desktop', () => {
       }
     }
     tabCounter += 1;
-    const tab: WindowTab = { ...input, id: `tab-${tabCounter}` };
+    const tab: WindowTab = { ...input, id: `tab-${tabCounter}`, reloadSeq: 0 };
     win.tabs.push(tab);
     win.activeTabId = tab.id;
     return tab;
@@ -757,13 +759,20 @@ export const useDesktopStore = defineStore('desktop', () => {
     persist();
   }
 
-  /** 刷新窗口内容：清空子标签回到根标签，并递增刷新序号以重新挂载根标签内容组件 */
+  /**
+   * 刷新窗口内容：仅重新挂载当前激活标签页（根标签递增窗口级 reloadSeq，子标签递增其自身 reloadSeq）
+   * 并重置其内容；保留窗口内全部标签页、不关闭/不新建标签、不改变当前激活标签。
+   */
   function refreshWindow(menuId: number): void {
     const win = windows.value.find((item) => item.menuId === menuId);
     if (!win) return;
-    win.tabs = [createRootTab(menuId)];
-    win.activeTabId = ROOT_TAB_ID;
-    win.reloadSeq += 1;
+    if (win.activeTabId === ROOT_TAB_ID) {
+      win.reloadSeq += 1;
+      return;
+    }
+    const activeTab = win.tabs.find((tab) => tab.id === win.activeTabId);
+    if (!activeTab) return;
+    activeTab.reloadSeq = (activeTab.reloadSeq ?? 0) + 1;
   }
 
   /** 切换窗口内标签页（保持各标签组件状态） */

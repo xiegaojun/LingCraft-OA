@@ -158,6 +158,19 @@ export async function openTodoDetail(center: Locator): Promise<Locator> {
   return detail;
 }
 
+/** 关闭窗口内全部子标签（根标签不可关闭），回到仅根标签的窗口（刷新仅重新挂载当前激活标签，不再清空子标签） */
+export async function closeWindowChildTabs(win: Locator): Promise<void> {
+  const closeButtons = win.getByTestId('window-tab-close');
+  let remaining = await closeButtons.count();
+  while (remaining > 0) {
+    await closeButtons.first().click();
+    await expect(closeButtons).toHaveCount(remaining - 1);
+    remaining -= 1;
+  }
+  await expect(win.getByTestId('window-tab')).toHaveCount(0);
+  await expect(win.getByTestId('window-tabs')).toHaveCount(0);
+}
+
 /** 按住窗口标题栏拖动指定偏移（用于把窗口移出图标区等场景） */
 export async function dragWindowBy(page: Page, menuCode: string, dx: number, dy: number): Promise<void> {
   const titlebar = windowFor(page, menuCode).getByTestId('window-titlebar');

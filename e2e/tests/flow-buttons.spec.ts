@@ -5,6 +5,7 @@ import {
   apiGetList,
   apiPost,
   cleanupTestData,
+  closeWindowChildTabs,
   connectFlowNodes,
   fillEdgeButtonName,
   flowNode,
@@ -415,7 +416,8 @@ test.describe('流程按钮 v3：设计器出线按钮/抄送配置与待办按�
       await expect(detail2.getByTestId('runtime-flow-actions')).toHaveCount(0);
       await expect(center2.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 
-      // ---------- 审批人一：重新收到待办，再次点击「直接归档」直通结束节点 ----------
+      // ---------- 审批人一：重新收到待办，关闭旧详情子标签并刷新工作台根标签（窗口刷新不再清空子标签），再次点击「直接归档」直通结束节点 ----------
+      await closeWindowChildTabs(center1);
       await center1.getByTestId('window-refresh').click();
       await expect(center1.getByTestId('flow-center-view')).toBeVisible();
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（1）');
@@ -451,6 +453,7 @@ test.describe('流程按钮 v3：设计器出线按钮/抄送配置与待办按�
 
       // ---------- 另一条记录：审批人一点击「驳回重填」指向开始节点，实例 rejected ----------
       const recordB = await submitRecord(request, token, form.id, { reason: '病假一天' });
+      await closeWindowChildTabs(center1);
       await center1.getByTestId('window-refresh').click();
       await expect(center1.getByTestId('flow-center-view')).toBeVisible();
       const detailPaneB = await openTodoDetail(center1);
