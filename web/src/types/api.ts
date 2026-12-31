@@ -1200,9 +1200,9 @@ export interface FlowEdge {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
-  /** 出线锚点方向（可选；开始节点只允许 right，审批节点四向均可；缺省按就近锚点回退） */
+  /** 出线锚点方向（可选；开始与审批节点四向均可；缺省按就近锚点回退） */
   sourceAnchor?: FlowAnchorDirection | null;
-  /** 入线锚点方向（可选；结束节点只允许 left，审批节点四向均可；缺省按就近锚点回退） */
+  /** 入线锚点方向（可选；结束节点只允许 left，开始与审批节点四向均可；缺省按就近锚点回退） */
   targetAnchor?: FlowAnchorDirection | null;
   /** 审批按钮（审批节点每条出线必填；开始节点出线可省略） */
   button?: FlowEdgeButton | null;
