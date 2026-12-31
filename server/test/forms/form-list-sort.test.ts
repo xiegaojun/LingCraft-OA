@@ -93,11 +93,7 @@ describe('表单设计列表列排序：默认 createdAt 倒序、白名单排�
     await executeSql('UPDATE form_def SET updated_at = ? WHERE id = ?', ['2026-02-01 00:00:03', charlie.id]);
 
     const keyword = encodeURIComponent('sortform');
-    expect((await listOk(`?keyword=${keyword}`)).list.map((form) => form.id)).toEqual([
-      bravo.id,
-      charlie.id,
-      alpha.id,
-    ]);
+    expect((await listOk(`?keyword=${keyword}`)).list.map((form) => form.id)).toEqual([bravo.id, charlie.id, alpha.id]);
     expect((await listOk(`?keyword=${keyword}&sortField=name&sortOrder=asc`)).list.map((form) => form.name)).toEqual([
       'sortform Alpha',
       'sortform Bravo',

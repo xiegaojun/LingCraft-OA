@@ -97,19 +97,15 @@ describe('视图设计列表列排序：默认 createdAt 倒序、白名单排�
     await executeSql('UPDATE view_def SET created_at = ? WHERE id = ?', ['2026-01-01 00:00:02', charlie.id]);
 
     const keyword = encodeURIComponent('sortview');
-    expect((await listOk(`?keyword=${keyword}`)).list.map((view) => view.id)).toEqual([
-      bravo.id,
-      charlie.id,
-      alpha.id,
-    ]);
+    expect((await listOk(`?keyword=${keyword}`)).list.map((view) => view.id)).toEqual([bravo.id, charlie.id, alpha.id]);
     expect((await listOk(`?keyword=${keyword}&sortField=name&sortOrder=asc`)).list.map((view) => view.name)).toEqual([
       'sortview Alpha',
       'sortview Bravo',
       'sortview Charlie',
     ]);
-    expect((await listOk(`?keyword=${keyword}&sortField=pageSize&sortOrder=asc`)).list.map((view) => view.pageSize)).toEqual(
-      [10, 20, 50],
-    );
+    expect(
+      (await listOk(`?keyword=${keyword}&sortField=pageSize&sortOrder=asc`)).list.map((view) => view.pageSize),
+    ).toEqual([10, 20, 50]);
     expect((await listOk(`?keyword=${keyword}&sortField=id&sortOrder=desc`)).list.map((view) => view.id)).toEqual([
       charlie.id,
       bravo.id,

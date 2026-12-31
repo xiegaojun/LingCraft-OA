@@ -43,9 +43,13 @@ const {
   handleSelectionChange,
   clearSelection,
   reloadAfterBatchDelete,
-} = usePagedList<DashboardItem>((query) => fetchDashboards({ ...query, ...sortQuery.value }), '看板加载失败，请稍后重试', {
-  tableKey: 'builtin:dashboard-design',
-});
+} = usePagedList<DashboardItem>(
+  (query) => fetchDashboards({ ...query, ...sortQuery.value }),
+  '看板加载失败，请稍后重试',
+  {
+    tableKey: 'builtin:dashboard-design',
+  },
+);
 
 /** 列排序状态（ADR-0026）：默认 createdAt 倒序，点击列头 asc → desc → 取消回默认；不持久化 */
 const { sortQuery, defaultSort, sortOrdersFor, handleSortChange } = useColumnSort({

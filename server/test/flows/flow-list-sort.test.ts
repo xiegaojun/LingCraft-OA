@@ -135,11 +135,7 @@ describe('流程设计列表列排序：默认 createdAt 倒序、白名单排�
     await executeSql('UPDATE flow_def SET updated_at = ? WHERE id = ?', ['2026-02-01 00:00:02', charlie.id]);
 
     const keyword = encodeURIComponent('sortflow');
-    expect((await listOk(`?keyword=${keyword}`)).list.map((flow) => flow.id)).toEqual([
-      bravo.id,
-      charlie.id,
-      alpha.id,
-    ]);
+    expect((await listOk(`?keyword=${keyword}`)).list.map((flow) => flow.id)).toEqual([bravo.id, charlie.id, alpha.id]);
     expect((await listOk(`?keyword=${keyword}&sortField=name&sortOrder=asc`)).list.map((flow) => flow.name)).toEqual([
       'sortflow Alpha',
       'sortflow Bravo',

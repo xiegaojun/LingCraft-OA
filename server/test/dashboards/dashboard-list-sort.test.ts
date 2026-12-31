@@ -89,11 +89,7 @@ describe('看板设计列表列排序：默认 createdAt 倒序、白名单排�
     await executeSql('UPDATE dashboard_def SET updated_at = ? WHERE id = ?', ['2026-02-01 00:00:02', charlie.id]);
 
     const keyword = encodeURIComponent('sortdash');
-    expect((await listOk(`?keyword=${keyword}`)).list.map((item) => item.id)).toEqual([
-      bravo.id,
-      charlie.id,
-      alpha.id,
-    ]);
+    expect((await listOk(`?keyword=${keyword}`)).list.map((item) => item.id)).toEqual([bravo.id, charlie.id, alpha.id]);
     expect((await listOk(`?keyword=${keyword}&sortField=name&sortOrder=asc`)).list.map((item) => item.name)).toEqual([
       'sortdash Alpha',
       'sortdash Bravo',

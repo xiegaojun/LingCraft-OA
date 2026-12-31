@@ -142,7 +142,11 @@ export class FlowDefService {
    * `keyword` 按流程名称模糊搜索（忽略大小写与首尾空白）；`formId` 按绑定表单（数据源）筛选
    * （`formId` 为 null 不筛选）；支持白名单列排序，排序后再分页；未传分页参数按默认分页返回。
    */
-  async listFlows(query: ListQuery, formId: number | null = null, sortInput: TableSortInput = {}): Promise<ListPage<FlowItem>> {
+  async listFlows(
+    query: ListQuery,
+    formId: number | null = null,
+    sortInput: TableSortInput = {},
+  ): Promise<ListPage<FlowItem>> {
     const sort = parseTableSort(sortInput, {
       fields: {
         id: '`flow_def`.`id`',

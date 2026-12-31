@@ -78,9 +78,9 @@ describe('菜单管理列表列排序：默认 createdAt 倒序、白名单排�
     expect(defaultList.total).toBe(3);
 
     // 显式默认参数等价默认顺序；分页按全量排序切片
-    expect((await listOk(`?keyword=${keyword}&sortField=createdAt&sortOrder=desc`)).list.map((menu) => menu.id)).toEqual(
-      [bravo.id, charlie.id, alpha.id],
-    );
+    expect(
+      (await listOk(`?keyword=${keyword}&sortField=createdAt&sortOrder=desc`)).list.map((menu) => menu.id),
+    ).toEqual([bravo.id, charlie.id, alpha.id]);
     const page1 = await listOk(`?keyword=${keyword}&sortField=createdAt&sortOrder=desc&page=1&pageSize=10`);
     expect(page1.list.map((menu) => menu.id)).toEqual([bravo.id, charlie.id, alpha.id]);
     const ascList = await listOk(`?keyword=${keyword}&sortField=createdAt&sortOrder=asc`);

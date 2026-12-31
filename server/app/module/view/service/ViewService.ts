@@ -5,12 +5,7 @@ import { inlineCustomButtonCode, isInlineCustomButtonCode } from '../../../lib/b
 import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { parseButtonEvents } from '../../../lib/script.ts';
-import {
-  parsePassthroughSort,
-  parseTableSort,
-  sortTableItems,
-  type TableSortInput,
-} from '../../../lib/table_sort.ts';
+import { parsePassthroughSort, parseTableSort, sortTableItems, type TableSortInput } from '../../../lib/table_sort.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 import {
