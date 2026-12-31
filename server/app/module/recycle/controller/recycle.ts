@@ -46,16 +46,20 @@ export class RecycleController {
   @Inject()
   private readonly permissionService: PermissionService;
 
-  /** 数据页签分页列表（默认每页 10）：?page=&pageSize= */
+  /** 数据页签分页列表（默认每页 10）：?page=&pageSize=&sortField=&sortOrder=（列排序，缺省 deletedAt 倒序） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/records' })
   async listRecords(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<RecycleRecordItem>>> {
     await this.assertMenu(ctx);
     const userId = Number(ctx.currentUser!.id);
-    return success(await this.recycleService.listRecords(userId, parseListQuery({ page, pageSize })));
+    return success(
+      await this.recycleService.listRecords(userId, parseListQuery({ page, pageSize }), { sortField, sortOrder }),
+    );
   }
 
   /**
@@ -123,15 +127,17 @@ export class RecycleController {
     return success(await this.recycleService.purgeAllRecords(Number(ctx.currentUser!.id)));
   }
 
-  /** 文件页签分页列表（默认每页 10）：?page=&pageSize= */
+  /** 文件页签分页列表（默认每页 10）：?page=&pageSize=&sortField=&sortOrder=（列排序，缺省 deletedAt 倒序） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/files' })
   async listFiles(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<RecycleFileItem>>> {
     await this.assertMenu(ctx);
-    return success(await this.recycleService.listFiles(parseListQuery({ page, pageSize })));
+    return success(await this.recycleService.listFiles(parseListQuery({ page, pageSize }), { sortField, sortOrder }));
   }
 
   /** 恢复单个文件（原文件夹不存在或已软删则回到根目录；需恢复（内置应用数据）按钮权限） */
@@ -164,15 +170,17 @@ export class RecycleController {
     return success(await this.recycleService.purgeAllFiles(ctx.app.config.fileStorage.dir));
   }
 
-  /** 内置应用页签分页列表（默认每页 10）：?page=&pageSize= */
+  /** 内置应用页签分页列表（默认每页 10）：?page=&pageSize=&sortField=&sortOrder=（列排序，缺省 deletedAt 倒序） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/builtin' })
   async listBuiltin(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<RecycleBuiltinItem>>> {
     await this.assertMenu(ctx);
-    return success(await this.recycleService.listBuiltin(parseListQuery({ page, pageSize })));
+    return success(await this.recycleService.listBuiltin(parseListQuery({ page, pageSize }), { sortField, sortOrder }));
   }
 
   /** 恢复单个内置应用实体（需恢复（内置应用数据）按钮权限） */

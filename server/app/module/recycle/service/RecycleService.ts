@@ -6,6 +6,7 @@ import { isMissingTableError } from '../../../lib/db_errors.ts';
 import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { inPlaceholders, rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
+import { parseTableSort, type TableSortInput, type TableSortResult } from '../../../lib/table_sort.ts';
 import { bumpUserOptionsVersion } from '../../../lib/user_options_version.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
@@ -117,6 +118,40 @@ const BUILTIN_TYPE_META: Record<BuiltinEntityType, { appName: string; typeName: 
 };
 
 const BUILTIN_NOT_FOUND_MESSAGE = '回收站条目不存在';
+
+/** 回收站列表默认排序字段：删除时间（最新删除在前，沿用既有默认顺序；回收站条目无 createdAt 列） */
+const RECYCLE_DEFAULT_SORT_FIELD = 'deletedAt';
+
+/** 回收站文件页签列排序白名单（ADR-0026）：逻辑字段 → 安全 SQL 列表达式 */
+const RECYCLE_FILE_SORT_FIELDS: Readonly<Record<string, string>> = {
+  id: '`f`.`id`',
+  name: '`f`.`name`',
+  size: '`f`.`size`',
+  mime: '`f`.`mime`',
+  deletedBy: "COALESCE(NULLIF(`u`.`name`, ''), `u`.`username`, '')",
+  deletedAt: '`f`.`deleted_at`',
+};
+
+/** 回收站数据页签（内存聚合排序）白名单：仅逻辑字段名参与校验，SQL 表达式占位不执行 */
+const RECYCLE_RECORD_SORT_FIELDS: Readonly<Record<string, string>> = {
+  recordId: 'recordId',
+  formName: 'formName',
+  deletedBy: 'deletedBy',
+  deletedAt: 'deletedAt',
+};
+
+/** 回收站内置应用页签（内存聚合排序）白名单：仅逻辑字段名参与校验，SQL 表达式占位不执行 */
+const RECYCLE_BUILTIN_SORT_FIELDS: Readonly<Record<string, string>> = {
+  id: 'id',
+  name: 'name',
+  deletedBy: 'deletedBy',
+  deletedAt: 'deletedAt',
+};
+
+/** 内存排序用文本比较（按字符码点确定序，跨环境一致） */
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -235,8 +270,16 @@ export class RecycleService {
   @Inject()
   private readonly formService: FormService;
 
-  /** 数据页签分页列表：当前账号删除的全部表单业务记录（跨表单、含草稿），按删除时间倒序 */
-  async listRecords(userId: number, query: ListQuery): Promise<ListPage<RecycleRecordItem>> {
+  /** 数据页签分页列表：当前账号删除的全部表单业务记录（跨表单、含草稿），默认按删除时间倒序，支持白名单列排序 */
+  async listRecords(
+    userId: number,
+    query: ListQuery,
+    sortInput: TableSortInput = {},
+  ): Promise<ListPage<RecycleRecordItem>> {
+    const sort = parseTableSort(sortInput, {
+      fields: RECYCLE_RECORD_SORT_FIELDS,
+      defaultField: RECYCLE_DEFAULT_SORT_FIELD,
+    });
     const forms = await FormDef.find().unscoped;
     const appNamesByFormId = await this.loadAppNamesByFormId(forms);
     const deleterNames = await this.loadDeleterNames([userId]);
@@ -286,11 +329,37 @@ export class RecycleService {
         });
       }
     }
-    entries.sort((a, b) => b.time - a.time || b.item.recordId - a.item.recordId);
     return paginate(
-      entries.map((entry) => entry.item),
+      this.sortRecordEntries(entries, sort).map((entry) => entry.item),
       query,
     );
+  }
+
+  /**
+   * 数据页签内存排序：默认（deletedAt 倒序）沿用既有「删除时间倒序 + recordId 倒序」；
+   * 显式排序按字段升/降序，同值按 recordId 同向稳定兜底。
+   */
+  private sortRecordEntries(
+    entries: Array<{ item: RecycleRecordItem; time: number }>,
+    sort: TableSortResult,
+  ): Array<{ item: RecycleRecordItem; time: number }> {
+    if (sort.isDefault) {
+      return [...entries].sort((a, b) => b.time - a.time || b.item.recordId - a.item.recordId);
+    }
+    const direction = sort.order === 'asc' ? 1 : -1;
+    return [...entries].sort((a, b) => {
+      let result: number;
+      if (sort.field === 'formName') {
+        result = compareText(a.item.formName, b.item.formName);
+      } else if (sort.field === 'deletedBy') {
+        result = compareText(a.item.deletedByName ?? '', b.item.deletedByName ?? '');
+      } else if (sort.field === 'recordId') {
+        result = a.item.recordId - b.item.recordId;
+      } else {
+        result = a.time - b.time;
+      }
+      return result * direction || (a.item.recordId - b.item.recordId) * direction;
+    });
   }
 
   /**
@@ -474,16 +543,24 @@ export class RecycleService {
     return { purged };
   }
 
-  /** 文件页签分页列表：全部已删除文件（内置应用数据，所有回收站可见者可见），按删除时间倒序 */
-  async listFiles(query: ListQuery): Promise<ListPage<RecycleFileItem>> {
+  /** 文件页签分页列表：全部已删除文件（内置应用数据，所有回收站可见者可见），默认按删除时间倒序，支持白名单列排序 */
+  async listFiles(query: ListQuery, sortInput: TableSortInput = {}): Promise<ListPage<RecycleFileItem>> {
+    const sort = parseTableSort(sortInput, {
+      fields: RECYCLE_FILE_SORT_FIELDS,
+      defaultField: RECYCLE_DEFAULT_SORT_FIELD,
+      tiebreakers: ['`f`.`id`'],
+    });
+    const orderBySql = sort.orderBySql ?? '`f`.`deleted_at` DESC, `f`.`id` DESC';
     const countResult = await rawQuery(SysFile, 'SELECT COUNT(*) AS total FROM `sys_file` WHERE `is_deleted` = 1');
     const total = Number(rawQueryRows(countResult)[0]?.total ?? 0);
     const offset = (query.page - 1) * query.pageSize;
     const result = await rawQuery(
       SysFile,
-      `SELECT id, name, size, mime, folder_id, deleted_by, deleted_at FROM \`sys_file\`
-       WHERE is_deleted = 1
-       ORDER BY deleted_at DESC, id DESC
+      `SELECT f.id, f.name, f.size, f.mime, f.folder_id, f.deleted_by, f.deleted_at
+       FROM \`sys_file\` f
+       LEFT JOIN \`sys_user\` u ON u.id = f.deleted_by
+       WHERE f.is_deleted = 1
+       ORDER BY ${orderBySql}
        LIMIT ? OFFSET ?`,
       [query.pageSize, offset],
     );
@@ -564,9 +641,13 @@ export class RecycleService {
     return { purged };
   }
 
-  /** 内置应用页签分页列表：全部内置应用删除的实体（含历史无删除人记录，按删除时间倒序） */
-  async listBuiltin(query: ListQuery): Promise<ListPage<RecycleBuiltinItem>> {
-    const items = await this.loadDeletedBuiltinItems();
+  /** 内置应用页签分页列表：全部内置应用删除的实体（含历史无删除人记录），默认按删除时间倒序，支持白名单列排序 */
+  async listBuiltin(query: ListQuery, sortInput: TableSortInput = {}): Promise<ListPage<RecycleBuiltinItem>> {
+    const sort = parseTableSort(sortInput, {
+      fields: RECYCLE_BUILTIN_SORT_FIELDS,
+      defaultField: RECYCLE_DEFAULT_SORT_FIELD,
+    });
+    const items = await this.loadDeletedBuiltinItems(sort);
     return paginate(items, query);
   }
 
@@ -625,8 +706,11 @@ export class RecycleService {
     return { purged };
   }
 
-  /** 查询全部已删除内置应用实体（含删除人姓名解析与规范化名称），按删除时间倒序 */
-  private async loadDeletedBuiltinItems(): Promise<RecycleBuiltinItem[]> {
+  /**
+   * 查询全部已删除内置应用实体（含删除人姓名解析与规范化名称）：
+   * 默认按既有「删除时间倒序 + 类型顺序 + id 倒序」；传入显式列排序时按字段升/降序（同值按 id 同向兜底）。
+   */
+  private async loadDeletedBuiltinItems(sort?: TableSortResult): Promise<RecycleBuiltinItem[]> {
     const raw: Array<{
       type: BuiltinEntityType;
       id: number;
@@ -744,13 +828,48 @@ export class RecycleService {
         time: toTimeOf(row.deletedAt),
       };
     });
-    items.sort(
-      (a, b) =>
-        b.time - a.time ||
-        BUILTIN_TYPES.indexOf(a.item.type) - BUILTIN_TYPES.indexOf(b.item.type) ||
-        b.item.id - a.item.id,
-    );
-    return items.map((entry) => entry.item);
+    const sorted =
+      sort === undefined
+        ? [...items].sort(
+            (a, b) =>
+              b.time - a.time ||
+              BUILTIN_TYPES.indexOf(a.item.type) - BUILTIN_TYPES.indexOf(b.item.type) ||
+              b.item.id - a.item.id,
+          )
+        : this.sortBuiltinEntries(items, sort);
+    return sorted.map((entry) => entry.item);
+  }
+
+  /**
+   * 内置应用页签内存排序：默认（deletedAt 倒序）沿用既有「删除时间倒序 + 类型顺序 + id 倒序」；
+   * 显式排序按字段升/降序，同值按 id 同向稳定兜底。
+   */
+  private sortBuiltinEntries(
+    entries: Array<{ item: RecycleBuiltinItem; time: number }>,
+    sort: TableSortResult,
+  ): Array<{ item: RecycleBuiltinItem; time: number }> {
+    if (sort.isDefault) {
+      return [...entries].sort(
+        (a, b) =>
+          b.time - a.time ||
+          BUILTIN_TYPES.indexOf(a.item.type) - BUILTIN_TYPES.indexOf(b.item.type) ||
+          b.item.id - a.item.id,
+      );
+    }
+    const direction = sort.order === 'asc' ? 1 : -1;
+    return [...entries].sort((a, b) => {
+      let result: number;
+      if (sort.field === 'id') {
+        result = a.item.id - b.item.id;
+      } else if (sort.field === 'name') {
+        result = compareText(a.item.name, b.item.name);
+      } else if (sort.field === 'deletedBy') {
+        result = compareText(a.item.deletedByName ?? '', b.item.deletedByName ?? '');
+      } else {
+        result = a.time - b.time;
+      }
+      return result * direction || (a.item.id - b.item.id) * direction;
+    });
   }
 
   /** 恢复单个内置应用实体（不存在或未删除一律 404） */

@@ -125,7 +125,7 @@ export class FilesController {
     return success(null);
   }
 
-  /** 文件列表（统一分页形状 `{ list, total, page, pageSize }`）：?folderId=（文件夹 id，`root` 仅根目录文件：原文件夹被删除后恢复的文件）、?keyword=&page=&pageSize=&sort=name|date|size */
+  /** 文件列表（统一分页形状 `{ list, total, page, pageSize }`）：?folderId=（文件夹 id，`root` 仅根目录文件：原文件夹被删除后恢复的文件）、?keyword=&page=&pageSize=&sortField=&sortOrder=（列排序，缺省 createdAt 倒序）或资源管理器旧参数 ?sort=name|date|size */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
@@ -133,23 +133,39 @@ export class FilesController {
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
     @HTTPQuery({ name: 'folderId' }) folderId: string | undefined,
     @HTTPQuery({ name: 'sort' }) sort: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<FileItem>>> {
     await this.assertAccess(ctx);
-    return success(await this.fileService.listFiles(parseListQuery({ page, pageSize, keyword }), folderId, sort));
+    return success(
+      await this.fileService.listFiles(parseListQuery({ page, pageSize, keyword }), folderId, {
+        sort,
+        sortField,
+        sortOrder,
+      }),
+    );
   }
 
-  /** 跨文件夹全局搜索（统一分页形状，按文件名匹配当前可见文件并返回所在文件夹路径）：?keyword=&page=&pageSize=&sort= */
+  /** 跨文件夹全局搜索（统一分页形状，按文件名匹配当前可见文件并返回所在文件夹路径）：?keyword=&page=&pageSize=&sortField=&sortOrder=（或旧参数 sort=） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/search' })
   async search(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
     @HTTPQuery({ name: 'sort' }) sort: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<FileItem>>> {
     await this.assertAccess(ctx);
-    return success(await this.fileService.searchFiles(parseListQuery({ page, pageSize, keyword }), sort));
+    return success(
+      await this.fileService.searchFiles(parseListQuery({ page, pageSize, keyword }), {
+        sort,
+        sortField,
+        sortOrder,
+      }),
+    );
   }
 
   /** 重命名文件（需重命名按钮权限） */

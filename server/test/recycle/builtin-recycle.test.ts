@@ -283,6 +283,104 @@ describe('回收站内置应用数据：内置应用实体软删/恢复/彻底�
     );
   });
 
+  test('内置应用页签列排序：默认删除时间倒序、白名单升降序与跨页、非法字段/方向 400', async () => {
+    const operator = await createBuiltinOperator('operator');
+    const alphaMenuId = await createExternalMenu('Alpha菜单');
+    const betaMenuId = await createExternalMenu('Beta菜单');
+    const gammaMenuId = await createExternalMenu('Gamma菜单');
+    for (const menuId of [alphaMenuId, betaMenuId, gammaMenuId]) {
+      expect((await withAuth(app.httpRequest().delete(`/api/menus/${menuId}`))).status).toBe(200);
+    }
+    // 另一删除人（回收站操作员）删除一个角色，用于区分 deletedBy 排序
+    const roleId = await createRole('Delta角色');
+    expect((await withAuth(app.httpRequest().delete(`/api/roles/${roleId}`), operator.token)).status).toBe(200);
+    // 固定删除时间以便断言删除时间排序
+    await executeSql('UPDATE sys_role SET deleted_at = ? WHERE id = ?', ['2026-01-01 10:00:00', roleId]);
+    await executeSql('UPDATE sys_menu SET deleted_at = ? WHERE id = ?', ['2026-01-01 10:00:01', alphaMenuId]);
+    await executeSql('UPDATE sys_menu SET deleted_at = ? WHERE id = ?', ['2026-01-01 10:00:02', betaMenuId]);
+    await executeSql('UPDATE sys_menu SET deleted_at = ? WHERE id = ?', ['2026-01-01 10:00:03', gammaMenuId]);
+
+    const namesOf = (body: RecycleBuiltinListBody) => body.list.map((entry) => entry.name);
+
+    // 默认按删除时间倒序（最新删除在前）；显式默认参数等价默认
+    expect(namesOf(await listBuiltin(adminToken))).toEqual(['Gamma菜单', 'Beta菜单', 'Alpha菜单', 'Delta角色']);
+    expect(namesOf(await listBuiltin(adminToken, '?sortField=deletedAt&sortOrder=desc'))).toEqual([
+      'Gamma菜单',
+      'Beta菜单',
+      'Alpha菜单',
+      'Delta角色',
+    ]);
+    expect(namesOf(await listBuiltin(adminToken, '?sortField=deletedAt&sortOrder=asc'))).toEqual([
+      'Delta角色',
+      'Alpha菜单',
+      'Beta菜单',
+      'Gamma菜单',
+    ]);
+    // 名称排序
+    expect(namesOf(await listBuiltin(adminToken, '?sortField=name&sortOrder=asc'))).toEqual([
+      'Alpha菜单',
+      'Beta菜单',
+      'Delta角色',
+      'Gamma菜单',
+    ]);
+    expect(namesOf(await listBuiltin(adminToken, '?sortField=name&sortOrder=desc'))).toEqual([
+      'Gamma菜单',
+      'Delta角色',
+      'Beta菜单',
+      'Alpha菜单',
+    ]);
+    // 删除人排序（回收站操作员 < 超级管理员；同删除人按 id 同向兜底）
+    expect(namesOf(await listBuiltin(adminToken, '?sortField=deletedBy&sortOrder=asc'))).toEqual([
+      'Delta角色',
+      'Alpha菜单',
+      'Beta菜单',
+      'Gamma菜单',
+    ]);
+    expect(namesOf(await listBuiltin(adminToken, '?sortField=deletedBy&sortOrder=desc'))).toEqual([
+      'Gamma菜单',
+      'Beta菜单',
+      'Alpha菜单',
+      'Delta角色',
+    ]);
+
+    // 分页服务端排序：再删 10 个菜单，共 14 条；名称升序逐页取
+    for (let index = 1; index <= 10; index += 1) {
+      const menuId = await createExternalMenu(`Page${String(index).padStart(2, '0')}菜单`);
+      expect((await withAuth(app.httpRequest().delete(`/api/menus/${menuId}`))).status).toBe(200);
+    }
+    const page1 = await listBuiltin(adminToken, '?sortField=name&sortOrder=asc&page=1&pageSize=10');
+    expect(page1).toMatchObject({ total: 14, page: 1, pageSize: 10 });
+    expect(namesOf(page1)).toEqual([
+      'Alpha菜单',
+      'Beta菜单',
+      'Delta角色',
+      'Gamma菜单',
+      'Page01菜单',
+      'Page02菜单',
+      'Page03菜单',
+      'Page04菜单',
+      'Page05菜单',
+      'Page06菜单',
+    ]);
+    const page2 = await listBuiltin(adminToken, '?sortField=name&sortOrder=asc&page=2&pageSize=10');
+    expect(namesOf(page2)).toEqual(['Page07菜单', 'Page08菜单', 'Page09菜单', 'Page10菜单']);
+
+    // 非法排序字段/方向 400
+    const badCases: Array<{ query: string; message: string }> = [
+      { query: '?sortField=appName&sortOrder=asc', message: '不支持的排序字段「appName」' },
+      { query: '?sortField=typeName&sortOrder=asc', message: '不支持的排序字段「typeName」' },
+      { query: '?sortField=ghost&sortOrder=asc', message: '不支持的排序字段「ghost」' },
+      { query: '?sortField=name&sortOrder=ASC', message: '不支持的排序方向' },
+      { query: '?sortField=name&sortOrder=up', message: '不支持的排序方向' },
+    ];
+    for (const item of badCases) {
+      const res = await withAuth(app.httpRequest().get(`/api/recycle/builtin${item.query}`), adminToken);
+      expect(res.status, item.query).toBe(400);
+      expect(res.body.code).toBe(400);
+      expect(res.body.message, item.query).toContain(item.message);
+    }
+  });
+
   test('用户与角色软删：视同不存在（登录/令牌/列表/选择器），保留关联；恢复后原样还原', async () => {
     const operator = await createBuiltinOperator('operator');
     const roleId = await createRole('研发角色', [profileMenuId]);
