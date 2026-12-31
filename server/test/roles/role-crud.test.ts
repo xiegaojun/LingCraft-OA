@@ -343,7 +343,8 @@ describe('角色管理：角色 CRUD 与菜单/按钮授权（Seam A）', () => 
       expect(first.list.map((role) => role.id)).toEqual(all.list.slice(0, 10).map((role) => role.id));
       const second = await listRolesPage('?page=2&pageSize=10');
       expect(second).toMatchObject({ total: 11, page: 2, pageSize: 10 });
-      expect(second.list.map((role) => role.name)).toEqual(['批量角色11']);
+      // 默认最新在前：page 1 为批量角色11..02，page 2 只剩最早的批量角色01
+      expect(second.list.map((role) => role.name)).toEqual(['批量角色01']);
 
       const beyond = await listRolesPage('?page=5&pageSize=10');
       expect(beyond).toMatchObject({ total: 11, page: 5, pageSize: 10, list: [] });
@@ -376,7 +377,7 @@ describe('角色管理：角色 CRUD 与菜单/按钮授权（Seam A）', () => 
       }
       const paged = await listRolesPage(`?keyword=${encodeURIComponent('分页角色')}&page=2&pageSize=10`);
       expect(paged).toMatchObject({ total: 11, page: 2, pageSize: 10 });
-      expect(paged.list.map((role) => role.name)).toEqual(['分页角色11']);
+      expect(paged.list.map((role) => role.name)).toEqual(['分页角色01']);
     });
 
     test('分页参数非法返回 400 明确提示', async () => {
@@ -427,7 +428,8 @@ describe('角色管理：角色 CRUD 与菜单/按钮授权（Seam A）', () => 
       });
 
       const names = (await listRoles()).map((role) => role.name);
-      expect(names).toEqual(['空闲角色', '在用角色']);
+      // 默认最新在前（ADR-0026）：后创建的在用角色排在前面
+      expect(names).toEqual(['在用角色', '空闲角色']);
     });
 
     test('整批原子：包含不存在的角色时整批失败并指出缺失 ID，其他角色不被删除', async () => {

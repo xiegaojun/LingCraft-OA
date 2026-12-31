@@ -107,7 +107,7 @@ export function parseTableSort(input: TableSortInput = {}, options: TableSortOpt
   if (targetField === null) {
     throw new ApiError(400, options.invalidFieldMessage ? options.invalidFieldMessage('') : '不支持的排序字段');
   }
-  const expression = options.fields[targetField];
+  const expression = fieldExpression(options.fields, targetField);
   if (expression === undefined) {
     throw new ApiError(
       400,
@@ -119,13 +119,18 @@ export function parseTableSort(input: TableSortInput = {}, options: TableSortOpt
   return buildTableSortResult(targetField, targetOrder, isDefault, options);
 }
 
+/** 仅匹配白名单自有键（避免 toString/constructor 等原型链属性被当作合法字段） */
+function fieldExpression(fields: Readonly<Record<string, string>>, field: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(fields, field) ? fields[field] : undefined;
+}
+
 function buildTableSortResult(
   field: string,
   order: TableSortOrder,
   isDefault: boolean,
   options: TableSortOptions,
 ): TableSortResult {
-  const expression = options.fields[field];
+  const expression = fieldExpression(options.fields, field);
   if (expression === undefined) {
     throw new ApiError(
       400,

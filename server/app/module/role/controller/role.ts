@@ -41,17 +41,22 @@ export class RoleController {
 
   /**
    * 角色管理列表（统一分页形状，含菜单/按钮权限集合与被引用用户数）：
-   * `?page=&pageSize=&keyword=`，keyword 按角色名称/备注搜索；未传分页参数按默认分页返回。
+   * `?page=&pageSize=&keyword=&sortField=&sortOrder=`，keyword 按角色名称/备注搜索；
+   * 列排序默认 createdAt 倒序（最新在前），白名单校验（非法字段/方向 400）；未传分页参数按默认分页返回。
    */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<RoleItem>>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'role-manage');
-    return success(await this.roleService.listRoles(parseListQuery({ page, pageSize, keyword })));
+    return success(
+      await this.roleService.listRoles({ ...parseListQuery({ page, pageSize, keyword }), sortField, sortOrder }),
+    );
   }
 
   /** 角色授权候选项：授权树（菜单 → 按钮配置）+ v1 兼容全量菜单（静态路径优先于 /:id 匹配） */

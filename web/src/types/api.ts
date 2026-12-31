@@ -4,11 +4,13 @@ export interface ApiEnvelope<T = unknown> {
   data: T;
 }
 
-/** 管理列表统一查询参数：page 从 1 开始；pageSize 仅 10/20/50/100（默认 10）；keyword 名称关键字 */
+/** 管理列表统一查询参数：page 从 1 开始；pageSize 仅 10/20/50/100（默认 10）；keyword 名称关键字；列排序（ADR-0026） */
 export interface ListQuery {
   page?: number;
   pageSize?: number;
   keyword?: string;
+  sortField?: string;
+  sortOrder?: 'asc' | 'desc';
 }
 
 /** 管理列表统一响应形状 */

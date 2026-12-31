@@ -352,7 +352,8 @@ describe('用户远程选择器、详情与 SQL 分页（票 #69 切片 B，Seam
     const ids1 = (page1.body.data.list as Array<{ id: number }>).map((item) => item.id);
     const ids3 = (page3.body.data.list as Array<{ id: number }>).map((item) => item.id);
     expect(ids1.some((id) => ids3.includes(id))).toBe(false);
-    expect(ids3.every((id, idx) => idx === 0 || id > ids3[idx - 1])).toBe(true);
+    // 默认按 createdAt 倒序（同时间按 id 倒序兜底，ADR-0026）：页内 id 严格降序
+    expect(ids3.every((id, idx) => idx === 0 || id < ids3[idx - 1])).toBe(true);
 
     // deptA = 偶数 150 人主部门 + index%4===1 的 75 人兼任 = 225
     const deptPage = await withAuth(

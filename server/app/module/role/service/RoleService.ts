@@ -1,8 +1,9 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
-import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
+import { parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
+import { parseTableSort, type TableSortInput, type TableSortOrder } from '../../../lib/table_sort.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { SysButton, type ButtonPosition, type ButtonType } from '../../button/model/SysButton.ts';
 import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
@@ -34,10 +35,65 @@ export interface RoleItem {
   userCount: number;
 }
 
+/** 角色列表查询：统一分页/关键字 + 列排序参数 */
+export type RoleListQuery = ListQuery & TableSortInput;
+
 /** 角色候选项（用户分配角色下拉使用） */
 export interface RoleOption {
   id: number;
   name: string;
+}
+
+/** 角色列表排序白名单（ADR-0026）：逻辑字段名 → sys_role 安全列；菜单/按钮/引用用户数为派生统计列不可排 */
+const ROLE_SORT_FIELDS: Readonly<Record<string, string>> = {
+  id: '`r`.`id`',
+  name: '`r`.`name`',
+  remark: '`r`.`remark`',
+  createdAt: '`r`.`created_at`',
+  updatedAt: '`r`.`updated_at`',
+};
+
+type RoleSortField = 'id' | 'name' | 'remark' | 'createdAt' | 'updatedAt';
+
+function roleSortValue(role: SysRole, field: RoleSortField): string | number | null {
+  switch (field) {
+    case 'id':
+      return Number(role.id);
+    case 'name':
+      return role.name.toLowerCase();
+    case 'remark':
+      return role.remark === null || role.remark === undefined ? null : role.remark.toLowerCase();
+    case 'createdAt':
+      return new Date(role.createdAt).getTime();
+    case 'updatedAt':
+      return new Date(role.updatedAt).getTime();
+  }
+}
+
+function compareRoleSortValues(left: string | number | null, right: string | number | null): number {
+  if (left === right) {
+    return 0;
+  }
+  // 与 MySQL ORDER BY 一致：NULL 最小（升序在前、降序在后）
+  if (left === null) {
+    return -1;
+  }
+  if (right === null) {
+    return 1;
+  }
+  return left < right ? -1 : 1;
+}
+
+function sortRolesByField(roles: SysRole[], field: RoleSortField, order: TableSortOrder): SysRole[] {
+  const direction = order === 'asc' ? 1 : -1;
+  return [...roles].sort((left, right) => {
+    const compared = compareRoleSortValues(roleSortValue(left, field), roleSortValue(right, field));
+    if (compared !== 0) {
+      return compared * direction;
+    }
+    // 稳定次序兜底：同值按 id 同方向排序
+    return (Number(left.id) - Number(right.id)) * direction;
+  });
 }
 
 /** 角色授权树按钮节点：菜单下的按钮配置（授权点为配置 id，含有效权限码） */
@@ -156,19 +212,36 @@ export class RoleService {
   private readonly SysUserRole: typeof SysUserRole;
 
   /**
-   * 角色管理列表（统一分页形状，按 id 升序）：`keyword` 按角色名称/备注模糊搜索（忽略大小写与首尾空白）；
-   * 未传分页参数按默认分页返回。
+   * 角色管理列表（统一分页形状）：`keyword` 按角色名称/备注模糊搜索（忽略大小写与首尾空白）；
+   * 列排序（ADR-0026）默认 createdAt 倒序（最新在前），白名单支持 id/name/remark/createdAt/updatedAt，
+   * 非法字段/方向 400；未传分页参数按默认分页返回。
    */
-  async listRoles(query: ListQuery): Promise<ListPage<RoleItem>> {
-    const roles = (await this.SysRole.find().order('id', 'asc')).filter((role) => !role.isDeleted);
-    const items = await this.toRoleItems(roles);
+  async listRoles(query: RoleListQuery): Promise<ListPage<RoleItem>> {
+    const sort = parseTableSort(
+      { sortField: query.sortField, sortOrder: query.sortOrder },
+      { fields: ROLE_SORT_FIELDS, tiebreakers: ['`r`.`id`'] },
+    );
+    const sortField = sort.field as RoleSortField;
+    const sortOrder = sort.order ?? 'desc';
     const keyword = query.keyword.toLowerCase();
-    const filtered = keyword
-      ? items.filter(
-          (role) => role.name.toLowerCase().includes(keyword) || (role.remark ?? '').toLowerCase().includes(keyword),
-        )
-      : items;
-    return paginate(filtered, query);
+    const activeRoles = (await this.SysRole.find().order('id', 'asc')).filter((role) => {
+      if (role.isDeleted) {
+        return false;
+      }
+      if (!keyword) {
+        return true;
+      }
+      return role.name.toLowerCase().includes(keyword) || (role.remark ?? '').toLowerCase().includes(keyword);
+    });
+    const sortedRoles = sortRolesByField(activeRoles, sortField, sortOrder);
+    const start = (query.page - 1) * query.pageSize;
+    const pageRoles = sortedRoles.slice(start, start + query.pageSize);
+    return {
+      list: await this.toRoleItems(pageRoles),
+      total: sortedRoles.length,
+      page: query.page,
+      pageSize: query.pageSize,
+    };
   }
 
   /** 角色候选项（id + 名称，按 id 升序；供用户管理分配角色使用） */
