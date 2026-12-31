@@ -29,7 +29,8 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - #121 列排序底座与视图运行时（含 API 自定义数据源透传） 合并提交 `d19502816f3fe2da7d65e904062510b90fa1a5c0`（共享 table_sort + useColumnSort；view-sort 5 + view-api-data 6、view-sort/view/view-sources E2E 8 例；typecheck/lint/format/build）
 | #122 | 列排序：用户、角色、组织成员与弹窗选择器表格 | 已合并 `e3b40dc` |
 - #122 列排序：用户、角色、组织成员与弹窗选择器表格 合并提交 `e3b40dce75bdd64d41e4f03bbb3203ea4156a400`（用户/角色接口白名单排序、UserTable/RoleTable/UserPickerDialog/RoleTable 选择器列排序；Seam A 50 例、user-role-sort 3 + 既有 11 例、typecheck/lint/format/build）
-| #123 | 列排序：菜单、表单、视图、流程、看板管理列表 | 待实施 |
+| #123 | 列排序：菜单、表单、视图、流程、看板管理列表 | 已合并 `24d5ff1` |
+- #123 列排序：菜单、表单、视图、流程、看板管理列表 合并提交 `24d5ff1558de7b2f81c747c94407fc497acbca76`（五列表后端白名单排序 + 前端 useColumnSort 接入；Seam A 10 文件 79 例、list-sort/menu-button/list-enhancements 7 例、typecheck/lint/format/build）
 | #124 | 列排序：工作台五页签列表 | 待实施 |
 | #125 | 列排序：文件管理与回收站列表 | 待实施 |
 | #126 | 发布版本号：默认版本、发布链路与发布弹窗版本号 | 已合并 `9816b91` |
