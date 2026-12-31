@@ -47,6 +47,31 @@ function normalizeReleaseVersion(value, label = '版本号') {
   return trimmed;
 }
 
+/**
+ * 读取并校验根 package.json 的 version（版本号唯一来源，ADR-0027）：
+ * 未传版本号时根 package.json 缺失/空 version 明确拒绝（错误口径与服务端 release_version.ts 一致）。
+ */
+function resolveRootPackageVersion(projectRoot) {
+  let rootPkg = null;
+  try {
+    rootPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
+  } catch {
+    // 缺失或非法 JSON 视为无根 package.json，由下方统一抛明确错误
+  }
+  const rawVersion = rootPkg && typeof rootPkg === 'object' ? rootPkg.version : undefined;
+  const trimmed = typeof rawVersion === 'string' ? rawVersion.trim() : '';
+  if (!trimmed) {
+    throw new Error('未传入版本号，且无法读取项目根 package.json 的 version');
+  }
+  try {
+    return normalizeReleaseVersion(trimmed);
+  } catch {
+    throw new Error(
+      `项目根 package.json 的 version 格式不正确：需为 x.y.z（可带 -beta.1 类后缀），最长 ${VERSION_MAX_LENGTH} 字符`,
+    );
+  }
+}
+
 function runProcess(cmd, args, { cwd, env = process.env, capture = false, timeoutMs = 900_000 }) {
   const result =
     process.platform === 'win32'
@@ -435,11 +460,8 @@ export async function buildRelease(options = {}) {
   });
   const buildTime = distVersion.buildTime || new Date().toISOString();
 
-  const rootPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
   const serverPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'server', 'package.json'), 'utf8'));
-  const version =
-    requestedVersion ??
-    normalizeReleaseVersion(rootPkg.version || serverPkg.version || '0.1.0', '根 package.json 的 version');
+  const version = requestedVersion ?? resolveRootPackageVersion(projectRoot);
 
   // 默认放在仓库 node_modules/.cache 下（gitignored、与项目同盘、避开 Windows 非 ASCII 用户名下 Temp 的 cpSync EIO 问题）
   const defaultCacheRoot = path.join(projectRoot, 'node_modules', '.cache');
