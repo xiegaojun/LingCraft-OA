@@ -57,7 +57,12 @@ export class ReleaseController {
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/context' })
   async context(@HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
     await this.permissionService.assertReleaseMenuPermission(ctx.currentUser!);
-    return success(await this.releaseRegistryService.getContext(ctx.app.config.release.runtimeEnv));
+    return success(
+      await this.releaseRegistryService.getContext(
+        ctx.app.config.release.runtimeEnv,
+        ctx.app.config.release.packageRoot,
+      ),
+    );
   }
 
   /** 当前运行版本信息：仅需登录（设置页展示与检查最新版本基线），不校验发布管理菜单/按钮权限 */

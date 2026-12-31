@@ -9,6 +9,7 @@ import { getRuntimeEnv, type RuntimeEnv } from '../../../lib/runtime_env.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { assembleOverview, readCertMetaObject, toEnvSummaryDto, type EnvFacts } from '../lib/overview_assemble.ts';
 import { runSshNode } from '../lib/ssh_executor.ts';
+import { readRootPackageVersion } from '../lib/release_version.ts';
 import {
   DEFAULT_ENV_SEEDS,
   releaseEnvTaskLock,
@@ -316,11 +317,12 @@ export class ReleaseRegistryService {
     return result;
   }
 
-  async getContext(runtimeEnv: RuntimeEnv = getRuntimeEnv()) {
+  async getContext(runtimeEnv: RuntimeEnv = getRuntimeEnv(), packageRoot = '') {
     const rows = await this.ensureEnvRows();
     return {
       runtimeEnv,
       currentEnvKey: this.localEnvKey(runtimeEnv),
+      defaultVersion: packageRoot ? readRootPackageVersion(packageRoot) : '',
       envs: rows.map((row) => toEnvSummaryDto(row)),
     };
   }

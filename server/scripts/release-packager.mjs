@@ -21,6 +21,8 @@ async function makeTarball(tarballPath, cwd, entries) {
 }
 
 const RELEASE_ID_RE = /^[A-Za-z0-9._-]{8,80}$/;
+const VERSION_MAX_LENGTH = 50;
+const VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const FORBIDDEN_NODE_MODULES = ['vitest', 'typescript', '@eggjs/bin', 'egg-bin', '@eggjs/mock', 'vue', 'vite'];
 const BUILD_STAGE_TOTAL = 6;
 
@@ -34,6 +36,15 @@ function assertReleaseId(releaseId) {
     throw new Error(`非法 releaseId: ${releaseId}（须匹配 ^[A-Za-z0-9._-]{8,80}$ 且不含 ..）`);
   }
   return releaseId;
+}
+
+/** 校验并规范发布版本号：x.y.z，可带 -beta.1 类后缀，最长 50 字符 */
+function normalizeReleaseVersion(value, label = '版本号') {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed || trimmed.length > VERSION_MAX_LENGTH || !VERSION_RE.test(trimmed)) {
+    throw new Error(`${label}格式不正确：需为 x.y.z（可带 -beta.1 类后缀），最长 ${VERSION_MAX_LENGTH} 字符`);
+  }
+  return trimmed;
 }
 
 function runProcess(cmd, args, { cwd, env = process.env, capture = false, timeoutMs = 900_000 }) {
@@ -100,8 +111,8 @@ function copyNonTsAssets(srcDir, destDir) {
   }
 }
 
-function collectServerProdPackageNames(projectRoot) {
-  const raw = runProcess('pnpm', ['--filter', '@lingcraft/server', 'list', '--prod', '--json', '--depth', 'Infinity'], {
+function collectServerProdPackageNames(projectRoot, runCommand = runProcess) {
+  const raw = runCommand('pnpm', ['--filter', '@lingcraft/server', 'list', '--prod', '--json', '--depth', 'Infinity'], {
     cwd: projectRoot,
     capture: true,
     timeoutMs: 120_000,
@@ -342,6 +353,7 @@ export function assertServerBuildFresh(projectRoot) {
  * @param {string} [options.workDir] 中间工作目录（默认 <projectRoot>/node_modules/.cache/lc-release-*）
  * @param {string} [options.releaseId] 版本标识（默认 YYYYMMDD-HHmmss-<gitShortSha>）
  * @param {string} [options.remark] 发布备注
+ * @param {string} [options.version] 发布版本号（写入 release-meta.json 与 web/version.json；缺省回退根 package.json 的 version）
  * @param {boolean} [options.build=true] 是否执行 pnpm typecheck + 干净 pnpm build（false 复用已核验源码摘要的 web/dist 与 server/dist）
  * @param {string} [options.outDir] 指定后把 <releaseId>.tar.gz 复制到该目录
  * @param {string} [options.createdBy] 触发人（可选元数据）
@@ -410,6 +422,10 @@ export async function buildRelease(options = {}) {
   const scriptRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
   const projectRoot = path.resolve(options.projectRoot || scriptRepoRoot);
   const build = options.build !== false;
+  const requestedVersion =
+    options.version !== undefined && options.version !== null ? normalizeReleaseVersion(options.version) : null;
+  const remark = typeof options.remark === 'string' ? options.remark : '';
+  const runCommand = options.runCommand || runProcess;
   const { gitSha, gitBranch, dirty } = readGitInfo(projectRoot);
   const { releaseId, distVersion } = prepareReleaseBuild({
     projectRoot,
@@ -421,8 +437,9 @@ export async function buildRelease(options = {}) {
 
   const rootPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
   const serverPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'server', 'package.json'), 'utf8'));
-  const version = rootPkg.version || serverPkg.version || '0.1.0';
-  const remark = typeof options.remark === 'string' ? options.remark : '';
+  const version =
+    requestedVersion ??
+    normalizeReleaseVersion(rootPkg.version || serverPkg.version || '0.1.0', '根 package.json 的 version');
 
   // 默认放在仓库 node_modules/.cache 下（gitignored、与项目同盘、避开 Windows 非 ASCII 用户名下 Temp 的 cpSync EIO 问题）
   const defaultCacheRoot = path.join(projectRoot, 'node_modules', '.cache');
@@ -485,7 +502,7 @@ export async function buildRelease(options = {}) {
   }
 
   // 4. 干净暂存目录安装纯生产依赖（hoisted 扁平真实目录，后按服务端生产闭包剪枝）
-  const prodNames = collectServerProdPackageNames(projectRoot);
+  const prodNames = collectServerProdPackageNames(projectRoot, runCommand);
   const stageDir = path.join(workDir, 'stage-install');
   removePathSync(stageDir);
   fs.mkdirSync(path.join(stageDir, 'server'), { recursive: true });
@@ -501,7 +518,7 @@ export async function buildRelease(options = {}) {
   fs.writeFileSync(path.join(stageDir, '.npmrc'), 'node-linker=hoisted\nignore-scripts=true\n', 'utf8');
 
   emitStage(4, '预装纯生产依赖（pnpm install --prod）');
-  runProcess('pnpm', ['install', '--prod', '--frozen-lockfile', '--filter', '@lingcraft/server', '--ignore-scripts'], {
+  runCommand('pnpm', ['install', '--prod', '--frozen-lockfile', '--filter', '@lingcraft/server', '--ignore-scripts'], {
     cwd: stageDir,
     timeoutMs: 900_000,
   });
@@ -565,6 +582,7 @@ async function runCli(argv) {
     if (argv[i] === '--work-dir') opts.workDir = next();
     else if (argv[i] === '--remark') opts.remark = next();
     else if (argv[i] === '--created-by') opts.createdBy = next();
+    else if (argv[i] === '--version') opts.version = next();
     else if (argv[i] === '--project-root') opts.projectRoot = next();
     else throw new Error(`未知参数: ${argv[i]}`);
   }

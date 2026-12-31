@@ -74,6 +74,7 @@ import {
   syncStagingPaths,
   verifyStagedGzipArtifact,
 } from '../lib/sync_pull.ts';
+import { resolvePublishVersion } from '../lib/release_version.ts';
 import { ReleaseRegistryService } from './ReleaseRegistryService.ts';
 import { ReleaseServerService } from './ReleaseServerService.ts';
 import { SysDeployJob } from '../model/SysDeployJob.ts';
@@ -719,6 +720,7 @@ catch { process.stdout.write(''); }
       }
       remark = body.remark.trim();
     }
+    const version = resolvePublishVersion(ctx.app.config.release.packageRoot, body.version);
     const operator = ctx.currentUser!.username;
     const target = await this.targetContext(envKey, ctx);
     if (!target.isLocal) {
@@ -752,7 +754,7 @@ catch { process.stdout.write(''); }
             envKey,
             action: 'publish',
             targetReleaseId: null,
-            logs: [`${new Date().toISOString()} 发布任务已受理`],
+            logs: [`${new Date().toISOString()} 发布任务已受理（版本号 ${version}）`],
           }),
         );
       }
@@ -771,7 +773,7 @@ catch { process.stdout.write(''); }
       throw err;
     }
 
-    void this.runPublishBackground(target, taskId, remark, operator, ctx)
+    void this.runPublishBackground(target, taskId, remark, operator, version, ctx)
       .catch((err) => {
         ctx.app.logger.error('[release] publish background error: %s', (err as Error)?.stack || err);
       })
@@ -787,6 +789,7 @@ catch { process.stdout.write(''); }
     workDir: string,
     remark: string,
     operator: string,
+    version: string,
     onOutput?: (lines: string[]) => void,
   ): Promise<BuildReleaseResult> {
     const scriptPath = path.join(projectRoot, 'server', 'scripts', 'release-packager.mjs');
@@ -807,6 +810,8 @@ catch { process.stdout.write(''); }
           remark,
           '--created-by',
           operator,
+          '--version',
+          version,
         ],
         {
           cwd: projectRoot,
@@ -892,6 +897,7 @@ catch { process.stdout.write(''); }
     taskId: string,
     remark: string,
     operator: string,
+    version: string,
     ctx: Context,
   ) {
     const cfg = ctx.app.config.release;
@@ -907,7 +913,7 @@ catch { process.stdout.write(''); }
         cfg.releaseStateRoot,
         taskId,
         { status: 'running', step: 'build', progress: 5, targetReleaseId: null },
-        '开始本地构建自包含发布包（pnpm build + 生产依赖预装）',
+        `开始本地构建自包含发布包（版本号 ${version}，pnpm build + 生产依赖预装）`,
       );
       // 构建在独立子进程运行：避免 spawnSync 阻塞 Egg worker 事件循环（触发 watcher 超时/worker 重载杀掉任务）
       let buildProgress = 5;
@@ -929,7 +935,7 @@ catch { process.stdout.write(''); }
           .catch(() => undefined);
       };
       try {
-        built = await this.buildReleaseInChild(projectRoot, workDir, remark, operator, onBuildOutput);
+        built = await this.buildReleaseInChild(projectRoot, workDir, remark, operator, version, onBuildOutput);
       } catch (err) {
         await flushChain;
         throw err;

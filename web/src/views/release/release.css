@@ -556,6 +556,69 @@ textarea.rm-input {
   margin-bottom: 6px;
   font-size: 12.5px;
 }
+
+/* 发布弹窗：版本号字段（A 方案） */
+.ver-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.ver-field-head .rm-field-label {
+  margin-bottom: 0;
+}
+.ver-required {
+  color: var(--lc-danger);
+}
+.ver-label-hint {
+  font-size: 11.5px;
+  color: var(--lc-text-3);
+  font-weight: 400;
+}
+.ver-label-hint code {
+  font-family: Consolas, monospace;
+  color: var(--lc-text-2);
+  font-size: 11px;
+}
+.ver-input {
+  font-family: Consolas, 'SFMono-Regular', Menlo, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+.ver-help-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.ver-help-main {
+  color: var(--lc-text-2);
+  min-width: 0;
+}
+.ver-help-side {
+  flex: none;
+  text-align: right;
+  font-size: 11.5px;
+}
+.ver-status-ok {
+  color: var(--lc-success-text);
+  font-weight: 600;
+}
+.ver-status-err {
+  color: var(--lc-danger);
+  font-weight: 600;
+}
+.ver-relation-note {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--lc-text-3);
+  line-height: 1.45;
+}
 .rm-fingerprint-box {
   display: flex;
   align-items: center;
