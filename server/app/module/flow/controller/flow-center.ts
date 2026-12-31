@@ -28,7 +28,8 @@ import {
  * - 全部接口需「工作台」内置菜单权限（flow-center，系统菜单级权限）；
  * - 审批任务的处理权限按任务处理人校验（不校验按钮权限码），非处理人 403；
  * - 流程详情仅发起人、任务处理人（含已处理）、抄送人与超管可查看；
- * - 「我的待办/我的已办/我发起的/抄送我的/草稿」均支持统一分页 `?page=&pageSize=&keyword=`（默认 10 条，统一形状 `{ list, total, page, pageSize }`），keyword 按标题/流程名称/节点名称过滤（草稿按标题/表单名）；
+ * - 「我的待办/我的已办/我发起的/抄送我的/草稿」均支持统一分页 `?page=&pageSize=&keyword=&sortField=&sortOrder=`（默认 10 条，统一形状 `{ list, total, page, pageSize }`），keyword 按标题/流程名称/节点名称过滤（草稿按标题/表单名）；
+ *   列排序（ADR-0026）：各页签按返回列白名单校验 sortField/sortOrder（方向仅小写 asc/desc），默认按创建时间倒序（最新在前），非法字段或方向 400；
  * - 「草稿」列出当前用户创建、所属表单绑定流程且 flow_status=none 的记录，仅本人草稿可删除。
  */
 @HTTPController({ path: '/api/flow-center' })
@@ -43,74 +44,106 @@ export class FlowCenterController {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'flow-center');
   }
 
-  /** 我的待办（统一分页；keyword 按记录标题/流程名称/节点名称过滤） */
+  /** 我的待办（统一分页；keyword 按记录标题/流程名称/节点名称过滤；sortField/sortOrder 白名单列排序） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/todo' })
   async todo(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<FlowTodoItem>>> {
     await this.assertFlowCenter(ctx);
     return success(
-      await this.flowEngineService.listTodo(ctx.currentUser!, parseListQuery({ page, pageSize, keyword })),
+      await this.flowEngineService.listTodo(ctx.currentUser!, {
+        ...parseListQuery({ page, pageSize, keyword }),
+        sortField,
+        sortOrder,
+      }),
     );
   }
 
-  /** 我的已办（统一分页；keyword 按记录标题/流程名称/节点名称过滤） */
+  /** 我的已办（统一分页；keyword 按记录标题/流程名称/节点名称过滤；sortField/sortOrder 白名单列排序） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/done' })
   async done(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<FlowDoneItem>>> {
     await this.assertFlowCenter(ctx);
     return success(
-      await this.flowEngineService.listDone(ctx.currentUser!, parseListQuery({ page, pageSize, keyword })),
+      await this.flowEngineService.listDone(ctx.currentUser!, {
+        ...parseListQuery({ page, pageSize, keyword }),
+        sortField,
+        sortOrder,
+      }),
     );
   }
 
-  /** 我发起的（统一分页；keyword 按记录标题/流程名称/当前节点名称过滤；每项含当前用户动作能力 capabilities） */
+  /** 我发起的（统一分页；keyword 按记录标题/流程名称/当前节点名称过滤；每项含当前用户动作能力 capabilities；sortField/sortOrder 白名单列排序） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/started' })
   async started(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<FlowStartedItem>>> {
     await this.assertFlowCenter(ctx);
     return success(
-      await this.flowEngineService.listStarted(ctx.currentUser!, parseListQuery({ page, pageSize, keyword })),
+      await this.flowEngineService.listStarted(ctx.currentUser!, {
+        ...parseListQuery({ page, pageSize, keyword }),
+        sortField,
+        sortOrder,
+      }),
     );
   }
 
-  /** 抄送我的：抄送给当前用户的抄送记录（统一分页；keyword 按记录标题/流程名称/节点名称过滤） */
+  /** 抄送我的：抄送给当前用户的抄送记录（统一分页；keyword 按记录标题/流程名称/节点名称过滤；sortField/sortOrder 白名单列排序） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/cc' })
   async cc(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<FlowCcItem>>> {
     await this.assertFlowCenter(ctx);
-    return success(await this.flowEngineService.listCc(ctx.currentUser!, parseListQuery({ page, pageSize, keyword })));
+    return success(
+      await this.flowEngineService.listCc(ctx.currentUser!, {
+        ...parseListQuery({ page, pageSize, keyword }),
+        sortField,
+        sortOrder,
+      }),
+    );
   }
 
   /**
    * 草稿页签：当前用户创建、所属表单绑定流程且 flow_status = none 的记录（统一分页形状）。
-   * `?page=&pageSize=&keyword=`：keyword 按记录标题/表单名过滤。
+   * `?page=&pageSize=&keyword=&sortField=&sortOrder=`：keyword 按记录标题/表单名过滤；sortField/sortOrder 白名单列排序。
    */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/drafts' })
   async drafts(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<FlowDraftItem>>> {
     await this.assertFlowCenter(ctx);
     return success(
-      await this.flowEngineService.listDrafts(ctx.currentUser!, parseListQuery({ page, pageSize, keyword })),
+      await this.flowEngineService.listDrafts(ctx.currentUser!, {
+        ...parseListQuery({ page, pageSize, keyword }),
+        sortField,
+        sortOrder,
+      }),
     );
   }
 
