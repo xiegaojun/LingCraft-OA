@@ -132,6 +132,27 @@ describe('发布管理：版本信息接口（仅需登录，Seam A）', () => {
     });
   });
 
+  test('开发环境（无发布包元数据）web/dist/version.json 含不同 version 时仍返回根 package.json 的 version', async () => {
+    const distReleaseId = '20261229-180000-dist001';
+    const distBuildTime = '2026-12-29T10:00:00.000Z';
+    writeJson(path.join(packageRoot, 'web', 'dist', 'version.json'), {
+      releaseId: distReleaseId,
+      version: '9.9.9-dist',
+      buildTime: distBuildTime,
+    });
+    fs.rmSync(path.join(packageRoot, 'release-meta.json'));
+    fs.rmSync(path.join(packageRoot, 'web', 'version.json'));
+
+    const res = await getVersionInfo(adminToken);
+    expect(res.status).toBe(200);
+    // version 唯一来源为根 package.json；web/dist/version.json 仅补充开发构建的 releaseId / buildTime
+    expect(res.body.data).toEqual({
+      version: '0.9.9-dev',
+      releaseId: distReleaseId,
+      buildTime: distBuildTime,
+    });
+  });
+
   test('发布包根目录指向仓库根（开发环境）时回退根 package.json 的 version', async () => {
     const repoRoot = path.resolve(SERVER_DIR, '..');
     const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
