@@ -5,7 +5,9 @@ import {
   apiGetList,
   apiPost,
   cleanupTestData,
+  closeWindowChildTabs,
   createFlowCenterUser,
+  errorNotificationOf,
   fillControl,
   loginAs,
   openTodoDetail,
@@ -292,6 +294,7 @@ test.describe('转交撤回 / 退回转交人（#108，Seam B）', () => {
       targetUserId: transferee.id,
     });
     const taskForTransferee2 = (await todoOf(transferee.token))[0].taskId;
+    await closeWindowChildTabs(center);
     await center.getByTestId('window-refresh').click();
     await expect(center.getByTestId('flow-center-view')).toBeVisible();
     const detailPane2 = await openTodoDetail(center);
@@ -332,5 +335,33 @@ test.describe('转交撤回 / 退回转交人（#108，Seam B）', () => {
       data: { comment: null },
     });
     expect(returnRes.status()).toBe(400);
+  });
+
+  test('待办转交给自己：只读详情页以 Notification 报错且顶部不再出现错误条（#120）', async ({ page, request }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const scenario = await seedScenario(request, token, { prefix: 't120self', tableName: 'e2e_t120_self' });
+    const { approver, instanceId } = scenario;
+    const todoOf = async (userToken: string): Promise<TodoBody[]> =>
+      (await apiGetList<TodoBody>(request, userToken, '/api/flow-center/todo')).filter(
+        (item) => item.instanceId === instanceId,
+      );
+
+    await loginAs(page, approver.username, approver.password);
+    const { detailPane } = await openWorkbenchTodoDetail(page);
+    await expect(detailPane.getByTestId('runtime-flow-action-btn').filter({ hasText: '同意' })).toBeVisible();
+
+    // 把自己选为转交接收人：服务端拒绝，错误以右上角 Notification 弹出，表单顶部不渲染 error 型错误条
+    await pickRemoteUserSelect(page, detailPane.getByTestId('runtime-transfer-user-select'), ['审批人甲']);
+    await detailPane.getByTestId('runtime-transfer-submit').click();
+    const notification = errorNotificationOf(page, '不能转交给自己');
+    await expect(notification).toBeVisible();
+    await expect(notification.locator('.el-notification__title')).toHaveText('操作失败');
+    await expect(detailPane.getByTestId('runtime-form-error')).toHaveCount(0);
+    await expect(detailPane.getByTestId('runtime-flow-action-error')).toHaveCount(0);
+    await expect(detailPane.locator('.el-alert--error')).toHaveCount(0);
+    await expect(detailPane.getByTestId('runtime-save-success')).toHaveCount(0);
+    await expect(detailPane.getByTestId('runtime-flow-actions')).toBeVisible();
+    expect(await todoOf(approver.token)).toHaveLength(1);
   });
 });

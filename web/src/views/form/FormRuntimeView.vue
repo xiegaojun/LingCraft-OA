@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, provide, reactive, ref, watch, type Component } from 'vue';
 import { useRoute } from 'vue-router';
 import FormCreate from '@form-create/element-ui';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElNotification } from 'element-plus';
 import {
   createRecord,
   fetchForm,
@@ -157,11 +157,15 @@ const todoWidget = useTodoWidgetStore();
 
 const loading = ref(true);
 const loadError = ref('');
-const errorMessage = ref('');
 const savedTip = ref('');
 const saving = ref(false);
 const form = ref<FormItem | null>(null);
 const activeRecordId = ref<number | null>(null);
+
+/** 表单运行时错误统一以右上角 Notification 弹出：标题固定「操作失败」，正文为错误文案 */
+function notifyError(message: string): void {
+  ElNotification.error({ title: '操作失败', message, duration: 5000 });
+}
 
 /** 表单级配置（标签位置/宽度、尺寸、必填星号、提交/重置按钮、表单事件）；历史数据缺失时按默认值 */
 const formSettings = computed<FormSettings>(() => {
@@ -198,7 +202,6 @@ const submittingApproval = ref(false);
 const buttonCatalog = ref<Record<number, ButtonItem>>({});
 /** 只读详情模式下的流程详情（票 #87：按当前用户身份显示流程按钮与审批按钮） */
 const flowDetail = ref<FlowDetail | null>(null);
-const flowActionError = ref('');
 const flowActionBusy = ref(false);
 /**
  * 只读详情待执行的流程动作（审批按钮 / 转交 / 撤回转交 / 退回转交人；备注弹窗确认或跳过后执行，关闭弹窗=取消不执行）
@@ -1074,7 +1077,6 @@ async function loadOptions(loadedForm: FormItem): Promise<void> {
 async function load(): Promise<void> {
   loading.value = true;
   loadError.value = '';
-  errorMessage.value = '';
   savedTip.value = '';
   try {
     if (!formId.value) {
@@ -1090,7 +1092,6 @@ async function load(): Promise<void> {
     activeFlowStatus.value = 'none';
     activeFlowInstanceId.value = null;
     flowDetail.value = null;
-    flowActionError.value = '';
     pendingDetailAction.value = null;
     transferUserId.value = null;
     commentDialogVisible.value = false;
@@ -1117,7 +1118,7 @@ async function load(): Promise<void> {
     } catch (error) {
       // 已删记录只读查看：关联目标表单可能已软删导致候选项读取失败，字段值与回显名称随记录返回，不阻断查看
       if (props.deleted !== true) {
-        errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '选项加载失败';
+        notifyError(error instanceof ApiError || error instanceof Error ? error.message : '选项加载失败');
       }
     }
     const requestedRecordId = targetRecordId();
@@ -1137,7 +1138,7 @@ async function load(): Promise<void> {
           await loadDetailFlow();
         }
       } catch (error) {
-        errorMessage.value = error instanceof ApiError ? error.message : '记录加载失败';
+        notifyError(error instanceof ApiError ? error.message : '记录加载失败');
       }
     }
   } catch (error) {
@@ -1157,12 +1158,11 @@ async function loadDetailFlow(): Promise<void> {
     flowDetail.value = null;
     return;
   }
-  flowActionError.value = '';
   try {
     flowDetail.value = await fetchRecordFlowDetail(formId.value, activeRecordId.value);
   } catch (error) {
     flowDetail.value = null;
-    flowActionError.value = error instanceof ApiError || error instanceof Error ? error.message : '流程信息加载失败';
+    notifyError(error instanceof ApiError || error instanceof Error ? error.message : '流程信息加载失败');
   }
 }
 
@@ -1190,15 +1190,13 @@ async function refreshDetailFlowAfterAction(message: string): Promise<void> {
       runtimeState.flowDetailRefreshSeq += 1;
     }
   } catch (error) {
-    flowActionError.value =
-      error instanceof ApiError || error instanceof Error ? error.message : '流程信息刷新失败，请稍后重试';
+    notifyError(error instanceof ApiError || error instanceof Error ? error.message : '流程信息刷新失败，请稍后重试');
   }
 }
 
 /** 点击详情审批按钮：该出线按钮开启审批备注时先弹备注框（留空可跳过），未开启时直接执行 */
 function requestDetailApprove(button: FlowActionButton): void {
   if (!pendingApproveTask.value || flowActionBusy.value) return;
-  flowActionError.value = '';
   const commentEnabled = button.commentEnabled ?? detailFlowCommentEnabled.value;
   if (!commentEnabled) {
     void runDetailApprove(button, null);
@@ -1211,9 +1209,8 @@ function requestDetailApprove(button: FlowActionButton): void {
 /** 点击详情「转交」：需先选择目标用户；当前审批节点开启审批备注时先弹备注框（沿用详情聚合开关） */
 function requestDetailTransfer(): void {
   if (!pendingApproveTask.value || flowActionBusy.value) return;
-  flowActionError.value = '';
   if (transferUserId.value === null) {
-    flowActionError.value = '请选择转交目标用户';
+    notifyError('请选择转交目标用户');
     return;
   }
   if (!detailFlowCommentEnabled.value) {
@@ -1227,7 +1224,6 @@ function requestDetailTransfer(): void {
 /** 点击详情「撤回转交」（#108）：始终弹出审批备注弹窗（可跳过），确认或跳过后由转交人收回对应转交任务 */
 function requestDetailTransferRevoke(taskId: number): void {
   if (!Number.isInteger(taskId) || taskId <= 0 || flowActionBusy.value) return;
-  flowActionError.value = '';
   pendingDetailAction.value = { kind: 'transfer-revoke', taskId };
   commentDialogVisible.value = true;
 }
@@ -1235,7 +1231,6 @@ function requestDetailTransferRevoke(taskId: number): void {
 /** 点击详情「退回转交人」（#108）：始终弹出审批备注弹窗（可跳过），确认或跳过后把对应转交任务退回直接转交人 */
 function requestDetailTransferReturn(taskId: number): void {
   if (!Number.isInteger(taskId) || taskId <= 0 || flowActionBusy.value) return;
-  flowActionError.value = '';
   pendingDetailAction.value = { kind: 'transfer-return', taskId };
   commentDialogVisible.value = true;
 }
@@ -1272,7 +1267,6 @@ async function runDetailApprove(button: FlowActionButton, comment: string | null
   const task = pendingApproveTask.value;
   if (!task || flowActionBusy.value) return;
   flowActionBusy.value = true;
-  flowActionError.value = '';
   try {
     await approveTask(task.id, comment ?? undefined, button.edgeId || null);
     let message = '审批已提交';
@@ -1283,8 +1277,7 @@ async function runDetailApprove(button: FlowActionButton, comment: string | null
     }
     await refreshDetailFlowAfterAction(message);
   } catch (error) {
-    flowActionError.value =
-      error instanceof ApiError || error instanceof Error ? error.message : '审批处理失败，请稍后重试';
+    notifyError(error instanceof ApiError || error instanceof Error ? error.message : '审批处理失败，请稍后重试');
   } finally {
     flowActionBusy.value = false;
   }
@@ -1295,13 +1288,11 @@ async function runDetailTransfer(comment: string | null): Promise<void> {
   const task = pendingApproveTask.value;
   if (!task || flowActionBusy.value || transferUserId.value === null) return;
   flowActionBusy.value = true;
-  flowActionError.value = '';
   try {
     await transferTask(task.id, { targetUserId: transferUserId.value, comment: comment ?? undefined });
     await refreshDetailFlowAfterAction('审批已转交');
   } catch (error) {
-    flowActionError.value =
-      error instanceof ApiError || error instanceof Error ? error.message : '转交失败，请稍后重试';
+    notifyError(error instanceof ApiError || error instanceof Error ? error.message : '转交失败，请稍后重试');
   } finally {
     flowActionBusy.value = false;
   }
@@ -1311,13 +1302,11 @@ async function runDetailTransfer(comment: string | null): Promise<void> {
 async function handleDetailWithdrawApprove(taskId: number): Promise<void> {
   if (flowActionBusy.value) return;
   flowActionBusy.value = true;
-  flowActionError.value = '';
   try {
     await withdrawApproveTask(taskId);
     await refreshDetailFlowAfterAction('已撤回审批');
   } catch (error) {
-    flowActionError.value =
-      error instanceof ApiError || error instanceof Error ? error.message : '撤回审批失败，请稍后重试';
+    notifyError(error instanceof ApiError || error instanceof Error ? error.message : '撤回审批失败，请稍后重试');
   } finally {
     flowActionBusy.value = false;
   }
@@ -1327,13 +1316,11 @@ async function handleDetailWithdrawApprove(taskId: number): Promise<void> {
 async function runDetailTransferRevoke(taskId: number, comment: string | null): Promise<void> {
   if (flowActionBusy.value) return;
   flowActionBusy.value = true;
-  flowActionError.value = '';
   try {
     await revokeTransferTask(taskId, comment ?? undefined);
     await refreshDetailFlowAfterAction('已撤回转交');
   } catch (error) {
-    flowActionError.value =
-      error instanceof ApiError || error instanceof Error ? error.message : '撤回转交失败，请稍后重试';
+    notifyError(error instanceof ApiError || error instanceof Error ? error.message : '撤回转交失败，请稍后重试');
   } finally {
     flowActionBusy.value = false;
   }
@@ -1343,13 +1330,11 @@ async function runDetailTransferRevoke(taskId: number, comment: string | null): 
 async function runDetailTransferReturn(taskId: number, comment: string | null): Promise<void> {
   if (flowActionBusy.value) return;
   flowActionBusy.value = true;
-  flowActionError.value = '';
   try {
     await returnTransferTask(taskId, comment ?? undefined);
     await refreshDetailFlowAfterAction('已退回转交人');
   } catch (error) {
-    flowActionError.value =
-      error instanceof ApiError || error instanceof Error ? error.message : '退回转交人失败，请稍后重试';
+    notifyError(error instanceof ApiError || error instanceof Error ? error.message : '退回转交人失败，请稍后重试');
   } finally {
     flowActionBusy.value = false;
   }
@@ -1360,13 +1345,11 @@ async function handleDetailWithdraw(): Promise<void> {
   const detail = flowDetail.value;
   if (!detail || flowActionBusy.value) return;
   flowActionBusy.value = true;
-  flowActionError.value = '';
   try {
     await withdrawInstance(detail.instance.id);
     await refreshDetailFlowAfterAction('流程已撤回');
   } catch (error) {
-    flowActionError.value =
-      error instanceof ApiError || error instanceof Error ? error.message : '撤回失败，请稍后重试';
+    notifyError(error instanceof ApiError || error instanceof Error ? error.message : '撤回失败，请稍后重试');
   } finally {
     flowActionBusy.value = false;
   }
@@ -1376,21 +1359,20 @@ async function handleDetailWithdraw(): Promise<void> {
 async function handleDetailResubmit(): Promise<void> {
   const detail = flowDetail.value;
   if (!detail || !formId.value || activeRecordId.value === null || flowActionBusy.value) return;
-  flowActionError.value = '';
   const boundError = validateBoundInitiatorFields(
     boundResubmitNodes.value,
     form.value?.fields ?? [],
     (detail.record ?? {}) as Record<string, unknown>,
   );
   if (boundError) {
-    flowActionError.value = boundError;
+    notifyError(boundError);
     return;
   }
   const selections: Record<string, number[]> = {};
   for (const node of manualResubmitNodes.value) {
     const ids = (approverSelections[node.nodeId] ?? []).filter((id) => Number.isInteger(id) && id > 0);
     if (ids.length === 0) {
-      flowActionError.value = `审批节点「${node.nodeName}」为发起人自选，请选择审批人`;
+      notifyError(`审批节点「${node.nodeName}」为发起人自选，请选择审批人`);
       return;
     }
     selections[node.nodeId] = ids;
@@ -1404,8 +1386,7 @@ async function handleDetailResubmit(): Promise<void> {
     });
     await refreshDetailFlowAfterAction(`已重新提交审批（流程实例 ID：${instance.id}）`);
   } catch (error) {
-    flowActionError.value =
-      error instanceof ApiError || error instanceof Error ? error.message : '重新提交失败，请稍后重试';
+    notifyError(error instanceof ApiError || error instanceof Error ? error.message : '重新提交失败，请稍后重试');
   } finally {
     flowActionBusy.value = false;
   }
@@ -1508,7 +1489,6 @@ async function handleSubmit(
   options: { validate?: boolean; draft?: boolean; completeTab?: boolean } = {},
 ): Promise<FormRecordItem | undefined> {
   if (!form.value || !formId.value || saving.value) return undefined;
-  errorMessage.value = '';
   savedTip.value = '';
   if (options.validate !== false) {
     const api = fapi.value;
@@ -1564,7 +1544,7 @@ async function handleSubmit(
     }
     return saved;
   } catch (error) {
-    errorMessage.value = error instanceof ApiError || error instanceof Error ? error.message : '保存失败，请稍后重试';
+    notifyError(error instanceof ApiError || error instanceof Error ? error.message : '保存失败，请稍后重试');
     return undefined;
   } finally {
     saving.value = false;
@@ -1807,7 +1787,7 @@ async function handleSubmitWithApproval(): Promise<void> {
   // 绑定字段为空时在保存前阻断提交并提示（不产生无审批人的记录保存）
   const boundError = validateBoundInitiatorFields(boundInitiatorNodes.value, form.value?.fields ?? [], currentValues());
   if (boundError) {
-    errorMessage.value = boundError;
+    notifyError(boundError);
     savedTip.value = '';
     return;
   }
@@ -1882,16 +1862,15 @@ async function handleLayoutButtonClick(node: FormButtonLayoutNode): Promise<void
 /** 提交审批：创建流程实例并回写记录 flow_status = pending、flow_instance_id；提交后表单只读 */
 async function handleSubmitApproval(): Promise<void> {
   if (!formId.value || activeRecordId.value === null || submittingApproval.value) return;
-  errorMessage.value = '';
   savedTip.value = '';
   const flowId = boundFlows.value.length > 1 ? selectedFlowId.value : (boundFlows.value[0]?.id ?? null);
   if (flowId === null) {
-    errorMessage.value = '请选择要提交的流程';
+    notifyError('请选择要提交的流程');
     return;
   }
   const boundError = validateBoundInitiatorFields(boundInitiatorNodes.value, form.value?.fields ?? [], currentValues());
   if (boundError) {
-    errorMessage.value = boundError;
+    notifyError(boundError);
     return;
   }
   // 发起人自选节点（未绑定字段）：提交前必须为每个节点选择至少一名审批人
@@ -1899,7 +1878,7 @@ async function handleSubmitApproval(): Promise<void> {
   for (const node of manualInitiatorNodes.value) {
     const ids = (approverSelections[node.nodeId] ?? []).filter((id) => Number.isInteger(id) && id > 0);
     if (ids.length === 0) {
-      errorMessage.value = `审批节点「${node.nodeName}」为发起人自选，请选择审批人`;
+      notifyError(`审批节点「${node.nodeName}」为发起人自选，请选择审批人`);
       return;
     }
     approverSelectionsPayload[node.nodeId] = ids;
@@ -1921,8 +1900,7 @@ async function handleSubmitApproval(): Promise<void> {
       recordId: activeRecordId.value,
     });
   } catch (error) {
-    errorMessage.value =
-      error instanceof ApiError || error instanceof Error ? error.message : '提交审批失败，请稍后重试';
+    notifyError(error instanceof ApiError || error instanceof Error ? error.message : '提交审批失败，请稍后重试');
   } finally {
     submittingApproval.value = false;
   }
@@ -2015,24 +1993,6 @@ provide(FORM_RUNTIME_KEY, {
         </span>
       </header>
 
-      <el-alert
-        v-if="errorMessage"
-        :title="errorMessage"
-        type="error"
-        show-icon
-        :closable="false"
-        class="runtime-alert"
-        data-testid="runtime-form-error"
-      />
-      <el-alert
-        v-if="flowActionError"
-        :title="flowActionError"
-        type="error"
-        show-icon
-        :closable="false"
-        class="runtime-alert"
-        data-testid="runtime-flow-action-error"
-      />
       <el-alert
         v-if="savedTip"
         :title="savedTip"

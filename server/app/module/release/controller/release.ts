@@ -14,6 +14,7 @@ import { success, ApiError, type ApiEnvelope } from '../../../lib/api_response.t
 import { requireObject } from '../../../lib/validation.ts';
 import { PermissionService } from '../../perm/service/PermissionService.ts';
 import { ReleaseRegistryService } from '../service/ReleaseRegistryService.ts';
+import { ReleaseVersionService, type ReleaseVersionInfo } from '../service/ReleaseVersionService.ts';
 import { ReleaseServerService } from '../service/ReleaseServerService.ts';
 import { ReleaseActionService } from '../service/ReleaseActionService.ts';
 import { ReleaseSslService } from '../service/ReleaseSslService.ts';
@@ -31,7 +32,7 @@ function parseEnvKeyParam(raw: string): DeployEnvKey {
 /**
  * 「发布管理」接口（/api/release，统一响应 { code, message, data }）：
  * 切片 2：只读概览/聚合/任务台账、服务器凭据加密配置与环境目标配置；
- * 所有接口需 release-manage 菜单权限，写操作另需对应固定按钮权限与环境角色硬限制（admin 不豁免环境角色）。
+ * 除仅需登录的只读 /version-info 外，所有接口需 release-manage 菜单权限，写操作另需对应固定按钮权限与环境角色硬限制（admin 不豁免环境角色）。
  */
 @HTTPController({ path: '/api/release' })
 export class ReleaseController {
@@ -45,6 +46,9 @@ export class ReleaseController {
   private readonly releaseRegistryService: ReleaseRegistryService;
 
   @Inject()
+  private readonly releaseVersionService: ReleaseVersionService;
+
+  @Inject()
   private readonly releaseActionService: ReleaseActionService;
 
   @Inject()
@@ -54,6 +58,12 @@ export class ReleaseController {
   async context(@HTTPContext() ctx: Context): Promise<ApiEnvelope<unknown>> {
     await this.permissionService.assertReleaseMenuPermission(ctx.currentUser!);
     return success(await this.releaseRegistryService.getContext(ctx.app.config.release.runtimeEnv));
+  }
+
+  /** 当前运行版本信息：仅需登录（设置页展示与检查最新版本基线），不校验发布管理菜单/按钮权限 */
+  @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/version-info' })
+  async versionInfo(@HTTPContext() ctx: Context): Promise<ApiEnvelope<ReleaseVersionInfo>> {
+    return success(this.releaseVersionService.readVersionInfo(ctx.app.config.release.packageRoot));
   }
 
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/servers' })

@@ -22,6 +22,7 @@ import type {
   FormTableRow,
   SubFormField,
 } from '@/types/api';
+import FileTypeIcon from '@/views/file/FileTypeIcon.vue';
 import RuntimeChartNode from './RuntimeChartNode.vue';
 import RuntimeDataTable from './RuntimeDataTable.vue';
 import RuntimeDisplayNode from './RuntimeDisplayNode.vue';
@@ -521,6 +522,40 @@ function renderCityPreview(type: string, attrs: AttrMap): VNode {
           'data-testid': 'designer-preview-city-cascader',
         }),
         h('span', { class: 'lc-dp-city-hint' }, formatCityValue(path)),
+      ]),
+    ],
+    attrs,
+  );
+}
+
+function renderUploadPreview(type: string, attrs: AttrMap): VNode {
+  const imageCard = h(
+    'div',
+    { class: ['lc-dp-upload-card', 'is-image'], 'data-testid': 'designer-preview-upload-image' },
+    [h('span', { class: 'lc-dp-upload-thumb' }, [h(FileTypeIcon, { kind: 'image', size: 36 })])],
+  );
+  const fileCard = h(
+    'div',
+    { class: ['lc-dp-upload-card', 'is-file'], 'data-testid': 'designer-preview-upload-file' },
+    [
+      h(FileTypeIcon, { name: '示例文档.pdf', size: 36 }),
+      h('span', { class: 'lc-dp-upload-name', title: '示例文档.pdf' }, '示例文档.pdf'),
+    ],
+  );
+  const addCard = h('div', { class: ['lc-dp-upload-card', 'is-add'], 'data-testid': 'designer-preview-upload-add' }, [
+    h('span', { class: 'lc-dp-upload-plus', 'aria-hidden': 'true' }, '+'),
+    h('span', { class: 'lc-dp-upload-add-text' }, '上传'),
+  ]);
+  return fieldRoot(
+    type,
+    {},
+    [
+      h('div', { class: 'lc-dp-field-render' }, [
+        h('div', { class: 'lc-dp-upload-grid', 'data-testid': 'designer-preview-upload-grid' }, [
+          imageCard,
+          fileCard,
+          addCard,
+        ]),
       ]),
     ],
     attrs,
@@ -1151,6 +1186,8 @@ function renderCanvasPreview(
         return renderCityPreview(type, attrs);
       case 'lcTdtMap':
         return renderTdtMapPreview(type, attrs);
+      case 'upload':
+        return renderUploadPreview(type, attrs);
       case 'lcDataSelect':
         return renderDataSelectPreview(type, attrs);
       case 'lcDataTable':
@@ -1423,3 +1460,4 @@ const designerRegistry = FcDesigner as unknown as DesignerRegistry;
 designerRegistry.designerForm.component('FcRow', FcRowCanvasPreview);
 designerRegistry.designerForm.component('TableForm', TableFormCanvasPreview);
 designerRegistry.designerForm.component('TableFormColumn', TableFormColumnCanvasPreview);
+designerRegistry.designerForm.component('upload', makeCanvasPreview('upload', '上传', false, true));

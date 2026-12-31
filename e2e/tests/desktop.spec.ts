@@ -185,6 +185,9 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await appWindow.getByTestId('window-refresh').click();
     await expect(search).toHaveValue('');
     await expect(appWindow.getByTestId('user-table')).toContainText('admin');
+    // 仅根标签：刷新后保持原标题栏，不出现标签栏
+    await expect(appWindow.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(appWindow.getByTestId('window-tab-root')).toHaveCount(0);
   });
 
   test('窗口 z-index 焦点栈：新开窗口置顶，点击窗口置顶', async ({ page }) => {
@@ -597,7 +600,7 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(page.getByTestId('desktop-icon-app-manage')).toBeVisible();
   });
 
-  test('窗口内标签页并入标题栏：仅根标签不显示标签栏，子标签与窗口按钮同行，根标签不可关闭，切换保态，窗口刷新重置回根标签', async ({
+  test('窗口内标签页并入标题栏：仅根标签不显示标签栏，子标签与窗口按钮同行，根标签不可关闭，切换保态，窗口刷新仅重新挂载当前激活标签并保留全部标签', async ({
     page,
   }) => {
     await loginAsAdmin(page);
@@ -659,14 +662,60 @@ test.describe('桌面壳与窗口管理器（Seam B 冒烟）', () => {
     await expect(designer).toHaveCount(0);
     await expect(win.getByTestId('form-table')).toBeVisible();
 
-    // 再次打开子标签后点击窗口刷新：清空子标签回根标签
+    // 再次打开子标签：记录子标签 id，切到根标签记录根标签状态（搜索词），再切回子标签填写内容
     await win.getByTestId('form-create-btn').click();
     await expect(win.getByTestId('window-tab')).toHaveCount(1);
+    await expect(win.getByTestId('window-tab')).toHaveAttribute('data-active', 'true');
     await expect(designer).toBeVisible();
+    const childTabId = await win
+      .locator('.app-window-tab-panel[data-tab-kind="form-designer"]')
+      .getAttribute('data-tab-id');
+    expect(childTabId).toBeTruthy();
+    await rootTab.click();
+    const formSearch = win.getByTestId('form-search-input');
+    await formSearch.fill('E2E 保留的搜索词');
+    await child.click();
+    await designer.getByTestId('designer-form-name').fill('刷新前表单名');
+    await expect(designer.getByTestId('designer-form-name')).toHaveValue('刷新前表单名');
+
+    // 当前激活子标签时刷新：保留全部标签与当前激活标签 id，仅该子标签重新挂载并重置内容，根标签状态不变
     await win.getByTestId('window-refresh').click();
+    await expect(win.getByTestId('window-tab-root')).toHaveCount(1);
+    await expect(win.getByTestId('window-tab')).toHaveCount(1);
+    await expect(win.getByTestId('window-tab')).toHaveAttribute('data-active', 'true');
+    await expect(win.getByTestId('window-tab-root')).toHaveAttribute('data-active', 'false');
+    await expect(win.getByTestId('window-tabs')).toBeVisible();
+    await expect(win.locator('.app-window-tab-panel[data-tab-kind="form-designer"]')).toHaveAttribute(
+      'data-tab-id',
+      childTabId!,
+    );
+    await expect(designer).toBeVisible();
+    await expect(designer.getByTestId('designer-form-name')).toHaveValue('');
+    await rootTab.click();
+    await expect(formSearch).toHaveValue('E2E 保留的搜索词');
+
+    // 填写子标签内容后切回根标签；当前激活根标签时刷新：仅根标签重新挂载并重置搜索词，子标签保留且状态不变
+    await child.click();
+    await designer.getByTestId('designer-form-name').fill('根标签刷新保留的子标签状态');
+    await rootTab.click();
+    await win.getByTestId('window-refresh').click();
+    await expect(formSearch).toHaveValue('');
+    await expect(win.getByTestId('window-tab')).toHaveCount(1);
+    await expect(win.getByTestId('window-tab')).toHaveAttribute('data-active', 'false');
+    await expect(win.getByTestId('window-tab-root')).toHaveAttribute('data-active', 'true');
+    await expect(win.getByTestId('window-tabs')).toBeVisible();
+    await child.click();
+    await expect(designer).toBeVisible();
+    await expect(designer.getByTestId('designer-form-name')).toHaveValue('根标签刷新保留的子标签状态');
+
+    // 关闭子标签回到仅根标签：刷新后不出现标签栏，标题栏保持原标题栏样式
+    await child.getByTestId('window-tab-close').click();
     await expect(win.getByTestId('window-tab')).toHaveCount(0);
     await expect(win.getByTestId('window-tabs')).toHaveCount(0);
     await expect(designer).toHaveCount(0);
+    await win.getByTestId('window-refresh').click();
+    await expect(win.getByTestId('window-tabs')).toHaveCount(0);
+    await expect(win.getByTestId('window-tab-root')).toHaveCount(0);
     await expect(win.getByTestId('window-titlebar')).toContainText('表单设计');
     await expect(win.getByTestId('form-table')).toBeVisible();
   });

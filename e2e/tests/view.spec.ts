@@ -336,11 +336,22 @@ test.describe('视图设计器与单表单视图运行时（Seam B 冒烟）', (
     await expect(viewWin.getByTestId('window-tabs')).toHaveCount(0);
     await expect(viewWin.getByTestId('window-titlebar')).toBeVisible();
 
-    // 窗口刷新清空子标签回到根标签
+    // 窗口刷新仅重新挂载当前激活子标签：保留全部标签与激活状态，子标签内容重新拉取并重置为初始态
     await viewWin.getByTestId('view-add-btn').click();
     await expect(viewWin.getByTestId('window-tab')).toHaveCount(1);
-    await expect(viewWin.getByTestId('form-runtime-view')).toBeVisible();
+    const refreshPane = viewWin.getByTestId('form-runtime-view');
+    await expect(refreshPane).toBeVisible();
+    await refreshPane.getByTestId('runtime-field-title').fill('刷新前临时输入');
     await viewWin.getByTestId('window-refresh').click();
+    await expect(viewWin.getByTestId('window-tab-root')).toHaveCount(1);
+    await expect(viewWin.getByTestId('window-tab')).toHaveCount(1);
+    await expect(viewWin.getByTestId('window-tab')).toHaveAttribute('data-active', 'true');
+    await expect(viewWin.getByTestId('window-tabs')).toBeVisible();
+    const refreshedPane = viewWin.getByTestId('form-runtime-view');
+    await expect(refreshedPane).toBeVisible();
+    await expect(refreshedPane.getByTestId('runtime-field-title')).toHaveValue('');
+    // 手动关闭子标签回到根标签
+    await viewWin.getByTestId('window-tab').getByTestId('window-tab-close').click();
     await expect(viewWin.getByTestId('window-tab')).toHaveCount(0);
     await expect(viewWin.getByTestId('form-runtime-view')).toHaveCount(0);
     await expect(viewWin.getByTestId('window-tabs')).toHaveCount(0);

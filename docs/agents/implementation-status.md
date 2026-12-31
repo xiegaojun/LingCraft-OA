@@ -11,13 +11,17 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 | 票 | 内容 | 状态 / 合并提交 |
 |---|---|---|
-| #114 | 窗口刷新：仅刷新当前激活标签，保留全部已打开标签 | 待实施 |
-| #115 | 表单设计器：补齐文字/展示值/链接/段落/中文大写金额组件图标 | 待实施 |
-| #116 | 上传字段：运行时改为 picture-card 卡片网格与文件类型图标 | 待实施 |
+| #114 | 窗口刷新：仅刷新当前激活标签，保留全部已打开标签 | 已合并 `3e4e3d5` |
+- #114 窗口刷新仅刷新当前激活标签并保留全部标签 合并提交 `3e4e3d543389f0be62b20eb434b67bdf53f507fe`（typecheck/lint/format/build、desktop.spec 21/21）
+| #115 | 表单设计器：补齐文字/展示值/链接/段落/中文大写金额组件图标 | 已合并 `c8a124c` |
+- #115 表单设计器 5 个组件图标补齐 合并提交 `c8a124ce6b4cd15bfdde96c0efab36f191a7e420`（typecheck/lint/format/build、form-designer-component-icons + form-display-components E2E 通过）
+| #116 | 上传字段：运行时改为 picture-card 卡片网格与文件类型图标 | 已合并 `b23e92c` |
+- #116 上传字段 picture-card 卡片网格与文件类型图标 合并提交 `b23e92c4f587ccd49441561c341c7218a504c4d5`（typecheck/lint/format/build、form-upload-card + form-canvas-preview E2E 通过）
 | #117 | 流程：开始节点四向锚点并允许入线（退回发起人） | 待实施 |
 | #118 | 流程：会签进行中可撤回本人已同意的审批 | 待实施 |
 | #119 | 审批记录：当前节点卡即时显示审批备注与转交信息 | 待实施 |
-| #120 | 表单运行时：顶部报错统一改为 Notification | 待实施 |
+| #120 | 表单运行时：顶部报错统一改为 Notification | 已合并 `877f2f7` |
+- #120 表单运行时顶部报错统一改为 Notification 合并提交 `877f2f74a10ff0557bcd69a4e8b8eb941793d167`（typecheck/lint/format/build、flow-transfer-undo + form 等 32 例 E2E 通过）
 | #121 | 列排序底座与视图运行时（含 API 自定义数据源透传） | 待实施 |
 | #122 | 列排序：用户、角色、组织成员与弹窗选择器表格 | 待实施 |
 | #123 | 列排序：菜单、表单、视图、流程、看板管理列表 | 待实施 |
@@ -25,7 +29,8 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #125 | 列排序：文件管理与回收站列表 | 待实施 |
 | #126 | 发布版本号：默认版本、发布链路与发布弹窗版本号 | 待实施 |
 | #127 | 发布版本号：发布管理顶部当前版本与版本列表版本号列 | 待实施 |
-| #128 | 设置：版本与更新卡片及检查最新版本 | 待实施 |
+| #128 | 设置：版本与更新卡片及检查最新版本 | 已合并 `ca89549` |
+- #128 设置页「版本与更新」卡片与检查最新版本 合并提交 `ca8954954bb1217083a1533e58661a672cb021a8`（release-version-info 7/7 + settings/version-update/settings-version 10/10、typecheck/lint/format/build）
 
 ## v6 实施（Spec #102：表单/流程设计评审修复）
 

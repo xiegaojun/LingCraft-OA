@@ -19,6 +19,8 @@ declare module 'egg' {
     /** 发布管理配置（票 #71，LC_RUNTIME_ENV 与 RELEASE_* 环境变量） */
     release: {
       runtimeEnv: 'development' | 'test' | 'production';
+      /** 当前运行发布包根目录（含 release-meta.json / web/version.json；开发环境为仓库根） */
+      packageRoot: string;
       releaseBaseDir: string;
       remoteReleaseBaseDir?: string;
       remoteReleaseStateRoot?: string;
