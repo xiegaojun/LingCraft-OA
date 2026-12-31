@@ -376,6 +376,8 @@ test.describe('视图内联自定义按钮与事件配置（Seam B）', () => {
 
     // 切换普通用户：仅授权的自定义按钮可见（未授权的保密按钮不显示）
     await page.getByTestId('logout').click();
+    // 等待登出落地，避免 goto('/') 在 token 清除前被重定向回 /desktop
+    await page.waitForURL(/\/login(\?.*)?$/, { timeout: 30_000 });
     await loginAs(page, 'e2e-view-custom-user', 'e2e-view-custom-pass');
     const icon = page.locator(`.desktop-icon[data-menu-id="${menu.id}"]`);
     await expect(icon).toBeVisible();

@@ -382,9 +382,10 @@ test.describe('流程按钮 v3：设计器出线按钮/抄送配置与待办按�
       await expect(detail1.getByTestId('runtime-transfer-user-select')).toBeVisible();
       await expect(detail1.getByTestId('runtime-transfer-submit')).toBeVisible();
       await actionBtns.filter({ hasText: '转总监审批' }).click();
-      // 处理成功：只读详情子标签不关闭、原地刷新（流程按钮消失）
+      // 处理成功：只读详情子标签不关闭、原地刷新；出线审批按钮消失，按能力字段出现「撤回审批」（#107）
       await expect(detail1.getByTestId('runtime-save-success')).toContainText('审批已提交');
-      await expect(detail1.getByTestId('runtime-flow-actions')).toHaveCount(0);
+      await expect(detail1.getByTestId('runtime-flow-action-btn')).toHaveCount(0);
+      await expect(detail1.getByTestId('runtime-flow-withdraw-approve-btn')).toHaveCount(1);
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 
       // 沿边抄送生成抄送记录（节点名称取连线起点节点）

@@ -206,7 +206,7 @@ test.describe('流程设计器单向箭头 + 审批/抄送「指定组织」（S
     const approvalNode = saved.definition.nodes.find((node) => node.type === 'approval')!;
     expect(approvalNode.approver).toEqual({ type: 'dept', deptIds: [parentDept.id] });
     const approvalOutEdge = saved.definition.edges.find((edge) => edge.sourceNodeId === approvalNode.id)!;
-    expect(approvalOutEdge.button).toEqual({ name: '同意', icon: null });
+    expect(approvalOutEdge.button).toEqual({ name: '同意', icon: null, commentEnabled: false });
     expect(approvalOutEdge.cc).toEqual({ type: 'dept', deptIds: [parentDept.id, productDept.id] });
 
     // ---------- 2. 提交快照：审批/抄送均按提交瞬间所选部门的直属启用成员展开 ----------

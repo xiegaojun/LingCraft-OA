@@ -185,7 +185,14 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
     await expect(editSwitch.locator('input')).toHaveAttribute('aria-checked', 'true');
     await editSwitch.click();
     await expect(editSwitch.locator('input')).toHaveAttribute('aria-checked', 'false');
+    const updatedResp = page.waitForResponse(
+      (resp) =>
+        /^\/api\/flows\/\d+$/.test(new URL(resp.url()).pathname) &&
+        resp.request().method() === 'PUT' &&
+        resp.status() < 400,
+    );
     await designWin.getByTestId('flow-save-btn').click();
+    await updatedResp;
     await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
 
     const updatedFlows = await apiGetList<SavedFlowBody>(request, token, '/api/flows');

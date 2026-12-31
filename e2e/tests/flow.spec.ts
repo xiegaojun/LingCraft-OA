@@ -637,7 +637,9 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
 
       await toGmBtn.click();
       await expect(detail1.getByTestId('runtime-save-success')).toContainText('审批已提交');
-      await expect(detail1.getByTestId('runtime-flow-actions')).toHaveCount(0);
+      // 出线审批按钮消失；下一节点尚无处理记录，按能力字段出现「撤回审批」（#107）
+      await expect(detail1.getByTestId('runtime-flow-action-btn')).toHaveCount(0);
+      await expect(detail1.getByTestId('runtime-flow-withdraw-approve-btn')).toHaveCount(1);
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 
       // 沿边抄送：抄送接收人收到抄送记录（节点名称取连线起点节点「部门审批」）
