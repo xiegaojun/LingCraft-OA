@@ -11,7 +11,8 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 
 | 票 | 内容 | 状态 / 合并提交 |
 |---|---|---|
-| #114 | 窗口刷新：仅刷新当前激活标签，保留全部已打开标签 | 待实施 |
+| #114 | 窗口刷新：仅刷新当前激活标签，保留全部已打开标签 | 已合并 `3e4e3d5` |
+- #114 窗口刷新仅刷新当前激活标签并保留全部标签 合并提交 `3e4e3d543389f0be62b20eb434b67bdf53f507fe`（typecheck/lint/format/build、desktop.spec 21/21）
 | #115 | 表单设计器：补齐文字/展示值/链接/段落/中文大写金额组件图标 | 已合并 `c8a124c` |
 - #115 表单设计器 5 个组件图标补齐 合并提交 `c8a124ce6b4cd15bfdde96c0efab36f191a7e420`（typecheck/lint/format/build、form-designer-component-icons + form-display-components E2E 通过）
 | #116 | 上传字段：运行时改为 picture-card 卡片网格与文件类型图标 | 已合并 `b23e92c` |
