@@ -5,6 +5,7 @@ import {
   apiPut,
   buttonDefinitionByCode,
   cleanupTestData,
+  closeWindowChildTabs,
   loginAs,
   loginAsAdmin,
   loginToken,
@@ -521,14 +522,9 @@ test.describe('视图入口语义（#87 F3，Seam B）', () => {
       return { viewWin, detailPane };
     };
 
+    // 窗口刷新仅重新挂载当前激活标签：详情子标签保持激活，刷新即重新挂载并拉取最新详情数据
     const reopenDetail = async (viewWin: Locator): Promise<Locator> => {
       await viewWin.getByTestId('window-refresh').click();
-      const row = viewWin
-        .getByTestId('view-runtime-table')
-        .locator('.el-table__body tbody tr')
-        .filter({ hasText: '身份矩阵单' });
-      await expect(row).toHaveCount(1);
-      await row.getByTestId('view-cell-title').dblclick();
       const pane = viewWin.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
       await expect(pane.getByTestId('runtime-mode')).toHaveText('查看记录');
       return pane;
@@ -738,7 +734,8 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
     );
     expect(record.flowStatus).toBe('withdrawn');
 
-    // 刷新工作台后重新打开记录只读详情页：无「撤回」，显示「重新提交」（可修改后重新提交）
+    // 刷新工作台根标签（窗口刷新不清空子标签，先关闭旧详情子标签）后重新打开记录只读详情页：无「撤回」，显示「重新提交」（可修改后重新提交）
+    await closeWindowChildTabs(center);
     await center.getByTestId('window-refresh').click();
     await expect(center.getByTestId('flow-center-view')).toBeVisible();
     await center.getByTestId('flow-tab-started').click();
@@ -846,7 +843,8 @@ test.describe('发起人撤回截止条件与动作能力（#105，Seam B）', (
       withdrawApproveTaskIds: [],
     });
 
-    // 刷新工作台：我发起的列表不再显示「撤回」，记录只读详情页无任何流程动作按钮
+    // 刷新工作台根标签（先关闭旧详情子标签）：我发起的列表不再显示「撤回」，记录只读详情页无任何流程动作按钮
+    await closeWindowChildTabs(center);
     await center.getByTestId('window-refresh').click();
     await expect(center.getByTestId('flow-center-view')).toBeVisible();
     await center.getByTestId('flow-tab-started').click();
@@ -1039,14 +1037,9 @@ test.describe('审批人撤回审批（#107，Seam B）', () => {
       await expect(detailPane.getByTestId('runtime-mode')).toHaveText('查看记录');
       return { viewWin, detailPane };
     };
+    // 窗口刷新仅重新挂载当前激活标签：详情子标签保持激活，刷新即重新挂载并拉取最新详情数据
     const refreshDetail = async (viewWin: Locator): Promise<Locator> => {
       await viewWin.getByTestId('window-refresh').click();
-      const row = viewWin
-        .getByTestId('view-runtime-table')
-        .locator('.el-table__body tbody tr')
-        .filter({ hasText: '撤回审批单' });
-      await expect(row).toHaveCount(1);
-      await row.getByTestId('view-cell-title').dblclick();
       const pane = viewWin.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
       await expect(pane.getByTestId('runtime-mode')).toHaveText('查看记录');
       return pane;

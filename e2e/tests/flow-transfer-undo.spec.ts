@@ -5,6 +5,7 @@ import {
   apiGetList,
   apiPost,
   cleanupTestData,
+  closeWindowChildTabs,
   createFlowCenterUser,
   fillControl,
   loginAs,
@@ -292,6 +293,7 @@ test.describe('转交撤回 / 退回转交人（#108，Seam B）', () => {
       targetUserId: transferee.id,
     });
     const taskForTransferee2 = (await todoOf(transferee.token))[0].taskId;
+    await closeWindowChildTabs(center);
     await center.getByTestId('window-refresh').click();
     await expect(center.getByTestId('flow-center-view')).toBeVisible();
     const detailPane2 = await openTodoDetail(center);

@@ -5,6 +5,7 @@ import {
   apiGetList,
   apiPost,
   cleanupTestData,
+  closeWindowChildTabs,
   connectFlowNodes,
   createFlowCenterUser,
   fillEdgeButtonName,
@@ -263,6 +264,7 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
     )) as DetailBody;
     expect(onDetailBefore.commentEnabled).toBe(true);
 
+    await closeWindowChildTabs(center);
     await center.getByTestId('window-refresh').click();
     const onDetailPane = await openTodoDetail(center);
     await onDetailPane.getByTestId('runtime-flow-action-btn').filter({ hasText: '同意' }).click();
@@ -291,6 +293,7 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
 
     // ---------- 3. 开关开启 + 留空「跳过」：动作照常执行，不写入备注 ----------
     const skipRecord = await submitRecord(request, token, form.id, '跳过备注', onFlow.id);
+    await closeWindowChildTabs(center);
     await center.getByTestId('window-refresh').click();
     const skipDetailPane = await openTodoDetail(center);
     await skipDetailPane.getByTestId('runtime-flow-action-btn').filter({ hasText: '同意' }).click();
@@ -309,6 +312,7 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
 
     // ---------- 4. 开关开启 + 关闭弹窗（ESC）：不执行审批动作，待办仍在 ----------
     const cancelRecord = await submitRecord(request, token, form.id, '关闭弹窗', onFlow.id);
+    await closeWindowChildTabs(center);
     await center.getByTestId('window-refresh').click();
     const cancelDetailPane = await openTodoDetail(center);
     await cancelDetailPane.getByTestId('runtime-flow-action-btn').filter({ hasText: '退回发起人' }).click();

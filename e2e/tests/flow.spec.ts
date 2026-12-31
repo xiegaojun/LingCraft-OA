@@ -7,6 +7,7 @@ import {
   apiPost,
   apiPut,
   cleanupTestData,
+  closeWindowChildTabs,
   connectFlowNodes,
   fillControl,
   fillEdgeButtonName,
@@ -670,7 +671,8 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
       await expect(detail2.getByTestId('runtime-flow-actions')).toHaveCount(0);
       await expect(center2.getByTestId('flow-tab-todo')).toContainText('我的待办（0）');
 
-      // 审批人一重新收到待办：点击「直接归档」沿出线到结束节点，实例通过
+      // 审批人一重新收到待办：关闭旧详情子标签并刷新工作台根标签列表（窗口刷新不再清空子标签），点击「直接归档」沿出线到结束节点
+      await closeWindowChildTabs(center1);
       await center1.getByTestId('window-refresh').click();
       await expect(center1.getByTestId('flow-center-view')).toBeVisible();
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（1）');
@@ -731,6 +733,7 @@ test.describe('流程设计器与运行时审批按钮（v3 DSL，Seam B）', ()
 
       // ---------- 3. 记录 B：审批人一点击「退回修改」→ 指向开始节点，实例与记录 rejected ----------
       const recordB = await submitRecord(request, token, form.id, { reason: '病假一天', days: 1 });
+      await closeWindowChildTabs(center1);
       await center1.getByTestId('window-refresh').click();
       await expect(center1.getByTestId('flow-center-view')).toBeVisible();
       await expect(center1.getByTestId('flow-tab-todo')).toContainText('我的待办（1）');
