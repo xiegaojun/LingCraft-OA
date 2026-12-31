@@ -8,6 +8,7 @@ import {
   closeWindowChildTabs,
   connectFlowNodes,
   createFlowCenterUser,
+  errorNotificationOf,
   fillEdgeButtonName,
   fillControl,
   flowNode,
@@ -331,7 +332,8 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
 
     // ---------- 5. 开关开启 + 转交（只读详情页操作区）：未选接收人先提示错误；选人后同样先弹备注输入框，备注随转交落库 ----------
     await cancelDetailPane.getByTestId('runtime-transfer-submit').click();
-    await expect(cancelDetailPane.getByTestId('runtime-flow-action-error')).toContainText('请选择转交目标用户');
+    await expect(errorNotificationOf(page, '请选择转交目标用户')).toBeVisible();
+    await expect(cancelDetailPane.getByTestId('runtime-flow-action-error')).toHaveCount(0);
     await expect(dialog).toHaveCount(0);
     await pickRemoteUserSelect(page, cancelDetailPane.getByTestId('runtime-transfer-user-select'), ['转交接收人']);
     await cancelDetailPane.getByTestId('runtime-transfer-submit').click();
@@ -384,7 +386,8 @@ test.describe('审批备注：审批出线开关 + 审批按钮弹窗输入（Se
 
     // 未选接收人：提示错误，不弹窗、不转交
     await detailPane.getByTestId('runtime-transfer-submit').click();
-    await expect(detailPane.getByTestId('runtime-flow-action-error')).toContainText('请选择转交目标用户');
+    await expect(errorNotificationOf(page, '请选择转交目标用户')).toBeVisible();
+    await expect(detailPane.getByTestId('runtime-flow-action-error')).toHaveCount(0);
     await expect(page.getByTestId('flow-comment-dialog')).toHaveCount(0);
 
     // 选人后转交（开关关闭）：直接执行，不弹备注框

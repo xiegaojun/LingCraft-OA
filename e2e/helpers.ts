@@ -1099,6 +1099,15 @@ export function toastOf(page: Page, text: string): Locator {
   return page.locator('.el-message').filter({ hasText: text }).last();
 }
 
+/** 表单运行时错误通知定位（Element Plus ElNotification 挂在 body 下，标题固定「操作失败」，正文为错误文案） */
+export function errorNotificationOf(page: Page, text: string): Locator {
+  return page
+    .locator('.el-notification')
+    .filter({ has: page.locator('.el-notification__title', { hasText: '操作失败' }) })
+    .filter({ hasText: text })
+    .last();
+}
+
 /** 运行时表单项定位（form-create 渲染的 el-form-item，包含指定字段的控件） */
 export function runtimeFormItem(runtimeWin: Locator, field: string): Locator {
   return runtimeWin.locator(`.el-form-item:has([data-testid="runtime-field-${field}"])`);
