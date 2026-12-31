@@ -31,7 +31,8 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - #122 列排序：用户、角色、组织成员与弹窗选择器表格 合并提交 `e3b40dce75bdd64d41e4f03bbb3203ea4156a400`（用户/角色接口白名单排序、UserTable/RoleTable/UserPickerDialog/RoleTable 选择器列排序；Seam A 50 例、user-role-sort 3 + 既有 11 例、typecheck/lint/format/build）
 | #123 | 列排序：菜单、表单、视图、流程、看板管理列表 | 已合并 `24d5ff1` |
 - #123 列排序：菜单、表单、视图、流程、看板管理列表 合并提交 `24d5ff1558de7b2f81c747c94407fc497acbca76`（五列表后端白名单排序 + 前端 useColumnSort 接入；Seam A 10 文件 79 例、list-sort/menu-button/list-enhancements 7 例、typecheck/lint/format/build）
-| #124 | 列排序：工作台五页签列表 | 待实施 |
+| #124 | 列排序：工作台五页签列表 | 已合并 `ebae035` |
+- #124 列排序：工作台五页签列表 合并提交 `ebae0359706f1170e43816037f2c6dbc95b1523c`（/api/flow-center 五接口白名单排序 + FlowCenterView 接入 useColumnSort；flow-center-sort 4 + flow-drafts 7、workbench-sort + workbench 9 例、typecheck/lint/format/build）
 | #125 | 列排序：文件管理与回收站列表 | 待实施 |
 | #126 | 发布版本号：默认版本、发布链路与发布弹窗版本号 | 已合并 `9816b91` |
 - #126 发布版本号：默认版本、发布链路与发布弹窗版本号 合并提交 `9816b9146ece3565b6a2e66e6ab9ec0ae5fd9b45`（defaultVersion、publish version 校验/回退/任务传打包器、元数据写入、发布弹窗版本号输入、根版本升 0.2.0；release-actions/base/version-info 25 + release-scripts 16 + release-manage 9、typecheck/lint/format/build）
