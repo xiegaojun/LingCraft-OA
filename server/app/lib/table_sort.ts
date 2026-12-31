@@ -20,6 +20,9 @@ import { ApiError } from './api_response.ts';
 export type TableSortOrder = 'asc' | 'desc';
 export const DEFAULT_TABLE_SORT_FIELD = 'createdAt';
 export const DEFAULT_TABLE_SORT_ORDER: TableSortOrder = 'desc';
+/** 列表排序查询参数名（固定契约，含 API 自定义数据源透传与前端 fetchViewData） */
+export const TABLE_SORT_FIELD_PARAM = 'sortField';
+export const TABLE_SORT_ORDER_PARAM = 'sortOrder';
 
 /** 排序查询参数原始值（`sortField` / `sortOrder`） */
 export interface TableSortInput {

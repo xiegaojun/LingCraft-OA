@@ -1,3 +1,5 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
@@ -51,20 +53,53 @@ function orderFields(customerFormId: number) {
   ];
 }
 
-describe('视图列排序：single/join 默认 createdAt 倒序、白名单校验与分页排序（Seam A）', () => {
+interface CapturedRequest {
+  method: string;
+  url: string;
+  body: string;
+}
+
+describe('视图列排序：single/join 默认 createdAt 倒序、白名单校验与分页排序；API 数据源排序参数透传（Seam A）', () => {
   let app: MockApplication;
   let adminToken: string;
+  let stub: http.Server;
+  let stubPort: number;
+  let captured: CapturedRequest[] = [];
 
   beforeAll(async () => {
+    stub = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        captured.push({
+          method: req.method ?? '',
+          url: req.url ?? '',
+          body: Buffer.concat(chunks).toString('utf8'),
+        });
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ data: { records: [{ id: 1, name: '苹果' }], total: 1 } }));
+      });
+    });
+    await new Promise<void>((resolve) => {
+      stub.listen(0, '127.0.0.1', () => resolve());
+    });
+    stubPort = (stub.address() as AddressInfo).port;
+
     app = await createTestApp();
     adminToken = (await loginAsAdmin(app)).token;
   });
 
   afterAll(async () => {
     await closeTestApp(app);
+    stub.closeAllConnections();
+    await new Promise<void>((resolve) => {
+      stub.close(() => resolve());
+    });
   });
 
   beforeEach(async () => {
+    captured = [];
     const tables = await queryRows<Record<string, string>>('SHOW TABLES');
     for (const row of tables) {
       const name = String(Object.values(row)[0]);
@@ -309,5 +344,142 @@ describe('视图列排序：single/join 默认 createdAt 倒序、白名单校�
       expect(res.body.code).toBe(400);
       expect(res.body.message, JSON.stringify(item.params)).toContain(item.message);
     }
+  });
+
+  async function createApiView(overrides: Record<string, unknown> = {}): Promise<number> {
+    return createView({
+      name: '外部物品列表',
+      sourceType: 'api',
+      apiConfig: {
+        url: `http://127.0.0.1:${stubPort}/api/items`,
+        method: 'GET',
+        listPath: 'data.records',
+        totalPath: 'data.total',
+      },
+      columns: [
+        { field: 'id', title: 'ID' },
+        { field: 'name', title: '名称' },
+      ],
+      searchItems: [{ field: 'keyword', label: '关键字', param: 'q', operator: 'contains', control: 'input' }],
+      pageSize: 20,
+      ...overrides,
+    });
+  }
+
+  function lastUpstream() {
+    expect(captured.length).toBeGreaterThanOrEqual(1);
+    return captured[captured.length - 1];
+  }
+
+  test('api（GET）：默认透传 sortField=createdAt&sortOrder=desc；保留配置 URL 原有参数并追加所选列排序参数，不校验字段是否存在', async () => {
+    const viewId = await createApiView({
+      apiConfig: {
+        url: `http://127.0.0.1:${stubPort}/api/items?fixed=1`,
+        method: 'GET',
+        pageParam: 'p',
+        pageSizeParam: 'ps',
+        listPath: 'data.records',
+        totalPath: 'data.total',
+      },
+    });
+
+    // 首次加载（未传排序参数）：按默认 sortField=createdAt&sortOrder=desc 转发
+    const first = await queryOk(viewId, { page: 1, pageSize: 10 });
+    expect(first).toMatchObject({ total: 1, page: 1, pageSize: 10 });
+    const firstUrl = new URL(lastUpstream().url, 'http://127.0.0.1');
+    expect(firstUrl.searchParams.get('fixed')).toBe('1');
+    expect(firstUrl.searchParams.get('p')).toBe('1');
+    expect(firstUrl.searchParams.get('ps')).toBe('10');
+    expect(firstUrl.searchParams.get('sortField')).toBe('createdAt');
+    expect(firstUrl.searchParams.get('sortOrder')).toBe('desc');
+    expect(firstUrl.searchParams.getAll('sortField')).toEqual(['createdAt']);
+    expect(firstUrl.searchParams.getAll('sortOrder')).toEqual(['desc']);
+
+    // 显式传入排序字段与方向（任意字段，即便不是已配置列；保留原有参数与筛选参数）
+    await queryOk(viewId, {
+      page: 2,
+      pageSize: 5,
+      filters: [{ field: 'keyword', operator: 'contains', value: '苹果' }],
+      sortField: 'name',
+      sortOrder: 'asc',
+    });
+    const sortedUrl = new URL(lastUpstream().url, 'http://127.0.0.1');
+    expect(sortedUrl.searchParams.get('fixed')).toBe('1');
+    expect(sortedUrl.searchParams.get('p')).toBe('2');
+    expect(sortedUrl.searchParams.get('ps')).toBe('5');
+    expect(sortedUrl.searchParams.get('q')).toBe('苹果');
+    expect(sortedUrl.searchParams.get('sortField')).toBe('name');
+    expect(sortedUrl.searchParams.get('sortOrder')).toBe('asc');
+
+    // 不校验字段存在：非列字段 / 特殊字段名原样转发
+    await queryOk(viewId, { sortField: 'not_configured_column', sortOrder: 'desc' });
+    const opaqueUrl = new URL(lastUpstream().url, 'http://127.0.0.1');
+    expect(opaqueUrl.searchParams.get('sortField')).toBe('not_configured_column');
+    expect(opaqueUrl.searchParams.get('sortOrder')).toBe('desc');
+
+    // 非法方向仍被拒（400）且不向上游发起请求
+    const before = captured.length;
+    for (const sortOrder of ['ASC', 'ascending', 'up']) {
+      const res = await dataQuery(viewId, { sortField: 'name', sortOrder });
+      expect(res.status, sortOrder).toBe(400);
+      expect(res.body.code).toBe(400);
+      expect(res.body.message).toContain('不支持的排序方向');
+    }
+    expect(captured).toHaveLength(before);
+  });
+
+  test('api（POST）：排序参数作为 JSON 请求体同名字段转发（默认 createdAt/desc，所选列原样透传），分页与筛选字段保持一致', async () => {
+    const viewId = await createApiView({
+      apiConfig: {
+        url: `http://127.0.0.1:${stubPort}/api/items`,
+        method: 'POST',
+        pageParam: 'p',
+        pageSizeParam: 'ps',
+        listPath: 'data.records',
+        totalPath: 'data.total',
+      },
+      searchItems: [
+        { field: 'keyword', label: '关键字', param: 'q', operator: 'contains', control: 'input' },
+        { field: 'price', label: '价格', param: 'price', operator: 'between', control: 'number' },
+      ],
+    });
+
+    // 默认参数：POST 请求体带 sortField=createdAt / sortOrder=desc（与分页/筛选同体）
+    await queryOk(viewId, {
+      page: 1,
+      pageSize: 1,
+      filters: [
+        { field: 'keyword', operator: 'contains', value: '苹果' },
+        { field: 'price', operator: 'between', value: [10, 30] },
+      ],
+    });
+    const defaultReq = lastUpstream();
+    expect(defaultReq.method).toBe('POST');
+    expect(JSON.parse(defaultReq.body)).toEqual({
+      p: 1,
+      ps: 1,
+      q: '苹果',
+      price: [10, 30],
+      sortField: 'createdAt',
+      sortOrder: 'desc',
+    });
+
+    // 显式排序：原样透传字段与方向
+    await queryOk(viewId, { page: 1, pageSize: 5, sortField: 'price', sortOrder: 'asc' });
+    expect(JSON.parse(lastUpstream().body)).toEqual({
+      p: 1,
+      ps: 5,
+      sortField: 'price',
+      sortOrder: 'asc',
+    });
+
+    // 取消回默认（前端传默认参数）等价缺省默认
+    await queryOk(viewId, { page: 1, pageSize: 5, sortField: 'createdAt', sortOrder: 'desc' });
+    expect(JSON.parse(lastUpstream().body)).toEqual({
+      p: 1,
+      ps: 5,
+      sortField: 'createdAt',
+      sortOrder: 'desc',
+    });
   });
 });

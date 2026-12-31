@@ -359,7 +359,14 @@ describe('自定义 API 数据源：后端代理转发（分页/搜索/请求头
     expect(req.url).toBe('/api/items');
     expect(req.headers['x-api-key']).toBe('post-key');
     expect(String(req.headers['content-type'] ?? '')).toContain('application/json');
-    expect(JSON.parse(req.body)).toEqual({ p: 1, ps: 1, q: '苹果', price: [10, 30] });
+    expect(JSON.parse(req.body)).toEqual({
+      p: 1,
+      ps: 1,
+      q: '苹果',
+      price: [10, 30],
+      sortField: 'createdAt',
+      sortOrder: 'desc',
+    });
 
     // 单值搜索：POST 请求体保留原始类型（数字）
     const single = await queryOk(viewId, {
@@ -368,7 +375,13 @@ describe('自定义 API 数据源：后端代理转发（分页/搜索/请求头
       filters: [{ field: 'price', operator: 'between', value: [30, 50] }],
     });
     expect(single).toEqual({ list: [DATASET[2], DATASET[3], DATASET[4]], total: 3, page: 1, pageSize: 5 });
-    expect(JSON.parse(captured[1].body)).toEqual({ p: 1, ps: 5, price: [30, 50] });
+    expect(JSON.parse(captured[1].body)).toEqual({
+      p: 1,
+      ps: 5,
+      price: [30, 50],
+      sortField: 'createdAt',
+      sortOrder: 'desc',
+    });
   });
 
   test('失败处理：非 2xx、非法 JSON、缺少列表/总数路径、列表非数组、超时、连接失败与运行时非 http(s) 协议均返回明确错误', async () => {
@@ -614,6 +627,8 @@ describe('自定义 API 数据源：后端代理转发（分页/搜索/请求头
       code: 'A',
       remark: null,
       owner: null,
+      sortField: 'createdAt',
+      sortOrder: 'desc',
     });
 
     const badCases: Array<{ filters: unknown; message: string }> = [

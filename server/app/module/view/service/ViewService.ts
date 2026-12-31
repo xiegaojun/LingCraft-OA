@@ -5,6 +5,7 @@ import { inlineCustomButtonCode, isInlineCustomButtonCode } from '../../../lib/b
 import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { parseButtonEvents } from '../../../lib/script.ts';
+import { parsePassthroughSort } from '../../../lib/table_sort.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 import {
@@ -889,7 +890,13 @@ export class ViewService {
     const pageSize = parsePageParam(query.pageSize, Number(view.pageSize), MAX_VIEW_PAGE_SIZE);
     const searchItems = readJsonArray<ViewSearchItem>(view.searchItems);
     const search = resolveApiSearchParams(filters, searchItems);
-    const result = await requestApiDataSource(apiConfig, { page, pageSize, search });
+    const sort = parsePassthroughSort({ sortField: query.sortField, sortOrder: query.sortOrder });
+    const result = await requestApiDataSource(apiConfig, {
+      page,
+      pageSize,
+      search,
+      sort: { field: sort.field, order: sort.order },
+    });
     return { list: result.list, total: result.total, page, pageSize };
   }
 
