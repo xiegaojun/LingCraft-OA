@@ -58,7 +58,10 @@ describe('用户列表与选择器列排序：默认最新在前、白名单校�
     await executeSql("UPDATE sys_user SET created_at = '2026-01-01 00:00:00' WHERE username = 'admin'");
     const tree = await withAuth(app.httpRequest().get('/api/depts/tree'));
     rootDeptId = (tree.body.data as Array<{ id: number }>)[0].id;
-    const dept = await withAuth(app.httpRequest().post('/api/depts')).send({ name: '排序测试部', parentId: rootDeptId });
+    const dept = await withAuth(app.httpRequest().post('/api/depts')).send({
+      name: '排序测试部',
+      parentId: rootDeptId,
+    });
     expect(dept.status).toBe(200);
     sortDeptId = dept.body.data.id as number;
   });
@@ -201,7 +204,14 @@ describe('用户列表与选择器列排序：默认最新在前、白名单校�
     });
 
     test('非法排序字段（含派生列、未知列、注入片段与原型链键）返回 400', async () => {
-      const invalidFields = ['deptName', 'roleNames', 'online', 'password_hash', 'name; DROP TABLE sys_user', 'toString'];
+      const invalidFields = [
+        'deptName',
+        'roleNames',
+        'online',
+        'password_hash',
+        'name; DROP TABLE sys_user',
+        'toString',
+      ];
       for (const field of invalidFields) {
         const res = await listUsers(`sortField=${encodeURIComponent(field)}`);
         expect(res.status, field).toBe(400);

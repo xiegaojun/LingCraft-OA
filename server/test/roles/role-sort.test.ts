@@ -161,7 +161,15 @@ describe('角色管理列表列排序：默认最新在前、白名单校验与�
   });
 
   test('非法排序字段（派生统计列、未知列、注入片段与原型链键）返回 400', async () => {
-    const invalidFields = ['menus', 'buttons', 'users', 'userCount', 'menuCount', 'id; DROP TABLE sys_role', 'toString'];
+    const invalidFields = [
+      'menus',
+      'buttons',
+      'users',
+      'userCount',
+      'menuCount',
+      'id; DROP TABLE sys_role',
+      'toString',
+    ];
     for (const field of invalidFields) {
       const res = await listRoles(`sortField=${encodeURIComponent(field)}`);
       expect(res.status, field).toBe(400);

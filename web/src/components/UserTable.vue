@@ -14,7 +14,9 @@ import type { UserItem } from '@/types/api';
  * - mode=manage：用户管理页，支持批量删除与完整行操作（编辑/启用停用/重置密码/删除），按用户管理固定按钮权限显隐；
  * - mode=dept：组织架构部门成员列表，按部门过滤用户（含兼任），顶部按钮为「添加用户」（emit create 由父弹窗打开成员选择器），
  *   行操作仅保留「移除」（仅解除部门成员关系、绝不删除账号，emit deleted 通知父弹窗轻量刷新部门计数），隐藏勾选与批量删除；
- *   dept 模式下 canAdd / canDelete 分别由部门成员管理权限（org:user）驱动。
+ *   dept 模式下 canAdd / canDelete 分别由部门成员管理权限（org:user）驱动；
+ * - 列排序（ADR-0026）：两种模式共用服务端排序，默认 createdAt 倒序（最新在前）；姓名/账号/手机/身份证号/状态可排，
+ *   部门/角色/是否在线等派生展示列不显示排序箭头；排序状态不持久化。
  */
 const props = withDefaults(
   defineProps<{
@@ -70,6 +72,9 @@ const {
   handleSelectionChange,
   clearSelection,
   reloadAfterBatchDelete,
+  defaultSort,
+  sortOrdersFor,
+  handleSortChange,
 } = usePagedList<UserItem>(
   (query, signal) =>
     fetchUsers(
@@ -80,8 +85,8 @@ const {
       signal,
     ),
   '用户加载失败，请稍后重试',
-  // 稳定表身份：用户管理页与组织架构部门成员弹窗各自独立记忆列宽/pageSize
-  { tableKey: props.mode === 'dept' ? 'builtin:org-dept-users' : 'builtin:user-manage' },
+  // 稳定表身份：用户管理页与组织架构部门成员弹窗各自独立记忆列宽/pageSize；列排序默认 createdAt 倒序（ADR-0026）
+  { tableKey: props.mode === 'dept' ? 'builtin:org-dept-users' : 'builtin:user-manage', sort: true },
 );
 
 const removingMember = ref(false);
@@ -271,12 +276,14 @@ defineExpose({
         v-loading="loading"
         :data="users"
         row-key="id"
+        :default-sort="defaultSort"
         size="small"
         border
         empty-text="暂无匹配的用户"
         :data-testid="`${testid}-table`"
         @selection-change="handleSelectionChange"
         @header-dragend="tablePrefs.handleHeaderDragend"
+        @sort-change="handleSortChange"
       >
         <el-table-column
           v-if="mode === 'manage' && canDelete"
@@ -288,13 +295,18 @@ defineExpose({
           prop="name"
           column-key="name"
           label="姓名"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('name')"
           :width="tablePrefs.columnWidth('name')"
           :min-width="tablePrefs.columnWidth('name') ? undefined : 96"
           show-overflow-tooltip
         />
         <el-table-column
+          prop="username"
           column-key="username"
           label="账号"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('username')"
           :width="tablePrefs.columnWidth('username')"
           :min-width="tablePrefs.columnWidth('username') ? undefined : 112"
           show-overflow-tooltip
@@ -350,8 +362,11 @@ defineExpose({
           </template>
         </el-table-column>
         <el-table-column
+          prop="phone"
           column-key="phone"
           label="手机"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('phone')"
           :width="tablePrefs.columnWidth('phone')"
           :min-width="tablePrefs.columnWidth('phone') ? undefined : 112"
           show-overflow-tooltip
@@ -362,8 +377,11 @@ defineExpose({
           </template>
         </el-table-column>
         <el-table-column
+          prop="idCard"
           column-key="idCard"
           label="身份证号"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('idCard')"
           :width="tablePrefs.columnWidth('idCard')"
           :min-width="tablePrefs.columnWidth('idCard') ? undefined : 160"
           show-overflow-tooltip
@@ -374,8 +392,11 @@ defineExpose({
           </template>
         </el-table-column>
         <el-table-column
+          prop="status"
           column-key="status"
           label="状态"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('status')"
           :width="tablePrefs.columnWidth('status') ?? 76"
           align="center"
         >
