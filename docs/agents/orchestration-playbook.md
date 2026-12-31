@@ -11,6 +11,7 @@
    - 子代理已完成 merge（无冲突或已解冲突提交）时：`node scripts/orchestrate/merge-ticket.mjs --use-current-merge --branch ticket/NN-slug --base feat/lingcraft-oa-v1 --status-note "- #NN ... 合并提交 \`<mergeSha>\`" --status-anchor "<状态表中该票行子串>" --check "<收尾快检命令>" --ticket NN --close`（`--status-note` 以 `-` 开头原样插入锚点行之后；脚本自动替换 `<mergeSha>`/`<shortSha>`）。也可不带 `--status-anchor` 改为追加到状态文档末尾。
    - 无冲突、想一次完成 merge+回填+关票时，去掉 `--use-current-merge` 让脚本自己执行 `git merge --no-ff`。
    - 脚本顺序固定为：主仓干净校验 → 合并或核验当前合并提交 → 跑全部 `--check` → 回填并**单独 commit** `implementation-status.md` → 再确认工作区干净 → 调 `gh issue comment` / `gh issue close`（自动补 `HTTPS_PROXY=http://127.0.0.1:7890`，可用环境变量覆盖；`GH_BIN` 可指定 gh 路径）。因此每次收尾后主仓工作区保持干净，不会把未提交的状态文档带进下一张票的 merge。完成后再清理该票 worktree 与已合并分支（§6）。
+   - 锚点行含「待实施」时脚本会自动将该行改为「已合并 `<shortSha>`」；`gh issue comment/close` 内置 3 次重试（奇数次走默认代理、偶数次直连，规避代理偶发 `Post https://api.github.com/graphql: EOF`）。若 3 次仍失败：状态文档 commit 已生成但 issue 未关，手动补 `gh issue comment <NN> --repo xiegaojun/LingCraft-OA --body '已合并到集成分支…'` + `gh issue close <NN>`（不带代理直连通常可用），**不要**重复合并。
 5. 全部票完成后：集成分支跑 `/code-review`（固定点 = 本轮 spec 的实施基线 commit），修复合并后才 `/pr` 或合入 `main` / push。
 
 所有 worktree 共用同一个 MySQL 测试库与 E2E 端口，**票之间串行**：不要并行跑两个实施/合并子代理（编排者等当前子代理返回后再起下一个）。
@@ -23,6 +24,9 @@ harness 原生支持按 worktree 隔离：Seam A 库名 `MYSQL_DATABASE_TEST`（
 2. 实施子代理 prompt 强制：**一切测试/服务命令带本票 env 前缀**；**禁止 `pnpm dev`**（scripts/kill-dev-ports.mjs 杀共享固定端口会误杀兄弟 worktree 服务），UI 验证一律带 env 的 `pnpm test:e2e <spec>`。
 3. 合并仍串行：子代理只把集成分支 merge 进自己分支；主仓 merge + `merge-ticket.mjs` 收尾由编排者逐票执行（收尾校验跑默认端口，须等并行波次全部返回后再跑）。
 4. 并行波次选**互不依赖**的票；有 blocked-by 的票等前置票合并后再起。
+5. **v6（Spec #102）实测补充**：5 个 implementer 并行（20 逻辑核 / 32GB / 1.3TB 盘）可行；独立库名用 `lingcraft-oa-v<N>-t<NN>`（匹配 reset 脚本白名单），E2E 端口从 7111/4281 起按票顺排。4 个 worktree 同时 `pnpm install --frozen-lockfile` 约 13–19 分钟（单票约 4.7 分钟），务必在波次启动前**后台预装**下一批 worktree。
+6. **冲突热点**：同波次两票若同改核心大文件/大对象（`FlowEngineService.ts`、`FlowActionCapabilities`、`FormRuntimeView.vue`、`LcComponentExt.vue` 等），合并冲突会明显增多（#107 + #108 解 11 个文件）。实施 prompt 要列出并发票共享文件与「保留两边意图」清单（字段/动作/用例共存）；合并子代理 prompt 要写清两边必须共存的字段、接口、文案与测试，解完通读关键 diff。
+7. **评审修复复用 worktree**：全部票合并后的 code-review 修复无需新建 worktree，可在任一已完成票的 worktree 里 `git checkout -B review/v<N>-fixes feat/lingcraft-oa-v1`（node_modules 仍在），省一次 `pnpm install`。
 
 ## 2. 拆票与子代理预算
 
@@ -47,6 +51,9 @@ harness 原生支持按 worktree 隔离：Seam A 库名 `MYSQL_DATABASE_TEST`（
 - 优先用**按 area 的前台命令**完成测试：每个 area 通常远小于 600s 前台上限；`pnpm test:file <path>` / `pnpm test:flows` 等别名已配置。确需长命令时用前台 `timeout` 上限 600000ms，分多次串行跑。
 - **不要同时跑 `pnpm build` 与 server 测试**（历史上 server `build` 曾就地输出 `.js`，与 egg 测试互相污染；现已改为输出 `server/dist`，仍避免并发占用资源/端口）。
 - E2E 约 5 分钟，`pnpm test:e2e` 默认使用系统 Chrome（无需 `PLAYWRIGHT_CHANNEL=chrome`）。
+- **Node 版本隔离（重要）**：本机用户全局固定用 Node 16（自用，**禁止**执行 `nvm use 22` 改全局）；本仓库要求 Node ≥ 22.18，所有 shell 命令同一行最前面加 `$env:Path = "D:\nvm\v22.19.0;" + $env:Path;`。调用 `node scripts/orchestrate/merge-ticket.mjs` 时也要先前置，`--check` 子进程继承该 PATH。
+- **PowerShell 5 引号坑**：`gh` 的复杂 `--jq '...'` 表达式会被拆成多个参数报错；取 issue 用简单 `gh issue view NN`，或写临时 node 脚本用 `execFileSync('gh', [...])`。
+- **偶发环境失败**：并行高负载下 E2E webServer 启动（已从 120s 上调至 240s）与 Seam A Egg `hookTimeout`（已从 60s 上调至 120s）偶发超时；先单独重跑该文件确认，不要误判产品 bug。`pnpm test:file` 每次触发 `pretest`（tsc clean + 清 `.egg`）；同一 vitest 调用传多个文件会并发重置同库，单文件逐个跑更稳。
 
 ## 5. 合并子代理检查清单
 
@@ -58,13 +65,15 @@ harness 原生支持按 worktree 隔离：Seam A 库名 `MYSQL_DATABASE_TEST`（
 
 ## 6. Windows worktree 清理快速路径
 
-`git worktree remove` 在 Windows 上常因文件句柄/长路径失败；先确保没有进程占用（dev server/测试已退出），直接：
+`git worktree remove` 在 Windows 上常因文件句柄/长路径失败；先确保没有进程占用（dev server/测试已退出），用仓库脚本清理目录（命令前加 Node 22 PATH 前缀）：
 
-```bash
-rm -rf <WT_ROOT>/ticket-*
+```powershell
+node scripts/orchestrate/clean-worktrees.mjs --root F:\LingCraft-OA-wt --tickets 103,104,105
 git worktree prune
-git branch -D ticket/NN-slug   # 已合并的票分支
+git branch -D ticket/103-xxx ticket/104-xxx   # 已合并的票分支
 ```
+
+- 脚本会校验 `--root` 不是盘符根、只删除 root 下匹配 `ticket-<数字>` / `review-*` 的直接子目录。Windows 上每票目录（含 node_modules）删除约需 2–3 分钟（杀毒扫描）；PowerShell `Remove-Item -Recurse` 更慢且动态路径删除会被工具安全审查拦截，不要用。
 
 ## 7. 评审与修复
 
