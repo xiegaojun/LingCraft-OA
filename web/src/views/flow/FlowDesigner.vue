@@ -40,7 +40,7 @@ import type {
 
 /**
  * 流程设计器（ADR-0013 流程 DSL v3）：基于 LogicFlow 画布（ADR-0004）。
- * - 左侧调色板仅提供「开始 / 审批 / 结束」三类节点（开始 1 个连出点、结束 1 个连入点），从节点锚点拖拽连线；
+ * - 左侧调色板仅提供「开始 / 审批 / 结束」三类节点（开始节点四向锚点、出线仍限 1 条，结束节点仅左锚点），从节点锚点拖拽连线；
  *   选中节点或连线后可按「删除选中」按钮或键盘 Delete / Backspace 删除（输入框编辑、设计器隐藏或未交互时不触发）；
  *   连线统一为普通单向箭头，取消退回线与边类型；全部连线可在右侧面板配置画布颜色（#RRGGBB，仅画布生效）；
  *   画布支持鼠标滚轮缩放（0.5–2.0）；
@@ -81,23 +81,20 @@ const DEFAULT_NODE_NAME: Record<FlowNodeType, string> = {
 const DRAG_MIME = 'application/x-lingcraft-flow-node';
 const MAX_NAME_LENGTH = 64;
 
-/** 审批节点四向锚点对应的 LogicFlow 锚点 id 后缀（RectNodeModel 默认锚点：_0 上 / _1 右 / _2 下 / _3 左） */
-const APPROVAL_ANCHOR_SUFFIX: Record<FlowAnchorDirection, string> = {
+/** 开始/审批节点四向锚点对应的 LogicFlow 锚点 id 后缀（四向：_0 上 / _1 右 / _2 下 / _3 左） */
+const FOUR_WAY_ANCHOR_SUFFIX: Record<FlowAnchorDirection, string> = {
   top: '0',
   right: '1',
   bottom: '2',
   left: '3',
 };
 
-/** 方向 → LogicFlow 锚点 id（开始节点仅右锚点 `_out`、结束节点仅左锚点 `_in`，审批节点四向；无对应锚点返回 null） */
+/** 方向 → LogicFlow 锚点 id（开始/审批节点四向锚点，结束节点仅左锚点 `_in`；无对应锚点返回 null） */
 function directionToAnchorId(nodeId: string, nodeType: FlowNodeType, direction: FlowAnchorDirection): string | null {
-  if (nodeType === 'start') {
-    return direction === 'right' ? `${nodeId}_out` : null;
-  }
   if (nodeType === 'end') {
     return direction === 'left' ? `${nodeId}_in` : null;
   }
-  return `${nodeId}_${APPROVAL_ANCHOR_SUFFIX[direction]}`;
+  return `${nodeId}_${FOUR_WAY_ANCHOR_SUFFIX[direction]}`;
 }
 
 /** LogicFlow 锚点 id → 方向（与 directionToAnchorId 互逆；无法识别返回 null，由 LogicFlow 就近锚点回退） */
@@ -107,16 +104,13 @@ function anchorIdToDirection(
   anchorId: string | null | undefined,
 ): FlowAnchorDirection | null {
   if (!anchorId) return null;
-  if (nodeType === 'start') {
-    return anchorId === `${nodeId}_out` ? 'right' : null;
-  }
   if (nodeType === 'end') {
     return anchorId === `${nodeId}_in` ? 'left' : null;
   }
   const prefix = `${nodeId}_`;
   if (!anchorId.startsWith(prefix)) return null;
   const suffix = anchorId.slice(prefix.length);
-  const matched = (Object.entries(APPROVAL_ANCHOR_SUFFIX) as Array<[FlowAnchorDirection, string]>).find(
+  const matched = (Object.entries(FOUR_WAY_ANCHOR_SUFFIX) as Array<[FlowAnchorDirection, string]>).find(
     ([, value]) => value === suffix,
   );
   return matched ? matched[0] : null;
@@ -185,14 +179,20 @@ function isDuplicateEdge(graph: GraphLike, sourceId: string, targetId: string, e
 /**
  * 开始节点样式（圆形、哑光控制台：深绿底 + 翠绿描边）。
  * 画布节点/连线配色为 LogicFlow JS 调色板：在样式计算时读取 --lc-flow-* 语义令牌（随深/浅主题切换重绘）。
- * 开始节点仅 1 个连出点（右锚点）；指向开始节点的连线表示退回发起人。
+ * 开始节点四向锚点（上/右/下/左）：出线最多 1 条（四向任选）；入线四向均可、允许多条（指向开始节点=退回发起人）。
  */
 class FlowStartModel extends CircleNodeModel {
   setAttributes(): void {
     this.r = 26;
   }
   getDefaultAnchor() {
-    return [{ x: this.x + this.r, y: this.y, id: `${this.id}_out` }];
+    const anchorId = (direction: FlowAnchorDirection) => directionToAnchorId(this.id, 'start', direction)!;
+    return [
+      { x: this.x, y: this.y - this.r, id: anchorId('top') },
+      { x: this.x + this.r, y: this.y, id: anchorId('right') },
+      { x: this.x, y: this.y + this.r, id: anchorId('bottom') },
+      { x: this.x - this.r, y: this.y, id: anchorId('left') },
+    ];
   }
   getConnectedSourceRules() {
     const graph = this.graphModel as unknown as GraphLike;
