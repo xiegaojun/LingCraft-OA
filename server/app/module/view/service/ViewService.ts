@@ -5,7 +5,12 @@ import { inlineCustomButtonCode, isInlineCustomButtonCode } from '../../../lib/b
 import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { parseButtonEvents } from '../../../lib/script.ts';
-import { parsePassthroughSort } from '../../../lib/table_sort.ts';
+import {
+  parsePassthroughSort,
+  parseTableSort,
+  sortTableItems,
+  type TableSortInput,
+} from '../../../lib/table_sort.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 import {
@@ -272,11 +277,26 @@ export class ViewService {
   private readonly formRecordService: FormRecordService;
 
   /**
-   * 视图设计列表（统一分页形状，排除已软删，按 id 升序）：
+   * 视图设计列表（统一分页形状，排除已软删，默认 createdAt 倒序最新在前）：
    * `keyword` 按视图名称模糊搜索（忽略大小写与首尾空白）；`formId` 按绑定目标表单（数据源）筛选
-   * （`formId` 为 null 不筛选，api 数据源视图 formId 为 null 不匹配任何表单筛选）；未传分页参数按默认分页返回。
+   * （`formId` 为 null 不筛选，api 数据源视图 formId 为 null 不匹配任何表单筛选）；支持白名单列排序，
+   * 排序后再分页；未传分页参数按默认分页返回。
    */
-  async listViews(query: ListQuery, formId: number | null = null): Promise<ListPage<ViewItem>> {
+  async listViews(
+    query: ListQuery,
+    formId: number | null = null,
+    sortInput: TableSortInput = {},
+  ): Promise<ListPage<ViewItem>> {
+    const sort = parseTableSort(sortInput, {
+      fields: {
+        id: '`view_def`.`id`',
+        name: '`view_def`.`name`',
+        pageSize: '`view_def`.`page_size`',
+        createdAt: '`view_def`.`created_at`',
+        updatedAt: '`view_def`.`updated_at`',
+      },
+      tiebreakers: ['`view_def`.`id`'],
+    });
     const keyword = query.keyword.toLowerCase();
     const views = await this.ViewDef.find().order('id', 'asc');
     const formNames = await this.loadFormNames();
@@ -297,7 +317,14 @@ export class ViewService {
     for (const view of filtered) {
       items.push(await this.toViewItem(view, formCache, formNames));
     }
-    return paginate(items, query);
+    const sorted = sortTableItems(items, sort, {
+      id: (view) => view.id,
+      name: (view) => view.name,
+      pageSize: (view) => view.pageSize,
+      createdAt: (view) => view.createdAt,
+      updatedAt: (view) => view.updatedAt,
+    });
+    return paginate(sorted, query);
   }
 
   /** 视图定义详情（已软删视为不存在） */
