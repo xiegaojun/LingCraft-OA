@@ -20,6 +20,8 @@ export default tseslint.config(
       '**/blob-report/**',
       'server/typings/**',
       'patches/**',
+      // 设计确认用静态原型（一次性样稿），不纳入产品代码 lint
+      'docs/design/**',
     ],
   },
   js.configs.recommended,
