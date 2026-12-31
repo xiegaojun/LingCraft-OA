@@ -44,9 +44,9 @@ export class FlowController {
   private readonly permissionService: PermissionService;
 
   /**
-   * 流程设计列表（统一分页形状 `{ list, total, page, pageSize }`）：
-   * `?page=&pageSize=&keyword=&formId=`，keyword 按名称搜索，formId 按绑定表单（数据源）筛选；
-   * 未传分页参数按默认分页返回。
+   * 流程设计列表（统一分页形状 `{ list, total, page, pageSize }`，默认 createdAt 倒序）：
+   * `?page=&pageSize=&keyword=&formId=&sortField=&sortOrder=`，keyword 按名称搜索，formId 按绑定表单（数据源）筛选；
+   * 排序字段白名单校验，非法字段/方向 400；未传分页参数按默认分页返回。
    */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(
@@ -54,11 +54,16 @@ export class FlowController {
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
     @HTTPQuery({ name: 'formId' }) formId: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<FlowItem>>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'flow-design');
     return success(
-      await this.flowDefService.listFlows(parseListQuery({ page, pageSize, keyword }), parseFormIdFilter(formId)),
+      await this.flowDefService.listFlows(parseListQuery({ page, pageSize, keyword }), parseFormIdFilter(formId), {
+        sortField,
+        sortOrder,
+      }),
     );
   }
 
