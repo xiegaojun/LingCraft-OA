@@ -598,6 +598,7 @@ onUnmounted(() => {
       v-if="activeModal === 'publish'"
       :initial-mode="publishInitialMode"
       :default-target="viewEnvKey"
+      :default-version="context?.defaultVersion ?? ''"
       :envs="context?.envs ?? []"
       :can-publish="canPublish"
       @close="activeModal = null"

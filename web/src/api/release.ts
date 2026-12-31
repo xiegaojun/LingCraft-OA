@@ -34,6 +34,8 @@ export interface ReleaseEnvSummary {
 export interface ReleaseContext {
   runtimeEnv: ReleaseRuntimeEnv;
   currentEnvKey: ReleaseEnvKey | null;
+  /** 发布弹窗默认版本号（后端读取项目根 package.json 的 version） */
+  defaultVersion: string;
   envs: ReleaseEnvSummary[];
 }
 
@@ -311,7 +313,11 @@ export function switchReleaseVersion(body: {
   return request<{ taskId: string }>({ url: '/release/switch', method: 'POST', data: body, timeout: 30000 });
 }
 
-export function publishRelease(body: { envKey: ReleaseEnvKey; remark?: string }): Promise<{ taskId: string }> {
+export function publishRelease(body: {
+  envKey: ReleaseEnvKey;
+  remark?: string;
+  version?: string;
+}): Promise<{ taskId: string }> {
   return request<{ taskId: string }>({ url: '/release/publish', method: 'POST', data: body, timeout: 30000 });
 }
 

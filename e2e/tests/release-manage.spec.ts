@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import mysql from 'mysql2/promise';
@@ -33,6 +34,10 @@ const R4 = 'rel-e2e-000004';
 const PROD_R1 = 'rel-e2e-prod-0001';
 const PROD_R2 = 'rel-e2e-prod-0002';
 const DELETED_PRESET = 'rel-e2e-000000';
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const ROOT_PACKAGE_VERSION = (
+  JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as { version: string }
+).version;
 
 function removeEntrySafely(targetPath: string): void {
   try {
@@ -237,21 +242,53 @@ test.describe('发布管理：完整界面、真实 API、权限显隐与 SSL �
     await win.getByTestId('release-publish-btn').click();
     const pubDialog = win.getByTestId('release-publish-dialog');
     await expect(pubDialog).toBeVisible();
+    // 新包发布默认带入根 package.json 的 version，展示默认来源提示与格式说明
+    const versionInput = pubDialog.getByTestId('publish-version-input');
+    const versionFeedback = pubDialog.getByTestId('publish-version-feedback');
+    const publishSubmit = pubDialog.getByTestId('release-publish-submit');
+    await expect(versionInput).toBeVisible();
+    await expect(versionInput).toHaveValue(ROOT_PACKAGE_VERSION);
+    await expect(versionFeedback).toHaveText('✓ 格式正确');
+    await expect(pubDialog.getByTestId('publish-version-field')).toContainText(
+      '默认取自项目根目录 package.json 的 version，本次发布可修改',
+    );
+    await expect(pubDialog.getByTestId('publish-version-field')).toContainText('x.y.z');
+    await expect(pubDialog.getByTestId('publish-version-field')).toContainText('-beta.1');
+    await expect(pubDialog.getByTestId('publish-version-field')).toContainText('最长 50 字符');
+
+    // 转推模式不显示版本号输入框
     await pubDialog.getByTestId('publish-mode-existing').click();
+    await expect(pubDialog.getByTestId('publish-version-input')).toHaveCount(0);
     // 默认目标为当前查看的 test（源为 prod）：候选为 prod 有而 test 无的包；切到目标 prod 后候选为 test 的 R2
     await expect(pubDialog.getByTestId(`promote-candidate-${PROD_R2}`)).toBeVisible();
     await pubDialog.getByTestId('promote-target-prod').click();
     await expect(pubDialog.getByTestId(`promote-candidate-${R2}`)).toBeVisible();
     await pubDialog.getByTestId('publish-mode-new').click();
     await pubDialog.getByTestId('publish-target-test').click();
-    await pubDialog.getByTestId('publish-remark-input').fill('超'.repeat(130));
 
+    // 版本号实时校验：非法/为空展示红色提示并禁用提交；合法后恢复可提交
+    await versionInput.fill('v0.2.0');
+    await expect(versionFeedback).toContainText('格式不正确');
+    await expect(publishSubmit).toBeDisabled();
+    await versionInput.fill('');
+    await expect(versionFeedback).toContainText('版本号不能为空');
+    await expect(publishSubmit).toBeDisabled();
+    await versionInput.fill('0.3.0-beta.1');
+    await expect(versionFeedback).toHaveText('✓ 格式正确');
+    await expect(publishSubmit).toBeEnabled();
+
+    await pubDialog.getByTestId('publish-remark-input').fill('超'.repeat(130));
     const badPublishRespPromise = page.waitForResponse(
       (r) => r.url().includes('/api/release/publish') && r.request().method() === 'POST',
     );
-    await pubDialog.getByTestId('release-publish-submit').click();
+    await publishSubmit.click();
     const badPublishResp = await badPublishRespPromise;
     expect(badPublishResp.status()).toBe(400);
+    // 请求体携带手动修改后的版本号（备注超长在服务端先被 400 拒绝，不触发真实构建）
+    expect(badPublishResp.request().postDataJSON()).toMatchObject({
+      envKey: 'test',
+      version: '0.3.0-beta.1',
+    });
     await expect(pubDialog.getByTestId('release-publish-error')).toContainText('120');
     await expect(pubDialog).toBeVisible();
     await pubDialog.getByRole('button', { name: '取消' }).click();

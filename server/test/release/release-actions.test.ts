@@ -837,7 +837,17 @@ describe('发布管理：切换/互斥/物理删除写接口（Seam A developmen
     }
 
     const jobsBefore = await queryRows<{ c: number }>('SELECT COUNT(*) AS c FROM sys_deploy_job');
-    const invalidVersions: unknown[] = ['', '   ', '1.0', 'v0.2.0', '01.2.3', '0.2.0+build', '0.2.0-beta.', 'a'.repeat(51), 123];
+    const invalidVersions: unknown[] = [
+      '',
+      '   ',
+      '1.0',
+      'v0.2.0',
+      '01.2.3',
+      '0.2.0+build',
+      '0.2.0-beta.',
+      'a'.repeat(51),
+      123,
+    ];
     for (const version of invalidVersions) {
       const res = await app.httpRequest().post('/api/release/publish').set(auth()).send({ envKey: 'test', version });
       expect(res.status, JSON.stringify(version)).toBe(400);

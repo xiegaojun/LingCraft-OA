@@ -15,7 +15,14 @@ import { buildRelease } from '../../server/scripts/release-packager.mjs';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 function parseArgs(argv) {
-  const opts = { build: true, outDir: null, releaseId: undefined, version: undefined, remark: undefined, keepWork: false };
+  const opts = {
+    build: true,
+    outDir: null,
+    releaseId: undefined,
+    version: undefined,
+    remark: undefined,
+    keepWork: false,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--') continue;
