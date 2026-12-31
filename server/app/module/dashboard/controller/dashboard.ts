@@ -35,18 +35,26 @@ export class DashboardController {
   private readonly permissionService: PermissionService;
 
   /**
-   * 看板设计列表（统一分页形状 `{ list, total, page, pageSize }`）：
-   * `?page=&pageSize=&keyword=`，keyword 按名称搜索；未传分页参数按默认分页返回。
+   * 看板设计列表（统一分页形状 `{ list, total, page, pageSize }`，默认 createdAt 倒序）：
+   * `?page=&pageSize=&keyword=&sortField=&sortOrder=`，keyword 按名称搜索；排序字段白名单校验，
+   * 非法字段/方向 400；未传分页参数按默认分页返回。
    */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<DashboardItem>>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'dashboard-design');
-    return success(await this.dashboardService.listDashboards(parseListQuery({ page, pageSize, keyword })));
+    return success(
+      await this.dashboardService.listDashboards(parseListQuery({ page, pageSize, keyword }), {
+        sortField,
+        sortOrder,
+      }),
+    );
   }
 
   /** 看板设计器候选项：未删除表单及其字段元数据（配置图表数据源用） */
