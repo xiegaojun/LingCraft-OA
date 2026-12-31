@@ -50,7 +50,17 @@ export function parseMergeTicketArgs(argv) {
 const renderPlaceholders = (text, mergeSha) =>
   String(text).replaceAll('<mergeSha>', mergeSha).replaceAll('<shortSha>', mergeSha.slice(0, 7));
 
-export function mergeTicket(rawOpts, { execGh = execFileSync } = {}) {
+/** 同步等待（gh 失败重试间隔；Atomics.wait 在 Node 主线程可用） */
+const sleepSync = (ms) => {
+  if (!(ms > 0)) return;
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    // 极端环境下不支持 Atomics.wait 时退化为不等待，仍继续重试
+  }
+};
+
+export function mergeTicket(rawOpts, { execGh = execFileSync, ghRetryDelayMs = 400 } = {}) {
   const opts = {
     ghRepo: 'xiegaojun/LingCraft-OA',
     close: false,
@@ -106,6 +116,10 @@ export function mergeTicket(rawOpts, { execGh = execFileSync } = {}) {
     if (opts.statusAnchor) {
       const idx = lines.findIndex((l) => l.includes(opts.statusAnchor));
       if (idx === -1) throw new Error(`状态文档未找到锚点: ${opts.statusAnchor}`);
+      // 锚点行仍为「待实施」时自动改为「已合并 <shortSha>」，避免状态表与合并注记不一致
+      if (lines[idx].includes('待实施')) {
+        lines[idx] = lines[idx].replace('待实施', `已合并 \`${mergeSha.slice(0, 7)}\``);
+      }
       lines.splice(idx + 1, 0, line);
     } else {
       lines.push(line, '');
@@ -127,12 +141,26 @@ export function mergeTicket(rawOpts, { execGh = execFileSync } = {}) {
         `已合并到集成分支，合并提交 \`${mergeSha}\`（${mergeSha.slice(0, 7)}），状态文档已回填提交。本地提交，未 push。`,
       mergeSha,
     );
-    const env = { ...process.env, HTTPS_PROXY: process.env.HTTPS_PROXY || 'http://127.0.0.1:7890' };
-    execGh(ghBin, ['issue', 'comment', String(opts.ticket), '--repo', opts.ghRepo, '--body', body], {
-      stdio: 'inherit',
-      env,
-    });
-    execGh(ghBin, ['issue', 'close', String(opts.ticket), '--repo', opts.ghRepo], { stdio: 'inherit', env });
+    const proxyEnv = { ...process.env, HTTPS_PROXY: process.env.HTTPS_PROXY || 'http://127.0.0.1:7890' };
+    const directEnv = { ...process.env };
+    if (!process.env.HTTPS_PROXY) delete directEnv.HTTPS_PROXY;
+    // 奇数次走默认代理、偶数次直连：规避代理偶发 `Post https://api.github.com/graphql: EOF`
+    const callGhWithRetry = (args) => {
+      let lastErr;
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        const env = attempt % 2 === 1 ? proxyEnv : directEnv;
+        try {
+          execGh(ghBin, args, { stdio: 'inherit', env });
+          return;
+        } catch (err) {
+          lastErr = err;
+          if (attempt < 3) sleepSync(ghRetryDelayMs);
+        }
+      }
+      throw lastErr;
+    };
+    callGhWithRetry(['issue', 'comment', String(opts.ticket), '--repo', opts.ghRepo, '--body', body]);
+    callGhWithRetry(['issue', 'close', String(opts.ticket), '--repo', opts.ghRepo]);
   }
 
   return { ok: true, mergeSha, statusCommitSha, closedTicket: opts.close ? opts.ticket : null };

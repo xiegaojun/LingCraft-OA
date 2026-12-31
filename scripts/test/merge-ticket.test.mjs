@@ -169,4 +169,52 @@ describe('merge-ticket.mjs 原子合并编排', () => {
     expect(fs.existsSync(ghLog)).toBe(false);
     expect(fs.readFileSync(scriptPath, 'utf8')).not.toMatch(/git['"\s,\]]+push|['"]push['"]/);
   });
+
+  test('锚点行「待实施」自动改为「已合并 <shortSha>」并插入合并注记', () => {
+    const { dir } = makeRepo();
+    const statusPath = path.join(dir, 'docs', 'agents', 'implementation-status.md');
+    fs.writeFileSync(statusPath, '# Status\n\n| 票 | 内容 | 状态 |\n|---|---|---|\n| #99 | 示例 | 待实施 |\n', 'utf8');
+    run('git', ['add', '.'], dir);
+    run('git', ['commit', '-m', 'add status row'], dir);
+    const summary = mergeTicket({
+      repo: dir,
+      branch: 'ticket/99-demo',
+      base: 'feat/lingcraft-oa-v1',
+      statusNote: '- #99 合并提交 <mergeSha>',
+      statusAnchor: '| #99 |',
+    });
+    const text = fs.readFileSync(statusPath, 'utf8');
+    expect(text).toContain(`| #99 | 示例 | 已合并 \`${summary.mergeSha.slice(0, 7)}\` |`);
+    expect(text).toContain(`- #99 合并提交 ${summary.mergeSha}`);
+    expect(text).not.toContain('待实施');
+  });
+
+  test('gh 首次调用失败后自动重试并继续关票', () => {
+    const { dir } = makeRepo();
+    const calls = [];
+    let failedOnce = false;
+    const summary = mergeTicket(
+      {
+        repo: dir,
+        branch: 'ticket/99-demo',
+        base: 'feat/lingcraft-oa-v1',
+        statusNote: 'ok',
+        ticket: 99,
+        close: true,
+        ghRepo: 'xiegaojun/LingCraft-OA',
+      },
+      {
+        ghRetryDelayMs: 1,
+        execGh: (_cmd, args) => {
+          calls.push(args);
+          if (!failedOnce && args[1] === 'comment') {
+            failedOnce = true;
+            throw new Error('Post "https://api.github.com/graphql": EOF');
+          }
+        },
+      },
+    );
+    expect(summary.ok).toBe(true);
+    expect(calls.map((args) => args[1])).toEqual(['comment', 'comment', 'close']);
+  });
 });
