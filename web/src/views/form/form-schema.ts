@@ -1402,13 +1402,17 @@ function fieldToRule(field: FormField): DesignerRule {
         props: { ...props, options: field.options },
         options: field.options,
       };
-    case 'upload':
+    case 'upload': {
+      const uploadProps: Record<string, unknown> = { ...props, action: '/api/files/upload', multiple: true };
+      delete uploadProps.listType;
+      delete uploadProps['list-type'];
       return {
         ...base,
         type: 'upload',
         _fc_drag_tag: 'upload',
-        props: { ...props, action: '/api/files/upload', multiple: true },
+        props: uploadProps,
       };
+    }
     case 'transfer':
       return {
         ...base,

@@ -105,6 +105,20 @@ test.describe('设计器画布真实渲染与样例数据（#96 F9，Seam B）',
     await expect(relation).toContainText('示例记录');
     await expect(relation.locator('.el-select.is-disabled, .el-select__wrapper.is-disabled').first()).toBeVisible();
 
+    // 上传：画布预览为 picture-card 卡片网格（图片缩略卡 / 文件类型图标卡 / 新增卡），不暴露上传类型配置
+    await clickPaletteExact(designer, '上传');
+    await fillRight(designer, '字段 ID', 'files');
+    await fillRight(designer, '字段名称', '附件');
+    const uploadPreview = designer.getByTestId('designer-preview-upload');
+    await expect(uploadPreview).toBeVisible();
+    await expect(uploadPreview.getByTestId('designer-preview-upload-grid')).toBeVisible();
+    await expect(uploadPreview.getByTestId('designer-preview-upload-image')).toBeVisible();
+    const uploadFileCard = uploadPreview.getByTestId('designer-preview-upload-file');
+    await expect(uploadFileCard).toContainText('示例文档.pdf');
+    await expect(uploadFileCard.getByTestId('file-type-icon')).toHaveAttribute('data-file-kind', 'pdf');
+    await expect(uploadPreview.getByTestId('designer-preview-upload-add')).toContainText('+');
+    await expect(designer.locator('.el-form-item__label').filter({ hasText: /^上传类型$/ })).toHaveCount(0);
+
     // 数据表格：按列配置渲染 2~3 行样例数据
     await clickPaletteExact(designer, '数据表格');
     await fillRight(designer, '字段 ID', 'products');
