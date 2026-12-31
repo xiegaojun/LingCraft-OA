@@ -753,20 +753,20 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     await loginAs(page, 'wb_pager', 'wb_pager-pass');
     const win = await openWorkbench(page);
 
-    // ---------- 1. 我的待办：默认每页 10 条，翻页 / 切换每页条数 ----------
+    // ---------- 1. 我的待办：默认每页 10 条且按创建时间倒序（最新在前），翻页 / 切换每页条数 ----------
     const todoTable = win.getByTestId('flow-todo-table');
     const todoPagination = win.getByTestId('flow-todo-pagination');
     await expect(win.getByTestId('flow-tab-todo')).toContainText('我的待办（12）');
     await expect(todoPagination).toBeVisible();
     await expect(todoTable.locator('.el-table__body tr')).toHaveCount(10);
-    await expect(todoTable).toContainText('批量单-01');
-    await expect(todoTable).not.toContainText('批量单-11');
+    await expect(todoTable).toContainText('批量单-12');
+    await expect(todoTable).not.toContainText('批量单-01');
 
     await todoPagination.locator('.el-pager li.number').filter({ hasText: /^2$/ }).click();
     await expect(todoTable.locator('.el-table__body tr')).toHaveCount(2);
-    await expect(todoTable).toContainText('批量单-11');
-    await expect(todoTable).toContainText('批量单-12');
-    await expect(todoTable).not.toContainText('批量单-01');
+    await expect(todoTable).toContainText('批量单-01');
+    await expect(todoTable).toContainText('批量单-02');
+    await expect(todoTable).not.toContainText('批量单-12');
 
     // 每页条数切到 20：回到第 1 页并显示全部 12 条
     await pickPageSize(page, todoPagination, 20);
@@ -783,7 +783,7 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     // ---------- 2. 处理待办（记录只读详情子标签）后刷新当前页与计数：第 2 页剩 1 条，已办/抄送计数 +1 ----------
     await todoTable
       .locator('.el-table__body tr')
-      .filter({ hasText: '批量单-11' })
+      .filter({ hasText: '批量单-02' })
       .getByTestId('flow-todo-handle-btn')
       .click();
     const detailPane = win.locator('.app-window-tab-panel:visible').getByTestId('form-runtime-view');
@@ -795,7 +795,7 @@ test.describe('工作台（#38）：改名、草稿页签与页签内搜索（Se
     await expect(detailPane.getByTestId('runtime-flow-actions')).toHaveCount(0);
     await expect(win.getByTestId('flow-tab-todo')).toContainText('我的待办（11）');
     await expect(todoTable.locator('.el-table__body tr')).toHaveCount(1);
-    await expect(todoTable).toContainText('批量单-12');
+    await expect(todoTable).toContainText('批量单-01');
     await expect(win.getByTestId('flow-tab-done')).toContainText('我的已办（1）');
     await expect(win.getByTestId('flow-tab-cc')).toContainText('抄送我的（1）');
     // 切回根标签继续后续页签用例

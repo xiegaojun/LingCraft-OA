@@ -2,6 +2,13 @@ import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { paginate, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
+import {
+  DEFAULT_TABLE_SORT_FIELD,
+  DEFAULT_TABLE_SORT_ORDER,
+  parseSortFieldParam,
+  parseSortOrderParam,
+  type TableSortInput,
+} from '../../../lib/table_sort.ts';
 import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import { SysDeptLeader } from '../../dept/model/SysDeptLeader.ts';
@@ -387,6 +394,30 @@ function matchesKeyword(keyword: string, values: Array<string | null | undefined
     return true;
   }
   return values.some((value) => typeof value === 'string' && value.toLowerCase().includes(keyword));
+}
+
+/** 工作台列表排序取值（标量：数字 / 字符串 / 日期时间文本；空值最低，与 SQL NULL 排序语义一致） */
+type FlowCenterSortValue = string | number | null | undefined;
+
+function sortableTimestamp(value: unknown): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.getTime();
+  }
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function compareFlowCenterSortValues(a: FlowCenterSortValue, b: FlowCenterSortValue): number {
+  if (a === b) return 0;
+  if (a === null || a === undefined) return -1;
+  if (b === null || b === undefined) return 1;
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  const left = String(a);
+  const right = String(b);
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 /** 默认标准按钮（按钮目录缺失对应内置按钮时的兜底快照）；审批连线按钮未显式配 icon = 真无图标 */
@@ -2118,16 +2149,47 @@ export class FlowEngineService {
   }
 
   /**
-   * 我的待办：当前用户待处理的审批任务（按任务 id 升序，统一分页形状）。
+   * 工作台列表排序（ADR-0026）：`sortField` / `sortOrder` 经白名单校验（非法字段或方向 400），
+   * 默认按 `createdAt` 倒序（最新在前）；同值按 tiebreaker 以相同方向稳定兜底。
+   * 各页签的字段白名单与取值函数由调用方按返回列定义。
+   */
+  private sortFlowCenterList<T>(
+    list: T[],
+    query: TableSortInput,
+    fields: Readonly<Record<string, (item: T) => FlowCenterSortValue>>,
+    tiebreaker: (item: T) => number,
+  ): T[] {
+    const field = parseSortFieldParam(query.sortField) ?? DEFAULT_TABLE_SORT_FIELD;
+    const order = parseSortOrderParam(query.sortOrder) ?? DEFAULT_TABLE_SORT_ORDER;
+    const getter = fields[field];
+    if (!getter) {
+      throw new ApiError(400, `不支持的排序字段「${field}」`);
+    }
+    const factor = order === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      const compared = compareFlowCenterSortValues(getter(a), getter(b));
+      if (compared !== 0) {
+        return compared * factor;
+      }
+      return (tiebreaker(a) - tiebreaker(b)) * factor;
+    });
+  }
+
+  /**
+   * 我的待办：当前用户待处理的审批任务（默认按任务创建时间倒序，统一分页形状；支持白名单列排序）。
    * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤（`total` 为过滤后的总数）。
    */
-  async listTodo(user: SysUser, query: ListQuery): Promise<ListPage<FlowTodoItem>> {
+  async listTodo(user: SysUser, query: ListQuery & TableSortInput): Promise<ListPage<FlowTodoItem>> {
     const keyword = normalizeKeyword(query.keyword);
-    const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) }))
-      .filter((task) => task.status === 'pending')
-      .sort((a, b) => Number(a.id) - Number(b.id));
+    const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) })).filter(
+      (task) => task.status === 'pending',
+    );
     const instancesById = await this.loadFlowInstancesByIds(tasks.map((task) => Number(task.instanceId)));
-    const list: FlowTodoItem[] = [];
+    interface TodoRow {
+      item: FlowTodoItem;
+      createdAt: number | null;
+    }
+    const rows: TodoRow[] = [];
     for (const task of tasks) {
       const instance = instancesById.get(Number(task.instanceId));
       if (!instance || instance.status !== 'running' || instance.currentNodeId !== task.nodeId) {
@@ -2136,41 +2198,73 @@ export class FlowEngineService {
       if (!matchesKeyword(keyword, [instance.recordTitle, instance.flowName, task.nodeName])) {
         continue;
       }
-      list.push({
-        taskId: Number(task.id),
-        instanceId: Number(instance.id),
-        flowId: Number(instance.flowId),
-        flowName: instance.flowName,
-        formId: Number(instance.formId),
-        formName: instance.formName,
-        recordId: Number(instance.recordId),
-        recordTitle: instance.recordTitle,
-        nodeId: task.nodeId,
-        nodeName: task.nodeName,
-        initiatorId: Number(instance.initiatorId),
-        initiatorName: null,
-        startedAt: formatDateTime(instance.startedAt),
+      rows.push({
+        item: {
+          taskId: Number(task.id),
+          instanceId: Number(instance.id),
+          flowId: Number(instance.flowId),
+          flowName: instance.flowName,
+          formId: Number(instance.formId),
+          formName: instance.formName,
+          recordId: Number(instance.recordId),
+          recordTitle: instance.recordTitle,
+          nodeId: task.nodeId,
+          nodeName: task.nodeName,
+          initiatorId: Number(instance.initiatorId),
+          initiatorName: null,
+          startedAt: formatDateTime(instance.startedAt),
+        },
+        createdAt: sortableTimestamp(task.createdAt),
       });
     }
-    const userNames = await this.loadUserNames(list.map((item) => item.initiatorId));
-    for (const item of list) {
-      item.initiatorName = userNames.get(item.initiatorId) ?? null;
+    const userNames = await this.loadUserNames(rows.map((row) => row.item.initiatorId));
+    for (const row of rows) {
+      row.item.initiatorName = userNames.get(row.item.initiatorId) ?? null;
     }
-    return paginate(list, query);
+    const sorted = this.sortFlowCenterList(
+      rows,
+      query,
+      {
+        taskId: (row) => row.item.taskId,
+        instanceId: (row) => row.item.instanceId,
+        flowId: (row) => row.item.flowId,
+        flowName: (row) => row.item.flowName,
+        formId: (row) => row.item.formId,
+        formName: (row) => row.item.formName,
+        recordId: (row) => row.item.recordId,
+        recordTitle: (row) => row.item.recordTitle,
+        nodeId: (row) => row.item.nodeId,
+        nodeName: (row) => row.item.nodeName,
+        initiatorId: (row) => row.item.initiatorId,
+        initiatorName: (row) => row.item.initiatorName,
+        startedAt: (row) => row.item.startedAt,
+        createdAt: (row) => row.createdAt,
+      },
+      (row) => row.item.taskId,
+    );
+    return paginate(
+      sorted.map((row) => row.item),
+      query,
+    );
   }
 
   /**
-   * 我的已办：当前用户已处理的审批任务（同意 / 驳回 / 转交；被或签取消与待办任务不属于已办，按任务 id 倒序，统一分页形状）。
+   * 我的已办：当前用户已处理的审批任务（同意 / 驳回 / 转交；被或签取消与待办任务不属于已办；
+   * 默认按任务创建时间倒序，统一分页形状；支持白名单列排序）。
    * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤（`total` 为过滤后的总数）。
    */
-  async listDone(user: SysUser, query: ListQuery): Promise<ListPage<FlowDoneItem>> {
+  async listDone(user: SysUser, query: ListQuery & TableSortInput): Promise<ListPage<FlowDoneItem>> {
     const keyword = normalizeKeyword(query.keyword);
     const doneStatuses: string[] = ['approved', 'rejected', 'transferred'];
-    const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) }))
-      .filter((task) => doneStatuses.includes(task.status))
-      .sort((a, b) => Number(b.id) - Number(a.id));
+    const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) })).filter((task) =>
+      doneStatuses.includes(task.status),
+    );
     const instancesById = await this.loadFlowInstancesByIds(tasks.map((task) => Number(task.instanceId)));
-    const list: FlowDoneItem[] = [];
+    interface DoneRow {
+      item: FlowDoneItem;
+      createdAt: number | null;
+    }
+    const rows: DoneRow[] = [];
     for (const task of tasks) {
       const instance = instancesById.get(Number(task.instanceId));
       if (!instance) {
@@ -2180,66 +2274,126 @@ export class FlowEngineService {
         continue;
       }
       const action = task.status === 'approved' ? 'approve' : task.status === 'rejected' ? 'reject' : 'transfer';
-      list.push({
-        taskId: Number(task.id),
-        instanceId: Number(instance.id),
-        flowId: Number(instance.flowId),
-        flowName: instance.flowName,
-        formId: Number(instance.formId),
-        formName: instance.formName,
-        recordId: Number(instance.recordId),
-        recordTitle: instance.recordTitle,
-        nodeId: task.nodeId,
-        nodeName: task.nodeName,
-        action,
-        comment: task.comment ?? null,
-        operatorId: Number(task.assigneeId),
-        completedAt: formatDateTime(task.completedAt),
+      rows.push({
+        item: {
+          taskId: Number(task.id),
+          instanceId: Number(instance.id),
+          flowId: Number(instance.flowId),
+          flowName: instance.flowName,
+          formId: Number(instance.formId),
+          formName: instance.formName,
+          recordId: Number(instance.recordId),
+          recordTitle: instance.recordTitle,
+          nodeId: task.nodeId,
+          nodeName: task.nodeName,
+          action,
+          comment: task.comment ?? null,
+          operatorId: Number(task.assigneeId),
+          completedAt: formatDateTime(task.completedAt),
+        },
+        createdAt: sortableTimestamp(task.createdAt),
       });
     }
-    return paginate(list, query);
+    const sorted = this.sortFlowCenterList(
+      rows,
+      query,
+      {
+        taskId: (row) => row.item.taskId,
+        instanceId: (row) => row.item.instanceId,
+        flowId: (row) => row.item.flowId,
+        flowName: (row) => row.item.flowName,
+        formId: (row) => row.item.formId,
+        formName: (row) => row.item.formName,
+        recordId: (row) => row.item.recordId,
+        recordTitle: (row) => row.item.recordTitle,
+        nodeId: (row) => row.item.nodeId,
+        nodeName: (row) => row.item.nodeName,
+        action: (row) => row.item.action,
+        comment: (row) => row.item.comment,
+        operatorId: (row) => row.item.operatorId,
+        completedAt: (row) => row.item.completedAt,
+        createdAt: (row) => row.createdAt,
+      },
+      (row) => row.item.taskId,
+    );
+    return paginate(
+      sorted.map((row) => row.item),
+      query,
+    );
   }
 
   /**
-   * 我发起的：当前用户发起过的全部流程实例（按实例 id 倒序，统一分页形状）。
+   * 我发起的：当前用户发起过的全部流程实例（默认按实例创建时间倒序，统一分页形状；支持白名单列排序）。
    * keyword 可选：按记录标题 / 流程名称 / 当前节点名称忽略大小写过滤（`total` 为过滤后的总数）。
    * 每项附带当前用户（发起人）的动作能力（#105：是否可撤回，前端据此渲染「撤回」按钮）。
    */
-  async listStarted(user: SysUser, query: ListQuery): Promise<ListPage<FlowStartedItem>> {
+  async listStarted(user: SysUser, query: ListQuery & TableSortInput): Promise<ListPage<FlowStartedItem>> {
     const keyword = normalizeKeyword(query.keyword);
-    const instances = (await this.FlowInstance.find({ initiatorId: Number(user.id) })).sort(
-      (a, b) => Number(b.id) - Number(a.id),
-    );
+    const instances = await this.FlowInstance.find({ initiatorId: Number(user.id) });
     const userNames = await this.loadUserNames(instances.map((instance) => Number(instance.initiatorId)));
-    const list: FlowStartedItem[] = [];
+    interface StartedRow {
+      item: FlowStartedItem;
+      createdAt: number | null;
+    }
+    const rows: StartedRow[] = [];
     for (const instance of instances) {
       const definition = readStoredDefinition(instance.definition);
       const item = this.instanceToItem(instance, userNames, definition);
       if (!matchesKeyword(keyword, [item.recordTitle, item.flowName, item.currentNodeName])) {
         continue;
       }
-      list.push({
-        ...item,
-        capabilities: {
-          withdrawInstance: await this.isInstanceWithdrawable(instance, definition, Number(user.id)),
-          withdrawApproveTaskIds: [],
+      rows.push({
+        item: {
+          ...item,
+          capabilities: {
+            withdrawInstance: await this.isInstanceWithdrawable(instance, definition, Number(user.id)),
+            withdrawApproveTaskIds: [],
+          },
         },
+        createdAt: sortableTimestamp(instance.createdAt),
       });
     }
-    return paginate(list, query);
+    const sorted = this.sortFlowCenterList(
+      rows,
+      query,
+      {
+        id: (row) => row.item.id,
+        flowId: (row) => row.item.flowId,
+        flowName: (row) => row.item.flowName,
+        formId: (row) => row.item.formId,
+        formName: (row) => row.item.formName,
+        recordId: (row) => row.item.recordId,
+        recordTitle: (row) => row.item.recordTitle,
+        status: (row) => row.item.status,
+        currentNodeId: (row) => row.item.currentNodeId,
+        currentNodeName: (row) => row.item.currentNodeName,
+        initiatorId: (row) => row.item.initiatorId,
+        initiatorName: (row) => row.item.initiatorName,
+        startedAt: (row) => row.item.startedAt,
+        finishedAt: (row) => row.item.finishedAt,
+        createdAt: (row) => row.createdAt,
+      },
+      (row) => row.item.id,
+    );
+    return paginate(
+      sorted.map((row) => row.item),
+      query,
+    );
   }
 
   /**
-   * 抄送我的：抄送给当前用户的抄送记录（按记录 id 倒序，统一分页形状）。
+   * 抄送我的：抄送给当前用户的抄送记录（默认按抄送记录创建时间倒序，统一分页形状；支持白名单列排序）。
    * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤（`total` 为过滤后的总数）。
    */
-  async listCc(user: SysUser, query: ListQuery): Promise<ListPage<FlowCcItem>> {
+  async listCc(user: SysUser, query: ListQuery & TableSortInput): Promise<ListPage<FlowCcItem>> {
     const keyword = normalizeKeyword(query.keyword);
-    const ccRecords = (await this.FlowCcRecord.find({ recipientId: Number(user.id) })).sort(
-      (a, b) => Number(b.id) - Number(a.id),
-    );
+    const ccRecords = await this.FlowCcRecord.find({ recipientId: Number(user.id) });
     const instancesById = await this.loadFlowInstancesByIds(ccRecords.map((record) => Number(record.instanceId)));
-    const list: FlowCcItem[] = [];
+    interface CcRow {
+      item: FlowCcItem;
+      createdAt: number | null;
+    }
+    const rows: CcRow[] = [];
     for (const ccRecord of ccRecords) {
       const instance = instancesById.get(Number(ccRecord.instanceId));
       if (!instance) {
@@ -2248,28 +2402,55 @@ export class FlowEngineService {
       if (!matchesKeyword(keyword, [instance.recordTitle, instance.flowName, ccRecord.nodeName])) {
         continue;
       }
-      list.push({
-        id: Number(ccRecord.id),
-        instanceId: Number(instance.id),
-        flowId: Number(instance.flowId),
-        flowName: instance.flowName,
-        formId: Number(instance.formId),
-        formName: instance.formName,
-        recordId: Number(instance.recordId),
-        recordTitle: instance.recordTitle,
-        nodeId: ccRecord.nodeId,
-        nodeName: ccRecord.nodeName,
-        initiatorId: Number(instance.initiatorId),
-        initiatorName: null,
-        startedAt: formatDateTime(instance.startedAt),
-        createdAt: formatDateTime(ccRecord.createdAt),
+      rows.push({
+        item: {
+          id: Number(ccRecord.id),
+          instanceId: Number(instance.id),
+          flowId: Number(instance.flowId),
+          flowName: instance.flowName,
+          formId: Number(instance.formId),
+          formName: instance.formName,
+          recordId: Number(instance.recordId),
+          recordTitle: instance.recordTitle,
+          nodeId: ccRecord.nodeId,
+          nodeName: ccRecord.nodeName,
+          initiatorId: Number(instance.initiatorId),
+          initiatorName: null,
+          startedAt: formatDateTime(instance.startedAt),
+          createdAt: formatDateTime(ccRecord.createdAt),
+        },
+        createdAt: sortableTimestamp(ccRecord.createdAt),
       });
     }
-    const userNames = await this.loadUserNames(list.map((item) => item.initiatorId));
-    for (const item of list) {
-      item.initiatorName = userNames.get(item.initiatorId) ?? null;
+    const userNames = await this.loadUserNames(rows.map((row) => row.item.initiatorId));
+    for (const row of rows) {
+      row.item.initiatorName = userNames.get(row.item.initiatorId) ?? null;
     }
-    return paginate(list, query);
+    const sorted = this.sortFlowCenterList(
+      rows,
+      query,
+      {
+        id: (row) => row.item.id,
+        instanceId: (row) => row.item.instanceId,
+        flowId: (row) => row.item.flowId,
+        flowName: (row) => row.item.flowName,
+        formId: (row) => row.item.formId,
+        formName: (row) => row.item.formName,
+        recordId: (row) => row.item.recordId,
+        recordTitle: (row) => row.item.recordTitle,
+        nodeId: (row) => row.item.nodeId,
+        nodeName: (row) => row.item.nodeName,
+        initiatorId: (row) => row.item.initiatorId,
+        initiatorName: (row) => row.item.initiatorName,
+        startedAt: (row) => row.item.startedAt,
+        createdAt: (row) => row.createdAt,
+      },
+      (row) => row.item.id,
+    );
+    return paginate(
+      sorted.map((row) => row.item),
+      query,
+    );
   }
 
   /**
@@ -2277,9 +2458,9 @@ export class FlowEngineService {
    * - 仅本人创建（created_by = 当前用户）；未绑定流程的表单记录不列出；
    * - 标题按记录标题推导规则（deriveRecordTitle，与流程实例 recordTitle 一致）；
    * - keyword 可选：按记录标题 / 表单名忽略大小写过滤；
-   * - 跨表单合并后按创建时间倒序（同时间按记录 id 倒序），按统一分页形状返回。
+   * - 跨表单合并后默认按创建时间倒序（同时间按记录 id 倒序），按统一分页形状返回；支持白名单列排序。
    */
-  async listDrafts(user: SysUser, query: ListQuery): Promise<ListPage<FlowDraftItem>> {
+  async listDrafts(user: SysUser, query: ListQuery & TableSortInput): Promise<ListPage<FlowDraftItem>> {
     const keyword = normalizeKeyword(query.keyword);
     const menuContext = await this.createDraftMenuContextResolver(user);
     const boundFlows = (await this.FlowDef.find()).filter(
@@ -2291,6 +2472,7 @@ export class FlowEngineService {
     interface DraftEntry {
       item: FlowDraftItem;
       createdTs: number;
+      updatedTs: number | null;
     }
     const entries: DraftEntry[] = [];
     for (const formId of formIds) {
@@ -2331,12 +2513,25 @@ export class FlowEngineService {
             submitMenuId,
           },
           createdTs: Number.isFinite(createdTs) ? createdTs : 0,
+          updatedTs: sortableTimestamp(row.updated_at),
         });
       }
     }
-    entries.sort((a, b) => b.createdTs - a.createdTs || b.item.recordId - a.item.recordId);
+    const sorted = this.sortFlowCenterList(
+      entries,
+      query,
+      {
+        recordId: (entry) => entry.item.recordId,
+        formId: (entry) => entry.item.formId,
+        formName: (entry) => entry.item.formName,
+        recordTitle: (entry) => entry.item.recordTitle,
+        createdAt: (entry) => entry.createdTs,
+        updatedAt: (entry) => entry.updatedTs,
+      },
+      (entry) => entry.item.recordId,
+    );
     return paginate(
-      entries.map((entry) => entry.item),
+      sorted.map((entry) => entry.item),
       query,
     );
   }
