@@ -144,7 +144,8 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
       });
 
       const all = await getUsers();
-      expect(all.map((user) => user.username)).toEqual(['admin', 'zhangsan', 'lisi']);
+      // 默认按 createdAt 倒序（最新在前），同时间按 id 倒序兜底（ADR-0026）
+      expect(all.map((user) => user.username)).toEqual(['lisi', 'zhangsan', 'admin']);
       expect(all.find((user) => user.username === 'zhangsan')).toMatchObject({
         name: '张三',
         phone: '13800000001',
@@ -192,7 +193,8 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
 
       const filtered = await getUsersPage(`?keyword=${encodeURIComponent('批量用户')}&page=2&pageSize=10`);
       expect(filtered).toMatchObject({ total: 11, page: 2, pageSize: 10 });
-      expect(filtered.list.map((user) => user.username)).toEqual(['bulk11']);
+      // 默认最新在前：page 1 为 bulk11..bulk02，page 2 只剩最早的 bulk01
+      expect(filtered.list.map((user) => user.username)).toEqual(['bulk01']);
 
       const beyond = await getUsersPage('?page=9&pageSize=10');
       expect(beyond).toMatchObject({ total: 12, page: 9, pageSize: 10 });
@@ -354,7 +356,7 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
       expect(duplicateAdmin.status).toBe(400);
       expect(duplicateAdmin.body).toEqual({ code: 400, message: '账号「admin」已存在', data: null });
 
-      expect((await getUsers()).map((user) => user.username)).toEqual(['admin', 'zhangsan']);
+      expect((await getUsers()).map((user) => user.username)).toEqual(['zhangsan', 'admin']);
     });
   });
 
@@ -604,7 +606,7 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ code: 400, message: '内置超管 admin 不可删除', data: null });
 
-      expect((await getUsers()).map((user) => user.username)).toEqual(['admin', 'zhangsan']);
+      expect((await getUsers()).map((user) => user.username)).toEqual(['zhangsan', 'admin']);
       expect((await login('admin', '123456')).status).toBe(200);
     });
 
@@ -615,7 +617,7 @@ describe('用户管理：用户 CRUD、搜索、启停、重置密码与 admin �
       expect(res.status).toBe(404);
       expect(res.body).toEqual({ code: 404, message: '用户不存在（ID：999999）', data: null });
 
-      expect((await getUsers()).map((user) => user.username)).toEqual(['admin', 'zhangsan']);
+      expect((await getUsers()).map((user) => user.username)).toEqual(['zhangsan', 'admin']);
     });
 
     test('ids 入参校验：空数组/非数组返回 400，非法元素返回 400', async () => {
