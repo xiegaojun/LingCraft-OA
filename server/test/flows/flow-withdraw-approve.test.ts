@@ -320,46 +320,137 @@ describe('撤回审批：审批人收回本人刚点的通过（#107，Seam A）
     expect((await s.detail(s.u1.token)).capabilities.withdrawApproveTaskIds).toEqual([]);
   });
 
-  test('会签：部分同意节点尚未结束时不可撤回；全部同意流转后各自可撤回本人任务', async () => {
+  test('会签进行中（#118）：已同意本人可撤回本轮同意（同轮回到待处理、不重置他人、不新增轮次/待办/路由），全部同意流转后沿用原撤回规则', async () => {
     const s = await setupWithdrawFlow({
       customize: (definition, users) => {
         const node = definition.nodes[1];
         node.multiMode = 'and';
-        node.approver = { type: 'user', userIds: [users.u1.id, users.u3.id] };
+        node.approver = { type: 'user', userIds: [users.u1.id, users.u3.id, users.u2.id] };
       },
     });
     const [u1Task] = await s.todo(s.u1.token);
     const [u3Task] = await s.todo(s.u3.token);
-    // u1 部分同意：节点尚未结束（仍停留在审批1），不能撤回
-    expect((await fx.approve(u1Task.taskId, { token: s.u1.token })).status).toBe(200);
-    expect((await s.detail(s.u1.token)).instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
-    expect((await s.detail(s.u1.token)).capabilities.withdrawApproveTaskIds).toEqual([]);
-    const partialWithdraw = await fx.withdrawApprove(u1Task.taskId, { token: s.u1.token });
-    expect(partialWithdraw.status).toBe(400);
-    expect(partialWithdraw.body.message).toContain('尚未通过');
+    const [u2Task] = await s.todo(s.u2.token);
+    expect([u1Task.nodeId, u3Task.nodeId, u2Task.nodeId]).toEqual(['approve_1', 'approve_1', 'approve_1']);
 
-    // u3 也同意 → 节点完成流转到审批2；两位会签审批人各自只能撤回本人的任务
+    // u1、u3 同意（会签尚未结束，仍停留在审批1 第 1 轮，u2 待处理）
+    expect((await fx.approve(u1Task.taskId, { token: s.u1.token, comment: '同意' })).status).toBe(200);
     expect((await fx.approve(u3Task.taskId, { token: s.u3.token })).status).toBe(200);
+    const partial = await s.detail(s.u1.token);
+    expect(partial.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
+    // 能力：已同意本人各自可见；未处理 u2 与发起人不可见
+    expect(partial.capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [u1Task.taskId],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
+    expect((await s.recordDetail(s.u1.token)).capabilities.withdrawApproveTaskIds).toEqual([u1Task.taskId]);
+    expect((await s.detail(s.u3.token)).capabilities.withdrawApproveTaskIds).toEqual([u3Task.taskId]);
+    expect((await s.detail(s.u2.token)).capabilities.withdrawApproveTaskIds).toEqual([]);
+    expect((await s.detail(s.applicant.token)).capabilities).toEqual({
+      withdrawInstance: false,
+      withdrawApproveTaskIds: [],
+      transferRevokeTaskIds: [],
+      transferReturnTaskIds: [],
+    });
+
+    // 非本人（同事 u3）代撤 403；未处理本人 u2 撤回 400
+    const byColleague = await fx.withdrawApprove(u1Task.taskId, { token: s.u3.token });
+    expect(byColleague.status).toBe(403);
+    expect(byColleague.body.message).toContain('仅任务处理人');
+    const pendingWithdraw = await fx.withdrawApprove(u2Task.taskId, { token: s.u2.token });
+    expect(pendingWithdraw.status).toBe(400);
+    expect(pendingWithdraw.body.message).toContain('尚未处理');
+
+    // u1 撤回审批：本人任务同轮回到待处理
+    const beforeTasks = partial.tasks;
+    const withdrawn = await fx.withdrawApprove(u1Task.taskId, { token: s.u1.token });
+    expect(withdrawn.status, JSON.stringify(withdrawn.body)).toBe(200);
+    expect(withdrawn.body.data.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
+    // 待办恢复：仍是原任务（不新建待办、不新增轮次）
+    expect(await s.todo(s.u1.token)).toEqual([
+      expect.objectContaining({ taskId: u1Task.taskId, nodeId: 'approve_1', instanceId: s.instance.id }),
+    ]);
+    const afterWithdraw = await s.detail(s.u1.token);
+    expect(afterWithdraw.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
+    // 任务集合不变：同 3 条、同轮次；u1 回到 pending（清理 comment/completedAt），u3 保持已同意、u2 待处理
+    expect(afterWithdraw.tasks.map((item) => [item.id, item.nodeId, item.round, item.assigneeId, item.status])).toEqual(
+      beforeTasks.map((item) => [
+        item.id,
+        item.nodeId,
+        item.round,
+        item.assigneeId,
+        item.id === u1Task.taskId ? 'pending' : item.status,
+      ]),
+    );
+    const u1After = afterWithdraw.tasks.find((item) => item.id === u1Task.taskId)!;
+    expect(u1After.comment).toBeNull();
+    expect(u1After.completedAt).toBeNull();
+    expect(afterWithdraw.tasks.find((item) => item.id === u3Task.taskId)).toMatchObject({ status: 'approved' });
+    expect(afterWithdraw.tasks.find((item) => item.id === u2Task.taskId)).toMatchObject({ status: 'pending' });
+    // 历史：保留原同意记录（含审批备注）并追加 withdraw_approve（归属原节点原轮次、操作人本人、无审批备注）
+    expect(afterWithdraw.history.map((item) => [item.action, item.nodeId, item.round, item.operatorId])).toEqual([
+      ['approve', 'approve_1', 1, s.u1.id],
+      ['approve', 'approve_1', 1, s.u3.id],
+      ['withdraw_approve', 'approve_1', 1, s.u1.id],
+    ]);
+    expect(afterWithdraw.history[0].comment).toBe('同意');
+    expect(afterWithdraw.history[2].comment).toBeNull();
+    // 轮次不变：审批1 仅第 1 轮且仍进行中；会签进度 2/3 → 1/3
+    const roundsAtNode = afterWithdraw.rounds.filter((item) => item.nodeId === 'approve_1');
+    expect(roundsAtNode.map((item) => item.round)).toEqual([1]);
+    expect(roundsAtNode[0].endedAt).toBeNull();
+    expect(roundsAtNode[0].records.map((item) => item.action)).toEqual(['approve', 'approve', 'withdraw_approve']);
+    expect(roundsAtNode[0].members.map((item) => [item.assigneeId, item.status])).toEqual([
+      [s.u1.id, 'pending'],
+      [s.u3.id, 'approved'],
+      [s.u2.id, 'pending'],
+    ]);
+    // 能力更新：u1 无（待处理），u3 仍可撤回本人同意
+    expect(afterWithdraw.capabilities.withdrawApproveTaskIds).toEqual([]);
+    expect((await s.detail(s.u3.token)).capabilities.withdrawApproveTaskIds).toEqual([u3Task.taskId]);
+
+    // 重复撤回安全拒绝
+    const again = await fx.withdrawApprove(u1Task.taskId, { token: s.u1.token });
+    expect(again.status).toBe(400);
+    expect(again.body.message).toContain('不能撤回审批');
+
+    // 本人可重新同意原任务；u2 同意后节点完成流转到审批2，沿用既有「下一节点无人处理」撤回规则
+    expect((await fx.approve(u1Task.taskId, { token: s.u1.token, comment: '重新同意' })).status).toBe(200);
+    const reapproved = await s.detail(s.u1.token);
+    expect(reapproved.instance.currentNodeId).toBe('approve_1');
+    expect(reapproved.capabilities.withdrawApproveTaskIds).toEqual([u1Task.taskId]);
+    expect((await fx.approve(u2Task.taskId, { token: s.u2.token })).status).toBe(200);
     expect((await s.detail(s.u1.token)).instance.currentNodeId).toBe('approve_2');
+    // 节点已通过：三位会签审批人各自只能撤回本人的任务
     expect((await s.detail(s.u1.token)).capabilities.withdrawApproveTaskIds).toEqual([u1Task.taskId]);
     expect((await s.detail(s.u3.token)).capabilities.withdrawApproveTaskIds).toEqual([u3Task.taskId]);
+    expect((await s.detail(s.u2.token)).capabilities.withdrawApproveTaskIds).toEqual([u2Task.taskId]);
     // 交叉调用对方任务 403
     expect((await fx.withdrawApprove(u3Task.taskId, { token: s.u1.token })).status).toBe(403);
 
-    // u3 撤回审批：原节点第 2 轮重新生成全部会签审批人待办
+    // u3 通过后在下一节点无人处理时撤回：原节点第 2 轮重新生成全部会签审批人待办（沿用 #107 规则）
     expect((await fx.withdrawApprove(u3Task.taskId, { token: s.u3.token })).status).toBe(200);
     expect((await s.todo(s.u1.token)).map((item) => item.nodeId)).toEqual(['approve_1']);
     expect((await s.todo(s.u3.token)).map((item) => item.nodeId)).toEqual(['approve_1']);
-    expect(await s.todo(s.u2.token)).toEqual([]);
+    expect((await s.todo(s.u2.token)).map((item) => item.nodeId)).toEqual(['approve_1']);
     const detail = await s.detail(s.u1.token);
+    expect(detail.instance).toMatchObject({ status: 'running', currentNodeId: 'approve_1' });
     expect(detail.history.map((item) => [item.action, item.operatorId, item.round])).toEqual([
       ['approve', s.u1.id, 1],
       ['approve', s.u3.id, 1],
+      ['withdraw_approve', s.u1.id, 1],
+      ['approve', s.u1.id, 1],
+      ['approve', s.u2.id, 1],
       ['withdraw_approve', s.u3.id, 1],
     ]);
     expect(
       detail.tasks.filter((item) => item.nodeId === 'approve_1' && item.round === 2).map((item) => item.status),
-    ).toEqual(['pending', 'pending']);
+    ).toEqual(['pending', 'pending', 'pending']);
+    expect(detail.tasks.find((item) => item.nodeId === 'approve_2' && item.round === 1)).toMatchObject({
+      status: 'cancelled',
+    });
   });
 
   test('下一节点有人处理（含会签部分同意）时能力为空且撤回被拒；下一节点为结束节点（已通过）不可撤回', async () => {
