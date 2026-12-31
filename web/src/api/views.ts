@@ -135,15 +135,23 @@ export function importView(id: number, file: File, options: { menuId?: number } 
   });
 }
 
-/** 视图数据查询：分页 + 结构化筛选（多条件 AND）；filters 以 JSON 查询串传给后端 */
+/** 视图数据查询：分页 + 结构化筛选（多条件 AND）+ 列排序（sortField/sortOrder，缺省 createdAt desc）；filters 以 JSON 查询串传给后端 */
 export function fetchViewData(
   id: number,
-  query: { page?: number; pageSize?: number; filters?: ViewFilter[] } = {},
+  query: {
+    page?: number;
+    pageSize?: number;
+    filters?: ViewFilter[];
+    sortField?: string;
+    sortOrder?: 'asc' | 'desc';
+  } = {},
 ): Promise<FormRecordPage> {
   const params: Record<string, string | number> = {};
   if (query.page !== undefined) params.page = query.page;
   if (query.pageSize !== undefined) params.pageSize = query.pageSize;
   if (query.filters && query.filters.length > 0) params.filters = JSON.stringify(query.filters);
+  if (query.sortField !== undefined && query.sortField !== '') params.sortField = query.sortField;
+  if (query.sortOrder !== undefined) params.sortOrder = query.sortOrder;
   return request<FormRecordPage>({
     url: `/views/${id}/data`,
     method: 'GET',

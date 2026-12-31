@@ -390,6 +390,36 @@ export function buildFieldGroups(options: {
 export const VIEW_PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 export const DEFAULT_VIEW_PAGE_SIZE = 10;
 
+/**
+ * 可排序列（标量列）字段类型：与服务端 form/lib/display-fields.ts 的 isSortableFormFieldType 保持一致；
+ * 子表/表格表单、上传、富文本、签名、复杂 JSON（区间/级联/穿梭/树/地图等）不可排序；
+ * 派生展示列（关联显示名、选择器姓名等）不在此判断范围，由列字段解析单独排除。
+ */
+const NON_SORTABLE_FIELD_TYPES: readonly FormFieldType[] = [
+  'subform',
+  'tableForm',
+  'tableFormPro',
+  'nestedTableForm',
+  'nestedSubTableForm',
+  'infiniteTableForm',
+  'dataTable',
+  'vxeTable',
+  'upload',
+  'richText',
+  'signaturePad',
+  'dateRange',
+  'timeRange',
+  'cascader',
+  'transfer',
+  'tree',
+  'city',
+  'tdtMap',
+];
+
+export function isSortableViewFieldType(type: FormFieldType | undefined): boolean {
+  return type !== undefined && !NON_SORTABLE_FIELD_TYPES.includes(type);
+}
+
 /** 视图数据源类型（与服务端 view 模块保持一致） */
 export const VIEW_SOURCE_TYPES: ViewSourceType[] = ['single', 'join', 'api'];
 
