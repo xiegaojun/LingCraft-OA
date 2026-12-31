@@ -117,9 +117,9 @@ export interface FlowEdge {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
-  /** 出线锚点方向（可选；开始节点只允许 right，审批节点四向均可；缺省表示旧定义按就近锚点回退） */
+  /** 出线锚点方向（可选；开始与审批节点四向均可；缺省表示旧定义按就近锚点回退） */
   sourceAnchor?: FlowAnchorDirection;
-  /** 入线锚点方向（可选；结束节点只允许 left，审批节点四向均可；缺省表示旧定义按就近锚点回退） */
+  /** 入线锚点方向（可选；结束节点只允许 left，开始与审批节点四向均可；缺省表示旧定义按就近锚点回退） */
   targetAnchor?: FlowAnchorDirection;
   /** 审批按钮（审批节点的每条出线必填；开始节点出线可省略） */
   button?: FlowEdgeButton;
@@ -563,9 +563,6 @@ export function normalizeFlowDefinition(raw: unknown): FlowDefinition {
     const cc = normalizeEdgeCc(edge.rawCc, edge.id);
     const color = normalizeEdgeColor(edge.rawColor, edge.id);
     const sourceAnchor = normalizeEdgeAnchor(edge.rawSourceAnchor, edge.id, '出线方向');
-    if (sourceAnchor && source.type === 'start' && sourceAnchor !== 'right') {
-      throw new ApiError(400, `连线「${edge.id}」的出线方向不合法：开始节点只允许 right`);
-    }
     const targetAnchor = normalizeEdgeAnchor(edge.rawTargetAnchor, edge.id, '入线方向');
     if (targetAnchor && target.type === 'end' && targetAnchor !== 'left') {
       throw new ApiError(400, `连线「${edge.id}」的入线方向不合法：结束节点只允许 left`);
