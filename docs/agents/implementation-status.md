@@ -19,7 +19,8 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - #116 上传字段 picture-card 卡片网格与文件类型图标 合并提交 `b23e92c4f587ccd49441561c341c7218a504c4d5`（typecheck/lint/format/build、form-upload-card + form-canvas-preview E2E 通过）
 | #117 | 流程：开始节点四向锚点并允许入线（退回发起人） | 已合并 `703a7cf` |
 - #117 流程：开始节点四向锚点并允许入线 合并提交 `703a7cfac30606b7c97571aa98d89c6ac558f52a`（typecheck/lint/format/build、flow-def 13 + flow-return 4、flow-edge-anchors + flow-canvas-interactions 10 例）
-| #118 | 流程：会签进行中可撤回本人已同意的审批 | 待实施 |
+| #118 | 流程：会签进行中可撤回本人已同意的审批 | 已合并 `7ac3736` |
+- #118 流程：会签进行中可撤回本人已同意的审批 合并提交 `7ac3736ccebb0a227415e16ebf7be5f279241040`（typecheck/lint/format/build、flow-withdraw-approve 14 + flow-rounds 4 + flow-transfer-withdraw 8、flow-countersign-withdraw + flow-approval-record 5 例）
 | #119 | 审批记录：当前节点卡即时显示审批备注与转交信息 | 已合并 `4728b49` |
 - #119 审批记录当前节点卡即时显示审批备注与转交信息 合并提交 `4728b49c2011fc45e59a7d8653da893b9350a586`（typecheck/lint/format/build、flow-approval-record + flow-transfer-undo + flow-runtime-entry 14 例）
 | #120 | 表单运行时：顶部报错统一改为 Notification | 已合并 `877f2f7` |
