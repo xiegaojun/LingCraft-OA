@@ -54,7 +54,8 @@ export default defineConfig({
       command: `pnpm --dir "${serverDir}" run clean && pnpm --dir "${serverDir}" run db:reset:test && pnpm --dir "${serverDir}" exec egg-bin dev --port ${serverPort}`,
       url: `http://127.0.0.1:${serverPort}/api/auth/me`,
       reuseExistingServer: false,
-      timeout: 120_000,
+      // 并行 worktree / 高负载机器下 Egg 首次启动可能超过 120s，放宽到 240s 避免误报超时
+      timeout: 240_000,
       env: {
         ...process.env,
         // 并行波次按票隔离测试库：MYSQL_DATABASE_TEST 指定独立库时，服务端与 db:reset:test 共用同一库；

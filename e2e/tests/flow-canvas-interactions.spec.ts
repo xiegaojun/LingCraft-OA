@@ -313,7 +313,12 @@ test.describe('流程设计器去连线模式与画布交互（Seam B）', () =>
     const secondColor = (await designWin.locator('.edge-color-swatch').nth(2).getAttribute('title'))!.toUpperCase();
     await expect(canvas.locator('.lf-edge polyline').nth(1)).toHaveAttribute('stroke', secondColor);
 
+    const createdFlow = page.waitForResponse(
+      (resp) =>
+        new URL(resp.url()).pathname === '/api/flows' && resp.request().method() === 'POST' && resp.status() < 400,
+    );
     await designWin.getByTestId('flow-save-btn').click();
+    await createdFlow;
     await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
     await expect(designWin.getByTestId('flow-table')).toContainText('连线配色流程');
 
@@ -337,7 +342,14 @@ test.describe('流程设计器去连线模式与画布交互（Seam B）', () =>
     await canvas.locator('.lf-edge').filter({ hasText: '同意' }).locator('.lf-element-text').click({ force: true });
     await designWin.getByTestId('flow-edge-color-clear').click();
     await expect(canvas.locator('.lf-edge polyline').nth(1)).not.toHaveAttribute('stroke', secondColor);
+    const updatedFlow = page.waitForResponse(
+      (resp) =>
+        /^\/api\/flows\/\d+$/.test(new URL(resp.url()).pathname) &&
+        resp.request().method() === 'PUT' &&
+        resp.status() < 400,
+    );
     await designWin.getByTestId('flow-save-btn').click();
+    await updatedFlow;
     await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
     const updatedFlows = await apiGetList<{
       name: string;
