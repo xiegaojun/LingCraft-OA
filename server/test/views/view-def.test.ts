@@ -394,7 +394,7 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
     expect(secondRes.status).toBe(200);
     const second = secondRes.body.data as ViewItemBody;
 
-    expect((await listViews()).map((view) => view.id)).toEqual([first.id, second.id]);
+    expect((await listViews()).map((view) => view.id)).toEqual([second.id, first.id]);
 
     const searchRes = await withAuth(app.httpRequest().get('/api/views?keyword=客户'));
     expect(searchRes.status).toBe(200);
@@ -514,7 +514,7 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
     expect(createdByDesigner.status).toBe(200);
     const designerView = createdByDesigner.body.data as ViewItemBody;
     const list = await listViews(designerToken);
-    expect(list.map((item) => item.id)).toEqual([view.id, designerView.id]);
+    expect(list.map((item) => item.id)).toEqual([designerView.id, view.id]);
     const detail = await withAuth(app.httpRequest().get(`/api/views/${designerView.id}`), designerToken);
     expect(detail.status).toBe(200);
     expect(detail.body.data).toMatchObject({ name: '设计器视图', formName: '订单' });
@@ -548,7 +548,7 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
       expect(first.list.map((view) => view.id)).toEqual(all.list.slice(0, 10).map((view) => view.id));
       const second = await listViewsPage('?page=2&pageSize=10');
       expect(second).toMatchObject({ total: 11, page: 2, pageSize: 10 });
-      expect(second.list.map((view) => view.name)).toEqual(['批量视图11']);
+      expect(second.list.map((view) => view.name)).toEqual(['批量视图01']);
       expect(await listViewsPage('?page=5&pageSize=10')).toMatchObject({ total: 11, page: 5, pageSize: 10, list: [] });
       for (const size of [10, 20, 50, 100]) {
         expect((await listViewsPage(`?pageSize=${size}`)).pageSize).toBe(size);
@@ -570,7 +570,7 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
       // 仅按数据源筛选
       const filteredB = await listViewsPage(`?formId=${formB.id}`);
       expect(filteredB.total).toBe(2);
-      expect(filteredB.list.map((view) => view.id)).toEqual([viewB1.id, viewB2.id]);
+      expect(filteredB.list.map((view) => view.id)).toEqual([viewB2.id, viewB1.id]);
 
       // 数据源 + 名称关键字组合
       const combined = await listViewsPage(`?formId=${formB.id}&keyword=${encodeURIComponent('导出')}`);
@@ -580,7 +580,7 @@ describe('视图定义：CRUD、配置校验与权限（Seam A）', () => {
       // 数据源 + 分页组合
       const pagedA = await listViewsPage(`?formId=${formA.id}&page=2&pageSize=10`);
       expect(pagedA).toMatchObject({ total: 11, page: 2, pageSize: 10 });
-      expect(pagedA.list.map((view) => view.id)).toEqual([viewsA[10].id]);
+      expect(pagedA.list.map((view) => view.id)).toEqual([viewsA[0].id]);
 
       // 不存在的表单 id 返回空列表
       expect(await listViewsPage('?formId=999999')).toMatchObject({ total: 0, list: [] });

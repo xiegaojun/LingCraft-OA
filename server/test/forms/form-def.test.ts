@@ -321,7 +321,7 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
       expect((await listForms('报销')).map((form) => form.name)).toEqual(['报销单']);
       expect((await listForms('leave')).map((form) => form.name)).toEqual(['请假单']);
       expect(await listForms('不存在')).toEqual([]);
-      expect((await listForms()).map((form) => form.name)).toEqual(['报销单', '请假单']);
+      expect((await listForms()).map((form) => form.name)).toEqual(['请假单', '报销单']);
     });
 
     test('保存后出现对应业务表：自动带系统列，字段列物理类型与映射一致且允许 NULL', async () => {
@@ -798,11 +798,11 @@ describe('表单设计：表单定义 CRUD、字段元数据校验与建表（Se
       expect(first.list.map((form) => form.id)).toEqual(all.list.slice(0, 10).map((form) => form.id));
       const second = await listFormsPage('?page=2&pageSize=10');
       expect(second).toMatchObject({ total: 11, page: 2, pageSize: 10 });
-      expect(second.list.map((form) => form.name)).toEqual(['批量表单11']);
+      expect(second.list.map((form) => form.name)).toEqual(['批量表单01']);
 
       const filtered = await listFormsPage(`?keyword=${encodeURIComponent('批量表单')}&page=2&pageSize=10`);
       expect(filtered).toMatchObject({ total: 11, page: 2, pageSize: 10 });
-      expect(filtered.list.map((form) => form.name)).toEqual(['批量表单11']);
+      expect(filtered.list.map((form) => form.name)).toEqual(['批量表单01']);
 
       const beyond = await listFormsPage('?page=5&pageSize=10');
       expect(beyond).toMatchObject({ total: 11, page: 5, pageSize: 10, list: [] });
