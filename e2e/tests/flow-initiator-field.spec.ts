@@ -8,6 +8,7 @@ import {
   cleanupTestData,
   connectFlowNodes,
   createUserWithPermissions,
+  errorNotificationOf,
   fillEdgeButtonName,
   loginAsAdmin,
   loginToken,
@@ -154,8 +155,8 @@ test.describe('发起人自选绑定表单用户字段（票 #92，Seam B）', (
 
     // 字段为空时提交被阻断并提示
     await runtimeWin.getByTestId('runtime-submit-approval').click();
-    await expect(runtimeWin.getByTestId('runtime-form-error')).toBeVisible();
-    await expect(runtimeWin.getByTestId('runtime-form-error')).toContainText('绑定的表单字段「审批人」为空');
+    await expect(errorNotificationOf(page, '绑定的表单字段「审批人」为空')).toBeVisible();
+    await expect(runtimeWin.getByTestId('runtime-form-error')).toHaveCount(0);
 
     // 在表单绑定字段本身选人后提交
     await pickRemoteUserDialogOptions(page, runtimeWin.getByTestId('runtime-field-approver'), 'runtime-user-picker', [

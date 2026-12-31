@@ -10,6 +10,7 @@ import {
   clickPaletteItem,
   connectFlowNodesByAnchor,
   createApprovalFlowFixture,
+  errorNotificationOf,
   fillControl,
   fillRight,
   loginAsAdmin,
@@ -679,8 +680,8 @@ test.describe('表单设计增强（#32）：子表单业务组件（Seam B）',
     await runtimeWin.getByTestId('runtime-subform-add-items').click();
     await fillControl(runtimeWin.getByTestId('runtime-subform-items-1-qty'), '2');
     await runtimeWin.getByTestId('runtime-submit').click();
-    await expect(runtimeWin.getByTestId('runtime-form-error')).toContainText('第 2 行');
-    await expect(runtimeWin.getByTestId('runtime-form-error')).toContainText('品名');
+    await expect(errorNotificationOf(page, '第 2 行')).toContainText('品名');
+    await expect(runtimeWin.getByTestId('runtime-form-error')).toHaveCount(0);
 
     // 补齐第二行；添加第三行后删除（验证删行）
     await runtimeWin.getByTestId('runtime-subform-items-1-item_name').fill('橡皮');

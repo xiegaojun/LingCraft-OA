@@ -158,6 +158,19 @@ export async function openTodoDetail(center: Locator): Promise<Locator> {
   return detail;
 }
 
+/** 关闭窗口内全部子标签（根标签不可关闭），回到仅根标签的窗口（刷新仅重新挂载当前激活标签，不再清空子标签） */
+export async function closeWindowChildTabs(win: Locator): Promise<void> {
+  const closeButtons = win.getByTestId('window-tab-close');
+  let remaining = await closeButtons.count();
+  while (remaining > 0) {
+    await closeButtons.first().click();
+    await expect(closeButtons).toHaveCount(remaining - 1);
+    remaining -= 1;
+  }
+  await expect(win.getByTestId('window-tab')).toHaveCount(0);
+  await expect(win.getByTestId('window-tabs')).toHaveCount(0);
+}
+
 /** 按住窗口标题栏拖动指定偏移（用于把窗口移出图标区等场景） */
 export async function dragWindowBy(page: Page, menuCode: string, dx: number, dy: number): Promise<void> {
   const titlebar = windowFor(page, menuCode).getByTestId('window-titlebar');
@@ -1084,6 +1097,15 @@ export async function openSettingsWindow(page: Page): Promise<Locator> {
 /** 全局消息提示定位（Element Plus ElMessage 挂在 body 下） */
 export function toastOf(page: Page, text: string): Locator {
   return page.locator('.el-message').filter({ hasText: text }).last();
+}
+
+/** 表单运行时错误通知定位（Element Plus ElNotification 挂在 body 下，标题固定「操作失败」，正文为错误文案） */
+export function errorNotificationOf(page: Page, text: string): Locator {
+  return page
+    .locator('.el-notification')
+    .filter({ has: page.locator('.el-notification__title', { hasText: '操作失败' }) })
+    .filter({ hasText: text })
+    .last();
 }
 
 /** 运行时表单项定位（form-create 渲染的 el-form-item，包含指定字段的控件） */

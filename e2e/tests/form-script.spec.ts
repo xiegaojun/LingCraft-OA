@@ -9,6 +9,7 @@ import {
   clickDesignerToolbar,
   clickPaletteExact,
   createUserWithPermissions,
+  errorNotificationOf,
   fillControl,
   fillRight,
   loginAs,
@@ -264,7 +265,8 @@ test.describe('表单脚本执行器：按钮业务组件、组件事件与动�
     await expect(hiddenPanel.getByTestId('runtime-form-name')).toHaveText('跨表单无菜单单');
     await hiddenPanel.getByTestId('runtime-field-title').fill('无权限保存');
     await hiddenPanel.getByTestId('runtime-submit').click();
-    await expect(hiddenPanel.getByTestId('runtime-form-error')).toContainText('无权限执行该操作');
+    await expect(errorNotificationOf(page, '无权限执行该操作')).toBeVisible();
+    await expect(hiddenPanel.getByTestId('runtime-form-error')).toHaveCount(0);
     const hiddenRecords = (await apiGet(request, token, `/api/forms/${hiddenForm.id}/records`)) as { total: number };
     expect(hiddenRecords.total).toBe(0);
   });

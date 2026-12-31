@@ -337,7 +337,7 @@ function onTitleDoubleClick(): void {
           :window-menu-id="menu.id"
           :tab-id="tab.id"
         />
-        <WindowTabContent v-else :win-menu-id="menu.id" :tab="tab" />
+        <WindowTabContent v-else :key="`${tab.id}:${tab.reloadSeq ?? 0}`" :win-menu-id="menu.id" :tab="tab" />
       </div>
     </div>
 
