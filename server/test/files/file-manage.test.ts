@@ -720,6 +720,148 @@ describe('文件管理：权限、文件夹树/CRUD/只读归档、文件列表/
     expect(badSearch.body.message).toBe('排序方式不正确');
   });
 
+  test('文件列表与全局搜索支持列排序参数 sortField/sortOrder：默认 createdAt 倒序、白名单升降序、跨分页，非法字段/方向 400', async () => {
+    const folder = (await createFolder('列排序目录')).body.data as FolderItemBody;
+    const fields = { source: 'file', folderId: String(folder.id) };
+    // 上传顺序：b(10B, text/plain) → c(30B, text/plain) → a(20B, text/csv) → d(5B, application/json)
+    await uploadOne(adminToken, fields, 'b.txt', '0123456789', 'text/plain');
+    await uploadOne(adminToken, fields, 'c.txt', '012345678901234567890123456789', 'text/plain');
+    await uploadOne(adminToken, fields, 'a.txt', '01234567890123456789', 'text/csv');
+    await uploadOne(adminToken, fields, 'd.txt', '01234', 'application/json');
+
+    const namesOf = (body: FileListBody) => body.list.map((file) => file.name);
+
+    // 默认（缺省/空串）：按创建时间倒序（最新在前，同秒按 id 倒序）
+    expect(namesOf((await listFiles({ folderId: folder.id })).body.data)).toEqual(['d.txt', 'a.txt', 'c.txt', 'b.txt']);
+    expect(namesOf((await listFiles({ folderId: folder.id, sortField: '', sortOrder: '' })).body.data)).toEqual([
+      'd.txt',
+      'a.txt',
+      'c.txt',
+      'b.txt',
+    ]);
+    // 显式默认参数等价默认顺序
+    expect(
+      namesOf((await listFiles({ folderId: folder.id, sortField: 'createdAt', sortOrder: 'desc' })).body.data),
+    ).toEqual(['d.txt', 'a.txt', 'c.txt', 'b.txt']);
+    expect(
+      namesOf((await listFiles({ folderId: folder.id, sortField: 'createdAt', sortOrder: 'asc' })).body.data),
+    ).toEqual(['b.txt', 'c.txt', 'a.txt', 'd.txt']);
+
+    // 名称 / 大小 / 类型升序与降序（同值按 id 稳定兜底，方向随排序方向）
+    expect(namesOf((await listFiles({ folderId: folder.id, sortField: 'name', sortOrder: 'asc' })).body.data)).toEqual([
+      'a.txt',
+      'b.txt',
+      'c.txt',
+      'd.txt',
+    ]);
+    expect(namesOf((await listFiles({ folderId: folder.id, sortField: 'name', sortOrder: 'desc' })).body.data)).toEqual(
+      ['d.txt', 'c.txt', 'b.txt', 'a.txt'],
+    );
+    expect(namesOf((await listFiles({ folderId: folder.id, sortField: 'size', sortOrder: 'asc' })).body.data)).toEqual([
+      'd.txt',
+      'b.txt',
+      'a.txt',
+      'c.txt',
+    ]);
+    expect(namesOf((await listFiles({ folderId: folder.id, sortField: 'size', sortOrder: 'desc' })).body.data)).toEqual(
+      ['c.txt', 'a.txt', 'b.txt', 'd.txt'],
+    );
+    expect(namesOf((await listFiles({ folderId: folder.id, sortField: 'mime', sortOrder: 'asc' })).body.data)).toEqual([
+      'd.txt',
+      'a.txt',
+      'b.txt',
+      'c.txt',
+    ]);
+    expect(namesOf((await listFiles({ folderId: folder.id, sortField: 'mime', sortOrder: 'desc' })).body.data)).toEqual(
+      ['c.txt', 'b.txt', 'a.txt', 'd.txt'],
+    );
+
+    // 仅传字段时方向取默认 desc；仅传方向时字段取默认 createdAt
+    expect(namesOf((await listFiles({ folderId: folder.id, sortField: 'size' })).body.data)).toEqual([
+      'c.txt',
+      'a.txt',
+      'b.txt',
+      'd.txt',
+    ]);
+    expect(namesOf((await listFiles({ folderId: folder.id, sortOrder: 'asc' })).body.data)).toEqual([
+      'b.txt',
+      'c.txt',
+      'a.txt',
+      'd.txt',
+    ]);
+
+    // 关键词过滤与排序组合
+    const filtered = (await listFiles({ folderId: folder.id, keyword: 'txt', sortField: 'name', sortOrder: 'desc' }))
+      .body.data;
+    expect(filtered).toMatchObject({ total: 4 });
+    expect(namesOf(filtered)).toEqual(['d.txt', 'c.txt', 'b.txt', 'a.txt']);
+
+    // 全局搜索支持同样的排序参数
+    const searchAsc = await withAuth(
+      app.httpRequest().get('/api/files/search?keyword=txt&sortField=name&sortOrder=asc'),
+    );
+    expect(searchAsc.status).toBe(200);
+    expect(namesOf(searchAsc.body.data as FileListBody)).toEqual(['a.txt', 'b.txt', 'c.txt', 'd.txt']);
+    const searchDesc = await withAuth(
+      app.httpRequest().get('/api/files/search?keyword=txt&sortField=size&sortOrder=desc'),
+    );
+    expect(searchDesc.status).toBe(200);
+    expect(namesOf(searchDesc.body.data as FileListBody)).toEqual(['c.txt', 'a.txt', 'b.txt', 'd.txt']);
+
+    // 新参数优先于资源管理器旧参数 sort（旧参数回归仍生效）
+    const mixed = await listFiles({ folderId: folder.id, sortField: 'name', sortOrder: 'asc', sort: 'size' });
+    expect(mixed.status).toBe(200);
+    expect(namesOf(mixed.body.data)).toEqual(['a.txt', 'b.txt', 'c.txt', 'd.txt']);
+
+    // 服务端排序作用于整个分页数据集（跨页）：另建 12 个文件，按名称升序/降序逐页取
+    const pageFolder = (await createFolder('排序列分页目录')).body.data as FolderItemBody;
+    await uploadFiles(
+      adminToken,
+      { source: 'file', folderId: String(pageFolder.id) },
+      Array.from({ length: 12 }, (_, index) => ({
+        filename: `n${String(index + 1).padStart(2, '0')}.txt`,
+        content: 'x',
+      })),
+    );
+    const ascPage1 = (
+      await listFiles({ folderId: pageFolder.id, sortField: 'name', sortOrder: 'asc', page: 1, pageSize: 10 })
+    ).body.data;
+    expect(ascPage1).toMatchObject({ total: 12, page: 1, pageSize: 10 });
+    expect(namesOf(ascPage1)).toEqual(Array.from({ length: 10 }, (_, i) => `n${String(i + 1).padStart(2, '0')}.txt`));
+    const ascPage2 = (
+      await listFiles({ folderId: pageFolder.id, sortField: 'name', sortOrder: 'asc', page: 2, pageSize: 10 })
+    ).body.data;
+    expect(namesOf(ascPage2)).toEqual(['n11.txt', 'n12.txt']);
+    const descPage1 = (
+      await listFiles({ folderId: pageFolder.id, sortField: 'name', sortOrder: 'desc', page: 1, pageSize: 10 })
+    ).body.data;
+    expect(namesOf(descPage1)).toEqual(Array.from({ length: 10 }, (_, i) => `n${String(12 - i).padStart(2, '0')}.txt`));
+    const descPage2 = (
+      await listFiles({ folderId: pageFolder.id, sortField: 'name', sortOrder: 'desc', page: 2, pageSize: 10 })
+    ).body.data;
+    expect(namesOf(descPage2)).toEqual(['n02.txt', 'n01.txt']);
+
+    // 非法排序字段 / 方向返回 400
+    const badCases: Array<{ query: Record<string, string>; message: string }> = [
+      { query: { sortField: 'ghost', sortOrder: 'asc' }, message: '不支持的排序字段「ghost」' },
+      { query: { sortField: 'uploaderName', sortOrder: 'asc' }, message: '不支持的排序字段「uploaderName」' },
+      { query: { sortField: "name' OR 1=1 --", sortOrder: 'asc' }, message: '不支持的排序字段' },
+      { query: { sortField: 'name', sortOrder: 'ASC' }, message: '不支持的排序方向' },
+      { query: { sortField: 'name', sortOrder: 'up' }, message: '不支持的排序方向' },
+    ];
+    for (const item of badCases) {
+      const res = await listFiles({ folderId: folder.id, ...item.query });
+      expect(res.status, JSON.stringify(item.query)).toBe(400);
+      expect(res.body.code).toBe(400);
+      expect(res.body.message, JSON.stringify(item.query)).toContain(item.message);
+      const searchRes = await withAuth(
+        app.httpRequest().get(`/api/files/search?keyword=txt&${new URLSearchParams(item.query).toString()}`),
+      );
+      expect(searchRes.status, JSON.stringify(item.query)).toBe(400);
+      expect(searchRes.body.message, JSON.stringify(item.query)).toContain(item.message);
+    }
+  });
+
   test('删除非空用户文件夹：递归软删子文件夹与文件（直链失效）；未知文件夹 404', async () => {
     const parent = (await createFolder('待删目录')).body.data as FolderItemBody;
     const child = (await createFolder('子目录', parent.id)).body.data as FolderItemBody;

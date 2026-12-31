@@ -475,6 +475,243 @@ describe('回收站：按删除人隔离、恢复与彻底删除（数据/文件
     expect(badPage.body.message).toBe('每页条数只能是 10/20/50/100');
   });
 
+  test('回收站数据与文件页签列排序：默认删除时间倒序、白名单升降序与跨页、非法字段/方向 400', async () => {
+    // ---------- 数据页签 ----------
+    // 第二个表单（差旅单）用于区分 formName 排序
+    const formBRes = await withAuth(app.httpRequest().post('/api/forms')).send({
+      name: '差旅单',
+      tableName: 'recycle_record_b',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    });
+    expect(formBRes.status).toBe(200);
+    const formB = formBRes.body.data as FormItemBody;
+    const menuBRes = await withAuth(app.httpRequest().post('/api/menus')).send({
+      name: '差旅单入口',
+      icon: '🧾',
+      sort: 210,
+      contentType: 'form',
+      target: formB.id,
+    });
+    expect(menuBRes.status).toBe(200);
+    const menuBId = (menuBRes.body.data as MenuItemBody).id;
+    const createRecordB = async (title: string): Promise<number> => {
+      const res = await withAuth(app.httpRequest().post(`/api/forms/${formB.id}/records`))
+        .set('X-Menu-Id', String(menuBId))
+        .send({ title });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      return (res.body.data as { id: number }).id;
+    };
+    const deleteRecordB = async (recordId: number): Promise<void> => {
+      const res = await withAuth(app.httpRequest().delete(`/api/forms/${formB.id}/records/${recordId}`)).set(
+        'X-Menu-Id',
+        String(menuBId),
+      );
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    };
+    const r1 = await createRecordAs(adminToken, { title: '甲记录' });
+    const r2 = await createRecordAs(adminToken, { title: '乙记录' });
+    const r3 = await createRecordB('丙记录');
+    await deleteRecordAs(adminToken, r1.id);
+    await deleteRecordAs(adminToken, r2.id);
+    await deleteRecordB(r3);
+    // 固定删除时间以便断言删除时间排序
+    await executeSql(`UPDATE \`${tableName}\` SET deleted_at = ? WHERE id = ?`, ['2026-01-01 10:00:01', r1.id]);
+    await executeSql(`UPDATE \`${tableName}\` SET deleted_at = ? WHERE id = ?`, ['2026-01-01 10:00:02', r2.id]);
+    await executeSql(`UPDATE \`${formB.tableName}\` SET deleted_at = ? WHERE id = ?`, ['2026-01-01 10:00:03', r3]);
+
+    const recordTitles = (body: RecycleRecordListBody) => body.list.map((item) => item.recordTitle);
+
+    // 默认按删除时间倒序（最新删除在前）；显式默认参数等价默认
+    expect(recordTitles(await getRecycleRecords(adminToken))).toEqual(['丙记录', '乙记录', '甲记录']);
+    expect(recordTitles(await getRecycleRecords(adminToken, '?sortField=deletedAt&sortOrder=desc'))).toEqual([
+      '丙记录',
+      '乙记录',
+      '甲记录',
+    ]);
+    expect(recordTitles(await getRecycleRecords(adminToken, '?sortField=deletedAt&sortOrder=asc'))).toEqual([
+      '甲记录',
+      '乙记录',
+      '丙记录',
+    ]);
+    // 表单名排序（差旅单 < 报销单；同表单同值按 recordId 同向兜底）
+    expect(recordTitles(await getRecycleRecords(adminToken, '?sortField=formName&sortOrder=asc'))).toEqual([
+      '丙记录',
+      '甲记录',
+      '乙记录',
+    ]);
+    expect(recordTitles(await getRecycleRecords(adminToken, '?sortField=formName&sortOrder=desc'))).toEqual([
+      '乙记录',
+      '甲记录',
+      '丙记录',
+    ]);
+    // 删除人排序（本人删除，名称一致）可用
+    const byDeletedBy = await getRecycleRecords(adminToken, '?sortField=deletedBy&sortOrder=asc');
+    expect(byDeletedBy.total).toBe(3);
+
+    // 分页服务端排序：再删 10 条，共 13 条；formName 升序时差旅单最前，报销单内按 recordId 升序跨页
+    for (let index = 1; index <= 10; index += 1) {
+      const extra = await createRecordAs(adminToken, { title: `分页-${String(index).padStart(2, '0')}` });
+      await deleteRecordAs(adminToken, extra.id);
+    }
+    const recordPage1 = await getRecycleRecords(adminToken, '?sortField=formName&sortOrder=asc&page=1&pageSize=10');
+    expect(recordPage1).toMatchObject({ total: 13, page: 1, pageSize: 10 });
+    expect(recordTitles(recordPage1)).toEqual([
+      '丙记录',
+      '甲记录',
+      '乙记录',
+      '分页-01',
+      '分页-02',
+      '分页-03',
+      '分页-04',
+      '分页-05',
+      '分页-06',
+      '分页-07',
+    ]);
+    const recordPage2 = await getRecycleRecords(adminToken, '?sortField=formName&sortOrder=asc&page=2&pageSize=10');
+    expect(recordTitles(recordPage2)).toEqual(['分页-08', '分页-09', '分页-10']);
+
+    // 非法排序字段/方向 400
+    const badRecordCases: Array<{ query: string; message: string }> = [
+      { query: '?sortField=recordTitle&sortOrder=asc', message: '不支持的排序字段「recordTitle」' },
+      { query: '?sortField=appName&sortOrder=asc', message: '不支持的排序字段「appName」' },
+      { query: '?sortField=ghost&sortOrder=asc', message: '不支持的排序字段「ghost」' },
+      { query: '?sortField=formName&sortOrder=ASC', message: '不支持的排序方向' },
+      { query: '?sortField=formName&sortOrder=up', message: '不支持的排序方向' },
+    ];
+    for (const item of badRecordCases) {
+      const res = await withAuth(app.httpRequest().get(`/api/recycle/records${item.query}`), adminToken);
+      expect(res.status, item.query).toBe(400);
+      expect(res.body.code).toBe(400);
+      expect(res.body.message, item.query).toContain(item.message);
+    }
+
+    // ---------- 文件页签 ----------
+    const folder = await createFolder(adminToken, '回收站排序列');
+    // 上传顺序：b(10B) → c(30B) → a(20B)
+    const fileB = await uploadFile(adminToken, { source: 'file', folderId: String(folder.id) }, 'b.txt', '0123456789');
+    const fileC = await uploadFile(
+      adminToken,
+      { source: 'file', folderId: String(folder.id) },
+      'c.txt',
+      '012345678901234567890123456789',
+    );
+    const fileA = await uploadFile(
+      adminToken,
+      { source: 'file', folderId: String(folder.id) },
+      'a.txt',
+      '01234567890123456789',
+    );
+    await deleteFileAs(adminToken, fileB.id);
+    await deleteFileAs(adminToken, fileC.id);
+    await deleteFileAs(adminToken, fileA.id);
+    await executeSql('UPDATE sys_file SET deleted_at = ? WHERE id = ?', ['2026-01-01 10:00:01', fileB.id]);
+    await executeSql('UPDATE sys_file SET deleted_at = ? WHERE id = ?', ['2026-01-01 10:00:02', fileC.id]);
+    await executeSql('UPDATE sys_file SET deleted_at = ? WHERE id = ?', ['2026-01-01 10:00:03', fileA.id]);
+
+    const fileNames = (body: RecycleFileListBody) => body.list.map((file) => file.name);
+
+    // 默认按删除时间倒序；显式默认参数等价默认
+    expect(fileNames(await getRecycleFiles(adminToken))).toEqual(['a.txt', 'c.txt', 'b.txt']);
+    expect(fileNames(await getRecycleFiles(adminToken, '?sortField=deletedAt&sortOrder=desc'))).toEqual([
+      'a.txt',
+      'c.txt',
+      'b.txt',
+    ]);
+    expect(fileNames(await getRecycleFiles(adminToken, '?sortField=deletedAt&sortOrder=asc'))).toEqual([
+      'b.txt',
+      'c.txt',
+      'a.txt',
+    ]);
+    // 名称 / 大小 / 删除人（同值按 id 同向兜底）排序
+    expect(fileNames(await getRecycleFiles(adminToken, '?sortField=name&sortOrder=asc'))).toEqual([
+      'a.txt',
+      'b.txt',
+      'c.txt',
+    ]);
+    expect(fileNames(await getRecycleFiles(adminToken, '?sortField=name&sortOrder=desc'))).toEqual([
+      'c.txt',
+      'b.txt',
+      'a.txt',
+    ]);
+    expect(fileNames(await getRecycleFiles(adminToken, '?sortField=size&sortOrder=asc'))).toEqual([
+      'b.txt',
+      'a.txt',
+      'c.txt',
+    ]);
+    expect(fileNames(await getRecycleFiles(adminToken, '?sortField=size&sortOrder=desc'))).toEqual([
+      'c.txt',
+      'a.txt',
+      'b.txt',
+    ]);
+    expect(fileNames(await getRecycleFiles(adminToken, '?sortField=deletedBy&sortOrder=asc'))).toEqual([
+      'b.txt',
+      'c.txt',
+      'a.txt',
+    ]);
+    expect(fileNames(await getRecycleFiles(adminToken, '?sortField=deletedBy&sortOrder=desc'))).toEqual([
+      'a.txt',
+      'c.txt',
+      'b.txt',
+    ]);
+
+    // 分页服务端排序：再上传 12 个文件并删除原文件夹（递归软删），按名称升序/降序逐页取
+    for (let index = 1; index <= 12; index += 1) {
+      await uploadFile(
+        adminToken,
+        { source: 'file', folderId: String(folder.id) },
+        `n${String(index).padStart(2, '0')}.txt`,
+        'x',
+      );
+    }
+    const deleteFolderRes = await withAuth(app.httpRequest().delete(`/api/files/folders/${folder.id}`), adminToken);
+    expect(deleteFolderRes.status).toBe(200);
+    const fileAscPage1 = await getRecycleFiles(adminToken, '?sortField=name&sortOrder=asc&page=1&pageSize=10');
+    expect(fileAscPage1).toMatchObject({ total: 15, page: 1, pageSize: 10 });
+    expect(fileNames(fileAscPage1)).toEqual([
+      'a.txt',
+      'b.txt',
+      'c.txt',
+      'n01.txt',
+      'n02.txt',
+      'n03.txt',
+      'n04.txt',
+      'n05.txt',
+      'n06.txt',
+      'n07.txt',
+    ]);
+    const fileAscPage2 = await getRecycleFiles(adminToken, '?sortField=name&sortOrder=asc&page=2&pageSize=10');
+    expect(fileNames(fileAscPage2)).toEqual(['n08.txt', 'n09.txt', 'n10.txt', 'n11.txt', 'n12.txt']);
+    const fileDescPage1 = await getRecycleFiles(adminToken, '?sortField=name&sortOrder=desc&page=1&pageSize=10');
+    expect(fileNames(fileDescPage1)).toEqual([
+      'n12.txt',
+      'n11.txt',
+      'n10.txt',
+      'n09.txt',
+      'n08.txt',
+      'n07.txt',
+      'n06.txt',
+      'n05.txt',
+      'n04.txt',
+      'n03.txt',
+    ]);
+    const fileDescPage2 = await getRecycleFiles(adminToken, '?sortField=name&sortOrder=desc&page=2&pageSize=10');
+    expect(fileNames(fileDescPage2)).toEqual(['n02.txt', 'n01.txt', 'c.txt', 'b.txt', 'a.txt']);
+
+    // 非法排序字段/方向 400
+    const badFileCases: Array<{ query: string; message: string }> = [
+      { query: '?sortField=folderPath&sortOrder=asc', message: '不支持的排序字段「folderPath」' },
+      { query: '?sortField=ghost&sortOrder=asc', message: '不支持的排序字段「ghost」' },
+      { query: '?sortField=name&sortOrder=ASC', message: '不支持的排序方向' },
+      { query: '?sortField=size&sortOrder=up', message: '不支持的排序方向' },
+    ];
+    for (const item of badFileCases) {
+      const res = await withAuth(app.httpRequest().get(`/api/recycle/files${item.query}`), adminToken);
+      expect(res.status, item.query).toBe(400);
+      expect(res.body.code).toBe(400);
+      expect(res.body.message, item.query).toContain(item.message);
+    }
+  });
+
   test('单条恢复与彻底删除记录：草稿恢复仍为草稿并回到原处可用、彻底删除后数据库行不存在；不可操作他人删除的记录', async () => {
     const bob = await createFormRecycleUser('bob');
     // 其他回收站操作员（有菜单与全部按钮，但没有删除过任何记录）

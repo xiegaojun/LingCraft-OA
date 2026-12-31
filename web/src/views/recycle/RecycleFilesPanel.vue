@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   fetchRecycleFiles,
@@ -10,6 +10,7 @@ import {
 } from '@/api/recycle';
 import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
+import { useColumnSort, type TableSortHandle } from '@/composables/useColumnSort';
 import { usePagedList } from '@/composables/usePagedList';
 import { useAuthStore } from '@/stores/auth';
 import { formatFileSize } from '@/views/file/file-utils';
@@ -30,9 +31,43 @@ const auth = useAuthStore();
 const canRestore = computed(() => auth.hasMenuButton(props.menu.id, 'restoreBuiltin'));
 const canPurge = computed(() => auth.hasMenuButton(props.menu.id, 'purgeBuiltin'));
 
+const tableRef = ref<TableSortHandle | null>(null);
+/**
+ * 列排序（ADR-0026）：默认 deletedAt 倒序（最新删除在前，回收站条目无 createdAt 列）；
+ * 点击列头 asc → desc → 取消回默认；不持久化；排序变化重置到第 1 页并重新加载（服务端排序）。
+ */
+const {
+  sortField,
+  sortOrder,
+  defaultSort,
+  sortOrdersFor,
+  handleSortChange: applySortChange,
+  restoreDefaultSortIndicator,
+} = useColumnSort({
+  defaultField: 'deletedAt',
+  onChange: () => {
+    page.value = 1;
+    void load();
+  },
+});
+
+/** 列头排序变化：更新排序状态并重新加载；取消排序后恢复默认列表头指示器 */
+function handleTableSortChange(payload: { prop?: string | null; order?: string | null } | null): void {
+  applySortChange(payload);
+  if (!payload?.order) {
+    restoreDefaultSortIndicator(tableRef.value);
+  }
+}
+
 const { items, total, page, pageSize, tablePrefs, loading, loadError, load, handlePageChange, handlePageSizeChange } =
   usePagedList<RecycleFileItem>(
-    (query) => fetchRecycleFiles({ page: query.page, pageSize: query.pageSize }),
+    (query) =>
+      fetchRecycleFiles({
+        page: query.page,
+        pageSize: query.pageSize,
+        sortField: sortField.value,
+        sortOrder: sortOrder.value,
+      }),
     '回收站文件加载失败，请稍后重试',
     { tableKey: 'builtin:recycle-bin:files' },
   );
@@ -188,18 +223,24 @@ async function handlePurgeAll(): Promise<void> {
 
     <template v-else>
       <el-table
+        ref="tableRef"
         v-loading="loading"
         :data="items"
         row-key="id"
+        :default-sort="defaultSort"
         size="small"
         border
         empty-text="回收站暂无已删除的文件"
         data-testid="recycle-files-table"
         @header-dragend="tablePrefs.handleHeaderDragend"
+        @sort-change="handleTableSortChange"
       >
         <el-table-column
           column-key="name"
+          prop="name"
           label="名称"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('name')"
           :width="tablePrefs.columnWidth('name')"
           :min-width="tablePrefs.columnWidth('name') ? undefined : 180"
           show-overflow-tooltip
@@ -219,14 +260,25 @@ async function handlePurgeAll(): Promise<void> {
             <span class="recycle-folder-path" data-testid="recycle-file-folder-path">{{ folderPathText(row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column column-key="size" label="大小" :width="tablePrefs.columnWidth('size') ?? 100" align="right">
+        <el-table-column
+          column-key="size"
+          prop="size"
+          label="大小"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('size')"
+          :width="tablePrefs.columnWidth('size') ?? 100"
+          align="right"
+        >
           <template v-slot:default="{ row }">
             <span data-testid="recycle-file-size">{{ formatFileSize(row.size) }}</span>
           </template>
         </el-table-column>
         <el-table-column
           column-key="deletedBy"
+          prop="deletedBy"
           label="删除人"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('deletedBy')"
           :width="tablePrefs.columnWidth('deletedBy') ?? 140"
           show-overflow-tooltip
         >
@@ -236,7 +288,10 @@ async function handlePurgeAll(): Promise<void> {
         </el-table-column>
         <el-table-column
           column-key="deletedAt"
+          prop="deletedAt"
           label="删除时间"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('deletedAt')"
           :width="tablePrefs.columnWidth('deletedAt') ?? 180"
           show-overflow-tooltip
         >
