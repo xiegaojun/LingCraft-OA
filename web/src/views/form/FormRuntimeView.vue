@@ -295,8 +295,8 @@ const showDetailWithdrawAction = computed(
   () => isDetailEntry.value && flowDetail.value?.capabilities.withdrawInstance === true,
 );
 /**
- * 审批人「撤回审批」按钮：按服务端返回的任务能力列表渲染（仅动作本人、流程停留在下一审批节点且下一节点
- * 尚无任何人处理时为对应任务 id），前端不硬编码判断；点击直接执行、不弹审批备注。
+ * 审批人「撤回审批」按钮：按服务端返回的任务能力列表渲染（会签进行中本人已同意的本轮任务，或节点已通过且
+ * 下一审批节点尚无任何人处理时本人的通过任务），前端不硬编码判断；点击直接执行、不弹审批备注。
  */
 const detailWithdrawApproveTaskIds = computed<number[]>(() => {
   if (!isDetailEntry.value) return [];
