@@ -422,12 +422,8 @@ export async function buildRelease(options = {}) {
   const scriptRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
   const projectRoot = path.resolve(options.projectRoot || scriptRepoRoot);
   const build = options.build !== false;
-  const rootPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
-  const serverPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'server', 'package.json'), 'utf8'));
-  const version =
-    options.version !== undefined && options.version !== null
-      ? normalizeReleaseVersion(options.version)
-      : normalizeReleaseVersion(rootPkg.version || serverPkg.version || '0.1.0', '根 package.json 的 version');
+  const requestedVersion =
+    options.version !== undefined && options.version !== null ? normalizeReleaseVersion(options.version) : null;
   const remark = typeof options.remark === 'string' ? options.remark : '';
   const runCommand = options.runCommand || runProcess;
   const { gitSha, gitBranch, dirty } = readGitInfo(projectRoot);
@@ -438,6 +434,12 @@ export async function buildRelease(options = {}) {
     runCommand: options.runCommand,
   });
   const buildTime = distVersion.buildTime || new Date().toISOString();
+
+  const rootPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
+  const serverPkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'server', 'package.json'), 'utf8'));
+  const version =
+    requestedVersion ??
+    normalizeReleaseVersion(rootPkg.version || serverPkg.version || '0.1.0', '根 package.json 的 version');
 
   // 默认放在仓库 node_modules/.cache 下（gitignored、与项目同盘、避开 Windows 非 ASCII 用户名下 Temp 的 cpSync EIO 问题）
   const defaultCacheRoot = path.join(projectRoot, 'node_modules', '.cache');
