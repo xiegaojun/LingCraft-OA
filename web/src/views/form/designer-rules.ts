@@ -1863,6 +1863,8 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
     const props = ensureProps(rule);
     props.action = '/api/files/upload';
     props.multiple = true;
+    delete props.listType;
+    delete props['list-type'];
     delete props.onSuccess;
     delete props.beforeUpload;
     delete props.beforeRemove;
@@ -1941,7 +1943,7 @@ export const DESIGNER_HIDDEN_ITEM_CONFIG: Record<string, string[]> = {
   switch: ['activeValue', 'inactiveValue'],
   select: ['remote', 'allowCreate', 'remoteMethod'],
   elTreeSelect: ['multiple'],
-  upload: ['action', 'onSuccess', 'beforeUpload', 'beforeRemove'],
+  upload: ['action', 'onSuccess', 'beforeUpload', 'beforeRemove', 'listType'],
   tableForm: ['beforeRemove'],
   group: ['onBeforeRemove'],
   elButton: ['nativeType'],
