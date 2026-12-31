@@ -58,18 +58,23 @@ export class FormController {
   }
 
   /**
-   * 表单设计列表（统一分页形状 `{ list, total, page, pageSize }`）：
-   * `?page=&pageSize=&keyword=`，keyword 按名称/表名搜索；未传分页参数按默认分页返回。
+   * 表单设计列表（统一分页形状 `{ list, total, page, pageSize }`，默认 createdAt 倒序）：
+   * `?page=&pageSize=&keyword=&sortField=&sortOrder=`，keyword 按名称/表名搜索；排序字段白名单校验，非法字段/方向 400；
+   * 未传分页参数按默认分页返回。
    */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<FormItem>>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'form-design');
-    return success(await this.formService.listForms(parseListQuery({ page, pageSize, keyword })));
+    return success(
+      await this.formService.listForms(parseListQuery({ page, pageSize, keyword }), { sortField, sortOrder }),
+    );
   }
 
   /** 表单候选项：未删除表单的 id 与名称（表单设计器关联目标用） */

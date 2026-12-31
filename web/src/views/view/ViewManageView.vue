@@ -6,6 +6,7 @@ import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
 import { usePagedList } from '@/composables/usePagedList';
+import { useColumnSort } from '@/composables/useColumnSort';
 import { useAuthStore } from '@/stores/auth';
 import { useDesktopStore } from '@/stores/desktop';
 import type { MenuItem, ViewFormOption, ViewItem } from '@/types/api';
@@ -53,10 +54,21 @@ const {
   clearSelection,
   reloadAfterBatchDelete,
 } = usePagedList<ViewItem>(
-  (query) => fetchViews(filterFormId.value === '' ? query : { ...query, formId: filterFormId.value }),
+  (query) => {
+    const params = { ...query, ...sortQuery.value };
+    return fetchViews(filterFormId.value === '' ? params : { ...params, formId: filterFormId.value });
+  },
   '视图加载失败，请稍后重试',
   { tableKey: 'builtin:view-design' },
 );
+
+/** 列排序状态（ADR-0026）：默认 createdAt 倒序，点击列头 asc → desc → 取消回默认；不持久化 */
+const { sortQuery, defaultSort, sortOrdersFor, handleSortChange } = useColumnSort({
+  onChange: () => {
+    page.value = 1;
+    void load();
+  },
+});
 
 async function loadOptions(): Promise<void> {
   try {
@@ -234,6 +246,7 @@ function sourceLabel(view: ViewItem): string {
         :ref="setTableRef"
         v-loading="loading"
         :data="views"
+        :default-sort="defaultSort"
         row-key="id"
         size="small"
         border
@@ -241,12 +254,15 @@ function sourceLabel(view: ViewItem): string {
         data-testid="view-table"
         @selection-change="handleSelectionChange"
         @header-dragend="tablePrefs.handleHeaderDragend"
+        @sort-change="handleSortChange"
       >
         <el-table-column v-if="canDelete" type="selection" width="44" />
         <el-table-column
           prop="id"
           column-key="id"
           label="ID"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('id')"
           :width="tablePrefs.columnWidth('id') ?? 64"
           align="center"
         />
@@ -254,6 +270,8 @@ function sourceLabel(view: ViewItem): string {
           prop="name"
           column-key="name"
           label="视图名称"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('name')"
           :width="tablePrefs.columnWidth('name')"
           :min-width="tablePrefs.columnWidth('name') ? undefined : 140"
           show-overflow-tooltip
@@ -286,8 +304,11 @@ function sourceLabel(view: ViewItem): string {
           <template #default="{ row }">{{ row.searchItems.length }}</template>
         </el-table-column>
         <el-table-column
+          prop="pageSize"
           column-key="pageSize"
           label="分页大小"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('pageSize')"
           :width="tablePrefs.columnWidth('pageSize') ?? 90"
           align="center"
         >
@@ -297,6 +318,8 @@ function sourceLabel(view: ViewItem): string {
           prop="updatedAt"
           column-key="updatedAt"
           label="更新时间"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('updatedAt')"
           :width="tablePrefs.columnWidth('updatedAt') ?? 158"
           show-overflow-tooltip
         />

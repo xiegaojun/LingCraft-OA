@@ -297,7 +297,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     // 列表 + 关键字搜索
     const listRes = await withAuth(app.httpRequest().get('/api/flows'));
     expect(listRes.status).toBe(200);
-    expect((listRes.body.data as FlowListBody).list.map((item) => item.name)).toEqual(['请假审批', '最简流程']);
+    expect((listRes.body.data as FlowListBody).list.map((item) => item.name)).toEqual(['最简流程', '请假审批']);
     const searchRes = await withAuth(app.httpRequest().get('/api/flows?keyword=请假'));
     expect((searchRes.body.data as FlowListBody).list.map((item) => item.name)).toEqual(['请假审批']);
 
@@ -1419,7 +1419,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       expect(first.list.map((flow) => flow.id)).toEqual(all.list.slice(0, 10).map((flow) => flow.id));
       const second = await listFlowsPage('?page=2&pageSize=10');
       expect(second).toMatchObject({ total: 11, page: 2, pageSize: 10 });
-      expect(second.list.map((flow) => flow.name)).toEqual(['批量流程11']);
+      expect(second.list.map((flow) => flow.name)).toEqual(['批量流程01']);
       expect(await listFlowsPage('?page=5&pageSize=10')).toMatchObject({ total: 11, page: 5, pageSize: 10, list: [] });
       for (const size of [10, 20, 50, 100]) {
         expect((await listFlowsPage(`?pageSize=${size}`)).pageSize).toBe(size);
@@ -1449,7 +1449,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       // 仅按数据源筛选
       const filteredB = await listFlowsPage(`?formId=${formB.id}`);
       expect(filteredB.total).toBe(2);
-      expect(filteredB.list.map((flow) => flow.id)).toEqual([flowB1.id, flowB2.id]);
+      expect(filteredB.list.map((flow) => flow.id)).toEqual([flowB2.id, flowB1.id]);
 
       // 数据源 + 名称关键字组合
       const combined = await listFlowsPage(`?formId=${formB.id}&keyword=${encodeURIComponent('加急')}`);
@@ -1459,7 +1459,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       // 数据源 + 分页组合
       const pagedA = await listFlowsPage(`?formId=${formA.id}&page=2&pageSize=10`);
       expect(pagedA).toMatchObject({ total: 11, page: 2, pageSize: 10 });
-      expect(pagedA.list.map((flow) => flow.id)).toEqual([flowsA[10].id]);
+      expect(pagedA.list.map((flow) => flow.id)).toEqual([flowsA[0].id]);
 
       // 不存在的表单 id 返回空列表
       expect(await listFlowsPage('?formId=999999')).toMatchObject({ total: 0, list: [] });

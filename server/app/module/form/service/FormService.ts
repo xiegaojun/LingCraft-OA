@@ -10,6 +10,7 @@ import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery } from '../../../lib/raw_query.ts';
 import { parseButtonEvents, wrapLegacyScriptAsClickEvent } from '../../../lib/script.ts';
+import { parseTableSort, sortTableItems, type TableSortInput } from '../../../lib/table_sort.ts';
 import { isPlainObject, requireObject } from '../../../lib/validation.ts';
 import { normalizeValueByOperator, operatorsForFieldType } from '../../../lib/condition_value.ts';
 import { SysButton } from '../../button/model/SysButton.ts';
@@ -98,15 +99,33 @@ export class FormService {
   private readonly serialService: SerialService;
 
   /**
-   * 表单设计列表（统一分页形状，排除已软删，按 id 升序）：
-   * `keyword` 按名称/业务表名模糊搜索（忽略大小写与首尾空白）；未传分页参数按默认分页返回。
+   * 表单设计列表（统一分页形状，排除已软删，默认 createdAt 倒序最新在前）：
+   * `keyword` 按名称/业务表名模糊搜索（忽略大小写与首尾空白）；支持白名单列排序，排序后再分页；
+   * 未传分页参数按默认分页返回。
    */
-  async listForms(query: ListQuery): Promise<ListPage<FormItem>> {
+  async listForms(query: ListQuery, sortInput: TableSortInput = {}): Promise<ListPage<FormItem>> {
+    const sort = parseTableSort(sortInput, {
+      fields: {
+        id: '`form_def`.`id`',
+        name: '`form_def`.`name`',
+        tableName: '`form_def`.`table_name`',
+        createdAt: '`form_def`.`created_at`',
+        updatedAt: '`form_def`.`updated_at`',
+      },
+      tiebreakers: ['`form_def`.`id`'],
+    });
     const keyword = query.keyword.toLowerCase();
     const forms = (await this.listAllForms()).filter(
       (form) => !keyword || form.name.toLowerCase().includes(keyword) || form.tableName.toLowerCase().includes(keyword),
     );
-    return paginate(forms, query);
+    const sorted = sortTableItems(forms, sort, {
+      id: (form) => form.id,
+      name: (form) => form.name,
+      tableName: (form) => form.tableName,
+      createdAt: (form) => form.createdAt,
+      updatedAt: (form) => form.updatedAt,
+    });
+    return paginate(sorted, query);
   }
 
   /** 全部未软删表单（按 id 升序；供跨模块候选项与表单设计器关联目标使用） */

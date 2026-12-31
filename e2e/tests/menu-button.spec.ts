@@ -31,7 +31,8 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     const pagination = win.getByTestId('menu-pagination');
     await expect(rows).toHaveCount(10);
     await expect(pagination).toContainText('共 14 条');
-    await expect(rows.first()).toContainText('应用管理');
+    // 默认 createdAt 倒序（最新在前）：最后创建的内置菜单「回收站」在第一行
+    await expect(rows.first()).toContainText('回收站');
     await expect(rows.first()).toContainText('内置');
 
     // 分页每页条数：默认 10 条/页，切换 20/50/100 显示全部 14 条后切回 10
@@ -49,8 +50,10 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     await expect(rows.first()).toContainText('用户管理');
     await win.getByTestId('menu-reset-btn').click();
     await expect(rows).toHaveCount(10);
-    // 按钮管理内置应用已移除：菜单列表不再出现按钮管理
-    await expect(rows.filter({ hasText: '按钮管理' })).toHaveCount(0);
+    await expect(win.getByTestId('menu-search-input')).toHaveValue('');
+    await win.getByTestId('menu-search-input').fill('用户');
+    await win.getByTestId('menu-search-btn').click();
+    await expect(rows).toHaveCount(1);
 
     // 勾选列：内置菜单禁用勾选并提示；批量删除按钮在未勾选时禁用
     const builtinUserRow = rows.filter({ hasText: '用户管理' });
@@ -68,7 +71,10 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     await expect(userRow.getByTestId('menu-delete-btn')).toBeDisabled();
 
     // 内置菜单可修改名称/图标：对话框不提供内容类型与目标编辑
+    await win.getByTestId('menu-search-input').fill('应用管理');
+    await win.getByTestId('menu-search-btn').click();
     const appRow = rows.filter({ hasText: '应用管理' });
+    await expect(appRow).toHaveCount(1);
     await appRow.getByTestId('menu-edit-btn').click();
     await expect(page.getByTestId('menu-form')).toBeVisible();
     await expect(page.getByTestId('menu-form-content-type')).toHaveCount(0);
@@ -95,6 +101,11 @@ test.describe('菜单管理与按钮管理移除（Seam B 冒烟）', () => {
     await page.getByTestId('menu-form-submit').click();
     await expect(page.getByTestId('menu-form')).toBeHidden();
     await expect(page.getByTestId('desktop-icon-app-manage').getByTestId('desktop-icon-label')).toHaveText('应用管理');
+
+    // 按钮管理内置应用已移除：菜单列表不再出现按钮管理
+    await win.getByTestId('menu-search-input').fill('按钮管理');
+    await win.getByTestId('menu-search-btn').click();
+    await expect(rows.filter({ hasText: '按钮管理' })).toHaveCount(0);
 
     await win.getByTestId('window-close').click();
     await expect(page.getByTestId('window')).toHaveCount(0);

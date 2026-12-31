@@ -294,7 +294,7 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
     expect(secondRes.status).toBe(200);
     const second = secondRes.body.data as DashboardItemBody;
     expect(second.charts).toEqual([]);
-    expect((await listDashboards()).map((item) => item.id)).toEqual([created.id, second.id]);
+    expect((await listDashboards()).map((item) => item.id)).toEqual([second.id, created.id]);
 
     // 编辑：改名 + 修改图表配置与布局（重排/移动/调整大小），保存后重新拉取恢复
     const movedChartA: Record<string, unknown> = {
@@ -722,7 +722,7 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
     expect(createdByDesigner.status).toBe(200);
     const designerDashboard = createdByDesigner.body.data as DashboardItemBody;
     const list = await listDashboards(undefined, designerToken);
-    expect(list.map((item) => item.id)).toEqual([dashboard.id, designerDashboard.id]);
+    expect(list.map((item) => item.id)).toEqual([designerDashboard.id, dashboard.id]);
     const detail = await getDashboard(designerDashboard.id, designerToken);
     expect(detail.status).toBe(200);
     expect(detail.body.data).toMatchObject({ name: '设计器看板' });
@@ -758,11 +758,11 @@ describe('看板定义：CRUD、图表配置校验与权限（Seam A）', () => 
       expect(first.list.map((item) => item.id)).toEqual(all.list.slice(0, 10).map((item) => item.id));
       const second = await listDashboardsPage('?page=2&pageSize=10');
       expect(second).toMatchObject({ total: 11, page: 2, pageSize: 10 });
-      expect(second.list.map((item) => item.name)).toEqual(['批量看板11']);
+      expect(second.list.map((item) => item.name)).toEqual(['批量看板01']);
 
       const filtered = await listDashboardsPage(`?keyword=${encodeURIComponent('批量看板')}&page=2&pageSize=10`);
       expect(filtered).toMatchObject({ total: 11, page: 2, pageSize: 10 });
-      expect(filtered.list.map((item) => item.name)).toEqual(['批量看板11']);
+      expect(filtered.list.map((item) => item.name)).toEqual(['批量看板01']);
 
       expect(await listDashboardsPage('?page=5&pageSize=10')).toMatchObject({
         total: 11,

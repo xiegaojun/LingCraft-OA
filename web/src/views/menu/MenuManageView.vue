@@ -17,6 +17,7 @@ import ElementIconPicker from '@/components/ElementIconPicker.vue';
 import SvgIconPicker from '@/components/SvgIconPicker.vue';
 import MenuIcon from '@/components/MenuIcon.vue';
 import { usePagedList } from '@/composables/usePagedList';
+import { useColumnSort } from '@/composables/useColumnSort';
 import { useAuthStore } from '@/stores/auth';
 import { useDesktopStore } from '@/stores/desktop';
 import { MENU_ICON_IMAGE_MAX_BYTES, MENU_ICON_IMAGE_TYPES, normalizeMenuIconType } from '@/utils/menu-icons';
@@ -59,8 +60,16 @@ const {
   handleSelectionChange,
   clearSelection,
   reloadAfterBatchDelete,
-} = usePagedList<MenuItem>((query) => fetchMenus(query), '菜单加载失败，请稍后重试', {
+} = usePagedList<MenuItem>((query) => fetchMenus({ ...query, ...sortQuery.value }), '菜单加载失败，请稍后重试', {
   tableKey: 'builtin:app-manage',
+});
+
+/** 列排序状态（ADR-0026）：默认 createdAt 倒序，点击列头 asc → desc → 取消回默认；不持久化 */
+const { sortQuery, defaultSort, sortOrdersFor, handleSortChange } = useColumnSort({
+  onChange: () => {
+    page.value = 1;
+    void load();
+  },
 });
 
 /** 内置菜单不可删除，禁用勾选 */
@@ -385,6 +394,7 @@ async function handleBatchDelete(): Promise<void> {
         :ref="setTableRef"
         v-loading="loading"
         :data="menus"
+        :default-sort="defaultSort"
         row-key="id"
         size="small"
         border
@@ -392,6 +402,7 @@ async function handleBatchDelete(): Promise<void> {
         data-testid="menu-table"
         @selection-change="handleSelectionChange"
         @header-dragend="tablePrefs.handleHeaderDragend"
+        @sort-change="handleSortChange"
       >
         <el-table-column v-if="canDelete" type="selection" width="44" :selectable="isMenuSelectable" />
         <el-table-column column-key="icon" label="图标" :width="tablePrefs.columnWidth('icon') ?? 64" align="center">
@@ -403,6 +414,8 @@ async function handleBatchDelete(): Promise<void> {
           prop="name"
           column-key="name"
           label="名称"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('name')"
           :width="tablePrefs.columnWidth('name')"
           :min-width="tablePrefs.columnWidth('name') ? undefined : 120"
           show-overflow-tooltip
@@ -411,12 +424,17 @@ async function handleBatchDelete(): Promise<void> {
           prop="sort"
           column-key="sort"
           label="排序"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('sort')"
           :width="tablePrefs.columnWidth('sort') ?? 70"
           align="center"
         />
         <el-table-column
+          prop="contentType"
           column-key="contentType"
           label="内容类型"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('contentType')"
           :width="tablePrefs.columnWidth('contentType') ?? 92"
           align="center"
         >
@@ -448,8 +466,11 @@ async function handleBatchDelete(): Promise<void> {
           </template>
         </el-table-column>
         <el-table-column
+          prop="isBuiltin"
           column-key="source"
           label="来源"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('isBuiltin')"
           :width="tablePrefs.columnWidth('source') ?? 76"
           align="center"
         >

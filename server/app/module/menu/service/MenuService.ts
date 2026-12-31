@@ -4,6 +4,7 @@ import { isElementIconName } from '../../../lib/element-icons.ts';
 import { isSvgIconName } from '../../../lib/svg-icons.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery } from '../../../lib/raw_query.ts';
+import { parseTableSort, sortTableItems, type TableSortInput } from '../../../lib/table_sort.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { STANDARD_BUTTONS, SysButton } from '../../button/model/SysButton.ts';
 import { DashboardDef } from '../../dashboard/model/DashboardDef.ts';
@@ -157,29 +158,59 @@ export class MenuService {
   @Inject()
   private readonly fileService: FileService;
 
+  /** 未软删的全部菜单（按排序值升序，同值按 id 升序） */
+  private async findActiveMenus(): Promise<SysMenu[]> {
+    return (await this.SysMenu.find().order('sort', 'asc').order('id', 'asc')).filter((menu) => !menu.isDeleted);
+  }
+
   /**
-   * 全部菜单（菜单管理列表），按菜单排序值升序（同值按 id 升序）。
+   * 全部菜单，按菜单排序值升序（同值按 id 升序）。
    * 访问控制由 MenuController 校验「应用管理」菜单权限（app-manage）。
    */
   async listAllMenus(): Promise<MenuItem[]> {
-    const menus = (await this.SysMenu.find().order('sort', 'asc').order('id', 'asc')).filter((menu) => !menu.isDeleted);
+    const menus = await this.findActiveMenus();
     const targetNames = await this.loadTargetNames();
     return menus.map((menu) => this.toMenuItem(menu, targetNames));
   }
 
   /**
    * 菜单管理列表（统一分页形状）：按名称或内置 code 模糊搜索（忽略大小写），
-   * 先按排序值升序（同值按 id 升序）排序再分页。
+   * 支持白名单列排序（默认 createdAt 倒序，最新在前），排序后再分页。
    */
-  async listMenus(query: ListQuery): Promise<ListPage<MenuItem>> {
-    const menus = await this.listAllMenus();
+  async listMenus(query: ListQuery, sortInput: TableSortInput = {}): Promise<ListPage<MenuItem>> {
+    const sort = parseTableSort(sortInput, {
+      fields: {
+        id: '`sys_menu`.`id`',
+        name: '`sys_menu`.`name`',
+        sort: '`sys_menu`.`sort`',
+        contentType: '`sys_menu`.`content_type`',
+        isBuiltin: '`sys_menu`.`is_builtin`',
+        createdAt: '`sys_menu`.`created_at`',
+        updatedAt: '`sys_menu`.`updated_at`',
+      },
+      tiebreakers: ['`sys_menu`.`id`'],
+    });
+    const menus = await this.findActiveMenus();
     const keyword = query.keyword.toLowerCase();
     const filtered = keyword
       ? menus.filter(
           (menu) => menu.name.toLowerCase().includes(keyword) || (menu.code ?? '').toLowerCase().includes(keyword),
         )
       : menus;
-    return paginate(filtered, query);
+    const sorted = sortTableItems(filtered, sort, {
+      id: (menu) => Number(menu.id),
+      name: (menu) => menu.name,
+      sort: (menu) => Number(menu.sort),
+      contentType: (menu) => menu.contentType,
+      isBuiltin: (menu) => Boolean(menu.isBuiltin),
+      createdAt: (menu) => menu.createdAt,
+      updatedAt: (menu) => menu.updatedAt,
+    });
+    const targetNames = await this.loadTargetNames();
+    return paginate(
+      sorted.map((menu) => this.toMenuItem(menu, targetNames)),
+      query,
+    );
   }
 
   /**
@@ -188,7 +219,7 @@ export class MenuService {
    */
   async listVisibleMenus(user: SysUser): Promise<MenuItem[]> {
     const accessible = await this.permissionService.getAccessibleMenuIds(user);
-    const menus = (await this.SysMenu.find().order('sort', 'asc').order('id', 'asc')).filter((menu) => !menu.isDeleted);
+    const menus = await this.findActiveMenus();
     const visible = accessible === null ? menus : menus.filter((menu) => accessible.has(Number(menu.id)));
     const targetNames = await this.loadTargetNames();
     return visible.map((menu) => this.toMenuItem(menu, targetNames));

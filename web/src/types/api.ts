@@ -9,7 +9,9 @@ export interface ListQuery {
   page?: number;
   pageSize?: number;
   keyword?: string;
+  /** 列排序字段（各列表接口白名单校验的逻辑字段名；缺省 createdAt） */
   sortField?: string;
+  /** 列排序方向（仅 asc / desc；缺省 desc） */
   sortOrder?: 'asc' | 'desc';
 }
 
