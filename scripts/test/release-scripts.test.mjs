@@ -1091,7 +1091,7 @@ describe('部署辅助脚本与打包模块（脚本黑盒测试）', () => {
     }
   }, 60_000);
 
-  test('release-packager 版本号：未传入 version 时回退根 package.json 的 version（不使用 server/package.json 版本）', async () => {
+  test('release-packager 版本号：未传入 version 时仅以根 package.json 的 version 为准（不使用 server/package.json 版本），缺失/为空/非法拒绝', async () => {
     const { dir, releaseId } = makePackagerVersionFixture('0.7.8');
     const { runCommand } = fakePackagerRunCommand();
     const result = await buildRelease({ projectRoot: dir, build: false, releaseId, runCommand });
@@ -1100,8 +1100,36 @@ describe('部署辅助脚本与打包模块（脚本黑盒测试）', () => {
       const webVersion = JSON.parse(fs.readFileSync(path.join(result.releaseDir, 'web', 'version.json'), 'utf8'));
       expect(meta.version).toBe('0.7.8');
       expect(webVersion.version).toBe('0.7.8');
+      expect(meta.version).not.toBe('9.9.9');
     } finally {
       await result.cleanup();
     }
+
+    // 根 package.json 的 version 为空串：明确拒绝，不回退 server/package.json 或内置默认版本
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 'lc-packager-fixture', version: '', type: 'module' }),
+    );
+    await expect(buildRelease({ projectRoot: dir, build: false, releaseId, runCommand })).rejects.toThrow(
+      '未传入版本号，且无法读取项目根 package.json 的 version',
+    );
+    // 根 package.json 缺失 version 字段：同样明确拒绝
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'lc-packager-fixture', type: 'module' }));
+    await expect(buildRelease({ projectRoot: dir, build: false, releaseId, runCommand })).rejects.toThrow(
+      '未传入版本号，且无法读取项目根 package.json 的 version',
+    );
+    // 根 package.json 文件缺失：同样明确拒绝
+    fs.rmSync(path.join(dir, 'package.json'));
+    await expect(buildRelease({ projectRoot: dir, build: false, releaseId, runCommand })).rejects.toThrow(
+      '未传入版本号，且无法读取项目根 package.json 的 version',
+    );
+    // 根 package.json 的 version 非法：按根 package.json 口径拒绝
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 'lc-packager-fixture', version: '1.0', type: 'module' }),
+    );
+    await expect(buildRelease({ projectRoot: dir, build: false, releaseId, runCommand })).rejects.toThrow(
+      /项目根 package\.json 的 version 格式不正确/,
+    );
   }, 60_000);
 });

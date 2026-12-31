@@ -629,6 +629,25 @@ describe('工作台五页签列排序：默认 createdAt 倒序、白名单字�
       expect(res.body.code, `${item.path}${item.query}`).toBe(400);
       expect(res.body.message, `${item.path}${item.query}`).toContain(item.message);
     }
+    // 原型链键（Object.prototype 属性）不是合法排序字段：五页签一律 400，不得命中原型链属性或 500
+    const prototypeFieldPages: Array<{ path: string; token: string }> = [
+      { path: '/todo', token: approver.token },
+      { path: '/done', token: approver.token },
+      { path: '/started', token: adminToken },
+      { path: '/cc', token: ccUser.token },
+      { path: '/drafts', token: adminToken },
+    ];
+    for (const field of ['__proto__', 'constructor', 'toString', 'valueOf', 'hasOwnProperty']) {
+      for (const page of prototypeFieldPages) {
+        const res = await fx.flowCenterGet(`${page.path}?sortField=${field}&sortOrder=asc`, page.token);
+        expect(res.status, `${page.path} sortField=${field}`).toBe(400);
+        expect(res.body, `${page.path} sortField=${field}`).toEqual({
+          code: 400,
+          message: `不支持的排序字段「${field}」`,
+          data: null,
+        });
+      }
+    }
     // 空列表同样先做白名单校验：approver 没有发起过实例
     const emptyStarted = await fx.flowCenterGet('/started?sortField=ghost&sortOrder=asc', approver.token);
     expect(emptyStarted.status).toBe(400);

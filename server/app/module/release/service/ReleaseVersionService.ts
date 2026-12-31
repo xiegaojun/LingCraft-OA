@@ -26,8 +26,9 @@ function nonEmptyString(value: unknown): string | null {
 
 /**
  * 当前运行版本的只读信息（设置页展示与「检查最新版本」比对基线）。
- * 优先读取运行中发布包根目录的 release-meta.json / web/version.json；开发环境回退仓库根
- * package.json 的 version，并读取 web/dist/version.json（若已构建）获取开发构建的 releaseId / buildTime。
+ * 优先读取运行中发布包根目录的 release-meta.json / web/version.json；开发环境（无发布包元数据）的
+ * version 以仓库根 package.json 为唯一来源（ADR-0027），web/dist/version.json 仅补充开发构建的
+ * releaseId / buildTime，不覆盖根 package.json 的 version。
  */
 @SingletonProto({ accessLevel: AccessLevel.PUBLIC })
 export class ReleaseVersionService {
@@ -41,7 +42,6 @@ export class ReleaseVersionService {
     const version =
       nonEmptyString(releaseMeta?.version) ??
       nonEmptyString(webVersion?.version) ??
-      nonEmptyString(distVersion?.version) ??
       nonEmptyString(rootPkg?.version) ??
       '';
     const releaseId =
