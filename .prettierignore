@@ -1,0 +1,29 @@
+# dependencies / caches
+node_modules/
+
+# build outputs
+dist/
+coverage/
+*.tsbuildinfo
+
+# egg runtime / build artifacts
+.egg/
+logs/
+run/
+server/typings/
+
+# test artifacts
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+
+# patches are generated (vendored dependency fix)
+patches/
+
+# docs: avoid reformat noise in Chinese Markdown docs
+*.md
+
+# lockfile / misc
+pnpm-lock.yaml
+*.log

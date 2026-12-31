@@ -1,0 +1,36 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+coverage/
+*.tsbuildinfo
+
+# egg build / runtime artifacts（server 的 tsc 就地输出 .js）
+.egg/
+run/
+logs/
+server/**/*.js
+server/**/*.js.map
+
+# test artifacts
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+
+# env / local
+.env
+.env.local
+.env.*.local
+
+# 默认文件存储目录（service 本地磁盘上传；可用 FILE_STORAGE_DIR 覆盖）
+server/uploads/
+
+# misc
+*.log
+npm-debug.log*
+.DS_Store
+.idea/
+.vscode/
+*.swp

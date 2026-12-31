@@ -1,0 +1,7 @@
+{
+  "name": "dashboard",
+  "type": "module",
+  "eggModule": {
+    "name": "dashboard"
+  }
+}

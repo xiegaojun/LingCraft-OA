@@ -1,0 +1,539 @@
+/* 设计器画布真实预览与样例数据（#96 F9）：仅使用 --lc-* 令牌，深浅主题自适应 */
+
+.lc-dp {
+  box-sizing: border-box;
+  width: 100%;
+  color: var(--lc-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.lc-dp *,
+.lc-dp *::before,
+.lc-dp *::after {
+  box-sizing: border-box;
+}
+
+.lc-dp-field-render,
+.lc-dp-node-render,
+.lc-dp-group-samples,
+.lc-dp-tableform-samples {
+  pointer-events: none;
+}
+
+.lc-dp-control {
+  width: 100%;
+}
+
+.lc-dp-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-height: 19px;
+  padding: 0 6px;
+  border: 1px solid var(--lc-border-strong);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-surface-raised);
+  color: var(--lc-text-2);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.lc-dp-field {
+  padding: 2px 0;
+}
+
+.lc-dp-placeholder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px dashed var(--lc-border);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-surface);
+}
+
+.lc-dp-placeholder-text {
+  color: var(--lc-text-2);
+  font-size: 12px;
+}
+
+.lc-dp-node {
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.lc-dp-button {
+  pointer-events: none;
+}
+
+.lc-dp-value-node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-surface);
+}
+
+.lc-dp-value-label {
+  color: var(--lc-text-2);
+  font-size: 12px;
+}
+
+.lc-dp-value-content {
+  color: var(--lc-text);
+  font-weight: 600;
+}
+
+/* 弹窗选择器（用户/部门/角色）与弹窗选择静态触发器 */
+
+.lc-dp .runtime-picker-trigger,
+.lc-dp-field-render .runtime-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-surface);
+  color: var(--lc-text);
+  cursor: not-allowed;
+}
+
+.lc-dp .runtime-picker-trigger.is-disabled {
+  background: var(--lc-surface-sunken);
+  color: var(--lc-text-2);
+}
+
+.lc-dp-picker-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--lc-text);
+}
+
+.is-disabled .lc-dp-picker-text {
+  color: var(--lc-text-2);
+}
+
+.lc-dp-picker-tags {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lc-dp-picker-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--lc-brand-border);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-brand-soft);
+  color: var(--lc-brand);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.lc-dp-picker-arrow {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  margin-right: 3px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  opacity: 0.6;
+  transform: rotate(45deg);
+  transition: transform 0.15s ease;
+}
+
+.lc-dp-hidden-hint {
+  color: var(--lc-text-3);
+  font-size: 12px;
+}
+
+.lc-dp-city-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--lc-text-3);
+  font-size: 11px;
+}
+
+/* 天地图静态样例框（不加载地图脚本） */
+
+.lc-dp-map {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 110px;
+  padding: 12px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-sm);
+  background-color: var(--lc-surface-sunken);
+  background-image:
+    linear-gradient(var(--lc-border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--lc-border) 1px, transparent 1px);
+  background-size: 24px 24px;
+  color: var(--lc-text-2);
+  text-align: center;
+}
+
+.lc-dp-map-pin {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--lc-brand);
+  border-radius: 50% 50% 50% 0;
+  background: var(--lc-brand-soft);
+  transform: rotate(-45deg);
+}
+
+.lc-dp-map-address {
+  padding: 1px 6px;
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-surface);
+  color: var(--lc-text);
+  font-size: 12px;
+}
+
+.lc-dp-map-action {
+  padding: 2px 8px;
+  border: 1px solid var(--lc-border-strong);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-surface-raised);
+  color: var(--lc-text-2);
+  font-size: 11px;
+}
+
+/* 子表单与表格表单样例行 */
+
+.lc-dp-group-samples,
+.lc-dp-tableform-samples {
+  flex: 0 0 100%;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px dashed var(--lc-border);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-surface);
+}
+
+.lc-dp-samples-caption {
+  margin-bottom: 6px;
+  color: var(--lc-text-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.lc-dp-sample-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 4px 0;
+}
+
+.lc-dp-sample-row + .lc-dp-sample-row {
+  border-top: 1px solid var(--lc-border);
+}
+
+.lc-dp-subform-cell {
+  display: flex;
+  flex: 1 1 140px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 120px;
+}
+
+.lc-dp-subform-label {
+  color: var(--lc-text-2);
+  font-size: 12px;
+}
+
+.lc-dp-tf-col {
+  min-width: 0;
+}
+
+.lc-dp-tf-title {
+  color: var(--lc-text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.lc-dp-table-form {
+  width: 100%;
+}
+
+.lc-dp-tableform-samples .runtime-table-form {
+  width: 100%;
+}
+
+.lc-dp-row.lc-dp-group {
+  row-gap: 0;
+}
+
+/* 占位容器（图表/Mermaid/展示/布局容器由后续样式覆盖真实节点） */
+
+.lc-dp-container {
+  padding: 6px;
+  border: 1px dashed var(--lc-border);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-surface);
+}
+
+.lc-dp-container-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.lc-dp-container-title {
+  color: var(--lc-text-2);
+  font-size: 12px;
+}
+
+.lc-dp-container-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 24px;
+}
+
+/* 图表 / Mermaid / 展示组件真实节点 */
+
+.lc-dp-node-block {
+  display: block;
+  width: 100%;
+}
+
+.lc-dp-node-block > .lc-dp-node-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.lc-dp-node-content {
+  display: block;
+  width: 100%;
+}
+
+.lc-dp-node-content > .runtime-chart-node,
+.lc-dp-node-content > .runtime-mermaid-node {
+  margin-bottom: 0;
+}
+
+.lc-dp-node-content > .runtime-display-node:last-child {
+  margin-bottom: 0;
+}
+
+.lc-dp-node-error {
+  padding: 8px 10px;
+  border: 1px dashed var(--lc-danger-border);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-danger-bg);
+  color: var(--lc-danger-text);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+/* 布局容器：真实 flex / 等分 / 行内排列，同时保留 DragBox 子项拖放 */
+
+.lc-dp-flex-body,
+.lc-dp-flex2-body,
+.lc-dp-inline-body {
+  align-content: flex-start;
+}
+
+.lc-dp-flex-body > ._fd-drag-box {
+  display: flex;
+  flex-direction: var(--lc-dp-flex-direction, row);
+  flex-wrap: var(--lc-dp-flex-wrap, wrap);
+  justify-content: var(--lc-dp-flex-justify, flex-start);
+  align-items: var(--lc-dp-flex-align, stretch);
+  gap: var(--lc-dp-flex-gap, 12px);
+  width: 100%;
+  height: auto;
+  min-height: 40px;
+}
+
+.lc-dp-flex-body > ._fd-drag-box > ._fd-drag-item {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.lc-dp-flex2-body > ._fd-drag-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--lc-dp-flex2-gap, 12px);
+  width: 100%;
+  height: auto;
+  min-height: 40px;
+}
+
+.lc-dp-flex2-body > ._fd-drag-box > ._fd-drag-item {
+  flex: 0 0 calc((100% - (var(--lc-dp-flex2-cols, 2) - 1) * var(--lc-dp-flex2-gap, 12px)) / var(--lc-dp-flex2-cols, 2));
+  max-width: calc(
+    (100% - (var(--lc-dp-flex2-cols, 2) - 1) * var(--lc-dp-flex2-gap, 12px)) / var(--lc-dp-flex2-cols, 2)
+  );
+  min-width: 0;
+}
+
+.lc-dp-inline-body > ._fd-drag-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--lc-dp-flex-gap, 12px);
+  width: 100%;
+  height: auto;
+  min-height: 40px;
+}
+
+.lc-dp-inline-body > ._fd-drag-box > ._fd-drag-item {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.lc-dp-cell-body {
+  min-height: 24px;
+}
+
+/* 弹窗 / 抽屉容器 */
+
+.lc-dp-dialog,
+.lc-dp-drawer {
+  padding: 8px;
+  background: var(--lc-surface-sunken);
+}
+
+.lc-dp-popup-card,
+.lc-dp-drawer-panel {
+  overflow: hidden;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius);
+  background: var(--lc-surface-raised);
+  box-shadow: var(--lc-shadow-sm);
+}
+
+.lc-dp-drawer-panel {
+  border-right: 3px solid var(--lc-brand-border);
+}
+
+.lc-dp-popup-card > .lc-dp-node-render,
+.lc-dp-drawer-panel > .lc-dp-node-render {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--lc-border);
+  background: var(--lc-surface);
+}
+
+.lc-dp-popup-card .lc-dp-container-head,
+.lc-dp-drawer-panel .lc-dp-container-head {
+  margin-bottom: 0;
+}
+
+.lc-dp-popup-actions {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+.lc-dp-popup-body,
+.lc-dp-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 56px;
+  padding: 8px 10px;
+}
+
+.lc-dp-popup-body > ._fd-drag-box,
+.lc-dp-drawer-body > ._fd-drag-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  height: auto;
+  min-height: 40px;
+}
+
+.lc-dp-popup-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--lc-border);
+}
+
+/* 分步表单 / 步骤 */
+
+.lc-dp-stepform-head {
+  align-items: flex-start;
+}
+
+.lc-dp-steps-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.lc-dp-steps {
+  width: 100%;
+}
+
+.lc-dp-steps .el-step__title {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--lc-text-2);
+}
+
+.lc-dp-steps .el-step__title.is-process {
+  color: var(--lc-text);
+  font-weight: 600;
+}
+
+.lc-dp-steps .el-step__head.is-process {
+  color: var(--lc-brand);
+  border-color: var(--lc-brand);
+}
+
+.lc-dp-steps .el-step__line {
+  background-color: var(--lc-border);
+}
+
+.lc-dp-stepform-body > ._fd-drag-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  min-height: 48px;
+}
+
+.lc-dp-step {
+  padding: 6px 8px;
+  border-style: solid;
+  background: var(--lc-surface-sunken);
+}
+
+.lc-dp-step-body > ._fd-drag-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  height: auto;
+  min-height: 32px;
+}

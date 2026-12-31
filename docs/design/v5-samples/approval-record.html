@@ -1,0 +1,2755 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LingCraft OA · 审批记录纵向步骤条 · V5 设计样例</title>
+    <style>
+      :root,
+      html.dark {
+        color-scheme: dark;
+        --bg: #10141b;
+        --surface: #1b212b;
+        --surface-raised: #232b37;
+        --surface-sunken: #0f131a;
+        --surface-bar: #161b24;
+        --border: #2c3542;
+        --border-strong: #3d4859;
+        --text: #e6ebf2;
+        --text-2: #cdd6e2;
+        --text-3: #9fb0c8;
+        --muted: #8b97a8;
+        --faint: #6b7686;
+        --brand: #22d3ee;
+        --signal: #f5a524;
+        --success: #34d399;
+        --warning: #f5a524;
+        --danger: #f87171;
+        --violet: #a78bfa;
+        --orange: #fb923c;
+        --indigo: #818cf8;
+        --yellow: #facc15;
+        --magenta: #e879f9;
+        --shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+
+        --lc-bg: var(--bg);
+        --lc-surface: var(--surface);
+        --lc-surface-raised: var(--surface-raised);
+        --lc-surface-sunken: var(--surface-sunken);
+        --lc-surface-bar: var(--surface-bar);
+        --lc-border: var(--border);
+        --lc-border-strong: var(--border-strong);
+        --lc-text: var(--text);
+        --lc-text-2: var(--text-2);
+        --lc-text-3: var(--text-3);
+        --lc-text-muted: var(--muted);
+        --lc-brand: var(--brand);
+        --lc-signal: var(--signal);
+
+        --text-secondary: var(--text-3);
+        --on-signal: #1b160b;
+        --on-success: #07281c;
+        --on-danger: #2b080d;
+        --brand-soft: #12303a;
+        --brand-border: #22515e;
+        --brand-ink: #22d3ee;
+        --signal-soft: #332817;
+        --signal-border: #5e4724;
+        --signal-ink: #f5a524;
+        --success-soft: #17302b;
+        --success-border: #265447;
+        --success-ink: #34d399;
+        --danger-soft: #352027;
+        --danger-border: #5c343d;
+        --danger-ink: #f87171;
+        --violet-soft: #28223e;
+        --violet-border: #483d70;
+        --violet-ink: #b9a3fb;
+        --info-soft: #242c38;
+        --info-border: #384457;
+        --info-ink: #cdd6e2;
+        --hover-bg: #222a36;
+        --mask-bg: rgba(16, 20, 27, 0.72);
+      }
+
+      html:not(.dark) {
+        color-scheme: light;
+        --bg: #ece6d9;
+        --surface: #faf7f0;
+        --surface-raised: #f3eee2;
+        --surface-sunken: #e4ddcd;
+        --surface-bar: #f3eee2;
+        --border: #d3c9b6;
+        --border-strong: #a79b84;
+        --text: #2a251c;
+        --text-2: #4c4538;
+        --text-3: #665d4d;
+        --muted: #7d7462;
+        --faint: #9d9380;
+        --brand: #0e7490;
+        --signal: #f5a524;
+        --success: #1f7a4d;
+        --warning: #f5a524;
+        --danger: #b4382e;
+        --violet: #7c3aed;
+        --orange: #c2570b;
+        --indigo: #4f46e5;
+        --yellow: #876200;
+        --magenta: #a21caf;
+        --shadow: 0 18px 44px rgba(42, 37, 28, 0.18);
+
+        --text-secondary: var(--text-3);
+        --on-signal: #1b160b;
+        --on-success: #ffffff;
+        --on-danger: #ffffff;
+        --brand-soft: #e2f2f5;
+        --brand-border: #b4d8df;
+        --brand-ink: #0e7490;
+        --signal-soft: #fbf0d7;
+        --signal-border: #e8cd8c;
+        --signal-ink: #8a5207;
+        --success-soft: #e6f4ec;
+        --success-border: #b7dac5;
+        --success-ink: #1f7a4d;
+        --danger-soft: #f9e9e6;
+        --danger-border: #e5beb9;
+        --danger-ink: #b4382e;
+        --violet-soft: #eee9fb;
+        --violet-border: #d2c5f2;
+        --violet-ink: #6d28d9;
+        --info-soft: #efeae0;
+        --info-border: #d8cfbd;
+        --info-ink: #4c4538;
+        --hover-bg: #f0ebe0;
+        --mask-bg: rgba(42, 37, 28, 0.46);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+          sans-serif;
+        font-size: 14px;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+        transition:
+          background-color 0.18s ease,
+          color 0.18s ease;
+      }
+      button,
+      input,
+      textarea {
+        font: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      :focus-visible {
+        outline: 2px solid var(--signal);
+        outline-offset: 2px;
+      }
+      .mono {
+        font-family: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+      }
+      .wrap {
+        max-width: 1360px;
+        margin: 0 auto;
+        padding: 0 36px;
+      }
+      .icon {
+        width: 14px;
+        height: 14px;
+        flex: none;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      /* 顶栏 */
+      .site-topbar {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        height: 60px;
+        background: var(--surface-bar);
+        border-bottom: 1px solid var(--border);
+      }
+      .site-topbar .wrap {
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+      }
+      .brand-line {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .brand-mark {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        background: var(--brand-soft);
+        border: 1px solid var(--brand-border);
+        display: grid;
+        place-items: center;
+        color: var(--brand);
+      }
+      .brand-name {
+        font-weight: 700;
+        font-size: 13px;
+        letter-spacing: 0.04em;
+      }
+      .brand-sep {
+        width: 1px;
+        height: 16px;
+        background: var(--border-strong);
+        margin: 0 4px;
+      }
+      .brand-sub {
+        font-size: 12px;
+        color: var(--text-3);
+        letter-spacing: 0.04em;
+      }
+      .theme-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        height: 36px;
+        padding: 0 12px;
+        color: var(--text);
+        background: var(--surface-raised);
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        font-size: 12px;
+        font-weight: 600;
+        transition:
+          border-color 0.16s ease,
+          background-color 0.16s ease;
+      }
+      .theme-toggle:hover {
+        border-color: var(--signal);
+      }
+      .theme-toggle svg {
+        color: var(--signal);
+      }
+      .theme-current {
+        padding: 2px 7px;
+        border-radius: 5px;
+        background: var(--signal-soft);
+        color: var(--signal-ink);
+        border: 1px solid var(--signal-border);
+        font-size: 11px;
+      }
+
+      /* Hero */
+      .hero {
+        padding: 44px 0 30px;
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 40px;
+      }
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        color: var(--text-2);
+        margin-bottom: 12px;
+      }
+      .eyebrow::before {
+        content: '';
+        width: 18px;
+        height: 2px;
+        background: var(--signal);
+        border-radius: 2px;
+      }
+      h1 {
+        margin: 0 0 13px;
+        font-size: 32px;
+        line-height: 1.25;
+        letter-spacing: -0.02em;
+      }
+      .hero-lead {
+        margin: 0;
+        max-width: 790px;
+        color: var(--text-2);
+        font-size: 14px;
+        line-height: 1.85;
+      }
+      .hero-stats {
+        display: grid;
+        grid-template-columns: repeat(2, 132px);
+        gap: 10px;
+        flex: none;
+      }
+      .stat-box {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 12px 14px;
+      }
+      .stat-box b {
+        display: block;
+        font-size: 20px;
+        color: var(--text);
+        font-family: ui-monospace, Consolas, monospace;
+        line-height: 1.2;
+      }
+      .stat-box span {
+        display: block;
+        margin-top: 5px;
+        font-size: 11.5px;
+        color: var(--text-3);
+      }
+
+      .section {
+        margin-bottom: 44px;
+      }
+      .section-head {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 24px;
+        margin-bottom: 16px;
+      }
+      .section-kicker {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+      }
+      .section-num {
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--signal-ink);
+        letter-spacing: 0.08em;
+      }
+      .section-title {
+        margin: 0;
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+      .section-desc {
+        margin: 5px 0 0 36px;
+        color: var(--text-3);
+        font-size: 13px;
+      }
+      .section-aside {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        font-size: 12px;
+        color: var(--text-3);
+      }
+
+      /* 通用标签、头像 */
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        min-height: 23px;
+        padding: 1px 8px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        font-weight: 600;
+        line-height: 1.4;
+        border: 1px solid transparent;
+        white-space: nowrap;
+      }
+      .tag-success {
+        background: var(--success-soft);
+        color: var(--success-ink);
+        border-color: var(--success-border);
+      }
+      .tag-danger {
+        background: var(--danger-soft);
+        color: var(--danger-ink);
+        border-color: var(--danger-border);
+      }
+      .tag-warning {
+        background: var(--signal-soft);
+        color: var(--signal-ink);
+        border-color: var(--signal-border);
+      }
+      .tag-brand {
+        background: var(--brand-soft);
+        color: var(--brand-ink);
+        border-color: var(--brand-border);
+      }
+      .tag-violet {
+        background: var(--violet-soft);
+        color: var(--violet-ink);
+        border-color: var(--violet-border);
+      }
+      .tag-info {
+        background: var(--info-soft);
+        color: var(--info-ink);
+        border-color: var(--info-border);
+      }
+
+      .avatar {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        flex: none;
+        display: inline-grid;
+        place-items: center;
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 700;
+        border: 1.5px solid var(--surface);
+      }
+      .avatar.sm {
+        width: 24px;
+        height: 24px;
+        font-size: 11px;
+      }
+
+      /* 主组件布局 */
+      .main-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 326px;
+        gap: 18px;
+        align-items: start;
+      }
+      .record-shell {
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .record-header {
+        padding: 16px 20px 14px;
+        background: var(--surface-bar);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      .record-title-group {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .record-title {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--text);
+      }
+      .record-flow-name {
+        font-size: 12px;
+        color: var(--text-3);
+      }
+      .record-code {
+        font-size: 11px;
+        color: var(--text-3);
+      }
+      .record-meta {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        background: var(--surface-bar);
+        border-bottom: 1px solid var(--border);
+      }
+      .record-meta-cell {
+        padding: 10px 16px;
+        border-right: 1px solid var(--border);
+        min-width: 0;
+      }
+      .record-meta-cell:last-child {
+        border-right: 0;
+      }
+      .record-meta-cell span {
+        display: block;
+        font-size: 11px;
+        color: var(--text-3);
+      }
+      .record-meta-cell strong {
+        display: block;
+        margin-top: 2px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--text-2);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .record-legend {
+        padding: 11px 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        border-bottom: 1px solid var(--border);
+        font-size: 11.5px;
+        color: var(--text-3);
+        flex-wrap: wrap;
+      }
+      .legend-items {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      .legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .legend-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+      }
+      .legend-dot.done {
+        background: var(--success);
+      }
+      .legend-dot.reject {
+        background: var(--danger);
+      }
+      .legend-dot.current {
+        background: var(--signal);
+        box-shadow: 0 0 0 3px rgba(245, 165, 36, 0.15);
+      }
+      .legend-dot.future {
+        border: 2px solid var(--border-strong);
+        background: var(--surface);
+      }
+
+      /* 纵向步骤条 */
+      .timeline {
+        list-style: none;
+        margin: 0;
+        padding: 20px 20px 6px;
+      }
+      .tl-item,
+      .tl-loop {
+        display: grid;
+        grid-template-columns: 30px minmax(0, 1fr);
+        column-gap: 14px;
+        padding-bottom: 14px;
+      }
+      .tl-rail {
+        position: relative;
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+      }
+      .tl-item:not(:last-child) .tl-rail::after,
+      .tl-loop .tl-rail::after {
+        content: '';
+        position: absolute;
+        top: 26px;
+        bottom: -15px;
+        width: 2px;
+        background: var(--border);
+        border-radius: 2px;
+      }
+      .tl-loop .tl-rail::after {
+        top: -15px;
+        bottom: -15px;
+      }
+      .tl-dot {
+        position: relative;
+        z-index: 1;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        margin-top: 10px;
+        flex: none;
+      }
+      .tl-dot.done {
+        background: var(--success);
+        color: var(--on-success);
+        border: 1px solid var(--success);
+      }
+      .tl-dot.reject {
+        background: var(--danger);
+        color: var(--on-danger);
+        border: 1px solid var(--danger);
+      }
+      .tl-dot.future {
+        width: 20px;
+        height: 20px;
+        margin-top: 12px;
+        background: var(--surface);
+        border: 2px solid var(--border-strong);
+      }
+      .tl-dot.current {
+        width: 26px;
+        height: 26px;
+        background: var(--signal-soft);
+        border: 2px solid var(--signal);
+      }
+      .tl-dot.current::after {
+        content: '';
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--signal);
+      }
+
+      @keyframes mattePulse {
+        0% {
+          box-shadow: 0 0 0 0 rgba(245, 165, 36, 0.26);
+        }
+        70% {
+          box-shadow: 0 0 0 7px rgba(245, 165, 36, 0);
+        }
+        100% {
+          box-shadow: 0 0 0 0 rgba(245, 165, 36, 0);
+        }
+      }
+      .tl-dot.current {
+        animation: mattePulse 2.6s ease-out infinite;
+      }
+
+      .tl-card {
+        position: relative;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 13px 15px 13px;
+        transition:
+          border-color 0.16s ease,
+          background-color 0.16s ease;
+      }
+      .tl-card:hover {
+        border-color: var(--border-strong);
+      }
+      .tl-card.is-current {
+        border-color: var(--signal-border);
+        background: var(--surface);
+        box-shadow: 0 0 0 3px rgba(245, 165, 36, 0.08);
+      }
+      .tl-card.is-current::before {
+        content: '';
+        position: absolute;
+        left: -1px;
+        top: 14px;
+        bottom: 14px;
+        width: 3px;
+        border-radius: 0 3px 3px 0;
+        background: var(--signal);
+      }
+      .tl-card.is-future {
+        background: var(--surface);
+        border-style: solid;
+      }
+      .tl-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+      }
+      .tl-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .tl-title {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 700;
+        color: var(--text);
+      }
+      .tl-sub {
+        font-size: 11px;
+        color: var(--text-3);
+        font-weight: 400;
+      }
+      .tl-time {
+        font-size: 11.5px;
+        color: var(--text-3);
+        font-family: ui-monospace, Consolas, monospace;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .actor-row {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        flex-wrap: wrap;
+      }
+      .actor-name {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text);
+      }
+      .actor-meta {
+        font-size: 12px;
+        color: var(--text-3);
+      }
+      .actor-spacer {
+        flex: 1;
+      }
+      .comment-box {
+        margin-top: 10px;
+        padding: 9px 11px;
+        border-radius: 6px;
+        background: var(--surface-sunken);
+        border: 1px solid var(--border);
+        font-size: 12.5px;
+        line-height: 1.7;
+        color: var(--text-2);
+        display: flex;
+        gap: 9px;
+        align-items: flex-start;
+      }
+      .comment-label {
+        flex: none;
+        color: var(--text-3);
+        font-size: 11px;
+        margin-top: 2px;
+        padding-right: 8px;
+        border-right: 1px solid var(--border-strong);
+      }
+      .reject-target {
+        margin-top: 9px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11.5px;
+        color: var(--danger-ink);
+        flex-wrap: wrap;
+      }
+
+      .return-note {
+        position: relative;
+        border: 1px dashed var(--danger-border);
+        background: var(--danger-soft);
+        border-radius: 8px;
+        padding: 9px 12px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        flex-wrap: wrap;
+        font-size: 12px;
+        color: var(--text-2);
+      }
+      .return-note .mono {
+        font-size: 10.5px;
+        color: var(--text-3);
+        margin-left: auto;
+      }
+      .loop-rail-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        border: 2px solid var(--danger);
+        background: var(--surface);
+        margin-top: 10px;
+        position: relative;
+        z-index: 2;
+      }
+      .tl-loop .tl-rail {
+        align-items: flex-start;
+      }
+
+      /* 当前会签节点 */
+      .current-summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        flex-wrap: wrap;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: var(--surface-raised);
+        border: 1px solid var(--border);
+      }
+      .stack-and-count {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .avatar-stack {
+        display: flex;
+        padding-left: 7px;
+      }
+      .avatar-stack .avatar {
+        margin-left: -7px;
+      }
+      .stack-title {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--text);
+      }
+      .stack-sub {
+        font-size: 11.5px;
+        color: var(--text-3);
+        margin-top: 1px;
+      }
+      .progress-wrap {
+        min-width: 210px;
+        flex: 0 1 250px;
+      }
+      .progress-head {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11.5px;
+        color: var(--text-3);
+        margin-bottom: 6px;
+      }
+      .progress-head strong {
+        color: var(--signal-ink);
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 12px;
+      }
+      .progress-track {
+        height: 6px;
+        border-radius: 4px;
+        background: var(--surface-sunken);
+        border: 1px solid var(--border);
+        overflow: hidden;
+      }
+      .progress-fill {
+        height: 100%;
+        width: 33.333%;
+        background: var(--signal);
+      }
+      .person-chips {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 11px;
+      }
+      .person-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 5px 8px 5px 6px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+      .person-chip.is-done {
+        border-color: var(--success-border);
+        background: var(--success-soft);
+      }
+      .person-chip-name {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text);
+      }
+      .person-chip .tag {
+        margin-left: 2px;
+      }
+      .future-branch-hint {
+        margin-top: 10px;
+        font-size: 11.5px;
+        color: var(--text-3);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      /* 未来节点 */
+      .future-preview {
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: var(--surface-sunken);
+        border: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        font-size: 12px;
+        color: var(--text-2);
+      }
+
+      /* 右侧栏 */
+      .side-stack {
+        display: grid;
+        gap: 14px;
+        position: sticky;
+        top: 78px;
+      }
+      .side-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .side-card-head {
+        padding: 11px 14px;
+        background: var(--surface-bar);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 12.5px;
+        font-weight: 700;
+        color: var(--text);
+      }
+      .side-card-head span:last-child {
+        font-weight: 400;
+        font-size: 10.5px;
+        color: var(--text-3);
+      }
+      .side-card-body {
+        padding: 13px 14px;
+      }
+      .topo-svg {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      .topo-svg .node-box {
+        fill: var(--surface-raised);
+        stroke: var(--border-strong);
+      }
+      .topo-svg .node-box.start {
+        fill: var(--success-soft);
+        stroke: var(--success-border);
+      }
+      .topo-svg .node-box.current {
+        fill: var(--signal-soft);
+        stroke: var(--signal);
+      }
+      .topo-svg .node-text {
+        fill: var(--text);
+        font-size: 11.5px;
+        font-weight: 600;
+      }
+      .topo-svg .node-mode {
+        fill: var(--text-3);
+        font-size: 10px;
+      }
+      .topo-svg .flow-line {
+        stroke: var(--border-strong);
+        stroke-width: 1.5;
+        fill: none;
+      }
+      .topo-svg .return-line {
+        stroke: var(--danger);
+        stroke-width: 1.5;
+        stroke-dasharray: 4 3;
+        fill: none;
+      }
+      .topo-svg .return-text {
+        fill: var(--danger-ink);
+        font-size: 10px;
+        font-weight: 600;
+      }
+
+      .branch-main {
+        padding: 9px 10px;
+        border: 1px solid var(--signal-border);
+        background: var(--signal-soft);
+        border-radius: 8px;
+      }
+      .branch-main-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text);
+      }
+      .branch-main-sub {
+        font-size: 11px;
+        color: var(--text-2);
+        margin-top: 3px;
+      }
+      .branch-alt {
+        margin-top: 7px;
+        padding: 8px 10px;
+        border: 1px dashed var(--border-strong);
+        border-radius: 8px;
+        font-size: 11.5px;
+        color: var(--text-3);
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        align-items: center;
+      }
+      .branch-alt b {
+        color: var(--text-2);
+        font-weight: 500;
+      }
+      .branch-caption {
+        margin: 9px 0 0;
+        font-size: 11px;
+        line-height: 1.65;
+        color: var(--text-3);
+      }
+
+      .spec-rows {
+        display: grid;
+        gap: 8px;
+        font-size: 11.5px;
+        color: var(--text-3);
+      }
+      .spec-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+      }
+      .spec-row b {
+        font-weight: 500;
+        color: var(--text-2);
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 10.5px;
+      }
+
+      /* 02 规则与空态 */
+      .two-col {
+        display: grid;
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+        gap: 18px;
+        align-items: stretch;
+      }
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+      .panel-head {
+        padding: 13px 18px;
+        background: var(--surface-bar);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .panel-title {
+        font-size: 13.5px;
+        font-weight: 700;
+        color: var(--text);
+        margin: 0;
+      }
+      .panel-body {
+        padding: 18px;
+        flex: 1;
+      }
+
+      .rule-list-future {
+        display: grid;
+        gap: 14px;
+      }
+      .rule-item {
+        display: grid;
+        grid-template-columns: 22px minmax(0, 1fr);
+        gap: 12px;
+        position: relative;
+      }
+      .rule-item:not(:last-child)::after {
+        content: '';
+        position: absolute;
+        left: 10px;
+        top: 22px;
+        bottom: -16px;
+        width: 2px;
+        background: var(--border);
+      }
+      .rule-item.dashed:not(:last-child)::after {
+        background: transparent;
+        border-left: 2px dashed var(--border-strong);
+      }
+      .rule-hollow {
+        width: 16px;
+        height: 16px;
+        margin: 4px 0 0 3px;
+        border-radius: 50%;
+        border: 2px solid var(--border-strong);
+        background: var(--surface);
+        position: relative;
+        z-index: 1;
+      }
+      .rule-box {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 11px 13px;
+        background: var(--surface-raised);
+      }
+      .rule-box-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 8px;
+      }
+      .rule-box-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--text);
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .resolve-source {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        color: var(--text-3);
+        margin-bottom: 8px;
+        flex-wrap: wrap;
+      }
+      .assign-inline {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 6px;
+        background: var(--surface-sunken);
+        border: 1px solid var(--border-strong);
+        color: var(--text-2);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      /* 空态 */
+      .empty-stage {
+        flex: 1;
+        min-height: 340px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 24px 20px;
+      }
+      .empty-art {
+        width: 132px;
+        height: 104px;
+        margin-bottom: 12px;
+      }
+      .empty-art .art-surface {
+        fill: var(--surface-raised);
+        stroke: var(--border-strong);
+      }
+      .empty-art .art-soft {
+        fill: var(--surface-sunken);
+        stroke: var(--border);
+      }
+      .empty-art .art-line {
+        stroke: var(--border-strong);
+        stroke-width: 1.5;
+        fill: none;
+      }
+      .empty-art .art-accent {
+        stroke: var(--brand);
+        fill: var(--brand-soft);
+      }
+      .empty-title {
+        margin: 0 0 7px;
+        font-size: 14px;
+        font-weight: 700;
+        color: var(--text);
+      }
+      .empty-desc {
+        margin: 0;
+        max-width: 360px;
+        font-size: 12.5px;
+        line-height: 1.8;
+        color: var(--text-3);
+      }
+      .empty-notes {
+        margin-top: 18px;
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+
+      /* 03 备注弹窗 + 设计器 */
+      .two-col-modals {
+        display: grid;
+        grid-template-columns: 460px minmax(0, 1fr);
+        gap: 18px;
+        align-items: stretch;
+      }
+      .modal-stage {
+        position: relative;
+        min-height: 526px;
+        padding: 18px 14px;
+        background-color: var(--surface-sunken);
+        background-image: radial-gradient(var(--border) 0.8px, transparent 0.8px);
+        background-size: 14px 14px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+      .modal-toolbar {
+        width: 100%;
+        max-width: 424px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 12px;
+        font-size: 11.5px;
+        color: var(--text-3);
+      }
+      .trigger-btns {
+        display: flex;
+        gap: 6px;
+      }
+      .mini-btn {
+        height: 27px;
+        padding: 0 10px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text-2);
+        font-size: 11.5px;
+        font-weight: 600;
+      }
+      .mini-btn:hover {
+        border-color: var(--signal);
+      }
+      .mini-btn.is-active.approve {
+        background: var(--success-soft);
+        border-color: var(--success-border);
+        color: var(--success-ink);
+      }
+      .mini-btn.is-active.reject {
+        background: var(--danger-soft);
+        border-color: var(--danger-border);
+        color: var(--danger-ink);
+      }
+
+      .remark-dialog {
+        width: 100%;
+        max-width: 424px;
+        background: var(--surface-raised);
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        box-shadow: var(--shadow);
+        overflow: hidden;
+      }
+      .dialog-head {
+        height: 48px;
+        padding: 0 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface-bar);
+      }
+      .dialog-title {
+        font-size: 14px;
+        font-weight: 700;
+        color: var(--text);
+      }
+      .dialog-close {
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-3);
+        font-size: 20px;
+        line-height: 1;
+        display: grid;
+        place-items: center;
+      }
+      .dialog-close:hover {
+        background: var(--surface);
+        color: var(--text);
+        border-color: var(--border);
+      }
+      .dialog-body {
+        padding: 14px 16px 12px;
+      }
+      .remark-context {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 10px;
+        border-radius: 7px;
+        background: var(--surface-sunken);
+        border: 1px solid var(--border);
+        margin-bottom: 12px;
+        font-size: 11.5px;
+        color: var(--text-3);
+      }
+      .remark-context-left {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .field-label-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 7px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--text);
+      }
+      .field-label-row span:last-child {
+        font-size: 11px;
+        font-weight: 400;
+        color: var(--text-3);
+      }
+      .textarea-wrap {
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        overflow: hidden;
+        transition:
+          border-color 0.15s ease,
+          box-shadow 0.15s ease;
+      }
+      .textarea-wrap:focus-within {
+        border-color: var(--signal);
+        box-shadow: 0 0 0 2px rgba(245, 165, 36, 0.16);
+      }
+      .textarea-wrap textarea {
+        width: 100%;
+        height: 124px;
+        resize: vertical;
+        border: 0;
+        outline: none;
+        background: transparent;
+        padding: 10px 12px 4px;
+        color: var(--text);
+        font-size: 13px;
+        line-height: 1.7;
+        display: block;
+      }
+      .textarea-wrap textarea::placeholder {
+        color: var(--text-3);
+      }
+      .textarea-foot {
+        height: 28px;
+        padding: 0 11px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11px;
+        color: var(--text-3);
+        border-top: 1px solid var(--border);
+        background: var(--surface-bar);
+      }
+      .textarea-count {
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 11.5px;
+        color: var(--text-3);
+      }
+      .textarea-count b {
+        font-weight: 600;
+        color: var(--text-2);
+      }
+      .quick-words {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-top: 9px;
+      }
+      .quick-chip {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text-3);
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 5px;
+      }
+      .quick-chip:hover {
+        color: var(--text);
+        border-color: var(--border-strong);
+      }
+      .remark-tip {
+        margin: 10px 0 0;
+        font-size: 11px;
+        color: var(--text-3);
+        line-height: 1.65;
+      }
+      .dialog-foot {
+        padding: 11px 16px;
+        border-top: 1px solid var(--border);
+        background: var(--surface-bar);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .dialog-foot-note {
+        font-size: 11px;
+        color: var(--text-3);
+      }
+      .dialog-actions {
+        display: flex;
+        gap: 8px;
+      }
+      .btn {
+        height: 32px;
+        padding: 0 15px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        font-weight: 600;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text-2);
+        transition:
+          background-color 0.15s ease,
+          border-color 0.15s ease;
+      }
+      .btn:hover {
+        background: var(--hover-bg);
+        border-color: var(--text-3);
+      }
+      .btn-primary {
+        background: var(--signal);
+        border-color: var(--signal);
+        color: var(--on-signal);
+      }
+      .btn-primary:hover {
+        background: var(--signal);
+        border-color: var(--signal);
+        filter: brightness(1.05);
+      }
+      .closed-placeholder {
+        display: none;
+        width: 100%;
+        max-width: 424px;
+        border: 1px dashed var(--border-strong);
+        background: var(--surface);
+        border-radius: 10px;
+        padding: 44px 20px;
+        text-align: center;
+        color: var(--text-3);
+        font-size: 12.5px;
+      }
+      .closed-placeholder p {
+        margin: 0 0 14px;
+      }
+
+      /* 设计器 */
+      .designer-frame {
+        margin: 14px;
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        background: var(--surface);
+        overflow: hidden;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+      }
+      .designer-top {
+        height: 36px;
+        padding: 0 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: var(--surface-bar);
+        border-bottom: 1px solid var(--border);
+        font-size: 11.5px;
+        color: var(--text-3);
+      }
+      .designer-top b {
+        color: var(--text-2);
+        font-weight: 600;
+      }
+      .designer-ribbon {
+        padding: 7px 12px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+        font-size: 11px;
+        color: var(--text-3);
+      }
+      .ribbon-chip {
+        padding: 2px 8px;
+        border-radius: 5px;
+        border: 1px solid var(--border);
+        background: var(--surface-raised);
+        color: var(--text-2);
+      }
+      .ribbon-chip.active {
+        border-color: var(--brand-border);
+        background: var(--brand-soft);
+        color: var(--brand-ink);
+        font-weight: 600;
+      }
+      .designer-body {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 144px;
+        flex: 1;
+        min-height: 0;
+      }
+      .designer-canvas {
+        padding: 14px;
+        background-color: var(--surface-sunken);
+        background-image: radial-gradient(var(--border-strong) 0.7px, transparent 0.7px);
+        background-size: 12px 12px;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+      }
+      .form-paper {
+        width: 100%;
+        max-width: 360px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 12px;
+      }
+      .form-paper-title {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: var(--text);
+        margin-bottom: 10px;
+      }
+      .mock-field {
+        display: grid;
+        grid-template-columns: 62px minmax(0, 1fr);
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 8px;
+        font-size: 11px;
+        color: var(--text-3);
+      }
+      .mock-input {
+        height: 26px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface-raised);
+        color: var(--text-3);
+        padding: 0 9px;
+        display: flex;
+        align-items: center;
+        font-size: 11px;
+      }
+
+      .canvas-component {
+        position: relative;
+        margin-top: 10px;
+        border: 1px solid var(--brand);
+        border-radius: 8px;
+        padding: 8px;
+        background: var(--surface);
+        cursor: not-allowed;
+      }
+      .handle {
+        position: absolute;
+        width: 6px;
+        height: 6px;
+        background: var(--surface);
+        border: 1.5px solid var(--brand);
+        border-radius: 1px;
+        z-index: 2;
+      }
+      .handle.tl {
+        top: -4px;
+        left: -4px;
+      }
+      .handle.tr {
+        top: -4px;
+        right: -4px;
+      }
+      .handle.bl {
+        bottom: -4px;
+        left: -4px;
+      }
+      .handle.br {
+        bottom: -4px;
+        right: -4px;
+      }
+      .cc-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding-bottom: 7px;
+        margin-bottom: 8px;
+        border-bottom: 1px solid var(--border);
+      }
+      .cc-title {
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--text-2);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .cc-title-tags {
+        display: flex;
+        gap: 4px;
+      }
+      .mini-steps {
+        padding: 8px 10px;
+        border-radius: 6px;
+        background: var(--surface-raised);
+        border: 1px solid var(--border);
+      }
+      .mini-step {
+        display: grid;
+        grid-template-columns: 14px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 7px;
+        min-height: 25px;
+        position: relative;
+        font-size: 10.5px;
+        color: var(--text-3);
+      }
+      .mini-step:not(:last-child)::after {
+        content: '';
+        position: absolute;
+        left: 6px;
+        top: 18px;
+        height: 15px;
+        width: 1.5px;
+        background: var(--border-strong);
+      }
+      .ms-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--surface);
+        border: 2px solid var(--border-strong);
+        position: relative;
+        z-index: 1;
+      }
+      .ms-dot.done {
+        background: var(--success);
+        border-color: var(--success);
+      }
+      .ms-dot.current {
+        background: var(--signal);
+        border-color: var(--signal);
+        box-shadow: 0 0 0 2px var(--signal-soft);
+      }
+      .mini-step b {
+        font-weight: 500;
+        color: var(--text-2);
+      }
+      .ms-tag {
+        font-size: 9.5px;
+        color: var(--text-3);
+      }
+      .cc-foot {
+        margin-top: 7px;
+        font-size: 10px;
+        color: var(--text-3);
+        display: flex;
+        justify-content: space-between;
+      }
+
+      .inspector {
+        border-left: 1px solid var(--border);
+        background: var(--surface-bar);
+        padding: 11px;
+        font-size: 11px;
+        color: var(--text-3);
+      }
+      .inspector-title {
+        font-size: 11.5px;
+        font-weight: 700;
+        color: var(--text-2);
+        margin-bottom: 10px;
+      }
+      .insp-group {
+        margin-bottom: 11px;
+      }
+      .insp-label {
+        display: block;
+        margin-bottom: 4px;
+      }
+      .insp-input {
+        height: 25px;
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        background: var(--surface);
+        color: var(--text-2);
+        display: flex;
+        align-items: center;
+        padding: 0 7px;
+        font-size: 11px;
+      }
+      .switch-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 5px 0;
+        color: var(--text-2);
+        font-size: 11px;
+        gap: 6px;
+      }
+      .switch {
+        width: 28px;
+        height: 16px;
+        border-radius: 10px;
+        background: var(--signal);
+        position: relative;
+        flex: none;
+        border: 0;
+        padding: 0;
+      }
+      .switch::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        left: 14px;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #ffffff;
+        transition: left 0.15s ease;
+      }
+      .switch[aria-checked='false'] {
+        background: var(--border-strong);
+      }
+      .switch[aria-checked='false']::after {
+        left: 2px;
+      }
+      .insp-note {
+        margin-top: 10px;
+        padding-top: 9px;
+        border-top: 1px solid var(--border);
+        font-size: 10.5px;
+        line-height: 1.65;
+        color: var(--text-3);
+      }
+
+      .page-footer {
+        margin-top: 54px;
+        border-top: 1px solid var(--border);
+        padding: 22px 0 36px;
+        display: flex;
+        justify-content: space-between;
+        gap: 20px;
+        color: var(--text-3);
+        font-size: 12px;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+          scroll-behavior: auto !important;
+        }
+      }
+      @media (max-width: 1180px) {
+        .main-grid {
+          grid-template-columns: 1fr;
+        }
+        .side-stack {
+          position: static;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+        .two-col-modals {
+          grid-template-columns: 1fr;
+        }
+        .hero-stats {
+          display: none;
+        }
+      }
+      @media (max-width: 900px) {
+        .wrap {
+          padding: 0 20px;
+        }
+        .brand-sub,
+        .brand-sep {
+          display: none;
+        }
+        .two-col {
+          grid-template-columns: 1fr;
+        }
+        .side-stack {
+          grid-template-columns: 1fr;
+        }
+        .record-meta {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .record-meta-cell:nth-child(2) {
+          border-right: 0;
+        }
+        .record-meta-cell:nth-child(1),
+        .record-meta-cell:nth-child(2) {
+          border-bottom: 1px solid var(--border);
+        }
+        .section-head {
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 8px;
+        }
+        .section-aside {
+          justify-content: flex-start;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7" /></symbol>
+      <symbol id="i-return" viewBox="0 0 24 24">
+        <path d="M9 14L4 9l5-5" />
+        <path d="M4 9h10a6 6 0 0 1 0 12h-3" />
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3 2" />
+      </symbol>
+      <symbol id="i-branch" viewBox="0 0 24 24">
+        <circle cx="6" cy="5" r="2" />
+        <circle cx="18" cy="6" r="2" />
+        <circle cx="6" cy="19" r="2" />
+        <path d="M6 7v10M18 8c0 5-12 3-12 9" />
+      </symbol>
+      <symbol id="i-users" viewBox="0 0 24 24">
+        <circle cx="9" cy="8" r="3.2" />
+        <path d="M3 20c.6-3.8 2.6-5.5 6-5.5s5.4 1.7 6 5.5" />
+        <path d="M16 5.2a3 3 0 0 1 0 5.6M18 14.8c2 .7 3 2.3 3 5.2" />
+      </symbol>
+      <symbol id="i-user-plus" viewBox="0 0 24 24">
+        <circle cx="10" cy="8" r="3.2" />
+        <path d="M4 20c.6-3.8 2.6-5.5 6-5.5s5.4 1.7 6 5.5M19 8v6M16 11h6" />
+      </symbol>
+      <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h13l-2.5 4.5L18 13H5" /></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.4 8.2-8 10-4.6-1.8-8-5-8-10V6z" /></symbol>
+    </svg>
+
+    <header class="site-topbar">
+      <div class="wrap">
+        <div class="brand-line">
+          <span class="brand-mark" aria-hidden="true">
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            >
+              <path d="M4 6h16M4 12h10M4 18h7" />
+              <circle cx="18" cy="15" r="3" />
+            </svg>
+          </span>
+          <span class="brand-name">LINGCRAFT OA</span>
+          <span class="brand-sep"></span>
+          <span class="brand-sub mono">V5 DESIGN SPECIMEN · 02 APPROVAL RECORD</span>
+        </div>
+        <button
+          type="button"
+          class="theme-toggle"
+          id="themeToggle"
+          aria-label="切换玄岩 / 暖石纸白主题"
+          aria-pressed="true"
+        >
+          <svg
+            id="themeIcon"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+          >
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+          </svg>
+          <span>玄岩 / 暖石纸白</span>
+          <span class="theme-current" id="themeCurrent">玄岩</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="hero">
+        <div>
+          <div class="eyebrow">Business Component · Approval Timeline</div>
+          <h1>审批记录 · 纵向步骤条</h1>
+          <p class="hero-lead">
+            将原本割裂的「进度胶囊 +
+            历史表格」合并为一条按真实执行顺序展开的时间轴：退回、补正重提与复审全部留痕；已完成、当前、未来、未发起四种状态共享同一视觉语法。
+          </p>
+        </div>
+        <div class="hero-stats">
+          <div class="stat-box"><b>4</b><span>节点与空态语义</span></div>
+          <div class="stat-box"><b>2px</b><span>主题 border 连线</span></div>
+          <div class="stat-box"><b>10px</b><span>卡片圆角</span></div>
+          <div class="stat-box"><b>AA</b><span>文本对比度 ≥ 4.5</span></div>
+        </div>
+      </section>
+
+      <!-- 01 主步骤条 -->
+      <section class="section">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">
+              <span class="section-num mono">01</span>
+              <h2 class="section-title">在途实例 · 退回重提曲折记录</h2>
+            </div>
+            <p class="section-desc">
+              样例流程：开始 → 部门负责人审批（或签）→ 分管副总审批（或签）→ 财务复核（会签）→
+              结束。主路径按节点顺序推进，退回重入节点在原位之后追加历史实例。
+            </p>
+          </div>
+          <div class="section-aside">
+            <span class="tag tag-info">只读业务组件</span><span class="tag tag-warning">当前：财务复核 · 会签 1/3</span>
+          </div>
+        </div>
+
+        <div class="main-grid">
+          <div class="record-shell" data-testid="approval-record">
+            <div class="record-header">
+              <div class="record-title-group">
+                <h3 class="record-title">审批记录</h3>
+                <span class="tag tag-warning">审批中</span>
+                <span class="record-flow-name">燃料储运夜间动火作业票审批流程</span>
+              </div>
+              <span class="record-code mono">实例号 INS-20261226-0186</span>
+            </div>
+            <div class="record-meta">
+              <div class="record-meta-cell"><span>发起人</span><strong>陈立</strong></div>
+              <div class="record-meta-cell"><span>所属部门</span><strong>安全环保保卫部</strong></div>
+              <div class="record-meta-cell"><span>首次提交</span><strong class="mono">2026-12-26 09:12</strong></div>
+              <div class="record-meta-cell"><span>流程版本</span><strong class="mono">V3.2 · 已发布</strong></div>
+            </div>
+            <div class="record-legend">
+              <div class="legend-items">
+                <span class="legend-item"><i class="legend-dot done"></i>已完成</span>
+                <span class="legend-item"><i class="legend-dot reject"></i>退回节点</span>
+                <span class="legend-item"><i class="legend-dot current"></i>当前节点</span>
+                <span class="legend-item"><i class="legend-dot future"></i>未来预览</span>
+              </div>
+              <span class="mono">连接线：var(--border) · 圆点：状态语义色</span>
+            </div>
+
+            <ol class="timeline">
+              <!-- 1 首次提交 -->
+              <li class="tl-item">
+                <div class="tl-rail">
+                  <span class="tl-dot done"
+                    ><svg class="icon" style="width: 13px; height: 13px; stroke-width: 2.6"><use href="#i-check" /></svg
+                  ></span>
+                </div>
+                <article class="tl-card">
+                  <div class="tl-head">
+                    <div class="tl-title-wrap">
+                      <h4 class="tl-title">发起申请</h4>
+                      <span class="tag tag-brand">开始节点</span>
+                    </div>
+                    <time class="tl-time"
+                      ><svg class="icon" style="width: 12px; height: 12px"><use href="#i-clock" /></svg>2026-12-26
+                      09:12</time
+                    >
+                  </div>
+                  <div class="actor-row">
+                    <span class="avatar" style="background: #0f766e">陈</span>
+                    <span class="actor-name">陈立</span>
+                    <span class="actor-meta">安全环保保卫部 · 安全工程师</span>
+                    <span class="actor-spacer"></span>
+                    <span class="tag tag-brand">提交</span>
+                  </div>
+                  <div class="comment-box">
+                    <span class="comment-label">申请说明</span
+                    ><span>夜班锅炉房北侧动火检修，现场隔离措施与可燃气体检测已完成，申请审批。</span>
+                  </div>
+                </article>
+              </li>
+
+              <!-- 2 部门负责人同意 -->
+              <li class="tl-item">
+                <div class="tl-rail">
+                  <span class="tl-dot done"
+                    ><svg class="icon" style="width: 13px; height: 13px; stroke-width: 2.6"><use href="#i-check" /></svg
+                  ></span>
+                </div>
+                <article class="tl-card">
+                  <div class="tl-head">
+                    <div class="tl-title-wrap">
+                      <h4 class="tl-title">部门负责人审批</h4>
+                      <span class="tag tag-violet">或签</span><span class="tl-sub">第 1 轮</span>
+                    </div>
+                    <time class="tl-time"
+                      ><svg class="icon" style="width: 12px; height: 12px"><use href="#i-clock" /></svg>2026-12-26
+                      09:36</time
+                    >
+                  </div>
+                  <div class="actor-row">
+                    <span class="avatar" style="background: #b45309">王</span>
+                    <span class="actor-name">王建国</span>
+                    <span class="actor-meta">安全环保保卫部 · 部门负责人</span>
+                    <span class="actor-spacer"></span>
+                    <span class="tag tag-success">同意</span>
+                  </div>
+                  <div class="comment-box">
+                    <span class="comment-label">审批备注</span
+                    ><span>现场隔离措施与气体检测记录已核实，安全措施落实到位，同意上报。</span>
+                  </div>
+                </article>
+              </li>
+
+              <!-- 3 副总退回 -->
+              <li class="tl-item">
+                <div class="tl-rail">
+                  <span class="tl-dot reject"
+                    ><svg class="icon" style="width: 12px; height: 12px; stroke-width: 2.6">
+                      <use href="#i-return" /></svg
+                  ></span>
+                </div>
+                <article class="tl-card">
+                  <div class="tl-head">
+                    <div class="tl-title-wrap">
+                      <h4 class="tl-title">分管副总审批</h4>
+                      <span class="tag tag-violet">或签</span><span class="tag tag-danger">流程回退</span>
+                    </div>
+                    <time class="tl-time"
+                      ><svg class="icon" style="width: 12px; height: 12px"><use href="#i-clock" /></svg>2026-12-26
+                      10:14</time
+                    >
+                  </div>
+                  <div class="actor-row">
+                    <span class="avatar" style="background: #1d4ed8">赵</span>
+                    <span class="actor-name">赵明远</span>
+                    <span class="actor-meta">分管副总 · 或签候选人 3 人</span>
+                    <span class="actor-spacer"></span>
+                    <span class="tag tag-danger">退回</span>
+                  </div>
+                  <div class="comment-box">
+                    <span class="comment-label">审批备注</span
+                    ><span>动火时段与 #3 炉检修窗口交叉，请补充专职消防监护人及灭火器材配置后重新提交。</span>
+                  </div>
+                  <div class="reject-target">
+                    <svg class="icon"><use href="#i-return" /></svg
+                    ><span>出线按钮「退回补正」→ 目标节点：开始 / 发起人</span>
+                  </div>
+                </article>
+              </li>
+
+              <!-- 退回分支注解 -->
+              <li class="tl-loop" aria-label="退回重提分支说明">
+                <div class="tl-rail"><span class="loop-rail-dot"></span></div>
+                <div class="return-note">
+                  <span class="tag tag-danger">退回分支</span>
+                  <span>发起人补正材料后重新提交，流程自「部门负责人审批」重新进入审批链</span>
+                  <span class="mono">回退后重入 · 历史保留</span>
+                </div>
+              </li>
+
+              <!-- 4 重新提交 -->
+              <li class="tl-item">
+                <div class="tl-rail">
+                  <span class="tl-dot done"
+                    ><svg class="icon" style="width: 13px; height: 13px; stroke-width: 2.6"><use href="#i-check" /></svg
+                  ></span>
+                </div>
+                <article class="tl-card">
+                  <div class="tl-head">
+                    <div class="tl-title-wrap">
+                      <h4 class="tl-title">发起申请 <span class="tl-sub">· 重新提交</span></h4>
+                      <span class="tag tag-brand">原节点重入</span>
+                    </div>
+                    <time class="tl-time"
+                      ><svg class="icon" style="width: 12px; height: 12px"><use href="#i-clock" /></svg>2026-12-26
+                      10:48</time
+                    >
+                  </div>
+                  <div class="actor-row">
+                    <span class="avatar" style="background: #0f766e">陈</span>
+                    <span class="actor-name">陈立</span>
+                    <span class="actor-meta">补正第 1 次 · 更新附件 2 份</span>
+                    <span class="actor-spacer"></span>
+                    <span class="tag tag-brand">重新提交</span>
+                  </div>
+                  <div class="comment-box">
+                    <span class="comment-label">补正说明</span
+                    ><span>已落实专职消防监护人刘洋（持证上岗）及 8kg 干粉灭火器 4 具，动火时段调整至检修结束后。</span>
+                  </div>
+                </article>
+              </li>
+
+              <!-- 5 部门复审 -->
+              <li class="tl-item">
+                <div class="tl-rail">
+                  <span class="tl-dot done"
+                    ><svg class="icon" style="width: 13px; height: 13px; stroke-width: 2.6"><use href="#i-check" /></svg
+                  ></span>
+                </div>
+                <article class="tl-card">
+                  <div class="tl-head">
+                    <div class="tl-title-wrap">
+                      <h4 class="tl-title">部门负责人审批</h4>
+                      <span class="tag tag-violet">或签</span><span class="tl-sub">复审 · 第 2 轮</span>
+                    </div>
+                    <time class="tl-time"
+                      ><svg class="icon" style="width: 12px; height: 12px"><use href="#i-clock" /></svg>2026-12-26
+                      11:08</time
+                    >
+                  </div>
+                  <div class="actor-row">
+                    <span class="avatar" style="background: #b45309">王</span>
+                    <span class="actor-name">王建国</span>
+                    <span class="actor-meta">安全环保保卫部 · 部门负责人</span>
+                    <span class="actor-spacer"></span>
+                    <span class="tag tag-success">同意</span>
+                  </div>
+                  <div class="comment-box">
+                    <span class="comment-label">审批备注</span
+                    ><span>补正材料与消防监护安排已核对齐全，同意重新流转。</span>
+                  </div>
+                </article>
+              </li>
+
+              <!-- 6 副总复审通过 -->
+              <li class="tl-item">
+                <div class="tl-rail">
+                  <span class="tl-dot done"
+                    ><svg class="icon" style="width: 13px; height: 13px; stroke-width: 2.6"><use href="#i-check" /></svg
+                  ></span>
+                </div>
+                <article class="tl-card">
+                  <div class="tl-head">
+                    <div class="tl-title-wrap">
+                      <h4 class="tl-title">分管副总审批</h4>
+                      <span class="tag tag-violet">或签</span><span class="tl-sub">复审 · 任一签署即过</span>
+                    </div>
+                    <time class="tl-time"
+                      ><svg class="icon" style="width: 12px; height: 12px"><use href="#i-clock" /></svg>2026-12-26
+                      11:24</time
+                    >
+                  </div>
+                  <div class="actor-row">
+                    <span class="avatar" style="background: #7c3aed">李</span>
+                    <span class="actor-name">李春华</span>
+                    <span class="actor-meta">副总经理 · 或签候选人之一</span>
+                    <span class="actor-spacer"></span>
+                    <span class="tag tag-success">同意</span>
+                  </div>
+                  <div class="comment-box">
+                    <span class="comment-label">审批备注</span
+                    ><span>作业窗口已错开检修时段，同意。请安全环保保卫部做好夜间旁站监督。</span>
+                  </div>
+                </article>
+              </li>
+
+              <!-- 7 当前节点：财务复核 会签 -->
+              <li class="tl-item">
+                <div class="tl-rail"><span class="tl-dot current"></span></div>
+                <article class="tl-card is-current">
+                  <div class="tl-head">
+                    <div class="tl-title-wrap">
+                      <h4 class="tl-title">财务复核</h4>
+                      <span class="tag tag-warning">当前节点</span><span class="tag tag-violet">会签</span>
+                    </div>
+                    <span class="tl-time"
+                      ><svg class="icon" style="width: 12px; height: 12px"><use href="#i-clock" /></svg>11:24 到达 ·
+                      已进行 38 分钟</span
+                    >
+                  </div>
+
+                  <div class="current-summary">
+                    <div class="stack-and-count">
+                      <div class="avatar-stack" aria-label="节点成员头像堆叠">
+                        <span class="avatar" style="background: #be123c">周</span>
+                        <span class="avatar" style="background: #4d7c0f">孙</span>
+                        <span class="avatar" style="background: #0369a1">许</span>
+                      </div>
+                      <div>
+                        <div class="stack-title">待审批人名单 · 共 3 人</div>
+                        <div class="stack-sub">周敏、孙倩、许文杰 · 当前待孙倩、许文杰签署</div>
+                      </div>
+                    </div>
+                    <div class="progress-wrap">
+                      <div class="progress-head"><span>会签完成进度</span><strong>1 / 3</strong></div>
+                      <div
+                        class="progress-track"
+                        role="progressbar"
+                        aria-valuenow="1"
+                        aria-valuemin="0"
+                        aria-valuemax="3"
+                        aria-label="会签完成 1/3"
+                      >
+                        <div class="progress-fill"></div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="person-chips">
+                    <div class="person-chip is-done">
+                      <span class="avatar sm" style="background: #be123c">周</span
+                      ><span class="person-chip-name">周敏</span><span class="tag tag-success">已同意</span
+                      ><span class="mono" style="font-size: 10.5px; color: var(--text-3)">11:36</span>
+                    </div>
+                    <div class="person-chip">
+                      <span class="avatar sm" style="background: #4d7c0f">孙</span
+                      ><span class="person-chip-name">孙倩</span><span class="tag tag-warning">待审批</span>
+                    </div>
+                    <div class="person-chip">
+                      <span class="avatar sm" style="background: #0369a1">许</span
+                      ><span class="person-chip-name">许文杰</span><span class="tag tag-warning">待审批</span>
+                    </div>
+                  </div>
+                  <div class="future-branch-hint">
+                    <svg class="icon" style="width: 13px; height: 13px"><use href="#i-branch" /></svg
+                    ><span
+                      >出线规则：全部同意 → 流转至「结束」；任一退回 → 按审批结果流转（退回分支不在主路径展开）</span
+                    >
+                  </div>
+                </article>
+              </li>
+
+              <!-- 8 结束 未来节点 -->
+              <li class="tl-item" style="padding-bottom: 6px">
+                <div class="tl-rail"><span class="tl-dot future"></span></div>
+                <article class="tl-card is-future">
+                  <div class="tl-head" style="margin-bottom: 8px">
+                    <div class="tl-title-wrap">
+                      <h4 class="tl-title" style="color: var(--text-2)">结束</h4>
+                      <span class="tag tag-info">未来节点</span><span class="tl-sub">主路径终点</span>
+                    </div>
+                    <span class="tl-time">待流转</span>
+                  </div>
+                  <div class="future-preview">
+                    <span style="display: flex; align-items: center; gap: 8px"
+                      ><svg class="icon" style="color: var(--brand-ink)"><use href="#i-flag" /></svg>财务复核 3/3
+                      全部同意后自动办结归档</span
+                    >
+                    <span class="tag tag-info">无需审批人</span>
+                  </div>
+                </article>
+              </li>
+            </ol>
+          </div>
+
+          <!-- 右侧上下文栏 -->
+          <aside class="side-stack">
+            <section class="side-card">
+              <div class="side-card-head"><span>流程定义拓扑</span><span class="mono">FLOW SCHEMA</span></div>
+              <div class="side-card-body" style="padding: 8px 10px 6px">
+                <svg
+                  class="topo-svg"
+                  viewBox="0 0 296 264"
+                  role="img"
+                  aria-label="流程定义拓扑：开始、部门负责人、分管副总、财务复核、结束，分管副总可退回开始"
+                >
+                  <path class="flow-line" d="M158 42v18M158 80v18M158 118v18M158 156v18" />
+                  <rect class="node-box start" x="88" y="10" width="140" height="32" rx="8" />
+                  <text class="node-text" x="158" y="30" text-anchor="middle">开始 / 发起申请</text>
+                  <rect class="node-box" x="88" y="60" width="140" height="32" rx="8" />
+                  <text class="node-text" x="152" y="80" text-anchor="middle">部门负责人</text>
+                  <text class="node-mode" x="216" y="80" text-anchor="end">或签</text>
+                  <rect class="node-box" x="88" y="110" width="140" height="32" rx="8" />
+                  <text class="node-text" x="152" y="130" text-anchor="middle">分管副总</text>
+                  <text class="node-mode" x="216" y="130" text-anchor="end">或签</text>
+                  <rect class="node-box current" x="88" y="160" width="140" height="32" rx="8" />
+                  <text class="node-text" x="152" y="180" text-anchor="middle">财务复核</text>
+                  <text class="node-mode" x="216" y="180" text-anchor="end">会签</text>
+                  <rect class="node-box" x="88" y="210" width="140" height="32" rx="8" />
+                  <text class="node-text" x="158" y="230" text-anchor="middle">结束</text>
+                  <path class="return-line" d="M88 126H38V26h50" />
+                  <path d="M83 22l6 4-6 4" fill="none" stroke="var(--danger)" stroke-width="1.6" />
+                  <text class="return-text" x="18" y="152">退回</text>
+                  <text class="return-text" x="18" y="165">发起人</text>
+                  <text x="236" y="222" fill="var(--text-3)" font-size="10">正常办结</text>
+                </svg>
+              </div>
+            </section>
+
+            <section class="side-card">
+              <div class="side-card-head">
+                <span>多分支流转预览</span
+                ><span class="tag tag-warning" style="font-size: 10.5px; min-height: 20px">按审批结果流转</span>
+              </div>
+              <div class="side-card-body">
+                <div class="branch-main">
+                  <div class="branch-main-top">
+                    <span>会签全部同意 → 结束</span
+                    ><span class="tag tag-success" style="font-size: 10.5px; min-height: 20px">主路径</span>
+                  </div>
+                  <div class="branch-main-sub">仅展开主路径的下一节点信息与预解析结果</div>
+                </div>
+                <div class="branch-alt"><b>任一成员退回 → 发起人</b><span>已收起</span></div>
+                <div class="branch-alt"><b>条件加签 → 安全总监</b><span>提交时指定</span></div>
+                <p class="branch-caption">
+                  多分支处统一标注「按审批结果流转」，避免在审批前把尚未确定的回退或加签路径伪装成确定时间线。
+                </p>
+              </div>
+            </section>
+
+            <section class="side-card">
+              <div class="side-card-head"><span>哑光视觉规格</span><span class="mono">MATTE TOKENS</span></div>
+              <div class="side-card-body">
+                <div class="spec-rows">
+                  <div class="spec-row"><span>主连接线</span><b>2px · --border</b></div>
+                  <div class="spec-row"><span>完成圆点</span><b>--success</b></div>
+                  <div class="spec-row"><span>退回圆点</span><b>--danger</b></div>
+                  <div class="spec-row"><span>当前呼吸环</span><b>alpha 0→.26 无模糊</b></div>
+                  <div class="spec-row"><span>卡片容器</span><b>--surface · 1px 描边</b></div>
+                </div>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 02 未来规则 + 空态 -->
+      <section class="section">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">
+              <span class="section-num mono">02</span>
+              <h2 class="section-title">未来预解析规则与空态</h2>
+            </div>
+            <p class="section-desc">
+              未来节点不写死占位「待定」：能按角色与组织预展开的直接给出名单；发起人自选的保留明确规则文案；从未发起审批时给出安静的空舞台。
+            </p>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <section class="panel">
+            <div class="panel-head">
+              <h3 class="panel-title">未来节点 · 审批人预解析</h3>
+              <span class="tag tag-info">仅预览主路径</span>
+            </div>
+            <div class="panel-body">
+              <div class="rule-list-future">
+                <div class="rule-item">
+                  <span class="rule-hollow"></span>
+                  <div class="rule-box">
+                    <div class="rule-box-top">
+                      <span class="rule-box-title">财务复核</span>
+                      <div style="display: flex; gap: 6px">
+                        <span class="tag tag-violet">会签</span><span class="tag tag-info">未来节点</span>
+                      </div>
+                    </div>
+                    <div class="resolve-source">
+                      <span>审批人来源</span><span class="tag tag-brand">角色</span
+                      ><strong style="color: var(--text-2); font-weight: 600">财务复核岗</strong
+                      ><span>· 已展开 3 人</span>
+                    </div>
+                    <div class="person-chips" style="margin-top: 0">
+                      <span class="person-chip"
+                        ><span class="avatar sm" style="background: #be123c">周</span
+                        ><span class="person-chip-name">周敏</span></span
+                      >
+                      <span class="person-chip"
+                        ><span class="avatar sm" style="background: #4d7c0f">孙</span
+                        ><span class="person-chip-name">孙倩</span></span
+                      >
+                      <span class="person-chip"
+                        ><span class="avatar sm" style="background: #0369a1">许</span
+                        ><span class="person-chip-name">许文杰</span></span
+                      >
+                    </div>
+                  </div>
+                </div>
+
+                <div class="rule-item">
+                  <span class="rule-hollow"></span>
+                  <div class="rule-box">
+                    <div class="rule-box-top">
+                      <span class="rule-box-title">部门安全员会签</span>
+                      <div style="display: flex; gap: 6px">
+                        <span class="tag tag-violet">或签</span><span class="tag tag-info">未来节点</span>
+                      </div>
+                    </div>
+                    <div class="resolve-source">
+                      <span>审批人来源</span><span class="tag tag-brand">组织</span
+                      ><strong style="color: var(--text-2); font-weight: 600">安全环保保卫部 / 安全管理室</strong
+                      ><span>· 已展开 3 人</span>
+                    </div>
+                    <div class="person-chips" style="margin-top: 0">
+                      <span class="person-chip"
+                        ><span class="avatar sm" style="background: #7c3aed">刘</span
+                        ><span class="person-chip-name">刘洋</span></span
+                      >
+                      <span class="person-chip"
+                        ><span class="avatar sm" style="background: #4d7c0f">郑</span
+                        ><span class="person-chip-name">郑凯</span></span
+                      >
+                      <span class="person-chip"
+                        ><span class="avatar sm" style="background: #0f766e">宋</span
+                        ><span class="person-chip-name">宋敏</span></span
+                      >
+                    </div>
+                  </div>
+                </div>
+
+                <div class="rule-item dashed">
+                  <span class="rule-hollow"></span>
+                  <div class="rule-box">
+                    <div class="rule-box-top">
+                      <span class="rule-box-title">安全总监专项加签</span>
+                      <div style="display: flex; gap: 6px">
+                        <span class="tag tag-warning">条件分支</span><span class="tag tag-info">未来节点</span>
+                      </div>
+                    </div>
+                    <div class="resolve-source">
+                      <span>审批人来源</span><span class="tag tag-violet">发起人自选</span
+                      ><span>· 提交表单时由发起人手动圈定</span>
+                    </div>
+                    <div class="future-preview">
+                      <span class="assign-inline"
+                        ><svg class="icon" style="color: var(--brand-ink)"><use href="#i-user-plus" /></svg
+                        >提交时指定</span
+                      >
+                      <span style="font-size: 11px; color: var(--text-3)">条件出线触发时才进入 · 按审批结果流转</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h3 class="panel-title">空态 · 尚未发起审批</h3>
+              <div style="display: flex; gap: 8px; align-items: center">
+                <span class="record-flow-name" style="color: var(--text-3); font-size: 11.5px">动火作业票审批流程</span
+                ><span class="tag tag-info">未发起</span>
+              </div>
+            </div>
+            <div class="panel-body" style="display: flex; flex-direction: column; padding: 0">
+              <div class="empty-stage">
+                <svg class="empty-art" viewBox="0 0 132 104" aria-hidden="true">
+                  <path class="art-line" d="M12 76c18-8 28 8 46 0s34-12 62 0" stroke-dasharray="4 4" />
+                  <rect class="art-surface" x="34" y="14" width="62" height="76" rx="8" />
+                  <rect class="art-soft" x="52" y="7" width="26" height="13" rx="4" />
+                  <path class="art-line" d="M46 33h34M46 44h24" />
+                  <circle cx="48" cy="62" r="4" fill="var(--success)" />
+                  <circle cx="66" cy="62" r="4" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="2" />
+                  <circle cx="84" cy="62" r="4" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="2" />
+                  <path d="M52 62h10M70 62h10" stroke="var(--border-strong)" stroke-width="2" />
+                  <circle class="art-accent" cx="108" cy="28" r="14" stroke-width="1.5" />
+                  <path d="M108 22v12M102 28h12" stroke="var(--brand-ink)" stroke-width="2" stroke-linecap="round" />
+                </svg>
+                <h4 class="empty-title">暂无审批记录，尚未提交审批</h4>
+                <p class="empty-desc">
+                  保存记录并点击「提交审批」后，这里将按纵向步骤条展示审批进度、处理人意见与完整时间留痕。
+                </p>
+                <div class="empty-notes">
+                  <span class="tag tag-info">不渲染空表格表头</span>
+                  <span class="tag tag-brand">提交后自动刷新</span>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- 03 备注弹窗 + 设计器占位 -->
+      <section class="section">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">
+              <span class="section-num mono">03</span>
+              <h2 class="section-title">关联交互与画布占位</h2>
+            </div>
+            <p class="section-desc">
+              左侧演示节点开启「审批备注」开关后的弹窗（可实时输入计数、切换触发按钮、跳过或确认、关闭重开）；右侧展示设计器画布中的只读骨架。
+            </p>
+          </div>
+        </div>
+
+        <div class="two-col-modals">
+          <!-- 备注弹窗 -->
+          <section class="panel">
+            <div class="panel-head">
+              <h3 class="panel-title">审批备注输入弹窗</h3>
+              <span class="mono" style="font-size: 11px; color: var(--text-3)">REMARK MODAL · 500 MAX</span>
+            </div>
+            <div class="modal-stage" id="remarkStage">
+              <div class="modal-toolbar">
+                <span>模拟点击动作按钮触发：</span>
+                <div class="trigger-btns">
+                  <button type="button" class="mini-btn approve is-active" id="btnTriggerAgree">同意</button>
+                  <button type="button" class="mini-btn reject" id="btnTriggerReject">退回</button>
+                </div>
+              </div>
+
+              <div
+                class="remark-dialog"
+                id="remarkDialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="remarkDialogTitle"
+              >
+                <div class="dialog-head">
+                  <span class="dialog-title" id="remarkDialogTitle">填写审批备注</span>
+                  <button type="button" class="dialog-close" id="closeRemark" aria-label="关闭备注弹窗">×</button>
+                </div>
+                <div class="dialog-body">
+                  <div class="remark-context">
+                    <div class="remark-context-left">
+                      <span>节点：财务复核 · 触发</span><span class="tag tag-success" id="contextActionTag">同意</span>
+                    </div>
+                    <span class="tag tag-brand">备注开关：已开启</span>
+                  </div>
+                  <div class="field-label-row"><span>审批备注</span><span>选填 · 最多 500 字</span></div>
+                  <div class="textarea-wrap">
+                    <textarea
+                      id="remarkInput"
+                      maxlength="500"
+                      placeholder="请输入审批意见（可跳过），说明同意依据、退回原因或需补充的材料…"
+                      aria-label="审批备注内容"
+                    ></textarea>
+                    <div class="textarea-foot">
+                      <span>Enter 换行 · Ctrl + Enter 确认</span
+                      ><span class="textarea-count"><b id="charCount">0</b>/500</span>
+                    </div>
+                  </div>
+                  <div class="quick-words" aria-label="常用备注">
+                    <button type="button" class="quick-chip" data-phrase="复核资料齐全，同意本次费用结算。">
+                      + 复核资料齐全，同意
+                    </button>
+                    <button type="button" class="quick-chip" data-phrase="请补充完整的计算明细与合同附件后重新提交。">
+                      + 补充明细与附件
+                    </button>
+                  </div>
+                  <p class="remark-tip">
+                    仅在节点流程设计中开启「审批备注」开关时，点击「同意 /
+                    退回」等审批按钮后弹出；跳过与确认均继续执行原审批动作。
+                  </p>
+                </div>
+                <div class="dialog-foot">
+                  <span class="dialog-foot-note" id="remarkFeedback">跳过则不写入审批备注</span>
+                  <div class="dialog-actions">
+                    <button type="button" class="btn" id="skipRemark">跳过</button>
+                    <button type="button" class="btn btn-primary" id="confirmRemark">确认</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="closed-placeholder" id="closedPlaceholder">
+                <p>备注弹窗已关闭（未写入业务表单）</p>
+                <button type="button" class="btn btn-primary" id="reopenRemark">重新打开备注弹窗</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 表单设计器占位 -->
+          <section class="panel">
+            <div class="panel-head">
+              <h3 class="panel-title">表单设计器画布 · 组件占位预览</h3>
+              <span class="tag tag-info">禁用态 · 只读骨架</span>
+            </div>
+            <div class="designer-frame" style="margin: 14px">
+              <div class="designer-top">
+                <span
+                  >表单设计 <span style="margin: 0 6px; color: var(--text-3)">/</span> <b>动火作业许可申请单</b>
+                  <span style="margin: 0 6px; color: var(--text-3)">/</span> 流程表单 V3.2</span
+                >
+                <span class="mono">CANVAS 100%</span>
+              </div>
+              <div class="designer-ribbon">
+                <span>组件库：</span><span class="ribbon-chip">基础输入</span><span class="ribbon-chip">高级选择</span
+                ><span class="ribbon-chip active">业务组件</span><span style="margin-left: auto">已选中：审批记录</span>
+              </div>
+              <div class="designer-body">
+                <div class="designer-canvas">
+                  <div class="form-paper">
+                    <div class="form-paper-title">动火作业许可申请单</div>
+                    <div class="mock-field">
+                      <span>作业地点</span>
+                      <div class="mock-input">锅炉房北侧检修平台</div>
+                    </div>
+                    <div class="mock-field">
+                      <span>作业级别</span>
+                      <div class="mock-input">一级动火 ▾</div>
+                    </div>
+
+                    <div class="canvas-component" aria-disabled="true">
+                      <i class="handle tl"></i><i class="handle tr"></i><i class="handle bl"></i
+                      ><i class="handle br"></i>
+                      <div class="cc-head">
+                        <div class="cc-title">
+                          审批记录
+                          <span class="tag tag-brand" style="font-size: 10px; min-height: 19px; padding: 0 6px"
+                            >业务组件</span
+                          >
+                        </div>
+                        <div class="cc-title-tags">
+                          <span class="tag tag-info" style="font-size: 10px; min-height: 19px; padding: 0 6px"
+                            >禁用态预览</span
+                          >
+                        </div>
+                      </div>
+                      <div class="mini-steps" aria-label="审批记录迷你步骤条">
+                        <div class="mini-step">
+                          <span class="ms-dot done"></span><b>发起申请</b><span class="ms-tag">已提交</span>
+                        </div>
+                        <div class="mini-step">
+                          <span class="ms-dot done"></span><b>部门负责人审批</b><span class="ms-tag">或签</span>
+                        </div>
+                        <div class="mini-step">
+                          <span class="ms-dot current"></span><b>分管副总审批</b><span class="ms-tag">当前节点</span>
+                        </div>
+                        <div class="mini-step">
+                          <span class="ms-dot"></span><b>财务复核</b><span class="ms-tag">会签</span>
+                        </div>
+                      </div>
+                      <div class="cc-foot"><span>静态占位 · 不请求接口</span><span>运行时绑定最新流程实例</span></div>
+                    </div>
+                  </div>
+                </div>
+
+                <aside class="inspector" aria-label="组件属性面板">
+                  <div class="inspector-title">组件属性</div>
+                  <div class="insp-group">
+                    <span class="insp-label">组件标识</span>
+                    <div class="insp-input mono">approvalRecord</div>
+                  </div>
+                  <div class="insp-group">
+                    <span class="insp-label">显示标题</span>
+                    <div class="insp-input">审批记录</div>
+                  </div>
+                  <div class="switch-row">
+                    <span>显示审批意见</span
+                    ><button type="button" class="switch" aria-checked="true" aria-label="显示审批意见"></button>
+                  </div>
+                  <div class="switch-row">
+                    <span>开启备注开关</span
+                    ><button
+                      type="button"
+                      class="switch"
+                      id="remarkSwitch"
+                      aria-checked="true"
+                      aria-label="开启备注开关"
+                    ></button>
+                  </div>
+                  <div class="switch-row">
+                    <span>运行时只读</span
+                    ><button type="button" class="switch" aria-checked="true" aria-label="运行时只读"></button>
+                  </div>
+                  <div class="insp-note">设计态固定渲染迷你步骤条，避免频繁调用实例接口导致画布卡顿。</div>
+                </aside>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <footer class="page-footer">
+        <span>LingCraft OA · V5 审批记录视觉确认稿（独立原型）</span>
+        <span class="mono">MATTE SURFACE · CRISP BORDER · NO GLASS</span>
+      </footer>
+    </main>
+
+    <script>
+      (function () {
+        const toggle = document.getElementById('themeToggle');
+        toggle.addEventListener('click', () => {
+          const dark = document.documentElement.classList.toggle('dark');
+          document.getElementById('themeCurrent').textContent = dark ? '玄岩' : '暖石纸白';
+          toggle.setAttribute('aria-pressed', String(dark));
+          document.getElementById('themeIcon').innerHTML = dark
+            ? '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>'
+            : '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>';
+        });
+
+        const input = document.getElementById('remarkInput');
+        const count = document.getElementById('charCount');
+        const feedback = document.getElementById('remarkFeedback');
+        const actionTag = document.getElementById('contextActionTag');
+        const triggerAgree = document.getElementById('btnTriggerAgree');
+        const triggerReject = document.getElementById('btnTriggerReject');
+
+        function syncCount() {
+          count.textContent = String(input.value.length);
+        }
+        input.addEventListener('input', () => {
+          syncCount();
+          feedback.textContent = '编辑中 · 确认后写入审批记录';
+        });
+        input.addEventListener('keydown', (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault();
+            document.getElementById('confirmRemark').click();
+          }
+        });
+
+        function setTrigger(type) {
+          const isApprove = type === 'agree';
+          triggerAgree.classList.toggle('is-active', isApprove);
+          triggerReject.classList.toggle('is-active', !isApprove);
+          actionTag.textContent = isApprove ? '同意' : '退回';
+          actionTag.className = isApprove ? 'tag tag-success' : 'tag tag-danger';
+          input.placeholder = isApprove
+            ? '请输入同意依据（可跳过）…'
+            : '请填写退回原因，便于发起人准确补正（建议填写）…';
+          feedback.textContent = isApprove ? '当前动作：同意 · 跳过则不写备注' : '当前动作：退回 · 建议说明退回原因';
+          input.focus();
+        }
+        triggerAgree.addEventListener('click', () => setTrigger('agree'));
+        triggerReject.addEventListener('click', () => setTrigger('reject'));
+
+        document.querySelectorAll('.quick-chip').forEach((chip) => {
+          chip.addEventListener('click', () => {
+            input.value = chip.dataset.phrase;
+            syncCount();
+            feedback.textContent = '已填入常用意见，可继续编辑或确认';
+            input.focus();
+          });
+        });
+
+        document.getElementById('skipRemark').addEventListener('click', () => {
+          feedback.textContent = '已跳过备注 · 直接执行「' + actionTag.textContent + '」动作';
+        });
+        document.getElementById('confirmRemark').addEventListener('click', () => {
+          feedback.textContent = input.value.trim()
+            ? '已确认备注（' + input.value.length + ' 字）并执行「' + actionTag.textContent + '」'
+            : '备注为空 · 等同于跳过，执行「' + actionTag.textContent + '」';
+        });
+
+        const dialog = document.getElementById('remarkDialog');
+        const closed = document.getElementById('closedPlaceholder');
+        document.getElementById('closeRemark').addEventListener('click', () => {
+          dialog.style.display = 'none';
+          closed.style.display = 'block';
+        });
+        document.getElementById('reopenRemark').addEventListener('click', () => {
+          closed.style.display = 'none';
+          dialog.style.display = 'block';
+          input.focus();
+        });
+
+        document.querySelectorAll('.switch').forEach((sw) => {
+          sw.addEventListener('click', () => {
+            sw.setAttribute('aria-checked', String(sw.getAttribute('aria-checked') !== 'true'));
+          });
+        });
+      })();
+    </script>
+  </body>
+</html>

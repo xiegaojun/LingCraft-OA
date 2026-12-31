@@ -1,0 +1,2516 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LingCraft OA · 统一全局选择弹窗 · V5 设计样例</title>
+    <style>
+      :root,
+      html.dark {
+        color-scheme: dark;
+        --bg: #10141b;
+        --surface: #1b212b;
+        --surface-raised: #232b37;
+        --surface-sunken: #0f131a;
+        --surface-bar: #161b24;
+        --border: #2c3542;
+        --border-strong: #3d4859;
+        --text: #e6ebf2;
+        --text-2: #cdd6e2;
+        --text-3: #9fb0c8;
+        --muted: #8b97a8;
+        --faint: #6b7686;
+        --brand: #22d3ee;
+        --signal: #f5a524;
+        --success: #34d399;
+        --warning: #f5a524;
+        --danger: #f87171;
+        --violet: #a78bfa;
+        --orange: #fb923c;
+        --indigo: #818cf8;
+        --yellow: #facc15;
+        --magenta: #e879f9;
+        --shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+        --picker-mask: rgba(16, 20, 27, 0.72);
+
+        --lc-bg: var(--bg);
+        --lc-surface: var(--surface);
+        --lc-surface-raised: var(--surface-raised);
+        --lc-surface-sunken: var(--surface-sunken);
+        --lc-surface-bar: var(--surface-bar);
+        --lc-border: var(--border);
+        --lc-border-strong: var(--border-strong);
+        --lc-text: var(--text);
+        --lc-text-2: var(--text-2);
+        --lc-text-3: var(--text-3);
+        --lc-text-muted: var(--muted);
+        --lc-brand: var(--brand);
+        --lc-signal: var(--signal);
+
+        --text-secondary: var(--text-3);
+        --on-signal: #1b160b;
+        --brand-soft: #12303a;
+        --brand-border: #22515e;
+        --brand-ink: #22d3ee;
+        --signal-soft: #332817;
+        --signal-border: #5e4724;
+        --signal-ink: #f5a524;
+        --success-soft: #17302b;
+        --success-border: #265447;
+        --success-ink: #34d399;
+        --danger-soft: #352027;
+        --danger-border: #5c343d;
+        --danger-ink: #f87171;
+        --violet-soft: #28223e;
+        --violet-border: #483d70;
+        --violet-ink: #b9a3fb;
+        --info-soft: #242c38;
+        --info-border: #384457;
+        --info-ink: #cdd6e2;
+        --row-hover: #222a36;
+      }
+
+      html:not(.dark) {
+        color-scheme: light;
+        --bg: #ece6d9;
+        --surface: #faf7f0;
+        --surface-raised: #f3eee2;
+        --surface-sunken: #e4ddcd;
+        --surface-bar: #f3eee2;
+        --border: #d3c9b6;
+        --border-strong: #a79b84;
+        --text: #2a251c;
+        --text-2: #4c4538;
+        --text-3: #665d4d;
+        --muted: #7d7462;
+        --faint: #9d9380;
+        --brand: #0e7490;
+        --signal: #f5a524;
+        --success: #1f7a4d;
+        --warning: #f5a524;
+        --danger: #b4382e;
+        --violet: #7c3aed;
+        --orange: #c2570b;
+        --indigo: #4f46e5;
+        --yellow: #876200;
+        --magenta: #a21caf;
+        --shadow: 0 18px 44px rgba(42, 37, 28, 0.2);
+        --picker-mask: rgba(42, 37, 28, 0.48);
+
+        --text-secondary: var(--text-3);
+        --on-signal: #1b160b;
+        --brand-soft: #e2f2f5;
+        --brand-border: #b4d8df;
+        --brand-ink: #0e7490;
+        --signal-soft: #fbf0d7;
+        --signal-border: #e8cd8c;
+        --signal-ink: #8a5207;
+        --success-soft: #e6f4ec;
+        --success-border: #b7dac5;
+        --success-ink: #1f7a4d;
+        --danger-soft: #f9e9e6;
+        --danger-border: #e5beb9;
+        --danger-ink: #b4382e;
+        --violet-soft: #eee9fb;
+        --violet-border: #d2c5f2;
+        --violet-ink: #6d28d9;
+        --info-soft: #efeae0;
+        --info-border: #d8cfbd;
+        --info-ink: #4c4538;
+        --row-hover: #f0ebe0;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+          sans-serif;
+        font-size: 14px;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+        transition:
+          background-color 0.18s ease,
+          color 0.18s ease;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      :focus-visible {
+        outline: 2px solid var(--signal);
+        outline-offset: 2px;
+      }
+      .mono {
+        font-family: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+      }
+      .wrap {
+        max-width: 1320px;
+        margin: 0 auto;
+        padding: 0 32px;
+      }
+      .icon {
+        width: 14px;
+        height: 14px;
+        flex: none;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      /* 顶部 */
+      .site-topbar {
+        position: sticky;
+        top: 0;
+        z-index: 60;
+        height: 60px;
+        background: var(--surface-bar);
+        border-bottom: 1px solid var(--border);
+      }
+      .site-topbar .wrap {
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+      }
+      .brand-line {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .brand-mark {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        background: var(--brand-soft);
+        border: 1px solid var(--brand-border);
+        display: grid;
+        place-items: center;
+        color: var(--brand);
+      }
+      .brand-name {
+        font-weight: 700;
+        font-size: 13px;
+        letter-spacing: 0.04em;
+      }
+      .brand-sep {
+        width: 1px;
+        height: 16px;
+        background: var(--border-strong);
+        margin: 0 4px;
+      }
+      .brand-sub {
+        font-size: 12px;
+        color: var(--text-3);
+        letter-spacing: 0.04em;
+      }
+      .theme-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        height: 36px;
+        padding: 0 12px;
+        color: var(--text);
+        background: var(--surface-raised);
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        font-size: 12px;
+        font-weight: 600;
+        transition: border-color 0.16s ease;
+      }
+      .theme-toggle:hover {
+        border-color: var(--signal);
+      }
+      .theme-toggle svg {
+        color: var(--signal);
+      }
+      .theme-current {
+        padding: 2px 7px;
+        border-radius: 5px;
+        background: var(--signal-soft);
+        color: var(--signal-ink);
+        border: 1px solid var(--signal-border);
+        font-size: 11px;
+      }
+
+      /* 家族锚点导航 */
+      .anchor-bar {
+        position: sticky;
+        top: 60px;
+        z-index: 45;
+        background: var(--surface-bar);
+        border-bottom: 1px solid var(--border);
+      }
+      .anchor-bar .wrap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        overflow-x: auto;
+      }
+      .anchor-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        height: 32px;
+        padding: 0 11px;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: var(--surface);
+        color: var(--text-2);
+        text-decoration: none;
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .anchor-link:hover {
+        border-color: var(--signal);
+        color: var(--text);
+      }
+      .anchor-link .idx {
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 10.5px;
+        color: var(--signal-ink);
+      }
+
+      /* Hero */
+      .hero {
+        padding: 40px 0 26px;
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        gap: 32px;
+      }
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        color: var(--text-2);
+        margin-bottom: 12px;
+      }
+      .eyebrow::before {
+        content: '';
+        width: 18px;
+        height: 2px;
+        background: var(--signal);
+        border-radius: 2px;
+      }
+      h1 {
+        margin: 0 0 13px;
+        font-size: 32px;
+        line-height: 1.25;
+        letter-spacing: -0.02em;
+      }
+      .hero-lead {
+        margin: 0;
+        max-width: 820px;
+        color: var(--text-2);
+        font-size: 14px;
+        line-height: 1.85;
+      }
+      .spec-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 18px;
+      }
+      .spec-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 6px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        color: var(--text-2);
+        font-size: 12px;
+      }
+      .spec-chip .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--signal);
+      }
+
+      .shell-anatomy {
+        width: 300px;
+        flex: none;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 12px;
+      }
+      .anatomy-bar {
+        height: 24px;
+        border-radius: 5px;
+        background: var(--surface-raised);
+        border: 1px solid var(--border-strong);
+        display: flex;
+        align-items: center;
+        padding: 0 8px;
+        font-size: 10.5px;
+        color: var(--text-2);
+        margin-bottom: 5px;
+        font-weight: 600;
+      }
+      .anatomy-bar.search {
+        height: 22px;
+        background: var(--surface-sunken);
+        font-weight: 400;
+        color: var(--text-3);
+      }
+      .anatomy-bar.selected {
+        height: 20px;
+        border-style: dashed;
+        color: var(--brand-ink);
+        background: var(--brand-soft);
+      }
+      .anatomy-bar.content {
+        height: 32px;
+        margin-bottom: 5px;
+        align-items: center;
+        justify-content: space-between;
+        background: var(--surface);
+        font-weight: 400;
+      }
+      .anatomy-bar.foot {
+        margin-bottom: 0;
+        justify-content: flex-end;
+        background: var(--surface-bar);
+        font-weight: 400;
+      }
+
+      /* 分区 */
+      .section {
+        margin-bottom: 38px;
+        scroll-margin-top: 122px;
+      }
+      .section-head {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 20px;
+        margin-bottom: 13px;
+        flex-wrap: wrap;
+      }
+      .section-kicker {
+        display: flex;
+        align-items: baseline;
+        gap: 11px;
+      }
+      .section-num {
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--signal-ink);
+        letter-spacing: 0.08em;
+      }
+      .section-title {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+      .section-desc {
+        margin: 4px 0 0 33px;
+        color: var(--text-3);
+        font-size: 12.5px;
+        max-width: 820px;
+      }
+      .section-aside {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        flex-wrap: wrap;
+      }
+
+      /* 实景舞台 */
+      .picker-stage {
+        position: relative;
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        padding: 46px 28px;
+        background: var(--bg);
+        overflow: hidden;
+      }
+      .stage-underlay {
+        position: absolute;
+        inset: 0;
+        background: var(--bg);
+      }
+      .u-top {
+        height: 44px;
+        background: var(--surface-bar);
+        border-bottom: 1px solid var(--border);
+      }
+      .u-side {
+        position: absolute;
+        left: 0;
+        top: 44px;
+        bottom: 0;
+        width: 168px;
+        background: var(--surface-bar);
+        border-right: 1px solid var(--border);
+        padding: 16px 12px;
+      }
+      .u-side i {
+        display: block;
+        height: 11px;
+        border-radius: 4px;
+        background: var(--surface-raised);
+        margin-bottom: 14px;
+        width: 80%;
+      }
+      .u-side i:nth-child(2) {
+        width: 62%;
+        background: var(--signal-soft);
+      }
+      .u-main {
+        position: absolute;
+        left: 192px;
+        right: 28px;
+        top: 68px;
+      }
+      .u-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        height: 160px;
+        margin-bottom: 18px;
+        padding: 18px;
+      }
+      .u-card i {
+        display: block;
+        height: 10px;
+        background: var(--surface-raised);
+        border-radius: 4px;
+        margin-bottom: 14px;
+        width: 70%;
+      }
+      .stage-mask {
+        position: absolute;
+        inset: 0;
+        background: var(--picker-mask);
+        pointer-events: none;
+      }
+
+      /* 共用弹窗外壳 */
+      .picker-dialog {
+        position: relative;
+        z-index: 2;
+        width: min(960px, 100%);
+        margin: 0 auto;
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        box-shadow: var(--shadow);
+        overflow: hidden;
+      }
+      .pd-header {
+        min-height: 56px;
+        padding: 10px 18px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        background: var(--surface-bar);
+        border-bottom: 1px solid var(--border);
+      }
+      .pd-title-side {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        min-width: 0;
+      }
+      .pd-mode-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        flex: none;
+        background: var(--brand-soft);
+        border: 1px solid var(--brand-border);
+        color: var(--brand-ink);
+        display: grid;
+        place-items: center;
+      }
+      .pd-title-line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .pd-title {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--text);
+      }
+      .pd-subtitle {
+        font-size: 11.5px;
+        color: var(--text-3);
+        margin-top: 2px;
+      }
+      .pd-header-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .pd-close {
+        width: 30px;
+        height: 30px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-3);
+        font-size: 20px;
+        line-height: 1;
+        display: grid;
+        place-items: center;
+        margin-left: 4px;
+      }
+      .pd-close:hover {
+        background: var(--surface);
+        color: var(--text);
+        border-color: var(--border);
+      }
+
+      .pd-body {
+        padding: 14px 18px 12px;
+        display: grid;
+        gap: 10px;
+      }
+      .pd-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .search-box {
+        position: relative;
+        width: 340px;
+        max-width: 100%;
+        height: 34px;
+      }
+      .search-box svg {
+        position: absolute;
+        left: 10px;
+        top: 9px;
+        color: var(--text-3);
+        pointer-events: none;
+      }
+      .search-box input {
+        width: 100%;
+        height: 100%;
+        padding: 0 12px 0 32px;
+        border-radius: 6px;
+        background: var(--surface-sunken);
+        border: 1px solid var(--border-strong);
+        color: var(--text);
+        font-size: 12.5px;
+        outline: none;
+      }
+      .search-box input::placeholder {
+        color: var(--text-3);
+      }
+      .search-box input:focus {
+        border-color: var(--signal);
+        box-shadow: 0 0 0 2px rgba(245, 165, 36, 0.16);
+      }
+      .pd-toolbar-meta {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 11.5px;
+        color: var(--text-3);
+        flex-wrap: wrap;
+      }
+
+      .btn {
+        height: 34px;
+        padding: 0 14px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        font-weight: 600;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-raised);
+        color: var(--text-2);
+        transition:
+          background-color 0.15s ease,
+          border-color 0.15s ease;
+        white-space: nowrap;
+      }
+      .btn:hover {
+        background: var(--row-hover);
+        border-color: var(--text-3);
+      }
+      .btn-sm {
+        height: 29px;
+        padding: 0 10px;
+        font-size: 11.5px;
+      }
+      .btn-primary {
+        background: var(--signal);
+        border-color: var(--signal);
+        color: var(--on-signal);
+      }
+      .btn-primary:hover {
+        background: var(--signal);
+        border-color: var(--signal);
+        filter: brightness(1.05);
+      }
+      .link-btn {
+        background: none;
+        border: 0;
+        padding: 0;
+        color: var(--brand-ink);
+        font-size: 11.5px;
+        font-weight: 600;
+      }
+      .link-btn:hover {
+        text-decoration: underline;
+      }
+
+      /* 标签 */
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        min-height: 22px;
+        padding: 1px 7px;
+        border-radius: 5px;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.4;
+        border: 1px solid transparent;
+        white-space: nowrap;
+      }
+      .tag-success {
+        background: var(--success-soft);
+        color: var(--success-ink);
+        border-color: var(--success-border);
+      }
+      .tag-danger {
+        background: var(--danger-soft);
+        color: var(--danger-ink);
+        border-color: var(--danger-border);
+      }
+      .tag-warning {
+        background: var(--signal-soft);
+        color: var(--signal-ink);
+        border-color: var(--signal-border);
+      }
+      .tag-brand {
+        background: var(--brand-soft);
+        color: var(--brand-ink);
+        border-color: var(--brand-border);
+      }
+      .tag-violet {
+        background: var(--violet-soft);
+        color: var(--violet-ink);
+        border-color: var(--violet-border);
+      }
+      .tag-info {
+        background: var(--info-soft);
+        color: var(--info-ink);
+        border-color: var(--info-border);
+      }
+      .tag-excluded {
+        background: var(--surface-sunken);
+        color: var(--text-2);
+        border-color: var(--border-strong);
+      }
+
+      /* 已选区 */
+      .picker-selected {
+        padding: 9px 12px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface-raised);
+      }
+      .ps-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 12px;
+        color: var(--text-2);
+        font-weight: 600;
+      }
+      .ps-count {
+        color: var(--brand-ink);
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 13px;
+      }
+      .ps-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .sel-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 27px;
+        padding: 2px 4px 2px 9px;
+        border-radius: 6px;
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        color: var(--text);
+        font-size: 12px;
+      }
+      .sel-tag.is-warn {
+        background: var(--signal-soft);
+        border-color: var(--signal-border);
+        color: var(--signal-ink);
+        font-weight: 600;
+      }
+      .sel-tag svg {
+        color: var(--signal-ink);
+      }
+      .tag-remove {
+        width: 21px;
+        height: 21px;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--text-3);
+        font-size: 15px;
+        line-height: 1;
+        display: grid;
+        place-items: center;
+        padding: 0;
+      }
+      .tag-remove:hover {
+        background: var(--border);
+        color: var(--text);
+      }
+      .sel-empty {
+        margin-top: 6px;
+        font-size: 11.5px;
+        color: var(--text-3);
+      }
+
+      /* Checkbox / Radio */
+      .ck {
+        appearance: none;
+        -webkit-appearance: none;
+        width: 16px;
+        height: 16px;
+        margin: 0;
+        border: 1px solid var(--border-strong);
+        border-radius: 4px;
+        background: var(--surface);
+        display: inline-grid;
+        place-content: center;
+        cursor: pointer;
+        vertical-align: middle;
+        flex: none;
+      }
+      .ck:hover {
+        border-color: var(--signal);
+      }
+      .ck:checked {
+        background: var(--signal);
+        border-color: var(--signal);
+      }
+      .ck:checked::before {
+        content: '';
+        width: 8px;
+        height: 4px;
+        border-left: 2px solid var(--on-signal);
+        border-bottom: 2px solid var(--on-signal);
+        transform: rotate(-45deg) translate(0.5px, -1px);
+      }
+      .ck[type='checkbox']:indeterminate {
+        background: var(--signal);
+        border-color: var(--signal);
+      }
+      .ck[type='checkbox']:indeterminate::before {
+        content: '';
+        width: 8px;
+        height: 2px;
+        background: var(--on-signal);
+        border: 0;
+        transform: none;
+      }
+      .ck[type='radio'] {
+        border-radius: 50%;
+      }
+      .ck[type='radio']:checked::before {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--on-signal);
+        border: 0;
+        transform: none;
+      }
+      .ck:disabled {
+        cursor: not-allowed;
+        background: var(--surface-raised);
+        border-color: var(--border);
+      }
+
+      /* 用户表格：对齐 UserTable */
+      .table-box {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .user-table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+      }
+      .user-table th {
+        height: 36px;
+        padding: 0 10px;
+        background: var(--surface-raised);
+        color: var(--text-3);
+        font-size: 11.5px;
+        font-weight: 600;
+        text-align: left;
+        border-bottom: 1px solid var(--border-strong);
+        white-space: nowrap;
+      }
+      .user-table td {
+        height: 44px;
+        padding: 0 10px;
+        border-bottom: 1px solid var(--border);
+        font-size: 12.5px;
+        color: var(--text-2);
+        vertical-align: middle;
+      }
+      .user-table tbody tr:last-child td {
+        border-bottom: 0;
+      }
+      .user-table tbody tr {
+        background: var(--surface);
+        transition: background-color 0.12s ease;
+        cursor: pointer;
+      }
+      .user-table tbody tr:hover td {
+        background: var(--row-hover);
+      }
+      .user-table tbody tr.is-checked td {
+        background: var(--signal-soft);
+      }
+      .user-table tbody tr.is-excluded td {
+        background: var(--surface-sunken);
+        color: var(--text-3);
+        cursor: not-allowed;
+      }
+      .user-table tbody tr.is-excluded:hover td {
+        background: var(--surface-raised);
+      }
+      .user-table tbody tr.echo-origin td {
+        background: var(--brand-soft);
+      }
+      .user-table tbody tr.flash-denied td {
+        box-shadow: inset 0 0 0 1px var(--danger-border);
+      }
+      .u-name-cell {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .u-name {
+        font-weight: 600;
+        color: var(--text);
+        white-space: nowrap;
+      }
+      .is-excluded .u-name {
+        color: var(--text-2);
+        font-weight: 500;
+      }
+      .avatar {
+        width: 27px;
+        height: 27px;
+        border-radius: 50%;
+        flex: none;
+        display: inline-grid;
+        place-items: center;
+        color: #ffffff;
+        font-size: 11.5px;
+        font-weight: 700;
+      }
+      .u-account {
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 12px;
+        color: var(--text-2);
+        white-space: nowrap;
+      }
+      .u-dept {
+        color: var(--text-2);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        display: block;
+      }
+      .role-tag {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-weight: 500;
+        background: var(--info-soft);
+        color: var(--text-2);
+        border-color: var(--border);
+      }
+      .status-cell {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .warn-mark {
+        color: var(--signal-ink);
+        display: inline-flex;
+        cursor: help;
+      }
+
+      .table-pagination {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding-top: 2px;
+        font-size: 11.5px;
+        color: var(--text-3);
+        flex-wrap: wrap;
+      }
+      .pg-controls {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .pg-size {
+        height: 28px;
+        border-radius: 5px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text-2);
+        font-size: 11.5px;
+        padding: 0 5px;
+        margin-right: 4px;
+        outline: none;
+      }
+      .pg-btn {
+        min-width: 28px;
+        height: 28px;
+        padding: 0 7px;
+        border-radius: 5px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text-2);
+        font-size: 12px;
+      }
+      .pg-btn:hover:not(:disabled) {
+        border-color: var(--signal);
+      }
+      .pg-btn.is-current {
+        background: var(--signal);
+        border-color: var(--signal);
+        color: var(--on-signal);
+        font-weight: 700;
+      }
+      .pg-btn:disabled {
+        cursor: not-allowed;
+        color: var(--text-3);
+        background: var(--surface-sunken);
+      }
+
+      /* 回显横幅、角色列表、部门树 */
+      .echo-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 11px;
+        border-radius: 7px;
+        background: var(--brand-soft);
+        border: 1px solid var(--brand-border);
+        font-size: 12px;
+        color: var(--text-2);
+      }
+
+      .role-list {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .role-list-head {
+        height: 36px;
+        padding: 0 14px;
+        background: var(--surface-raised);
+        border-bottom: 1px solid var(--border-strong);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11.5px;
+        color: var(--text-3);
+      }
+      .role-row {
+        display: grid;
+        grid-template-columns: 22px 34px minmax(0, 1.25fr) minmax(0, 1.1fr) auto;
+        align-items: center;
+        gap: 11px;
+        padding: 9px 14px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+        cursor: pointer;
+      }
+      .role-row:last-child {
+        border-bottom: 0;
+      }
+      .role-row:hover {
+        background: var(--row-hover);
+      }
+      .role-row.is-checked {
+        background: var(--signal-soft);
+      }
+      .role-ic {
+        width: 32px;
+        height: 32px;
+        border-radius: 7px;
+        background: var(--violet-soft);
+        color: var(--violet-ink);
+        border: 1px solid var(--violet-border);
+        display: grid;
+        place-items: center;
+      }
+      .role-name-line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .role-name {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: var(--text);
+      }
+      .role-code {
+        font-size: 10.5px;
+        color: var(--text-3);
+        font-family: ui-monospace, Consolas, monospace;
+      }
+      .role-desc {
+        font-size: 11.5px;
+        color: var(--text-3);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .role-members {
+        text-align: right;
+        font-size: 11.5px;
+        color: var(--text-3);
+        white-space: nowrap;
+      }
+      .role-members b {
+        color: var(--text-2);
+        font-weight: 600;
+      }
+
+      .mode-switch {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 11.5px;
+        color: var(--text-2);
+        font-weight: 600;
+      }
+      .switch-btn {
+        width: 34px;
+        height: 19px;
+        border-radius: 12px;
+        background: var(--signal);
+        border: 1px solid var(--signal);
+        position: relative;
+        padding: 0;
+      }
+      .switch-btn::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        left: 16px;
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        background: #ffffff;
+        transition: left 0.15s ease;
+      }
+      .switch-btn[aria-checked='false'] {
+        background: var(--border-strong);
+        border-color: var(--border-strong);
+      }
+      .switch-btn[aria-checked='false']::after {
+        left: 2px;
+      }
+
+      .tree-box {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        height: 380px;
+        overflow: auto;
+      }
+      .tree-row {
+        height: 38px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-right: 14px;
+        border-bottom: 1px solid var(--border);
+        font-size: 12.5px;
+        color: var(--text-2);
+        cursor: pointer;
+        user-select: none;
+      }
+      .tree-row:hover {
+        background: var(--row-hover);
+      }
+      .tree-row.is-checked {
+        background: var(--signal-soft);
+      }
+      .tree-caret {
+        width: 22px;
+        height: 24px;
+        border: 0;
+        background: transparent;
+        color: var(--text-3);
+        display: grid;
+        place-items: center;
+        flex: none;
+        padding: 0;
+        border-radius: 4px;
+      }
+      .tree-caret:hover {
+        background: var(--border);
+        color: var(--text);
+      }
+      .tree-caret svg {
+        transition: transform 0.15s ease;
+      }
+      .tree-caret.is-collapsed svg {
+        transform: rotate(-90deg);
+      }
+      .tree-caret.leaf {
+        visibility: hidden;
+      }
+      .tree-name {
+        color: var(--text);
+        font-weight: 500;
+      }
+      .tree-path {
+        color: var(--text-3);
+        font-size: 11px;
+        margin-left: 2px;
+      }
+      .tree-count {
+        margin-left: auto;
+        font-size: 11px;
+        color: var(--text-3);
+        font-family: ui-monospace, Consolas, monospace;
+      }
+      .tree-foot {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11.5px;
+        color: var(--text-3);
+        padding-top: 2px;
+      }
+
+      .pd-footer {
+        min-height: 56px;
+        padding: 10px 18px;
+        background: var(--surface-bar);
+        border-top: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+      }
+      .pd-feedback {
+        font-size: 11.5px;
+        color: var(--text-3);
+        min-width: 0;
+      }
+      .pd-feedback.is-alert {
+        color: var(--danger-ink);
+        font-weight: 600;
+      }
+      .pd-actions {
+        display: flex;
+        gap: 9px;
+        flex: none;
+      }
+
+      .reopen-card {
+        display: none;
+        position: relative;
+        z-index: 2;
+        width: min(960px, 100%);
+        margin: 0 auto;
+        border: 1px dashed var(--border-strong);
+        border-radius: 10px;
+        background: var(--surface);
+        padding: 44px 20px;
+        text-align: center;
+        color: var(--text-2);
+        font-size: 13px;
+      }
+      .reopen-card p {
+        margin: 0 0 14px;
+      }
+
+      .page-footer {
+        margin-top: 46px;
+        border-top: 1px solid var(--border);
+        padding: 22px 0 36px;
+        display: flex;
+        justify-content: space-between;
+        gap: 20px;
+        color: var(--text-3);
+        font-size: 12px;
+      }
+
+      @media (max-width: 1100px) {
+        .shell-anatomy {
+          display: none;
+        }
+        .picker-stage {
+          padding: 30px 16px;
+        }
+        .table-box {
+          overflow-x: auto;
+        }
+        .user-table {
+          min-width: 880px;
+        }
+      }
+      @media (max-width: 760px) {
+        .wrap {
+          padding: 0 16px;
+        }
+        .brand-sub,
+        .brand-sep {
+          display: none;
+        }
+        .role-row {
+          grid-template-columns: 22px 32px minmax(0, 1fr) auto;
+        }
+        .role-desc {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="site-topbar">
+      <div class="wrap">
+        <div class="brand-line">
+          <span class="brand-mark" aria-hidden="true">
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            >
+              <circle cx="9" cy="8" r="3" />
+              <path d="M3 20c.6-3.6 2.6-5.2 6-5.2s5.4 1.6 6 5.2M18 8v6M15 11h6" />
+            </svg>
+          </span>
+          <span class="brand-name">LINGCRAFT OA</span>
+          <span class="brand-sep"></span>
+          <span class="brand-sub mono">V5 DESIGN SPECIMEN · 03 UNIFIED PICKER</span>
+        </div>
+        <button
+          type="button"
+          class="theme-toggle"
+          id="themeToggle"
+          aria-label="切换玄岩 / 暖石纸白主题"
+          aria-pressed="true"
+        >
+          <svg
+            id="themeIcon"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+          >
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+          </svg>
+          <span>玄岩 / 暖石纸白</span>
+          <span class="theme-current" id="themeCurrent">玄岩</span>
+        </button>
+      </div>
+    </header>
+
+    <nav class="anchor-bar" aria-label="选择弹窗场景导航">
+      <div class="wrap">
+        <a class="anchor-link" href="#s-multi"><span class="idx">01</span>用户 · 多选</a>
+        <a class="anchor-link" href="#s-exclude"><span class="idx">02</span>用户 · 排除态</a>
+        <a class="anchor-link" href="#s-echo"><span class="idx">03</span>用户 · 默认回显</a>
+        <a class="anchor-link" href="#s-role"><span class="idx">04</span>角色模式</a>
+        <a class="anchor-link" href="#s-dept"><span class="idx">05</span>部门模式</a>
+      </div>
+    </nav>
+
+    <main class="wrap">
+      <section class="hero">
+        <div>
+          <div class="eyebrow">Global Picker Family · One Shell</div>
+          <h1>统一全局选择弹窗</h1>
+          <p class="hero-lead">
+            用户、角色、部门三模式共用同一外壳：标题栏、搜索区、内容区、已选区、底部「取消 /
+            确定」。用户模式严格对齐现有 UserTable 列与质感，将远程排除、停用可选、负责人回显统一到一套交互契约。
+          </p>
+          <div class="spec-chips">
+            <span class="spec-chip"><i class="dot"></i>弹窗宽 960px</span>
+            <span class="spec-chip"><i class="dot"></i>10 条/页 · 跨页勾选保留</span>
+            <span class="spec-chip"><i class="dot"></i>停用账号可选（带警示标识）</span>
+            <span class="spec-chip mono">MASK rgba(16,20,27,.72)</span>
+          </div>
+        </div>
+        <aside class="shell-anatomy" aria-label="统一外壳结构">
+          <div class="anatomy-bar">标题栏 · 模式标签 / 关闭</div>
+          <div class="anatomy-bar search">搜索区 · 关键字 + 搜索 / 重置</div>
+          <div class="anatomy-bar selected">已选区 · 计数摘要 + 可单删标签</div>
+          <div class="anatomy-bar content">
+            <span>内容区（UserTable / 列表 / 树）</span><span class="mono" style="font-size: 10px">10 条/页</span>
+          </div>
+          <div class="anatomy-bar foot">取消&nbsp;&nbsp;&nbsp;确定</div>
+        </aside>
+      </section>
+
+      <!-- 01 多选 -->
+      <section class="section" id="s-multi">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">
+              <span class="section-num mono">01</span>
+              <h2 class="section-title">用户模式 · 多选与停用警示</h2>
+            </div>
+            <p class="section-desc">
+              已选 3 人（含 1 名停用账号「何俊」）：标签带警示色与「（已停用）」说明且可点 ×
+              单删；表格中停用用户不禁用勾选，状态列附警示三角。所有复选框、标签移除、分页与搜索均可实际操作。
+            </p>
+          </div>
+          <div class="section-aside">
+            <span class="tag tag-info mono">pageSize: 10</span><span class="tag tag-brand">multiple: true</span
+            ><span class="tag tag-warning">disableDisabled: false</span>
+          </div>
+        </div>
+        <div class="picker-stage" data-screen="multi">
+          <div class="stage-underlay" aria-hidden="true">
+            <div class="u-top"></div>
+            <div class="u-side"><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="u-main">
+              <div class="u-card"><i style="width: 28%"></i><i></i><i style="width: 52%"></i></div>
+              <div class="u-card"></div>
+            </div>
+          </div>
+          <div class="stage-mask"></div>
+          <div class="modal-mount" data-config="multi"></div>
+        </div>
+      </section>
+
+      <!-- 02 排除态 -->
+      <section class="section" id="s-exclude">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">
+              <span class="section-num mono">02</span>
+              <h2 class="section-title">用户模式 · 部门成员排除态</h2>
+            </div>
+            <p class="section-desc">
+              对应「添加用户到部门」入口：已在「安全环保保卫部」的用户复选框禁用、整行下沉为凹槽底，并在姓名后给出「已在部门」提示；点击禁用行会在底部反馈具体原因。
+            </p>
+          </div>
+          <div class="section-aside">
+            <span class="tag tag-info mono">excludeDeptId: 102</span
+            ><span class="tag tag-excluded">行禁用 + 原因提示</span>
+          </div>
+        </div>
+        <div class="picker-stage" data-screen="exclude">
+          <div class="stage-underlay" aria-hidden="true">
+            <div class="u-top"></div>
+            <div class="u-side"><i></i><i></i><i></i><i></i></div>
+            <div class="u-main">
+              <div class="u-card"><i style="width: 34%"></i><i></i><i></i></div>
+              <div class="u-card"></div>
+            </div>
+          </div>
+          <div class="stage-mask"></div>
+          <div class="modal-mount" data-config="exclude"></div>
+        </div>
+      </section>
+
+      <!-- 03 默认回显 -->
+      <section class="section" id="s-echo">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">
+              <span class="section-num mono">03</span>
+              <h2 class="section-title">用户模式 · 编辑负责人默认回显</h2>
+            </div>
+            <p class="section-desc">
+              编辑「燃料管理部」负责人时，selectedIds
+              在打开瞬间回填并默认选中当前负责人（行首蓝色品牌底高亮）；本场景为单选
+              radio，改选其他行会原子替换已选标签。
+            </p>
+          </div>
+          <div class="section-aside">
+            <span class="tag tag-brand mono">selectedIds: ['u8']</span><span class="tag tag-info">multiple: false</span>
+          </div>
+        </div>
+        <div class="picker-stage" data-screen="echo">
+          <div class="stage-underlay" aria-hidden="true">
+            <div class="u-top"></div>
+            <div class="u-side"><i></i><i></i><i></i><i></i></div>
+            <div class="u-main">
+              <div class="u-card"><i style="width: 30%"></i><i></i><i style="width: 62%"></i></div>
+              <div class="u-card"></div>
+            </div>
+          </div>
+          <div class="stage-mask"></div>
+          <div class="modal-mount" data-config="echo"></div>
+        </div>
+      </section>
+
+      <!-- 04 角色模式 -->
+      <section class="section" id="s-role">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">
+              <span class="section-num mono">04</span>
+              <h2 class="section-title">角色模式 · 列表 + 多选开关</h2>
+            </div>
+            <p class="section-desc">
+              复用同一外壳与已选标签区，内容区切换为信息密度更高的角色行（名称 / 编码 / 说明 /
+              成员数）。右上「多选」开关可切换 checkbox 与 radio 单选逻辑。
+            </p>
+          </div>
+          <div class="section-aside">
+            <span class="tag tag-violet">内容区：角色列表</span><span class="tag tag-info mono">10 条/页</span>
+          </div>
+        </div>
+        <div class="picker-stage" data-screen="role">
+          <div class="stage-underlay" aria-hidden="true">
+            <div class="u-top"></div>
+            <div class="u-side"><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="u-main">
+              <div class="u-card"><i style="width: 24%"></i><i></i><i></i></div>
+              <div class="u-card"></div>
+            </div>
+          </div>
+          <div class="stage-mask"></div>
+          <div class="modal-mount" data-config="role"></div>
+        </div>
+      </section>
+
+      <!-- 05 部门模式 -->
+      <section class="section" id="s-dept">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">
+              <span class="section-num mono">05</span>
+              <h2 class="section-title">部门模式 · 层级树勾选</h2>
+            </div>
+            <p class="section-desc">
+              树节点以缩进与展开箭头引导层级，使用无图标的干净文字节点，支持独立勾选父子节点、点击箭头展开收起、搜索保留父级路径以及全部展开
+              / 收起。底部保持一致的取消 / 确定。
+            </p>
+          </div>
+          <div class="section-aside">
+            <span class="tag tag-brand">checkStrictly: true</span><span class="tag tag-info">父子节点独立勾选</span>
+          </div>
+        </div>
+        <div class="picker-stage" data-screen="dept">
+          <div class="stage-underlay" aria-hidden="true">
+            <div class="u-top"></div>
+            <div class="u-side"><i></i><i></i><i></i><i></i></div>
+            <div class="u-main">
+              <div class="u-card"><i style="width: 32%"></i><i></i></div>
+              <div class="u-card"></div>
+            </div>
+          </div>
+          <div class="stage-mask"></div>
+          <div class="modal-mount" data-config="dept"></div>
+        </div>
+      </section>
+
+      <footer class="page-footer">
+        <span>LingCraft OA · V5 统一选择弹窗确认稿（独立原型，无持久化）</span>
+        <span class="mono">WIDTH 960 · SHELL 5 ZONES · CRISP 1px</span>
+      </footer>
+    </main>
+
+    <script>
+      (function () {
+        const AVATAR_COLORS = ['#b45309', '#0f766e', '#1d4ed8', '#7c3aed', '#be123c', '#4d7c0f', '#0369a1', '#a21caf'];
+        function avatarColor(name) {
+          let h = 0;
+          for (const ch of name) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+          return AVATAR_COLORS[h % AVATAR_COLORS.length];
+        }
+        function avatarHTML(name, cls = '') {
+          return `<span class="avatar ${cls}" style="background:${avatarColor(name)}">${Array.from(name)[0]}</span>`;
+        }
+
+        const USERS = [
+          {
+            id: 'u1',
+            name: '王建国',
+            username: 'wangjianguo',
+            dept: '安全环保保卫部',
+            role: '部门负责人',
+            status: 'enabled',
+          },
+          { id: 'u2', name: '陈立', username: 'chenli', dept: '安全环保保卫部', role: '安全工程师', status: 'enabled' },
+          {
+            id: 'u3',
+            name: '赵明远',
+            username: 'zhaomingyuan',
+            dept: '公司领导',
+            role: '分管副总经理',
+            status: 'enabled',
+          },
+          {
+            id: 'u4',
+            name: '李春华',
+            username: 'lichunhua',
+            dept: '生产运行部',
+            role: '部门负责人',
+            status: 'enabled',
+          },
+          { id: 'u5', name: '周敏', username: 'zhoumin', dept: '财务管理部', role: '财务复核岗', status: 'enabled' },
+          { id: 'u6', name: '刘洋', username: 'liuyang', dept: '安全环保保卫部', role: '消防专工', status: 'enabled' },
+          { id: 'u7', name: '孙倩', username: 'sunqian', dept: '财务管理部', role: '成本会计', status: 'enabled' },
+          { id: 'u8', name: '马晓峰', username: 'maxiaofeng', dept: '燃料管理部', role: '燃料主管', status: 'enabled' },
+          { id: 'u9', name: '何俊', username: 'hejun', dept: '设备管理部', role: '点检工程师', status: 'disabled' },
+          {
+            id: 'u10',
+            name: '张海燕',
+            username: 'zhanghaiyan',
+            dept: '综合管理部',
+            role: '行政专员',
+            status: 'enabled',
+          },
+          {
+            id: 'u11',
+            name: '郭晓东',
+            username: 'guoxiaodong',
+            dept: '燃料管理部',
+            role: '计划统计员',
+            status: 'enabled',
+          },
+          { id: 'u12', name: '林芳', username: 'linfang', dept: '财务管理部', role: '出纳', status: 'enabled' },
+          {
+            id: 'u13',
+            name: '郑凯',
+            username: 'zhengkai',
+            dept: '安全环保保卫部',
+            role: '安全监察员',
+            status: 'enabled',
+          },
+          { id: 'u14', name: '宋敏', username: 'songmin', dept: '安全环保保卫部', role: '环保专工', status: 'enabled' },
+          {
+            id: 'u15',
+            name: '许文杰',
+            username: 'xuwenjie',
+            dept: '财务管理部',
+            role: '财务复核岗',
+            status: 'enabled',
+          },
+          {
+            id: 'u16',
+            name: '唐建国',
+            username: 'tangjianguo',
+            dept: '燃料管理部',
+            role: '煤场班长',
+            status: 'enabled',
+          },
+          { id: 'u17', name: '韩雪', username: 'hanxue', dept: '综合管理部', role: '人资专员', status: 'enabled' },
+          {
+            id: 'u18',
+            name: '冯志强',
+            username: 'fengzhiqiang',
+            dept: '设备管理部',
+            role: '电气工程师',
+            status: 'enabled',
+          },
+          { id: 'u19', name: '曹阳', username: 'caoyang', dept: '生产运行部', role: '集控值班员', status: 'enabled' },
+          {
+            id: 'u20',
+            name: '邓丽萍',
+            username: 'dengliping',
+            dept: '生产运行部',
+            role: '运行值长',
+            status: 'enabled',
+          },
+          { id: 'u21', name: '萧峰', username: 'xiaofeng', dept: '燃料管理部', role: '采样班长', status: 'disabled' },
+          { id: 'u22', name: '罗成', username: 'luocheng', dept: '设备管理部', role: '锅炉检修工', status: 'enabled' },
+          { id: 'u23', name: '许可', username: 'xuke', dept: '综合管理部', role: '档案管理员', status: 'enabled' },
+          { id: 'u24', name: '袁华', username: 'yuanhua', dept: '燃料管理部', role: '燃料计量员', status: 'enabled' },
+        ];
+
+        const ROLES = [
+          {
+            id: 'r1',
+            name: '安全管理员',
+            code: 'safety_admin',
+            desc: '安全管理模块全量菜单与按钮权限，含隐患闭环审批',
+            members: 8,
+            scope: '全局',
+          },
+          {
+            id: 'r2',
+            name: '系统管理员',
+            code: 'system_admin',
+            desc: '平台参数、用户权限、发布与系统配置管理',
+            members: 4,
+            scope: '全局',
+          },
+          {
+            id: 'r3',
+            name: '部门负责人',
+            code: 'dept_manager',
+            desc: '本部门成员查看、审批任务处理与部门报表查看',
+            members: 12,
+            scope: '本部门',
+          },
+          {
+            id: 'r4',
+            name: '财务复核岗',
+            code: 'finance_reviewer',
+            desc: '费用类单据复核、财务台账导出与审批处理',
+            members: 3,
+            scope: '按角色',
+          },
+          {
+            id: 'r5',
+            name: '燃料计划员',
+            code: 'fuel_planner',
+            desc: '燃料计划编制、来煤统计与燃运报表维护',
+            members: 6,
+            scope: '燃料管理部',
+          },
+          {
+            id: 'r6',
+            name: '表单设计员',
+            code: 'form_designer',
+            desc: '低代码表单、视图与流程定义设计与预览',
+            members: 5,
+            scope: '设计态',
+          },
+          {
+            id: 'r7',
+            name: '普通员工',
+            code: 'employee_base',
+            desc: '工作台、个人中心及本人发起记录查看权限',
+            members: 326,
+            scope: '全员基础',
+          },
+          {
+            id: 'r8',
+            name: '运行值班员',
+            code: 'shift_operator',
+            desc: '生产运行值班记录填报与交接班确认',
+            members: 62,
+            scope: '生产运行部',
+          },
+          {
+            id: 'r9',
+            name: '设备点检员',
+            code: 'device_inspector',
+            desc: '设备台账查询、点检工单接收与处理',
+            members: 41,
+            scope: '设备管理部',
+          },
+          {
+            id: 'r10',
+            name: '档案管理员',
+            code: 'archive_keeper',
+            desc: '文件归档、借阅审批与历史版本追溯',
+            members: 3,
+            scope: '档案库',
+          },
+          {
+            id: 'r11',
+            name: '环保监察员',
+            code: 'env_inspector',
+            desc: '环保指标监测录入与超标预警处置',
+            members: 7,
+            scope: '安全环保保卫部',
+          },
+          {
+            id: 'r12',
+            name: '只读审计员',
+            code: 'auditor_readonly',
+            desc: '跨模块业务数据只读查看与操作日志审计',
+            members: 2,
+            scope: '只读',
+          },
+        ];
+
+        const DEPTS = {
+          id: 'd0',
+          name: '云江能源有限公司',
+          count: 486,
+          children: [
+            { id: 'd101', name: '公司领导', count: 6 },
+            {
+              id: 'd102',
+              name: '安全环保保卫部',
+              count: 38,
+              children: [
+                { id: 'd1021', name: '安全管理室', count: 12 },
+                { id: 'd1022', name: '环保监察室', count: 10 },
+                { id: 'd1023', name: '消防保卫班', count: 16 },
+              ],
+            },
+            {
+              id: 'd103',
+              name: '生产运行部',
+              count: 124,
+              children: [
+                { id: 'd1031', name: '运行一值', count: 30 },
+                { id: 'd1032', name: '运行二值', count: 31 },
+                { id: 'd1033', name: '集控中心', count: 24 },
+              ],
+            },
+            {
+              id: 'd104',
+              name: '燃料管理部',
+              count: 76,
+              children: [
+                { id: 'd1041', name: '燃料计划班', count: 14 },
+                { id: 'd1042', name: '煤场管理班', count: 28 },
+                { id: 'd1043', name: '采样化验班', count: 19 },
+              ],
+            },
+            {
+              id: 'd105',
+              name: '财务管理部',
+              count: 26,
+              children: [
+                { id: 'd1051', name: '会计核算组', count: 11 },
+                { id: 'd1052', name: '资金结算组', count: 8 },
+              ],
+            },
+            {
+              id: 'd106',
+              name: '设备管理部',
+              count: 68,
+              children: [
+                { id: 'd1061', name: '锅炉检修班', count: 22 },
+                { id: 'd1062', name: '电气检修班', count: 20 },
+              ],
+            },
+          ],
+        };
+
+        const deptById = {};
+        const deptPath = {};
+        function indexDepts(node, path) {
+          deptById[node.id] = node;
+          deptPath[node.id] = path ? path + ' / ' + node.name : node.name;
+          (node.children || []).forEach((c) => indexDepts(c, deptPath[node.id]));
+        }
+        indexDepts(DEPTS, '');
+
+        const ICONS = {
+          user: '<svg class="icon" style="width:18px;height:18px" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.7-4 2.9-6 7-6s6.3 2 7 6"/></svg>',
+          role: '<svg class="icon" style="width:18px;height:18px" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.4 8.2-8 10-4.6-1.8-8-5-8-10V6z"/><circle cx="12" cy="11" r="2"/><path d="M12 13v3"/></svg>',
+          dept: '<svg class="icon" style="width:18px;height:18px" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+        };
+        const WARN_SVG =
+          '<svg class="icon" style="width:13px;height:13px;stroke-width:2.2" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3L2.5 20h19z"/><path d="M12 9.5v4.5M12 17h.01"/></svg>';
+        const CARET_SVG =
+          '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+
+        const CONFIGS = {
+          multi: {
+            mode: 'user',
+            title: '选择用户',
+            subtitle: '远程分页 · 支持跨页勾选保留',
+            badge: '<span class="tag tag-brand">多选</span>',
+            placeholder: '搜索账号 / 姓名 / 部门 / 角色',
+            multiple: true,
+            initialSelected: ['u2', 'u5', 'u9'],
+            selected: ['u2', 'u5', 'u9'],
+            toolbarMeta: `<span style="display:inline-flex;align-items:center;gap:4px;color:var(--signal-ink)">${WARN_SVG}停用账号可选，已选标签带警示</span>`,
+            unit: '人',
+            noun: '用户',
+          },
+          exclude: {
+            mode: 'user',
+            title: '添加用户到「安全环保保卫部」',
+            subtitle: '排除已在目标部门的成员',
+            badge: '<span class="tag tag-brand">多选</span>',
+            placeholder: '搜索可添加的账号 / 姓名',
+            multiple: true,
+            excludeDept: '安全环保保卫部',
+            initialSelected: ['u8', 'u11'],
+            selected: ['u8', 'u11'],
+            toolbarMeta: `<span class="tag tag-excluded">排除部门：安全环保保卫部</span>`,
+            unit: '人',
+            noun: '用户',
+          },
+          echo: {
+            mode: 'user',
+            title: '编辑部门负责人',
+            subtitle: '场景：组织架构 / 燃料管理部 / 负责人维护',
+            badge: '<span class="tag tag-info">单选</span>',
+            placeholder: '搜索负责人姓名 / 账号',
+            multiple: false,
+            initialSelected: ['u8'],
+            selected: ['u8'],
+            prioritizeFirst: 'u8',
+            echo: true,
+            toolbarMeta: `<span>回显字段：<b class="mono" style="color:var(--text-2)">selectedIds</b></span>`,
+            unit: '人',
+            noun: '负责人',
+          },
+          role: {
+            mode: 'role',
+            title: '选择角色',
+            subtitle: '为账号或流程节点分配角色',
+            badge: '<span class="tag tag-violet">角色</span>',
+            placeholder: '输入角色名称 / 编码搜索',
+            multiple: true,
+            initialSelected: ['r1', 'r3'],
+            selected: ['r1', 'r3'],
+            unit: '个',
+            noun: '角色',
+          },
+          dept: {
+            mode: 'dept',
+            title: '选择部门',
+            subtitle: '组织树多选 · 勾选上下级互不强制联动',
+            badge: '<span class="tag tag-brand">多选</span>',
+            placeholder: '搜索部门名称（回车筛选）',
+            multiple: true,
+            initialSelected: ['d102', 'd1041', 'd103'],
+            selected: ['d102', 'd1041', 'd103'],
+            unit: '个',
+            noun: '部门',
+          },
+        };
+
+        const instances = {};
+        let instSeq = 0;
+
+        function isExcluded(inst, user) {
+          return Boolean(inst.excludeDept && (user.dept === inst.excludeDept || user.dept === inst.excludeDept));
+        }
+        function findUser(id) {
+          return USERS.find((u) => u.id === id);
+        }
+        function findRole(id) {
+          return ROLES.find((r) => r.id === id);
+        }
+
+        function buildShell(inst) {
+          const root = inst.mount;
+          const unitLabel = inst.mode === 'user' ? '人' : inst.mode === 'role' ? '个' : '个';
+          inst.unit = unitLabel;
+          root.innerHTML = `
+      <div class="picker-dialog" role="dialog" aria-modal="true" aria-label="${inst.title}">
+        <div class="pd-header">
+          <div class="pd-title-side">
+            <span class="pd-mode-icon">${ICONS[inst.mode]}</span>
+            <div>
+              <div class="pd-title-line"><h3 class="pd-title">${inst.title}</h3><span class="badge-slot">${inst.badge}</span></div>
+              <div class="pd-subtitle">${inst.subtitle}</div>
+            </div>
+          </div>
+          <div class="pd-header-right"><button type="button" class="pd-close" aria-label="关闭选择弹窗">×</button></div>
+        </div>
+        <div class="pd-body">
+          <div class="pd-toolbar">
+            <div class="search-box">
+              <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+              <input type="text" class="search-input" placeholder="${inst.placeholder}" aria-label="关键字搜索" autocomplete="off">
+            </div>
+            <button type="button" class="btn btn-primary btn-sm search-btn">搜索</button>
+            <button type="button" class="btn btn-sm reset-btn">重置</button>
+            <div class="pd-toolbar-meta">
+              ${inst.mode === 'role' ? `<span class="mode-switch">多选<button type="button" class="switch-btn multi-switch" role="switch" aria-checked="${inst.multiple}" aria-label="多选模式开关"></button></span><span class="role-select-all-meta"></span>` : ''}
+              ${inst.mode === 'dept' ? `<button type="button" class="btn btn-sm expand-all-btn">全部展开</button><button type="button" class="btn btn-sm collapse-all-btn">全部收起</button>` : ''}
+              ${inst.toolbarMeta || ''}
+            </div>
+          </div>
+          <div class="picker-selected">
+            <div class="ps-head"><span class="ps-summary"></span><button type="button" class="link-btn clear-btn">清空</button></div>
+            <div class="ps-tags"></div>
+          </div>
+          <div class="extra-slot"></div>
+          <div class="content-slot"></div>
+          <div class="pagination-slot"></div>
+        </div>
+        <div class="pd-footer">
+          <span class="pd-feedback">已选 0 ${inst.unit}</span>
+          <div class="pd-actions">
+            <button type="button" class="btn cancel-btn">取消</button>
+            <button type="button" class="btn btn-primary confirm-btn">确定</button>
+          </div>
+        </div>
+      </div>
+      <div class="reopen-card">
+        <p>「${inst.title}」已关闭，已选结果未提交。</p>
+        <button type="button" class="btn btn-primary reopen-btn">重新打开选择弹窗</button>
+      </div>`;
+
+          root.querySelector('.search-btn').addEventListener('click', () => {
+            inst.appliedKeyword = root.querySelector('.search-input').value.trim();
+            inst.page = 1;
+            inst.echoInitialSort = false;
+            renderContent(inst);
+            setFeedback(
+              inst,
+              inst.appliedKeyword ? `已按「${inst.appliedKeyword}」筛选候选${inst.noun}` : `已展示全部候选${inst.noun}`,
+              false,
+            );
+          });
+          root.querySelector('.search-input').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              root.querySelector('.search-btn').click();
+            }
+          });
+          root.querySelector('.reset-btn').addEventListener('click', () => {
+            root.querySelector('.search-input').value = '';
+            inst.appliedKeyword = '';
+            inst.page = 1;
+            inst.echoInitialSort = true;
+            renderContent(inst);
+            setFeedback(inst, '已重置搜索条件与页码（保留已选结果）', false);
+          });
+          root.querySelector('.clear-btn').addEventListener('click', () => {
+            inst.selected = [];
+            syncSelectionUI(inst);
+            renderContent(inst);
+            setFeedback(inst, '已清空已选项（原型内存态）', false);
+          });
+          root.querySelector('.ps-tags').addEventListener('click', (e) => {
+            const btn = e.target.closest('.tag-remove');
+            if (!btn) return;
+            const id = btn.dataset.id;
+            inst.selected = inst.selected.filter((item) => item !== id);
+            syncSelectionUI(inst);
+            renderContent(inst);
+            setFeedback(inst, `已移除 1 项，剩余 ${inst.selected.length} 项`, false);
+          });
+          root.querySelector('.cancel-btn').addEventListener('click', () => {
+            inst.selected = [...inst.initialSelected];
+            inst.appliedKeyword = '';
+            root.querySelector('.search-input').value = '';
+            inst.page = 1;
+            renderContent(inst);
+            setFeedback(inst, '已恢复打开弹窗时的初始勾选（取消不提交）', false);
+          });
+          root.querySelector('.confirm-btn').addEventListener('click', () => {
+            const names = getSelectedEntries(inst).map((x) => x.name);
+            setFeedback(
+              inst,
+              `原型确认：已回传 ${inst.selected.length} 个 ID${names.length ? '（' + names.slice(0, 3).join('、') + (names.length > 3 ? ' 等' : '') + '）' : ''}`,
+              false,
+            );
+          });
+          root.querySelector('.pd-close').addEventListener('click', () => {
+            root.querySelector('.picker-dialog').style.display = 'none';
+            root.querySelector('.reopen-card').style.display = 'block';
+          });
+          root.querySelector('.reopen-btn').addEventListener('click', () => {
+            root.querySelector('.reopen-card').style.display = 'none';
+            root.querySelector('.picker-dialog').style.display = 'block';
+          });
+
+          if (inst.mode === 'user') {
+            root.querySelector('.content-slot').addEventListener('click', (e) => onUserTableClick(inst, e));
+            root.querySelector('.content-slot').addEventListener('change', (e) => {
+              if (e.target.classList.contains('ck-header')) {
+                toggleUserPage(inst, e.target.checked);
+                return;
+              }
+              if (e.target.matches('.user-ck')) {
+                const tr = e.target.closest('tr[data-id]');
+                if (tr) applyUserToggle(inst, tr.dataset.id, e.target.checked);
+              }
+            });
+          }
+          if (inst.mode === 'role') {
+            root.querySelector('.content-slot').addEventListener('click', (e) => onRoleListClick(inst, e));
+            root.querySelector('.multi-switch').addEventListener('click', (e) => {
+              inst.multiple = !inst.multiple;
+              e.currentTarget.setAttribute('aria-checked', String(inst.multiple));
+              root.querySelector('.badge-slot').innerHTML = inst.multiple
+                ? '<span class="tag tag-violet">多选</span>'
+                : '<span class="tag tag-info">单选</span>';
+              if (!inst.multiple && inst.selected.length > 1) inst.selected = [inst.selected[0]];
+              const meta = root.querySelector('.role-select-all-meta');
+              if (meta) meta.innerHTML = '';
+              syncRoleMeta(inst);
+              renderContent(inst);
+              setFeedback(
+                inst,
+                inst.multiple ? '已切换为多选模式（复选框）' : '已切换为单选模式（单选按钮，已保留首个已选项）',
+                false,
+              );
+            });
+            syncRoleMeta(inst);
+          }
+          root.addEventListener('click', (e) => {
+            const btn = e.target.closest('.role-page-all');
+            if (!btn) return;
+            const kw = inst.appliedKeyword.toLowerCase();
+            const list = ROLES.filter(
+              (r) => !kw || r.name.toLowerCase().includes(kw) || r.code.toLowerCase().includes(kw),
+            );
+            const ids = list.slice((inst.page - 1) * inst.pageSize, inst.page * inst.pageSize).map((r) => r.id);
+            inst.selected = Array.from(new Set([...inst.selected, ...ids]));
+            renderContent(inst);
+            setFeedback(inst, `已全选本页 ${ids.length} 个角色`, false);
+          });
+
+          if (inst.mode === 'dept') {
+            root.querySelector('.content-slot').addEventListener('click', (e) => onDeptTreeClick(inst, e));
+            root.querySelector('.content-slot').addEventListener('change', (e) => {
+              if (e.target.matches('input[data-check]')) {
+                applyDeptCheck(inst, e.target.dataset.check, e.target.checked);
+              }
+            });
+            root.querySelector('.expand-all-btn').addEventListener('click', () => {
+              inst.collapsed.clear();
+              renderDeptTree(inst);
+              setFeedback(inst, '已展开全部组织节点', false);
+            });
+            root.querySelector('.collapse-all-btn').addEventListener('click', () => {
+              collectParentIds(DEPTS).forEach((id) => inst.collapsed.add(id));
+              renderDeptTree(inst);
+              setFeedback(inst, '已收起全部下级部门', false);
+            });
+          }
+
+          renderContent(inst);
+        }
+
+        function syncRoleMeta(inst) {
+          const meta = inst.mount.querySelector('.role-select-all-meta');
+          if (meta)
+            meta.innerHTML = inst.multiple
+              ? `<button type="button" class="link-btn role-page-all">全选本页</button>`
+              : '';
+        }
+
+        function collectParentIds(node, out = []) {
+          if (node.children && node.children.length) {
+            out.push(node.id);
+            node.children.forEach((c) => collectParentIds(c, out));
+          }
+          return out;
+        }
+
+        function setFeedback(inst, text, isAlert) {
+          const el = inst.mount.querySelector('.pd-feedback');
+          el.textContent = text;
+          el.classList.toggle('is-alert', Boolean(isAlert));
+        }
+
+        function getSelectedEntries(inst) {
+          if (inst.mode === 'user') return inst.selected.map(findUser).filter(Boolean);
+          if (inst.mode === 'role') return inst.selected.map(findRole).filter(Boolean);
+          return inst.selected.map((id) => deptById[id]).filter(Boolean);
+        }
+
+        function renderSelectedPanel(inst) {
+          const summary = inst.mount.querySelector('.ps-summary');
+          const tags = inst.mount.querySelector('.ps-tags');
+          summary.innerHTML = `已选 <span class="ps-count">${inst.selected.length}</span> ${inst.unit}，点击 × 可移除`;
+          const list = getSelectedEntries(inst);
+          if (!list.length) {
+            tags.innerHTML = `<div class="sel-empty">暂未选择${inst.noun}，勾选下方${inst.mode === 'dept' ? '部门树节点' : '列表项'}后会显示在这里</div>`;
+            return;
+          }
+          tags.innerHTML = list
+            .map((item) => {
+              const warn = inst.mode === 'user' && item.status === 'disabled';
+              const label = warn ? `${item.name}（已停用）` : item.name;
+              return `<span class="sel-tag${warn ? ' is-warn' : ''}" title="${warn ? '停用账号：保留可选但明确警示' : label}">
+        ${warn ? WARN_SVG : ''}<span>${label}</span>
+        <button type="button" class="tag-remove" data-id="${item.id}" aria-label="移除 ${label}">×</button>
+      </span>`;
+            })
+            .join('');
+        }
+
+        function getFilteredUsers(inst) {
+          const kw = inst.appliedKeyword.toLowerCase();
+          let list = USERS.filter(
+            (u) => !kw || [u.name, u.username, u.dept, u.role].some((s) => s.toLowerCase().includes(kw)),
+          );
+          if (inst.echoInitialSort && inst.prioritizeFirst) {
+            list = [...list].sort((a, b) =>
+              a.id === inst.prioritizeFirst ? -1 : b.id === inst.prioritizeFirst ? 1 : 0,
+            );
+          }
+          return list;
+        }
+
+        function userRowHTML(inst, u) {
+          const excluded = isExcluded(inst, u);
+          const checked = inst.selected.includes(u.id);
+          const disabled = u.status === 'disabled';
+          const cls = [
+            checked ? 'is-checked' : '',
+            excluded ? 'is-excluded' : '',
+            inst.echo && u.id === inst.prioritizeFirst ? 'echo-origin' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+          const inputHTML = `<input type="${inst.multiple ? 'checkbox' : 'radio'}" class="ck user-ck"${inst.multiple ? '' : ` name="echo-radio-${inst.id}"`} data-id="${u.id}" ${checked ? 'checked' : ''} ${excluded ? 'disabled' : ''} aria-label="选择 ${u.name}"${excluded ? ` title="${u.name} 已在${inst.excludeDept}"` : ''}>`;
+          return `<tr class="${cls}" data-id="${u.id}" data-excluded="${excluded ? '1' : '0'}" title="${excluded ? `点击原因提示：已在${inst.excludeDept}` : '点击行可切换勾选'}">
+      <td style="text-align:center">${inputHTML}</td>
+      <td>
+        <div class="u-name-cell">${avatarHTML(u.name)}<span class="u-name">${u.name}</span>
+          ${excluded ? '<span class="tag tag-excluded">已在部门</span>' : ''}
+          ${inst.echo && u.id === inst.prioritizeFirst ? '<span class="tag tag-brand">当前负责人</span>' : ''}
+        </div>
+      </td>
+      <td><span class="u-account">${u.username}</span></td>
+      <td><span class="u-dept" title="${u.dept}">${u.dept}</span></td>
+      <td><span class="tag role-tag" title="${u.role}">${u.role}</span></td>
+      <td><div class="status-cell"><span class="tag ${disabled ? 'tag-danger' : 'tag-success'}">${disabled ? '停用' : '启用'}</span>${disabled ? `<span class="warn-mark" title="停用账号仍可选择，确认提交前请留意账号状态">${WARN_SVG}</span>` : ''}</div></td>
+    </tr>`;
+        }
+
+        function paginationHTML(inst, total) {
+          const pages = Math.max(1, Math.ceil(total / inst.pageSize));
+          if (inst.page > pages) inst.page = pages;
+          let nums = '';
+          for (let p = 1; p <= pages; p++) {
+            nums += `<button type="button" class="pg-btn page-num${p === inst.page ? ' is-current' : ''}" data-page="${p}">${p}</button>`;
+          }
+          return `<div class="table-pagination">
+      <span>共 <b class="mono" style="color:var(--text-2)">${total}</b> 条 · 已跨页选中 ${inst.selected.length} 项</span>
+      <div class="pg-controls">
+        <select class="pg-size" aria-label="每页条数"><option value="10" ${inst.pageSize === 10 ? 'selected' : ''}>10 条/页</option><option value="20" ${inst.pageSize === 20 ? 'selected' : ''}>20 条/页</option></select>
+        <button type="button" class="pg-btn pg-prev" ${inst.page <= 1 ? 'disabled' : ''} aria-label="上一页">‹</button>
+        ${nums}
+        <button type="button" class="pg-btn pg-next" ${inst.page >= pages ? 'disabled' : ''} aria-label="下一页">›</button>
+      </div>
+    </div>`;
+        }
+
+        function bindPagination(inst, slot, total) {
+          slot.innerHTML = paginationHTML(inst, total);
+          slot.querySelectorAll('.page-num').forEach((b) =>
+            b.addEventListener('click', () => {
+              inst.page = Number(b.dataset.page);
+              inst.echoInitialSort = false;
+              renderContent(inst);
+            }),
+          );
+          slot.querySelector('.pg-prev').addEventListener('click', () => {
+            inst.page = Math.max(1, inst.page - 1);
+            inst.echoInitialSort = false;
+            renderContent(inst);
+          });
+          slot.querySelector('.pg-next').addEventListener('click', () => {
+            inst.page += 1;
+            inst.echoInitialSort = false;
+            renderContent(inst);
+          });
+          slot.querySelector('.pg-size').addEventListener('change', (e) => {
+            inst.pageSize = Number(e.target.value);
+            inst.page = 1;
+            inst.echoInitialSort = false;
+            renderContent(inst);
+          });
+        }
+
+        function renderUserTable(inst) {
+          const list = getFilteredUsers(inst);
+          const start = (inst.page - 1) * inst.pageSize;
+          const pageItems = list.slice(start, start + inst.pageSize);
+          const echoBanner = inst.echo
+            ? `<div class="echo-banner">
+      <span>编辑负责人回显：当前负责人「马晓峰」已默认勾选（<span class="mono">selectedIds: ['u8']</span>），可直接改选其他成员。</span>
+      <span class="tag tag-brand">打开即回显</span>
+    </div>`
+            : '';
+          inst.mount.querySelector('.extra-slot').innerHTML = echoBanner;
+          inst.mount.querySelector('.content-slot').innerHTML = `
+      <div class="table-box">
+        <table class="user-table">
+          <colgroup><col style="width:42px"><col style="width:188px"><col style="width:114px"><col style="width:188px"><col><col style="width:112px"></colgroup>
+          <thead><tr>
+            <th style="text-align:center">${inst.multiple ? '<input type="checkbox" class="ck ck-header" aria-label="全选本页可选用户">' : ''}</th>
+            <th>姓名</th><th>账号</th><th>部门</th><th>角色</th><th>状态</th>
+          </tr></thead>
+          <tbody>${pageItems.length ? pageItems.map((u) => userRowHTML(inst, u)).join('') : `<tr><td colspan="6" style="text-align:center;height:120px;color:var(--text-3)">暂无匹配的用户</td></tr>`}</tbody>
+        </table>
+      </div>`;
+          bindPagination(inst, inst.mount.querySelector('.pagination-slot'), list.length);
+          syncSelectionUI(inst);
+        }
+
+        function onUserTableClick(inst, e) {
+          const tr = e.target.closest('tr[data-id]');
+          if (!tr) return;
+          const id = tr.dataset.id;
+          if (tr.dataset.excluded === '1') {
+            if (e.target.closest('input')) return;
+            tr.classList.add('flash-denied');
+            setTimeout(() => tr.classList.remove('flash-denied'), 700);
+            const u = findUser(id);
+            setFeedback(inst, `不可添加：「${u.name}」已在${inst.excludeDept}，无需重复加入`, true);
+            return;
+          }
+          if (e.target.closest('input')) return;
+          applyUserToggle(inst, id);
+        }
+
+        function applyUserToggle(inst, id, checked) {
+          const u = findUser(id);
+          if (!u || isExcluded(inst, u)) return;
+          if (inst.multiple) {
+            const shouldCheck = typeof checked === 'boolean' ? checked : !inst.selected.includes(id);
+            if (shouldCheck) {
+              if (!inst.selected.includes(id)) inst.selected = [...inst.selected, id];
+            } else {
+              inst.selected = inst.selected.filter((x) => x !== id);
+            }
+          } else {
+            inst.selected = [id];
+          }
+          syncSelectionUI(inst);
+          setFeedback(
+            inst,
+            u.status === 'disabled'
+              ? `已选择停用账号「${u.name}」，提交前请确认其业务状态`
+              : `已更新选择：${inst.selected.length} 人`,
+            u.status === 'disabled',
+          );
+        }
+
+        function toggleUserPage(inst, checked) {
+          const list = getFilteredUsers(inst);
+          const pageItems = list
+            .slice((inst.page - 1) * inst.pageSize, inst.page * inst.pageSize)
+            .filter((u) => !isExcluded(inst, u));
+          const ids = pageItems.map((u) => u.id);
+          if (!inst.multiple) {
+            if (checked && ids.length) inst.selected = [ids[0]];
+          } else if (checked) {
+            inst.selected = Array.from(new Set([...inst.selected, ...ids]));
+          } else {
+            inst.selected = inst.selected.filter((id) => !ids.includes(id));
+          }
+          renderUserTable(inst);
+          setFeedback(inst, checked ? '已勾选本页全部可选用户（排除项保持禁用）' : '已取消本页勾选', false);
+        }
+
+        function renderRoleList(inst) {
+          const kw = inst.appliedKeyword.toLowerCase();
+          const list = ROLES.filter((r) => !kw || [r.name, r.code, r.desc].some((s) => s.toLowerCase().includes(kw)));
+          const pageItems = list.slice((inst.page - 1) * inst.pageSize, inst.page * inst.pageSize);
+          inst.mount.querySelector('.extra-slot').innerHTML = '';
+          inst.mount.querySelector('.content-slot').innerHTML = `<div class="role-list">
+      <div class="role-list-head"><span>角色名称与权限编码</span><span>${inst.multiple ? '可多选 · 点击整行勾选' : '单选模式 · 点击选择唯一角色'}</span></div>
+      ${pageItems
+        .map((r) => {
+          const checked = inst.selected.includes(r.id);
+          return `<div class="role-row${checked ? ' is-checked' : ''}" data-id="${r.id}">
+          <input type="${inst.multiple ? 'checkbox' : 'radio'}" class="ck" ${inst.multiple ? '' : `name="role-radio-${inst.id}"`} ${checked ? 'checked' : ''} aria-label="选择角色 ${r.name}">
+          <span class="role-ic">${ICONS.role}</span>
+          <div><div class="role-name-line"><span class="role-name">${r.name}</span><span class="role-code">${r.code}</span></div></div>
+          <div class="role-desc" title="${r.desc}">${r.desc}</div>
+          <div class="role-members"><b>${r.members}</b> 人 · <span class="tag tag-info" style="margin-left:4px">${r.scope}</span></div>
+        </div>`;
+        })
+        .join('')}
+    </div>`;
+          bindPagination(inst, inst.mount.querySelector('.pagination-slot'), list.length);
+        }
+
+        function onRoleListClick(inst, e) {
+          const row = e.target.closest('.role-row');
+          if (!row) return;
+          const id = row.dataset.id;
+          if (inst.multiple) {
+            inst.selected = inst.selected.includes(id) ? inst.selected.filter((x) => x !== id) : [...inst.selected, id];
+          } else {
+            inst.selected = [id];
+          }
+          renderRoleList(inst);
+          setFeedback(inst, `当前已选 ${inst.selected.length} 个角色`, false);
+        }
+
+        function subtreeMatches(node, kw) {
+          if (!kw || node.name.toLowerCase().includes(kw)) return true;
+          return (node.children || []).some((c) => subtreeMatches(c, kw));
+        }
+
+        function renderDeptTree(inst) {
+          const kw = inst.appliedKeyword.toLowerCase();
+          const rows = [];
+          function walk(node, level) {
+            if (!subtreeMatches(node, kw)) return;
+            const hasKids = node.children && node.children.length > 0;
+            const collapsed = !kw && inst.collapsed.has(node.id);
+            const checked = inst.selected.includes(node.id);
+            const pathText =
+              level > 0 ? (level >= 2 ? deptPath[node.id].split(' / ').slice(1, -1).join(' / ') : '') : '';
+            rows.push(`<div class="tree-row${checked ? ' is-checked' : ''}" data-id="${node.id}" style="padding-left:${10 + level * 24}px">
+        <button type="button" class="tree-caret${hasKids ? '' : ' leaf'}${collapsed ? ' is-collapsed' : ''}" data-toggle="${node.id}" aria-label="${collapsed ? '展开' : '收起'} ${node.name}" ${hasKids ? '' : 'tabindex="-1"'}>${CARET_SVG}</button>
+        <input type="checkbox" class="ck" data-check="${node.id}" ${checked ? 'checked' : ''} aria-label="勾选 ${node.name}">
+        <span class="tree-name">${node.name}</span>
+        ${pathText ? `<span class="tree-path">${pathText}</span>` : ''}
+        <span class="tree-count">${node.count} 人</span>
+      </div>`);
+            if (hasKids && !collapsed) node.children.forEach((c) => walk(c, level + 1));
+          }
+          walk(DEPTS, 0);
+          inst.mount.querySelector('.extra-slot').innerHTML = '';
+          inst.mount.querySelector('.content-slot').innerHTML =
+            `<div class="tree-box" role="tree" aria-label="部门选择树">
+      ${rows.length ? rows.join('') : `<div style="padding:60px 20px;text-align:center;color:var(--text-3);font-size:12px">未找到匹配「${inst.appliedKeyword}」的部门</div>`}
+    </div><div class="tree-foot" style="margin-top:8px"><span>可独立勾选任意层级（checkStrictly）· 点击行切换勾选</span><span>树内共 ${Object.keys(deptById).length} 个节点</span></div>`;
+          inst.mount.querySelector('.pagination-slot').innerHTML = '';
+        }
+
+        function onDeptTreeClick(inst, e) {
+          const toggleBtn = e.target.closest('[data-toggle]');
+          if (toggleBtn) {
+            e.stopPropagation();
+            const id = toggleBtn.dataset.toggle;
+            if (inst.collapsed.has(id)) inst.collapsed.delete(id);
+            else inst.collapsed.add(id);
+            renderDeptTree(inst);
+            return;
+          }
+          if (e.target.closest('input')) return;
+          const row = e.target.closest('.tree-row');
+          if (!row) return;
+          const id = row.dataset.id;
+          applyDeptCheck(inst, id, !inst.selected.includes(id));
+        }
+
+        function applyDeptCheck(inst, id, checked) {
+          if (checked && !inst.selected.includes(id)) inst.selected = [...inst.selected, id];
+          if (!checked) inst.selected = inst.selected.filter((x) => x !== id);
+          renderDeptTree(inst);
+          renderSelectedPanel(inst);
+          setFeedback(inst, `已${inst.selected.includes(id) ? '勾选' : '取消'}部门「${deptById[id].name}」`, false);
+        }
+
+        function defaultFeedback(inst) {
+          return inst.mode === 'dept'
+            ? `已选 ${inst.selected.length} ${inst.unit} · 勾选状态在展开/收起后保留`
+            : `已选 ${inst.selected.length} ${inst.unit} · 跨页勾选状态自动保留`;
+        }
+
+        function syncSelectionUI(inst) {
+          renderSelectedPanel(inst);
+          if (inst.mode === 'user') {
+            inst.mount.querySelectorAll('.user-table tbody tr[data-id]').forEach((tr) => {
+              const id = tr.dataset.id;
+              const checked = inst.selected.includes(id);
+              tr.classList.toggle('is-checked', checked);
+              const input = tr.querySelector('.user-ck');
+              if (input) input.checked = checked;
+            });
+            const list = getFilteredUsers(inst);
+            const pageItems = list
+              .slice((inst.page - 1) * inst.pageSize, inst.page * inst.pageSize)
+              .filter((u) => !isExcluded(inst, u));
+            const selCount = pageItems.filter((u) => inst.selected.includes(u.id)).length;
+            const head = inst.mount.querySelector('.ck-header');
+            if (head) {
+              head.checked = pageItems.length > 0 && selCount === pageItems.length;
+              head.indeterminate = selCount > 0 && selCount < pageItems.length;
+            }
+            const total = list.length;
+            const label = inst.mount.querySelector('.table-pagination > span');
+            if (label)
+              label.innerHTML = `共 <b class="mono" style="color:var(--text-2)">${total}</b> 条 · 已跨页选中 ${inst.selected.length} 项`;
+          }
+          if (inst.mode === 'role') {
+            inst.mount.querySelectorAll('.role-row').forEach((row) => {
+              const checked = inst.selected.includes(row.dataset.id);
+              row.classList.toggle('is-checked', checked);
+              row.querySelector('input').checked = checked;
+            });
+          }
+          setFeedback(inst, defaultFeedback(inst), false);
+        }
+
+        function renderContent(inst) {
+          if (inst.mode === 'user') renderUserTable(inst);
+          else if (inst.mode === 'role') renderRoleList(inst);
+          else renderDeptTree(inst);
+          renderSelectedPanel(inst);
+          setFeedback(inst, defaultFeedback(inst), false);
+        }
+
+        document.querySelectorAll('.modal-mount').forEach((mount) => {
+          const cfgKey = mount.dataset.config;
+          const base = CONFIGS[cfgKey];
+          const inst = Object.assign({}, base, {
+            id: ++instSeq,
+            mount,
+            selected: [...base.selected],
+            initialSelected: [...base.initialSelected],
+            keyword: '',
+            appliedKeyword: '',
+            page: 1,
+            pageSize: 10,
+            collapsed: new Set(['d105', 'd106']),
+            echoInitialSort: Boolean(base.echo),
+            unit: base.mode === 'user' ? '人' : '个',
+            noun: base.noun || (base.mode === 'role' ? '角色' : '部门'),
+          });
+          instances[cfgKey] = inst;
+          buildShell(inst);
+        });
+
+        document.getElementById('themeToggle').addEventListener('click', () => {
+          const dark = document.documentElement.classList.toggle('dark');
+          document.getElementById('themeCurrent').textContent = dark ? '玄岩' : '暖石纸白';
+          const btn = document.getElementById('themeToggle');
+          btn.setAttribute('aria-pressed', String(dark));
+          document.getElementById('themeIcon').innerHTML = dark
+            ? '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>'
+            : '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>';
+        });
+      })();
+    </script>
+  </body>
+</html>

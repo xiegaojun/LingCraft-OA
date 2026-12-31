@@ -1,0 +1,7 @@
+{
+  "name": "flow",
+  "type": "module",
+  "eggModule": {
+    "name": "flow"
+  }
+}

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>发布管理 · 高保真交互设计稿</title>
+    <link rel="stylesheet" href="./prototype.css" />
+  </head>
+  <body>
+    <nav class="proto-bar">
+      <span class="brand">设计稿预览</span>
+      <button class="btn sm" data-act="view" data-val="release" data-sync="view">发布管理应用</button>
+      <button class="btn sm" data-act="view" data-val="theme" data-sync="view">主题与组件状态板</button>
+      <button class="btn sm" data-act="view" data-val="formdesigner" data-sync="view">表单设计器修复</button>
+      <span class="sep"></span>
+      <span id="role-controls" style="display: inline-flex; gap: 6px">
+        <button class="btn sm" data-act="role" data-val="dev" data-sync="role">开发环境视角</button>
+        <button class="btn sm" data-act="role" data-val="test" data-sync="role">测试环境本机视角</button>
+        <button class="btn sm" data-act="role" data-val="prod" data-sync="role">生产环境本机视角</button>
+      </span>
+      <span class="sep"></span>
+      <button class="btn sm" data-act="theme" data-val="dark" data-sync="theme">深色「玄岩」</button>
+      <button class="btn sm" data-act="theme" data-val="light" data-sync="theme">浅色「暖石纸白」</button>
+      <span class="sep"></span>
+      <button class="btn sm plain-primary" data-act="proto-modal" data-val="publish" data-sync="modal">发布弹窗</button>
+      <button class="btn sm plain-primary" data-act="proto-modal" data-val="publishRunning" data-sync="modal">
+        发布进度
+      </button>
+      <button class="btn sm plain-primary" data-act="proto-modal" data-val="switch" data-sync="modal">
+        版本切换确认
+      </button>
+      <button class="btn sm plain-primary" data-act="proto-modal" data-val="delete" data-sync="modal">
+        物理删除确认
+      </button>
+      <button class="btn sm plain-primary" data-act="proto-modal" data-val="detail" data-sync="modal">台账详情</button>
+      <button class="btn sm plain-primary" data-act="proto-modal" data-val="event" data-sync="modal">事件弹窗</button>
+    </nav>
+    <main id="app"></main>
+    <script src="./data.js"></script>
+    <script src="./views-release.js"></script>
+    <script src="./views-theme.js"></script>
+    <script src="./prototype.js"></script>
+  </body>
+</html>
