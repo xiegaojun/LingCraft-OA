@@ -37,6 +37,13 @@ export interface ReleaseContext {
   envs: ReleaseEnvSummary[];
 }
 
+/** 当前运行版本信息（GET /api/release/version-info，仅需登录） */
+export interface ReleaseVersionInfo {
+  version: string;
+  releaseId: string;
+  buildTime: string | null;
+}
+
 export interface ReleaseServerDto {
   id: number;
   name: string;
@@ -229,6 +236,10 @@ export interface SslPrecheckResult {
 
 export function fetchReleaseContext(): Promise<ReleaseContext> {
   return request<ReleaseContext>({ url: '/release/context', method: 'GET' });
+}
+
+export function fetchReleaseVersionInfo(): Promise<ReleaseVersionInfo> {
+  return request<ReleaseVersionInfo>({ url: '/release/version-info', method: 'GET' });
 }
 
 export function fetchReleaseServers(): Promise<ReleaseServerDto[]> {

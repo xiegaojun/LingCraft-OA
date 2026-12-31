@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
+import { CircleCheck, CopyDocument, InfoFilled, Refresh, Top, Warning } from '@element-plus/icons-vue';
 import { ApiError } from '@/api/http';
+import { fetchReleaseVersionInfo, type ReleaseVersionInfo } from '@/api/release';
 import { useDesktopStore } from '@/stores/desktop';
 import { useSettingsStore } from '@/stores/settings';
 import type { DesktopSortBy, DesktopViewMode, MenuItem, ThemeMode } from '@/types/api';
@@ -11,7 +13,8 @@ import type { DesktopSortBy, DesktopViewMode, MenuItem, ThemeMode } from '@/type
  * - 主题：深色「玄岩」（默认）/ 浅色，切换立即生效并持久化；
  * - 桌面偏好：图标排序（默认/名称/类型）与显示方式（大图标/小图标），桌面图标实际使用；
  * - 待办浮窗显示开关（供待办浮窗使用）；
- * - 快捷入口：打开个人中心窗口。
+ * - 快捷入口：打开个人中心窗口；
+ * - 版本与更新：展示当前运行版本号/releaseId/构建时间，并检查同源 /version.json 最新版本。
  */
 defineProps<{
   menu: MenuItem;
@@ -37,8 +40,105 @@ async function load(): Promise<void> {
   }
 }
 
+type VersionCheckState = 'idle' | 'checking' | 'latest' | 'new' | 'error';
+
+const VERSION_CHECK_TIMEOUT_MS = 10_000;
+
+const versionInfo = ref<ReleaseVersionInfo | null>(null);
+const versionLoadError = ref('');
+const versionCheckState = ref<VersionCheckState>('idle');
+const latestReleaseId = ref('');
+const latestVersion = ref('');
+
+const versionStatusTitle = computed(() => {
+  switch (versionCheckState.value) {
+    case 'checking':
+      return '检查中…';
+    case 'latest':
+      return '已是最新版本';
+    case 'new':
+      return latestVersion.value ? `发现新版本 v${latestVersion.value}` : '发现新版本';
+    case 'error':
+      return '检查失败';
+    default:
+      return '未检查';
+  }
+});
+
+function formatBuildTime(iso: string | null): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+async function loadVersionInfo(): Promise<void> {
+  versionLoadError.value = '';
+  try {
+    versionInfo.value = await fetchReleaseVersionInfo();
+  } catch (error) {
+    versionLoadError.value = error instanceof ApiError ? error.message : '版本信息加载失败，请稍后重试';
+  }
+}
+
+async function copyReleaseId(): Promise<void> {
+  const releaseId = versionInfo.value?.releaseId;
+  if (!releaseId) return;
+  try {
+    await navigator.clipboard.writeText(releaseId);
+    ElMessage.success('已复制 releaseId');
+  } catch {
+    ElMessage.warning('复制失败，请手动选择复制');
+  }
+}
+
+async function checkLatestVersion(): Promise<void> {
+  if (versionCheckState.value === 'checking') return;
+  const currentReleaseId = versionInfo.value?.releaseId;
+  if (!currentReleaseId) return;
+  versionCheckState.value = 'checking';
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), VERSION_CHECK_TIMEOUT_MS);
+  try {
+    const response = await fetch(`/version.json?_t=${Date.now()}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`version.json 请求失败（HTTP ${response.status}）`);
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.includes('application/json')) throw new Error('version.json 响应不是 JSON');
+    const data = (await response.json()) as { releaseId?: unknown; version?: unknown } | null;
+    if (!data || typeof data.releaseId !== 'string' || !data.releaseId.trim()) {
+      throw new Error('version.json 缺少 releaseId');
+    }
+    const remoteReleaseId = data.releaseId.trim();
+    if (remoteReleaseId === currentReleaseId) {
+      latestReleaseId.value = '';
+      latestVersion.value = '';
+      versionCheckState.value = 'latest';
+    } else {
+      latestReleaseId.value = remoteReleaseId;
+      latestVersion.value = typeof data.version === 'string' ? data.version.trim() : '';
+      versionCheckState.value = 'new';
+    }
+  } catch {
+    versionCheckState.value = 'error';
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
+function refreshToLatest(): void {
+  if (!latestReleaseId.value) return;
+  const url = new URL(window.location.href);
+  url.searchParams.set('_v', latestReleaseId.value);
+  window.location.assign(url.toString());
+}
+
 onMounted(() => {
   void load();
+  void loadVersionInfo();
 });
 
 async function changeTheme(theme: ThemeMode): Promise<void> {
@@ -214,6 +314,130 @@ function openProfile(): void {
         <el-button type="primary" :disabled="!profileMenu" data-testid="settings-open-profile" @click="openProfile">
           打开个人中心
         </el-button>
+      </div>
+    </section>
+
+    <section class="settings-card" data-testid="settings-version-card">
+      <div class="settings-card-head">
+        <h3 class="settings-section-title">版本与更新</h3>
+        <p class="settings-desc">查看当前平台版本与构建信息</p>
+      </div>
+
+      <div v-if="versionLoadError" class="settings-version-load-error" data-testid="settings-version-load-error">
+        <span>版本信息加载失败：{{ versionLoadError }}</span>
+        <el-button size="small" data-testid="settings-version-load-retry" @click="loadVersionInfo">重新加载</el-button>
+      </div>
+      <div v-else class="settings-version-meta" data-testid="settings-version-meta">
+        <span class="settings-version-number" data-testid="settings-version-number">
+          v{{ versionInfo?.version || '—' }}
+        </span>
+        <span class="settings-version-divider" aria-hidden="true" />
+        <div class="settings-version-lines">
+          <div class="settings-version-line">
+            <span class="k">releaseId</span>
+            <span class="v" data-testid="settings-version-release-id" :title="versionInfo?.releaseId || undefined">
+              {{ versionInfo?.releaseId || '—' }}
+            </span>
+            <button
+              type="button"
+              class="settings-version-copy"
+              data-testid="settings-version-copy"
+              aria-label="复制 releaseId"
+              title="复制 releaseId"
+              :disabled="!versionInfo?.releaseId"
+              @click="copyReleaseId"
+            >
+              <CopyDocument />
+            </button>
+            <span class="settings-version-note">不可变唯一标识</span>
+          </div>
+          <div class="settings-version-line">
+            <span class="k">构建时间</span>
+            <span class="v" data-testid="settings-version-build-time" :title="versionInfo?.buildTime || undefined">
+              {{ formatBuildTime(versionInfo?.buildTime ?? null) }}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-row-label">
+          <span class="settings-row-title">检查最新版本</span>
+          <small class="settings-row-hint">
+            请求同源 /version.json 比对 releaseId（版本号允许重复，不以版本号字符串判新旧）
+          </small>
+        </div>
+        <el-button
+          type="primary"
+          class="settings-version-check-btn"
+          data-testid="settings-version-check"
+          :loading="versionCheckState === 'checking'"
+          :disabled="!versionInfo"
+          @click="checkLatestVersion"
+        >
+          <el-icon v-if="versionCheckState !== 'checking'"><Refresh /></el-icon>
+          <span>{{ versionCheckState === 'checking' ? '检查中…' : '检查最新版本' }}</span>
+        </el-button>
+      </div>
+
+      <div
+        class="settings-version-status"
+        :class="`is-${versionCheckState}`"
+        :data-state="versionCheckState"
+        data-testid="settings-version-status"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="settings-version-status-icon" aria-hidden="true">
+          <span v-if="versionCheckState === 'checking'" class="settings-version-spinner" />
+          <el-icon v-else-if="versionCheckState === 'latest'"><CircleCheck /></el-icon>
+          <el-icon v-else-if="versionCheckState === 'new'"><Top /></el-icon>
+          <el-icon v-else-if="versionCheckState === 'error'"><Warning /></el-icon>
+          <el-icon v-else><InfoFilled /></el-icon>
+        </span>
+        <div class="settings-version-status-body">
+          <span class="settings-version-status-title" data-testid="settings-version-status-title">
+            {{ versionStatusTitle }}
+          </span>
+          <span class="settings-version-status-detail" data-testid="settings-version-status-detail">
+            <template v-if="versionCheckState === 'idle'">
+              点击「检查最新版本」请求同源 <code>/version.json</code> 并比对 releaseId
+            </template>
+            <template v-else-if="versionCheckState === 'checking'">
+              正在请求同源 <code>/version.json</code>（携带时间戳参数防缓存），随后比对当前运行 releaseId
+            </template>
+            <template v-else-if="versionCheckState === 'latest'">
+              线上 version.json 与当前运行 releaseId 一致（<code>{{ versionInfo?.releaseId }}</code
+              >）· 无需刷新
+            </template>
+            <template v-else-if="versionCheckState === 'new'">
+              线上 releaseId <code>{{ latestReleaseId }}</code> · 当前页面仍运行旧代码，刷新后加载{{
+                latestVersion ? ` v${latestVersion}` : '新版本'
+              }}
+            </template>
+            <template v-else>
+              无法读取同源 <code>/version.json</code>（请求失败、非 JSON 响应或超时）· 不影响当前运行版本继续使用
+            </template>
+          </span>
+        </div>
+        <div class="settings-version-status-side">
+          <span v-if="versionCheckState === 'idle'" class="settings-version-status-time">未请求</span>
+          <span v-else-if="versionCheckState === 'checking'" class="settings-version-status-time">比对 releaseId</span>
+          <span v-else-if="versionCheckState === 'latest'" class="settings-version-status-time">刚刚检查</span>
+          <el-button
+            v-else-if="versionCheckState === 'new'"
+            size="small"
+            data-testid="settings-version-refresh"
+            @click="refreshToLatest"
+          >
+            <el-icon><Refresh /></el-icon>
+            <span>立即刷新</span>
+          </el-button>
+          <el-button v-else size="small" data-testid="settings-version-retry" @click="checkLatestVersion">
+            <el-icon><Refresh /></el-icon>
+            <span>重试</span>
+          </el-button>
+        </div>
       </div>
     </section>
   </div>
