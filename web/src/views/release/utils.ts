@@ -48,6 +48,16 @@ export function metaString(meta: Record<string, unknown> | null, key: string): s
   return meta && typeof meta[key] === 'string' ? String(meta[key]) : '';
 }
 
+/** 版本包版本号：优先 release-meta.json 的 version，其次 web/version.json 的 version；旧包缺失返回 '' */
+export function versionString(
+  row: { meta: Record<string, unknown> | null; version: Record<string, unknown> | null } | null | undefined,
+): string {
+  if (!row) return '';
+  const fromMeta = metaString(row.meta, 'version').trim();
+  if (fromMeta) return fromMeta;
+  return metaString(row.version, 'version').trim();
+}
+
 const ACTION_LABELS: Record<string, string> = {
   publish: '新版本发布',
   promote: '跨机转推部署',

@@ -13,6 +13,7 @@ import {
   metaString,
   shortFingerprint,
   shortGitSha,
+  versionString,
 } from '../utils';
 
 const props = defineProps<{
@@ -75,6 +76,7 @@ const filteredVersions = computed(() => {
     if (statusFilter.value === 'deleted' && !row.packageDeleted) return false;
     if (!kw) return true;
     return (
+      versionString(row).toLowerCase().includes(kw) ||
       row.id.toLowerCase().includes(kw) ||
       (row.gitSha ?? '').toLowerCase().includes(kw) ||
       (row.remark ?? '').toLowerCase().includes(kw)
@@ -84,6 +86,7 @@ const filteredVersions = computed(() => {
 
 const availableCount = computed(() => sortedVersions.value.filter((v) => !v.isCurrent && !v.packageDeleted).length);
 const currentVersion = computed(() => props.overview?.versions.find((v) => v.isCurrent) ?? null);
+const currentVersionNo = computed(() => versionString(currentVersion.value));
 const currentId = computed(() => props.overview?.currentReleaseId ?? currentVersion.value?.id ?? null);
 const currentEvent = computed(() => latestDeployEvent(props.overview?.events ?? [], currentId.value));
 const currentBranch = computed(
@@ -217,7 +220,7 @@ function failedBadgeOf(row: ReleaseVersionItem): boolean {
     <div v-if="loading && !overview" class="rm-card rm-loading">正在读取目标服务器版本与运行状态…</div>
 
     <template v-if="overview">
-      <div class="rm-card rm-current-card">
+      <div class="rm-card rm-current-card" data-testid="release-current-card">
         <div>
           <div class="rm-row">
             <span class="rm-text-3" style="font-size: 12px">当前运行版本</span>
@@ -225,8 +228,18 @@ function failedBadgeOf(row: ReleaseVersionItem): boolean {
               serviceBadge.text
             }}</span>
           </div>
-          <div class="rm-version-big mono" data-testid="release-current-id">
-            {{ currentId || '未部署/无 current 指针' }}
+          <div class="ver-big-row">
+            <span
+              class="rm-version-big mono"
+              :class="{ 'ver-version-xl': Boolean(currentVersionNo) }"
+              data-testid="release-current-version"
+              >{{ currentVersionNo || currentId || '未部署/无 current 指针' }}</span
+            >
+            <span v-if="currentVersionNo" class="rm-badge" data-testid="release-current-version-tag">版本号</span>
+          </div>
+          <div v-if="currentVersionNo" class="ver-relid-sub">
+            <span class="relid-key">releaseId</span>
+            <span class="mono" data-testid="release-current-id">{{ currentId || '—' }}</span>
           </div>
           <div class="rm-subline">{{ currentVersion?.remark || currentVersion?.meta?.remark || '—' }}</div>
         </div>
@@ -376,10 +389,20 @@ function failedBadgeOf(row: ReleaseVersionItem): boolean {
           </div>
         </div>
         <div class="rm-table-wrap">
-          <table class="rm-table" data-testid="release-version-table">
+          <table class="rm-table ver-table" data-testid="release-version-table">
+            <colgroup>
+              <col v-if="canDelete" style="width: 36px" />
+              <col style="width: 144px" />
+              <col />
+              <col style="width: 128px" />
+              <col style="width: 128px" />
+              <col style="width: 204px" />
+              <col style="width: 112px" />
+              <col style="width: 216px" />
+            </colgroup>
             <thead>
               <tr>
-                <th v-if="canDelete" style="width: 38px">
+                <th v-if="canDelete">
                   <input
                     type="checkbox"
                     class="rm-checkbox"
@@ -391,17 +414,18 @@ function failedBadgeOf(row: ReleaseVersionItem): boolean {
                     @change="toggleAll(($event.target as HTMLInputElement).checked)"
                   />
                 </th>
+                <th title="版本号取自包元数据 version；releaseId 仍是唯一不可变标识">版本号</th>
                 <th>版本包（不可变标识）</th>
-                <th style="width: 128px">运行状态</th>
-                <th style="width: 128px">Git / 包指纹</th>
-                <th style="width: 196px">最近部署方式与时间</th>
-                <th style="width: 110px">包体积</th>
-                <th style="width: 224px">操作</th>
+                <th>运行状态</th>
+                <th>Git / 包指纹</th>
+                <th>最近部署方式与时间</th>
+                <th>包体积</th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="filteredVersions.length === 0">
-                <td :colspan="canDelete ? 7 : 6" class="rm-muted" style="text-align: center; padding: 24px">
+                <td :colspan="canDelete ? 8 : 7" class="rm-muted" style="text-align: center; padding: 24px">
                   {{ keyword || statusFilter !== 'all' ? '没有匹配的版本记录' : '当前环境暂无留存版本包' }}
                 </td>
               </tr>
@@ -425,10 +449,35 @@ function failedBadgeOf(row: ReleaseVersionItem): boolean {
                   />
                 </td>
                 <td>
-                  <div class="mono rm-strong" :style="row.packageDeleted ? 'color: var(--lc-text-muted)' : ''">
+                  <div class="ver-cell-wrap">
+                    <span
+                      v-if="versionString(row)"
+                      class="ver-cell-strong mono"
+                      data-testid="release-version-cell"
+                      :title="`版本号 ${versionString(row)}（包元数据 version）`"
+                      >{{ versionString(row) }}</span
+                    >
+                    <span
+                      v-else
+                      class="ver-empty"
+                      data-testid="release-version-cell"
+                      title="历史版本包元数据未包含 version 字段"
+                      >—</span
+                    >
+                    <span v-if="row.isCurrent" class="ver-current-mini" data-testid="release-version-current-badge"
+                      >当前</span
+                    >
+                  </div>
+                </td>
+                <td>
+                  <div
+                    class="mono rm-strong release-id-text"
+                    :title="`不可变 releaseId：${row.id}`"
+                    :style="row.packageDeleted ? 'color: var(--lc-text-muted)' : ''"
+                  >
                     {{ row.id }}
                   </div>
-                  <div class="rm-subline">{{ row.remark || '—' }}</div>
+                  <div class="rm-subline" :title="row.remark || ''">{{ row.remark || '—' }}</div>
                 </td>
                 <td>
                   <span v-if="row.isCurrent" class="rm-badge green"><i class="rm-dot"></i>运行中</span>
@@ -466,7 +515,7 @@ function failedBadgeOf(row: ReleaseVersionItem): boolean {
                   </div>
                 </td>
                 <td>
-                  <div class="rm-row" style="gap: 2px; white-space: nowrap">
+                  <div class="row-actions">
                     <template v-if="row.packageDeleted">
                       <button type="button" class="rm-btn text" disabled title="包已物理删除，不可再切换">
                         已不可切换

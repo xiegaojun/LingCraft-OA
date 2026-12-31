@@ -68,19 +68,30 @@ function linkCurrent(targetDir: string, linkPath: string): void {
   fs.symlinkSync(path.resolve(targetDir), linkPath, process.platform === 'win32' ? 'junction' : 'dir');
 }
 
+interface FixtureVersions {
+  /** release-meta.json 的 version；不传表示旧版本包元数据无 version 字段 */
+  meta?: string;
+  /** web/version.json 的 version；缺省与 meta 相同 */
+  web?: string;
+}
+
 function writeReleasePackage(
   envKey: 'test' | 'prod',
   releaseId: string,
   gitSha: string,
   remark: string,
   buildTime: string,
+  versions: FixtureVersions = { meta: '0.2.0', web: '0.2.0' },
 ): string {
   const dir = path.join(RELEASE_BASE_DIR, envKey, 'releases', releaseId);
   fs.mkdirSync(path.join(dir, 'web', 'assets'), { recursive: true });
   const sha256 = crypto.createHash('sha256').update(releaseId).digest('hex');
-  const meta = { releaseId, version: '4.0.0', gitSha, dirty: false, buildTime, remark, sha256, sizeBytes: 2048 };
+  const base = { releaseId, gitSha, dirty: false, buildTime, remark, sha256, sizeBytes: 2048 };
+  const meta = versions.meta !== undefined ? { ...base, version: versions.meta } : base;
+  const webVersion = versions.web !== undefined ? versions.web : versions.meta;
+  const versionJson = webVersion !== undefined ? { ...base, version: webVersion } : base;
   fs.writeFileSync(path.join(dir, 'release-meta.json'), JSON.stringify(meta, null, 2), 'utf8');
-  fs.writeFileSync(path.join(dir, 'web', 'version.json'), JSON.stringify(meta), 'utf8');
+  fs.writeFileSync(path.join(dir, 'web', 'version.json'), JSON.stringify(versionJson), 'utf8');
   fs.writeFileSync(
     path.join(dir, 'web', 'index.html'),
     `<!doctype html><html><body>${releaseId}</body></html>`,
@@ -97,12 +108,20 @@ function prepareFixtures(): void {
   resetDirContents(RELEASE_BASE_DIR);
   resetDirContents(RELEASE_STATE_ROOT);
 
-  writeReleasePackage('test', R1, 'aaaa1111', '当前基线版本（E2E 预置）', '2026-12-20T08:00:00.000Z');
-  writeReleasePackage('test', R2, 'bbbb2222', '组织权限缓存优化', '2026-12-21T08:00:00.000Z');
-  writeReleasePackage('test', R3, 'cccc3333', '流程画布交互修复', '2026-12-22T08:00:00.000Z');
-  writeReleasePackage('test', R4, 'dddd4444', '主题对比度微调版本', '2026-12-22T09:00:00.000Z');
-  writeReleasePackage('prod', PROD_R1, '1111aaaa', '生产当前运行版本', '2026-12-19T08:00:00.000Z');
-  writeReleasePackage('prod', PROD_R2, '2222bbbb', '生产历史留存版本', '2026-12-18T08:00:00.000Z');
+  writeReleasePackage('test', R1, 'aaaa1111', '当前基线版本（E2E 预置）', '2026-12-20T08:00:00.000Z', {
+    meta: '0.2.0',
+  });
+  writeReleasePackage('test', R2, 'bbbb2222', '组织权限缓存优化', '2026-12-21T08:00:00.000Z', { meta: '0.1.9' });
+  // meta 无 version、仅 web/version.json 记录版本号：验证回退读取
+  writeReleasePackage('test', R3, 'cccc3333', '流程画布交互修复', '2026-12-22T08:00:00.000Z', {
+    web: '0.2.0-beta.2',
+  });
+  // 旧版本包（两处元数据均无 version）：版本号列显示 —
+  writeReleasePackage('test', R4, 'dddd4444', '主题对比度微调版本', '2026-12-22T09:00:00.000Z', {});
+  writeReleasePackage('prod', PROD_R1, '1111aaaa', '生产当前运行版本', '2026-12-19T08:00:00.000Z', {
+    meta: '0.1.7',
+  });
+  writeReleasePackage('prod', PROD_R2, '2222bbbb', '生产历史留存版本', '2026-12-18T08:00:00.000Z', {});
 
   const testEnvDir = path.join(RELEASE_BASE_DIR, 'test');
   const prodEnvDir = path.join(RELEASE_BASE_DIR, 'prod');
@@ -924,6 +943,159 @@ test.describe('发布管理：完整界面、真实 API、权限显隐与 SSL �
       await adminConn.query('DROP TABLE IF EXISTS e2e_sync_bloat').catch(() => undefined);
       await adminConn.end().catch(() => undefined);
       fs.rmSync(RELEASE_SYNC_ENV_FILE, { force: true });
+    }
+  });
+
+  test('10. 顶部当前版本胶囊与当前运行版本卡（A 方案）：版本号主标题 + releaseId 小字，旧包与无 current 回退', async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    const win = await openReleaseWindow(page);
+    const pill = win.getByTestId('release-top-version-pill');
+    const pillValue = win.getByTestId('release-top-version-value');
+    const currentCard = win.getByTestId('release-current-card');
+
+    // 开发视角默认测试环境：顶部胶囊跟随当前查看环境的当前运行版本号
+    await expect(pill).toContainText('当前版本');
+    await expect(pillValue).toHaveText('v0.2.0');
+    // 当前运行版本卡：版本号为主标题（带「版本号」小标识），下方 mono 小字显示不可变 releaseId
+    await expect(currentCard.getByTestId('release-current-version')).toHaveText('0.2.0');
+    await expect(currentCard.getByTestId('release-current-version-tag')).toHaveText('版本号');
+    await expect(currentCard.getByTestId('release-current-id')).toHaveText(R1);
+    await expect(currentCard).toContainText('当前基线版本（E2E 预置）');
+
+    // 切换生产环境页签：胶囊与当前版本卡跟随生产环境概览
+    await win.getByTestId('release-tab-prod').click();
+    await expect(win.getByTestId(`release-row-${PROD_R1}`)).toBeVisible();
+    await expect(pillValue).toHaveText('v0.1.7');
+    await expect(currentCard.getByTestId('release-current-version')).toHaveText('0.1.7');
+    await expect(currentCard.getByTestId('release-current-id')).toHaveText(PROD_R1);
+
+    // 「服务器与证书」页签默认查看生产环境：胶囊仍跟随所查看环境的当前运行版本
+    await win.getByTestId('release-tab-server').click();
+    await expect(win.getByTestId('release-server-panel')).toBeVisible();
+    await expect(pillValue).toHaveText('v0.1.7');
+
+    // 切回测试环境并将当前版本指向无版本号的旧版本包：主标题与胶囊回退显示 releaseId，不显示「版本号」小标识
+    await win.getByTestId('release-tab-test').click();
+    await expect(win.getByTestId(`release-row-${R1}`)).toBeVisible();
+    const testCurrentLink = path.join(RELEASE_BASE_DIR, 'test', 'current');
+    fs.unlinkSync(testCurrentLink);
+    linkCurrent(path.join(RELEASE_BASE_DIR, 'test', 'releases', R4), testCurrentLink);
+    await win.getByTestId('release-refresh-btn').click();
+    await expect(currentCard.getByTestId('release-current-version')).toHaveText(R4);
+    await expect(currentCard.getByTestId('release-current-version-tag')).toHaveCount(0);
+    await expect(currentCard.getByTestId('release-current-id')).toHaveCount(0);
+    await expect(pillValue).toHaveText(R4);
+
+    // 无 current 指针：胶囊占位 —，当前版本卡保留未部署占位
+    fs.unlinkSync(testCurrentLink);
+    await win.getByTestId('release-refresh-btn').click();
+    await expect(currentCard.getByTestId('release-current-version')).toHaveText('未部署/无 current 指针');
+    await expect(pillValue).toHaveText('—');
+  });
+
+  test('11. 版本台账新增独立「版本号」列：位于版本包列之前、旧包 —、当前标记、版本号搜索与原有列/操作保留', async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    const win = await openReleaseWindow(page);
+    const table = win.getByTestId('release-version-table');
+
+    // 列头：版本号列位于版本包列之前，原有列全部保留
+    const headerTexts = (await table.locator('thead th').allTextContents()).map((t) => t.trim());
+    expect(headerTexts).toEqual([
+      '',
+      '版本号',
+      '版本包（不可变标识）',
+      '运行状态',
+      'Git / 包指纹',
+      '最近部署方式与时间',
+      '包体积',
+      '操作',
+    ]);
+
+    // 当前运行行：版本号 + 当前标记；原有列内容与操作保留
+    const r1 = win.getByTestId(`release-row-${R1}`);
+    await expect(r1.getByTestId('release-version-cell')).toHaveText('0.2.0');
+    await expect(r1.getByTestId('release-version-current-badge')).toHaveText('当前');
+    await expect(r1).toContainText(R1);
+    await expect(r1).toContainText('当前基线版本（E2E 预置）');
+    await expect(r1).toContainText('运行中');
+    await expect(r1).toContainText('aaaa111');
+    await expect(r1).toContainText('当前运行中');
+    await expect(r1.getByTestId('release-ledger-btn')).toBeVisible();
+
+    // 非当前行：无当前标记，原有切换/删除/台账操作均保留
+    const r2 = win.getByTestId(`release-row-${R2}`);
+    await expect(r2.getByTestId('release-version-cell')).toHaveText('0.1.9');
+    await expect(r2.getByTestId('release-version-current-badge')).toHaveCount(0);
+    await expect(r2.getByTestId('release-switch-btn')).toBeVisible();
+    await expect(r2.getByTestId('release-delete-one-btn')).toBeVisible();
+    await expect(r2.getByTestId('release-ledger-btn')).toBeVisible();
+
+    // meta 无 version 时回退读取 web/version.json 的 version；两处均无 version 的旧包与已删除台账行显示 —
+    await expect(win.getByTestId(`release-row-${R3}`).getByTestId('release-version-cell')).toHaveText('0.2.0-beta.2');
+    const r4 = win.getByTestId(`release-row-${R4}`);
+    await expect(r4.getByTestId('release-version-cell')).toHaveText('—');
+    await expect(r4.getByTestId('release-version-current-badge')).toHaveCount(0);
+    await expect(win.getByTestId(`release-row-${DELETED_PRESET}`).getByTestId('release-version-cell')).toHaveText('—');
+
+    // 搜索框支持按版本号匹配，且原有 releaseId / 备注搜索保持有效
+    const search = win.getByTestId('release-search-input');
+    await expect(search).toHaveAttribute('placeholder', /版本号/);
+    await search.fill('beta.2');
+    await expect(win.getByTestId(`release-row-${R3}`)).toBeVisible();
+    await expect(win.getByTestId(`release-row-${R1}`)).toHaveCount(0);
+    await expect(win.getByTestId(`release-row-${R2}`)).toHaveCount(0);
+    await search.fill('0.1.9');
+    await expect(win.getByTestId(`release-row-${R2}`)).toBeVisible();
+    await expect(win.getByTestId(`release-row-${R1}`)).toHaveCount(0);
+    await search.fill(R1);
+    await expect(win.getByTestId(`release-row-${R1}`)).toBeVisible();
+    await expect(win.getByTestId(`release-row-${R2}`)).toHaveCount(0);
+    await search.fill('流程画布交互修复');
+    await expect(win.getByTestId(`release-row-${R3}`)).toBeVisible();
+    await search.fill('');
+    await expect(win.getByTestId(`release-row-${R1}`)).toBeVisible();
+
+    // 发布台账默认顺序：当前版本优先，同组按 releaseId 倒序，已删除台账最后
+    const rowTestIds = await table
+      .locator('tbody tr')
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-testid')));
+    expect(rowTestIds).toEqual([
+      `release-row-${R1}`,
+      `release-row-${R4}`,
+      `release-row-${R3}`,
+      `release-row-${R2}`,
+      `release-row-${DELETED_PRESET}`,
+    ]);
+  });
+
+  test('12. 桌面窗口宽度 1200/1360px 下版本台账不横向溢出且操作列完整可见', async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 860 });
+    await loginAsAdmin(page);
+    const win = await openReleaseWindow(page);
+    const tableBox = win.getByTestId('release-version-table-box');
+    const tableWrap = tableBox.locator('.rm-table-wrap');
+    const actionBtn = win.getByTestId(`release-row-${R2}`).getByTestId('release-ledger-btn');
+
+    for (const width of [1360, 1200]) {
+      await page.setViewportSize({ width, height: 860 });
+      await expect(actionBtn).toBeVisible();
+      await expect
+        .poll(async () => tableWrap.evaluate((el) => el.scrollWidth - el.clientWidth), {
+          message: `${width}px 宽度下版本台账出现横向溢出`,
+        })
+        .toBeLessThanOrEqual(1);
+      const boxRect = await tableBox.boundingBox();
+      const btnRect = await actionBtn.boundingBox();
+      expect(boxRect, `${width}px 宽度下表格容器不可见`).not.toBeNull();
+      expect(btnRect, `${width}px 宽度下操作按钮不可见`).not.toBeNull();
+      expect(btnRect!.x + btnRect!.width).toBeLessThanOrEqual(boxRect!.x + boxRect!.width + 1);
+      // 版本号列与版本包列在桌面宽度下均可读
+      await expect(win.getByTestId(`release-row-${R2}`).getByTestId('release-version-cell')).toBeVisible();
+      await expect(win.getByTestId(`release-row-${R2}`)).toContainText(R2);
     }
   });
 });

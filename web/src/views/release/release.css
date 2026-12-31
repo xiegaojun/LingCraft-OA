@@ -296,6 +296,75 @@
   color: var(--lc-text);
   word-break: break-all;
 }
+
+/* 发布管理 · 版本号展示（A 方案）：标题旁「当前版本」胶囊 */
+.ver-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ver-top-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--lc-signal-soft-solid);
+  border: 1px solid var(--lc-signal-ring);
+  color: var(--lc-signal-text);
+  font-size: 12px;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.ver-top-pill .ver-top-val {
+  font-family: Consolas, 'SFMono-Regular', Menlo, monospace;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 当前运行版本卡（A 方案）：版本号为主标题 + 「版本号」小标识，下方 mono 小字 releaseId */
+.ver-big-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 3px 0 2px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.ver-big-row .rm-version-big {
+  margin: 0;
+}
+.ver-big-row .ver-version-xl {
+  font-size: 26px;
+  line-height: 30px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  color: var(--lc-text-strong);
+}
+.ver-relid-sub {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--lc-text-2);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ver-relid-sub .relid-key {
+  color: var(--lc-text-3);
+  font-size: 11px;
+  flex: none;
+}
+.ver-relid-sub .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .rm-kv-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -444,6 +513,75 @@
 }
 .rm-table tr.deleted-row td {
   opacity: 0.8;
+}
+
+/* 版本台账（A 方案）：固定列宽预算 + 独立「版本号」列，1200–1360px 桌面窗口下各列可读且操作列不被挤没 */
+.ver-table {
+  table-layout: fixed;
+  min-width: 1100px;
+}
+.ver-table .release-id-text {
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ver-table td .rm-subline {
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ver-table .rm-badge {
+  padding: 1px 6px;
+  line-height: 14px;
+  font-size: 11px;
+}
+.ver-table .row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  flex-wrap: nowrap;
+}
+.ver-table .row-actions .rm-btn.text {
+  padding: 0 5px;
+  font-size: 12px;
+}
+.ver-cell-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.ver-cell-strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--lc-text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ver-current-mini {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--lc-success-soft);
+  border: 1px solid var(--lc-success-border);
+  color: var(--lc-success-text);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+  flex: none;
+}
+.ver-empty {
+  color: var(--lc-text-muted);
+  font-family: Consolas, 'SFMono-Regular', Menlo, monospace;
+  font-size: 12.5px;
 }
 .rm-table-footer {
   display: flex;
