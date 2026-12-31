@@ -9,9 +9,16 @@ import {
   fetchStartedInstances,
   fetchTodoTasks,
   withdrawInstance,
+  type WorkbenchQuery,
 } from '@/api/flows';
 import { ApiError } from '@/api/http';
 import ListPagination from '@/components/ListPagination.vue';
+import {
+  useColumnSort,
+  type ColumnSortHandle,
+  type ElTableSortChange,
+  type TableSortHandle,
+} from '@/composables/useColumnSort';
 import { DEFAULT_LIST_PAGE_SIZE, useTablePrefs, type TablePrefsHandle } from '@/composables/useTablePrefs';
 import { useDesktopStore } from '@/stores/desktop';
 import type {
@@ -22,7 +29,6 @@ import type {
   FlowStartedItem,
   FlowTodoItem,
   ListPage,
-  ListQuery,
   MenuItem,
 } from '@/types/api';
 import { flowActionLabel, flowStatusLabel } from './flow-format';
@@ -35,6 +41,8 @@ import { flowActionLabel, flowStatusLabel } from './flow-format';
  * - 五个页签均为服务端分页（默认每页 10 条，可选 10/20/50/100，统一分页组件与 `{ list, total, page, pageSize }` 形状），
  *   页签标题显示过滤后的总条数；处理待办/撤回/删除草稿等操作后刷新当前页与计数（当前页越界时回到最后一页）；
  *   各页签表格的列宽拖拽与每页条数按「用户 + 表身份」本地记忆（`builtin:flow-center:<tab>`，票 #98），页签之间互不影响；
+ * - 五个页签列表接入共享列排序底座（ADR-0026）：默认按记录创建时间倒序（最新在前），点击可排序列头升序 / 降序 / 取消回默认，
+ *   排序状态不持久化；排序变化回到第 1 页并按 `sortField` / `sortOrder` 重新查询（后端按页签白名单校验，非法字段/方向 400）；
  * - 待办「处理」与已办/我发起的/抄送我的「查看详情」统一在当前窗口打开记录只读详情子标签（「查看：表单名」，
  *   与视图「查看」一致：表单运行时只读详情，按当前用户身份显示当前节点审批按钮、转交、撤回、重新提交）；
  * - 待办审批人可在只读详情页同意/退回（当前节点出线按钮）或转交其他启用用户；审批出线开启「启用审批备注」时点击对应按钮先弹备注输入框（转交沿用详情聚合开关）；
@@ -97,6 +105,61 @@ const withdrawingId = ref<number | null>(null);
 /** 正在删除的草稿键（formId:recordId，防重复点击） */
 const deletingDraftKey = ref<string | null>(null);
 
+/** 五个页签表格实例（取消排序回默认后恢复默认列排序指示器） */
+const todoTableRef = ref<TableSortHandle | null>(null);
+const doneTableRef = ref<TableSortHandle | null>(null);
+const startedTableRef = ref<TableSortHandle | null>(null);
+const ccTableRef = ref<TableSortHandle | null>(null);
+const draftsTableRef = ref<TableSortHandle | null>(null);
+
+/**
+ * 列排序状态（ADR-0026，五个页签各自独立）：默认 createdAt 倒序（最新在前），点击列头 asc → desc → 取消回默认；
+ * 不持久化（刷新/重新进入恢复默认）。排序变化回到该页签第 1 页并按新排序重新加载（服务端白名单排序）。
+ */
+function createTabSort(tab: CenterTab): ColumnSortHandle {
+  return useColumnSort({
+    onChange: () => {
+      pageStateOf(tab).page = 1;
+      void loadTab(tab);
+    },
+  });
+}
+
+const todoSort = createTabSort('todo');
+const doneSort = createTabSort('done');
+const startedSort = createTabSort('started');
+const ccSort = createTabSort('cc');
+const draftsSort = createTabSort('drafts');
+const tabSorts: Record<CenterTab, ColumnSortHandle> = {
+  todo: todoSort,
+  done: doneSort,
+  started: startedSort,
+  cc: ccSort,
+  drafts: draftsSort,
+};
+const { defaultSort: todoDefaultSort } = todoSort;
+const { defaultSort: doneDefaultSort } = doneSort;
+const { defaultSort: startedDefaultSort } = startedSort;
+const { defaultSort: ccDefaultSort } = ccSort;
+const { defaultSort: draftsDefaultSort } = draftsSort;
+
+function tableHandleOf(tab: CenterTab): TableSortHandle | null {
+  if (tab === 'todo') return todoTableRef.value;
+  if (tab === 'done') return doneTableRef.value;
+  if (tab === 'started') return startedTableRef.value;
+  if (tab === 'cc') return ccTableRef.value;
+  return draftsTableRef.value;
+}
+
+/** 页签列头排序变化：更新该页签排序状态并重新加载；取消排序后恢复默认列表头指示器 */
+function handleTabSortChange(tab: CenterTab, payload: ElTableSortChange | null): void {
+  const sort = tabSorts[tab];
+  sort.handleSortChange(payload);
+  if (!payload?.order) {
+    sort.restoreDefaultSortIndicator(tableHandleOf(tab));
+  }
+}
+
 function keywordText(): string {
   return keyword.value.trim();
 }
@@ -141,10 +204,18 @@ function resetPages(): void {
  * 回到最后一页再取。结果由调用方在加载序号校验后写回页签状态（避免过期响应覆盖新结果）。
  */
 async function fetchPage<T>(
+  tab: CenterTab,
   state: TabPage<T>,
-  fetcher: (query: ListQuery) => Promise<ListPage<T>>,
+  fetcher: (query: WorkbenchQuery) => Promise<ListPage<T>>,
 ): Promise<{ list: T[]; total: number; page: number }> {
-  const query: ListQuery = { keyword: keywordText(), page: state.page, pageSize: state.pageSize };
+  const sort = tabSorts[tab].sortQuery.value;
+  const query: WorkbenchQuery = {
+    keyword: keywordText(),
+    page: state.page,
+    pageSize: state.pageSize,
+    sortField: sort.sortField,
+    sortOrder: sort.sortOrder,
+  };
   let result = await fetcher(query);
   let page = state.page;
   if (result.list.length === 0 && result.total > 0 && page > 1) {
@@ -167,11 +238,11 @@ async function loadAll(): Promise<void> {
   loadError.value = '';
   try {
     const [todo, done, started, cc, drafts] = await Promise.all([
-      fetchPage(todoTab, fetchTodoTasks),
-      fetchPage(doneTab, fetchDoneTasks),
-      fetchPage(startedTab, fetchStartedInstances),
-      fetchPage(ccTab, fetchCcRecords),
-      fetchPage(draftsTab, fetchDrafts),
+      fetchPage('todo', todoTab, fetchTodoTasks),
+      fetchPage('done', doneTab, fetchDoneTasks),
+      fetchPage('started', startedTab, fetchStartedInstances),
+      fetchPage('cc', ccTab, fetchCcRecords),
+      fetchPage('drafts', draftsTab, fetchDrafts),
     ]);
     if (seq !== loadSeq) return;
     applyPage(todoTab, todo);
@@ -194,19 +265,19 @@ async function loadTab(tab: CenterTab): Promise<void> {
   loadError.value = '';
   try {
     if (tab === 'todo') {
-      const result = await fetchPage(todoTab, fetchTodoTasks);
+      const result = await fetchPage('todo', todoTab, fetchTodoTasks);
       if (seq === loadSeq) applyPage(todoTab, result);
     } else if (tab === 'done') {
-      const result = await fetchPage(doneTab, fetchDoneTasks);
+      const result = await fetchPage('done', doneTab, fetchDoneTasks);
       if (seq === loadSeq) applyPage(doneTab, result);
     } else if (tab === 'started') {
-      const result = await fetchPage(startedTab, fetchStartedInstances);
+      const result = await fetchPage('started', startedTab, fetchStartedInstances);
       if (seq === loadSeq) applyPage(startedTab, result);
     } else if (tab === 'cc') {
-      const result = await fetchPage(ccTab, fetchCcRecords);
+      const result = await fetchPage('cc', ccTab, fetchCcRecords);
       if (seq === loadSeq) applyPage(ccTab, result);
     } else {
-      const result = await fetchPage(draftsTab, fetchDrafts);
+      const result = await fetchPage('drafts', draftsTab, fetchDrafts);
       if (seq === loadSeq) applyPage(draftsTab, result);
     }
   } catch (error) {
@@ -392,6 +463,7 @@ onBeforeUnmount(() => {
           <span data-testid="flow-tab-todo">我的待办（{{ todoTab.total }}）</span>
         </template>
         <el-table
+          ref="todoTableRef"
           v-loading="loading"
           :data="todoTab.list"
           row-key="taskId"
@@ -399,19 +471,26 @@ onBeforeUnmount(() => {
           border
           empty-text="暂无待办任务"
           data-testid="flow-todo-table"
+          :default-sort="todoDefaultSort"
+          @sort-change="handleTabSortChange('todo', $event)"
           @header-dragend="tablePrefs.todo.handleHeaderDragend"
         >
           <el-table-column
             prop="flowName"
             column-key="flowName"
             label="流程名称"
+            sortable="custom"
+            :sort-orders="todoSort.sortOrdersFor('flowName')"
             :width="tablePrefs.todo.columnWidth('flowName')"
             :min-width="tablePrefs.todo.columnWidth('flowName') ? undefined : 120"
             show-overflow-tooltip
           />
           <el-table-column
+            prop="recordTitle"
             column-key="recordTitle"
             label="业务记录"
+            sortable="custom"
+            :sort-orders="todoSort.sortOrdersFor('recordTitle')"
             :width="tablePrefs.todo.columnWidth('recordTitle')"
             :min-width="tablePrefs.todo.columnWidth('recordTitle') ? undefined : 150"
             show-overflow-tooltip
@@ -422,6 +501,8 @@ onBeforeUnmount(() => {
             prop="nodeName"
             column-key="nodeName"
             label="当前节点"
+            sortable="custom"
+            :sort-orders="todoSort.sortOrdersFor('nodeName')"
             :width="tablePrefs.todo.columnWidth('nodeName') ?? 110"
             show-overflow-tooltip
           />
@@ -429,6 +510,8 @@ onBeforeUnmount(() => {
             prop="initiatorName"
             column-key="initiatorName"
             label="发起人"
+            sortable="custom"
+            :sort-orders="todoSort.sortOrdersFor('initiatorName')"
             :width="tablePrefs.todo.columnWidth('initiatorName') ?? 90"
             show-overflow-tooltip
           />
@@ -436,6 +519,8 @@ onBeforeUnmount(() => {
             prop="startedAt"
             column-key="startedAt"
             label="发起时间"
+            sortable="custom"
+            :sort-orders="todoSort.sortOrdersFor('startedAt')"
             :width="tablePrefs.todo.columnWidth('startedAt') ?? 150"
             show-overflow-tooltip
           />
@@ -470,6 +555,7 @@ onBeforeUnmount(() => {
           <span data-testid="flow-tab-done">我的已办（{{ doneTab.total }}）</span>
         </template>
         <el-table
+          ref="doneTableRef"
           v-loading="loading"
           :data="doneTab.list"
           row-key="taskId"
@@ -477,19 +563,26 @@ onBeforeUnmount(() => {
           border
           empty-text="暂无已办任务"
           data-testid="flow-done-table"
+          :default-sort="doneDefaultSort"
+          @sort-change="handleTabSortChange('done', $event)"
           @header-dragend="tablePrefs.done.handleHeaderDragend"
         >
           <el-table-column
             prop="flowName"
             column-key="flowName"
             label="流程名称"
+            sortable="custom"
+            :sort-orders="doneSort.sortOrdersFor('flowName')"
             :width="tablePrefs.done.columnWidth('flowName')"
             :min-width="tablePrefs.done.columnWidth('flowName') ? undefined : 120"
             show-overflow-tooltip
           />
           <el-table-column
+            prop="recordTitle"
             column-key="recordTitle"
             label="业务记录"
+            sortable="custom"
+            :sort-orders="doneSort.sortOrdersFor('recordTitle')"
             :width="tablePrefs.done.columnWidth('recordTitle')"
             :min-width="tablePrefs.done.columnWidth('recordTitle') ? undefined : 150"
             show-overflow-tooltip
@@ -500,20 +593,28 @@ onBeforeUnmount(() => {
             prop="nodeName"
             column-key="nodeName"
             label="审批节点"
+            sortable="custom"
+            :sort-orders="doneSort.sortOrdersFor('nodeName')"
             :width="tablePrefs.done.columnWidth('nodeName') ?? 110"
             show-overflow-tooltip
           />
           <el-table-column
+            prop="action"
             column-key="action"
             label="处理结果"
+            sortable="custom"
+            :sort-orders="doneSort.sortOrdersFor('action')"
             :width="tablePrefs.done.columnWidth('action') ?? 80"
             align="center"
           >
             <template #default="{ row }">{{ flowActionLabel(row.action) }}</template>
           </el-table-column>
           <el-table-column
+            prop="comment"
             column-key="comment"
             label="审批备注"
+            sortable="custom"
+            :sort-orders="doneSort.sortOrdersFor('comment')"
             :width="tablePrefs.done.columnWidth('comment')"
             :min-width="tablePrefs.done.columnWidth('comment') ? undefined : 130"
             show-overflow-tooltip
@@ -524,6 +625,8 @@ onBeforeUnmount(() => {
             prop="completedAt"
             column-key="completedAt"
             label="处理时间"
+            sortable="custom"
+            :sort-orders="doneSort.sortOrdersFor('completedAt')"
             :width="tablePrefs.done.columnWidth('completedAt') ?? 150"
             show-overflow-tooltip
           />
@@ -558,6 +661,7 @@ onBeforeUnmount(() => {
           <span data-testid="flow-tab-started">我发起的（{{ startedTab.total }}）</span>
         </template>
         <el-table
+          ref="startedTableRef"
           v-loading="loading"
           :data="startedTab.list"
           row-key="id"
@@ -565,19 +669,26 @@ onBeforeUnmount(() => {
           border
           empty-text="暂无发起的流程"
           data-testid="flow-started-table"
+          :default-sort="startedDefaultSort"
+          @sort-change="handleTabSortChange('started', $event)"
           @header-dragend="tablePrefs.started.handleHeaderDragend"
         >
           <el-table-column
             prop="flowName"
             column-key="flowName"
             label="流程名称"
+            sortable="custom"
+            :sort-orders="startedSort.sortOrdersFor('flowName')"
             :width="tablePrefs.started.columnWidth('flowName')"
             :min-width="tablePrefs.started.columnWidth('flowName') ? undefined : 120"
             show-overflow-tooltip
           />
           <el-table-column
+            prop="recordTitle"
             column-key="recordTitle"
             label="业务记录"
+            sortable="custom"
+            :sort-orders="startedSort.sortOrdersFor('recordTitle')"
             :width="tablePrefs.started.columnWidth('recordTitle')"
             :min-width="tablePrefs.started.columnWidth('recordTitle') ? undefined : 150"
             show-overflow-tooltip
@@ -585,8 +696,11 @@ onBeforeUnmount(() => {
             <template #default="{ row }">{{ recordTitleOf(row.formName, row.recordTitle) }}</template>
           </el-table-column>
           <el-table-column
+            prop="status"
             column-key="status"
             label="状态"
+            sortable="custom"
+            :sort-orders="startedSort.sortOrdersFor('status')"
             :width="tablePrefs.started.columnWidth('status') ?? 90"
             align="center"
           >
@@ -597,8 +711,11 @@ onBeforeUnmount(() => {
             </template>
           </el-table-column>
           <el-table-column
+            prop="currentNodeName"
             column-key="currentNodeName"
             label="当前节点"
+            sortable="custom"
+            :sort-orders="startedSort.sortOrdersFor('currentNodeName')"
             :width="tablePrefs.started.columnWidth('currentNodeName') ?? 110"
             show-overflow-tooltip
           >
@@ -608,12 +725,17 @@ onBeforeUnmount(() => {
             prop="startedAt"
             column-key="startedAt"
             label="发起时间"
+            sortable="custom"
+            :sort-orders="startedSort.sortOrdersFor('startedAt')"
             :width="tablePrefs.started.columnWidth('startedAt') ?? 150"
             show-overflow-tooltip
           />
           <el-table-column
+            prop="finishedAt"
             column-key="finishedAt"
             label="完成时间"
+            sortable="custom"
+            :sort-orders="startedSort.sortOrdersFor('finishedAt')"
             :width="tablePrefs.started.columnWidth('finishedAt') ?? 150"
             show-overflow-tooltip
           >
@@ -671,6 +793,7 @@ onBeforeUnmount(() => {
           <span data-testid="flow-tab-cc">抄送我的（{{ ccTab.total }}）</span>
         </template>
         <el-table
+          ref="ccTableRef"
           v-loading="loading"
           :data="ccTab.list"
           row-key="id"
@@ -678,19 +801,26 @@ onBeforeUnmount(() => {
           border
           empty-text="暂无抄送记录"
           data-testid="flow-cc-table"
+          :default-sort="ccDefaultSort"
+          @sort-change="handleTabSortChange('cc', $event)"
           @header-dragend="tablePrefs.cc.handleHeaderDragend"
         >
           <el-table-column
             prop="flowName"
             column-key="flowName"
             label="流程名称"
+            sortable="custom"
+            :sort-orders="ccSort.sortOrdersFor('flowName')"
             :width="tablePrefs.cc.columnWidth('flowName')"
             :min-width="tablePrefs.cc.columnWidth('flowName') ? undefined : 120"
             show-overflow-tooltip
           />
           <el-table-column
+            prop="recordTitle"
             column-key="recordTitle"
             label="业务记录"
+            sortable="custom"
+            :sort-orders="ccSort.sortOrdersFor('recordTitle')"
             :width="tablePrefs.cc.columnWidth('recordTitle')"
             :min-width="tablePrefs.cc.columnWidth('recordTitle') ? undefined : 150"
             show-overflow-tooltip
@@ -701,6 +831,8 @@ onBeforeUnmount(() => {
             prop="nodeName"
             column-key="nodeName"
             label="抄送节点"
+            sortable="custom"
+            :sort-orders="ccSort.sortOrdersFor('nodeName')"
             :width="tablePrefs.cc.columnWidth('nodeName') ?? 110"
             show-overflow-tooltip
           />
@@ -708,6 +840,8 @@ onBeforeUnmount(() => {
             prop="initiatorName"
             column-key="initiatorName"
             label="发起人"
+            sortable="custom"
+            :sort-orders="ccSort.sortOrdersFor('initiatorName')"
             :width="tablePrefs.cc.columnWidth('initiatorName') ?? 90"
             show-overflow-tooltip
           />
@@ -715,6 +849,8 @@ onBeforeUnmount(() => {
             prop="createdAt"
             column-key="createdAt"
             label="抄送时间"
+            sortable="custom"
+            :sort-orders="ccSort.sortOrdersFor('createdAt')"
             :width="tablePrefs.cc.columnWidth('createdAt') ?? 150"
             show-overflow-tooltip
           />
@@ -749,6 +885,7 @@ onBeforeUnmount(() => {
           <span data-testid="flow-tab-drafts">草稿（{{ draftsTab.total }}）</span>
         </template>
         <el-table
+          ref="draftsTableRef"
           v-loading="loading"
           :data="draftsTab.list"
           :row-key="draftKey"
@@ -756,12 +893,16 @@ onBeforeUnmount(() => {
           border
           empty-text="暂无草稿"
           data-testid="flow-drafts-table"
+          :default-sort="draftsDefaultSort"
+          @sort-change="handleTabSortChange('drafts', $event)"
           @header-dragend="tablePrefs.drafts.handleHeaderDragend"
         >
           <el-table-column
             prop="recordTitle"
             column-key="recordTitle"
             label="标题"
+            sortable="custom"
+            :sort-orders="draftsSort.sortOrdersFor('recordTitle')"
             :width="tablePrefs.drafts.columnWidth('recordTitle')"
             :min-width="tablePrefs.drafts.columnWidth('recordTitle') ? undefined : 160"
             show-overflow-tooltip
@@ -770,6 +911,8 @@ onBeforeUnmount(() => {
             prop="formName"
             column-key="formName"
             label="表单名"
+            sortable="custom"
+            :sort-orders="draftsSort.sortOrdersFor('formName')"
             :width="tablePrefs.drafts.columnWidth('formName')"
             :min-width="tablePrefs.drafts.columnWidth('formName') ? undefined : 130"
             show-overflow-tooltip
@@ -778,6 +921,8 @@ onBeforeUnmount(() => {
             prop="createdAt"
             column-key="createdAt"
             label="创建时间"
+            sortable="custom"
+            :sort-orders="draftsSort.sortOrdersFor('createdAt')"
             :width="tablePrefs.drafts.columnWidth('createdAt') ?? 150"
             show-overflow-tooltip
           />
@@ -785,6 +930,8 @@ onBeforeUnmount(() => {
             prop="updatedAt"
             column-key="updatedAt"
             label="更新时间"
+            sortable="custom"
+            :sort-orders="draftsSort.sortOrdersFor('updatedAt')"
             :width="tablePrefs.drafts.columnWidth('updatedAt') ?? 150"
             show-overflow-tooltip
           />

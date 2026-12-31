@@ -151,8 +151,11 @@ export async function submitApproval(
   return data.instance;
 }
 
-/** 工作台页签查询参数：统一分页（page 默认 1、pageSize 默认 10 可选 10/20/50/100）+ keyword（标题 / 流程名称 / 节点名称过滤） */
-export type WorkbenchQuery = ListQuery;
+/**
+ * 工作台页签查询参数：统一分页（page 默认 1、pageSize 默认 10 可选 10/20/50/100）
+ * + keyword（标题 / 流程名称 / 节点名称过滤）+ 列排序（sortField/sortOrder，默认 createdAt desc，ADR-0026）
+ */
+export type WorkbenchQuery = ListQuery & { sortField?: string; sortOrder?: 'asc' | 'desc' };
 
 /** 工作台「我的待办」（统一分页形状） */
 export function fetchTodoTasks(query: WorkbenchQuery = {}): Promise<ListPage<FlowTodoItem>> {
@@ -190,8 +193,8 @@ export function fetchCcRecords(query: WorkbenchQuery = {}): Promise<ListPage<Flo
   });
 }
 
-/** 工作台「草稿」页签：本人创建、表单绑定流程且 flow_status=none 的记录（统一分页形状；keyword 按标题/表单名过滤） */
-export function fetchDrafts(query: ListQuery = {}): Promise<ListPage<FlowDraftItem>> {
+/** 工作台「草稿」页签：本人创建、表单绑定流程且 flow_status=none 的记录（统一分页形状；keyword 按标题/表单名过滤；支持列排序） */
+export function fetchDrafts(query: WorkbenchQuery = {}): Promise<ListPage<FlowDraftItem>> {
   return request<ListPage<FlowDraftItem>>({
     url: '/flow-center/drafts',
     method: 'GET',
