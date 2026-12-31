@@ -1114,10 +1114,7 @@ describe('部署辅助脚本与打包模块（脚本黑盒测试）', () => {
       '未传入版本号，且无法读取项目根 package.json 的 version',
     );
     // 根 package.json 缺失 version 字段：同样明确拒绝
-    fs.writeFileSync(
-      path.join(dir, 'package.json'),
-      JSON.stringify({ name: 'lc-packager-fixture', type: 'module' }),
-    );
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'lc-packager-fixture', type: 'module' }));
     await expect(buildRelease({ projectRoot: dir, build: false, releaseId, runCommand })).rejects.toThrow(
       '未传入版本号，且无法读取项目根 package.json 的 version',
     );
