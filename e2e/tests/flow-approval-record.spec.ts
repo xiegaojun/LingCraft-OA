@@ -213,6 +213,25 @@ test.describe('审批记录组件：纵向步骤条（Seam B）', () => {
     const countersignWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
     await expect(countersignWin.getByTestId('approval-record-countersign')).toContainText('1 / 2');
     await expect(countersignWin.getByTestId('approval-record-status')).toHaveText('审批中');
+
+    // 会签进行中：当前节点卡立即显示本轮已同意人的动作与审批备注，同时保留人员 chips / 进度 / 待审批名单
+    const liveCurrent = countersignWin.locator('[data-testid="approval-record-step"][data-status="current"]');
+    await expect(liveCurrent).toHaveAttribute('data-node-name', '财务复核');
+    await expect(liveCurrent.getByTestId('approval-record-current-approver')).toHaveCount(2);
+    await expect(liveCurrent).toContainText('待审批人名单 · 共 1 人');
+    await expect(liveCurrent).toContainText('当前待孙倩签署');
+    await expect(liveCurrent.getByTestId('approval-record-step-action').filter({ hasText: '同意' })).toHaveCount(1);
+    await expect(liveCurrent.getByTestId('approval-record-step-comment')).toContainText('会签第一签');
+    await expect(liveCurrent).toContainText('周敏');
+    // 当前轮尚未结束：不额外生成同名已结束轮次卡，未来节点预览保持
+    await expect(
+      countersignWin.locator('[data-testid="approval-record-step"][data-kind="round"][data-node-name="财务复核"]'),
+    ).toHaveCount(0);
+    await expect(
+      countersignWin
+        .locator('[data-testid="approval-record-step"][data-status="future"]')
+        .filter({ hasText: '安全总监加签' }),
+    ).toHaveCount(1);
   });
 
   test('多次退回后按轮次卡渲染：当前节点仅统计本轮（共 2 人）、未处理文案、会签进度按本轮', async ({

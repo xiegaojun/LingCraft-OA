@@ -88,6 +88,8 @@ interface RecordStep {
   people: StepPerson[];
   /** 当前节点本轮剩余待处理人（「共 N 人」与副文案只统计本轮待处理人） */
   pendingPeople: StepPerson[];
+  /** 当前活动轮已产生的动作记录（会签进行中 / 转交 / 撤回转交 / 退回转交人等即时展示） */
+  records: RoundRecordView[];
   stackPending: string;
   /** 会签完成进度（仅会签节点，只按本轮计算） */
   multiProgress: { done: number; total: number } | null;
@@ -210,6 +212,7 @@ function emptyStep(
     rejectTarget: '',
     people: [],
     pendingPeople: [],
+    records: [],
     stackPending: '',
     multiProgress: null,
     sourceLabel: '',
@@ -243,28 +246,9 @@ function personOf(key: string, name: string, status: string, time: string): Step
   };
 }
 
-/** 已结束轮次卡：按「节点 + 轮次」聚合人员状态、动作记录、回退目标与结束时间 */
-function roundStep(round: FlowRoundItem, showRoundNo: boolean): RoundStep {
-  const tags: StepTag[] = [];
-  if (showRoundNo) {
-    tags.push({ text: `第 ${round.round} 轮`, tone: 'info' });
-  }
-  const modeLabel = flowMultiModeLabel(round.multiMode);
-  if (modeLabel) {
-    tags.push({ text: modeLabel, tone: 'violet' });
-  }
-  if (round.isReturn) {
-    tags.push({ text: '流程回退', tone: 'danger' });
-  }
-  const members = round.members.map((member) =>
-    personOf(
-      `task-${member.taskId}`,
-      member.assigneeName || `#${member.assigneeId}`,
-      member.status,
-      member.completedAt ?? '',
-    ),
-  );
-  const records: RoundRecordView[] = round.records.map((record) => {
+/** 轮次内动作记录视图（已结束轮次卡与当前节点卡共用同一转换口径） */
+function roundRecordViews(records: FlowRoundItem['records']): RoundRecordView[] {
+  return records.map((record) => {
     const buttonName = record.buttonLabel || flowActionLabel(record.action);
     let targetText = '';
     let isTransfer = false;
@@ -291,6 +275,30 @@ function roundStep(round: FlowRoundItem, showRoundNo: boolean): RoundStep {
       time: record.createdAt ?? '',
     };
   });
+}
+
+/** 已结束轮次卡：按「节点 + 轮次」聚合人员状态、动作记录、回退目标与结束时间 */
+function roundStep(round: FlowRoundItem, showRoundNo: boolean): RoundStep {
+  const tags: StepTag[] = [];
+  if (showRoundNo) {
+    tags.push({ text: `第 ${round.round} 轮`, tone: 'info' });
+  }
+  const modeLabel = flowMultiModeLabel(round.multiMode);
+  if (modeLabel) {
+    tags.push({ text: modeLabel, tone: 'violet' });
+  }
+  if (round.isReturn) {
+    tags.push({ text: '流程回退', tone: 'danger' });
+  }
+  const members = round.members.map((member) =>
+    personOf(
+      `task-${member.taskId}`,
+      member.assigneeName || `#${member.assigneeId}`,
+      member.status,
+      member.completedAt ?? '',
+    ),
+  );
+  const records = roundRecordViews(round.records);
   return {
     key: `round-${round.nodeId}-${round.round}`,
     kind: 'round',
@@ -397,6 +405,7 @@ const steps = computed<TimelineStep[]>(() => {
         time: '待审批',
         people,
         pendingPeople,
+        records: activeRound ? roundRecordViews(activeRound.records) : [],
         stackPending,
         multiProgress:
           mode?.text === '会签' ? { done: people.filter((person) => person.done).length, total: people.length } : null,
@@ -600,31 +609,6 @@ function progressPercent(step: RecordStep): string {
                 <span v-if="person.time" class="ar-chip-time">{{ person.time }}</span>
               </span>
             </div>
-            <div v-for="record in step.records" :key="record.key" class="ar-round-record">
-              <div class="ar-actor">
-                <span class="ar-avatar" :style="{ background: avatarColor(record.actorName) }">{{
-                  avatarInitial(record.actorName)
-                }}</span>
-                <span class="ar-actor-name">{{ record.actorName }}</span>
-                <span class="ar-spacer"></span>
-                <span class="ar-tag" :class="`tone-${record.actionTone}`" data-testid="approval-record-step-action">{{
-                  record.actionText
-                }}</span>
-              </div>
-              <div v-if="record.comment" class="ar-comment" data-testid="approval-record-step-comment">
-                <span class="ar-comment-label">审批备注</span>
-                <span>{{ record.comment }}</span>
-              </div>
-              <div
-                v-if="record.targetText"
-                class="ar-reject-target"
-                :class="{ 'is-transfer': record.isTransfer }"
-                data-testid="approval-record-reject-target"
-              >
-                <ArIcon :name="record.isTransfer ? 'userPlus' : 'back'" :size="13" />
-                <span>{{ record.targetText }}</span>
-              </div>
-            </div>
           </template>
 
           <!-- 当前节点：待审批人头像叠层（本轮待处理）+ 或签 / 会签标记（会签 x/y 进度按本轮） -->
@@ -678,6 +662,35 @@ function progressPercent(step: RecordStep): string {
                 <span class="ar-tag" :class="`tone-${person.tone}`">{{ person.statusText }}</span>
                 <span v-if="person.time" class="ar-chip-time">{{ person.time }}</span>
               </span>
+            </div>
+          </template>
+
+          <!-- 本轮动作记录：已结束轮次卡与当前节点卡共用同一展示（操作人、动作标签、审批备注、转交 / 退回目标） -->
+          <template v-if="step.kind === 'round' || step.kind === 'current'">
+            <div v-for="record in step.records" :key="record.key" class="ar-round-record">
+              <div class="ar-actor">
+                <span class="ar-avatar" :style="{ background: avatarColor(record.actorName) }">{{
+                  avatarInitial(record.actorName)
+                }}</span>
+                <span class="ar-actor-name">{{ record.actorName }}</span>
+                <span class="ar-spacer"></span>
+                <span class="ar-tag" :class="`tone-${record.actionTone}`" data-testid="approval-record-step-action">{{
+                  record.actionText
+                }}</span>
+              </div>
+              <div v-if="record.comment" class="ar-comment" data-testid="approval-record-step-comment">
+                <span class="ar-comment-label">审批备注</span>
+                <span>{{ record.comment }}</span>
+              </div>
+              <div
+                v-if="record.targetText"
+                class="ar-reject-target"
+                :class="{ 'is-transfer': record.isTransfer }"
+                data-testid="approval-record-reject-target"
+              >
+                <ArIcon :name="record.isTransfer ? 'userPlus' : 'back'" :size="13" />
+                <span>{{ record.targetText }}</span>
+              </div>
             </div>
           </template>
 
@@ -1286,7 +1299,8 @@ function progressPercent(step: RecordStep): string {
   color: var(--lc-text-2);
 }
 
-.ar-round-members + .ar-round-record,
+.ar-current + .ar-round-record,
+.ar-chips + .ar-round-record,
 .ar-round-record + .ar-round-record {
   margin-top: 9px;
   padding-top: 9px;
