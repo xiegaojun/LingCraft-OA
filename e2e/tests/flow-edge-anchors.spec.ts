@@ -7,6 +7,7 @@ import {
   connectFlowNodesByAnchorSide,
   fillEdgeButtonName,
   flowNode,
+  flowNodeAnchorPoint,
   loginAsAdmin,
   openFlowDesignWindow,
   pickFrom,
@@ -194,6 +195,200 @@ test.describe('流程设计器连线出入线锚点（Seam B）', () => {
       expect(Math.abs(after.u - before.u)).toBeLessThan(0.05);
       expect(Math.abs(after.v - before.v)).toBeLessThan(0.05);
     }
+  });
+
+  test('开始节点显示四向 4 个锚点，可从任意方向出线且出线仍限 1 条', async ({ page, request }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '开始锚点表单',
+      tableName: 'e2e_flow_start_anchors',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+    const designWin = await openFlowDesignWindow(page);
+    await designWin.getByTestId('flow-create-btn').click();
+    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
+    await designWin.getByTestId('flow-name-input').fill('四向开始流程');
+    await pickFrom(page, designWin.getByTestId('flow-form-select'), form.name);
+
+    const canvas = designWin.getByTestId('flow-canvas');
+    await designWin.getByTestId('flow-palette-start').click();
+    await designWin.getByTestId('flow-palette-approval').click();
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['超级管理员'], {
+      multiple: true,
+    });
+    await designWin.getByTestId('flow-palette-end').click();
+
+    // 开始节点选中后渲染上/右/下/左 4 个锚点
+    const startNode = flowNode(canvas, '开始');
+    await startNode.click();
+    await expect(startNode.locator('.lf-anchor .lf-node-anchor')).toHaveCount(4);
+
+    // 从开始节点下锚点拉出唯一出线到审批节点（非旧版右侧锚点）
+    await connectFlowNodesByAnchorSide(designWin, '开始', 'bottom', '审批', 'left');
+    await expect(canvas.locator('.lf-edge')).toHaveCount(1);
+
+    // 再次从开始节点上锚点拉向结束节点：仍限 1 条出线，拦截并提示，不新增连线
+    await startNode.click();
+    const anchors = startNode.locator('.lf-anchor .lf-node-anchor');
+    await expect(anchors).toHaveCount(4);
+    const startTop = await flowNodeAnchorPoint(startNode, 'top');
+    let fromPoint = startTop;
+    let minDistance = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < 4; index += 1) {
+      const box = await anchors.nth(index).boundingBox();
+      if (!box) continue;
+      const cx = box.x + box.width / 2;
+      const cy = box.y + box.height / 2;
+      const distance = (cx - startTop.x) ** 2 + (cy - startTop.y) ** 2;
+      if (distance < minDistance) {
+        minDistance = distance;
+        fromPoint = { x: cx, y: cy };
+      }
+    }
+    const endLeft = await flowNodeAnchorPoint(flowNode(canvas, '结束'), 'left');
+    await page.mouse.move(fromPoint.x, fromPoint.y);
+    await page.mouse.down();
+    await page.mouse.move(fromPoint.x + 8, fromPoint.y + 4, { steps: 3 });
+    await page.mouse.move(endLeft.x, endLeft.y, { steps: 12 });
+    await page.waitForTimeout(30);
+    await page.mouse.up();
+    await expect(designWin.getByTestId('flow-designer-hint')).toContainText('开始节点只能有一条出线');
+    await expect(canvas.locator('.lf-edge')).toHaveCount(1);
+  });
+
+  test('其它节点从多个方向连入开始节点（多条入线）保存回读，出线非右侧方向保持', async ({ page, request }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '开始入线表单',
+      tableName: 'e2e_flow_start_incoming',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+    const designWin = await openFlowDesignWindow(page);
+    await designWin.getByTestId('flow-create-btn').click();
+    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
+    await designWin.getByTestId('flow-name-input').fill('开始四向入线流程');
+    await pickFrom(page, designWin.getByTestId('flow-form-select'), form.name);
+
+    const canvas = designWin.getByTestId('flow-canvas');
+    await designWin.getByTestId('flow-palette-start').click();
+    await designWin.getByTestId('flow-palette-approval').click();
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['超级管理员'], {
+      multiple: true,
+    });
+    await designWin.getByTestId('flow-palette-approval').click();
+    await pickRemoteUserSelect(page, designWin.getByTestId('flow-approver-select'), ['超级管理员'], {
+      multiple: true,
+    });
+    await designWin.getByTestId('flow-palette-end').click();
+
+    // 开始(下) → 审批(左)；审批(下) → 审批2(上)；审批2(右) → 结束(左)
+    await connectFlowNodesByAnchorSide(designWin, '开始', 'bottom', '审批', 'left');
+    await connectFlowNodesByAnchorSide(designWin, '审批', 'bottom', '审批2', 'top');
+    await fillEdgeButtonName(designWin, '同意');
+    await connectFlowNodesByAnchorSide(designWin, '审批2', 'right', '结束', 'left');
+    await fillEdgeButtonName(designWin, '通过');
+    // 两个审批节点分别从不同方向（上 / 左）连入开始节点（退回发起人）
+    await connectFlowNodesByAnchorSide(designWin, '审批', 'top', '开始', 'top');
+    await fillEdgeButtonName(designWin, '退回发起人');
+    await connectFlowNodesByAnchorSide(designWin, '审批2', 'bottom', '开始', 'left');
+    await fillEdgeButtonName(designWin, '驳回');
+    await expect(canvas.locator('.lf-edge')).toHaveCount(5);
+
+    await designWin.getByTestId('flow-save-btn').click();
+    await expect(designWin.getByTestId('flow-designer-error')).toHaveCount(0);
+    await expect(designWin.getByTestId('flow-table')).toContainText('开始四向入线流程');
+
+    interface SavedEdge {
+      id: string;
+      sourceNodeId: string;
+      targetNodeId: string;
+      sourceAnchor?: string;
+      targetAnchor?: string;
+      button?: { name: string };
+    }
+    interface SavedFlow {
+      id: number;
+      name: string;
+      definition: { nodes: Array<{ id: string; type: string; name: string }>; edges: SavedEdge[] };
+    }
+    const savedFlows = await apiGetList<SavedFlow>(request, token, '/api/flows');
+    const saved = savedFlows.find((flow) => flow.name === '开始四向入线流程')!;
+    const nodeByName = new Map(saved.definition.nodes.map((node) => [node.name, node]));
+    const edgesOf = (sourceName: string) =>
+      saved.definition.edges.filter((edge) => edge.sourceNodeId === nodeByName.get(sourceName)!.id);
+    const startOut = edgesOf('开始');
+    expect(startOut).toHaveLength(1);
+    expect(startOut[0]).toMatchObject({
+      targetNodeId: nodeByName.get('审批')!.id,
+      sourceAnchor: 'bottom',
+      targetAnchor: 'left',
+    });
+    const approvalOut = edgesOf('审批');
+    expect(approvalOut.find((edge) => edge.targetNodeId === nodeByName.get('审批2')!.id)).toMatchObject({
+      sourceAnchor: 'bottom',
+      targetAnchor: 'top',
+      button: { name: '同意' },
+    });
+    expect(approvalOut.find((edge) => edge.targetNodeId === nodeByName.get('开始')!.id)).toMatchObject({
+      sourceAnchor: 'top',
+      targetAnchor: 'top',
+      button: { name: '退回发起人' },
+    });
+    const approval2Out = edgesOf('审批2');
+    expect(approval2Out.find((edge) => edge.targetNodeId === nodeByName.get('结束')!.id)).toMatchObject({
+      sourceAnchor: 'right',
+      targetAnchor: 'left',
+      button: { name: '通过' },
+    });
+    expect(approval2Out.find((edge) => edge.targetNodeId === nodeByName.get('开始')!.id)).toMatchObject({
+      sourceAnchor: 'bottom',
+      targetAnchor: 'left',
+      button: { name: '驳回' },
+    });
+
+    // 重新打开：五条连线的出线/入线端点位置与保存前一致（开始节点下侧出线、上侧/左侧入线）
+    await designWin
+      .getByTestId('flow-table')
+      .locator('.el-table__row')
+      .filter({ hasText: '开始四向入线流程' })
+      .getByTestId('flow-edit-btn')
+      .click();
+    await expect(designWin.getByTestId('flow-designer')).toBeVisible();
+    await expect(canvas.locator('.lf-edge')).toHaveCount(5);
+    const boxes = {
+      start: await shapeBox(canvas, '开始'),
+      approval: await shapeBox(canvas, '审批'),
+      approval2: await shapeBox(canvas, '审批2'),
+      end: await shapeBox(canvas, '结束'),
+    };
+    const edges = await readEdgeEndpoints(canvas);
+    expect(edges).toHaveLength(5);
+    expect(
+      findEdge(edges, boxes.start, { u: 0.5, v: 1 }, boxes.approval, { u: 0, v: 0.5 }),
+      '开始下侧 → 审批左侧',
+    ).toBeDefined();
+    expect(
+      findEdge(edges, boxes.approval, { u: 0.5, v: 1 }, boxes.approval2, { u: 0.5, v: 0 }),
+      '审批下侧 → 审批2上侧',
+    ).toBeDefined();
+    expect(
+      findEdge(edges, boxes.approval2, { u: 1, v: 0.5 }, boxes.end, { u: 0, v: 0.5 }),
+      '审批2右侧 → 结束左侧',
+    ).toBeDefined();
+    expect(
+      findEdge(edges, boxes.approval, { u: 0.5, v: 0 }, boxes.start, { u: 0.5, v: 0 }),
+      '审批上侧 → 开始上侧',
+    ).toBeDefined();
+    expect(
+      findEdge(edges, boxes.approval2, { u: 0.5, v: 1 }, boxes.start, { u: 0, v: 0.5 }),
+      '审批2下侧 → 开始左侧',
+    ).toBeDefined();
   });
 
   test('旧流程定义（无锚点字段）按就近锚点回退显示，保存后不写入锚点字段', async ({ page, request }) => {
