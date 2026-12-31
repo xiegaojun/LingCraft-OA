@@ -140,6 +140,69 @@ function buildTableSortResult(
   return { field, order, isDefault, orderBySql: parts.join(', ') };
 }
 
+/** 内存列表排序取值函数（返回用于比较的标量值） */
+export type TableSortItemValueGetter<T> = (item: T) => unknown;
+
+function compareTableSortValues(a: unknown, b: unknown): number {
+  const aEmpty = a === null || a === undefined;
+  const bEmpty = b === null || b === undefined;
+  if (aEmpty || bEmpty) {
+    return aEmpty && bEmpty ? 0 : aEmpty ? -1 : 1;
+  }
+  if (a instanceof Date && b instanceof Date) {
+    const aTime = a.getTime();
+    const bTime = b.getTime();
+    return aTime < bTime ? -1 : aTime > bTime ? 1 : 0;
+  }
+  if (typeof a === 'boolean' || typeof b === 'boolean') {
+    return Number(Boolean(a)) - Number(Boolean(b));
+  }
+  if (typeof a === 'number' && typeof b === 'number') {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  const aText = String(a);
+  const bText = String(b);
+  return aText < bText ? -1 : aText > bText ? 1 : 0;
+}
+
+/**
+ * 按已校验的排序结果对内存列表稳定排序（供元数据列表等先全量加载、再内存过滤分页的接口使用）：
+ * - `sort.field` 为 null 时保持原顺序；
+ * - 逻辑字段取值来自 `getters`（键与白名单一致，缺失字段说明实现遗漏）；同值按 `id` 同方向兜底。
+ */
+export function sortTableItems<T>(
+  items: readonly T[],
+  sort: Pick<TableSortResult, 'field' | 'order'>,
+  getters: Readonly<Record<string, TableSortItemValueGetter<T>>>,
+): T[] {
+  const field = sort.field;
+  if (field === null) {
+    return items.slice();
+  }
+  const getter = getters[field];
+  if (!getter) {
+    throw new Error(`缺少排序字段取值器「${field}」`);
+  }
+  const direction = sort.order === 'asc' ? 1 : -1;
+  const idGetter = field === 'id' ? undefined : getters.id;
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const compared = compareTableSortValues(getter(a.item), getter(b.item));
+      if (compared !== 0) {
+        return compared * direction;
+      }
+      if (idGetter) {
+        const idCompared = compareTableSortValues(idGetter(a.item), idGetter(b.item));
+        if (idCompared !== 0) {
+          return idCompared * direction;
+        }
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.item);
+}
+
 /** 透传排序参数（API 自定义数据源等无元数据场景）：不校验字段是否存在，仅校验方向为小写 asc|desc；缺省 createdAt desc */
 export interface PassthroughSort {
   /** 排序字段（原样透传，缺省 createdAt） */
