@@ -42,6 +42,8 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 | #128 | 设置：版本与更新卡片及检查最新版本 | 已合并 `ca89549` |
 - #128 设置页「版本与更新」卡片与检查最新版本 合并提交 `ca8954954bb1217083a1533e58661a672cb021a8`（release-version-info 7/7 + settings/version-update/settings-version 10/10、typecheck/lint/format/build）
 
+- **v7 两轴 code-review 修复与已知取舍**：修复工作台排序白名单原型链绕过（`parseTableSortFields`/`sortTableItems` 仅认自有键，补 `__proto__/constructor/toString/valueOf/hasOwnProperty` 五页签 400 用例）；统一 Role/Recycle/Flow 三处内存排序复用 `server/app/lib/table_sort.ts`（`parseTableSortFields`/`sortTableItems`/`compareTableSortValues`，Role 复用 `paginate`，Recycle 不再以逻辑字段名占位 SQL 列表达式）；开发环境 `version-info` 的 `version` 改为仅以根 `package.json` 为准（`web/dist/version.json` 仅补 `releaseId`/`buildTime`）；打包器版本号去掉 `server/package.json` 与 `'0.1.0'` 回退，根 `package.json` 缺失/空 `version` 与 `release_version.ts` 同口径明确拒绝；README 同步 v7 用户可见行为与接口（开始节点四向锚点、窗口刷新、表单 5 图标与上传卡片、`ElNotification`、会签撤回同意、审批记录当前节点卡、统一列排序、发布版本号与版本检查）；ADR-0026 明确发布管理版本台账不新增列头排序、保持「当前版本优先、同组按 releaseId 倒序」。已知取舍/技术债（低风险不强行重构）：前端 5 个面板重复 sort change 包装与 `usePagedList` 未用排序对象分支；设置页版本检查/格式化/剪贴板与既有组件小重复；版本号正则与前后端可排字段类型黑名单镜像；E2E 新 spec 局部开窗 helper 未收口；`ReleaseRegistryService.getContext` 可选 `packageRoot` 默认空串；发布台账物理删除后行版本号显示 `—`（元数据随包删除；转推/切换保留原包版本号口径）。测试覆盖已知低风险项：发布 `version` 经任务链到打包器的真实子进程传递由打包器/脚本测试覆盖，未做 HTTP 端到端真实构建断言。
+
 ## v6 实施（Spec #102：表单/流程设计评审修复）
 
 - 规格与决策：Spec #102，`GLOSSARY.md`（撤回/撤回审批/撤回转交/退回转交人/轮次）、ADR-0022～0025；基线提交 `0027d8a`；交互基准原型分支 `prototype/form-flow-design` → `docs/design/form-flow-prototype.html`。
