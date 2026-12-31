@@ -19,7 +19,8 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - #116 上传字段 picture-card 卡片网格与文件类型图标 合并提交 `b23e92c4f587ccd49441561c341c7218a504c4d5`（typecheck/lint/format/build、form-upload-card + form-canvas-preview E2E 通过）
 | #117 | 流程：开始节点四向锚点并允许入线（退回发起人） | 待实施 |
 | #118 | 流程：会签进行中可撤回本人已同意的审批 | 待实施 |
-| #119 | 审批记录：当前节点卡即时显示审批备注与转交信息 | 待实施 |
+| #119 | 审批记录：当前节点卡即时显示审批备注与转交信息 | 已合并 `4728b49` |
+- #119 审批记录当前节点卡即时显示审批备注与转交信息 合并提交 `4728b49c2011fc45e59a7d8653da893b9350a586`（typecheck/lint/format/build、flow-approval-record + flow-transfer-undo + flow-runtime-entry 14 例）
 | #120 | 表单运行时：顶部报错统一改为 Notification | 已合并 `877f2f7` |
 - #120 表单运行时顶部报错统一改为 Notification 合并提交 `877f2f74a10ff0557bcd69a4e8b8eb941793d167`（typecheck/lint/format/build、flow-transfer-undo + form 等 32 例 E2E 通过）
 | #121 | 列排序底座与视图运行时（含 API 自定义数据源透传） | 待实施 |
