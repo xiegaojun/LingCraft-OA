@@ -3,6 +3,7 @@ import { computed, onMounted, provide, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { fetchFiles, searchFiles } from '@/api/files';
 import ListPagination from '@/components/ListPagination.vue';
+import { useColumnSort, type TableSortHandle } from '@/composables/useColumnSort';
 import { usePagedList } from '@/composables/usePagedList';
 import FileFolderTree from './FileFolderTree.vue';
 import FileOperationDialogs from './FileOperationDialogs.vue';
@@ -94,6 +95,33 @@ const canUpload = computed(() => selectedIsUserFolder.value);
 const searchMode = ref<'folder' | 'global'>('folder');
 const isGlobalSearch = computed(() => searchMode.value === 'global');
 
+const tableRef = ref<TableSortHandle | null>(null);
+/**
+ * 列排序（ADR-0026）：默认 createdAt 倒序（最新在前）；点击列头 asc → desc → 取消回默认；不持久化。
+ * 排序变化重置到第 1 页并重新加载（服务端排序）；资源管理器页签网格保留自身排序菜单不受影响。
+ */
+const {
+  sortField,
+  sortOrder,
+  defaultSort,
+  sortOrdersFor,
+  handleSortChange: applySortChange,
+  restoreDefaultSortIndicator,
+} = useColumnSort({
+  onChange: () => {
+    page.value = 1;
+    void load();
+  },
+});
+
+/** 列头排序变化：更新排序状态并重新加载；取消排序后恢复默认列表头指示器 */
+function handleTableSortChange(payload: { prop?: string | null; order?: string | null } | null): void {
+  applySortChange(payload);
+  if (!payload?.order) {
+    restoreDefaultSortIndicator(tableRef.value);
+  }
+}
+
 const {
   items: files,
   total,
@@ -112,12 +140,20 @@ const {
 } = usePagedList<FileItem>(
   (query) =>
     searchMode.value === 'global'
-      ? searchFiles({ page: query.page, pageSize: query.pageSize, keyword: query.keyword })
+      ? searchFiles({
+          page: query.page,
+          pageSize: query.pageSize,
+          keyword: query.keyword,
+          sortField: sortField.value,
+          sortOrder: sortOrder.value,
+        })
       : fetchFiles({
           page: query.page,
           pageSize: query.pageSize,
           keyword: query.keyword,
           folderId: selectedFolderId.value ?? undefined,
+          sortField: sortField.value,
+          sortOrder: sortOrder.value,
         }),
   '文件加载失败，请稍后重试',
   { tableKey: 'builtin:file-manage:list' },
@@ -357,19 +393,25 @@ async function handleUploadChange(event: Event): Promise<void> {
 
         <template v-else>
           <el-table
+            ref="tableRef"
             v-loading="loading"
             :data="files"
             row-key="id"
+            :default-sort="defaultSort"
             size="small"
             border
             :empty-text="isGlobalSearch ? '未找到匹配的文件' : '当前文件夹暂无文件'"
             data-testid="file-table"
             @header-dragend="tablePrefs.handleHeaderDragend"
+            @sort-change="handleTableSortChange"
             @row-dblclick="handleRowDblClick"
           >
             <el-table-column
               column-key="name"
+              prop="name"
               label="名称"
+              sortable="custom"
+              :sort-orders="sortOrdersFor('name')"
               :width="tablePrefs.columnWidth('name')"
               :min-width="tablePrefs.columnWidth('name') ? undefined : 180"
               show-overflow-tooltip
@@ -395,12 +437,23 @@ async function handleUploadChange(event: Event): Promise<void> {
                 </span>
               </template>
             </el-table-column>
-            <el-table-column column-key="size" label="大小" :width="tablePrefs.columnWidth('size') ?? 96" align="right">
+            <el-table-column
+              column-key="size"
+              prop="size"
+              label="大小"
+              sortable="custom"
+              :sort-orders="sortOrdersFor('size')"
+              :width="tablePrefs.columnWidth('size') ?? 96"
+              align="right"
+            >
               <template #default="{ row }">{{ formatFileSize(row.size) }}</template>
             </el-table-column>
             <el-table-column
               column-key="mime"
+              prop="mime"
               label="类型"
+              sortable="custom"
+              :sort-orders="sortOrdersFor('mime')"
               :width="tablePrefs.columnWidth('mime')"
               :min-width="tablePrefs.columnWidth('mime') ? undefined : 120"
               show-overflow-tooltip
@@ -411,7 +464,10 @@ async function handleUploadChange(event: Event): Promise<void> {
             </el-table-column>
             <el-table-column
               column-key="source"
+              prop="source"
               label="来源"
+              sortable="custom"
+              :sort-orders="sortOrdersFor('source')"
               :width="tablePrefs.columnWidth('source') ?? 92"
               align="center"
             >
@@ -430,7 +486,10 @@ async function handleUploadChange(event: Event): Promise<void> {
             </el-table-column>
             <el-table-column
               column-key="createdAt"
+              prop="createdAt"
               label="时间"
+              sortable="custom"
+              :sort-orders="sortOrdersFor('createdAt')"
               :width="tablePrefs.columnWidth('createdAt') ?? 152"
               show-overflow-tooltip
             >
