@@ -21,7 +21,8 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - #134 用户管理数据权限卡片与列表状态列 合并提交 b023df32bc2bd5bf5736c2f1f657f8f40c6aa7e4（方案 B；typecheck/lint/format/build、data-permission-user 2 + user-role-picker 2 + user-role-sort 3 E2E）
 | #135 | 业务数据权限执行：表单记录、关联表单与流程参与人只读例外 | 已合并 `6dee856` |
 - #135 业务数据权限执行（表单记录/关联表单/流程参与人只读例外） 合并提交 6dee856a200390804dbfd25aa6a3a4ffba795a80（typecheck/lint/format/build、data-permission-enforcement 7 例 + 表单/视图/流程/看板/回收站相关 Seam A 回归）
-| #136 | 业务数据权限执行：视图运行时/导出过滤与跨三处开关 E2E 回归 | 待实施 |
+| #136 | 业务数据权限执行：视图运行时/导出过滤与跨三处开关 E2E 回归 | 已合并 `2e1cd6c` |
+- #136 视图运行时/导出过滤与业务侧 E2E 回归 合并提交 2e1cd6c9e92331dd7af5ec9f1e61774f520453c1（typecheck/lint/format/build、data-permission-view 7 例 + data-permission-runtime 3 例 E2E + views 69 例）
 | #137 | 数据权限收尾：README、版本号升级与全量回归 | 待实施 |
 
 ## v7 实施（Spec #113：刷新当前标签、全列表列排序、表单组件与上传卡片、流程锚点/会签撤回/即时记录/报错通知、发布版本号与设置版本检查）
