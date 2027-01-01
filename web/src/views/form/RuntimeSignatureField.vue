@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useAttrs, watch } from 'vue';
+import { computed, onMounted, ref, useAttrs, watch } from 'vue';
 import { useFormRuntimeContext } from './runtime-context';
 
 /**
@@ -35,6 +35,39 @@ interface Drawing {
 }
 
 let drawing: Drawing | null = null;
+let restoreSeq = 0;
+let lastPainted = '';
+
+function clearCanvas(): void {
+  const canvas = canvasRef.value;
+  canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+  lastPainted = '';
+}
+
+/** 将已有 PNG data URL 重绘到 canvas：编辑态打开记录或外部回填时回显已有签名 */
+function restoreSignature(value: unknown): void {
+  const seq = ++restoreSeq;
+  const canvas = canvasRef.value;
+  if (!canvas) return;
+  const url = typeof value === 'string' && /^data:image\//.test(value) ? value : '';
+  if (!url) {
+    clearCanvas();
+    return;
+  }
+  if (url === lastPainted) return;
+  clearCanvas();
+  const image = new Image();
+  image.onload = () => {
+    if (seq !== restoreSeq || canvasRef.value !== canvas) return;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    lastPainted = url;
+  };
+  image.src = url;
+}
+
+onMounted(() => restoreSignature(props.modelValue));
 
 function prepareContext(): CanvasRenderingContext2D | null {
   const canvas = canvasRef.value;
@@ -65,6 +98,8 @@ function notifyChange(value: string | undefined): void {
 
 function startSignature(event: MouseEvent): void {
   if (isDisabled.value) return;
+  // 取消进行中的异步回显，避免新落笔被旧图片覆盖
+  restoreSeq += 1;
   const canvas = canvasRef.value;
   const context = prepareContext();
   if (!canvas || !context) return;
@@ -92,28 +127,19 @@ function endSignature(): void {
   const canvas = canvasRef.value;
   if (!canvas) return;
   const url = canvas.toDataURL('image/png');
+  lastPainted = url;
   emit('update:modelValue', url);
   notifyChange(url);
 }
 
 function clearSignature(): void {
-  const canvas = canvasRef.value;
-  if (canvas) {
-    canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
-  }
+  restoreSeq += 1;
+  clearCanvas();
   emit('update:modelValue', undefined);
   notifyChange(undefined);
 }
 
-watch(
-  () => props.modelValue,
-  (value) => {
-    if (!value) {
-      const canvas = canvasRef.value;
-      canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
-    }
-  },
-);
+watch(() => props.modelValue, restoreSignature);
 </script>
 
 <template>

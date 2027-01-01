@@ -212,6 +212,11 @@ function labelOption(palette: ChartPalette, show: boolean, position: 'top' | 'ri
   return show ? { show: true, position, fontSize: 11, color: palette.textStrong } : { show: false };
 }
 
+/** ECharts 6：用 outerBounds 取代已弃用的 grid.containLabel，保持坐标轴标签不溢出画布 */
+function gridWithOuterBounds(rect: { left: number; right: number; top: number; bottom: number }) {
+  return { ...rect, outerBounds: { ...rect }, outerBoundsContain: 'axisLabel' as const };
+}
+
 /**
  * 按图表规格与当前主题调色板生成 ECharts option。
  * 空数据返回带空坐标轴的合法 option（由调用方决定是否显示空态）；配置非法时抛出可读错误。
@@ -237,13 +242,12 @@ export function buildChartOption(spec: ChartSpec, palette: ChartPalette): ChartO
         color: palette.colors,
         tooltip: { trigger: 'axis', ...palette.tooltip },
         legend,
-        grid: {
+        grid: gridWithOuterBounds({
           left: 8,
           right: isHorizontal ? 28 : 12,
           top: showLegend && series.length > 0 ? 32 : 16,
           bottom: 8,
-          containLabel: true,
-        },
+        }),
       };
       const xAxis = isHorizontal ? valueAxis(palette) : categoryAxis(categories, palette);
       const yAxis = isHorizontal ? categoryAxis(categories, palette, true) : valueAxis(palette);
@@ -385,7 +389,7 @@ export function buildChartOption(spec: ChartSpec, palette: ChartPalette): ChartO
         color: palette.colors,
         tooltip: { trigger: 'item', ...palette.tooltip },
         legend: legendOption(palette, hasLegend, 'top'),
-        grid: { left: 8, right: 16, top: hasLegend ? 32 : 16, bottom: 8, containLabel: true },
+        grid: gridWithOuterBounds({ left: 8, right: 16, top: hasLegend ? 32 : 16, bottom: 8 }),
         xAxis: valueAxis(palette),
         yAxis: valueAxis(palette),
         series: series.map((entry) => ({
