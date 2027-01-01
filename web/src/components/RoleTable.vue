@@ -18,7 +18,8 @@ import type { RoleItem } from '@/types/api';
 
 /**
  * 全局角色表格（角色管理页与用户选角色弹窗共用，票 #49）：
- * 列与工具栏与角色管理一致（勾选、角色名称、备注、数据权限、菜单权限数、按钮权限数、引用用户、操作 编辑/删除）；
+ * 列与工具栏与角色管理一致（勾选、角色名称、备注、菜单权限数、按钮权限数、引用用户、操作 编辑/删除；
+ * 数据权限列仅角色管理列表（batch）显示，选角色弹窗（pick）不显示）；
  * 操作按钮按当前用户角色管理固定按钮权限显示；新增/编辑由父组件打开编辑器（窗口子标签或弹窗），删除在本组件完成。
  * - mode=batch：角色管理页，勾选用于批量删除（被引用角色禁选），保留批量删除；
  * - mode=pick：选角色弹窗，多选勾选通过 v-model:selected-roles 同步（跨页保留、全部角色可选），隐藏批量删除，
@@ -375,6 +376,7 @@ onMounted(() => {
           </template>
         </el-table-column>
         <el-table-column
+          v-if="mode === 'batch'"
           column-key="dataPermission"
           label="数据权限"
           :width="tablePrefs.columnWidth('dataPermission') ?? 108"
