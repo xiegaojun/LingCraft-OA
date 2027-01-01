@@ -1,6 +1,6 @@
 import { AccessLevel, SingletonProto } from 'egg';
 import { inPlaceholders, rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
-import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
+import { isSuperAdmin } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import { SysUserDept } from '../../dept/model/SysUserDept.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
@@ -50,31 +50,6 @@ export class DataPermissionService {
   /** 判定用户当前是否受限（实时查库） */
   async isRestricted(user: DataPermissionSubject): Promise<boolean> {
     return (await this.resolveForUser(user)).restricted;
-  }
-
-  /** 按用户 id 判定当前是否受限（实时查库；用户不存在或已软删返回 false） */
-  async isRestrictedById(userId: number): Promise<boolean> {
-    if (!Number.isSafeInteger(userId) || userId <= 0) {
-      return false;
-    }
-    const rows = rawQueryRows(
-      await rawQuery(
-        SysUser,
-        `SELECT id, username, is_builtin, data_permission, dept_id
-         FROM \`sys_user\` WHERE id = ? AND is_deleted = 0`,
-        [userId],
-      ),
-    );
-    if (rows.length === 0) {
-      return false;
-    }
-    return this.isRestricted({
-      id: userId,
-      username: String(rows[0].username ?? ''),
-      isBuiltin: Boolean(rows[0].is_builtin),
-      dataPermission: Boolean(rows[0].data_permission),
-      deptId: rows[0].dept_id === null || rows[0].dept_id === undefined ? null : Number(rows[0].dept_id),
-    });
   }
 
   /** 单用户生效判定与全部来源明细（self 在前、角色按 id 升序、部门主部门在前其余按 id 升序） */
