@@ -29,6 +29,7 @@ import { SysButton, type ButtonPosition, type ButtonType } from '../../button/mo
 import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
 import { SysRoleButton } from '../../role/model/SysRoleButton.ts';
 import { customButtonCode, effectiveButtonCode, standardButtonAction } from '../../perm/service/button_grants.ts';
+import type { DataPermissionSubject } from '../../perm/service/DataPermissionService.ts';
 import { requestApiDataSource, resolveApiSearchParams } from '../lib/api-proxy.ts';
 import { parseImportWorkbook } from '../lib/view-import.ts';
 import {
@@ -772,6 +773,8 @@ export class ViewService {
    * - api：校验筛选条件为已配置搜索项后交由后端代理请求外部接口，按 JSON Path 映射为 { list, total, page, pageSize }；
    *   排序参数不校验字段存在，原样透传给自定义 API（缺省 createdAt/desc）。
    * pageSize 未传时使用视图配置的分页大小；filters 可为数组或 JSON 字符串（多条件 AND）。
+   * 查看者（数据权限）：single / join 透传查看者给记录查询，受限用户仅见主表本人创建的记录（被关联表不按创建人过滤）；
+   * api 自定义数据源不适用数据权限（不传/不处理查看者）；未传查看者表示系统内部调用，不做限制。
    */
   async queryViewData(
     rawViewId: unknown,
@@ -782,6 +785,7 @@ export class ViewService {
       sortField?: unknown;
       sortOrder?: unknown;
     } = {},
+    viewer?: DataPermissionSubject | null,
   ): Promise<ViewDataPage> {
     const view = await this.getActiveView(rawViewId);
     const sourceType = viewSourceTypeOf(view);
@@ -802,25 +806,34 @@ export class ViewService {
       return this.queryApiView(view, query, filters);
     }
     if (sourceType === 'join') {
-      return this.queryJoinView(view, query, filters);
+      return this.queryJoinView(view, query, filters, viewer);
     }
-    return this.formRecordService.queryRecords(Number(view.formId), {
-      page: query.page,
-      pageSize: query.pageSize,
-      defaultPageSize: Number(view.pageSize),
-      filters,
-      sortField: query.sortField,
-      sortOrder: query.sortOrder,
-    });
+    return this.formRecordService.queryRecords(
+      Number(view.formId),
+      {
+        page: query.page,
+        pageSize: query.pageSize,
+        defaultPageSize: Number(view.pageSize),
+        filters,
+        sortField: query.sortField,
+        sortOrder: query.sortOrder,
+      },
+      viewer,
+    );
   }
 
   /**
    * 导出视图当前筛选条件下全部匹配行（跨分页）为 xlsx：
    * - 列为视图可见列（按 order 升序），表头为列标题；
    * - 单元格值按列格式化配置（日期/选项文本/开关/关联标题）输出文本；
-   * - 支持 single / join / api 数据源（查询复用 queryViewData）。
+   * - 支持 single / join / api 数据源（查询复用 queryViewData）；
+   * - 查看者透传给每页查询：受限用户导出范围 = 本人可见记录（api 数据源不受影响）。
    */
-  async exportViewXlsx(rawViewId: unknown, query: { filters?: unknown } = {}): Promise<ViewExportResult> {
+  async exportViewXlsx(
+    rawViewId: unknown,
+    query: { filters?: unknown } = {},
+    viewer?: DataPermissionSubject | null,
+  ): Promise<ViewExportResult> {
     const view = await this.getActiveView(rawViewId);
     const sourceType = viewSourceTypeOf(view);
     const columns = readJsonArray<ViewColumn>(view.columns)
@@ -852,7 +865,7 @@ export class ViewService {
     const pageSize = MAX_VIEW_PAGE_SIZE;
     let page = 1;
     for (;;) {
-      const result = await this.queryViewData(view.id, { page, pageSize, filters: query.filters });
+      const result = await this.queryViewData(view.id, { page, pageSize, filters: query.filters }, viewer);
       rows.push(...result.list);
       if (result.list.length < pageSize || rows.length >= result.total || result.list.length === 0) {
         break;
@@ -932,6 +945,7 @@ export class ViewService {
     view: ViewDef,
     query: { page?: unknown; pageSize?: unknown; sortField?: unknown; sortOrder?: unknown },
     filters: unknown,
+    viewer?: DataPermissionSubject | null,
   ): Promise<FormRecordPage> {
     const formId = Number(view.formId);
     const meta = await this.loadActiveFormMeta(formId);
@@ -1019,15 +1033,19 @@ export class ViewService {
       }
     }
 
-    return this.formRecordService.queryRecords(formId, {
-      page: query.page,
-      pageSize: query.pageSize,
-      defaultPageSize: Number(view.pageSize),
-      filters,
-      joins,
-      sortField: query.sortField,
-      sortOrder: query.sortOrder,
-    });
+    return this.formRecordService.queryRecords(
+      formId,
+      {
+        page: query.page,
+        pageSize: query.pageSize,
+        defaultPageSize: Number(view.pageSize),
+        filters,
+        joins,
+        sortField: query.sortField,
+        sortOrder: query.sortOrder,
+      },
+      viewer,
+    );
   }
 
   /** 视图设计器候选项：未删除表单及其字段元数据 */
