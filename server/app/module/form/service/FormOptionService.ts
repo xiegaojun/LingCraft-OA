@@ -3,6 +3,7 @@ import { inPlaceholders, rawQuery, rawQueryRows } from '../../../lib/raw_query.t
 import { getUserOptionsVersion } from '../../../lib/user_options_version.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { DeptService, type BasicDeptTreeNode, type DeptTreeNode } from '../../dept/service/DeptService.ts';
+import { DataPermissionService, type DataPermissionSubject } from '../../perm/service/DataPermissionService.ts';
 import { deriveRecordTitle } from '../lib/record-title.ts';
 import { quoteIdentifier } from '../lib/schema.ts';
 import { FormDef } from '../model/FormDef.ts';
@@ -88,6 +89,9 @@ export class FormOptionService {
 
   @Inject()
   private readonly FormDef: typeof FormDef;
+
+  @Inject()
+  private readonly dataPermissionService: DataPermissionService;
 
   private userOptionsCache: {
     version: number;
@@ -277,14 +281,22 @@ export class FormOptionService {
     }));
   }
 
-  /** 关联表单可选记录：目标表单未软删，按 id 倒序最多 100 条，标题按 deriveRecordTitle 推导 */
-  async listRelationRecords(rawFormId: unknown): Promise<FormRelationRecordOption[]> {
+  /**
+   * 关联表单可选记录：目标表单未软删，按 id 倒序最多 100 条，标题按 deriveRecordTitle 推导。
+   * 查看者（数据权限）：受限用户仅返回本人创建（created_by = 本人）的候选记录；未传查看者表示系统内部调用，不做限制。
+   */
+  async listRelationRecords(
+    rawFormId: unknown,
+    viewer?: DataPermissionSubject | null,
+  ): Promise<FormRelationRecordOption[]> {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
-    const result = await rawQuery(
-      this.FormDef,
-      `SELECT * FROM ${quoteIdentifier(meta.tableName)} WHERE is_deleted = 0 ORDER BY id DESC LIMIT ${RELATION_OPTIONS_LIMIT}`,
-    );
+    const restricted = viewer ? await this.dataPermissionService.isRestricted(viewer) : false;
+    const sql =
+      `SELECT * FROM ${quoteIdentifier(meta.tableName)} WHERE is_deleted = 0` +
+      (restricted ? ' AND created_by = ?' : '') +
+      ` ORDER BY id DESC LIMIT ${RELATION_OPTIONS_LIMIT}`;
+    const result = await rawQuery(this.FormDef, sql, restricted ? [Number(viewer!.id)] : []);
     const rows = rawQueryRows(result);
     return rows.map((row) => {
       const id = Number(row.id);

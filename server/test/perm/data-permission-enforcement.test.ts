@@ -451,4 +451,43 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
       ).toEqual([recordOk.id, recordBack.id].sort((a, b) => a - b));
     });
   });
+
+  describe('关联表单候选项', () => {
+    test('受限用户只返回本人创建的记录候选项（按 id 倒序），非受限用户与管理员返回全部', async () => {
+      const { formId, menuId } = await createFormWithMenu('被关联表单');
+      const restricted = await createFormUser(menuId, 'restrOpt', { restricted: true });
+      const normal = await createFormUser(menuId, 'normalOpt');
+      const admin1 = await fx.createRecord(formId, { reason: '管理员一', days: 1 });
+      const admin2 = await fx.createRecord(formId, { reason: '管理员二', days: 2 });
+      const own1 = await fx.createRecord(
+        formId,
+        { reason: '本人一', days: 3 },
+        { token: restricted.token, menuId },
+      );
+      const own2 = await fx.createRecord(
+        formId,
+        { reason: '本人二', days: 4 },
+        { token: restricted.token, menuId },
+      );
+
+      const restrictedRes = await fx.get(`/api/form-options/records/${formId}`, restricted.token);
+      expect(restrictedRes.status, JSON.stringify(restrictedRes.body)).toBe(200);
+      expect(restrictedRes.body.data.records).toEqual([
+        { id: own2.id, title: '本人二' },
+        { id: own1.id, title: '本人一' },
+      ]);
+
+      const normalRes = await fx.get(`/api/form-options/records/${formId}`, normal.token);
+      expect(normalRes.status).toBe(200);
+      expect((normalRes.body.data.records as Array<{ id: number }>).map((item) => item.id)).toEqual([
+        own2.id,
+        own1.id,
+        admin2.id,
+        admin1.id,
+      ]);
+      const adminRes = await fx.get(`/api/form-options/records/${formId}`, adminToken);
+      expect(adminRes.status).toBe(200);
+      expect(adminRes.body.data.records).toHaveLength(4);
+    });
+  });
 });
