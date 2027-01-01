@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import DOMPurify from 'dompurify';
 import DeptPickerDialog from '@/components/pickers/DeptPickerDialog.vue';
 import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import RolePickerDialog from '@/components/pickers/RolePickerDialog.vue';
@@ -248,11 +249,11 @@ function removeUploadedFile(name: string, fileId: number): void {
 }
 
 // ---------- 富文本（contenteditable 简易编辑）：非受控 DOM，外部值变化时仅同步非聚焦编辑器 ----------
-// 渲染回显统一经 safeHtml（DOMPurify）清洗（去除 script/iframe/事件属性/javascript: 协议），避免历史或接口写入的 HTML 执行脚本
+// 富文本回显统一经 sanitizeRichTextHtml（DOMPurify 白名单）清洗，避免历史或接口写入的 HTML 执行脚本
 const richTextEls = new Map<string, HTMLElement>();
 
 function renderRichText(el: HTMLElement, value: unknown): void {
-  const next = typeof value === 'string' ? safeHtml(value) : '';
+  const next = typeof value === 'string' ? sanitizeRichTextHtml(value) : '';
   if (el.innerHTML !== next) {
     el.innerHTML = next;
   }
@@ -359,11 +360,11 @@ watch(
 );
 
 /**
- * 富文本/HTML 节点安全清洗：复用富文本 DOMPurify 白名单（覆盖 wangEditor 输出，移除 script/iframe、事件属性、javascript: 协议等），防 XSS。
- * 即使历史记录或接口写入的 HTML 含 `<svg/onload=...>` 等绕过正则的 payload 也会被清洗。
+ * HTML 节点安全清洗：DOMPurify（移除 script/iframe、事件属性、javascript: 协议等），防 XSS。
+ * 富文本字段另用白名单 sanitizeRichTextHtml 覆盖 wangEditor 输出。
  */
 function safeHtml(content: string): string {
-  return sanitizeRichTextHtml(content);
+  return DOMPurify.sanitize(content);
 }
 
 function runAuxButtonClick(item: { label: string; events?: Record<string, string> }): void {

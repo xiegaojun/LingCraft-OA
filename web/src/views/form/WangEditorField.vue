@@ -33,9 +33,7 @@ const fieldName = computed(() => {
   const fromRule = props.formCreateInject?.rule?.field;
   if (fromRule) return String(fromRule);
   const testid = attrs['data-testid'];
-  return typeof testid === 'string' && testid.startsWith('runtime-field-')
-    ? testid.slice('runtime-field-'.length)
-    : '';
+  return typeof testid === 'string' && testid.startsWith('runtime-field-') ? testid.slice('runtime-field-'.length) : '';
 });
 const testid = computed(() =>
   typeof attrs['data-testid'] === 'string' ? attrs['data-testid'] : `runtime-field-${fieldName.value}`,
@@ -79,10 +77,7 @@ onMounted(() => {
   configureRichTextEditor(instance);
   if (props.config) Object.assign(instance.config, props.config);
   // 图片上传固定走平台文件接口，不允许自定义配置绕过
-  const upload = instance.config.customUploadImg as (
-    files: FileList | File[],
-    insert: (src: string) => void,
-  ) => void;
+  const upload = instance.config.customUploadImg as (files: FileList | File[], insert: (src: string) => void) => void;
   instance.config.customUploadImg = upload;
   if (props.placeholder) instance.config.placeholder = props.placeholder;
   props.init?.(instance);
