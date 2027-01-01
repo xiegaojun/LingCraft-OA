@@ -2,7 +2,7 @@ import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { inPlaceholders, rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { bumpUserOptionsVersion } from '../../../lib/user_options_version.ts';
-import { requireObject } from '../../../lib/validation.ts';
+import { parseBooleanFlag, requireObject } from '../../../lib/validation.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysUserDept } from '../model/SysUserDept.ts';
 import { SysDeptLeader } from '../model/SysDeptLeader.ts';
@@ -24,6 +24,8 @@ export interface DeptItem {
   leaderNames: string[];
   /** 直属该部门的用户数（不含子部门；按用户-部门关系统计） */
   userCount: number;
+  /** 数据权限开关：开启后本部门直属成员（含兼任成员）仅可见本人直接新建的业务数据（不含下级子部门） */
+  dataPermission: boolean;
 }
 
 /** 部门树节点：children 为下级部门（按排序值升序，同值按 id 升序） */
@@ -37,6 +39,8 @@ export interface BasicDeptTreeNode {
   name: string;
   parentId: number | null;
   sort: number;
+  /** 数据权限开关（供前端部门来源 chips 展示开关状态） */
+  dataPermission: boolean;
   children: BasicDeptTreeNode[];
 }
 
@@ -86,6 +90,7 @@ function parseMemberUserIds(input: unknown): number[] {
 const NAME_MAX_LENGTH = 64;
 const SORT_MIN = -2147483648;
 const SORT_MAX = 2147483647;
+const DATA_PERMISSION_TYPE_ERROR = '数据权限开关必须为布尔值';
 
 function parseDeptName(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {
@@ -168,7 +173,7 @@ export class DeptService {
     const depts = rawQueryRows(
       await rawQuery(
         this.SysDept,
-        'SELECT id, name, parent_id, sort, leader_id FROM `sys_dept` WHERE is_deleted = 0 ORDER BY sort ASC, id ASC',
+        'SELECT id, name, parent_id, sort, leader_id, data_permission FROM `sys_dept` WHERE is_deleted = 0 ORDER BY sort ASC, id ASC',
       ),
     ).map((row) => ({
       id: Number(row.id),
@@ -176,6 +181,7 @@ export class DeptService {
       parentId: row.parent_id === null || row.parent_id === undefined ? null : Number(row.parent_id),
       sort: Number(row.sort),
       leaderId: row.leader_id === null || row.leader_id === undefined ? null : Number(row.leader_id),
+      dataPermission: Boolean(row.data_permission),
     }));
     const leadersByDept = await this.loadLeadersByDept();
     const candidateLeaderIds = new Set<number>();
@@ -202,6 +208,7 @@ export class DeptService {
         leaderIds,
         leaderNames: leaderIds.map((leader) => userNames.get(leader)!),
         userCount: userCounts.get(dept.id) ?? 0,
+        dataPermission: dept.dataPermission,
         children: [],
       });
     }
@@ -219,12 +226,12 @@ export class DeptService {
     return roots;
   }
 
-  /** 轻量部门树（仅 id/name/parentId/sort/children，单条 SQL 查部门表，不查用户） */
+  /** 轻量部门树（id/name/parentId/sort/dataPermission/children，单条 SQL 查部门表，不查用户） */
   async getBasicDeptTree(): Promise<BasicDeptTreeNode[]> {
     const depts = rawQueryRows(
       await rawQuery(
         this.SysDept,
-        'SELECT id, name, parent_id, sort FROM `sys_dept` WHERE is_deleted = 0 ORDER BY sort ASC, id ASC',
+        'SELECT id, name, parent_id, sort, data_permission FROM `sys_dept` WHERE is_deleted = 0 ORDER BY sort ASC, id ASC',
       ),
     );
     const nodeMap = new Map<number, BasicDeptTreeNode>();
@@ -234,6 +241,7 @@ export class DeptService {
         name: String(dept.name),
         parentId: nullableId(dept.parent_id as bigint | null),
         sort: Number(dept.sort),
+        dataPermission: Boolean(dept.data_permission),
         children: [],
       });
     }
@@ -277,6 +285,8 @@ export class DeptService {
       }
     }
     const sort = payload.sort === undefined ? 0 : parseSort(payload.sort);
+    const dataPermission =
+      'dataPermission' in payload ? parseBooleanFlag(payload.dataPermission, DATA_PERMISSION_TYPE_ERROR) : false;
     const leaderIds = 'leaderIds' in payload ? parseLeaderIds(payload.leaderIds) : parseLegacyLeaderIds(payload);
     await this.validateLeaderIds(leaderIds);
 
@@ -285,6 +295,7 @@ export class DeptService {
       parentId,
       sort,
       leaderId: leaderIds[0] ?? null,
+      dataPermission,
       isDeleted: false,
     });
     if (leaderIds.length > 0) {
@@ -302,10 +313,19 @@ export class DeptService {
     const dept = await this.findDeptOrThrow(rawId);
     const deptId = Number(dept.id);
     const payload = requireObject(input);
-    const changes: { name?: string; parentId?: number | null; sort?: number; leaderId?: number | null } = {};
+    const changes: {
+      name?: string;
+      parentId?: number | null;
+      sort?: number;
+      leaderId?: number | null;
+      dataPermission?: boolean;
+    } = {};
 
     if ('name' in payload) {
       changes.name = parseDeptName(payload.name);
+    }
+    if ('dataPermission' in payload) {
+      changes.dataPermission = parseBooleanFlag(payload.dataPermission, DATA_PERMISSION_TYPE_ERROR);
     }
     if ('parentId' in payload) {
       const parentId = parseParentId(payload.parentId);
@@ -830,6 +850,7 @@ export class DeptService {
       leaderIds,
       leaderNames: leaderIds.map((leader) => userNames.get(leader)!),
       userCount: userCounts.get(id) ?? 0,
+      dataPermission: Boolean(dept.dataPermission),
     };
   }
 
