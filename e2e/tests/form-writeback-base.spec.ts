@@ -52,4 +52,41 @@ test.describe('属性面板即时写回与 JSON 只读导出（#139）', () => {
     };
     expect(saved.rule.find((node) => node.type === 'lcAudio')?.props?.src, '保存接口返回应包含新填音频地址').toBe(src);
   });
+
+  test('JSON 模块只读导出：编辑区禁用并提示导入不可用，画布规则仍实时同步', async ({ page, request }) => {
+    test.setTimeout(180_000);
+    await adminSession(request);
+    await loginAsAdmin(page);
+    const designer = await openDesignerForNewForm(page, '写回基座 JSON', 'e2e_t139_json');
+    await clickPaletteExact(designer, '单行文本');
+    await clickPaletteExact(designer, '音频');
+
+    const src = 'http://127.0.0.1:7101/api/files/demo-audio.mp3';
+    await rightItem(designer, '音频地址').locator('input').fill(src);
+
+    const jsonTab = designer.locator('._fc-l-menu-item:has(.icon-script)');
+    await jsonTab.click();
+    const preview = designer.locator('._fc-json-preview');
+    await expect(preview).toBeVisible();
+    const notice = designer.getByTestId('json-readonly-notice');
+    await expect(notice).toBeVisible();
+    await expect(notice).toHaveText('JSON 导入暂不可用，请使用可视化配置');
+    await expect(preview.locator('._fc-json-preview-down .icon-download')).toBeVisible();
+
+    const editor = preview.locator('.CodeMirror');
+    await expect(editor).toBeVisible();
+    await expect(editor.locator('textarea')).toHaveAttribute('readonly');
+    const before = await editor.innerText();
+    expect(before).toContain(src);
+    await editor.click();
+    await page.keyboard.type('INJECTED_JSON');
+    await expect(editor.innerText()).resolves.toBe(before);
+
+    // 回到组件面板修改画布规则，JSON 视图仍同步展示最新规则（不再有「编辑 JSON 被画布覆盖」）
+    await designer.locator('._fc-l-menu-item').first().click();
+    const nextSrc = 'http://127.0.0.1:7101/api/files/demo-audio-v2.mp3';
+    await rightItem(designer, '音频地址').locator('input').fill(nextSrc);
+    await jsonTab.click();
+    await expect(designer.locator('._fc-json-preview .CodeMirror')).toContainText(nextSrc);
+  });
 });
