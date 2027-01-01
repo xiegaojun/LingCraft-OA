@@ -373,6 +373,8 @@ const designerConfig = {
   showFormConfig: true,
   showComponentName: false,
   validateOnlyRequired: false,
+  // 关闭上游「失焦才写回」：属性面板新增键在输入时即时写入 activeRule，无需失焦即可保存（票 139 / ADR-0029）
+  updateConfigOnBlur: false,
   autoActive: true,
   exitConfirm: false,
   fieldReadonly: false,
@@ -467,7 +469,48 @@ function buildInitialOption(): FormRuleOption {
   return option;
 }
 
+// ---------------- JSON 模块降级为只读导出（票 139 / ADR-0029） ----------------
+// 不 fork 或覆盖上游 JsonPreview：在自有容器内将上游 CodeMirror 实例设为只读并插入提示，
+// 保留上游「查看/导出」能力，禁用编辑以避免编辑内容被画布 deep watch 覆盖。
+const JSON_READONLY_NOTICE = 'JSON 导入暂不可用，请使用可视化配置';
+const designerCanvasRef = ref<HTMLElement | null>(null);
+let jsonPreviewObserver: MutationObserver | null = null;
+
+interface ReadOnlyCodeMirror {
+  getOption: (key: string) => unknown;
+  setOption: (key: string, value: unknown) => void;
+}
+
+function enforceJsonPreviewReadOnly(): void {
+  const root = designerCanvasRef.value;
+  if (!root) return;
+  const preview = root.querySelector<HTMLElement>('._fc-json-preview');
+  if (!preview) return;
+  preview.querySelectorAll<HTMLElement & { CodeMirror?: ReadOnlyCodeMirror }>('.CodeMirror').forEach((wrapper) => {
+    if (wrapper.CodeMirror?.getOption('readOnly') !== 'nocursor') {
+      wrapper.CodeMirror?.setOption('readOnly', 'nocursor');
+    }
+  });
+  if (!preview.querySelector('.lc-json-readonly-notice')) {
+    const notice = document.createElement('div');
+    notice.className = 'lc-json-readonly-notice';
+    notice.setAttribute('data-testid', 'json-readonly-notice');
+    notice.textContent = JSON_READONLY_NOTICE;
+    const main = preview.querySelector<HTMLElement>(':scope > .el-main');
+    if (main) {
+      main.insertBefore(notice, main.firstChild);
+    } else {
+      preview.appendChild(notice);
+    }
+  }
+}
+
 onMounted(async () => {
+  if (designerCanvasRef.value) {
+    jsonPreviewObserver = new MutationObserver(() => enforceJsonPreviewReadOnly());
+    jsonPreviewObserver.observe(designerCanvasRef.value, { childList: true, subtree: true });
+    enforceJsonPreviewReadOnly();
+  }
   await Promise.all([
     fetchFormOptions()
       .then((result) => setRelationFormOptions(result.forms))
@@ -496,6 +539,8 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  jsonPreviewObserver?.disconnect();
+  jsonPreviewObserver = null;
   unsubscribeTabSaved?.();
 });
 
@@ -976,7 +1021,7 @@ async function handleSave(): Promise<void> {
       data-testid="designer-error"
     />
 
-    <div class="designer-canvas">
+    <div ref="designerCanvasRef" class="designer-canvas">
       <FcDesigner
         ref="designerRef"
         :menu="DESIGNER_MENU"
@@ -1048,5 +1093,34 @@ async function handleSave(): Promise<void> {
    隐藏配置入口收敛为唯一一处「LingCraft 扩展 › 隐藏字段」（写入 props.lcHidden），在设计器层移除该原生开关 */
 .designer-canvas :deep(._fc-r-tab-props > ._fd-config-item) {
   display: none;
+}
+
+/* JSON 模块只读提示与编辑区布局（不覆盖上游组件实现） */
+.designer-canvas :deep(._fc-json-preview) {
+  flex-direction: column;
+}
+
+.designer-canvas :deep(._fc-json-preview > .el-main) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.designer-canvas :deep(.lc-json-readonly-notice) {
+  flex: none;
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border-radius: var(--lc-radius-sm);
+  border: 1px solid var(--lc-border);
+  background: var(--lc-surface-sunken);
+  color: var(--lc-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.designer-canvas :deep(._fc-json-preview ._fd-struct-editor) {
+  flex: 1;
+  min-height: 0;
 }
 </style>
