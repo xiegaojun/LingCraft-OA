@@ -34,6 +34,7 @@ import {
   extractEventFunctionBody,
   fnXToEventScript,
   legacyScriptToEventScript,
+  validateEventScriptSyntax,
 } from '@/components/event-config';
 import FormConfigPanel from './FormConfigPanel.vue';
 import LcButtonConfig from './LcButtonConfig.vue';
@@ -1007,6 +1008,13 @@ async function handleSave(): Promise<void> {
   if (formulaError) {
     errorMessage.value = formulaError;
     return;
+  }
+  for (const name of ['onSubmit', 'onReset'] as const) {
+    const invalid = validateEventScriptSyntax(formConfig.formEvents[name].trim(), name);
+    if (invalid) {
+      errorMessage.value = `${name === 'onSubmit' ? '提交后事件（onSubmit）' : '重置后事件（onReset）'}：${invalid}`;
+      return;
+    }
   }
   if (linkageGuard.jsonDirty) {
     errorMessage.value = `字段「${linkageGuard.jsonField}」的联动 JSON 尚未写回规则，请先点击「校验并写回」`;

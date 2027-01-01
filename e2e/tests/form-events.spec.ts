@@ -96,4 +96,31 @@ test.describe('表单事件持久化（Seam B）', () => {
     await expect(toastOf(page, '表单提交事件执行一次')).toBeVisible();
     await expect(page.locator('.el-message').filter({ hasText: '表单提交事件执行一次' })).toHaveCount(1);
   });
+
+  test('表单事件与按钮事件均拒绝裸语句体并提示完整函数形式（Seam B）', async ({ page }) => {
+    test.setTimeout(180_000);
+    await loginAsAdmin(page);
+    const designer = await openDesignerForNewForm(page, '表单事件格式校验测试单');
+    await openDesignerFormConfig(designer);
+    const formConfig = designer.getByTestId('lc-form-config');
+    await formConfig.getByTestId('settings-event-submit-btn').click();
+    const dialog = page.getByTestId('event-config-dialog');
+    await expect(dialog).toBeVisible();
+    await fillControl(dialog.getByTestId('event-config-editor'), "api.message('裸语句体');");
+    await dialog.getByTestId('event-config-save').click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId('event-config-error')).toContainText('完整函数形式');
+    await expect(dialog.getByTestId('event-config-error')).toContainText('function onSubmit($inject){...}');
+    await dialog.getByTestId('event-config-cancel').click();
+
+    // 复用同一事件配置弹窗的按钮事件严格校验保持不变
+    await formConfig.getByTestId('settings-custom-button-add').click();
+    await formConfig.getByTestId('settings-custom-button-event-custom1').click();
+    const buttonDialog = page.getByTestId('event-config-dialog');
+    await expect(buttonDialog).toBeVisible();
+    await fillControl(buttonDialog.getByTestId('event-config-editor'), "api.message('按钮裸语句体');");
+    await buttonDialog.getByTestId('event-config-save').click();
+    await expect(buttonDialog).toBeVisible();
+    await expect(buttonDialog.getByTestId('event-config-error')).toContainText('function onClick($inject){...}');
+  });
 });
