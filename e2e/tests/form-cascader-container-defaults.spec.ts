@@ -84,10 +84,7 @@ test.describe('默认规则合法：级联与容器（#141）', () => {
     expect(badBody.message).toContain('配置嵌套层级不能超过 6 层');
   });
 
-  test('子表单、表格表单、表格布局拖入直接保存成功并预置可编辑子项，删光后服务端仍拒绝', async ({
-    page,
-    request,
-  }) => {
+  test('子表单、表格表单、表格布局拖入直接保存成功并预置可编辑子项，删光后服务端仍拒绝', async ({ page, request }) => {
     test.setTimeout(240_000);
     const { token } = await adminSession(request);
     await loginAsAdmin(page);
@@ -135,14 +132,10 @@ test.describe('默认规则合法：级联与容器（#141）', () => {
     );
     await expectReject(emptyTableForm, '表格表单「表格表单」至少需要一个子字段');
     const emptyColumn = saved.rule.map((node) =>
-      node.type === 'tableForm'
-        ? { ...node, props: { ...node.props, columns: [{ label: '名称', rule: [] }] } }
-        : node,
+      node.type === 'tableForm' ? { ...node, props: { ...node.props, columns: [{ label: '名称', rule: [] }] } } : node,
     );
     await expectReject(emptyColumn, '表格表单第 1 列至少需要一个子字段');
-    const emptyFcTable = saved.rule.map((node) =>
-      node.type === 'fcTable' ? { ...node, children: [] } : node,
-    );
+    const emptyFcTable = saved.rule.map((node) => (node.type === 'fcTable' ? { ...node, children: [] } : node));
     await expectReject(emptyFcTable, '表格布局至少需要一个单元格');
     await expectReject([], '请至少添加一个字段');
   });
