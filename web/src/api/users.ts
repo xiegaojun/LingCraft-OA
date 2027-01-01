@@ -20,6 +20,8 @@ export interface CreateUserPayload {
   /** 主部门 id（须在 deptIds 中，可为 null） */
   primaryDeptId?: number | null;
   roleIds?: number[];
+  /** 数据权限自身开关（默认 false） */
+  dataPermission?: boolean;
 }
 
 export interface UpdateUserPayload {
@@ -33,6 +35,8 @@ export interface UpdateUserPayload {
   primaryDeptId?: number | null;
   status?: UserStatus;
   roleIds?: number[];
+  /** 数据权限自身开关（内置超管 admin 服务端强制保持 false） */
+  dataPermission?: boolean;
 }
 
 /** 用户管理列表（统一分页形状）；keyword 按账号/姓名/手机/邮箱/部门名称搜索；deptId 按部门过滤 */

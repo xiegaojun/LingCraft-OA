@@ -1,4 +1,4 @@
-import { HTTPController, HTTPMethod, HTTPMethodEnum, HTTPParam, Inject } from 'egg';
+import { HTTPContext, HTTPController, HTTPMethod, HTTPMethodEnum, HTTPParam, Inject, type Context } from 'egg';
 import { success, type ApiEnvelope } from '../../../lib/api_response.ts';
 import type { DeptTreeNode } from '../../dept/service/DeptService.ts';
 import {
@@ -36,10 +36,12 @@ export class FormOptionController {
     return success({ roles: await this.formOptionService.listRoles() });
   }
 
+  /** 关联表单可选记录（受限用户仅本人创建记录） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/records/:formId' })
   async records(
     @HTTPParam({ name: 'formId' }) formId: string,
+    @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<{ records: FormRelationRecordOption[] }>> {
-    return success({ records: await this.formOptionService.listRelationRecords(formId) });
+    return success({ records: await this.formOptionService.listRelationRecords(formId, ctx.currentUser) });
   }
 }

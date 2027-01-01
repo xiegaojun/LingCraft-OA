@@ -50,6 +50,11 @@ test.describe('用户管理选角色弹窗：内嵌全局 RoleTable（票 #49，
     const table = pickerDialog.getByTestId('user-role-picker-table');
     const rows = table.locator('.el-table__body tbody tr');
     await expect(rows).toHaveCount(3);
+    // 数据权限列仅在角色管理列表显示，选角色弹窗不显示该列
+    const pickerHeaders = (await table.locator('.el-table__header thead th').allInnerTexts()).map((text) =>
+      text.trim(),
+    );
+    expect(pickerHeaders).not.toContain('数据权限');
     await expect(pickerDialog.getByTestId('user-role-picker-batch-delete-btn')).toHaveCount(0);
     await expect(pickerDialog.getByTestId('user-role-picker-create-btn')).toBeVisible();
     const rowA = rows.filter({ hasText: '角色甲' });

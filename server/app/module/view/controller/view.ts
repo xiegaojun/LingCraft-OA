@@ -101,7 +101,9 @@ export class ViewController {
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ViewDataPage>> {
     await this.permissionService.assertCanViewView(ctx.currentUser!, id);
-    return success(await this.viewService.queryViewData(id, { page, pageSize, filters, sortField, sortOrder }));
+    return success(
+      await this.viewService.queryViewData(id, { page, pageSize, filters, sortField, sortOrder }, ctx.currentUser),
+    );
   }
 
   /**
@@ -119,7 +121,7 @@ export class ViewController {
     if (header !== null) {
       await this.permissionService.assertViewActionPermission(ctx.currentUser!, header, id, 'export');
     }
-    const result = await this.viewService.exportViewXlsx(id, { filters });
+    const result = await this.viewService.exportViewXlsx(id, { filters }, ctx.currentUser);
     ctx.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     ctx.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(result.filename)}`);
     ctx.set('X-Content-Type-Options', 'nosniff');

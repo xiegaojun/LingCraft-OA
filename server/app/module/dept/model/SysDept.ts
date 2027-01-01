@@ -29,6 +29,10 @@ export class SysDept extends Bone {
   @Attribute(DataTypes.BIGINT, { allowNull: true })
   declare leaderId: bigint | null;
 
+  /** 数据权限开关：开启后本部门直属成员（含兼任成员）仅可见本人直接新建的业务数据（默认关闭，不含下级子部门） */
+  @Attribute(DataTypes.BOOLEAN, { allowNull: false })
+  declare dataPermission: boolean;
+
   /** 软删除标记：删除部门仅软删（进入回收站） */
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })
   declare isDeleted: boolean;

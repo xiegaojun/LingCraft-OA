@@ -467,6 +467,7 @@ function deptTree(fieldName: string): DeptTreeNode[] {
     leaderIds: [],
     leaderNames: [],
     userCount: 0,
+    dataPermission: false,
     children: [],
   };
   return [...props.options.depts, fallback];
