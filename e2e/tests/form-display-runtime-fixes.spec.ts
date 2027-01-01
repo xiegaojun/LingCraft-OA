@@ -180,8 +180,13 @@ test.describe('展示组件运行时修复（#143，Seam B）', () => {
     expect(warnings.filter((text) => text.includes('underline option (boolean)'))).toEqual([]);
   });
 
-  test('10 种图表卡片：默认示例数据就绪且运行时占满整行宽度（无窄条空轴）', async ({ page, request }) => {
+  test('10 种图表卡片：默认示例数据就绪且运行时占满整行宽度（无窄条空轴、无 containLabel 弃用提示）', async ({
+    page,
+    request,
+  }) => {
     test.setTimeout(360_000);
+    const warnings: string[] = [];
+    page.on('console', (message) => warnings.push(message.text()));
     const { token } = await adminSession(request);
     await loginAsAdmin(page);
     const designer = await openDesignerForNewForm(page, '图表宽度修复单', 'e2e_display_chart_width');
@@ -242,5 +247,6 @@ test.describe('展示组件运行时修复（#143，Seam B）', () => {
       await expect(canvas, chartType).toHaveCount(1);
       expect((await canvas.boundingBox())!.width, chartType).toBeGreaterThan(200);
     }
+    expect(warnings.filter((text) => text.includes('grid.containLabel'))).toEqual([]);
   });
 });
