@@ -196,11 +196,16 @@ const rolePickerDragRule = businessSelectRule(
   () => [{ type: 'switch', field: 'multiple', title: '多选', value: true }],
 );
 
+/** 关联表单拖入时默认选中首个可用目标表单（候选项由 FormDesigner 挂载时加载） */
+function defaultRelationTargetFormId(): number | null {
+  return relationFormOptions[0]?.value ?? null;
+}
+
 const relationDragRule = businessSelectRule(
   'lcRelation',
   '关联表单',
   'relation',
-  () => ({ targetFormId: null }),
+  () => ({ targetFormId: defaultRelationTargetFormId() }),
   () => [
     {
       type: 'select',
@@ -1930,6 +1935,14 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
       { value: '2', label: '选项2' },
     ];
   },
+  lcRelation: (rule) => {
+    rule.field = nextFieldName('relation');
+    const props = ensureProps(rule);
+    const target = props.targetFormId;
+    if (!relationFormOptions.some((option) => option.value === target)) {
+      props.targetFormId = defaultRelationTargetFormId();
+    }
+  },
   fcEditor: (rule) => {
     rule.field = nextFieldName('richtext');
   },
@@ -1952,7 +1965,6 @@ for (const [name, prefix] of Object.entries({
   lcUserPicker: 'users',
   lcDeptPicker: 'depts',
   lcRolePicker: 'roles',
-  lcRelation: 'relation',
   lcSerial: 'serial',
   lcHidden: 'hidden',
   lcMention: 'mention',

@@ -505,11 +505,19 @@ function normalizeQrcodeNode(input: Record<string, unknown>): FormQrcodeLayoutNo
   };
 }
 
+/** 媒体地址：未配置（空/缺省）为合法默认态，仅校验已填写地址 */
 function readMediaSrc(value: unknown, subject: string): string {
-  if (typeof value !== 'string' || !value.trim() || !isSafeLinkUrl(value.trim())) {
+  if (value === undefined || value === null) {
+    return '';
+  }
+  if (typeof value !== 'string') {
     throw new ApiError(400, `${subject}地址不合法，需为 http(s) 地址或站内路径`);
   }
-  return value.trim();
+  const src = value.trim();
+  if (src !== '' && !isSafeLinkUrl(src)) {
+    throw new ApiError(400, `${subject}地址不合法，需为 http(s) 地址或站内路径`);
+  }
+  return src;
 }
 
 function normalizeAudioNode(input: Record<string, unknown>): FormAudioLayoutNode {
@@ -552,15 +560,17 @@ function normalizeVideoNode(input: Record<string, unknown>): FormVideoLayoutNode
 
 function normalizeIframeNode(input: Record<string, unknown>): FormIframeLayoutNode {
   const title = readNodeText(input.title, '内嵌页面', '标题', TITLE_MAX_LENGTH);
-  if (typeof input.src !== 'string' || !input.src.trim()) {
+  if (input.src !== undefined && input.src !== null && typeof input.src !== 'string') {
     throw new ApiError(400, '内嵌页面地址不合法，仅支持 http(s) 地址');
   }
-  const src = input.src.trim();
-  if (src.length > URL_MAX_LENGTH) {
-    throw new ApiError(400, `内嵌页面的地址不能超过 ${URL_MAX_LENGTH} 个字符`);
-  }
-  if (!isSafeHttpUrl(src)) {
-    throw new ApiError(400, '内嵌页面地址不合法，仅支持 http(s) 地址');
+  const src = typeof input.src === 'string' ? input.src.trim() : '';
+  if (src !== '') {
+    if (src.length > URL_MAX_LENGTH) {
+      throw new ApiError(400, `内嵌页面的地址不能超过 ${URL_MAX_LENGTH} 个字符`);
+    }
+    if (!isSafeHttpUrl(src)) {
+      throw new ApiError(400, '内嵌页面地址不合法，仅支持 http(s) 地址');
+    }
   }
   return {
     type: 'iframe',
