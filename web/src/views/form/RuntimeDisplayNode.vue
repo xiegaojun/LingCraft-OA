@@ -158,7 +158,9 @@ function durationText(node: FormDurationLayoutNode): string {
 
   <div v-else-if="node.type === 'audio'" class="runtime-display-node runtime-media" data-testid="runtime-audio">
     <div v-if="node.title" class="runtime-media-title">{{ node.title }}</div>
+    <div v-if="!node.src" class="runtime-media-placeholder" data-testid="runtime-media-placeholder">未配置地址</div>
     <audio
+      v-else
       :src="node.src"
       :autoplay="node.autoplay"
       :loop="node.loop"
@@ -171,7 +173,9 @@ function durationText(node: FormDurationLayoutNode): string {
 
   <div v-else-if="node.type === 'video'" class="runtime-display-node runtime-media" data-testid="runtime-video">
     <div v-if="node.title" class="runtime-media-title">{{ node.title }}</div>
+    <div v-if="!node.src" class="runtime-media-placeholder" data-testid="runtime-media-placeholder">未配置地址</div>
     <video
+      v-else
       :src="node.src"
       :poster="node.poster || undefined"
       :width="node.width"
@@ -191,7 +195,9 @@ function durationText(node: FormDurationLayoutNode): string {
     data-testid="runtime-iframe-box"
   >
     <div v-if="node.title" class="runtime-media-title">{{ node.title }}</div>
+    <div v-if="!node.src" class="runtime-media-placeholder" data-testid="runtime-media-placeholder">未配置地址</div>
     <iframe
+      v-else
       :src="node.src"
       :title="node.title || '内嵌页面'"
       :allowfullscreen="node.allowFullscreen"
@@ -304,6 +310,17 @@ function durationText(node: FormDurationLayoutNode): string {
   color: var(--lc-text);
   font-size: 13px;
   font-weight: 600;
+}
+
+.runtime-media-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 64px;
+  border: 1px dashed var(--lc-border);
+  border-radius: var(--lc-radius-sm);
+  color: var(--lc-text-muted);
+  font-size: 13px;
 }
 
 .runtime-audio-player {
