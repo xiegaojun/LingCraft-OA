@@ -75,12 +75,18 @@ onMounted(() => {
   if (!root) return;
   const instance = new WangEditor(root);
   configureRichTextEditor(instance);
-  if (props.config) Object.assign(instance.config, props.config);
-  // 图片上传固定走平台文件接口，不允许自定义配置绕过
-  const upload = instance.config.customUploadImg as (files: FileList | File[], insert: (src: string) => void) => void;
-  instance.config.customUploadImg = upload;
+  // 图片上传固定走平台文件接口，不允许自定义 config 或 init 钩子绕过
+  const platformUploadImg = instance.config.customUploadImg;
+  if (props.config) {
+    for (const [key, value] of Object.entries(props.config)) {
+      if (key !== 'customUploadImg') {
+        (instance.config as unknown as Record<string, unknown>)[key] = value;
+      }
+    }
+  }
   if (props.placeholder) instance.config.placeholder = props.placeholder;
   props.init?.(instance);
+  instance.config.customUploadImg = platformUploadImg;
   instance.config.onchange = emitValue;
   instance.create();
   editor = instance;

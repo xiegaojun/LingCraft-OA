@@ -65,7 +65,7 @@ export function assertEventScriptSyntax(code: string, subject: string, functionN
     `^(?:async\\s+)?function\\s+${escapeRegExp(functionName)}\\s*\\(\\s*\\$inject\\s*\\)\\s*\\{[\\s\\S]*\\}$`,
   );
   if (!pattern.test(text)) {
-    throw new ApiError(400, `${subject}须为 function ${functionName}($inject){...} 形式`);
+    throw new ApiError(400, `${subject}须写成完整函数形式 function ${functionName}($inject){...}，不支持只写裸语句体`);
   }
   try {
     void new Function(`return (${text});`);

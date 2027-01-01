@@ -192,21 +192,20 @@ const linkageFieldOptions = computed<LinkageFieldOption[]>(() => {
     rules = [];
   }
   const fields: LinkageFieldOption[] = [];
-  const visit = (nodes: unknown): void => {
-    if (!Array.isArray(nodes)) return;
+  const visit = (nodes: unknown, depth = 0): void => {
+    if (!Array.isArray(nodes) || depth > 8) return;
     for (const raw of nodes) {
       if (!isRecord(raw)) continue;
       const name = typeof raw.field === 'string' ? raw.field.trim() : '';
-      if (name !== '') {
-        fields.push({ name, label: titleText(raw.title) || name });
-        continue;
+      if (name !== '') fields.push({ name, label: titleText(raw.title) || name });
+      const props = isRecord(raw.props) ? raw.props : {};
+      if (raw.type === 'subForm' || raw.type === 'group') visit(props.rule, depth + 1);
+      if (Array.isArray(raw.children)) visit(raw.children, depth + 1);
+      if (Array.isArray(props.columns)) {
+        for (const column of props.columns) {
+          if (isRecord(column)) visit(column.rule, depth + 1);
+        }
       }
-      if (raw.type === 'subForm') {
-        const props = isRecord(raw.props) ? raw.props : {};
-        visit(props.rule);
-        continue;
-      }
-      if (Array.isArray(raw.children)) visit(raw.children);
     }
   };
   visit(rules);
@@ -442,6 +441,11 @@ onUnmounted(() => {
       `字段「${linkageJsonField.value || activeFieldName.value}」的联动 JSON 尚未写回，切换后该编辑未生效`,
     );
   }
+  // 卸载后 watchEffect 已停止，残留脏标记会误阻后续保存并给出不可执行的提示
+  linkageGuard.jsonDirty = false;
+  linkageGuard.jsonField = '';
+  linkageGuard.issues = [];
+  linkageGuard.focus = null;
 });
 
 function onJsonTextUpdate(value: string): void {

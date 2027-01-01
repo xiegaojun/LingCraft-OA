@@ -5,6 +5,7 @@ import {
   apiPost,
   cleanupTestData,
   clickDesignerToolbar,
+  clickPaletteExact,
   fillControl,
   loginAsAdmin,
   openRuntimeMenu,
@@ -283,5 +284,92 @@ test.describe('联动编辑器可靠写回（#145 Seam B）', () => {
     };
     expect(records.total).toBe(1);
     expect(records.list[0]).toMatchObject({ kind: 'go', remark: 'r1', note: null, secret: null, access: 'u1' });
+  });
+
+  test('联动 JSON 未写回后切换到非字段组件，提示后清零脏标记，保存不被误阻', async ({ page, request }) => {
+    test.setTimeout(180_000);
+    await openLinkageDesigner(page, request, '写回切非字段单', 'e2e_t147_dirty_nonfield');
+    await selectDesignerOutlineItem(page.getByTestId('form-designer'), '类型');
+    const designer = page.getByTestId('form-designer');
+    const designWin = windowFor(page, 'form-design');
+    const linkage = linkageOf(designer);
+    await linkage.getByTestId('lc-linkage-mode-json').click();
+    await linkage
+      .getByTestId('lc-linkage-json')
+      .fill(JSON.stringify([{ rule: ['remark'], condition: '==', value: 'formal', method: 'hide' }]));
+    await expect(linkage.getByTestId('lc-linkage-json-dirty')).toBeVisible();
+
+    await designer.locator('._fc-l-tab').filter({ hasText: '组件' }).click();
+    await clickPaletteExact(designer, '分割线');
+    await expect(designer.getByTestId('designer-error')).toContainText('尚未写回');
+    await expect(designer.getByTestId('lc-component-ext')).toHaveCount(0);
+
+    const saveRequestPromise = page.waitForRequest(
+      (req) => req.method() === 'PUT' && req.url().includes('/api/forms/'),
+    );
+    await clickDesignerToolbar(designer, '保存');
+    await saveRequestPromise;
+    await expect(designWin.getByTestId('form-table')).toBeVisible();
+  });
+
+  test('表格表单列内子字段纳入联动目标，且缺比较值在保存前被拦下', async ({ page, request }) => {
+    test.setTimeout(240_000);
+    const { token } = await adminSession(request);
+    await apiPost(request, token, '/api/forms', {
+      name: '表格列联动单',
+      tableName: 'e2e_t147_table_column_linkage',
+      rule: [
+        { type: 'input', _fc_drag_tag: 'input', field: 'kind', title: '类型', props: {} },
+        {
+          type: 'tableForm',
+          _fc_drag_tag: 'tableForm',
+          field: 'tableform_cols',
+          title: '表格表单',
+          props: {
+            columns: [
+              {
+                label: '列一',
+                rule: [{ type: 'input', _fc_drag_tag: 'input', field: 'col_sub', title: '列内子字段', props: {} }],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const designWin = windowFor(page, 'form-design');
+    await expect(designWin.getByTestId('form-manage-page')).toBeVisible();
+    await designWin.getByTestId('window-maximize').click();
+    const row = designWin
+      .getByTestId('form-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '表格列联动单' });
+    await row.getByTestId('form-edit-btn').click();
+    const designer = designWin.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+
+    // 联动目标下拉须包含表格表单列内子字段，JSON 校验写回通过后保存
+    await selectDesignerOutlineItem(designer, '类型');
+    const linkage = linkageOf(designer);
+    await linkage.getByTestId('lc-linkage-mode-json').click();
+    const entries = [{ rule: ['col_sub'], condition: '==', value: 'go', method: 'hide' }];
+    await linkage.getByTestId('lc-linkage-json').fill(JSON.stringify(entries));
+    await linkage.getByTestId('lc-linkage-json-apply').click();
+    await expect(linkage.getByTestId('lc-linkage-json-ok')).toContainText('已校验通过');
+
+    // 表格表单列内子字段自身缺比较值时，保存前由设计器拦下并定位
+    await selectDesignerOutlineItem(designer, '列内子字段');
+    const subLinkage = linkageOf(designer);
+    await subLinkage.getByTestId('lc-linkage-add').click();
+    const rule0 = subLinkage.getByTestId('lc-linkage-rule-0');
+    await pickFrom(page, rule0.getByTestId('lc-linkage-method-0'), '隐藏');
+    await pickFrom(page, rule0.getByTestId('lc-linkage-targets-0'), '类型');
+    await page.keyboard.press('Escape');
+
+    await clickDesignerToolbar(designer, '保存');
+    await expect(designer.getByTestId('designer-error')).toContainText('列内子字段');
+    await expect(designer.getByTestId('designer-error')).toContainText('缺少比较值');
+    await expect(rule0).toHaveClass(/is-invalid/);
   });
 });

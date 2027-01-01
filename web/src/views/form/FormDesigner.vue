@@ -977,8 +977,21 @@ function findFirstLinkageValueIssue(nodes: unknown): { field: string; index: num
       node.props && typeof node.props === 'object' && !Array.isArray(node.props)
         ? (node.props as Record<string, unknown>)
         : {};
-    const nested = findFirstLinkageValueIssue(Array.isArray(node.children) ? node.children : props.rule);
-    if (nested) return nested;
+    if (Array.isArray(node.children)) {
+      const nested = findFirstLinkageValueIssue(node.children);
+      if (nested) return nested;
+    }
+    if (Array.isArray(props.rule)) {
+      const nested = findFirstLinkageValueIssue(props.rule);
+      if (nested) return nested;
+    }
+    if (Array.isArray(props.columns)) {
+      for (const column of props.columns) {
+        if (!column || typeof column !== 'object' || Array.isArray(column)) continue;
+        const nested = findFirstLinkageValueIssue((column as Record<string, unknown>).rule);
+        if (nested) return nested;
+      }
+    }
   }
   return null;
 }
