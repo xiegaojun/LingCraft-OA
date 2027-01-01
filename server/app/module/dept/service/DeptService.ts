@@ -285,6 +285,7 @@ export class DeptService {
       parentId,
       sort,
       leaderId: leaderIds[0] ?? null,
+      dataPermission: false,
       isDeleted: false,
     });
     if (leaderIds.length > 0) {

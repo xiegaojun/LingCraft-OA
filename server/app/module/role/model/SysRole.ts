@@ -19,6 +19,10 @@ export class SysRole extends Bone {
   @Attribute(DataTypes.STRING(255), { allowNull: true })
   declare remark: string | null;
 
+  /** 数据权限开关：开启后引用该角色的用户仅可见本人直接新建的业务数据（默认关闭） */
+  @Attribute(DataTypes.BOOLEAN, { allowNull: false })
+  declare dataPermission: boolean;
+
   /** 软删除标记：删除角色仅软删（进入回收站），保留菜单/按钮授权以便原样恢复 */
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })
   declare isDeleted: boolean;

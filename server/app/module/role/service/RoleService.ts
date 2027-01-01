@@ -321,7 +321,7 @@ export class RoleService {
 
     let role: SysRole;
     try {
-      role = await this.SysRole.create({ name, remark, isDeleted: false });
+      role = await this.SysRole.create({ name, remark, dataPermission: false, isDeleted: false });
     } catch (error) {
       if (isDuplicateKeyError(error)) {
         throw new ApiError(400, `角色名称「${name}」已存在`);
