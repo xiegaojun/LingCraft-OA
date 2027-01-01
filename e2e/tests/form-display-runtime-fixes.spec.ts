@@ -2,10 +2,17 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   adminSession,
   apiGet,
+  apiGetList,
   apiPost,
+  clickDesignerToolbar,
+  clickPaletteExact,
   cleanupTestData,
+  fillRight,
   loginAsAdmin,
+  openDesignerForNewForm,
   openRuntimeMenu,
+  windowFor,
+  type LayoutNode,
 } from '../helpers';
 
 /** #143 展示组件运行时修复用例后清理测试数据 */
@@ -171,5 +178,69 @@ test.describe('展示组件运行时修复（#143，Seam B）', () => {
     await expect(plain).not.toHaveClass(/is-underline/);
     expect(await plain.evaluate((el) => getComputedStyle(el, '::after').borderBottomWidth)).toBe('0px');
     expect(warnings.filter((text) => text.includes('underline option (boolean)'))).toEqual([]);
+  });
+
+  test('10 种图表卡片：默认示例数据就绪且运行时占满整行宽度（无窄条空轴）', async ({ page, request }) => {
+    test.setTimeout(360_000);
+    const { token } = await adminSession(request);
+    await loginAsAdmin(page);
+    const designer = await openDesignerForNewForm(page, '图表宽度修复单', 'e2e_display_chart_width');
+    const designWin = windowFor(page, 'form-design');
+    await clickPaletteExact(designer, '单行文本');
+    await fillRight(designer, '字段 ID', 'title');
+    await fillRight(designer, '字段名称', '标题');
+    const chartLabels = [
+      '折线图',
+      '面积图',
+      '柱状图',
+      '条形图',
+      '饼图',
+      '漏斗图',
+      '仪表盘',
+      '雷达图',
+      '散点图',
+      '自定义图表',
+    ];
+    for (const label of chartLabels) {
+      await clickPaletteExact(designer, label);
+    }
+    await clickDesignerToolbar(designer, '保存');
+    await expect(designWin.getByTestId('form-table')).toBeVisible();
+
+    const forms = (await apiGetList<{ id: number; name: string; layout: LayoutNode[] }>(request, token, '/api/forms')) as Array<{
+      id: number;
+      name: string;
+      layout: LayoutNode[];
+    }>;
+    const saved = forms.find((form) => form.name === '图表宽度修复单')!;
+    expect(saved).toBeTruthy();
+    const charts = saved.layout.filter((node) => node.type === 'chart');
+    expect(charts).toHaveLength(10);
+    for (const chart of charts) {
+      expect(chart.data && Object.keys(chart.data).length).toBeGreaterThan(0);
+    }
+
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '图表宽度运行',
+      icon: '📈',
+      sort: 256,
+      contentType: 'form',
+      target: String(saved.id),
+    })) as { id: number };
+    const runtimeWin = await openRuntimeMenu(page, menu.id);
+    const fullRowWidth = (await runtimeWin.getByTestId('runtime-field-title').boundingBox())!.width;
+    expect(fullRowWidth).toBeGreaterThan(300);
+
+    for (const chart of charts) {
+      const chartType = String(chart.chartType);
+      const node = runtimeWin.getByTestId(`runtime-chart-${chartType}`);
+      await node.scrollIntoViewIfNeeded();
+      await expect(node).toHaveAttribute('data-chart-state', 'ready');
+      const width = (await node.boundingBox())!.width;
+      expect(width, chartType).toBeGreaterThan(fullRowWidth - 4);
+      const canvas = node.locator('canvas');
+      await expect(canvas, chartType).toHaveCount(1);
+      expect((await canvas.boundingBox())!.width, chartType).toBeGreaterThan(200);
+    }
   });
 });
