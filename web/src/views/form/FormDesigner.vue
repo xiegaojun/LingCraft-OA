@@ -29,7 +29,12 @@ import {
   FcDesigner,
   setRelationFormOptions,
 } from './designer-rules';
-import { eventScriptToFnX, fnXToEventScript, legacyScriptToEventScript } from '@/components/event-config';
+import {
+  eventScriptToFnX,
+  extractEventFunctionBody,
+  fnXToEventScript,
+  legacyScriptToEventScript,
+} from '@/components/event-config';
 import FormConfigPanel from './FormConfigPanel.vue';
 import LcButtonConfig from './LcButtonConfig.vue';
 import LcComponentExt from './LcComponentExt.vue';
@@ -108,7 +113,7 @@ const errorMessage = ref('');
 const isEdit = Boolean(props.form);
 const desktop = useDesktopStore();
 
-// ---------------- 表单事件脚本：settings.events（v2 脚本体）/ option.onSubmit（$FNX:）↔ 事件函数源码 ----------------
+// ---------------- 表单事件脚本：settings.events（完整函数源码 / v2 脚本体）/ option.onSubmit（$FNX:）↔ 事件函数源码 ----------------
 function initialFormEvent(eventName: 'onSubmit' | 'onReset'): string {
   const fromOption = props.form?.option?.[eventName];
   if (typeof fromOption === 'string' && fromOption.trim() !== '') {
@@ -116,7 +121,9 @@ function initialFormEvent(eventName: 'onSubmit' | 'onReset'): string {
   }
   const stored = props.form?.settings?.events?.[eventName];
   if (typeof stored === 'string' && stored.trim() !== '') {
-    return legacyScriptToEventScript(stored, eventName);
+    return extractEventFunctionBody(stored, eventName) !== null
+      ? fnXToEventScript(stored, eventName)
+      : legacyScriptToEventScript(stored, eventName);
   }
   return '';
 }
@@ -861,6 +868,13 @@ function buildSettingsPayload(option: FormRuleOption) {
     option.form && typeof option.form === 'object' && !Array.isArray(option.form)
       ? (option.form as Record<string, unknown>)
       : {};
+  const events: Record<string, string> = {};
+  for (const name of ['onSubmit', 'onReset'] as const) {
+    const script = formConfig.formEvents[name].trim();
+    if (script !== '') {
+      events[name] = script;
+    }
+  }
   return {
     labelPosition: pickLabelPosition(optionForm.labelPosition),
     labelWidth: pickLabelWidth(optionForm.labelWidth),
@@ -868,6 +882,7 @@ function buildSettingsPayload(option: FormRuleOption) {
     hideRequiredAsterisk: optionForm.hideRequiredAsterisk === true,
     submitButton: { visible: formConfig.submitButtonVisible, text: formConfig.submitButtonText.trim() },
     resetButton: { visible: formConfig.resetButtonVisible, text: formConfig.resetButtonText.trim() },
+    ...(Object.keys(events).length > 0 ? { events } : {}),
   };
 }
 
