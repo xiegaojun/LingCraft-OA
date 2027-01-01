@@ -215,6 +215,19 @@ export function isValuelessControlCondition(condition: string | undefined): bool
   return normalized === 'empty' || normalized === 'notEmpty';
 }
 
+/** 非判空条件须有实际比较值（0 / false 有效；空串、空数组、null 视为缺失） */
+export function hasControlComparisonValue(condition: string | undefined, value: unknown): boolean {
+  if (isValuelessControlCondition(condition)) return true;
+  if (value === undefined || value === null) return false;
+  if (typeof value === 'string') return value.trim() !== '';
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (typeof value === 'boolean') return true;
+  if (Array.isArray(value)) {
+    return value.length > 0 && value.every((part) => hasControlComparisonValue(condition, part));
+  }
+  return false;
+}
+
 function isKnownControlAction(method: unknown): boolean {
   if (method === undefined || method === null || method === '') return true;
   if (typeof method !== 'string') return false;
@@ -252,6 +265,15 @@ export interface ControlValidationOptions {
 }
 
 export type ControlValidationResult = { ok: true; entries: ControlEntry[] } | { ok: false; error: string };
+
+/** 联动编辑器写回状态（设计器保存前拦截与定位接缝） */
+export interface LinkageGuardState {
+  jsonDirty: boolean;
+  jsonField: string;
+  issues: Array<{ index: number; message: string }>;
+  /** 滚动并高亮指定联动条件卡片（index 省略时聚焦 JSON 输入框） */
+  focus: ((index?: number) => void) | null;
+}
 
 /**
  * 校验并归一联动配置（与服务端 normalizeRuleControl / validateRuleReferences 同口径）：
@@ -348,11 +370,8 @@ export function validateControlEntries(raw: unknown, options: ControlValidationO
       }
       entry.value = item.value;
     }
-    if (!entry.handle) {
-      const condition = entry.condition ?? '==';
-      if (!isValuelessControlCondition(condition) && item.value === undefined) {
-        return { ok: false, error: `${prefix}联动条件缺少比较值` };
-      }
+    if (!entry.handle && !hasControlComparisonValue(entry.condition, item.value)) {
+      return { ok: false, error: `${prefix}联动条件缺少比较值` };
     }
     entries.push(entry);
   }

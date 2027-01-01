@@ -35,6 +35,7 @@ import LcButtonConfig from './LcButtonConfig.vue';
 import LcComponentExt from './LcComponentExt.vue';
 import LcSubFieldsConfig from './LcSubFieldsConfig.vue';
 import { analyzeFormulaFields, collectFormulaBaseline, collectFormulaFieldsFromRules } from '@/utils/formula';
+import { hasControlComparisonValue, type LinkageGuardState } from './field-control';
 
 /**
  * 表单设计器（#58 原生重做）：直接启用 @form-create/designer 完整原生界面。
@@ -344,6 +345,13 @@ const savedFormulaBaselineRules: unknown =
         props: { lcComputed: field.computed },
       }));
 provide('lcFormulaBaseline', ref(collectFormulaBaseline(savedFormulaBaselineRules)));
+
+/** 联动编辑器写回状态：由 LcComponentExt 实时同步，供保存前拦截未写回/缺比较值并定位 */
+const linkageGuard = reactive<LinkageGuardState>({ jsonDirty: false, jsonField: '', issues: [], focus: null });
+provide('lcLinkageGuard', linkageGuard);
+provide('lcLinkageNotice', (message: string) => {
+  errorMessage.value = message;
+});
 
 let unsubscribeTabSaved: (() => void) | null = null;
 
@@ -916,6 +924,52 @@ function validateDesignerFormulas(rules: FormRuleNode[]): string {
   return `计算公式校验未通过：${issues.map((issue) => issue.message).join('；')}`;
 }
 
+/** 扫描整棵规则树中非判空条件缺少比较值的联动（保存前拦截，避免服务端「条件值不能为空」） */
+function findFirstLinkageValueIssue(nodes: unknown): { field: string; index: number; message: string } | null {
+  if (!Array.isArray(nodes)) return null;
+  for (const raw of nodes) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const node = raw as Record<string, unknown>;
+    const field = typeof node.field === 'string' ? node.field.trim() : '';
+    if (field && Array.isArray(node.control)) {
+      for (let index = 0; index < node.control.length; index += 1) {
+        const entry = node.control[index];
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const item = entry as Record<string, unknown>;
+        if (typeof item.handle === 'string' && item.handle.trim() !== '') continue;
+        const condition = typeof item.condition === 'string' ? item.condition : '==';
+        if (!hasControlComparisonValue(condition, item.value)) {
+          const title =
+            typeof node.title === 'string'
+              ? node.title.trim()
+              : typeof (node.title as Record<string, unknown> | undefined)?.['zh-cn'] === 'string'
+                ? String((node.title as Record<string, unknown>)['zh-cn']).trim()
+                : '';
+          return {
+            field,
+            index,
+            message: `字段「${title || field}」第 ${index + 1} 条联动条件缺少比较值`,
+          };
+        }
+      }
+    }
+    const props =
+      node.props && typeof node.props === 'object' && !Array.isArray(node.props)
+        ? (node.props as Record<string, unknown>)
+        : {};
+    const nested = findFirstLinkageValueIssue(Array.isArray(node.children) ? node.children : props.rule);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function focusDesignerField(field: string, index?: number): void {
+  const setupState = (designerRef.value as unknown as { setupState?: { triggerActive?: (name: string) => void } })
+    ?.setupState;
+  setupState?.triggerActive?.(field);
+  void nextTick(() => void nextTick(() => linkageGuard.focus?.(index)));
+}
+
 async function handleSave(): Promise<void> {
   if (saving.value) return;
   errorMessage.value = '';
@@ -937,6 +991,17 @@ async function handleSave(): Promise<void> {
   const formulaError = validateDesignerFormulas(rule);
   if (formulaError) {
     errorMessage.value = formulaError;
+    return;
+  }
+  if (linkageGuard.jsonDirty) {
+    errorMessage.value = `字段「${linkageGuard.jsonField}」的联动 JSON 尚未写回规则，请先点击「校验并写回」`;
+    focusDesignerField(linkageGuard.jsonField);
+    return;
+  }
+  const linkageIssue = findFirstLinkageValueIssue(rule);
+  if (linkageIssue) {
+    errorMessage.value = `${linkageIssue.message}；请填写比较值后再保存`;
+    focusDesignerField(linkageIssue.field, linkageIssue.index);
     return;
   }
   if (props.form && !(await confirmTypeChanges())) {
