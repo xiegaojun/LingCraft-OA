@@ -36,7 +36,7 @@ export function validateEventScriptSyntax(code: string, functionName = 'onClick'
     `^(?:async\\s+)?function\\s+${escapeRegExp(functionName)}\\s*\\(\\s*\\$inject\\s*\\)\\s*\\{[\\s\\S]*\\}$`,
   );
   if (!pattern.test(text)) {
-    return `脚本须为 function ${functionName}($inject){...} 形式`;
+    return `脚本须写成完整函数形式 function ${functionName}($inject){...}，不支持只写裸语句体`;
   }
   try {
     // 仅编译函数表达式（不调用）：与运行时执行方式一致
