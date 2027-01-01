@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import DOMPurify from 'dompurify';
 import DeptPickerDialog from '@/components/pickers/DeptPickerDialog.vue';
 import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import RolePickerDialog from '@/components/pickers/RolePickerDialog.vue';
@@ -24,6 +23,7 @@ import type {
 } from '@/types/api';
 import { resolveButtonDisplay } from './form-buttons';
 import { isDisplayNodeKind } from './display-config';
+import { sanitizeRichTextHtml } from './wang-editor-config';
 import ApprovalRecordPanel from './ApprovalRecordPanel.vue';
 import RuntimeDisplayNode from './RuntimeDisplayNode.vue';
 import RuntimeChartNode from './RuntimeChartNode.vue';
@@ -359,11 +359,11 @@ watch(
 );
 
 /**
- * 富文本/HTML 节点安全清洗：复用 DOMPurify（移除 script/iframe、事件属性、javascript: 协议等），防 XSS。
+ * 富文本/HTML 节点安全清洗：复用富文本 DOMPurify 白名单（覆盖 wangEditor 输出，移除 script/iframe、事件属性、javascript: 协议等），防 XSS。
  * 即使历史记录或接口写入的 HTML 含 `<svg/onload=...>` 等绕过正则的 payload 也会被清洗。
  */
 function safeHtml(content: string): string {
-  return DOMPurify.sanitize(content);
+  return sanitizeRichTextHtml(content);
 }
 
 function runAuxButtonClick(item: { label: string; events?: Record<string, string> }): void {

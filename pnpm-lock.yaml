@@ -177,6 +177,9 @@ importers:
       vxe-table:
         specifier: ^4.24.17
         version: 4.24.17
+      wangeditor:
+        specifier: 4.7.15
+        version: 4.7.15
     devDependencies:
       '@types/jsbarcode':
         specifier: ^3.12.3

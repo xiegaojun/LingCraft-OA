@@ -40,6 +40,7 @@ import FormConfigPanel from './FormConfigPanel.vue';
 import LcButtonConfig from './LcButtonConfig.vue';
 import LcComponentExt from './LcComponentExt.vue';
 import LcSubFieldsConfig from './LcSubFieldsConfig.vue';
+import WangEditorField from './WangEditorField.vue';
 import { analyzeFormulaFields, collectFormulaBaseline, collectFormulaFieldsFromRules } from '@/utils/formula';
 import { hasControlComparisonValue, type LinkageGuardState } from './field-control';
 
@@ -55,6 +56,8 @@ FcDesigner.component('lcFormConfig', FormConfigPanel);
 FcDesigner.component('lcComponentExt', LcComponentExt);
 FcDesigner.component('lcButtonConfig', LcButtonConfig);
 FcDesigner.component('lcSubFieldsConfig', LcSubFieldsConfig);
+// 设计态 fcEditor 与运行时共用同一 wangEditor v4 组件（工具栏/上传/白名单一致，ADR-0031）
+FcDesigner.component('FcEditor', WangEditorField);
 
 interface DesignerInstance {
   getRule: () => FormRuleNode[];
