@@ -1,6 +1,13 @@
 import { computed, getCurrentScope, onScopeDispose, ref, type Ref } from 'vue';
 import { ApiError } from '@/api/http';
 import {
+  useColumnSort,
+  type ColumnSortHandle,
+  type ColumnSortOptions,
+  type ColumnSortOrder,
+  type ElTableSortChange,
+} from '@/composables/useColumnSort';
+import {
   useTablePrefs,
   LIST_PAGE_SIZES,
   DEFAULT_LIST_PAGE_SIZE,
@@ -15,26 +22,50 @@ export interface PagedListQuery {
   keyword: string;
   page: number;
   pageSize: number;
+  /** 列排序字段/方向：仅 sort: true 时随查询参数发送（ADR-0026） */
+  sortField?: string;
+  sortOrder?: ColumnSortOrder;
 }
 
 interface SelectionTableHandle {
   clearSelection?: () => void;
+  store?: { commit?: (name: string, options: Record<string, unknown>) => void } | null;
+}
+
+export interface PagedListOptions {
+  initialPageSize?: number;
+  tableKey?: string;
+  /**
+   * 接入列排序（ADR-0026，默认关闭以兼容尚未支持排序参数的列表接口）：
+   * 传 true 或 useColumnSort 选项；开启后每次 load 透传 sortField/sortOrder，
+   * 排序变化重置到第 1 页并重新加载（服务端排序），不持久化。
+   */
+  sort?: boolean | ColumnSortOptions;
 }
 
 /**
  * 管理列表通用状态：名称搜索（输入框 + 已应用关键字）、分页、加载/错误、勾选与批量删除后的刷新。
  * fetchPage 可选接收第二个参数 AbortSignal；每次 load 会 abort 上一次请求并用递增序号忽略过期响应，防快速切换乱序覆盖。
+ * 传 options.sort 时同时接入共享列排序（默认 createdAt 倒序、单列点击切换、取消回默认）。
  */
 export function usePagedList<T extends { id: number }>(
   fetchPage: (query: PagedListQuery, signal?: AbortSignal) => Promise<ListPage<T>>,
   errorMessage: string,
-  options?: { initialPageSize?: number; tableKey?: string },
+  options?: PagedListOptions,
 ) {
   const items = ref([]) as Ref<T[]>;
   const total = ref(0);
   const page = ref(1);
   /** 表格本地偏好（列宽 + pageSize）：传入稳定 tableKey 时按「用户 + 表身份」持久化，否则不持久化 */
   const tablePrefs: TablePrefsHandle = useTablePrefs(options?.tableKey ?? null);
+  const sortEnabled = Boolean(options?.sort);
+  const columnSort: ColumnSortHandle = useColumnSort({
+    ...(typeof options?.sort === 'object' ? options.sort : {}),
+    onChange: () => {
+      page.value = 1;
+      void load();
+    },
+  });
   const initialPageSize = options?.initialPageSize ?? DEFAULT_LIST_PAGE_SIZE;
   const validatedInitial = (LIST_PAGE_SIZES as readonly number[]).includes(initialPageSize)
     ? initialPageSize
@@ -80,10 +111,12 @@ export function usePagedList<T extends { id: number }>(
     loading.value = true;
     loadError.value = '';
     try {
-      const result = await fetchPage(
-        { keyword: keyword.value, page: page.value, pageSize: pageSize.value },
-        controller.signal,
-      );
+      const query: PagedListQuery = { keyword: keyword.value, page: page.value, pageSize: pageSize.value };
+      if (sortEnabled) {
+        query.sortField = columnSort.sortField.value;
+        query.sortOrder = columnSort.sortOrder.value;
+      }
+      const result = await fetchPage(query, controller.signal);
       if (seq !== requestSeq || controller.signal.aborted) {
         return;
       }
@@ -146,6 +179,14 @@ export function usePagedList<T extends { id: number }>(
     await load();
   }
 
+  /** el-table 列头排序变化：更新排序状态、重置到第 1 页并重新加载；取消排序后恢复默认列头指示器 */
+  function handleSortChange(payload: ElTableSortChange | null | undefined): void {
+    columnSort.handleSortChange(payload);
+    if (!payload?.order) {
+      columnSort.restoreDefaultSortIndicator(tableRef.value);
+    }
+  }
+
   return {
     items,
     total,
@@ -168,5 +209,11 @@ export function usePagedList<T extends { id: number }>(
     handleSelectionChange,
     clearSelection,
     reloadAfterBatchDelete,
+    sortField: columnSort.sortField,
+    sortOrder: columnSort.sortOrder,
+    defaultSort: columnSort.defaultSort,
+    sortOrdersFor: columnSort.sortOrdersFor,
+    resetSort: columnSort.resetSort,
+    handleSortChange,
   };
 }

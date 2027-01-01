@@ -49,18 +49,23 @@ export class MenuController {
   private readonly dashboardService: DashboardService;
 
   /**
-   * 菜单管理列表（统一分页形状 `{ list, total, page, pageSize }`，按排序值升序）：
-   * `?page=&pageSize=&keyword=`；未传分页参数按默认分页（page=1，pageSize=10）返回。
+   * 菜单管理列表（统一分页形状 `{ list, total, page, pageSize }`，默认按 createdAt 倒序）：
+   * `?page=&pageSize=&keyword=&sortField=&sortOrder=`；排序字段白名单校验，非法字段/方向 400；
+   * 未传分页参数按默认分页（page=1，pageSize=10）返回。
    */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<MenuItem>>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'app-manage');
-    return success(await this.menuService.listMenus(parseListQuery({ page, pageSize, keyword })));
+    return success(
+      await this.menuService.listMenus(parseListQuery({ page, pageSize, keyword }), { sortField, sortOrder }),
+    );
   }
 
   /** 当前用户可见的菜单（桌面图标数据源；仅需登录，按菜单权限过滤；按排序值升序） */

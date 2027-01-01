@@ -47,9 +47,9 @@ export class UserController {
 
   /**
    * 用户管理列表（统一分页形状 `{ list, total, page, pageSize }`）：
-   * `?page=&pageSize=&keyword=&deptId=`，keyword 按账号/姓名/手机/邮箱/部门名称搜索；
+   * `?page=&pageSize=&keyword=&deptId=&sortField=&sortOrder=`，keyword 按账号/姓名/手机/邮箱/部门名称搜索；
    * deptId 按部门过滤（主部门或任一所属部门为该部门的用户，含兼任部门；非法 400「部门参数不正确」）；
-   * 未传分页参数按默认分页返回。
+   * 列排序默认 createdAt 倒序（最新在前），白名单校验（非法字段/方向 400）；未传分页参数按默认分页返回。
    */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(
@@ -57,12 +57,19 @@ export class UserController {
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
     @HTTPQuery({ name: 'deptId' }) deptId: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<UserItem>>> {
     await this.permissionService.assertUserManageOrOrgUserPermission(ctx.currentUser!, 'read');
     const deptFilter = parseIdFilter(deptId, '部门参数不正确');
     return success(
-      await this.userService.listUsers({ ...parseListQuery({ page, pageSize, keyword }), deptId: deptFilter }),
+      await this.userService.listUsers({
+        ...parseListQuery({ page, pageSize, keyword }),
+        deptId: deptFilter,
+        sortField,
+        sortOrder,
+      }),
     );
   }
 
@@ -77,7 +84,8 @@ export class UserController {
   /**
    * 全局用户选择器远程搜索（仅需登录，不要求用户管理/组织架构菜单权限）：
    * 默认只返回启用用户与精简字段；page 默认 1、pageSize 默认 20（10/20/50/100），
-   * 支持 keyword、excludeIds（逗号分隔或重复参数）、excludeDeptId 与可选 status=enabled|disabled|all。
+   * 支持 keyword、excludeIds（逗号分隔或重复参数）、excludeDeptId、可选 status=enabled|disabled|all
+   * 与列排序 sortField/sortOrder（默认 createdAt 倒序，白名单校验，非法字段/方向 400）。
    * 固定路径声明在 `/:id` 之前，避免被动态详情路由拦截。
    */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/search' })
@@ -87,6 +95,8 @@ export class UserController {
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
     @HTTPQuery({ name: 'excludeDeptId' }) excludeDeptId: string | undefined,
     @HTTPQuery({ name: 'status' }) status: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<UserSearchItem>>> {
     const listQuery = parseListQuery({
@@ -111,6 +121,8 @@ export class UserController {
         excludeIds: excludeIdList,
         excludeDeptId: excludeDept,
         status: statusValue as UserStatus | 'all' | undefined,
+        sortField,
+        sortOrder,
       }),
     );
   }

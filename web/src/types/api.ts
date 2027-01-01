@@ -4,11 +4,15 @@ export interface ApiEnvelope<T = unknown> {
   data: T;
 }
 
-/** 管理列表统一查询参数：page 从 1 开始；pageSize 仅 10/20/50/100（默认 10）；keyword 名称关键字 */
+/** 管理列表统一查询参数：page 从 1 开始；pageSize 仅 10/20/50/100（默认 10）；keyword 名称关键字；列排序（ADR-0026） */
 export interface ListQuery {
   page?: number;
   pageSize?: number;
   keyword?: string;
+  /** 列排序字段（各列表接口白名单校验的逻辑字段名；缺省 createdAt） */
+  sortField?: string;
+  /** 列排序方向（仅 asc / desc；缺省 desc） */
+  sortOrder?: 'asc' | 'desc';
 }
 
 /** 管理列表统一响应形状 */
@@ -1200,9 +1204,9 @@ export interface FlowEdge {
   id: string;
   sourceNodeId: string;
   targetNodeId: string;
-  /** 出线锚点方向（可选；开始节点只允许 right，审批节点四向均可；缺省按就近锚点回退） */
+  /** 出线锚点方向（可选；开始与审批节点四向均可；缺省按就近锚点回退） */
   sourceAnchor?: FlowAnchorDirection | null;
-  /** 入线锚点方向（可选；结束节点只允许 left，审批节点四向均可；缺省按就近锚点回退） */
+  /** 入线锚点方向（可选；结束节点只允许 left，开始与审批节点四向均可；缺省按就近锚点回退） */
   targetAnchor?: FlowAnchorDirection | null;
   /** 审批按钮（审批节点每条出线必填；开始节点出线可省略） */
   button?: FlowEdgeButton | null;

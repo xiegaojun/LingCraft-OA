@@ -32,7 +32,7 @@ import ReleaseRestoreDialog from './components/ReleaseRestoreDialog.vue';
 import ReleaseSyncDialog from './components/ReleaseSyncDialog.vue';
 import ReleaseMaintenanceOverlay from './components/ReleaseMaintenanceOverlay.vue';
 import ReleaseTaskView from './components/ReleaseTaskView.vue';
-import { ENV_LABELS, latestDeployAttemptFailed } from './utils';
+import { ENV_LABELS, latestDeployAttemptFailed, versionString } from './utils';
 import './release.css';
 
 const props = defineProps<{
@@ -113,6 +113,15 @@ const overviewLoading = ref(false);
 const loadError = ref('');
 const currentOverview = computed(() => overviewByEnv.value[viewEnvKey.value] ?? null);
 const currentEnvSummary = computed(() => context.value?.envs.find((e) => e.envKey === viewEnvKey.value));
+/** 标题旁「当前版本」胶囊：跟随当前查看环境的当前运行版本号，无版本号回退 releaseId，缺失显示 — */
+const headingVersionText = computed(() => {
+  const overview = currentOverview.value;
+  if (!overview) return '—';
+  const current = overview.versions.find((v) => v.isCurrent) ?? null;
+  const version = versionString(current);
+  if (version) return `v${version}`;
+  return overview.currentReleaseId ?? current?.id ?? '—';
+});
 
 async function loadContextAndServers(): Promise<void> {
   try {
@@ -482,7 +491,13 @@ onUnmounted(() => {
     <div class="rm-topbar">
       <div class="rm-heading">
         <div>
-          <h2>发布管理</h2>
+          <div class="ver-title-wrap">
+            <h2>发布管理</h2>
+            <span class="ver-top-pill" data-testid="release-top-version-pill" title="当前运行版本号">
+              <span class="ver-top-key">当前版本</span>
+              <span class="ver-top-val" data-testid="release-top-version-value">{{ headingVersionText }}</span>
+            </span>
+          </div>
           <div class="rm-sub">平台代码版本发布 · 版本切换与回退 · SSL 证书运维（不覆盖业务数据库）</div>
         </div>
         <div class="rm-heading-actions">
@@ -598,6 +613,7 @@ onUnmounted(() => {
       v-if="activeModal === 'publish'"
       :initial-mode="publishInitialMode"
       :default-target="viewEnvKey"
+      :default-version="context?.defaultVersion ?? ''"
       :envs="context?.envs ?? []"
       :can-publish="canPublish"
       @close="activeModal = null"

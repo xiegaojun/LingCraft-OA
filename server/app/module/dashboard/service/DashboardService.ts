@@ -3,6 +3,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery, type RawQueryResult } from '../../../lib/raw_query.ts';
+import { parseTableSort, sortTableItems, type TableSortInput } from '../../../lib/table_sort.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { normalizeRecordFilters } from '../../form/lib/record-query.ts';
 import type { FormField } from '../../form/lib/schema.ts';
@@ -119,17 +120,33 @@ export class DashboardService {
   private readonly formService: FormService;
 
   /**
-   * 看板设计列表（统一分页形状，排除已软删，按 id 升序）：
-   * `keyword` 按看板名称模糊搜索（忽略大小写与首尾空白）；未传分页参数按默认分页返回。
+   * 看板设计列表（统一分页形状，排除已软删，默认 createdAt 倒序最新在前）：
+   * `keyword` 按看板名称模糊搜索（忽略大小写与首尾空白）；支持白名单列排序，排序后再分页；
+   * 未传分页参数按默认分页返回。
    */
-  async listDashboards(query: ListQuery): Promise<ListPage<DashboardItem>> {
+  async listDashboards(query: ListQuery, sortInput: TableSortInput = {}): Promise<ListPage<DashboardItem>> {
+    const sort = parseTableSort(sortInput, {
+      fields: {
+        id: '`dashboard_def`.`id`',
+        name: '`dashboard_def`.`name`',
+        createdAt: '`dashboard_def`.`created_at`',
+        updatedAt: '`dashboard_def`.`updated_at`',
+      },
+      tiebreakers: ['`dashboard_def`.`id`'],
+    });
     const keyword = query.keyword.toLowerCase();
     const dashboards = await this.DashboardDef.find().order('id', 'asc');
     const filtered = dashboards
       .filter((dashboard) => !dashboard.isDeleted)
       .filter((dashboard) => !keyword || dashboard.name.toLowerCase().includes(keyword))
       .map((dashboard) => this.toDashboardItem(dashboard));
-    return paginate(filtered, query);
+    const sorted = sortTableItems(filtered, sort, {
+      id: (dashboard) => dashboard.id,
+      name: (dashboard) => dashboard.name,
+      createdAt: (dashboard) => dashboard.createdAt,
+      updatedAt: (dashboard) => dashboard.updatedAt,
+    });
+    return paginate(sorted, query);
   }
 
   /** 看板定义详情（已软删视为不存在） */

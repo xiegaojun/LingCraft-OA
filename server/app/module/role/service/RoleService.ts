@@ -3,6 +3,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
+import { parseTableSortFields, sortTableItems, type TableSortInput } from '../../../lib/table_sort.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import { SysButton, type ButtonPosition, type ButtonType } from '../../button/model/SysButton.ts';
 import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
@@ -34,11 +35,17 @@ export interface RoleItem {
   userCount: number;
 }
 
+/** 角色列表查询：统一分页/关键字 + 列排序参数 */
+export type RoleListQuery = ListQuery & TableSortInput;
+
 /** 角色候选项（用户分配角色下拉使用） */
 export interface RoleOption {
   id: number;
   name: string;
 }
+
+/** 角色列表排序白名单（ADR-0026）：逻辑字段名（内存排序，不涉及 SQL）；菜单/按钮/引用用户数为派生统计列不可排 */
+const ROLE_SORT_FIELDS = ['id', 'name', 'remark', 'createdAt', 'updatedAt'] as const;
 
 /** 角色授权树按钮节点：菜单下的按钮配置（授权点为配置 id，含有效权限码） */
 export interface RoleGrantButtonNode {
@@ -156,19 +163,35 @@ export class RoleService {
   private readonly SysUserRole: typeof SysUserRole;
 
   /**
-   * 角色管理列表（统一分页形状，按 id 升序）：`keyword` 按角色名称/备注模糊搜索（忽略大小写与首尾空白）；
-   * 未传分页参数按默认分页返回。
+   * 角色管理列表（统一分页形状）：`keyword` 按角色名称/备注模糊搜索（忽略大小写与首尾空白）；
+   * 列排序（ADR-0026）默认 createdAt 倒序（最新在前），白名单支持 id/name/remark/createdAt/updatedAt，
+   * 非法字段/方向 400；未传分页参数按默认分页返回。
    */
-  async listRoles(query: ListQuery): Promise<ListPage<RoleItem>> {
-    const roles = (await this.SysRole.find().order('id', 'asc')).filter((role) => !role.isDeleted);
-    const items = await this.toRoleItems(roles);
+  async listRoles(query: RoleListQuery): Promise<ListPage<RoleItem>> {
+    const sort = parseTableSortFields(
+      { sortField: query.sortField, sortOrder: query.sortOrder },
+      { fields: ROLE_SORT_FIELDS },
+    );
     const keyword = query.keyword.toLowerCase();
-    const filtered = keyword
-      ? items.filter(
-          (role) => role.name.toLowerCase().includes(keyword) || (role.remark ?? '').toLowerCase().includes(keyword),
-        )
-      : items;
-    return paginate(filtered, query);
+    const activeRoles = (await this.SysRole.find().order('id', 'asc')).filter((role) => {
+      if (role.isDeleted) {
+        return false;
+      }
+      if (!keyword) {
+        return true;
+      }
+      return role.name.toLowerCase().includes(keyword) || (role.remark ?? '').toLowerCase().includes(keyword);
+    });
+    // 名称/备注与关键字搜索口径一致忽略大小写；空备注为 null（排序最低，与 MySQL NULL 语义一致）
+    const sortedRoles = sortTableItems(activeRoles, sort, {
+      id: (role) => Number(role.id),
+      name: (role) => role.name.toLowerCase(),
+      remark: (role) => (role.remark === null || role.remark === undefined ? null : role.remark.toLowerCase()),
+      createdAt: (role) => new Date(role.createdAt).getTime(),
+      updatedAt: (role) => new Date(role.updatedAt).getTime(),
+    });
+    const page = paginate(sortedRoles, query);
+    return { ...page, list: await this.toRoleItems(page.list) };
   }
 
   /** 角色候选项（id + 名称，按 id 升序；供用户管理分配角色使用） */

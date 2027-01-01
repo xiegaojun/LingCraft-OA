@@ -10,7 +10,11 @@ export interface FileListQuery {
   keyword?: string;
   page: number;
   pageSize: number;
+  /** 资源管理器页签旧排序参数：name 名称升序 / date 修改日期降序 / size 大小降序 */
   sort?: FileSort;
+  /** 列排序（ADR-0026）：排序字段（name/size/mime/source/createdAt）与方向；缺省 createdAt 倒序 */
+  sortField?: string;
+  sortOrder?: 'asc' | 'desc';
 }
 
 /** 文件管理：文件夹树（归档只读根 + 日期层级 + 用户文件夹） */
@@ -25,7 +29,11 @@ export interface FileSearchQuery {
   keyword?: string;
   page: number;
   pageSize: number;
+  /** 资源管理器页签旧排序参数：name 名称升序 / date 修改日期降序 / size 大小降序 */
   sort?: FileSort;
+  /** 列排序（ADR-0026）：排序字段与方向；缺省 createdAt 倒序 */
+  sortField?: string;
+  sortOrder?: 'asc' | 'desc';
 }
 
 /** 文件管理：文件列表（统一分页形状；可按文件夹、文件名关键词过滤与排序） */

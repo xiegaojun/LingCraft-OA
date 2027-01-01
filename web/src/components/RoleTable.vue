@@ -22,7 +22,9 @@ import type { RoleItem } from '@/types/api';
  * 操作按钮按当前用户角色管理固定按钮权限显示；新增/编辑由父组件打开编辑器（窗口子标签或弹窗），删除在本组件完成。
  * - mode=batch：角色管理页，勾选用于批量删除（被引用角色禁选），保留批量删除；
  * - mode=pick：选角色弹窗，多选勾选通过 v-model:selected-roles 同步（跨页保留、全部角色可选），隐藏批量删除，
- *   删除已勾选角色时同步取消勾选；被用户引用的角色不可删（服务端拒绝并提示）。
+ *   删除已勾选角色时同步取消勾选；被用户引用的角色不可删（服务端拒绝并提示）；
+ * - 列排序（ADR-0026）：两种模式共用服务端排序，默认 createdAt 倒序（最新在前）；角色名称/备注可排，
+ *   菜单权限数/按钮权限数/引用用户数等派生统计列不显示排序箭头；排序状态不持久化。
  */
 interface RoleTableHandle {
   clearSelection?: () => void;
@@ -83,9 +85,13 @@ const {
   handleSelectionChange: handlePagedSelectionChange,
   clearSelection,
   reloadAfterBatchDelete,
+  defaultSort,
+  sortOrdersFor,
+  handleSortChange,
 } = usePagedList<RoleItem>((query) => fetchRoles(query), '角色加载失败，请稍后重试', {
-  // 稳定表身份：角色管理列表与选角色弹窗各自独立记忆
+  // 稳定表身份：角色管理列表与选角色弹窗各自独立记忆；列排序默认 createdAt 倒序（ADR-0026）
   tableKey: props.mode === 'pick' ? 'builtin:role-pick' : 'builtin:role-manage',
+  sort: true,
 });
 
 // ---------- 勾选（batch：批量删除；pick：选角色同步） ----------
@@ -324,12 +330,14 @@ onMounted(() => {
         v-loading="loading"
         :data="roles"
         row-key="id"
+        :default-sort="defaultSort"
         size="small"
         border
         empty-text="暂无匹配的角色"
         :data-testid="`${testid}-table`"
         @selection-change="handleTableSelectionChange"
         @header-dragend="tablePrefs.handleHeaderDragend"
+        @sort-change="handleSortChange"
       >
         <el-table-column
           v-if="mode === 'pick' || canDelete"
@@ -338,8 +346,11 @@ onMounted(() => {
           :selectable="isRoleSelectable"
         />
         <el-table-column
+          prop="name"
           column-key="name"
           label="角色名称"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('name')"
           :width="tablePrefs.columnWidth('name')"
           :min-width="tablePrefs.columnWidth('name') ? undefined : 130"
           show-overflow-tooltip
@@ -349,8 +360,11 @@ onMounted(() => {
           </template>
         </el-table-column>
         <el-table-column
+          prop="remark"
           column-key="remark"
           label="备注"
+          sortable="custom"
+          :sort-orders="sortOrdersFor('remark')"
           :width="tablePrefs.columnWidth('remark')"
           :min-width="tablePrefs.columnWidth('remark') ? undefined : 150"
           show-overflow-tooltip

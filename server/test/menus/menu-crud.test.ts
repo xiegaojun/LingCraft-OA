@@ -104,18 +104,20 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
   }
 
   describe('菜单列表', () => {
-    test('GET /api/menus 返回全部菜单（14 个内置菜单，按排序值升序）', async () => {
+    test('GET /api/menus 默认按 createdAt 倒序（最新在前）；显式 sort 字段升序按排序值升序', async () => {
       const menus = await listMenus();
 
       expect(menus).toHaveLength(14);
-      expect(menus.map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES);
+      expect(menus.map((menu) => menu.name)).toEqual([...BUILTIN_MENU_NAMES].reverse());
       for (const menu of menus) {
         expect(menu.isBuiltin).toBe(true);
         expect(menu.contentType).toBe('builtin');
         expect(menu.target).toBeNull();
         expect(menu.code).toBeTruthy();
       }
-      const sorts = menus.map((menu) => menu.sort);
+      const sorted = (await listMenusPage('?pageSize=100&sortField=sort&sortOrder=asc')).list;
+      expect(sorted.map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES);
+      const sorts = sorted.map((menu) => menu.sort);
       expect([...sorts].sort((a, b) => a - b)).toEqual(sorts);
     });
 
@@ -123,11 +125,11 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       const page = await listMenusPage();
 
       expect(page).toMatchObject({ total: 14, page: 1, pageSize: 10 });
-      expect(page.list.map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES.slice(0, 10));
+      expect(page.list.map((menu) => menu.name)).toEqual([...BUILTIN_MENU_NAMES].reverse().slice(0, 10));
 
       const second = await listMenusPage('?page=2');
       expect(second).toMatchObject({ total: 14, page: 2, pageSize: 10 });
-      expect(second.list.map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES.slice(10));
+      expect(second.list.map((menu) => menu.name)).toEqual([...BUILTIN_MENU_NAMES].reverse().slice(10));
     });
 
     test('分页：page/pageSize 切片、total 为过滤后总数，超出页码返回空列表', async () => {
@@ -321,7 +323,10 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
 
       const menus = await listMenus();
       expect(menus).toHaveLength(15);
-      expect(menus.map((menu) => menu.name)).toEqual([
+      expect(menus.map((menu) => menu.name)).toEqual(['订单查询', ...[...BUILTIN_MENU_NAMES].reverse()]);
+
+      const myMenus = await listMyMenus();
+      expect(myMenus.map((menu) => menu.name)).toEqual([
         '应用管理',
         '订单查询',
         '用户管理',
@@ -338,9 +343,6 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
         '设置',
         '回收站',
       ]);
-
-      const myMenus = await listMyMenus();
-      expect(myMenus.map((menu) => menu.name)).toEqual(menus.map((menu) => menu.name));
       expect(myMenus[1]).toMatchObject({
         id: created.id,
         contentType: 'external',
@@ -427,7 +429,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
 
       const menus = await listMenus();
       expect(menus).toHaveLength(15);
-      expect(menus[menus.length - 2]).toMatchObject({ id: created.id, name: '订单中心', sort: 130 });
+      expect(menus[0]).toMatchObject({ id: created.id, name: '订单中心', sort: 130 });
       const myMenus = await listMyMenus();
       expect(myMenus[myMenus.length - 2]).toMatchObject({ id: created.id, name: '订单中心', sort: 130 });
 
@@ -468,7 +470,12 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
         isBuiltin: true,
       });
       const menus = await listMenus();
-      expect(menus[0]).toMatchObject({ id: builtin.id, name: '应用中心', icon: '🧱', sort: 5 });
+      expect(menus.find((menu) => menu.id === builtin.id)).toMatchObject({
+        id: builtin.id,
+        name: '应用中心',
+        icon: '🧱',
+        sort: 5,
+      });
 
       const changeType = await updateMenu(builtin.id, { contentType: 'external' });
       expect(changeType.status).toBe(400);
@@ -498,7 +505,11 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       // 还原内置菜单的种子值，避免影响其它用例
       const restored = await updateMenu(builtin.id, { name: '应用管理', icon: '🧩', sort: 10 });
       expect(restored.status).toBe(200);
-      expect((await listMenus())[0]).toMatchObject({ name: '应用管理', icon: '🧩', sort: 10 });
+      expect((await listMenus()).find((menu) => menu.id === builtin.id)).toMatchObject({
+        name: '应用管理',
+        icon: '🧩',
+        sort: 10,
+      });
     });
 
     test('编辑不存在的菜单返回 404', async () => {
@@ -532,7 +543,7 @@ describe('菜单管理：菜单 CRUD 与内置菜单保护（Seam A）', () => {
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ code: 0, message: 'ok', data: null });
 
-      expect((await listMenus()).map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES);
+      expect((await listMenus()).map((menu) => menu.name)).toEqual([...BUILTIN_MENU_NAMES].reverse());
       expect((await listMyMenus()).map((menu) => menu.name)).toEqual(BUILTIN_MENU_NAMES);
 
       const again = await deleteMenu(created.id);

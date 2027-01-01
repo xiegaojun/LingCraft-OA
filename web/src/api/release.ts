@@ -34,7 +34,16 @@ export interface ReleaseEnvSummary {
 export interface ReleaseContext {
   runtimeEnv: ReleaseRuntimeEnv;
   currentEnvKey: ReleaseEnvKey | null;
+  /** 发布弹窗默认版本号（后端读取项目根 package.json 的 version） */
+  defaultVersion: string;
   envs: ReleaseEnvSummary[];
+}
+
+/** 当前运行版本信息（GET /api/release/version-info，仅需登录） */
+export interface ReleaseVersionInfo {
+  version: string;
+  releaseId: string;
+  buildTime: string | null;
 }
 
 export interface ReleaseServerDto {
@@ -231,6 +240,10 @@ export function fetchReleaseContext(): Promise<ReleaseContext> {
   return request<ReleaseContext>({ url: '/release/context', method: 'GET' });
 }
 
+export function fetchReleaseVersionInfo(): Promise<ReleaseVersionInfo> {
+  return request<ReleaseVersionInfo>({ url: '/release/version-info', method: 'GET' });
+}
+
 export function fetchReleaseServers(): Promise<ReleaseServerDto[]> {
   return request<ReleaseServerDto[]>({ url: '/release/servers', method: 'GET' });
 }
@@ -300,7 +313,11 @@ export function switchReleaseVersion(body: {
   return request<{ taskId: string }>({ url: '/release/switch', method: 'POST', data: body, timeout: 30000 });
 }
 
-export function publishRelease(body: { envKey: ReleaseEnvKey; remark?: string }): Promise<{ taskId: string }> {
+export function publishRelease(body: {
+  envKey: ReleaseEnvKey;
+  remark?: string;
+  version?: string;
+}): Promise<{ taskId: string }> {
   return request<{ taskId: string }>({ url: '/release/publish', method: 'POST', data: body, timeout: 30000 });
 }
 

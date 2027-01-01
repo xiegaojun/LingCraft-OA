@@ -297,7 +297,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     // 列表 + 关键字搜索
     const listRes = await withAuth(app.httpRequest().get('/api/flows'));
     expect(listRes.status).toBe(200);
-    expect((listRes.body.data as FlowListBody).list.map((item) => item.name)).toEqual(['请假审批', '最简流程']);
+    expect((listRes.body.data as FlowListBody).list.map((item) => item.name)).toEqual(['最简流程', '请假审批']);
     const searchRes = await withAuth(app.httpRequest().get('/api/flows?keyword=请假'));
     expect((searchRes.body.data as FlowListBody).list.map((item) => item.name)).toEqual(['请假审批']);
 
@@ -1084,15 +1084,15 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
     expect(cycle.status, JSON.stringify(cycle.body)).toBe(200);
   });
 
-  test('连线出入线锚点：可选 sourceAnchor/targetAnchor 枚举校验、开始/结束限制与保存回读', async () => {
+  test('连线出入线锚点：可选 sourceAnchor/targetAnchor 枚举校验、开始四向出线/结束限制/开始入线不限制与保存回读', async () => {
     const form = await createForm();
 
-    // 审批节点四向均可作为出线/入线方向；开始节点出线只允许 right、结束节点入线只允许 left；保存后原样回读
+    // 审批节点与开始节点四向均可作为出线/入线方向（开始节点旧 right 方向继续兼容）；结束节点入线只允许 left；保存后原样回读
     for (const direction of ['top', 'right', 'bottom', 'left'] as const) {
       const definition = linearDefinition([approverId]);
       definition.edges[0] = {
         ...definition.edges[0],
-        sourceAnchor: 'right',
+        sourceAnchor: direction,
         targetAnchor: direction,
       } as FlowEdgeBody;
       definition.edges[1] = {
@@ -1103,8 +1103,53 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       const saved = await createFlow({ name: `锚点-${direction}`, formId: form.id, definition });
       expect(saved.status, JSON.stringify(saved.body)).toBe(200);
       const savedEdges = (saved.body.data as FlowItemBody).definition.edges;
-      expect(savedEdges[0]).toMatchObject({ sourceAnchor: 'right', targetAnchor: direction });
+      expect(savedEdges[0]).toMatchObject({ sourceAnchor: direction, targetAnchor: direction });
       expect(savedEdges[1]).toMatchObject({ sourceAnchor: direction, targetAnchor: 'left' });
+      await withAuth(app.httpRequest().delete(`/api/flows/${(saved.body.data as FlowItemBody).id}`));
+    }
+
+    // 开始节点作为入线目标（退回发起人）：四向均可、允许多条入线，保存后原样回读
+    for (const direction of ['top', 'right', 'bottom', 'left'] as const) {
+      const base = linearDefinition([approverId]);
+      const definition = {
+        ...base,
+        nodes: [
+          ...base.nodes.slice(0, 2),
+          {
+            id: 'approve_2',
+            type: 'approval',
+            name: '总监审批',
+            x: 440,
+            y: 160,
+            approver: { type: 'user', userIds: [approverId] },
+          },
+          base.nodes[2],
+        ],
+        edges: [
+          { ...base.edges[0], sourceAnchor: 'bottom' },
+          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'approve_2', button: { name: '同意' } },
+          { id: 'e3', sourceNodeId: 'approve_2', targetNodeId: 'end', button: { name: '同意' } },
+          {
+            id: 'e_back_1',
+            sourceNodeId: 'approve_1',
+            targetNodeId: 'start',
+            targetAnchor: direction,
+            button: { name: '退回发起人' },
+          },
+          {
+            id: 'e_back_2',
+            sourceNodeId: 'approve_2',
+            targetNodeId: 'start',
+            targetAnchor: 'left',
+            button: { name: '驳回' },
+          },
+        ],
+      };
+      const saved = await createFlow({ name: `开始入线-${direction}`, formId: form.id, definition });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      const savedEdges = (saved.body.data as FlowItemBody).definition.edges;
+      expect(savedEdges.find((edge) => edge.id === 'e_back_1')).toMatchObject({ targetAnchor: direction });
+      expect(savedEdges.find((edge) => edge.id === 'e_back_2')).toMatchObject({ targetAnchor: 'left' });
       await withAuth(app.httpRequest().delete(`/api/flows/${(saved.body.data as FlowItemBody).id}`));
     }
 
@@ -1143,9 +1188,6 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       await expectInvalidAnchor(withAnchors({ sourceAnchor: bad }), '出线方向不合法');
       await expectInvalidAnchor(withAnchors({ secondTargetAnchor: bad }), '入线方向不合法');
     }
-    // 开始节点出线只允许 right（或省略）
-    await expectInvalidAnchor(withAnchors({ sourceAnchor: 'top' }), '开始节点只允许 right');
-    await expectInvalidAnchor(withAnchors({ sourceAnchor: 'left' }), '开始节点只允许 right');
     // 结束节点入线只允许 left（或省略）
     await expectInvalidAnchor(withAnchors({ secondTargetAnchor: 'right' }), '结束节点只允许 left');
     await expectInvalidAnchor(withAnchors({ secondTargetAnchor: 'top' }), '结束节点只允许 left');
@@ -1377,7 +1419,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       expect(first.list.map((flow) => flow.id)).toEqual(all.list.slice(0, 10).map((flow) => flow.id));
       const second = await listFlowsPage('?page=2&pageSize=10');
       expect(second).toMatchObject({ total: 11, page: 2, pageSize: 10 });
-      expect(second.list.map((flow) => flow.name)).toEqual(['批量流程11']);
+      expect(second.list.map((flow) => flow.name)).toEqual(['批量流程01']);
       expect(await listFlowsPage('?page=5&pageSize=10')).toMatchObject({ total: 11, page: 5, pageSize: 10, list: [] });
       for (const size of [10, 20, 50, 100]) {
         expect((await listFlowsPage(`?pageSize=${size}`)).pageSize).toBe(size);
@@ -1407,7 +1449,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       // 仅按数据源筛选
       const filteredB = await listFlowsPage(`?formId=${formB.id}`);
       expect(filteredB.total).toBe(2);
-      expect(filteredB.list.map((flow) => flow.id)).toEqual([flowB1.id, flowB2.id]);
+      expect(filteredB.list.map((flow) => flow.id)).toEqual([flowB2.id, flowB1.id]);
 
       // 数据源 + 名称关键字组合
       const combined = await listFlowsPage(`?formId=${formB.id}&keyword=${encodeURIComponent('加急')}`);
@@ -1417,7 +1459,7 @@ describe('流程定义 CRUD 与保存校验（Seam A）', () => {
       // 数据源 + 分页组合
       const pagedA = await listFlowsPage(`?formId=${formA.id}&page=2&pageSize=10`);
       expect(pagedA).toMatchObject({ total: 11, page: 2, pageSize: 10 });
-      expect(pagedA.list.map((flow) => flow.id)).toEqual([flowsA[10].id]);
+      expect(pagedA.list.map((flow) => flow.id)).toEqual([flowsA[0].id]);
 
       // 不存在的表单 id 返回空列表
       expect(await listFlowsPage('?formId=999999')).toMatchObject({ total: 0, list: [] });

@@ -998,4 +998,138 @@ describe('部署辅助脚本与打包模块（脚本黑盒测试）', () => {
       /后端编译产物不存在/,
     );
   });
+
+  function makePackagerVersionFixture(rootVersion = '0.1.0') {
+    const dir = makeTempDir('lc-packager-version-');
+    const releaseId = '20261231-120000-abcdef1';
+    fs.mkdirSync(path.join(dir, 'server', 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'server', 'dist'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'server', 'config'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'web', 'dist'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'patches'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 'lc-packager-fixture', version: rootVersion, type: 'module' }),
+    );
+    fs.writeFileSync(
+      path.join(dir, 'server', 'package.json'),
+      JSON.stringify({ name: '@lingcraft/server', version: '9.9.9', type: 'module' }),
+    );
+    fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - web\n  - server\n');
+    fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n");
+    fs.writeFileSync(path.join(dir, 'server', 'scripts', 'start-prod.mjs'), "console.log('start');\n");
+    fs.writeFileSync(path.join(dir, 'server', 'config', 'config.json'), '{}\n');
+    for (let i = 0; i < 15; i += 1) {
+      const modDir = path.join(dir, 'server', 'app', 'module', `mod${i}`);
+      fs.mkdirSync(modDir, { recursive: true });
+      fs.writeFileSync(path.join(modDir, 'package.json'), JSON.stringify({ name: `mod${i}` }));
+    }
+    fs.writeFileSync(path.join(dir, 'server', 'dist', 'app.js'), 'export default 1;\n');
+    fs.writeFileSync(
+      path.join(dir, 'server', 'dist', '.build-meta.json'),
+      JSON.stringify({
+        releaseId,
+        sourceDigest: computeServerSourceDigest(dir),
+        builtAt: new Date().toISOString(),
+      }),
+    );
+    fs.writeFileSync(
+      path.join(dir, 'web', 'dist', 'version.json'),
+      JSON.stringify({ releaseId, buildTime: new Date().toISOString() }),
+    );
+    fs.writeFileSync(path.join(dir, 'web', 'dist', 'index.html'), '<!doctype html><html></html>\n');
+    return { dir, releaseId };
+  }
+
+  function fakePackagerRunCommand() {
+    const calls = [];
+    const runCommand = (cmd, args, opts = {}) => {
+      calls.push({ cmd, args });
+      if (args.includes('list')) {
+        const dependencies = { leoric: {} };
+        for (let i = 0; i < 55; i += 1) dependencies[`prod-pkg-${i}`] = {};
+        return JSON.stringify([{ dependencies }]);
+      }
+      if (args[0] === 'install') {
+        const driverDir = path.join(opts.cwd, 'node_modules', 'leoric', 'lib', 'drivers', 'mysql');
+        fs.mkdirSync(driverDir, { recursive: true });
+        fs.writeFileSync(path.join(driverDir, 'index.js'), '// allowPublicKeyRetrieval\n');
+        return '';
+      }
+      return '';
+    };
+    return { runCommand, calls };
+  }
+
+  test('release-packager 版本号：写入自定义 version 到 release-meta.json 与 web/version.json，非法版本号拒绝', async () => {
+    const { dir, releaseId } = makePackagerVersionFixture('0.1.0');
+    const { runCommand, calls } = fakePackagerRunCommand();
+    const result = await buildRelease({
+      projectRoot: dir,
+      build: false,
+      releaseId,
+      version: '1.2.3-beta.1',
+      remark: '自定义版本号',
+      runCommand,
+    });
+    try {
+      const meta = JSON.parse(fs.readFileSync(path.join(result.releaseDir, 'release-meta.json'), 'utf8'));
+      const webVersion = JSON.parse(fs.readFileSync(path.join(result.releaseDir, 'web', 'version.json'), 'utf8'));
+      expect(meta).toMatchObject({ releaseId, version: '1.2.3-beta.1', remark: '自定义版本号' });
+      expect(webVersion.version).toBe('1.2.3-beta.1');
+      expect(webVersion.releaseId).toBe(releaseId);
+      expect(result.meta.version).toBe('1.2.3-beta.1');
+      expect(calls.some((c) => c.args[0] === 'install')).toBe(true);
+    } finally {
+      await result.cleanup();
+    }
+
+    for (const bad of ['', '1.0', 'v1.2.3', '01.2.3', '1.2.3+build', 'a'.repeat(51)]) {
+      await expect(
+        buildRelease({ projectRoot: dir, build: false, releaseId, version: bad, runCommand }),
+      ).rejects.toThrow(/版本号/);
+    }
+  }, 60_000);
+
+  test('release-packager 版本号：未传入 version 时仅以根 package.json 的 version 为准（不使用 server/package.json 版本），缺失/为空/非法拒绝', async () => {
+    const { dir, releaseId } = makePackagerVersionFixture('0.7.8');
+    const { runCommand } = fakePackagerRunCommand();
+    const result = await buildRelease({ projectRoot: dir, build: false, releaseId, runCommand });
+    try {
+      const meta = JSON.parse(fs.readFileSync(path.join(result.releaseDir, 'release-meta.json'), 'utf8'));
+      const webVersion = JSON.parse(fs.readFileSync(path.join(result.releaseDir, 'web', 'version.json'), 'utf8'));
+      expect(meta.version).toBe('0.7.8');
+      expect(webVersion.version).toBe('0.7.8');
+      expect(meta.version).not.toBe('9.9.9');
+    } finally {
+      await result.cleanup();
+    }
+
+    // 根 package.json 的 version 为空串：明确拒绝，不回退 server/package.json 或内置默认版本
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 'lc-packager-fixture', version: '', type: 'module' }),
+    );
+    await expect(buildRelease({ projectRoot: dir, build: false, releaseId, runCommand })).rejects.toThrow(
+      '未传入版本号，且无法读取项目根 package.json 的 version',
+    );
+    // 根 package.json 缺失 version 字段：同样明确拒绝
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'lc-packager-fixture', type: 'module' }));
+    await expect(buildRelease({ projectRoot: dir, build: false, releaseId, runCommand })).rejects.toThrow(
+      '未传入版本号，且无法读取项目根 package.json 的 version',
+    );
+    // 根 package.json 文件缺失：同样明确拒绝
+    fs.rmSync(path.join(dir, 'package.json'));
+    await expect(buildRelease({ projectRoot: dir, build: false, releaseId, runCommand })).rejects.toThrow(
+      '未传入版本号，且无法读取项目根 package.json 的 version',
+    );
+    // 根 package.json 的 version 非法：按根 package.json 口径拒绝
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 'lc-packager-fixture', version: '1.0', type: 'module' }),
+    );
+    await expect(buildRelease({ projectRoot: dir, build: false, releaseId, runCommand })).rejects.toThrow(
+      /项目根 package\.json 的 version 格式不正确/,
+    );
+  }, 60_000);
 });

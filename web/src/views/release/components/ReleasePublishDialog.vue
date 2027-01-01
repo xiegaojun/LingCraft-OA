@@ -13,6 +13,7 @@ import { ENV_LABELS, formatBytes, metaString, shortGitSha } from '../utils';
 const props = defineProps<{
   initialMode: 'new' | 'existing';
   defaultTarget: ReleaseEnvKey;
+  defaultVersion: string;
   envs: ReleaseEnvSummary[];
   canPublish: boolean;
 }>();
@@ -22,11 +23,32 @@ const emit = defineEmits<{
   started: [payload: { taskId: string; envKey: ReleaseEnvKey; title: string }];
 }>();
 
+const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const VERSION_MAX_LENGTH = 50;
+
 const mode = ref<'new' | 'existing'>(props.initialMode);
 const targetEnv = ref<ReleaseEnvKey>(props.defaultTarget);
+const version = ref(props.defaultVersion);
+const versionTouched = ref(false);
 const remark = ref('');
 const submitting = ref(false);
 const errorMsg = ref('');
+
+// 打开弹窗后再加载到 defaultVersion 时自动填入（用户已手动修改则不覆盖）
+watch(
+  () => props.defaultVersion,
+  (v) => {
+    if (!versionTouched.value) version.value = v;
+  },
+);
+
+const versionValidation = computed(() => {
+  const v = version.value.trim();
+  if (!v) return { ok: false, message: '版本号不能为空（必填）' };
+  if (v.length > VERSION_MAX_LENGTH) return { ok: false, message: '版本号不能超过 50 个字符' };
+  if (!VERSION_PATTERN.test(v)) return { ok: false, message: '格式不正确：需为 x.y.z，可带 -beta.1 后缀' };
+  return { ok: true, message: '格式正确' };
+});
 
 const aggregate = ref<ReleaseAggregate | null>(null);
 const aggLoading = ref(false);
@@ -86,6 +108,7 @@ const mainButtonText = computed(() => {
 
 async function onSubmit(): Promise<void> {
   if (submitting.value || !props.canPublish) return;
+  if (mode.value === 'new' && !versionValidation.value.ok) return;
   errorMsg.value = '';
   submitting.value = true;
   try {
@@ -106,7 +129,11 @@ async function onSubmit(): Promise<void> {
         title: `正在转推版本包到${ENV_LABELS[targetEnv.value]}`,
       });
     } else {
-      const { taskId } = await publishRelease({ envKey: targetEnv.value, remark: remark.value.trim() });
+      const { taskId } = await publishRelease({
+        envKey: targetEnv.value,
+        version: version.value.trim(),
+        remark: remark.value.trim(),
+      });
       emit('started', {
         taskId,
         envKey: targetEnv.value,
@@ -191,6 +218,39 @@ async function onSubmit(): Promise<void> {
               </div>
             </div>
           </div>
+          <div class="rm-field" data-testid="publish-version-field">
+            <div class="ver-field-head">
+              <label class="rm-field-label" for="publish-version-input"
+                >版本号 <span class="ver-required">*</span></label
+              >
+              <span class="ver-label-hint">默认 <code>package.json</code></span>
+            </div>
+            <input
+              id="publish-version-input"
+              v-model="version"
+              type="text"
+              class="rm-input ver-input"
+              style="width: 100%"
+              data-testid="publish-version-input"
+              maxlength="50"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="例如 0.2.0 或 0.2.0-beta.1"
+              @input="versionTouched = true"
+            />
+            <div class="ver-help-row">
+              <span class="ver-help-main">默认取自项目根目录 package.json 的 version，本次发布可修改</span>
+              <span
+                class="ver-help-side"
+                :class="versionValidation.ok ? 'ver-status-ok' : 'ver-status-err'"
+                data-testid="publish-version-feedback"
+                >{{ versionValidation.ok ? '✓ 格式正确' : `✕ ${versionValidation.message}` }}</span
+              >
+            </div>
+            <div class="ver-relation-note">
+              格式：x.y.z，可带 -beta.1 后缀（最长 50 字符） · 版本号允许重复，releaseId 仍是唯一不可变标识
+            </div>
+          </div>
           <div class="rm-field">
             <label class="rm-field-label">版本备注（写入不可变版本包元数据，可选）</label>
             <input
@@ -208,7 +268,8 @@ async function onSubmit(): Promise<void> {
         <template v-else>
           <div class="rm-banner">
             从{{ ENV_LABELS[sourceEnv] }}已有版本包转推到{{ ENV_LABELS[targetEnv] }}（SHA-256
-            一致、不重新编译）。下方列出源环境留存且目标环境尚未部署的版本包。
+            一致、不重新编译）。版本号随包流转、无需填写，releaseId
+            保持不变。下方列出源环境留存且目标环境尚未部署的版本包。
           </div>
           <div class="rm-field">
             <div class="rm-spread" style="margin-bottom: 8px">
@@ -309,7 +370,11 @@ async function onSubmit(): Promise<void> {
             type="button"
             class="rm-btn primary"
             data-testid="release-publish-submit"
-            :disabled="submitting || (mode === 'existing' && (!selectedReleaseId || aggLoading))"
+            :disabled="
+              submitting ||
+              (mode === 'existing' && (!selectedReleaseId || aggLoading)) ||
+              (mode === 'new' && !versionValidation.ok)
+            "
             @click="onSubmit"
           >
             {{ mainButtonText }}

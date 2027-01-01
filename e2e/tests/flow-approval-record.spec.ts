@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import {
   adminSession,
   apiGet,
@@ -6,6 +6,7 @@ import {
   apiPost,
   cleanupTestData,
   clickPaletteItem,
+  createFlowCenterUser,
   loginAsAdmin,
   loginToken,
   windowFor,
@@ -13,7 +14,7 @@ import {
 
 /** 审批记录组件（#90）：纵向步骤条四态渲染、多分支标注与设计器画布 miniature 预览 */
 test.afterEach(async ({ request }) => {
-  await cleanupTestData(request, { users: true, menus: true, flows: true, forms: true });
+  await cleanupTestData(request, { users: true, roles: true, menus: true, flows: true, forms: true });
 });
 
 interface TodoBody {
@@ -213,6 +214,25 @@ test.describe('审批记录组件：纵向步骤条（Seam B）', () => {
     const countersignWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
     await expect(countersignWin.getByTestId('approval-record-countersign')).toContainText('1 / 2');
     await expect(countersignWin.getByTestId('approval-record-status')).toHaveText('审批中');
+
+    // 会签进行中：当前节点卡立即显示本轮已同意人的动作与审批备注，同时保留人员 chips / 进度 / 待审批名单
+    const liveCurrent = countersignWin.locator('[data-testid="approval-record-step"][data-status="current"]');
+    await expect(liveCurrent).toHaveAttribute('data-node-name', '财务复核');
+    await expect(liveCurrent.getByTestId('approval-record-current-approver')).toHaveCount(2);
+    await expect(liveCurrent).toContainText('待审批人名单 · 共 1 人');
+    await expect(liveCurrent).toContainText('当前待孙倩签署');
+    await expect(liveCurrent.getByTestId('approval-record-step-action').filter({ hasText: '同意' })).toHaveCount(1);
+    await expect(liveCurrent.getByTestId('approval-record-step-comment')).toContainText('会签第一签');
+    await expect(liveCurrent).toContainText('周敏');
+    // 当前轮尚未结束：不额外生成同名已结束轮次卡，未来节点预览保持
+    await expect(
+      countersignWin.locator('[data-testid="approval-record-step"][data-kind="round"][data-node-name="财务复核"]'),
+    ).toHaveCount(0);
+    await expect(
+      countersignWin
+        .locator('[data-testid="approval-record-step"][data-status="future"]')
+        .filter({ hasText: '安全总监加签' }),
+    ).toHaveCount(1);
   });
 
   test('多次退回后按轮次卡渲染：当前节点仅统计本轮（共 2 人）、未处理文案、会签进度按本轮', async ({
@@ -430,6 +450,193 @@ test.describe('审批记录组件：纵向步骤条（Seam B）', () => {
     await expect(secondCurrent.getByTestId('approval-record-countersign')).toContainText('0 / 2');
     await expect(secondCurrent.getByTestId('approval-record-countersign')).not.toContainText('1 / 4');
     await expect(secondCurrent.getByTestId('approval-record-current-approver')).toHaveCount(2);
+  });
+
+  test('会签进行中：当前节点卡即时显示会签审批备注与转交 / 撤回转交 / 退回转交人目标', async ({ page, request }) => {
+    test.setTimeout(300_000);
+    const { token } = await adminSession(request);
+    await loginAsAdmin(page);
+
+    const signerA = await createFlowCenterUser(request, token, 'live_signer_a', '周敏');
+    const signerB = await createFlowCenterUser(request, token, 'live_signer_b', '孙倩');
+    const delegate = await createFlowCenterUser(request, token, 'live_delegate', '吴用');
+
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '会签即时记录单',
+      tableName: 'e2e_t119_live',
+      fields: [{ name: 'title', label: '标题', type: 'input', required: true }],
+      layout: [
+        { type: 'field', name: 'title' },
+        { type: 'approvalRecord', title: '审批记录' },
+      ],
+    })) as { id: number };
+    const flow = (await apiPost(request, token, '/api/flows', {
+      name: '会签即时记录流程',
+      formId: form.id,
+      definition: {
+        version: 3,
+        nodes: [
+          { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+          {
+            id: 'approve_1',
+            type: 'approval',
+            name: '会签审批',
+            x: 320,
+            y: 160,
+            approver: { type: 'user', userIds: [signerA.id, signerB.id] },
+            multiMode: 'and',
+          },
+          { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
+        ],
+        edges: [
+          { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+          { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意', commentEnabled: true } },
+        ],
+      },
+    })) as { id: number };
+    expect(flow.id).toBeGreaterThan(0);
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '会签即时记录',
+      icon: '📝',
+      sort: 292,
+      contentType: 'form',
+      target: String(form.id),
+    })) as { id: number };
+    const record = (await apiPost(request, token, `/api/forms/${form.id}/records`, {
+      title: '会签即时记录单',
+    })) as { id: number };
+    const submitted = await apiPost(request, token, '/api/flows/submit', {
+      formId: form.id,
+      recordId: record.id,
+      flowId: flow.id,
+    });
+    expect((submitted as { instance?: { status?: string } }).instance?.status, '提交审批').toBe('running');
+
+    // 打开表单菜单窗口后，以记录只读页刷新观察审批记录组件
+    await page.goto('/desktop');
+    await page.locator(`.desktop-icon[data-menu-id="${menu.id}"]`).dblclick();
+    const runtimeWin = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+    await expect(runtimeWin.getByTestId('form-runtime-view')).toBeVisible();
+    const openRecord = async (): Promise<Locator> => {
+      await page.goto(`/desktop?recordId=${record.id}`);
+      const win = page.locator(`[data-testid="window"][data-menu-id="${menu.id}"]`);
+      await expect(win.getByTestId('approval-record-status')).toHaveText('审批中');
+      return win;
+    };
+    const currentOf = (win: Locator) => win.locator('[data-testid="approval-record-step"][data-status="current"]');
+    interface TodoBody {
+      list: Array<{ taskId: number; formId: number; recordId: number }>;
+    }
+    const pendingTask = async (userToken: string): Promise<number> => {
+      const body = (await apiGet(request, userToken, '/api/flow-center/todo')) as TodoBody;
+      const item = body.list.find((todo) => todo.formId === form.id && todo.recordId === record.id);
+      expect(item, '待办任务').toBeTruthy();
+      return item!.taskId;
+    };
+
+    // 初始：会签审批进行中，当前节点卡仅有名单 / 进度 / 人员 chips，无动作记录
+    const initialWin = await openRecord();
+    const initialCurrent = currentOf(initialWin);
+    await expect(initialCurrent).toHaveAttribute('data-node-name', '会签审批');
+    await expect(initialWin.getByTestId('approval-record-countersign')).toContainText('0 / 2');
+    await expect(initialCurrent.getByTestId('approval-record-current-approver')).toHaveCount(2);
+    await expect(initialCurrent).toContainText('待审批人名单 · 共 2 人');
+    await expect(initialCurrent.getByTestId('approval-record-step-action')).toHaveCount(0);
+    await expect(initialWin.locator('[data-testid="approval-record-step"][data-kind="round"]')).toHaveCount(0);
+
+    // 1) 会签第一人同意并填写审批备注：当前节点卡立即显示备注（进度 1 / 2、chips 与待审批名单保留）
+    await apiPost(request, signerA.token, `/api/flow-center/tasks/${await pendingTask(signerA.token)}/approve`, {
+      comment: '会签第一签备注',
+    });
+    const afterApprove = await openRecord();
+    const approveCurrent = currentOf(afterApprove);
+    await expect(afterApprove.getByTestId('approval-record-countersign')).toContainText('1 / 2');
+    await expect(approveCurrent.getByTestId('approval-record-current-approver')).toHaveCount(2);
+    await expect(approveCurrent).toContainText('待审批人名单 · 共 1 人');
+    await expect(approveCurrent).toContainText('当前待孙倩签署');
+    await expect(approveCurrent.getByTestId('approval-record-step-action').filter({ hasText: '同意' })).toHaveCount(1);
+    await expect(
+      approveCurrent.getByTestId('approval-record-step-comment').filter({ hasText: '会签第一签备注' }),
+    ).toHaveCount(1);
+    await expect(approveCurrent).toContainText('周敏');
+
+    // 2) 孙倩转交给吴用（带备注）：当前节点卡立即显示转交动作、备注与目标用户
+    await apiPost(request, signerB.token, `/api/flow-center/tasks/${await pendingTask(signerB.token)}/transfer`, {
+      targetUserId: delegate.id,
+      comment: '请吴用代签',
+    });
+    const afterTransfer = await openRecord();
+    const transferCurrent = currentOf(afterTransfer);
+    await expect(afterTransfer.getByTestId('approval-record-countersign')).toBeVisible();
+    await expect(
+      transferCurrent.getByTestId('approval-record-current-approver').filter({ hasText: '孙倩' }),
+    ).toHaveCount(1);
+    await expect(transferCurrent).toContainText('待审批人名单 · 共 1 人');
+    await expect(transferCurrent).toContainText('当前待吴用签署');
+    await expect(transferCurrent.getByTestId('approval-record-step-action').filter({ hasText: '转交' })).toHaveCount(1);
+    await expect(
+      transferCurrent.getByTestId('approval-record-step-comment').filter({ hasText: '请吴用代签' }),
+    ).toHaveCount(1);
+    await expect(
+      transferCurrent.getByTestId('approval-record-reject-target').filter({ hasText: '转交给：吴用' }),
+    ).toHaveCount(1);
+
+    // 3) 孙倩撤回转交（带备注）：当前节点卡立即显示撤回对象「吴用」并恢复孙倩为待处理
+    await apiPost(
+      request,
+      signerB.token,
+      `/api/flow-center/tasks/${await pendingTask(delegate.token)}/transfer-revoke`,
+      {
+        comment: '先收回自己处理',
+      },
+    );
+    const afterRevoke = await openRecord();
+    const revokeCurrent = currentOf(afterRevoke);
+    await expect(revokeCurrent.getByTestId('approval-record-step-action').filter({ hasText: '撤回转交' })).toHaveCount(
+      1,
+    );
+    await expect(
+      revokeCurrent.getByTestId('approval-record-step-comment').filter({ hasText: '先收回自己处理' }),
+    ).toHaveCount(1);
+    await expect(
+      revokeCurrent.getByTestId('approval-record-reject-target').filter({ hasText: '撤回对 吴用 的转交' }),
+    ).toHaveCount(1);
+    await expect(revokeCurrent).toContainText('当前待孙倩签署');
+    await expect(
+      revokeCurrent
+        .getByTestId('approval-record-current-approver')
+        .filter({ hasText: '孙倩' })
+        .filter({ hasText: '待处理' }),
+    ).toHaveCount(1);
+
+    // 4) 孙倩再次转交给吴用，吴用退回转交人（带备注）：当前节点卡立即显示退回目标「孙倩」
+    await apiPost(request, signerB.token, `/api/flow-center/tasks/${await pendingTask(signerB.token)}/transfer`, {
+      targetUserId: delegate.id,
+    });
+    await apiPost(
+      request,
+      delegate.token,
+      `/api/flow-center/tasks/${await pendingTask(delegate.token)}/transfer-return`,
+      {
+        comment: '我不便代签',
+      },
+    );
+    const afterReturn = await openRecord();
+    const returnCurrent = currentOf(afterReturn);
+    await expect(
+      returnCurrent.getByTestId('approval-record-step-action').filter({ hasText: '退回转交人' }),
+    ).toHaveCount(1);
+    await expect(
+      returnCurrent.getByTestId('approval-record-step-comment').filter({ hasText: '我不便代签' }),
+    ).toHaveCount(1);
+    await expect(
+      returnCurrent.getByTestId('approval-record-reject-target').filter({ hasText: '退回给：孙倩' }),
+    ).toHaveCount(1);
+    await expect(afterReturn.getByTestId('approval-record-countersign')).toBeVisible();
+    await expect(returnCurrent).toContainText('待审批人名单 · 共 1 人');
+    await expect(returnCurrent).toContainText('当前待孙倩签署');
+    // 当前轮尚未结束：不生成已结束轮次卡
+    await expect(afterReturn.locator('[data-testid="approval-record-step"][data-kind="round"]')).toHaveCount(0);
   });
 
   test('设计器画布：审批记录组件渲染 miniature 步骤条预览（禁用态，替换一行文字占位）', async ({ page }) => {

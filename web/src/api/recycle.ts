@@ -15,6 +15,9 @@ import type {
 export interface RecycleListQuery {
   page: number;
   pageSize: number;
+  /** 列排序（ADR-0026）：排序字段（formName/name/deletedBy/deletedAt 等）与方向；缺省 deletedAt 倒序 */
+  sortField?: string;
+  sortOrder?: 'asc' | 'desc';
 }
 
 /** 回收站：数据页签分页列表（仅当前账号删除的表单业务记录，含草稿） */

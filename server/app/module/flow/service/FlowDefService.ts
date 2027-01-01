@@ -1,6 +1,7 @@
 import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
+import { parseTableSort, sortTableItems, type TableSortInput } from '../../../lib/table_sort.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import { DeptService, type BasicDeptTreeNode } from '../../dept/service/DeptService.ts';
@@ -137,11 +138,24 @@ export class FlowDefService {
   private readonly deptService: DeptService;
 
   /**
-   * 流程设计列表（统一分页形状，排除已软删，按 id 升序）：
+   * 流程设计列表（统一分页形状，排除已软删，默认 createdAt 倒序最新在前）：
    * `keyword` 按流程名称模糊搜索（忽略大小写与首尾空白）；`formId` 按绑定表单（数据源）筛选
-   * （`formId` 为 null 不筛选）；未传分页参数按默认分页返回。
+   * （`formId` 为 null 不筛选）；支持白名单列排序，排序后再分页；未传分页参数按默认分页返回。
    */
-  async listFlows(query: ListQuery, formId: number | null = null): Promise<ListPage<FlowItem>> {
+  async listFlows(
+    query: ListQuery,
+    formId: number | null = null,
+    sortInput: TableSortInput = {},
+  ): Promise<ListPage<FlowItem>> {
+    const sort = parseTableSort(sortInput, {
+      fields: {
+        id: '`flow_def`.`id`',
+        name: '`flow_def`.`name`',
+        createdAt: '`flow_def`.`created_at`',
+        updatedAt: '`flow_def`.`updated_at`',
+      },
+      tiebreakers: ['`flow_def`.`id`'],
+    });
     const keyword = query.keyword.toLowerCase();
     const flows = await this.FlowDef.find().order('id', 'asc');
     const formNames = await this.loadFormNames();
@@ -149,10 +163,14 @@ export class FlowDefService {
       .filter((flow) => !flow.isDeleted)
       .filter((flow) => !keyword || flow.name.toLowerCase().includes(keyword))
       .filter((flow) => formId === null || Number(flow.formId) === formId);
-    return paginate(
-      filtered.map((flow) => this.toFlowItem(flow, formNames)),
-      query,
-    );
+    const items = filtered.map((flow) => this.toFlowItem(flow, formNames));
+    const sorted = sortTableItems(items, sort, {
+      id: (flow) => flow.id,
+      name: (flow) => flow.name,
+      createdAt: (flow) => flow.createdAt,
+      updatedAt: (flow) => flow.updatedAt,
+    });
+    return paginate(sorted, query);
   }
 
   /** 流程定义详情（已软删视为不存在） */

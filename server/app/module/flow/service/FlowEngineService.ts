@@ -2,6 +2,7 @@ import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { paginate, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
+import { parseTableSortFields, sortTableItems, type TableSortInput } from '../../../lib/table_sort.ts';
 import { isSuperAdmin, SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import { SysDeptLeader } from '../../dept/model/SysDeptLeader.ts';
@@ -105,8 +106,11 @@ export interface FlowActionCapabilities {
   /** 发起人撤回流程实例：仅发起人、实例审批中、且当前停留节点尚无任何处理记录（同意 / 驳回 / 转交）时为 true */
   withdrawInstance: boolean;
   /**
-   * 当前用户可「撤回审批」的任务 id 列表（#107）：仅动作本人、实例审批中且流程已停留在下一审批节点、
-   * 下一节点尚无任何处理记录（含会签部分同意）、且该通过动作是最近一次流转（通过类出线）时为该任务 id；
+   * 当前用户可「撤回审批」的任务 id 列表：
+   * - 会签进行中（#118）：实例审批中且停留在会签节点、本轮无驳回记录时，本轮由当前用户同意且仍为 approved 的
+   *   本人任务 id（同轮回到待处理，不重置其他审批人、不新增轮次）；
+   * - 节点已通过、下一节点无人处理（#107）：仅动作本人、实例审批中且流程已停留在下一审批节点、
+   *   下一节点尚无任何处理记录（含会签部分同意）、且该通过动作是最近一次流转（通过类出线）时为该任务 id；
    * 「我发起的」列表项仅涉及发起人动作，恒为空数组。
    */
   withdrawApproveTaskIds: number[];
@@ -384,6 +388,17 @@ function matchesKeyword(keyword: string, values: Array<string | null | undefined
     return true;
   }
   return values.some((value) => typeof value === 'string' && value.toLowerCase().includes(keyword));
+}
+
+function sortableTimestamp(value: unknown): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.getTime();
+  }
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 /** 默认标准按钮（按钮目录缺失对应内置按钮时的兜底快照）；审批连线按钮未显式配 icon = 真无图标 */
@@ -1114,12 +1129,15 @@ export class FlowEngineService {
   }
 
   /**
-   * 撤回审批（#107，Spec #102 / ADR-0024）：审批人收回本人刚点的「通过」动作。
-   * 仅允许「通过」类动作（流转到下游审批节点的出线）：仅动作本人、任务已同意、实例审批中且流程已停留在下一审批节点、
-   * 下一节点尚无任何处理记录（含会签部分同意、节点尚未结束）时可用；下一节点为结束节点（实例已通过）、实例已结束、
-   * 驳回 / 退回 / 转交动作均不可撤回；不设时限、不接收审批备注。
-   * 执行后：写审批历史 withdraw_approve（归属原审批节点原轮次）、取消下一节点待办、实例当前节点移回原审批节点、
-   * 按实例快照重新生成该节点全部审批人的新一轮待办（max round + 1，或签此前被自动取消的同事也恢复待办）；原同意历史保留。
+   * 撤回审批（#107，Spec #102 / ADR-0024；#118 增补会签进行中撤回）：审批人收回本人刚点的「通过」动作。
+   * 分两个分支：
+   * - 会签进行中（#118）：实例仍停留在任务所在会签节点、任务属于当前最大轮次、本轮无驳回记录、存在本人同意记录时，
+   *   本人任务在同一轮由 approved 原子改回 pending（不重置其他已通过审批人、不新增轮次、不新建待办、不改变路由）；
+   * - 节点已通过、下一节点无人处理（#107）：仅动作本人、任务已同意、实例审批中且流程已停留在下一审批节点、
+   *   下一节点尚无任何处理记录（含会签部分同意、节点尚未结束）时可用；下一节点为结束节点（实例已通过）、实例已结束、
+   *   驳回 / 退回 / 转交动作均不可撤回。
+   * 两个分支均不设时限、不接收审批备注，并写审批历史 withdraw_approve（归属原审批节点原轮次、原任务 id、操作人本人）；
+   * 原同意历史保留。
    */
   async withdrawApproveTask(
     rawTaskId: unknown,
@@ -1170,7 +1188,10 @@ export class FlowEngineService {
       throw new ApiError(400, '审批任务节点无效');
     }
     const currentNodeId = instance.currentNodeId ?? null;
-    if (!currentNodeId || currentNodeId === task.nodeId) {
+    if (currentNodeId === task.nodeId) {
+      return this.withdrawCounterSignApprove(task, instance, node, user);
+    }
+    if (!currentNodeId) {
       throw new ApiError(400, '审批节点尚未通过，不能撤回审批');
     }
     const currentNode = findNode(definition, currentNodeId);
@@ -1277,6 +1298,95 @@ export class FlowEngineService {
         completedAt: null,
       });
     }
+    const refreshed = await this.FlowInstance.findOne({ id: instanceId });
+    return { instance: await this.toInstanceItem(refreshed ?? instance) };
+  }
+
+  /**
+   * 撤回审批 · 会签进行中分支（#118，ADR-0024 增补）：仅会签节点、本人、任务已同意、实例仍停留在该节点、
+   * 任务属于当前最大轮次、本轮无驳回记录且存在本人同意记录时，把本人任务在同一轮由 approved 原子改回 pending
+   * （清空审批备注与完成时间）；不重置其他审批人、不新增轮次 / 待办、不改变实例当前节点与路由，追加 withdraw_approve 历史。
+   * 并发重复撤回或状态已变化（实例已流转 / 任务状态已变）时 CAS 失败并安全拒绝。
+   */
+  private async withdrawCounterSignApprove(
+    task: FlowTask,
+    instance: FlowInstance,
+    node: FlowApprovalNode,
+    user: SysUser,
+  ): Promise<{ instance: FlowInstanceItem }> {
+    if (multiModeOf(node) !== 'and') {
+      throw new ApiError(400, '当前节点不是会签进行中，不能撤回审批');
+    }
+    const taskId = Number(task.id);
+    const instanceId = Number(instance.id);
+    const userId = Number(user.id);
+    const ctx = await this.loadInstanceRoundContext(instance);
+    const nodeState = this.nodeRoundState(node.id, ctx.records, ctx.taskRows, ctx.taskRounds, ctx.recordRounds);
+    const taskRound = ctx.taskRounds.get(taskId) ?? 1;
+    if (nodeState.round === null || taskRound !== nodeState.round) {
+      throw new ApiError(400, '该审批任务不属于当前轮次，不能撤回审批');
+    }
+    const roundRecords = ctx.records.filter(
+      (record) => record.nodeId === node.id && (ctx.recordRounds.get(Number(record.id)) ?? 1) === taskRound,
+    );
+    if (roundRecords.some((record) => record.action === 'reject')) {
+      throw new ApiError(400, '本轮审批已有驳回记录，不能撤回审批');
+    }
+    const approvedBySelf = roundRecords.some(
+      (record) =>
+        record.action === 'approve' && Number(record.taskId) === taskId && Number(record.operatorId) === userId,
+    );
+    if (!approvedBySelf) {
+      throw new ApiError(400, '未找到本人的同意记录，不能撤回审批');
+    }
+    // 原子迁移：仅任务仍 approved（本人、本轮）、实例仍 running 且停在该节点时生效；不新增/取消任务、不改实例与路由
+    const persistedRound = this.persistedRoundOf(task);
+    const roundClause = persistedRound === null ? '' : ' AND t.`round` = ?';
+    const params: unknown[] = [taskId, userId];
+    if (persistedRound !== null) {
+      params.push(persistedRound);
+    }
+    const won = await this.rawAffectedRows(
+      'UPDATE `flow_task` t JOIN `flow_instance` i ON i.`id` = t.`instance_id` ' +
+        "SET t.`status` = 'pending', t.`comment` = NULL, t.`completed_at` = NULL " +
+        "WHERE t.`id` = ? AND t.`status` = 'approved' AND t.`assignee_id` = ?" +
+        " AND i.`status` = 'running' AND i.`current_node_id` = t.`node_id`" +
+        roundClause,
+      params,
+    );
+    if (won !== 1) {
+      const freshTask = await this.FlowTask.findOne({ id: taskId });
+      const freshInstance = await this.FlowInstance.findOne({ id: instanceId });
+      if (freshInstance && freshInstance.status === 'approved') {
+        throw new ApiError(400, '流程已通过（下一节点为结束节点），不能撤回审批');
+      }
+      if (freshInstance && freshInstance.status !== 'running') {
+        throw new ApiError(400, '流程实例已结束，不能撤回审批');
+      }
+      if (freshInstance && freshInstance.currentNodeId !== task.nodeId) {
+        throw new ApiError(400, '流程已流转，不能撤回审批');
+      }
+      if (freshTask && freshTask.status === 'pending') {
+        throw new ApiError(400, '该审批任务已撤回或状态已变化，不能撤回审批');
+      }
+      throw new ApiError(400, '该审批任务状态已变化，不能撤回审批');
+    }
+    await this.FlowApprovalRecord.create({
+      instanceId,
+      nodeId: task.nodeId,
+      nodeName: task.nodeName,
+      taskId,
+      round: taskRound,
+      operatorId: userId,
+      action: 'withdraw_approve',
+      comment: null,
+      targetNodeId: null,
+      targetNodeName: null,
+      targetUserId: null,
+      buttonId: null,
+      buttonCode: null,
+      buttonLabel: null,
+    });
     const refreshed = await this.FlowInstance.findOne({ id: instanceId });
     return { instance: await this.toInstanceItem(refreshed ?? instance) };
   }
@@ -2020,16 +2130,39 @@ export class FlowEngineService {
   }
 
   /**
-   * 我的待办：当前用户待处理的审批任务（按任务 id 升序，统一分页形状）。
+   * 工作台列表排序（ADR-0026）：`sortField` / `sortOrder` 复用共享 `parseTableSortFields` 按页签列白名单校验
+   * （非法字段含原型链键或非法方向 400），默认按 `createdAt` 倒序（最新在前）；
+   * 内存排序复用 `sortTableItems`，同值按 tiebreaker（映射为 id 取值器）以相同方向稳定兜底。
+   * 各页签的字段白名单与取值函数由调用方按返回列定义。
+   */
+  private sortFlowCenterList<T>(
+    list: readonly T[],
+    query: TableSortInput,
+    fields: Readonly<Record<string, (item: T) => unknown>>,
+    tiebreaker: (item: T) => unknown,
+  ): T[] {
+    const sort = parseTableSortFields(
+      { sortField: query.sortField, sortOrder: query.sortOrder },
+      { fields: Object.keys(fields) },
+    );
+    return sortTableItems(list, sort, { ...fields, id: tiebreaker });
+  }
+
+  /**
+   * 我的待办：当前用户待处理的审批任务（默认按任务创建时间倒序，统一分页形状；支持白名单列排序）。
    * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤（`total` 为过滤后的总数）。
    */
-  async listTodo(user: SysUser, query: ListQuery): Promise<ListPage<FlowTodoItem>> {
+  async listTodo(user: SysUser, query: ListQuery & TableSortInput): Promise<ListPage<FlowTodoItem>> {
     const keyword = normalizeKeyword(query.keyword);
-    const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) }))
-      .filter((task) => task.status === 'pending')
-      .sort((a, b) => Number(a.id) - Number(b.id));
+    const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) })).filter(
+      (task) => task.status === 'pending',
+    );
     const instancesById = await this.loadFlowInstancesByIds(tasks.map((task) => Number(task.instanceId)));
-    const list: FlowTodoItem[] = [];
+    interface TodoRow {
+      item: FlowTodoItem;
+      createdAt: number | null;
+    }
+    const rows: TodoRow[] = [];
     for (const task of tasks) {
       const instance = instancesById.get(Number(task.instanceId));
       if (!instance || instance.status !== 'running' || instance.currentNodeId !== task.nodeId) {
@@ -2038,41 +2171,73 @@ export class FlowEngineService {
       if (!matchesKeyword(keyword, [instance.recordTitle, instance.flowName, task.nodeName])) {
         continue;
       }
-      list.push({
-        taskId: Number(task.id),
-        instanceId: Number(instance.id),
-        flowId: Number(instance.flowId),
-        flowName: instance.flowName,
-        formId: Number(instance.formId),
-        formName: instance.formName,
-        recordId: Number(instance.recordId),
-        recordTitle: instance.recordTitle,
-        nodeId: task.nodeId,
-        nodeName: task.nodeName,
-        initiatorId: Number(instance.initiatorId),
-        initiatorName: null,
-        startedAt: formatDateTime(instance.startedAt),
+      rows.push({
+        item: {
+          taskId: Number(task.id),
+          instanceId: Number(instance.id),
+          flowId: Number(instance.flowId),
+          flowName: instance.flowName,
+          formId: Number(instance.formId),
+          formName: instance.formName,
+          recordId: Number(instance.recordId),
+          recordTitle: instance.recordTitle,
+          nodeId: task.nodeId,
+          nodeName: task.nodeName,
+          initiatorId: Number(instance.initiatorId),
+          initiatorName: null,
+          startedAt: formatDateTime(instance.startedAt),
+        },
+        createdAt: sortableTimestamp(task.createdAt),
       });
     }
-    const userNames = await this.loadUserNames(list.map((item) => item.initiatorId));
-    for (const item of list) {
-      item.initiatorName = userNames.get(item.initiatorId) ?? null;
+    const userNames = await this.loadUserNames(rows.map((row) => row.item.initiatorId));
+    for (const row of rows) {
+      row.item.initiatorName = userNames.get(row.item.initiatorId) ?? null;
     }
-    return paginate(list, query);
+    const sorted = this.sortFlowCenterList(
+      rows,
+      query,
+      {
+        taskId: (row) => row.item.taskId,
+        instanceId: (row) => row.item.instanceId,
+        flowId: (row) => row.item.flowId,
+        flowName: (row) => row.item.flowName,
+        formId: (row) => row.item.formId,
+        formName: (row) => row.item.formName,
+        recordId: (row) => row.item.recordId,
+        recordTitle: (row) => row.item.recordTitle,
+        nodeId: (row) => row.item.nodeId,
+        nodeName: (row) => row.item.nodeName,
+        initiatorId: (row) => row.item.initiatorId,
+        initiatorName: (row) => row.item.initiatorName,
+        startedAt: (row) => row.item.startedAt,
+        createdAt: (row) => row.createdAt,
+      },
+      (row) => row.item.taskId,
+    );
+    return paginate(
+      sorted.map((row) => row.item),
+      query,
+    );
   }
 
   /**
-   * 我的已办：当前用户已处理的审批任务（同意 / 驳回 / 转交；被或签取消与待办任务不属于已办，按任务 id 倒序，统一分页形状）。
+   * 我的已办：当前用户已处理的审批任务（同意 / 驳回 / 转交；被或签取消与待办任务不属于已办；
+   * 默认按任务创建时间倒序，统一分页形状；支持白名单列排序）。
    * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤（`total` 为过滤后的总数）。
    */
-  async listDone(user: SysUser, query: ListQuery): Promise<ListPage<FlowDoneItem>> {
+  async listDone(user: SysUser, query: ListQuery & TableSortInput): Promise<ListPage<FlowDoneItem>> {
     const keyword = normalizeKeyword(query.keyword);
     const doneStatuses: string[] = ['approved', 'rejected', 'transferred'];
-    const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) }))
-      .filter((task) => doneStatuses.includes(task.status))
-      .sort((a, b) => Number(b.id) - Number(a.id));
+    const tasks = (await this.FlowTask.find({ assigneeId: Number(user.id) })).filter((task) =>
+      doneStatuses.includes(task.status),
+    );
     const instancesById = await this.loadFlowInstancesByIds(tasks.map((task) => Number(task.instanceId)));
-    const list: FlowDoneItem[] = [];
+    interface DoneRow {
+      item: FlowDoneItem;
+      createdAt: number | null;
+    }
+    const rows: DoneRow[] = [];
     for (const task of tasks) {
       const instance = instancesById.get(Number(task.instanceId));
       if (!instance) {
@@ -2082,66 +2247,126 @@ export class FlowEngineService {
         continue;
       }
       const action = task.status === 'approved' ? 'approve' : task.status === 'rejected' ? 'reject' : 'transfer';
-      list.push({
-        taskId: Number(task.id),
-        instanceId: Number(instance.id),
-        flowId: Number(instance.flowId),
-        flowName: instance.flowName,
-        formId: Number(instance.formId),
-        formName: instance.formName,
-        recordId: Number(instance.recordId),
-        recordTitle: instance.recordTitle,
-        nodeId: task.nodeId,
-        nodeName: task.nodeName,
-        action,
-        comment: task.comment ?? null,
-        operatorId: Number(task.assigneeId),
-        completedAt: formatDateTime(task.completedAt),
+      rows.push({
+        item: {
+          taskId: Number(task.id),
+          instanceId: Number(instance.id),
+          flowId: Number(instance.flowId),
+          flowName: instance.flowName,
+          formId: Number(instance.formId),
+          formName: instance.formName,
+          recordId: Number(instance.recordId),
+          recordTitle: instance.recordTitle,
+          nodeId: task.nodeId,
+          nodeName: task.nodeName,
+          action,
+          comment: task.comment ?? null,
+          operatorId: Number(task.assigneeId),
+          completedAt: formatDateTime(task.completedAt),
+        },
+        createdAt: sortableTimestamp(task.createdAt),
       });
     }
-    return paginate(list, query);
+    const sorted = this.sortFlowCenterList(
+      rows,
+      query,
+      {
+        taskId: (row) => row.item.taskId,
+        instanceId: (row) => row.item.instanceId,
+        flowId: (row) => row.item.flowId,
+        flowName: (row) => row.item.flowName,
+        formId: (row) => row.item.formId,
+        formName: (row) => row.item.formName,
+        recordId: (row) => row.item.recordId,
+        recordTitle: (row) => row.item.recordTitle,
+        nodeId: (row) => row.item.nodeId,
+        nodeName: (row) => row.item.nodeName,
+        action: (row) => row.item.action,
+        comment: (row) => row.item.comment,
+        operatorId: (row) => row.item.operatorId,
+        completedAt: (row) => row.item.completedAt,
+        createdAt: (row) => row.createdAt,
+      },
+      (row) => row.item.taskId,
+    );
+    return paginate(
+      sorted.map((row) => row.item),
+      query,
+    );
   }
 
   /**
-   * 我发起的：当前用户发起过的全部流程实例（按实例 id 倒序，统一分页形状）。
+   * 我发起的：当前用户发起过的全部流程实例（默认按实例创建时间倒序，统一分页形状；支持白名单列排序）。
    * keyword 可选：按记录标题 / 流程名称 / 当前节点名称忽略大小写过滤（`total` 为过滤后的总数）。
    * 每项附带当前用户（发起人）的动作能力（#105：是否可撤回，前端据此渲染「撤回」按钮）。
    */
-  async listStarted(user: SysUser, query: ListQuery): Promise<ListPage<FlowStartedItem>> {
+  async listStarted(user: SysUser, query: ListQuery & TableSortInput): Promise<ListPage<FlowStartedItem>> {
     const keyword = normalizeKeyword(query.keyword);
-    const instances = (await this.FlowInstance.find({ initiatorId: Number(user.id) })).sort(
-      (a, b) => Number(b.id) - Number(a.id),
-    );
+    const instances = await this.FlowInstance.find({ initiatorId: Number(user.id) });
     const userNames = await this.loadUserNames(instances.map((instance) => Number(instance.initiatorId)));
-    const list: FlowStartedItem[] = [];
+    interface StartedRow {
+      item: FlowStartedItem;
+      createdAt: number | null;
+    }
+    const rows: StartedRow[] = [];
     for (const instance of instances) {
       const definition = readStoredDefinition(instance.definition);
       const item = this.instanceToItem(instance, userNames, definition);
       if (!matchesKeyword(keyword, [item.recordTitle, item.flowName, item.currentNodeName])) {
         continue;
       }
-      list.push({
-        ...item,
-        capabilities: {
-          withdrawInstance: await this.isInstanceWithdrawable(instance, definition, Number(user.id)),
-          withdrawApproveTaskIds: [],
+      rows.push({
+        item: {
+          ...item,
+          capabilities: {
+            withdrawInstance: await this.isInstanceWithdrawable(instance, definition, Number(user.id)),
+            withdrawApproveTaskIds: [],
+          },
         },
+        createdAt: sortableTimestamp(instance.createdAt),
       });
     }
-    return paginate(list, query);
+    const sorted = this.sortFlowCenterList(
+      rows,
+      query,
+      {
+        id: (row) => row.item.id,
+        flowId: (row) => row.item.flowId,
+        flowName: (row) => row.item.flowName,
+        formId: (row) => row.item.formId,
+        formName: (row) => row.item.formName,
+        recordId: (row) => row.item.recordId,
+        recordTitle: (row) => row.item.recordTitle,
+        status: (row) => row.item.status,
+        currentNodeId: (row) => row.item.currentNodeId,
+        currentNodeName: (row) => row.item.currentNodeName,
+        initiatorId: (row) => row.item.initiatorId,
+        initiatorName: (row) => row.item.initiatorName,
+        startedAt: (row) => row.item.startedAt,
+        finishedAt: (row) => row.item.finishedAt,
+        createdAt: (row) => row.createdAt,
+      },
+      (row) => row.item.id,
+    );
+    return paginate(
+      sorted.map((row) => row.item),
+      query,
+    );
   }
 
   /**
-   * 抄送我的：抄送给当前用户的抄送记录（按记录 id 倒序，统一分页形状）。
+   * 抄送我的：抄送给当前用户的抄送记录（默认按抄送记录创建时间倒序，统一分页形状；支持白名单列排序）。
    * keyword 可选：按记录标题 / 流程名称 / 节点名称忽略大小写过滤（`total` 为过滤后的总数）。
    */
-  async listCc(user: SysUser, query: ListQuery): Promise<ListPage<FlowCcItem>> {
+  async listCc(user: SysUser, query: ListQuery & TableSortInput): Promise<ListPage<FlowCcItem>> {
     const keyword = normalizeKeyword(query.keyword);
-    const ccRecords = (await this.FlowCcRecord.find({ recipientId: Number(user.id) })).sort(
-      (a, b) => Number(b.id) - Number(a.id),
-    );
+    const ccRecords = await this.FlowCcRecord.find({ recipientId: Number(user.id) });
     const instancesById = await this.loadFlowInstancesByIds(ccRecords.map((record) => Number(record.instanceId)));
-    const list: FlowCcItem[] = [];
+    interface CcRow {
+      item: FlowCcItem;
+      createdAt: number | null;
+    }
+    const rows: CcRow[] = [];
     for (const ccRecord of ccRecords) {
       const instance = instancesById.get(Number(ccRecord.instanceId));
       if (!instance) {
@@ -2150,28 +2375,55 @@ export class FlowEngineService {
       if (!matchesKeyword(keyword, [instance.recordTitle, instance.flowName, ccRecord.nodeName])) {
         continue;
       }
-      list.push({
-        id: Number(ccRecord.id),
-        instanceId: Number(instance.id),
-        flowId: Number(instance.flowId),
-        flowName: instance.flowName,
-        formId: Number(instance.formId),
-        formName: instance.formName,
-        recordId: Number(instance.recordId),
-        recordTitle: instance.recordTitle,
-        nodeId: ccRecord.nodeId,
-        nodeName: ccRecord.nodeName,
-        initiatorId: Number(instance.initiatorId),
-        initiatorName: null,
-        startedAt: formatDateTime(instance.startedAt),
-        createdAt: formatDateTime(ccRecord.createdAt),
+      rows.push({
+        item: {
+          id: Number(ccRecord.id),
+          instanceId: Number(instance.id),
+          flowId: Number(instance.flowId),
+          flowName: instance.flowName,
+          formId: Number(instance.formId),
+          formName: instance.formName,
+          recordId: Number(instance.recordId),
+          recordTitle: instance.recordTitle,
+          nodeId: ccRecord.nodeId,
+          nodeName: ccRecord.nodeName,
+          initiatorId: Number(instance.initiatorId),
+          initiatorName: null,
+          startedAt: formatDateTime(instance.startedAt),
+          createdAt: formatDateTime(ccRecord.createdAt),
+        },
+        createdAt: sortableTimestamp(ccRecord.createdAt),
       });
     }
-    const userNames = await this.loadUserNames(list.map((item) => item.initiatorId));
-    for (const item of list) {
-      item.initiatorName = userNames.get(item.initiatorId) ?? null;
+    const userNames = await this.loadUserNames(rows.map((row) => row.item.initiatorId));
+    for (const row of rows) {
+      row.item.initiatorName = userNames.get(row.item.initiatorId) ?? null;
     }
-    return paginate(list, query);
+    const sorted = this.sortFlowCenterList(
+      rows,
+      query,
+      {
+        id: (row) => row.item.id,
+        instanceId: (row) => row.item.instanceId,
+        flowId: (row) => row.item.flowId,
+        flowName: (row) => row.item.flowName,
+        formId: (row) => row.item.formId,
+        formName: (row) => row.item.formName,
+        recordId: (row) => row.item.recordId,
+        recordTitle: (row) => row.item.recordTitle,
+        nodeId: (row) => row.item.nodeId,
+        nodeName: (row) => row.item.nodeName,
+        initiatorId: (row) => row.item.initiatorId,
+        initiatorName: (row) => row.item.initiatorName,
+        startedAt: (row) => row.item.startedAt,
+        createdAt: (row) => row.createdAt,
+      },
+      (row) => row.item.id,
+    );
+    return paginate(
+      sorted.map((row) => row.item),
+      query,
+    );
   }
 
   /**
@@ -2179,9 +2431,9 @@ export class FlowEngineService {
    * - 仅本人创建（created_by = 当前用户）；未绑定流程的表单记录不列出；
    * - 标题按记录标题推导规则（deriveRecordTitle，与流程实例 recordTitle 一致）；
    * - keyword 可选：按记录标题 / 表单名忽略大小写过滤；
-   * - 跨表单合并后按创建时间倒序（同时间按记录 id 倒序），按统一分页形状返回。
+   * - 跨表单合并后默认按创建时间倒序（同时间按记录 id 倒序），按统一分页形状返回；支持白名单列排序。
    */
-  async listDrafts(user: SysUser, query: ListQuery): Promise<ListPage<FlowDraftItem>> {
+  async listDrafts(user: SysUser, query: ListQuery & TableSortInput): Promise<ListPage<FlowDraftItem>> {
     const keyword = normalizeKeyword(query.keyword);
     const menuContext = await this.createDraftMenuContextResolver(user);
     const boundFlows = (await this.FlowDef.find()).filter(
@@ -2193,6 +2445,7 @@ export class FlowEngineService {
     interface DraftEntry {
       item: FlowDraftItem;
       createdTs: number;
+      updatedTs: number | null;
     }
     const entries: DraftEntry[] = [];
     for (const formId of formIds) {
@@ -2233,12 +2486,25 @@ export class FlowEngineService {
             submitMenuId,
           },
           createdTs: Number.isFinite(createdTs) ? createdTs : 0,
+          updatedTs: sortableTimestamp(row.updated_at),
         });
       }
     }
-    entries.sort((a, b) => b.createdTs - a.createdTs || b.item.recordId - a.item.recordId);
+    const sorted = this.sortFlowCenterList(
+      entries,
+      query,
+      {
+        recordId: (entry) => entry.item.recordId,
+        formId: (entry) => entry.item.formId,
+        formName: (entry) => entry.item.formName,
+        recordTitle: (entry) => entry.item.recordTitle,
+        createdAt: (entry) => entry.createdTs,
+        updatedAt: (entry) => entry.updatedTs,
+      },
+      (entry) => entry.item.recordId,
+    );
     return paginate(
-      entries.map((entry) => entry.item),
+      sorted.map((entry) => entry.item),
       query,
     );
   }
@@ -2586,9 +2852,11 @@ export class FlowEngineService {
   }
 
   /**
-   * 当前用户可撤回审批的任务 id 列表（#107）：仅 v3 实例、审批中、当前停留在下一审批节点且下一节点尚无任何处理记录，
-   * 且最近一次流转为原审批节点的「通过」类流转（该轮有同意记录且无驳回记录）时，
-   * 返回原节点该轮中由当前用户通过的任务 id（仅动作本人；同节点其他审批人不可撤回；驳回 / 退回不可撤回）。
+   * 当前用户可撤回审批的任务 id 列表（v3、审批中且停留在审批节点）：
+   * - 会签进行中（#118）：当前停留在会签节点、本轮无驳回记录时，本轮由当前用户同意且仍为 approved 的本人任务 id；
+   * - 节点已通过、下一节点无人处理（#107）：下一节点尚无任何处理记录、且最近一次流转为原审批节点的「通过」类流转
+   *   （该轮有同意记录且无驳回记录）时，返回原节点该轮中由当前用户通过的任务 id。
+   * 仅动作本人可撤回；同节点其他审批人不可撤回；驳回 / 退回不可撤回。
    */
   private withdrawableApproveTaskIdsOf(
     instance: FlowInstance,
@@ -2603,58 +2871,77 @@ export class FlowEngineService {
     if (!isV3FlowDefinition(definition) || instance.status !== 'running' || !instance.currentNodeId) {
       return [];
     }
-    if (nextNodeHasProcessing) {
-      return [];
-    }
     const currentNode = findNode(definition, instance.currentNodeId);
     if (!currentNode || currentNode.type !== 'approval') {
       return [];
     }
-    const sortedRoutes = [...routeRows].sort((a, b) => Number(a.id) - Number(b.id));
-    const lastRoute = sortedRoutes[sortedRoutes.length - 1];
-    if (!lastRoute || lastRoute.targetNodeId !== instance.currentNodeId) {
-      return [];
-    }
-    const previousNode = findNode(definition, lastRoute.nodeId);
-    if (!previousNode || previousNode.type !== 'approval') {
-      return [];
-    }
-    let maxRound = 0;
-    for (const task of taskRows) {
-      if (task.nodeId === previousNode.id) {
-        maxRound = Math.max(maxRound, roundView.taskRounds.get(Number(task.id)) ?? 1);
-      }
-    }
-    if (maxRound === 0) {
-      return [];
-    }
-    const roundRecords = records.filter(
-      (record) =>
-        record.nodeId === previousNode.id && (roundView.recordRounds.get(Number(record.id)) ?? 1) === maxRound,
-    );
-    if (roundRecords.some((record) => record.action === 'reject')) {
-      return [];
-    }
-    if (!roundRecords.some((record) => record.action === 'approve')) {
-      return [];
-    }
-    const taskIds: number[] = [];
-    for (const task of taskRows) {
-      if (task.nodeId !== previousNode.id) continue;
-      if ((roundView.taskRounds.get(Number(task.id)) ?? 1) !== maxRound) continue;
-      if (task.status !== 'approved') continue;
-      if (Number(task.assigneeId) !== Number(userId)) continue;
-      const approvedBySelf = roundRecords.some(
-        (record) =>
-          record.action === 'approve' &&
-          Number(record.taskId) === Number(task.id) &&
-          Number(record.operatorId) === Number(userId),
+    const approvedByUserInRound = (nodeId: string, round: number): number[] => {
+      const roundRecords = records.filter(
+        (record) => record.nodeId === nodeId && (roundView.recordRounds.get(Number(record.id)) ?? 1) === round,
       );
-      if (approvedBySelf) {
-        taskIds.push(Number(task.id));
+      if (
+        roundRecords.some((record) => record.action === 'reject') ||
+        !roundRecords.some((r) => r.action === 'approve')
+      ) {
+        return [];
+      }
+      const matched: number[] = [];
+      for (const task of taskRows) {
+        if (task.nodeId !== nodeId) continue;
+        if ((roundView.taskRounds.get(Number(task.id)) ?? 1) !== round) continue;
+        if (task.status !== 'approved') continue;
+        if (Number(task.assigneeId) !== Number(userId)) continue;
+        const approvedBySelf = roundRecords.some(
+          (record) =>
+            record.action === 'approve' &&
+            Number(record.taskId) === Number(task.id) &&
+            Number(record.operatorId) === Number(userId),
+        );
+        if (approvedBySelf) {
+          matched.push(Number(task.id));
+        }
+      }
+      return matched;
+    };
+    const taskIds = new Set<number>();
+    // 会签进行中：当前节点即会签节点且尚未全部同意，已同意的本人可撤回本轮同意
+    if (multiModeOf(currentNode) === 'and') {
+      const nodeState = this.nodeRoundState(
+        currentNode.id,
+        records,
+        taskRows,
+        roundView.taskRounds,
+        roundView.recordRounds,
+      );
+      if (nodeState.round !== null) {
+        for (const id of approvedByUserInRound(currentNode.id, nodeState.round)) {
+          taskIds.add(id);
+        }
       }
     }
-    return taskIds.sort((a, b) => a - b);
+    // 节点已通过、下一节点无人处理：沿用 #107 原规则
+    if (!nextNodeHasProcessing) {
+      const sortedRoutes = [...routeRows].sort((a, b) => Number(a.id) - Number(b.id));
+      const lastRoute = sortedRoutes[sortedRoutes.length - 1];
+      const previousNode =
+        lastRoute && lastRoute.targetNodeId === instance.currentNodeId
+          ? findNode(definition, lastRoute.nodeId)
+          : undefined;
+      if (previousNode && previousNode.type === 'approval') {
+        let maxRound = 0;
+        for (const task of taskRows) {
+          if (task.nodeId === previousNode.id) {
+            maxRound = Math.max(maxRound, roundView.taskRounds.get(Number(task.id)) ?? 1);
+          }
+        }
+        if (maxRound > 0) {
+          for (const id of approvedByUserInRound(previousNode.id, maxRound)) {
+            taskIds.add(id);
+          }
+        }
+      }
+    }
+    return [...taskIds].sort((a, b) => a - b);
   }
 
   /**

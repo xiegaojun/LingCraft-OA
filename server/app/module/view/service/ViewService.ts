@@ -5,6 +5,7 @@ import { inlineCustomButtonCode, isInlineCustomButtonCode } from '../../../lib/b
 import { readJsonArray } from '../../../lib/json.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { parseButtonEvents } from '../../../lib/script.ts';
+import { parsePassthroughSort, parseTableSort, sortTableItems, type TableSortInput } from '../../../lib/table_sort.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import type { FormField } from '../../form/lib/schema.ts';
 import {
@@ -271,11 +272,26 @@ export class ViewService {
   private readonly formRecordService: FormRecordService;
 
   /**
-   * 视图设计列表（统一分页形状，排除已软删，按 id 升序）：
+   * 视图设计列表（统一分页形状，排除已软删，默认 createdAt 倒序最新在前）：
    * `keyword` 按视图名称模糊搜索（忽略大小写与首尾空白）；`formId` 按绑定目标表单（数据源）筛选
-   * （`formId` 为 null 不筛选，api 数据源视图 formId 为 null 不匹配任何表单筛选）；未传分页参数按默认分页返回。
+   * （`formId` 为 null 不筛选，api 数据源视图 formId 为 null 不匹配任何表单筛选）；支持白名单列排序，
+   * 排序后再分页；未传分页参数按默认分页返回。
    */
-  async listViews(query: ListQuery, formId: number | null = null): Promise<ListPage<ViewItem>> {
+  async listViews(
+    query: ListQuery,
+    formId: number | null = null,
+    sortInput: TableSortInput = {},
+  ): Promise<ListPage<ViewItem>> {
+    const sort = parseTableSort(sortInput, {
+      fields: {
+        id: '`view_def`.`id`',
+        name: '`view_def`.`name`',
+        pageSize: '`view_def`.`page_size`',
+        createdAt: '`view_def`.`created_at`',
+        updatedAt: '`view_def`.`updated_at`',
+      },
+      tiebreakers: ['`view_def`.`id`'],
+    });
     const keyword = query.keyword.toLowerCase();
     const views = await this.ViewDef.find().order('id', 'asc');
     const formNames = await this.loadFormNames();
@@ -296,7 +312,14 @@ export class ViewService {
     for (const view of filtered) {
       items.push(await this.toViewItem(view, formCache, formNames));
     }
-    return paginate(items, query);
+    const sorted = sortTableItems(items, sort, {
+      id: (view) => view.id,
+      name: (view) => view.name,
+      pageSize: (view) => view.pageSize,
+      createdAt: (view) => view.createdAt,
+      updatedAt: (view) => view.updatedAt,
+    });
+    return paginate(sorted, query);
   }
 
   /** 视图定义详情（已软删视为不存在） */
@@ -744,14 +767,21 @@ export class ViewService {
 
   /**
    * 视图数据查询（排除软删）：
-   * - single：按主表单分页查询（默认按主表创建时间倒序）；
-   * - join：主表单 LEFT JOIN 关联表单，被关联字段以 `relation.target` 返回并可筛选；
-   * - api：校验筛选条件为已配置搜索项后交由后端代理请求外部接口，按 JSON Path 映射为 { list, total, page, pageSize }。
+   * - single：按主表单分页查询（默认按主表创建时间倒序；支持 sortField/sortOrder 服务端排序）；
+   * - join：主表单 LEFT JOIN 关联表单，被关联字段以 `relation.target` 返回并可筛选；支持按主表字段与 `alias.field` 排序；
+   * - api：校验筛选条件为已配置搜索项后交由后端代理请求外部接口，按 JSON Path 映射为 { list, total, page, pageSize }；
+   *   排序参数不校验字段存在，原样透传给自定义 API（缺省 createdAt/desc）。
    * pageSize 未传时使用视图配置的分页大小；filters 可为数组或 JSON 字符串（多条件 AND）。
    */
   async queryViewData(
     rawViewId: unknown,
-    query: { page?: unknown; pageSize?: unknown; filters?: unknown } = {},
+    query: {
+      page?: unknown;
+      pageSize?: unknown;
+      filters?: unknown;
+      sortField?: unknown;
+      sortOrder?: unknown;
+    } = {},
   ): Promise<ViewDataPage> {
     const view = await this.getActiveView(rawViewId);
     const sourceType = viewSourceTypeOf(view);
@@ -779,6 +809,8 @@ export class ViewService {
       pageSize: query.pageSize,
       defaultPageSize: Number(view.pageSize),
       filters,
+      sortField: query.sortField,
+      sortOrder: query.sortOrder,
     });
   }
 
@@ -872,7 +904,7 @@ export class ViewService {
   /** 自定义 API 数据源查询：校验分页与筛选（白名单）→ 后端代理请求 → 映射为 { list, total, page, pageSize } */
   private async queryApiView(
     view: ViewDef,
-    query: { page?: unknown; pageSize?: unknown },
+    query: { page?: unknown; pageSize?: unknown; sortField?: unknown; sortOrder?: unknown },
     filters: unknown,
   ): Promise<ViewDataPage> {
     const apiConfig = parseApiConfig(readJsonObject(view.apiConfig));
@@ -880,7 +912,13 @@ export class ViewService {
     const pageSize = parsePageParam(query.pageSize, Number(view.pageSize), MAX_VIEW_PAGE_SIZE);
     const searchItems = readJsonArray<ViewSearchItem>(view.searchItems);
     const search = resolveApiSearchParams(filters, searchItems);
-    const result = await requestApiDataSource(apiConfig, { page, pageSize, search });
+    const sort = parsePassthroughSort({ sortField: query.sortField, sortOrder: query.sortOrder });
+    const result = await requestApiDataSource(apiConfig, {
+      page,
+      pageSize,
+      search,
+      sort: { field: sort.field, order: sort.order },
+    });
     return { list: result.list, total: result.total, page, pageSize };
   }
 
@@ -892,7 +930,7 @@ export class ViewService {
    */
   private async queryJoinView(
     view: ViewDef,
-    query: { page?: unknown; pageSize?: unknown },
+    query: { page?: unknown; pageSize?: unknown; sortField?: unknown; sortOrder?: unknown },
     filters: unknown,
   ): Promise<FormRecordPage> {
     const formId = Number(view.formId);
@@ -935,6 +973,8 @@ export class ViewService {
         }
       }
     }
+    // 排序字段若为被关联表 alias.field（未配置为列/搜索项/筛选条件），同样触发对应 LEFT JOIN
+    addFieldRef(query.sortField);
 
     const joins: RecordQueryJoin[] = [];
     for (const [prefix, keys] of neededByPrefix) {
@@ -985,6 +1025,8 @@ export class ViewService {
       defaultPageSize: Number(view.pageSize),
       filters,
       joins,
+      sortField: query.sortField,
+      sortOrder: query.sortOrder,
     });
   }
 

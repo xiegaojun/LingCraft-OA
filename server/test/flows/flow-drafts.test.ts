@@ -402,13 +402,13 @@ describe('工作台草稿页签与页签内搜索（Seam A）', () => {
       return res.body.data as PageBody;
     }
 
-    // 我的待办：默认第 1 页每页 10 条（按任务 id 升序），total 为过滤后总数
+    // 我的待办：默认第 1 页每页 10 条（ADR-0026 按任务创建时间倒序，最新在前），total 为过滤后总数
     const todoDefault = await pageOf('/todo', approver.token);
     expect(todoDefault).toMatchObject({ total: 12, page: 1, pageSize: 10 });
-    expect(todoDefault.list.map((item) => item.recordId)).toEqual(recordIds.slice(0, 10));
+    expect(todoDefault.list.map((item) => item.recordId)).toEqual(recordIds.slice(2).reverse());
     const todoSecond = await pageOf('/todo?page=2&pageSize=10', approver.token);
     expect(todoSecond).toMatchObject({ total: 12, page: 2, pageSize: 10 });
-    expect(todoSecond.list.map((item) => item.recordId)).toEqual(recordIds.slice(10));
+    expect(todoSecond.list.map((item) => item.recordId)).toEqual(recordIds.slice(0, 2).reverse());
     // pageSize 可选 20/50/100
     const todoAll = await pageOf('/todo?page=1&pageSize=20', approver.token);
     expect(todoAll).toMatchObject({ total: 12, page: 1, pageSize: 20 });

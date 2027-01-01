@@ -6,6 +6,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { IMAGE_MAX_BYTES, IMAGE_MIME_TYPES } from '../../../lib/image_upload.ts';
 import type { ListPage, ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery } from '../../../lib/raw_query.ts';
+import { parseTableSort } from '../../../lib/table_sort.ts';
 import { requireObject } from '../../../lib/validation.ts';
 import type { SysUser } from '../../auth/model/SysUser.ts';
 import { formatDateTime } from '../../form/lib/time.ts';
@@ -55,15 +56,32 @@ export interface UploadFileInput {
 /** 上传用途：menu-icon 要求单张图片（png/jpg/webp ≤2MB），其余上传不受此约束 */
 export type UploadPurpose = 'menu-icon';
 
-/** 文件列表排序方式：name 名称升序 / date 修改日期降序（默认，最新上传在前）/ size 大小降序 */
+/** 资源管理器页签文件排序方式（旧参数 sort）：name 名称升序 / date 修改日期降序（默认，最新上传在前）/ size 大小降序 */
 export type FileSort = 'name' | 'date' | 'size';
 
 /** 文件排序对应 SQL（白名单常量，不拼接用户输入） */
 const FILE_SORT_ORDER_SQL: Record<FileSort, string> = {
-  date: 'f.created_at DESC, f.id DESC',
-  name: 'LOWER(f.name) ASC, f.id ASC',
-  size: 'f.size DESC, f.id DESC',
+  date: '`f`.`created_at` DESC, `f`.`id` DESC',
+  name: 'LOWER(`f`.`name`) ASC, `f`.`id` ASC',
+  size: '`f`.`size` DESC, `f`.`id` DESC',
 };
+
+/** 列排序（ADR-0026）文件列表白名单：逻辑字段名 → 安全 SQL 列表达式 */
+const FILE_TABLE_SORT_FIELDS: Readonly<Record<string, string>> = {
+  id: '`f`.`id`',
+  name: '`f`.`name`',
+  size: '`f`.`size`',
+  mime: '`f`.`mime`',
+  source: '`f`.`source`',
+  createdAt: '`f`.`created_at`',
+};
+
+/** 文件列表排序参数：列排序（ADR-0026）sortField / sortOrder 与资源管理器页签旧参数 sort */
+export interface FileListSortInput {
+  sort?: unknown;
+  sortField?: unknown;
+  sortOrder?: unknown;
+}
 
 /** 解析文件列表排序参数：缺省/空串 → date；仅支持 name / date / size，其余 400「排序方式不正确」 */
 export function parseFileSort(raw: unknown): FileSort {
@@ -74,6 +92,22 @@ export function parseFileSort(raw: unknown): FileSort {
     return raw;
   }
   throw new ApiError(400, '排序方式不正确');
+}
+
+/**
+ * 文件列表 ORDER BY 子句（仅白名单常量，不拼接用户输入）：
+ * - 传入 sortField 或 sortOrder 时走共享列排序白名单（缺省 createdAt 倒序最新在前，非法字段/方向 400，id 同向兜底）；
+ * - 未传新参数时沿用资源管理器页签旧参数 sort（缺省 date，顺序与 createdAt 倒序一致）。
+ */
+function resolveFileOrderBySql(input: FileListSortInput): string {
+  if (input.sortField !== undefined || input.sortOrder !== undefined) {
+    const sort = parseTableSort(
+      { sortField: input.sortField, sortOrder: input.sortOrder },
+      { fields: FILE_TABLE_SORT_FIELDS, tiebreakers: ['`f`.`id`'] },
+    );
+    return sort.orderBySql ?? FILE_SORT_ORDER_SQL.date;
+  }
+  return FILE_SORT_ORDER_SQL[parseFileSort(input.sort)];
 }
 
 export interface UploadFilesOptions {
@@ -474,9 +508,13 @@ export class FileService {
     );
   }
 
-  /** 文件列表（统一分页形状）：按文件夹（可选，含全部或 'root' 根目录）、关键词（文件名模糊，忽略大小写）过滤，支持排序 */
-  async listFiles(query: ListQuery, rawFolderId: unknown, rawSort?: unknown): Promise<ListPage<FileItem>> {
-    const sort = parseFileSort(rawSort);
+  /** 文件列表（统一分页形状）：按文件夹（可选，含全部或 'root' 根目录）、关键词（文件名模糊，忽略大小写）过滤，支持列排序与资源管理器旧排序参数 */
+  async listFiles(
+    query: ListQuery,
+    rawFolderId: unknown,
+    sortInput: FileListSortInput = {},
+  ): Promise<ListPage<FileItem>> {
+    const orderBySql = resolveFileOrderBySql(sortInput);
     const folderId = parseOptionalFolderFilter(rawFolderId);
     if (typeof folderId === 'number') {
       const folder = await this.SysFileFolder.findOne({ id: folderId });
@@ -484,19 +522,19 @@ export class FileService {
         throw new ApiError(404, '文件夹不存在');
       }
     }
-    return this.queryFilePage(query, folderId, sort);
+    return this.queryFilePage(query, folderId, orderBySql);
   }
 
-  /** 跨文件夹全局搜索（统一分页形状）：按文件名模糊匹配全部未软删文件（含归档），返回所在文件夹路径，支持排序 */
-  async searchFiles(query: ListQuery, rawSort?: unknown): Promise<ListPage<FileItem>> {
-    return this.queryFilePage(query, null, parseFileSort(rawSort));
+  /** 跨文件夹全局搜索（统一分页形状）：按文件名模糊匹配全部未软删文件（含归档），返回所在文件夹路径，支持列排序与资源管理器旧排序参数 */
+  async searchFiles(query: ListQuery, sortInput: FileListSortInput = {}): Promise<ListPage<FileItem>> {
+    return this.queryFilePage(query, null, resolveFileOrderBySql(sortInput));
   }
 
-  /** 文件分页查询公共实现：folderId 为 null 时不限文件夹（全局）、'root' 仅根目录文件（folder_id 为空）；sort 决定排序（白名单 SQL） */
+  /** 文件分页查询公共实现：folderId 为 null 时不限文件夹（全局）、'root' 仅根目录文件（folder_id 为空）；orderBySql 为白名单校验后的排序子句 */
   private async queryFilePage(
     query: ListQuery,
     folderId: number | 'root' | null,
-    sort: FileSort,
+    orderBySql: string,
   ): Promise<ListPage<FileItem>> {
     const where: string[] = ['f.is_deleted = 0'];
     const params: unknown[] = [];
@@ -527,7 +565,7 @@ export class FileService {
        LEFT JOIN \`sys_file_folder\` fo ON fo.id = f.folder_id AND fo.is_deleted = 0
        LEFT JOIN \`sys_user\` u ON u.id = f.uploader_id
        WHERE ${whereSql}
-       ORDER BY ${FILE_SORT_ORDER_SQL[sort]}
+       ORDER BY ${orderBySql}
        LIMIT ${query.pageSize} OFFSET ${offset}`,
       params,
     );

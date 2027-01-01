@@ -5,6 +5,7 @@ import {
   isValuelessOperator,
   type FilterOperator,
 } from '../../../lib/condition_value.ts';
+import { TABLE_SORT_FIELD_PARAM, TABLE_SORT_ORDER_PARAM, type TableSortOrder } from '../../../lib/table_sort.ts';
 import { extractJsonPath } from './json-path.ts';
 import { parseApiConfig, type ViewApiConfig, type ViewSearchItem } from './view-schema.ts';
 
@@ -19,6 +20,8 @@ export interface ApiProxyRequest {
   page: number;
   pageSize: number;
   search: ApiSearchParam[];
+  /** 列排序参数（固定参数名 sortField/sortOrder，原样透传给自定义 API，不校验字段是否存在） */
+  sort: { field: string; order: TableSortOrder };
 }
 
 export interface ApiProxyResult {
@@ -101,9 +104,10 @@ export function resolveApiSearchParams(filters: unknown, items: ViewSearchItem[]
 /**
  * 请求自定义 API 并按 JSON Path 映射为 { list, total }：
  * - 仅允许 http/https 地址（请求前再次校验，防止库中配置被篡改）；
- * - GET：page/pageSize 与搜索参数追加到查询串（保留配置 URL 中原有查询参数；between 以同名参数重复两次发送；
+ * - GET：page/pageSize、sortField/sortOrder 与搜索参数追加到查询串（保留配置 URL 中原有查询参数；between 以同名参数重复两次发送；
  *   in/notIn 逐值重复同名参数；isNull/notNull 以空值参数发送）；
- * - POST：以 JSON 对象作为请求体发送（键名同 GET，between/in/notIn 为数组，isNull/notNull 为 null），自动补 Content-Type；
+ * - POST：以 JSON 对象作为请求体发送（键名同 GET，含 sortField/sortOrder；between/in/notIn 为数组，isNull/notNull 为 null），自动补 Content-Type；
+ * - 排序参数名固定为 sortField/sortOrder，原样透传（不校验字段是否存在）；
  * - 超时（AbortSignal.timeout）返回 504；非 2xx / 网络失败 / 非法 JSON / 缺少路径 / 类型不符返回 502 与明确信息。
  */
 export async function requestApiDataSource(config: ViewApiConfig, request: ApiProxyRequest): Promise<ApiProxyResult> {
@@ -127,6 +131,8 @@ export async function requestApiDataSource(config: ViewApiConfig, request: ApiPr
   if (safeConfig.method === 'GET') {
     url.searchParams.append(safeConfig.pageParam, String(request.page));
     url.searchParams.append(safeConfig.pageSizeParam, String(request.pageSize));
+    url.searchParams.append(TABLE_SORT_FIELD_PARAM, request.sort.field);
+    url.searchParams.append(TABLE_SORT_ORDER_PARAM, request.sort.order);
     for (const search of request.search) {
       if (search.operator === 'between') {
         const [start, end] = search.value as [unknown, unknown];
@@ -150,6 +156,8 @@ export async function requestApiDataSource(config: ViewApiConfig, request: ApiPr
     for (const search of request.search) {
       payload[search.param] = search.value;
     }
+    payload[TABLE_SORT_FIELD_PARAM] = request.sort.field;
+    payload[TABLE_SORT_ORDER_PARAM] = request.sort.order;
     body = JSON.stringify(payload);
     if (!headers.has('content-type')) {
       headers.set('Content-Type', 'application/json');

@@ -4,6 +4,47 @@ LingCraft-OA 的 `/implement-spec` 收尾交接（更新于 2026-12-21；v3 收�
 Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已全部实现、合并进集成分支并关闭**。
 集成分支：`feat/lingcraft-oa-v1`（已推送 origin）。`main` 仍是 Initial commit，收尾时再合（`/pr` 或合入 `main`）。
 
+## v7 实施（Spec #113：刷新当前标签、全列表列排序、表单组件与上传卡片、流程锚点/会签撤回/即时记录/报错通知、发布版本号与设置版本检查）
+
+- 规格与决策：Spec #113，子票 #114–#128；`GLOSSARY.md`、ADR-0024 增补、ADR-0026、ADR-0027；基线提交 `1f28c0c`；已确认 UI 设计样稿 `docs/design/v7-version-ui/`（全 A）。
+- 子票与合并记录（隔离 worktree 并行实施、串行合并到本地 `feat/lingcraft-oa-v1`，未 push / 未合 main）：
+
+| 票 | 内容 | 状态 / 合并提交 |
+|---|---|---|
+| #114 | 窗口刷新：仅刷新当前激活标签，保留全部已打开标签 | 已合并 `3e4e3d5` |
+- #114 窗口刷新仅刷新当前激活标签并保留全部标签 合并提交 `3e4e3d543389f0be62b20eb434b67bdf53f507fe`（typecheck/lint/format/build、desktop.spec 21/21）
+| #115 | 表单设计器：补齐文字/展示值/链接/段落/中文大写金额组件图标 | 已合并 `c8a124c` |
+- #115 表单设计器 5 个组件图标补齐 合并提交 `c8a124ce6b4cd15bfdde96c0efab36f191a7e420`（typecheck/lint/format/build、form-designer-component-icons + form-display-components E2E 通过）
+| #116 | 上传字段：运行时改为 picture-card 卡片网格与文件类型图标 | 已合并 `b23e92c` |
+- #116 上传字段 picture-card 卡片网格与文件类型图标 合并提交 `b23e92c4f587ccd49441561c341c7218a504c4d5`（typecheck/lint/format/build、form-upload-card + form-canvas-preview E2E 通过）
+| #117 | 流程：开始节点四向锚点并允许入线（退回发起人） | 已合并 `703a7cf` |
+- #117 流程：开始节点四向锚点并允许入线 合并提交 `703a7cfac30606b7c97571aa98d89c6ac558f52a`（typecheck/lint/format/build、flow-def 13 + flow-return 4、flow-edge-anchors + flow-canvas-interactions 10 例）
+| #118 | 流程：会签进行中可撤回本人已同意的审批 | 已合并 `7ac3736` |
+- #118 流程：会签进行中可撤回本人已同意的审批 合并提交 `7ac3736ccebb0a227415e16ebf7be5f279241040`（typecheck/lint/format/build、flow-withdraw-approve 14 + flow-rounds 4 + flow-transfer-withdraw 8、flow-countersign-withdraw + flow-approval-record 5 例）
+| #119 | 审批记录：当前节点卡即时显示审批备注与转交信息 | 已合并 `4728b49` |
+- #119 审批记录当前节点卡即时显示审批备注与转交信息 合并提交 `4728b49c2011fc45e59a7d8653da893b9350a586`（typecheck/lint/format/build、flow-approval-record + flow-transfer-undo + flow-runtime-entry 14 例）
+| #120 | 表单运行时：顶部报错统一改为 Notification | 已合并 `877f2f7` |
+- #120 表单运行时顶部报错统一改为 Notification 合并提交 `877f2f74a10ff0557bcd69a4e8b8eb941793d167`（typecheck/lint/format/build、flow-transfer-undo + form 等 32 例 E2E 通过）
+| #121 | 列排序底座与视图运行时（含 API 自定义数据源透传） | 已合并 `d195028` |
+- #121 列排序底座与视图运行时（含 API 自定义数据源透传） 合并提交 `d19502816f3fe2da7d65e904062510b90fa1a5c0`（共享 table_sort + useColumnSort；view-sort 5 + view-api-data 6、view-sort/view/view-sources E2E 8 例；typecheck/lint/format/build）
+| #122 | 列排序：用户、角色、组织成员与弹窗选择器表格 | 已合并 `e3b40dc` |
+- #122 列排序：用户、角色、组织成员与弹窗选择器表格 合并提交 `e3b40dce75bdd64d41e4f03bbb3203ea4156a400`（用户/角色接口白名单排序、UserTable/RoleTable/UserPickerDialog/RoleTable 选择器列排序；Seam A 50 例、user-role-sort 3 + 既有 11 例、typecheck/lint/format/build）
+| #123 | 列排序：菜单、表单、视图、流程、看板管理列表 | 已合并 `24d5ff1` |
+- #123 列排序：菜单、表单、视图、流程、看板管理列表 合并提交 `24d5ff1558de7b2f81c747c94407fc497acbca76`（五列表后端白名单排序 + 前端 useColumnSort 接入；Seam A 10 文件 79 例、list-sort/menu-button/list-enhancements 7 例、typecheck/lint/format/build）
+| #124 | 列排序：工作台五页签列表 | 已合并 `ebae035` |
+- #124 列排序：工作台五页签列表 合并提交 `ebae0359706f1170e43816037f2c6dbc95b1523c`（/api/flow-center 五接口白名单排序 + FlowCenterView 接入 useColumnSort；flow-center-sort 4 + flow-drafts 7、workbench-sort + workbench 9 例、typecheck/lint/format/build）
+| #125 | 列排序：文件管理与回收站列表 | 已合并 `2f13bee` |
+- #125 列排序：文件管理与回收站列表 合并提交 `2f13beeb904f96105a07a9d1b5e94445b9ce9a47`（文件/搜索与回收站三列表白名单排序 + 表格接入 useColumnSort；file-manage 14 + recycle-bin 13 + builtin-recycle 7、list-sort-files-recycle 2 + file/recycle-bin 19 例、typecheck/lint/format/build）
+| #126 | 发布版本号：默认版本、发布链路与发布弹窗版本号 | 已合并 `9816b91` |
+- #126 发布版本号：默认版本、发布链路与发布弹窗版本号 合并提交 `9816b9146ece3565b6a2e66e6ab9ec0ae5fd9b45`（defaultVersion、publish version 校验/回退/任务传打包器、元数据写入、发布弹窗版本号输入、根版本升 0.2.0；release-actions/base/version-info 25 + release-scripts 16 + release-manage 9、typecheck/lint/format/build）
+| #127 | 发布版本号：发布管理顶部当前版本与版本列表版本号列 | 已合并 `750e737` |
+- #127 发布版本号：发布管理顶部当前版本与版本列表版本号列 合并提交 `750e737642745fa0c164966dcf87a0d687e4ab19`（A 方案：标题当前版本胶囊、当前版本卡版本号+releaseId、独立版本号列/当前标/搜索、窄窗不溢出；release-manage 12 例、typecheck/lint/format/build）
+| #128 | 设置：版本与更新卡片及检查最新版本 | 已合并 `ca89549` |
+- #128 设置页「版本与更新」卡片与检查最新版本 合并提交 `ca8954954bb1217083a1533e58661a672cb021a8`（release-version-info 7/7 + settings/version-update/settings-version 10/10、typecheck/lint/format/build）
+
+- **v7 两轴 code-review 修复与已知取舍**：修复工作台排序白名单原型链绕过（`parseTableSortFields`/`sortTableItems` 仅认自有键，补 `__proto__/constructor/toString/valueOf/hasOwnProperty` 五页签 400 用例）；统一 Role/Recycle/Flow 三处内存排序复用 `server/app/lib/table_sort.ts`（`parseTableSortFields`/`sortTableItems`/`compareTableSortValues`，Role 复用 `paginate`，Recycle 不再以逻辑字段名占位 SQL 列表达式）；开发环境 `version-info` 的 `version` 改为仅以根 `package.json` 为准（`web/dist/version.json` 仅补 `releaseId`/`buildTime`）；打包器版本号去掉 `server/package.json` 与 `'0.1.0'` 回退，根 `package.json` 缺失/空 `version` 与 `release_version.ts` 同口径明确拒绝；README 同步 v7 用户可见行为与接口（开始节点四向锚点、窗口刷新、表单 5 图标与上传卡片、`ElNotification`、会签撤回同意、审批记录当前节点卡、统一列排序、发布版本号与版本检查）；ADR-0026 明确发布管理版本台账不新增列头排序、保持「当前版本优先、同组按 releaseId 倒序」。已知取舍/技术债（低风险不强行重构）：前端 5 个面板重复 sort change 包装与 `usePagedList` 未用排序对象分支；设置页版本检查/格式化/剪贴板与既有组件小重复；版本号正则与前后端可排字段类型黑名单镜像；E2E 新 spec 局部开窗 helper 未收口；`ReleaseRegistryService.getContext` 可选 `packageRoot` 默认空串；发布台账物理删除后行版本号显示 `—`（元数据随包删除；转推/切换保留原包版本号口径）。测试覆盖已知低风险项：发布 `version` 经任务链到打包器的真实子进程传递由打包器/脚本测试覆盖，未做 HTTP 端到端真实构建断言。
+- **v7 收尾验证（集成分支 tip `6393be5`，含 `review/v7-fixes` 合并）**：`pnpm typecheck`、`pnpm lint`、`pnpm format:check`、`pnpm build` 全绿；`pnpm test:scripts` 8 文件 71 例全绿；评审修复后关键 Seam B 回归（workbench-sort、list-sort-files-recycle、release-manage、settings-version）19 例通过；各票合并时已分别复跑受影响 Seam A/B 与 release 脚本测试。根 `package.json` version `0.2.0`。Spec #113 与子票 #114–#128 全部合并关闭，未 push / 未合 main。
+
 ## v6 实施（Spec #102：表单/流程设计评审修复）
 
 - 规格与决策：Spec #102，`GLOSSARY.md`（撤回/撤回审批/撤回转交/退回转交人/轮次）、ADR-0022～0025；基线提交 `0027d8a`；交互基准原型分支 `prototype/form-flow-design` → `docs/design/form-flow-prototype.html`。

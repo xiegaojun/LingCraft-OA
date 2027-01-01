@@ -75,6 +75,9 @@ export interface UserSearchQuery {
   /** 候选中排除已属于该部门的用户 id（服务端 NOT EXISTS） */
   excludeDeptId?: number;
   status?: UserStatus | 'all';
+  /** 列排序（ADR-0026）：默认 createdAt 倒序，白名单字段见服务端 */
+  sortField?: string;
+  sortOrder?: 'asc' | 'desc';
 }
 
 /** 全局远程用户搜索（仅需登录；默认启用用户、默认 20 条/页）；excludeIds 按逗号拼接避免 axios 数组括号参数名 */
@@ -85,6 +88,8 @@ export function searchUsers(query: UserSearchQuery = {}, signal?: AbortSignal): 
     keyword: query.keyword,
     excludeDeptId: query.excludeDeptId,
     status: query.status,
+    sortField: query.sortField,
+    sortOrder: query.sortOrder,
   };
   if (query.excludeIds && query.excludeIds.length > 0) {
     params.excludeIds = [...new Set(query.excludeIds)].join(',');

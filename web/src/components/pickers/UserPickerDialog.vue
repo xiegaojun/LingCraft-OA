@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { WarningFilled } from '@element-plus/icons-vue';
 import { fetchUserBriefs, searchUsers, type UserBriefItem } from '@/api/users';
 import ListPagination from '@/components/ListPagination.vue';
+import { useColumnSort } from '@/composables/useColumnSort';
 import type { UserStatus } from '@/types/api';
 import { avatarColor, avatarInitial } from '@/utils/avatar';
 import ListPickerDialog from './ListPickerDialog.vue';
@@ -104,6 +105,22 @@ const total = ref(0);
 const loading = ref(false);
 const loadError = ref('');
 const remoteOptions = ref<RemoteOption[]>([]);
+/**
+ * 列排序（ADR-0026）：原生表格默认 createdAt 倒序（最新在前）；姓名/账号/状态可排，
+ * 部门/角色为派生展示列不显示排序箭头；排序变化重置到第 1 页并重新查询，重新打开弹窗恢复默认。
+ */
+const {
+  sortField,
+  sortOrder,
+  resetSort,
+  handleSortChange: applySortChange,
+} = useColumnSort({
+  onChange: () => {
+    page.value = 1;
+    clearSearchTimer();
+    void loadCandidates();
+  },
+});
 const selectedMap = ref<Map<number, SelectedEntry>>(new Map());
 const selectedList = computed(() => [...selectedMap.value.values()]);
 const selectedItems = computed(() =>
@@ -151,6 +168,7 @@ async function initializeRemote(): Promise<void> {
   loadError.value = '';
   remoteOptions.value = [];
   selectedMap.value = new Map();
+  resetSort();
   setFeedback(null);
 
   const initialIds = [...new Set(props.selectedIds)].filter((id) => !excludeSet.value.has(id));
@@ -195,6 +213,8 @@ async function loadCandidates(): Promise<void> {
         excludeDeptId: props.excludeDeptId ?? undefined,
         // 默认停用候选可见可选（带警示）；disableDisabled=true 保持服务端默认仅启用
         status: props.disableDisabled ? undefined : 'all',
+        sortField: sortField.value,
+        sortOrder: sortOrder.value,
       },
       controller.signal,
     );
@@ -278,6 +298,24 @@ function handlePageSizeChange(nextSize: number): void {
   page.value = 1;
   clearSearchTimer();
   void loadCandidates();
+}
+
+/** 表头点击循环：asc → desc → 取消回默认（createdAt 倒序） */
+function toggleColumnSort(field: string): void {
+  if (sortField.value !== field) {
+    applySortChange({ prop: field, order: 'ascending' });
+  } else if (sortOrder.value === 'asc') {
+    applySortChange({ prop: field, order: 'descending' });
+  } else {
+    applySortChange({ prop: field, order: null });
+  }
+}
+
+function ariaSortOf(field: string): 'ascending' | 'descending' | undefined {
+  if (sortField.value !== field) {
+    return undefined;
+  }
+  return sortOrder.value === 'asc' ? 'ascending' : 'descending';
 }
 
 function isSelected(id: number): boolean {
@@ -444,11 +482,53 @@ onBeforeUnmount(() => {
                 @change="togglePageAll($event === true)"
               />
             </th>
-            <th>姓名</th>
-            <th>账号</th>
+            <th :aria-sort="ariaSortOf('name')">
+              <button
+                type="button"
+                class="picker-sort-btn"
+                :class="{ 'is-active': sortField === 'name' }"
+                :data-testid="`${testid}-sort-name`"
+                @click="toggleColumnSort('name')"
+              >
+                姓名
+                <span class="picker-sort-caret" aria-hidden="true">
+                  <i class="caret is-asc" :class="{ 'is-on': sortField === 'name' && sortOrder === 'asc' }"></i>
+                  <i class="caret is-desc" :class="{ 'is-on': sortField === 'name' && sortOrder === 'desc' }"></i>
+                </span>
+              </button>
+            </th>
+            <th :aria-sort="ariaSortOf('username')">
+              <button
+                type="button"
+                class="picker-sort-btn"
+                :class="{ 'is-active': sortField === 'username' }"
+                :data-testid="`${testid}-sort-username`"
+                @click="toggleColumnSort('username')"
+              >
+                账号
+                <span class="picker-sort-caret" aria-hidden="true">
+                  <i class="caret is-asc" :class="{ 'is-on': sortField === 'username' && sortOrder === 'asc' }"></i>
+                  <i class="caret is-desc" :class="{ 'is-on': sortField === 'username' && sortOrder === 'desc' }"></i>
+                </span>
+              </button>
+            </th>
             <th>部门</th>
             <th>角色</th>
-            <th>状态</th>
+            <th :aria-sort="ariaSortOf('status')">
+              <button
+                type="button"
+                class="picker-sort-btn"
+                :class="{ 'is-active': sortField === 'status' }"
+                :data-testid="`${testid}-sort-status`"
+                @click="toggleColumnSort('status')"
+              >
+                状态
+                <span class="picker-sort-caret" aria-hidden="true">
+                  <i class="caret is-asc" :class="{ 'is-on': sortField === 'status' && sortOrder === 'asc' }"></i>
+                  <i class="caret is-desc" :class="{ 'is-on': sortField === 'status' && sortOrder === 'desc' }"></i>
+                </span>
+              </button>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -611,6 +691,50 @@ onBeforeUnmount(() => {
   position: sticky;
   top: 0;
   z-index: 1;
+}
+
+.picker-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.picker-sort-btn:hover,
+.picker-sort-btn.is-active {
+  color: var(--lc-text);
+}
+
+.picker-sort-caret {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.picker-sort-caret .caret {
+  width: 0;
+  height: 0;
+  border-left: 3.5px solid transparent;
+  border-right: 3.5px solid transparent;
+}
+
+.picker-sort-caret .caret.is-asc {
+  border-bottom: 4px solid var(--lc-text-faint);
+}
+
+.picker-sort-caret .caret.is-desc {
+  border-top: 4px solid var(--lc-text-faint);
+}
+
+.picker-sort-caret .caret.is-on {
+  border-bottom-color: var(--lc-signal);
+  border-top-color: var(--lc-signal);
 }
 
 .picker-user-table td {

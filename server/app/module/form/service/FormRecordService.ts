@@ -3,6 +3,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { isFieldHiddenByControl } from '../../../lib/condition_value.ts';
 import { isMissingTableError } from '../../../lib/db_errors.ts';
 import { rawQuery, type RawQueryResult } from '../../../lib/raw_query.ts';
+import { parseTableSort } from '../../../lib/table_sort.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import {
@@ -19,6 +20,7 @@ import { deriveRecordTitle } from '../lib/record-title.ts';
 import {
   businessDisplayKey,
   derivedDisplayFieldSpecs,
+  isSortableFormFieldType,
   systemFormFields,
   VIEW_SYSTEM_FIELDS,
   type DerivedFieldSpec,
@@ -350,10 +352,12 @@ export class FormRecordService {
   }
 
   /**
-   * 业务记录分页查询（排除软删），支持结构化筛选（字段白名单校验 + 参数化 SQL，多条件 AND）：
+   * 业务记录分页查询（排除软删），支持结构化筛选（字段白名单校验 + 参数化 SQL，多条件 AND）与列排序：
    * 默认按创建时间倒序（同时间按 id 倒序）；pageSize 未传时使用 defaultPageSize（视图配置的分页大小）。
    * joins：可选 LEFT JOIN 描述（视图组合多个表单）：主表别名 m，被关联表按 j0/j1… 以 `target.id = m.<关联字段>`
    * 且 `target.is_deleted = 0` 关联；被关联字段以合成键 `relationField.targetField` 返回并可用于筛选（白名单 + 参数化）。
+   * 排序（ADR-0026）：`sortField` / `sortOrder` 经白名单校验（主表标量业务字段、系统字段与已 JOIN 的 `alias.field`
+   * 标量字段/系统字段；派生显示列与子表/上传/富文本等非标量列不可排），非法字段/方向 400。
    */
   async queryRecords(
     rawFormId: unknown,
@@ -363,6 +367,8 @@ export class FormRecordService {
       defaultPageSize?: number;
       filters?: unknown;
       joins?: RecordQueryJoin[];
+      sortField?: unknown;
+      sortOrder?: unknown;
     } = {},
   ): Promise<FormRecordPage> {
     const form = await this.formService.getActiveForm(rawFormId);
@@ -375,15 +381,21 @@ export class FormRecordService {
     const joinSelects: string[] = [];
     const joinedBindings: JoinedColumnBinding[] = [];
     const filterColumns = new Map<string, string>();
+    /** 排序白名单：逻辑字段名 → 安全 SQL 列表达式（仅标量列与系统字段，派生显示列/非标量列不入白名单） */
+    const sortColumns: Record<string, string> = {};
     const addressableFields: FormField[] = [...meta.fields];
     for (const field of meta.fields) {
       filterColumns.set(field.name, `m.${quoteIdentifier(field.name)}`);
+      if (isSortableFormFieldType(field.type)) {
+        sortColumns[field.name] = `m.${quoteIdentifier(field.name)}`;
+      }
     }
     // 主表系统字段与业务组件派生显示字段（列/筛选白名单，筛选走参数化表达式）
     const mainSystemFields = systemFormFields();
     mainSystemFields.forEach((field, index) => {
       addressableFields.push(field);
       filterColumns.set(field.name, `m.${quoteIdentifier(VIEW_SYSTEM_FIELDS[index].column)}`);
+      sortColumns[field.name] = `m.${quoteIdentifier(VIEW_SYSTEM_FIELDS[index].column)}`;
     });
     for (const spec of derivedDisplayFieldSpecs(meta.fields)) {
       addressableFields.push(spec.field);
@@ -426,10 +438,16 @@ export class FormRecordService {
         fieldAliases.set(targetField.name, columnAlias);
         joinedBindings.push({ recordKey, alias: columnAlias, kind: 'field', field: targetField });
       });
+      for (const targetField of join.fields) {
+        if (!targetField.hidden && isSortableFormFieldType(targetField.type)) {
+          sortColumns[`${join.prefix}.${targetField.name}`] = `${tableAlias}.${quoteIdentifier(targetField.name)}`;
+        }
+      }
       (join.system ?? []).forEach((def, systemIndex) => {
         const columnAlias = `__j${joinIndex}_s${systemIndex}`;
         joinSelects.push(`${tableAlias}.${quoteIdentifier(def.column)} AS ${quoteIdentifier(columnAlias)}`);
         const recordKey = `${join.prefix}.${def.key}`;
+        sortColumns[recordKey] = `${tableAlias}.${quoteIdentifier(def.column)}`;
         if (!addressableFields.some((field) => field.name === recordKey)) {
           const synthetic: FormField = {
             name: recordKey,
@@ -478,8 +496,13 @@ export class FormRecordService {
     const total = Number(countResult[0]?.total ?? 0);
     const offset = (page - 1) * pageSize;
     const selectColumns = joinSelects.length > 0 ? `m.*, ${joinSelects.join(', ')}` : 'm.*';
+    const sort = parseTableSort(
+      { sortField: query.sortField, sortOrder: query.sortOrder },
+      { fields: sortColumns, tiebreakers: [`m.${quoteIdentifier('id')}`] },
+    );
+    const orderBySql = sort.orderBySql ?? `m.${quoteIdentifier('created_at')} DESC, m.${quoteIdentifier('id')} DESC`;
     const result = await this.query(
-      `SELECT ${selectColumns} FROM ${fromSql} WHERE ${where} ORDER BY m.created_at DESC, m.id DESC LIMIT ${pageSize} OFFSET ${offset}`,
+      `SELECT ${selectColumns} FROM ${fromSql} WHERE ${where} ORDER BY ${orderBySql} LIMIT ${pageSize} OFFSET ${offset}`,
       filterSql.params,
     );
     const rows = this.expectRows(result);

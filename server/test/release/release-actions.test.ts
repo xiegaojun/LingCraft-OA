@@ -814,6 +814,75 @@ describe('发布管理：切换/互斥/物理删除写接口（Seam A developmen
     expect(stillSuccess[0].status).toBe('success');
   }, 60_000);
 
+  test('发布版本号：context 返回 defaultVersion 读取根 package.json；publish 校验 version 并缺省回退', async () => {
+    const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as { version: string };
+    const ctxRoot = await app.httpRequest().get('/api/release/context').set(auth());
+    expect(ctxRoot.status).toBe(200);
+    expect(ctxRoot.body.data.defaultVersion).toBe(rootPkg.version);
+
+    const fixtureRoot = path.join(tempRoot, 'version-fixture-root');
+    fs.mkdirSync(fixtureRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(fixtureRoot, 'package.json'),
+      JSON.stringify({ name: 'version-fixture', version: '3.4.5-beta.1' }),
+    );
+    const prevPackageRoot = app.config.release.packageRoot;
+    app.config.release.packageRoot = fixtureRoot;
+    try {
+      const ctxFixture = await app.httpRequest().get('/api/release/context').set(auth());
+      expect(ctxFixture.status).toBe(200);
+      expect(ctxFixture.body.data.defaultVersion).toBe('3.4.5-beta.1');
+    } finally {
+      app.config.release.packageRoot = prevPackageRoot;
+    }
+
+    const jobsBefore = await queryRows<{ c: number }>('SELECT COUNT(*) AS c FROM sys_deploy_job');
+    const invalidVersions: unknown[] = [
+      '',
+      '   ',
+      '1.0',
+      'v0.2.0',
+      '01.2.3',
+      '0.2.0+build',
+      '0.2.0-beta.',
+      'a'.repeat(51),
+      123,
+    ];
+    for (const version of invalidVersions) {
+      const res = await app.httpRequest().post('/api/release/publish').set(auth()).send({ envKey: 'test', version });
+      expect(res.status, JSON.stringify(version)).toBe(400);
+      expect(res.body.message).toContain('版本号');
+    }
+
+    const prevMin = app.config.release.minFreeBytes;
+    try {
+      app.config.release.minFreeBytes = 10 ** 15;
+      const explicit = await app
+        .httpRequest()
+        .post('/api/release/publish')
+        .set(auth())
+        .send({ envKey: 'test', version: '1.2.3-beta.1' });
+      expect(explicit.status).toBe(400);
+      expect(explicit.body.message).toContain('磁盘剩余空间不足');
+
+      const fallback = await app.httpRequest().post('/api/release/publish').set(auth()).send({ envKey: 'test' });
+      expect(fallback.status).toBe(400);
+      expect(fallback.body.message).toContain('磁盘剩余空间不足');
+
+      const emptyRoot = path.join(tempRoot, 'version-empty-root');
+      fs.mkdirSync(emptyRoot, { recursive: true });
+      app.config.release.packageRoot = emptyRoot;
+      const missing = await app.httpRequest().post('/api/release/publish').set(auth()).send({ envKey: 'test' });
+      expect(missing.status).toBe(400);
+      expect(missing.body.message).toContain('package.json');
+    } finally {
+      app.config.release.minFreeBytes = prevMin;
+      app.config.release.packageRoot = prevPackageRoot;
+    }
+    const jobsAfter = await queryRows<{ c: number }>('SELECT COUNT(*) AS c FROM sys_deploy_job');
+    expect(Number(jobsAfter[0].c)).toBe(Number(jobsBefore[0].c));
+  });
+
   test('SSL renew/ssl-precheck/bootstrap 契约：测试模式续期 400、bootstrap 缺 serverId 400、测试模式模拟成功且 action 保留', async () => {
     const renew = await app.httpRequest().post('/api/release/ssl/renew').set(auth()).send({
       envKey: 'test',

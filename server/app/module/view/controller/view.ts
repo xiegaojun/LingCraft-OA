@@ -40,9 +40,9 @@ export class ViewController {
   private readonly permissionService: PermissionService;
 
   /**
-   * 视图设计列表（统一分页形状 `{ list, total, page, pageSize }`）：
-   * `?page=&pageSize=&keyword=&formId=`，keyword 按名称搜索，formId 按绑定目标表单（数据源）筛选；
-   * 未传分页参数按默认分页返回。
+   * 视图设计列表（统一分页形状 `{ list, total, page, pageSize }`，默认 createdAt 倒序）：
+   * `?page=&pageSize=&keyword=&formId=&sortField=&sortOrder=`，keyword 按名称搜索，formId 按绑定目标表单（数据源）筛选；
+   * 排序字段白名单校验，非法字段/方向 400；未传分页参数按默认分页返回。
    */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '' })
   async list(
@@ -50,11 +50,16 @@ export class ViewController {
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'keyword' }) keyword: string | undefined,
     @HTTPQuery({ name: 'formId' }) formId: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ListPage<ViewItem>>> {
     await this.permissionService.assertMenuCode(ctx.currentUser!, 'view-design');
     return success(
-      await this.viewService.listViews(parseListQuery({ page, pageSize, keyword }), parseFormIdFilter(formId)),
+      await this.viewService.listViews(parseListQuery({ page, pageSize, keyword }), parseFormIdFilter(formId), {
+        sortField,
+        sortOrder,
+      }),
     );
   }
 
@@ -81,7 +86,8 @@ export class ViewController {
 
   /**
    * 视图数据查询（分页 + 结构化筛选，多条件 AND；body 数据源分别来自主表单 / 组合表单 / 自定义 API 代理）：
-   * `?page=&pageSize=&filters=<JSON 数组 [{ field, operator, value }]>`；
+   * `?page=&pageSize=&filters=<JSON 数组 [{ field, operator, value }]>&sortField=&sortOrder=`；
+   * 排序默认 createdAt 倒序，single/join 走白名单校验（非法字段/方向 400），api 原样透传给自定义 API；
    * 视图设计或拥有指向该视图的视图菜单权限可读（视图运行时列表页）。
    */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id/data' })
@@ -90,10 +96,12 @@ export class ViewController {
     @HTTPQuery({ name: 'page' }) page: string | undefined,
     @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
     @HTTPQuery({ name: 'filters' }) filters: string | undefined,
+    @HTTPQuery({ name: 'sortField' }) sortField: string | undefined,
+    @HTTPQuery({ name: 'sortOrder' }) sortOrder: string | undefined,
     @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<ViewDataPage>> {
     await this.permissionService.assertCanViewView(ctx.currentUser!, id);
-    return success(await this.viewService.queryViewData(id, { page, pageSize, filters }));
+    return success(await this.viewService.queryViewData(id, { page, pageSize, filters, sortField, sortOrder }));
   }
 
   /**

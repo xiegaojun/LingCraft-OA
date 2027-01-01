@@ -73,6 +73,35 @@ const DISPLAY_FIELD_TYPES: readonly FormFieldType[] = [
   'relation',
 ];
 
+/**
+ * 可排序列（标量列）字段类型：文本/多行文本/数字/日期/时间/单选/多选/开关/流水号/编号等；
+ * 派生展示列之外，子表/表格表单、上传、富文本、签名、复杂 JSON（区间/级联/穿梭/树/地图等）不可排序。
+ */
+const NON_SORTABLE_FIELD_TYPES: readonly FormFieldType[] = [
+  'subform',
+  'tableForm',
+  'tableFormPro',
+  'nestedTableForm',
+  'nestedSubTableForm',
+  'infiniteTableForm',
+  'dataTable',
+  'vxeTable',
+  'upload',
+  'richText',
+  'signaturePad',
+  'dateRange',
+  'timeRange',
+  'cascader',
+  'transfer',
+  'tree',
+  'city',
+  'tdtMap',
+];
+
+export function isSortableFormFieldType(type: FormFieldType): boolean {
+  return !NON_SORTABLE_FIELD_TYPES.includes(type);
+}
+
 /** 表单字段的派生显示字段（未隐藏、非子表单的业务组件字段）；合成字段按文本处理以便列展示与文本筛选 */
 export function derivedDisplayFieldSpecs(fields: FormField[]): DerivedFieldSpec[] {
   const result: DerivedFieldSpec[] = [];

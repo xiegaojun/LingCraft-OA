@@ -5,6 +5,7 @@ import { deleteRecord, fetchForm, fetchFormDeptOptions, fetchFormRecordOptions }
 import { ApiError } from '@/api/http';
 import { exportView, fetchView, fetchViewData, fetchViewRuntimeButtons, importView } from '@/api/views';
 import { useTablePrefs } from '@/composables/useTablePrefs';
+import { useColumnSort } from '@/composables/useColumnSort';
 import MenuIcon from '@/components/MenuIcon.vue';
 import UserPickerTrigger from '@/components/pickers/UserPickerTrigger.vue';
 import { useAuthStore } from '@/stores/auth';
@@ -28,7 +29,15 @@ import { executeEventScript } from '@/utils/event-script';
 import { executeUserScript } from '@/utils/script-runner';
 import { resolveActionMenuId } from '@/views/form/action-menu-context';
 import { estimateRowActionsWidth, formatViewCell } from './view-format';
-import { DEFAULT_VIEW_PAGE_SIZE, OPERATOR_LABELS, isListOperator, isValuelessOperator } from './view-rules';
+import {
+  DEFAULT_VIEW_PAGE_SIZE,
+  OPERATOR_LABELS,
+  VIEW_SYSTEM_FIELDS,
+  businessDisplayKeyOf,
+  isListOperator,
+  isSortableViewFieldType,
+  isValuelessOperator,
+} from './view-rules';
 import { buildViewScriptApi, buildViewScriptCtx } from './view-script-api';
 
 /**
@@ -61,6 +70,24 @@ const records = ref<FormRecordItem[]>([]);
 const total = ref(0);
 const page = ref(1);
 const pageSize = ref(DEFAULT_VIEW_PAGE_SIZE);
+/**
+ * 列排序状态（ADR-0026）：默认 createdAt 倒序，点击列头 asc → desc → 取消回默认；不持久化。
+ * 排序变化重置到第 1 页并重新加载；single/join 走服务端白名单排序，api 原样透传 sortField/sortOrder。
+ */
+const {
+  sortField,
+  sortOrder,
+  defaultSort,
+  sortOrdersFor,
+  resetSort,
+  handleSortChange: applySortChange,
+  restoreDefaultSortIndicator,
+} = useColumnSort({
+  onChange: () => {
+    page.value = 1;
+    void loadData();
+  },
+});
 const searchValues = reactive<Record<string, any>>({});
 const appliedFilters = ref<ViewFilter[]>([]);
 /** 运行时按钮（视图按钮配置 + 菜单按钮配置，后端已按当前用户生效权限码过滤） */
@@ -69,7 +96,10 @@ const runtimeButtons = ref<ViewRuntimeButtonItem[]>([]);
 const selectedRows = ref<FormRecordItem[]>([]);
 /** 单选模式当前选中的行 key */
 const singleSelectedKey = ref<string | number | null>(null);
-const tableRef = ref<{ clearSelection?: () => void } | null>(null);
+const tableRef = ref<{
+  clearSelection?: () => void;
+  store?: { commit?: (name: string, options: Record<string, unknown>) => void } | null;
+} | null>(null);
 /** 搜索项控件候选项：部门树 / 关联表单记录（用户走远程分页选择，按需加载） */
 const deptTree = ref<DeptTreeNode[]>([]);
 const relationSearchOptions = reactive<Record<string, FormRelationRecordOption[]>>({});
@@ -105,6 +135,65 @@ const fieldMap = computed<Record<string, FormField>>(() => {
 
 const isApi = computed(() => view.value?.sourceType === 'api');
 const isSingleSource = computed(() => view.value?.sourceType === 'single');
+/** 派生展示列（关联表单显示名/选择器姓名等）：不可排序、不显示排序箭头 */
+const derivedFieldNames = computed<Set<string>>(() => {
+  const names = new Set<string>();
+  for (const field of form.value?.fields ?? []) {
+    if (field.hidden || field.type === 'subform') {
+      continue;
+    }
+    const key = businessDisplayKeyOf(field);
+    if (key) {
+      names.add(key);
+    }
+  }
+  for (const field of view.value?.joinedFields ?? []) {
+    const dot = field.name.indexOf('.');
+    if (dot <= 0) {
+      continue;
+    }
+    const prefix = field.name.slice(0, dot);
+    const baseName = field.name.slice(dot + 1);
+    const derivedKey = businessDisplayKeyOf({ ...field, name: baseName });
+    if (derivedKey) {
+      names.add(`${prefix}.${derivedKey}`);
+    }
+  }
+  return names;
+});
+const SYSTEM_FIELD_KEYS = new Set(VIEW_SYSTEM_FIELDS.map((def) => def.key));
+
+function isSystemFieldName(name: string): boolean {
+  const dot = name.indexOf('.');
+  return SYSTEM_FIELD_KEYS.has(dot > 0 ? name.slice(dot + 1) : name);
+}
+
+/**
+ * 列是否可排序（显示排序箭头）：
+ * - 自定义 API 数据源：所有可见列均可排（由自定义 API 自行排序）；
+ * - single / join：标量业务列、系统字段与已 join 的 alias.field 可排；派生展示列与非标量列（子表/上传/富文本/签名等）不可排。
+ */
+function isColumnSortable(column: ViewColumn): boolean {
+  if (isApi.value) {
+    return true;
+  }
+  if (derivedFieldNames.value.has(column.field)) {
+    return false;
+  }
+  if (isSystemFieldName(column.field)) {
+    return true;
+  }
+  const field = fieldOf(column.field);
+  return field !== undefined && isSortableViewFieldType(field.type);
+}
+
+/** 列头排序变化：更新排序状态并重新加载；取消排序后恢复默认列表头指示器 */
+function handleTableSortChange(payload: { prop?: string | null; order?: string | null } | null): void {
+  applySortChange(payload);
+  if (!payload?.order) {
+    restoreDefaultSortIndicator(tableRef.value);
+  }
+}
 const IMPORT_DISABLED_HINT = '仅数据源为单表单的视图支持导入';
 /** 自定义 API 数据源仅保留导入/导入模板/导出等数据交换按钮（导入禁用并提示），不显示表单行操作 */
 const API_STANDARD_TOOLBAR_ACTIONS = new Set(['export', 'import', 'importTemplate']);
@@ -296,6 +385,8 @@ async function loadData(): Promise<void> {
       page: page.value,
       pageSize: pageSize.value,
       filters: appliedFilters.value,
+      sortField: sortField.value,
+      sortOrder: sortOrder.value,
     });
     records.value = result.list;
     total.value = result.total;
@@ -370,6 +461,7 @@ async function load(): Promise<void> {
     form.value = loadedForm;
     page.value = 1;
     pageSize.value = tablePrefs.getPageSize(loadedView.pageSize);
+    resetSort();
     appliedFilters.value = [];
     resetSearchValues();
     await loadSearchOptions(loadedView);
@@ -1130,6 +1222,7 @@ onUnmounted(() => {
         v-loading="dataLoading"
         :data="records"
         :row-key="rowKeyOf"
+        :default-sort="defaultSort"
         size="small"
         border
         :empty-text="dataLoading ? '加载中…' : '暂无数据'"
@@ -1137,6 +1230,7 @@ onUnmounted(() => {
         @selection-change="handleSelectionChange"
         @row-dblclick="handleRowDblClick"
         @header-dragend="tablePrefs.handleHeaderDragend"
+        @sort-change="handleTableSortChange"
       >
         <el-table-column v-if="multiSelection" type="selection" width="44" fixed="left" />
         <el-table-column v-else-if="selectionEnabled" width="44" align="center" fixed="left">
@@ -1153,8 +1247,11 @@ onUnmounted(() => {
         <el-table-column
           v-for="column in visibleColumns"
           :key="column.field"
+          :prop="column.field"
           :column-key="column.field"
           :label="columnTitle(column)"
+          :sortable="isColumnSortable(column) ? 'custom' : false"
+          :sort-orders="sortOrdersFor(column.field)"
           :width="tablePrefs.columnWidth(column.field) ?? column.width ?? undefined"
           :min-width="(tablePrefs.columnWidth(column.field) ?? column.width) ? undefined : 120"
           show-overflow-tooltip

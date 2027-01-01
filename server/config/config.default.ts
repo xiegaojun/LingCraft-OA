@@ -83,6 +83,8 @@ export default defineConfigFactory((appInfo) => {
     // 发布管理与平台运行环境角色（LC_RUNTIME_ENV 非法值在 config 阶段直接抛错，防止角色配错误发布）
     release: {
       runtimeEnv,
+      // 当前运行发布包根目录（含 release-meta.json / web/version.json；开发环境为仓库根，可用于读取根 package.json）
+      packageRoot: process.env.RELEASE_PACKAGE_ROOT || path.resolve(appInfo.baseDir, '..'),
       releaseBaseDir: process.env.RELEASE_BASE_DIR || '/opt/lingcraft',
       remoteReleaseBaseDir: process.env.REMOTE_RELEASE_BASE_DIR || '/opt/lingcraft',
       remoteReleaseStateRoot: process.env.REMOTE_RELEASE_STATE_ROOT || '/var/lib/lingcraft',

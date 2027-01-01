@@ -202,7 +202,18 @@ describe('v3 目标节点流转：结束=通过、更早审批=重审、开始=�
   });
 
   test('目标开始节点：退回发起人（实例与记录 rejected），发起人可编辑并重新提交', async () => {
-    const s = await setupTwoStep({ toApprove1: true, toStart: true });
+    const s = await setupTwoStep({
+      toApprove1: true,
+      toStart: true,
+      customize: (definition) => {
+        // 开始节点四向出线（bottom）与四向入线（left，退回发起人）锚点字段不影响运行时流转语义
+        const edgeById = new Map(definition.edges.map((edge) => [edge.id, edge]));
+        edgeById.get('e1')!.sourceAnchor = 'bottom';
+        edgeById.get('e2')!.targetAnchor = 'top';
+        edgeById.get('e_approve1')!.targetAnchor = 'bottom';
+        edgeById.get('e_start')!.targetAnchor = 'left';
+      },
+    });
     const firstTask = await s.todoTask(s.token1);
     expect((await fx.approve(firstTask!.taskId, { token: s.token1 })).status).toBe(200);
     const secondTask = await s.todoTask(s.token2);

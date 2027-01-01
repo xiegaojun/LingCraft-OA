@@ -2,7 +2,7 @@
 /**
  * 自包含发布包 CLI 薄封装。
  * 用法：
- *   node scripts/release/build-release.mjs --out-dir <dir> [--release-id <id>] [--remark <text>] [--skip-build]
+ *   node scripts/release/build-release.mjs --out-dir <dir> [--release-id <id>] [--version <x.y.z>] [--remark <text>] [--skip-build]
  *   pnpm --filter @lingcraft/server run release:build -- --out-dir <dir>
  *
  * 指定 --out-dir 时把 <releaseId>.tar.gz 写入该目录并清理中间 workDir；未指定时保留 workDir 并打印其路径。
@@ -15,7 +15,14 @@ import { buildRelease } from '../../server/scripts/release-packager.mjs';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 function parseArgs(argv) {
-  const opts = { build: true, outDir: null, releaseId: undefined, remark: undefined, keepWork: false };
+  const opts = {
+    build: true,
+    outDir: null,
+    releaseId: undefined,
+    version: undefined,
+    remark: undefined,
+    keepWork: false,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--') continue;
@@ -29,6 +36,8 @@ function parseArgs(argv) {
     else if (arg.startsWith('--out-dir=')) opts.outDir = arg.slice(10);
     else if (arg === '--release-id') opts.releaseId = next();
     else if (arg.startsWith('--release-id=')) opts.releaseId = arg.slice(13);
+    else if (arg === '--version') opts.version = next();
+    else if (arg.startsWith('--version=')) opts.version = arg.slice(10);
     else if (arg === '--remark') opts.remark = next();
     else if (arg.startsWith('--remark=')) opts.remark = arg.slice(9);
     else if (arg === '--skip-build' || arg === '--no-build') opts.build = false;
@@ -45,6 +54,7 @@ async function main() {
     build: opts.build,
     outDir: opts.outDir || undefined,
     releaseId: opts.releaseId,
+    version: opts.version,
     remark: opts.remark,
   });
   const outTarball = opts.outDir

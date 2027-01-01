@@ -4,6 +4,7 @@ import { ApiError } from '../../../lib/api_response.ts';
 import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
 import { escapeLikeLiteral, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { inPlaceholders, rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
+import { parseTableSort, type TableSortInput } from '../../../lib/table_sort.ts';
 import { bumpUserOptionsVersion } from '../../../lib/user_options_version.ts';
 import { parsePositiveIdListParam, requireObject } from '../../../lib/validation.ts';
 import { BCRYPT_ROUNDS, isSuperAdmin, SysUser, type UserStatus } from '../../auth/model/SysUser.ts';
@@ -20,17 +21,30 @@ import {
 } from '../lib/user-input.ts';
 import { SysUserDept } from '../../dept/model/SysUserDept.ts';
 
-/** 用户列表查询：统一分页/关键字 + 可选部门过滤（主部门或任一所属部门，含兼任部门） */
-export interface UserListQuery extends ListQuery {
+/** 用户列表查询：统一分页/关键字 + 可选部门过滤（主部门或任一所属部门，含兼任部门）+ 列排序参数 */
+export interface UserListQuery extends ListQuery, TableSortInput {
   deptId?: number | null;
 }
 
 /** 全局用户选择器搜索条件（仅需登录；默认只查启用用户） */
-export interface UserSearchQuery extends ListQuery {
+export interface UserSearchQuery extends ListQuery, TableSortInput {
   excludeIds?: number[];
   excludeDeptId?: number | null;
   status?: UserStatus | 'all';
 }
+
+/** 用户列表/选择器排序白名单（ADR-0026）：逻辑字段名 → sys_user 安全 SQL 列（部门/角色/在线等派生列不可排） */
+const USER_SORT_FIELDS: Readonly<Record<string, string>> = {
+  id: '`u`.`id`',
+  createdAt: '`u`.`created_at`',
+  updatedAt: '`u`.`updated_at`',
+  username: '`u`.`username`',
+  name: '`u`.`name`',
+  phone: '`u`.`phone`',
+  email: '`u`.`email`',
+  idCard: '`u`.`id_card`',
+  status: '`u`.`status`',
+};
 
 /** 用户选择器精简项（绝不包含密码、身份证、手机、邮箱） */
 export interface UserSearchItem {
@@ -286,11 +300,17 @@ export class UserService {
   private readonly SysUserDept: typeof SysUserDept;
 
   /**
-   * 用户管理列表（统一分页形状，按 id 升序）：`keyword` 按账号/姓名/手机/邮箱/部门名称模糊搜索
+   * 用户管理列表（统一分页形状）：`keyword` 按账号/姓名/手机/邮箱/部门名称模糊搜索
    * （忽略大小写与首尾空白）；`deptId` 按部门过滤（主部门或任一所属部门为该部门的用户，含兼任部门）；
-   * 未传分页参数按默认分页返回。
+   * 未传分页参数按默认分页返回；列排序（ADR-0026）默认 createdAt 倒序（最新在前），
+   * 白名单支持 id/username/name/phone/email/idCard/status/createdAt/updatedAt，非法字段/方向 400。
    */
   async listUsers(query: UserListQuery): Promise<ListPage<UserItem>> {
+    const sort = parseTableSort(
+      { sortField: query.sortField, sortOrder: query.sortOrder },
+      { fields: USER_SORT_FIELDS, tiebreakers: ['`u`.`id`'] },
+    );
+    const orderBySql = sort.orderBySql ?? '`u`.`created_at` DESC, `u`.`id` DESC';
     const deptId = query.deptId ?? null;
     const keyword = query.keyword.trim();
     const matchedDeptIds =
@@ -316,12 +336,11 @@ export class UserService {
         return { list: [], total: 0, page: query.page, pageSize: query.pageSize };
       }
       const idRows = rawQueryRows(
-        await rawQuery(this.SysUser, `SELECT t.user_id AS id ${fromSql} ORDER BY t.user_id ASC LIMIT ? OFFSET ?`, [
-          deptId,
-          deptId,
-          query.pageSize,
-          offset,
-        ]),
+        await rawQuery(
+          this.SysUser,
+          `SELECT u.id AS id FROM \`sys_user\` u JOIN (${DEPT_CANDIDATE_UNION_SQL}) t ON t.user_id = u.id ORDER BY ${orderBySql} LIMIT ? OFFSET ?`,
+          [deptId, deptId, query.pageSize, offset],
+        ),
       );
       const userIds = idRows.map((row) => Number(row.id));
       const list = await this.toUserItemsByIds(userIds);
@@ -338,19 +357,27 @@ export class UserService {
     }
 
     const idRows = rawQueryRows(
-      await rawQuery(this.SysUser, `SELECT u.id FROM \`sys_user\` u ${whereSql} ORDER BY u.id ASC LIMIT ? OFFSET ?`, [
-        ...params,
-        query.pageSize,
-        offset,
-      ]),
+      await rawQuery(
+        this.SysUser,
+        `SELECT u.id FROM \`sys_user\` u ${whereSql} ORDER BY ${orderBySql} LIMIT ? OFFSET ?`,
+        [...params, query.pageSize, offset],
+      ),
     );
     const userIds = idRows.map((row) => Number(row.id));
     const list = await this.toUserItemsByIds(userIds);
     return { list, total, page: query.page, pageSize: query.pageSize };
   }
 
-  /** 全局用户选择器远程搜索（仅需登录）：分页精简字段，默认仅启用用户 */
+  /**
+   * 全局用户选择器远程搜索（仅需登录）：分页精简字段，默认仅启用用户；
+   * 列排序（ADR-0026）默认 createdAt 倒序（最新在前），白名单与用户列表一致，非法字段/方向 400。
+   */
   async searchUsers(query: UserSearchQuery): Promise<ListPage<UserSearchItem>> {
+    const sort = parseTableSort(
+      { sortField: query.sortField, sortOrder: query.sortOrder },
+      { fields: USER_SORT_FIELDS, tiebreakers: ['`u`.`id`'] },
+    );
+    const orderBySql = sort.orderBySql ?? '`u`.`created_at` DESC, `u`.`id` DESC';
     const clauses: string[] = ['u.is_deleted = 0'];
     const params: unknown[] = [];
     const status = query.status ?? 'enabled';
@@ -390,11 +417,11 @@ export class UserService {
     }
 
     const idRows = rawQueryRows(
-      await rawQuery(this.SysUser, `SELECT u.id FROM \`sys_user\` u ${whereSql} ORDER BY u.id ASC LIMIT ? OFFSET ?`, [
-        ...params,
-        query.pageSize,
-        offset,
-      ]),
+      await rawQuery(
+        this.SysUser,
+        `SELECT u.id FROM \`sys_user\` u ${whereSql} ORDER BY ${orderBySql} LIMIT ? OFFSET ?`,
+        [...params, query.pageSize, offset],
+      ),
     );
     const userIds = idRows.map((row) => Number(row.id));
     if (userIds.length === 0) {

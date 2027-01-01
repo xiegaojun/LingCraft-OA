@@ -38,6 +38,7 @@ export function nextFieldName(prefix: string): string {
 
 interface DesignerStaticApi {
   addDragRule: (rule: unknown | unknown[]) => void;
+  localeProps: (t: (name: string) => string, prefix: string, rules: DesignerRule[]) => DesignerRule[];
   makeOptionsRule: (t: (name: string) => string, to?: string, label?: string, value?: string) => DesignerRule;
   makeTreeOptions: (pre: string, config: { label: string; value: string }, level?: number) => DesignerRule[];
   makeTreeOptionsRule: (
@@ -289,7 +290,7 @@ const idDragRule = businessSelectRule(
 
 const valueDragRule = {
   menu: 'advanced',
-  icon: 'icon-text',
+  icon: 'icon-value',
   label: '展示值',
   name: 'lcValue',
   drag: true,
@@ -795,7 +796,7 @@ const statisticDragRule = displayDragRule('statistic', {
 });
 
 const linkDragRule = displayDragRule('link', {
-  icon: 'icon-text',
+  icon: 'icon-link',
   defaults: { content: '示例链接', href: 'https://example.com', linkType: 'default', underline: true },
   props: () => [
     { type: 'input', field: 'content', title: '链接文字' },
@@ -916,7 +917,7 @@ const descriptionsDragRule = displayDragRule('descriptions', {
 });
 
 const paragraphDragRule = displayDragRule('paragraph', {
-  icon: 'icon-text',
+  icon: 'icon-paragraph',
   defaults: { content: '段落内容', align: 'left' },
   props: () => [
     {
@@ -1093,7 +1094,7 @@ const dropdownDragRule = displayDragRule('dropdown', {
 
 const chineseAmountDragRule = displayDragRule('chineseAmount', {
   menu: 'template',
-  icon: 'icon-text',
+  icon: 'icon-bill',
   defaults: { title: '中文大写金额', source: '', amount: 0 },
   props: () => [
     { type: 'input', field: 'title', title: '金额标题', props: { placeholder: '选填' } },
@@ -1345,6 +1346,42 @@ const elTabsDragRule = {
   },
 };
 
+/** 覆盖官方 text：仅将图标改内置语义图标 icon-write（与组件面板一致），规则/属性面板/行为保持官方实现 */
+const textDragRule = {
+  menu: 'aide',
+  icon: 'icon-write',
+  label: '文字',
+  name: 'text',
+  rule({ t }: { t: (name: string) => string }) {
+    return {
+      type: 'div',
+      title: '',
+      native: true,
+      style: {
+        whiteSpace: 'pre-line',
+        width: '100%',
+      },
+      children: [t('com.text.name')],
+    };
+  },
+  watch: {
+    formCreateNative({ value, rule }: { value: unknown; rule: DesignerRule }) {
+      if (value) {
+        rule.title = '';
+      }
+    },
+  },
+  props(_rule: unknown, { t }: { t: (name: string) => string }) {
+    return designerStatic.localeProps(t, 'text.props', [
+      {
+        type: 'input',
+        field: 'formCreateChild',
+        props: { type: 'textarea' },
+      },
+    ]);
+  },
+};
+
 /** 覆盖官方 elCollapse：新拖入默认创建一个折叠面板项 */
 const elCollapseDragRule = {
   menu: 'layout',
@@ -1395,6 +1432,7 @@ designerStatic.addDragRule([
   tableFormDragRule,
   elTabsDragRule,
   elCollapseDragRule,
+  textDragRule,
 ]);
 
 // ---------------- 自定义组件画布/预览占位组件 ----------------
@@ -1594,7 +1632,7 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'elAlert', label: '提示', icon: 'icon-alert' },
       { name: 'elButton', label: '普通按钮', icon: 'icon-btn' },
       { name: 'elButtonGroup', label: '按钮组', icon: 'icon-btn-group' },
-      { name: 'text', label: '文字', icon: 'icon-text' },
+      { name: 'text', label: '文字', icon: 'icon-write' },
       { name: 'fcTitle', label: '标题', icon: 'icon-title' },
       { name: 'html', label: 'HTML', icon: 'icon-html' },
       { name: 'elDivider', label: '分割线', icon: 'icon-divider' },
@@ -1637,7 +1675,7 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcCity', label: '省市区选择', icon: 'icon-cascader' },
       { name: 'lcTdtMap', label: '天地图选点', icon: 'icon-cascader' },
       { name: 'lcId', label: '编号生成', icon: 'icon-input' },
-      { name: 'lcValue', label: '展示值', icon: 'icon-text' },
+      { name: 'lcValue', label: '展示值', icon: 'icon-value' },
       { name: 'lcStepForm', label: '分步表单', icon: 'icon-tab' },
       { name: 'lcNestedTableForm', label: '嵌套表格表单', icon: 'icon-table' },
       { name: 'lcNestedSubTableForm', label: '嵌套子表表单', icon: 'icon-table' },
@@ -1694,12 +1732,12 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
     title: '展示组件',
     list: [
       { name: 'lcStatistic', label: '统计数值', icon: 'icon-number' },
-      { name: 'lcLink', label: '链接', icon: 'icon-text' },
+      { name: 'lcLink', label: '链接', icon: 'icon-link' },
       { name: 'lcTooltip', label: '文字提示', icon: 'icon-alert' },
       { name: 'lcWatermark', label: '水印', icon: 'icon-tag' },
       { name: 'lcAvatar', label: '头像', icon: 'icon-image' },
       { name: 'lcDescriptions', label: '描述列表', icon: 'icon-card' },
-      { name: 'lcParagraph', label: '段落', icon: 'icon-text' },
+      { name: 'lcParagraph', label: '段落', icon: 'icon-paragraph' },
       { name: 'lcMarkdown', label: 'Markdown', icon: 'icon-html' },
       { name: 'lcBarcode', label: '条形码', icon: 'icon-data' },
       { name: 'lcQrcode', label: '二维码', icon: 'icon-data' },
@@ -1716,7 +1754,7 @@ export const DESIGNER_MENU: DesignerMenuGroup[] = [
       { name: 'lcCol3', label: '三列布局', icon: 'icon-row' },
       { name: 'lcCol4', label: '四列布局', icon: 'icon-row' },
       { name: 'lcTable43', label: '4×3 表格布局', icon: 'icon-table' },
-      { name: 'lcChineseAmount', label: '中文大写金额', icon: 'icon-text' },
+      { name: 'lcChineseAmount', label: '中文大写金额', icon: 'icon-bill' },
       { name: 'lcDuration', label: '时长', icon: 'icon-time' },
     ],
   },
@@ -1863,6 +1901,8 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
     const props = ensureProps(rule);
     props.action = '/api/files/upload';
     props.multiple = true;
+    delete props.listType;
+    delete props['list-type'];
     delete props.onSuccess;
     delete props.beforeUpload;
     delete props.beforeRemove;
@@ -1941,7 +1981,7 @@ export const DESIGNER_HIDDEN_ITEM_CONFIG: Record<string, string[]> = {
   switch: ['activeValue', 'inactiveValue'],
   select: ['remote', 'allowCreate', 'remoteMethod'],
   elTreeSelect: ['multiple'],
-  upload: ['action', 'onSuccess', 'beforeUpload', 'beforeRemove'],
+  upload: ['action', 'onSuccess', 'beforeUpload', 'beforeRemove', 'listType'],
   tableForm: ['beforeRemove'],
   group: ['onBeforeRemove'],
   elButton: ['nativeType'],
