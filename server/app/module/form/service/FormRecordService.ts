@@ -2,7 +2,7 @@ import { AccessLevel, Inject, SingletonProto } from 'egg';
 import { ApiError } from '../../../lib/api_response.ts';
 import { isFieldHiddenByControl } from '../../../lib/condition_value.ts';
 import { isMissingTableError } from '../../../lib/db_errors.ts';
-import { rawQuery, type RawQueryResult } from '../../../lib/raw_query.ts';
+import { rawQuery, rawQueryRows, type RawQueryResult } from '../../../lib/raw_query.ts';
 import { parseTableSort } from '../../../lib/table_sort.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
@@ -566,7 +566,11 @@ export class FormRecordService {
     return { list, total, page, pageSize };
   }
 
-  /** 业务记录详情（不存在或已软删返回 404；受限且非本人创建时按 404「记录不存在」拒绝） */
+  /**
+   * 业务记录详情（不存在或已软删返回 404）。
+   * 查看者受限且非本人创建时按 404「记录不存在」拒绝；例外：当前用户是该记录所属流程实例的流程参与人
+   * （发起人、当前及历史任务处理人、抄送收件人）时允许只读查看。
+   */
   async getRecord(
     rawFormId: unknown,
     rawRecordId: unknown,
@@ -578,7 +582,11 @@ export class FormRecordService {
     const row = await this.findRecordRowOrThrow(meta, recordId);
     const restrictedUserId = await this.restrictedViewerId(viewer);
     if (restrictedUserId !== null && !this.isRecordCreator(row, restrictedUserId)) {
-      throw new ApiError(404, '记录不存在');
+      const flowInstanceId = toNullableNumber(row.flow_instance_id);
+      const participant = await this.isFlowParticipant(Number(meta.id), recordId, flowInstanceId, restrictedUserId);
+      if (!participant) {
+        throw new ApiError(404, '记录不存在');
+      }
     }
     const [record] = await this.rowsToRecords(meta, [row]);
     return record;
@@ -993,6 +1001,60 @@ export class FormRecordService {
   /** 记录创建人是否为指定用户（历史数据 created_by 为空视为非本人创建） */
   private isRecordCreator(row: Record<string, unknown>, userId: number): boolean {
     return toNullableNumber(row.created_by) === userId;
+  }
+
+  /**
+   * 流程参与人判定（与 getInstanceDetail / getRecordFlowDetail 口径一致，供受限用户的只读例外使用）：
+   * 取记录关联的流程实例（record.flow_instance_id 不为空时用之，否则回退该表单 + 记录的最新实例），
+   * 当前用户为发起人，或该实例存在任意审批任务处理人（含当前与历史任务，已转交/已取消/已处理均算），
+   * 或存在任意抄送收件人，即视为流程参与人；无流程实例返回 false。
+   */
+  private async isFlowParticipant(
+    formId: number,
+    recordId: number,
+    flowInstanceId: number | null,
+    userId: number,
+  ): Promise<boolean> {
+    let instance: Record<string, unknown> | undefined;
+    if (flowInstanceId !== null) {
+      const rows = rawQueryRows(
+        await this.query('SELECT `id`, `initiator_id` FROM `flow_instance` WHERE `id` = ? LIMIT 1', [flowInstanceId]),
+      );
+      instance = rows[0];
+    }
+    if (!instance) {
+      const rows = rawQueryRows(
+        await this.query(
+          'SELECT `id`, `initiator_id` FROM `flow_instance` WHERE `form_id` = ? AND `record_id` = ? ' +
+            'ORDER BY `id` DESC LIMIT 1',
+          [formId, recordId],
+        ),
+      );
+      instance = rows[0];
+    }
+    if (!instance) {
+      return false;
+    }
+    const instanceId = Number(instance.id);
+    if (Number(instance.initiator_id) === userId) {
+      return true;
+    }
+    const taskRows = rawQueryRows(
+      await this.query(
+        'SELECT `id` FROM `flow_task` WHERE `instance_id` = ? AND `assignee_id` = ? LIMIT 1',
+        [instanceId, userId],
+      ),
+    );
+    if (taskRows.length > 0) {
+      return true;
+    }
+    const ccRows = rawQueryRows(
+      await this.query(
+        'SELECT `id` FROM `flow_cc_record` WHERE `instance_id` = ? AND `recipient_id` = ? LIMIT 1',
+        [instanceId, userId],
+      ),
+    );
+    return ccRows.length > 0;
   }
 
   private async findRecordRowOrThrow(meta: FormItem, recordId: number): Promise<Record<string, unknown>> {

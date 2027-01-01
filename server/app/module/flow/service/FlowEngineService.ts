@@ -2653,11 +2653,12 @@ export class FlowEngineService {
   /**
    * 按业务记录读取流程进度与审批历史（审批记录业务组件用）：仅需登录（与表单记录读接口权限一致，
    * 不要求 flow-center 菜单权限）；按记录 flow_instance_id 定位实例，缺失时回退该记录最新实例；无实例返回 null。
+   * 读取记录时传入当前查看者（数据权限）：受限用户仅本人创建或为流程参与人时可读，其余按 404「记录不存在」拒绝。
    * 动作能力字段按当前登录用户计算（记录只读详情页据此渲染撤回等按钮）。
    */
   async getRecordFlowDetail(rawFormId: unknown, rawRecordId: unknown, user: SysUser): Promise<FlowDetail | null> {
     const form = await this.formService.getActiveForm(rawFormId);
-    const record = await this.formRecordService.getRecord(rawFormId, rawRecordId);
+    const record = await this.formRecordService.getRecord(rawFormId, rawRecordId, user);
     let instance: FlowInstance | null = null;
     if (record.flowInstanceId !== null) {
       instance = await this.FlowInstance.findOne({ id: record.flowInstanceId });

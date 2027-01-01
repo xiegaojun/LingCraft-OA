@@ -2,7 +2,19 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { MockApplication } from '@eggjs/mock';
 import { loginAsAdmin } from '../helpers/auth.ts';
 import { closeTestApp, createTestApp, executeSql } from '../helpers/database.ts';
-import { flowFixtures, resetFlowFixtures } from '../flows/fixtures.ts';
+import {
+  flowFixtures,
+  resetFlowFixtures,
+  type FlowDetailBody,
+  type FlowDefinitionBody,
+  type FlowTodoItemBody,
+} from '../flows/fixtures.ts';
+
+interface FlowDoneListItem {
+  taskId: number;
+  instanceId: number;
+  recordId: number;
+}
 
 interface RecordBody {
   id: number;
@@ -30,14 +42,79 @@ interface FormUser {
   menuId: number;
 }
 
+/** v3 两步审批 + 第一步出线抄送：开始 → 部门审批(u1) → 总监审批(u2) → 结束；部门审批同意时抄送 ccUserIds */
+function twoStepWithCcDefinition(user1: number, user2: number, ccUserIds: number[]): FlowDefinitionBody {
+  return {
+    version: 3,
+    nodes: [
+      { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+      {
+        id: 'approve_1',
+        type: 'approval',
+        name: '部门审批',
+        x: 320,
+        y: 160,
+        approver: { type: 'user', userIds: [user1] },
+      },
+      {
+        id: 'approve_2',
+        type: 'approval',
+        name: '总监审批',
+        x: 540,
+        y: 160,
+        approver: { type: 'user', userIds: [user2] },
+      },
+      { id: 'end', type: 'end', name: '结束', x: 760, y: 160 },
+    ],
+    edges: [
+      { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+      {
+        id: 'e2',
+        sourceNodeId: 'approve_1',
+        targetNodeId: 'approve_2',
+        button: { name: '同意' },
+        cc: { type: 'user', userIds: ccUserIds },
+      },
+      { id: 'e3', sourceNodeId: 'approve_2', targetNodeId: 'end', button: { name: '同意' } },
+    ],
+  };
+}
+
+/** v3 单审批节点可驳回流程：开始 → 部门审批(approverId) → 结束；含「同意」与「退回发起人」两条出线 */
+function rejectableApprovalDefinition(approverId: number): FlowDefinitionBody {
+  return {
+    version: 3,
+    nodes: [
+      { id: 'start', type: 'start', name: '开始', x: 100, y: 160 },
+      {
+        id: 'approve_1',
+        type: 'approval',
+        name: '部门审批',
+        x: 320,
+        y: 160,
+        approver: { type: 'user', userIds: [approverId] },
+      },
+      { id: 'end', type: 'end', name: '结束', x: 540, y: 160 },
+    ],
+    edges: [
+      { id: 'e1', sourceNodeId: 'start', targetNodeId: 'approve_1' },
+      { id: 'e2', sourceNodeId: 'approve_1', targetNodeId: 'end', button: { name: '同意' } },
+      { id: 'e_back', sourceNodeId: 'approve_1', targetNodeId: 'start', button: { name: '退回发起人' } },
+    ],
+  };
+}
+
 describe('数据权限执行：表单记录、关联表单与流程参与人只读例外（Seam A）', () => {
   let app: MockApplication;
   let adminToken: string;
+  let adminId: number;
   let fx: ReturnType<typeof flowFixtures>;
 
   beforeAll(async () => {
     app = await createTestApp();
-    adminToken = (await loginAsAdmin(app)).token;
+    const login = await loginAsAdmin(app);
+    adminToken = login.token;
+    adminId = login.body.data.user.id;
   });
 
   afterAll(async () => {
@@ -57,15 +134,17 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
     return { formId: form.id, menuId: menu.id };
   }
 
-  /** 创建拥有该表单菜单入口（及工作台菜单）的用户；restricted=true 时开启其自身数据权限开关 */
+  /** 创建拥有该表单菜单入口（含 submit 按钮权限）与工作台菜单的用户；restricted=true 时开启其自身数据权限开关 */
   async function createFormUser(
     menuId: number,
     username: string,
     options: { restricted?: boolean } = {},
   ): Promise<FormUser> {
+    const submitButton = await fx.defaultButton(menuId, 'submit');
     const created = await fx.createUserWithAccess(username, {
       menuCodes: ['flow-center'],
       menuIds: [menuId],
+      buttonIds: [submitButton.id],
     });
     if (options.restricted) {
       const updated = await fx.updateUser(created.id, { dataPermission: true });
@@ -193,6 +272,183 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
       expect(updateByNormal.status).toBe(200);
       const deleteByNormal = await fx.deleteRecord(formId, adminRecord.id, { token: normal.token, menuId });
       expect(deleteByNormal.status).toBe(200);
+    });
+  });
+
+  describe('流程参与人只读例外与流程动作', () => {
+    test('受限发起人/当前处理人/历史处理人/抄送人可读详情与审批记录，非参与人 404；参与人对他人记录只读', async () => {
+      const { formId, menuId } = await createFormWithMenu('请假单A');
+      const applicant = await createFormUser(menuId, 'applicant', { restricted: true });
+      const approver1 = await createFormUser(menuId, 'approver1', { restricted: true });
+      const approver2 = await createFormUser(menuId, 'approver2', { restricted: true });
+      const ccuser = await createFormUser(menuId, 'ccuser', { restricted: true });
+      const outsider = await createFormUser(menuId, 'outsider', { restricted: true });
+      await fx.createFlow({
+        name: '两步抄送审批',
+        formId,
+        definition: twoStepWithCcDefinition(approver1.id, approver2.id, [ccuser.id]),
+      });
+      // 记录由管理员（非受限）创建，流程参与者均为受限用户
+      const record = await fx.createRecord(formId, { reason: '管理员创建的记录', days: 2 });
+      expect(record.createdBy).toBe(adminId);
+
+      const detailUrl = `/api/flows/records/${formId}/${record.id}/detail`;
+      async function expectReadable(user: FormUser): Promise<FlowDetailBody> {
+        const recordRes = await fx.get(`/api/forms/${formId}/records/${record.id}`, user.token);
+        expect(recordRes.status, JSON.stringify(recordRes.body)).toBe(200);
+        expect(recordRes.body.data).toMatchObject({ id: record.id, createdBy: adminId });
+        const flowRes = await fx.get(detailUrl, user.token);
+        expect(flowRes.status, JSON.stringify(flowRes.body)).toBe(200);
+        const detail = flowRes.body.data.detail as FlowDetailBody;
+        expect(detail.instance.recordId).toBe(record.id);
+        return detail;
+      }
+      async function expectDenied(user: FormUser): Promise<void> {
+        const recordRes = await fx.get(`/api/forms/${formId}/records/${record.id}`, user.token);
+        expect(recordRes.status).toBe(404);
+        expect(recordRes.body.message).toBe('记录不存在');
+        const flowRes = await fx.get(detailUrl, user.token);
+        expect(flowRes.status).toBe(404);
+        expect(flowRes.body.message).toBe('记录不存在');
+      }
+
+      // 受限发起人对他人创建的记录发起流程：不被数据权限阻断
+      const submitted = await fx.submit(formId, record.id, { token: applicant.token, menuId });
+      expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
+
+      // 发起人（受限）与当前处理人（受限）可读；非参与人受限用户 404
+      await expectReadable(applicant);
+      await expectReadable(approver1);
+      await expectDenied(outsider);
+
+      // 受限审批人处理待办（同意）：不被数据权限阻断
+      const approver1Todo = await fx.flowCenterGet('/todo', approver1.token);
+      const task1 = (approver1Todo.body.data.list as FlowTodoItemBody[])[0];
+      expect(task1.recordId).toBe(record.id);
+      const approved1 = await fx.approve(task1.taskId, { token: approver1.token, comment: '同意' });
+      expect(approved1.status, JSON.stringify(approved1.body)).toBe(200);
+
+      // 流转后：历史处理人、当前处理人、抄送人均可读详情与审批记录
+      await expectReadable(approver1);
+      await expectReadable(approver2);
+      const ccDetail = await expectReadable(ccuser);
+      expect(ccDetail.history.some((item) => item.action === 'approve' && item.operatorId === approver1.id)).toBe(true);
+      const ccList = await fx.flowCenterGet('/cc', ccuser.token);
+      expect(ccList.status).toBe(200);
+      expect((ccList.body.data.list as Array<{ recordId: number }>).some((item) => item.recordId === record.id)).toBe(
+        true,
+      );
+      const doneList = await fx.flowCenterGet('/done', approver1.token);
+      expect(doneList.status).toBe(200);
+      expect(
+        (doneList.body.data.list as FlowDoneListItem[]).some((item) => item.recordId === record.id),
+      ).toBe(true);
+      await expectDenied(outsider);
+
+      // 流程参与人仅只读：对他人创建的记录编辑/删除仍被 404 拒绝
+      const participantUpdate = await fx.updateRecord(
+        formId,
+        record.id,
+        { reason: '参与人篡改' },
+        { token: approver2.token, menuId },
+      );
+      expect(participantUpdate.status).toBe(404);
+      expect(participantUpdate.body.message).toBe('记录不存在');
+      const participantDelete = await fx.deleteRecord(formId, record.id, { token: approver2.token, menuId });
+      expect(participantDelete.status).toBe(404);
+      expect(participantDelete.body.message).toBe('记录不存在');
+      const unchanged = await fx.get(`/api/forms/${formId}/records/${record.id}`, adminToken);
+      expect(unchanged.status).toBe(200);
+      expect(unchanged.body.data).toMatchObject({ reason: '管理员创建的记录', days: 2 });
+
+      // 受限审批人转交任务给管理员（既有动作不被阻断），管理员同意后流程通过
+      const approver2Todo = await fx.flowCenterGet('/todo', approver2.token);
+      const task2 = (approver2Todo.body.data.list as FlowTodoItemBody[])[0];
+      expect(task2.recordId).toBe(record.id);
+      const transferred = await fx.transfer(task2.taskId, { token: approver2.token, targetUserId: adminId });
+      expect(transferred.status, JSON.stringify(transferred.body)).toBe(200);
+      const adminTodo = await fx.flowCenterGet('/todo', adminToken);
+      const adminTask = (adminTodo.body.data.list as FlowTodoItemBody[]).find((item) => item.recordId === record.id);
+      expect(adminTask).toBeDefined();
+      const finalApprove = await fx.approve(adminTask!.taskId, { token: adminToken, comment: '同意' });
+      expect(finalApprove.status, JSON.stringify(finalApprove.body)).toBe(200);
+      await expectReadable(applicant);
+      const finalRecord = await fx.get(`/api/forms/${formId}/records/${record.id}`, adminToken);
+      expect(finalRecord.body.data).toMatchObject({ flowStatus: 'approved' });
+    });
+
+    test('受限用户对自己创建的记录发起流程并完成同意/驳回不被阻断；工作台待办/已办/我发起的/草稿列表不受影响', async () => {
+      const { formId, menuId } = await createFormWithMenu('请假单B');
+      const applicant = await createFormUser(menuId, 'applicantB', { restricted: true });
+      const approver = await createFormUser(menuId, 'approverB', { restricted: true });
+      await fx.createFlow({
+        name: '单步可驳回审批',
+        formId,
+        definition: rejectableApprovalDefinition(approver.id),
+      });
+
+      // 草稿：受限用户自己的草稿在工作台草稿页签可见
+      const draft = await fx.createDraft(formId, { reason: '草稿内容' }, { token: applicant.token, menuId });
+      const drafts = await fx.flowCenterGet('/drafts', applicant.token);
+      expect(drafts.status, JSON.stringify(drafts.body)).toBe(200);
+      expect((drafts.body.data.list as Array<{ recordId: number }>).some((item) => item.recordId === draft.id)).toBe(
+        true,
+      );
+
+      // 同意路径：受限用户新建本人记录 → 发起流程 → 受限审批人同意
+      const recordOk = await fx.createRecord(
+        formId,
+        { reason: '本人申请一', days: 1 },
+        { token: applicant.token, menuId },
+      );
+      expect(recordOk.createdBy).toBe(applicant.id);
+      const submittedOk = await fx.submit(formId, recordOk.id, { token: applicant.token, menuId });
+      expect(submittedOk.status, JSON.stringify(submittedOk.body)).toBe(200);
+      const todoOk = await fx.flowCenterGet('/todo', approver.token);
+      const taskOk = (todoOk.body.data.list as FlowTodoItemBody[]).find((item) => item.recordId === recordOk.id);
+      expect(taskOk).toBeDefined();
+      const approved = await fx.approve(taskOk!.taskId, { token: approver.token, comment: '同意', edgeId: 'e2' });
+      expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+      const recordOkDetail = await fx.get(`/api/forms/${formId}/records/${recordOk.id}`, applicant.token);
+      expect(recordOkDetail.status).toBe(200);
+      expect(recordOkDetail.body.data).toMatchObject({ flowStatus: 'approved' });
+
+      // 驳回路径：另一条本人记录发起后被受限审批人退回发起人
+      const recordBack = await fx.createRecord(
+        formId,
+        { reason: '本人申请二', days: 2 },
+        { token: applicant.token, menuId },
+      );
+      const submittedBack = await fx.submit(formId, recordBack.id, { token: applicant.token, menuId });
+      expect(submittedBack.status, JSON.stringify(submittedBack.body)).toBe(200);
+      const todoBack = await fx.flowCenterGet('/todo', approver.token);
+      const taskBack = (todoBack.body.data.list as FlowTodoItemBody[]).find((item) => item.recordId === recordBack.id);
+      expect(taskBack).toBeDefined();
+      const rejected = await fx.reject(taskBack!.taskId, {
+        token: approver.token,
+        comment: '材料不全',
+        edgeId: 'e_back',
+      });
+      expect(rejected.status, JSON.stringify(rejected.body)).toBe(200);
+      const recordBackDetail = await fx.get(`/api/forms/${formId}/records/${recordBack.id}`, applicant.token);
+      expect(recordBackDetail.status).toBe(200);
+      expect(recordBackDetail.body.data).toMatchObject({ flowStatus: 'rejected' });
+      const backFlowDetail = await fx.get(`/api/flows/records/${formId}/${recordBack.id}/detail`, applicant.token);
+      expect(backFlowDetail.status).toBe(200);
+      expect((backFlowDetail.body.data.detail as FlowDetailBody).instance.status).toBe('rejected');
+
+      // 工作台列表不受影响：我发起的 2 条、审批人待办清空且已办含 2 条
+      const started = await fx.flowCenterGet('/started', applicant.token);
+      expect(started.status).toBe(200);
+      expect(
+        (started.body.data.list as Array<{ recordId: number }>).map((item) => item.recordId).sort((a, b) => a - b),
+      ).toEqual([recordOk.id, recordBack.id].sort((a, b) => a - b));
+      const approverTodoAfter = await fx.flowCenterGet('/todo', approver.token);
+      expect(approverTodoAfter.body.data.list).toHaveLength(0);
+      const approverDone = await fx.flowCenterGet('/done', approver.token);
+      expect(
+        (approverDone.body.data.list as FlowDoneListItem[]).map((item) => item.recordId).sort((a, b) => a - b),
+      ).toEqual([recordOk.id, recordBack.id].sort((a, b) => a - b));
     });
   });
 });
