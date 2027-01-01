@@ -116,7 +116,10 @@ describe('数据权限执行：视图运行时/导出过滤与豁免边界（Sea
         const page = Number(url.searchParams.get('page') ?? '1');
         const pageSize = Number(url.searchParams.get('pageSize') ?? '20');
         const start = (page - 1) * pageSize;
-        send(200, JSON.stringify({ data: { records: API_DATASET.slice(start, start + pageSize), total: API_DATASET.length } }));
+        send(
+          200,
+          JSON.stringify({ data: { records: API_DATASET.slice(start, start + pageSize), total: API_DATASET.length } }),
+        );
         return;
       }
       send(404, JSON.stringify({ message: 'not found' }));
