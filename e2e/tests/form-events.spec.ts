@@ -123,4 +123,41 @@ test.describe('表单事件持久化（Seam B）', () => {
     await expect(buttonDialog).toBeVisible();
     await expect(buttonDialog.getByTestId('event-config-error')).toContainText('function onClick($inject){...}');
   });
+
+  test('双通道同时存在时运行时优先执行 $FNX: 且仅执行一次（Seam B）', async ({ page, request }) => {
+    test.setTimeout(180_000);
+    await loginAsAdmin(page);
+    const { token } = await adminSession(request);
+    const created = (await apiPost(request, token, '/api/forms', {
+      name: '表单事件优先级测试单',
+      rule: [{ type: 'input', field: 'title', title: '标题' }],
+      option: {
+        onSubmit: '$FNX:const api = $inject.api; api.message("优先提交事件");',
+        onReset: '$FNX:const api = $inject.api; api.message("优先重置事件");',
+      },
+      settings: {
+        events: {
+          onSubmit: 'function onSubmit($inject) { $inject.api.message("兜底提交事件"); }',
+          onReset: 'function onReset($inject) { $inject.api.message("兜底重置事件"); }',
+        },
+      },
+    })) as { id: number };
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '表单事件优先级菜单',
+      icon: '🧾',
+      sort: 36,
+      contentType: 'form',
+      target: String(created.id),
+    })) as { id: number };
+
+    const runtimeWin = await openRuntimeMenu(page, menu.id);
+    await runtimeWin.getByTestId('runtime-field-title').fill('优先级测试');
+    await runtimeWin.getByTestId('runtime-reset-button').click();
+    await expect(page.locator('.el-message').filter({ hasText: '优先重置事件' })).toHaveCount(1);
+    await expect(page.locator('.el-message').filter({ hasText: '兜底重置事件' })).toHaveCount(0);
+    await runtimeWin.getByTestId('runtime-field-title').fill('优先级测试');
+    await runtimeWin.getByTestId('runtime-submit').click();
+    await expect(page.locator('.el-message').filter({ hasText: '优先提交事件' })).toHaveCount(1);
+    await expect(page.locator('.el-message').filter({ hasText: '兜底提交事件' })).toHaveCount(0);
+  });
 });
