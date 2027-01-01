@@ -248,6 +248,24 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
       expect(untouched.status).toBe(200);
       expect(untouched.body.data).toMatchObject({ reason: '他人记录', days: 2 });
 
+      // 畸形 body 访问非本人记录仍优先 404「记录不存在」（不泄露记录存在性）；本人记录保持 400 参数校验
+      const malformedOther = await fx
+        .withAuth(
+          app.httpRequest().put(`/api/forms/${formId}/records/${adminRecord.id}`).set('X-Menu-Id', String(menuId)),
+          restricted.token,
+        )
+        .send([1, 2]);
+      expect(malformedOther.status).toBe(404);
+      expect(malformedOther.body.message).toBe('记录不存在');
+      const malformedOwn = await fx
+        .withAuth(
+          app.httpRequest().put(`/api/forms/${formId}/records/${ownRecord.id}`).set('X-Menu-Id', String(menuId)),
+          restricted.token,
+        )
+        .send([1, 2]);
+      expect(malformedOwn.status).toBe(400);
+      expect(malformedOwn.body.message).toBe('请求参数格式错误');
+
       const updateOwn = await fx.updateRecord(
         formId,
         ownRecord.id,
