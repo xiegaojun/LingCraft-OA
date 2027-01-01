@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { cleanupTestData, loginAsAdmin, openWindowByIcon } from '../helpers';
+import { adminToken, apiPost, cleanupTestData, loginAsAdmin, openWindowByIcon } from '../helpers';
 
 /** 角色管理数据权限用例后清理测试角色（测试角色不被用户引用，可直接删除） */
 test.afterEach(async ({ request }) => {
@@ -85,5 +85,75 @@ test.describe('角色管理数据权限（方案 B）', () => {
     await expect(dpSwitch).not.toHaveClass(/is-checked/);
     await roleWin.getByTestId('role-form-cancel').click();
     await expect(roleWin.getByTestId('role-form')).toBeHidden();
+  });
+
+  test('角色列表在备注列后展示数据权限列：开启显示已开启、关闭显示未开启，既有列与操作不回归', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const token = await adminToken(request);
+    await apiPost(request, token, '/api/roles', {
+      name: '列表开启角色',
+      remark: '开启备注',
+      dataPermission: true,
+    });
+    await apiPost(request, token, '/api/roles', { name: '列表关闭角色', remark: '关闭备注' });
+
+    await loginAsAdmin(page);
+    const roleWin = await openWindowByIcon(page, 'role-manage');
+    await expect(roleWin.getByTestId('role-manage-page')).toBeVisible();
+    const rows = roleWin.getByTestId('role-table').locator('.el-table__body tbody tr');
+    const enabledRow = rows.filter({ hasText: '列表开启角色' });
+    const disabledRow = rows.filter({ hasText: '列表关闭角色' });
+    await expect(enabledRow).toHaveCount(1);
+    await expect(disabledRow).toHaveCount(1);
+
+    // 数据权限列状态：开启=琥珀「已开启」tag，关闭=灰色「未开启」tag
+    const enabledTag = enabledRow.getByTestId('role-dp-tag');
+    const disabledTag = disabledRow.getByTestId('role-dp-tag');
+    await expect(enabledTag).toHaveText('已开启');
+    await expect(enabledTag).toHaveClass(/el-tag--warning/);
+    await expect(disabledTag).toHaveText('未开启');
+    await expect(disabledTag).toHaveClass(/el-tag--info/);
+    await expect
+      .poll(() => enabledTag.evaluate((el) => getComputedStyle(el.closest('.cell')!).textAlign))
+      .toBe('center');
+
+    // 列位置：位于「备注」之后、「菜单权限」之前，宽度约 108px
+    const headerCells = roleWin.getByTestId('role-table').locator('.el-table__header thead th');
+    const headerTexts = (await headerCells.allInnerTexts()).map((text) => text.trim()).filter(Boolean);
+    expect(headerTexts.indexOf('数据权限')).toBe(headerTexts.indexOf('备注') + 1);
+    expect(headerTexts.indexOf('菜单权限')).toBe(headerTexts.indexOf('数据权限') + 1);
+    const dpHeaderBox = await headerCells.filter({ hasText: '数据权限' }).boundingBox();
+    expect(dpHeaderBox?.width).toBeGreaterThanOrEqual(100);
+    expect(dpHeaderBox?.width).toBeLessThanOrEqual(116);
+
+    // 既有列与操作按钮不回归
+    await expect(enabledRow.getByTestId('role-menu-count')).toHaveText('0 个菜单');
+    await expect(enabledRow.getByTestId('role-button-count')).toHaveText('0 个按钮');
+    await expect(enabledRow.getByTestId('role-user-count')).toHaveText('0');
+    await expect(enabledRow.getByTestId('role-edit-btn')).toBeVisible();
+    await expect(enabledRow.getByTestId('role-delete-btn')).toBeVisible();
+
+    // 列表进入编辑回显开启态：关闭保存后列表变为「未开启」，重新开启保存后恢复「已开启」
+    await enabledRow.getByTestId('role-edit-btn').click();
+    await expect(roleWin.getByTestId('role-form')).toBeVisible();
+    await expect(roleWin.getByTestId('role-dp-status-tag')).toHaveText('已开启');
+    await roleWin.getByTestId('role-dp-switch').click();
+    await expect(roleWin.getByTestId('role-dp-status-tag')).toHaveText('未开启');
+    await roleWin.getByTestId('role-form-submit').click();
+    await expect(roleWin.getByTestId('role-form')).toBeHidden();
+    await expect(enabledTag).toHaveText('未开启');
+    await expect(enabledTag).toHaveClass(/el-tag--info/);
+
+    await enabledRow.getByTestId('role-edit-btn').click();
+    await expect(roleWin.getByTestId('role-dp-status-tag')).toHaveText('未开启');
+    await roleWin.getByTestId('role-dp-switch').click();
+    await expect(roleWin.getByTestId('role-dp-status-tag')).toHaveText('已开启');
+    await roleWin.getByTestId('role-form-submit').click();
+    await expect(roleWin.getByTestId('role-form')).toBeHidden();
+    await expect(enabledTag).toHaveText('已开启');
+    await expect(enabledTag).toHaveClass(/el-tag--warning/);
   });
 });
