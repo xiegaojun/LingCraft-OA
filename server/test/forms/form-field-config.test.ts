@@ -677,6 +677,42 @@ describe('表单组件补齐：新原子字段类型、布局/辅助节点与组
     }
   });
 
+  test('表单事件双通道持久化：option 的 $FNX: 与 settings.events 完整函数源码同时保存并回显', async () => {
+    const onSubmit = 'function onSubmit($inject) { $inject.api.message("已提交"); }';
+    const onReset = 'function onReset($inject) { $inject.api.message("已重置"); }';
+    const option = {
+      onSubmit: '$FNX:const api = $inject.api; api.message("已提交");',
+      onReset: '$FNX:const api = $inject.api; api.message("已重置");',
+    };
+    const form = await createForm({
+      name: '表单事件双通道单',
+      fields: [{ name: 'title', label: '标题', type: 'input' }],
+      option,
+      settings: { events: { onSubmit, onReset } },
+    });
+
+    const detail = await withAuth(app.httpRequest().get(`/api/forms/${form.id}`));
+    expect(detail.status).toBe(200);
+    expect(detail.body.data.option).toMatchObject(option);
+    expect(detail.body.data.settings.events).toEqual({ onSubmit, onReset });
+
+    const updated = await withAuth(app.httpRequest().put(`/api/forms/${form.id}`)).send({
+      option: { onSubmit: '$FNX:const api = $inject.api; api.message("再次提交");' },
+      settings: {
+        events: {
+          onSubmit: 'function onSubmit($inject) { $inject.api.message("再次提交"); }',
+          onReset: 'function onReset($inject) { $inject.api.message("已重置"); }',
+        },
+      },
+    });
+    expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+    expect(updated.body.data.option.onSubmit).toBe('$FNX:const api = $inject.api; api.message("再次提交");');
+    expect(updated.body.data.settings.events.onSubmit).toBe(
+      'function onSubmit($inject) { $inject.api.message("再次提交"); }',
+    );
+    expect(updated.body.data.settings.events.onReset).toBe(onReset);
+  });
+
   test('联动隐藏字段同步置空合并值：被后续字段联动条件引用时与前端求值一致（新建与导入）', async () => {
     const form = await createForm({
       name: '联动隐藏合并值单',
