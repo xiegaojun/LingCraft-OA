@@ -136,13 +136,14 @@ export class FormController {
     return success(await this.formRecordService.listRecords(id, { page, pageSize }, ctx.currentUser));
   }
 
-  /** 业务记录详情 */
+  /** 业务记录详情（受限用户仅本人创建或流程参与人可读，否则 404「记录不存在」） */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id/records/:recordId' })
   async recordDetail(
     @HTTPParam({ name: 'id' }) id: string,
     @HTTPParam({ name: 'recordId' }) recordId: string,
+    @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<FormRecordItem>> {
-    return success(await this.formRecordService.getRecord(id, recordId));
+    return success(await this.formRecordService.getRecord(id, recordId, ctx.currentUser));
   }
 
   /**
@@ -176,7 +177,14 @@ export class FormController {
     await this.assertRecordAction(ctx, id, 'edit');
     const userId = Number(ctx.currentUser!.id);
     return success(
-      await this.formRecordService.updateRecord(id, recordId, body, userId, { draft: parseDraftFlag(draft) }),
+      await this.formRecordService.updateRecord(
+        id,
+        recordId,
+        body,
+        userId,
+        { draft: parseDraftFlag(draft) },
+        ctx.currentUser,
+      ),
     );
   }
 
@@ -189,7 +197,7 @@ export class FormController {
   ): Promise<ApiEnvelope<null>> {
     await this.assertRecordAction(ctx, id, 'delete');
     const userId = Number(ctx.currentUser!.id);
-    await this.formRecordService.deleteRecord(id, recordId, userId);
+    await this.formRecordService.deleteRecord(id, recordId, userId, ctx.currentUser);
     return success(null);
   }
 }

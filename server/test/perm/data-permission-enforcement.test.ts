@@ -110,4 +110,89 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
       expect(adminAll.total).toBe(5);
     });
   });
+
+  describe('记录详情、编辑与删除', () => {
+    test('受限用户按 ID 读取非本人记录返回 404「记录不存在」，本人记录详情正常；非受限用户行为不变', async () => {
+      const { formId, menuId } = await createFormWithMenu();
+      const restricted = await createFormUser(menuId, 'restr2', { restricted: true });
+      const normal = await createFormUser(menuId, 'normal2');
+      const adminRecord = await fx.createRecord(formId, { reason: '管理员记录', days: 5 });
+      const ownRecord = await fx.createRecord(
+        formId,
+        { reason: '本人记录', days: 1 },
+        { token: restricted.token, menuId },
+      );
+
+      const other = await fx.get(`/api/forms/${formId}/records/${adminRecord.id}`, restricted.token);
+      expect(other.status).toBe(404);
+      expect(other.body.message).toBe('记录不存在');
+
+      const own = await fx.get(`/api/forms/${formId}/records/${ownRecord.id}`, restricted.token);
+      expect(own.status).toBe(200);
+      expect(own.body.data).toMatchObject({ id: ownRecord.id, reason: '本人记录', createdBy: restricted.id });
+
+      const normalOther = await fx.get(`/api/forms/${formId}/records/${adminRecord.id}`, normal.token);
+      expect(normalOther.status).toBe(200);
+      expect(normalOther.body.data).toMatchObject({ id: adminRecord.id, reason: '管理员记录' });
+
+      const missing = await fx.get(`/api/forms/${formId}/records/999999`, restricted.token);
+      expect(missing.status).toBe(404);
+      expect(missing.body.message).toBe('记录不存在');
+    });
+
+    test('受限用户编辑/删除非本人记录返回 404「记录不存在」，本人记录正常；非受限用户行为不变', async () => {
+      const { formId, menuId } = await createFormWithMenu();
+      const restricted = await createFormUser(menuId, 'restr3', { restricted: true });
+      const normal = await createFormUser(menuId, 'normal3');
+      const adminRecord = await fx.createRecord(formId, { reason: '他人记录', days: 2 });
+      const ownRecord = await fx.createRecord(
+        formId,
+        { reason: '本人记录', days: 1 },
+        { token: restricted.token, menuId },
+      );
+
+      const updateOther = await fx.updateRecord(
+        formId,
+        adminRecord.id,
+        { reason: '篡改' },
+        { token: restricted.token, menuId },
+      );
+      expect(updateOther.status).toBe(404);
+      expect(updateOther.body.message).toBe('记录不存在');
+
+      const deleteOther = await fx.deleteRecord(formId, adminRecord.id, { token: restricted.token, menuId });
+      expect(deleteOther.status).toBe(404);
+      expect(deleteOther.body.message).toBe('记录不存在');
+
+      // 他人记录未被改动或删除
+      const untouched = await fx.get(`/api/forms/${formId}/records/${adminRecord.id}`, adminToken);
+      expect(untouched.status).toBe(200);
+      expect(untouched.body.data).toMatchObject({ reason: '他人记录', days: 2 });
+
+      const updateOwn = await fx.updateRecord(
+        formId,
+        ownRecord.id,
+        { reason: '修改本人记录' },
+        { token: restricted.token, menuId },
+      );
+      expect(updateOwn.status).toBe(200);
+      expect(updateOwn.body.data).toMatchObject({ reason: '修改本人记录', updatedBy: restricted.id });
+
+      const deleteOwn = await fx.deleteRecord(formId, ownRecord.id, { token: restricted.token, menuId });
+      expect(deleteOwn.status).toBe(200);
+      const gone = await fx.get(`/api/forms/${formId}/records/${ownRecord.id}`, adminToken);
+      expect(gone.status).toBe(404);
+
+      // 非受限用户对他人记录的编辑/删除保持现有行为
+      const updateByNormal = await fx.updateRecord(
+        formId,
+        adminRecord.id,
+        { reason: '普通用户修改' },
+        { token: normal.token, menuId },
+      );
+      expect(updateByNormal.status).toBe(200);
+      const deleteByNormal = await fx.deleteRecord(formId, adminRecord.id, { token: normal.token, menuId });
+      expect(deleteByNormal.status).toBe(200);
+    });
+  });
 });

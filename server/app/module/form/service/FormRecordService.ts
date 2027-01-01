@@ -566,12 +566,20 @@ export class FormRecordService {
     return { list, total, page, pageSize };
   }
 
-  /** 业务记录详情（不存在或已软删返回 404） */
-  async getRecord(rawFormId: unknown, rawRecordId: unknown): Promise<FormRecordItem> {
+  /** 业务记录详情（不存在或已软删返回 404；受限且非本人创建时按 404「记录不存在」拒绝） */
+  async getRecord(
+    rawFormId: unknown,
+    rawRecordId: unknown,
+    viewer?: DataPermissionSubject | null,
+  ): Promise<FormRecordItem> {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
     const recordId = parseRecordId(rawRecordId);
     const row = await this.findRecordRowOrThrow(meta, recordId);
+    const restrictedUserId = await this.restrictedViewerId(viewer);
+    if (restrictedUserId !== null && !this.isRecordCreator(row, restrictedUserId)) {
+      throw new ApiError(404, '记录不存在');
+    }
     const [record] = await this.rowsToRecords(meta, [row]);
     return record;
   }
@@ -855,19 +863,27 @@ export class FormRecordService {
     return { total: entries.length, imported: validatedRows.length, errors: [] };
   }
 
-  /** 更新业务记录（部分字段更新）：校验必填与类型，维护 updated_by/at；草稿保存（options.draft）跳过必填校验 */
+  /**
+   * 更新业务记录（部分字段更新）：校验必填与类型，维护 updated_by/at；草稿保存（options.draft）跳过必填校验。
+   * 查看者受限且非本人创建时按 404「记录不存在」拒绝（只读例外仅限查看，不适用编辑）。
+   */
   async updateRecord(
     rawFormId: unknown,
     rawRecordId: unknown,
     input: unknown,
     userId: number,
     options: { draft?: boolean } = {},
+    viewer?: DataPermissionSubject | null,
   ): Promise<FormRecordItem> {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
     const recordId = parseRecordId(rawRecordId);
     const payload = requireRecordPayload(input);
     const existingRow = await this.findRecordRowOrThrow(meta, recordId);
+    const restrictedUserId = await this.restrictedViewerId(viewer);
+    if (restrictedUserId !== null && !this.isRecordCreator(existingRow, restrictedUserId)) {
+      throw new ApiError(404, '记录不存在');
+    }
     // 审批期间允许编辑（#87 F3：编辑入口纯保存，不再锁定字段；是否可编辑由入口按钮权限控制，删除仍受审批中限制）
 
     const sets: string[] = [];
@@ -935,12 +951,24 @@ export class FormRecordService {
     return this.getRecord(Number(meta.id), recordId);
   }
 
-  /** 软删业务记录：置 is_deleted = 1 并记录删除人/删除时间（deleted_by/deleted_at）与 updated_by/at */
-  async deleteRecord(rawFormId: unknown, rawRecordId: unknown, userId: number): Promise<void> {
+  /**
+   * 软删业务记录：置 is_deleted = 1 并记录删除人/删除时间（deleted_by/deleted_at）与 updated_by/at。
+   * 查看者受限且非本人创建时按 404「记录不存在」拒绝（先于审批中校验，不泄露记录存在性）。
+   */
+  async deleteRecord(
+    rawFormId: unknown,
+    rawRecordId: unknown,
+    userId: number,
+    viewer?: DataPermissionSubject | null,
+  ): Promise<void> {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
     const recordId = parseRecordId(rawRecordId);
     const row = await this.findRecordRowOrThrow(meta, recordId);
+    const restrictedUserId = await this.restrictedViewerId(viewer);
+    if (restrictedUserId !== null && !this.isRecordCreator(row, restrictedUserId)) {
+      throw new ApiError(404, '记录不存在');
+    }
     if (String(row.flow_status ?? 'none') === 'pending') {
       throw new ApiError(400, '记录正在审批中，不可删除');
     }
@@ -960,6 +988,11 @@ export class FormRecordService {
     }
     const restricted = await this.dataPermissionService.isRestricted(viewer);
     return restricted ? Number(viewer.id) : null;
+  }
+
+  /** 记录创建人是否为指定用户（历史数据 created_by 为空视为非本人创建） */
+  private isRecordCreator(row: Record<string, unknown>, userId: number): boolean {
+    return toNullableNumber(row.created_by) === userId;
   }
 
   private async findRecordRowOrThrow(meta: FormItem, recordId: number): Promise<Record<string, unknown>> {
