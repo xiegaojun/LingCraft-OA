@@ -146,4 +146,25 @@ test.describe('默认规则合法：级联与容器（#141）', () => {
     await expectReject(emptyFcTable, '表格布局至少需要一个单元格');
     await expectReject([], '请至少添加一个字段');
   });
+
+  test('预置子项可在设计器内编辑与删除，删光后保存触发服务端原有提示', async ({ page }) => {
+    test.setTimeout(240_000);
+    await loginAsAdmin(page);
+    const designer = await openDesignerForNewForm(page, '容器子项编辑单', 'e2e_t141_edit');
+
+    await clickPaletteExact(designer, '子表单');
+    await clickPaletteExact(designer, '表格表单');
+    await clickPaletteExact(designer, '表格布局');
+
+    const subFieldTool = designer.locator('._fd-group-drag ._fd-drag-tool').first();
+    await expect(subFieldTool).toBeVisible();
+    await subFieldTool.click();
+    await expect(rightItem(designer, '字段名称')).toBeVisible();
+    await fillRight(designer, '字段名称', '品名');
+    await expect(subFieldTool).toContainText('品名');
+
+    await subFieldTool.locator('._fd-drag-r > ._fd-drag-danger').click();
+    await clickDesignerToolbar(designer, '保存');
+    await expect(designer.getByTestId('designer-error')).toContainText('子表单「子表单」至少需要一个子字段');
+  });
 });

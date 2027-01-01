@@ -3,6 +3,13 @@ import FcDesigner from '@form-create/designer';
 // 官方 zh-cn 语言包（UMD/CJS 入口，无类型声明），在其基础上覆盖组件菜单显示名称
 // @ts-expect-error 语言包入口无类型声明
 import zhCnLocaleModule from '@form-create/designer/locale/zh-cn.js';
+// 上游拖拽规则只读引用：在其基础上补默认子项配置，不 fork 或改写上游文件
+// @ts-expect-error 上游规则模块无类型声明
+import upstreamGroupRule from '@form-create/designer/src/config/rule/group.js';
+// @ts-expect-error 上游规则模块无类型声明
+import upstreamTableRule from '@form-create/designer/src/config/rule/table.js';
+// @ts-expect-error 上游规则模块无类型声明
+import upstreamTableFormColumnRule from '@form-create/designer/src/config/rule/tableFormColumn.js';
 import {
   CHART_COMPONENT_NAMES,
   CHART_DEFAULT_HEIGHT,
@@ -349,20 +356,7 @@ function defaultSubField(): Record<string, unknown> {
   return { name: 'name', label: '名称', type: 'input', required: false, options: [] };
 }
 
-/** 子表单/表格表单列内预置的合法子字段（设计器规则，可由用户修改或删除） */
-function defaultDesignerSubField(title = '名称'): DesignerRule {
-  return {
-    type: 'input',
-    _fc_drag_tag: 'input',
-    field: nextFieldName('sub'),
-    title,
-    info: '',
-    $required: false,
-    props: {},
-  };
-}
-
-/** 表格布局预置单元格（slot 行:列，与官方 fcTable 与 lcTable43 模板一致） */
+/** 表格布局单元格（slot 行:列，与官方 lcTable43 模板一致） */
 function defaultTableCell(slot: string): Record<string, unknown> {
   return {
     type: 'div',
@@ -1327,6 +1321,61 @@ const tableFormDragRule = {
   },
 };
 
+/** 覆盖官方 group：新拖入由 design makeRule 生成 1 个可编辑/删除的子字段（ADR-0030） */
+const groupDragRule = {
+  ...upstreamGroupRule,
+  children: 'input',
+  childrenLen: 1,
+};
+
+/** 覆盖官方 tableFormColumn：新列自带 1 个可编辑/删除的子字段，避免空列被服务端拒绝 */
+const tableFormColumnDragRule = {
+  ...upstreamTableFormColumnRule,
+  children: 'input',
+  childrenLen: 1,
+};
+
+/** 表格布局单元格（辅助规则，仅作为 fcTable 的默认/新增子项） */
+const fcTableCellDragRule = {
+  name: 'fcTableCell',
+  icon: 'icon-cell',
+  aide: true,
+  drag: true,
+  dragBtn: false,
+  mask: false,
+  style: false,
+  rule() {
+    return { type: 'div', native: true, props: {}, children: [''] };
+  },
+  parseRule(rule: DesignerRule) {
+    // 服务端 div 节点要求 space/text 拖拽标识
+    rule._fc_drag_tag = 'text';
+  },
+  props(_rule: unknown, { t }: { t: (name: string) => string }) {
+    return designerStatic.localeProps(t, 'text.props', [
+      { type: 'input', field: 'formCreateChild', props: { type: 'textarea' } },
+    ]);
+  },
+};
+
+/** 覆盖官方 fcTable：新拖入预置 1 个可编辑/删除的单元格，并在 parseRule 补齐 slot（ADR-0030） */
+const fcTableDragRule = {
+  ...upstreamTableRule,
+  children: 'fcTableCell',
+  childrenLen: 1,
+  parseRule(rule: DesignerRule) {
+    const grid = (rule.props?.rule ?? {}) as { row?: number; col?: number };
+    const col = typeof grid.col === 'number' && grid.col > 0 ? grid.col : 4;
+    const children = Array.isArray(rule.children) ? rule.children : [];
+    rule.children = children.map((child, index) => {
+      if (child && typeof child === 'object' && !('slot' in child)) {
+        return { ...child, slot: `${Math.floor(index / col) + 1}:${(index % col) + 1}` };
+      }
+      return child;
+    });
+  },
+};
+
 /** 覆盖官方 elTabs：新拖入默认创建一个选项卡面板（原生 40 项之一，标签页必须包含 elTabPane） */
 const elTabsDragRule = {
   menu: 'layout',
@@ -1454,6 +1503,10 @@ designerStatic.addDragRule([
   dialogDragRule,
   drawerDragRule,
   tableFormDragRule,
+  tableFormColumnDragRule,
+  groupDragRule,
+  fcTableDragRule,
+  fcTableCellDragRule,
   elTabsDragRule,
   elCollapseDragRule,
   textDragRule,
@@ -1988,25 +2041,12 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   signaturePad: (rule) => {
     rule.field = nextFieldName('signature');
   },
-  // 官方子表单/表格表单：预置可编辑/删除的合法子项（ADR-0030）
+  // 官方子表单/表格表单：默认子项由拖拽规则 children/childrenLen 经 makeRule 生成（ADR-0030）
   group: (rule) => {
     rule.field = nextFieldName('subform');
-    if (!Array.isArray(rule.children) || rule.children.length === 0) {
-      rule.children = [defaultDesignerSubField()];
-    }
   },
   tableForm: (rule) => {
     rule.field = nextFieldName('tableform');
-  },
-  tableFormColumn: (rule) => {
-    if (!Array.isArray(rule.children) || rule.children.length === 0) {
-      rule.children = [defaultDesignerSubField()];
-    }
-  },
-  fcTable: (rule) => {
-    if (!Array.isArray(rule.children) || rule.children.length === 0) {
-      rule.children = [defaultTableCell('1:1')];
-    }
   },
   subForm: (rule) => {
     rule.title = '分组';
