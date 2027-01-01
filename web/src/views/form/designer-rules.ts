@@ -3,6 +3,13 @@ import FcDesigner from '@form-create/designer';
 // 官方 zh-cn 语言包（UMD/CJS 入口，无类型声明），在其基础上覆盖组件菜单显示名称
 // @ts-expect-error 语言包入口无类型声明
 import zhCnLocaleModule from '@form-create/designer/locale/zh-cn.js';
+// 上游拖拽规则只读引用：在其基础上补默认子项配置，不 fork 或改写上游文件
+// @ts-expect-error 上游规则模块无类型声明
+import upstreamGroupRule from '@form-create/designer/src/config/rule/group.js';
+// @ts-expect-error 上游规则模块无类型声明
+import upstreamTableRule from '@form-create/designer/src/config/rule/table.js';
+// @ts-expect-error 上游规则模块无类型声明
+import upstreamTableFormColumnRule from '@form-create/designer/src/config/rule/tableFormColumn.js';
 import {
   CHART_COMPONENT_NAMES,
   CHART_DEFAULT_HEIGHT,
@@ -347,6 +354,18 @@ const stepFormDragRule = {
 
 function defaultSubField(): Record<string, unknown> {
   return { name: 'name', label: '名称', type: 'input', required: false, options: [] };
+}
+
+/** 表格布局单元格（slot 行:列，与官方 lcTable43 模板一致） */
+function defaultTableCell(slot: string): Record<string, unknown> {
+  return {
+    type: 'div',
+    _fc_drag_tag: 'text',
+    native: true,
+    props: {},
+    children: [''],
+    slot,
+  };
 }
 
 function nestedTableRule(name: string, label: string, prefix: string, nested: boolean) {
@@ -1197,14 +1216,7 @@ const table43TemplateDragRule = {
     const children: Array<Record<string, unknown>> = [];
     for (let row = 1; row <= 3; row += 1) {
       for (let col = 1; col <= 4; col += 1) {
-        children.push({
-          type: 'div',
-          _fc_drag_tag: 'text',
-          native: true,
-          props: {},
-          children: [''],
-          slot: `${row}:${col}`,
-        });
+        children.push(defaultTableCell(`${row}:${col}`));
       }
     }
     return {
@@ -1248,6 +1260,7 @@ const tableFormDragRule = {
   sqlType: 'array',
   event: ['change', 'add', 'delete'],
   children: 'tableFormColumn',
+  childrenLen: 1,
   loadRule(rule: DesignerRule) {
     if (!rule.props) rule.props = {};
     const columns = Array.isArray(rule.props.columns) ? (rule.props.columns as TableFormColumnRaw[]) : [];
@@ -1305,6 +1318,61 @@ const tableFormDragRule = {
       { type: 'inputNumber', field: 'max', title: '最大行数', props: { min: 0 } },
       { type: 'switch', field: 'copyable', title: '允许复制行（LingCraft 扩展）', value: false },
     ];
+  },
+};
+
+/** 覆盖官方 group：新拖入由 design makeRule 生成 1 个可编辑/删除的子字段（ADR-0030） */
+const groupDragRule = {
+  ...upstreamGroupRule,
+  children: 'input',
+  childrenLen: 1,
+};
+
+/** 覆盖官方 tableFormColumn：新列自带 1 个可编辑/删除的子字段，避免空列被服务端拒绝 */
+const tableFormColumnDragRule = {
+  ...upstreamTableFormColumnRule,
+  children: 'input',
+  childrenLen: 1,
+};
+
+/** 表格布局单元格（辅助规则，仅作为 fcTable 的默认/新增子项） */
+const fcTableCellDragRule = {
+  name: 'fcTableCell',
+  icon: 'icon-cell',
+  aide: true,
+  drag: true,
+  dragBtn: false,
+  mask: false,
+  style: false,
+  rule() {
+    return { type: 'div', native: true, props: {}, children: [''] };
+  },
+  parseRule(rule: DesignerRule) {
+    // 服务端 div 节点要求 space/text 拖拽标识
+    rule._fc_drag_tag = 'text';
+  },
+  props(_rule: unknown, { t }: { t: (name: string) => string }) {
+    return designerStatic.localeProps(t, 'text.props', [
+      { type: 'input', field: 'formCreateChild', props: { type: 'textarea' } },
+    ]);
+  },
+};
+
+/** 覆盖官方 fcTable：新拖入预置 1 个可编辑/删除的单元格，并在 parseRule 补齐 slot（ADR-0030） */
+const fcTableDragRule = {
+  ...upstreamTableRule,
+  children: 'fcTableCell',
+  childrenLen: 1,
+  parseRule(rule: DesignerRule) {
+    const grid = (rule.props?.rule ?? {}) as { row?: number; col?: number };
+    const col = typeof grid.col === 'number' && grid.col > 0 ? grid.col : 4;
+    const children = Array.isArray(rule.children) ? rule.children : [];
+    rule.children = children.map((child, index) => {
+      if (child && typeof child === 'object' && !('slot' in child)) {
+        return { ...child, slot: `${Math.floor(index / col) + 1}:${(index % col) + 1}` };
+      }
+      return child;
+    });
   },
 };
 
@@ -1435,6 +1503,10 @@ designerStatic.addDragRule([
   dialogDragRule,
   drawerDragRule,
   tableFormDragRule,
+  tableFormColumnDragRule,
+  groupDragRule,
+  fcTableDragRule,
+  fcTableCellDragRule,
   elTabsDragRule,
   elCollapseDragRule,
   textDragRule,
@@ -1900,6 +1972,26 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   },
   cascader: (rule) => {
     rule.field = nextFieldName('cascader');
+    // 官方默认生成 3 层树选项，超过服务端 props JSON 深度上限 6；压到 2 层（ADR-0030）
+    const props = ensureProps(rule);
+    props.options = [
+      {
+        label: '选项01',
+        value: '1',
+        children: [
+          { label: '选项01-1', value: '1-1' },
+          { label: '选项01-2', value: '1-2' },
+        ],
+      },
+      {
+        label: '选项02',
+        value: '2',
+        children: [
+          { label: '选项02-1', value: '2-1' },
+          { label: '选项02-2', value: '2-2' },
+        ],
+      },
+    ];
   },
   upload: (rule) => {
     rule.field = nextFieldName('upload');
@@ -1949,7 +2041,7 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   signaturePad: (rule) => {
     rule.field = nextFieldName('signature');
   },
-  // 官方子表单/表格表单
+  // 官方子表单/表格表单：默认子项由拖拽规则 children/childrenLen 经 makeRule 生成（ADR-0030）
   group: (rule) => {
     rule.field = nextFieldName('subform');
   },
