@@ -295,14 +295,14 @@ describe('用户远程选择器、详情与 SQL 分页（票 #69 切片 B，Seam
     const basic = await withAuth(app.httpRequest().get('/api/depts/tree?basic=1'));
     expect(basic.status).toBe(200);
     const root = basic.body.data[0] as Record<string, unknown>;
-    expect(Object.keys(root).sort()).toEqual(['children', 'id', 'name', 'parentId', 'sort'].sort());
+    expect(Object.keys(root).sort()).toEqual(['children', 'dataPermission', 'id', 'name', 'parentId', 'sort'].sort());
 
     const options = await withAuth(app.httpRequest().get('/api/users/options'));
     expect(options.status).toBe(200);
     expect(Array.isArray(options.body.data.depts)).toBe(true);
     expect(Array.isArray(options.body.data.roles)).toBe(true);
     expect(Object.keys(options.body.data.depts[0]).sort()).toEqual(
-      ['children', 'id', 'name', 'parentId', 'sort'].sort(),
+      ['children', 'dataPermission', 'id', 'name', 'parentId', 'sort'].sort(),
     );
   });
 
