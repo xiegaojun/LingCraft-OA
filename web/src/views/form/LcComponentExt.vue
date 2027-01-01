@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref, watch, watchEffect, type Ref } from 'vue';
+import { computed, inject, onUnmounted, ref, watch, watchEffect, type Ref } from 'vue';
 import { collectFormulaFieldsFromRules, type FormulaFieldInput } from '@/utils/formula';
 import { analyzeFormulaExpression } from './formula-dialog';
 import LcFormulaDialog from './LcFormulaDialog.vue';
@@ -71,6 +71,7 @@ const linkageGuard = inject<LinkageGuardState>('lcLinkageGuard', {
   issues: [],
   focus: null,
 });
+const linkageNotice = inject<((message: string) => void) | undefined>('lcLinkageNotice', undefined);
 const extRoot = ref<HTMLElement | null>(null);
 const rule = computed<ActiveRule | null>(() => designer?.setupState?.activeRule ?? null);
 const isField = computed(() => typeof rule.value?.field === 'string' && rule.value?.field !== '');
@@ -176,6 +177,7 @@ const formulaStatus = computed<FormulaStatus | null>(() => {
 const linkageMode = ref<'visual' | 'json'>('visual');
 const linkageJsonText = ref('');
 const linkageWrittenJson = ref('');
+const linkageJsonField = ref('');
 const linkageJsonMessage = ref<LinkageJsonMessage | null>(null);
 const linkageJsonDirty = computed(
   () => linkageMode.value === 'json' && linkageJsonText.value !== linkageWrittenJson.value,
@@ -432,6 +434,16 @@ watch(
   () => resetLinkageState(),
 );
 
+// 上游属性面板按 activeRule._fc_id 加 key：切换组件/撤销重做时本组件会卸载；
+// 若 JSON 尚未写回，明确提示用户，避免静默丢弃编辑内容。
+onUnmounted(() => {
+  if (linkageJsonDirty.value) {
+    linkageNotice?.(
+      `字段「${linkageJsonField.value || activeFieldName.value}」的联动 JSON 尚未写回，切换后该编辑未生效`,
+    );
+  }
+});
+
 function onJsonTextUpdate(value: string): void {
   linkageJsonText.value = value;
   if (value !== linkageWrittenJson.value && linkageJsonMessage.value?.ok) {
@@ -442,6 +454,7 @@ function onJsonTextUpdate(value: string): void {
 function switchLinkageMode(mode: 'visual' | 'json'): void {
   if (linkageMode.value === mode) return;
   if (mode === 'json') {
+    linkageJsonField.value = activeFieldName.value;
     linkageWrittenJson.value = JSON.stringify(linkageEntries.value, null, 2);
     linkageJsonText.value = linkageWrittenJson.value;
     linkageJsonMessage.value = null;

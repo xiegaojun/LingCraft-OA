@@ -349,6 +349,9 @@ provide('lcFormulaBaseline', ref(collectFormulaBaseline(savedFormulaBaselineRule
 /** 联动编辑器写回状态：由 LcComponentExt 实时同步，供保存前拦截未写回/缺比较值并定位 */
 const linkageGuard = reactive<LinkageGuardState>({ jsonDirty: false, jsonField: '', issues: [], focus: null });
 provide('lcLinkageGuard', linkageGuard);
+provide('lcLinkageNotice', (message: string) => {
+  errorMessage.value = message;
+});
 
 let unsubscribeTabSaved: (() => void) | null = null;
 

@@ -76,6 +76,15 @@ test.describe('联动编辑器可靠写回（#145 Seam B）', () => {
     await expect(linkage.getByTestId('lc-linkage-json-dirty')).toHaveCount(0);
     await expect(linkage.getByTestId('lc-linkage-json-ok')).toContainText('已校验通过');
 
+    // 写回后切换组件、撤销重做仍保留
+    await selectDesignerOutlineItem(designer, '金额');
+    await selectDesignerOutlineItem(designer, '类型');
+    await expect(linkage.getByTestId('lc-linkage-count')).toHaveText('1 / 30 条');
+    await designer.locator('._fc-m-tools .icon-pre-step').click();
+    await designer.locator('._fc-m-tools .icon-next-step').click();
+    await selectDesignerOutlineItem(designer, '类型');
+    await expect(linkage.getByTestId('lc-linkage-count')).toHaveText('1 / 30 条');
+
     const saveRequestPromise = page.waitForRequest(
       (request) => request.method() === 'PUT' && request.url().includes('/api/forms/'),
     );
@@ -152,5 +161,30 @@ test.describe('联动编辑器可靠写回（#145 Seam B）', () => {
     expect(payload.rule.find((node) => node.field === 'kind')?.control).toEqual([
       { rule: ['remark'], condition: '==', value: 'formal', method: 'visible' },
     ]);
+  });
+
+  test('JSON 空比较值写回被拦下；未写回 JSON 在切换组件时给出明确提示', async ({ page, request }) => {
+    test.setTimeout(180_000);
+    await openLinkageDesigner(page, request, '写回空值单', 'e2e_t145_empty_json');
+    await selectDesignerOutlineItem(page.getByTestId('form-designer'), '类型');
+    const designer = page.getByTestId('form-designer');
+    const linkage = linkageOf(designer);
+    await linkage.getByTestId('lc-linkage-mode-json').click();
+    const jsonInput = linkage.getByTestId('lc-linkage-json');
+
+    for (const value of ['""', '[]', 'null']) {
+      await jsonInput.fill(`[{"rule":["remark"],"condition":"==","value":${value},"method":"hide"}]`);
+      await linkage.getByTestId('lc-linkage-json-apply').click();
+      await expect(linkage.getByTestId('lc-linkage-json-error')).toContainText('联动条件缺少比较值');
+      await expect(linkage.getByTestId('lc-linkage-json-error')).toContainText('未回写');
+    }
+    await jsonInput.fill('[{"rule":["remark"],"condition":"between","value":[10,""],"method":"hide"}]');
+    await linkage.getByTestId('lc-linkage-json-apply').click();
+    await expect(linkage.getByTestId('lc-linkage-json-error')).toContainText('联动条件缺少比较值');
+
+    await jsonInput.fill('[{"rule":["remark"],"condition":"==","value":"formal","method":"hide"}]');
+    await expect(linkage.getByTestId('lc-linkage-json-dirty')).toBeVisible();
+    await selectDesignerOutlineItem(designer, '金额');
+    await expect(designer.getByTestId('designer-error')).toContainText('尚未写回');
   });
 });
