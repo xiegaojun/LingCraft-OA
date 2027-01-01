@@ -92,7 +92,7 @@ function durationText(node: FormDurationLayoutNode): string {
     <el-link
       :type="node.linkType"
       :href="node.href"
-      :underline="node.underline"
+      :underline="node.underline ? 'always' : 'never'"
       :target="linkTarget(node.href)"
       :rel="linkTarget(node.href) ? 'noopener noreferrer' : undefined"
     >

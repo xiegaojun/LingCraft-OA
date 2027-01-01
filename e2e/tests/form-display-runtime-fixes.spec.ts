@@ -128,4 +128,48 @@ test.describe('展示组件运行时修复（#143，Seam B）', () => {
     expect(fullRowWidth).toBeGreaterThan(300);
     expect(width).toBeGreaterThan(fullRowWidth - 4);
   });
+
+  test('链接下划线：存储保持 boolean，勾选时运行时始终显示下划线且无 Element Plus boolean 弃用警告', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '链接下划线修复单',
+      tableName: 'e2e_display_link_fix',
+      fields: [{ name: 'title', label: '标题', type: 'input' }],
+      layout: [
+        { type: 'field', name: 'title' },
+        { type: 'link', content: '始终下划线', href: '/docs', underline: true },
+        { type: 'link', content: '无下划线', href: '/help', underline: false },
+      ],
+    })) as { id: number; layout: Array<Record<string, unknown>> };
+    expect(form.layout.find((node) => node.content === '始终下划线')).toMatchObject({ underline: true });
+    expect(form.layout.find((node) => node.content === '无下划线')).toMatchObject({ underline: false });
+
+    const warnings: string[] = [];
+    page.on('console', (message) => {
+      if (message.type() === 'warning' || message.type() === 'error') warnings.push(message.text());
+    });
+
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '链接下划线运行',
+      icon: '🔗',
+      sort: 255,
+      contentType: 'form',
+      target: String(form.id),
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+    const runtimeWin = await openRuntimeMenu(page, menu.id);
+    const underlined = runtimeWin.getByTestId('runtime-link').filter({ hasText: '始终下划线' }).locator('a');
+    const plain = runtimeWin.getByTestId('runtime-link').filter({ hasText: '无下划线' }).locator('a');
+    await expect(underlined).toBeVisible();
+    await expect(underlined).toHaveClass(/is-underline/);
+    expect(await underlined.evaluate((el) => getComputedStyle(el, '::after').borderBottomWidth)).toBe('1px');
+    await expect(plain).not.toHaveClass(/is-underline/);
+    expect(await plain.evaluate((el) => getComputedStyle(el, '::after').borderBottomWidth)).toBe('0px');
+    expect(warnings.filter((text) => text.includes('underline option (boolean)'))).toEqual([]);
+  });
 });
