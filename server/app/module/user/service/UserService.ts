@@ -9,6 +9,11 @@ import { bumpUserOptionsVersion } from '../../../lib/user_options_version.ts';
 import { parseBooleanFlag, parsePositiveIdListParam, requireObject } from '../../../lib/validation.ts';
 import { BCRYPT_ROUNDS, isSuperAdmin, SysUser, type UserStatus } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
+import {
+  DataPermissionService,
+  DATA_PERMISSION_SELF_SOURCE_NAME,
+  type DataPermissionSource,
+} from '../../perm/service/DataPermissionService.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
 import { SysUserRole } from '../../role/model/SysUserRole.ts';
 import {
@@ -129,6 +134,10 @@ export interface UserItem {
   status: UserStatus;
   /** 数据权限开关（用户自身开关；内置超管 admin 始终为 false） */
   dataPermission: boolean;
+  /** 实际是否受数据权限限制（自身/角色/部门开关并集，已含 admin 豁免） */
+  dataPermissionRestricted: boolean;
+  /** 生效来源明细：自身开关、全部关联角色与全部关联部门（含各自开关状态） */
+  dataPermissionSources: DataPermissionSource[];
   isBuiltin: boolean;
   isSuperAdmin: boolean;
   /** 角色 id 集合（按角色 id 升序） */
@@ -303,6 +312,9 @@ export class UserService {
 
   @Inject()
   private readonly SysUserDept: typeof SysUserDept;
+
+  @Inject()
+  private readonly dataPermissionService: DataPermissionService;
 
   /**
    * 用户管理列表（统一分页形状）：`keyword` 按账号/姓名/手机/邮箱/部门名称模糊搜索
@@ -1075,11 +1087,13 @@ export class UserService {
     }
 
     const { deptLinksByUser, deptNames } = deptContext;
+    const dataPermissionStates = await this.dataPermissionService.resolveForUsers(users);
     return users.map((user) => {
       const { deptIds, primaryDeptId } = this.resolveUserDepts(user, deptLinksByUser, deptNames);
       const roleIds = (roleIdsByUser.get(Number(user.id)) ?? [])
         .filter((roleId) => roleNameById.has(roleId))
         .sort((a, b) => a - b);
+      const dataPermissionState = dataPermissionStates.get(Number(user.id));
       return {
         id: Number(user.id),
         username: user.username,
@@ -1096,6 +1110,10 @@ export class UserService {
         deptNames: deptIds.map((deptId) => deptNames.get(deptId)!),
         status: user.status,
         dataPermission: user.dataPermission,
+        dataPermissionRestricted: dataPermissionState?.restricted ?? false,
+        dataPermissionSources: dataPermissionState?.sources ?? [
+          { type: 'self', id: null, name: DATA_PERMISSION_SELF_SOURCE_NAME, enabled: user.dataPermission },
+        ],
         isBuiltin: Boolean(user.isBuiltin),
         isSuperAdmin: isSuperAdmin({ username: user.username, isBuiltin: Boolean(user.isBuiltin) }),
         roleIds,

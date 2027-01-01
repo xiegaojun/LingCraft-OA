@@ -299,4 +299,219 @@ describe('数据权限配置：用户/角色/部门开关读写与生效判定�
       expect((await getUser(adminId)).body.data.dataPermission).toBe(false);
     });
   });
+
+  describe('数据权限生效判定与来源明细', () => {
+    async function getUserDetailOrThrow(id: number): Promise<UserItemBody> {
+      const res = await getUser(id);
+      expect(res.status).toBe(200);
+      return res.body.data as UserItemBody;
+    }
+
+    async function createUserWith(username: string, extra: Record<string, unknown> = {}): Promise<UserItemBody> {
+      const res = await createUser({ ...VALID_USER_BASE, username, ...extra });
+      expect(res.status).toBe(200);
+      return res.body.data as UserItemBody;
+    }
+
+    async function createRoleWith(name: string, extra: Record<string, unknown> = {}): Promise<RoleItemBody> {
+      const res = await createRole({ name, ...extra });
+      expect(res.status).toBe(200);
+      return res.body.data as RoleItemBody;
+    }
+
+    async function createDeptWith(name: string, extra: Record<string, unknown> = {}): Promise<DeptNodeBody> {
+      const res = await createDept({ name, ...extra });
+      expect(res.status).toBe(200);
+      return res.body.data as DeptNodeBody;
+    }
+
+    test('仅自身开关开启即受限，关闭后下一次请求恢复不受限，来源含自身与所属部门', async () => {
+      const user = await createUserWith('selfonly', { deptId: rootDeptId });
+      expect(user.dataPermissionRestricted).toBe(false);
+      expect(user.dataPermissionSources).toEqual([
+        { type: 'self', id: null, name: '自身开关', enabled: false },
+        { type: 'dept', id: rootDeptId, name: '总部', enabled: false },
+      ]);
+
+      const opened = await updateUser(user.id, { dataPermission: true });
+      expect(opened.body.data).toMatchObject({ dataPermission: true, dataPermissionRestricted: true });
+      expect(opened.body.data.dataPermissionSources).toEqual([
+        { type: 'self', id: null, name: '自身开关', enabled: true },
+        { type: 'dept', id: rootDeptId, name: '总部', enabled: false },
+      ]);
+
+      const detail = await getUserDetailOrThrow(user.id);
+      expect(detail.dataPermissionRestricted).toBe(true);
+      expect(detail.dataPermissionSources[0]).toEqual({ type: 'self', id: null, name: '自身开关', enabled: true });
+
+      const listed = (await listUsers()).find((item) => item.id === user.id);
+      expect(listed).toMatchObject({
+        dataPermission: true,
+        dataPermissionRestricted: true,
+        dataPermissionSources: detail.dataPermissionSources,
+      });
+
+      const closed = await updateUser(user.id, { dataPermission: false });
+      expect(closed.body.data).toMatchObject({ dataPermission: false, dataPermissionRestricted: false });
+    });
+
+    test('仅角色开关开启即受限，角色开关切换后下一次请求实时生效', async () => {
+      const role = await createRoleWith('数据权限角色A', { dataPermission: true });
+      const user = await createUserWith('roleonly', { deptId: rootDeptId, roleIds: [role.id] });
+
+      expect(user.dataPermissionRestricted).toBe(true);
+      expect(user.dataPermissionSources).toEqual([
+        { type: 'self', id: null, name: '自身开关', enabled: false },
+        { type: 'role', id: role.id, name: '数据权限角色A', enabled: true },
+        { type: 'dept', id: rootDeptId, name: '总部', enabled: false },
+      ]);
+
+      const closed = await updateRole(role.id, { dataPermission: false });
+      expect(closed.status).toBe(200);
+      expect((await getUserDetailOrThrow(user.id)).dataPermissionRestricted).toBe(false);
+
+      const reopened = await updateRole(role.id, { dataPermission: true });
+      expect(reopened.status).toBe(200);
+      const detail = await getUserDetailOrThrow(user.id);
+      expect(detail.dataPermissionRestricted).toBe(true);
+      expect(detail.dataPermissionSources[1]).toEqual({
+        type: 'role',
+        id: role.id,
+        name: '数据权限角色A',
+        enabled: true,
+      });
+    });
+
+    test('部门开关仅作用于直属成员（含兼任）：兼任命中、子部门不继承、非成员负责人不纳入', async () => {
+      const parentDept = await createDeptWith('开启部门', { parentId: rootDeptId, dataPermission: true });
+      const childDept = await createDeptWith('子部门', { parentId: parentDept.id });
+      const otherDept = await createDeptWith('兼任部门', { parentId: rootDeptId });
+
+      // 兼任成员：主部门为未开启部门，同时兼任开启部门 → 受限
+      const concurrent = await createUserWith('concurrent', {
+        deptIds: [otherDept.id, parentDept.id],
+        primaryDeptId: otherDept.id,
+      });
+      expect(concurrent.dataPermissionRestricted).toBe(true);
+      expect(concurrent.dataPermissionSources).toEqual([
+        { type: 'self', id: null, name: '自身开关', enabled: false },
+        { type: 'dept', id: otherDept.id, name: '兼任部门', enabled: false },
+        { type: 'dept', id: parentDept.id, name: '开启部门', enabled: true },
+      ]);
+
+      // 子部门成员不继承父部门开关
+      const childMember = await createUserWith('childmember', { deptId: childDept.id });
+      expect(childMember.dataPermissionRestricted).toBe(false);
+      expect(childMember.dataPermissionSources).toEqual([
+        { type: 'self', id: null, name: '自身开关', enabled: false },
+        { type: 'dept', id: childDept.id, name: '子部门', enabled: false },
+      ]);
+
+      // 部门负责人若非本部门直属成员不自动纳入
+      const leaderCandidate = await createUserWith('deptleader', { deptId: rootDeptId });
+      const ledDept = await createDeptWith('负责人部门', {
+        parentId: rootDeptId,
+        dataPermission: true,
+        leaderIds: [leaderCandidate.id],
+      });
+      const leaderDetail = await getUserDetailOrThrow(leaderCandidate.id);
+      expect(leaderDetail.dataPermissionRestricted).toBe(false);
+      expect(leaderDetail.dataPermissionSources.map((source) => source.name)).toEqual(['自身开关', '总部']);
+      expect(leaderDetail.dataPermissionSources.some((source) => source.id === ledDept.id)).toBe(false);
+    });
+
+    test('已软删的角色与部门不计入生效判定与来源明细', async () => {
+      const deletedRole = await createRoleWith('将软删角色', { dataPermission: true });
+      const roleUser = await createUserWith('softroleuser', { deptId: rootDeptId, roleIds: [deletedRole.id] });
+      expect(roleUser.dataPermissionRestricted).toBe(true);
+      await executeSql('UPDATE `sys_role` SET `is_deleted` = 1 WHERE `id` = ?', [deletedRole.id]);
+
+      const afterRoleDelete = await getUserDetailOrThrow(roleUser.id);
+      expect(afterRoleDelete.dataPermissionRestricted).toBe(false);
+      expect(afterRoleDelete.dataPermissionSources).toEqual([
+        { type: 'self', id: null, name: '自身开关', enabled: false },
+        { type: 'dept', id: rootDeptId, name: '总部', enabled: false },
+      ]);
+
+      const deletedDept = await createDeptWith('将软删部门', { parentId: rootDeptId, dataPermission: true });
+      const deptUser = await createUserWith('softdeptuser', {
+        deptIds: [rootDeptId, deletedDept.id],
+        primaryDeptId: rootDeptId,
+      });
+      expect(deptUser.dataPermissionRestricted).toBe(true);
+      await executeSql('UPDATE `sys_dept` SET `is_deleted` = 1 WHERE `id` = ?', [deletedDept.id]);
+
+      const afterDeptDelete = await getUserDetailOrThrow(deptUser.id);
+      expect(afterDeptDelete.dataPermissionRestricted).toBe(false);
+      expect(afterDeptDelete.dataPermissionSources).toEqual([
+        { type: 'self', id: null, name: '自身开关', enabled: false },
+        { type: 'dept', id: rootDeptId, name: '总部', enabled: false },
+      ]);
+    });
+
+    test('多来源组合：自身、多个角色与多个部门按并集判定并完整列出来源', async () => {
+      const roleA = await createRoleWith('组合角色A', { dataPermission: true });
+      const roleB = await createRoleWith('组合角色B');
+      const deptOn = await createDeptWith('组合开启部门', { parentId: rootDeptId, dataPermission: true });
+      const deptOff = await createDeptWith('组合关闭部门', { parentId: rootDeptId });
+      const user = await createUserWith('combo', {
+        deptIds: [deptOn.id, deptOff.id],
+        primaryDeptId: deptOn.id,
+        roleIds: [roleB.id, roleA.id],
+        dataPermission: true,
+      });
+      expect(user.dataPermissionRestricted).toBe(true);
+      expect(user.dataPermissionSources).toEqual([
+        { type: 'self', id: null, name: '自身开关', enabled: true },
+        { type: 'role', id: roleA.id, name: '组合角色A', enabled: true },
+        { type: 'role', id: roleB.id, name: '组合角色B', enabled: false },
+        { type: 'dept', id: deptOn.id, name: '组合开启部门', enabled: true },
+        { type: 'dept', id: deptOff.id, name: '组合关闭部门', enabled: false },
+      ]);
+
+      // 全部关闭后不受限，来源仍完整保留且均未开启
+      await updateUser(user.id, { dataPermission: false });
+      await updateRole(roleA.id, { dataPermission: false });
+      await updateDept(deptOn.id, { dataPermission: false });
+      const detail = await getUserDetailOrThrow(user.id);
+      expect(detail.dataPermissionRestricted).toBe(false);
+      expect(detail.dataPermissionSources).toHaveLength(5);
+      expect(detail.dataPermissionSources.every((source) => source.enabled === false)).toBe(true);
+    });
+
+    test('admin 始终豁免：角色或部门开启且自身开关尝试开启仍不受限', async () => {
+      const admin = (await listUsers()).find((user) => user.username === 'admin')!;
+      const role = await createRoleWith('超管角色', { dataPermission: true });
+      await updateUser(admin.id, { roleIds: [role.id], dataPermission: true });
+      await updateDept(rootDeptId, { dataPermission: true });
+
+      const detail = await getUserDetailOrThrow(admin.id);
+      expect(detail.dataPermission).toBe(false);
+      expect(detail.dataPermissionRestricted).toBe(false);
+      expect(detail.dataPermissionSources).toEqual([
+        { type: 'self', id: null, name: '自身开关', enabled: false },
+        { type: 'role', id: role.id, name: '超管角色', enabled: true },
+        { type: 'dept', id: rootDeptId, name: '总部', enabled: true },
+      ]);
+      const listed = (await listUsers()).find((user) => user.id === admin.id);
+      expect(listed?.dataPermissionRestricted).toBe(false);
+    });
+
+    test('用户无任何部门关系行时沿用 sys_user.dept_id 回退口径', async () => {
+      const legacyDept = await createDeptWith('旧部门回退', { parentId: rootDeptId, dataPermission: true });
+      const user = await createUserWith('legacyfallback', { deptId: legacyDept.id });
+      // 清空关系行，模拟旧库仅有 sys_user.dept_id、无部门关系明细
+      await executeSql('DELETE FROM `sys_user_dept` WHERE `user_id` = ?', [user.id]);
+      const detail = await getUserDetailOrThrow(user.id);
+      expect(detail.dataPermissionRestricted).toBe(true);
+      expect(detail.dataPermissionSources).toEqual([
+        { type: 'self', id: null, name: '自身开关', enabled: false },
+        { type: 'dept', id: legacyDept.id, name: '旧部门回退', enabled: true },
+      ]);
+
+      // 关闭部门开关后下一次请求即不受限
+      await updateDept(legacyDept.id, { dataPermission: false });
+      expect((await getUserDetailOrThrow(user.id)).dataPermissionRestricted).toBe(false);
+    });
+  });
 });
