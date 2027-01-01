@@ -114,6 +114,8 @@ export interface DeptItem {
   leaderNames: string[];
   /** 直属该部门的用户数（不含子部门；按用户-部门关系统计） */
   userCount: number;
+  /** 数据权限开关：开启后本部门直属成员（含兼任成员）仅可见本人直接新建的业务数据（不含下级子部门） */
+  dataPermission: boolean;
 }
 
 /** 部门树节点：children 为下级部门（按排序值升序） */
@@ -121,12 +123,13 @@ export interface DeptTreeNode extends DeptItem {
   children: DeptTreeNode[];
 }
 
-/** 轻量部门树节点：仅基础结构字段，供用户表单部门选择与部门下拉使用 */
+/** 轻量部门树节点：仅基础结构字段（含部门数据权限开关），供用户表单部门选择与部门下拉使用 */
 export interface BasicDeptTreeNode {
   id: number;
   name: string;
   parentId: number | null;
   sort: number;
+  dataPermission: boolean;
   children: BasicDeptTreeNode[];
 }
 
