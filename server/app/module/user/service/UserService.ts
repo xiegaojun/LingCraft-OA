@@ -6,7 +6,7 @@ import { escapeLikeLiteral, parseBatchDeleteIds, type ListPage, type ListQuery }
 import { inPlaceholders, rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { parseTableSort, type TableSortInput } from '../../../lib/table_sort.ts';
 import { bumpUserOptionsVersion } from '../../../lib/user_options_version.ts';
-import { parsePositiveIdListParam, requireObject } from '../../../lib/validation.ts';
+import { parseBooleanFlag, parsePositiveIdListParam, requireObject } from '../../../lib/validation.ts';
 import { BCRYPT_ROUNDS, isSuperAdmin, SysUser, type UserStatus } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
 import { SysRole } from '../../role/model/SysRole.ts';
@@ -83,6 +83,7 @@ interface UserRowData {
   lastSeenAt: Date | string | null;
   deptId: number | null;
   status: UserStatus;
+  dataPermission: boolean;
   isBuiltin: boolean;
 }
 
@@ -97,6 +98,7 @@ function toUserRowData(row: Record<string, unknown>): UserRowData {
     lastSeenAt: (row.last_seen_at as Date | string | null | undefined) ?? null,
     deptId: row.dept_id === null || row.dept_id === undefined ? null : Number(row.dept_id),
     status: row.status as UserStatus,
+    dataPermission: Boolean(row.data_permission),
     isBuiltin: Boolean(row.is_builtin),
   };
 }
@@ -125,6 +127,8 @@ export interface UserItem {
   /** 所属部门名称集合（与 deptIds 一一对应、顺序一致） */
   deptNames: string[];
   status: UserStatus;
+  /** 数据权限开关（用户自身开关；内置超管 admin 始终为 false） */
+  dataPermission: boolean;
   isBuiltin: boolean;
   isSuperAdmin: boolean;
   /** 角色 id 集合（按角色 id 升序） */
@@ -134,6 +138,7 @@ export interface UserItem {
 }
 
 const USERNAME_MAX_LENGTH = 64;
+const DATA_PERMISSION_TYPE_ERROR = '数据权限开关必须为布尔值';
 const USER_STATUSES: UserStatus[] = ['enabled', 'disabled'];
 /** 在线判定阈值：最近 15 分钟内有认证请求 */
 const ONLINE_WINDOW_MS = 15 * 60 * 1000;
@@ -525,6 +530,8 @@ export class UserService {
     const idCard = parseIdCard(payload.idCard);
     const { deptIds, primaryDeptId } = await this.resolveCreateDeptAssignment(payload);
     const status = payload.status === undefined ? 'enabled' : parseStatus(payload.status);
+    const dataPermission =
+      'dataPermission' in payload ? parseBooleanFlag(payload.dataPermission, DATA_PERMISSION_TYPE_ERROR) : false;
     const roleIds = 'roleIds' in payload ? parseRoleIds(payload.roleIds) : [];
     await this.validateRoleIds(roleIds);
     await this.ensureUsernameAvailable(username);
@@ -537,9 +544,21 @@ export class UserService {
         const inserted = await rawQuery(
           this.SysUser,
           `INSERT INTO \`sys_user\`
-            (username, name, phone, email, id_card, dept_id, status, password_hash, is_builtin, is_deleted, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
-          [username, name, phone, email, idCard, primaryDeptId, status, passwordHash, 0, 0],
+            (username, name, phone, email, id_card, dept_id, status, data_permission, password_hash, is_builtin, is_deleted, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+          [
+            username,
+            name,
+            phone,
+            email,
+            idCard,
+            primaryDeptId,
+            status,
+            dataPermission ? 1 : 0,
+            passwordHash,
+            0,
+            0,
+          ],
           connection,
         );
         userId = Number(inserted.insertId);
@@ -573,6 +592,7 @@ export class UserService {
       idCard?: string | null;
       deptId?: number | null;
       status?: UserStatus;
+      dataPermission?: boolean;
     } = {};
     const deptAssignment = await this.resolveUpdateDeptAssignment(payload, userId);
     const hasRoleIds = 'roleIds' in payload;
@@ -611,6 +631,11 @@ export class UserService {
       }
       changes.status = status;
     }
+    if ('dataPermission' in payload) {
+      const dataPermission = parseBooleanFlag(payload.dataPermission, DATA_PERMISSION_TYPE_ERROR);
+      // 内置超管 admin 始终豁免：传入 true 时忽略，存储强制保持 false
+      changes.dataPermission = superAdmin ? false : dataPermission;
+    }
 
     const userColumnByKey: Record<string, string> = {
       username: 'username',
@@ -619,13 +644,17 @@ export class UserService {
       email: 'email',
       idCard: 'id_card',
       status: 'status',
+      dataPermission: 'data_permission',
     };
     try {
       await this.SysUser.transaction(async ({ connection }) => {
         const changeKeys = Object.keys(changes).filter((key) => userColumnByKey[key]);
         if (changeKeys.length > 0) {
           const setSql = changeKeys.map((key) => `\`${userColumnByKey[key]}\` = ?`).join(', ');
-          const values = changeKeys.map((key) => (changes as Record<string, unknown>)[key] ?? null);
+          const values = changeKeys.map((key) => {
+            const value = (changes as Record<string, unknown>)[key];
+            return typeof value === 'boolean' ? (value ? 1 : 0) : (value ?? null);
+          });
           await rawQuery(
             this.SysUser,
             `UPDATE \`sys_user\` SET ${setSql}, \`updated_at\` = NOW() WHERE \`id\` = ?`,
@@ -1001,7 +1030,7 @@ export class UserService {
     const userRows = rawQueryRows(
       await rawQuery(
         this.SysUser,
-        `SELECT id, username, name, phone, email, id_card, last_seen_at, dept_id, status, is_builtin
+        `SELECT id, username, name, phone, email, id_card, last_seen_at, dept_id, status, data_permission, is_builtin
          FROM \`sys_user\` WHERE id IN (${inPlaceholders(userIds)}) AND is_deleted = 0`,
         userIds,
       ),
@@ -1066,6 +1095,7 @@ export class UserService {
         primaryDeptId,
         deptNames: deptIds.map((deptId) => deptNames.get(deptId)!),
         status: user.status,
+        dataPermission: user.dataPermission,
         isBuiltin: Boolean(user.isBuiltin),
         isSuperAdmin: isSuperAdmin({ username: user.username, isBuiltin: Boolean(user.isBuiltin) }),
         roleIds,
