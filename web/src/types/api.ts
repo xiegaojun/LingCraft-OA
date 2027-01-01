@@ -133,6 +133,17 @@ export interface BasicDeptTreeNode {
   children: BasicDeptTreeNode[];
 }
 
+/** 数据权限来源类型：用户自身开关 / 所属角色 / 所属部门 */
+export type DataPermissionSourceType = 'self' | 'role' | 'dept';
+
+/** 数据权限单个生效来源：关联实体 id（self 为 null）、名称与该来源自身开关状态 */
+export interface DataPermissionSource {
+  type: DataPermissionSourceType;
+  id: number | null;
+  name: string;
+  enabled: boolean;
+}
+
 /** 用户（GLOSSARY: 系统账号，归属一个或多个部门、至多一个主部门；内置账号 admin 是超级管理员） */
 export interface UserItem {
   id: number;
@@ -157,6 +168,12 @@ export interface UserItem {
   /** 所属部门名称集合（与 deptIds 顺序一致） */
   deptNames: string[];
   status: UserStatus;
+  /** 数据权限开关（用户自身开关；内置超管 admin 始终为 false） */
+  dataPermission: boolean;
+  /** 实际是否受数据权限限制（自身/角色/部门开关并集，已含 admin 豁免） */
+  dataPermissionRestricted: boolean;
+  /** 生效来源明细：自身开关、全部关联角色与全部关联部门（含各自开关状态） */
+  dataPermissionSources: DataPermissionSource[];
   isBuiltin: boolean;
   isSuperAdmin: boolean;
   /** 角色 id 集合（按角色 id 升序） */
