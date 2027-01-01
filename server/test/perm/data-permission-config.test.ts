@@ -291,10 +291,9 @@ describe('数据权限配置：用户/角色/部门开关读写与生效判定�
       expect(attempted.status).toBe(200);
       expect(attempted.body.data.dataPermission).toBe(false);
 
-      const rows = await queryRows<{ data_permission: number }>(
-        'SELECT data_permission FROM `sys_user` WHERE id = ?',
-        [adminId],
-      );
+      const rows = await queryRows<{ data_permission: number }>('SELECT data_permission FROM `sys_user` WHERE id = ?', [
+        adminId,
+      ]);
       expect(Number(rows[0].data_permission)).toBe(0);
       expect((await getUser(adminId)).body.data.dataPermission).toBe(false);
     });

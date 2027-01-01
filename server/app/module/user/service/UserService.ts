@@ -558,19 +558,7 @@ export class UserService {
           `INSERT INTO \`sys_user\`
             (username, name, phone, email, id_card, dept_id, status, data_permission, password_hash, is_builtin, is_deleted, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
-          [
-            username,
-            name,
-            phone,
-            email,
-            idCard,
-            primaryDeptId,
-            status,
-            dataPermission ? 1 : 0,
-            passwordHash,
-            0,
-            0,
-          ],
+          [username, name, phone, email, idCard, primaryDeptId, status, dataPermission ? 1 : 0, passwordHash, 0, 0],
           connection,
         );
         userId = Number(inserted.insertId);
