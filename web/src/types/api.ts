@@ -114,6 +114,8 @@ export interface DeptItem {
   leaderNames: string[];
   /** 直属该部门的用户数（不含子部门；按用户-部门关系统计） */
   userCount: number;
+  /** 数据权限开关：开启后本部门直属成员（含兼任成员）仅可见本人直接新建的业务数据（不含下级子部门） */
+  dataPermission: boolean;
 }
 
 /** 部门树节点：children 为下级部门（按排序值升序） */
@@ -121,13 +123,25 @@ export interface DeptTreeNode extends DeptItem {
   children: DeptTreeNode[];
 }
 
-/** 轻量部门树节点：仅基础结构字段，供用户表单部门选择与部门下拉使用 */
+/** 轻量部门树节点：仅基础结构字段（含部门数据权限开关），供用户表单部门选择与部门下拉使用 */
 export interface BasicDeptTreeNode {
   id: number;
   name: string;
   parentId: number | null;
   sort: number;
+  dataPermission: boolean;
   children: BasicDeptTreeNode[];
+}
+
+/** 数据权限来源类型：用户自身开关 / 所属角色 / 所属部门 */
+export type DataPermissionSourceType = 'self' | 'role' | 'dept';
+
+/** 数据权限单个生效来源：关联实体 id（self 为 null）、名称与该来源自身开关状态 */
+export interface DataPermissionSource {
+  type: DataPermissionSourceType;
+  id: number | null;
+  name: string;
+  enabled: boolean;
 }
 
 /** 用户（GLOSSARY: 系统账号，归属一个或多个部门、至多一个主部门；内置账号 admin 是超级管理员） */
@@ -154,6 +168,12 @@ export interface UserItem {
   /** 所属部门名称集合（与 deptIds 顺序一致） */
   deptNames: string[];
   status: UserStatus;
+  /** 数据权限开关（用户自身开关；内置超管 admin 始终为 false） */
+  dataPermission: boolean;
+  /** 实际是否受数据权限限制（自身/角色/部门开关并集，已含 admin 豁免） */
+  dataPermissionRestricted: boolean;
+  /** 生效来源明细：自身开关、全部关联角色与全部关联部门（含各自开关状态） */
+  dataPermissionSources: DataPermissionSource[];
   isBuiltin: boolean;
   isSuperAdmin: boolean;
   /** 角色 id 集合（按角色 id 升序） */
@@ -175,6 +195,8 @@ export interface RoleItem {
   buttonIds: number[];
   /** 引用该角色的用户数（大于 0 时不可删除） */
   userCount: number;
+  /** 数据权限开关：开启后引用该角色的用户仅能查看本人直接新建的业务数据 */
+  dataPermission: boolean;
 }
 
 /** 角色候选项（用户管理分配角色使用） */

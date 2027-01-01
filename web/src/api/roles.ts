@@ -9,6 +9,8 @@ export interface RolePayload {
   buttonConfigIds?: number[];
   /** v1 兼容字段：按钮定义 id 集合（仅旧客户端使用） */
   buttonIds?: number[];
+  /** 数据权限开关（新增默认关闭；更新未传时保持原值） */
+  dataPermission?: boolean;
 }
 
 /** 角色管理列表（统一分页形状，含菜单/按钮权限集合与被引用用户数）；keyword 按角色名称/备注搜索 */

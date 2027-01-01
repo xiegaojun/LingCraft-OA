@@ -7,7 +7,7 @@ import { batchDeleteUsers, deleteUser, fetchUsers } from '@/api/users';
 import ListPagination from '@/components/ListPagination.vue';
 import ListSelectionBar from '@/components/ListSelectionBar.vue';
 import { usePagedList } from '@/composables/usePagedList';
-import type { UserItem } from '@/types/api';
+import type { DataPermissionSource, UserItem } from '@/types/api';
 
 /**
  * 全局用户表格（用户管理页与组织架构部门用户弹窗共用）：
@@ -107,6 +107,25 @@ watch(
 /** 内置超管 admin 不可删除，禁用勾选 */
 function isUserSelectable(row: UserItem): boolean {
   return !row.isSuperAdmin;
+}
+
+/** 数据权限来源小字：受限时按来源类型去重拼接（自身/角色/部门），admin 显示超管豁免，不受限不显示 */
+function dataPermissionSummary(row: UserItem): string {
+  if (row.isSuperAdmin) {
+    return '超管豁免';
+  }
+  if (!row.dataPermissionRestricted) {
+    return '';
+  }
+  const labels: Record<DataPermissionSource['type'], string> = { self: '自身', role: '角色', dept: '部门' };
+  const result: string[] = [];
+  for (const source of row.dataPermissionSources ?? []) {
+    const label = labels[source.type];
+    if (source.enabled && label && !result.includes(label)) {
+      result.push(label);
+    }
+  }
+  return result.join('、');
 }
 
 function handleCreate(): void {
@@ -362,6 +381,33 @@ defineExpose({
           </template>
         </el-table-column>
         <el-table-column
+          v-if="mode === 'manage'"
+          column-key="dataPermission"
+          label="数据权限"
+          :width="tablePrefs.columnWidth('dataPermission') ?? 110"
+        >
+          <template v-slot="{ row }">
+            <div class="user-perm-cell" :data-testid="`${testid}-data-permission-cell`">
+              <el-tag
+                size="small"
+                :type="row.dataPermissionRestricted ? 'warning' : 'info'"
+                class="user-perm-tag"
+                :data-testid="`${testid}-data-permission-tag`"
+              >
+                {{ row.dataPermissionRestricted ? '仅本人' : '全部' }}
+              </el-tag>
+              <span
+                v-if="dataPermissionSummary(row)"
+                class="user-perm-src"
+                :data-testid="`${testid}-data-permission-src`"
+                :title="dataPermissionSummary(row)"
+              >
+                {{ dataPermissionSummary(row) }}
+              </span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column
           prop="phone"
           column-key="phone"
           label="手机"
@@ -546,5 +592,26 @@ defineExpose({
 .user-dept-tag,
 .user-role-tag {
   margin: 0;
+}
+
+.user-perm-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  line-height: 1.2;
+}
+
+.user-perm-tag {
+  margin: 0;
+}
+
+.user-perm-src {
+  font-size: 10.5px;
+  color: var(--lc-text-3);
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 </style>

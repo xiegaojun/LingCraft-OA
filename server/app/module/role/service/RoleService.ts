@@ -4,7 +4,7 @@ import { isDuplicateKeyError } from '../../../lib/db_errors.ts';
 import { paginate, parseBatchDeleteIds, type ListPage, type ListQuery } from '../../../lib/list_query.ts';
 import { rawQuery, rawQueryRows } from '../../../lib/raw_query.ts';
 import { parseTableSortFields, sortTableItems, type TableSortInput } from '../../../lib/table_sort.ts';
-import { requireObject } from '../../../lib/validation.ts';
+import { parseBooleanFlag, requireObject } from '../../../lib/validation.ts';
 import { SysButton, type ButtonPosition, type ButtonType } from '../../button/model/SysButton.ts';
 import { SysMenuButton } from '../../button/model/SysMenuButton.ts';
 import {
@@ -20,11 +20,13 @@ import { SysRoleButton } from '../model/SysRoleButton.ts';
 import { SysRoleMenu } from '../model/SysRoleMenu.ts';
 import { SysUserRole } from '../model/SysUserRole.ts';
 
-/** 角色（列表/详情项）：名称、备注、菜单权限集合、按钮权限集合与被引用用户数 */
+/** 角色（列表/详情项）：名称、备注、数据权限开关、菜单权限集合、按钮权限集合与被引用用户数 */
 export interface RoleItem {
   id: number;
   name: string;
   remark: string | null;
+  /** 数据权限开关：开启后引用该角色的用户仅可见本人直接新建的业务数据 */
+  dataPermission: boolean;
   /** 菜单权限：可访问菜单 id 集合（升序） */
   menuIds: number[];
   /** 按钮权限（新授权点）：按钮配置 id 集合（升序） */
@@ -91,6 +93,7 @@ export interface RoleGrantMenuNode {
 
 const NAME_MAX_LENGTH = 64;
 const REMARK_MAX_LENGTH = 255;
+const DATA_PERMISSION_TYPE_ERROR = '数据权限开关必须为布尔值';
 
 function parseRoleName(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {
@@ -308,11 +311,13 @@ export class RoleService {
     return grants;
   }
 
-  /** 新增角色：名称唯一；可同时保存菜单权限与按钮权限（buttonConfigIds 与 v1 兼容 buttonIds） */
+  /** 新增角色：名称唯一；可同时保存菜单权限与按钮权限（buttonConfigIds 与 v1 兼容 buttonIds）；数据权限开关默认关闭 */
   async createRole(input: unknown): Promise<RoleItem> {
     const payload = requireObject(input);
     const name = parseRoleName(payload.name);
     const remark = 'remark' in payload ? parseRemark(payload.remark) : null;
+    const dataPermission =
+      'dataPermission' in payload ? parseBooleanFlag(payload.dataPermission, DATA_PERMISSION_TYPE_ERROR) : false;
     const menuIds = parseIdSet(payload.menuIds, '菜单权限');
 
     await this.ensureNameAvailable(name);
@@ -321,7 +326,7 @@ export class RoleService {
 
     let role: SysRole;
     try {
-      role = await this.SysRole.create({ name, remark, isDeleted: false });
+      role = await this.SysRole.create({ name, remark, dataPermission, isDeleted: false });
     } catch (error) {
       if (isDuplicateKeyError(error)) {
         throw new ApiError(400, `角色名称「${name}」已存在`);
@@ -342,7 +347,7 @@ export class RoleService {
     const role = await this.findRoleOrThrow(rawId);
     const roleId = Number(role.id);
     const payload = requireObject(input);
-    const changes: { name?: string; remark?: string | null } = {};
+    const changes: { name?: string; remark?: string | null; dataPermission?: boolean } = {};
 
     if ('name' in payload) {
       const name = parseRoleName(payload.name);
@@ -353,6 +358,9 @@ export class RoleService {
     }
     if ('remark' in payload) {
       changes.remark = parseRemark(payload.remark);
+    }
+    if ('dataPermission' in payload) {
+      changes.dataPermission = parseBooleanFlag(payload.dataPermission, DATA_PERMISSION_TYPE_ERROR);
     }
 
     const hasMenuIds = 'menuIds' in payload;
@@ -531,6 +539,7 @@ export class RoleService {
         id: roleId,
         name: role.name,
         remark: role.remark ?? null,
+        dataPermission: Boolean(role.dataPermission),
         menuIds: (menuIdsByRole.get(roleId) ?? []).sort((a, b) => a - b),
         buttonConfigIds: [...(buttonConfigIdsByRole.get(roleId) ?? [])].sort((a, b) => a - b),
         buttonIds: [...(buttonIdsByRole.get(roleId) ?? [])].sort((a, b) => a - b),
