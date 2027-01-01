@@ -17,7 +17,8 @@ Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已
 - #132 组织架构数据权限卡片与部门树标识 合并提交 fc0dc7b63755d80e4c962f41597b0ee9af0eac17（方案 B；typecheck/lint/format/build、data-permission-org + org-user E2E 5 例）
 | #133 | 角色管理：数据权限卡片（方案 B）与角色列表状态列 | 已合并 `80374a0` |
 - #133 角色管理数据权限卡片与列表状态列 合并提交 80374a0b58a798ae5310437b58d6b88a37dfc585（方案 B；typecheck/lint/format/build、data-permission-role 2 + roles 1 + role-permission-tree 2 E2E）
-| #134 | 用户管理：数据权限卡片（方案 B）与用户列表状态列 | 待实施 |
+| #134 | 用户管理：数据权限卡片（方案 B）与用户列表状态列 | 已合并 `b023df3` |
+- #134 用户管理数据权限卡片与列表状态列 合并提交 b023df32bc2bd5bf5736c2f1f657f8f40c6aa7e4（方案 B；typecheck/lint/format/build、data-permission-user 2 + user-role-picker 2 + user-role-sort 3 E2E）
 | #135 | 业务数据权限执行：表单记录、关联表单与流程参与人只读例外 | 待实施 |
 | #136 | 业务数据权限执行：视图运行时/导出过滤与跨三处开关 E2E 回归 | 待实施 |
 | #137 | 数据权限收尾：README、版本号升级与全量回归 | 待实施 |
