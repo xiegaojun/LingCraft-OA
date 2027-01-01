@@ -45,10 +45,7 @@ async function canvasInk(canvas: Locator): Promise<number> {
 }
 
 test.describe('展示组件运行时修复（#143，Seam B）', () => {
-  test('手写签名编辑态：已有 data URL 重绘到画布，未重绘直接保存不丢签名，重绘后覆盖', async ({
-    page,
-    request,
-  }) => {
+  test('手写签名编辑态：已有 data URL 重绘到画布，未重绘直接保存不丢签名，重绘后覆盖', async ({ page, request }) => {
     test.setTimeout(240_000);
     const { token } = await adminSession(request);
     const form = (await apiPost(request, token, '/api/forms', {
@@ -58,7 +55,10 @@ test.describe('展示组件运行时修复（#143，Seam B）', () => {
         { name: 'title', label: '标题', type: 'input' },
         { name: 'sign', label: '签名', type: 'signaturePad' },
       ],
-      layout: [{ type: 'field', name: 'title' }, { type: 'field', name: 'sign' }],
+      layout: [
+        { type: 'field', name: 'title' },
+        { type: 'field', name: 'sign' },
+      ],
     })) as { id: number };
     const menu = (await apiPost(request, token, '/api/menus', {
       name: '签名回显运行',
@@ -212,7 +212,11 @@ test.describe('展示组件运行时修复（#143，Seam B）', () => {
     await clickDesignerToolbar(designer, '保存');
     await expect(designWin.getByTestId('form-table')).toBeVisible();
 
-    const forms = (await apiGetList<{ id: number; name: string; layout: LayoutNode[] }>(request, token, '/api/forms')) as Array<{
+    const forms = (await apiGetList<{ id: number; name: string; layout: LayoutNode[] }>(
+      request,
+      token,
+      '/api/forms',
+    )) as Array<{
       id: number;
       name: string;
       layout: LayoutNode[];
