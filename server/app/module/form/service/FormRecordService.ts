@@ -6,6 +6,7 @@ import { rawQuery, type RawQueryResult } from '../../../lib/raw_query.ts';
 import { parseTableSort } from '../../../lib/table_sort.ts';
 import { SysUser } from '../../auth/model/SysUser.ts';
 import { SysDept } from '../../dept/model/SysDept.ts';
+import { DataPermissionService, type DataPermissionSubject } from '../../perm/service/DataPermissionService.ts';
 import {
   IDENTIFIER_PATTERN,
   isFieldValueEmpty,
@@ -346,9 +347,16 @@ export class FormRecordService {
   @Inject()
   private readonly serialService: SerialService;
 
+  @Inject()
+  private readonly dataPermissionService: DataPermissionService;
+
   /** 业务记录分页列表（排除软删），按创建时间倒序（同时间按 id 倒序） */
-  async listRecords(rawFormId: unknown, query: { page?: unknown; pageSize?: unknown }): Promise<FormRecordPage> {
-    return this.queryRecords(rawFormId, { page: query.page, pageSize: query.pageSize });
+  async listRecords(
+    rawFormId: unknown,
+    query: { page?: unknown; pageSize?: unknown },
+    viewer?: DataPermissionSubject | null,
+  ): Promise<FormRecordPage> {
+    return this.queryRecords(rawFormId, { page: query.page, pageSize: query.pageSize }, viewer);
   }
 
   /**
@@ -358,6 +366,8 @@ export class FormRecordService {
    * 且 `target.is_deleted = 0` 关联；被关联字段以合成键 `relationField.targetField` 返回并可用于筛选（白名单 + 参数化）。
    * 排序（ADR-0026）：`sortField` / `sortOrder` 经白名单校验（主表标量业务字段、系统字段与已 JOIN 的 `alias.field`
    * 标量字段/系统字段；派生显示列与子表/上传/富文本等非标量列不可排），非法字段/方向 400。
+   * 查看者（数据权限）：受限用户仅返回本人创建（`m.created_by = 本人`）的主表记录（COUNT 与 SELECT 同源参数化），
+   * 被关联表不加创建人过滤（随可见主记录带出）；未传查看者表示系统内部调用，不做数据权限限制。
    */
   async queryRecords(
     rawFormId: unknown,
@@ -370,6 +380,7 @@ export class FormRecordService {
       sortField?: unknown;
       sortOrder?: unknown;
     } = {},
+    viewer?: DataPermissionSubject | null,
   ): Promise<FormRecordPage> {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
@@ -487,11 +498,22 @@ export class FormRecordService {
       return column;
     });
     const filterSql = buildFilterClauses(filters);
-    const where = filterSql.sql ? `m.is_deleted = 0 AND ${filterSql.sql}` : 'm.is_deleted = 0';
+    const restrictedUserId = await this.restrictedViewerId(viewer);
+    const whereClauses = ['m.is_deleted = 0'];
+    const whereParams: unknown[] = [];
+    if (restrictedUserId !== null) {
+      whereClauses.push('m.`created_by` = ?');
+      whereParams.push(restrictedUserId);
+    }
+    if (filterSql.sql) {
+      whereClauses.push(filterSql.sql);
+      whereParams.push(...filterSql.params);
+    }
+    const where = whereClauses.join(' AND ');
     const fromSql = `${table} m${joinClauses.length > 0 ? ` ${joinClauses.join(' ')}` : ''}`;
 
     const countResult = this.expectRows(
-      await this.query(`SELECT COUNT(*) AS total FROM ${fromSql} WHERE ${where}`, filterSql.params),
+      await this.query(`SELECT COUNT(*) AS total FROM ${fromSql} WHERE ${where}`, whereParams),
     );
     const total = Number(countResult[0]?.total ?? 0);
     const offset = (page - 1) * pageSize;
@@ -503,7 +525,7 @@ export class FormRecordService {
     const orderBySql = sort.orderBySql ?? `m.${quoteIdentifier('created_at')} DESC, m.${quoteIdentifier('id')} DESC`;
     const result = await this.query(
       `SELECT ${selectColumns} FROM ${fromSql} WHERE ${where} ORDER BY ${orderBySql} LIMIT ${pageSize} OFFSET ${offset}`,
-      filterSql.params,
+      whereParams,
     );
     const rows = this.expectRows(result);
     const list = await this.rowsToRecords(meta, rows);
@@ -926,6 +948,18 @@ export class FormRecordService {
       `UPDATE ${quoteIdentifier(meta.tableName)} SET is_deleted = 1, deleted_by = ?, deleted_at = NOW(), updated_by = ?, updated_at = NOW() WHERE id = ? AND is_deleted = 0`,
       [userId, userId, recordId],
     );
+  }
+
+  /**
+   * 查看者的数据权限判定：受限时返回其用户 id（仅可见本人直接新建的业务记录）；
+   * 未传查看者（系统内部调用）或不受限（含 admin 豁免）返回 null，表示不做数据权限限制。
+   */
+  private async restrictedViewerId(viewer?: DataPermissionSubject | null): Promise<number | null> {
+    if (!viewer) {
+      return null;
+    }
+    const restricted = await this.dataPermissionService.isRestricted(viewer);
+    return restricted ? Number(viewer.id) : null;
   }
 
   private async findRecordRowOrThrow(meta: FormItem, recordId: number): Promise<Record<string, unknown>> {

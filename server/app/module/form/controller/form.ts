@@ -125,14 +125,15 @@ export class FormController {
     return success(null);
   }
 
-  /** 业务记录分页列表（排除软删）；`?page=&pageSize=` */
+  /** 业务记录分页列表（排除软删）；`?page=&pageSize=`；受限用户仅返回本人创建记录 */
   @HTTPMethod({ method: HTTPMethodEnum.GET, path: '/:id/records' })
   async listRecords(
     @HTTPParam({ name: 'id' }) id: string,
-    @HTTPQuery({ name: 'page' }) page?: string,
-    @HTTPQuery({ name: 'pageSize' }) pageSize?: string,
+    @HTTPQuery({ name: 'page' }) page: string | undefined,
+    @HTTPQuery({ name: 'pageSize' }) pageSize: string | undefined,
+    @HTTPContext() ctx: Context,
   ): Promise<ApiEnvelope<FormRecordPage>> {
-    return success(await this.formRecordService.listRecords(id, { page, pageSize }));
+    return success(await this.formRecordService.listRecords(id, { page, pageSize }, ctx.currentUser));
   }
 
   /** 业务记录详情 */
