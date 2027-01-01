@@ -13,6 +13,14 @@ export function requireObject(input: unknown): Record<string, unknown> {
   return input as Record<string, unknown>;
 }
 
+/** 解析严格布尔开关入参：仅接受 true/false，其余值（null/字符串/数字/对象等）抛 400（message 由调用方提供） */
+export function parseBooleanFlag(value: unknown, message: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new ApiError(400, message);
+  }
+  return value;
+}
+
 /**
  * 解析 URL 查询中的正整数 ID 列表（逗号分隔字符串或重复查询参数数组）：
  * - 未传或空串返回 `[]`；
