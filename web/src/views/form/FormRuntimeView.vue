@@ -947,22 +947,29 @@ function defaultToInputValue(field: FormField): unknown {
   return value;
 }
 
+/** 挂载前待写入 form-create 引擎的初始值快照：新建为派生默认值，编辑为已加载记录值（含主动清空的空值） */
+let pendingMountValues: Record<string, unknown> | null = null;
+
 /** 将完整表单值集合写入 form-create 引擎（coverValue 覆盖所有字段，缺失字段置 undefined） */
 function applyValuesToEngine(next: Record<string, unknown>): void {
   const api = fapi.value;
   if (api) {
+    pendingMountValues = null;
     api.coverValue(next);
     api.refresh();
+  } else {
+    // loading=true 时组件尚未挂载，fapi 为 null：暂存快照，待 handleRuntimeMounted 注入引擎
+    pendingMountValues = { ...next };
   }
   formData.value = { ...next };
   applyLinkageStates();
 }
 
-/** 重置表单：新增/编辑均回到字段默认值（与旧运行时一致），并重算公式、清空回显名称 */
+/** 重置表单：按派生 fields[].defaultValue 恢复（与旧运行时一致），并重算公式、清空回显名称 */
 function resetValues(): void {
   if (!form.value) return;
   const next: Record<string, unknown> = {};
-  for (const field of visibleFields.value) {
+  for (const field of form.value.fields) {
     next[field.name] = defaultToInputValue(field);
   }
   for (const key of Object.keys(displays)) {
@@ -1748,8 +1755,13 @@ function rebuildRuntimeRule(loaded: FormItem): void {
   appliedLinkage = {};
 }
 
-/** form-create 规则加载/挂载完成：按初始值应用联动（隐藏字段卸载、禁用字段只读） */
+/** form-create 规则加载/挂载完成：注入挂载前快照（仅新建默认值/已加载记录值），并按初始值应用联动 */
 function handleRuntimeMounted(): void {
+  if (pendingMountValues) {
+    const values = pendingMountValues;
+    pendingMountValues = null;
+    applyValuesToEngine(values);
+  }
   void nextTick(() => applyLinkageStates(true));
 }
 
