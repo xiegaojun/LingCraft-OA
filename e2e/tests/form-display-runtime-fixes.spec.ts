@@ -96,4 +96,36 @@ test.describe('展示组件运行时修复（#143，Seam B）', () => {
     expect(redrawn.sign).toMatch(/^data:image\/png;base64,/);
     expect(redrawn.sign).not.toBe(original.sign);
   });
+
+  test('水印：运行时水印区域占满整行宽度并可见', async ({ page, request }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '水印宽度修复单',
+      tableName: 'e2e_display_watermark_fix',
+      fields: [{ name: 'title', label: '标题', type: 'input' }],
+      layout: [
+        { type: 'field', name: 'title' },
+        { type: 'watermark', content: '内部资料' },
+      ],
+    })) as { id: number };
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '水印宽度运行',
+      icon: '💧',
+      sort: 254,
+      contentType: 'form',
+      target: String(form.id),
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+    const runtimeWin = await openRuntimeMenu(page, menu.id);
+    const watermark = runtimeWin.getByTestId('runtime-watermark');
+    const area = watermark.locator('.runtime-watermark-area');
+    await expect(area).toBeVisible();
+    const width = (await area.boundingBox())!.width;
+    // 以同表单普通字段输入控件宽度作为整行宽度基准
+    const fullRowWidth = (await runtimeWin.getByTestId('runtime-field-title').boundingBox())!.width;
+    expect(fullRowWidth).toBeGreaterThan(300);
+    expect(width).toBeGreaterThan(fullRowWidth - 4);
+  });
 });

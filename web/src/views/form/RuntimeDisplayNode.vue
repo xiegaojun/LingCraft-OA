@@ -279,7 +279,16 @@ function durationText(node: FormDurationLayoutNode): string {
   cursor: default;
 }
 
+.runtime-watermark {
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 100%;
+  box-sizing: border-box;
+}
+
 .runtime-watermark-area {
+  width: 100%;
+  box-sizing: border-box;
   border: 1px dashed var(--lc-border);
   border-radius: 10px;
   background: var(--lc-surface-sunken);
