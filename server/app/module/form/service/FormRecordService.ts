@@ -873,7 +873,8 @@ export class FormRecordService {
 
   /**
    * 更新业务记录（部分字段更新）：校验必填与类型，维护 updated_by/at；草稿保存（options.draft）跳过必填校验。
-   * 查看者受限且非本人创建时按 404「记录不存在」拒绝（只读例外仅限查看，不适用编辑）。
+   * 查看者受限且非本人创建时按 404「记录不存在」拒绝（只读例外仅限查看，不适用编辑）；
+   * 先查记录并完成存在性/受限非本人 404 判定，再解析 payload（畸形 body 访问非本人记录仍为 404，不泄露存在性）。
    */
   async updateRecord(
     rawFormId: unknown,
@@ -886,12 +887,12 @@ export class FormRecordService {
     const form = await this.formService.getActiveForm(rawFormId);
     const meta = this.formService.toFormItem(form);
     const recordId = parseRecordId(rawRecordId);
-    const payload = requireRecordPayload(input);
     const existingRow = await this.findRecordRowOrThrow(meta, recordId);
     const restrictedUserId = await this.restrictedViewerId(viewer);
     if (restrictedUserId !== null && !this.isRecordCreator(existingRow, restrictedUserId)) {
       throw new ApiError(404, '记录不存在');
     }
+    const payload = requireRecordPayload(input);
     // 审批期间允许编辑（#87 F3：编辑入口纯保存，不再锁定字段；是否可编辑由入口按钮权限控制，删除仍受审批中限制）
 
     const sets: string[] = [];

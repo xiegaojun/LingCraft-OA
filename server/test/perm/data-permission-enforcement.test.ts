@@ -248,6 +248,24 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
       expect(untouched.status).toBe(200);
       expect(untouched.body.data).toMatchObject({ reason: '他人记录', days: 2 });
 
+      // 畸形 body 访问非本人记录仍优先 404「记录不存在」（不泄露记录存在性）；本人记录保持 400 参数校验
+      const malformedOther = await fx
+        .withAuth(
+          app.httpRequest().put(`/api/forms/${formId}/records/${adminRecord.id}`).set('X-Menu-Id', String(menuId)),
+          restricted.token,
+        )
+        .send([1, 2]);
+      expect(malformedOther.status).toBe(404);
+      expect(malformedOther.body.message).toBe('记录不存在');
+      const malformedOwn = await fx
+        .withAuth(
+          app.httpRequest().put(`/api/forms/${formId}/records/${ownRecord.id}`).set('X-Menu-Id', String(menuId)),
+          restricted.token,
+        )
+        .send([1, 2]);
+      expect(malformedOwn.status).toBe(400);
+      expect(malformedOwn.body.message).toBe('请求参数格式错误');
+
       const updateOwn = await fx.updateRecord(
         formId,
         ownRecord.id,
@@ -288,15 +306,19 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
         formId,
         definition: twoStepWithCcDefinition(approver1.id, approver2.id, [ccuser.id]),
       });
-      // 记录由管理员（非受限）创建，流程参与者均为受限用户
-      const record = await fx.createRecord(formId, { reason: '管理员创建的记录', days: 2 });
-      expect(record.createdBy).toBe(adminId);
+      // 记录由受限发起人本人创建（受限用户只能提交本人创建的记录），流程参与者（审批人/抄送人/旁观者）均为受限用户
+      const record = await fx.createRecord(
+        formId,
+        { reason: '发起人本人的记录', days: 2 },
+        { token: applicant.token, menuId },
+      );
+      expect(record.createdBy).toBe(applicant.id);
 
       const detailUrl = `/api/flows/records/${formId}/${record.id}/detail`;
       async function expectReadable(user: FormUser): Promise<FlowDetailBody> {
         const recordRes = await fx.get(`/api/forms/${formId}/records/${record.id}`, user.token);
         expect(recordRes.status, JSON.stringify(recordRes.body)).toBe(200);
-        expect(recordRes.body.data).toMatchObject({ id: record.id, createdBy: adminId });
+        expect(recordRes.body.data).toMatchObject({ id: record.id, createdBy: applicant.id });
         const flowRes = await fx.get(detailUrl, user.token);
         expect(flowRes.status, JSON.stringify(flowRes.body)).toBe(200);
         const detail = flowRes.body.data.detail as FlowDetailBody;
@@ -312,7 +334,7 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
         expect(flowRes.body.message).toBe('记录不存在');
       }
 
-      // 受限发起人对他人创建的记录发起流程：不被数据权限阻断
+      // 受限发起人提交本人创建的记录发起流程：正常
       const submitted = await fx.submit(formId, record.id, { token: applicant.token, menuId });
       expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
 
@@ -357,7 +379,7 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
       expect(participantDelete.body.message).toBe('记录不存在');
       const unchanged = await fx.get(`/api/forms/${formId}/records/${record.id}`, adminToken);
       expect(unchanged.status).toBe(200);
-      expect(unchanged.body.data).toMatchObject({ reason: '管理员创建的记录', days: 2 });
+      expect(unchanged.body.data).toMatchObject({ reason: '发起人本人的记录', days: 2 });
 
       // 受限审批人转交任务给管理员（既有动作不被阻断），管理员同意后流程通过
       const approver2Todo = await fx.flowCenterGet('/todo', approver2.token);
@@ -447,6 +469,40 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
       expect(
         (approverDone.body.data.list as FlowDoneListItem[]).map((item) => item.recordId).sort((a, b) => a - b),
       ).toEqual([recordOk.id, recordBack.id].sort((a, b) => a - b));
+    });
+
+    test('受限用户提交他人创建的记录返回 404「记录不存在」且流程状态不变；非受限用户提交他人记录行为不变', async () => {
+      const { formId, menuId } = await createFormWithMenu('请假单C');
+      const restricted = await createFormUser(menuId, 'restrSubmit', { restricted: true });
+      const normal = await createFormUser(menuId, 'normalSubmit');
+      const approver = await createFormUser(menuId, 'approverC');
+      await fx.createFlow({
+        name: '提交权限校验流程',
+        formId,
+        definition: rejectableApprovalDefinition(approver.id),
+      });
+
+      const adminRecord = await fx.createRecord(formId, { reason: '管理员记录', days: 2 });
+      expect(adminRecord.createdBy).toBe(adminId);
+
+      // 受限用户拥有入口 submit 权限且即使曾参与他人记录的流程，也不能凭记录 ID 提交他人记录
+      const denied = await fx.submit(formId, adminRecord.id, { token: restricted.token, menuId });
+      expect(denied.status).toBe(404);
+      expect(denied.body.message).toBe('记录不存在');
+      const afterDenied = await fx.get(`/api/forms/${formId}/records/${adminRecord.id}`, adminToken);
+      expect(afterDenied.body.data).toMatchObject({ flowStatus: 'none', flowInstanceId: null });
+      const restrictedStarted = await fx.flowCenterGet('/started', restricted.token);
+      expect(
+        (restrictedStarted.body.data.list as Array<{ recordId: number }>).some(
+          (item) => item.recordId === adminRecord.id,
+        ),
+      ).toBe(false);
+
+      // 非受限用户提交他人创建的记录行为保持不变（正常发起流程）
+      const submittedByNormal = await fx.submit(formId, adminRecord.id, { token: normal.token, menuId });
+      expect(submittedByNormal.status, JSON.stringify(submittedByNormal.body)).toBe(200);
+      const afterNormal = await fx.get(`/api/forms/${formId}/records/${adminRecord.id}`, adminToken);
+      expect(afterNormal.body.data).toMatchObject({ flowStatus: 'pending' });
     });
   });
 
