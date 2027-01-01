@@ -152,20 +152,20 @@
       const impact = info.isNew
         ? '开启后，引用该角色的用户仅能查看本人新建数据（任一角色开启即受限，即时生效）'
         : `开启后，引用该角色的 ${info.userCount} 名用户仅能查看本人新建数据（任一角色开启即受限，即时生效）`;
-      return `<div class="el-form-item">
-        <label class="el-form-item__label">数据权限</label>
-        <div class="el-form-item__content">
-          <div class="dp-card ${info.on ? 'is-restricted' : ''}" data-testid="role-dp-card">
-            <div class="dp-card-head">
-              <div class="dp-card-head-left">
-                <span class="dp-card-title">数据权限</span>
-                <span class="dp-card-sub">${info.on ? '已开启 · 仅本人新建数据' : '默认关闭 · 全部业务数据'}</span>
-              </div>
-              <div class="dp-card-right">${ui().switchHtml({ checked: info.on, act: 'toggle-role-dp', id: info.id })}</div>
+      return `<div class="dp-form-block role-block">
+        <div class="dp-card ${info.on ? 'is-restricted' : ''}" data-testid="role-dp-card">
+          <div class="dp-card-head">
+            <div class="dp-card-head-left">
+              <span class="dp-card-title">数据权限</span>
+              <span class="dp-card-sub">${info.on ? '已开启 · 仅本人新建数据' : '默认关闭 · 全部业务数据'}</span>
             </div>
-            <div style="font-size:12px;color:var(--lc-text-2);line-height:1.5">${esc(impact)}</div>
-            <div class="dp-card-foot">不影响看板统计与自定义 API 视图；流程参与人仍可只读查看；沿用现有「编辑角色」权限</div>
+            <div class="dp-card-right">
+              ${ui().tagHtml(info.on ? '已开启' : '未开启', info.on ? 'warning' : 'info')}
+              ${ui().switchHtml({ checked: info.on, act: 'toggle-role-dp', id: info.id })}
+            </div>
           </div>
+          <div style="font-size:12px;color:var(--lc-text-2);line-height:1.5">${esc(impact)}</div>
+          <div class="dp-card-foot">不影响看板统计与自定义 API 视图；流程参与人仍可只读查看；沿用现有「编辑角色」权限</div>
         </div>
       </div>`;
     }

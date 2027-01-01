@@ -1738,6 +1738,9 @@ html:not(.dark) .dp-effect-text.is-exempt {
 .dp-form-block.org-block {
   margin-left: 88px;
 }
+.dp-form-block.role-block {
+  margin-left: 132px;
+}
 
 .b-perm-cell {
   display: flex;
