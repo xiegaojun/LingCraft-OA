@@ -361,11 +361,10 @@ describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam A）',
       ['qrcode-size-low', { type: 'qrcode', content: 'x', size: 50 }, '尺寸'],
       ['qrcode-size-high', { type: 'qrcode', content: 'x', size: 500 }, '尺寸'],
       ['qrcode-level', { type: 'qrcode', content: 'x', level: 'X' }, '纠错等级'],
-      ['audio-src-missing', { type: 'audio' }, '音频地址不合法'],
       ['audio-src-javascript', { type: 'audio', src: 'javascript:alert(1)' }, '音频地址不合法'],
+      ['audio-src-ftp', { type: 'audio', src: 'ftp://example.com/a.mp3' }, '音频地址不合法'],
       ['audio-autoplay', { type: 'audio', src: '/a.mp3', autoplay: 'yes' }, '自动播放'],
       ['audio-title', { type: 'audio', src: '/a.mp3', title: 1 }, '标题'],
-      ['video-src-missing', { type: 'video' }, '视频地址不合法'],
       ['video-src-protocol-relative', { type: 'video', src: '//evil.example/v.mp4' }, '视频地址不合法'],
       ['video-poster', { type: 'video', src: '/v.mp4', poster: 'javascript:alert(1)' }, '视频封面地址不合法'],
       ['video-width', { type: 'video', src: '/v.mp4', width: 50 }, '宽度'],
@@ -375,7 +374,6 @@ describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam A）',
       ['iframe-data', { type: 'iframe', src: 'data:text/html,<script>1</script>' }, '内嵌页面地址不合法'],
       ['iframe-relative', { type: 'iframe', src: '/local/page' }, '内嵌页面地址不合法'],
       ['iframe-protocol-relative', { type: 'iframe', src: '//evil.example/x' }, '内嵌页面地址不合法'],
-      ['iframe-missing', { type: 'iframe' }, '内嵌页面地址不合法'],
       ['iframe-height', { type: 'iframe', src: 'https://example.com', height: 50 }, '高度'],
       ['iframe-fullscreen', { type: 'iframe', src: 'https://example.com', allowFullscreen: 'yes' }, '全屏'],
       ['dropdown-empty', { type: 'dropdown', items: [] }, '至少需要一个菜单项'],
@@ -400,6 +398,54 @@ describe('Pro 复刻（二C）：展示/辅助/布局/模板组件（Seam A）',
       expect(res.status, `${label}: ${JSON.stringify(res.body)}`).toBe(400);
       expect(String(res.body.message), label).toContain(message);
     }
+  });
+
+  test('音视频/内嵌页面以「未配置地址」（空地址）为合法默认态，填写合法地址后写入规则并回显', async () => {
+    const emptySrcForm = await createFormOk({
+      name: '媒体未配置默认态',
+      ...base,
+      layout: [
+        { type: 'field', name: 'title' },
+        { type: 'audio', title: '音频' },
+        { type: 'video', title: '视频', src: '' },
+        { type: 'iframe', title: '内嵌页面' },
+        { type: 'iframe', title: '内嵌页面空串', src: '   ' },
+      ],
+    });
+    const reopenedEmpty = await getForm(emptySrcForm.id);
+    expect(reopenedEmpty.layout).toEqual([
+      { type: 'field', name: 'title' },
+      { type: 'audio', title: '音频', src: '', autoplay: false, loop: false },
+      {
+        type: 'video',
+        title: '视频',
+        src: '',
+        poster: '',
+        width: 480,
+        height: 270,
+        controls: true,
+        autoplay: false,
+        muted: false,
+        loop: false,
+      },
+      { type: 'iframe', title: '内嵌页面', src: '', height: 360, allowFullscreen: false },
+      { type: 'iframe', title: '内嵌页面空串', src: '', height: 360, allowFullscreen: false },
+    ]);
+
+    const filledSrcForm = await createFormOk({
+      name: '媒体合法地址',
+      ...base,
+      layout: [
+        { type: 'field', name: 'title' },
+        { type: 'audio', title: '音频', src: '/files/demo.mp3' },
+        { type: 'video', title: '视频', src: 'https://example.com/demo.mp4' },
+        { type: 'iframe', title: '内嵌页面', src: 'https://example.com/embed' },
+      ],
+    });
+    const reopenedFilled = await getForm(filledSrcForm.id);
+    expect(reopenedFilled.layout.find((node) => node.type === 'audio')?.src).toBe('/files/demo.mp3');
+    expect(reopenedFilled.layout.find((node) => node.type === 'video')?.src).toBe('https://example.com/demo.mp4');
+    expect(reopenedFilled.layout.find((node) => node.type === 'iframe')?.src).toBe('https://example.com/embed');
   });
 
   test('布局容器（flex/flex2/cell/inlineForm）：嵌套字段规范化保存、重开回显、默认值补齐与不建业务列', async () => {
