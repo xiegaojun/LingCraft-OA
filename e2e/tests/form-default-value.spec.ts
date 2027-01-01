@@ -1,12 +1,5 @@
 import { expect, test } from '@playwright/test';
-import {
-  adminToken,
-  apiGet,
-  apiPost,
-  cleanupTestData,
-  loginAsAdmin,
-  openRuntimeMenu,
-} from '../helpers';
+import { adminToken, apiGet, apiPost, cleanupTestData, loginAsAdmin, openRuntimeMenu } from '../helpers';
 
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { menus: true, forms: true });
@@ -35,10 +28,7 @@ interface RecordBody {
 }
 
 /** 创建带派生默认值的表单与菜单夹具：rule.value 为设计器原值，fields[].defaultValue 由服务端转换派生 */
-async function createDefaultValueFixture(
-  request: import('@playwright/test').APIRequestContext,
-  suffix: string,
-) {
+async function createDefaultValueFixture(request: import('@playwright/test').APIRequestContext, suffix: string) {
   const token = await adminToken(request);
   const form = (await apiPost(request, token, '/api/forms', {
     name: `运行时默认值注入单${suffix}`,
@@ -120,10 +110,7 @@ test.describe('运行时默认值注入（票 #142，Seam B）', () => {
     expect(record.tags).toEqual(expect.arrayContaining(['选项01', '选项02']));
   });
 
-  test('编辑已有记录：用户主动清空的空值不被默认值覆盖；点击「重置」按默认值恢复', async ({
-    page,
-    request,
-  }) => {
+  test('编辑已有记录：用户主动清空的空值不被默认值覆盖；点击「重置」按默认值恢复', async ({ page, request }) => {
     test.setTimeout(180_000);
     const { token, form, menu } = await createDefaultValueFixture(request, '_edit');
     // 显式传入空值（非 undefined）保存：服务端不套用默认值，模拟用户主动清空后保存的记录
