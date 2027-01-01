@@ -329,9 +329,7 @@ test.describe('联动编辑器可靠写回（#145 Seam B）', () => {
             columns: [
               {
                 label: '列一',
-                rule: [
-                  { type: 'input', _fc_drag_tag: 'input', field: 'col_sub', title: '列内子字段', props: {} },
-                ],
+                rule: [{ type: 'input', _fc_drag_tag: 'input', field: 'col_sub', title: '列内子字段', props: {} }],
               },
             ],
           },
