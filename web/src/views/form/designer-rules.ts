@@ -349,6 +349,31 @@ function defaultSubField(): Record<string, unknown> {
   return { name: 'name', label: '名称', type: 'input', required: false, options: [] };
 }
 
+/** 子表单/表格表单列内预置的合法子字段（设计器规则，可由用户修改或删除） */
+function defaultDesignerSubField(title = '名称'): DesignerRule {
+  return {
+    type: 'input',
+    _fc_drag_tag: 'input',
+    field: nextFieldName('sub'),
+    title,
+    info: '',
+    $required: false,
+    props: {},
+  };
+}
+
+/** 表格布局预置单元格（slot 行:列，与官方 fcTable 与 lcTable43 模板一致） */
+function defaultTableCell(slot: string): Record<string, unknown> {
+  return {
+    type: 'div',
+    _fc_drag_tag: 'text',
+    native: true,
+    props: {},
+    children: [''],
+    slot,
+  };
+}
+
 function nestedTableRule(name: string, label: string, prefix: string, nested: boolean) {
   return {
     menu: 'advanced',
@@ -1197,14 +1222,7 @@ const table43TemplateDragRule = {
     const children: Array<Record<string, unknown>> = [];
     for (let row = 1; row <= 3; row += 1) {
       for (let col = 1; col <= 4; col += 1) {
-        children.push({
-          type: 'div',
-          _fc_drag_tag: 'text',
-          native: true,
-          props: {},
-          children: [''],
-          slot: `${row}:${col}`,
-        });
+        children.push(defaultTableCell(`${row}:${col}`));
       }
     }
     return {
@@ -1248,6 +1266,7 @@ const tableFormDragRule = {
   sqlType: 'array',
   event: ['change', 'add', 'delete'],
   children: 'tableFormColumn',
+  childrenLen: 1,
   loadRule(rule: DesignerRule) {
     if (!rule.props) rule.props = {};
     const columns = Array.isArray(rule.props.columns) ? (rule.props.columns as TableFormColumnRaw[]) : [];
@@ -1969,12 +1988,25 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   signaturePad: (rule) => {
     rule.field = nextFieldName('signature');
   },
-  // 官方子表单/表格表单
+  // 官方子表单/表格表单：预置可编辑/删除的合法子项（ADR-0030）
   group: (rule) => {
     rule.field = nextFieldName('subform');
+    if (!Array.isArray(rule.children) || rule.children.length === 0) {
+      rule.children = [defaultDesignerSubField()];
+    }
   },
   tableForm: (rule) => {
     rule.field = nextFieldName('tableform');
+  },
+  tableFormColumn: (rule) => {
+    if (!Array.isArray(rule.children) || rule.children.length === 0) {
+      rule.children = [defaultDesignerSubField()];
+    }
+  },
+  fcTable: (rule) => {
+    if (!Array.isArray(rule.children) || rule.children.length === 0) {
+      rule.children = [defaultTableCell('1:1')];
+    }
   },
   subForm: (rule) => {
     rule.title = '分组';
