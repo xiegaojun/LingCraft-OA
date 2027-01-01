@@ -1,11 +1,15 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import {
   adminSession,
+  apiGet,
   apiPost,
   cleanupTestData,
   clickDesignerToolbar,
+  fillControl,
   loginAsAdmin,
+  openRuntimeMenu,
   pickFrom,
+  runtimeFormItem,
   selectDesignerOutlineItem,
   windowFor,
 } from '../helpers';
@@ -186,5 +190,98 @@ test.describe('联动编辑器可靠写回（#145 Seam B）', () => {
     await expect(linkage.getByTestId('lc-linkage-json-dirty')).toBeVisible();
     await selectDesignerOutlineItem(designer, '金额');
     await expect(designer.getByTestId('designer-error')).toContainText('尚未写回');
+  });
+
+  test('可视化文本比较值可靠保存，运行时 visible/hide/disable/enable 均生效', async ({ page, request }) => {
+    test.setTimeout(240_000);
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '写回运行单',
+      tableName: 'e2e_t145_runtime_actions',
+      fields: [
+        { name: 'kind', label: '类型', type: 'input' },
+        { name: 'remark', label: '备注', type: 'input', required: true },
+        { name: 'note', label: '说明', type: 'input' },
+        { name: 'secret', label: '密文', type: 'input' },
+        { name: 'access', label: '解锁', type: 'input' },
+      ],
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const designWin = windowFor(page, 'form-design');
+    await expect(designWin.getByTestId('form-manage-page')).toBeVisible();
+    await designWin.getByTestId('window-maximize').click();
+    const row = designWin
+      .getByTestId('form-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '写回运行单' });
+    await row.getByTestId('form-edit-btn').click();
+    const designer = designWin.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+    await selectDesignerOutlineItem(designer, '类型');
+
+    const linkage = linkageOf(designer);
+    const actions: Array<[string, string]> = [
+      ['显示', '备注'],
+      ['隐藏', '说明'],
+      ['禁用', '密文'],
+      ['启用', '解锁'],
+    ];
+    for (let index = 0; index < actions.length; index += 1) {
+      const [action, target] = actions[index];
+      await linkage.getByTestId('lc-linkage-add').click();
+      const rule = linkage.getByTestId(`lc-linkage-rule-${index}`);
+      await fillControl(rule.getByTestId(`lc-linkage-value-${index}`), 'go');
+      await pickFrom(page, rule.getByTestId(`lc-linkage-method-${index}`), action);
+      await pickFrom(page, rule.getByTestId(`lc-linkage-targets-${index}`), target);
+      await page.keyboard.press('Escape');
+    }
+
+    const saveRequestPromise = page.waitForRequest(
+      (req) => req.method() === 'PUT' && req.url().includes(`/api/forms/${form.id}`),
+    );
+    await clickDesignerToolbar(designer, '保存');
+    const payload = (await saveRequestPromise).postDataJSON() as {
+      rule: Array<{ field?: string; control?: unknown }>;
+    };
+    expect(payload.rule.find((node) => node.field === 'kind')?.control).toEqual(
+      actions.map((_action, index) => ({
+        rule: [['remark', 'note', 'secret', 'access'][index]],
+        condition: '==',
+        value: 'go',
+        method: ['visible', 'hide', 'disable', 'enable'][index],
+      })),
+    );
+
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '写回运行时',
+      icon: '🧪',
+      sort: 957,
+      contentType: 'form',
+      target: String(form.id),
+    })) as { id: number };
+    const runtimeWin = await openRuntimeMenu(page, menu.id);
+    await expect(runtimeFormItem(runtimeWin, 'remark')).toHaveCount(0);
+    await expect(runtimeFormItem(runtimeWin, 'note')).toBeVisible();
+    await expect(runtimeWin.getByTestId('runtime-field-secret')).toBeEnabled();
+    await expect(runtimeWin.getByTestId('runtime-field-access')).toBeDisabled();
+
+    await runtimeWin.getByTestId('runtime-field-kind').fill('go');
+    await expect(runtimeFormItem(runtimeWin, 'remark')).toBeVisible();
+    await expect(runtimeFormItem(runtimeWin, 'note')).toHaveCount(0);
+    await expect(runtimeWin.getByTestId('runtime-field-secret')).toBeDisabled();
+    await expect(runtimeWin.getByTestId('runtime-field-access')).toBeEnabled();
+
+    await runtimeWin.getByTestId('runtime-field-remark').fill('r1');
+    await runtimeWin.getByTestId('runtime-field-access').fill('u1');
+    await runtimeWin.getByTestId('runtime-submit').click();
+    await expect(runtimeWin.getByTestId('runtime-save-success')).toBeVisible();
+    const records = (await apiGet(request, token, `/api/forms/${form.id}/records`)) as {
+      list: Array<Record<string, unknown>>;
+      total: number;
+    };
+    expect(records.total).toBe(1);
+    expect(records.list[0]).toMatchObject({ kind: 'go', remark: 'r1', note: null, secret: null, access: 'u1' });
   });
 });
