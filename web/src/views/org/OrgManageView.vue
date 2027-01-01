@@ -93,14 +93,22 @@ const form = reactive<{
   parentId: number;
   sort: number | null;
   leaderIds: number[];
+  dataPermission: boolean;
 }>({
   name: '',
   parentId: 0,
   sort: 0,
   leaderIds: [],
+  dataPermission: false,
 });
 
 const dialogTitle = computed(() => (dialogMode.value === 'create' ? '新增部门' : '编辑部门'));
+/** 数据权限卡片影响人数：新增部门固定 0 人，编辑已有部门取当前直属成员数 */
+const dpMemberCountText = computed(() =>
+  dialogMode.value === 'create'
+    ? '当前直属成员 0 人，保存部门后开启即时生效'
+    : `当前直属成员 ${editing.value?.userCount ?? 0} 人，开启后即时生效`,
+);
 
 /** 上级部门选项：编辑时禁用自身及其下级部门（防止成环，服务端同样校验） */
 const parentOptions = computed<DeptOption[]>(() => {
@@ -132,6 +140,7 @@ function openCreate(parentId: number): void {
   form.parentId = parentId;
   form.sort = nextSort(parentId);
   form.leaderIds = [];
+  form.dataPermission = false;
   dialogVisible.value = true;
 }
 
@@ -143,6 +152,7 @@ function openEdit(dept: DeptTreeNode): void {
   form.parentId = dept.parentId ?? 0;
   form.sort = dept.sort;
   form.leaderIds = dept.leaderIds?.length ? [...dept.leaderIds] : dept.leaderId ? [dept.leaderId] : [];
+  form.dataPermission = dept.dataPermission;
   const seed = new Map(leaderBriefCache.value);
   (dept.leaderIds ?? []).forEach((id, index) => {
     if (dept.leaderNames?.[index]) {
@@ -207,6 +217,7 @@ async function handleSubmit(): Promise<void> {
     parentId: form.parentId === 0 ? null : form.parentId,
     sort: form.sort,
     leaderIds: [...form.leaderIds],
+    dataPermission: form.dataPermission,
   };
   saving.value = true;
   try {
@@ -378,7 +389,18 @@ async function handleNodeDrop(draggingNode: TreeNodeLike, dropNode: TreeNodeLike
             <span class="dept-node-meta dept-node-leader">
               负责人：{{ data.leaderNames?.length ? data.leaderNames.join('、') : '未设置' }}
             </span>
-            <span class="dept-node-meta dept-node-users">用户：{{ data.userCount }}</span>
+            <span class="dept-node-meta dept-node-users">
+              用户：{{ data.userCount }}
+              <el-tag
+                v-if="data.dataPermission"
+                size="small"
+                type="warning"
+                class="dept-node-dp-tag"
+                data-testid="dept-node-dp-tag"
+              >
+                仅本人
+              </el-tag>
+            </span>
             <span class="dept-node-actions">
               <el-button
                 v-if="canUser"
@@ -491,6 +513,33 @@ async function handleNodeDrop(draggingNode: TreeNodeLike, dropNode: TreeNodeLike
             <span v-else class="picker-placeholder">点击选择负责人（可多选）</span>
           </div>
         </el-form-item>
+        <div class="dept-dp-block">
+          <div class="dept-dp-card" :class="{ 'is-restricted': form.dataPermission }" data-testid="dept-dp-card">
+            <div class="dept-dp-card-head">
+              <div class="dept-dp-card-head-left">
+                <span class="dept-dp-card-title">数据权限</span>
+                <span class="dept-dp-card-sub">部门级限制性开关</span>
+              </div>
+              <div class="dept-dp-card-right">
+                <el-tag
+                  size="small"
+                  :type="form.dataPermission ? 'warning' : 'info'"
+                  class="dept-dp-tag"
+                  :class="{ 'is-on': form.dataPermission }"
+                  data-testid="dept-dp-status-tag"
+                >
+                  {{ form.dataPermission ? '已开启' : '未开启' }}
+                </el-tag>
+                <el-switch v-model="form.dataPermission" aria-label="数据权限" data-testid="dept-dp-switch" />
+              </div>
+            </div>
+            <div class="dept-dp-scope">仅作用于本部门直属成员（含兼任成员），不含下级子部门</div>
+            <div class="dept-dp-count" :class="{ 'is-on': form.dataPermission }" data-testid="dept-dp-count">
+              {{ dpMemberCountText }}
+            </div>
+            <div class="dept-dp-foot">负责人若非直属成员不自动纳入；超管 admin 始终豁免；看板统计不受影响</div>
+          </div>
+        </div>
         <p class="dialog-hint">
           上级部门不可选择自身或自身的下级部门；拖拽树节点可调整上级或同级排序；部门下存在子部门或用户时不可删除。
         </p>
@@ -566,6 +615,103 @@ async function handleNodeDrop(draggingNode: TreeNodeLike, dropNode: TreeNodeLike
   gap: 2px;
   margin-left: auto;
   padding-left: 8px;
+}
+
+.dept-node-dp-tag {
+  margin-left: 4px;
+  vertical-align: middle;
+  --el-tag-bg-color: var(--lc-signal-soft);
+  --el-tag-border-color: rgba(var(--lc-signal-rgb), 0.38);
+  --el-tag-text-color: var(--lc-signal-text);
+}
+
+.dept-dp-block {
+  margin: 0 0 10px 88px;
+}
+
+.dept-dp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius);
+  background: var(--lc-surface-raised);
+  line-height: 1.45;
+}
+
+.dept-dp-card.is-restricted {
+  border-color: rgba(var(--lc-signal-rgb), 0.45);
+}
+
+.dept-dp-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dept-dp-card-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dept-dp-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lc-text);
+}
+
+.dept-dp-card-sub {
+  font-size: 11.5px;
+  color: var(--lc-text-3);
+}
+
+.dept-dp-card-right {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+}
+
+.dept-dp-tag {
+  --el-tag-bg-color: var(--lc-surface-raised);
+  --el-tag-border-color: var(--lc-border);
+  --el-tag-text-color: var(--lc-text-2);
+}
+
+.dept-dp-tag.is-on {
+  --el-tag-bg-color: var(--lc-signal-soft);
+  --el-tag-border-color: rgba(var(--lc-signal-rgb), 0.38);
+  --el-tag-text-color: var(--lc-signal-text);
+}
+
+.dept-dp-scope {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--lc-text-2);
+}
+
+.dept-dp-count {
+  font-size: 12px;
+  color: var(--lc-text-3);
+}
+
+.dept-dp-count.is-on {
+  font-weight: 500;
+  color: var(--lc-signal-text);
+}
+
+.dept-dp-foot {
+  padding-top: 5px;
+  border-top: 1px dashed var(--lc-border);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--lc-text-3);
 }
 
 .picker-trigger {
