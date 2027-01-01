@@ -1040,19 +1040,19 @@ export class FormRecordService {
       return true;
     }
     const taskRows = rawQueryRows(
-      await this.query(
-        'SELECT `id` FROM `flow_task` WHERE `instance_id` = ? AND `assignee_id` = ? LIMIT 1',
-        [instanceId, userId],
-      ),
+      await this.query('SELECT `id` FROM `flow_task` WHERE `instance_id` = ? AND `assignee_id` = ? LIMIT 1', [
+        instanceId,
+        userId,
+      ]),
     );
     if (taskRows.length > 0) {
       return true;
     }
     const ccRows = rawQueryRows(
-      await this.query(
-        'SELECT `id` FROM `flow_cc_record` WHERE `instance_id` = ? AND `recipient_id` = ? LIMIT 1',
-        [instanceId, userId],
-      ),
+      await this.query('SELECT `id` FROM `flow_cc_record` WHERE `instance_id` = ? AND `recipient_id` = ? LIMIT 1', [
+        instanceId,
+        userId,
+      ]),
     );
     return ccRows.length > 0;
   }

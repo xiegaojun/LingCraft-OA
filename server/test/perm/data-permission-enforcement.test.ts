@@ -340,9 +340,7 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
       );
       const doneList = await fx.flowCenterGet('/done', approver1.token);
       expect(doneList.status).toBe(200);
-      expect(
-        (doneList.body.data.list as FlowDoneListItem[]).some((item) => item.recordId === record.id),
-      ).toBe(true);
+      expect((doneList.body.data.list as FlowDoneListItem[]).some((item) => item.recordId === record.id)).toBe(true);
       await expectDenied(outsider);
 
       // 流程参与人仅只读：对他人创建的记录编辑/删除仍被 404 拒绝
@@ -459,16 +457,8 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
       const normal = await createFormUser(menuId, 'normalOpt');
       const admin1 = await fx.createRecord(formId, { reason: '管理员一', days: 1 });
       const admin2 = await fx.createRecord(formId, { reason: '管理员二', days: 2 });
-      const own1 = await fx.createRecord(
-        formId,
-        { reason: '本人一', days: 3 },
-        { token: restricted.token, menuId },
-      );
-      const own2 = await fx.createRecord(
-        formId,
-        { reason: '本人二', days: 4 },
-        { token: restricted.token, menuId },
-      );
+      const own1 = await fx.createRecord(formId, { reason: '本人一', days: 3 }, { token: restricted.token, menuId });
+      const own2 = await fx.createRecord(formId, { reason: '本人二', days: 4 }, { token: restricted.token, menuId });
 
       const restrictedRes = await fx.get(`/api/form-options/records/${formId}`, restricted.token);
       expect(restrictedRes.status, JSON.stringify(restrictedRes.body)).toBe(200);
@@ -509,9 +499,9 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
 
       const restrictedRecycle = await fx.get('/api/recycle/records?pageSize=100', restricted.token);
       expect(restrictedRecycle.status, JSON.stringify(restrictedRecycle.body)).toBe(200);
-      expect(
-        (restrictedRecycle.body.data.list as Array<{ recordId: number }>).map((item) => item.recordId),
-      ).toEqual([ownRecord.id]);
+      expect((restrictedRecycle.body.data.list as Array<{ recordId: number }>).map((item) => item.recordId)).toEqual([
+        ownRecord.id,
+      ]);
       const adminRecycle = await fx.get('/api/recycle/records?pageSize=100', adminToken);
       expect((adminRecycle.body.data.list as Array<{ recordId: number }>).map((item) => item.recordId)).toEqual([
         adminRecord.id,
