@@ -175,6 +175,8 @@ export interface RoleItem {
   buttonIds: number[];
   /** 引用该角色的用户数（大于 0 时不可删除） */
   userCount: number;
+  /** 数据权限开关：开启后引用该角色的用户仅能查看本人直接新建的业务数据 */
+  dataPermission: boolean;
 }
 
 /** 角色候选项（用户管理分配角色使用） */
