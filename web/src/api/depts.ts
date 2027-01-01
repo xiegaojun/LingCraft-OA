@@ -9,6 +9,8 @@ export interface DeptPayload {
   leaderId?: number | null;
   /** 负责人 id 集合（可多名） */
   leaderIds?: number[];
+  /** 数据权限开关：开启后本部门直属成员（含兼任成员）仅可见本人直接新建的业务数据（不含下级子部门） */
+  dataPermission?: boolean;
 }
 
 /** 部门成员批量写操作返回结构 */
@@ -27,7 +29,7 @@ export function fetchDeptTree(): Promise<DeptTreeNode[]> {
   });
 }
 
-/** 轻量部门树（仅 id/name/parentId/sort/children；org-manage 或 user-manage 菜单权限可读） */
+/** 轻量部门树（仅 id/name/parentId/sort/dataPermission/children；org-manage 或 user-manage 菜单权限可读） */
 export function fetchBasicDeptTree(): Promise<BasicDeptTreeNode[]> {
   return request<BasicDeptTreeNode[]>({
     url: '/depts/tree',
