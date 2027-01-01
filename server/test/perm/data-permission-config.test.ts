@@ -513,4 +513,46 @@ describe('数据权限配置：用户/角色/部门开关读写与生效判定�
       expect((await getUserDetailOrThrow(user.id)).dataPermissionRestricted).toBe(false);
     });
   });
+
+  describe('回收站恢复保留数据权限开关（US11）', () => {
+    test('用户、角色、部门开启 dataPermission 后软删并经回收站恢复，开关原值保持 true', async () => {
+      const createdRole = await createRole({ name: '回收站数据权限角色', dataPermission: true });
+      expect(createdRole.status).toBe(200);
+      const roleId = createdRole.body.data.id as number;
+      const createdUser = await createUser({ ...VALID_USER_BASE, username: 'dprecycle', dataPermission: true });
+      expect(createdUser.status).toBe(200);
+      const userId = createdUser.body.data.id as number;
+      const createdDept = await createDept({
+        name: '回收站数据权限部门',
+        parentId: rootDeptId,
+        dataPermission: true,
+      });
+      expect(createdDept.status).toBe(200);
+      const deptId = createdDept.body.data.id as number;
+
+      // 软删进入回收站：常规详情不再可读
+      expect((await withAuth(app.httpRequest().delete(`/api/roles/${roleId}`))).status).toBe(200);
+      expect((await withAuth(app.httpRequest().delete(`/api/users/${userId}`))).status).toBe(200);
+      expect((await withAuth(app.httpRequest().delete(`/api/depts/${deptId}`))).status).toBe(200);
+      expect((await getRole(roleId)).status).toBe(404);
+      expect((await getUser(userId)).status).toBe(404);
+      expect(findDept(await getDeptTree(), deptId)).toBeUndefined();
+
+      // 经回收站恢复（admin 具备内置应用恢复按钮权限）
+      expect((await withAuth(app.httpRequest().post(`/api/recycle/builtin/role/${roleId}/restore`))).status).toBe(200);
+      expect((await withAuth(app.httpRequest().post(`/api/recycle/builtin/user/${userId}/restore`))).status).toBe(200);
+      expect((await withAuth(app.httpRequest().post(`/api/recycle/builtin/dept/${deptId}/restore`))).status).toBe(200);
+
+      // 恢复后开关保持恢复前的 true，详情/列表/部门树均可读回
+      const restoredRole = await getRole(roleId);
+      expect(restoredRole.status).toBe(200);
+      expect(restoredRole.body.data.dataPermission).toBe(true);
+      expect((await listRoles()).find((role) => role.id === roleId)?.dataPermission).toBe(true);
+      const restoredUser = await getUser(userId);
+      expect(restoredUser.status).toBe(200);
+      expect(restoredUser.body.data.dataPermission).toBe(true);
+      expect((await listUsers()).find((user) => user.id === userId)?.dataPermission).toBe(true);
+      expect(findDept(await getDeptTree(), deptId)?.dataPermission).toBe(true);
+    });
+  });
 });
