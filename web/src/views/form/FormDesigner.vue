@@ -373,6 +373,8 @@ const designerConfig = {
   showFormConfig: true,
   showComponentName: false,
   validateOnlyRequired: false,
+  // 关闭上游「失焦才写回」：属性面板新增键在输入时即时写入 activeRule，无需失焦即可保存（票 139 / ADR-0029）
+  updateConfigOnBlur: false,
   autoActive: true,
   exitConfirm: false,
   fieldReadonly: false,
