@@ -1,7 +1,7 @@
 {
   "name": "lingcraft-oa",
   "private": true,
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "LingCraft-OA — 类桌面 OA 低代码平台",
   "type": "module",
   "engines": {

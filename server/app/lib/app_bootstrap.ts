@@ -86,9 +86,12 @@ export class AppBootstrap implements ILifecycleBoot {
     await this.ensureLegacyDeployServerColumns(realm);
     await this.ensureLegacySoftDeleteColumns(realm);
     await this.ensureLegacyBusinessTableColumns(realm);
+    await this.ensureLegacyDataPermissionColumns(realm);
     await realm.sync();
     // 新库由 realm.sync 按模型建表（is_deleted 未声明默认值），此处补齐 NOT NULL DEFAULT 0 以兼容省略该列的旧写入
     await this.ensureLegacySoftDeleteColumns(realm);
+    // 同理：新库由模型建出 data_permission 列后补齐 NOT NULL DEFAULT 0
+    await this.ensureLegacyDataPermissionColumns(realm);
 
     await this.seedAdminUser();
     await this.seedDefaultDept();
@@ -672,6 +675,43 @@ export class AppBootstrap implements ILifecycleBoot {
   }
 
   /**
+   * 数据权限开关列（票 #131）：sys_user / sys_role / sys_dept 幂等补齐 `data_permission TINYINT(1) NOT NULL DEFAULT 0`。
+   * 旧库缺列时在 realm.sync 之前补列（新库由模型建表）；已存在但缺少默认值时在 sync 之后规范为默认 0；
+   * 不迁移/改写任何业务数据（默认关闭）。
+   */
+  private async ensureLegacyDataPermissionColumns(realm: { query: (sql: string) => Promise<unknown> }): Promise<void> {
+    const targets = ['sys_user', 'sys_role', 'sys_dept'];
+    for (const table of targets) {
+      const result = (await realm.query(
+        `SELECT COLUMN_NAME AS column_name, COLUMN_DEFAULT AS column_default
+         FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${table}'`,
+      )) as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+      const rows = Array.isArray(result) ? result : (result?.rows ?? []);
+      if (rows.length === 0) {
+        // 空库：表尚不存在，稍后由 realm.sync 按模型建表
+        continue;
+      }
+      let hasColumn = false;
+      let columnDefault: unknown = null;
+      for (const row of rows) {
+        const name = String(row.column_name ?? Object.values(row)[0]).toLowerCase();
+        if (name === 'data_permission') {
+          hasColumn = true;
+          columnDefault = row.column_default ?? Object.values(row)[1] ?? null;
+        }
+      }
+      if (!hasColumn) {
+        await realm.query(`ALTER TABLE \`${table}\` ADD COLUMN \`data_permission\` TINYINT(1) NOT NULL DEFAULT 0`);
+        this.app.logger.info('[bootstrap] added missing %s column: data_permission', table);
+      } else if (columnDefault === null || columnDefault === undefined) {
+        await realm.query(`ALTER TABLE \`${table}\` MODIFY COLUMN \`data_permission\` TINYINT(1) NOT NULL DEFAULT 0`);
+        this.app.logger.info('[bootstrap] normalized %s.data_permission default to 0', table);
+      }
+    }
+  }
+
+  /**
    * 旧开发库的业务表无删除审计列（deleted_by/deleted_at，票 #55 回收站）；业务表由表单受控 DDL 创建、
    * 不受 realm.sync 管理，这里按 form_def 枚举业务表幂等补列，并以历史软删数据的 updated_by/updated_at
    * 回填删除人/删除时间（表名来自 form_def 且经标识符白名单校验后加反引号）。
@@ -732,6 +772,7 @@ export class AppBootstrap implements ILifecycleBoot {
         name: '超级管理员',
         passwordHash: await hash(DEFAULT_ADMIN_PASSWORD, BCRYPT_ROUNDS),
         status: 'enabled',
+        dataPermission: false,
         isBuiltin: true,
         isDeleted: false,
       });
@@ -749,6 +790,7 @@ export class AppBootstrap implements ILifecycleBoot {
         parentId: null,
         sort: 10,
         leaderId: null,
+        dataPermission: false,
         isDeleted: false,
       });
       this.app.logger.info('[bootstrap] seeded default department "%s"', DEFAULT_DEPT_NAME);

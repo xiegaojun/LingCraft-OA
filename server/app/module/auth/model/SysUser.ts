@@ -54,6 +54,10 @@ export class SysUser extends Bone {
   @Attribute(DataTypes.STRING(16), { allowNull: false })
   declare status: UserStatus;
 
+  /** 数据权限开关：开启后仅可见本人直接新建的业务数据（默认关闭；内置超管 admin 始终豁免且服务端强制保持关闭） */
+  @Attribute(DataTypes.BOOLEAN, { allowNull: false })
+  declare dataPermission: boolean;
+
   @Attribute(DataTypes.BOOLEAN, { allowNull: false })
   declare isBuiltin: boolean;
 

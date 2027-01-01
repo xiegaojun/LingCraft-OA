@@ -4,6 +4,31 @@ LingCraft-OA 的 `/implement-spec` 收尾交接（更新于 2026-12-21；v3 收�
 Spec：GitHub Issue #1；票：#2–#18（17 张，均为它的子 issue）**已全部实现、合并进集成分支并关闭**。
 集成分支：`feat/lingcraft-oa-v1`（已推送 origin）。`main` 仍是 Initial commit，收尾时再合（`/pr` 或合入 `main`）。
 
+## v8 实施（Spec #130：数据权限——用户/角色/部门开关与仅可见本人直接新建的业务数据）
+
+- 规格与决策：Spec #130，子票 #131–#137；`GLOSSARY.md`（数据权限、流程参与人）、ADR-0028；基线提交 `2f24e7f`；已确认 UI 设计原型 `prototype/form-flow-design` → `docs/design/v8-data-permission/`（全部采用方案 B）。
+- 子票与合并记录（隔离 worktree 并行实施、串行合并到本地 `feat/lingcraft-oa-v8`）：
+
+| 票 | 内容 | 状态 / 合并提交 |
+|---|---|---|
+| #131 | 数据权限底座：用户/角色/部门开关字段、读写接口与生效判定 | 已合并 `ee25103` |
+- #131 数据权限底座 合并提交 ee25103dbde567f1b612137001052fd6a6b20811（typecheck/lint/format/build、data-permission-config 14 例、users/roles/depts 回归）
+| #132 | 组织架构：数据权限卡片（方案 B）与部门树标识 | 已合并 `fc0dc7b` |
+- #132 组织架构数据权限卡片与部门树标识 合并提交 fc0dc7b63755d80e4c962f41597b0ee9af0eac17（方案 B；typecheck/lint/format/build、data-permission-org + org-user E2E 5 例）
+| #133 | 角色管理：数据权限卡片（方案 B）与角色列表状态列 | 已合并 `80374a0` |
+- #133 角色管理数据权限卡片与列表状态列 合并提交 80374a0b58a798ae5310437b58d6b88a37dfc585（方案 B；typecheck/lint/format/build、data-permission-role 2 + roles 1 + role-permission-tree 2 E2E）
+| #134 | 用户管理：数据权限卡片（方案 B）与用户列表状态列 | 已合并 `b023df3` |
+- #134 用户管理数据权限卡片与列表状态列 合并提交 b023df32bc2bd5bf5736c2f1f657f8f40c6aa7e4（方案 B；typecheck/lint/format/build、data-permission-user 2 + user-role-picker 2 + user-role-sort 3 E2E）
+| #135 | 业务数据权限执行：表单记录、关联表单与流程参与人只读例外 | 已合并 `6dee856` |
+- #135 业务数据权限执行（表单记录/关联表单/流程参与人只读例外） 合并提交 6dee856a200390804dbfd25aa6a3a4ffba795a80（typecheck/lint/format/build、data-permission-enforcement 7 例 + 表单/视图/流程/看板/回收站相关 Seam A 回归）
+| #136 | 业务数据权限执行：视图运行时/导出过滤与跨三处开关 E2E 回归 | 已合并 `2e1cd6c` |
+- #136 视图运行时/导出过滤与业务侧 E2E 回归 合并提交 2e1cd6c9e92331dd7af5ec9f1e61774f520453c1（typecheck/lint/format/build、data-permission-view 7 例 + data-permission-runtime 3 例 E2E + views 69 例）
+| #137 | 数据权限收尾：README、版本号升级与全量回归 | 已合并 `4b32272` |
+- #137 数据权限收尾（README/版本号 0.3.0/全量回归摘要） 合并提交 4b32272f1b8da8cae94f09ed5b65a40856004744（typecheck/lint/format/build、scripts 8 文件 71 例；Seam A 数据权限 29 例 + depts/users/roles/dashboards/views/forms/flows 回归；Seam B data-permission 9 例 + view/workbench 15 例）
+- **v8 收尾验证（#137，基于集成分支 tip `2bb6f23` 含 #131–#136 合并；本票仅 README/版本号/全量校验，无产品代码改动）**：`pnpm typecheck`、`pnpm lint`（含 CSS 令牌 189 文件 1907 处与 deploy 文件检查）、`pnpm format:check`、`pnpm build` 全绿；根 `package.json` version 升至 `0.3.0`（`web/package.json`、`server/package.json` 未动）。Seam A：数据权限新增用例 4 文件 29 例全绿（`test/perm/data-permission-config` 14 + `data-permission-enforcement` 7 + `data-permission-view` 7、`test/bootstrap/data-permission-columns-migration` 1）；受影响既有回归全绿——`pnpm test:depts` 3 文件 20 例、`pnpm test:users` 7 文件 51 例、`pnpm test:roles` 8 文件 45 例、`pnpm test:dashboards` 6 文件 34 例、views 12 文件 69 例（分两批 42 + 27）、forms 相关 7 文件 38 例（form-records/form-draft/form-pickers/form-approval-record/form-business/form-list-sort/form-subform）、flows 相关 6 文件 32 例（flow-record-steps/flow-rounds/flow-cc/flow-drafts/flow-submit/flow-transfer-undo）。Seam B：`pnpm test:e2e data-permission` 9 例全绿（data-permission-org 2、data-permission-role 2、data-permission-user 2、data-permission-runtime 3），既有 `view.spec.ts` 3 例 + `workbench.spec.ts` 8 例全绿（同一命令按名称匹配另命中 form-canvas-preview 4 例，共 15 例通过）。README 已补齐 v8 数据权限用户文档（三处开关位置与方案 B 表现、生效规则、业务可见范围、流程参与人只读例外、豁免边界、接口字段 `dataPermission`/`dataPermissionRestricted`/`dataPermissionSources`、404 语义、测试入口）。已知取舍/低风险：无产品行为改动；`pnpm test:forms`（22 文件）/`pnpm test:flows`（20 文件）未整目录全跑而按受影响文件覆盖，`test:recycle` 未单独跑（`data-permission-enforcement` 已含回收站边界用例）；实现侧已知取舍见 README「v8 数据权限已知取舍与边界」（仅 `created_by` 口径、不做归属转移与历史迁移、组合视图仅主表过滤、看板全局统计、自定义 API 视图透传、业务应用无提示、无审计日志/批量配置）。
+- **v8 两轴 code-review（基线 `2f24e7f`）与修复**：Standards 轴无阻断问题；Spec 轴无阻断问题。已修复的评审发现：修复 `FlowEngineService.submitFlow` 对受限用户提交非本人记录未校验的越权缺口（现按 404「记录不存在」拒绝，`158fcbf`）；`RoleTable` 数据权限列仅在角色管理列表显示、选角色弹窗不显示（`f9ef69d`）；`FormRecordService.updateRecord` 先完成受限非本人 404 判定再解析 payload（`42b4380`）；补充回收站恢复保留 `dataPermission` 开关的 Seam A 用例（US11，`8579c35`）；移除未使用的 `DataPermissionService.isRestrictedById`（`c50cd5e`）。修复分支 `review/v8-fixes` 合并回集成分支（合并提交 `d57d750`）。已知取舍（低风险不强行重构）：用户/角色/组织三处数据权限卡片样式各自维护（`.dp-*` 重复）；新增 E2E 局部 helper 与既有 `e2e/helpers.ts` 局部重复；`parseBooleanFlag` 与 `DATA_PERMISSION_TYPE_ERROR` 存在镜像；`FormOptionService.viewer?` 为可选参数；用户列表对 admin 额外展示来源小字「超管豁免」；列表数据权限列不做服务端排序；视图设计器无独立数据预览入口、看板 E2E 仅断言指标卡（自定义图表由 Seam A 覆盖），自定义按钮脚本与待办浮窗为构造性复用覆盖。
+- **v8 最终验证（集成分支 tip `d57d750`，含 `review/v8-fixes` 合并；随本回填提交）**：`pnpm typecheck`、`pnpm lint`、`pnpm format:check`、`pnpm build` 全绿；review 修复后 Seam A `data-permission-config` 15、`data-permission-enforcement` 8、`data-permission-view` 7、`flow-submit` 8、`form-records` 9 全通过；Seam B `pnpm test:e2e data-permission` 4 文件 9 例全通过（2.7 分钟）、`user-role-picker` 2 例通过；根 `package.json` version `0.3.0`。Spec #130 与子票 #131–#137 全部合并关闭；集成分支 `feat/lingcraft-oa-v8` 已推送 origin。
+
 ## v7 实施（Spec #113：刷新当前标签、全列表列排序、表单组件与上传卡片、流程锚点/会签撤回/即时记录/报错通知、发布版本号与设置版本检查）
 
 - 规格与决策：Spec #113，子票 #114–#128；`GLOSSARY.md`、ADR-0024 增补、ADR-0026、ADR-0027；基线提交 `1f28c0c`；已确认 UI 设计样稿 `docs/design/v7-version-ui/`（全 A）。
