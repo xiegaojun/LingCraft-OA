@@ -138,11 +138,11 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
   async function createFormUser(
     menuId: number,
     username: string,
-    options: { restricted?: boolean } = {},
+    options: { restricted?: boolean; menuCodes?: string[] } = {},
   ): Promise<FormUser> {
     const submitButton = await fx.defaultButton(menuId, 'submit');
     const created = await fx.createUserWithAccess(username, {
-      menuCodes: ['flow-center'],
+      menuCodes: options.menuCodes ?? ['flow-center'],
       menuIds: [menuId],
       buttonIds: [submitButton.id],
     });
@@ -488,6 +488,34 @@ describe('数据权限执行：表单记录、关联表单与流程参与人只�
       const adminRes = await fx.get(`/api/form-options/records/${formId}`, adminToken);
       expect(adminRes.status).toBe(200);
       expect(adminRes.body.data.records).toHaveLength(4);
+    });
+  });
+
+  describe('豁免边界回归', () => {
+    test('受限用户回收站业务数据仍按删除人隔离（口径不变）', async () => {
+      const { formId, menuId } = await createFormWithMenu('回收站表单');
+      const restricted = await createFormUser(menuId, 'restrRecycle', {
+        restricted: true,
+        menuCodes: ['flow-center', 'recycle-bin'],
+      });
+      const adminRecord = await fx.createRecord(formId, { reason: '管理员待删', days: 1 });
+      const ownRecord = await fx.createRecord(
+        formId,
+        { reason: '本人待删', days: 2 },
+        { token: restricted.token, menuId },
+      );
+      expect((await fx.deleteRecord(formId, adminRecord.id, { token: adminToken })).status).toBe(200);
+      expect((await fx.deleteRecord(formId, ownRecord.id, { token: restricted.token, menuId })).status).toBe(200);
+
+      const restrictedRecycle = await fx.get('/api/recycle/records?pageSize=100', restricted.token);
+      expect(restrictedRecycle.status, JSON.stringify(restrictedRecycle.body)).toBe(200);
+      expect(
+        (restrictedRecycle.body.data.list as Array<{ recordId: number }>).map((item) => item.recordId),
+      ).toEqual([ownRecord.id]);
+      const adminRecycle = await fx.get('/api/recycle/records?pageSize=100', adminToken);
+      expect((adminRecycle.body.data.list as Array<{ recordId: number }>).map((item) => item.recordId)).toEqual([
+        adminRecord.id,
+      ]);
     });
   });
 });
