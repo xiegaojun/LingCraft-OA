@@ -1900,6 +1900,26 @@ export const DESIGNER_UPDATE_DEFAULT_RULE: Record<string, (rule: DesignerRule) =
   },
   cascader: (rule) => {
     rule.field = nextFieldName('cascader');
+    // 官方默认生成 3 层树选项，超过服务端 props JSON 深度上限 6；压到 2 层（ADR-0030）
+    const props = ensureProps(rule);
+    props.options = [
+      {
+        label: '选项01',
+        value: '1',
+        children: [
+          { label: '选项01-1', value: '1-1' },
+          { label: '选项01-2', value: '1-2' },
+        ],
+      },
+      {
+        label: '选项02',
+        value: '2',
+        children: [
+          { label: '选项02-1', value: '2-1' },
+          { label: '选项02-2', value: '2-2' },
+        ],
+      },
+    ];
   },
   upload: (rule) => {
     rule.field = nextFieldName('upload');
