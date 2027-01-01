@@ -883,7 +883,8 @@ function buildSettingsPayload(option: FormRuleOption) {
     hideRequiredAsterisk: optionForm.hideRequiredAsterisk === true,
     submitButton: { visible: formConfig.submitButtonVisible, text: formConfig.submitButtonText.trim() },
     resetButton: { visible: formConfig.resetButtonVisible, text: formConfig.resetButtonText.trim() },
-    ...(Object.keys(events).length > 0 ? { events } : {}),
+    // 始终提交 events（空对象时服务端删除已有事件），保证清空事件后双通道同步移除
+    events,
   };
 }
 

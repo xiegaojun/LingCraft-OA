@@ -13,6 +13,7 @@ import {
   openDesignerForNewForm,
   openRuntimeMenu,
   toastOf,
+  windowFor,
 } from '../helpers';
 
 /** 表单事件持久化用例后清理：菜单 → 表单软删 */
@@ -159,5 +160,56 @@ test.describe('表单事件持久化（Seam B）', () => {
     await runtimeWin.getByTestId('runtime-submit').click();
     await expect(page.locator('.el-message').filter({ hasText: '优先提交事件' })).toHaveCount(1);
     await expect(page.locator('.el-message').filter({ hasText: '兜底提交事件' })).toHaveCount(0);
+  });
+
+  test('清空表单事件后双通道同步移除，运行时不再执行旧事件（Seam B）', async ({ page, request }) => {
+    test.setTimeout(180_000);
+    await loginAsAdmin(page);
+    const { token } = await adminSession(request);
+    const created = (await apiPost(request, token, '/api/forms', {
+      name: '表单事件清空测试单',
+      rule: [{ type: 'input', field: 'title', title: '标题' }],
+      option: {
+        onSubmit: '$FNX:const api = $inject.api; api.message("旧提交事件");',
+        onReset: '$FNX:const api = $inject.api; api.message("旧重置事件");',
+      },
+      settings: {
+        events: {
+          onSubmit: ON_SUBMIT_SCRIPT,
+          onReset: ON_RESET_SCRIPT,
+        },
+      },
+    })) as { id: number };
+
+    await page.getByTestId('desktop-icon-form-design').dblclick();
+    const designWin = windowFor(page, 'form-design');
+    await expect(designWin.getByTestId('form-manage-page')).toBeVisible();
+    await designWin.getByTestId('window-maximize').click();
+    const row = designWin
+      .getByTestId('form-table')
+      .locator('.el-table__body tbody tr')
+      .filter({ hasText: '表单事件清空测试单' });
+    await expect(row).toHaveCount(1);
+    await row.getByTestId('form-edit-btn').click();
+    const designer = designWin.getByTestId('form-designer');
+    await expect(designer).toBeVisible();
+    await openDesignerFormConfig(designer);
+    await designer.getByTestId('lc-form-config').getByTestId('settings-event-submit-btn').click();
+    const dialog = page.getByTestId('event-config-dialog');
+    await expect(dialog).toBeVisible();
+    await fillControl(dialog.getByTestId('event-config-editor'), '');
+    await dialog.getByTestId('event-config-item-onReset').click();
+    await fillControl(dialog.getByTestId('event-config-editor'), '');
+    await dialog.getByTestId('event-config-save').click();
+    await expect(dialog).toBeHidden();
+    await clickDesignerToolbar(designer, '保存');
+    await expect(designWin.getByTestId('form-manage-page')).toBeVisible();
+
+    const forms = await apiGetList<SavedForm>(request, token, '/api/forms');
+    const savedForm = forms.find((form) => form.id === created.id);
+    expect(savedForm!.option.onSubmit).toBeUndefined();
+    expect(savedForm!.option.onReset).toBeUndefined();
+    expect(savedForm!.settings?.events?.onSubmit).toBeUndefined();
+    expect(savedForm!.settings?.events?.onReset).toBeUndefined();
   });
 });
