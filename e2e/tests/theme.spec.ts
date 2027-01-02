@@ -7,6 +7,8 @@ import {
   cleanupTestData,
   dragWindowBy,
   loginAsAdmin,
+  openRuntimeMenu,
+  openSettingsWindow,
   openWindowByIcon,
   pickSelectOption,
   windowFor,
@@ -181,6 +183,78 @@ test.describe('双主题（深色玄岩 / 浅色）（Seam B）', () => {
     await expect(page.getByTestId('login-submit')).toBeVisible();
     await expect.poll(() => hasClass(page, 'light')).toBe(true);
     expect(await hasClass(page, 'dark')).toBe(false);
+  });
+
+  test('VXE 数据表格随主题切换：深色表头/表体/分页不再白底，浅色保持现状（S4）', async ({ page, request }) => {
+    test.setTimeout(180_000);
+    const { token } = await adminSession(request);
+    const form = (await apiPost(request, token, '/api/forms', {
+      name: '主题VXE运行单',
+      fields: [
+        {
+          name: 'vx',
+          label: 'VXE产品',
+          type: 'vxeTable',
+          tableConfig: {
+            columns: [
+              { field: 'id', label: '编号', width: 80 },
+              { field: 'name', label: '名称' },
+            ],
+            rows: [
+              { id: 1, name: '铅笔' },
+              { id: 2, name: '橡皮' },
+              { id: 3, name: '钢笔' },
+            ],
+            pageSize: 2,
+            selectable: 'multi',
+            rowKey: 'id',
+            tree: false,
+          },
+        },
+      ],
+      layout: [{ type: 'field', name: 'vx' }],
+    })) as { id: number };
+    const menu = (await apiPost(request, token, '/api/menus', {
+      name: '主题VXE运行',
+      icon: '🧮',
+      sort: 259,
+      contentType: 'form',
+      target: String(form.id),
+    })) as { id: number };
+
+    await loginAsAdmin(page);
+    const runtimeWin = await openRuntimeMenu(page, menu.id);
+    const table = runtimeWin.locator('.vxe-table').first();
+    const header = table.locator('.vxe-table--header-wrapper').first();
+    const body = table.locator('.vxe-table--body-wrapper').first();
+    const pager = runtimeWin.locator('.vxe-pager').first();
+    await expect(header).toBeVisible();
+    await expect(body).toBeVisible();
+    await expect(pager).toBeVisible();
+
+    // 深色主题：vxe 官方主题属性为 dark，表头/表体为深色表面；
+    // 分页条无独立底色（随深色窗口背景），文字色随 vxe 官方主题变为浅色文字
+    expect(await page.evaluate(() => document.documentElement.getAttribute('data-vxe-ui-theme'))).toBe('dark');
+    expect(luminance(await header.evaluate((el) => getComputedStyle(el).backgroundColor))).toBeLessThan(80);
+    expect(luminance(await body.evaluate((el) => getComputedStyle(el).backgroundColor))).toBeLessThan(80);
+    expect(luminance(await pager.evaluate((el) => getComputedStyle(el).color))).toBeGreaterThan(150);
+
+    // 切换浅色（无需刷新）：主题属性与表头/表体回到浅色现状，分页文字回到深色
+    const settingsWin = await openSettingsWindow(page);
+    await settingsWin.getByTestId('settings-theme-light').click();
+    await expect.poll(() => hasClass(page, 'light')).toBe(true);
+    await expect
+      .poll(async () => page.evaluate(() => document.documentElement.getAttribute('data-vxe-ui-theme')))
+      .toBe('light');
+    await expect
+      .poll(async () => luminance(await header.evaluate((el) => getComputedStyle(el).backgroundColor)))
+      .toBeGreaterThan(180);
+    await expect
+      .poll(async () => luminance(await body.evaluate((el) => getComputedStyle(el).backgroundColor)))
+      .toBeGreaterThan(180);
+    await expect
+      .poll(async () => luminance(await pager.evaluate((el) => getComputedStyle(el).color)))
+      .toBeLessThan(150);
   });
 
   test('Element Plus 实心主色为琥珀 --lc-signal 且派生阶梯为真实色阶（ADR-0016），主按钮无蓝色回归', async ({

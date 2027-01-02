@@ -142,6 +142,19 @@ html.dark {
   --el-color-primary-dark-2: #f7b750;
 }
 
+/* VXE 数据表格深色底色对齐：官方深色主题经 html[data-vxe-ui-theme=dark] 生效
+ * （stores/settings.ts 的 applyThemeClass 同步 VxeUI.setTheme）；
+ * 这里把 vxe 官方深色变量对齐到 --lc-* 语义令牌（html.dark 权重高于 [data-vxe-ui-theme=dark]），
+ * 仅底色/描边/文字少量对齐，不做完整重皮肤；浅色沿用 vxe 默认 light 主题不动 */
+html.dark {
+  --vxe-ui-layout-background-color: var(--lc-surface);
+  --vxe-ui-table-header-background-color: var(--lc-surface-raised);
+  --vxe-ui-table-border-color: var(--lc-border);
+  --vxe-ui-base-border-color: var(--lc-border);
+  --vxe-ui-font-color: var(--lc-text-2);
+  --vxe-ui-table-row-hover-background-color: var(--lc-hover-overlay);
+}
+
 /* 浅色主题 Element Plus 令牌（实心主色同为琥珀，派生阶梯为真实浅琥珀色阶） */
 html:not(.dark) {
   --el-color-primary: var(--lc-signal);
