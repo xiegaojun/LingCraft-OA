@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LingCraft-OA · 视图选择器（View Picker）一次性原型 A/B/C</title>
+  <!--
+    LingCraft-OA「视图选择器（View Picker）」一次性（throwaway）UI 设计原型
+    - 纯静态 HTML + CSS + 原生 JS（经典 script，无 ES Module CORS 限制），双击本文件或任意静态 HTTP 服务均可运行。
+    - 业务依据：docs/adr/0032-view-picker-reuse-view-and-snapshot-value.md
+    - 视觉令牌：沿用 v8-data-permission（玄岩深色 / 暖石纸白浅色，哑光、无毛玻璃、无大面积渐变）。
+
+    方案 variant：
+      A  原生属性 + 扩展堆叠 ｜ 标准上搜索下已选 PickerShell 弹窗（960px）
+      B  专属配置卡聚合      ｜ 紧凑工具条 + 单行横向已选流 + 高密度弹窗（960px）
+      C  摘要卡 + 独立配置器 ｜ 左筛选侧栏工作台弹窗（1080px）+ 设计时配置弹窗（1000px）
+
+    URL 参数（全部有默认值与非法值兜底，交互后通过 history.replaceState 回写）：
+      variant=A|B|C                  默认 A
+      scene=design|runtime|readonly  默认 design
+      theme=dark|light               默认 dark
+      view=supplier|join|api         默认 supplier（301 供应商档案 / 302 组合 / 303 自定义 API）
+      multi=0|1                      默认 0（单选）
+      dialog=1|0                     默认 scene=runtime 时为 1，其余 0（仅 runtime 打开业务选择弹窗）
+      configDialog=1|0               默认 scene=design&variant=C 时为 1，其余 0
+      viewpoint=normal|restricted    默认 normal（restricted = 受限用户·张三 id=102 仅本人新建）
+      statePanel=1|0                 默认 design 为 0，runtime/readonly 为 1
+      viewDeleted=1|0                可选：模拟目标视图已删除（验证 ADR 生命周期规则），默认 0
+
+    键盘快捷键：
+      ← / →  循环切换方案 A/B/C（焦点在 input/textarea/select/contenteditable 时不劫持）
+      Esc    取消并关闭当前业务选择弹窗或 C 配置弹窗
+  -->
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="toolbar-root"></div>
+  <div id="scene-root"></div>
+  <div id="overlay-root"></div>
+  <div id="state-panel-root"></div>
+  <div id="dock-root"></div>
+  <div id="proto-toast" class="proto-toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="app.js"></script>
+  <script src="views-design.js"></script>
+  <script src="views-config-c.js"></script>
+  <script src="views-runtime.js"></script>
+</body>
+</html>
