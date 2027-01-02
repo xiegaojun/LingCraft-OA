@@ -807,13 +807,30 @@ html:not(.dark)
   color: var(--lc-signal);
 }
 
+/* 票 #150：放大左右面板收起/展开箭头命中区（上游仅 12px 宽），配色沿用主题令牌 */
 :root ._fc-l-close,
 :root ._fc-l-open,
 :root ._fc-r-close,
 :root ._fc-r-open {
+  width: 24px;
+  height: 56px;
   background: var(--lc-surface-raised);
   color: var(--lc-text-3);
   border: 1px solid var(--lc-border);
+}
+
+:root ._fc-l-close > i,
+:root ._fc-r-close > i,
+:root ._fc-l-open > i,
+:root ._fc-r-open > i {
+  font-size: 12px;
+}
+
+:root ._fc-l-close:hover,
+:root ._fc-l-open:hover,
+:root ._fc-r-close:hover,
+:root ._fc-r-open:hover {
+  color: var(--lc-text-2);
 }
 
 :root ._fc-m-tools {
