@@ -141,7 +141,7 @@ v3（Issue #44，#45–#66 共 22 票）已全部落地（合并记录、已知�
   - `dialog` / `drawer`（fcDialog / fcDrawer 弹层容器：`{ type:'dialog'|'drawer', title, children }`，children 为布局节点（可含任意子表单字段），运行时按钮打开弹窗/抽屉编辑，字段值随主表单保存）。
   - `value`（fcValue 展示值：`{ type:'value', label, target }`，只读实时展示目标字段当前值——选项显示文本、省市区名称、数组以「、」连接；`target` 可空，非空时须为已存在字段名）。
 - **设计器**：左侧新增「高级表单 / 数据/表格 / 弹层」分组；「分步表单」默认含两个步骤容器（`lcStep`，可配置步骤标题）；表格表单族与嵌套列在「子表单 / 表格表单配置」面板配置；JSON 导入导出支持全部新字段与布局节点往返，保存重开设计器可回显。
-- **差异清单（不纳入）**：`fcSlot`、`fcDynamicRender` 依赖宿主代码注入，未实现；Pro 复刻组件采用我方自定 schema（`tableConfig` / `rowConfig` / `nestedSubFields` / `nestedRows` / `steps` / `dialog` / `drawer` / `value`），不追求与 form-create Pro JSON 字段级兼容；fcValue 复刻为只读展示目标字段值（不嵌入任意宿主组件）；vxe 表格沿用 vxe 默认样式，未做双主题深度重皮肤。
+- **差异清单（不纳入）**：`fcSlot`、`fcDynamicRender` 依赖宿主代码注入，未实现；Pro 复刻组件采用我方自定 schema（`tableConfig` / `rowConfig` / `nestedSubFields` / `nestedRows` / `steps` / `dialog` / `drawer` / `value`），不追求与 form-create Pro JSON 字段级兼容；fcValue 复刻为只读展示目标字段值（不嵌入任意宿主组件）；vxe 表格已接入 vxe 官方深色主题（主题切换经 `VxeUI.setTheme` 同步，深色底色按 `--lc-*` 少量对齐），令牌级精修留作后续可选。
 
 ## 图表组件（#41）
 
@@ -209,7 +209,7 @@ v3（Issue #44，#45–#66 共 22 票）已全部落地（合并记录、已知�
 - 外链嵌入失败检测受浏览器同源策略限制：仅在目标与本站**同源**时可较可靠地识别被 `X-Frame-Options` / CSP 拒绝（不透明源错误页导致 `contentDocument` 不可访问）；**跨域**目标被拒绝嵌入时浏览器不会把原因暴露给父页面，iframe 可能既不触发 `load` 也不触发 `error`，前端只能依靠加载超时（约 10 秒）回退为在浏览器新标签页打开并提示，无法在客户端精确区分「拒绝嵌入」「网络不可达」与慢加载。跨域外链请依赖超时回退或窗口内「在新标签页打开」入口。
 
 - 内嵌页面（iframeBox）仅对已填地址做 http(s) 协议白名单（空地址为合法默认态、运行时显示「未配置地址」占位），不检测目标站点是否允许被嵌入（受浏览器同源策略限制，拒绝嵌入时 iframe 内显示站点错误页）；音频/视频同样空地址为合法默认态、仅保存已填直链地址，不校验资源可达性。
-- v3 组件口径与已知取舍（完整见 `docs/agents/component-audit.md`，§5.6 列出 12 项已知取舍，如 `select.remote/allowCreate`、`slider.range`、`elTreeSelect.multiple`、`switch.activeValue`、子表单嵌套、`password` 脱敏等）：表格表单增强族（`tableFormPro`/`nestedTableForm`/`nestedSubTableForm`/`infiniteTableForm`）采用我方自定 schema（`subFields`/`rowConfig`/`nestedSubFields`/`nestedRows`），不与 Pro JSON 字段级兼容；表单内 ECharts 图表为静态 JSON 数据源（看板侧才是表单聚合）；`lcTable` 为简单网格不支持 `colspan`/`rowspan`；`richText`/`fcEditor` 输出经 DOMPurify 白名单清洗；`vxeTable` 沿用 vxe 默认样式，未做双主题深度皮肤；`FcTdtMapPicker` 有 Key 路径未自动化实测；表单内联弹窗/抽屉非激活内容不挂载不校验，需用联动控制。v2 的 Form-Create 复刻差异清单 `docs/agents/form-create-parity.md` 已退役，仅作历史记录。
+- v3 组件口径与已知取舍（完整见 `docs/agents/component-audit.md`，§5.6 列出 12 项已知取舍，如 `select.remote/allowCreate`、`slider.range`、`elTreeSelect.multiple`、`switch.activeValue`、子表单嵌套、`password` 脱敏等）：表格表单增强族（`tableFormPro`/`nestedTableForm`/`nestedSubTableForm`/`infiniteTableForm`）采用我方自定 schema（`subFields`/`rowConfig`/`nestedSubFields`/`nestedRows`），不与 Pro JSON 字段级兼容；表单内 ECharts 图表为静态 JSON 数据源（看板侧才是表单聚合）；`lcTable` 为简单网格不支持 `colspan`/`rowspan`；`richText`/`fcEditor` 输出经 DOMPurify 白名单清洗；`vxeTable` 已接入 vxe 官方深色主题（`VxeUI.setTheme` 随全局主题同步），令牌级精修留作后续可选；`FcTdtMapPicker` 有 Key 路径未自动化实测；表单内联弹窗/抽屉非激活内容不挂载不校验，需用联动控制。v2 的 Form-Create 复刻差异清单 `docs/agents/form-create-parity.md` 已退役，仅作历史记录。
 - 旧流程定义（v2 DSL）打开时提示按 v3 重新设计且不载入（不自动转换）；在途旧实例按发起时快照继续走完。旧按钮目录清理保守保留仍被按钮配置、角色授权、视图/表单 JSON、流程 v2 定义或实例快照引用的旧自定义按钮定义（如需彻底清除，请先迁移/删除引用它的旧流程定义与旧配置）。
 - 用户脚本（自定义按钮、组件/表单事件、视图自定义按钮，ADR-0010）：在用户浏览器中执行，拥有表单/视图/按钮设计权限的配置者被视为可信，脚本以当前登录用户权限调用接口，安全由配置者负责；后端只保存并做语法校验（v3 事件/按钮脚本为 `$FNX:` 函数 `function onClick($inject){...}`，按钮 `$inject={api,ctx}`、表单事件 `$inject={api,ctx,self,args}`；v2 旧脚本 `AsyncFunction('api','ctx', code)` 由迁移包装），不执行脚本。
 - v3 视图导入已知取舍（#60）：仅数据源为单表单的视图可用；逐行全量校验必填、类型、选项、字段校验规则与业务引用，任一行有错则整批不写入并列出全部错误行；表单字段模型没有「唯一约束」概念，导入不做唯一性校验（唯一性需由业务侧保证）。
