@@ -175,7 +175,7 @@ function normalizeScalar(field: FormField, raw: unknown, noun: string): unknown 
     }
     return raw;
   }
-  const value = normalizeFieldValue(field, raw);
+  const value = normalizeFieldValue(field, raw, { skipRules: true });
   if (value === null) {
     throw new ApiError(400, `字段「${field.label}」的${noun}不能为空`);
   }

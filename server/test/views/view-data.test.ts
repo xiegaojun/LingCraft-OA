@@ -613,6 +613,40 @@ describe('视图数据查询 API：分页、结构化筛选运算符、字段白
     expect(isNullWithValue.status).toBe(200);
   });
 
+  test('筛选值不套用字段业务规则：带 email 规则字段可做部分文本筛选，类型/选项校验仍严格', async () => {
+    const formId = await createForm('邮箱规则表单', [
+      { name: 'email', label: '邮箱', type: 'input', required: true, rules: [{ type: 'email', value: true }] },
+      { name: 'amount', label: '金额', type: 'number' },
+      {
+        name: 'status',
+        label: '状态',
+        type: 'select',
+        options: [
+          { label: '待处理', value: 'todo' },
+          { label: '已完成', value: 'done' },
+        ],
+      },
+    ]);
+    const qaId = await createRecord(formId, { email: 'qa@example.com', amount: 10, status: 'todo' });
+    await createRecord(formId, { email: 'other@example.com', amount: 20, status: 'done' });
+    const view = await createView({ name: '邮箱规则筛选视图', formId, pageSize: 20 });
+
+    expect(idsOf(await queryOk(view.id, { filters: [{ field: 'email', operator: 'contains', value: 'qa' }] }))).toEqual(
+      [qaId],
+    );
+    expect(
+      idsOf(await queryOk(view.id, { filters: [{ field: 'email', operator: 'eq', value: 'qa@example.com' }] })),
+    ).toEqual([qaId]);
+    const badNumber = await dataQuery(view.id, { filters: [{ field: 'amount', operator: 'gte', value: 'abc' }] });
+    expect(badNumber.status).toBe(400);
+    const badOption = await dataQuery(view.id, { filters: [{ field: 'status', operator: 'eq', value: 'ghost' }] });
+    expect(badOption.status).toBe(400);
+    const invalidEmailRecord = await withAuth(app.httpRequest().post(`/api/forms/${formId}/records`)).send({
+      email: 'not-an-email',
+    });
+    expect(invalidEmailRecord.status).toBe(400);
+  });
+
   test('旧配置兼容：文本类比较运算符 gt/gte/lt/lte/between 仍被接受且 SQL 语义正确', async () => {
     const { viewId, ids, formId } = await seed();
     expect(idsOf(await queryOk(viewId, { filters: [{ field: 'title', operator: 'gt', value: 'Beta 订单' }] }))).toEqual(
