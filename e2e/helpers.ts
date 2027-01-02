@@ -1231,3 +1231,30 @@ export async function resizeTableColumn(page: Page, table: Locator, headerText: 
   }
   throw new Error(`table header "${headerText}" did not resize after 3 attempts`);
 }
+
+/** 计算 rgb/rgba 字符串的相对亮度（0-255），用于断言深/浅主题表面明暗 */
+export function luminance(color: string): number {
+  const channels = (color.match(/[\d.]+/g) ?? ['0', '0', '0']).slice(0, 3).map(Number);
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+/** 读取指定选择器首个元素的渲染背景色（rgb/rgba 字符串），用于主题表面色断言 */
+export async function elementBackground(page: Page, selector: string): Promise<string> {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((el) => getComputedStyle(el).backgroundColor);
+}
+
+/** 读取 CSS 令牌（如 `--lc-surface-raised`）在文档根的解析色值：挂临时探针元素后取计算背景色 */
+export async function readTokenColor(page: Page, token: string): Promise<string> {
+  return page.evaluate((name) => {
+    const probe = document.createElement('div');
+    probe.style.display = 'none';
+    probe.style.backgroundColor = `var(${name})`;
+    document.documentElement.appendChild(probe);
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+  }, token);
+}

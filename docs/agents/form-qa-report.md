@@ -134,8 +134,6 @@
 
 交互核验：深色下点击左/右展开箭头，左面板恢复 266px、右面板恢复 320px，往返收起/展开均正常；主题经「设置 → 主题」切换即时生效，已渲染的 VXE 表格无需刷新即随主题变化（与 `theme.spec.ts` 断言一致）。
 
-## 定向回归验证（#153）
-
 ## 汇总：缺陷与取舍清单（最终状态）
 
 | 编号 | 描述（按 GLOSSARY 术语） | 严重度 | 最终状态 / 票号 / 回归用例 |
@@ -153,7 +151,7 @@
 | D10 | 设计器 JSON 模块导入不生效 | 中 | **已确认取舍并降级为只读导出** #139 / ADR-0029；Seam B `form-writeback-base` |
 | S1 | 富文本设计态 wangEditor vs 运行时 contenteditable 不一致 | 取舍确认 | **已确认取舍并补齐运行时 wangEditor v4** #144 / ADR-0031；Seam B `form-rich-text-runtime`；复测 `025` |
 | S2 | 设计器面板切换箭头命中区过小（约 12px） | 体验 | **已修复** #150（纯 CSS 放大至 24×56px）；Seam B `form-designer-panel-arrow-hitbox`；复测 `026`、`031` |
-| S3 | 空容器（分组/卡片/网格）塌缩、无占位提示 | 体验 | **已修复** #151（运行时 `--lc-*` 占位 + 最小高度）；Seam B `form-empty-container-placeholder`；复测 `027`、`029` |
+| S3 | 空容器（分组/卡片/网格）塌缩、无占位提示 | 体验 | **已修复** #151（运行时 `--lc-*` 占位 + 最小高度）；Seam B `form-empty-container-placeholder`；复测 `027`、`029`。已知取舍：占位用 `:not(:has(*))` 判空，容器内仅有不可见元素（如被隐藏的字段包装）时视为非空、不显示占位，属纯视觉边界，不影响保存/校验 |
 | S4 | VXE 表格未适配暗色主题 | 体验 | **已修复** #152（`VxeUI.setTheme` 同步 + `--lc-*` 对齐）；Seam B `theme`；复测 `028`、`030` |
 | S5 | 图表默认无数据 + 宽度塌缩 | 体验 | **已修复** #143（默认示例数据已完整；卡片占满整行宽度）；Seam B `form-display-runtime-fixes`；复测 `024` |
 | S6 | ECharts `containLabel` 弃用警告 | 低 | **已修复** #143（`outerBounds`）；Seam B `form-display-runtime-fixes` |

@@ -1,8 +1,8 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import VxeUITable from 'vxe-table';
 import * as settingsApi from '@/api/settings';
 import { normalizeMenuIconType } from '@/utils/menu-icons';
+import { syncVxeTheme } from '@/utils/vxe-theme';
 import type {
   DesktopGroup,
   DesktopPrefs,
@@ -159,17 +159,15 @@ export function writeCachedSettings(settings: UserSettings): void {
   }
 }
 
-/** vxe 官方主题接缝（@vxe-ui/core 的 setTheme 经 vxe-table 重导出；其类型未声明该导出，这里窄化封装） */
-const vxeSetTheme = (VxeUITable as unknown as { setTheme: (theme: 'dark' | 'default') => unknown }).setTheme;
-
 /** 把主题应用到文档根元素：html.dark（深色「玄岩」）/ html.light（浅色），供 CSS 令牌选择器使用；
- * 同时同步 vxe 官方主题（html[data-vxe-ui-theme]），使已渲染的 VXE 表格/分页随主题即时换肤 */
+ * 同时经 `web/src/utils/vxe-theme.ts` 唯一接缝同步 vxe 官方主题（html[data-vxe-ui-theme]），
+ * 使已渲染的 VXE 表格/分页随主题即时换肤 */
 export function applyThemeClass(theme: ThemeMode): void {
   const root = document.documentElement;
   root.classList.toggle('dark', theme === 'dark');
   root.classList.toggle('light', theme === 'light');
   root.dataset.theme = theme;
-  vxeSetTheme(theme === 'dark' ? 'dark' : 'default');
+  syncVxeTheme(theme);
 }
 
 export const useSettingsStore = defineStore('settings', () => {

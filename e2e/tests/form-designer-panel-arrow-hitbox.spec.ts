@@ -1,5 +1,5 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import { cleanupTestData, loginAsAdmin, openDesignerForNewForm } from '../helpers';
+import { expect, test, type Locator } from '@playwright/test';
+import { cleanupTestData, loginAsAdmin, openDesignerForNewForm, readTokenColor } from '../helpers';
 
 /**
  * 票 #150：设计器左右面板收起/展开箭头命中区放大。
@@ -12,18 +12,6 @@ import { cleanupTestData, loginAsAdmin, openDesignerForNewForm } from '../helper
 test.afterEach(async ({ request }) => {
   await cleanupTestData(request, { menus: true, forms: true });
 });
-
-async function readTokenColor(page: Page, token: string): Promise<string> {
-  return page.evaluate((name) => {
-    const probe = document.createElement('div');
-    probe.style.display = 'none';
-    probe.style.backgroundColor = `var(${name})`;
-    document.documentElement.appendChild(probe);
-    const color = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    return color;
-  }, token);
-}
 
 async function expectArrowHitbox(arrow: Locator, label: string): Promise<void> {
   const box = await arrow.boundingBox();

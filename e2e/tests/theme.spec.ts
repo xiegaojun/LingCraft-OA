@@ -6,7 +6,9 @@ import {
   apiPut,
   cleanupTestData,
   dragWindowBy,
+  elementBackground,
   loginAsAdmin,
+  luminance,
   openRuntimeMenu,
   openSettingsWindow,
   openWindowByIcon,
@@ -33,19 +35,6 @@ test.afterEach(async ({ request }) => {
   const token = await adminToken(request);
   await apiPut(request, token, '/api/settings', DEFAULT_SETTINGS);
 });
-
-/** 计算 rgb/rgba 字符串的相对亮度（0-255），用于断言深/浅主题表面明暗 */
-function luminance(color: string): number {
-  const channels = (color.match(/[\d.]+/g) ?? ['0', '0', '0']).slice(0, 3).map(Number);
-  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
-}
-
-async function elementBackground(page: Page, selector: string): Promise<string> {
-  return page
-    .locator(selector)
-    .first()
-    .evaluate((el) => getComputedStyle(el).backgroundColor);
-}
 
 async function hasClass(page: Page, className: string): Promise<boolean> {
   return page.evaluate((name) => document.documentElement.classList.contains(name), className);
