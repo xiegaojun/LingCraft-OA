@@ -99,3 +99,52 @@
 .el-form-item.fc-none {
   display: none;
 }
+
+/* 空容器占位（#151）：纯样式呈现（:has 空态选择器，等价 :empty 且容忍空白/注释节点），
+   容器有内容后提示自动消失，不影响保存值/校验/联动/布局派生；深浅主题经 --lc-* 令牌自适应 */
+.form-runtime .runtime-group > .el-card__body:not(:has(*))::before,
+.form-runtime .el-card:not(.runtime-group) > .el-card__body:not(:has(*))::before,
+.form-runtime [data-testid='runtime-grid']:not(:has(*))::before,
+.form-runtime [data-testid='runtime-grid'] .el-col:not(:has(*))::before,
+.form-runtime .runtime-flex:not(:has(*))::before,
+.form-runtime .runtime-flex2:not(:has(*))::before,
+.form-runtime .runtime-cell:not(:has(*))::before {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 56px;
+  padding: 0 10px;
+  border: 1px dashed var(--lc-border);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-surface-sunken);
+  color: var(--lc-text-2);
+  font-size: 12px;
+  text-align: center;
+}
+
+.form-runtime .runtime-group > .el-card__body:not(:has(*))::before {
+  content: '空分组';
+}
+
+.form-runtime .el-card:not(.runtime-group) > .el-card__body:not(:has(*))::before {
+  content: '空卡片';
+}
+
+.form-runtime [data-testid='runtime-grid']:not(:has(*))::before,
+.form-runtime [data-testid='runtime-grid'] .el-col:not(:has(*))::before {
+  content: '空网格';
+}
+
+.form-runtime .runtime-flex:not(:has(*))::before {
+  content: '空弹性布局';
+}
+
+.form-runtime .runtime-flex2:not(:has(*))::before {
+  content: '空等分布局';
+}
+
+.form-runtime .runtime-cell:not(:has(*))::before {
+  content: '空布局单元';
+}
