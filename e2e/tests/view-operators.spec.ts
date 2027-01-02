@@ -216,7 +216,14 @@ test.describe('条件运算符扩展：搜索项运算符切换与值控件（Se
     const nullTableRows = nullWin.getByTestId('view-runtime-table').locator('.el-table__body tbody tr');
     await expect(nullTableRows).toHaveCount(3);
     await expect(nullWin.getByTestId('view-search-novalue-remark')).toBeVisible();
-    // 为空：remark 未填写 → Beta / Gamma
+    // ADR-0032：为空搜索项默认不参与查询，须显式启用开关
+    const nullSwitch = nullWin.getByTestId('view-search-novalue-enable-remark');
+    await expect(nullSwitch.locator('input')).not.toBeChecked();
+    await nullWin.getByTestId('view-search-btn').click();
+    await expect(nullTableRows).toHaveCount(3);
+    // 启用「为空」：remark 未填写 → Beta / Gamma
+    await nullSwitch.locator('.el-switch__core').click();
+    await expect(nullSwitch.locator('input')).toBeChecked();
     await nullWin.getByTestId('view-search-btn').click();
     await expect(nullTableRows).toHaveCount(2);
     await expect(nullTableRows.filter({ hasText: 'Alpha 订单' })).toHaveCount(0);
@@ -228,5 +235,6 @@ test.describe('条件运算符扩展：搜索项运算符切换与值控件（Se
     await expect(nullTableRows.first()).toContainText('Beta 订单');
     await nullWin.getByTestId('view-search-reset').click();
     await expect(nullTableRows).toHaveCount(3);
+    await expect(nullSwitch.locator('input')).not.toBeChecked();
   });
 });

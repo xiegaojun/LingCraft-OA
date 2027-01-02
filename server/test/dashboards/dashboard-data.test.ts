@@ -747,4 +747,42 @@ describe('看板聚合数据 API：维度 + 指标 + 筛选的正确性、白名
     expect(previewRes.status).toBe(400);
     expect(previewRes.body.message).toContain('指标字段「数量」已隐藏');
   });
+
+  test('筛选值不套用字段业务规则：带 email 规则字段可做部分文本筛选，类型/选项仍严格（ADR-0032）', async () => {
+    const formRes = await withAuth(app.httpRequest().post('/api/forms')).send({
+      name: '邮箱规则看板表单',
+      fields: [
+        { name: 'email', label: '邮箱', type: 'input', required: true, rules: [{ type: 'email', value: true }] },
+        { name: 'amount', label: '金额', type: 'number' },
+      ],
+    });
+    expect(formRes.status).toBe(200);
+    const emailFormId = (formRes.body.data as { id: number }).id;
+    for (const record of [
+      { email: 'qa@example.com', amount: 10 },
+      { email: 'other@example.com', amount: 20 },
+    ]) {
+      const recRes = await withAuth(app.httpRequest().post(`/api/forms/${emailFormId}/records`)).send(record);
+      expect(recRes.status).toBe(200);
+    }
+
+    const filtered = await previewChart({
+      type: 'metric',
+      formId: emailFormId,
+      dimension: null,
+      metric: { agg: 'count' },
+      filters: [{ field: 'email', operator: 'contains', value: 'qa' }],
+    });
+    expect(filtered.status).toBe(200);
+    expect((filtered.body.data as DashboardChartDataBody).value).toBe(1);
+
+    const badType = await previewChart({
+      type: 'metric',
+      formId: emailFormId,
+      dimension: null,
+      metric: { agg: 'count' },
+      filters: [{ field: 'amount', operator: 'gte', value: 'abc' }],
+    });
+    expect(badType.status).toBe(400);
+  });
 });

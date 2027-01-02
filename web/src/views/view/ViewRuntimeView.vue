@@ -89,6 +89,8 @@ const {
   },
 });
 const searchValues = reactive<Record<string, any>>({});
+/** 无值运算符（为空/不为空）搜索项的显式启用状态：默认关闭且不随视图定义持久化（ADR-0032） */
+const valuelessEnabled = reactive<Record<number, boolean>>({});
 const appliedFilters = ref<ViewFilter[]>([]);
 /** 运行时按钮（视图按钮配置 + 菜单按钮配置，后端已按当前用户生效权限码过滤） */
 const runtimeButtons = ref<ViewRuntimeButtonItem[]>([]);
@@ -285,9 +287,13 @@ function resetSearchValues(): void {
   for (const key of Object.keys(searchValues)) {
     delete searchValues[key];
   }
+  for (const key of Object.keys(valuelessEnabled)) {
+    delete valuelessEnabled[Number(key)];
+  }
   for (const [index, item] of searchItems.value.entries()) {
     if (isValuelessOperator(item.operator)) {
       searchValues[index] = undefined;
+      valuelessEnabled[index] = false;
     } else if (isListOperator(item.operator)) {
       searchValues[index] = [];
     } else if (item.operator === 'between' && item.control !== 'date' && item.control !== 'datetime') {
@@ -339,7 +345,9 @@ function buildFilters(): ViewFilter[] {
   searchItems.value.forEach((item, index) => {
     const raw = searchValues[index];
     if (isValuelessOperator(item.operator)) {
-      filters.push({ field: item.field, operator: item.operator, value: null });
+      if (valuelessEnabled[index] === true) {
+        filters.push({ field: item.field, operator: item.operator, value: null });
+      }
       return;
     }
     if (isListOperator(item.operator)) {
@@ -1022,12 +1030,16 @@ onUnmounted(() => {
         @submit.prevent="handleSearch"
       >
         <el-form-item v-for="(item, index) in searchItems" :key="index" :label="searchItemLabel(item)">
-          <span
-            v-if="isValuelessOperator(item.operator)"
-            class="search-no-value"
-            :data-testid="`view-search-novalue-${item.field}`"
-          >
-            无需填写
+          <span v-if="isValuelessOperator(item.operator)" class="search-novalue-wrap">
+            <span class="search-no-value" :data-testid="`view-search-novalue-${item.field}`"> 无需填写 </span>
+            <el-switch
+              v-model="valuelessEnabled[index]"
+              size="small"
+              class="search-novalue-switch"
+              :data-testid="`view-search-novalue-enable-${item.field}`"
+              aria-label="启用该为空或不为空筛选"
+            />
+            <span class="search-novalue-label">启用筛选</span>
           </span>
           <template v-else-if="item.operator === 'between'">
             <el-date-picker
@@ -1442,6 +1454,18 @@ onUnmounted(() => {
   border: 1px solid var(--lc-border);
   border-radius: var(--lc-radius-lg);
   background: var(--lc-surface);
+}
+
+.search-novalue-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.search-novalue-label {
+  font-size: 11px;
+  color: var(--lc-text-3);
 }
 
 .search-control {

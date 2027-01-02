@@ -2130,10 +2130,12 @@ function isValidCalendarDate(year: number, month: number, day: number): boolean 
 export function normalizeFieldValue(
   field: FormField,
   raw: unknown,
-  options: { skipRequired?: boolean } = {},
+  options: { skipRequired?: boolean; skipRules?: boolean } = {},
 ): FieldDefaultValue {
   const value = normalizeBaseFieldValue(field, raw, options);
-  assertFieldRules(field, value);
+  if (!options.skipRules) {
+    assertFieldRules(field, value);
+  }
   return value;
 }
 

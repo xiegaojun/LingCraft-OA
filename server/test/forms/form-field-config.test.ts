@@ -788,4 +788,24 @@ describe('表单组件补齐：新原子字段类型、布局/辅助节点与组
       [true, null, null],
     ]);
   });
+
+  test('联动条件值不套用字段业务规则：带 email 规则字段可用部分文本（ADR-0032）', async () => {
+    const res = await withAuth(app.httpRequest().post('/api/forms')).send({
+      name: '邮箱规则联动条件表单',
+      fields: [
+        { name: 'email', label: '邮箱', type: 'input', required: true, rules: [{ type: 'email', value: true }] },
+        {
+          name: 'remark',
+          label: '备注',
+          type: 'input',
+          control: {
+            show: { logic: 'and', conditions: [{ field: 'email', operator: 'contains', value: 'qa' }] },
+          },
+        },
+      ],
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const saved = res.body.data.fields as Array<Record<string, any>>;
+    expect(saved[1].control.show.conditions[0].value).toBe('qa');
+  });
 });
