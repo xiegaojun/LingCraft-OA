@@ -273,7 +273,7 @@ describe('视图内联自定义按钮与事件配置（Seam A）', () => {
       { buttons: [{ action: null, key: 'ok', label: '甲', events: { click: 123 } }], message: '脚本格式不正确' },
       {
         buttons: [{ action: null, key: 'ok', label: '甲', events: { click: 'const x = 1;' } }],
-        message: 'function onClick($inject)',
+        message: '完整函数形式 function onClick($inject){...}，不支持只写裸语句体',
       },
       {
         buttons: [

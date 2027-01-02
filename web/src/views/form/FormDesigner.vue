@@ -29,12 +29,20 @@ import {
   FcDesigner,
   setRelationFormOptions,
 } from './designer-rules';
-import { eventScriptToFnX, fnXToEventScript, legacyScriptToEventScript } from '@/components/event-config';
+import {
+  eventScriptToFnX,
+  extractEventFunctionBody,
+  fnXToEventScript,
+  legacyScriptToEventScript,
+  validateEventScriptSyntax,
+} from '@/components/event-config';
 import FormConfigPanel from './FormConfigPanel.vue';
 import LcButtonConfig from './LcButtonConfig.vue';
 import LcComponentExt from './LcComponentExt.vue';
 import LcSubFieldsConfig from './LcSubFieldsConfig.vue';
+import WangEditorField from './WangEditorField.vue';
 import { analyzeFormulaFields, collectFormulaBaseline, collectFormulaFieldsFromRules } from '@/utils/formula';
+import { hasControlComparisonValue, type LinkageGuardState } from './field-control';
 
 /**
  * 表单设计器（#58 原生重做）：直接启用 @form-create/designer 完整原生界面。
@@ -48,6 +56,8 @@ FcDesigner.component('lcFormConfig', FormConfigPanel);
 FcDesigner.component('lcComponentExt', LcComponentExt);
 FcDesigner.component('lcButtonConfig', LcButtonConfig);
 FcDesigner.component('lcSubFieldsConfig', LcSubFieldsConfig);
+// 设计态 fcEditor 与运行时共用同一 wangEditor v4 组件（工具栏/上传/白名单一致，ADR-0031）
+FcDesigner.component('FcEditor', WangEditorField);
 
 interface DesignerInstance {
   getRule: () => FormRuleNode[];
@@ -107,7 +117,7 @@ const errorMessage = ref('');
 const isEdit = Boolean(props.form);
 const desktop = useDesktopStore();
 
-// ---------------- 表单事件脚本：settings.events（v2 脚本体）/ option.onSubmit（$FNX:）↔ 事件函数源码 ----------------
+// ---------------- 表单事件脚本：settings.events（完整函数源码 / v2 脚本体）/ option.onSubmit（$FNX:）↔ 事件函数源码 ----------------
 function initialFormEvent(eventName: 'onSubmit' | 'onReset'): string {
   const fromOption = props.form?.option?.[eventName];
   if (typeof fromOption === 'string' && fromOption.trim() !== '') {
@@ -115,7 +125,9 @@ function initialFormEvent(eventName: 'onSubmit' | 'onReset'): string {
   }
   const stored = props.form?.settings?.events?.[eventName];
   if (typeof stored === 'string' && stored.trim() !== '') {
-    return legacyScriptToEventScript(stored, eventName);
+    return extractEventFunctionBody(stored, eventName) !== null
+      ? fnXToEventScript(stored, eventName)
+      : legacyScriptToEventScript(stored, eventName);
   }
   return '';
 }
@@ -345,6 +357,13 @@ const savedFormulaBaselineRules: unknown =
       }));
 provide('lcFormulaBaseline', ref(collectFormulaBaseline(savedFormulaBaselineRules)));
 
+/** 联动编辑器写回状态：由 LcComponentExt 实时同步，供保存前拦截未写回/缺比较值并定位 */
+const linkageGuard = reactive<LinkageGuardState>({ jsonDirty: false, jsonField: '', issues: [], focus: null });
+provide('lcLinkageGuard', linkageGuard);
+provide('lcLinkageNotice', (message: string) => {
+  errorMessage.value = message;
+});
+
 let unsubscribeTabSaved: (() => void) | null = null;
 
 // ---------------- 原生设计器配置 ----------------
@@ -373,6 +392,8 @@ const designerConfig = {
   showFormConfig: true,
   showComponentName: false,
   validateOnlyRequired: false,
+  // 关闭上游「失焦才写回」：属性面板新增键在输入时即时写入 activeRule，无需失焦即可保存（票 139 / ADR-0029）
+  updateConfigOnBlur: false,
   autoActive: true,
   exitConfirm: false,
   fieldReadonly: false,
@@ -467,7 +488,48 @@ function buildInitialOption(): FormRuleOption {
   return option;
 }
 
+// ---------------- JSON 模块降级为只读导出（票 139 / ADR-0029） ----------------
+// 不 fork 或覆盖上游 JsonPreview：在自有容器内将上游 CodeMirror 实例设为只读并插入提示，
+// 保留上游「查看/导出」能力，禁用编辑以避免编辑内容被画布 deep watch 覆盖。
+const JSON_READONLY_NOTICE = 'JSON 导入暂不可用，请使用可视化配置';
+const designerCanvasRef = ref<HTMLElement | null>(null);
+let jsonPreviewObserver: MutationObserver | null = null;
+
+interface ReadOnlyCodeMirror {
+  getOption: (key: string) => unknown;
+  setOption: (key: string, value: unknown) => void;
+}
+
+function enforceJsonPreviewReadOnly(): void {
+  const root = designerCanvasRef.value;
+  if (!root) return;
+  const preview = root.querySelector<HTMLElement>('._fc-json-preview');
+  if (!preview) return;
+  preview.querySelectorAll<HTMLElement & { CodeMirror?: ReadOnlyCodeMirror }>('.CodeMirror').forEach((wrapper) => {
+    if (wrapper.CodeMirror?.getOption('readOnly') !== 'nocursor') {
+      wrapper.CodeMirror?.setOption('readOnly', 'nocursor');
+    }
+  });
+  if (!preview.querySelector('.lc-json-readonly-notice')) {
+    const notice = document.createElement('div');
+    notice.className = 'lc-json-readonly-notice';
+    notice.setAttribute('data-testid', 'json-readonly-notice');
+    notice.textContent = JSON_READONLY_NOTICE;
+    const main = preview.querySelector<HTMLElement>(':scope > .el-main');
+    if (main) {
+      main.insertBefore(notice, main.firstChild);
+    } else {
+      preview.appendChild(notice);
+    }
+  }
+}
+
 onMounted(async () => {
+  if (designerCanvasRef.value) {
+    jsonPreviewObserver = new MutationObserver(() => enforceJsonPreviewReadOnly());
+    jsonPreviewObserver.observe(designerCanvasRef.value, { childList: true, subtree: true });
+    enforceJsonPreviewReadOnly();
+  }
   await Promise.all([
     fetchFormOptions()
       .then((result) => setRelationFormOptions(result.forms))
@@ -496,6 +558,8 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  jsonPreviewObserver?.disconnect();
+  jsonPreviewObserver = null;
   unsubscribeTabSaved?.();
 });
 
@@ -808,6 +872,13 @@ function buildSettingsPayload(option: FormRuleOption) {
     option.form && typeof option.form === 'object' && !Array.isArray(option.form)
       ? (option.form as Record<string, unknown>)
       : {};
+  const events: Record<string, string> = {};
+  for (const name of ['onSubmit', 'onReset'] as const) {
+    const script = formConfig.formEvents[name].trim();
+    if (script !== '') {
+      events[name] = script;
+    }
+  }
   return {
     labelPosition: pickLabelPosition(optionForm.labelPosition),
     labelWidth: pickLabelWidth(optionForm.labelWidth),
@@ -815,6 +886,8 @@ function buildSettingsPayload(option: FormRuleOption) {
     hideRequiredAsterisk: optionForm.hideRequiredAsterisk === true,
     submitButton: { visible: formConfig.submitButtonVisible, text: formConfig.submitButtonText.trim() },
     resetButton: { visible: formConfig.resetButtonVisible, text: formConfig.resetButtonText.trim() },
+    // 始终提交 events（空对象时服务端删除已有事件），保证清空事件后双通道同步移除
+    events,
   };
 }
 
@@ -871,6 +944,65 @@ function validateDesignerFormulas(rules: FormRuleNode[]): string {
   return `计算公式校验未通过：${issues.map((issue) => issue.message).join('；')}`;
 }
 
+/** 扫描整棵规则树中非判空条件缺少比较值的联动（保存前拦截，避免服务端「条件值不能为空」） */
+function findFirstLinkageValueIssue(nodes: unknown): { field: string; index: number; message: string } | null {
+  if (!Array.isArray(nodes)) return null;
+  for (const raw of nodes) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const node = raw as Record<string, unknown>;
+    const field = typeof node.field === 'string' ? node.field.trim() : '';
+    if (field && Array.isArray(node.control)) {
+      for (let index = 0; index < node.control.length; index += 1) {
+        const entry = node.control[index];
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const item = entry as Record<string, unknown>;
+        if (typeof item.handle === 'string' && item.handle.trim() !== '') continue;
+        const condition = typeof item.condition === 'string' ? item.condition : '==';
+        if (!hasControlComparisonValue(condition, item.value)) {
+          const title =
+            typeof node.title === 'string'
+              ? node.title.trim()
+              : typeof (node.title as Record<string, unknown> | undefined)?.['zh-cn'] === 'string'
+                ? String((node.title as Record<string, unknown>)['zh-cn']).trim()
+                : '';
+          return {
+            field,
+            index,
+            message: `字段「${title || field}」第 ${index + 1} 条联动条件缺少比较值`,
+          };
+        }
+      }
+    }
+    const props =
+      node.props && typeof node.props === 'object' && !Array.isArray(node.props)
+        ? (node.props as Record<string, unknown>)
+        : {};
+    if (Array.isArray(node.children)) {
+      const nested = findFirstLinkageValueIssue(node.children);
+      if (nested) return nested;
+    }
+    if (Array.isArray(props.rule)) {
+      const nested = findFirstLinkageValueIssue(props.rule);
+      if (nested) return nested;
+    }
+    if (Array.isArray(props.columns)) {
+      for (const column of props.columns) {
+        if (!column || typeof column !== 'object' || Array.isArray(column)) continue;
+        const nested = findFirstLinkageValueIssue((column as Record<string, unknown>).rule);
+        if (nested) return nested;
+      }
+    }
+  }
+  return null;
+}
+
+function focusDesignerField(field: string, index?: number): void {
+  const setupState = (designerRef.value as unknown as { setupState?: { triggerActive?: (name: string) => void } })
+    ?.setupState;
+  setupState?.triggerActive?.(field);
+  void nextTick(() => void nextTick(() => linkageGuard.focus?.(index)));
+}
+
 async function handleSave(): Promise<void> {
   if (saving.value) return;
   errorMessage.value = '';
@@ -892,6 +1024,24 @@ async function handleSave(): Promise<void> {
   const formulaError = validateDesignerFormulas(rule);
   if (formulaError) {
     errorMessage.value = formulaError;
+    return;
+  }
+  for (const name of ['onSubmit', 'onReset'] as const) {
+    const invalid = validateEventScriptSyntax(formConfig.formEvents[name].trim(), name);
+    if (invalid) {
+      errorMessage.value = `${name === 'onSubmit' ? '提交后事件（onSubmit）' : '重置后事件（onReset）'}：${invalid}`;
+      return;
+    }
+  }
+  if (linkageGuard.jsonDirty) {
+    errorMessage.value = `字段「${linkageGuard.jsonField}」的联动 JSON 尚未写回规则，请先点击「校验并写回」`;
+    focusDesignerField(linkageGuard.jsonField);
+    return;
+  }
+  const linkageIssue = findFirstLinkageValueIssue(rule);
+  if (linkageIssue) {
+    errorMessage.value = `${linkageIssue.message}；请填写比较值后再保存`;
+    focusDesignerField(linkageIssue.field, linkageIssue.index);
     return;
   }
   if (props.form && !(await confirmTypeChanges())) {
@@ -976,7 +1126,7 @@ async function handleSave(): Promise<void> {
       data-testid="designer-error"
     />
 
-    <div class="designer-canvas">
+    <div ref="designerCanvasRef" class="designer-canvas">
       <FcDesigner
         ref="designerRef"
         :menu="DESIGNER_MENU"
@@ -1048,5 +1198,34 @@ async function handleSave(): Promise<void> {
    隐藏配置入口收敛为唯一一处「LingCraft 扩展 › 隐藏字段」（写入 props.lcHidden），在设计器层移除该原生开关 */
 .designer-canvas :deep(._fc-r-tab-props > ._fd-config-item) {
   display: none;
+}
+
+/* JSON 模块只读提示与编辑区布局（不覆盖上游组件实现） */
+.designer-canvas :deep(._fc-json-preview) {
+  flex-direction: column;
+}
+
+.designer-canvas :deep(._fc-json-preview > .el-main) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.designer-canvas :deep(.lc-json-readonly-notice) {
+  flex: none;
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border-radius: var(--lc-radius-sm);
+  border: 1px solid var(--lc-border);
+  background: var(--lc-surface-sunken);
+  color: var(--lc-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.designer-canvas :deep(._fc-json-preview ._fd-struct-editor) {
+  flex: 1;
+  min-height: 0;
 }
 </style>

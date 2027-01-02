@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref, watch, type Ref } from 'vue';
+import { computed, inject, onUnmounted, ref, watch, watchEffect, type Ref } from 'vue';
 import { collectFormulaFieldsFromRules, type FormulaFieldInput } from '@/utils/formula';
 import { analyzeFormulaExpression } from './formula-dialog';
 import LcFormulaDialog from './LcFormulaDialog.vue';
@@ -10,10 +10,12 @@ import {
   CONTROL_CONDITION_OPTIONS,
   MAX_CONTROL_RULES,
   MAX_CONTROL_TARGETS,
+  hasControlComparisonValue,
   isValuelessControlCondition,
   normalizeControlAction,
   validateControlEntries,
   type ControlEntry,
+  type LinkageGuardState,
   type LinkageValueKind,
 } from './field-control';
 
@@ -63,6 +65,14 @@ interface LinkageJsonMessage {
 }
 
 const designer = inject<DesignerVm>('designer', {});
+const linkageGuard = inject<LinkageGuardState>('lcLinkageGuard', {
+  jsonDirty: false,
+  jsonField: '',
+  issues: [],
+  focus: null,
+});
+const linkageNotice = inject<((message: string) => void) | undefined>('lcLinkageNotice', undefined);
+const extRoot = ref<HTMLElement | null>(null);
 const rule = computed<ActiveRule | null>(() => designer?.setupState?.activeRule ?? null);
 const isField = computed(() => typeof rule.value?.field === 'string' && rule.value?.field !== '');
 const pickerType = computed<'userPicker' | 'deptPicker' | 'rolePicker' | ''>(() => {
@@ -166,7 +176,12 @@ const formulaStatus = computed<FormulaStatus | null>(() => {
 
 const linkageMode = ref<'visual' | 'json'>('visual');
 const linkageJsonText = ref('');
+const linkageWrittenJson = ref('');
+const linkageJsonField = ref('');
 const linkageJsonMessage = ref<LinkageJsonMessage | null>(null);
+const linkageJsonDirty = computed(
+  () => linkageMode.value === 'json' && linkageJsonText.value !== linkageWrittenJson.value,
+);
 
 /** 设计器当前全部带字段组件（分组容器递归；字段节点含子表单/表格表单本身，不展开其子字段） */
 const linkageFieldOptions = computed<LinkageFieldOption[]>(() => {
@@ -177,21 +192,20 @@ const linkageFieldOptions = computed<LinkageFieldOption[]>(() => {
     rules = [];
   }
   const fields: LinkageFieldOption[] = [];
-  const visit = (nodes: unknown): void => {
-    if (!Array.isArray(nodes)) return;
+  const visit = (nodes: unknown, depth = 0): void => {
+    if (!Array.isArray(nodes) || depth > 8) return;
     for (const raw of nodes) {
       if (!isRecord(raw)) continue;
       const name = typeof raw.field === 'string' ? raw.field.trim() : '';
-      if (name !== '') {
-        fields.push({ name, label: titleText(raw.title) || name });
-        continue;
+      if (name !== '') fields.push({ name, label: titleText(raw.title) || name });
+      const props = isRecord(raw.props) ? raw.props : {};
+      if (raw.type === 'subForm' || raw.type === 'group') visit(props.rule, depth + 1);
+      if (Array.isArray(raw.children)) visit(raw.children, depth + 1);
+      if (Array.isArray(props.columns)) {
+        for (const column of props.columns) {
+          if (isRecord(column)) visit(column.rule, depth + 1);
+        }
       }
-      if (raw.type === 'subForm') {
-        const props = isRecord(raw.props) ? raw.props : {};
-        visit(props.rule);
-        continue;
-      }
-      if (Array.isArray(raw.children)) visit(raw.children);
     }
   };
   visit(rules);
@@ -220,6 +234,34 @@ function rawLinkageEntries(): ControlEntry[] {
 }
 
 const linkageEntries = computed<ControlEntry[]>(() => rawLinkageEntries());
+
+/** 可视化校验：非判空条件缺少比较值的规则（保存前拦截并定位） */
+const linkageIssues = computed(() =>
+  linkageEntries.value.flatMap((entry, index) => {
+    if (entry.handle || hasControlComparisonValue(entry.condition, entry.value)) return [];
+    return [{ index, message: '联动条件缺少比较值' }];
+  }),
+);
+
+watchEffect(() => {
+  linkageGuard.jsonDirty = linkageJsonDirty.value;
+  linkageGuard.jsonField = activeFieldName.value;
+  linkageGuard.issues = linkageIssues.value;
+  linkageGuard.focus = (index?: number) => {
+    const root = extRoot.value;
+    if (!root) return;
+    const target =
+      index === undefined
+        ? root.querySelector<HTMLElement>('[data-testid="lc-linkage-json"]')
+        : root.querySelector<HTMLElement>(`[data-testid="lc-linkage-rule-${index}"]`);
+    target?.scrollIntoView({ block: 'center' });
+    const input =
+      index === undefined
+        ? (target as HTMLTextAreaElement | null)
+        : target?.querySelector<HTMLElement>('[data-testid^="lc-linkage-value-"]');
+    input?.focus();
+  };
+});
 
 function writeLinkageEntries(entries: ControlEntry[]): void {
   if (!rule.value) return;
@@ -382,6 +424,7 @@ function valuePlaceholder(condition: string): string {
 function resetLinkageState(): void {
   linkageMode.value = 'visual';
   linkageJsonText.value = '';
+  linkageWrittenJson.value = '';
   linkageJsonMessage.value = null;
 }
 
@@ -390,10 +433,34 @@ watch(
   () => resetLinkageState(),
 );
 
+// 上游属性面板按 activeRule._fc_id 加 key：切换组件/撤销重做时本组件会卸载；
+// 若 JSON 尚未写回，明确提示用户，避免静默丢弃编辑内容。
+onUnmounted(() => {
+  if (linkageJsonDirty.value) {
+    linkageNotice?.(
+      `字段「${linkageJsonField.value || activeFieldName.value}」的联动 JSON 尚未写回，切换后该编辑未生效`,
+    );
+  }
+  // 卸载后 watchEffect 已停止，残留脏标记会误阻后续保存并给出不可执行的提示
+  linkageGuard.jsonDirty = false;
+  linkageGuard.jsonField = '';
+  linkageGuard.issues = [];
+  linkageGuard.focus = null;
+});
+
+function onJsonTextUpdate(value: string): void {
+  linkageJsonText.value = value;
+  if (value !== linkageWrittenJson.value && linkageJsonMessage.value?.ok) {
+    linkageJsonMessage.value = null;
+  }
+}
+
 function switchLinkageMode(mode: 'visual' | 'json'): void {
   if (linkageMode.value === mode) return;
   if (mode === 'json') {
-    linkageJsonText.value = JSON.stringify(linkageEntries.value, null, 2);
+    linkageJsonField.value = activeFieldName.value;
+    linkageWrittenJson.value = JSON.stringify(linkageEntries.value, null, 2);
+    linkageJsonText.value = linkageWrittenJson.value;
     linkageJsonMessage.value = null;
     linkageMode.value = 'json';
     return;
@@ -405,7 +472,10 @@ function formatLinkageJson(): void {
   try {
     const parsed: unknown = JSON.parse(linkageJsonText.value);
     linkageJsonText.value = JSON.stringify(parsed, null, 2);
-    linkageJsonMessage.value = { ok: true, text: '已格式化（尚未写回）' };
+    linkageJsonMessage.value = {
+      ok: true,
+      text: linkageJsonDirty.value ? '已格式化（尚未写回）' : '已格式化',
+    };
   } catch (error) {
     linkageJsonMessage.value = {
       ok: false,
@@ -435,7 +505,8 @@ function applyLinkageJson(switchToVisual: boolean): void {
     return;
   }
   writeLinkageEntries(result.entries);
-  linkageJsonText.value = JSON.stringify(result.entries, null, 2);
+  linkageWrittenJson.value = JSON.stringify(result.entries, null, 2);
+  linkageJsonText.value = linkageWrittenJson.value;
   if (switchToVisual) {
     linkageJsonMessage.value = null;
     linkageMode.value = 'visual';
@@ -491,7 +562,7 @@ function updateCarryRow(index: number, patch: Partial<CarryRow>): void {
 </script>
 
 <template>
-  <div v-if="rule && isField" class="lc-component-ext" data-testid="lc-component-ext">
+  <div v-if="rule && isField" ref="extRoot" class="lc-component-ext" data-testid="lc-component-ext">
     <div class="lc-component-ext-title">LingCraft 扩展</div>
     <div class="lc-component-ext-row">
       <span class="lc-component-ext-label">隐藏字段</span>
@@ -557,6 +628,7 @@ function updateCarryRow(index: number, patch: Partial<CarryRow>): void {
           v-for="(entry, index) in linkageEntries"
           :key="index"
           class="lc-linkage-card"
+          :class="{ 'is-invalid': linkageIssues.some((issue) => issue.index === index) }"
           :data-testid="`lc-linkage-rule-${index}`"
         >
           <template v-if="entry.handle">
@@ -635,6 +707,13 @@ function updateCarryRow(index: number, patch: Partial<CarryRow>): void {
                 @update:model-value="onValueChange(index, $event)"
               />
             </div>
+            <div
+              v-if="linkageIssues.some((issue) => issue.index === index)"
+              class="lc-linkage-value-error"
+              :data-testid="`lc-linkage-value-error-${index}`"
+            >
+              联动条件缺少比较值
+            </div>
           </template>
           <div class="lc-linkage-line">
             <span class="lc-linkage-text">则</span>
@@ -695,14 +774,18 @@ function updateCarryRow(index: number, patch: Partial<CarryRow>): void {
           直接编辑 rule.control JSON；支持 handle（$FNX: 脚本）自定义条件。校验通过才会写回。
         </p>
         <el-input
-          v-model="linkageJsonText"
+          :model-value="linkageJsonText"
           type="textarea"
           :rows="10"
           resize="vertical"
           spellcheck="false"
           class="lc-linkage-json-input"
           data-testid="lc-linkage-json"
+          @update:model-value="onJsonTextUpdate"
         />
+        <div v-if="linkageJsonDirty" class="lc-linkage-json-dirty" data-testid="lc-linkage-json-dirty">
+          当前内容尚未写回规则，请点击「校验并写回」
+        </div>
         <div class="lc-linkage-json-actions">
           <el-button size="small" data-testid="lc-linkage-json-format" @click="formatLinkageJson">格式化</el-button>
           <el-button size="small" type="primary" data-testid="lc-linkage-json-apply" @click="applyLinkageJson(false)">
@@ -1047,6 +1130,28 @@ function updateCarryRow(index: number, patch: Partial<CarryRow>): void {
   color: var(--lc-danger-text);
   background: var(--lc-danger-bg);
   border: 1px solid var(--lc-danger-border);
+}
+
+.lc-linkage-json-dirty {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: var(--lc-radius-sm);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--lc-warning);
+  background: var(--lc-surface-sunken);
+  border: 1px solid var(--lc-border);
+}
+
+.lc-linkage-card.is-invalid {
+  border-color: var(--lc-danger-border);
+  background: var(--lc-danger-bg);
+}
+
+.lc-linkage-value-error {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--lc-danger-text);
 }
 
 .lc-component-ext-carry {

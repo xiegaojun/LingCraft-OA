@@ -395,6 +395,10 @@ function processNode(raw: FormRuleNode, state: WalkState): FormRuleNode | null {
       delete node.validate;
     }
 
+    // 运行时字段初始值唯一来源为派生 fields[].defaultValue（由 FormRuntimeView 在组件挂载后注入），
+    // 剥离设计器原始 rule.value，避免 form-create 直接以未归一化原值初始化字段
+    delete node.value;
+
     // 原生控件运行时默认值补齐
     if (type === 'input' && props.type === 'password' && props.showPassword === undefined) {
       props.showPassword = true;

@@ -204,7 +204,14 @@ function buildOption(): ChartOption {
       ...(showLegend
         ? { legend: { type: 'scroll', top: 0, textStyle: { fontSize: 11, color: palette.textStrong } } }
         : {}),
-      grid: { left: 8, right: 12, top: showLegend ? 28 : 16, bottom: 8, containLabel: true },
+      grid: {
+        left: 8,
+        right: 12,
+        top: showLegend ? 28 : 16,
+        bottom: 8,
+        outerBounds: { left: 8, right: 12, top: showLegend ? 28 : 16, bottom: 8 },
+        outerBoundsContain: 'axisLabel',
+      },
       xAxis: {
         type: 'category',
         data: labels,

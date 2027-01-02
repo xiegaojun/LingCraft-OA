@@ -23,8 +23,8 @@ import {
 } from './runtime-nodes';
 import RuntimeCascaderField from './RuntimeCascaderField.vue';
 import RuntimeFcTableNode from './RuntimeFcTableNode.vue';
-import RuntimeRichTextField from './RuntimeRichTextField.vue';
 import RuntimeSignatureField from './RuntimeSignatureField.vue';
+import WangEditorField from './WangEditorField.vue';
 import RuntimeSubform from './RuntimeSubform.vue';
 import RuntimeTableForm from './RuntimeTableForm.vue';
 import RuntimeUploadField from './RuntimeUploadField.vue';
@@ -55,7 +55,7 @@ export function registerRuntimeFormComponents(): void {
   // 原生类型接管（值/交互保持旧格式）：上传值 {id,name,url}[]、富文本 DOMPurify、手写签名
   // eslint-disable-next-line vue/multi-word-component-names
   formCreateStatic.component('upload', RuntimeUploadField);
-  formCreateStatic.component('FcEditor', RuntimeRichTextField);
+  formCreateStatic.component('FcEditor', WangEditorField);
   formCreateStatic.component('SignaturePad', RuntimeSignatureField);
   formCreateStatic.component('FcTitle', RuntimeTitleNode);
   formCreateStatic.component('FcTable', RuntimeFcTableNode);

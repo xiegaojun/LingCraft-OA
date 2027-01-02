@@ -93,6 +93,10 @@ useEChartRenderer(canvasRef, {
 
 <style scoped>
 .runtime-chart-node {
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 100%;
+  box-sizing: border-box;
   margin-bottom: 14px;
   padding: 12px;
   border: 1px solid var(--lc-border);
